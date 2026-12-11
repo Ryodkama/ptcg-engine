@@ -45,15 +45,6 @@ impl Zone {
         Zone::Active,
         Zone::Bench,
     ];
-
-    /// 置かれたカードを両者が見られる領域か（バトル場、ベンチ、トラッシュ）。
-    #[must_use]
-    pub fn is_public(self) -> bool {
-        match self {
-            Zone::Active | Zone::Bench | Zone::Discard => true,
-            Zone::Deck | Zone::Hand | Zone::Prizes => false,
-        }
-    }
 }
 
 /// カードのある場所。どのプレイヤーの、どの領域か。

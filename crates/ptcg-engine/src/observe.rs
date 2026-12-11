@@ -93,13 +93,14 @@ impl PlayerView {
 /// 場のポケモンの見え方。付いているカード、ダメカン、特殊状態は、それを持つ Issue で足す。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PokemonView {
-    card: CardView,
+    card: Option<CardView>,
 }
 
 impl PokemonView {
-    /// ポケモンのカード。
+    /// ポケモンのカード。裏向きで知らないとき（準備で相手が置いたポケモン）は `None` で、
+    /// いることだけが分かる。
     #[must_use]
-    pub fn card(&self) -> CardView {
+    pub fn card(&self) -> Option<CardView> {
         self.card
     }
 }
@@ -167,7 +168,12 @@ impl GameState {
 
     fn player_view(&self, me: PlayerId, owner: PlayerId) -> PlayerView {
         let zones = self.zones(owner);
-        let pokemon = |card| self.card_view(card).map(|card| PokemonView { card });
+        let pokemon = |card| PokemonView {
+            card: self
+                .is_known(card, me)
+                .then(|| self.card_view(card))
+                .flatten(),
+        };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
             HiddenZone {
@@ -178,12 +184,8 @@ impl GameState {
             self.hidden_zone(zones.hand(), me)
         };
         PlayerView {
-            active: zones.active().and_then(pokemon),
-            bench: zones
-                .bench()
-                .iter()
-                .filter_map(|&card| pokemon(card))
-                .collect(),
+            active: zones.active().map(pokemon),
+            bench: zones.bench().iter().map(|&card| pokemon(card)).collect(),
             discard: self.card_views(zones.discard()),
             hand,
             deck: self.hidden_zone(zones.deck(), me),
@@ -233,7 +235,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::rng::GameRng;
     use crate::zones::{Location, Zone};
 
     const P0: PlayerId = PlayerId::P0;
@@ -258,10 +259,9 @@ mod tests {
 
     fn scenario() -> Scenario {
         let deck = |base: u32| (1..=20).map(|i| CardId(base + i)).collect();
-        let mut state = GameState::new([deck(100_000), deck(200_000)]).unwrap();
-        let mut rng = GameRng::from_seed([7; 32]);
+        let mut state = GameState::new([deck(100_000), deck(200_000)], [7; 32]).unwrap();
         for player in PlayerId::ALL {
-            state.shuffle_deck(player, &mut rng);
+            state.shuffle_deck(player);
             for _ in 0..7 {
                 state
                     .move_deck_top(player, loc(player, Zone::Hand))
@@ -450,12 +450,16 @@ mod tests {
         let zones = state.zones(P1);
         assert_eq!(
             theirs.active().map(PokemonView::card),
-            zones.active().map(view)
+            Some(zones.active().map(view))
         );
-        let bench: Vec<CardView> = theirs.bench().iter().map(PokemonView::card).collect();
+        let bench: Vec<Option<CardView>> = theirs.bench().iter().map(PokemonView::card).collect();
         assert_eq!(
             bench,
-            zones.bench().iter().map(|&c| view(c)).collect::<Vec<_>>()
+            zones
+                .bench()
+                .iter()
+                .map(|&c| Some(view(c)))
+                .collect::<Vec<_>>()
         );
         assert_eq!(
             theirs.discard(),
@@ -466,7 +470,8 @@ mod tests {
     #[test]
     fn known_cards_are_listed_in_index_order_not_zone_order() {
         // 山札の中の位置は記録しない知識なので、並びから位置を推測させない。
-        let mut state = GameState::new([Vec::new(), (1..=4).map(CardId).collect()]).unwrap();
+        let mut state =
+            GameState::new([Vec::new(), (1..=4).map(CardId).collect()], [0; 32]).unwrap();
         for _ in 0..2 {
             state.move_deck_top(P1, loc(P1, Zone::Discard)).unwrap();
         }
@@ -501,17 +506,68 @@ mod tests {
         } = scenario();
         let known = |state: &GameState| state.observe(P0).player(P1).deck().known().to_vec();
         assert_eq!(known(&state).len(), 1);
-        state.shuffle_deck(P1, &mut GameRng::from_seed([1; 32]));
+        state.shuffle_deck(P1);
         assert_eq!(known(&state), []);
-        // 持ち主は、山札に戻したカードがそこにあると知ったまま。
-        let own: Vec<CardIdx> = state
-            .observe(P1)
-            .player(P1)
-            .deck()
-            .known()
-            .iter()
-            .map(|card| card.idx())
-            .collect();
-        assert_eq!(own, [returned_to_deck]);
+        // 持ち主も、切ったあとは山札のどのカードも知らない（デッキリストから中身は分かる）。
+        assert_eq!(state.observe(P1).player(P1).deck().known(), []);
+        assert!(state.zones(P1).deck().contains(&returned_to_deck));
+    }
+
+    #[test]
+    fn face_down_pokemon_are_shown_only_as_present() {
+        // 準備では、両者がポケモンを裏向きに置き、サイドを置いてから表にする（上級ガイド「対戦の準備」）。
+        let mut state = GameState::new(
+            [
+                vec![CardId(100_001)],
+                vec![CardId(200_001), CardId(200_002)],
+            ],
+            [0; 32],
+        )
+        .unwrap();
+        let active = state.move_deck_top(P1, loc(P1, Zone::Hand)).unwrap();
+        let bench = state.move_deck_top(P1, loc(P1, Zone::Hand)).unwrap();
+        state
+            .move_card_face_down(active, loc(P1, Zone::Hand), loc(P1, Zone::Active))
+            .unwrap();
+        state
+            .move_card_face_down(bench, loc(P1, Zone::Hand), loc(P1, Zone::Bench))
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+
+        let theirs = state.observe(P0);
+        let view = theirs.player(P1);
+        assert_eq!(view.active().map(PokemonView::card), Some(None));
+        assert_eq!(view.bench().len(), 1);
+        assert_eq!(view.bench()[0].card(), None);
+        let json = serde_json::to_string(&theirs).unwrap();
+        assert!(
+            !json.contains("200001") && !json.contains("200002"),
+            "{json}"
+        );
+
+        // 持ち主には見える。
+        let mine = state.observe(P1);
+        assert_eq!(
+            mine.player(P1)
+                .active()
+                .and_then(PokemonView::card)
+                .map(CardView::idx),
+            Some(active)
+        );
+
+        // 表にすると、相手にも見える。
+        for card in [active, bench] {
+            state.turn_face_up(card).unwrap();
+        }
+        let theirs = state.observe(P0);
+        let view = theirs.player(P1);
+        assert_eq!(
+            view.active().and_then(PokemonView::card).map(CardView::id),
+            Some(CardId(200_002))
+        );
+        assert_eq!(
+            view.bench()[0].card().map(CardView::id),
+            Some(CardId(200_001))
+        );
     }
 }

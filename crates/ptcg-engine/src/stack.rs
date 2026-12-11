@@ -277,7 +277,7 @@ mod tests {
     /// プレイヤー 0 の勝ちで終わる状態。
     fn waiting_state(min: u8, max: u8) -> GameState {
         let deck: Vec<CardId> = (1..=5).map(CardId).collect();
-        let mut state = GameState::new([deck.clone(), deck]).unwrap();
+        let mut state = GameState::new([deck.clone(), deck], [0; 32]).unwrap();
         for _ in 0..3 {
             state
                 .move_deck_top(PlayerId::P0, Location::new(PlayerId::P0, Zone::Hand))
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn empty_stack_aborts_the_game() {
-        let mut state = GameState::new([Vec::new(), Vec::new()]).unwrap();
+        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
         assert_eq!(
             state.step(),
             StepResult::Finished(Outcome::Aborted(AbortReason::NoFrame))
@@ -548,8 +548,9 @@ mod tests {
         assert_eq!(restored, state);
     }
 
-    /// 保存データの中で、プレイヤー 0 の手札の `card` をトラッシュへ移す。
+    /// 保存データの中で、プレイヤー 0 の手札の `card` をトラッシュへ移す。両者が知る。
     fn discard_in_json(value: &mut serde_json::Value, card: CardIdx) {
+        value["cards"][usize::from(card.0)]["known"] = serde_json::json!([true, true]);
         let player = &mut value["players"][0];
         player["hand"]
             .as_array_mut()
@@ -597,7 +598,7 @@ mod tests {
     #[test]
     fn waiting_without_choices_aborts_instead_of_panicking() {
         // 復元では拒むので、ルールの処理の不具合でだけ起きる。
-        let mut state = GameState::new([Vec::new(), Vec::new()]).unwrap();
+        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
         state.stack_mut().progress = Progress::Waiting(Frame::Test(TestFrame::PickToBench {
             player: PlayerId::P0,
             picks: Picks::new(0, 2).unwrap(),
