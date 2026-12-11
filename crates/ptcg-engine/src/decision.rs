@@ -21,7 +21,10 @@ pub enum StepResult {
 }
 
 /// 判断待ち。答えるプレイヤーと、選べるもの。
+///
+/// 復元のときも [`PendingDecision::new`] と同じ条件で確かめ、選択肢が空なら拒む。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "UncheckedPendingDecision")]
 pub struct PendingDecision {
     player: PlayerId,
     kind: DecisionKind,
@@ -29,15 +32,26 @@ pub struct PendingDecision {
     picks: Picks,
 }
 
+/// 復元の途中の形。名前を `PendingDecision` にそろえ、保存と復元で同じ形にする。
+#[derive(Deserialize)]
+#[serde(rename = "PendingDecision")]
+struct UncheckedPendingDecision {
+    player: PlayerId,
+    kind: DecisionKind,
+    choices: Vec<Choice>,
+    picks: Picks,
+}
+
+impl TryFrom<UncheckedPendingDecision> for PendingDecision {
+    type Error = &'static str;
+
+    fn try_from(raw: UncheckedPendingDecision) -> Result<Self, Self::Error> {
+        Self::new(raw.player, raw.kind, raw.choices, raw.picks).ok_or("判断の選択肢が空")
+    }
+}
+
 impl PendingDecision {
     /// `choices` が空なら `None`。空の判断は答えようがないので作らない。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "判断を出すルールのフレーム（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn new(
         player: PlayerId,
         kind: DecisionKind,
@@ -90,11 +104,38 @@ impl PendingDecision {
 /// 1 つ選ぶたびに同じ種類の判断がもう一度来て、`picked` が 1 つ増える。
 /// `picked >= min` なら選択肢に [`Choice::Done`] が入る。
 /// `picked == max` になるか、選べるものが無くなると、判断は自動で終わる。
+///
+/// 復元のときは `min <= max` と `picked <= max` を確かめ、破れていれば拒む。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "UncheckedPicks")]
 pub struct Picks {
     picked: u8,
     min: u8,
     max: u8,
+}
+
+/// 復元の途中の形。
+#[derive(Deserialize)]
+#[serde(rename = "Picks")]
+struct UncheckedPicks {
+    picked: u8,
+    min: u8,
+    max: u8,
+}
+
+impl TryFrom<UncheckedPicks> for Picks {
+    type Error = &'static str;
+
+    fn try_from(raw: UncheckedPicks) -> Result<Self, Self::Error> {
+        let picks = Self::new(raw.min, raw.max).ok_or("選ぶ数の最小が最大より大きい")?;
+        if raw.picked > raw.max {
+            return Err("選んだ数が最大より大きい");
+        }
+        Ok(Self {
+            picked: raw.picked,
+            ..picks
+        })
+    }
 }
 
 impl Picks {
@@ -106,13 +147,6 @@ impl Picks {
     };
 
     /// まだ何も選んでいない、`min` 以上 `max` 以下を選ぶ判断。`min > max` なら `None`。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "1 つずつ選ぶ判断を作るルール（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn new(min: u8, max: u8) -> Option<Self> {
         (min <= max).then_some(Self {
             picked: 0,
@@ -286,10 +320,35 @@ impl fmt::Display for ChoiceError {
 impl std::error::Error for ChoiceError {}
 
 /// 偶然の分岐。呼び出す側が `outcomes` のどれかを与える。
+///
+/// 復元のときは、`outcomes` が空なら拒む。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "UncheckedChanceNode")]
 pub struct ChanceNode {
     kind: ChanceKind,
     outcomes: Vec<ChanceOutcome>,
+}
+
+/// 復元の途中の形。
+#[derive(Deserialize)]
+#[serde(rename = "ChanceNode")]
+struct UncheckedChanceNode {
+    kind: ChanceKind,
+    outcomes: Vec<ChanceOutcome>,
+}
+
+impl TryFrom<UncheckedChanceNode> for ChanceNode {
+    type Error = &'static str;
+
+    fn try_from(raw: UncheckedChanceNode) -> Result<Self, Self::Error> {
+        if raw.outcomes.is_empty() {
+            return Err("偶然の結果が空");
+        }
+        Ok(Self {
+            kind: raw.kind,
+            outcomes: raw.outcomes,
+        })
+    }
 }
 
 impl ChanceNode {
@@ -338,6 +397,8 @@ pub enum Outcome {
 pub enum AbortReason {
     /// 処理のスタックが空になったのに、勝敗が決まっていない。ルールの処理の不具合。
     NoFrame,
+    /// 判断待ちのフレームが、今の盤面で選択肢を作れない。ルールの処理の不具合。
+    NoChoices,
 }
 
 #[cfg(test)]
@@ -389,6 +450,48 @@ mod tests {
     #[test]
     fn min_greater_than_max_is_rejected() {
         assert_eq!(Picks::new(3, 2), None);
+    }
+
+    #[test]
+    fn restoring_broken_picks_fails() {
+        let restore = |value| serde_json::from_value::<Picks>(value);
+        assert!(restore(serde_json::json!({ "picked": 0, "min": 3, "max": 2 })).is_err());
+        assert!(restore(serde_json::json!({ "picked": 3, "min": 0, "max": 2 })).is_err());
+        assert_eq!(
+            restore(serde_json::json!({ "picked": 2, "min": 0, "max": 2 })).unwrap(),
+            Picks::new(0, 2).unwrap().after_pick().after_pick()
+        );
+    }
+
+    #[test]
+    fn restoring_a_decision_without_choices_fails() {
+        let decision = PendingDecision::new(
+            PlayerId::P0,
+            DecisionKind::SetupActive,
+            vec![Choice::Card(CardIdx(0))],
+            Picks::ONE,
+        )
+        .unwrap();
+        let mut value = serde_json::to_value(&decision).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PendingDecision>(value.clone()).unwrap(),
+            decision
+        );
+        value["choices"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<PendingDecision>(value).is_err());
+    }
+
+    #[test]
+    fn restoring_a_chance_node_without_outcomes_fails() {
+        let value = serde_json::json!({ "kind": "Coin", "outcomes": [] });
+        assert!(serde_json::from_value::<ChanceNode>(value).is_err());
+        let value = serde_json::json!({ "kind": "Coin", "outcomes": ["Heads", "Tails"] });
+        assert_eq!(
+            serde_json::from_value::<ChanceNode>(value)
+                .unwrap()
+                .outcomes(),
+            [ChanceOutcome::Heads, ChanceOutcome::Tails]
+        );
     }
 
     #[test]

@@ -21,7 +21,26 @@ pub(crate) enum Frame {
 }
 
 impl Frame {
-    /// このフレームを処理し、次の進み具合を返す。判断を待つときは、自分を [`Waiting`] に入れて返す。
+    /// 今の盤面でこのフレームが出す判断。判断を出さないフレームや、判断が自動で終わるときは `None`。
+    ///
+    /// 判断は保存せず、`step` と `apply` のたびにここで作り直す。選択肢の一覧と `apply` の検証が
+    /// いつも同じ盤面から作られ、復元した状態でも盤面と食い違わない。
+    #[cfg_attr(
+        not(test),
+        expect(
+            unused_variables,
+            reason = "ルールのフレーム（#15 以降）ができるまでは、フレームが無い"
+        )
+    )]
+    fn decision(&self, state: &GameState) -> Option<PendingDecision> {
+        // 参照のままでは、変種の無い本番の Frame を網羅できない。
+        match *self {
+            #[cfg(test)]
+            Frame::Test(ref frame) => frame.decision(state),
+        }
+    }
+
+    /// 判断を出さないときに、このフレームを処理して次の進み具合を返す。
     #[cfg_attr(
         not(test),
         expect(
@@ -52,33 +71,13 @@ impl Frame {
     }
 }
 
-/// 判断待ちと、答えを受け取るフレーム。2 つを組にして、食い違いを作れないようにする。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Waiting {
-    decision: PendingDecision,
-    frame: Frame,
-}
-
-impl Waiting {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "判断を出すルールのフレーム（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
-    pub(crate) fn new(decision: PendingDecision, frame: Frame) -> Self {
-        Self { decision, frame }
-    }
-}
-
 /// 対戦の進み具合。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Progress {
     /// スタックのフレームを処理できる。
     Running,
-    /// 判断を待っている。
-    Waiting(Waiting),
+    /// このフレームの判断を待っている。
+    Waiting(Frame),
     /// 対戦が終わった。
     Finished(Outcome),
 }
@@ -106,13 +105,20 @@ impl GameState {
     pub fn step(&mut self) -> StepResult {
         loop {
             match &self.stack().progress {
-                Progress::Waiting(waiting) => {
-                    return StepResult::Decision(waiting.decision.clone());
+                Progress::Waiting(frame) => {
+                    if let Some(decision) = frame.decision(self) {
+                        return StepResult::Decision(decision);
+                    }
+                    // 判断待ちに入るときと復元のときに確かめているので、ルールの処理の不具合。
+                    let outcome = Outcome::Aborted(AbortReason::NoChoices);
+                    self.stack_mut().progress = Progress::Finished(outcome);
+                    return StepResult::Finished(outcome);
                 }
                 Progress::Finished(outcome) => return StepResult::Finished(*outcome),
                 Progress::Running => {}
             }
             let progress = match self.stack_mut().frames.pop() {
+                Some(frame) if frame.decision(self).is_some() => Progress::Waiting(frame),
                 Some(frame) => frame.run(self),
                 None => Progress::Finished(Outcome::Aborted(AbortReason::NoFrame)),
             };
@@ -130,19 +136,31 @@ impl GameState {
     /// どちらのときも、状態は変えない。
     pub fn apply(&mut self, choice: Choice) -> Result<(), ChoiceError> {
         // 取り出してから確かめ、拒むときは元に戻す。
-        match mem::replace(&mut self.stack_mut().progress, Progress::Running) {
-            Progress::Waiting(waiting) if waiting.decision.offers(choice) => {
-                waiting.frame.answer(self, choice);
-                Ok(())
-            }
-            other @ (Progress::Waiting(_) | Progress::Running | Progress::Finished(_)) => {
-                let error = match other {
-                    Progress::Waiting(_) => ChoiceError::NotOffered(choice),
-                    Progress::Running | Progress::Finished(_) => ChoiceError::NotWaiting,
-                };
+        let frame = match mem::replace(&mut self.stack_mut().progress, Progress::Running) {
+            Progress::Waiting(frame) => frame,
+            other @ (Progress::Running | Progress::Finished(_)) => {
                 self.stack_mut().progress = other;
-                Err(error)
+                return Err(ChoiceError::NotWaiting);
             }
+        };
+        let error = match frame.decision(self) {
+            Some(decision) if decision.offers(choice) => None,
+            Some(_) => Some(ChoiceError::NotOffered(choice)),
+            None => Some(ChoiceError::NotWaiting),
+        };
+        if let Some(error) = error {
+            self.stack_mut().progress = Progress::Waiting(frame);
+            return Err(error);
+        }
+        frame.answer(self, choice);
+        Ok(())
+    }
+
+    /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
+    pub(crate) fn waiting_has_decision(&self) -> bool {
+        match &self.stack().progress {
+            Progress::Waiting(frame) => frame.decision(self).is_some(),
+            Progress::Running | Progress::Finished(_) => true,
         }
     }
 
@@ -198,19 +216,22 @@ mod tests {
     }
 
     impl TestFrame {
-        pub(super) fn run(self, state: &mut GameState) -> Progress {
-            match self {
+        pub(super) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
+            match *self {
                 TestFrame::PickToBench { player, picks } => {
                     let hand = state.zones(player).hand();
                     let remaining = hand.iter().map(|&card| Choice::Card(card)).collect();
-                    let Some(choices) = picks.choices(remaining) else {
-                        return Progress::Running;
-                    };
-                    let decision =
-                        PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
-                            .unwrap();
-                    Progress::Waiting(Waiting::new(decision, Frame::Test(self)))
+                    let choices = picks.choices(remaining)?;
+                    PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
                 }
+                TestFrame::Finish(_) => None,
+            }
+        }
+
+        pub(super) fn run(self, _state: &mut GameState) -> Progress {
+            match self {
+                // 判断が自動で終わった。
+                TestFrame::PickToBench { .. } => Progress::Running,
                 TestFrame::Finish(outcome) => Progress::Finished(outcome),
             }
         }
@@ -496,5 +517,68 @@ mod tests {
         restored.apply(Choice::Card(card)).unwrap();
         assert_eq!(decision(&mut restored), decision(&mut state));
         assert_eq!(restored, state);
+    }
+
+    /// 保存データの中で、プレイヤー 0 の手札の `card` をトラッシュへ移す。
+    fn discard_in_json(value: &mut serde_json::Value, card: CardIdx) {
+        let player = &mut value["players"][0];
+        player["hand"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| *v != serde_json::json!(card.0));
+        player["discard"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(card.0));
+    }
+
+    #[test]
+    fn restored_decision_follows_the_restored_board() {
+        let mut state = waiting_state(0, 2);
+        decision(&mut state);
+        let [a, b, c] = hand(&state)[..] else {
+            panic!("手札が 3 枚ではない");
+        };
+        // 判断は保存せず盤面から作り直すので、盤面だけを書き換えても食い違わない。
+        let mut value = serde_json::to_value(&state).unwrap();
+        discard_in_json(&mut value, b);
+        let mut restored: GameState = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            decision(&mut restored).choices(),
+            [Choice::Card(a), Choice::Card(c), Choice::Done]
+        );
+        assert_eq!(
+            restored.apply(Choice::Card(b)),
+            Err(ChoiceError::NotOffered(Choice::Card(b)))
+        );
+    }
+
+    #[test]
+    fn restoring_a_waiting_state_without_choices_fails() {
+        let mut state = waiting_state(0, 2);
+        decision(&mut state);
+        let mut value = serde_json::to_value(&state).unwrap();
+        for card in hand(&state) {
+            discard_in_json(&mut value, card);
+        }
+        let error = serde_json::from_value::<GameState>(value).unwrap_err();
+        assert!(error.to_string().contains("NoDecision"), "{error}");
+    }
+
+    #[test]
+    fn waiting_without_choices_aborts_instead_of_panicking() {
+        // 復元では拒むので、ルールの処理の不具合でだけ起きる。
+        let mut state = GameState::new([Vec::new(), Vec::new()]).unwrap();
+        state.stack_mut().progress = Progress::Waiting(Frame::Test(TestFrame::PickToBench {
+            player: PlayerId::P0,
+            picks: Picks::new(0, 2).unwrap(),
+        }));
+        let snapshot = state.clone();
+        assert_eq!(state.apply(Choice::Done), Err(ChoiceError::NotWaiting));
+        assert_eq!(state, snapshot);
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Aborted(AbortReason::NoChoices))
+        );
     }
 }

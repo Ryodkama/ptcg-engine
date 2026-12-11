@@ -107,11 +107,16 @@ enum ChoiceError {
 ### 2.4 型の置き場所と対戦の結果
 
 - この章の型は `step` と `apply` が直接使うので `ptcg-engine` に定義し、`ptcg-api` はそれを公開し直します。`ptcg-api` に定義すると、`ptcg-engine` が上の段に依存することになるためです（rust-guidelines.md 1 章）。
-- 判断待ちは、答えを受け取るフレームと組にして状態に持ちます。`step` は判断待ちの間は同じ判断を返し、状態を変えません。
+- 状態には判断待ちのフレームだけを持ち、`PendingDecision` は保存しません。`step` と `apply` のたびに、フレームと盤面から作り直します。復元した状態でも、選択肢がいつも盤面に合います。判断待ちのフレームが選択肢を作れない保存データは、復元のときに拒みます。
+- `step` は判断待ちの間は同じ判断を返し、状態を変えません。
+- `PendingDecision`、`Picks`、`ChanceNode` は、復元のときにも作るときと同じ条件（選択肢が空でない、`min <= max`、`picked <= max`）を確かめます。
 
 ```rust
 enum Outcome { Win(PlayerId), Draw, Aborted(AbortReason) }
-enum AbortReason { NoFrame }   // 勝敗が決まらないまま処理のスタックが空になった（ルールの処理の不具合）
+enum AbortReason {
+    NoFrame,     // 勝敗が決まらないまま処理のスタックが空になった（ルールの処理の不具合）
+    NoChoices,   // 判断待ちのフレームが選択肢を作れない（ルールの処理の不具合）
+}
 ```
 
 勝ちの理由や、上限による打ち切り（design-runtime.md）は、それを作る Issue で足します。

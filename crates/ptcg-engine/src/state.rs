@@ -287,6 +287,7 @@ impl GameState {
     /// - アリーナのどのカードも、ちょうど 1 つの領域にある。
     /// - 領域にある添字は、どれもアリーナを指す。
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
+    /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
     ///
@@ -332,6 +333,10 @@ impl GameState {
                 1 => {}
                 _ => violations.push(InvariantViolation::Duplicated { card, count }),
             }
+        }
+        // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
+        if violations.is_empty() && !self.waiting_has_decision() {
+            violations.push(InvariantViolation::NoDecision);
         }
         if violations.is_empty() {
             Ok(())
@@ -438,6 +443,8 @@ pub enum InvariantViolation {
         /// 枠の数。
         capacity: u8,
     },
+    /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
+    NoDecision,
 }
 
 #[cfg(test)]
