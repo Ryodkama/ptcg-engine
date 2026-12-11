@@ -3,30 +3,50 @@
 # 番号が無ければ、ブランチ名（例: feat/11-seeded-rng）の番号を付ける。
 set -euo pipefail
 
+# shellcheck source=../scripts/commit-subject.sh
+. "$(git rev-parse --show-toplevel)/scripts/commit-subject.sh"
+
 file="$1"
-line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
-subject=""
-[ -n "$line" ] && subject=$(sed -n "${line}p" "$file" | sed 's/[[:space:]]*$//')
+line=$(awk 'NF { print NR; exit }' "$file")
+subject=$(first_line < "$file")
 
+# マージコミットは、形を問わない。マージの途中か、マージコミットを件名を変えずに amend するとき。
+# amend かどうかはフックから分からないので、HEAD がマージで件名が同じなら amend とみなす。
+# その条件に合う普通のコミットはここで通ってしまうが、CI が親の数で見て拒む。
+[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
+if git rev-parse -q --verify HEAD^2 >/dev/null \
+  && [ "$subject" = "$(git log -1 --format=%B HEAD | first_line)" ]; then
+  exit 0
+fi
+
+# -m や -F では # の行が消えずに件名になる。エディタでも、件名はコメントより上に書く。
 case "$subject" in
-  Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
+  '#'*)
+    echo "件名が # で始まっています。件名はコメントの行より上に書いてください（-m や -F では # の行も残ります）。" >&2
+    exit 1
+    ;;
 esac
+subject_is_generated "$subject" && exit 0
+subject_is_autosquash "$subject" && exit 0
 
-if ! printf '%s' "$subject" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+'; then
-  echo "件名は Conventional Commits の形にしてください（例: feat(engine): 乱数を足す）" >&2
-  exit 1
+candidate="$subject"
+if ! subject_has_issue "$subject"; then
+  number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
+  if [ -z "$number" ]; then
+    echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2
+    exit 1
+  fi
+  candidate="$subject (#$number)"
 fi
 
-printf '%s' "$subject" | grep -Eq ' \(#[0-9]+\)$' && exit 0
-
-number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
-if [ -z "$number" ]; then
-  echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2
+if ! subject_is_valid "$candidate"; then
+  echo "件名は <種類>(<範囲>): <説明> (#番号) の形にしてください（例: feat(engine): 乱数を足す (#11)）" >&2
   exit 1
 fi
+[ "$candidate" = "$subject" ] && exit 0
 
 tmp=$(mktemp)
 # 件名は環境変数で渡す。awk -v だと \n などが解釈されて化ける。
-NEW="$subject (#$number)" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
+NEW="$candidate" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
 cat "$tmp" > "$file"
 rm -f "$tmp"
