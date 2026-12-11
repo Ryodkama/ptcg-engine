@@ -29,8 +29,9 @@ jobs:
       - name: Rust の版を確かめる
         shell: bash
         run: |
+          want=$(sed -nE 's/^rust = "(.+)"$/\1/p' mise.toml)
           cargo --version
-          cargo --version | grep -q '^cargo 1\.100\.1 '
+          cargo --version | grep -qF "cargo $want "
       - run: mise run check
 
   commits:

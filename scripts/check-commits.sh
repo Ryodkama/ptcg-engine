@@ -4,18 +4,25 @@
 # 使い方: scripts/check-commits.sh <基準のコミット> <先頭のコミット>
 set -euo pipefail
 
+# shellcheck source=commit-subject.sh
+. "$(dirname "$0")/commit-subject.sh"
+
 base="$1"
 head="$2"
-pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+ \(#[0-9]+\)$'
-status=0
 
+# この決まりより前に共有したコミットには番号が無い。履歴は書き換えないので対象から外す。
+before_rule=43dc223d06ba70d57097f19622ae2cff41ea28e1
+
+log=$(git log --no-merges --format='%h %s' "$base..$head" "^$before_rule")
+status=0
 while IFS= read -r line; do
-  sha="${line%% *}"
+  [ -n "$line" ] || continue
   subject="${line#* }"
-  if ! printf '%s' "$subject" | grep -Eq "$pattern"; then
-    echo "::error::${sha:0:7} の件名が決まりの形ではありません: $subject"
+  subject_is_generated "$subject" && continue
+  if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_FORM$SUBJECT_ISSUE"; then
+    echo "::error::${line%% *} の件名が決まりの形ではありません: $subject"
     status=1
   fi
-done < <(git log --no-merges --format='%H %s' "$base..$head")
+done <<< "$log"
 
 exit "$status"

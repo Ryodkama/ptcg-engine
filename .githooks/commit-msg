@@ -8,16 +8,17 @@ line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
 subject=""
 [ -n "$line" ] && subject=$(sed -n "${line}p" "$file" | sed 's/[[:space:]]*$//')
 
-case "$subject" in
-  Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
-esac
+# shellcheck source=../scripts/commit-subject.sh
+. "$(git rev-parse --show-toplevel)/scripts/commit-subject.sh"
 
-if ! printf '%s' "$subject" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+'; then
+subject_is_generated "$subject" && exit 0
+
+if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_FORM"; then
   echo "件名は Conventional Commits の形にしてください（例: feat(engine): 乱数を足す）" >&2
   exit 1
 fi
 
-printf '%s' "$subject" | grep -Eq ' \(#[0-9]+\)$' && exit 0
+printf '%s' "$subject" | grep -Eq "$SUBJECT_ISSUE" && exit 0
 
 number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
 if [ -z "$number" ]; then
