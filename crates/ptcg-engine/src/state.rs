@@ -6,19 +6,40 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::zones::{Location, MAX_BENCH, PlayerZones, Zone};
 
 /// ゲームの状態。複製（`Clone`）と serde での保存・復元ができる。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// 復元のときは [`GameState::check_invariants`] で確かめ、違反があれば復元のエラーにする。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GameState {
     /// カードの置き場。添字が [`CardIdx`]。
     cards: Vec<CardInstance>,
     /// プレイヤー 0 と 1 の領域。
     players: [PlayerZones; 2],
+}
+
+/// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
+#[derive(Deserialize)]
+struct UncheckedGameState {
+    cards: Vec<CardInstance>,
+    players: [PlayerZones; 2],
+}
+
+impl<'de> Deserialize<'de> for GameState {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let UncheckedGameState { cards, players } = UncheckedGameState::deserialize(deserializer)?;
+        let state = GameState { cards, players };
+        state.check_invariants().map_err(|violations| {
+            D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
+        })?;
+        Ok(state)
+    }
 }
 
 impl GameState {
@@ -132,7 +153,19 @@ impl GameState {
         let Some(&top) = self.zones(player).deck().last() else {
             return Err(ZoneError::EmptyLocation(from));
         };
-        self.move_card(top, from, to)?;
+        if self.card(top).is_none() {
+            return Err(ZoneError::UnknownCard(top));
+        }
+        if from == to {
+            return Err(ZoneError::SameLocation(from));
+        }
+        if !self.zones(to.player).has_room(to.zone) {
+            return Err(ZoneError::LocationFull(to));
+        }
+        // 上で山札が空でないことを確かめたので、取り出すのは top。
+        // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
+        self.zones_mut(player).pop_deck_top();
+        self.zones_mut(to.player).insert(to.zone, top);
         Ok(top)
     }
 
@@ -159,6 +192,7 @@ impl GameState {
 
     /// 不変条件を確かめる。
     ///
+    /// - アリーナのカードの数が、[`CardIdx`] で指せる数（65536 枚）以下。
     /// - アリーナのどのカードも、ちょうど 1 つの領域にある。
     /// - 領域にある添字は、どれもアリーナを指す。
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
@@ -168,6 +202,12 @@ impl GameState {
     /// 破れている条件をすべて、見つけた順に返す。
     pub fn check_invariants(&self) -> Result<(), Vec<InvariantViolation>> {
         let mut violations = Vec::new();
+        let max_cards = usize::from(u16::MAX) + 1;
+        if self.cards.len() > max_cards {
+            violations.push(InvariantViolation::TooManyCards {
+                len: self.cards.len(),
+            });
+        }
         // カードごとに、置かれている場所の数を数える。
         let mut counts = vec![0_u32; self.cards.len()];
         for player in PlayerId::ALL {
@@ -191,8 +231,8 @@ impl GameState {
             }
         }
         for (i, &count) in counts.iter().enumerate() {
-            // counts の長さは cards と同じで、cards の長さは push_card で u16 に収まるようにしている。
-            // 復元した状態で収まらないときは、その添字は領域から指せないので数えなくてよい。
+            // CardIdx で指せない添字のカードは、上で TooManyCards として報告した。
+            // どの領域からも指せないので、1 枚ずつの Missing にはしない。
             let Ok(raw) = u16::try_from(i) else {
                 break;
             };
@@ -273,6 +313,11 @@ impl std::error::Error for ZoneError {}
 /// 不変条件の違反。[`GameState::check_invariants`] が返す。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InvariantViolation {
+    /// アリーナのカードの数が、[`CardIdx`] で指せる数（65536 枚）を超える。
+    TooManyCards {
+        /// アリーナのカードの数。
+        len: usize,
+    },
     /// カードがどの領域にも無い。
     Missing(CardIdx),
     /// カードが 2 つ以上の場所にある（同じ領域に 2 回ある場合を含む）。
@@ -501,25 +546,42 @@ mod tests {
     }
 
     #[test]
-    fn occupied_active_and_full_prizes_are_errors() {
+    fn occupied_active_is_an_error() {
         let mut state = sample_state();
         let p0 = PlayerId::P0;
         let active = loc(p0, Zone::Active);
         state.move_deck_top(p0, active).unwrap();
+        let before = state.clone();
         assert_eq!(
             state.move_deck_top(p0, active),
             Err(ZoneError::LocationFull(active))
         );
+        assert_eq!(state, before);
+    }
 
+    #[test]
+    fn prizes_can_hold_more_than_six_cards() {
+        // 準備で置くサイドは 6 枚だが、効果でサイドにカードを足すことがあるので、上限は無い。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
         let prizes = loc(p0, Zone::Prizes);
-        for _ in 0..6 {
+        for _ in 0..7 {
             state.move_deck_top(p0, prizes).unwrap();
         }
-        assert_eq!(
-            state.move_deck_top(p0, prizes),
-            Err(ZoneError::LocationFull(prizes))
-        );
+        assert_eq!(state.zones(p0).prizes().len(), 7);
         assert_eq!(state.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn drawing_to_the_deck_itself_is_an_error() {
+        let mut state = sample_state();
+        let deck = loc(PlayerId::P0, Zone::Deck);
+        let before = state.clone();
+        assert_eq!(
+            state.move_deck_top(PlayerId::P0, deck),
+            Err(ZoneError::SameLocation(deck))
+        );
+        assert_eq!(state, before);
     }
 
     #[test]
@@ -592,6 +654,19 @@ mod tests {
             }])
         );
 
+        // アリーナのカードが CardIdx で指せる数を超える。
+        // 指せる 65536 枚は山札に置き、指せない 1 枚だけが余る。
+        let mut state = GameState::new([deck(&[]), deck(&[])]).unwrap();
+        let len = usize::from(u16::MAX) + 2;
+        state.cards = vec![CardInstance::new(CardId(1), p0); len];
+        for raw in 0..=u16::MAX {
+            assert!(state.zones_mut(p0).insert(Zone::Deck, CardIdx(raw)));
+        }
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::TooManyCards { len }])
+        );
+
         // ベンチの枠の数が範囲を超える。
         let mut state = sample_state();
         state.zones_mut(p0).set_bench_capacity(9);
@@ -642,6 +717,29 @@ mod tests {
         let restored: GameState = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, state);
         assert_eq!(restored.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn deserializing_a_broken_state_fails() {
+        let state = played_state();
+        let card = state.zones(PlayerId::P0).hand()[0];
+
+        // 手札のカードを、トラッシュにも書き足す（同じカードが 2 か所にある）。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["discard"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(card.0));
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
+        // 手札からカードを消す（どこにも無いカードがある）。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["hand"].as_array_mut().unwrap().clear();
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
+        // 書き換えなければ復元できる。
+        let value = serde_json::to_value(&state).unwrap();
+        assert_eq!(serde_json::from_value::<GameState>(value).unwrap(), state);
     }
 
     #[test]

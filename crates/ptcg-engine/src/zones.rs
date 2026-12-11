@@ -7,11 +7,9 @@
 
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::ids::{CardIdx, PlayerId};
-
-/// サイドの最大の枚数。
-pub const MAX_PRIZES: usize = 6;
 
 /// ベンチの最大の枠の数。スタジアムで増えたとき（8 枠）を含む。
 pub const MAX_BENCH: usize = 8;
@@ -65,16 +63,31 @@ impl Location {
     }
 }
 
+// 山札、手札、トラッシュ、サイドは、インラインの大きさまではヒープを確保しない配列にする
+// （design-runtime.md 4.2）。状態の複製でメモリの確保を減らすためで、超えたときはヒープに移る。
+// CardIdx は 2 バイトなので、インラインの分は 1 人あたり (64 + 16 + 32 + 8) × 2 = 240 バイト。
+// - 山札 64：デッキは 60 枚で、対戦の始めから終わりまで 64 枚に収まることが多い。
+// - 手札 16：初手の 7 枚に、引いたりサーチしたりした分を足しても、多くの場合に収まる。
+// - トラッシュ 32：対戦の後半には超えることがあるが、山札と同じ 64 にすると状態が大きくなりすぎる。
+// - サイド 8：準備で置くのは 6 枚。効果で足されても多くの場合に収まる。
+// smallvec 1 系で const_generics の機能なしに使える大きさから選んだ。
+// 速さを計測して、必要なら見直す。
+type DeckCards = SmallVec<[CardIdx; 64]>;
+type HandCards = SmallVec<[CardIdx; 16]>;
+type DiscardCards = SmallVec<[CardIdx; 32]>;
+type PrizeCards = SmallVec<[CardIdx; 8]>;
+
 /// 1 人のプレイヤーの領域。
 ///
 /// 中身を変えるのは `GameState` の操作だけにし、外からは読むだけにする。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerZones {
     /// 末尾が山札の上。
-    deck: Vec<CardIdx>,
-    hand: Vec<CardIdx>,
-    discard: Vec<CardIdx>,
-    prizes: ArrayVec<CardIdx, MAX_PRIZES>,
+    deck: DeckCards,
+    hand: HandCards,
+    discard: DiscardCards,
+    /// 準備で置くのは 6 枚だが、効果で足されることがあるので上限を設けない。
+    prizes: PrizeCards,
     active: Option<CardIdx>,
     bench: ArrayVec<CardIdx, MAX_BENCH>,
     /// 今のベンチの枠の数。`MAX_BENCH` 以下。
@@ -84,10 +97,10 @@ pub struct PlayerZones {
 impl Default for PlayerZones {
     fn default() -> Self {
         Self {
-            deck: Vec::new(),
-            hand: Vec::new(),
-            discard: Vec::new(),
-            prizes: ArrayVec::new(),
+            deck: SmallVec::new(),
+            hand: SmallVec::new(),
+            discard: SmallVec::new(),
+            prizes: SmallVec::new(),
             active: None,
             bench: ArrayVec::new(),
             bench_capacity: DEFAULT_BENCH_CAPACITY,
@@ -153,8 +166,7 @@ impl PlayerZones {
     /// `zone` にもう 1 枚置けるか。
     pub(crate) fn has_room(&self, zone: Zone) -> bool {
         match zone {
-            Zone::Deck | Zone::Hand | Zone::Discard => true,
-            Zone::Prizes => !self.prizes.is_full(),
+            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => true,
             Zone::Active => self.active.is_none(),
             Zone::Bench => {
                 self.bench.len() < usize::from(self.bench_capacity) && !self.bench.is_full()
@@ -206,11 +218,16 @@ impl PlayerZones {
             Zone::Deck => self.deck.push(card),
             Zone::Hand => self.hand.push(card),
             Zone::Discard => self.discard.push(card),
-            Zone::Prizes => return self.prizes.try_push(card).is_ok(),
+            Zone::Prizes => self.prizes.push(card),
             Zone::Active => self.active = Some(card),
             Zone::Bench => return self.bench.try_push(card).is_ok(),
         }
         true
+    }
+
+    /// 山札の上のカードを取り除いて返す。山札が無ければ `None`。
+    pub(crate) fn pop_deck_top(&mut self) -> Option<CardIdx> {
+        self.deck.pop()
     }
 
     /// ベンチの枠の数を変える。呼ぶ側が範囲（`MAX_BENCH` 以下で、今の枚数以上）を確かめる。
