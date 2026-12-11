@@ -1,10 +1,32 @@
 #!/usr/bin/env bash
-# コミットメッセージが Conventional Commits の形で、件名が (#Issue 番号) で終わるかを確かめる。
-first=$(grep -v '^#' "$1" | sed '/^[[:space:]]*$/d' | head -1)
-case "$first" in
+# コミットの件名を Conventional Commits の形にし、末尾に (#Issue 番号) を必ず入れる。
+# 番号が無ければ、ブランチ名（例: feat/11-seeded-rng）の番号を付ける。
+set -euo pipefail
+
+file="$1"
+line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
+subject=""
+[ -n "$line" ] && subject=$(sed -n "${line}p" "$file" | sed 's/[[:space:]]*$//')
+
+case "$subject" in
   Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
 esac
-if ! printf '%s' "$first" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+ \(#[0-9]+\)$'; then
-  echo "件名は Conventional Commits の形で、末尾に Issue 番号を付けてください（例: feat(engine): 乱数を足す (#11)）" >&2
+
+if ! printf '%s' "$subject" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+'; then
+  echo "件名は Conventional Commits の形にしてください（例: feat(engine): 乱数を足す）" >&2
   exit 1
 fi
+
+printf '%s' "$subject" | grep -Eq ' \(#[0-9]+\)$' && exit 0
+
+number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
+if [ -z "$number" ]; then
+  echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2
+  exit 1
+fi
+
+tmp=$(mktemp)
+# 件名は環境変数で渡す。awk -v だと \n などが解釈されて化ける。
+NEW="$subject (#$number)" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
+cat "$tmp" > "$file"
+rm -f "$tmp"
