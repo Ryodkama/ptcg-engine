@@ -24,6 +24,10 @@ impl CardIdx {
     }
 }
 
+/// バトルポケモンのワザの並び順（0 から）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AttackIndex(pub u8);
+
 /// プレイヤー。対戦は 2 人で行う。
 ///
 /// 先攻・後攻とは別のもので、対戦の始めに決まり、対戦の間は変わらない。
