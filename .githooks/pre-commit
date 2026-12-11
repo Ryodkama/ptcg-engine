@@ -15,5 +15,10 @@ esac
 # Rust のワークスペースができる前は、確かめるものが無い。
 [ -f Cargo.toml ] || exit 0
 
+# mise があれば、mise.toml で固定した版を使う。
+cargo() {
+  if command -v mise >/dev/null 2>&1; then mise exec -- cargo "$@"; else command cargo "$@"; fi
+}
+
 cargo fmt --check || { echo "cargo fmt を実行して、直した内容を git add してください。" >&2; exit 1; }
 cargo clippy --all-targets --locked -- -D warnings
