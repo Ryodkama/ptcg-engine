@@ -64,7 +64,8 @@ for path in "${changed[@]}"; do
   # 消したファイルは、種類の判定にだけ使い、道具には渡さない。
   exists=0
   [ -e "$staged/$path" ] && exists=1
-  [ "$exists" = 1 ] && texts+=("$staged/$path")
+  # typos には書き出した場所からの相対パスで渡す（絶対パスだと target/ の除外に当たる）。
+  [ "$exists" = 1 ] && texts+=("$path")
   case "$path" in
     *.rs | clippy.toml | rust-toolchain.toml) rust=1 ;;
   esac
