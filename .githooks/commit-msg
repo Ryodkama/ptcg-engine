@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# コミットの件名を Conventional Commits の形にし、末尾に (#Issue 番号) を必ず入れる。
-# 番号が無ければ、ブランチ名（例: feat/11-seeded-rng）の番号を付ける。
+# 件名の形を確かめ、Issue 番号が無ければブランチ名から付ける。
 set -euo pipefail
 
 # shellcheck source=../scripts/commit-subject.sh
@@ -10,16 +9,15 @@ file="$1"
 line=$(awk 'NF { print NR; exit }' "$file")
 subject=$(first_line < "$file")
 
-# マージコミットは、形を問わない。マージの途中か、マージコミットを件名を変えずに amend するとき。
-# amend かどうかはフックから分からないので、HEAD がマージで件名が同じなら amend とみなす。
-# その条件に合う普通のコミットはここで通ってしまうが、CI が親の数で見て拒む。
+# マージと、マージコミットの amend は形を問わない。
+# amend はフックから分からないので、HEAD がマージで件名が同じなら amend とみなす（誤って通しても CI が拒む）。
 [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
 if git rev-parse -q --verify HEAD^2 >/dev/null \
   && [ "$subject" = "$(git log -1 --format=%B HEAD | first_line)" ]; then
   exit 0
 fi
 
-# -m や -F では # の行が消えずに件名になる。エディタでも、件名はコメントより上に書く。
+# -m や -F では # の行が残る。
 case "$subject" in
   '#'*)
     echo "件名が # で始まっています。件名はコメントの行より上に書いてください（-m や -F では # の行も残ります）。" >&2
@@ -46,7 +44,7 @@ fi
 [ "$candidate" = "$subject" ] && exit 0
 
 tmp=$(mktemp)
-# 件名は環境変数で渡す。awk -v だと \n などが解釈されて化ける。
+# awk -v だと \n などが解釈されるため環境変数で渡す
 NEW="$candidate" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
 cat "$tmp" > "$file"
 rm -f "$tmp"

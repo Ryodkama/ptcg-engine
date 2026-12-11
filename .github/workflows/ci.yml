@@ -1,5 +1,3 @@
-# 手元と同じ確認（mise run check：静的解析、整形、clippy、テスト）を、Linux と Windows で行う。
-# Rust の版は mise.toml で固定したものを mise で入れる。
 name: CI
 
 on:

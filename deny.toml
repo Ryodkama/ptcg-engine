@@ -1,33 +1,27 @@
-# cargo-deny の設定。依存のクレートを、ライセンス、既知の脆弱性、重複、取得元で確かめる。
-# 実行: mise run lint（または cargo deny check）
 
 [graph]
 all-features = true
 
 [advisories]
-# RustSec の勧告（脆弱性、保守の終了など）があれば失敗にする。
-# 例外を足すときは、理由と見直す時期を書く。
+# 例外には理由と見直す時期を書く。
 ignore = []
 
 [licenses]
-# 個人利用のシミュレータとして、使ってよいライセンス。足すときは PR で理由を書く。
+# 足すときは PR に理由を書く。
 allow = ["Apache-2.0", "BSD-2-Clause", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.9
-# 一覧のうち、今の依存で使われていないものがあっても知らせない。
 unused-allowed-license = "allow"
 
 [licenses.private]
-# このワークスペースのクレートは公開しない（publish = false）ので、ライセンスを問わない。
+# publish = false のクレートは対象外
 ignore = true
 
 [bans]
-# 同じクレートの違う版が入ったら知らせる（ビルドが遅く、大きくなるため）。
 multiple-versions = "warn"
 wildcards = "deny"
-# ワークスペースのクレートどうしの path 依存は、版を書かなくてよい。
+# ワークスペース内の path 依存
 allow-wildcard-paths = true
 
 [sources]
-# crates.io 以外から取らない。
 unknown-registry = "deny"
 unknown-git = "deny"

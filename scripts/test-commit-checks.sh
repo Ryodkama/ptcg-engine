@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# コミットの件名の検査（.githooks/commit-msg と scripts/check-commits.sh）のテスト。
-# 使い捨てのリポジトリを作り、通るべき件名と拒むべき件名を確かめる。
+# 件名の検査（フックと CI）のテスト。使い捨てのリポジトリで動かす。
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,10 +18,9 @@ expect() {
   fi
 }
 
-# 呼ぶ側の GIT_DIR などを外し、使い捨てのリポジトリだけを触るようにする。
+# 呼ぶ側のリポジトリや git の設定に影響されないようにする。
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
-# 手元の global、system の git の設定（署名、フックの場所など）の影響を受けないようにする。
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 cd "$work"
 git init -q -b main .
@@ -33,12 +31,11 @@ cp "$root/scripts/commit-subject.sh" "$root/scripts/check-commits.sh" scripts/
 cp "$root/.githooks/commit-msg" .githooks/
 git commit -q --allow-empty -m "PR の向き先"
 base=$(git rev-parse HEAD)
-# 向き先と決まりの境目の間に、番号の無い共有済みのコミットを置く。
 git commit -q --allow-empty -m "決まりより前のコミット"
 before=$(git rev-parse HEAD)
 git switch -q -c feat/12-example
 
-# フック：件名を書いたファイルを渡して、終了コードと書き換えた件名を見る。
+# フック
 hook() {
   printf '%s\n' "$1" > msg
   bash .githooks/commit-msg msg
@@ -65,11 +62,9 @@ expect ok "revert の件名" hook 'Revert "feat: x (#1)"'
 expect ok "fixup の件名" hook "fixup! feat: x (#1)"
 expect ng "件名が # で始まる（-m で残ったコメント）" hook "$(printf '# memo\n\nfix: y')"
 
-# マージコミットを件名を変えずに amend するときは通す。
 git switch -q -c side
 git commit -q --allow-empty -m "feat: 横 (#12)"
 git switch -q feat/12-example
-# 本物のマージで、フック（MERGE_HEAD の経路）が通すことを確かめる。
 git config core.hooksPath .githooks
 expect ok "本物のマージ" git merge -q --no-ff --no-edit -m "Merge updates" side
 git config --unset core.hooksPath
@@ -77,7 +72,7 @@ expect ok "マージコミットの amend" hook "Merge updates"
 expect ng "マージの上の普通のコミット" hook "Merge updates 2"
 git reset -q --hard HEAD~1
 
-# CI：基準より後のコミットだけを検査する。
+# CI
 export CHECK_COMMITS_BEFORE_RULE="$before"
 check() { bash scripts/check-commits.sh "$base" HEAD; }
 git commit -q --allow-empty -m "feat: 正しい (#12)" -m "本文"
@@ -92,7 +87,7 @@ git commit -q --allow-empty -m "fix: 件名 (#12)
 expect ok "件名の次の行は件名に含めない" check
 expect ng "境目を外すと、番号の無い共有済みのコミットで失敗する" \
   env CHECK_COMMITS_BEFORE_RULE="$base" bash scripts/check-commits.sh "$base" HEAD
-# 引数の長さの上限を避けるため、本文は標準入力で渡す。
+# 引数の長さの上限を避ける
 { printf 'feat: 長い本文 (#12)\n\n'; head -c 200000 /dev/zero | tr '\0' 'a'; echo; } | git commit -q --allow-empty -F -
 expect ok "長い本文でも止まらない" check
 git commit -q --allow-empty -m "Merge branch 'x' into feat/12-example"
