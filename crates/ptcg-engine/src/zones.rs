@@ -1,0 +1,265 @@
+//! プレイヤーごとの領域（山札、手札、トラッシュ、サイド、バトル場、ベンチ）。
+//!
+//! 領域はカードの添字（[`CardIdx`]）だけを持つ。カードを領域の間で動かす操作と、
+//! 「どのカードもちょうど 1 つの領域にある」の検査は `state` が担当する。
+//! スタジアム、ロストゾーン、ポケモンに付いているカード（エネルギー、どうぐ、進化前）は、
+//! 使う Issue で足す。
+
+use arrayvec::ArrayVec;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{CardIdx, PlayerId};
+
+/// サイドの最大の枚数。
+pub const MAX_PRIZES: usize = 6;
+
+/// ベンチの最大の枠の数。スタジアムで増えたとき（8 枠）を含む。
+pub const MAX_BENCH: usize = 8;
+
+/// ベンチの通常の枠の数。
+pub const DEFAULT_BENCH_CAPACITY: u8 = 5;
+
+/// 領域の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Zone {
+    /// 山札。
+    Deck,
+    /// 手札。
+    Hand,
+    /// トラッシュ。
+    Discard,
+    /// サイド。
+    Prizes,
+    /// バトル場。
+    Active,
+    /// ベンチ。
+    Bench,
+}
+
+impl Zone {
+    /// すべての領域の種類。
+    pub const ALL: [Zone; 6] = [
+        Zone::Deck,
+        Zone::Hand,
+        Zone::Discard,
+        Zone::Prizes,
+        Zone::Active,
+        Zone::Bench,
+    ];
+}
+
+/// カードのある場所。どのプレイヤーの、どの領域か。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Location {
+    /// 領域を持つプレイヤー。
+    pub player: PlayerId,
+    /// 領域の種類。
+    pub zone: Zone,
+}
+
+impl Location {
+    /// `player` の `zone`。
+    #[must_use]
+    pub fn new(player: PlayerId, zone: Zone) -> Self {
+        Self { player, zone }
+    }
+}
+
+/// 1 人のプレイヤーの領域。
+///
+/// 中身を変えるのは `GameState` の操作だけにし、外からは読むだけにする。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerZones {
+    /// 末尾が山札の上。
+    deck: Vec<CardIdx>,
+    hand: Vec<CardIdx>,
+    discard: Vec<CardIdx>,
+    prizes: ArrayVec<CardIdx, MAX_PRIZES>,
+    active: Option<CardIdx>,
+    bench: ArrayVec<CardIdx, MAX_BENCH>,
+    /// 今のベンチの枠の数。`MAX_BENCH` 以下。
+    bench_capacity: u8,
+}
+
+impl Default for PlayerZones {
+    fn default() -> Self {
+        Self {
+            deck: Vec::new(),
+            hand: Vec::new(),
+            discard: Vec::new(),
+            prizes: ArrayVec::new(),
+            active: None,
+            bench: ArrayVec::new(),
+            bench_capacity: DEFAULT_BENCH_CAPACITY,
+        }
+    }
+}
+
+impl PlayerZones {
+    /// 山札。先頭が山札の下、末尾が山札の上。
+    #[must_use]
+    pub fn deck(&self) -> &[CardIdx] {
+        &self.deck
+    }
+
+    /// 手札。並びは加えた順。
+    #[must_use]
+    pub fn hand(&self) -> &[CardIdx] {
+        &self.hand
+    }
+
+    /// トラッシュ。並びはトラッシュした順。
+    #[must_use]
+    pub fn discard(&self) -> &[CardIdx] {
+        &self.discard
+    }
+
+    /// サイド。
+    #[must_use]
+    pub fn prizes(&self) -> &[CardIdx] {
+        &self.prizes
+    }
+
+    /// バトル場のポケモン。いなければ `None`。
+    #[must_use]
+    pub fn active(&self) -> Option<CardIdx> {
+        self.active
+    }
+
+    /// ベンチのポケモン。並びは出した順。
+    #[must_use]
+    pub fn bench(&self) -> &[CardIdx] {
+        &self.bench
+    }
+
+    /// 今のベンチの枠の数（通常は 5、スタジアムなどで変わる）。
+    #[must_use]
+    pub fn bench_capacity(&self) -> u8 {
+        self.bench_capacity
+    }
+
+    /// `zone` にあるカード。
+    pub(crate) fn cards(&self, zone: Zone) -> &[CardIdx] {
+        match zone {
+            Zone::Deck => &self.deck,
+            Zone::Hand => &self.hand,
+            Zone::Discard => &self.discard,
+            Zone::Prizes => &self.prizes,
+            Zone::Active => self.active.as_slice(),
+            Zone::Bench => &self.bench,
+        }
+    }
+
+    /// `zone` にもう 1 枚置けるか。
+    pub(crate) fn has_room(&self, zone: Zone) -> bool {
+        match zone {
+            Zone::Deck | Zone::Hand | Zone::Discard => true,
+            Zone::Prizes => !self.prizes.is_full(),
+            Zone::Active => self.active.is_none(),
+            Zone::Bench => {
+                self.bench.len() < usize::from(self.bench_capacity) && !self.bench.is_full()
+            }
+        }
+    }
+
+    /// `zone` から `card` を取り除く。無ければ `false` を返し、何も変えない。
+    pub(crate) fn remove(&mut self, zone: Zone, card: CardIdx) -> bool {
+        if zone == Zone::Active {
+            if self.active == Some(card) {
+                self.active = None;
+                return true;
+            }
+            return false;
+        }
+        let Some(position) = self.cards(zone).iter().position(|&c| c == card) else {
+            return false;
+        };
+        match zone {
+            Zone::Deck => {
+                self.deck.remove(position);
+            }
+            Zone::Hand => {
+                self.hand.remove(position);
+            }
+            Zone::Discard => {
+                self.discard.remove(position);
+            }
+            Zone::Prizes => {
+                self.prizes.remove(position);
+            }
+            Zone::Bench => {
+                self.bench.remove(position);
+            }
+            // 上で扱って戻っている。
+            Zone::Active => {}
+        }
+        true
+    }
+
+    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。
+    /// 置けなければ `false` を返し、何も変えない。
+    pub(crate) fn insert(&mut self, zone: Zone, card: CardIdx) -> bool {
+        if !self.has_room(zone) {
+            return false;
+        }
+        match zone {
+            Zone::Deck => self.deck.push(card),
+            Zone::Hand => self.hand.push(card),
+            Zone::Discard => self.discard.push(card),
+            Zone::Prizes => return self.prizes.try_push(card).is_ok(),
+            Zone::Active => self.active = Some(card),
+            Zone::Bench => return self.bench.try_push(card).is_ok(),
+        }
+        true
+    }
+
+    /// ベンチの枠の数を変える。呼ぶ側が範囲（`MAX_BENCH` 以下で、今の枚数以上）を確かめる。
+    pub(crate) fn set_bench_capacity(&mut self, capacity: u8) {
+        self.bench_capacity = capacity;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bench_has_room_up_to_capacity() {
+        let mut zones = PlayerZones::default();
+        for i in 0..5 {
+            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+        }
+        assert!(!zones.has_room(Zone::Bench));
+        assert!(!zones.insert(Zone::Bench, CardIdx(5)));
+        assert_eq!(zones.bench().len(), 5);
+
+        // スタジアムで 8 枠に増えたとき。
+        zones.set_bench_capacity(8);
+        for i in 5..8 {
+            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+        }
+        assert!(!zones.insert(Zone::Bench, CardIdx(8)));
+    }
+
+    #[test]
+    fn active_holds_one_card() {
+        let mut zones = PlayerZones::default();
+        assert!(zones.insert(Zone::Active, CardIdx(0)));
+        assert!(!zones.insert(Zone::Active, CardIdx(1)));
+        assert_eq!(zones.active(), Some(CardIdx(0)));
+        assert!(!zones.remove(Zone::Active, CardIdx(1)));
+        assert!(zones.remove(Zone::Active, CardIdx(0)));
+        assert_eq!(zones.active(), None);
+    }
+
+    #[test]
+    fn remove_keeps_order_of_others() {
+        let mut zones = PlayerZones::default();
+        for i in 0..4 {
+            assert!(zones.insert(Zone::Hand, CardIdx(i)));
+        }
+        assert!(zones.remove(Zone::Hand, CardIdx(1)));
+        assert_eq!(zones.hand(), &[CardIdx(0), CardIdx(2), CardIdx(3)]);
+        assert!(!zones.remove(Zone::Hand, CardIdx(1)));
+    }
+}
