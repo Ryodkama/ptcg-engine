@@ -3,6 +3,7 @@
 mod card;
 mod decision;
 mod ids;
+mod observe;
 mod rng;
 mod stack;
 mod state;
@@ -14,6 +15,7 @@ pub use decision::{
     NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
 pub use ids::{AttackIndex, CardId, CardIdx, PlayerId};
+pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use state::{GameState, InvariantViolation, ZoneError};
 pub use zones::{DEFAULT_BENCH_CAPACITY, Location, MAX_BENCH, PlayerZones, Zone};

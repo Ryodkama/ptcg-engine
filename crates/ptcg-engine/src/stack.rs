@@ -161,6 +161,14 @@ impl GameState {
         Ok(())
     }
 
+    /// 今の判断待ち。`step` が判断を返したあとだけ `Some` になる。状態は変えない。
+    pub(crate) fn pending_decision(&self) -> Option<PendingDecision> {
+        match &self.stack().progress {
+            Progress::Waiting(frame) => frame.decision(self),
+            Progress::Running | Progress::Finished(_) => None,
+        }
+    }
+
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
     pub(crate) fn waiting_has_decision(&self) -> bool {
         match &self.stack().progress {
@@ -304,6 +312,22 @@ mod tests {
     fn game_state_can_be_shared_across_threads() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<GameState>();
+    }
+
+    #[test]
+    fn only_the_answering_player_observes_the_decision() {
+        // docs/design-decisions.md 7.2：相手の判断は出さない。
+        let mut state = waiting_state(0, 2);
+        assert_eq!(state.observe(PlayerId::P0).decision(), None);
+        let pending = decision(&mut state);
+        assert_eq!(state.observe(PlayerId::P0).decision(), Some(&pending));
+        let theirs = state.observe(PlayerId::P1);
+        assert_eq!(theirs.decision(), None);
+        // 選択肢のカード（プレイヤー 0 の手札）は、相手の観測のどこにも出ない。
+        let json = serde_json::to_value(&theirs).unwrap();
+        assert_eq!(json["decision"], serde_json::Value::Null);
+        assert_eq!(json["players"][0]["hand"]["known"], serde_json::json!([]));
+        assert!(!json.to_string().contains("Card"), "{json}");
     }
 
     #[test]

@@ -1,0 +1,517 @@
+//! プレイヤーごとの観測。そのプレイヤーに見せてよいものだけを並べて、一から組み立てる。
+//!
+//! 状態から見えないものを消す方式は消し漏れが起きるので使わない（docs/design.md 4 章）。
+//! 見えない領域は、枚数と、そのプレイヤーが知っているカードだけで表す
+//! （docs/design-decisions.md 7.2）。観測から探索用の状態を作り直す `determinize` は持たない。
+
+use serde::Serialize;
+
+use crate::decision::PendingDecision;
+use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::state::GameState;
+
+/// 1 人のプレイヤーから見える対戦の様子。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Observation {
+    me: PlayerId,
+    players: [PlayerView; 2],
+    decision: Option<PendingDecision>,
+}
+
+impl Observation {
+    /// 観測するプレイヤー。
+    #[must_use]
+    pub fn me(&self) -> PlayerId {
+        self.me
+    }
+
+    /// `player` の領域の見え方。
+    #[must_use]
+    pub fn player(&self, player: PlayerId) -> &PlayerView {
+        match player {
+            PlayerId::P0 => &self.players[0],
+            PlayerId::P1 => &self.players[1],
+        }
+    }
+
+    /// 自分が答える判断。判断待ちでないときと、相手の判断を待っているときは `None`。
+    #[must_use]
+    pub fn decision(&self) -> Option<&PendingDecision> {
+        self.decision.as_ref()
+    }
+}
+
+/// 1 人のプレイヤーの領域の見え方。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlayerView {
+    active: Option<PokemonView>,
+    bench: Vec<PokemonView>,
+    discard: Vec<CardView>,
+    hand: HiddenZone,
+    deck: HiddenZone,
+    prizes: HiddenZone,
+}
+
+impl PlayerView {
+    /// バトル場のポケモン。
+    #[must_use]
+    pub fn active(&self) -> Option<&PokemonView> {
+        self.active.as_ref()
+    }
+
+    /// ベンチのポケモン。並びは出した順。
+    #[must_use]
+    pub fn bench(&self) -> &[PokemonView] {
+        &self.bench
+    }
+
+    /// トラッシュ。並びはトラッシュした順。
+    #[must_use]
+    pub fn discard(&self) -> &[CardView] {
+        &self.discard
+    }
+
+    /// 手札。自分の手札なら全部が見える。
+    #[must_use]
+    pub fn hand(&self) -> &HiddenZone {
+        &self.hand
+    }
+
+    /// 山札。
+    #[must_use]
+    pub fn deck(&self) -> &HiddenZone {
+        &self.deck
+    }
+
+    /// サイド。
+    #[must_use]
+    pub fn prizes(&self) -> &HiddenZone {
+        &self.prizes
+    }
+}
+
+/// 場のポケモンの見え方。付いているカード、ダメカン、特殊状態は、それを持つ Issue で足す。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PokemonView {
+    card: CardView,
+}
+
+impl PokemonView {
+    /// ポケモンのカード。
+    #[must_use]
+    pub fn card(&self) -> CardView {
+        self.card
+    }
+}
+
+/// 見えないことがある領域（手札、山札、サイド）の見え方。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HiddenZone {
+    count: u32,
+    known: Vec<CardView>,
+}
+
+impl HiddenZone {
+    /// 領域の枚数。
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// 領域のカードのうち、観測するプレイヤーが知っているもの。
+    ///
+    /// 自分の手札は並びのまま全部が入る。ほかは [`CardIdx`] の順に並べる。
+    /// 領域の中の並びは記録していない知識なので、並びから位置を推測させないため。
+    #[must_use]
+    pub fn known(&self) -> &[CardView] {
+        &self.known
+    }
+}
+
+/// 見えている 1 枚のカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CardView {
+    idx: CardIdx,
+    id: CardId,
+}
+
+impl CardView {
+    /// 状態の中のどのカードか。
+    #[must_use]
+    pub fn idx(self) -> CardIdx {
+        self.idx
+    }
+
+    /// どのカードか（公式のカード ID）。
+    #[must_use]
+    pub fn id(self) -> CardId {
+        self.id
+    }
+}
+
+impl GameState {
+    /// `me` から見える対戦の様子を作る。
+    ///
+    /// 知らないカードは、添字も ID も含めない。
+    #[must_use]
+    pub fn observe(&self, me: PlayerId) -> Observation {
+        let decision = self
+            .pending_decision()
+            .filter(|decision| decision.player() == me);
+        Observation {
+            me,
+            players: PlayerId::ALL.map(|owner| self.player_view(me, owner)),
+            decision,
+        }
+    }
+
+    fn player_view(&self, me: PlayerId, owner: PlayerId) -> PlayerView {
+        let zones = self.zones(owner);
+        let pokemon = |card| self.card_view(card).map(|card| PokemonView { card });
+        let hand = if me == owner {
+            // 自分の手札は必ず知っている。
+            HiddenZone {
+                count: zone_count(zones.hand()),
+                known: self.card_views(zones.hand()),
+            }
+        } else {
+            self.hidden_zone(zones.hand(), me)
+        };
+        PlayerView {
+            active: zones.active().and_then(pokemon),
+            bench: zones
+                .bench()
+                .iter()
+                .filter_map(|&card| pokemon(card))
+                .collect(),
+            discard: self.card_views(zones.discard()),
+            hand,
+            deck: self.hidden_zone(zones.deck(), me),
+            prizes: self.hidden_zone(zones.prizes(), me),
+        }
+    }
+
+    /// `cards` のうち `me` が知っているものを、`CardIdx` の順に並べる。
+    fn hidden_zone(&self, cards: &[CardIdx], me: PlayerId) -> HiddenZone {
+        let mut known: Vec<CardIdx> = cards
+            .iter()
+            .copied()
+            .filter(|&card| self.is_known(card, me))
+            .collect();
+        known.sort_unstable();
+        HiddenZone {
+            count: zone_count(cards),
+            known: self.card_views(&known),
+        }
+    }
+
+    fn is_known(&self, card: CardIdx, player: PlayerId) -> bool {
+        self.card(card)
+            .is_some_and(|instance| instance.is_known_by(player))
+    }
+
+    fn card_views(&self, cards: &[CardIdx]) -> Vec<CardView> {
+        cards
+            .iter()
+            .filter_map(|&card| self.card_view(card))
+            .collect()
+    }
+
+    /// 領域の添字はアリーナを指す（不変条件）ので、`None` にはならない。
+    fn card_view(&self, idx: CardIdx) -> Option<CardView> {
+        self.card(idx).map(|card| CardView { idx, id: card.id() })
+    }
+}
+
+/// 領域の枚数はアリーナの枚数（`CardIdx` で指せる 65536 枚）以下なので、`u32` に収まる。
+fn zone_count(cards: &[CardIdx]) -> u32 {
+    u32::try_from(cards.len()).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::rng::GameRng;
+    use crate::zones::{Location, Zone};
+
+    const P0: PlayerId = PlayerId::P0;
+    const P1: PlayerId = PlayerId::P1;
+
+    fn loc(player: PlayerId, zone: Zone) -> Location {
+        Location::new(player, zone)
+    }
+
+    /// 対戦の途中の状態と、プレイヤー 1 の見えない領域のうちプレイヤー 0 が知っているカード。
+    ///
+    /// JSON の中で ID を探せるように、どのカードにも 6 桁の別々の ID を付ける。
+    struct Scenario {
+        state: GameState,
+        /// プレイヤー 1 の手札で、ベンチから戻したカード。
+        returned_to_hand: CardIdx,
+        /// プレイヤー 1 の手札で、プレイヤー 0 に見せたカード。
+        revealed_in_hand: CardIdx,
+        /// プレイヤー 1 の山札で、トラッシュから戻したカード。
+        returned_to_deck: CardIdx,
+    }
+
+    fn scenario() -> Scenario {
+        let deck = |base: u32| (1..=20).map(|i| CardId(base + i)).collect();
+        let mut state = GameState::new([deck(100_000), deck(200_000)]).unwrap();
+        let mut rng = GameRng::from_seed([7; 32]);
+        for player in PlayerId::ALL {
+            state.shuffle_deck(player, &mut rng);
+            for _ in 0..7 {
+                state
+                    .move_deck_top(player, loc(player, Zone::Hand))
+                    .unwrap();
+            }
+            for _ in 0..6 {
+                state
+                    .move_deck_top(player, loc(player, Zone::Prizes))
+                    .unwrap();
+            }
+            for zone in [Zone::Active, Zone::Bench, Zone::Bench, Zone::Discard] {
+                let card = state.zones(player).hand()[0];
+                state
+                    .move_card(card, loc(player, Zone::Hand), loc(player, zone))
+                    .unwrap();
+            }
+        }
+        let returned_to_hand = state.zones(P1).bench()[0];
+        state
+            .move_card(returned_to_hand, loc(P1, Zone::Bench), loc(P1, Zone::Hand))
+            .unwrap();
+        let revealed_in_hand = state.zones(P1).hand()[0];
+        state.reveal(revealed_in_hand, P0).unwrap();
+        let returned_to_deck = state.zones(P1).discard()[0];
+        state
+            .move_card(
+                returned_to_deck,
+                loc(P1, Zone::Discard),
+                loc(P1, Zone::Deck),
+            )
+            .unwrap();
+        // プレイヤー 0 の山札から 1 枚を引き、山札に戻す。持ち主は知っているが、相手は知らない。
+        let drawn = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
+        state
+            .move_card(drawn, loc(P0, Zone::Hand), loc(P0, Zone::Deck))
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        Scenario {
+            state,
+            returned_to_hand,
+            revealed_in_hand,
+            returned_to_deck,
+        }
+    }
+
+    /// JSON の中の、カードを表すすべての `{"idx", "id"}`。
+    fn cards_in_json(value: &serde_json::Value, found: &mut BTreeSet<(u64, u64)>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let (Some(idx), Some(id)) = (map.get("idx"), map.get("id")) {
+                    found.insert((idx.as_u64().unwrap(), id.as_u64().unwrap()));
+                }
+                for child in map.values() {
+                    cards_in_json(child, found);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    cards_in_json(item, found);
+                }
+            }
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::String(_) => {}
+        }
+    }
+
+    fn as_json_pair(state: &GameState, card: CardIdx) -> (u64, u64) {
+        (
+            u64::from(card.0),
+            u64::from(state.card(card).unwrap().id().0),
+        )
+    }
+
+    #[test]
+    fn json_has_no_ids_of_hidden_cards_the_viewer_does_not_know() {
+        // docs/design-decisions.md 7.2：知らないカードは、添字も ID も出さない。
+        let Scenario {
+            state,
+            returned_to_hand,
+            revealed_in_hand,
+            returned_to_deck,
+        } = scenario();
+        for me in PlayerId::ALL {
+            let opponent = me.opponent();
+            let json = serde_json::to_string(&state.observe(me)).unwrap();
+
+            // 見えてよいのは、公開の領域、自分の手札、知っているカードだけ。
+            let mut visible = BTreeSet::new();
+            for player in PlayerId::ALL {
+                let zones = state.zones(player);
+                for zone in [Zone::Active, Zone::Bench, Zone::Discard] {
+                    visible.extend(zones.cards(zone).iter().map(|&c| as_json_pair(&state, c)));
+                }
+            }
+            visible.extend(
+                state
+                    .zones(me)
+                    .hand()
+                    .iter()
+                    .map(|&c| as_json_pair(&state, c)),
+            );
+            // 自分の手札を除く、見えない領域で知っているカード。
+            let known_hidden: Vec<CardIdx> = match me {
+                PlayerId::P0 => vec![
+                    returned_to_hand,
+                    revealed_in_hand,
+                    returned_to_deck,
+                    *state.zones(P0).deck().last().unwrap(),
+                ],
+                PlayerId::P1 => vec![returned_to_deck],
+            };
+            visible.extend(known_hidden.iter().map(|&c| as_json_pair(&state, c)));
+
+            let mut found = BTreeSet::new();
+            cards_in_json(&serde_json::from_str(&json).unwrap(), &mut found);
+            assert_eq!(found, visible, "{me:?} の観測");
+
+            // 相手の手札、山札、サイドの、知らないカードの ID は JSON のどこにも無い。
+            let theirs = state.zones(opponent);
+            let unknown = theirs
+                .hand()
+                .iter()
+                .chain(theirs.deck())
+                .chain(theirs.prizes())
+                .filter(|card| !known_hidden.contains(card));
+            let mut checked = 0;
+            for &card in unknown {
+                let id = state.card(card).unwrap().id().0;
+                assert!(!json.contains(&id.to_string()), "{me:?} の観測に {id}");
+                checked += 1;
+            }
+            // 相手の手札、山札、サイドのうち、知っている分を除いた残りをすべて確かめた。
+            let expected = match me {
+                PlayerId::P0 => 2 + 7 + 6,
+                PlayerId::P1 => 3 + 7 + 6,
+            };
+            assert_eq!(checked, expected);
+            // 自分の山札とサイドも、見ていないカードは出さない。
+            let mine = state.zones(me);
+            for &card in mine.deck().iter().chain(mine.prizes()) {
+                if !known_hidden.contains(&card) {
+                    let id = state.card(card).unwrap().id().0;
+                    assert!(!json.contains(&id.to_string()), "{me:?} の観測に {id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_zones_show_counts_and_known_cards() {
+        let Scenario {
+            state,
+            returned_to_hand,
+            revealed_in_hand,
+            returned_to_deck,
+        } = scenario();
+        let view = |card| CardView {
+            idx: card,
+            id: state.card(card).unwrap().id(),
+        };
+        let observation = state.observe(P0);
+        assert_eq!(observation.me(), P0);
+
+        // 自分の手札は、並びのまま全部が見える。
+        let mine = observation.player(P0);
+        let hand: Vec<CardView> = state.zones(P0).hand().iter().map(|&c| view(c)).collect();
+        assert_eq!(mine.hand().known(), hand);
+        assert_eq!(mine.hand().count(), 3);
+        assert_eq!(mine.prizes().count(), 6);
+        assert_eq!(mine.prizes().known(), []);
+
+        // 相手の見えない領域は、枚数と知っているカードだけ。
+        let theirs = observation.player(P1);
+        assert_eq!(theirs.hand().count(), 4);
+        let mut known_hand = vec![view(returned_to_hand), view(revealed_in_hand)];
+        known_hand.sort_unstable_by_key(|card| card.idx());
+        assert_eq!(theirs.hand().known(), known_hand);
+        assert_eq!(theirs.deck().count(), 8);
+        assert_eq!(theirs.deck().known(), [view(returned_to_deck)]);
+        assert_eq!(theirs.prizes().count(), 6);
+        assert_eq!(theirs.prizes().known(), []);
+
+        // 公開の領域は全部が見える。
+        let zones = state.zones(P1);
+        assert_eq!(
+            theirs.active().map(PokemonView::card),
+            zones.active().map(view)
+        );
+        let bench: Vec<CardView> = theirs.bench().iter().map(PokemonView::card).collect();
+        assert_eq!(
+            bench,
+            zones.bench().iter().map(|&c| view(c)).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            theirs.discard(),
+            zones.discard().iter().map(|&c| view(c)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn known_cards_are_listed_in_index_order_not_zone_order() {
+        // 山札の中の位置は記録しない知識なので、並びから位置を推測させない。
+        let mut state = GameState::new([Vec::new(), (1..=4).map(CardId).collect()]).unwrap();
+        for _ in 0..2 {
+            state.move_deck_top(P1, loc(P1, Zone::Discard)).unwrap();
+        }
+        // 添字の大きい方から山札に戻し、山札の並びと添字の順を逆にする。
+        let mut discard = state.zones(P1).discard().to_vec();
+        discard.sort_unstable();
+        for &card in discard.iter().rev() {
+            state
+                .move_card(card, loc(P1, Zone::Discard), loc(P1, Zone::Deck))
+                .unwrap();
+        }
+        let deck = state.zones(P1).deck();
+        assert_eq!(deck[deck.len() - 2..], [discard[1], discard[0]]);
+
+        let observation = state.observe(P0);
+        let known: Vec<CardIdx> = observation
+            .player(P1)
+            .deck()
+            .known()
+            .iter()
+            .map(|card| card.idx())
+            .collect();
+        assert_eq!(known, discard);
+    }
+
+    #[test]
+    fn shuffling_hides_returned_cards_from_the_opponent() {
+        let Scenario {
+            mut state,
+            returned_to_deck,
+            ..
+        } = scenario();
+        let known = |state: &GameState| state.observe(P0).player(P1).deck().known().to_vec();
+        assert_eq!(known(&state).len(), 1);
+        state.shuffle_deck(P1, &mut GameRng::from_seed([1; 32]));
+        assert_eq!(known(&state), []);
+        // 持ち主は、山札に戻したカードがそこにあると知ったまま。
+        let own: Vec<CardIdx> = state
+            .observe(P1)
+            .player(P1)
+            .deck()
+            .known()
+            .iter()
+            .map(|card| card.idx())
+            .collect();
+        assert_eq!(own, [returned_to_deck]);
+    }
+}
