@@ -84,7 +84,8 @@ type PrizeCards = SmallVec<[CardIdx; 8]>;
 ///
 /// 復元のときは、領域だけで判定できる条件（ベンチの枠の数が [`MAX_BENCH`] 以下で、
 /// ベンチの枚数が枠の数以下）を確かめ、違反があれば復元のエラーにする。
-/// アリーナとの整合は `GameState` の復元で確かめる。
+/// アリーナとの整合は `GameState` の復元で確かめる（`GameState` の復元では、
+/// 領域の条件もそこでまとめて確かめる）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlayerZones {
     /// 末尾が山札の上。
@@ -101,9 +102,12 @@ pub struct PlayerZones {
 
 /// 復元の途中の形。`PlayerZones` と同じフィールドを持ち、条件を確かめる前の値を受け取る。
 /// 名前を `PlayerZones` にそろえ、保存と復元で同じ構造体の名前にする。
+///
+/// `GameState` の復元はこの形で読み、領域の条件をアリーナとの整合と合わせて
+/// `GameState::check_invariants` で 1 回だけ確かめる。
 #[derive(Deserialize)]
 #[serde(rename = "PlayerZones")]
-struct UncheckedPlayerZones {
+pub(crate) struct UncheckedPlayerZones {
     deck: DeckCards,
     hand: HandCards,
     discard: DiscardCards,
@@ -113,9 +117,10 @@ struct UncheckedPlayerZones {
     bench_capacity: u8,
 }
 
-impl<'de> Deserialize<'de> for PlayerZones {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let UncheckedPlayerZones {
+impl UncheckedPlayerZones {
+    /// 条件を確かめずに `PlayerZones` にする。呼ぶ側が、そのあとで条件を確かめる。
+    pub(crate) fn into_zones_unchecked(self) -> PlayerZones {
+        let Self {
             deck,
             hand,
             discard,
@@ -123,7 +128,23 @@ impl<'de> Deserialize<'de> for PlayerZones {
             active,
             bench,
             bench_capacity,
-        } = UncheckedPlayerZones::deserialize(deserializer)?;
+        } = self;
+        PlayerZones {
+            deck,
+            hand,
+            discard,
+            prizes,
+            active,
+            bench,
+            bench_capacity,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PlayerZones {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let zones = UncheckedPlayerZones::deserialize(deserializer)?.into_zones_unchecked();
+        let bench_capacity = zones.bench_capacity;
         if usize::from(bench_capacity) > MAX_BENCH {
             return Err(D::Error::custom(format!(
                 "ベンチの枠の数 {bench_capacity} は {MAX_BENCH} を超える"
@@ -131,13 +152,9 @@ impl<'de> Deserialize<'de> for PlayerZones {
         }
         // 同じプレイヤーの領域の中で、同じカードが 2 回以上あってはならない。
         // 両プレイヤーにまたがる重複とアリーナとの整合は、GameState の復元で確かめる。
-        let mut all: Vec<CardIdx> = deck
+        let mut all: Vec<CardIdx> = Zone::ALL
             .iter()
-            .chain(&hand)
-            .chain(&discard)
-            .chain(&prizes)
-            .chain(active.as_slice())
-            .chain(&bench)
+            .flat_map(|&zone| zones.cards(zone))
             .copied()
             .collect();
         all.sort_unstable();
@@ -147,21 +164,13 @@ impl<'de> Deserialize<'de> for PlayerZones {
                 pair.first()
             )));
         }
-        if bench.len() > usize::from(bench_capacity) {
+        if zones.bench.len() > usize::from(bench_capacity) {
             return Err(D::Error::custom(format!(
                 "ベンチの {} 枚が枠の数 {bench_capacity} を超える",
-                bench.len()
+                zones.bench.len()
             )));
         }
-        Ok(Self {
-            deck,
-            hand,
-            discard,
-            prizes,
-            active,
-            bench,
-            bench_capacity,
-        })
+        Ok(zones)
     }
 }
 

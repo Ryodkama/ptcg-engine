@@ -6,12 +6,15 @@
 
 use std::fmt;
 
-use serde::de::Error as _;
+use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
-use crate::zones::{Location, MAX_BENCH, PlayerZones, Zone};
+use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
+
+/// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
+const MAX_CARDS: usize = 1 << u16::BITS;
 
 /// ゲームの状態。複製（`Clone`）と serde での保存・復元ができる。
 ///
@@ -26,17 +29,58 @@ pub struct GameState {
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
 /// 名前を `GameState` にそろえ、保存と復元で同じ構造体の名前にする。
+///
+/// 領域は条件を確かめずに読み、重複やベンチの枠などは、復元の最後の
+/// [`GameState::check_invariants`] でまとめて 1 回だけ確かめる。
 #[derive(Deserialize)]
 #[serde(rename = "GameState")]
 struct UncheckedGameState {
+    #[serde(deserialize_with = "deserialize_bounded_cards")]
     cards: Vec<CardInstance>,
-    players: [PlayerZones; 2],
+    players: [UncheckedPlayerZones; 2],
+}
+
+/// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
+///
+/// 壊れた保存データで巨大な列を最後まで読み込み、メモリを使い切らないようにする。
+fn deserialize_bounded_cards<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<CardInstance>, D::Error> {
+    deserializer.deserialize_seq(BoundedCardsVisitor)
+}
+
+struct BoundedCardsVisitor;
+
+impl<'de> Visitor<'de> for BoundedCardsVisitor {
+    type Value = Vec<CardInstance>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{MAX_CARDS} 枚以下のカードの列")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        // 長さの申告は信用できないので、確保は上限までにとどめる。
+        let mut cards = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(MAX_CARDS));
+        while let Some(card) = seq.next_element()? {
+            if cards.len() == MAX_CARDS {
+                return Err(A::Error::invalid_length(MAX_CARDS + 1, &self));
+            }
+            cards.push(card);
+        }
+        Ok(cards)
+    }
 }
 
 impl<'de> Deserialize<'de> for GameState {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let UncheckedGameState { cards, players } = UncheckedGameState::deserialize(deserializer)?;
-        let state = GameState { cards, players };
+        let UncheckedGameState {
+            cards,
+            players: [p0, p1],
+        } = UncheckedGameState::deserialize(deserializer)?;
+        let state = GameState {
+            cards,
+            players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
+        };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
         })?;
@@ -233,8 +277,7 @@ impl GameState {
     /// 破れている条件をすべて、見つけた順に返す。
     pub fn check_invariants(&self) -> Result<(), Vec<InvariantViolation>> {
         let mut violations = Vec::new();
-        let max_cards = usize::from(u16::MAX) + 1;
-        if self.cards.len() > max_cards {
+        if self.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.cards.len(),
             });
@@ -768,6 +811,24 @@ mod tests {
         value["players"][0]["hand"].as_array_mut().unwrap().clear();
         assert!(serde_json::from_value::<GameState>(value).is_err());
 
+        // 同じ領域に同じカードが 2 回ある。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["hand"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(card.0));
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
+        // ベンチの枠の数が MAX_BENCH を超える。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["bench_capacity"] = serde_json::json!(9);
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
+        // ベンチの枚数（1 枚）が枠の数を超える。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["bench_capacity"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
         // 書き換えなければ復元できる。
         let value = serde_json::to_value(&state).unwrap();
         assert_eq!(serde_json::from_value::<GameState>(value).unwrap(), state);
@@ -789,5 +850,68 @@ mod tests {
             .unwrap()
             .push(serde_json::json!(0));
         assert!(serde_json::from_value::<GameState>(value).is_err());
+    }
+
+    #[test]
+    fn deserializing_too_many_cards_fails() {
+        // 上限ちょうどの 65536 枚に 1 枚足す。領域が空なので、上限が無ければ
+        // Missing の違反になるが、その前にカードの列を読む段階でエラーになる。
+        let cards = vec![CardInstance::new(CardId(1), PlayerId::P0); MAX_CARDS + 1];
+        let empty = PlayerZones::default();
+        let value = serde_json::json!({ "cards": cards, "players": [empty, empty] });
+        let error = serde_json::from_value::<GameState>(value).unwrap_err();
+        assert!(error.to_string().contains("invalid length"), "{error}");
+    }
+
+    /// `{"cards":[` のあとに、カードを 1 枚ずつ求められた分だけ出す読み込み元。
+    /// `limit` 枚出したら列を閉じる（上限の検査が無くても終わるように）。
+    struct CountingCards {
+        chunk: Vec<u8>,
+        pos: usize,
+        produced: usize,
+        limit: usize,
+        /// 最後の `}` まで渡したカードの数。serde_json は列を閉じるときに次の 1 バイトを
+        /// 先読みするので、渡し始めたカードではなく、渡し終えたカードを数える。
+        completed: usize,
+    }
+
+    impl std::io::Read for CountingCards {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos == self.chunk.len() {
+                self.chunk = if self.produced == self.limit {
+                    // 一度だけ閉じ、そのあとは終わり（0 バイト）を返す。
+                    self.produced += 1;
+                    b"]}".to_vec()
+                } else if self.produced > self.limit {
+                    return Ok(0);
+                } else {
+                    self.produced += 1;
+                    br#"{"id":1,"owner":"P0"},"#.to_vec()
+                };
+                self.pos = 0;
+            }
+            let rest = &self.chunk[self.pos..];
+            let n = rest.len().min(buf.len());
+            buf[..n].copy_from_slice(&rest[..n]);
+            // カード 1 枚の中の `}` は、末尾の 1 つだけ。
+            self.completed += rest[..n].iter().filter(|&&b| b == b'}').count();
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn deserializing_too_many_cards_stops_at_the_first_extra_card() {
+        let mut reader = CountingCards {
+            chunk: br#"{"cards":["#.to_vec(),
+            pos: 0,
+            produced: 0,
+            limit: MAX_CARDS * 2,
+            completed: 0,
+        };
+        let result = serde_json::from_reader::<_, GameState>(&mut reader);
+        assert!(result.is_err());
+        // 上限 + 1 枚目を読んだところで止まり、その先のカードは読まない。
+        assert_eq!(reader.completed, MAX_CARDS + 1);
     }
 }
