@@ -117,11 +117,16 @@ impl GameState {
                 Progress::Finished(outcome) => return StepResult::Finished(*outcome),
                 Progress::Running => {}
             }
-            let progress = match self.stack_mut().frames.pop() {
-                Some(frame) if frame.decision(self).is_some() => Progress::Waiting(frame),
-                Some(frame) => frame.run(self),
-                None => Progress::Finished(Outcome::Aborted(AbortReason::NoFrame)),
+            let Some(frame) = self.stack_mut().frames.pop() else {
+                self.stack_mut().progress =
+                    Progress::Finished(Outcome::Aborted(AbortReason::NoFrame));
+                continue;
             };
+            if let Some(decision) = frame.decision(self) {
+                self.stack_mut().progress = Progress::Waiting(frame);
+                return StepResult::Decision(decision);
+            }
+            let progress = frame.run(self);
             self.stack_mut().progress = progress;
         }
     }

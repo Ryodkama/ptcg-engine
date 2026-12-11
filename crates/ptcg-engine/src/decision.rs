@@ -321,7 +321,7 @@ impl std::error::Error for ChoiceError {}
 
 /// 偶然の分岐。呼び出す側が `outcomes` のどれかを与える。
 ///
-/// 復元のときは、`outcomes` が空なら拒む。
+/// 復元のときは、`outcomes` が `kind` と合わなければ拒む（コインなら表と裏がちょうど 1 つずつ）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "UncheckedChanceNode")]
 pub struct ChanceNode {
@@ -341,8 +341,16 @@ impl TryFrom<UncheckedChanceNode> for ChanceNode {
     type Error = &'static str;
 
     fn try_from(raw: UncheckedChanceNode) -> Result<Self, Self::Error> {
-        if raw.outcomes.is_empty() {
-            return Err("偶然の結果が空");
+        let count = |face| raw.outcomes.iter().filter(|&&o| o == face).count();
+        let valid = match raw.kind {
+            ChanceKind::Coin => {
+                raw.outcomes.len() == 2
+                    && count(ChanceOutcome::Heads) == 1
+                    && count(ChanceOutcome::Tails) == 1
+            }
+        };
+        if !valid {
+            return Err("偶然の種類と結果が合わない");
         }
         Ok(Self {
             kind: raw.kind,
@@ -482,9 +490,16 @@ mod tests {
     }
 
     #[test]
-    fn restoring_a_chance_node_without_outcomes_fails() {
-        let value = serde_json::json!({ "kind": "Coin", "outcomes": [] });
-        assert!(serde_json::from_value::<ChanceNode>(value).is_err());
+    fn restoring_a_coin_without_exactly_heads_and_tails_fails() {
+        for outcomes in [
+            serde_json::json!([]),
+            serde_json::json!(["Heads"]),
+            serde_json::json!(["Heads", "Heads"]),
+            serde_json::json!(["Heads", "Tails", "Tails"]),
+        ] {
+            let value = serde_json::json!({ "kind": "Coin", "outcomes": outcomes });
+            assert!(serde_json::from_value::<ChanceNode>(value).is_err());
+        }
         let value = serde_json::json!({ "kind": "Coin", "outcomes": ["Heads", "Tails"] });
         assert_eq!(
             serde_json::from_value::<ChanceNode>(value)
