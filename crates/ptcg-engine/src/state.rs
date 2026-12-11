@@ -1,6 +1,6 @@
 //! ゲームの状態。カードの置き場（アリーナ）と、両プレイヤーの領域を持つ。
 //!
-//! 担当するのは、カードを領域の間で動かす操作と、
+//! 担当するのは、カードを領域の間で動かす操作と、それに伴う各プレイヤーの知識の更新、
 //! 「どのカードもちょうど 1 つの領域にある」の検査まで。
 //! 処理のスタックは持つが、その進め方は `stack` が担当する。
 //! ルール（いつ、何を動かせるか）と乱数は持たない。
@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::rng::GameRng;
 use crate::stack::Stack;
 use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
@@ -206,6 +207,7 @@ impl GameState {
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         self.zones_mut(from.player).remove(from.zone, card);
         self.zones_mut(to.player).insert(to.zone, card);
+        self.learn_on_enter(card, to);
         Ok(())
     }
 
@@ -246,7 +248,79 @@ impl GameState {
         // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
         self.zones_mut(player).pop_deck_top();
         self.zones_mut(to.player).insert(to.zone, top);
+        self.learn_on_enter(top, to);
         Ok(top)
+    }
+
+    /// `card` が `to` に置かれたときの知識の変化（docs/design-decisions.md 7.1）。
+    ///
+    /// 山札とサイドへ移るときは変えない。見ていた側は、そのカードがそこにあると知っているため。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    fn learn_on_enter(&mut self, card: CardIdx, to: Location) {
+        let Some(instance) = self.cards.get_mut(card.as_usize()) else {
+            return;
+        };
+        if to.zone.is_public() {
+            for player in PlayerId::ALL {
+                instance.set_known(player, true);
+            }
+        } else if to.zone == Zone::Hand {
+            instance.set_known(to.player, true);
+        }
+    }
+
+    /// `player` の山札を切る。
+    ///
+    /// 持ち主以外は、山札のどのカードについても知らない状態になる。持ち主の知識は変えない。
+    /// 持ち主が知っているのは手札などで見ていたカードで、位置は記録しないので切っても正しいまま
+    /// （docs/design-decisions.md 7.1）。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "山札を切るルール（#15 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn shuffle_deck(&mut self, player: PlayerId, rng: &mut GameRng) {
+        rng.shuffle(self.zones_mut(player).deck_mut());
+        let Self { cards, players, .. } = self;
+        let deck = match player {
+            PlayerId::P0 => players[0].deck(),
+            PlayerId::P1 => players[1].deck(),
+        };
+        for &card in deck {
+            if let Some(instance) = cards.get_mut(card.as_usize()) {
+                instance.set_known(player.opponent(), false);
+            }
+        }
+    }
+
+    /// `card` を `viewer` に見せる（「相手に見せる」効果、山札を見る効果）。
+    /// 見せたあと、`viewer` はそのカードが今の領域にあると知っている。
+    ///
+    /// # Errors
+    ///
+    /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "カードを見せる効果（M2 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn reveal(&mut self, card: CardIdx, viewer: PlayerId) -> Result<(), ZoneError> {
+        let instance = self
+            .cards
+            .get_mut(card.as_usize())
+            .ok_or(ZoneError::UnknownCard(card))?;
+        instance.set_known(viewer, true);
+        Ok(())
     }
 
     /// `player` のベンチの枠の数を変える（スタジアムが出たときや、なくなったとき）。
@@ -450,6 +524,7 @@ pub enum InvariantViolation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rng::GameRng;
 
     fn deck(ids: &[u32]) -> Vec<CardId> {
         ids.iter().copied().map(CardId).collect()
@@ -776,6 +851,96 @@ mod tests {
         );
     }
 
+    /// `card` を知っているプレイヤー。
+    fn knowers(state: &GameState, card: CardIdx) -> Vec<PlayerId> {
+        let instance = state.card(card).unwrap();
+        PlayerId::ALL
+            .into_iter()
+            .filter(|&player| instance.is_known_by(player))
+            .collect()
+    }
+
+    #[test]
+    fn knowledge_follows_where_cards_go() {
+        // docs/design-decisions.md 7.1 の表。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let top = *state.zones(p0).deck().last().unwrap();
+        assert_eq!(knowers(&state, top), []);
+
+        // 自分の手札に入ると、持ち主だけが知る。
+        let drawn = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        assert_eq!(knowers(&state, drawn), [p0]);
+
+        // 山札に戻しても、持ち主は知ったまま。
+        state
+            .move_card(drawn, loc(p0, Zone::Hand), loc(p0, Zone::Deck))
+            .unwrap();
+        assert_eq!(knowers(&state, drawn), [p0]);
+
+        // 公開の領域に置かれると、両者が知る。
+        for zone in [Zone::Active, Zone::Bench, Zone::Discard] {
+            let card = state.move_deck_top(p0, loc(p0, zone)).unwrap();
+            assert_eq!(knowers(&state, card), [p0, p1], "{zone:?}");
+        }
+
+        // 公開のまま手札に戻ると、相手も知ったまま。
+        let bench = state.zones(p0).bench()[0];
+        state
+            .move_card(bench, loc(p0, Zone::Bench), loc(p0, Zone::Hand))
+            .unwrap();
+        assert_eq!(knowers(&state, bench), [p0, p1]);
+
+        // 準備のサイドは、だれも知らない。
+        let prize = state.move_deck_top(p0, loc(p0, Zone::Prizes)).unwrap();
+        assert_eq!(knowers(&state, prize), []);
+
+        // 見せると、見せられた側も知る。
+        let hand = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        state.reveal(hand, p1).unwrap();
+        assert_eq!(knowers(&state, hand), [p0, p1]);
+        assert_eq!(
+            state.reveal(CardIdx(999), p1),
+            Err(ZoneError::UnknownCard(CardIdx(999)))
+        );
+    }
+
+    #[test]
+    fn shuffling_clears_only_the_opponents_knowledge_of_the_deck() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let mut returned = Vec::new();
+        for _ in 0..3 {
+            returned.push(state.move_deck_top(p0, loc(p0, Zone::Discard)).unwrap());
+        }
+        let in_hand = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        state.reveal(in_hand, p1).unwrap();
+        for &card in &returned {
+            state
+                .move_card(card, loc(p0, Zone::Discard), loc(p0, Zone::Deck))
+                .unwrap();
+        }
+        let before: Vec<CardIdx> = state.zones(p0).deck().to_vec();
+
+        state.shuffle_deck(p0, &mut GameRng::from_seed([3; 32]));
+
+        let mut after = state.zones(p0).deck().to_vec();
+        assert_ne!(after, before, "このシードでは並びが変わる");
+        after.sort_unstable();
+        let mut sorted = before;
+        sorted.sort_unstable();
+        assert_eq!(after, sorted);
+        for &card in &returned {
+            assert_eq!(knowers(&state, card), [p0]);
+        }
+        // 山札の外のカードの知識は変えない。
+        assert_eq!(knowers(&state, in_hand), [p0, p1]);
+        // 相手の山札は切っていないので、そのまま。
+        assert_eq!(state.zones(p1).deck(), sample_state().zones(p1).deck());
+    }
+
     /// 領域をひととおり使った状態。
     fn played_state() -> GameState {
         let mut state = sample_state();
@@ -909,7 +1074,7 @@ mod tests {
                     return Ok(0);
                 } else {
                     self.produced += 1;
-                    br#"{"id":1,"owner":"P0"},"#.to_vec()
+                    br#"{"id":1,"owner":"P0","known":[false,false]},"#.to_vec()
                 };
                 self.pos = 0;
             }

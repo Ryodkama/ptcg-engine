@@ -45,6 +45,15 @@ impl Zone {
         Zone::Active,
         Zone::Bench,
     ];
+
+    /// 置かれたカードを両者が見られる領域か（バトル場、ベンチ、トラッシュ）。
+    #[must_use]
+    pub fn is_public(self) -> bool {
+        match self {
+            Zone::Active | Zone::Bench | Zone::Discard => true,
+            Zone::Deck | Zone::Hand | Zone::Prizes => false,
+        }
+    }
 }
 
 /// カードのある場所。どのプレイヤーの、どの領域か。
@@ -310,6 +319,18 @@ impl PlayerZones {
             Zone::Bench => return self.bench.try_push(card).is_ok(),
         }
         true
+    }
+
+    /// 山札を切り混ぜるための、並びを書き換えられる山札。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "山札を切るルール（#15 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn deck_mut(&mut self) -> &mut [CardIdx] {
+        &mut self.deck
     }
 
     /// 山札の上のカードを取り除いて返す。山札が無ければ `None`。
