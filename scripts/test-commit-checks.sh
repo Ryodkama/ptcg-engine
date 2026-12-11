@@ -69,10 +69,14 @@ git commit -q --allow-empty -m "fix: 件名 (#12)
 expect ok "件名の次の行は件名に含めない" check
 expect ng "境目を外すと、番号の無い共有済みのコミットで失敗する" \
   env CHECK_COMMITS_BEFORE_RULE="$base" bash scripts/check-commits.sh "$base" HEAD
-git commit -q --allow-empty -m "feat: 長い本文 (#12)" -m "$(head -c 200000 /dev/zero | tr '\0' 'a')"
+# 引数の長さの上限を避けるため、本文は標準入力で渡す。
+{ printf 'feat: 長い本文 (#12)\n\n'; head -c 200000 /dev/zero | tr '\0' 'a'; echo; } | git commit -q --allow-empty -F -
 expect ok "長い本文でも止まらない" check
 git commit -q --allow-empty -m "Merge branch 'x' into feat/12-example"
 expect ng "1 つの親のコミットは、マージの件名でも検査する" check
+git reset -q --hard HEAD~1
+git commit -q --allow-empty --cleanup=verbatim -m "# 作業メモ" -m "fix: 修正 (#12)"
+expect ng "保存された件名が # で始まる" check
 git reset -q --hard HEAD~1
 git commit -q --allow-empty -m "Merged settings"
 expect ng "形の違う件名" check

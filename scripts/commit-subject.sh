@@ -10,10 +10,12 @@ subject_is_valid() {
     '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\((engine|cards|api|ffi|py|cli|carddata|diff)\))?!?: [^[:space:]].* \(#[0-9]+\)$'
 }
 
-# 件名はメッセージの最初の行（空行とコメントの行を除く）。フックと CI で同じ取り出し方にする。
+# 件名は、メッセージの最初の空でない行（末尾の空白を除く）。フックと CI で同じ取り出し方にする。
+# コメントの行（# で始まる行）は、git が保存の前に取り除く。フックは取り除く前の内容を読むので、
+# 呼ぶ前に自分で除く。CI は保存された内容を読むので、除かない。
 # 入力は最後まで読む（途中で閉じると、書き込む側の git が SIGPIPE で失敗する）。
 first_line() {
-  awk '!done && !/^#/ && NF { sub(/[[:space:]]+$/, ""); print; done = 1 }'
+  awk '!done && NF { sub(/[[:space:]]+$/, ""); print; done = 1 }'
 }
 
 # git が自動で作る、マージの件名か。フックだけが使う（amend したマージコミットには MERGE_HEAD が無い）。
