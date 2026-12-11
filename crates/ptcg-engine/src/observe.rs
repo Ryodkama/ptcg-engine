@@ -570,4 +570,72 @@ mod tests {
             Some(CardId(200_001))
         );
     }
+
+    /// プレイヤー 0 の山札に、プレイヤー 1 が知っているカード A がある状態。
+    /// `a_on_top` なら A が山札の上、そうでなければ上は相手の知らないカード。
+    /// 返すのは状態と A。
+    fn deck_with_known_card(a_on_top: bool) -> (GameState, CardIdx) {
+        let deck = (1..=5).map(|i| CardId(100_000 + i)).collect();
+        let mut state = GameState::new([deck, Vec::new()], [0; 32]).unwrap();
+        let a = state.move_deck_top(P0, loc(P0, Zone::Discard)).unwrap();
+        let hidden = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
+        let mut returns = [(a, loc(P0, Zone::Discard)), (hidden, loc(P0, Zone::Hand))];
+        if a_on_top {
+            returns.reverse();
+        }
+        for (card, from) in returns {
+            state.move_card(card, from, loc(P0, Zone::Deck)).unwrap();
+        }
+        assert_eq!(
+            state
+                .observe(P1)
+                .player(P0)
+                .deck()
+                .known()
+                .iter()
+                .map(|c| c.idx())
+                .collect::<Vec<_>>(),
+            [a]
+        );
+        assert_eq!(*state.zones(P0).deck().last().unwrap() == a, a_on_top);
+        (state, a)
+    }
+
+    #[test]
+    fn drawing_does_not_tell_the_opponent_what_was_drawn() {
+        // 相手が山札にあると知っているカードを引いたかどうかが、相手の観測から分からない。
+        let mut observations = Vec::new();
+        for a_on_top in [true, false] {
+            let (mut state, _) = deck_with_known_card(a_on_top);
+            state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
+            assert_eq!(state.check_invariants(), Ok(()));
+            observations.push(state.observe(P1));
+        }
+        assert_eq!(observations[0], observations[1]);
+        assert_eq!(observations[0].player(P0).deck().known(), []);
+        assert_eq!(observations[0].player(P0).hand().known(), []);
+    }
+
+    #[test]
+    fn placing_face_down_does_not_tell_the_opponent_which_card() {
+        // 相手に見せたことのある手札と、見せていない手札の、どちらを裏向きに出しても同じに見える。
+        let mut observations = Vec::new();
+        for play_revealed in [true, false] {
+            let deck = vec![CardId(100_001), CardId(100_002)];
+            let mut state = GameState::new([deck, Vec::new()], [0; 32]).unwrap();
+            let revealed = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
+            let other = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
+            state.reveal(revealed, P1).unwrap();
+            let card = if play_revealed { revealed } else { other };
+            state
+                .move_card_face_down(card, loc(P0, Zone::Hand), loc(P0, Zone::Active))
+                .unwrap();
+            assert_eq!(state.check_invariants(), Ok(()));
+            observations.push(state.observe(P1));
+        }
+        assert_eq!(observations[0], observations[1]);
+        let theirs = observations[0].player(P0);
+        assert_eq!(theirs.active().map(PokemonView::card), Some(None));
+        assert_eq!(theirs.hand().known(), []);
+    }
 }

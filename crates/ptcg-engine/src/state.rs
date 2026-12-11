@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use arrayvec::ArrayVec;
+
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -202,7 +204,8 @@ impl GameState {
     ///
     /// # Errors
     ///
-    /// [`GameState::move_card`] と同じ。
+    /// - `to` がバトル場でもベンチでもない：[`ZoneError::FaceDownOutsideField`]
+    /// - そのほかは [`GameState::move_card`] と同じ。
     #[cfg_attr(
         not(test),
         expect(
@@ -216,7 +219,12 @@ impl GameState {
         from: Location,
         to: Location,
     ) -> Result<(), ZoneError> {
-        self.move_card_facing(card, from, to, Facing::Down)
+        match to.zone {
+            Zone::Active | Zone::Bench => self.move_card_facing(card, from, to, Facing::Down),
+            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => {
+                Err(ZoneError::FaceDownOutsideField(to))
+            }
+        }
     }
 
     #[cfg_attr(
@@ -248,11 +256,12 @@ impl GameState {
         if !self.zones(to.player).has_room(to.zone) {
             return Err(ZoneError::LocationFull(to));
         }
+        let blind = self.blind_viewers(card, from, to, facing);
         // 上で、from にあることと to に空きがあることを確かめたので、どちらも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         self.zones_mut(from.player).remove(from.zone, card);
         self.zones_mut(to.player).insert(to.zone, card);
-        self.learn_on_enter(card, to, facing);
+        self.update_knowledge(card, from, to, facing, &blind);
         Ok(())
     }
 
@@ -289,17 +298,18 @@ impl GameState {
         if !self.zones(to.player).has_room(to.zone) {
             return Err(ZoneError::LocationFull(to));
         }
+        let blind = self.blind_viewers(top, from, to, Facing::Up);
         // 上で山札が空でないことを確かめたので、取り出すのは top。
         // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
         self.zones_mut(player).pop_deck_top();
         self.zones_mut(to.player).insert(to.zone, top);
-        self.learn_on_enter(top, to, Facing::Up);
+        self.update_knowledge(top, from, to, Facing::Up, &blind);
         Ok(top)
     }
 
-    /// `card` が `to` に置かれたときの知識の変化（docs/design-decisions.md 7.1）。
+    /// `card` を `from` から `to` へ動かすのが見えないプレイヤー。動かす前に呼ぶ。
     ///
-    /// 山札とサイドへ移るときは変えない。見ていた側は、そのカードがそこにあると知っているため。
+    /// 移動先でカードが見えるか、移動元でどのカードか分かっていれば、見える。
     #[cfg_attr(
         not(test),
         expect(
@@ -307,19 +317,73 @@ impl GameState {
             reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
         )
     )]
-    fn learn_on_enter(&mut self, card: CardIdx, to: Location, facing: Facing) {
-        let Some(instance) = self.cards.get_mut(card.as_usize()) else {
-            return;
+    fn blind_viewers(
+        &self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        facing: Facing,
+    ) -> ArrayVec<PlayerId, 2> {
+        PlayerId::ALL
+            .into_iter()
+            .filter(|&viewer| {
+                let sees_source = match from.zone {
+                    Zone::Hand => from.player == viewer,
+                    Zone::Active | Zone::Bench | Zone::Discard => self
+                        .card(card)
+                        .is_some_and(|instance| instance.is_known_by(viewer)),
+                    Zone::Deck | Zone::Prizes => false,
+                };
+                !sees_source && !sees_destination(to, facing, viewer)
+            })
+            .collect()
+    }
+
+    /// 動かしたあとの知識の変化（docs/design-decisions.md 7.1）。
+    ///
+    /// 移動先でカードが見える側は、そのカードを知る。移動が見えない側（`blind`）は、
+    /// 動いたカードと、非公開の移動元に残ったカードの知識を失う。位置を記録しないので、
+    /// どれが動いたかを区別できず、残すと知識の差から何が動いたか分かってしまうため。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    fn update_knowledge(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        facing: Facing,
+        blind: &[PlayerId],
+    ) {
+        let Self { cards, players, .. } = self;
+        for viewer in PlayerId::ALL {
+            if sees_destination(to, facing, viewer)
+                && let Some(instance) = cards.get_mut(card.as_usize())
+            {
+                instance.set_known(viewer, true);
+            }
+        }
+        let remaining: &[CardIdx] = match from.zone {
+            Zone::Hand | Zone::Deck | Zone::Prizes => {
+                let zones = match from.player {
+                    PlayerId::P0 => &players[0],
+                    PlayerId::P1 => &players[1],
+                };
+                zones.cards(from.zone)
+            }
+            // 場とトラッシュは並びが見えるので、ほかのカードと取り違えない。
+            Zone::Active | Zone::Bench | Zone::Discard => &[],
         };
-        match (to.zone, facing) {
-            (Zone::Active | Zone::Bench | Zone::Discard, Facing::Up) => {
-                for player in PlayerId::ALL {
-                    instance.set_known(player, true);
+        for &viewer in blind {
+            for &forgotten in remaining.iter().chain([&card]) {
+                if let Some(instance) = cards.get_mut(forgotten.as_usize()) {
+                    instance.set_known(viewer, false);
                 }
             }
-            (Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand, Facing::Down)
-            | (Zone::Hand, Facing::Up) => instance.set_known(to.player, true),
-            (Zone::Deck | Zone::Prizes, Facing::Up | Facing::Down) => {}
         }
     }
 
@@ -518,6 +582,23 @@ fn must_know(location: Location) -> &'static [PlayerId] {
     }
 }
 
+/// `to` に `facing` で置かれたカードが、`viewer` に見えるか。
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+    )
+)]
+fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
+    match (to.zone, facing) {
+        (Zone::Active | Zone::Bench | Zone::Discard, Facing::Up) => true,
+        (Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand, Facing::Down)
+        | (Zone::Hand, Facing::Up) => to.player == viewer,
+        (Zone::Deck | Zone::Prizes, Facing::Up | Facing::Down) => false,
+    }
+}
+
 /// 場に置くときの向き。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Facing {
@@ -547,6 +628,8 @@ pub enum ZoneError {
     EmptyLocation(Location),
     /// 置く場所に空きが無い。
     LocationFull(Location),
+    /// 裏向きで置けるのは、バトル場とベンチだけ。
+    FaceDownOutsideField(Location),
     /// ベンチの枠の数が [`MAX_BENCH`] を超える。
     InvalidBenchCapacity(u8),
     /// ベンチのポケモンが、新しい枠の数より多い。
@@ -571,6 +654,9 @@ impl fmt::Display for ZoneError {
             }
             ZoneError::EmptyLocation(location) => write!(f, "{location:?} にカードが無い"),
             ZoneError::LocationFull(location) => write!(f, "{location:?} に空きが無い"),
+            ZoneError::FaceDownOutsideField(location) => {
+                write!(f, "{location:?} には裏向きで置けない")
+            }
             ZoneError::InvalidBenchCapacity(capacity) => {
                 write!(f, "ベンチの枠の数 {capacity} は {MAX_BENCH} を超える")
             }
@@ -1075,6 +1161,25 @@ mod tests {
             state.turn_face_up(CardIdx(999)),
             Err(ZoneError::UnknownCard(CardIdx(999)))
         );
+    }
+
+    #[test]
+    fn face_down_only_onto_the_field() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let card = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        let before = state.clone();
+        for zone in [Zone::Deck, Zone::Discard, Zone::Prizes] {
+            assert_eq!(
+                state.move_card_face_down(card, loc(p0, Zone::Hand), loc(p0, zone)),
+                Err(ZoneError::FaceDownOutsideField(loc(p0, zone)))
+            );
+        }
+        assert_eq!(state, before);
+        state
+            .move_card_face_down(card, loc(p0, Zone::Hand), loc(p0, Zone::Bench))
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
     }
 
     #[test]
