@@ -1,6 +1,6 @@
 [tools]
-rust = "1.100.1"
-# 静的解析。どれも ビルド済みのものを入れる（手元と CI で同じ版）。
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
+# 静的解析。どれもビルド済みのものを入れる（手元と CI で同じ版）。
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 "github:bnjbvr/cargo-machete" = "0.10.1"
 taplo = "0.10.0"
