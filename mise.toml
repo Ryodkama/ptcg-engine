@@ -1,5 +1,6 @@
 [tools]
 rust = "1.100.1"
+gh = "2.106.1"
 
 [tasks.setup]
 description = "git のフックとコミットのひな形を有効にする"

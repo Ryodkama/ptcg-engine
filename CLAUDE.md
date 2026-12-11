@@ -65,7 +65,10 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 ## 開発環境と確認
 
 - Rust は 1.100.1（`rust-toolchain.toml` と `mise.toml` で固定する）。
-- クローンしたら `mise run setup` を 1 回実行する（git のフックとコミットのひな形を有効にする）。
+- 開発で使うバイナリ（`rust`、`gh` など）は mise で管理する。必要なものは `mise.toml` に版を固定して足し、`brew` や `cargo install` で個別に入れない。
+- このリポジトリで作るコマンドを手元に置くときは、mise のタスクで `bin/` に入れる。
+- `rust-toolchain.toml`（エディタと rustup が読む）の版は、`mise.toml` と同じにする。
+- クローンしたら `mise install` と `mise run setup` を 1 回ずつ実行する（git のフックとコミットのひな形を有効にする）。
 
 | いつ | 実行するもの |
 | --- | --- |
