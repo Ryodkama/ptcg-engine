@@ -1,0 +1,793 @@
+//! ゲームの状態。カードの置き場（アリーナ）と、両プレイヤーの領域を持つ。
+//!
+//! 担当するのは、カードを領域の間で動かす操作と、
+//! 「どのカードもちょうど 1 つの領域にある」の検査まで。
+//! ルール（いつ、何を動かせるか）、判断、乱数は持たない。
+
+use std::fmt;
+
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::card::CardInstance;
+use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::zones::{Location, MAX_BENCH, PlayerZones, Zone};
+
+/// ゲームの状態。複製（`Clone`）と serde での保存・復元ができる。
+///
+/// 復元のときは [`GameState::check_invariants`] で確かめ、違反があれば復元のエラーにする。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GameState {
+    /// カードの置き場。添字が [`CardIdx`]。
+    cards: Vec<CardInstance>,
+    /// プレイヤー 0 と 1 の領域。
+    players: [PlayerZones; 2],
+}
+
+/// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
+/// 名前を `GameState` にそろえ、保存と復元で同じ構造体の名前にする。
+#[derive(Deserialize)]
+#[serde(rename = "GameState")]
+struct UncheckedGameState {
+    cards: Vec<CardInstance>,
+    players: [PlayerZones; 2],
+}
+
+impl<'de> Deserialize<'de> for GameState {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let UncheckedGameState { cards, players } = UncheckedGameState::deserialize(deserializer)?;
+        let state = GameState { cards, players };
+        state.check_invariants().map_err(|violations| {
+            D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
+        })?;
+        Ok(state)
+    }
+}
+
+impl GameState {
+    /// 両プレイヤーのデッキのカードを、それぞれの山札に置いた状態を作る。
+    ///
+    /// `decks` は `[プレイヤー 0, プレイヤー 1]` の順。各デッキの末尾のカードが山札の上になる。
+    /// 枚数（60 枚など）は確かめない。
+    ///
+    /// # Errors
+    ///
+    /// 両者のカードが合わせて [`CardIdx`] で指せる数（65536 枚）を超えると
+    /// [`ZoneError::TooManyCards`] を返す。
+    pub fn new(decks: [Vec<CardId>; 2]) -> Result<Self, ZoneError> {
+        let mut state = Self {
+            cards: Vec::new(),
+            players: [PlayerZones::default(), PlayerZones::default()],
+        };
+        let [deck0, deck1] = decks;
+        for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
+            for id in deck {
+                let idx = state.push_card(CardInstance::new(id, player))?;
+                // 山札には上限が無いので、必ず置ける。
+                state.zones_mut(player).insert(Zone::Deck, idx);
+            }
+        }
+        Ok(state)
+    }
+
+    /// `card` が指すカード。アリーナに無ければ `None`。
+    #[must_use]
+    pub fn card(&self, card: CardIdx) -> Option<&CardInstance> {
+        self.cards.get(card.as_usize())
+    }
+
+    /// アリーナのすべてのカード。添字が [`CardIdx`] に対応する。
+    #[must_use]
+    pub fn cards(&self) -> &[CardInstance] {
+        &self.cards
+    }
+
+    /// `player` の領域。
+    #[must_use]
+    pub fn zones(&self, player: PlayerId) -> &PlayerZones {
+        match player {
+            PlayerId::P0 => &self.players[0],
+            PlayerId::P1 => &self.players[1],
+        }
+    }
+
+    fn zones_mut(&mut self, player: PlayerId) -> &mut PlayerZones {
+        match player {
+            PlayerId::P0 => &mut self.players[0],
+            PlayerId::P1 => &mut self.players[1],
+        }
+    }
+
+    fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
+        let idx = u16::try_from(self.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
+        self.cards.push(card);
+        Ok(CardIdx(idx))
+    }
+
+    /// `card` を `from` から `to` へ動かす。山札へは上に、ほかの領域へは末尾に置く。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// - `card` がアリーナに無い：[`ZoneError::UnknownCard`]
+    /// - `from` と `to` が同じ：[`ZoneError::SameLocation`]
+    /// - `card` が `from` に無い：[`ZoneError::NotInLocation`]
+    /// - `to` に空きが無い（バトル場にポケモンがいる、ベンチが満杯）：[`ZoneError::LocationFull`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn move_card(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+    ) -> Result<(), ZoneError> {
+        if self.card(card).is_none() {
+            return Err(ZoneError::UnknownCard(card));
+        }
+        if from == to {
+            return Err(ZoneError::SameLocation(from));
+        }
+        if !self.zones(from.player).cards(from.zone).contains(&card) {
+            return Err(ZoneError::NotInLocation {
+                card,
+                location: from,
+            });
+        }
+        if !self.zones(to.player).has_room(to.zone) {
+            return Err(ZoneError::LocationFull(to));
+        }
+        // 上で、from にあることと to に空きがあることを確かめたので、どちらも成功する。
+        // from と to は違う場所なので、取り除いても to の空きは変わらない。
+        self.zones_mut(from.player).remove(from.zone, card);
+        self.zones_mut(to.player).insert(to.zone, card);
+        Ok(())
+    }
+
+    /// `player` の山札の上のカードを `to` へ動かし、そのカードを返す。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// - 山札が無い：[`ZoneError::EmptyLocation`]
+    /// - そのほかは [`GameState::move_card`] と同じ。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn move_deck_top(
+        &mut self,
+        player: PlayerId,
+        to: Location,
+    ) -> Result<CardIdx, ZoneError> {
+        let from = Location::new(player, Zone::Deck);
+        let Some(&top) = self.zones(player).deck().last() else {
+            return Err(ZoneError::EmptyLocation(from));
+        };
+        if self.card(top).is_none() {
+            return Err(ZoneError::UnknownCard(top));
+        }
+        if from == to {
+            return Err(ZoneError::SameLocation(from));
+        }
+        if !self.zones(to.player).has_room(to.zone) {
+            return Err(ZoneError::LocationFull(to));
+        }
+        // 上で山札が空でないことを確かめたので、取り出すのは top。
+        // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
+        self.zones_mut(player).pop_deck_top();
+        self.zones_mut(to.player).insert(to.zone, top);
+        Ok(top)
+    }
+
+    /// `player` のベンチの枠の数を変える（スタジアムが出たときや、なくなったとき）。
+    ///
+    /// 枠が減ってベンチのポケモンが多すぎるとき、どれをトラッシュするかはルールの側で決め、
+    /// 先にトラッシュしてから呼ぶ。
+    ///
+    /// # Errors
+    ///
+    /// - `capacity` が [`MAX_BENCH`] を超える：[`ZoneError::InvalidBenchCapacity`]
+    /// - 今のベンチの枚数が `capacity` を超える：[`ZoneError::BenchOverCapacity`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn set_bench_capacity(
+        &mut self,
+        player: PlayerId,
+        capacity: u8,
+    ) -> Result<(), ZoneError> {
+        if usize::from(capacity) > MAX_BENCH {
+            return Err(ZoneError::InvalidBenchCapacity(capacity));
+        }
+        let zones = self.zones_mut(player);
+        if zones.bench().len() > usize::from(capacity) {
+            return Err(ZoneError::BenchOverCapacity { player, capacity });
+        }
+        zones.set_bench_capacity(capacity);
+        Ok(())
+    }
+
+    /// 不変条件を確かめる。
+    ///
+    /// - アリーナのカードの数が、[`CardIdx`] で指せる数（65536 枚）以下。
+    /// - アリーナのどのカードも、ちょうど 1 つの領域にある。
+    /// - 領域にある添字は、どれもアリーナを指す。
+    /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
+    ///
+    /// # Errors
+    ///
+    /// 破れている条件をすべて、見つけた順に返す。
+    pub fn check_invariants(&self) -> Result<(), Vec<InvariantViolation>> {
+        let mut violations = Vec::new();
+        let max_cards = usize::from(u16::MAX) + 1;
+        if self.cards.len() > max_cards {
+            violations.push(InvariantViolation::TooManyCards {
+                len: self.cards.len(),
+            });
+        }
+        // カードごとに、置かれている場所の数を数える。
+        let mut counts = vec![0_u32; self.cards.len()];
+        for player in PlayerId::ALL {
+            let zones = self.zones(player);
+            for zone in Zone::ALL {
+                for &card in zones.cards(zone) {
+                    match counts.get_mut(card.as_usize()) {
+                        Some(count) => *count = count.saturating_add(1),
+                        None => violations.push(InvariantViolation::UnknownCard {
+                            card,
+                            location: Location::new(player, zone),
+                        }),
+                    }
+                }
+            }
+            let capacity = zones.bench_capacity();
+            if usize::from(capacity) > MAX_BENCH {
+                violations.push(InvariantViolation::InvalidBenchCapacity { player, capacity });
+            } else if zones.bench().len() > usize::from(capacity) {
+                violations.push(InvariantViolation::BenchOverCapacity { player, capacity });
+            }
+        }
+        for (i, &count) in counts.iter().enumerate() {
+            // CardIdx で指せない添字のカードは、上で TooManyCards として報告した。
+            // どの領域からも指せないので、1 枚ずつの Missing にはしない。
+            let Ok(raw) = u16::try_from(i) else {
+                break;
+            };
+            let card = CardIdx(raw);
+            match count {
+                0 => violations.push(InvariantViolation::Missing(card)),
+                1 => {}
+                _ => violations.push(InvariantViolation::Duplicated { card, count }),
+            }
+        }
+        if violations.is_empty() {
+            Ok(())
+        } else {
+            Err(violations)
+        }
+    }
+}
+
+/// 領域の操作の失敗。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZoneError {
+    /// カードの数が [`CardIdx`] で指せる数を超えた。
+    TooManyCards,
+    /// アリーナに無いカードを指した。
+    UnknownCard(CardIdx),
+    /// 動かす元と先が同じ場所。
+    SameLocation(Location),
+    /// カードが、動かす元の場所に無い。
+    NotInLocation {
+        /// 動かそうとしたカード。
+        card: CardIdx,
+        /// 動かす元として指定した場所。
+        location: Location,
+    },
+    /// 取り出す場所にカードが無い。
+    EmptyLocation(Location),
+    /// 置く場所に空きが無い。
+    LocationFull(Location),
+    /// ベンチの枠の数が [`MAX_BENCH`] を超える。
+    InvalidBenchCapacity(u8),
+    /// ベンチのポケモンが、新しい枠の数より多い。
+    BenchOverCapacity {
+        /// ベンチの持ち主。
+        player: PlayerId,
+        /// 新しい枠の数。
+        capacity: u8,
+    },
+}
+
+impl fmt::Display for ZoneError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ZoneError::TooManyCards => write!(f, "カードの数が多すぎる"),
+            ZoneError::UnknownCard(card) => write!(f, "{card:?} はアリーナに無い"),
+            ZoneError::SameLocation(location) => {
+                write!(f, "動かす元と先が同じ場所 {location:?}")
+            }
+            ZoneError::NotInLocation { card, location } => {
+                write!(f, "{card:?} は {location:?} に無い")
+            }
+            ZoneError::EmptyLocation(location) => write!(f, "{location:?} にカードが無い"),
+            ZoneError::LocationFull(location) => write!(f, "{location:?} に空きが無い"),
+            ZoneError::InvalidBenchCapacity(capacity) => {
+                write!(f, "ベンチの枠の数 {capacity} は {MAX_BENCH} を超える")
+            }
+            ZoneError::BenchOverCapacity { player, capacity } => {
+                write!(
+                    f,
+                    "{player:?} のベンチのポケモンが枠の数 {capacity} より多い"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ZoneError {}
+
+/// 不変条件の違反。[`GameState::check_invariants`] が返す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvariantViolation {
+    /// アリーナのカードの数が、[`CardIdx`] で指せる数（65536 枚）を超える。
+    TooManyCards {
+        /// アリーナのカードの数。
+        len: usize,
+    },
+    /// カードがどの領域にも無い。
+    Missing(CardIdx),
+    /// カードが 2 つ以上の場所にある（同じ領域に 2 回ある場合を含む）。
+    Duplicated {
+        /// 重なっているカード。
+        card: CardIdx,
+        /// 置かれている場所の数。
+        count: u32,
+    },
+    /// 領域に、アリーナに無いカードの添字がある。
+    UnknownCard {
+        /// アリーナに無い添字。
+        card: CardIdx,
+        /// その添字がある場所。
+        location: Location,
+    },
+    /// ベンチの枠の数が [`MAX_BENCH`] を超える。
+    InvalidBenchCapacity {
+        /// ベンチの持ち主。
+        player: PlayerId,
+        /// 枠の数。
+        capacity: u8,
+    },
+    /// ベンチのポケモンが枠の数より多い。
+    BenchOverCapacity {
+        /// ベンチの持ち主。
+        player: PlayerId,
+        /// 枠の数。
+        capacity: u8,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deck(ids: &[u32]) -> Vec<CardId> {
+        ids.iter().copied().map(CardId).collect()
+    }
+
+    /// プレイヤー 0 に 10 枚、プレイヤー 1 に 10 枚のデッキを持たせた状態。
+    fn sample_state() -> GameState {
+        GameState::new([deck(&[1; 10]), deck(&[2; 10])]).unwrap()
+    }
+
+    fn loc(player: PlayerId, zone: Zone) -> Location {
+        Location::new(player, zone)
+    }
+
+    #[test]
+    fn new_puts_every_card_in_its_owners_deck() {
+        let state = sample_state();
+        assert_eq!(state.cards().len(), 20);
+        for player in PlayerId::ALL {
+            for &card in state.zones(player).deck() {
+                assert_eq!(state.card(card).unwrap().owner(), player);
+            }
+        }
+        // デッキの末尾が山札の上。
+        let state = GameState::new([deck(&[1, 2, 3]), deck(&[])]).unwrap();
+        let top = *state.zones(PlayerId::P0).deck().last().unwrap();
+        assert_eq!(state.card(top).unwrap().id(), CardId(3));
+        assert_eq!(state.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn too_many_cards_is_an_error() {
+        let big = vec![CardId(1); 40_000];
+        assert_eq!(
+            GameState::new([big.clone(), big]),
+            Err(ZoneError::TooManyCards)
+        );
+    }
+
+    #[test]
+    fn moving_cards_keeps_every_card_in_exactly_one_zone() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+
+        // 手札を 7 枚引き、サイドを 2 枚置く。
+        for _ in 0..7 {
+            state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        }
+        for _ in 0..2 {
+            state.move_deck_top(p0, loc(p0, Zone::Prizes)).unwrap();
+        }
+        // 手札からバトル場、ベンチ、トラッシュへ。
+        let hand = state.zones(p0).hand().to_vec();
+        state
+            .move_card(hand[0], loc(p0, Zone::Hand), loc(p0, Zone::Active))
+            .unwrap();
+        state
+            .move_card(hand[1], loc(p0, Zone::Hand), loc(p0, Zone::Bench))
+            .unwrap();
+        state
+            .move_card(hand[2], loc(p0, Zone::Hand), loc(p0, Zone::Discard))
+            .unwrap();
+        // バトル場とベンチを入れ替える（にげるのように、いったんベンチへ）。
+        state
+            .move_card(hand[0], loc(p0, Zone::Active), loc(p0, Zone::Bench))
+            .unwrap();
+        state
+            .move_card(hand[1], loc(p0, Zone::Bench), loc(p0, Zone::Active))
+            .unwrap();
+        // 手札を山札に戻す。
+        state
+            .move_card(hand[3], loc(p0, Zone::Hand), loc(p0, Zone::Deck))
+            .unwrap();
+        // 相手も引く。
+        state.move_deck_top(p1, loc(p1, Zone::Hand)).unwrap();
+
+        let zones = state.zones(p0);
+        assert_eq!(zones.hand().len(), 3);
+        assert_eq!(zones.deck().len(), 2);
+        assert_eq!(zones.prizes().len(), 2);
+        assert_eq!(zones.active(), Some(hand[1]));
+        assert_eq!(zones.bench(), &[hand[0]]);
+        assert_eq!(zones.discard(), &[hand[2]]);
+        assert_eq!(zones.deck().last(), Some(&hand[3]));
+        assert_eq!(state.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn unknown_card_is_an_error() {
+        let mut state = sample_state();
+        let before = state.clone();
+        let result = state.move_card(
+            CardIdx(999),
+            loc(PlayerId::P0, Zone::Deck),
+            loc(PlayerId::P0, Zone::Hand),
+        );
+        assert_eq!(result, Err(ZoneError::UnknownCard(CardIdx(999))));
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn card_not_in_from_is_an_error() {
+        let mut state = sample_state();
+        let card = state.zones(PlayerId::P0).deck()[0];
+        let before = state.clone();
+        // 山札にあるカードを、手札から動かそうとする。
+        let result = state.move_card(
+            card,
+            loc(PlayerId::P0, Zone::Hand),
+            loc(PlayerId::P0, Zone::Discard),
+        );
+        assert_eq!(
+            result,
+            Err(ZoneError::NotInLocation {
+                card,
+                location: loc(PlayerId::P0, Zone::Hand),
+            })
+        );
+        // 空のバトル場から動かそうとする。
+        let result = state.move_card(
+            card,
+            loc(PlayerId::P0, Zone::Active),
+            loc(PlayerId::P0, Zone::Discard),
+        );
+        assert!(matches!(result, Err(ZoneError::NotInLocation { .. })));
+        // 相手の山札から動かそうとする。
+        let result = state.move_card(
+            card,
+            loc(PlayerId::P1, Zone::Deck),
+            loc(PlayerId::P1, Zone::Hand),
+        );
+        assert!(matches!(result, Err(ZoneError::NotInLocation { .. })));
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn same_location_is_an_error() {
+        let mut state = sample_state();
+        let card = state.zones(PlayerId::P0).deck()[0];
+        let deck = loc(PlayerId::P0, Zone::Deck);
+        assert_eq!(
+            state.move_card(card, deck, deck),
+            Err(ZoneError::SameLocation(deck))
+        );
+    }
+
+    #[test]
+    fn drawing_from_empty_deck_is_an_error() {
+        let mut state = GameState::new([deck(&[1]), deck(&[])]).unwrap();
+        let hand = loc(PlayerId::P0, Zone::Hand);
+        state.move_deck_top(PlayerId::P0, hand).unwrap();
+        let before = state.clone();
+        assert_eq!(
+            state.move_deck_top(PlayerId::P0, hand),
+            Err(ZoneError::EmptyLocation(loc(PlayerId::P0, Zone::Deck)))
+        );
+        assert_eq!(
+            state.move_deck_top(PlayerId::P1, loc(PlayerId::P1, Zone::Hand)),
+            Err(ZoneError::EmptyLocation(loc(PlayerId::P1, Zone::Deck)))
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn full_bench_is_an_error() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let bench = loc(p0, Zone::Bench);
+        for _ in 0..5 {
+            state.move_deck_top(p0, bench).unwrap();
+        }
+        let before = state.clone();
+        assert_eq!(
+            state.move_deck_top(p0, bench),
+            Err(ZoneError::LocationFull(bench))
+        );
+        assert_eq!(state, before);
+
+        // スタジアムで 8 枠になれば、あと 3 枚置ける。
+        state.set_bench_capacity(p0, 8).unwrap();
+        for _ in 0..3 {
+            state.move_deck_top(p0, bench).unwrap();
+        }
+        assert_eq!(
+            state.move_deck_top(p0, bench),
+            Err(ZoneError::LocationFull(bench))
+        );
+        assert_eq!(state.zones(p0).bench().len(), 8);
+        assert_eq!(state.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn occupied_active_is_an_error() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let active = loc(p0, Zone::Active);
+        state.move_deck_top(p0, active).unwrap();
+        let before = state.clone();
+        assert_eq!(
+            state.move_deck_top(p0, active),
+            Err(ZoneError::LocationFull(active))
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn prizes_can_hold_more_than_six_cards() {
+        // 準備で置くサイドは 6 枚だが、効果でサイドにカードを足すことがあるので、上限は無い。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let prizes = loc(p0, Zone::Prizes);
+        for _ in 0..7 {
+            state.move_deck_top(p0, prizes).unwrap();
+        }
+        assert_eq!(state.zones(p0).prizes().len(), 7);
+        assert_eq!(state.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn drawing_to_the_deck_itself_is_an_error() {
+        let mut state = sample_state();
+        let deck = loc(PlayerId::P0, Zone::Deck);
+        let before = state.clone();
+        assert_eq!(
+            state.move_deck_top(PlayerId::P0, deck),
+            Err(ZoneError::SameLocation(deck))
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn bench_capacity_out_of_range_is_an_error() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        assert_eq!(
+            state.set_bench_capacity(p0, 9),
+            Err(ZoneError::InvalidBenchCapacity(9))
+        );
+        for _ in 0..5 {
+            state.move_deck_top(p0, loc(p0, Zone::Bench)).unwrap();
+        }
+        // ベンチに 5 匹いるときに 4 枠へは減らせない。
+        assert_eq!(
+            state.set_bench_capacity(p0, 4),
+            Err(ZoneError::BenchOverCapacity {
+                player: p0,
+                capacity: 4
+            })
+        );
+        assert_eq!(state.zones(p0).bench_capacity(), 5);
+    }
+
+    #[test]
+    fn broken_states_are_detected() {
+        let p0 = PlayerId::P0;
+
+        // 同じカードが 2 つの領域にある。
+        let mut state = sample_state();
+        let card = state.zones(p0).deck()[0];
+        assert!(state.zones_mut(p0).insert(Zone::Hand, card));
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::Duplicated { card, count: 2 }])
+        );
+
+        // カードがどの領域にも無い。
+        let mut state = sample_state();
+        let card = state.zones(p0).deck()[0];
+        assert!(state.zones_mut(p0).remove(Zone::Deck, card));
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::Missing(card)])
+        );
+
+        // 領域に、アリーナに無い添字がある。
+        let mut state = sample_state();
+        assert!(state.zones_mut(p0).insert(Zone::Discard, CardIdx(500)));
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::UnknownCard {
+                card: CardIdx(500),
+                location: loc(p0, Zone::Discard),
+            }])
+        );
+
+        // ベンチの枠の数より多くいる。
+        let mut state = sample_state();
+        state.set_bench_capacity(p0, 8).unwrap();
+        for _ in 0..6 {
+            state.move_deck_top(p0, loc(p0, Zone::Bench)).unwrap();
+        }
+        state.zones_mut(p0).set_bench_capacity(5);
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::BenchOverCapacity {
+                player: p0,
+                capacity: 5
+            }])
+        );
+
+        // アリーナのカードが CardIdx で指せる数を超える。
+        // 指せる 65536 枚は山札に置き、指せない 1 枚だけが余る。
+        let mut state = GameState::new([deck(&[]), deck(&[])]).unwrap();
+        let len = usize::from(u16::MAX) + 2;
+        state.cards = vec![CardInstance::new(CardId(1), p0); len];
+        for raw in 0..=u16::MAX {
+            assert!(state.zones_mut(p0).insert(Zone::Deck, CardIdx(raw)));
+        }
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::TooManyCards { len }])
+        );
+
+        // ベンチの枠の数が範囲を超える。
+        let mut state = sample_state();
+        state.zones_mut(p0).set_bench_capacity(9);
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::InvalidBenchCapacity {
+                player: p0,
+                capacity: 9
+            }])
+        );
+    }
+
+    /// 領域をひととおり使った状態。
+    fn played_state() -> GameState {
+        let mut state = sample_state();
+        for player in PlayerId::ALL {
+            state
+                .move_deck_top(player, loc(player, Zone::Hand))
+                .unwrap();
+            state
+                .move_deck_top(player, loc(player, Zone::Prizes))
+                .unwrap();
+            state
+                .move_deck_top(player, loc(player, Zone::Active))
+                .unwrap();
+            state
+                .move_deck_top(player, loc(player, Zone::Bench))
+                .unwrap();
+            state
+                .move_deck_top(player, loc(player, Zone::Discard))
+                .unwrap();
+        }
+        state.set_bench_capacity(PlayerId::P1, 8).unwrap();
+        state
+    }
+
+    #[test]
+    fn clone_equals_original() {
+        let state = played_state();
+        let copy = state.clone();
+        assert_eq!(copy, state);
+    }
+
+    #[test]
+    fn serde_round_trip_restores_the_same_state() {
+        let state = played_state();
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: GameState = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, state);
+        assert_eq!(restored.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn deserializing_a_broken_state_fails() {
+        let state = played_state();
+        let card = state.zones(PlayerId::P0).hand()[0];
+
+        // 手札のカードを、トラッシュにも書き足す（同じカードが 2 か所にある）。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["discard"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(card.0));
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
+        // 手札からカードを消す（どこにも無いカードがある）。
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["hand"].as_array_mut().unwrap().clear();
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+
+        // 書き換えなければ復元できる。
+        let value = serde_json::to_value(&state).unwrap();
+        assert_eq!(serde_json::from_value::<GameState>(value).unwrap(), state);
+    }
+
+    #[test]
+    fn deserializing_too_many_bench_cards_fails() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        state.set_bench_capacity(p0, 8).unwrap();
+        for _ in 0..8 {
+            state.move_deck_top(p0, loc(p0, Zone::Bench)).unwrap();
+        }
+        assert_eq!(state.zones(p0).bench().len(), 8);
+        let mut value = serde_json::to_value(&state).unwrap();
+        // ベンチに 9 枚目を書き足す。ArrayVec の容量を超えるので読み込めない。
+        value["players"][0]["bench"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(0));
+        assert!(serde_json::from_value::<GameState>(value).is_err());
+    }
+}

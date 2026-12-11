@@ -109,8 +109,9 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 
 - 作業は GitHub の Milestone、Issue、Sub-issue で管理する。Milestone は `docs/design.md` の M1〜M6、親 Issue はまとまり、Sub-issue は 1 つの PR。
 - 細かく分けるのは、着手する Milestone だけにする。
-- Sub-issue には、目的、完了の条件（テストできる形）、触るクレート、先に必要な Issue を書く。
-- PR の本文は `.github/pull_request_template.md` の見出しと項目に沿って書き、`Closes #番号` を入れる。`gh pr create --body` ではテンプレートが自動で入らないので、読んでから本文を作る。
+- Issue は `.github/ISSUE_TEMPLATE/` のテンプレートの見出しに沿って書く。Sub-issue は「背景」「何をするか」「やらないこと」「完了の条件」「触る場所」「先に必要な Issue」「ブランチ」、親 Issue は「背景」「目標」「Sub-issue」「完了の条件」「ブランチ」。
+- Issue は、この会話や設計書を読んでいない人が読んでも、なぜ必要で、何ができあがるかが分かるように書く。用語は設計書の言葉を使い、初めて出る略語は説明する。完了の条件はテストで確かめられる形にする。
+- PR の本文は `.github/pull_request_template.md` の見出しと項目に沿って書き、`Closes #番号` を入れる。「概要」は、それだけ読めば何ができるようになるかが分かるように書く。`gh pr create --body` ではテンプレートが自動で入らないので、読んでから本文を作る。
 - 作業中に見つけた別の問題は、その PR で直さず Issue にする。
 - 1 つの単位が終わるごとに、何ができて何を確かめたかを報告し、確認を待つ。
 - 実行していない確認を、済んだと書かない。
@@ -120,7 +121,7 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 実装を含め、すべての PR は、作る前に書いたものとは別の目でレビューする。
 
 1. `mise run check` が通る状態でコミットする。
-2. `codex review --base <PR の向き先>` を実行する（例：`codex review --base epic/1-foundation`）。
+2. `codex review --base <PR の向き先>` を実行する（例：`codex review --base main`）。
 3. 指摘は 1 つずつ確かめる。正しければ直してコミットし、もう一度レビューする。直さないものは、理由を PR に書く。
 4. PR の本文の「確かめたこと」に、レビューの結果を書く。
 
@@ -159,21 +160,19 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 
 ### ブランチとマージ
 
-| ブランチ | 使い方 | 切り出す元 | PR の向き先 |
-| --- | --- | --- | --- |
-| `main` | いつでもビルドとテストが通る状態 | | |
-| `epic/<Issue 番号>-<機能名>` | 親 Issue（まとまり）の作業をためる | `main` | `main` |
-| `feat/<Issue 番号>-<機能名>` | Sub-issue 1 つ分の機能 | その親の `epic/` | その親の `epic/` |
-| `fix/`、`docs/`、`refactor/`、`test/`、`build/`、`ci/`、`chore/` | 同じ形で、内容に合わせて使う | 親があれば `epic/`、なければ `main` | 切り出した元 |
+| ブランチ | 使い方 |
+| --- | --- |
+| `main` | いつでもビルドとテストが通る状態。直接コミットも push もしない |
+| `feat/<Issue 番号>-<機能名>` | Sub-issue 1 つ分の機能 |
+| `fix/`、`docs/`、`refactor/`、`test/`、`build/`、`ci/`、`chore/` | 同じ形で、内容に合わせて使う |
 
-- 番号は、そのブランチで扱う Issue の番号（省くとフックがブランチ名から付ける）。機能名は英語の小文字とハイフン（例：`epic/1-foundation`、`feat/7-seeded-rng`）。
-- `main` と `epic/` には直接コミットも push もしない（`epic/` を作って最初に push するときを除く）。
-- `main` が進んだら、`epic/` へは `main` をマージして取り込む。
-- `epic/` から `main` への PR は、Sub-issue がすべて終わってから作る。
+- 作業ブランチは `main` から切り出し、PR で `main` へマージする。
+- 番号は、そのブランチで扱う Issue の番号（省くとフックがブランチ名から付ける）。機能名は英語の小文字とハイフン（例：`feat/11-seeded-rng`）。
+- 親 Issue（まとまり）は、作業をまとめて見るためにだけ使い、ブランチは作らない。
+- 作業ブランチの PR が `main` の変更と競合したら、`main` をマージして取り込む。
 - 作業ブランチへのコミット、push、PR の作成は、指示を待たずに行ってよい。
 - マージは、指示があるときだけ行う。CI が通っていないものはマージしない。squash はせず、マージコミットにする。
 - 共有したブランチの履歴を書き換えない（force push をしない）。
-- `Closes #番号` は `main` へのマージでしか効かないので、`epic/` へマージした Sub-issue は、マージのときに閉じる。
 
 ### コミット
 
