@@ -10,6 +10,7 @@ set -euo pipefail
 base="$1"
 head="$2"
 
+# マージコミットは --no-merges で除く。
 # この決まりより前に共有したコミットには番号が無い。履歴は書き換えないので対象から外す。
 before_rule=43dc223d06ba70d57097f19622ae2cff41ea28e1
 
@@ -19,7 +20,7 @@ while IFS= read -r line; do
   [ -n "$line" ] || continue
   subject="${line#* }"
   subject_is_generated "$subject" && continue
-  if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_FORM$SUBJECT_ISSUE"; then
+  if ! subject_is_valid "$subject"; then
     echo "::error::${line%% *} の件名が決まりの形ではありません: $subject"
     status=1
   fi

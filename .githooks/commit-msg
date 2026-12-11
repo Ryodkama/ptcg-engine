@@ -11,23 +11,28 @@ subject=""
 # shellcheck source=../scripts/commit-subject.sh
 . "$(git rev-parse --show-toplevel)/scripts/commit-subject.sh"
 
+# マージの途中で作るコミットは、形を問わない。
+[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
 subject_is_generated "$subject" && exit 0
 
-if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_FORM"; then
-  echo "件名は Conventional Commits の形にしてください（例: feat(engine): 乱数を足す）" >&2
-  exit 1
+candidate="$subject"
+if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_ISSUE"; then
+  number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
+  if [ -z "$number" ]; then
+    echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2
+    exit 1
+  fi
+  candidate="$subject (#$number)"
 fi
 
-printf '%s' "$subject" | grep -Eq "$SUBJECT_ISSUE" && exit 0
-
-number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
-if [ -z "$number" ]; then
-  echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2
+if ! subject_is_valid "$candidate"; then
+  echo "件名は <種類>(<範囲>): <説明> (#番号) の形にしてください（例: feat(engine): 乱数を足す (#11)）" >&2
   exit 1
 fi
+[ "$candidate" = "$subject" ] && exit 0
 
 tmp=$(mktemp)
 # 件名は環境変数で渡す。awk -v だと \n などが解釈されて化ける。
-NEW="$subject (#$number)" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
+NEW="$candidate" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
 cat "$tmp" > "$file"
 rm -f "$tmp"
