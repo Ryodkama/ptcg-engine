@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use ptcg_engine::CardId;
+use serde::Deserialize;
 
-use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Pokemon, Stage};
+use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Hp, Pokemon, Stage};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,11 @@ impl CardDb {
     ///
     /// JSON の形が違うときと、[`CardDb::new`] と同じとき。
     pub fn from_json(json: &str) -> Result<Self, CardDbError> {
+        // 版が違えば本体の形も違いうるので、本体を解釈する前に版だけを見る
+        let version: Version = serde_json::from_str(json).map_err(CardDbError::Parse)?;
+        if version.v != FORMAT_VERSION {
+            return Err(CardDbError::UnsupportedVersion(version.v));
+        }
         let file: CardDataFile = serde_json::from_str(json).map_err(CardDbError::Parse)?;
         Self::new(file)
     }
@@ -32,7 +38,7 @@ impl CardDb {
     ///
     /// # Errors
     ///
-    /// 形の版が読めないもの、カード ID の重複、進化段階と進化元の食い違い、
+    /// 形の版が読めないもの、カード ID の重複、HP が 0 のポケモン、進化段階と進化元の食い違い、
     /// 進化元の名前のポケモンが無いとき。見つけた最初の 1 つを返す。
     pub fn new(file: CardDataFile) -> Result<Self, CardDbError> {
         if file.v != FORMAT_VERSION {
@@ -43,7 +49,7 @@ impl CardDb {
         if let Some(id) = first_duplicate(&cards) {
             return Err(CardDbError::DuplicateCardId(id));
         }
-        check_evolutions(&cards)?;
+        check_pokemon(&cards)?;
         Ok(Self { cards })
     }
 
@@ -79,6 +85,12 @@ impl CardDb {
     }
 }
 
+/// ファイルの先頭で版だけを読むための形。
+#[derive(Deserialize)]
+struct Version {
+    v: u32,
+}
+
 /// `cards` は ID の昇順。
 fn first_duplicate(cards: &[CardData]) -> Option<CardId> {
     cards.windows(2).find_map(|pair| match pair {
@@ -87,8 +99,9 @@ fn first_duplicate(cards: &[CardData]) -> Option<CardId> {
     })
 }
 
-/// 進化するポケモンには進化元が、たねには無いこと、進化元の名前のポケモンがあることを確かめる。
-fn check_evolutions(cards: &[CardData]) -> Result<(), CardDbError> {
+/// HP が 0 でないこと、進化するポケモンには進化元が、たねには無いこと、
+/// 進化元の名前のポケモンがあることを確かめる。
+fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
     let pokemon: Vec<&Pokemon> = cards
         .iter()
         .filter_map(|card| match card {
@@ -98,6 +111,9 @@ fn check_evolutions(cards: &[CardData]) -> Result<(), CardDbError> {
         .collect();
     let names: BTreeSet<&str> = pokemon.iter().map(|p| p.name.as_str()).collect();
     for p in pokemon {
+        if p.hp == Hp(0) {
+            return Err(CardDbError::ZeroHp(p.id));
+        }
         match (p.stage, &p.evolves_from) {
             (Stage::Basic, None) => {}
             (Stage::Basic, Some(_)) => return Err(CardDbError::BasicWithEvolvesFrom(p.id)),
@@ -126,6 +142,8 @@ pub enum CardDbError {
     UnsupportedVersion(u32),
     /// 同じカード ID が 2 枚以上ある
     DuplicateCardId(CardId),
+    /// HP が 0 のポケモン
+    ZeroHp(CardId),
     /// たねなのに進化元がある
     BasicWithEvolvesFrom(CardId),
     /// 1 進化か 2 進化なのに進化元が無い
@@ -147,6 +165,7 @@ impl fmt::Display for CardDbError {
                 write!(f, "基本データの版 {v} は読めない（{FORMAT_VERSION} だけ）")
             }
             CardDbError::DuplicateCardId(id) => write!(f, "カード ID {} が重複している", id.0),
+            CardDbError::ZeroHp(id) => write!(f, "カード ID {} の HP が 0", id.0),
             CardDbError::BasicWithEvolvesFrom(id) => {
                 write!(f, "カード ID {} はたねなのに進化元がある", id.0)
             }
@@ -166,6 +185,7 @@ impl std::error::Error for CardDbError {
             CardDbError::Parse(e) => Some(e),
             CardDbError::UnsupportedVersion(_)
             | CardDbError::DuplicateCardId(_)
+            | CardDbError::ZeroHp(_)
             | CardDbError::BasicWithEvolvesFrom(_)
             | CardDbError::MissingEvolvesFrom(_)
             | CardDbError::UnresolvedEvolvesFrom { .. } => None,
@@ -180,7 +200,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::data::{Attack, Damage, EnergyType, Hp, RetreatCost};
+    use crate::data::{Attack, Damage, EnergyType, RetreatCost, Weakness, WeaknessModifier};
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
@@ -336,6 +356,54 @@ mod tests {
         let mut f = file();
         f["v"] = json!(2);
         assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(2))));
+    }
+
+    #[test]
+    fn unsupported_version_is_error_even_if_body_differs() {
+        let f = json!({"v": 2, "cards": "v2 の形"});
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(2))));
+    }
+
+    #[test]
+    fn zero_hp_is_error() {
+        let mut f = file();
+        pokemon(&mut f, 10)["hp"] = json!(0);
+        assert!(matches!(load(&f), Err(CardDbError::ZeroHp(CardId(10)))));
+
+        // ファイルを経ずに作っても確かめる
+        let mut data: CardDataFile = serde_json::from_value(file()).unwrap();
+        for card in &mut data.cards {
+            if let CardData::Pokemon(p) = card {
+                p.hp = Hp(0);
+            }
+        }
+        assert!(matches!(CardDb::new(data), Err(CardDbError::ZeroHp(_))));
+    }
+
+    #[test]
+    fn weakness_needs_exactly_one_of_times_and_plus() {
+        let read = |w: Value| serde_json::from_value::<Weakness>(w);
+        assert_eq!(
+            read(json!({"type": "water", "times": 2})).unwrap(),
+            Weakness {
+                energy_type: EnergyType::Water,
+                modifier: WeaknessModifier::Times(2),
+            }
+        );
+        assert!(read(json!({"type": "water", "times": 2, "plus": 20})).is_err());
+        assert!(read(json!({"type": "water"})).is_err());
+        assert!(read(json!({"type": "water", "minus": 20})).is_err());
+
+        let mut f = file();
+        pokemon(&mut f, 20)["weakness"]["plus"] = json!(20);
+        assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
+    }
+
+    #[test]
+    fn resistance_rejects_unknown_keys() {
+        let mut f = file();
+        pokemon(&mut f, 20)["resistance"]["times"] = json!(2);
+        assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
     }
 
     #[test]

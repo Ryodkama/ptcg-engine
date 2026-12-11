@@ -138,6 +138,7 @@ pub struct RetreatCost(pub u8);
 
 /// 弱点。カードの表記は `×2` か `＋20`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawWeakness")]
 pub struct Weakness {
     /// 弱点のタイプ。
     #[serde(rename = "type")]
@@ -157,8 +158,38 @@ pub enum WeaknessModifier {
     Plus(u16),
 }
 
+/// 弱点を読むときの形。flatten した enum では、`times` と `plus` の両方があっても
+/// 片方が黙って捨てられるため、ここでちょうど一方だけを受け付ける。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWeakness {
+    #[serde(rename = "type")]
+    energy_type: EnergyType,
+    times: Option<u16>,
+    plus: Option<u16>,
+}
+
+impl TryFrom<RawWeakness> for Weakness {
+    type Error = &'static str;
+
+    fn try_from(raw: RawWeakness) -> Result<Self, Self::Error> {
+        let modifier = match (raw.times, raw.plus) {
+            (Some(n), None) => WeaknessModifier::Times(n),
+            (None, Some(n)) => WeaknessModifier::Plus(n),
+            (Some(_), Some(_)) | (None, None) => {
+                return Err("弱点には times と plus のちょうど一方が要る");
+            }
+        };
+        Ok(Self {
+            energy_type: raw.energy_type,
+            modifier,
+        })
+    }
+}
+
 /// 抵抗力。カードの表記 `－30` を、減らす量 30 として持つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Resistance {
     /// 抵抗力のタイプ。
     #[serde(rename = "type")]
