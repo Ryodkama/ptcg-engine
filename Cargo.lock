@@ -15,6 +15,7 @@ dependencies = [
 name = "carddata"
 version = "0.1.0"
 dependencies = [
+ "ptcg-cards",
  "ptcg-engine",
  "serde",
  "serde_json",
@@ -60,6 +61,11 @@ dependencies = [
 [[package]]
 name = "ptcg-cards"
 version = "0.1.0"
+dependencies = [
+ "ptcg-engine",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "ptcg-cli"

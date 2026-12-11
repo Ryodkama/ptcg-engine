@@ -1,0 +1,440 @@
+//! カードのデータベース。基本データを読み込み、確かめてから ID で引けるようにする。
+//!
+//! 起動時に一度だけ作り、`Arc` で対戦や探索のスレッドに共有する（docs/design.md 3 章）。
+//! 効果の登録とその検証は M2 で足す。
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use ptcg_engine::CardId;
+use serde::Deserialize;
+
+use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Hp, Pokemon, Stage};
+
+/// 確かめ終えた、変化しないカードの定義の集まり。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardDb {
+    /// ID の昇順で、重複は無い。
+    cards: Vec<CardData>,
+}
+
+impl CardDb {
+    /// carddata が書いた JSON から作る。
+    ///
+    /// # Errors
+    ///
+    /// JSON の形が違うときと、[`CardDb::new`] と同じとき。
+    pub fn from_json(json: &str) -> Result<Self, CardDbError> {
+        // 版が違えば本体の形も違いうるので、本体を解釈する前に版だけを見る
+        let version: Version = serde_json::from_str(json).map_err(CardDbError::Parse)?;
+        if version.v != FORMAT_VERSION {
+            return Err(CardDbError::UnsupportedVersion(version.v));
+        }
+        let file: CardDataFile = serde_json::from_str(json).map_err(CardDbError::Parse)?;
+        Self::new(file)
+    }
+
+    /// 基本データを確かめて作る（docs/design-cards.md 5 章）。
+    ///
+    /// # Errors
+    ///
+    /// 形の版が読めないもの、カード ID の重複、HP が 0 のポケモン、進化段階と進化元の食い違い、
+    /// 進化元の名前のポケモンが無いとき。見つけた最初の 1 つを返す。
+    pub fn new(file: CardDataFile) -> Result<Self, CardDbError> {
+        if file.v != FORMAT_VERSION {
+            return Err(CardDbError::UnsupportedVersion(file.v));
+        }
+        let mut cards = file.cards;
+        cards.sort_by_key(CardData::id);
+        if let Some(id) = first_duplicate(&cards) {
+            return Err(CardDbError::DuplicateCardId(id));
+        }
+        check_pokemon(&cards)?;
+        Ok(Self { cards })
+    }
+
+    /// ID のカード。無ければ `None`。
+    #[must_use]
+    pub fn get(&self, id: CardId) -> Option<&CardData> {
+        let i = self.cards.binary_search_by_key(&id, CardData::id).ok()?;
+        self.cards.get(i)
+    }
+
+    /// すべてのカード。ID の昇順。
+    #[must_use]
+    pub fn cards(&self) -> &[CardData] {
+        &self.cards
+    }
+
+    /// `evolution` を `base` に重ねて進化できるか。どちらかがポケモンでなければ `false`。
+    ///
+    /// 当面は名前の一致で決める。同名グループを入れたら、ここをグループの比較にする。
+    #[must_use]
+    pub fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
+        let (Some(evolution), Some(base)) = (self.pokemon(evolution), self.pokemon(base)) else {
+            return false;
+        };
+        evolution.evolves_from.as_deref() == Some(base.name.as_str())
+    }
+
+    fn pokemon(&self, id: CardId) -> Option<&Pokemon> {
+        match self.get(id)? {
+            CardData::Pokemon(p) => Some(p),
+            CardData::BasicEnergy(_) => None,
+        }
+    }
+}
+
+/// ファイルの先頭で版だけを読むための形。
+#[derive(Deserialize)]
+struct Version {
+    v: u32,
+}
+
+/// `cards` は ID の昇順。
+fn first_duplicate(cards: &[CardData]) -> Option<CardId> {
+    cards.windows(2).find_map(|pair| match pair {
+        [a, b] if a.id() == b.id() => Some(a.id()),
+        _ => None,
+    })
+}
+
+/// HP が 0 でないこと、進化するポケモンには進化元が、たねには無いこと、
+/// 進化元の名前のポケモンがあることを確かめる。
+fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
+    let pokemon: Vec<&Pokemon> = cards
+        .iter()
+        .filter_map(|card| match card {
+            CardData::Pokemon(p) => Some(p),
+            CardData::BasicEnergy(_) => None,
+        })
+        .collect();
+    let names: BTreeSet<&str> = pokemon.iter().map(|p| p.name.as_str()).collect();
+    for p in pokemon {
+        if p.hp == Hp(0) {
+            return Err(CardDbError::ZeroHp(p.id));
+        }
+        match (p.stage, &p.evolves_from) {
+            (Stage::Basic, None) => {}
+            (Stage::Basic, Some(_)) => return Err(CardDbError::BasicWithEvolvesFrom(p.id)),
+            (Stage::Stage1 | Stage::Stage2, None) => {
+                return Err(CardDbError::MissingEvolvesFrom(p.id));
+            }
+            (Stage::Stage1 | Stage::Stage2, Some(name)) => {
+                if !names.contains(name.as_str()) {
+                    return Err(CardDbError::UnresolvedEvolvesFrom {
+                        id: p.id,
+                        name: name.clone(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`CardDb`] を作れなかった理由。
+#[derive(Debug)]
+pub enum CardDbError {
+    /// JSON の形が違う
+    Parse(serde_json::Error),
+    /// 読めない形の版
+    UnsupportedVersion(u32),
+    /// 同じカード ID が 2 枚以上ある
+    DuplicateCardId(CardId),
+    /// HP が 0 のポケモン
+    ZeroHp(CardId),
+    /// たねなのに進化元がある
+    BasicWithEvolvesFrom(CardId),
+    /// 1 進化か 2 進化なのに進化元が無い
+    MissingEvolvesFrom(CardId),
+    /// 進化元の名前のポケモンが無い
+    UnresolvedEvolvesFrom {
+        /// 進化するポケモン
+        id: CardId,
+        /// 見つからなかった進化元の名前
+        name: String,
+    },
+}
+
+impl fmt::Display for CardDbError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CardDbError::Parse(e) => write!(f, "基本データの JSON の形が違う: {e}"),
+            CardDbError::UnsupportedVersion(v) => {
+                write!(f, "基本データの版 {v} は読めない（{FORMAT_VERSION} だけ）")
+            }
+            CardDbError::DuplicateCardId(id) => write!(f, "カード ID {} が重複している", id.0),
+            CardDbError::ZeroHp(id) => write!(f, "カード ID {} の HP が 0", id.0),
+            CardDbError::BasicWithEvolvesFrom(id) => {
+                write!(f, "カード ID {} はたねなのに進化元がある", id.0)
+            }
+            CardDbError::MissingEvolvesFrom(id) => {
+                write!(f, "カード ID {} は進化するポケモンなのに進化元が無い", id.0)
+            }
+            CardDbError::UnresolvedEvolvesFrom { id, name } => {
+                write!(f, "カード ID {} の進化元 {name} のポケモンが無い", id.0)
+            }
+        }
+    }
+}
+
+impl std::error::Error for CardDbError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CardDbError::Parse(e) => Some(e),
+            CardDbError::UnsupportedVersion(_)
+            | CardDbError::DuplicateCardId(_)
+            | CardDbError::ZeroHp(_)
+            | CardDbError::BasicWithEvolvesFrom(_)
+            | CardDbError::MissingEvolvesFrom(_)
+            | CardDbError::UnresolvedEvolvesFrom { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::data::{Attack, Damage, EnergyType, RetreatCost, Weakness, WeaknessModifier};
+
+    /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
+    fn file() -> Value {
+        json!({"v": 1, "cards": [
+            {
+                "kind": "pokemon", "id": 20, "name": "アカラット", "stage": "stage1", "hp": 90,
+                "type": "fire", "weakness": {"type": "water", "times": 2},
+                "resistance": {"type": "grass", "minus": 30}, "retreat": 2,
+                "attacks": [{"name": "かみつく", "cost": ["fire", "colorless"],
+                             "damage": {"base": 40, "mark": "plus"}}],
+                "evolves_from": "アカネズミ",
+            },
+            {
+                "kind": "pokemon", "id": 10, "name": "アカネズミ", "stage": "basic", "hp": 60,
+                "type": "fire", "weakness": {"type": "water", "plus": 20},
+                "resistance": null, "retreat": 1,
+                "attacks": [{"name": "なきごえ", "cost": [], "damage": null}],
+                "evolves_from": null,
+            },
+            {"kind": "basic_energy", "id": 30, "name": "基本炎エネルギー", "type": "fire"},
+        ]})
+    }
+
+    fn load(file: &Value) -> Result<CardDb, CardDbError> {
+        CardDb::from_json(&file.to_string())
+    }
+
+    fn pokemon(file: &mut Value, id: u64) -> &mut Value {
+        file["cards"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c["id"] == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn loads_cards_sorted_by_id() {
+        let db = load(&file()).unwrap();
+        let ids: Vec<_> = db.cards().iter().map(CardData::id).collect();
+        assert_eq!(ids, [CardId(10), CardId(20), CardId(30)]);
+        assert_eq!(db.get(CardId(15)), None);
+    }
+
+    #[test]
+    fn reads_every_field() {
+        let db = load(&file()).unwrap();
+        let Some(CardData::Pokemon(basic)) = db.get(CardId(10)) else {
+            panic!("ID 10 はポケモン");
+        };
+        assert_eq!(basic.stage, Stage::Basic);
+        assert_eq!(basic.hp, Hp(60));
+        assert_eq!(basic.retreat, RetreatCost(1));
+        assert_eq!(
+            basic.attacks,
+            [Attack {
+                name: "なきごえ".to_owned(),
+                cost: Vec::new(),
+                damage: None,
+            }]
+        );
+        let Some(CardData::Pokemon(stage1)) = db.get(CardId(20)) else {
+            panic!("ID 20 はポケモン");
+        };
+        assert_eq!(stage1.evolves_from.as_deref(), Some("アカネズミ"));
+        assert_eq!(
+            stage1.attacks.first().and_then(|a| a.damage),
+            Some(Damage {
+                base: 40,
+                mark: Some(crate::data::DamageMark::Plus),
+            })
+        );
+        let Some(CardData::BasicEnergy(energy)) = db.get(CardId(30)) else {
+            panic!("ID 30 は基本エネルギー");
+        };
+        assert_eq!(energy.energy_type, EnergyType::Fire);
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let db = load(&file()).unwrap();
+        let written = serde_json::to_string(&CardDataFile {
+            v: FORMAT_VERSION,
+            cards: db.cards().to_vec(),
+        })
+        .unwrap();
+        assert_eq!(CardDb::from_json(&written).unwrap(), db);
+    }
+
+    #[test]
+    fn duplicate_card_id_is_error() {
+        let mut f = file();
+        let copy = pokemon(&mut f, 10).clone();
+        f["cards"].as_array_mut().unwrap().push(copy);
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::DuplicateCardId(CardId(10)))
+        ));
+    }
+
+    #[test]
+    fn duplicate_id_across_kinds_is_error() {
+        let mut f = file();
+        pokemon(&mut f, 30)["id"] = json!(20);
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::DuplicateCardId(CardId(20)))
+        ));
+    }
+
+    #[test]
+    fn unresolved_evolves_from_is_error() {
+        let mut f = file();
+        pokemon(&mut f, 20)["evolves_from"] = json!("アオネズミ");
+        match load(&f) {
+            Err(CardDbError::UnresolvedEvolvesFrom { id, name }) => {
+                assert_eq!(id, CardId(20));
+                assert_eq!(name, "アオネズミ");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn evolves_from_energy_name_is_unresolved() {
+        let mut f = file();
+        pokemon(&mut f, 20)["evolves_from"] = json!("基本炎エネルギー");
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::UnresolvedEvolvesFrom { .. })
+        ));
+    }
+
+    #[test]
+    fn stage_and_evolves_from_must_agree() {
+        let mut f = file();
+        pokemon(&mut f, 10)["evolves_from"] = json!("アカラット");
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::BasicWithEvolvesFrom(CardId(10)))
+        ));
+
+        let mut f = file();
+        pokemon(&mut f, 20)["evolves_from"] = json!(null);
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::MissingEvolvesFrom(CardId(20)))
+        ));
+    }
+
+    #[test]
+    fn unsupported_version_is_error() {
+        let mut f = file();
+        f["v"] = json!(2);
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(2))));
+    }
+
+    #[test]
+    fn unsupported_version_is_error_even_if_body_differs() {
+        let f = json!({"v": 2, "cards": "v2 の形"});
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(2))));
+    }
+
+    #[test]
+    fn zero_hp_is_error() {
+        let mut f = file();
+        pokemon(&mut f, 10)["hp"] = json!(0);
+        assert!(matches!(load(&f), Err(CardDbError::ZeroHp(CardId(10)))));
+
+        // ファイルを経ずに作っても確かめる
+        let mut data: CardDataFile = serde_json::from_value(file()).unwrap();
+        for card in &mut data.cards {
+            if let CardData::Pokemon(p) = card {
+                p.hp = Hp(0);
+            }
+        }
+        assert!(matches!(CardDb::new(data), Err(CardDbError::ZeroHp(_))));
+    }
+
+    #[test]
+    fn weakness_needs_exactly_one_of_times_and_plus() {
+        let read = |w: Value| serde_json::from_value::<Weakness>(w);
+        assert_eq!(
+            read(json!({"type": "water", "times": 2})).unwrap(),
+            Weakness {
+                energy_type: EnergyType::Water,
+                modifier: WeaknessModifier::Times(2),
+            }
+        );
+        assert!(read(json!({"type": "water", "times": 2, "plus": 20})).is_err());
+        assert!(read(json!({"type": "water"})).is_err());
+        assert!(read(json!({"type": "water", "minus": 20})).is_err());
+
+        let mut f = file();
+        pokemon(&mut f, 20)["weakness"]["plus"] = json!(20);
+        assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
+    }
+
+    #[test]
+    fn resistance_rejects_unknown_keys() {
+        let mut f = file();
+        pokemon(&mut f, 20)["resistance"]["times"] = json!(2);
+        assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
+    }
+
+    #[test]
+    fn malformed_json_is_error() {
+        let mut f = file();
+        pokemon(&mut f, 10)["stage"] = json!("mega");
+        assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
+    }
+
+    #[test]
+    fn evolves_by_name() {
+        let mut f = file();
+        // 同じ名前の再録も進化元になる
+        let mut reprint = pokemon(&mut f, 10).clone();
+        reprint["id"] = json!(11);
+        f["cards"].as_array_mut().unwrap().push(reprint);
+        let db = load(&f).unwrap();
+        assert!(db.can_evolve_from(CardId(20), CardId(10)));
+        assert!(db.can_evolve_from(CardId(20), CardId(11)));
+        assert!(!db.can_evolve_from(CardId(10), CardId(20)));
+        assert!(!db.can_evolve_from(CardId(20), CardId(30)));
+        assert!(!db.can_evolve_from(CardId(20), CardId(99)));
+    }
+
+    #[test]
+    fn can_be_shared_across_threads() {
+        let db = Arc::new(load(&file()).unwrap());
+        let handle = {
+            let db = Arc::clone(&db);
+            std::thread::spawn(move || db.cards().len())
+        };
+        assert_eq!(handle.join().unwrap(), 3);
+    }
+}

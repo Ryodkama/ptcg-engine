@@ -13,7 +13,7 @@ use crate::input::{
     CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, TextAttack, Texts,
     TypeValue, record,
 };
-use crate::output::{
+use ptcg_cards::{
     Attack, BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, Resistance,
     RetreatCost, Stage, Weakness, WeaknessModifier,
 };
@@ -247,12 +247,20 @@ pub(crate) fn generate(
     Ok(report)
 }
 
-/// 進化元の名前のカードが出力に無いポケモンを、エラーにして除く。
+/// 進化元の名前のポケモンが出力に無いポケモンを、エラーにして除く。
 ///
 /// 除いたカードを進化元にするカードも解決できなくなるので、除くものが無くなるまで繰り返す。
 fn drop_unresolved_evolutions(report: &mut Report) {
     loop {
-        let names: BTreeSet<String> = report.cards.iter().map(|c| c.name().to_owned()).collect();
+        // 読み込み（CardDb）と同じく、進化元になれるのはポケモンだけ
+        let names: BTreeSet<String> = report
+            .cards
+            .iter()
+            .filter_map(|c| match c {
+                CardData::Pokemon(p) => Some(p.name.clone()),
+                CardData::BasicEnergy(_) => None,
+            })
+            .collect();
         let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut report.cards)
             .into_iter()
             .partition(|card| match card {
@@ -717,8 +725,8 @@ mod tests {
     #[test]
     fn serializes_to_documented_shape() {
         let report = Fixture::new().report();
-        let file = crate::output::CardDataFile {
-            v: crate::output::FORMAT_VERSION,
+        let file = ptcg_cards::CardDataFile {
+            v: ptcg_cards::FORMAT_VERSION,
             cards: report.cards,
         };
         assert_eq!(
@@ -742,6 +750,18 @@ mod tests {
                 },
             ]})
         );
+    }
+
+    #[test]
+    fn output_loads_into_card_db() {
+        let report = Fixture::new().report();
+        let file = ptcg_cards::CardDataFile {
+            v: ptcg_cards::FORMAT_VERSION,
+            cards: report.cards,
+        };
+        let json = serde_json::to_string(&file).unwrap();
+        let db = ptcg_cards::CardDb::from_json(&json).unwrap();
+        assert_eq!(db.cards(), file.cards.as_slice());
     }
 
     #[test]
@@ -1058,6 +1078,18 @@ mod tests {
         );
         let ids: Vec<_> = report.cards.iter().map(CardData::id).collect();
         assert_eq!(ids, [CardId(1), CardId(2)]);
+    }
+
+    #[test]
+    fn evolves_from_basic_energy_name_is_unresolved() {
+        let mut f = Fixture::new();
+        f.add_card(3, "基本炎エネルギー", "SVI", "000003_E_C.jpg");
+        f.evolutions["cards"]["2"] =
+            json!({"from": ["基本炎エネルギー"], "line": [["基本炎エネルギー"], ["リザード"]]});
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnresolvedEvolvesFrom("基本炎エネルギー".to_owned())
+        );
     }
 
     #[test]

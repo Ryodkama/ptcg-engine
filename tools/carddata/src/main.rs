@@ -10,18 +10,17 @@
 
 mod generate;
 mod input;
-mod output;
 
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use ptcg_cards::{CardData, CardDataFile, FORMAT_VERSION};
 use serde::de::DeserializeOwned;
 
 use crate::generate::{InputError, Report, generate};
 use crate::input::{Evolutions, Index, Texts};
-use crate::output::{CardData, CardDataFile, FORMAT_VERSION};
 
 const USAGE: &str =
     "使い方: carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]";
