@@ -19,6 +19,9 @@ expect() {
   fi
 }
 
+# 呼ぶ側の GIT_DIR などを外し、使い捨てのリポジトリだけを触るようにする。
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 cd "$work"
 git init -q -b main .
 git config user.name test
@@ -53,9 +56,20 @@ expect ng "種類が無い" hook "直した"
 expect ng "Merge で始まる普通の件名" hook "Merged settings"
 expect ng "範囲の誤記" hook "fix(engnie): 直す (#3)"
 expect ng "説明がタブだけ" hook "$(printf 'feat:\t (#3)')"
-expect ok "既定のマージの件名" hook "Merge branch 'main' into feat/12-example"
+expect ng "マージでないのにマージの件名" hook "Merge branch 'main' into feat/12-example"
+expect ok "amend の fixup の件名" hook "amend! feat: x (#1)"
+expect ok "revert の取り消しの件名" hook 'Reapply "feat: x (#1)"'
 expect ok "revert の件名" hook 'Revert "feat: x (#1)"'
 expect ok "fixup の件名" hook "fixup! feat: x (#1)"
+
+# マージコミットを件名を変えずに amend するときは通す。
+git switch -q -c side
+git commit -q --allow-empty -m "feat: 横 (#12)"
+git switch -q feat/12-example
+git merge -q --no-ff --no-edit -m "Merge updates" side
+expect ok "マージコミットの amend" hook "Merge updates"
+expect ng "マージの上の普通のコミット" hook "Merge updates 2"
+git reset -q --hard HEAD~1
 
 # CI：基準より後のコミットだけを検査する。
 export CHECK_COMMITS_BEFORE_RULE="$before"

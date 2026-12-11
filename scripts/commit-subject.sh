@@ -18,19 +18,11 @@ first_line() {
   awk '!done && NF { sub(/[[:space:]]+$/, ""); print; done = 1 }'
 }
 
-# git が自動で作る、マージの件名か。フックだけが使う（amend したマージコミットには MERGE_HEAD が無い）。
-# CI はマージコミットを親の数で除くので、使わない。
-subject_is_merge() {
-  case "$1" in
-    "Merge branch '"*|"Merge branches '"*|"Merge remote-tracking branch '"*|"Merge tag '"*|"Merge commit '"*|"Merge pull request #"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# git が自動で作る件名か（git revert、git commit --fixup / --squash）。
+# git が自動で作る件名か（git revert とその取り消し、git commit --fixup / --squash）。
+# マージコミットは、件名ではなく親の数で判定する（フックと CI それぞれで行う）。
 subject_is_generated() {
   case "$1" in
-    'Revert "'*'"'|'fixup! '?*|'squash! '?*) return 0 ;;
+    'Revert "'*'"'|'Reapply "'*'"'|'fixup! '?*|'amend! '?*|'squash! '?*) return 0 ;;
     *) return 1 ;;
   esac
 }

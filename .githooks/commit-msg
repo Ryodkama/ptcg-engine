@@ -10,9 +10,12 @@ file="$1"
 line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
 subject=$(grep -v '^#' "$file" | first_line || true)
 
-# マージの途中で作るコミットは、形を問わない。
+# マージコミットは、形を問わない。マージの途中か、マージコミットを件名を変えずに amend するとき。
 [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
-subject_is_merge "$subject" && exit 0
+if git rev-parse -q --verify HEAD^2 >/dev/null \
+  && [ "$subject" = "$(git log -1 --format=%B HEAD | first_line)" ]; then
+  exit 0
+fi
 subject_is_generated "$subject" && exit 0
 
 candidate="$subject"
