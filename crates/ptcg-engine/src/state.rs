@@ -2,7 +2,8 @@
 //!
 //! 担当するのは、カードを領域の間で動かす操作と、
 //! 「どのカードもちょうど 1 つの領域にある」の検査まで。
-//! ルール（いつ、何を動かせるか）、判断、乱数は持たない。
+//! 処理のスタックは持つが、その進め方は `stack` が担当する。
+//! ルール（いつ、何を動かせるか）と乱数は持たない。
 
 use std::fmt;
 
@@ -11,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::stack::Stack;
 use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
@@ -25,6 +27,8 @@ pub struct GameState {
     cards: Vec<CardInstance>,
     /// プレイヤー 0 と 1 の領域。
     players: [PlayerZones; 2],
+    /// 処理のスタックと、判断待ちなどの進み具合。
+    stack: Stack,
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -38,6 +42,7 @@ struct UncheckedGameState {
     #[serde(deserialize_with = "deserialize_bounded_cards")]
     cards: Vec<CardInstance>,
     players: [UncheckedPlayerZones; 2],
+    stack: Stack,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -76,10 +81,12 @@ impl<'de> Deserialize<'de> for GameState {
         let UncheckedGameState {
             cards,
             players: [p0, p1],
+            stack,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             cards,
             players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
+            stack,
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
@@ -102,6 +109,7 @@ impl GameState {
         let mut state = Self {
             cards: Vec::new(),
             players: [PlayerZones::default(), PlayerZones::default()],
+            stack: Stack::default(),
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -140,6 +148,14 @@ impl GameState {
             PlayerId::P0 => &mut self.players[0],
             PlayerId::P1 => &mut self.players[1],
         }
+    }
+
+    pub(crate) fn stack(&self) -> &Stack {
+        &self.stack
+    }
+
+    pub(crate) fn stack_mut(&mut self) -> &mut Stack {
+        &mut self.stack
     }
 
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
@@ -271,6 +287,7 @@ impl GameState {
     /// - アリーナのどのカードも、ちょうど 1 つの領域にある。
     /// - 領域にある添字は、どれもアリーナを指す。
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
+    /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
     ///
@@ -316,6 +333,10 @@ impl GameState {
                 1 => {}
                 _ => violations.push(InvariantViolation::Duplicated { card, count }),
             }
+        }
+        // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
+        if violations.is_empty() && !self.waiting_has_decision() {
+            violations.push(InvariantViolation::NoDecision);
         }
         if violations.is_empty() {
             Ok(())
@@ -422,6 +443,8 @@ pub enum InvariantViolation {
         /// 枠の数。
         capacity: u8,
     },
+    /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
+    NoDecision,
 }
 
 #[cfg(test)]

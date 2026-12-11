@@ -1,13 +1,19 @@
 //! ゲームの状態、進行、効果の仕組み、ルール。入出力はしない。
 
 mod card;
+mod decision;
 mod ids;
 mod rng;
+mod stack;
 mod state;
 mod zones;
 
 pub use card::CardInstance;
-pub use ids::{CardId, CardIdx, PlayerId};
+pub use decision::{
+    AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
+    NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
+};
+pub use ids::{AttackIndex, CardId, CardIdx, PlayerId};
 pub use rng::{CoinFace, GameRng};
 pub use state::{GameState, InvariantViolation, ZoneError};
 pub use zones::{DEFAULT_BENCH_CAPACITY, Location, MAX_BENCH, PlayerZones, Zone};

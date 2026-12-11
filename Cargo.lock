@@ -48,6 +48,9 @@ dependencies = [
 [[package]]
 name = "ptcg-api"
 version = "0.1.0"
+dependencies = [
+ "ptcg-engine",
+]
 
 [[package]]
 name = "ptcg-cards"
