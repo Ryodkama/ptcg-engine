@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# PR に含まれるコミットの件名が、決まりの形で (#Issue 番号) で終わるかを確かめる。
-# 手元のフックは --no-verify で飛ばせるので、CI でも確かめる。
-# 使い方: scripts/check-commits.sh <基準のコミット> <先頭のコミット>
+# PR のコミットの件名を確かめる。使い方: check-commits.sh <base> <head>
 set -euo pipefail
 
 # shellcheck source=commit-subject.sh
@@ -10,11 +8,9 @@ set -euo pipefail
 base="$1"
 head="$2"
 
-# この決まりより前に共有したコミットには番号が無い。履歴は書き換えないので対象から外す。
-# テストでは環境変数で差し替える。
+# この決まりより前のコミットには番号が無いので外す。
 before_rule="${CHECK_COMMITS_BEFORE_RULE:-43dc223d06ba70d57097f19622ae2cff41ea28e1}"
 
-# マージコミットは件名を問わないので除く。git が失敗したら、ここで止まる。
 shas=$(git rev-list --no-merges "$base..$head" "^$before_rule")
 
 status=0

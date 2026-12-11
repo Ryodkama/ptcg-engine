@@ -1,5 +1,4 @@
-# typos（綴りの検査）の設定。
 [files]
-# .githooks/、.github/ などの隠しファイルも見る（既定では飛ばす）。
+# .github/ などの隠しファイルも見る
 ignore-hidden = false
 extend-exclude = [".git/", "target/"]

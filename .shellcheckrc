@@ -1,3 +1,2 @@
-# source で読み込むファイルの場所を、スクリプトのある場所からたどる。
 source-path=SCRIPTDIR
 external-sources=true

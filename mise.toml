@@ -1,6 +1,6 @@
 [tools]
 rust = { version = "1.100.1", components = "rustfmt,clippy" }
-# 静的解析。どれもビルド済みのものを入れる（手元と CI で同じ版）。
+# 静的解析
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 "github:bnjbvr/cargo-machete" = "0.10.1"
 taplo = "0.10.0"
@@ -21,7 +21,7 @@ run = ["cargo fmt --all", "taplo fmt"]
 
 [tasks.lint]
 description = "静的解析（依存、TOML、シェル、GitHub Actions、綴り）"
-# Windows でもシェルの展開が同じになるよう bash で動かす。
+# Windows でも glob を展開するため
 shell = "bash -c"
 run = [
   "cargo deny --log-level warn check",

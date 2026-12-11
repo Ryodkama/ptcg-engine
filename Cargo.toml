@@ -7,19 +7,18 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# 全クレート共通の lint。CI と pre-commit では警告もエラーにする（-D warnings）。
+# CI とフックでは警告もエラーにする。
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
-# 不正な入力で panic しない。テストの中では clippy.toml で認める。
+# テストでは clippy.toml で許可している。
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 indexing_slicing = "deny"
-# enum に場合を足したとき、書き忘れをコンパイルで見つける。
 wildcard_enum_match_arm = "deny"
-# どの OS でも同じ結果にするため、計算は整数で行う。
+# OS によって結果が変わらないように
 float_arithmetic = "deny"
 print_stdout = "deny"
