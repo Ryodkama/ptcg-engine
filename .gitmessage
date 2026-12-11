@@ -1,0 +1,9 @@
+
+# <種類>(<範囲>): <何をするか>      例: feat(engine): ダメージ計算に弱点を足す
+#
+# なぜ必要か（自明なら省く）
+#
+# Refs #<Issue 番号>
+#
+# 種類: feat fix perf refactor docs test build ci chore style revert
+# 範囲: engine cards api ffi py cli carddata diff（全体なら省く）

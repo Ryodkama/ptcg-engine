@@ -1,0 +1,17 @@
+[tools]
+rust = "1.100.1"
+
+[tasks.setup]
+description = "git のフックとコミットのひな形を有効にする"
+run = [
+  "git config core.hooksPath .githooks",
+  "git config commit.template .gitmessage",
+]
+
+[tasks.check]
+description = "fmt・clippy・テスト"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo test --locked",
+]

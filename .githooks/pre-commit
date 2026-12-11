@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# main と epic/ への直接のコミットを止め、整形と clippy を確かめる。
+set -euo pipefail
+
+case "$(git branch --show-current)" in
+  main|epic/*)
+    # マージの結果のコミットは認める。
+    if [ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]; then
+      echo "main と epic/ には直接コミットできません。作業ブランチを作ってください。" >&2
+      exit 1
+    fi
+    ;;
+esac
+
+# Rust のワークスペースができる前は、確かめるものが無い。
+[ -f Cargo.toml ] || exit 0
+
+cargo fmt --check || { echo "cargo fmt を実行して、直した内容を git add してください。" >&2; exit 1; }
+cargo clippy --all-targets --locked -- -D warnings
