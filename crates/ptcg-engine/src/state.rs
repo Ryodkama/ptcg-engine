@@ -25,7 +25,9 @@ pub struct GameState {
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
+/// 名前を `GameState` にそろえ、保存と復元で同じ構造体の名前にする。
 #[derive(Deserialize)]
+#[serde(rename = "GameState")]
 struct UncheckedGameState {
     cards: Vec<CardInstance>,
     players: [PlayerZones; 2],

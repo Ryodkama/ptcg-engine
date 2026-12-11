@@ -6,7 +6,8 @@
 //! 使う Issue で足す。
 
 use arrayvec::ArrayVec;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use smallvec::SmallVec;
 
 use crate::ids::{CardIdx, PlayerId};
@@ -80,7 +81,11 @@ type PrizeCards = SmallVec<[CardIdx; 8]>;
 /// 1 人のプレイヤーの領域。
 ///
 /// 中身を変えるのは `GameState` の操作だけにし、外からは読むだけにする。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// 復元のときは、領域だけで判定できる条件（ベンチの枠の数が [`MAX_BENCH`] 以下で、
+/// ベンチの枚数が枠の数以下）を確かめ、違反があれば復元のエラーにする。
+/// アリーナとの整合は `GameState` の復元で確かめる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlayerZones {
     /// 末尾が山札の上。
     deck: DeckCards,
@@ -92,6 +97,54 @@ pub struct PlayerZones {
     bench: ArrayVec<CardIdx, MAX_BENCH>,
     /// 今のベンチの枠の数。`MAX_BENCH` 以下。
     bench_capacity: u8,
+}
+
+/// 復元の途中の形。`PlayerZones` と同じフィールドを持ち、条件を確かめる前の値を受け取る。
+/// 名前を `PlayerZones` にそろえ、保存と復元で同じ構造体の名前にする。
+#[derive(Deserialize)]
+#[serde(rename = "PlayerZones")]
+struct UncheckedPlayerZones {
+    deck: DeckCards,
+    hand: HandCards,
+    discard: DiscardCards,
+    prizes: PrizeCards,
+    active: Option<CardIdx>,
+    bench: ArrayVec<CardIdx, MAX_BENCH>,
+    bench_capacity: u8,
+}
+
+impl<'de> Deserialize<'de> for PlayerZones {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let UncheckedPlayerZones {
+            deck,
+            hand,
+            discard,
+            prizes,
+            active,
+            bench,
+            bench_capacity,
+        } = UncheckedPlayerZones::deserialize(deserializer)?;
+        if usize::from(bench_capacity) > MAX_BENCH {
+            return Err(D::Error::custom(format!(
+                "ベンチの枠の数 {bench_capacity} は {MAX_BENCH} を超える"
+            )));
+        }
+        if bench.len() > usize::from(bench_capacity) {
+            return Err(D::Error::custom(format!(
+                "ベンチの {} 枚が枠の数 {bench_capacity} を超える",
+                bench.len()
+            )));
+        }
+        Ok(Self {
+            deck,
+            hand,
+            discard,
+            prizes,
+            active,
+            bench,
+            bench_capacity,
+        })
+    }
 }
 
 impl Default for PlayerZones {
@@ -267,6 +320,29 @@ mod tests {
         assert!(!zones.remove(Zone::Active, CardIdx(1)));
         assert!(zones.remove(Zone::Active, CardIdx(0)));
         assert_eq!(zones.active(), None);
+    }
+
+    #[test]
+    fn deserializing_checks_bench_capacity() {
+        let mut zones = PlayerZones::default();
+        for i in 0..5 {
+            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+        }
+        let value = serde_json::to_value(&zones).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PlayerZones>(value.clone()).unwrap(),
+            zones
+        );
+
+        // 枠の数が MAX_BENCH を超える。
+        let mut broken = value.clone();
+        broken["bench_capacity"] = serde_json::json!(9);
+        assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
+
+        // ベンチの枚数が枠の数を超える。
+        let mut broken = value;
+        broken["bench_capacity"] = serde_json::json!(4);
+        assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
     }
 
     #[test]
