@@ -28,6 +28,13 @@ impl CardData {
             CardData::BasicEnergy(e) => e.id,
         }
     }
+
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            CardData::Pokemon(p) => &p.name,
+            CardData::BasicEnergy(e) => &e.name,
+        }
+    }
 }
 
 /// ポケモン。

@@ -2,19 +2,34 @@
 //!
 //! 形は ptcg-ai-toolkit の docs/DESIGN.md 3 章（`pkhof-cards.json`、`card-texts.json`、
 //! `evolutions.json`）。
+//!
+//! カード ID をキーにした記録は、ファイルを読むときは JSON の値のまま持ち、使うときに
+//! 1 件ずつ型にする。1 件の形の誤りを、ファイル全体ではなくそのカードのエラーにするため。
 
 use std::collections::BTreeMap;
 
-use serde::de::IgnoredAny;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+
+/// カード ID の文字列をキーにした記録。
+pub(crate) type Records = BTreeMap<String, Value>;
+
+/// `key` の記録を型にする。記録が無ければ `None`。
+pub(crate) fn record<T: DeserializeOwned>(
+    records: &Records,
+    key: &str,
+) -> Option<Result<T, serde_json::Error>> {
+    records.get(key).map(T::deserialize)
+}
 
 /// カードの索引（`pkhof-cards.json`）。
 #[derive(Debug, Deserialize)]
 pub(crate) struct Index {
     pub(crate) cards: Vec<IndexCard>,
-    /// ポケモンの詳細。キーはカード ID の文字列。
+    /// ポケモンの詳細（[`Detail`]）。
     #[serde(default)]
-    pub(crate) det: BTreeMap<String, Detail>,
+    pub(crate) det: Records,
 }
 
 /// 索引の 1 枚：`[カード ID, 名前, エキスパンション記号, 画像ファイル名]`。
@@ -69,7 +84,8 @@ impl Detail {
 /// 効果文のデータ（`card-texts.json`）。
 #[derive(Debug, Deserialize)]
 pub(crate) struct Texts {
-    pub(crate) cards: BTreeMap<String, CardText>,
+    /// [`CardText`]
+    pub(crate) cards: Records,
 }
 
 /// 1 枚の効果文のデータ。
@@ -109,7 +125,8 @@ pub(crate) struct TextAttack {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Evolutions {
     pub(crate) v: u32,
-    pub(crate) cards: BTreeMap<String, Evolution>,
+    /// [`Evolution`]
+    pub(crate) cards: Records,
 }
 
 /// 1 枚の進化の系統。名前はページの表記のまま。
