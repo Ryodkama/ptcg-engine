@@ -1,0 +1,2 @@
+# taplo（TOML の整形と検査）の設定。ビルドの出力は対象にしない。
+exclude = ["target/**"]
