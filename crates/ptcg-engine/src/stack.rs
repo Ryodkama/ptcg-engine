@@ -161,6 +161,14 @@ impl GameState {
         Ok(())
     }
 
+    /// 今の判断待ち。`step` が判断を返したあとだけ `Some` になる。状態は変えない。
+    pub(crate) fn pending_decision(&self) -> Option<PendingDecision> {
+        match &self.stack().progress {
+            Progress::Waiting(frame) => frame.decision(self),
+            Progress::Running | Progress::Finished(_) => None,
+        }
+    }
+
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
     pub(crate) fn waiting_has_decision(&self) -> bool {
         match &self.stack().progress {
@@ -269,7 +277,7 @@ mod tests {
     /// プレイヤー 0 の勝ちで終わる状態。
     fn waiting_state(min: u8, max: u8) -> GameState {
         let deck: Vec<CardId> = (1..=5).map(CardId).collect();
-        let mut state = GameState::new([deck.clone(), deck]).unwrap();
+        let mut state = GameState::new([deck.clone(), deck], [0; 32]).unwrap();
         for _ in 0..3 {
             state
                 .move_deck_top(PlayerId::P0, Location::new(PlayerId::P0, Zone::Hand))
@@ -307,8 +315,24 @@ mod tests {
     }
 
     #[test]
+    fn only_the_answering_player_observes_the_decision() {
+        // docs/design-decisions.md 7.2：相手の判断は出さない。
+        let mut state = waiting_state(0, 2);
+        assert_eq!(state.observe(PlayerId::P0).decision(), None);
+        let pending = decision(&mut state);
+        assert_eq!(state.observe(PlayerId::P0).decision(), Some(&pending));
+        let theirs = state.observe(PlayerId::P1);
+        assert_eq!(theirs.decision(), None);
+        // 選択肢のカード（プレイヤー 0 の手札）は、相手の観測のどこにも出ない。
+        let json = serde_json::to_value(&theirs).unwrap();
+        assert_eq!(json["decision"], serde_json::Value::Null);
+        assert_eq!(json["players"][0]["hand"]["known"], serde_json::json!([]));
+        assert!(!json.to_string().contains("Card"), "{json}");
+    }
+
+    #[test]
     fn empty_stack_aborts_the_game() {
-        let mut state = GameState::new([Vec::new(), Vec::new()]).unwrap();
+        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
         assert_eq!(
             state.step(),
             StepResult::Finished(Outcome::Aborted(AbortReason::NoFrame))
@@ -524,8 +548,9 @@ mod tests {
         assert_eq!(restored, state);
     }
 
-    /// 保存データの中で、プレイヤー 0 の手札の `card` をトラッシュへ移す。
+    /// 保存データの中で、プレイヤー 0 の手札の `card` をトラッシュへ移す。両者が知る。
     fn discard_in_json(value: &mut serde_json::Value, card: CardIdx) {
+        value["cards"][usize::from(card.0)]["known"] = serde_json::json!([true, true]);
         let player = &mut value["players"][0];
         player["hand"]
             .as_array_mut()
@@ -573,7 +598,7 @@ mod tests {
     #[test]
     fn waiting_without_choices_aborts_instead_of_panicking() {
         // 復元では拒むので、ルールの処理の不具合でだけ起きる。
-        let mut state = GameState::new([Vec::new(), Vec::new()]).unwrap();
+        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
         state.stack_mut().progress = Progress::Waiting(Frame::Test(TestFrame::PickToBench {
             player: PlayerId::P0,
             picks: Picks::new(0, 2).unwrap(),

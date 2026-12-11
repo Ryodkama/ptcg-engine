@@ -1,17 +1,20 @@
 //! ゲームの状態。カードの置き場（アリーナ）と、両プレイヤーの領域を持つ。
 //!
-//! 担当するのは、カードを領域の間で動かす操作と、
+//! 担当するのは、カードを領域の間で動かす操作と、それに伴う各プレイヤーの知識の更新、
 //! 「どのカードもちょうど 1 つの領域にある」の検査まで。
 //! 処理のスタックは持つが、その進め方は `stack` が担当する。
-//! ルール（いつ、何を動かせるか）と乱数は持たない。
+//! 乱数は、複製と保存に含めるために状態が持つ。ルール（いつ、何を動かせるか）は持たない。
 
 use std::fmt;
+
+use arrayvec::ArrayVec;
 
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::rng::GameRng;
 use crate::stack::Stack;
 use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
@@ -29,6 +32,8 @@ pub struct GameState {
     players: [PlayerZones; 2],
     /// 処理のスタックと、判断待ちなどの進み具合。
     stack: Stack,
+    /// 対戦の中の偶然に使う、ただ 1 つの乱数。
+    rng: GameRng,
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -43,6 +48,7 @@ struct UncheckedGameState {
     cards: Vec<CardInstance>,
     players: [UncheckedPlayerZones; 2],
     stack: Stack,
+    rng: GameRng,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -82,11 +88,13 @@ impl<'de> Deserialize<'de> for GameState {
             cards,
             players: [p0, p1],
             stack,
+            rng,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             cards,
             players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
             stack,
+            rng,
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
@@ -99,17 +107,18 @@ impl GameState {
     /// 両プレイヤーのデッキのカードを、それぞれの山札に置いた状態を作る。
     ///
     /// `decks` は `[プレイヤー 0, プレイヤー 1]` の順。各デッキの末尾のカードが山札の上になる。
-    /// 枚数（60 枚など）は確かめない。
+    /// 枚数（60 枚など）は確かめない。対戦の中の偶然は、すべて `seed` から決まる。
     ///
     /// # Errors
     ///
     /// 両者のカードが合わせて [`CardIdx`] で指せる数（65536 枚）を超えると
     /// [`ZoneError::TooManyCards`] を返す。
-    pub fn new(decks: [Vec<CardId>; 2]) -> Result<Self, ZoneError> {
+    pub fn new(decks: [Vec<CardId>; 2], seed: [u8; 32]) -> Result<Self, ZoneError> {
         let mut state = Self {
             cards: Vec::new(),
             players: [PlayerZones::default(), PlayerZones::default()],
             stack: Stack::default(),
+            rng: GameRng::from_seed(seed),
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -187,6 +196,51 @@ impl GameState {
         from: Location,
         to: Location,
     ) -> Result<(), ZoneError> {
+        self.move_card_facing(card, from, to, Facing::Up)
+    }
+
+    /// `card` を `from` から `to` へ裏向きで動かす。準備でポケモンを場に置くときに使い、
+    /// 置いた場の持ち主だけが知る。表にするのは [`GameState::turn_face_up`]。
+    ///
+    /// # Errors
+    ///
+    /// - `to` がバトル場でもベンチでもない：[`ZoneError::FaceDownOutsideField`]
+    /// - そのほかは [`GameState::move_card`] と同じ。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "準備のルール（#15）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn move_card_face_down(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+    ) -> Result<(), ZoneError> {
+        match to.zone {
+            Zone::Active | Zone::Bench => self.move_card_facing(card, from, to, Facing::Down),
+            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => {
+                Err(ZoneError::FaceDownOutsideField(to))
+            }
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    fn move_card_facing(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        facing: Facing,
+    ) -> Result<(), ZoneError> {
         if self.card(card).is_none() {
             return Err(ZoneError::UnknownCard(card));
         }
@@ -202,10 +256,12 @@ impl GameState {
         if !self.zones(to.player).has_room(to.zone) {
             return Err(ZoneError::LocationFull(to));
         }
+        let blind = self.blind_viewers(card, from, to, facing);
         // 上で、from にあることと to に空きがあることを確かめたので、どちらも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         self.zones_mut(from.player).remove(from.zone, card);
         self.zones_mut(to.player).insert(to.zone, card);
+        self.update_knowledge(card, from, to, facing, &blind);
         Ok(())
     }
 
@@ -242,11 +298,180 @@ impl GameState {
         if !self.zones(to.player).has_room(to.zone) {
             return Err(ZoneError::LocationFull(to));
         }
+        let blind = self.blind_viewers(top, from, to, Facing::Up);
         // 上で山札が空でないことを確かめたので、取り出すのは top。
         // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
         self.zones_mut(player).pop_deck_top();
         self.zones_mut(to.player).insert(to.zone, top);
+        self.update_knowledge(top, from, to, Facing::Up, &blind);
         Ok(top)
+    }
+
+    /// `card` を `from` から `to` へ動かすのが見えないプレイヤー。動かす前に呼ぶ。
+    ///
+    /// 移動先でカードが見えるか、移動元でどのカードか分かっていれば、見える。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    fn blind_viewers(
+        &self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        facing: Facing,
+    ) -> ArrayVec<PlayerId, 2> {
+        PlayerId::ALL
+            .into_iter()
+            .filter(|&viewer| {
+                let sees_source = match from.zone {
+                    Zone::Hand => from.player == viewer,
+                    Zone::Active | Zone::Bench | Zone::Discard => self
+                        .card(card)
+                        .is_some_and(|instance| instance.is_known_by(viewer)),
+                    Zone::Deck | Zone::Prizes => false,
+                };
+                !sees_source && !sees_destination(to, facing, viewer)
+            })
+            .collect()
+    }
+
+    /// 動かしたあとの知識の変化（docs/design-decisions.md 7.1）。
+    ///
+    /// 移動先でカードが見える側は、そのカードを知る。移動が見えない側（`blind`）は、
+    /// 動いたカードと、非公開の移動元に残ったカードの知識を失う。位置を記録しないので、
+    /// どれが動いたかを区別できず、残すと知識の差から何が動いたか分かってしまうため。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    fn update_knowledge(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        facing: Facing,
+        blind: &[PlayerId],
+    ) {
+        let Self { cards, players, .. } = self;
+        for viewer in PlayerId::ALL {
+            if sees_destination(to, facing, viewer)
+                && let Some(instance) = cards.get_mut(card.as_usize())
+            {
+                instance.set_known(viewer, true);
+            }
+        }
+        let remaining: &[CardIdx] = match from.zone {
+            Zone::Hand | Zone::Deck | Zone::Prizes => {
+                let zones = match from.player {
+                    PlayerId::P0 => &players[0],
+                    PlayerId::P1 => &players[1],
+                };
+                zones.cards(from.zone)
+            }
+            // 場とトラッシュは並びが見えるので、ほかのカードと取り違えない。
+            Zone::Active | Zone::Bench | Zone::Discard => &[],
+        };
+        for &viewer in blind {
+            if let Some(instance) = cards.get_mut(card.as_usize()) {
+                instance.set_known(viewer, false);
+            }
+            // 移動元で知っているカードが無ければ、消すものは無い。ふつうのドローはこちらで、
+            // 1 枚ごとに山札全体を書き直さずに済む。
+            let knows_any = remaining.iter().any(|&other| {
+                cards
+                    .get(other.as_usize())
+                    .is_some_and(|instance| instance.is_known_by(viewer))
+            });
+            if !knows_any {
+                continue;
+            }
+            for &other in remaining {
+                if let Some(instance) = cards.get_mut(other.as_usize()) {
+                    instance.set_known(viewer, false);
+                }
+            }
+        }
+    }
+
+    /// `player` の山札を、状態の乱数で切る。
+    ///
+    /// 山札のどのカードも、両者とも知らない状態になる。持ち主の知識も消すのは、
+    /// 山札の上から裏向きで動かしたカード（サイドなど）を、残りの知識との差から特定させないため。
+    /// 持ち主が山札の中身を知っていることは、デッキリストから分かる（docs/design-decisions.md 7.1）。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "山札を切るルール（#15 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn shuffle_deck(&mut self, player: PlayerId) {
+        let Self {
+            cards,
+            players,
+            rng,
+            ..
+        } = self;
+        let zones = match player {
+            PlayerId::P0 => &mut players[0],
+            PlayerId::P1 => &mut players[1],
+        };
+        rng.shuffle(zones.deck_mut());
+        for &card in zones.deck() {
+            if let Some(instance) = cards.get_mut(card.as_usize()) {
+                for viewer in PlayerId::ALL {
+                    instance.set_known(viewer, false);
+                }
+            }
+        }
+    }
+
+    /// `card` を `viewer` に見せる（「相手に見せる」効果、山札を見る効果）。
+    /// 見せたあと、`viewer` はそのカードが今の領域にあると知っている。
+    ///
+    /// # Errors
+    ///
+    /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "カードを見せる効果（M2 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn reveal(&mut self, card: CardIdx, viewer: PlayerId) -> Result<(), ZoneError> {
+        let instance = self
+            .cards
+            .get_mut(card.as_usize())
+            .ok_or(ZoneError::UnknownCard(card))?;
+        instance.set_known(viewer, true);
+        Ok(())
+    }
+
+    /// 裏向きの `card` を表にする。両者が知る（準備で、サイドを置いたあと）。
+    ///
+    /// # Errors
+    ///
+    /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "準備のルール（#15）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn turn_face_up(&mut self, card: CardIdx) -> Result<(), ZoneError> {
+        for viewer in PlayerId::ALL {
+            self.reveal(card, viewer)?;
+        }
+        Ok(())
     }
 
     /// `player` のベンチの枠の数を変える（スタジアムが出たときや、なくなったとき）。
@@ -287,6 +512,8 @@ impl GameState {
     /// - アリーナのどのカードも、ちょうど 1 つの領域にある。
     /// - 領域にある添字は、どれもアリーナを指す。
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
+    /// - トラッシュのカードは両者が、手札と場のカードは領域の持ち主が知っている。
+    ///   場は裏向きのことがあるので、相手の知識は確かめない。
     /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
@@ -304,13 +531,23 @@ impl GameState {
         for player in PlayerId::ALL {
             let zones = self.zones(player);
             for zone in Zone::ALL {
+                let location = Location::new(player, zone);
                 for &card in zones.cards(zone) {
                     match counts.get_mut(card.as_usize()) {
                         Some(count) => *count = count.saturating_add(1),
-                        None => violations.push(InvariantViolation::UnknownCard {
-                            card,
-                            location: Location::new(player, zone),
-                        }),
+                        None => violations.push(InvariantViolation::UnknownCard { card, location }),
+                    }
+                    for &viewer in must_know(location) {
+                        if self
+                            .card(card)
+                            .is_some_and(|instance| !instance.is_known_by(viewer))
+                        {
+                            violations.push(InvariantViolation::NotKnown {
+                                card,
+                                player: viewer,
+                                location,
+                            });
+                        }
                     }
                 }
             }
@@ -346,6 +583,44 @@ impl GameState {
     }
 }
 
+/// `location` にあるカードを、必ず知っているプレイヤー（docs/design-decisions.md 7.1）。
+fn must_know(location: Location) -> &'static [PlayerId] {
+    match location.zone {
+        Zone::Discard => &PlayerId::ALL,
+        Zone::Hand | Zone::Active | Zone::Bench => match location.player {
+            PlayerId::P0 => &[PlayerId::P0],
+            PlayerId::P1 => &[PlayerId::P1],
+        },
+        Zone::Deck | Zone::Prizes => &[],
+    }
+}
+
+/// `to` に `facing` で置かれたカードが、`viewer` に見えるか。
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+    )
+)]
+fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
+    match (to.zone, facing) {
+        (Zone::Active | Zone::Bench | Zone::Discard, Facing::Up) => true,
+        (Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand, Facing::Down)
+        | (Zone::Hand, Facing::Up) => to.player == viewer,
+        (Zone::Deck | Zone::Prizes, Facing::Up | Facing::Down) => false,
+    }
+}
+
+/// 場に置くときの向き。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facing {
+    /// 表向き。公開の領域なら両者が見る。
+    Up,
+    /// 裏向き。置いた領域の持ち主だけが見る。
+    Down,
+}
+
 /// 領域の操作の失敗。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZoneError {
@@ -366,6 +641,8 @@ pub enum ZoneError {
     EmptyLocation(Location),
     /// 置く場所に空きが無い。
     LocationFull(Location),
+    /// 裏向きで置けるのは、バトル場とベンチだけ。
+    FaceDownOutsideField(Location),
     /// ベンチの枠の数が [`MAX_BENCH`] を超える。
     InvalidBenchCapacity(u8),
     /// ベンチのポケモンが、新しい枠の数より多い。
@@ -390,6 +667,9 @@ impl fmt::Display for ZoneError {
             }
             ZoneError::EmptyLocation(location) => write!(f, "{location:?} にカードが無い"),
             ZoneError::LocationFull(location) => write!(f, "{location:?} に空きが無い"),
+            ZoneError::FaceDownOutsideField(location) => {
+                write!(f, "{location:?} には裏向きで置けない")
+            }
             ZoneError::InvalidBenchCapacity(capacity) => {
                 write!(f, "ベンチの枠の数 {capacity} は {MAX_BENCH} を超える")
             }
@@ -443,6 +723,15 @@ pub enum InvariantViolation {
         /// 枠の数。
         capacity: u8,
     },
+    /// 知っているはずのプレイヤーが、カードを知らない。
+    NotKnown {
+        /// 知られていないカード。
+        card: CardIdx,
+        /// 知っているはずのプレイヤー。
+        player: PlayerId,
+        /// カードのある場所。
+        location: Location,
+    },
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
 }
@@ -457,7 +746,7 @@ mod tests {
 
     /// プレイヤー 0 に 10 枚、プレイヤー 1 に 10 枚のデッキを持たせた状態。
     fn sample_state() -> GameState {
-        GameState::new([deck(&[1; 10]), deck(&[2; 10])]).unwrap()
+        GameState::new([deck(&[1; 10]), deck(&[2; 10])], [0; 32]).unwrap()
     }
 
     fn loc(player: PlayerId, zone: Zone) -> Location {
@@ -474,7 +763,7 @@ mod tests {
             }
         }
         // デッキの末尾が山札の上。
-        let state = GameState::new([deck(&[1, 2, 3]), deck(&[])]).unwrap();
+        let state = GameState::new([deck(&[1, 2, 3]), deck(&[])], [0; 32]).unwrap();
         let top = *state.zones(PlayerId::P0).deck().last().unwrap();
         assert_eq!(state.card(top).unwrap().id(), CardId(3));
         assert_eq!(state.check_invariants(), Ok(()));
@@ -484,7 +773,7 @@ mod tests {
     fn too_many_cards_is_an_error() {
         let big = vec![CardId(1); 40_000];
         assert_eq!(
-            GameState::new([big.clone(), big]),
+            GameState::new([big.clone(), big], [0; 32]),
             Err(ZoneError::TooManyCards)
         );
     }
@@ -599,7 +888,7 @@ mod tests {
 
     #[test]
     fn drawing_from_empty_deck_is_an_error() {
-        let mut state = GameState::new([deck(&[1]), deck(&[])]).unwrap();
+        let mut state = GameState::new([deck(&[1]), deck(&[])], [0; 32]).unwrap();
         let hand = loc(PlayerId::P0, Zone::Hand);
         state.move_deck_top(PlayerId::P0, hand).unwrap();
         let before = state.clone();
@@ -707,10 +996,10 @@ mod tests {
     fn broken_states_are_detected() {
         let p0 = PlayerId::P0;
 
-        // 同じカードが 2 つの領域にある。
+        // 同じカードが 2 つの領域にある。知識の条件が無いサイドに重ねる。
         let mut state = sample_state();
         let card = state.zones(p0).deck()[0];
-        assert!(state.zones_mut(p0).insert(Zone::Hand, card));
+        assert!(state.zones_mut(p0).insert(Zone::Prizes, card));
         assert_eq!(
             state.check_invariants(),
             Err(vec![InvariantViolation::Duplicated { card, count: 2 }])
@@ -753,7 +1042,7 @@ mod tests {
 
         // アリーナのカードが CardIdx で指せる数を超える。
         // 指せる 65536 枚は山札に置き、指せない 1 枚だけが余る。
-        let mut state = GameState::new([deck(&[]), deck(&[])]).unwrap();
+        let mut state = GameState::new([deck(&[]), deck(&[])], [0; 32]).unwrap();
         let len = usize::from(u16::MAX) + 2;
         state.cards = vec![CardInstance::new(CardId(1), p0); len];
         for raw in 0..=u16::MAX {
@@ -774,6 +1063,205 @@ mod tests {
                 capacity: 9
             }])
         );
+    }
+
+    /// `card` を知っているプレイヤー。
+    fn knowers(state: &GameState, card: CardIdx) -> Vec<PlayerId> {
+        let instance = state.card(card).unwrap();
+        PlayerId::ALL
+            .into_iter()
+            .filter(|&player| instance.is_known_by(player))
+            .collect()
+    }
+
+    #[test]
+    fn knowledge_follows_where_cards_go() {
+        // docs/design-decisions.md 7.1 の表。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let top = *state.zones(p0).deck().last().unwrap();
+        assert_eq!(knowers(&state, top), []);
+
+        // 自分の手札に入ると、持ち主だけが知る。
+        let drawn = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        assert_eq!(knowers(&state, drawn), [p0]);
+
+        // 山札に戻しても、持ち主は知ったまま。
+        state
+            .move_card(drawn, loc(p0, Zone::Hand), loc(p0, Zone::Deck))
+            .unwrap();
+        assert_eq!(knowers(&state, drawn), [p0]);
+
+        // 公開の領域に置かれると、両者が知る。
+        for zone in [Zone::Active, Zone::Bench, Zone::Discard] {
+            let card = state.move_deck_top(p0, loc(p0, zone)).unwrap();
+            assert_eq!(knowers(&state, card), [p0, p1], "{zone:?}");
+        }
+
+        // 公開のまま手札に戻ると、相手も知ったまま。
+        let bench = state.zones(p0).bench()[0];
+        state
+            .move_card(bench, loc(p0, Zone::Bench), loc(p0, Zone::Hand))
+            .unwrap();
+        assert_eq!(knowers(&state, bench), [p0, p1]);
+
+        // 準備のサイドは、だれも知らない。
+        let prize = state.move_deck_top(p0, loc(p0, Zone::Prizes)).unwrap();
+        assert_eq!(knowers(&state, prize), []);
+
+        // 見せると、見せられた側も知る。
+        let hand = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        state.reveal(hand, p1).unwrap();
+        assert_eq!(knowers(&state, hand), [p0, p1]);
+        assert_eq!(
+            state.reveal(CardIdx(999), p1),
+            Err(ZoneError::UnknownCard(CardIdx(999)))
+        );
+    }
+
+    #[test]
+    fn shuffling_clears_both_players_knowledge_of_the_deck() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let mut returned = Vec::new();
+        for _ in 0..3 {
+            returned.push(state.move_deck_top(p0, loc(p0, Zone::Discard)).unwrap());
+        }
+        let in_hand = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        state.reveal(in_hand, p1).unwrap();
+        for &card in &returned {
+            state
+                .move_card(card, loc(p0, Zone::Discard), loc(p0, Zone::Deck))
+                .unwrap();
+        }
+        let before: Vec<CardIdx> = state.zones(p0).deck().to_vec();
+
+        state.shuffle_deck(p0);
+
+        let mut after = state.zones(p0).deck().to_vec();
+        assert_ne!(after, before, "このシードでは並びが変わる");
+        after.sort_unstable();
+        let mut sorted = before;
+        sorted.sort_unstable();
+        assert_eq!(after, sorted);
+        for &card in &returned {
+            assert_eq!(knowers(&state, card), []);
+        }
+        // 山札の上から裏向きでサイドに置いても、持ち主にも分からない。
+        let prize = state.move_deck_top(p0, loc(p0, Zone::Prizes)).unwrap();
+        assert_eq!(knowers(&state, prize), []);
+        // 山札の外のカードの知識は変えない。
+        assert_eq!(knowers(&state, in_hand), [p0, p1]);
+        // 相手の山札は切っていないので、そのまま。
+        assert_eq!(state.zones(p1).deck(), sample_state().zones(p1).deck());
+    }
+
+    #[test]
+    fn face_down_cards_are_known_only_by_the_owner_until_turned_up() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let card = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        state
+            .move_card_face_down(card, loc(p0, Zone::Hand), loc(p0, Zone::Active))
+            .unwrap();
+        assert_eq!(knowers(&state, card), [p0]);
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.turn_face_up(card).unwrap();
+        assert_eq!(knowers(&state, card), PlayerId::ALL);
+        assert_eq!(
+            state.turn_face_up(CardIdx(999)),
+            Err(ZoneError::UnknownCard(CardIdx(999)))
+        );
+    }
+
+    #[test]
+    fn face_down_only_onto_the_field() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let card = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        let before = state.clone();
+        for zone in [Zone::Deck, Zone::Discard, Zone::Prizes] {
+            assert_eq!(
+                state.move_card_face_down(card, loc(p0, Zone::Hand), loc(p0, zone)),
+                Err(ZoneError::FaceDownOutsideField(loc(p0, zone)))
+            );
+        }
+        assert_eq!(state, before);
+        state
+            .move_card_face_down(card, loc(p0, Zone::Hand), loc(p0, Zone::Bench))
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn the_rng_is_part_of_the_state() {
+        // 複製しても保存・復元しても、同じ並びに切れる。
+        let mut state = sample_state();
+        state.shuffle_deck(PlayerId::P0);
+        let mut copy = state.clone();
+        let json = serde_json::to_string(&state).unwrap();
+        let mut restored: GameState = serde_json::from_str(&json).unwrap();
+        for player in PlayerId::ALL {
+            state.shuffle_deck(player);
+            copy.shuffle_deck(player);
+            restored.shuffle_deck(player);
+        }
+        assert_eq!(copy, state);
+        assert_eq!(restored, state);
+        // シードが違えば、並びも違う。
+        let mut other = GameState::new([deck(&[1; 10]), deck(&[2; 10])], [1; 32]).unwrap();
+        let mut same_seed = sample_state();
+        other.shuffle_deck(PlayerId::P0);
+        same_seed.shuffle_deck(PlayerId::P0);
+        assert_ne!(
+            other.zones(PlayerId::P0).deck(),
+            same_seed.zones(PlayerId::P0).deck()
+        );
+    }
+
+    #[test]
+    fn knowledge_that_must_hold_is_checked() {
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let mut state = played_state();
+        let hand = state.zones(p0).hand()[0];
+        let discard = state.zones(p1).discard()[0];
+        let active = state.zones(p0).active().unwrap();
+        state.cards[hand.as_usize()].set_known(p0, false);
+        state.cards[discard.as_usize()].set_known(p0, false);
+        state.cards[active.as_usize()].set_known(p0, false);
+        // 場は裏向きのことがあるので、相手が知らなくてもよい。
+        let bench = state.zones(p0).bench()[0];
+        state.cards[bench.as_usize()].set_known(p1, false);
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![
+                InvariantViolation::NotKnown {
+                    card: hand,
+                    player: p0,
+                    location: loc(p0, Zone::Hand),
+                },
+                InvariantViolation::NotKnown {
+                    card: active,
+                    player: p0,
+                    location: loc(p0, Zone::Active),
+                },
+                InvariantViolation::NotKnown {
+                    card: discard,
+                    player: p0,
+                    location: loc(p1, Zone::Discard),
+                },
+            ])
+        );
+
+        // 保存データで手札のカードを持ち主が知らないことにすると、復元できない。
+        let state = played_state();
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["cards"][hand.as_usize()]["known"] = serde_json::json!([false, true]);
+        let error = serde_json::from_value::<GameState>(value).unwrap_err();
+        assert!(error.to_string().contains("NotKnown"), "{error}");
     }
 
     /// 領域をひととおり使った状態。
@@ -909,7 +1397,7 @@ mod tests {
                     return Ok(0);
                 } else {
                     self.produced += 1;
-                    br#"{"id":1,"owner":"P0"},"#.to_vec()
+                    br#"{"id":1,"owner":"P0","known":[false,false]},"#.to_vec()
                 };
                 self.pos = 0;
             }
