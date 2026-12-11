@@ -18,6 +18,7 @@
 | `docs/design-effects.md` | 効果の仕組み |
 | `docs/design-cards.md` | カードの登録 |
 | `docs/design-runtime.md` | 実行時、再生、外部との接続 |
+| `docs/rust-guidelines.md` | Rust の読みやすさと設計の指針（依存の向き、型、書き方、レビューの観点） |
 | `docs/analysis/` | C++ 版と公式ルールの分析 |
 
 - 文書の多くは写真から起こしたもので、`design-decisions.md` と一部の章は欠けている。欠けた内容を推測で埋めない。必要になったら聞く。
@@ -46,6 +47,8 @@
 - `ptcg-engine` は入出力をしない（ファイル、ネットワーク、標準出力、async を使わない）。
 
 ### 書き方
+
+設計の考え方と例は `docs/rust-guidelines.md` にある。コードを書く前とレビューのときに読む。サブエージェントへの依頼にも、読むように書く。
 
 - edition 2024。整形は `cargo fmt` の既定のままにする。
 - ライブラリは不正な入力で panic せず、`Result` を返す。`unwrap`、`expect`、`panic!`、範囲を確かめない添字は、テストの中だけにする。到達しないことを型で示せない場合は、理由をコメントに書く。
