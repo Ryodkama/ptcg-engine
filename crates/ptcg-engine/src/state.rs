@@ -379,8 +379,21 @@ impl GameState {
             Zone::Active | Zone::Bench | Zone::Discard => &[],
         };
         for &viewer in blind {
-            for &forgotten in remaining.iter().chain([&card]) {
-                if let Some(instance) = cards.get_mut(forgotten.as_usize()) {
+            if let Some(instance) = cards.get_mut(card.as_usize()) {
+                instance.set_known(viewer, false);
+            }
+            // 移動元で知っているカードが無ければ、消すものは無い。ふつうのドローはこちらで、
+            // 1 枚ごとに山札全体を書き直さずに済む。
+            let knows_any = remaining.iter().any(|&other| {
+                cards
+                    .get(other.as_usize())
+                    .is_some_and(|instance| instance.is_known_by(viewer))
+            });
+            if !knows_any {
+                continue;
+            }
+            for &other in remaining {
+                if let Some(instance) = cards.get_mut(other.as_usize()) {
                     instance.set_known(viewer, false);
                 }
             }

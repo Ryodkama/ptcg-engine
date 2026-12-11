@@ -46,6 +46,7 @@ impl Observation {
 pub struct PlayerView {
     active: Option<PokemonView>,
     bench: Vec<PokemonView>,
+    bench_capacity: u8,
     discard: Vec<CardView>,
     hand: HiddenZone,
     deck: HiddenZone,
@@ -63,6 +64,12 @@ impl PlayerView {
     #[must_use]
     pub fn bench(&self) -> &[PokemonView] {
         &self.bench
+    }
+
+    /// 今のベンチの枠の数（通常は 5、スタジアムなどで変わる）。満杯かどうかは公開の情報。
+    #[must_use]
+    pub fn bench_capacity(&self) -> u8 {
+        self.bench_capacity
     }
 
     /// トラッシュ。並びはトラッシュした順。
@@ -186,6 +193,7 @@ impl GameState {
         PlayerView {
             active: zones.active().map(pokemon),
             bench: zones.bench().iter().map(|&card| pokemon(card)).collect(),
+            bench_capacity: zones.bench_capacity(),
             discard: self.card_views(zones.discard()),
             hand,
             deck: self.hidden_zone(zones.deck(), me),
@@ -637,5 +645,16 @@ mod tests {
         let theirs = observations[0].player(P0);
         assert_eq!(theirs.active().map(PokemonView::card), Some(None));
         assert_eq!(theirs.hand().known(), []);
+    }
+
+    #[test]
+    fn bench_capacity_is_observed_by_both_players() {
+        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
+        state.set_bench_capacity(P1, 8).unwrap();
+        for me in PlayerId::ALL {
+            let observation = state.observe(me);
+            assert_eq!(observation.player(P0).bench_capacity(), 5);
+            assert_eq!(observation.player(P1).bench_capacity(), 8);
+        }
     }
 }
