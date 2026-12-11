@@ -73,7 +73,7 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 | いつ | 実行するもの |
 | --- | --- |
 | コミットの前 | `cargo fmt`、次に `mise run check` |
-| コミットのとき（フック） | `cargo fmt --check`、`cargo clippy --all-targets --locked -- -D warnings`、メッセージの形の検査 |
+| コミットのとき（フック） | staging した内容への `cargo fmt --check` と `cargo clippy --all-targets --locked -- -D warnings`（Rust に関わる変更があるとき）、件名の形の検査と Issue 番号の付与 |
 | push の前、CI | 上の 2 つに加えて `cargo test --locked` |
 
 フックを `--no-verify` で飛ばさない。
@@ -119,7 +119,7 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 | `feat/<Issue 番号>-<機能名>` | Sub-issue 1 つ分の機能 | その親の `epic/` | その親の `epic/` |
 | `fix/`、`docs/`、`refactor/`、`test/`、`build/`、`ci/`、`chore/` | 同じ形で、内容に合わせて使う | 親があれば `epic/`、なければ `main` | 切り出した元 |
 
-- 番号は、そのブランチで扱う Issue の番号。機能名は英語の小文字とハイフン（例：`epic/1-foundation`、`feat/7-seeded-rng`）。
+- 番号は、そのブランチで扱う Issue の番号（省くとフックがブランチ名から付ける）。機能名は英語の小文字とハイフン（例：`epic/1-foundation`、`feat/7-seeded-rng`）。
 - `main` と `epic/` には直接コミットも push もしない（`epic/` を作って最初に push するときを除く）。
 - `main` が進んだら、`epic/` へは `main` をマージして取り込む。
 - `epic/` から `main` への PR は、Sub-issue がすべて終わってから作る。
@@ -131,7 +131,7 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 ### コミット
 
 - 1 つのコミットは 1 つの意図にする。整形だけの変更は分ける。各コミットでビルドが通るようにする。
-- ひな形は `.gitmessage`。件名は `<種類>(<範囲>): <何をするか> (#番号)` を日本語で、50 文字前後。番号は、そのブランチで扱う Issue の番号。
+- ひな形は `.gitmessage`。件名は `<種類>(<範囲>): <何をするか> (#番号)` を日本語で、50 文字前後。番号は、そのブランチで扱う Issue の番号（省くとフックがブランチ名から付ける）。
 - 本文には「なぜ」を書く。自明なら省いてよい。
 - 種類：`feat` 機能、`fix` 不具合、`perf` 速さ、`refactor` 動きを変えない整理、`docs`、`test`、`build` 依存やビルド、`ci`、`chore`、`style`、`revert`。
 - 範囲：`engine`、`cards`、`api`、`ffi`、`py`、`cli`、`carddata`、`diff`。全体にかかるときは省く。

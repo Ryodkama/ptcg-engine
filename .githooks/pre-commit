@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# main と epic/ への直接のコミットを止め、整形と clippy を確かめる。
+# main と epic/ への直接のコミットを止め、コミットする内容の整形と clippy を確かめる。
 set -euo pipefail
 
 case "$(git branch --show-current)" in
@@ -12,13 +12,28 @@ case "$(git branch --show-current)" in
     ;;
 esac
 
-# Rust のワークスペースができる前は、確かめるものが無い。
-[ -f Cargo.toml ] || exit 0
+# Rust に関わるファイルが staging に無ければ、確かめるものが無い。
+if git diff --cached --quiet -- '*.rs' '*Cargo.toml' Cargo.lock clippy.toml rust-toolchain.toml; then
+  exit 0
+fi
+# Rust のワークスペースができる前も同じ。
+git cat-file -e :Cargo.toml 2>/dev/null || exit 0
 
 # mise があれば、mise.toml で固定した版を使う。
 cargo() {
   if command -v mise >/dev/null 2>&1; then mise exec -- cargo "$@"; else command cargo "$@"; fi
 }
 
-cargo fmt --check || { echo "cargo fmt を実行して、直した内容を git add してください。" >&2; exit 1; }
-cargo clippy --all-targets --locked -- -D warnings
+# 作業ツリーではなく、コミットする内容（index）を書き出して確かめる。
+# 場所を固定するのは、依存のビルド結果を次のコミットでも使うため。
+root=$(git rev-parse --show-toplevel)
+staged="$root/target/staged"
+rm -rf "$staged"
+git checkout-index --all --force --prefix="$staged/"
+
+if ! cargo fmt --manifest-path "$staged/Cargo.toml" --all --check; then
+  echo "cargo fmt を実行して、直した内容を git add してください。" >&2
+  exit 1
+fi
+CARGO_TARGET_DIR="$root/target/staged-build" \
+  cargo clippy --manifest-path "$staged/Cargo.toml" --workspace --all-targets --locked -- -D warnings
