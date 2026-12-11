@@ -1,0 +1,978 @@
+//! 公式データから基本データを作る。
+//!
+//! 対象は SV 期とメガ期のカードのうち、M1 で使う進化段階（たね、1 進化、2 進化）の
+//! ポケモンと基本エネルギー。対象外のカードは理由ごとに数え、対象のカードで項目が
+//! 足りないか矛盾するものはエラーにする。
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use ptcg_engine::CardId;
+
+use crate::input::{CardText, Detail, Evolutions, Index, IndexCard, TextAttack, Texts, TypeValue};
+use crate::output::{
+    Attack, BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, Resistance,
+    RetreatCost, Stage, Weakness, WeaknessModifier,
+};
+
+/// 読める `evolutions.json` の版。
+const EVOLUTIONS_VERSION: u32 = 1;
+
+/// `M` で始まるが、メガ期より古いエキスパンション。
+/// ptcg-ai-toolkit が進化の系統を取る対象（`fetch_card_texts.py` の `EVO_OLD_SETS`）とそろえる。
+const OLD_M_SETS: [&str; 5] = ["MPS08", "MDB", "MG_pcgbw", "MMB-P", "MMB-S"];
+
+/// M1 で扱わない進化段階。対象外として数える。
+const UNSUPPORTED_STAGES: [&str; 6] = [
+    "V進化",
+    "M進化",
+    "レベルアップ",
+    "復元",
+    "V-UNION",
+    "BREAK進化",
+];
+
+/// 生成の結果。
+#[derive(Debug, Default)]
+pub(crate) struct Report {
+    /// ID の昇順。
+    pub(crate) cards: Vec<CardData>,
+    pub(crate) skipped: BTreeMap<SkipReason, usize>,
+    pub(crate) errors: Vec<CardError>,
+}
+
+/// 対象外として生成しなかった理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SkipReason {
+    /// SV 期とメガ期より前のカード
+    OlderEra,
+    Trainer,
+    SpecialEnergy,
+    /// V 進化、レベルアップなど、M1 で扱わない進化段階
+    UnsupportedStage,
+}
+
+impl fmt::Display for SkipReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            SkipReason::OlderEra => "SV 期とメガ期より前",
+            SkipReason::Trainer => "トレーナーズ",
+            SkipReason::SpecialEnergy => "特殊エネルギー",
+            SkipReason::UnsupportedStage => "M1 で扱わない進化段階",
+        };
+        f.write_str(text)
+    }
+}
+
+/// 入力のファイル全体に関わるエラー。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum InputError {
+    UnsupportedEvolutionsVersion(u32),
+    DuplicateCardId(CardId),
+}
+
+impl fmt::Display for InputError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InputError::UnsupportedEvolutionsVersion(v) => {
+                write!(
+                    f,
+                    "evolutions.json の版 {v} は読めない（{EVOLUTIONS_VERSION} だけ）"
+                )
+            }
+            InputError::DuplicateCardId(id) => write!(f, "索引でカード ID {} が重複している", id.0),
+        }
+    }
+}
+
+impl std::error::Error for InputError {}
+
+/// 1 枚のカードのエラー。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CardError {
+    pub(crate) id: CardId,
+    pub(crate) name: String,
+    pub(crate) kind: CardErrorKind,
+}
+
+impl fmt::Display for CardError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}: {}", self.id.0, self.name, self.kind)
+    }
+}
+
+/// 1 枚のカードで、項目が足りないか矛盾していること。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CardErrorKind {
+    /// 画像ファイル名から大分類が決まらない
+    UnknownCategory(String),
+    /// 名前に、文字に直せないタグが残る
+    UnknownMarkupInName,
+    /// `基本` で始まり `エネルギー` で終わるが、タイプが分からない
+    UnknownBasicEnergy,
+    MissingDetail,
+    /// 詳細が空なのに、基本エネルギーの名前でない
+    EmptyDetail,
+    UnknownStage(String),
+    UnknownType(String),
+    InvalidHp(u32),
+    MissingText,
+    MissingWeakness,
+    MissingResistance,
+    MissingRetreat,
+    InvalidWeakness(String),
+    InvalidResistance(String),
+    /// GX ワザなど、M1 で扱わない節のワザ
+    UnsupportedAttackSection(String),
+    UnknownCostIcon(String),
+    InvalidDamage(String),
+    /// 索引の詳細と効果文のデータで、ワザの名前かダメージが違う
+    AttacksMismatch,
+    /// ワザも特性も無い
+    NoAttacksOrAbilities,
+    /// たねなのに進化元がある
+    BasicWithEvolvesFrom,
+    MissingEvolvesFrom,
+    /// 公式のページから進化元が 1 つに決まらない
+    AmbiguousEvolvesFrom(Vec<String>),
+    /// 進化元が、系統の中で進化段階の 1 つ下の段に無い
+    EvolvesFromNotInLine(String),
+}
+
+impl fmt::Display for CardErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CardErrorKind::UnknownCategory(file) => {
+                write!(f, "大分類が分からない画像ファイル名 {file}")
+            }
+            CardErrorKind::UnknownMarkupInName => f.write_str("名前に文字に直せないタグがある"),
+            CardErrorKind::UnknownBasicEnergy => f.write_str("基本エネルギーのタイプが分からない"),
+            CardErrorKind::MissingDetail => f.write_str("索引に詳細（det）が無い"),
+            CardErrorKind::EmptyDetail => f.write_str("詳細（det）が空"),
+            CardErrorKind::UnknownStage(s) => write!(f, "分からない進化段階 {s:?}"),
+            CardErrorKind::UnknownType(t) => write!(f, "分からないタイプ {t:?}"),
+            CardErrorKind::InvalidHp(hp) => write!(f, "HP が不正 {hp}"),
+            CardErrorKind::MissingText => f.write_str("効果文のデータが無い"),
+            CardErrorKind::MissingWeakness => f.write_str("弱点の項目が無い"),
+            CardErrorKind::MissingResistance => f.write_str("抵抗力の項目が無い"),
+            CardErrorKind::MissingRetreat => f.write_str("にげるの項目が無い"),
+            CardErrorKind::InvalidWeakness(v) => write!(f, "弱点の値が読めない {v:?}"),
+            CardErrorKind::InvalidResistance(v) => write!(f, "抵抗力の値が読めない {v:?}"),
+            CardErrorKind::UnsupportedAttackSection(s) => write!(f, "M1 で扱わないワザの節 {s:?}"),
+            CardErrorKind::UnknownCostIcon(c) => write!(f, "分からないコストのアイコン {c:?}"),
+            CardErrorKind::InvalidDamage(d) => write!(f, "ダメージが読めない {d:?}"),
+            CardErrorKind::AttacksMismatch => f.write_str("詳細と効果文のデータでワザが違う"),
+            CardErrorKind::NoAttacksOrAbilities => f.write_str("ワザも特性も無い"),
+            CardErrorKind::BasicWithEvolvesFrom => f.write_str("たねなのに進化元がある"),
+            CardErrorKind::MissingEvolvesFrom => f.write_str("進化元が無い"),
+            CardErrorKind::AmbiguousEvolvesFrom(names) => {
+                write!(f, "進化元が 1 つに決まらない {names:?}")
+            }
+            CardErrorKind::EvolvesFromNotInLine(name) => {
+                write!(f, "進化元 {name} が系統の 1 つ下の段に無い")
+            }
+        }
+    }
+}
+
+/// 1 枚を処理した結果。
+enum Outcome {
+    Card(CardData),
+    Skipped(SkipReason),
+}
+
+/// 3 つの入力から基本データを作る。カードごとのエラーは `Report::errors` に集める。
+///
+/// # Errors
+///
+/// `evolutions.json` の版が読めないものか、索引のカード ID が重複しているとき。
+pub(crate) fn generate(
+    index: &Index,
+    texts: &Texts,
+    evolutions: &Evolutions,
+) -> Result<Report, InputError> {
+    if evolutions.v != EVOLUTIONS_VERSION {
+        return Err(InputError::UnsupportedEvolutionsVersion(evolutions.v));
+    }
+    let mut ids: Vec<u32> = index.cards.iter().map(|c| c.0).collect();
+    ids.sort_unstable();
+    for pair in ids.windows(2) {
+        if let [a, b] = pair
+            && a == b
+        {
+            return Err(InputError::DuplicateCardId(CardId(*a)));
+        }
+    }
+
+    let sources = Sources {
+        index,
+        texts: &texts.cards,
+        evolutions,
+    };
+    let mut report = Report::default();
+    for card in &index.cards {
+        match sources.convert(card) {
+            Ok(Outcome::Card(data)) => report.cards.push(data),
+            Ok(Outcome::Skipped(reason)) => *report.skipped.entry(reason).or_default() += 1,
+            Err(kind) => report.errors.push(CardError {
+                id: CardId(card.0),
+                name: clean_name(&card.1).unwrap_or_else(|_| card.1.clone()),
+                kind,
+            }),
+        }
+    }
+    report.cards.sort_by_key(CardData::id);
+    Ok(report)
+}
+
+struct Sources<'a> {
+    index: &'a Index,
+    texts: &'a BTreeMap<String, CardText>,
+    evolutions: &'a Evolutions,
+}
+
+impl Sources<'_> {
+    fn convert(&self, card: &IndexCard) -> Result<Outcome, CardErrorKind> {
+        let IndexCard(raw_id, raw_name, set, file) = card;
+        if !is_sv_or_mega(set) {
+            return Ok(Outcome::Skipped(SkipReason::OlderEra));
+        }
+        let id = CardId(*raw_id);
+        let key = raw_id.to_string();
+        let name = clean_name(raw_name)?;
+        if file.contains("_T_") {
+            return Ok(Outcome::Skipped(SkipReason::Trainer));
+        }
+        if file.contains("_E_") {
+            return Ok(match basic_energy_type(&name)? {
+                Some(energy_type) => Outcome::Card(basic_energy(id, name, energy_type)),
+                None => Outcome::Skipped(SkipReason::SpecialEnergy),
+            });
+        }
+        if !file.contains("_P_") {
+            return Err(CardErrorKind::UnknownCategory(file.clone()));
+        }
+        let detail = self
+            .index
+            .det
+            .get(&key)
+            .ok_or(CardErrorKind::MissingDetail)?;
+        // 一部の基本エネルギーは画像ファイル名が _P_ で、詳細が空になっている
+        if detail.is_empty() {
+            return match basic_energy_type(&name)? {
+                Some(energy_type) => Ok(Outcome::Card(basic_energy(id, name, energy_type))),
+                None => Err(CardErrorKind::EmptyDetail),
+            };
+        }
+        let Some(stage) = parse_stage(detail.stage())? else {
+            return Ok(Outcome::Skipped(SkipReason::UnsupportedStage));
+        };
+        let text = self.texts.get(&key).ok_or(CardErrorKind::MissingText)?;
+        let pokemon = Pokemon {
+            id,
+            name,
+            stage,
+            hp: parse_hp(detail.hp())?,
+            pokemon_type: parse_type(detail.pokemon_type())?,
+            weakness: parse_weakness(text)?,
+            resistance: parse_resistance(text)?,
+            retreat: RetreatCost(text.retreat.ok_or(CardErrorKind::MissingRetreat)?),
+            attacks: parse_attacks(detail, &text.attacks)?,
+            evolves_from: self.evolves_from(&key, stage)?,
+        };
+        Ok(Outcome::Card(CardData::Pokemon(pokemon)))
+    }
+
+    fn evolves_from(&self, key: &str, stage: Stage) -> Result<Option<String>, CardErrorKind> {
+        let evolution = self.evolutions.cards.get(key);
+        // line はたねから順なので、進化元は進化段階の 1 つ下の段にある
+        let below = match stage {
+            Stage::Basic => {
+                return match evolution {
+                    Some(e) if !e.from.is_empty() => Err(CardErrorKind::BasicWithEvolvesFrom),
+                    Some(_) | None => Ok(None),
+                };
+            }
+            Stage::Stage1 => 0,
+            Stage::Stage2 => 1,
+        };
+        let evolution = evolution.ok_or(CardErrorKind::MissingEvolvesFrom)?;
+        let name = match evolution.from.as_slice() {
+            [] => return Err(CardErrorKind::MissingEvolvesFrom),
+            [name] => name,
+            names => return Err(CardErrorKind::AmbiguousEvolvesFrom(names.to_vec())),
+        };
+        if !evolution
+            .line
+            .get(below)
+            .is_some_and(|names| names.contains(name))
+        {
+            return Err(CardErrorKind::EvolvesFromNotInLine(name.clone()));
+        }
+        Ok(Some(name.clone()))
+    }
+}
+
+fn is_sv_or_mega(set: &str) -> bool {
+    (set.starts_with("SV") || set.starts_with('M')) && !OLD_M_SETS.contains(&set)
+}
+
+fn basic_energy(id: CardId, name: String, energy_type: EnergyType) -> CardData {
+    CardData::BasicEnergy(BasicEnergy {
+        id,
+        name,
+        energy_type,
+    })
+}
+
+/// 索引の名前を、カードの表記の文字にする。ptcg-ai-toolkit の `clean_name` と同じ規則。
+fn clean_name(raw: &str) -> Result<String, CardErrorKind> {
+    let name = raw
+        .replace(r#"<span class="pcg pcg-megamark"></span>"#, "M")
+        .replace(r#"<span class="pcg pcg-prismstar"></span>"#, "◇");
+    if name.contains('<') {
+        return Err(CardErrorKind::UnknownMarkupInName);
+    }
+    // &amp;lt; を < にしないため、&amp; は最後に戻す
+    let name = name
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    Ok(name.trim().to_owned())
+}
+
+/// `基本草エネルギー` などのタイプ。基本エネルギーの名前でなければ `None`。
+fn basic_energy_type(name: &str) -> Result<Option<EnergyType>, CardErrorKind> {
+    let Some(label) = name
+        .strip_prefix("基本")
+        .and_then(|rest| rest.strip_suffix("エネルギー"))
+    else {
+        return Ok(None);
+    };
+    let energy_type = match label {
+        "草" => EnergyType::Grass,
+        "炎" => EnergyType::Fire,
+        "水" => EnergyType::Water,
+        "雷" => EnergyType::Lightning,
+        "超" => EnergyType::Psychic,
+        "闘" => EnergyType::Fighting,
+        "悪" => EnergyType::Darkness,
+        "鋼" => EnergyType::Metal,
+        "フェアリー" => EnergyType::Fairy,
+        _ => return Err(CardErrorKind::UnknownBasicEnergy),
+    };
+    Ok(Some(energy_type))
+}
+
+/// M1 で扱う進化段階。扱わない既知の段階は `None`。
+fn parse_stage(stage: &str) -> Result<Option<Stage>, CardErrorKind> {
+    match stage {
+        "たね" => Ok(Some(Stage::Basic)),
+        "1進化" => Ok(Some(Stage::Stage1)),
+        "2進化" => Ok(Some(Stage::Stage2)),
+        _ if UNSUPPORTED_STAGES.contains(&stage) => Ok(None),
+        _ => Err(CardErrorKind::UnknownStage(stage.to_owned())),
+    }
+}
+
+/// 公式のアイコン名のタイプ。
+fn parse_type(code: &str) -> Result<EnergyType, CardErrorKind> {
+    match code {
+        "grass" => Ok(EnergyType::Grass),
+        "fire" => Ok(EnergyType::Fire),
+        "water" => Ok(EnergyType::Water),
+        "electric" => Ok(EnergyType::Lightning),
+        "psychic" => Ok(EnergyType::Psychic),
+        "fighting" => Ok(EnergyType::Fighting),
+        "dark" => Ok(EnergyType::Darkness),
+        "steel" => Ok(EnergyType::Metal),
+        "dragon" => Ok(EnergyType::Dragon),
+        "fairy" => Ok(EnergyType::Fairy),
+        "none" => Ok(EnergyType::Colorless),
+        _ => Err(CardErrorKind::UnknownType(code.to_owned())),
+    }
+}
+
+fn parse_hp(hp: u32) -> Result<Hp, CardErrorKind> {
+    match u16::try_from(hp) {
+        Ok(value) if value > 0 => Ok(Hp(value)),
+        Ok(_) | Err(_) => Err(CardErrorKind::InvalidHp(hp)),
+    }
+}
+
+fn parse_weakness(text: &CardText) -> Result<Option<Weakness>, CardErrorKind> {
+    let Some(weakness) = &text.weakness else {
+        return Err(CardErrorKind::MissingWeakness);
+    };
+    let Some(TypeValue { energy_type, value }) = weakness else {
+        return Ok(None);
+    };
+    let invalid = || CardErrorKind::InvalidWeakness(value.clone());
+    let modifier = if let Some(n) = value.strip_prefix('×') {
+        WeaknessModifier::Times(parse_number(n).ok_or_else(invalid)?)
+    } else if let Some(n) = value.strip_prefix('＋') {
+        WeaknessModifier::Plus(parse_number(n).ok_or_else(invalid)?)
+    } else {
+        return Err(invalid());
+    };
+    Ok(Some(Weakness {
+        energy_type: parse_type(energy_type)?,
+        modifier,
+    }))
+}
+
+fn parse_resistance(text: &CardText) -> Result<Option<Resistance>, CardErrorKind> {
+    let Some(resistance) = &text.resistance else {
+        return Err(CardErrorKind::MissingResistance);
+    };
+    let Some(TypeValue { energy_type, value }) = resistance else {
+        return Ok(None);
+    };
+    let minus = value
+        .strip_prefix('－')
+        .and_then(parse_number)
+        .ok_or_else(|| CardErrorKind::InvalidResistance(value.clone()))?;
+    Ok(Some(Resistance {
+        energy_type: parse_type(energy_type)?,
+        minus,
+    }))
+}
+
+/// ワザは効果文のデータから作り、索引の詳細と名前・ダメージが合うことを確かめる。
+fn parse_attacks(detail: &Detail, attacks: &[TextAttack]) -> Result<Vec<Attack>, CardErrorKind> {
+    let same = detail.attacks().len() == attacks.len()
+        && detail
+            .attacks()
+            .iter()
+            .zip(attacks)
+            .all(|((name, damage), a)| *name == a.name && *damage == a.damage);
+    if !same {
+        return Err(CardErrorKind::AttacksMismatch);
+    }
+    if attacks.is_empty() && detail.ability_names().is_empty() {
+        return Err(CardErrorKind::NoAttacksOrAbilities);
+    }
+    attacks.iter().map(parse_attack).collect()
+}
+
+fn parse_attack(attack: &TextAttack) -> Result<Attack, CardErrorKind> {
+    if let Some(section) = &attack.section {
+        return Err(CardErrorKind::UnsupportedAttackSection(section.clone()));
+    }
+    Ok(Attack {
+        name: attack.name.clone(),
+        cost: parse_cost(&attack.cost)?,
+        damage: parse_damage(&attack.damage)?,
+    })
+}
+
+fn parse_cost(icons: &[String]) -> Result<Vec<EnergyType>, CardErrorKind> {
+    // エネルギーが要らないワザは、コストの欄に void のアイコンが 1 つだけある
+    if let [icon] = icons
+        && icon == "void"
+    {
+        return Ok(Vec::new());
+    }
+    icons
+        .iter()
+        .map(|icon| parse_type(icon).map_err(|_| CardErrorKind::UnknownCostIcon(icon.clone())))
+        .collect()
+}
+
+/// `30`、`30＋`、`30×`、`30－` を読む。空はダメージの表記が無いワザ。
+fn parse_damage(damage: &str) -> Result<Option<Damage>, CardErrorKind> {
+    if damage.is_empty() {
+        return Ok(None);
+    }
+    let (digits, mark) = if let Some(n) = damage.strip_suffix('＋') {
+        (n, Some(DamageMark::Plus))
+    } else if let Some(n) = damage.strip_suffix('×') {
+        (n, Some(DamageMark::Times))
+    } else if let Some(n) = damage.strip_suffix('－') {
+        (n, Some(DamageMark::Minus))
+    } else {
+        (damage, None)
+    };
+    let base =
+        parse_number(digits).ok_or_else(|| CardErrorKind::InvalidDamage(damage.to_owned()))?;
+    Ok(Some(Damage { base, mark }))
+}
+
+/// ASCII の数字だけからなる文字列。符号や空白は受け付けない。
+fn parse_number(digits: &str) -> Option<u16> {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// たねのヒトカゲ（ID 1）と、1 進化のリザード（ID 2）。数値は架空。
+    struct Fixture {
+        index: Value,
+        texts: Value,
+        evolutions: Value,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                index: json!({
+                    "cards": [
+                        [1, "ヒトカゲ", "SV1S", "000001_P_A.jpg"],
+                        [2, "リザード", "M1L", "000002_P_B.jpg"],
+                    ],
+                    "det": {
+                        "1": ["fire", "たね", 70, 4, "", [], [["ひのこ", "30"]]],
+                        "2": ["fire", "1進化", 100, 5, "", [], [["かえん", "50＋"]]],
+                    },
+                }),
+                texts: json!({"cards": {
+                    "1": {
+                        "weakness": {"type": "water", "value": "×2"},
+                        "resistance": null,
+                        "retreat": 1,
+                        "attacks": [{"name": "ひのこ", "text": "", "cost": ["fire"], "damage": "30"}],
+                    },
+                    "2": {
+                        "weakness": {"type": "water", "value": "＋20"},
+                        "resistance": {"type": "grass", "value": "－30"},
+                        "retreat": 2,
+                        "attacks": [{"name": "かえん", "text": "", "cost": ["fire", "none"], "damage": "50＋"}],
+                    },
+                }}),
+                evolutions: json!({"v": 1, "cards": {
+                    "2": {"from": ["ヒトカゲ"], "line": [["ヒトカゲ"], ["リザード"]]},
+                }}),
+            }
+        }
+
+        /// 索引にカードを 1 枚足す。
+        fn add_card(&mut self, id: u32, name: &str, set: &str, file: &str) {
+            self.index["cards"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!([id, name, set, file]));
+        }
+
+        fn try_report(&self) -> Result<Report, InputError> {
+            let index: Index = serde_json::from_value(self.index.clone()).unwrap();
+            let texts: Texts = serde_json::from_value(self.texts.clone()).unwrap();
+            let evolutions: Evolutions = serde_json::from_value(self.evolutions.clone()).unwrap();
+            generate(&index, &texts, &evolutions)
+        }
+
+        fn report(&self) -> Report {
+            self.try_report().unwrap()
+        }
+
+        /// ID 2 のリザードだけがエラーになり、その種類を返す。
+        fn error_of_card2(&self) -> CardErrorKind {
+            let mut report = self.report();
+            assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+            let error = report.errors.pop().unwrap();
+            assert_eq!(error.id, CardId(2));
+            error.kind
+        }
+    }
+
+    fn pokemon(report: &Report, id: u32) -> &Pokemon {
+        report
+            .cards
+            .iter()
+            .find_map(|c| match c {
+                CardData::Pokemon(p) if p.id == CardId(id) => Some(p),
+                CardData::Pokemon(_) | CardData::BasicEnergy(_) => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn generates_basic_pokemon() {
+        let report = Fixture::new().report();
+        assert!(report.errors.is_empty());
+        assert_eq!(
+            *pokemon(&report, 1),
+            Pokemon {
+                id: CardId(1),
+                name: "ヒトカゲ".to_owned(),
+                stage: Stage::Basic,
+                hp: Hp(70),
+                pokemon_type: EnergyType::Fire,
+                weakness: Some(Weakness {
+                    energy_type: EnergyType::Water,
+                    modifier: WeaknessModifier::Times(2),
+                }),
+                resistance: None,
+                retreat: RetreatCost(1),
+                attacks: vec![Attack {
+                    name: "ひのこ".to_owned(),
+                    cost: vec![EnergyType::Fire],
+                    damage: Some(Damage {
+                        base: 30,
+                        mark: None,
+                    }),
+                }],
+                evolves_from: None,
+            }
+        );
+    }
+
+    #[test]
+    fn generates_stage1_with_evolves_from() {
+        let report = Fixture::new().report();
+        let lizard = pokemon(&report, 2);
+        assert_eq!(lizard.stage, Stage::Stage1);
+        assert_eq!(lizard.evolves_from.as_deref(), Some("ヒトカゲ"));
+        assert_eq!(
+            lizard.weakness.map(|w| w.modifier),
+            Some(WeaknessModifier::Plus(20))
+        );
+        assert_eq!(
+            lizard.resistance,
+            Some(Resistance {
+                energy_type: EnergyType::Grass,
+                minus: 30,
+            })
+        );
+        let attack = lizard.attacks.first().unwrap();
+        assert_eq!(attack.cost, [EnergyType::Fire, EnergyType::Colorless]);
+        assert_eq!(attack.damage.and_then(|d| d.mark), Some(DamageMark::Plus));
+    }
+
+    /// #7 が読む形。変えるときは FORMAT_VERSION を上げる。
+    #[test]
+    fn serializes_to_documented_shape() {
+        let report = Fixture::new().report();
+        let file = crate::output::CardDataFile {
+            v: crate::output::FORMAT_VERSION,
+            cards: report.cards,
+        };
+        assert_eq!(
+            serde_json::to_value(&file).unwrap(),
+            json!({"v": 1, "cards": [
+                {
+                    "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "stage": "basic", "hp": 70,
+                    "type": "fire", "weakness": {"type": "water", "times": 2},
+                    "resistance": null, "retreat": 1,
+                    "attacks": [{"name": "ひのこ", "cost": ["fire"],
+                                 "damage": {"base": 30, "mark": null}}],
+                    "evolves_from": null,
+                },
+                {
+                    "kind": "pokemon", "id": 2, "name": "リザード", "stage": "stage1", "hp": 100,
+                    "type": "fire", "weakness": {"type": "water", "plus": 20},
+                    "resistance": {"type": "grass", "minus": 30}, "retreat": 2,
+                    "attacks": [{"name": "かえん", "cost": ["fire", "colorless"],
+                                 "damage": {"base": 50, "mark": "plus"}}],
+                    "evolves_from": "ヒトカゲ",
+                },
+            ]})
+        );
+    }
+
+    #[test]
+    fn generates_basic_energy_from_either_file_kind() {
+        let mut f = Fixture::new();
+        f.add_card(3, "基本超エネルギー", "SVI", "000003_E_C.jpg");
+        // 一部の基本エネルギーは画像ファイル名が _P_ で、詳細が空
+        f.add_card(4, "基本鋼エネルギー", "SVI", "000004_P_D.jpg");
+        f.index["det"]["4"] = json!(["", "", 0, 0, "", [], []]);
+        let report = f.report();
+        assert!(report.errors.is_empty());
+        let energies: Vec<_> = report
+            .cards
+            .iter()
+            .filter_map(|c| match c {
+                CardData::BasicEnergy(e) => Some((e.id, e.energy_type)),
+                CardData::Pokemon(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            energies,
+            [
+                (CardId(3), EnergyType::Psychic),
+                (CardId(4), EnergyType::Metal)
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_cards_outside_m1_with_reason() {
+        let mut f = Fixture::new();
+        f.add_card(10, "ヒトカゲ", "XY1", "000010_P_E.jpg");
+        f.add_card(11, "ヒトカゲ", "MDB", "000011_P_F.jpg");
+        f.add_card(12, "モンスターボール", "SV1S", "000012_T_G.jpg");
+        f.add_card(13, "ジェットエネルギー", "SV2P", "000013_E_H.jpg");
+        f.add_card(14, "リザードンVSTAR", "SVJL", "000014_P_I.jpg");
+        f.index["det"]["14"] = json!(["fire", "V進化", 280, 6, "", [], []]);
+        let report = f.report();
+        assert!(report.errors.is_empty());
+        assert_eq!(report.cards.len(), 2);
+        assert_eq!(
+            report.skipped,
+            BTreeMap::from([
+                (SkipReason::OlderEra, 2),
+                (SkipReason::Trainer, 1),
+                (SkipReason::SpecialEnergy, 1),
+                (SkipReason::UnsupportedStage, 1),
+            ])
+        );
+    }
+
+    #[test]
+    fn cleans_markup_in_name() {
+        assert_eq!(
+            clean_name(r#"<span class="pcg pcg-megamark"></span>リザードンEX"#),
+            Ok("MリザードンEX".to_owned())
+        );
+        assert_eq!(
+            clean_name("ピカチュウ&amp;ゼクロムGX"),
+            Ok("ピカチュウ&ゼクロムGX".to_owned())
+        );
+        assert_eq!(
+            clean_name("<b>ピカチュウ</b>"),
+            Err(CardErrorKind::UnknownMarkupInName)
+        );
+    }
+
+    #[test]
+    fn parses_damage_notation() {
+        let damage = |base, mark| Ok(Some(Damage { base, mark }));
+        assert_eq!(parse_damage(""), Ok(None));
+        assert_eq!(parse_damage("120"), damage(120, None));
+        assert_eq!(parse_damage("10＋"), damage(10, Some(DamageMark::Plus)));
+        assert_eq!(parse_damage("20×"), damage(20, Some(DamageMark::Times)));
+        assert_eq!(parse_damage("80－"), damage(80, Some(DamageMark::Minus)));
+        for bad in ["＋", "30+", "-30", "３０", "99999"] {
+            assert_eq!(
+                parse_damage(bad),
+                Err(CardErrorKind::InvalidDamage(bad.to_owned())),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn void_cost_means_no_energy() {
+        assert_eq!(parse_cost(&["void".to_owned()]), Ok(Vec::new()));
+        assert_eq!(
+            parse_cost(&["void".to_owned(), "fire".to_owned()]),
+            Err(CardErrorKind::UnknownCostIcon("void".to_owned()))
+        );
+    }
+
+    #[test]
+    fn missing_detail_is_error() {
+        let mut f = Fixture::new();
+        f.index["det"].as_object_mut().unwrap().remove("2");
+        assert_eq!(f.error_of_card2(), CardErrorKind::MissingDetail);
+    }
+
+    #[test]
+    fn empty_detail_of_non_energy_is_error() {
+        let mut f = Fixture::new();
+        f.index["det"]["2"] = json!(["", "", 0, 0, "", [], []]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::EmptyDetail);
+    }
+
+    #[test]
+    fn unknown_category_is_error() {
+        let mut f = Fixture::new();
+        f.index["cards"][1][3] = json!("000002_X_B.jpg");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownCategory("000002_X_B.jpg".to_owned())
+        );
+    }
+
+    #[test]
+    fn unknown_stage_type_and_zero_hp_are_errors() {
+        let mut f = Fixture::new();
+        f.index["det"]["2"][1] = json!("");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownStage(String::new())
+        );
+
+        let mut f = Fixture::new();
+        f.index["det"]["2"][0] = json!("");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownType(String::new())
+        );
+
+        let mut f = Fixture::new();
+        f.index["det"]["2"][2] = json!(0);
+        assert_eq!(f.error_of_card2(), CardErrorKind::InvalidHp(0));
+    }
+
+    #[test]
+    fn unknown_basic_energy_type_is_error() {
+        let mut f = Fixture::new();
+        f.add_card(3, "基本光エネルギー", "SVI", "000003_E_C.jpg");
+        let report = f.report();
+        assert_eq!(
+            report.errors,
+            [CardError {
+                id: CardId(3),
+                name: "基本光エネルギー".to_owned(),
+                kind: CardErrorKind::UnknownBasicEnergy,
+            }]
+        );
+    }
+
+    #[test]
+    fn missing_text_fields_are_errors() {
+        let mut f = Fixture::new();
+        f.texts["cards"].as_object_mut().unwrap().remove("2");
+        assert_eq!(f.error_of_card2(), CardErrorKind::MissingText);
+
+        for (key, expected) in [
+            ("weakness", CardErrorKind::MissingWeakness),
+            ("resistance", CardErrorKind::MissingResistance),
+            ("retreat", CardErrorKind::MissingRetreat),
+        ] {
+            let mut f = Fixture::new();
+            f.texts["cards"]["2"].as_object_mut().unwrap().remove(key);
+            assert_eq!(f.error_of_card2(), expected, "{key}");
+        }
+    }
+
+    #[test]
+    fn unreadable_weakness_and_resistance_are_errors() {
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["weakness"]["value"] = json!("×");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::InvalidWeakness("×".to_owned())
+        );
+
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["resistance"]["value"] = json!("＋30");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::InvalidResistance("＋30".to_owned())
+        );
+
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["resistance"]["type"] = json!("light");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownType("light".to_owned())
+        );
+    }
+
+    #[test]
+    fn unsupported_attack_parts_are_errors() {
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]["cost"] = json!(["fire", "plus"]);
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownCostIcon("plus".to_owned())
+        );
+
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]["section"] = json!("GXワザ");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnsupportedAttackSection("GXワザ".to_owned())
+        );
+    }
+
+    #[test]
+    fn attacks_disagreeing_with_detail_is_error() {
+        let mut f = Fixture::new();
+        f.index["det"]["2"][6] = json!([["かえん", "60＋"]]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::AttacksMismatch);
+
+        let mut f = Fixture::new();
+        f.index["det"]["2"][6] = json!([]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::AttacksMismatch);
+    }
+
+    #[test]
+    fn pokemon_without_attacks_or_abilities_is_error() {
+        let mut f = Fixture::new();
+        f.index["det"]["2"][6] = json!([]);
+        f.texts["cards"]["2"]["attacks"] = json!([]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::NoAttacksOrAbilities);
+
+        // 特性だけのポケモンは正しい
+        f.index["det"]["2"][5] = json!(["もうか"]);
+        assert!(f.report().errors.is_empty());
+    }
+
+    #[test]
+    fn evolution_problems_are_errors() {
+        let mut f = Fixture::new();
+        f.evolutions["cards"].as_object_mut().unwrap().remove("2");
+        assert_eq!(f.error_of_card2(), CardErrorKind::MissingEvolvesFrom);
+
+        let mut f = Fixture::new();
+        f.evolutions["cards"]["2"]["from"] = json!([]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::MissingEvolvesFrom);
+
+        // 公式のページで進化元が 2 つ並ぶものは、名前だけでは正しい方が決まらない
+        let mut f = Fixture::new();
+        f.evolutions["cards"]["2"]["from"] = json!(["ヒトカゲ", "ゼニガメ"]);
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::AmbiguousEvolvesFrom(vec!["ヒトカゲ".to_owned(), "ゼニガメ".to_owned()])
+        );
+
+        let mut f = Fixture::new();
+        f.evolutions["cards"]["2"]["line"] = json!([["ゼニガメ"], ["リザード"]]);
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::EvolvesFromNotInLine("ヒトカゲ".to_owned())
+        );
+    }
+
+    #[test]
+    fn basic_with_evolves_from_is_error() {
+        let mut f = Fixture::new();
+        f.evolutions["cards"]["1"] =
+            json!({"from": ["タマゴ"], "line": [["タマゴ"], ["ヒトカゲ"]]});
+        let report = f.report();
+        let kinds: Vec<_> = report.errors.iter().map(|e| (e.id, &e.kind)).collect();
+        assert_eq!(kinds, [(CardId(1), &CardErrorKind::BasicWithEvolvesFrom)]);
+    }
+
+    #[test]
+    fn errors_do_not_stop_other_cards() {
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]["damage"] = json!("50?");
+        f.index["det"]["2"][6] = json!([["かえん", "50?"]]);
+        let report = f.report();
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(report.cards.len(), 1);
+    }
+
+    #[test]
+    fn unsupported_evolutions_version_is_error() {
+        let mut f = Fixture::new();
+        f.evolutions["v"] = json!(2);
+        assert_eq!(
+            f.try_report().unwrap_err(),
+            InputError::UnsupportedEvolutionsVersion(2)
+        );
+    }
+
+    #[test]
+    fn duplicate_card_id_is_error() {
+        let mut f = Fixture::new();
+        f.add_card(1, "ヒトカゲ", "SV1V", "000001_P_Z.jpg");
+        assert_eq!(
+            f.try_report().unwrap_err(),
+            InputError::DuplicateCardId(CardId(1))
+        );
+    }
+}
