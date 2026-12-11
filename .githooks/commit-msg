@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# コミットメッセージが Conventional Commits の形かを確かめる。
+# コミットメッセージが Conventional Commits の形で、件名が (#Issue 番号) で終わるかを確かめる。
 first=$(grep -v '^#' "$1" | sed '/^[[:space:]]*$/d' | head -1)
 case "$first" in
   Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
 esac
-if ! printf '%s' "$first" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+'; then
-  echo "コミットメッセージは Conventional Commits の形にしてください（例: feat(engine): 乱数を足す）" >&2
+if ! printf '%s' "$first" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+ \(#[0-9]+\)$'; then
+  echo "件名は Conventional Commits の形で、末尾に Issue 番号を付けてください（例: feat(engine): 乱数を足す (#11)）" >&2
   exit 1
 fi
