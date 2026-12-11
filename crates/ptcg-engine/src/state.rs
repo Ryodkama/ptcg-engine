@@ -113,8 +113,15 @@ impl GameState {
     /// - `card` がアリーナに無い：[`ZoneError::UnknownCard`]
     /// - `from` と `to` が同じ：[`ZoneError::SameLocation`]
     /// - `card` が `from` に無い：[`ZoneError::NotInLocation`]
-    /// - `to` に空きが無い（バトル場にポケモンがいる、ベンチやサイドが満杯）：[`ZoneError::LocationFull`]
-    pub fn move_card(
+    /// - `to` に空きが無い（バトル場にポケモンがいる、ベンチが満杯）：[`ZoneError::LocationFull`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn move_card(
         &mut self,
         card: CardIdx,
         from: Location,
@@ -150,7 +157,18 @@ impl GameState {
     ///
     /// - 山札が無い：[`ZoneError::EmptyLocation`]
     /// - そのほかは [`GameState::move_card`] と同じ。
-    pub fn move_deck_top(&mut self, player: PlayerId, to: Location) -> Result<CardIdx, ZoneError> {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn move_deck_top(
+        &mut self,
+        player: PlayerId,
+        to: Location,
+    ) -> Result<CardIdx, ZoneError> {
         let from = Location::new(player, Zone::Deck);
         let Some(&top) = self.zones(player).deck().last() else {
             return Err(ZoneError::EmptyLocation(from));
@@ -180,7 +198,18 @@ impl GameState {
     ///
     /// - `capacity` が [`MAX_BENCH`] を超える：[`ZoneError::InvalidBenchCapacity`]
     /// - 今のベンチの枚数が `capacity` を超える：[`ZoneError::BenchOverCapacity`]
-    pub fn set_bench_capacity(&mut self, player: PlayerId, capacity: u8) -> Result<(), ZoneError> {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn set_bench_capacity(
+        &mut self,
+        player: PlayerId,
+        capacity: u8,
+    ) -> Result<(), ZoneError> {
         if usize::from(capacity) > MAX_BENCH {
             return Err(ZoneError::InvalidBenchCapacity(capacity));
         }

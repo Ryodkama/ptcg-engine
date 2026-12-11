@@ -129,6 +129,24 @@ impl<'de> Deserialize<'de> for PlayerZones {
                 "ベンチの枠の数 {bench_capacity} は {MAX_BENCH} を超える"
             )));
         }
+        // 同じプレイヤーの領域の中で、同じカードが 2 回以上あってはならない。
+        // 両プレイヤーにまたがる重複とアリーナとの整合は、GameState の復元で確かめる。
+        let mut all: Vec<CardIdx> = deck
+            .iter()
+            .chain(&hand)
+            .chain(&discard)
+            .chain(&prizes)
+            .chain(active.as_slice())
+            .chain(&bench)
+            .copied()
+            .collect();
+        all.sort_unstable();
+        if let Some(pair) = all.windows(2).find(|pair| pair.first() == pair.last()) {
+            return Err(D::Error::custom(format!(
+                "同じカード {:?} が領域に 2 回以上ある",
+                pair.first()
+            )));
+        }
         if bench.len() > usize::from(bench_capacity) {
             return Err(D::Error::custom(format!(
                 "ベンチの {} 枚が枠の数 {bench_capacity} を超える",
@@ -228,6 +246,13 @@ impl PlayerZones {
     }
 
     /// `zone` から `card` を取り除く。無ければ `false` を返し、何も変えない。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "GameState の移動の操作から使い、その操作は今はテストからだけ使う"
+        )
+    )]
     pub(crate) fn remove(&mut self, zone: Zone, card: CardIdx) -> bool {
         if zone == Zone::Active {
             if self.active == Some(card) {
@@ -279,11 +304,25 @@ impl PlayerZones {
     }
 
     /// 山札の上のカードを取り除いて返す。山札が無ければ `None`。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "GameState の移動の操作から使い、その操作は今はテストからだけ使う"
+        )
+    )]
     pub(crate) fn pop_deck_top(&mut self) -> Option<CardIdx> {
         self.deck.pop()
     }
 
     /// ベンチの枠の数を変える。呼ぶ側が範囲（`MAX_BENCH` 以下で、今の枚数以上）を確かめる。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "GameState の移動の操作から使い、その操作は今はテストからだけ使う"
+        )
+    )]
     pub(crate) fn set_bench_capacity(&mut self, capacity: u8) {
         self.bench_capacity = capacity;
     }
@@ -342,6 +381,33 @@ mod tests {
         // ベンチの枚数が枠の数を超える。
         let mut broken = value;
         broken["bench_capacity"] = serde_json::json!(4);
+        assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
+    }
+
+    #[test]
+    fn deserializing_rejects_a_card_twice_in_one_players_zones() {
+        let mut zones = PlayerZones::default();
+        assert!(zones.insert(Zone::Hand, CardIdx(0)));
+        assert!(zones.insert(Zone::Bench, CardIdx(1)));
+        let value = serde_json::to_value(&zones).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PlayerZones>(value.clone()).unwrap(),
+            zones
+        );
+
+        // 別の領域に同じカードがある（手札とトラッシュ）。
+        let mut broken = value.clone();
+        broken["discard"] = serde_json::json!([0]);
+        assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
+
+        // 同じ領域に同じカードが 2 回ある。
+        let mut broken = value.clone();
+        broken["hand"] = serde_json::json!([0, 0]);
+        assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
+
+        // バトル場とベンチに同じカードがある。
+        let mut broken = value;
+        broken["active"] = serde_json::json!(1);
         assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
     }
 
