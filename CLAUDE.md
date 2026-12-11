@@ -92,8 +92,9 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 
 - 作業は GitHub の Milestone、Issue、Sub-issue で管理する。Milestone は `docs/design.md` の M1〜M6、親 Issue はまとまり、Sub-issue は 1 つの PR。
 - 細かく分けるのは、着手する Milestone だけにする。
-- Sub-issue には、目的、完了の条件（テストできる形）、触るクレート、先に必要な Issue を書く。
-- PR の本文は `.github/pull_request_template.md` の見出しと項目に沿って書き、`Closes #番号` を入れる。`gh pr create --body` ではテンプレートが自動で入らないので、読んでから本文を作る。
+- Issue は `.github/ISSUE_TEMPLATE/` のテンプレートの見出しに沿って書く。Sub-issue は「背景」「何をするか」「やらないこと」「完了の条件」「触る場所」「先に必要な Issue」「ブランチ」、親 Issue は「背景」「目標」「Sub-issue」「完了の条件」「ブランチ」。
+- Issue は、この会話や設計書を読んでいない人が読んでも、なぜ必要で、何ができあがるかが分かるように書く。用語は設計書の言葉を使い、初めて出る略語は説明する。完了の条件はテストで確かめられる形にする。
+- PR の本文は `.github/pull_request_template.md` の見出しと項目に沿って書き、`Closes #番号` を入れる。「概要」は、それだけ読めば何ができるようになるかが分かるように書く。`gh pr create --body` ではテンプレートが自動で入らないので、読んでから本文を作る。
 - 作業中に見つけた別の問題は、その PR で直さず Issue にする。
 - 1 つの単位が終わるごとに、何ができて何を確かめたかを報告し、確認を待つ。
 - 実行していない確認を、済んだと書かない。
