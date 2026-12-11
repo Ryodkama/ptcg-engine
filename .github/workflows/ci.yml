@@ -30,8 +30,9 @@ jobs:
         shell: bash
         run: |
           want=$(sed -nE 's/^rust = (\{ *version = )?"([^"]+)".*/\2/p' mise.toml)
-          cargo --version
-          cargo --version | grep -qF "cargo $want "
+          have=$(cargo --version)
+          echo "$have"
+          [[ "$have" == "cargo $want "* ]]
       - run: mise run check
 
   commits:
