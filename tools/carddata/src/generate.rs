@@ -13,7 +13,7 @@ use crate::input::{
     CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, TextAttack, Texts,
     TypeValue, record,
 };
-use crate::output::{
+use ptcg_cards::{
     Attack, BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, Resistance,
     RetreatCost, Stage, Weakness, WeaknessModifier,
 };
@@ -717,8 +717,8 @@ mod tests {
     #[test]
     fn serializes_to_documented_shape() {
         let report = Fixture::new().report();
-        let file = crate::output::CardDataFile {
-            v: crate::output::FORMAT_VERSION,
+        let file = ptcg_cards::CardDataFile {
+            v: ptcg_cards::FORMAT_VERSION,
             cards: report.cards,
         };
         assert_eq!(
@@ -742,6 +742,18 @@ mod tests {
                 },
             ]})
         );
+    }
+
+    #[test]
+    fn output_loads_into_card_db() {
+        let report = Fixture::new().report();
+        let file = ptcg_cards::CardDataFile {
+            v: ptcg_cards::FORMAT_VERSION,
+            cards: report.cards,
+        };
+        let json = serde_json::to_string(&file).unwrap();
+        let db = ptcg_cards::CardDb::from_json(&json).unwrap();
+        assert_eq!(db.cards(), file.cards.as_slice());
     }
 
     #[test]
