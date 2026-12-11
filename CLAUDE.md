@@ -73,11 +73,28 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 - `rust-toolchain.toml`（エディタと rustup が読む）の版は、`mise.toml` と同じにする。
 - クローンしたら `mise install` と `mise run setup` を 1 回ずつ実行する（git のフックとコミットのひな形を有効にする）。
 
+静的解析の道具（すべて mise で入れる）：
+
+| 道具 | 確かめること |
+| --- | --- |
+| rustfmt、clippy | Rust の整形と lint（設定は `Cargo.toml` の `[workspace.lints]` と `clippy.toml`） |
+| cargo-deny | 依存のライセンス、既知の脆弱性、同じクレートの重複、取得元（`deny.toml`） |
+| cargo-machete | 使っていない依存 |
+| taplo | TOML の整形と検査 |
+| shellcheck | シェルスクリプト（`.githooks/`、`scripts/`） |
+| actionlint | GitHub Actions の設定 |
+| typos | 英単語の綴り |
+
 | いつ | 実行するもの |
 | --- | --- |
-| コミットの前 | `cargo fmt`、次に `mise run check` |
-| コミットのとき（フック） | staging した内容への `cargo fmt --check` と `cargo clippy --all-targets --locked -- -D warnings`（Rust に関わる変更があるとき）、件名の形の検査と Issue 番号の付与 |
-| push の前、CI | 上の 2 つに加えて `cargo test --locked` |
+| 保存したとき（VS Code） | Rust と TOML の整形（`.vscode/settings.json`）。推奨の拡張機能は `.vscode/extensions.json` |
+| コミットの前 | `mise run fmt`、次に `mise run check`（静的解析、fmt、clippy、テスト） |
+| コミットのとき（フック） | staging した内容に、変えたファイルの種類に関係する解析（Rust を変えたら fmt、clippy、cargo-machete、依存を変えたら cargo-deny、など）。件名の形の検査と Issue 番号の付与 |
+| CI | `mise run check` を Linux と Windows で。PR ではコミットの件名も |
+
+- 道具が入っていないと、フックはその解析を飛ばして警告を出す。警告が出たら `mise install` を実行する。
+- 脆弱性の勧告はネットワークから取るので、フックでは見ず、`mise run check` と CI で見る。
+- 解析の指摘を、設定で黙らせて済ませない。抑えるときは、範囲を最小にして理由を書く。
 
 フックを `--no-verify` で飛ばさない。
 

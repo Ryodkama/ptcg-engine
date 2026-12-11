@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "tamasfe.even-better-toml",
+    "hverlin.mise-vscode",
+    "timonwong.shellcheck",
+    "tekumara.typos-vscode"
+  ]
+}

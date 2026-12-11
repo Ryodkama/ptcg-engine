@@ -1,5 +1,12 @@
 [tools]
 rust = "1.100.1"
+# 静的解析。どれも ビルド済みのものを入れる（手元と CI で同じ版）。
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+"github:bnjbvr/cargo-machete" = "0.10.1"
+taplo = "0.10.0"
+shellcheck = "0.12.0"
+actionlint = "1.7.12"
+typos = "1.53.0"
 
 [tasks.setup]
 description = "git のフックとコミットのひな形を有効にする"
@@ -8,8 +15,27 @@ run = [
   "git config commit.template .gitmessage",
 ]
 
+[tasks.fmt]
+description = "Rust と TOML を整形する"
+run = ["cargo fmt --all", "taplo fmt"]
+
+[tasks.lint]
+description = "静的解析（依存、TOML、シェル、GitHub Actions、綴り）"
+# Windows でもシェルの展開が同じになるよう bash で動かす。
+shell = "bash -c"
+run = [
+  "cargo deny --log-level warn check",
+  "cargo machete",
+  "taplo fmt --check",
+  "taplo lint",
+  "shellcheck .githooks/pre-commit .githooks/commit-msg scripts/*.sh",
+  "actionlint",
+  "typos",
+]
+
 [tasks.check]
-description = "fmt・clippy・テスト"
+description = "静的解析、fmt・clippy・テスト"
+depends = ["lint"]
 run = [
   "cargo fmt --check",
   "cargo clippy --all-targets --locked -- -D warnings",

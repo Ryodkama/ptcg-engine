@@ -19,7 +19,7 @@ fi
 subject_is_generated "$subject" && exit 0
 
 candidate="$subject"
-if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_ISSUE"; then
+if ! subject_has_issue "$subject"; then
   number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
   if [ -z "$number" ]; then
     echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2
