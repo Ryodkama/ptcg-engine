@@ -26,6 +26,7 @@ if [ -z "$number" ]; then
 fi
 
 tmp=$(mktemp)
-awk -v n="$line" -v s="$subject (#$number)" 'NR == n { print s; next } { print }' "$file" > "$tmp"
+# 件名は環境変数で渡す。awk -v だと \n などが解釈されて化ける。
+NEW="$subject (#$number)" awk -v n="$line" 'NR == n { print ENVIRON["NEW"]; next } { print }' "$file" > "$tmp"
 cat "$tmp" > "$file"
 rm -f "$tmp"
