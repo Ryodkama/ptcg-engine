@@ -8,8 +8,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+arrayvec = { version = "0.7.9", features = ["serde"] }
 rand_chacha = { version = "0.10.0", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
+smallvec = { version = "1.16.6", features = ["serde"] }
 
 [dev-dependencies]
 serde_json = "1.0.157"

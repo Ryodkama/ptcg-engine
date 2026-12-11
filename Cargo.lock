@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "carddata"
 version = "0.1.0"
 
@@ -52,9 +61,11 @@ version = "0.1.0"
 name = "ptcg-engine"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "rand_chacha",
  "serde",
  "serde_json",
+ "smallvec",
 ]
 
 [[package]]
@@ -124,6 +135,15 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "smallvec"
+version = "1.16.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
