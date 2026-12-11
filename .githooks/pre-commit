@@ -13,11 +13,11 @@ case "$(git branch --show-current)" in
     ;;
 esac
 
-# コミットに含まれるファイル（消したものを除く）。
+# コミットで変わるファイル。消したものも、種類の判定には使う（.rs を消すとビルドが壊れうる）。
 changed=()
 while IFS= read -r -d '' path; do
   changed+=("$path")
-done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+done < <(git diff --cached --name-only --diff-filter=ACMRD -z)
 [ "${#changed[@]}" -gt 0 ] || exit 0
 
 # mise があれば、mise.toml で固定した版を使う。無い道具を勝手に入れ始めないようにする。
@@ -61,7 +61,10 @@ shell=()
 workflows=()
 texts=()
 for path in "${changed[@]}"; do
-  texts+=("$staged/$path")
+  # 消したファイルは、種類の判定にだけ使い、道具には渡さない。
+  exists=0
+  [ -e "$staged/$path" ] && exists=1
+  [ "$exists" = 1 ] && texts+=("$staged/$path")
   case "$path" in
     *.rs | clippy.toml | rust-toolchain.toml) rust=1 ;;
   esac
@@ -69,13 +72,13 @@ for path in "${changed[@]}"; do
     Cargo.toml | */Cargo.toml | Cargo.lock | deny.toml) rust=1 deps=1 ;;
   esac
   case "$path" in
-    *.toml) toml+=("$staged/$path") ;;
+    *.toml) [ "$exists" = 1 ] && toml+=("$staged/$path") ;;
   esac
   case "$path" in
-    *.sh | .githooks/*) shell+=("$staged/$path") ;;
+    *.sh | .githooks/*) [ "$exists" = 1 ] && shell+=("$staged/$path") ;;
   esac
   case "$path" in
-    .github/workflows/*.yml | .github/workflows/*.yaml) workflows+=("$staged/$path") ;;
+    .github/workflows/*.yml | .github/workflows/*.yaml) [ "$exists" = 1 ] && workflows+=("$staged/$path") ;;
   esac
 done
 
@@ -104,7 +107,8 @@ fi
 
 if [ "${#toml[@]}" -gt 0 ]; then
   if have taplo; then
-    (cd "$staged" && run taplo fmt --check "${toml[@]}" && run taplo lint "${toml[@]}") 2>/dev/null \
+    # 指摘の中身は見せ、INFO のログだけを消す。
+    (cd "$staged" && RUST_LOG=warn run taplo fmt --check "${toml[@]}" && RUST_LOG=warn run taplo lint "${toml[@]}") \
       || fail "TOML を直してください（mise run fmt で整形できます）。"
   else
     skip taplo
@@ -127,7 +131,9 @@ if [ "${#workflows[@]}" -gt 0 ]; then
   fi
 fi
 
-if have typos; then
+if [ "${#texts[@]}" = 0 ]; then
+  :
+elif have typos; then
   (cd "$staged" && run typos --force-exclude "${texts[@]}") || fail "綴りを直してください（typos）。"
 else
   skip typos

@@ -26,9 +26,9 @@ shell = "bash -c"
 run = [
   "cargo deny --log-level warn check",
   "cargo machete",
-  "taplo fmt --check",
-  "taplo lint",
-  "shellcheck .githooks/pre-commit .githooks/commit-msg scripts/*.sh",
+  "RUST_LOG=warn taplo fmt --check",
+  "RUST_LOG=warn taplo lint",
+  "shellcheck .githooks/* scripts/*.sh",
   "actionlint",
   "typos",
 ]

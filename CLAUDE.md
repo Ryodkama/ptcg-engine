@@ -93,7 +93,7 @@ lint はワークスペースの `Cargo.toml` と `clippy.toml` で機械的に�
 | CI | `mise run check` を Linux と Windows で。PR ではコミットの件名も |
 
 - 道具が入っていないと、フックはその解析を飛ばして警告を出す。警告が出たら `mise install` を実行する。
-- 脆弱性の勧告はネットワークから取るので、フックでは見ず、`mise run check` と CI で見る。
+- 脆弱性の勧告はネットワークから取るので、フックでは見ず、`mise run check` と CI で見る。`mise run check` はネットワークが要る。
 - 解析の指摘を、設定で黙らせて済ませない。抑えるときは、範囲を最小にして理由を書く。
 
 フックを `--no-verify` で飛ばさない。

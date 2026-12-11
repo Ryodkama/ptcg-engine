@@ -24,6 +24,8 @@ ignore = true
 # 同じクレートの違う版が入ったら知らせる（ビルドが遅く、大きくなるため）。
 multiple-versions = "warn"
 wildcards = "deny"
+# ワークスペースのクレートどうしの path 依存は、版を書かなくてよい。
+allow-wildcard-paths = true
 
 [sources]
 # crates.io 以外から取らない。
