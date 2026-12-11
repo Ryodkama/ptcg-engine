@@ -3,22 +3,31 @@
 # 末尾の Issue 番号。
 SUBJECT_ISSUE=' \(#[0-9]+\)$'
 
-# 件名が決まりの形か：<種類>(<範囲>)!: <説明> (#番号)。説明は空にしない。
+# 件名が決まりの形か：<種類>(<範囲>)!: <説明> (#番号)。
+# 範囲は CLAUDE.md の一覧のどれかか、省く。説明は空白だけにしない。
 subject_is_valid() {
   printf '%s' "$1" | grep -Eq \
-    '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: [^ ].* \(#[0-9]+\)$'
+    '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\((engine|cards|api|ffi|py|cli|carddata|diff)\))?!?: [^[:space:]].* \(#[0-9]+\)$'
 }
 
 # 件名はメッセージの最初の行（空行とコメントの行を除く）。フックと CI で同じ取り出し方にする。
+# 入力は最後まで読む（途中で閉じると、書き込む側の git が SIGPIPE で失敗する）。
 first_line() {
-  awk '!/^#/ && NF { sub(/[[:space:]]+$/, ""); print; exit }'
+  awk '!done && !/^#/ && NF { sub(/[[:space:]]+$/, ""); print; done = 1 }'
 }
 
-# git が自動で作る件名か（マージ、git revert、git commit --fixup / --squash）。
-# マージの件名は git の既定の形に限る（amend したマージコミットにも MERGE_HEAD は無い）。
-subject_is_generated() {
+# git が自動で作る、マージの件名か。フックだけが使う（amend したマージコミットには MERGE_HEAD が無い）。
+# CI はマージコミットを親の数で除くので、使わない。
+subject_is_merge() {
   case "$1" in
     "Merge branch '"*|"Merge branches '"*|"Merge remote-tracking branch '"*|"Merge tag '"*|"Merge commit '"*|"Merge pull request #"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# git が自動で作る件名か（git revert、git commit --fixup / --squash）。
+subject_is_generated() {
+  case "$1" in
     'Revert "'*'"'|'fixup! '?*|'squash! '?*) return 0 ;;
     *) return 1 ;;
   esac

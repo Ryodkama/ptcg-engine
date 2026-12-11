@@ -12,6 +12,7 @@ subject=$(first_line < "$file")
 
 # マージの途中で作るコミットは、形を問わない。
 [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
+subject_is_merge "$subject" && exit 0
 subject_is_generated "$subject" && exit 0
 
 candidate="$subject"

@@ -14,7 +14,7 @@ expect() {
   local got=0
   "$@" >/dev/null 2>&1 || got=$?
   if { [ "$want" = ok ] && [ "$got" -ne 0 ]; } || { [ "$want" = ng ] && [ "$got" -eq 0 ]; }; then
-    echo "失敗: $name（期待 $want、終了コード $got）"
+    echo "失敗: ${name}（期待 ${want}、終了コード ${got}）"
     failures=$((failures + 1))
   fi
 }
@@ -26,6 +26,9 @@ git config user.email test@example.invalid
 mkdir -p scripts .githooks
 cp "$root/scripts/commit-subject.sh" "$root/scripts/check-commits.sh" scripts/
 cp "$root/.githooks/commit-msg" .githooks/
+git commit -q --allow-empty -m "PR の向き先"
+base=$(git rev-parse HEAD)
+# 向き先と決まりの境目の間に、番号の無い共有済みのコミットを置く。
 git commit -q --allow-empty -m "決まりより前のコミット"
 before=$(git rev-parse HEAD)
 git switch -q -c feat/12-example
@@ -48,13 +51,15 @@ expect ok "番号なしはブランチ名から付ける" hook "feat(engine): �
 expect ng "説明が空" hook "feat: (#3)"
 expect ng "種類が無い" hook "直した"
 expect ng "Merge で始まる普通の件名" hook "Merged settings"
+expect ng "範囲の誤記" hook "fix(engnie): 直す (#3)"
+expect ng "説明がタブだけ" hook "$(printf 'feat:\t (#3)')"
 expect ok "既定のマージの件名" hook "Merge branch 'main' into feat/12-example"
 expect ok "revert の件名" hook 'Revert "feat: x (#1)"'
 expect ok "fixup の件名" hook "fixup! feat: x (#1)"
 
 # CI：基準より後のコミットだけを検査する。
 export CHECK_COMMITS_BEFORE_RULE="$before"
-check() { bash scripts/check-commits.sh "$before" HEAD; }
+check() { bash scripts/check-commits.sh "$base" HEAD; }
 git commit -q --allow-empty -m "feat: 正しい (#12)" -m "本文"
 expect ok "正しい件名だけ" check
 git commit -q --allow-empty -m "Revert \"feat: 正しい (#12)\""
@@ -62,13 +67,19 @@ expect ok "revert は通す" check
 git commit -q --allow-empty -m "fix: 件名 (#12)
 本文を空行なしで続けた"
 expect ok "件名の次の行は件名に含めない" check
-expect ok "基準より前は対象外" bash scripts/check-commits.sh main HEAD
+expect ng "境目を外すと、番号の無い共有済みのコミットで失敗する" \
+  env CHECK_COMMITS_BEFORE_RULE="$base" bash scripts/check-commits.sh "$base" HEAD
+git commit -q --allow-empty -m "feat: 長い本文 (#12)" -m "$(head -c 200000 /dev/zero | tr '\0' 'a')"
+expect ok "長い本文でも止まらない" check
+git commit -q --allow-empty -m "Merge branch 'x' into feat/12-example"
+expect ng "1 つの親のコミットは、マージの件名でも検査する" check
+git reset -q --hard HEAD~1
 git commit -q --allow-empty -m "Merged settings"
 expect ng "形の違う件名" check
 expect ng "存在しない基準" bash scripts/check-commits.sh does-not-exist HEAD
 
 if [ "$failures" -ne 0 ]; then
-  echo "$failures 件失敗"
+  echo "${failures} 件失敗"
   exit 1
 fi
 echo "すべて通った"
