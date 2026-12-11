@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# main への直接のコミットを止め、コミットする内容の整形と clippy を確かめる。
+# main への直接のコミットを止め、コミットする内容（staging）を静的解析で確かめる。
+# 変えたファイルの種類に関係する解析だけを動かす。全部を確かめるのは mise run check（CI も同じ）。
 set -euo pipefail
 
 case "$(git branch --show-current)" in
@@ -12,16 +13,37 @@ case "$(git branch --show-current)" in
     ;;
 esac
 
-# Rust に関わるファイルが staging に無ければ、確かめるものが無い。
-if git diff --cached --quiet -- '*.rs' '*Cargo.toml' Cargo.lock clippy.toml rust-toolchain.toml; then
-  exit 0
-fi
-# Rust のワークスペースができる前も同じ。
-git cat-file -e :Cargo.toml 2>/dev/null || exit 0
+# コミットで変わるファイル。消したものも、種類の判定には使う（.rs を消すとビルドが壊れうる）。
+changed=()
+while IFS= read -r -d '' path; do
+  changed+=("$path")
+done < <(git diff --cached --name-only --diff-filter=ACMRD -z)
+[ "${#changed[@]}" -gt 0 ] || exit 0
 
-# mise があれば、mise.toml で固定した版を使う。
-cargo() {
-  if command -v mise >/dev/null 2>&1; then mise exec -- cargo "$@"; else command cargo "$@"; fi
+# mise があれば、mise.toml で固定した版を使う。無い道具を勝手に入れ始めないようにする。
+run() {
+  if command -v mise >/dev/null 2>&1; then
+    MISE_EXEC_AUTO_INSTALL=false mise exec -- "$@"
+  else
+    "$@"
+  fi
+}
+have() {
+  if command -v mise >/dev/null 2>&1; then
+    MISE_EXEC_AUTO_INSTALL=false mise which "$1" >/dev/null 2>&1
+  else
+    command -v "$1" >/dev/null 2>&1
+  fi
+}
+
+failed=0
+fail() {
+  echo "$1" >&2
+  failed=1
+}
+# 道具が無いときは、確かめられなかったことをはっきり出して続ける（CI で確かめる）。
+skip() {
+  echo "警告: $1 が入っていないため、確かめていません。mise install を実行してください。" >&2
 }
 
 # 作業ツリーではなく、コミットする内容（index）を書き出して確かめる。
@@ -31,9 +53,91 @@ staged="$root/target/staged"
 rm -rf "$staged"
 git checkout-index --all --force --prefix="$staged/"
 
-if ! cargo fmt --manifest-path "$staged/Cargo.toml" --all --check; then
-  echo "cargo fmt を実行して、直した内容を git add してください。" >&2
-  exit 1
+# 変えたファイルを種類ごとに分ける（パスは書き出した場所のもの）。
+rust=0
+deps=0
+toml=()
+shell=()
+workflows=()
+texts=()
+for path in "${changed[@]}"; do
+  # 消したファイルは、種類の判定にだけ使い、道具には渡さない。
+  exists=0
+  [ -e "$staged/$path" ] && exists=1
+  # typos には書き出した場所からの相対パスで渡す（絶対パスだと target/ の除外に当たる）。
+  [ "$exists" = 1 ] && texts+=("$path")
+  case "$path" in
+    *.rs | clippy.toml | rust-toolchain.toml) rust=1 ;;
+  esac
+  case "$path" in
+    Cargo.toml | */Cargo.toml | Cargo.lock | deny.toml) rust=1 deps=1 ;;
+  esac
+  case "$path" in
+    *.toml) [ "$exists" = 1 ] && toml+=("$staged/$path") ;;
+  esac
+  case "$path" in
+    *.sh | .githooks/*) [ "$exists" = 1 ] && shell+=("$staged/$path") ;;
+  esac
+  case "$path" in
+    .github/workflows/*.yml | .github/workflows/*.yaml) [ "$exists" = 1 ] && workflows+=("$staged/$path") ;;
+  esac
+done
+
+if [ "$rust" = 1 ] && [ -f "$staged/Cargo.toml" ]; then
+  run cargo fmt --manifest-path "$staged/Cargo.toml" --all --check \
+    || fail "cargo fmt を実行して、直した内容を git add してください。"
+  CARGO_TARGET_DIR="$root/target/staged-build" \
+    run cargo clippy --manifest-path "$staged/Cargo.toml" --workspace --all-targets --locked -- -D warnings \
+    || fail "clippy の指摘を直してください。"
+  if have cargo-machete; then
+    run cargo-machete "$staged" || fail "使っていない依存を消してください（cargo-machete）。"
+  else
+    skip cargo-machete
+  fi
 fi
-CARGO_TARGET_DIR="$root/target/staged-build" \
-  cargo clippy --manifest-path "$staged/Cargo.toml" --workspace --all-targets --locked -- -D warnings
+
+# 脆弱性の勧告はネットワークから取るので、コミットのときは見ない（CI で見る）。
+if [ "$deps" = 1 ] && [ -f "$staged/Cargo.toml" ]; then
+  if have cargo-deny; then
+    (cd "$staged" && run cargo-deny --log-level warn check licenses bans sources) \
+      || fail "依存のライセンスや取得元を確かめてください（cargo-deny、deny.toml）。"
+  else
+    skip cargo-deny
+  fi
+fi
+
+if [ "${#toml[@]}" -gt 0 ]; then
+  if have taplo; then
+    # 指摘の中身は見せ、INFO のログだけを消す。
+    (cd "$staged" && RUST_LOG=warn run taplo fmt --check "${toml[@]}" && RUST_LOG=warn run taplo lint "${toml[@]}") \
+      || fail "TOML を直してください（mise run fmt で整形できます）。"
+  else
+    skip taplo
+  fi
+fi
+
+if [ "${#shell[@]}" -gt 0 ]; then
+  if have shellcheck; then
+    (cd "$staged" && run shellcheck "${shell[@]}") || fail "shellcheck の指摘を直してください。"
+  else
+    skip shellcheck
+  fi
+fi
+
+if [ "${#workflows[@]}" -gt 0 ]; then
+  if have actionlint; then
+    (cd "$staged" && run actionlint "${workflows[@]}") || fail "GitHub Actions の設定を直してください（actionlint）。"
+  else
+    skip actionlint
+  fi
+fi
+
+if [ "${#texts[@]}" = 0 ]; then
+  :
+elif have typos; then
+  (cd "$staged" && run typos --force-exclude "${texts[@]}") || fail "綴りを直してください（typos）。"
+else
+  skip typos
+fi
+
+exit "$failed"

@@ -5,6 +5,6 @@ allow-indexing-slicing-in-tests = true
 
 # 反復の順番が実行ごとに変わるため、結果の再現性が壊れる。
 disallowed-types = [
-    { path = "std::collections::HashMap", reason = "BTreeMap か Vec を使う" },
-    { path = "std::collections::HashSet", reason = "BTreeSet か Vec を使う" },
+  { path = "std::collections::HashMap", reason = "BTreeMap か Vec を使う" },
+  { path = "std::collections::HashSet", reason = "BTreeSet か Vec を使う" },
 ]

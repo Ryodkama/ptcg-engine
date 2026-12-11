@@ -1,0 +1,17 @@
+{
+  // 保存したときに整形する（Rust は rustfmt、TOML は taplo）。
+  "editor.formatOnSave": true,
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer"
+  },
+  "[toml]": {
+    "editor.defaultFormatter": "tamasfe.even-better-toml"
+  },
+  // 保存したときの検査を、コミットのときと同じ clippy にする。
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.allTargets": true,
+  // 拡張機能が使う道具は、mise で入れた版にする。
+  "mise.configureExtensionsAutomatically": true,
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true
+}
