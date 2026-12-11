@@ -7,19 +7,30 @@ set -euo pipefail
 . "$(git rev-parse --show-toplevel)/scripts/commit-subject.sh"
 
 file="$1"
-line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
-subject=$(grep -v '^#' "$file" | first_line || true)
+line=$(awk 'NF { print NR; exit }' "$file")
+subject=$(first_line < "$file")
 
 # マージコミットは、形を問わない。マージの途中か、マージコミットを件名を変えずに amend するとき。
+# amend かどうかはフックから分からないので、HEAD がマージで件名が同じなら amend とみなす。
+# その条件に合う普通のコミットはここで通ってしまうが、CI が親の数で見て拒む。
 [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
 if git rev-parse -q --verify HEAD^2 >/dev/null \
   && [ "$subject" = "$(git log -1 --format=%B HEAD | first_line)" ]; then
   exit 0
 fi
+
+# -m や -F では # の行が消えずに件名になる。エディタでも、件名はコメントより上に書く。
+case "$subject" in
+  '#'*)
+    echo "件名が # で始まっています。件名はコメントの行より上に書いてください（-m や -F では # の行も残ります）。" >&2
+    exit 1
+    ;;
+esac
 subject_is_generated "$subject" && exit 0
+subject_is_autosquash "$subject" && exit 0
 
 candidate="$subject"
-if ! printf '%s' "$subject" | grep -Eq "$SUBJECT_ISSUE"; then
+if ! subject_has_issue "$subject"; then
   number=$(git branch --show-current | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')
   if [ -z "$number" ]; then
     echo "ブランチ名から Issue 番号が分かりません。件名の末尾に (#番号) を付けてください。" >&2

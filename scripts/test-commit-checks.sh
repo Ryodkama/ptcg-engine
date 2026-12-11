@@ -22,6 +22,8 @@ expect() {
 # 呼ぶ側の GIT_DIR などを外し、使い捨てのリポジトリだけを触るようにする。
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
+# 手元の global、system の git の設定（署名、フックの場所など）の影響を受けないようにする。
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 cd "$work"
 git init -q -b main .
 git config user.name test
@@ -61,12 +63,16 @@ expect ok "amend の fixup の件名" hook "amend! feat: x (#1)"
 expect ok "revert の取り消しの件名" hook 'Reapply "feat: x (#1)"'
 expect ok "revert の件名" hook 'Revert "feat: x (#1)"'
 expect ok "fixup の件名" hook "fixup! feat: x (#1)"
+expect ng "件名が # で始まる（-m で残ったコメント）" hook "$(printf '# memo\n\nfix: y')"
 
 # マージコミットを件名を変えずに amend するときは通す。
 git switch -q -c side
 git commit -q --allow-empty -m "feat: 横 (#12)"
 git switch -q feat/12-example
-git merge -q --no-ff --no-edit -m "Merge updates" side
+# 本物のマージで、フック（MERGE_HEAD の経路）が通すことを確かめる。
+git config core.hooksPath .githooks
+expect ok "本物のマージ" git merge -q --no-ff --no-edit -m "Merge updates" side
+git config --unset core.hooksPath
 expect ok "マージコミットの amend" hook "Merge updates"
 expect ng "マージの上の普通のコミット" hook "Merge updates 2"
 git reset -q --hard HEAD~1
@@ -78,6 +84,9 @@ git commit -q --allow-empty -m "feat: 正しい (#12)" -m "本文"
 expect ok "正しい件名だけ" check
 git commit -q --allow-empty -m "Revert \"feat: 正しい (#12)\""
 expect ok "revert は通す" check
+git commit -q --allow-empty -m "fixup! feat: 正しい (#12)"
+expect ng "fixup は PR に残さない" check
+git reset -q --hard HEAD~1
 git commit -q --allow-empty -m "fix: 件名 (#12)
 本文を空行なしで続けた"
 expect ok "件名の次の行は件名に含めない" check
