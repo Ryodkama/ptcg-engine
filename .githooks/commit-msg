@@ -3,13 +3,12 @@
 # 番号が無ければ、ブランチ名（例: feat/11-seeded-rng）の番号を付ける。
 set -euo pipefail
 
-file="$1"
-line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
-subject=""
-[ -n "$line" ] && subject=$(sed -n "${line}p" "$file" | sed 's/[[:space:]]*$//')
-
 # shellcheck source=../scripts/commit-subject.sh
 . "$(git rev-parse --show-toplevel)/scripts/commit-subject.sh"
+
+file="$1"
+line=$(awk '!/^#/ && NF { print NR; exit }' "$file")
+subject=$(first_line < "$file")
 
 # マージの途中で作るコミットは、形を問わない。
 [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
