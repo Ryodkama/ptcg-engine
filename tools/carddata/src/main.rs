@@ -1,3 +1,159 @@
 //! 公式のカードデータから、カードの基本データを生成するコマンド。
+//!
+//! ```text
+//! carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]
+//! ```
+//!
+//! `pkhof-cards.json`、`card-texts.json`、`evolutions.json` を読み、基本データを
+//! JSON で書く（既定は `data/cards.json`）。エラーになったカードがあれば、一覧を出して
+//! 何も書かずに失敗する。`--skip-invalid` を付けると、そのカードを除いて書く。
 
-fn main() {}
+mod generate;
+mod input;
+mod output;
+
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde::de::DeserializeOwned;
+
+use crate::generate::{InputError, Report, generate};
+use crate::input::{Evolutions, Index, Texts};
+use crate::output::{CardData, CardDataFile, FORMAT_VERSION};
+
+const USAGE: &str =
+    "使い方: carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]";
+const DEFAULT_OUT: &str = "data/cards.json";
+
+/// コマンドの失敗。
+#[derive(Debug)]
+enum RunError {
+    Usage(String),
+    Read(PathBuf, std::io::Error),
+    Parse(PathBuf, serde_json::Error),
+    Input(InputError),
+    InvalidCards(usize),
+    Serialize(serde_json::Error),
+    Write(PathBuf, std::io::Error),
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RunError::Usage(message) => write!(f, "{message}\n{USAGE}"),
+            RunError::Read(path, e) => write!(f, "{} が読めない: {e}", path.display()),
+            RunError::Parse(path, e) => write!(f, "{} の形が違う: {e}", path.display()),
+            RunError::Input(e) => write!(f, "{e}"),
+            RunError::InvalidCards(n) => write!(
+                f,
+                "{n} 枚がエラーのため、書き出さなかった（除いて書くには --skip-invalid）"
+            ),
+            RunError::Serialize(e) => write!(f, "JSON にできない: {e}"),
+            RunError::Write(path, e) => write!(f, "{} に書けない: {e}", path.display()),
+        }
+    }
+}
+
+struct Args {
+    input_dir: PathBuf,
+    out: PathBuf,
+    skip_invalid: bool,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("carddata: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), RunError> {
+    let args = parse_args(std::env::args().skip(1))?;
+    let index: Index = read_json(&args.input_dir.join("pkhof-cards.json"))?;
+    let texts: Texts = read_json(&args.input_dir.join("card-texts.json"))?;
+    let evolutions: Evolutions = read_json(&args.input_dir.join("evolutions.json"))?;
+
+    let report = generate(&index, &texts, &evolutions).map_err(RunError::Input)?;
+    print_report(&report);
+    if !report.errors.is_empty() && !args.skip_invalid {
+        return Err(RunError::InvalidCards(report.errors.len()));
+    }
+    write_cards(&args.out, report.cards)?;
+    eprintln!("{} に書き出した", args.out.display());
+    Ok(())
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, RunError> {
+    let mut input_dir = None;
+    let mut out = PathBuf::from(DEFAULT_OUT);
+    let mut skip_invalid = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--out" => {
+                let path = args
+                    .next()
+                    .ok_or_else(|| RunError::Usage("--out の後に出力先が無い".to_owned()))?;
+                out = PathBuf::from(path);
+            }
+            "--skip-invalid" => skip_invalid = true,
+            _ if arg.starts_with("--") => {
+                return Err(RunError::Usage(format!("分からない引数 {arg}")));
+            }
+            _ if input_dir.is_none() => input_dir = Some(PathBuf::from(arg)),
+            _ => return Err(RunError::Usage(format!("余分な引数 {arg}"))),
+        }
+    }
+    let input_dir =
+        input_dir.ok_or_else(|| RunError::Usage("入力のディレクトリが無い".to_owned()))?;
+    Ok(Args {
+        input_dir,
+        out,
+        skip_invalid,
+    })
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, RunError> {
+    let text = fs::read_to_string(path).map_err(|e| RunError::Read(path.to_owned(), e))?;
+    serde_json::from_str(&text).map_err(|e| RunError::Parse(path.to_owned(), e))
+}
+
+fn print_report(report: &Report) {
+    let pokemon = report
+        .cards
+        .iter()
+        .filter(|c| matches!(c, CardData::Pokemon(_)))
+        .count();
+    let energy = report.cards.len() - pokemon;
+    eprintln!(
+        "生成: {} 枚（ポケモン {pokemon}、基本エネルギー {energy}）",
+        report.cards.len()
+    );
+    for (reason, count) in &report.skipped {
+        eprintln!("対象外: {reason} {count} 枚");
+    }
+    eprintln!("エラー: {} 枚", report.errors.len());
+    for error in &report.errors {
+        eprintln!("  {error}");
+    }
+}
+
+/// 途中で止まっても前の出力が壊れないように、一時ファイルに書いてから置き換える。
+fn write_cards(out: &Path, cards: Vec<CardData>) -> Result<(), RunError> {
+    let file = CardDataFile {
+        v: FORMAT_VERSION,
+        cards,
+    };
+    let mut json = serde_json::to_string_pretty(&file).map_err(RunError::Serialize)?;
+    json.push('\n');
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| RunError::Write(parent.to_owned(), e))?;
+    }
+    let tmp = out.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| RunError::Write(tmp.clone(), e))?;
+    fs::rename(&tmp, out).map_err(|e| RunError::Write(out.to_owned(), e))
+}
