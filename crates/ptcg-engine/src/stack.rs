@@ -13,6 +13,7 @@ use crate::attack::AttackFrame;
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
 };
+use crate::knockout::KnockOutFrame;
 use crate::setup::SetupFrame;
 use crate::state::GameState;
 use crate::turn::TurnFrame;
@@ -26,6 +27,8 @@ pub(crate) enum Frame {
     Turn(TurnFrame),
     /// ワザの手順。
     Attack(AttackFrame),
+    /// きぜつの処理。
+    KnockOut(KnockOutFrame),
     /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
     #[cfg(test)]
     Test(tests::TestFrame),
@@ -42,6 +45,7 @@ impl Frame {
             Frame::Turn(frame) => frame.decision(state),
             // M1 のワザは判断を出さない。効果の中の選択は M2 で足す。
             Frame::Attack(_) => None,
+            Frame::KnockOut(frame) => frame.decision(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.decision(state),
         }
@@ -53,6 +57,7 @@ impl Frame {
             Frame::Setup(frame) => frame.run(state),
             Frame::Turn(frame) => frame.run(state),
             Frame::Attack(frame) => frame.run(state),
+            Frame::KnockOut(frame) => frame.run(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
         }
@@ -64,6 +69,7 @@ impl Frame {
             Frame::Setup(frame) => frame.answer(state, choice),
             Frame::Turn(frame) => frame.answer(state, choice),
             Frame::Attack(_) => Err(InternalError::UnexpectedChoice(choice)),
+            Frame::KnockOut(frame) => frame.answer(state, choice),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),
         }

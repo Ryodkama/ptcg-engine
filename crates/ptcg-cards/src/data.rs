@@ -4,11 +4,13 @@
 //! 確かめるのは [`crate::CardDb::new`]。
 //! ルールが使う定義の型（弱点、抵抗力、ワザなど）は `ptcg-engine` にあり、ここではそれを使う。
 
-use ptcg_engine::{Attack, CardId, EnergyType, Hp, Resistance, RetreatCost, Stage, Weakness};
+use ptcg_engine::{
+    Attack, CardId, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage, Weakness,
+};
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +75,8 @@ pub struct Pokemon {
     pub attacks: Vec<Attack>,
     /// 進化元の名前。たねは `None`。
     pub evolves_from: Option<String>,
+    /// きぜつしたときに相手がとるサイドの枚数。
+    pub prizes: PrizeCount,
 }
 
 /// 基本エネルギー。

@@ -14,8 +14,8 @@ use crate::input::{
     TypeValue, record,
 };
 use ptcg_cards::{
-    Attack, BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, Resistance,
-    RetreatCost, Stage, Weakness, WeaknessModifier,
+    Attack, BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PrizeCount,
+    Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
 };
 
 /// 読める `evolutions.json` の版。
@@ -150,6 +150,12 @@ pub(crate) enum CardErrorKind {
     EvolvesFromNotInLine(String),
     /// 進化元の名前のカードが、出力するカードに無い
     UnresolvedEvolvesFrom(String),
+    /// 特別なルールのとられるサイドの枚数が読めない
+    InvalidPrizeRule(String),
+    /// 特別なルールに、とられるサイドの枚数が違う文が 2 つ以上ある
+    ConflictingPrizeRules(Vec<u8>),
+    /// 特別なルールが無く、名前からはメガシンカ ex か、名前が「メガ」で始まるポケモン ex か決まらない
+    AmbiguousPrizeCount,
 }
 
 impl fmt::Display for CardErrorKind {
@@ -190,6 +196,15 @@ impl fmt::Display for CardErrorKind {
             }
             CardErrorKind::UnresolvedEvolvesFrom(name) => {
                 write!(f, "進化元 {name} が出力するカードに無い")
+            }
+            CardErrorKind::InvalidPrizeRule(rule) => {
+                write!(f, "特別なルールのサイドの枚数が読めない {rule:?}")
+            }
+            CardErrorKind::ConflictingPrizeRules(counts) => {
+                write!(f, "特別なルールのサイドの枚数が食い違う {counts:?}")
+            }
+            CardErrorKind::AmbiguousPrizeCount => {
+                f.write_str("特別なルールが無く、名前からサイドの枚数が決まらない")
             }
         }
     }
@@ -327,9 +342,11 @@ impl Sources<'_> {
         let text: CardText = record(self.texts, &key)
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
+        let name = clean_name(raw_name)?;
+        let prizes = prize_count(&name, &text.rules)?;
         let pokemon = Pokemon {
             id,
-            name: clean_name(raw_name)?,
+            name,
             stage,
             hp: parse_hp(detail.hp())?,
             pokemon_type: parse_type(detail.pokemon_type())?,
@@ -338,6 +355,7 @@ impl Sources<'_> {
             retreat: RetreatCost(text.retreat.ok_or(CardErrorKind::MissingRetreat)?),
             attacks: parse_attacks(&detail, &text.attacks)?,
             evolves_from: self.evolves_from(&key, stage)?,
+            prizes,
         };
         Ok(Outcome::Card(CardData::Pokemon(pokemon)))
     }
@@ -574,6 +592,56 @@ fn parse_damage(damage: &str) -> Result<Option<Damage>, CardErrorKind> {
     Ok(Some(Damage { base, mark }))
 }
 
+/// きぜつしたときに相手がとるサイドの枚数。
+///
+/// 特別なルールの「〜がきぜつしたとき、相手はサイドをN枚とる。」の N を使う（ポケモンex は 2 枚、
+/// メガシンカex は 3 枚。V、GX などの再録も同じ形）。公式データには、名前が「ex」で終わるのに
+/// 特別なルールが欠けたカードがあるので、そのときはポケモンex として 2 枚にする。
+/// 「メガ」で始まる名前は、メガシンカex（3 枚）とメガヤンマex（2 枚）を名前で区別できないので、
+/// 特別なルールが無ければエラーにする。
+fn prize_count(name: &str, rules: &[String]) -> Result<PrizeCount, CardErrorKind> {
+    let mut counts = Vec::new();
+    for rule in rules {
+        if let Some(count) = prize_rule(rule)?
+            && !counts.contains(&count)
+        {
+            counts.push(count);
+        }
+    }
+    match counts.as_slice() {
+        [count] => return Ok(PrizeCount(*count)),
+        [] => {}
+        _ => return Err(CardErrorKind::ConflictingPrizeRules(counts)),
+    }
+    if !name.ends_with("ex") {
+        return Ok(PrizeCount(1));
+    }
+    if name.starts_with("メガ") {
+        return Err(CardErrorKind::AmbiguousPrizeCount);
+    }
+    Ok(PrizeCount(2))
+}
+
+/// 「〜がきぜつしたとき、相手（プレイヤー）はサイドをN枚とる（とります）。」の N。
+/// サイドの枚数の文でなければ `None`。
+fn prize_rule(rule: &str) -> Result<Option<u8>, CardErrorKind> {
+    let Some((head, tail)) = rule.split_once("サイドを") else {
+        return Ok(None);
+    };
+    if !head.contains("きぜつしたとき") {
+        return Ok(None);
+    }
+    let invalid = || CardErrorKind::InvalidPrizeRule(rule.to_owned());
+    let (digits, rest) = tail.split_at(tail.bytes().take_while(u8::is_ascii_digit).count());
+    if !rest.starts_with("枚と") {
+        return Err(invalid());
+    }
+    match parse_number(digits).and_then(|n| u8::try_from(n).ok()) {
+        Some(count) if count > 0 => Ok(Some(count)),
+        Some(_) | None => Err(invalid()),
+    }
+}
+
 /// ASCII の数字だけからなる文字列。符号や空白は受け付けない。
 fn parse_number(digits: &str) -> Option<u16> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -695,6 +763,7 @@ mod tests {
                     }),
                 }],
                 evolves_from: None,
+                prizes: PrizeCount(1),
             }
         );
     }
@@ -731,14 +800,14 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 1, "cards": [
+            json!({"v": 2, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "stage": "basic", "hp": 70,
                     "type": "fire", "weakness": {"type": "water", "times": 2},
                     "resistance": null, "retreat": 1,
                     "attacks": [{"name": "ひのこ", "cost": ["fire"],
                                  "damage": {"base": 30, "mark": null}}],
-                    "evolves_from": null,
+                    "evolves_from": null, "prizes": 1,
                 },
                 {
                     "kind": "pokemon", "id": 2, "name": "リザード", "stage": "stage1", "hp": 100,
@@ -746,7 +815,7 @@ mod tests {
                     "resistance": {"type": "grass", "minus": 30}, "retreat": 2,
                     "attacks": [{"name": "かえん", "cost": ["fire", "colorless"],
                                  "damage": {"base": 50, "mark": "plus"}}],
-                    "evolves_from": "ヒトカゲ",
+                    "evolves_from": "ヒトカゲ", "prizes": 1,
                 },
             ]})
         );
@@ -1174,6 +1243,117 @@ mod tests {
             f.try_report().unwrap_err(),
             InputError::UnsupportedEvolutionsVersion(2)
         );
+    }
+
+    #[test]
+    fn prize_count_comes_from_the_special_rule() {
+        let rules = |texts: &[&str]| texts.iter().map(|&t| t.to_owned()).collect::<Vec<_>>();
+        let ex = "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。";
+        let mega = "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。";
+        assert_eq!(
+            prize_count("リザードンex", &rules(&[ex])),
+            Ok(PrizeCount(2))
+        );
+        assert_eq!(
+            prize_count("メガリザードンXex", &rules(&[mega])),
+            Ok(PrizeCount(3))
+        );
+        // メガヤンマex は「メガ」で始まるが、メガシンカex ではない
+        assert_eq!(
+            prize_count("メガヤンマex", &rules(&[ex])),
+            Ok(PrizeCount(2))
+        );
+        // 古い言い回しと、ex 以外のルールを持つポケモンの再録
+        assert_eq!(
+            prize_count(
+                "ピカチュウex",
+                &rules(&["ポケモンexがきぜつしたとき、相手プレイヤーはサイドを2枚とります。"])
+            ),
+            Ok(PrizeCount(2))
+        );
+        assert_eq!(
+            prize_count(
+                "ピカチュウ&ゼクロムGX",
+                &rules(&["TAG TEAMがきぜつしたとき、相手はサイドを3枚とる。"])
+            ),
+            Ok(PrizeCount(3))
+        );
+        // サイドの枚数でないルールは見ない
+        assert_eq!(
+            prize_count(
+                "ミュウex",
+                &rules(&[
+                    "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。",
+                    ex
+                ])
+            ),
+            Ok(PrizeCount(2))
+        );
+        assert_eq!(
+            prize_count(
+                "ネオラント",
+                &rules(&["かがやくポケモンは、デッキに1枚しか入れられない。"])
+            ),
+            Ok(PrizeCount(1))
+        );
+        assert_eq!(prize_count("ヒトカゲ", &[]), Ok(PrizeCount(1)));
+    }
+
+    #[test]
+    fn ex_without_the_special_rule_falls_back_to_its_name() {
+        // 公式データで特別なルールが欠けている ex（Nのゾロアークex など）は、名前で 2 枚にする。
+        assert_eq!(prize_count("Nのゾロアークex", &[]), Ok(PrizeCount(2)));
+        // 名前が「メガ」で始まると、メガシンカex か決まらない
+        assert_eq!(
+            prize_count("メガリザードンXex", &[]),
+            Err(CardErrorKind::AmbiguousPrizeCount)
+        );
+        // 「メガ」で始まっても ex でなければ 1 枚（メガニウム）
+        assert_eq!(prize_count("メガニウム", &[]), Ok(PrizeCount(1)));
+    }
+
+    #[test]
+    fn unreadable_or_conflicting_prize_rules_are_errors() {
+        let bad = "ポケモンexがきぜつしたとき、相手はサイドを２枚とる。".to_owned();
+        assert_eq!(
+            prize_count("リザードンex", std::slice::from_ref(&bad)),
+            Err(CardErrorKind::InvalidPrizeRule(bad))
+        );
+        let zero = "ポケモンexがきぜつしたとき、相手はサイドを0枚とる。".to_owned();
+        assert_eq!(
+            prize_count("リザードンex", std::slice::from_ref(&zero)),
+            Err(CardErrorKind::InvalidPrizeRule(zero))
+        );
+        let both = [
+            "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。".to_owned(),
+            "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。".to_owned(),
+        ];
+        assert_eq!(
+            prize_count("メガリザードンXex", &both),
+            Err(CardErrorKind::ConflictingPrizeRules(vec![2, 3]))
+        );
+    }
+
+    #[test]
+    fn generated_pokemon_has_prizes_from_rules() {
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["rules"] =
+            json!(["メガシンカexがきぜつしたとき、相手はサイドを3枚とる。"]);
+        let report = f.report();
+        assert_eq!(pokemon(&report, 1).prizes, PrizeCount(1));
+        assert_eq!(pokemon(&report, 2).prizes, PrizeCount(3));
+
+        f.texts["cards"]["2"]["rules"] = json!(["サイドを?枚とる。きぜつしたとき"]);
+        assert_eq!(
+            f.report().errors.len(),
+            0,
+            "きぜつの後にサイドが無い文は見ない"
+        );
+        f.texts["cards"]["2"]["rules"] = json!(["きぜつしたとき、相手はサイドを?枚とる。"]);
+        assert!(matches!(
+            f.error_of_card2(),
+            CardErrorKind::InvalidPrizeRule(_)
+        ));
     }
 
     #[test]

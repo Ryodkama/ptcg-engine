@@ -10,6 +10,7 @@ use crate::catalog::CardKind;
 use crate::decision::{Choice, InternalError, NewActiveReason};
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
+use crate::knockout;
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::zones::{FieldPokemon, Location, Zone};
@@ -106,6 +107,12 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         }
         Choice::Evolve { card, target } => {
             state.evolve(card, hand, target)?;
+            // 進化で最大 HP が下がり、残り HP がなくなることがある。ワザやポケモンチェック以外で
+            // 残り HP がなくなったときも、すぐにきぜつの処理をする（上級ガイド p.12、
+            // docs/design-effects.md 7.2）。処理を終えてから次の行動を選ぶ。
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            knockout::check(state)?;
+            return Ok(());
         }
         Choice::Attach { energy, to } => {
             state.attach_energy(energy, hand, to)?;
