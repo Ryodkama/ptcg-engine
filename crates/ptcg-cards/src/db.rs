@@ -97,6 +97,10 @@ impl CardCatalog for CardDb {
             },
         })
     }
+
+    fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
+        CardDb::can_evolve_from(self, evolution, base)
+    }
 }
 
 /// ファイルの先頭で版だけを読むための形。
@@ -468,6 +472,10 @@ mod tests {
         assert!(!db.can_evolve_from(CardId(10), CardId(20)));
         assert!(!db.can_evolve_from(CardId(20), CardId(30)));
         assert!(!db.can_evolve_from(CardId(20), CardId(99)));
+        // エンジンはトレイトを通して引く。
+        let catalog: &dyn CardCatalog = &db;
+        assert!(catalog.can_evolve_from(CardId(20), CardId(11)));
+        assert!(!catalog.can_evolve_from(CardId(10), CardId(20)));
     }
 
     #[test]

@@ -1,21 +1,24 @@
-//! 番の中の行動：たねポケモンをベンチに出す、エネルギーをつける、にげる（上級ガイド p.7〜11）。
+//! 番の中の行動：たねポケモンをベンチに出す、進化させる、エネルギーをつける、にげる
+//! （上級ガイド p.7〜11）。
 //!
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
+use crate::card::CardInstance;
 use crate::catalog::CardKind;
 use crate::decision::{Choice, InternalError, NewActiveReason};
+use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::stack::Frame;
 use crate::state::GameState;
-use crate::zones::{Location, Zone};
+use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{OncePerTurn, TurnFrame, TurnInfo};
 
 /// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
 ///
-/// 並びは、手札のカードの行動（手札の順。たねポケモンを出す、エネルギーをつける）、にげる、
-/// 番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
+/// 並びは、手札のカードの行動（手札の順。たねポケモンを出す、進化させる、エネルギーをつける）、
+/// にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
 pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
     let zones = state.zones(player);
@@ -29,6 +32,16 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         if kind.is_basic_pokemon() && can_play_basic {
             choices.push(Choice::PlayBasic { card });
         }
+        // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。
+        choices.extend(
+            zones
+                .field()
+                .filter(|pokemon| can_evolve(state, turn, card, pokemon))
+                .map(|pokemon| Choice::Evolve {
+                    card,
+                    target: pokemon.card(),
+                }),
+        );
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
         if kind.is_basic_energy() && can_attach {
             choices.extend(zones.field().map(|pokemon| Choice::Attach {
@@ -42,6 +55,21 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     }
     choices.push(Choice::EndTurn);
     choices
+}
+
+/// 手札の `card` で、場の `pokemon` を進化させられるか（上級ガイド p.8、あそびかた
+/// 「ポケモンを進化させる」）。おたがいの最初の番は進化できず、場に出したか進化したその番の
+/// ポケモンも進化できない。
+fn can_evolve(state: &GameState, turn: TurnInfo, card: CardIdx, pokemon: &FieldPokemon) -> bool {
+    // 番の数が 1 と 2 は、先攻と後攻の最初の番。
+    if turn.number() <= 2 || pokemon.entered_turn().is_some_and(|t| t >= turn.number()) {
+        return false;
+    }
+    let id = |card| state.card(card).map(CardInstance::id);
+    match (id(card), id(pokemon.card())) {
+        (Some(evolution), Some(base)) => state.catalog().can_evolve_from(evolution, base),
+        (None, _) | (_, None) => false,
+    }
 }
 
 /// にげられるか（上級ガイド p.7〜8）。この番にまだにげておらず、ベンチにポケモンがいて、
@@ -74,6 +102,9 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         Choice::PlayBasic { card } => {
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
         }
+        Choice::Evolve { card, target } => {
+            state.evolve(card, hand, target)?;
+        }
         Choice::Attach { energy, to } => {
             state.attach_energy(energy, hand, to)?;
             state.mark_used(OncePerTurn::AttachEnergy)?;
@@ -98,7 +129,6 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         | Choice::Count(_)
         | Choice::Card(_)
         | Choice::PrizeSlot(_)
-        | Choice::Evolve { .. }
         | Choice::Attack { .. }
         | Choice::Done => return Err(unexpected),
     }

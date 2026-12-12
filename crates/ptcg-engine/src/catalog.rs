@@ -17,6 +17,10 @@ use crate::ids::CardId;
 pub trait CardCatalog: Send + Sync {
     /// `id` のカードの種類。知らない ID なら `None`。
     fn kind(&self, id: CardId) -> Option<CardKind>;
+
+    /// 手札の `evolution` を、場の `base` に重ねて進化できるか。どちらかを知らないか、
+    /// ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
+    fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
 }
 
 /// カードの種類と、種類ごとにルールが使う定義。
@@ -139,6 +143,11 @@ impl Catalog {
             CardKind::BasicEnergy { .. } => None,
         }
     }
+
+    /// `evolution` を `base` に重ねて進化できるか。
+    pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
+        self.0.can_evolve_from(evolution, base)
+    }
 }
 
 impl fmt::Debug for Catalog {
@@ -169,19 +178,29 @@ pub(crate) mod testing {
     pub(crate) const BASIC: CardId = CardId(1);
     /// 架空の別のたねポケモン。にげるためのエネルギーは 0 個。
     pub(crate) const OTHER_BASIC: CardId = CardId(2);
-    /// 架空の 1 進化ポケモン。にげるためのエネルギーは 2 個。
+    /// 架空の 1 進化ポケモン。[`BASIC`] から進化する。にげるためのエネルギーは 2 個。
     pub(crate) const STAGE1: CardId = CardId(3);
     /// 架空の基本エネルギー（炎）。
     pub(crate) const ENERGY: CardId = CardId(4);
     /// 架空の別の基本エネルギー（水）。
     pub(crate) const OTHER_ENERGY: CardId = CardId(5);
+    /// 架空の 2 進化ポケモン。[`STAGE1`] から進化する。にげるためのエネルギーは 3 個。
+    pub(crate) const STAGE2: CardId = CardId(6);
 
     /// 決めた ID だけを知っている定義。
-    struct Listed(BTreeMap<CardId, CardKind>);
+    struct Listed {
+        kinds: BTreeMap<CardId, CardKind>,
+        /// 進化するポケモンと、その進化元。
+        evolves_from: BTreeMap<CardId, CardId>,
+    }
 
     impl CardCatalog for Listed {
         fn kind(&self, id: CardId) -> Option<CardKind> {
-            self.0.get(&id).copied()
+            self.kinds.get(&id).copied()
+        }
+
+        fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
+            self.evolves_from.get(&evolution) == Some(&base)
         }
     }
 
@@ -196,15 +215,19 @@ pub(crate) mod testing {
         CardKind::BasicEnergy { energy_type }
     }
 
-    /// [`BASIC`]、[`OTHER_BASIC`]、[`STAGE1`]、[`ENERGY`]、[`OTHER_ENERGY`] を知っている定義。
+    /// 上の架空のカードをすべて知っている定義。
     pub(crate) fn sample() -> Arc<dyn CardCatalog> {
-        Arc::new(Listed(BTreeMap::from([
-            (BASIC, pokemon(Stage::Basic, 1)),
-            (OTHER_BASIC, pokemon(Stage::Basic, 0)),
-            (STAGE1, pokemon(Stage::Stage1, 2)),
-            (ENERGY, energy(EnergyType::Fire)),
-            (OTHER_ENERGY, energy(EnergyType::Water)),
-        ])))
+        Arc::new(Listed {
+            kinds: BTreeMap::from([
+                (BASIC, pokemon(Stage::Basic, 1)),
+                (OTHER_BASIC, pokemon(Stage::Basic, 0)),
+                (STAGE1, pokemon(Stage::Stage1, 2)),
+                (ENERGY, energy(EnergyType::Fire)),
+                (OTHER_ENERGY, energy(EnergyType::Water)),
+                (STAGE2, pokemon(Stage::Stage2, 3)),
+            ]),
+            evolves_from: BTreeMap::from([(STAGE1, BASIC), (STAGE2, STAGE1)]),
+        })
     }
 
     /// どの ID もたねポケモンとして知っている定義。ルールに関係しない仕組みのテストに使う。
@@ -213,6 +236,10 @@ pub(crate) mod testing {
     impl CardCatalog for AllBasic {
         fn kind(&self, _id: CardId) -> Option<CardKind> {
             Some(pokemon(Stage::Basic, 1))
+        }
+
+        fn can_evolve_from(&self, _evolution: CardId, _base: CardId) -> bool {
+            false
         }
     }
 

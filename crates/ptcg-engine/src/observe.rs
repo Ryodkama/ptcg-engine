@@ -120,6 +120,7 @@ pub struct PokemonView {
     card: Option<CardView>,
     evolved_from: Vec<CardView>,
     energies: Vec<CardView>,
+    entered_turn: Option<u32>,
 }
 
 impl PokemonView {
@@ -140,6 +141,12 @@ impl PokemonView {
     #[must_use]
     pub fn energies(&self) -> &[CardView] {
         &self.energies
+    }
+
+    /// 場に出した番か、進化した番。準備で置いたポケモンは `None`。どちらも両者が見ている。
+    #[must_use]
+    pub fn entered_turn(&self) -> Option<u32> {
+        self.entered_turn
     }
 }
 
@@ -222,6 +229,7 @@ impl GameState {
                 .flatten(),
             evolved_from: known(pokemon.evolved_from()),
             energies: known(pokemon.energies()),
+            entered_turn: pokemon.entered_turn(),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
