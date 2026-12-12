@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read as _, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -25,7 +25,7 @@ use clap::{Parser, Subcommand};
 use ptcg_cards::CardDb;
 use ptcg_engine::CardId;
 
-use crate::compare::{Divergence, compare, nth_decision, prefix, repro_decisions, split_games};
+use crate::compare::{Divergence, compare, nth_decision, prefix, split_games};
 use crate::deck::DeckPool;
 use crate::record::{GameRecord, Recorded, Skip, record};
 
@@ -97,6 +97,9 @@ fn main() -> Result<ExitCode> {
 }
 
 fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
+    let Some(end) = args.start.checked_add(args.games) else {
+        bail!("対戦の番号が u64 の範囲を超える");
+    };
     let json = fs::read_to_string(&args.cards)
         .with_context(|| format!("{} を読めない", args.cards.display()))?;
     let db = Arc::new(
@@ -104,7 +107,6 @@ fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
     );
     let allowed = read_map(&args.map)?;
     let pool = DeckPool::new(&db, &allowed)?;
-    let end = args.start.saturating_add(args.games);
     Ok((args.start..end)
         .map(|index| record(&db, &pool, args.seed, index, args.max_decisions))
         .collect())
@@ -162,7 +164,23 @@ fn write(path: &Path, text: &str) -> Result<()> {
 
 fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
     let recorded = record_all(args)?;
-    let output = run_driver(driver, &args.map, &trace_text(&recorded))?;
+    // ドライバーが途中で落ちても調べられるように、記録を先に書き、出力は落ちても残す。
+    if let Some(out) = out {
+        fs::create_dir_all(out).with_context(|| format!("{} を作れない", out.display()))?;
+        write_records(out, &recorded)?;
+    }
+    let finished = run_driver(driver, &args.map, &trace_text(&recorded))?;
+    if let Some(out) = out {
+        write(&out.join("actual.txt"), &finished.output)?;
+    }
+    if !finished.status.success() {
+        bail!("ドライバーが失敗した（{}）", finished.status);
+    }
+    // 終わり方が正常なら、記録を書き切れなかったのはドライバーが読み切らずに終えたため。
+    finished
+        .written
+        .context("ドライバーが記録を読み切らずに終えた")?;
+    let output = finished.output;
     let actual = split_games(&output);
     let divergences: Vec<(&GameRecord, Divergence)> = games(&recorded)
         .filter_map(|game| {
@@ -176,9 +194,6 @@ fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
         .filter(|&index| games(&recorded).all(|g| g.index != index))
         .collect();
     if let Some(out) = out {
-        fs::create_dir_all(out).with_context(|| format!("{} を作れない", out.display()))?;
-        write_records(out, &recorded)?;
-        write(&out.join("actual.txt"), &output)?;
         for (game, divergence) in &divergences {
             write(
                 &out.join(format!("repro-{}.txt", game.index)),
@@ -213,8 +228,16 @@ fn exit_code(failed: bool) -> ExitCode {
     }
 }
 
-/// ドライバーに記録を渡し、観測の行を受け取る。
-fn run_driver(driver: &Path, map: &Path, trace: &str) -> Result<String> {
+/// ドライバーの終わり方と、それまでに書いた観測の行。
+struct Finished {
+    output: String,
+    status: ExitStatus,
+    /// 記録を書き切れたか。
+    written: io::Result<()>,
+}
+
+/// ドライバーに記録を渡し、観測の行を受け取る。ドライバーが失敗しても、それまでの行を返す。
+fn run_driver(driver: &Path, map: &Path, trace: &str) -> Result<Finished> {
     let mut child = Command::new(driver)
         .arg(map)
         .stdin(Stdio::piped())
@@ -232,15 +255,15 @@ fn run_driver(driver: &Path, map: &Path, trace: &str) -> Result<String> {
     stdout
         .read_to_string(&mut output)
         .context("ドライバーの出力を読めない")?;
-    match writer.join() {
-        Ok(result) => result.context("ドライバーに記録を書けない")?,
-        Err(_) => bail!("記録を書くスレッドが止まった"),
-    }
+    let Ok(written) = writer.join() else {
+        bail!("記録を書くスレッドが止まった");
+    };
     let status = child.wait().context("ドライバーが終わらない")?;
-    if !status.success() {
-        bail!("ドライバーが失敗した（{status}）");
-    }
-    Ok(output)
+    Ok(Finished {
+        output,
+        status,
+        written,
+    })
 }
 
 fn counts(
@@ -300,7 +323,7 @@ fn describe(args: &GameArgs, game: &GameRecord, divergence: &Divergence) -> Stri
 /// ずれを再現する最小の記録と、そこまでの Rust 版の行。
 fn repro(game: &GameRecord, divergence: &Divergence) -> String {
     let mut text = String::from("# 記録\n");
-    let events = match repro_decisions(divergence) {
+    let events = match divergence.decision {
         Some(n) => prefix(game, n),
         None => game.events.iter().collect(),
     };
@@ -338,6 +361,30 @@ mod tests {
         fs::write(&path, "1\n").unwrap();
         assert!(read_map(&path).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn game_numbers_beyond_u64_are_rejected() {
+        let cli = Cli::try_parse_from([
+            "diff-harness",
+            "gen",
+            "--cards",
+            "無い.json",
+            "--map",
+            "無い.tsv",
+            "--start",
+            &u64::MAX.to_string(),
+            "--games",
+            "1",
+            "--out",
+            "o",
+        ])
+        .unwrap();
+        let Mode::Gen { games, .. } = cli.command else {
+            panic!("gen ではない");
+        };
+        let error = record_all(&games).unwrap_err().to_string();
+        assert!(error.contains("u64"), "{error}");
     }
 
     #[test]

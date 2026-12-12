@@ -1,8 +1,7 @@
 //! Rust 版が書いた観測の行と、C++ 版のドライバーが書いた行を、対戦ごとに比べる。
 //!
 //! 最初に食い違った行だけを報告する。それより前の判断はすべて一致しているので、
-//! 記録をその判断の直前まで（ドライバーが答えを進められなかったときは、その判断まで）で
-//! 切ったものが、ずれを再現する最小の記録になる。
+//! 記録をその判断までで切ったものが、ずれを再現する最小の記録になる。
 
 use std::collections::BTreeMap;
 
@@ -67,12 +66,6 @@ pub(crate) fn compare(game: &GameRecord, actual: Option<&[String]>) -> Option<Di
     })
 }
 
-/// 記録に残す判断の数。ドライバーが答えを進められなかったときは、その判断まで含める。
-pub(crate) fn repro_decisions(divergence: &Divergence) -> Option<usize> {
-    let n = divergence.decision?;
-    Some(if divergence.driver_error { n + 1 } else { n })
-}
-
 /// 観測の行の、判断の番号。
 fn decision_number(line: &str) -> Option<usize> {
     line.split(' ').next()?.parse().ok()
@@ -93,7 +86,8 @@ pub(crate) fn is_decision(event: &Event) -> bool {
     }
 }
 
-/// `decision` 番目の判断の直前までの記録。
+/// `decision` 番目の判断までの記録。ドライバーはその判断の観測を書いてから答えるので、
+/// 食い違った観測も、答えを進められなかったことも再現できる。
 pub(crate) fn prefix(game: &GameRecord, decision: usize) -> Vec<&Event> {
     let mut seen = 0;
     game.events
@@ -102,7 +96,7 @@ pub(crate) fn prefix(game: &GameRecord, decision: usize) -> Vec<&Event> {
             if is_decision(event) {
                 seen += 1;
             }
-            seen < decision && !matches!(event, Event::End)
+            seen <= decision && !matches!(event, Event::End)
         })
         .collect()
 }
@@ -165,15 +159,15 @@ mod tests {
         assert_eq!(divergence.actual.as_deref(), Some("2 active 0 1,5"));
         assert_eq!(divergence.line, 2);
         assert!(!divergence.driver_error);
-        let prefix: Vec<String> = prefix(&game, repro_decisions(&divergence).unwrap())
+        let prefix: Vec<String> = prefix(&game, divergence.decision.unwrap())
             .iter()
             .map(|e| e.line())
             .collect();
-        assert_eq!(prefix, ["game 7", "first 0"]);
+        assert_eq!(prefix, ["game 7", "first 0", "active 0 1"]);
         assert_eq!(nth_decision(&game, 1), Some(&Event::First(PlayerId::P0)));
     }
 
-    /// 観測は一致したが答えを進められなかったときは、その答えまでを再現の記録に含める。
+    /// 観測は一致したが答えを進められなかったときも、その判断までを再現の記録にする。
     #[test]
     fn driver_errors_keep_the_rejected_answer() {
         let game = game();
@@ -181,7 +175,7 @@ mod tests {
         let divergence = compare(&game, Some(&actual)).unwrap();
         assert_eq!(divergence.decision, Some(2));
         assert!(divergence.driver_error);
-        let prefix: Vec<String> = prefix(&game, repro_decisions(&divergence).unwrap())
+        let prefix: Vec<String> = prefix(&game, divergence.decision.unwrap())
             .iter()
             .map(|e| e.line())
             .collect();
