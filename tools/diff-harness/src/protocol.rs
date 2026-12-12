@@ -1,0 +1,215 @@
+//! Rust 版と C++ 版のドライバーがやり取りする形（README の「やり取りの形」）。
+//!
+//! どちらも 1 行 1 つの、空白で区切った文字列。カードは公式のカード ID で書き、
+//! C++ 版の ID への読み替えはドライバーが行う。
+//! 観測の行は、両者が同じ文字列を書くように決めてあり、文字列のまま比べる。
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use ptcg_engine::{AttackIndex, CardId, PlayerId};
+
+/// 場のポケモンの位置。両者でベンチの並びの扱い（入れ替えはその場、取り除くと詰める）が同じなので、
+/// 位置で同じポケモンを指せる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pos {
+    /// バトル場。
+    Active,
+    /// ベンチの何番目か。
+    Bench(usize),
+}
+
+impl fmt::Display for Pos {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Pos::Active => write!(f, "a"),
+            Pos::Bench(i) => write!(f, "b{i}"),
+        }
+    }
+}
+
+/// 番の中の行動。選択肢の比較にも、そのまま文字列にして使う。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// たねポケモンをベンチに出す。
+    Play(CardId),
+    /// 手札のカードで、場のポケモンを進化させる。
+    Evolve(CardId, Pos),
+    /// 手札のエネルギーをつける。
+    Attach(CardId, Pos),
+    /// バトルポケモンの何番目のワザを使う。
+    Attack(AttackIndex),
+    /// にげる。
+    Retreat,
+    /// 番を終える。
+    End,
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Action::Play(id) => write!(f, "play:{}", id.0),
+            Action::Evolve(id, pos) => write!(f, "evolve:{}:{pos}", id.0),
+            Action::Attach(id, pos) => write!(f, "attach:{}:{pos}", id.0),
+            Action::Attack(index) => write!(f, "attack:{}", index.0),
+            Action::Retreat => write!(f, "retreat"),
+            Action::End => write!(f, "end"),
+        }
+    }
+}
+
+/// 対戦の記録の 1 行。Rust 版が書き、ドライバーが読んで C++ 版で同じ対戦を進める。
+///
+/// 判断の行（`First` 以降）は 1 つが 1 つの判断。準備のベンチとサイドは、Rust 版では 1 枚ずつ、
+/// C++ 版ではまとめて選ぶので、まとめて 1 つにする。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// 対戦の始まり。対戦の番号。
+    Game(u64),
+    /// デッキ（60 枚、渡した順）。
+    Deck(PlayerId, Vec<CardId>),
+    /// 山札を切ったあとの並び。下から上の順で、最後が山札の上。
+    Shuffle(PlayerId, Vec<CardId>),
+    /// 先攻のプレイヤー。
+    First(PlayerId),
+    /// 準備でバトル場に出すたねポケモン。
+    Active(PlayerId, CardId),
+    /// 準備でベンチに出すたねポケモン。空でもよい。
+    Bench(PlayerId, Vec<CardId>),
+    /// 番の中の行動。
+    Main(PlayerId, Action),
+    /// にげるためにトラッシュするエネルギー 1 枚。
+    DiscardEnergy(PlayerId, CardId),
+    /// にげたあと、バトル場に出すベンチのポケモン。
+    Switch(PlayerId, Pos),
+    /// きぜつのあと、バトル場に出すベンチのポケモン。
+    Promote(PlayerId, Pos),
+    /// とるサイドの位置。判断の始めのサイドの並びで数える。
+    Prizes(PlayerId, Vec<usize>),
+    /// 対戦の終わり。
+    End,
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Event::Game(index) => write!(f, "game {index}"),
+            Event::Deck(player, ids) => write!(f, "deck {} {}", p(*player), spaced(ids)),
+            Event::Shuffle(player, ids) => write!(f, "shuffle {} {}", p(*player), spaced(ids)),
+            Event::First(player) => write!(f, "first {}", p(*player)),
+            Event::Active(player, id) => write!(f, "active {} {}", p(*player), id.0),
+            Event::Bench(player, ids) => write!(f, "bench {} {}", p(*player), spaced(ids)),
+            Event::Main(player, action) => write!(f, "main {} {action}", p(*player)),
+            Event::DiscardEnergy(player, id) => {
+                write!(f, "discard_energy {} {}", p(*player), id.0)
+            }
+            Event::Switch(player, pos) => write!(f, "switch {} {pos}", p(*player)),
+            Event::Promote(player, pos) => write!(f, "promote {} {pos}", p(*player)),
+            Event::Prizes(player, slots) => {
+                let slots: Vec<String> = slots.iter().map(ToString::to_string).collect();
+                write!(f, "prizes {} {}", p(*player), slots.join(" "))
+            }
+            Event::End => write!(f, "end"),
+        }
+    }
+}
+
+impl Event {
+    /// 1 行の文字列。空のリストのあとに残る空白を除く。
+    pub(crate) fn line(&self) -> String {
+        self.to_string().trim_end().to_owned()
+    }
+}
+
+/// プレイヤーの番号（0 か 1）。
+pub(crate) fn p(player: PlayerId) -> u8 {
+    match player {
+        PlayerId::P0 => 0,
+        PlayerId::P1 => 1,
+    }
+}
+
+fn spaced(ids: &[CardId]) -> String {
+    let ids: Vec<String> = ids.iter().map(|id| id.0.to_string()).collect();
+    ids.join(" ")
+}
+
+/// 選択肢の文字列を、並べて重複を除き `,` でつなぐ。空なら `-`。
+///
+/// C++ 版は同じカードの選択肢をまとめず、Rust 版はまとめるので、集合として比べる。
+pub(crate) fn option_set(tokens: impl IntoIterator<Item = String>) -> String {
+    let set: BTreeSet<String> = tokens.into_iter().collect();
+    joined(set.into_iter().collect::<Vec<_>>().as_slice(), ",")
+}
+
+/// カード ID の並びを `,` でつなぐ。空なら `-`。
+pub(crate) fn id_list(ids: &[CardId]) -> String {
+    let ids: Vec<String> = ids.iter().map(|id| id.0.to_string()).collect();
+    joined(&ids, ",")
+}
+
+/// 小さい順に並べた [`id_list`]。順に意味の無い領域（手札、トラッシュなど）に使う。
+pub(crate) fn sorted_id_list(ids: &[CardId]) -> String {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    id_list(&ids)
+}
+
+/// `items` を `sep` でつなぐ。空なら `-`。
+pub(crate) fn joined(items: &[String], sep: &str) -> String {
+    if items.is_empty() {
+        "-".to_owned()
+    } else {
+        items.join(sep)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_written_as_single_lines() {
+        let cases = [
+            (Event::Game(3), "game 3"),
+            (
+                Event::Deck(PlayerId::P1, vec![CardId(5), CardId(7)]),
+                "deck 1 5 7",
+            ),
+            (Event::Bench(PlayerId::P0, Vec::new()), "bench 0"),
+            (
+                Event::Main(PlayerId::P0, Action::Evolve(CardId(9), Pos::Bench(2))),
+                "main 0 evolve:9:b2",
+            ),
+            (
+                Event::Main(PlayerId::P1, Action::Attach(CardId(1), Pos::Active)),
+                "main 1 attach:1:a",
+            ),
+            (
+                Event::Main(PlayerId::P1, Action::Attack(AttackIndex(1))),
+                "main 1 attack:1",
+            ),
+            (Event::Prizes(PlayerId::P1, vec![4, 0]), "prizes 1 4 0"),
+            (Event::Promote(PlayerId::P0, Pos::Bench(0)), "promote 0 b0"),
+            (Event::End, "end"),
+        ];
+        for (event, line) in cases {
+            assert_eq!(event.line(), line);
+        }
+    }
+
+    #[test]
+    fn option_set_sorts_and_deduplicates() {
+        let tokens = ["end", "play:3", "attach:1:a", "play:3"].map(String::from);
+        assert_eq!(option_set(tokens), "attach:1:a,end,play:3");
+        assert_eq!(option_set(Vec::new()), "-");
+    }
+
+    #[test]
+    fn id_lists_keep_or_sort_the_order() {
+        let ids = [CardId(30), CardId(4), CardId(30)];
+        assert_eq!(id_list(&ids), "30,4,30");
+        assert_eq!(sorted_id_list(&ids), "4,30,30");
+        assert_eq!(id_list(&[]), "-");
+    }
+}

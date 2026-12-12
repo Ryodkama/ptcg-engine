@@ -1,0 +1,344 @@
+//! C++ 版との差分テスト（#66）。Rust 版で無作為な対戦を回して記録し、手元の C++ 版の
+//! ドライバーで同じ対戦を進め、判断ごとの選択肢と盤面、結果を比べる。
+//!
+//! C++ 版のコード、ドライバー、カード ID の対応表はリポジトリに入れない。使い方とやり取りの形は
+//! `tools/diff-harness/README.md`。
+
+mod compare;
+mod deck;
+mod protocol;
+mod record;
+mod snapshot;
+#[cfg(test)]
+mod testing;
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{self, Read as _, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use ptcg_cards::CardDb;
+use ptcg_engine::CardId;
+
+use crate::compare::{Divergence, compare, prefix, previous_decision, split_games};
+use crate::deck::DeckPool;
+use crate::record::{GameRecord, Recorded, Skip, record};
+
+/// C++ 版との差分テスト。
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Mode,
+}
+
+#[derive(Subcommand)]
+enum Mode {
+    /// 対戦を記録し、記録（trace.txt）と、ドライバーが書くはずの行（expected.txt）を書く。
+    Gen {
+        #[command(flatten)]
+        games: GameArgs,
+        /// 書き出すディレクトリ。
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// 対戦を記録し、ドライバーに渡して結果を比べる。ずれがあれば失敗の終了コードで終わる。
+    Run {
+        #[command(flatten)]
+        games: GameArgs,
+        /// C++ 版のドライバー。対応表のパスを引数に、記録を標準入力から読み、観測を標準出力に書く。
+        #[arg(long)]
+        driver: PathBuf,
+        /// 記録、両者の行、ずれの再現を書き出すディレクトリ。
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Args)]
+struct GameArgs {
+    /// carddata が書いた基本データ（例：data/cards.json）。
+    #[arg(long)]
+    cards: PathBuf,
+    /// C++ 版の ID と公式のカード ID の対応表。各行が `<C++ 版の ID><タブ><公式の ID>`。
+    /// ここにある公式のカードだけでデッキを組む。
+    #[arg(long)]
+    map: PathBuf,
+    /// 全体のシード。
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+    /// 最初の対戦の番号。
+    #[arg(long, default_value_t = 0)]
+    start: u64,
+    /// 対戦の数。
+    #[arg(long, default_value_t = 1000)]
+    games: u64,
+    /// 1 対戦の判断の数の上限。
+    #[arg(long, default_value_t = 10_000)]
+    max_decisions: u32,
+}
+
+fn main() -> Result<ExitCode> {
+    match Cli::parse().command {
+        Mode::Gen { games, out } => {
+            let recorded = record_all(&games)?;
+            fs::create_dir_all(&out).with_context(|| format!("{} を作れない", out.display()))?;
+            write_records(&out, &recorded)?;
+            let mut stdout = io::stdout().lock();
+            writeln!(stdout, "{}", counts(&games, &recorded, &[]))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Mode::Run { games, driver, out } => run(&games, &driver, out.as_deref()),
+    }
+}
+
+fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
+    let json = fs::read_to_string(&args.cards)
+        .with_context(|| format!("{} を読めない", args.cards.display()))?;
+    let db = Arc::new(
+        CardDb::from_json(&json).with_context(|| format!("{} を読めない", args.cards.display()))?,
+    );
+    let allowed = read_map(&args.map)?;
+    let pool = DeckPool::new(&db, &allowed)?;
+    let end = args.start.saturating_add(args.games);
+    Ok((args.start..end)
+        .map(|index| record(&db, &pool, args.seed, index, args.max_decisions))
+        .collect())
+}
+
+/// 対応表の公式のカード ID。
+fn read_map(path: &Path) -> Result<BTreeSet<CardId>> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("{} を読めない", path.display()))?;
+    let mut ids = BTreeSet::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(id) = line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|id| id.parse().ok())
+        else {
+            bail!("{} の {} 行目の形が違う", path.display(), number + 1);
+        };
+        ids.insert(CardId(id));
+    }
+    Ok(ids)
+}
+
+fn games(recorded: &[Recorded]) -> impl Iterator<Item = &GameRecord> {
+    recorded.iter().filter_map(|r| match r {
+        Recorded::Game(game) => Some(game),
+        Recorded::Skipped(..) => None,
+    })
+}
+
+fn trace_text(recorded: &[Recorded]) -> String {
+    let mut text = String::new();
+    for event in games(recorded).flat_map(|g| &g.events) {
+        text.push_str(&event.line());
+        text.push('\n');
+    }
+    text
+}
+
+fn write_records(out: &Path, recorded: &[Recorded]) -> Result<()> {
+    write(&out.join("trace.txt"), &trace_text(recorded))?;
+    let expected: Vec<&str> = games(recorded)
+        .flat_map(|g| g.expected.iter().map(String::as_str))
+        .collect();
+    write(&out.join("expected.txt"), &(expected.join("\n") + "\n"))
+}
+
+fn write(path: &Path, text: &str) -> Result<()> {
+    fs::write(path, text).with_context(|| format!("{} に書けない", path.display()))
+}
+
+fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
+    let recorded = record_all(args)?;
+    let output = run_driver(driver, &args.map, &trace_text(&recorded))?;
+    let actual = split_games(&output);
+    let divergences: Vec<(&GameRecord, Divergence)> = games(&recorded)
+        .filter_map(|game| {
+            compare(game, actual.get(&game.index).map(Vec::as_slice)).map(|d| (game, d))
+        })
+        .collect();
+    if let Some(out) = out {
+        fs::create_dir_all(out).with_context(|| format!("{} を作れない", out.display()))?;
+        write_records(out, &recorded)?;
+        write(&out.join("actual.txt"), &output)?;
+        for (game, divergence) in &divergences {
+            write(
+                &out.join(format!("repro-{}.txt", game.index)),
+                &repro(game, divergence),
+            )?;
+        }
+    }
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{}", counts(args, &recorded, &divergences))?;
+    for (game, divergence) in &divergences {
+        write!(stdout, "{}", describe(args, game, divergence))?;
+    }
+    let failed = recorded
+        .iter()
+        .any(|r| matches!(r, Recorded::Skipped(_, Skip::Failed(_))));
+    Ok(if divergences.is_empty() && !failed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// ドライバーに記録を渡し、観測の行を受け取る。
+fn run_driver(driver: &Path, map: &Path, trace: &str) -> Result<String> {
+    let mut child = Command::new(driver)
+        .arg(map)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("{} を起動できない", driver.display()))?;
+    let mut stdin = child.stdin.take().context("ドライバーの標準入力が無い")?;
+    let mut stdout = child.stdout.take().context("ドライバーの標準出力が無い")?;
+    // 出力を読みながら書かないと、パイプが詰まって止まる。
+    let writer = {
+        let trace = trace.to_owned();
+        std::thread::spawn(move || stdin.write_all(trace.as_bytes()))
+    };
+    let mut output = String::new();
+    stdout
+        .read_to_string(&mut output)
+        .context("ドライバーの出力を読めない")?;
+    match writer.join() {
+        Ok(result) => result.context("ドライバーに記録を書けない")?,
+        Err(_) => bail!("記録を書くスレッドが止まった"),
+    }
+    let status = child.wait().context("ドライバーが終わらない")?;
+    if !status.success() {
+        bail!("ドライバーが失敗した（{status}）");
+    }
+    Ok(output)
+}
+
+fn counts(
+    args: &GameArgs,
+    recorded: &[Recorded],
+    divergences: &[(&GameRecord, Divergence)],
+) -> String {
+    let compared = games(recorded).count();
+    let skipped = |want: fn(&Skip) -> bool| {
+        recorded
+            .iter()
+            .filter(|r| matches!(r, Recorded::Skipped(_, skip) if want(skip)))
+            .count()
+    };
+    let mulligans = skipped(|s| matches!(s, Skip::Mulligan));
+    let failed = skipped(|s| matches!(s, Skip::Failed(_)));
+    let mut text = format!(
+        "{} 対戦（シード {}、{} 番から）：比べた {compared}、一致 {}、ずれ {}、引き直しで除いた {mulligans}、Rust 版で失敗 {failed}",
+        recorded.len(),
+        args.seed,
+        args.start,
+        compared - divergences.len(),
+        divergences.len(),
+    );
+    for record in recorded {
+        if let Recorded::Skipped(index, Skip::Failed(reason)) = record {
+            let _ = write!(text, "\nRust 版で失敗：{index} 番：{reason}");
+        }
+    }
+    text
+}
+
+fn describe(args: &GameArgs, game: &GameRecord, divergence: &Divergence) -> String {
+    let line = |l: &Option<String>| l.clone().unwrap_or_else(|| "（行が無い）".to_owned());
+    let mut text = format!(
+        "ずれ：{} 番（--seed {} --start {} --games 1）\n  Rust：{}\n  C++ ：{}\n",
+        game.index,
+        args.seed,
+        game.index,
+        line(&divergence.expected),
+        line(&divergence.actual),
+    );
+    if let Some(event) = divergence.decision.and_then(|n| previous_decision(game, n)) {
+        let _ = writeln!(text, "  直前の選択：{}", event.line());
+    }
+    text
+}
+
+/// ずれを再現する最小の記録と、そこまでの Rust 版の行。
+fn repro(game: &GameRecord, divergence: &Divergence) -> String {
+    let mut text = String::from("# 記録（ずれた判断の直前まで）\n");
+    let events = match divergence.decision {
+        Some(n) => prefix(game, n),
+        None => game.events.iter().collect(),
+    };
+    for event in events {
+        text.push_str(&event.line());
+        text.push('\n');
+    }
+    text.push_str("# Rust 版の行（ずれた行まで）\n");
+    let until = divergence
+        .expected
+        .as_ref()
+        .and_then(|l| game.expected.iter().position(|e| e == l))
+        .map_or(game.expected.len(), |i| i + 1);
+    for line in game.expected.iter().take(until) {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let _ = writeln!(
+        text,
+        "# C++ 版の行：{}",
+        divergence.actual.as_deref().unwrap_or("（行が無い）")
+    );
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_lists_official_ids_in_the_second_column() {
+        let dir = std::env::temp_dir().join(format!("diff-harness-map-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("map.tsv");
+        fs::write(&path, "# コメント\n1\t42956\n\n89\t46667\n").unwrap();
+        assert_eq!(
+            read_map(&path).unwrap(),
+            [CardId(42956), CardId(46667)].into()
+        );
+        fs::write(&path, "1\n").unwrap();
+        assert!(read_map(&path).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cli_parses_run_arguments() {
+        let cli = Cli::try_parse_from([
+            "diff-harness",
+            "run",
+            "--cards",
+            "c.json",
+            "--map",
+            "m.tsv",
+            "--driver",
+            "d",
+            "--games",
+            "5",
+        ])
+        .unwrap();
+        let Mode::Run { games, driver, out } = cli.command else {
+            panic!("run ではない");
+        };
+        assert_eq!((games.games, games.seed), (5, 0));
+        assert_eq!(driver, PathBuf::from("d"));
+        assert!(out.is_none());
+    }
+}

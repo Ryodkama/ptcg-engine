@@ -6,3 +6,5 @@ __pycache__/
 .claude/settings.local.json
 .claude/worktrees/
 /docs/learning/
+# C++ 版のドライバーと対応表（コミットしない。tools/diff-harness/README.md）
+/tools/diff-harness/local/

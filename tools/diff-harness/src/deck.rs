@@ -1,0 +1,195 @@
+//! 比べる対戦のデッキを、両方の版にあるカードだけで乱数で組む。
+//!
+//! 組み方は `ptcg-cli random` と同じ考え：たねから進化の系統を 2〜4 つ選び、
+//! ワザのコストのタイプの基本エネルギーで 60 枚にする。同じ名前は 4 枚まで。
+//! `ptcg-cli` はライブラリではないので、ここに小さく書き直している。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Result, bail};
+use ptcg_cards::{CardData, CardDb, DamageMark, EnergyType, Pokemon, Stage};
+use ptcg_engine::CardId;
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::Rng;
+
+/// デッキの枚数。
+pub(crate) const DECK_SIZE: usize = 60;
+/// 系統の段ごとに入れる枚数。
+const COPIES: [usize; 3] = [4, 3, 2];
+/// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く）。
+const MAX_COPIES_PER_NAME: usize = 4;
+const MIN_LINES: u64 = 2;
+const MAX_LINES: u64 = 4;
+
+/// デッキに使えるカード。
+pub(crate) struct DeckPool<'a> {
+    basics: Vec<&'a Pokemon>,
+    /// 進化元の名前ごとの進化ポケモン。
+    evolutions: BTreeMap<&'a str, Vec<&'a Pokemon>>,
+    /// タイプごとの基本エネルギー。タイプごとに 1 つ。
+    energies: Vec<(EnergyType, CardId)>,
+}
+
+impl<'a> DeckPool<'a> {
+    /// `db` のうち `allowed` にあるカードを集める。`×` のワザのポケモンは、M1 では素点が
+    /// 決まらないので除く。
+    ///
+    /// # Errors
+    ///
+    /// 使えるたねポケモンか基本エネルギーが無いとき。
+    pub(crate) fn new(db: &'a CardDb, allowed: &BTreeSet<CardId>) -> Result<Self> {
+        let mut basics = Vec::new();
+        let mut evolutions: BTreeMap<&str, Vec<&Pokemon>> = BTreeMap::new();
+        let mut energies: Vec<(EnergyType, CardId)> = Vec::new();
+        for card in db.cards().iter().filter(|c| allowed.contains(&c.id())) {
+            match card {
+                CardData::Pokemon(pokemon) if has_times_attack(pokemon) => {}
+                CardData::Pokemon(pokemon) => match &pokemon.evolves_from {
+                    None => basics.push(pokemon),
+                    Some(name) => evolutions.entry(name.as_str()).or_default().push(pokemon),
+                },
+                CardData::BasicEnergy(energy) => {
+                    if !energies.iter().any(|(t, _)| *t == energy.energy_type) {
+                        energies.push((energy.energy_type, energy.id));
+                    }
+                }
+            }
+        }
+        if basics.is_empty() {
+            bail!("デッキに使えるたねポケモンが無い");
+        }
+        if energies.is_empty() {
+            bail!("デッキに使える基本エネルギーが無い");
+        }
+        Ok(Self {
+            basics,
+            evolutions,
+            energies,
+        })
+    }
+
+    /// 60 枚のデッキを組む。同じ乱数の状態からは同じデッキになる。
+    pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
+        let mut deck = Vec::with_capacity(DECK_SIZE);
+        let mut chosen: Vec<&Pokemon> = Vec::new();
+        let mut copies_by_name: BTreeMap<&str, usize> = BTreeMap::new();
+        let lines = MIN_LINES + rng.next_u64() % (MAX_LINES - MIN_LINES + 1);
+        for _ in 0..lines {
+            let Some(&basic) = pick(rng, &self.basics) else {
+                break;
+            };
+            for (pokemon, copies) in self.line(rng, basic).into_iter().zip(COPIES) {
+                let count = copies_by_name.entry(pokemon.name.as_str()).or_default();
+                if *count + copies > MAX_COPIES_PER_NAME {
+                    break;
+                }
+                *count += copies;
+                deck.extend(std::iter::repeat_n(pokemon.id, copies));
+                chosen.push(pokemon);
+            }
+        }
+        let energies = self.energy_ids(rng, &chosen);
+        let mut fill = energies.iter().cycle();
+        while deck.len() < DECK_SIZE {
+            let Some(&id) = fill.next() else {
+                break;
+            };
+            deck.push(id);
+        }
+        deck
+    }
+
+    /// たねから始まる系統。進化先があれば 1 つずつ選んで 2 進化まで伸ばす。
+    fn line(&self, rng: &mut ChaCha8Rng, basic: &'a Pokemon) -> Vec<&'a Pokemon> {
+        let mut line = vec![basic];
+        let mut base = basic;
+        for stage in [Stage::Stage1, Stage::Stage2] {
+            let candidates: Vec<&Pokemon> = self
+                .evolutions
+                .get(base.name.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|p| p.stage == stage)
+                .collect();
+            let Some(&next) = pick(rng, &candidates) else {
+                break;
+            };
+            line.push(next);
+            base = next;
+        }
+        line
+    }
+
+    /// 入れる基本エネルギー。ワザのコストのタイプ（【無】を除く）、無ければポケモンのタイプ、
+    /// それも無ければ無作為に 1 つ。
+    fn energy_ids(&self, rng: &mut ChaCha8Rng, pokemon: &[&Pokemon]) -> Vec<CardId> {
+        let costs = pokemon
+            .iter()
+            .flat_map(|p| p.attacks.iter().flat_map(|a| a.cost.iter().copied()));
+        let mut ids = Vec::new();
+        for t in costs.chain(pokemon.iter().map(|p| p.pokemon_type)) {
+            if let Some(&(_, id)) = self.energies.iter().find(|(e, _)| *e == t)
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            let all: Vec<CardId> = self.energies.iter().map(|&(_, id)| id).collect();
+            ids.extend(pick(rng, &all));
+        }
+        ids
+    }
+}
+
+fn pick<'a, T>(rng: &mut ChaCha8Rng, items: &'a [T]) -> Option<&'a T> {
+    let len = u64::try_from(items.len()).ok().filter(|&len| len > 0)?;
+    items.get(usize::try_from(rng.next_u64() % len).ok()?)
+}
+
+fn has_times_attack(pokemon: &Pokemon) -> bool {
+    pokemon
+        .attacks
+        .iter()
+        .any(|a| a.damage.and_then(|d| d.mark) == Some(DamageMark::Times))
+}
+
+#[cfg(test)]
+mod tests {
+    use rand_chacha::rand_core::SeedableRng;
+
+    use super::*;
+    use crate::testing::{all_ids, sample_db};
+
+    #[test]
+    fn decks_have_60_allowed_cards_and_a_basic() {
+        let db = sample_db();
+        let mut allowed = all_ids(&db);
+        allowed.remove(&CardId(4));
+        let pool = DeckPool::new(&db, &allowed).unwrap();
+        for seed in 0..50 {
+            let deck = pool.build(&mut ChaCha8Rng::from_seed([seed; 32]));
+            assert_eq!(deck.len(), DECK_SIZE);
+            assert!(deck.iter().all(|id| allowed.contains(id)));
+            assert!(deck.iter().any(|&id| matches!(
+                db.get(id),
+                Some(CardData::Pokemon(p)) if p.stage == Stage::Basic
+            )));
+            let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+            for id in &deck {
+                if let Some(CardData::Pokemon(p)) = db.get(*id) {
+                    *names.entry(p.name.as_str()).or_default() += 1;
+                }
+            }
+            assert!(names.values().all(|&n| n <= MAX_COPIES_PER_NAME));
+        }
+    }
+
+    #[test]
+    fn pool_without_allowed_basic_is_rejected() {
+        let db = sample_db();
+        let allowed: BTreeSet<CardId> = [CardId(101)].into();
+        assert!(DeckPool::new(&db, &allowed).is_err());
+    }
+}

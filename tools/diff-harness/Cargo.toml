@@ -1,0 +1,22 @@
+[package]
+name = "diff-harness"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+# 色と綴りの候補は使わず、端末の判定などの依存を減らす（ptcg-cli と同じ）。
+clap = { version = "4.6.10", default-features = false, features = [
+  "derive",
+  "error-context",
+  "help",
+  "std",
+  "usage",
+] }
+ptcg-cards = { path = "../../crates/ptcg-cards" }
+ptcg-engine = { path = "../../crates/ptcg-engine" }
+rand_chacha = "0.10.0"
