@@ -123,6 +123,7 @@ enum InternalError {
     UnexpectedChoice(Choice), // フレームが、出していない選択を受け取った
     NoBasicPokemon(PlayerId), // 準備で、手札と山札にたねポケモンが無いのに引き直そうとした
     NotInTurn,                // 番の進行のフレームを処理するときに、番の情報が無かった
+    TurnOverflow,             // 番の数があふれた
 }
 ```
 

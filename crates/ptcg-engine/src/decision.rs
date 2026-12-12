@@ -431,6 +431,8 @@ pub enum InternalError {
     NoBasicPokemon(PlayerId),
     /// 番の進行のフレームを処理するときに、番の情報が無かった。
     NotInTurn,
+    /// 番の数があふれた。保存データを書き換えないと起きない。
+    TurnOverflow,
 }
 
 impl From<ZoneError> for InternalError {

@@ -63,13 +63,12 @@ impl TurnInfo {
         self.number == NonZeroU32::MIN
     }
 
-    /// 次の番。
-    fn next(self) -> Self {
-        Self {
-            // 上限による打ち切り（docs/design-runtime.md 3.2）よりはるかに先なので、あふれは起きない。
-            number: self.number.saturating_add(1),
+    /// 次の番。番の数があふれるなら `None`。
+    fn next(self) -> Option<Self> {
+        Some(Self {
+            number: self.number.checked_add(1)?,
             ..self
-        }
+        })
     }
 }
 
@@ -119,7 +118,7 @@ impl TurnFrame {
             }
             // 番の終わりの効果とポケモンチェック（M2）は、次の番へ進める前にここへ入れる。
             TurnFrame::End => {
-                state.set_turn(turn.next());
+                state.set_turn(turn.next().ok_or(InternalError::TurnOverflow)?);
                 state.push_frame(Frame::Turn(TurnFrame::Draw));
             }
         }

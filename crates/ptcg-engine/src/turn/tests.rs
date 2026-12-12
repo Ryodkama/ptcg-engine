@@ -254,3 +254,20 @@ fn turn_frame_without_turn_information_aborts_instead_of_panicking() {
         )))
     );
 }
+
+#[test]
+fn turn_number_overflow_aborts_instead_of_repeating_the_turn() {
+    let decks = [vec![CardId(1); 3], vec![CardId(1); 3]];
+    let mut state = GameState::with_decks(sample(), decks, [0; 32]).unwrap();
+    state.set_turn(TurnInfo {
+        number: NonZeroU32::MAX,
+        first: P0,
+    });
+    state.push_frame(Frame::Turn(TurnFrame::End));
+    assert_eq!(
+        state.step(),
+        StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
+            InternalError::TurnOverflow
+        )))
+    );
+}
