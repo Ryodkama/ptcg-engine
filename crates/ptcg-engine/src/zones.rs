@@ -3,7 +3,7 @@
 //! 領域はカードの添字（[`CardIdx`]）だけを持つ。バトル場とベンチは、場のポケモン 1 匹ずつ
 //! （[`FieldPokemon`]）を持ち、その下に重なる進化前と付いているエネルギーもそこに持つ。
 //! カードを領域の間で動かす操作と、「どのカードもちょうど 1 つの場所にある」の検査は
-//! `state` が担当する。スタジアム、ロストゾーン、どうぐ、ダメカンは、使う Issue で足す。
+//! `state` が担当する。スタジアム、ロストゾーン、どうぐは、使う Issue で足す。
 
 use std::num::NonZeroU32;
 
@@ -12,6 +12,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use smallvec::SmallVec;
 
+use crate::damage::DamageCounters;
 use crate::ids::{CardIdx, PlayerId};
 
 /// ベンチの最大の枠の数。スタジアムで増えたとき（8 枠）を含む。
@@ -69,8 +70,7 @@ impl Location {
 /// 場のポケモン 1 匹。いちばん上のカードと、そのポケモンに付いているカードをまとめて持つ。
 ///
 /// 場を離れるときは、付いているカードも一緒に動く。にげる・入れ替えではまとめて動き、
-/// 付いているカードは残る（上級ガイド p.7〜9、docs/design-effects.md 9.3）。
-/// ダメカンは、それを扱う Issue（#19）でここに足す。
+/// 付いているカードとダメカンは残る（上級ガイド p.7〜9、docs/design-effects.md 9.3）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldPokemon {
     card: CardIdx,
@@ -81,6 +81,7 @@ pub struct FieldPokemon {
     /// 場に出した番か、進化した番。準備で置いたポケモンは `None`。
     /// その番には進化できない（あそびかた「ポケモンを進化させる」、上級ガイド p.8）。
     entered_turn: Option<NonZeroU32>,
+    damage: DamageCounters,
 }
 
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
@@ -95,6 +96,7 @@ impl FieldPokemon {
             evolved_from: SmallVec::new(),
             energies: SmallVec::new(),
             entered_turn,
+            damage: DamageCounters::default(),
         }
     }
 
@@ -114,6 +116,16 @@ impl FieldPokemon {
     #[must_use]
     pub fn energies(&self) -> &[CardIdx] {
         &self.energies
+    }
+
+    /// のっているダメカン。
+    #[must_use]
+    pub fn damage_counters(&self) -> DamageCounters {
+        self.damage
+    }
+
+    pub(crate) fn place_damage_counters(&mut self, counters: DamageCounters) {
+        self.damage = self.damage.saturating_add(counters);
     }
 
     /// 場に出した番か、進化した番。準備で置いたポケモンは `None`。

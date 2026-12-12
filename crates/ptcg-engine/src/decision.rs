@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AttackIndex, CardIdx, PlayerId};
+use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
 use crate::state::ZoneError;
 
 /// `step` の結果。
@@ -447,6 +447,12 @@ pub enum InternalError {
     NotInTurn,
     /// 番の数があふれた。保存データを書き換えないと起きない。
     TurnOverflow,
+    /// ワザを処理するときに、このプレイヤーのバトルポケモンがいなかった。
+    NoActive(PlayerId),
+    /// カードの定義に、このポケモンのワザとダメージ計算の定義が無かった。
+    NoPokemonStats(CardId),
+    /// ワザを使うポケモンに、この並び順のワザが無かった。
+    NoAttack(AttackIndex),
 }
 
 impl From<ZoneError> for InternalError {

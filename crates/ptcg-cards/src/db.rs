@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use ptcg_engine::{CardCatalog, CardId, CardKind, Hp, Stage};
+use ptcg_engine::{CardCatalog, CardId, CardKind, Hp, PokemonStats, Stage};
 use serde::Deserialize;
 
 use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Pokemon};
@@ -95,6 +95,17 @@ impl CardCatalog for CardDb {
             CardData::BasicEnergy(e) => CardKind::BasicEnergy {
                 energy_type: e.energy_type,
             },
+        })
+    }
+
+    fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
+        let p = CardDb::pokemon(self, id)?;
+        Some(PokemonStats {
+            hp: p.hp,
+            pokemon_type: p.pokemon_type,
+            weakness: p.weakness,
+            resistance: p.resistance,
+            attacks: &p.attacks,
         })
     }
 
@@ -220,7 +231,7 @@ mod tests {
     use super::*;
     use ptcg_engine::{EnergyType, RetreatCost};
 
-    use crate::data::{Attack, Damage, Weakness, WeaknessModifier};
+    use ptcg_engine::{Attack, Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
@@ -290,7 +301,7 @@ mod tests {
             stage1.attacks.first().and_then(|a| a.damage),
             Some(Damage {
                 base: 40,
-                mark: Some(crate::data::DamageMark::Plus),
+                mark: Some(DamageMark::Plus),
             })
         );
         let Some(CardData::BasicEnergy(energy)) = db.get(CardId(30)) else {
@@ -323,6 +334,35 @@ mod tests {
             })
         );
         assert_eq!(db.kind(CardId(15)), None);
+    }
+
+    #[test]
+    fn engine_reads_the_stats_of_pokemon_only() {
+        let db = load(&file()).unwrap();
+        let stage1 = CardCatalog::pokemon(&db, CardId(20)).unwrap();
+        assert_eq!(stage1.hp, Hp(90));
+        assert_eq!(stage1.pokemon_type, EnergyType::Fire);
+        assert_eq!(
+            stage1.weakness,
+            Some(Weakness {
+                energy_type: EnergyType::Water,
+                modifier: WeaknessModifier::Times(2),
+            })
+        );
+        assert_eq!(
+            stage1.resistance,
+            Some(Resistance {
+                energy_type: EnergyType::Grass,
+                minus: 30,
+            })
+        );
+        assert_eq!(stage1.attacks.len(), 1);
+        assert_eq!(
+            stage1.attacks.first().map(|a| a.cost.as_slice()),
+            Some([EnergyType::Fire, EnergyType::Colorless].as_slice())
+        );
+        assert_eq!(CardCatalog::pokemon(&db, CardId(30)), None);
+        assert_eq!(CardCatalog::pokemon(&db, CardId(15)), None);
     }
 
     #[test]

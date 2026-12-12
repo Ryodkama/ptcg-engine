@@ -1,7 +1,9 @@
 //! ゲームの状態、進行、効果の仕組み、ルール。入出力はしない。
 
+mod attack;
 mod card;
 mod catalog;
+mod damage;
 mod decision;
 mod ids;
 mod observe;
@@ -14,7 +16,11 @@ mod victory;
 mod zones;
 
 pub use card::CardInstance;
-pub use catalog::{CardCatalog, CardKind, EnergyType, Hp, RetreatCost, Stage};
+pub use catalog::{
+    Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, PokemonStats, Resistance,
+    RetreatCost, Stage, Weakness, WeaknessModifier,
+};
+pub use damage::DamageCounters;
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,

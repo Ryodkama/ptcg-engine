@@ -1,9 +1,10 @@
 //! 番の中の行動：たねポケモンをベンチに出す、進化させる、エネルギーをつける、にげる
-//! （上級ガイド p.7〜11）。
+//! （上級ガイド p.7〜11）、ワザを使う（宣言のあとの手順は `attack`）。
 //!
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
+use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::CardKind;
 use crate::decision::{Choice, InternalError, NewActiveReason};
@@ -18,7 +19,7 @@ use super::{OncePerTurn, TurnFrame, TurnInfo};
 /// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
 ///
 /// 並びは、手札のカードの行動（手札の順。たねポケモンを出す、進化させる、エネルギーをつける）、
-/// にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
+/// ワザ、にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
 pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
     let zones = state.zones(player);
@@ -50,6 +51,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             }));
         }
     }
+    choices.extend(attack::attack_choices(state, turn));
     if can_retreat(state, turn) {
         choices.push(Choice::Retreat);
     }
@@ -120,6 +122,10 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             state.push_frames(frames.into_iter().map(Frame::Turn));
             return Ok(());
         }
+        Choice::Attack { attack: index } => {
+            attack::declare(state, index);
+            return Ok(());
+        }
         Choice::EndTurn => {
             state.push_frame(Frame::Turn(TurnFrame::End));
             return Ok(());
@@ -129,7 +135,6 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         | Choice::Count(_)
         | Choice::Card(_)
         | Choice::PrizeSlot(_)
-        | Choice::Attack { .. }
         | Choice::Done => return Err(unexpected),
     }
     state.push_frame(Frame::Turn(TurnFrame::Main));

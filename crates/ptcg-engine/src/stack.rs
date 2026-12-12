@@ -9,6 +9,7 @@ use std::mem;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attack::AttackFrame;
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
 };
@@ -23,6 +24,8 @@ pub(crate) enum Frame {
     Setup(SetupFrame),
     /// 番の進行。
     Turn(TurnFrame),
+    /// ワザの手順。
+    Attack(AttackFrame),
     /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
     #[cfg(test)]
     Test(tests::TestFrame),
@@ -37,6 +40,8 @@ impl Frame {
         match self {
             Frame::Setup(frame) => frame.decision(state),
             Frame::Turn(frame) => frame.decision(state),
+            // M1 のワザは判断を出さない。効果の中の選択は M2 で足す。
+            Frame::Attack(_) => None,
             #[cfg(test)]
             Frame::Test(frame) => frame.decision(state),
         }
@@ -47,6 +52,7 @@ impl Frame {
         match self {
             Frame::Setup(frame) => frame.run(state),
             Frame::Turn(frame) => frame.run(state),
+            Frame::Attack(frame) => frame.run(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
         }
@@ -57,6 +63,7 @@ impl Frame {
         match self {
             Frame::Setup(frame) => frame.answer(state, choice),
             Frame::Turn(frame) => frame.answer(state, choice),
+            Frame::Attack(_) => Err(InternalError::UnexpectedChoice(choice)),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),
         }

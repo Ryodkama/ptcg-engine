@@ -2,8 +2,9 @@
 //!
 //! ここの型はファイルに書かれたとおりの値で、ID の重複や進化元の解決は確かめていない。
 //! 確かめるのは [`crate::CardDb::new`]。
+//! ルールが使う定義の型（弱点、抵抗力、ワザなど）は `ptcg-engine` にあり、ここではそれを使う。
 
-use ptcg_engine::{CardId, EnergyType, Hp, RetreatCost, Stage};
+use ptcg_engine::{Attack, CardId, EnergyType, Hp, Resistance, RetreatCost, Stage, Weakness};
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
@@ -84,98 +85,4 @@ pub struct BasicEnergy {
     /// 出すエネルギーのタイプ。
     #[serde(rename = "type")]
     pub energy_type: EnergyType,
-}
-
-/// 弱点。カードの表記は `×2` か `＋20`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "RawWeakness")]
-pub struct Weakness {
-    /// 弱点のタイプ。
-    #[serde(rename = "type")]
-    pub energy_type: EnergyType,
-    /// ダメージの変わり方。
-    #[serde(flatten)]
-    pub modifier: WeaknessModifier,
-}
-
-/// 弱点で受けるダメージの変わり方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WeaknessModifier {
-    /// `×2` なら 2
-    Times(u16),
-    /// `＋20` なら 20
-    Plus(u16),
-}
-
-/// 弱点を読むときの形。flatten した enum では、`times` と `plus` の両方があっても
-/// 片方が黙って捨てられるため、ここでちょうど一方だけを受け付ける。
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawWeakness {
-    #[serde(rename = "type")]
-    energy_type: EnergyType,
-    times: Option<u16>,
-    plus: Option<u16>,
-}
-
-impl TryFrom<RawWeakness> for Weakness {
-    type Error = &'static str;
-
-    fn try_from(raw: RawWeakness) -> Result<Self, Self::Error> {
-        let modifier = match (raw.times, raw.plus) {
-            (Some(n), None) => WeaknessModifier::Times(n),
-            (None, Some(n)) => WeaknessModifier::Plus(n),
-            (Some(_), Some(_)) | (None, None) => {
-                return Err("弱点には times と plus のちょうど一方が要る");
-            }
-        };
-        Ok(Self {
-            energy_type: raw.energy_type,
-            modifier,
-        })
-    }
-}
-
-/// 抵抗力。カードの表記 `－30` を、減らす量 30 として持つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Resistance {
-    /// 抵抗力のタイプ。
-    #[serde(rename = "type")]
-    pub energy_type: EnergyType,
-    /// 減らすダメージの量。
-    pub minus: u16,
-}
-
-/// ワザ。並び順はカードの表記どおり。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attack {
-    /// ワザの名前。
-    pub name: String,
-    /// 空ならエネルギーなしで使える。
-    pub cost: Vec<EnergyType>,
-    /// ダメージの表記が無いワザは `None`。
-    pub damage: Option<Damage>,
-}
-
-/// ワザのダメージの表記。`30＋` なら `base` が 30、`mark` が `Plus`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Damage {
-    /// 記号の前の数。
-    pub base: u16,
-    /// 数の後の記号。無ければ `None`。
-    pub mark: Option<DamageMark>,
-}
-
-/// ダメージの後の記号。増やし方や減らし方は効果文が決める。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DamageMark {
-    /// ＋
-    Plus,
-    /// ×
-    Times,
-    /// －
-    Minus,
 }
