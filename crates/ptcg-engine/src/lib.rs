@@ -9,6 +9,8 @@ mod rng;
 mod setup;
 mod stack;
 mod state;
+mod turn;
+mod victory;
 mod zones;
 
 pub use card::CardInstance;
@@ -22,4 +24,5 @@ pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};
 pub use state::{GameState, InvariantViolation, ZoneError};
+pub use turn::TurnInfo;
 pub use zones::{DEFAULT_BENCH_CAPACITY, Location, MAX_BENCH, PlayerZones, Zone};

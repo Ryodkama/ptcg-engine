@@ -21,6 +21,7 @@ use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::Stack;
+use crate::turn::TurnInfo;
 use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
@@ -44,6 +45,8 @@ pub struct GameState {
     rng: GameRng,
     /// プレイヤー 0 と 1 が、準備の中で相手に伝えたこと。
     setup_reports: [SetupReport; 2],
+    /// 今の番。準備の間は `None`。
+    turn: Option<TurnInfo>,
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -60,6 +63,7 @@ struct UncheckedGameState {
     stack: Stack,
     rng: GameRng,
     setup_reports: [SetupReport; 2],
+    turn: Option<TurnInfo>,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -111,6 +115,7 @@ impl GameState {
             stack,
             rng,
             setup_reports,
+            turn,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             catalog: Catalog::new(catalog),
@@ -119,6 +124,7 @@ impl GameState {
             stack,
             rng,
             setup_reports,
+            turn,
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
@@ -147,6 +153,7 @@ impl GameState {
             stack: Stack::default(),
             rng: GameRng::from_seed(seed),
             setup_reports: [SetupReport::default(); 2],
+            turn: None,
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -205,6 +212,16 @@ impl GameState {
             PlayerId::P0 => &mut self.setup_reports[0],
             PlayerId::P1 => &mut self.setup_reports[1],
         }
+    }
+
+    /// 今の番。準備の間は `None`。
+    #[must_use]
+    pub fn turn(&self) -> Option<TurnInfo> {
+        self.turn
+    }
+
+    pub(crate) fn set_turn(&mut self, turn: TurnInfo) {
+        self.turn = Some(turn);
     }
 
     pub(crate) fn rng_mut(&mut self) -> &mut GameRng {
@@ -504,6 +521,7 @@ impl GameState {
     /// - トラッシュのカードは両者が、手札と場のカードは領域の持ち主が知っている。
     ///   場は裏向きのことがあるので、相手の知識は確かめない。
     /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
+    /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
@@ -579,6 +597,12 @@ impl GameState {
                     violations.push(InvariantViolation::NoBasicPokemonInSetup(player));
                 }
             }
+        }
+        if self.in_setup() && self.turn.is_some() {
+            violations.push(InvariantViolation::TurnDuringSetup);
+        }
+        if self.in_turns() && self.turn.is_none() {
+            violations.push(InvariantViolation::NoTurn);
         }
         // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
         if violations.is_empty() && !self.waiting_has_decision() {
@@ -743,6 +767,10 @@ pub enum InvariantViolation {
     },
     /// 準備の間なのに、プレイヤーのカードにたねポケモンが無い。引き直しが終わらない。
     NoBasicPokemonInSetup(PlayerId),
+    /// 準備の間なのに、番の情報がある。
+    TurnDuringSetup,
+    /// 番の進行の間なのに、番の情報が無い。
+    NoTurn,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
 }

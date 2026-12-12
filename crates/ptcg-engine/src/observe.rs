@@ -10,11 +10,13 @@ use crate::decision::PendingDecision;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::setup::SetupReport;
 use crate::state::GameState;
+use crate::turn::TurnInfo;
 
 /// 1 人のプレイヤーから見える対戦の様子。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Observation {
     me: PlayerId,
+    turn: Option<TurnInfo>,
     players: [PlayerView; 2],
     decision: Option<PendingDecision>,
 }
@@ -24,6 +26,12 @@ impl Observation {
     #[must_use]
     pub fn me(&self) -> PlayerId {
         self.me
+    }
+
+    /// 今の番。準備の間は `None`。番の情報は両者に公開する。
+    #[must_use]
+    pub fn turn(&self) -> Option<TurnInfo> {
+        self.turn
     }
 
     /// `player` の領域の見え方。
@@ -176,6 +184,7 @@ impl GameState {
             .filter(|decision| decision.player() == me);
         Observation {
             me,
+            turn: self.turn(),
             players: PlayerId::ALL.map(|owner| self.player_view(me, owner)),
             decision,
         }

@@ -8,5 +8,5 @@ pub use ptcg_engine::{
     AbortReason, AttackIndex, CardId, CardIdx, CardView, ChanceKind, ChanceNode, ChanceOutcome,
     Choice, ChoiceError, DecisionKind, HiddenZone, InternalError, Location, NewActiveReason,
     Observation, Outcome, PendingDecision, Picks, PlayerId, PlayerView, PokemonView, SetupReport,
-    StepResult, Zone, ZoneError,
+    StepResult, TurnInfo, Zone, ZoneError,
 };

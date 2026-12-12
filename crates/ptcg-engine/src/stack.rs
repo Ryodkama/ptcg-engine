@@ -12,20 +12,17 @@ use serde::{Deserialize, Serialize};
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
 };
-use crate::ids::PlayerId;
 use crate::setup::SetupFrame;
 use crate::state::GameState;
+use crate::turn::TurnFrame;
 
 /// 処理のスタックの 1 段。上の段から順に処理する。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Frame {
     /// 対戦の準備。
     Setup(SetupFrame),
-    /// 番の進行の入口。準備の最後に積む。`player` が最初の番を行う（先攻）。
-    TurnStart {
-        /// 番を行うプレイヤー。
-        player: PlayerId,
-    },
+    /// 番の進行。
+    Turn(TurnFrame),
     /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
     #[cfg(test)]
     Test(tests::TestFrame),
@@ -39,7 +36,7 @@ impl Frame {
     fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match self {
             Frame::Setup(frame) => frame.decision(state),
-            Frame::TurnStart { .. } => None,
+            Frame::Turn(frame) => frame.decision(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.decision(state),
         }
@@ -49,10 +46,7 @@ impl Frame {
     fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self {
             Frame::Setup(frame) => frame.run(state),
-            // 番の進行は #16 で作る。
-            Frame::TurnStart { .. } => Ok(Progress::Finished(Outcome::Aborted(
-                AbortReason::Unimplemented,
-            ))),
+            Frame::Turn(frame) => frame.run(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
         }
@@ -62,7 +56,7 @@ impl Frame {
     fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
         match self {
             Frame::Setup(frame) => frame.answer(state, choice),
-            Frame::TurnStart { .. } => Err(InternalError::UnexpectedChoice(choice)),
+            Frame::Turn(frame) => frame.answer(state, choice),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),
         }
@@ -171,12 +165,20 @@ impl GameState {
 
     /// 準備の途中か。準備のフレームが、判断待ちかスタックにある。
     pub(crate) fn in_setup(&self) -> bool {
-        let is_setup = |frame: &Frame| matches!(frame, Frame::Setup(_));
+        self.has_frame(|frame| matches!(frame, Frame::Setup(_)))
+    }
+
+    /// 番の進行の途中か。番の進行のフレームが、判断待ちかスタックにある。
+    pub(crate) fn in_turns(&self) -> bool {
+        self.has_frame(|frame| matches!(frame, Frame::Turn(_)))
+    }
+
+    fn has_frame(&self, matches: impl Fn(&Frame) -> bool) -> bool {
         let waiting = match &self.stack().progress {
-            Progress::Waiting(frame) => is_setup(frame),
+            Progress::Waiting(frame) => matches(frame),
             Progress::Running | Progress::Finished(_) => false,
         };
-        waiting || self.stack().frames.iter().any(is_setup)
+        waiting || self.stack().frames.iter().any(matches)
     }
 
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
@@ -232,7 +234,7 @@ mod tests {
     use super::*;
     use crate::catalog::testing::{all_basic, restore, restore_json};
     use crate::decision::{DecisionKind, Picks};
-    use crate::ids::{CardId, CardIdx};
+    use crate::ids::{CardId, CardIdx, PlayerId};
     use crate::state::ZoneError;
     use crate::zones::{Location, Zone};
 

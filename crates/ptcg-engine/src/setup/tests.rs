@@ -43,6 +43,8 @@ fn simple(decision: &PendingDecision) -> Choice {
 }
 
 /// 準備の終わりまで `choose` で答え、来た判断の順（答えるプレイヤーと種類）を返す。
+///
+/// 先攻の最初の番の行動を選ぶ判断か、対戦の終わりで止まる。そのため先攻は、番の最初に 1 枚引いている。
 fn play(
     state: &mut GameState,
     mut choose: impl FnMut(&GameState, &PendingDecision) -> Choice,
@@ -50,13 +52,16 @@ fn play(
     let mut trace = Vec::new();
     loop {
         match state.step() {
+            StepResult::Decision(decision) if decision.kind() == DecisionKind::MainAction => {
+                return trace;
+            }
             StepResult::Decision(decision) => {
                 trace.push((decision.player(), decision.kind()));
                 let choice = choose(state, &decision);
                 state.apply(choice).unwrap();
             }
-            StepResult::Finished(Outcome::Aborted(AbortReason::Unimplemented)) => return trace,
-            other @ (StepResult::Chance(_) | StepResult::Finished(_)) => {
+            StepResult::Finished(Outcome::Win(_) | Outcome::Draw) => return trace,
+            other @ (StepResult::Chance(_) | StepResult::Finished(Outcome::Aborted(_))) => {
                 panic!("準備の途中で止まった：{other:?}")
             }
         }
@@ -171,10 +176,12 @@ fn setup_without_mulligan_follows_the_official_order() {
     );
     for player in PlayerId::ALL {
         let zones = state.zones(player);
+        // 先攻は、最初の番に 1 枚引いている。
+        let drawn = usize::from(player == first);
         assert!(zones.active().is_some());
         assert_eq!(zones.prizes().len(), 6);
-        assert_eq!(zones.hand().len(), 6);
-        assert_eq!(zones.deck().len(), 7);
+        assert_eq!(zones.hand().len(), 6 + drawn);
+        assert_eq!(zones.deck().len(), 7 - drawn);
     }
     assert_eq!(state.check_invariants(), Ok(()));
 }
@@ -354,10 +361,10 @@ fn one_players_mulligan_lets_the_opponent_draw_after_prizes() {
     assert_eq!(snapshots[2], (DecisionKind::SetupActive, 6, 0, 6));
     // 追加で引くのは、プレイヤー 1 がサイドを置いたあと。
     assert_eq!((snapshots[4].1, snapshots[4].2), (6, 6));
-    // 1 枚引いて 7 枚になり、1 匹ベンチに出して 6 枚。
+    // 1 枚引いて 7 枚になり、1 匹ベンチに出して 6 枚。先攻なので、最初の番にもう 1 枚引く。
     assert_eq!(snapshots[5].3, 7);
     assert_eq!(state.zones(P0).bench().len(), 1);
-    assert_eq!(hand_len(&state, P0), 6);
+    assert_eq!(hand_len(&state, P0), 7);
     assert_eq!(state.check_invariants(), Ok(()));
 }
 
@@ -378,7 +385,8 @@ fn drawing_no_extra_cards_skips_the_extra_bench() {
         trace.last(),
         Some(&(P0, DecisionKind::MulliganExtraDraw { max: 1 }))
     );
-    assert_eq!(hand_len(&state, P0), 6);
+    // 先攻なので、最初の番に 1 枚引いている。
+    assert_eq!(hand_len(&state, P0), 7);
 }
 
 #[test]
@@ -399,8 +407,10 @@ fn simultaneous_mulligans_give_no_extra_draw() {
             (P1, DecisionKind::SetupBench),
         ]
     );
+    // 先攻のプレイヤー 0 は、最初の番に 1 枚引いている。
+    assert_eq!(hand_len(&state, P0), 7);
+    assert_eq!(hand_len(&state, P1), 6);
     for player in PlayerId::ALL {
-        assert_eq!(hand_len(&state, player), 6);
         assert_eq!(prize_len(&state, player), 6);
     }
 }
@@ -429,8 +439,8 @@ fn repeated_mulligans_raise_the_extra_draw_limit() {
         (max == Some(2)).then_some((state, hand_before))
     });
     let (state, hand_before) = found.expect("2 回引き直すシードが無い");
-    // 引けるだけ（2 枚）引いた。
-    assert_eq!(hand_len(&state, P0), hand_before + 2);
+    // 引けるだけ（2 枚）引いた。先攻なので、最初の番にもう 1 枚引いている。
+    assert_eq!(hand_len(&state, P0), hand_before + 3);
 }
 
 #[test]

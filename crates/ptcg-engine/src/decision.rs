@@ -416,8 +416,6 @@ pub enum AbortReason {
     NoChoices,
     /// ルールの処理の中で、状態が食い違っていた。ルールの処理の不具合。
     Internal(InternalError),
-    /// 番の進行（#16）ができるまで、準備が終わったところで打ち切る。
-    Unimplemented,
 }
 
 /// ルールの処理の中で見つけた、状態の食い違い。正しい処理では起きない。
@@ -431,6 +429,10 @@ pub enum InternalError {
     UnexpectedChoice(Choice),
     /// 準備で、手札と山札にたねポケモンが 1 枚も無いのに引き直そうとした。
     NoBasicPokemon(PlayerId),
+    /// 番の進行のフレームを処理するときに、番の情報が無かった。
+    NotInTurn,
+    /// 番の数があふれた。保存データを書き換えないと起きない。
+    TurnOverflow,
 }
 
 impl From<ZoneError> for InternalError {
