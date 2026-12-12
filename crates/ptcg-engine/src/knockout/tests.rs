@@ -29,6 +29,8 @@ const MEGA_EX: CardId = CardId(104);
 const BENCHED: CardId = CardId(105);
 /// 山札を埋める 1 進化ポケモン。
 const FILLER: CardId = CardId(106);
+/// [`PLAIN`] から進化する、HP 40 の 1 進化ポケモン。進化で最大 HP が下がる場面を作る。
+const EVOLVED: CardId = CardId(107);
 const FIRE_ENERGY: CardId = CardId(201);
 
 struct Def {
@@ -68,9 +70,8 @@ impl CardCatalog for TestCards {
         })
     }
 
-    // 進化しないテストなので、どれも進化元にならない。
-    fn can_evolve_from(&self, _evolution: CardId, _base: CardId) -> bool {
-        false
+    fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
+        (evolution, base) == (EVOLVED, PLAIN)
     }
 }
 
@@ -102,16 +103,27 @@ fn cards() -> Arc<dyn CardCatalog> {
                     ..basic(60, 1)
                 },
             ),
+            (
+                EVOLVED,
+                Def {
+                    stage: Stage::Stage1,
+                    ..basic(40, 1)
+                },
+            ),
         ]),
     })
 }
 
-/// 場の様子。プレイヤー 0 のバトルポケモンは [`ATTACKER`] で、炎のエネルギーが 1 つ付いている。
+/// 場の様子。両者のバトルポケモンには、炎のエネルギーが 1 つ付いている。
 /// 先攻はプレイヤー 1 で、プレイヤー 0 の最初の番（番の数 2）から始める。
 struct Board {
+    /// プレイヤー 0 のバトルポケモン。
+    active0: CardId,
+    /// プレイヤー 0 の手札に加えておくカード。
+    hand0: Vec<CardId>,
     /// プレイヤー 0 のベンチ。
     bench0: Vec<CardId>,
-    /// プレイヤー 1 のバトルポケモン。炎のエネルギーが 1 つ付いている。
+    /// プレイヤー 1 のバトルポケモン。
     defender: CardId,
     /// プレイヤー 1 のベンチ。
     bench1: Vec<CardId>,
@@ -122,6 +134,8 @@ struct Board {
 impl Default for Board {
     fn default() -> Self {
         Self {
+            active0: ATTACKER,
+            hand0: Vec::new(),
             bench0: Vec::new(),
             defender: PLAIN,
             bench1: vec![BENCHED],
@@ -147,13 +161,14 @@ fn take(state: &mut GameState, player: PlayerId, id: CardId, to: Location) -> Ca
 fn start(board: Board) -> GameState {
     let loc = Location::new;
     let mut decks = [vec![FILLER; 10], vec![FILLER; 10]];
-    decks[0].extend([ATTACKER, FIRE_ENERGY]);
+    decks[0].extend([board.active0, FIRE_ENERGY]);
     decks[0].extend(&board.bench0);
+    decks[0].extend(&board.hand0);
     decks[1].extend([board.defender, FIRE_ENERGY]);
     decks[1].extend(&board.bench1);
     let mut state = GameState::with_decks(cards(), decks, [0; 32]).unwrap();
     for (player, active, bench) in [
-        (P0, ATTACKER, &board.bench0),
+        (P0, board.active0, &board.bench0),
         (P1, board.defender, &board.bench1),
     ] {
         let active = take(&mut state, player, active, loc(player, Zone::Active));
@@ -164,6 +179,9 @@ fn start(board: Board) -> GameState {
         for &id in bench {
             take(&mut state, player, id, loc(player, Zone::Bench));
         }
+    }
+    for &id in &board.hand0 {
+        take(&mut state, P0, id, loc(P0, Zone::Hand));
     }
     for (player, count) in PlayerId::ALL.into_iter().zip(board.prizes) {
         for _ in 0..count {
@@ -481,4 +499,78 @@ fn running_out_of_prizes_while_taking_aborts_instead_of_panicking() {
         state.step(),
         StepResult::Finished(Outcome::Aborted(AbortReason::NoChoices))
     );
+}
+
+#[test]
+fn evolving_into_lower_hp_knocks_out_before_the_next_action() {
+    // 上級ガイド p.12「上記以外で、ポケモンの残り HP がなくなったとき」、docs/design-effects.md 7.2：
+    // HP 60 でダメカン 4 個のポケモンが HP 40 に進化すると残り HP がなくなり、すぐにきぜつする。
+    let mut state = start(Board {
+        active0: PLAIN,
+        hand0: vec![EVOLVED],
+        bench0: vec![BENCHED],
+        ..Board::default()
+    });
+    let base = state.zones(P0).active().unwrap().card();
+    state
+        .place_damage_counters(base, DamageCounters(4))
+        .unwrap();
+    // 進化できるのは 3 番目以降の番なので、プレイヤー 0 の次の番（番の数 4）まで進める。
+    state.apply(Choice::EndTurn).unwrap();
+    decision(&mut state);
+    state.apply(Choice::EndTurn).unwrap();
+    let evolution = *state
+        .zones(P0)
+        .hand()
+        .iter()
+        .find(|&&card| state.card(card).unwrap().id() == EVOLVED)
+        .unwrap();
+    let evolve = Choice::Evolve {
+        card: evolution,
+        target: base,
+    };
+    assert!(decision(&mut state).offers(evolve));
+    state.apply(evolve).unwrap();
+
+    // 相手がサイドをとり、勝敗が決まらなければ次のバトルポケモンを出してから、番の行動にもどる。
+    assert_eq!(waiting(&mut state), (P1, take_prize(1)));
+    pick(&mut state, 0);
+    assert_eq!(
+        ids(&state, state.zones(P0).discard()),
+        [EVOLVED, PLAIN, FIRE_ENERGY]
+    );
+    assert_eq!(waiting(&mut state), (P0, NEW_ACTIVE));
+    let bench = state.zones(P0).bench()[0].card();
+    state.apply(Choice::Card(bench)).unwrap();
+    assert_eq!(waiting(&mut state), (P0, DecisionKind::MainAction));
+    assert_eq!(state.turn().unwrap().number(), 4);
+    assert_eq!(state.zones(P1).prizes().len(), 5);
+    assert_eq!(state.check_invariants(), Ok(()));
+}
+
+#[test]
+fn evolving_with_hp_left_goes_on_without_knocking_out() {
+    let mut state = start(Board {
+        active0: PLAIN,
+        hand0: vec![EVOLVED],
+        ..Board::default()
+    });
+    let base = state.zones(P0).active().unwrap().card();
+    state
+        .place_damage_counters(base, DamageCounters(3))
+        .unwrap();
+    state.apply(Choice::EndTurn).unwrap();
+    decision(&mut state);
+    state.apply(Choice::EndTurn).unwrap();
+    let evolution = *state.zones(P0).hand().first().unwrap();
+    assert_eq!(state.card(evolution).unwrap().id(), EVOLVED);
+    decision(&mut state);
+    state
+        .apply(Choice::Evolve {
+            card: evolution,
+            target: base,
+        })
+        .unwrap();
+    assert_eq!(waiting(&mut state), (P0, DecisionKind::MainAction));
+    assert_eq!(state.zones(P0).active().unwrap().card(), evolution);
 }

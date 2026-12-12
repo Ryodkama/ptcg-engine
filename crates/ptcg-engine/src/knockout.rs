@@ -1,12 +1,13 @@
 //! きぜつの処理（上級ガイド p.12「D きぜつ」、docs/design-effects.md 7.2）。
 //!
 //! 残り HP がなくなったポケモンを付いているカードごとトラッシュし、サイドをとり、勝敗を判定し、
-//! 空いたバトル場に次のバトルポケモンを出させるところまでを持つ。確かめる時点（ワザの最後など）は
-//! 呼ぶ側が決める。きぜつしたときに働く効果、とられる枚数を変える効果、きぜつを置き換える効果は
+//! 空いたバトル場に次のバトルポケモンを出させるところまでを持つ。確かめる時点は呼ぶ側が決める
+//! （ワザの最後と、最大 HP が下がりうる進化のあと）。きぜつしたときに働く効果、とられる枚数を変える効果、きぜつを置き換える効果は
 //! M2（#24）で足す。
 
 use serde::{Deserialize, Serialize};
 
+use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
@@ -93,6 +94,11 @@ fn knocked_out(
     let mut knocked_out = Vec::new();
     for player in order {
         for pokemon in state.zones(player).field() {
+            // 最大 HP は 1 以上なので、ダメカンの無いポケモンはきぜつしない。定義を引かずに済ませ、
+            // ワザの定義を持たない場面（進化だけのテストなど）でも確かめられるようにする。
+            if pokemon.damage_counters() == DamageCounters::default() {
+                continue;
+            }
             let card = pokemon.card();
             let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
             let stats = state
