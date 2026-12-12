@@ -239,6 +239,15 @@ impl GameState {
         &mut self.stack
     }
 
+    /// アリーナにカードを足して、持ち主の山札の上に置く。ルールの処理には無い操作で、
+    /// カードの総数の確認を試すためにだけ使う。
+    #[cfg(test)]
+    pub(crate) fn add_card_to_deck(&mut self, id: CardId, owner: PlayerId) -> CardIdx {
+        let idx = self.push_card(CardInstance::new(id, owner)).unwrap();
+        self.zones_mut(owner).insert(Zone::Deck, idx);
+        idx
+    }
+
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
         let idx = u16::try_from(self.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
         self.cards.push(card);
@@ -760,10 +769,14 @@ impl GameState {
     ///   カードの定義に ID がある。
     /// - 領域にある添字は、どれもアリーナを指す。
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
+    /// - どのカードも、持ち主の領域にある。
     /// - トラッシュのカードは両者が、手札と場のポケモンのカードは領域の持ち主が知っている。
-    ///   場のポケモンは裏向きのことがあるので、相手の知識は確かめない。ポケモンの下に重なる
-    ///   カードと付いているカードは、表向きでしか置かれないので両者が知っている。
-    /// - 場のポケモンに付いているカードは、基本エネルギー。
+    ///   場のポケモンは準備の間は裏向きのことがあるので、番の情報があるときだけ相手の知識も
+    ///   確かめる。ポケモンの下に重なるカードと付いているカードは、表向きでしか置かれないので
+    ///   両者が知っている。
+    /// - 場のポケモンのいちばん上のカードと下に重なるカードはポケモンで、付いているカードは
+    ///   基本エネルギー。
+    /// - 判断待ちなら、残り HP がなくなったポケモンが場にいない。
     /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
     /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
@@ -792,7 +805,16 @@ impl GameState {
                         Some(count) => *count = count.saturating_add(1),
                         None => violations.push(InvariantViolation::UnknownCard { card, location }),
                     }
-                    let viewers = if is_field(zone) && !tops.contains(&card) {
+                    // カードはいつも持ち主の領域に置かれる。
+                    if self
+                        .card(card)
+                        .is_some_and(|instance| instance.owner() != player)
+                    {
+                        violations.push(InvariantViolation::WrongOwner { card, location });
+                    }
+                    // 裏向きで置くのは準備の間だけで、番の進行の間は場のカードがみな表向き。
+                    let face_up = self.turn.is_some() || !tops.contains(&card);
+                    let viewers = if is_field(zone) && face_up {
                         &PlayerId::ALL
                     } else {
                         must_know(location)
@@ -812,6 +834,25 @@ impl GameState {
                 }
             }
             for pokemon in zones.field() {
+                for card in
+                    std::iter::once(pokemon.card()).chain(pokemon.evolved_from().iter().copied())
+                {
+                    let is_pokemon = self
+                        .card(card)
+                        .and_then(|instance| self.catalog.kind(instance.id()))
+                        .is_none_or(CardKind::is_pokemon);
+                    if !is_pokemon {
+                        violations.push(InvariantViolation::NotPokemon {
+                            card,
+                            pokemon: pokemon.card(),
+                        });
+                    }
+                }
+                if self.is_waiting() && self.is_knocked_out(pokemon) {
+                    violations.push(InvariantViolation::KnockedOutInPlay {
+                        pokemon: pokemon.card(),
+                    });
+                }
                 if pokemon.entered_turn() > self.turn.map(TurnInfo::number) {
                     violations.push(InvariantViolation::EnteredLater {
                         pokemon: pokemon.card(),
@@ -893,6 +934,77 @@ impl GameState {
         } else {
             Err(violations)
         }
+    }
+}
+
+/// `step` と `apply` の前の状態のうち、あとで比べるもの。
+#[cfg(debug_assertions)]
+pub(crate) struct Baseline {
+    /// 各カードの ID と持ち主。
+    cards: Vec<(CardId, PlayerId)>,
+    /// 不変条件を満たしていたか。
+    valid: bool,
+}
+
+#[cfg(debug_assertions)]
+impl GameState {
+    /// `step` と `apply` の前に呼び、[`GameState::assert_invariants`] に渡す。
+    pub(crate) fn baseline(&self) -> Baseline {
+        Baseline {
+            cards: self.card_roster(),
+            valid: self.check_invariants().is_ok(),
+        }
+    }
+
+    fn card_roster(&self) -> Vec<(CardId, PlayerId)> {
+        self.cards
+            .iter()
+            .map(|instance| (instance.id(), instance.owner()))
+            .collect()
+    }
+
+    /// `step` と `apply` のあとに呼び、ルールの処理が状態を壊していれば panic する
+    /// （docs/design-decisions.md 2.12）。
+    ///
+    /// 確かめるのは、`before` からカードの総数と各カードの ID・持ち主が変わっていないことと、
+    /// `before` で満たしていた不変条件をまだ満たしていること。前から壊れていた状態は、壊した
+    /// 処理がほかにあるので責めない。打ち切った対戦も確かめない。打ち切りがすでに不具合を
+    /// 知らせており、処理の途中で止まった状態は不変条件を満たさないことがあるため。
+    #[expect(
+        clippy::panic,
+        reason = "デバッグビルドで、ルールの処理の不具合を起きた直後に止めて見つけるため"
+    )]
+    pub(crate) fn assert_invariants(&self, before: &Baseline) {
+        if self.is_aborted() {
+            return;
+        }
+        // M1 ではカードを生み出す効果が無いので、カードは増えも減りもしない。
+        if self.card_roster() != before.cards {
+            panic!(
+                "カードの総数か、カードの ID・持ち主が変わった：{} 枚から {} 枚",
+                before.cards.len(),
+                self.cards.len()
+            );
+        }
+        if before.valid
+            && let Err(violations) = self.check_invariants()
+        {
+            panic!("状態の不変条件の違反：{violations:?}");
+        }
+    }
+}
+
+impl GameState {
+    /// 場のポケモンの残り HP がなくなっているか。定義にワザとダメージ計算の定義が無ければ
+    /// 判定できないので `false` を返し、きぜつの処理の打ち切りに任せる。
+    fn is_knocked_out(&self, pokemon: &FieldPokemon) -> bool {
+        // ダメカンが無ければ、最大 HP が 1 以上なのできぜつしていない。定義を引かずに済ませる。
+        if pokemon.damage_counters() == DamageCounters::default() {
+            return false;
+        }
+        self.card(pokemon.card())
+            .and_then(|instance| self.catalog.pokemon(instance.id()))
+            .is_some_and(|stats| pokemon.damage_counters().knocks_out(stats.hp))
     }
 }
 
@@ -1091,6 +1203,25 @@ pub enum InvariantViolation {
     NoDecision,
     /// 場のポケモンを出した番が、今の番より後（準備の間は、番が記録されている）。
     EnteredLater {
+        /// 場のポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
+    /// カードが、持ち主でないプレイヤーの領域にある。
+    WrongOwner {
+        /// そのカード。
+        card: CardIdx,
+        /// カードのある場所。
+        location: Location,
+    },
+    /// 場のポケモンのいちばん上のカードか下に重なるカードが、ポケモンでない。
+    NotPokemon {
+        /// ポケモンでないカード。
+        card: CardIdx,
+        /// その場のポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
+    /// 判断待ちなのに、残り HP がなくなったポケモンが場に残っている。きぜつの処理が漏れている。
+    KnockedOutInPlay {
         /// 場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
@@ -1427,6 +1558,98 @@ mod tests {
                 capacity: 9
             }])
         );
+    }
+
+    #[test]
+    fn a_card_in_another_players_zone_is_detected() {
+        // カードはいつも持ち主の領域に置かれる。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let card = state.zones(p0).deck()[0];
+        state
+            .move_card(card, loc(p0, Zone::Deck), loc(p1, Zone::Prizes))
+            .unwrap();
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::WrongOwner {
+                card,
+                location: loc(p1, Zone::Prizes),
+            }])
+        );
+    }
+
+    #[test]
+    fn a_field_pokemon_made_of_non_pokemon_cards_is_detected() {
+        use crate::catalog::testing::{BASIC, ENERGY, sample};
+        let p0 = PlayerId::P0;
+        let deck = vec![ENERGY, ENERGY, BASIC];
+        let mut state = GameState::with_decks(sample(), [deck, Vec::new()], [0; 32]).unwrap();
+        let top = state.move_deck_top(p0, loc(p0, Zone::Active)).unwrap();
+        let energy = state.move_deck_top(p0, loc(p0, Zone::Bench)).unwrap();
+        let under = state.move_deck_top(p0, loc(p0, Zone::Discard)).unwrap();
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["players"][0]["discard"] = serde_json::json!([]);
+        value["players"][0]["active"]["evolved_from"] = serde_json::json!([under.0]);
+        let error = GameState::restore(value, sample()).unwrap_err();
+        let message = error.to_string();
+        // ベンチのエネルギーと、バトルポケモンの下に重なるエネルギーの 2 つ。
+        assert!(
+            message.contains(&format!(
+                "NotPokemon {{ card: {energy:?}, pokemon: {energy:?} }}"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!(
+                "NotPokemon {{ card: {under:?}, pokemon: {top:?} }}"
+            )),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn face_down_field_cards_are_detected_once_turns_begin() {
+        // 裏向きで置くのは準備の間だけ（docs/design-decisions.md 2.7）。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let card = state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap();
+        state
+            .move_card_face_down(card, loc(p0, Zone::Hand), loc(p0, Zone::Active))
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.set_turn(TurnInfo::first_turn(p0));
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::NotKnown {
+                card,
+                player: PlayerId::P1,
+                location: loc(p0, Zone::Active),
+            }])
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "カードの総数か、カードの ID・持ち主が変わった：20 枚から 21 枚")]
+    fn adding_a_card_is_caught_by_the_debug_check() {
+        let mut state = sample_state();
+        let before = state.baseline();
+        // 山札にも置くので、どのカードもちょうど 1 つの場所にある、は破れない。
+        state.add_card_to_deck(CardId(1), PlayerId::P0);
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.assert_invariants(&before);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "カードの総数か、カードの ID・持ち主が変わった")]
+    fn changing_a_cards_owner_is_caught_by_the_debug_check() {
+        let mut state = sample_state();
+        let before = state.baseline();
+        let card = state.zones(PlayerId::P0).deck()[0];
+        state.cards[card.as_usize()] = CardInstance::new(CardId(1), PlayerId::P1);
+        state.assert_invariants(&before);
     }
 
     /// `card` を知っているプレイヤー。
