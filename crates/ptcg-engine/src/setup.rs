@@ -2,7 +2,7 @@
 //!
 //! 先攻・後攻を決め、手札を配り、たねポケモンが無ければ引き直し、ポケモンを裏向きで出し、
 //! サイドを置き、相手の引き直しの回数ぶん追加で引き、表にする。
-//! 番の進行は持たず、最後に番の進行の入口（`Frame::TurnStart`）を積む。
+//! 番の進行は持たず、最後に先攻の最初の番を始める。
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -199,7 +199,7 @@ impl SetupFrame {
                         state.turn_face_up(card)?;
                     }
                 }
-                state.push_frame(Frame::TurnStart { player: first });
+                state.start_first_turn(first);
             }
             // 判断が自動で終わった。
             SetupFrame::Bench { .. } => {}
