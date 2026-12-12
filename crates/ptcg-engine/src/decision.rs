@@ -165,6 +165,11 @@ impl Picks {
         }
     }
 
+    /// もう `picked` 個を選んだ進み具合。`max` を超えるなら `None`。
+    pub(crate) fn with_picked(self, picked: u8) -> Option<Self> {
+        (picked <= self.max).then_some(Self { picked, ..self })
+    }
+
     /// まだ何も選んでいない、0 以上 `max` 以下を選ぶ判断。
     pub(crate) const fn up_to(max: u8) -> Self {
         Self {

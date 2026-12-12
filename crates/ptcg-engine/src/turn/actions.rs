@@ -4,7 +4,7 @@
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
 use crate::catalog::CardKind;
-use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
+use crate::decision::{Choice, InternalError, NewActiveReason};
 use crate::ids::PlayerId;
 use crate::stack::Frame;
 use crate::state::GameState;
@@ -59,7 +59,7 @@ fn can_retreat(state: &GameState, turn: TurnInfo) -> bool {
 }
 
 /// `player` のバトルポケモンの、にげるためのエネルギーの数。バトルポケモンがいなければ `None`。
-fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
+pub(super) fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
     let active = state.zones(player).active()?;
     let id = state.card(active.card())?.id();
     state.catalog().retreat_cost(id).map(|cost| cost.0)
@@ -79,18 +79,11 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             state.mark_used(OncePerTurn::AttachEnergy)?;
         }
         Choice::Retreat => {
-            let cost = retreat_cost(state, player).ok_or(unexpected)?;
             state.mark_used(OncePerTurn::Retreat)?;
             // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
             let frames = [
-                TurnFrame::RetreatEnergy {
-                    player,
-                    picks: Picks::exactly(cost),
-                },
-                TurnFrame::NewActive {
-                    player,
-                    reason: NewActiveReason::Retreat,
-                },
+                TurnFrame::RetreatEnergy { discarded: 0 },
+                TurnFrame::RetreatSwitch,
             ];
             state.push_frame(Frame::Turn(TurnFrame::Main));
             state.push_frames(frames.into_iter().map(Frame::Turn));
@@ -128,17 +121,16 @@ pub(super) fn retreat_energy_choices(state: &GameState, player: PlayerId) -> Vec
 
 pub(super) fn answer_retreat_energy(
     state: &mut GameState,
-    player: PlayerId,
-    picks: Picks,
+    discarded: u8,
     choice: Choice,
 ) -> Result<(), InternalError> {
     let Choice::Card(energy) = choice else {
         return Err(InternalError::UnexpectedChoice(choice));
     };
     state.discard_energy(energy)?;
+    // 判断はトラッシュした数がコストに届く前にだけ出すので、あふれない。
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
-        player,
-        picks: picks.after_pick(),
+        discarded: discarded.saturating_add(1),
     }));
     Ok(())
 }

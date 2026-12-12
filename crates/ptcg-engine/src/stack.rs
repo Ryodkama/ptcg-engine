@@ -173,7 +173,8 @@ impl GameState {
         self.has_frame(|frame| matches!(frame, Frame::Turn(_)))
     }
 
-    fn has_frame(&self, matches: impl Fn(&Frame) -> bool) -> bool {
+    /// `matches` を満たすフレームが、判断待ちかスタックにあるか。
+    pub(crate) fn has_frame(&self, matches: impl Fn(&Frame) -> bool) -> bool {
         let waiting = match &self.stack().progress {
             Progress::Waiting(frame) => matches(frame),
             Progress::Running | Progress::Finished(_) => false,

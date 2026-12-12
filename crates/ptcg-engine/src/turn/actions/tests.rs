@@ -526,19 +526,16 @@ fn restoring_broken_attached_cards_fails() {
 
 #[test]
 fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
-    // 保存データを書き換えて、にげるコストより少ないエネルギーで選び始めた場合。
+    // にげるコスト 2 のポケモンに 1 個しか付いていないまま、にげる途中に入った場合（テストで直接積む）。
     let mut state = start(Board {
-        active: vec![BASIC],
+        active: vec![STAGE1],
         active_energies: vec![ENERGY],
         bench: vec![OTHER_BASIC],
         ..Board::default()
     });
     state.apply(Choice::EndTurn).unwrap();
     let energy = active(&state).energies()[0];
-    state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
-        player: P0,
-        picks: Picks::exactly(2),
-    }));
+    state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy { discarded: 0 }));
     // 番を終える処理より先に、積んだフレームを処理する。
     assert_eq!(
         decision(&mut state).kind(),
@@ -549,6 +546,67 @@ fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
         state.step(),
         StepResult::Finished(Outcome::Aborted(AbortReason::NoChoices))
     );
+}
+
+#[test]
+fn retreat_cost_and_player_are_derived_not_saved() {
+    // にげる途中のフレームは、トラッシュした数だけを保存する。必要な数はバトルポケモンのにげるコストから、
+    // にげるプレイヤーは手番から導くので、保存データを書き換えても少なくにげたり、相手がにげたりできない。
+    let mut state = start(Board {
+        active: vec![STAGE1],
+        active_energies: vec![ENERGY, OTHER_ENERGY],
+        bench: vec![BASIC],
+        ..Board::default()
+    });
+    let restore = |value| GameState::restore(value, sample());
+
+    // Retreat を選んだ直後（フレームはまだスタックにある）。
+    state.apply(Choice::Retreat).unwrap();
+    let value = serde_json::to_value(&state).unwrap();
+    let frames = value["stack"]["frames"].as_array().unwrap();
+    let retreat = frames
+        .iter()
+        .position(|frame| frame["Turn"].get("RetreatEnergy").is_some())
+        .unwrap();
+    assert_eq!(
+        frames[retreat]["Turn"]["RetreatEnergy"],
+        serde_json::json!({ "discarded": 0 })
+    );
+    assert!(frames.iter().any(|frame| frame["Turn"] == "RetreatSwitch"));
+    assert!(restore(value.clone()).is_ok());
+    // トラッシュした数がコスト（2）を超える。
+    let mut broken = value;
+    broken["stack"]["frames"][retreat]["Turn"]["RetreatEnergy"]["discarded"] = serde_json::json!(3);
+    let error = restore(broken).unwrap_err();
+    assert!(error.to_string().contains("InconsistentFrame"), "{error}");
+
+    // 判断を待っているとき。
+    let pending = decision(&mut state);
+    assert_eq!(pending.kind(), DecisionKind::RetreatEnergy { cost: 2 });
+    let value = serde_json::to_value(&state).unwrap();
+    let waiting = [
+        "stack",
+        "progress",
+        "Waiting",
+        "Turn",
+        "RetreatEnergy",
+        "discarded",
+    ];
+    let set = |value: &serde_json::Value, discarded: u8| {
+        let mut value = value.clone();
+        let mut slot = &mut value;
+        for key in waiting {
+            slot = &mut slot[key];
+        }
+        *slot = serde_json::json!(discarded);
+        value
+    };
+    assert_eq!(restore(set(&value, 0)).unwrap(), state);
+    // コストに届いているのに選ばせる（選び終えたはずの）判断は、選択肢を作れない。
+    let error = restore(set(&value, 2)).unwrap_err();
+    assert!(error.to_string().contains("NoDecision"), "{error}");
+    let error = restore(set(&value, 5)).unwrap_err();
+    assert!(error.to_string().contains("InconsistentFrame"), "{error}");
 }
 
 #[test]
@@ -568,10 +626,7 @@ fn new_active_after_a_knock_out_moves_a_bench_pokemon_to_the_empty_active_spot()
         )
         .unwrap();
     state.apply(Choice::EndTurn).unwrap();
-    state.push_frame(Frame::Turn(TurnFrame::NewActive {
-        player: P0,
-        reason: NewActiveReason::KnockedOut,
-    }));
+    state.push_frame(Frame::Turn(TurnFrame::KnockedOutNewActive { player: P0 }));
     let bench = bench_cards(&state)[0];
     assert_eq!(decision(&mut state).choices(), [Choice::Card(bench)]);
     state.apply(Choice::Card(bench)).unwrap();

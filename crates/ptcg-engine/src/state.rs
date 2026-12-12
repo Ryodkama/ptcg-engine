@@ -21,7 +21,7 @@ use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
-use crate::stack::Stack;
+use crate::stack::{Frame, Stack};
 use crate::turn::TurnInfo;
 use crate::zones::{FieldPokemon, Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
@@ -464,7 +464,11 @@ impl GameState {
         cards
             .iter()
             .copied()
-            .filter(|card| smallest.values().any(|kept| kept == card))
+            .filter(|&card| {
+                self.card(card)
+                    .and_then(|instance| smallest.get(&instance.id()))
+                    .is_some_and(|&kept| kept == card)
+            })
             .collect()
     }
 
@@ -680,6 +684,7 @@ impl GameState {
     /// - 場のポケモンに付いているカードは、基本エネルギー。
     /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
+    /// - フレームが、盤面から導く値と食い違わない。
     /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
@@ -780,6 +785,14 @@ impl GameState {
         }
         if self.in_turns() && self.turn.is_none() {
             violations.push(InvariantViolation::NoTurn);
+        }
+        if self.has_frame(|frame| match frame {
+            Frame::Turn(turn) => !turn.is_consistent(self),
+            Frame::Setup(_) => false,
+            #[cfg(test)]
+            Frame::Test(_) => false,
+        }) {
+            violations.push(InvariantViolation::InconsistentFrame);
         }
         // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
         if violations.is_empty() && !self.waiting_has_decision() {
@@ -974,6 +987,8 @@ pub enum InvariantViolation {
         /// 付いている場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
+    /// フレームが、盤面から導く値と食い違う（にげる途中でトラッシュした数がコストを超える、など）。
+    InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
 }

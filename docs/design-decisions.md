@@ -241,6 +241,7 @@ struct PlayerZones {
 | `EndTurn` | いつでも | |
 
 - にげるは、`Retreat` を選んだ時点で 1 回に数え、`RetreatEnergy { cost }`（ちょうど cost 個を 1 つずつ）、`NewActive { reason: Retreat }` の順に判断を出します。cost が 0 なら `RetreatEnergy` は出しません（3 章：選ぶ数の最大が 0 なので自動で終わる）。
+- にげる途中のフレーム（`RetreatEnergy { discarded }`、`RetreatSwitch`）は、トラッシュした数だけを持ちます。にげるプレイヤーは手番から、必要な数はバトルポケモンのにげるためのエネルギーの数から、毎回導きます（2.4 で判断を保存しないのと同じ考え）。保存データを書き換えても、コストより少なくにげたり、相手のエネルギーでにげたりできません。トラッシュした数がコストを超える保存データは、復元で拒みます（`InvariantViolation::InconsistentFrame`）。きぜつのあとの `KnockedOutNewActive { player }` は、手番でないプレイヤーも選ぶのでプレイヤーを持ちます。
 - にげるためにトラッシュするエネルギーは、同じカードをまとめます。付いているエネルギーは付属物の無い 1 枚なので、5 章の考えでまとめます。
 - にげるためのエネルギーの数は、`CardCatalog::kind` が返す `CardKind::Pokemon { stage, retreat }` から引きます。型 `RetreatCost` は `ptcg-engine` に置き、`ptcg-cards` はそれを使って基本データを読みます（2.6）。M1 では基本エネルギー 1 枚を 1 個と数えます。
 - 1 つの番に 1 回の記録は番の情報（`TurnInfo`）に持ち、`TurnInfo::has_used(OncePerTurn)` で読みます。次の番へ進むときに消えます。番の情報と同じく両者に公開し、観測の `Observation::turn` に出ます（7.2 の「この番にしたこと」）。
