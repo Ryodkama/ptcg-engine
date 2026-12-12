@@ -6,3 +6,17 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+# 色と綴りの候補は使わず、端末の判定などの依存を減らす。
+clap = { version = "4.6.10", default-features = false, features = [
+  "derive",
+  "error-context",
+  "help",
+  "std",
+  "usage",
+] }
+ptcg-cards = { path = "../ptcg-cards" }
+ptcg-engine = { path = "../ptcg-engine" }
+rand_chacha = "0.10.0"

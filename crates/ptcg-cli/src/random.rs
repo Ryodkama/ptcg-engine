@@ -1,0 +1,390 @@
+//! `ptcg-cli random`：選べる行動から無作為に選ぶ対戦を、指定した回数とシードで回す。
+//!
+//! テストでは思いつかない場面の panic と不変条件の違反を見つけるため（docs/design.md 9 章）。
+//! 各対戦のシードは全体のシードと対戦の番号から決まるので、同じ引数なら同じ結果になり、
+//! 失敗した対戦は `--start 番号 --games 1` で 1 つだけ再現できる。
+
+use std::fmt;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
+
+use ptcg_cards::CardDb;
+use ptcg_engine::{
+    AbortReason, GameState, InvariantViolation, NewGameError, Outcome, PlayerId, StepResult,
+};
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::SeedableRng;
+
+use crate::deck::DeckPool;
+use crate::pick::pick;
+
+/// リリースビルドでも不変条件を確かめるか。デバッグビルドでは engine が毎回確かめる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// engine に任せる（デバッグビルドだけ）。
+    Engine,
+    /// `step` のたびに `check_invariants` を呼ぶ。`apply` で打ち切ったかは続く `step` で
+    /// 分かるので、`apply` の結果もそのあとに確かめる。
+    EveryStep,
+}
+
+/// 回し方。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Settings {
+    /// 全体のシード。
+    pub(crate) seed: u64,
+    /// 最初の対戦の番号。
+    pub(crate) start: u64,
+    /// 対戦の数。
+    pub(crate) games: u64,
+    /// 1 対戦の判断の数の上限。超えたら止まらない不具合として打ち切る。
+    pub(crate) max_decisions: u32,
+    /// 不変条件の確かめ方。
+    pub(crate) check: Check,
+}
+
+/// 1 対戦の結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GameRecord {
+    /// 対戦の番号。
+    pub(crate) index: u64,
+    /// どう終わったか。
+    pub(crate) end: GameEnd,
+    /// 終わったときの番の数。準備の途中なら 0。
+    pub(crate) turns: u32,
+    /// 答えた判断の数。
+    pub(crate) decisions: u32,
+}
+
+/// 対戦の終わり方。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GameEnd {
+    /// 勝った。
+    Win(PlayerId),
+    /// 引き分け。
+    Draw,
+    /// ルールの不具合を示す終わり方。
+    Failed(Failure),
+}
+
+/// ルールの不具合を示す終わり方。どれも `random` を失敗で終える。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// engine が打ち切った。
+    Aborted(AbortReason),
+    /// 判断の数が上限に達した。
+    DecisionLimit,
+    /// `--check` で見つけた不変条件の違反。
+    Invariant(Vec<InvariantViolation>),
+    /// panic した。デバッグビルドの不変条件の違反もここに来る。
+    Panic(String),
+    /// 組んだデッキで対戦を始められなかった。
+    NewGame(NewGameError),
+    /// engine が出した選択肢を拒んだ。
+    Rejected(String),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Failure::Aborted(reason) => write!(f, "打ち切り {reason:?}"),
+            Failure::DecisionLimit => write!(f, "判断の数が上限に達した"),
+            Failure::Invariant(violations) => write!(f, "不変条件の違反 {violations:?}"),
+            Failure::Panic(message) => write!(f, "panic {message}"),
+            Failure::NewGame(error) => write!(f, "対戦を始められない {error}"),
+            Failure::Rejected(error) => write!(f, "選択肢を拒まれた {error}"),
+        }
+    }
+}
+
+/// 全体の結果。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Summary {
+    /// プレイヤーごとの勝ちの数。
+    pub(crate) wins: [u64; 2],
+    /// 引き分けの数。
+    pub(crate) draws: u64,
+    /// 失敗した対戦。
+    pub(crate) failures: Vec<GameRecord>,
+    /// 番の数の合計。
+    pub(crate) turns: u64,
+    /// 判断の数の合計。
+    pub(crate) decisions: u64,
+    /// 全対戦の結果から求めた値。OS や版をまたいで結果が同じかを、一目で比べるため。
+    pub(crate) digest: u64,
+}
+
+impl Summary {
+    /// 対戦の数。
+    pub(crate) fn games(&self) -> u64 {
+        let failures = u64::try_from(self.failures.len()).unwrap_or(u64::MAX);
+        self.wins[0]
+            .saturating_add(self.wins[1])
+            .saturating_add(self.draws)
+            .saturating_add(failures)
+    }
+
+    fn add(&mut self, record: GameRecord) {
+        self.turns = self.turns.saturating_add(u64::from(record.turns));
+        self.decisions = self.decisions.saturating_add(u64::from(record.decisions));
+        self.digest = fnv1a(self.digest, &record.digest_bytes());
+        match record.end {
+            GameEnd::Win(PlayerId::P0) => self.wins[0] = self.wins[0].saturating_add(1),
+            GameEnd::Win(PlayerId::P1) => self.wins[1] = self.wins[1].saturating_add(1),
+            GameEnd::Draw => self.draws = self.draws.saturating_add(1),
+            GameEnd::Failed(_) => self.failures.push(record),
+        }
+    }
+}
+
+impl GameRecord {
+    fn digest_bytes(&self) -> [u8; 17] {
+        let end = match self.end {
+            GameEnd::Win(PlayerId::P0) => 0,
+            GameEnd::Win(PlayerId::P1) => 1,
+            GameEnd::Draw => 2,
+            GameEnd::Failed(_) => 3,
+        };
+        let mut bytes = [0; 17];
+        let parts = self
+            .index
+            .to_le_bytes()
+            .into_iter()
+            .chain([end])
+            .chain(self.turns.to_le_bytes())
+            .chain(self.decisions.to_le_bytes());
+        for (byte, part) in bytes.iter_mut().zip(parts) {
+            *byte = part;
+        }
+        bytes
+    }
+}
+
+/// FNV-1a。標準の `Hash` は版で結果が変わりうるので、要約には使わない。
+fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
+    if hash == 0 {
+        hash = 0xcbf2_9ce4_8422_2325;
+    }
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// 乱数の使い道。同じ対戦の番号でも、使い道ごとに別の列にする。
+#[derive(Debug, Clone, Copy)]
+enum Purpose {
+    Game = 0,
+    Decks = 1,
+    Choices = 2,
+}
+
+/// 全体のシードと対戦の番号から、使い道ごとのシードを決める。
+fn derive_seed(seed: u64, index: u64, purpose: Purpose) -> [u8; 32] {
+    let mut bytes = [0; 32];
+    let parts = seed
+        .to_le_bytes()
+        .into_iter()
+        .chain(index.to_le_bytes())
+        .chain([purpose as u8]);
+    for (byte, part) in bytes.iter_mut().zip(parts) {
+        *byte = part;
+    }
+    bytes
+}
+
+/// `settings` のとおりに対戦を回す。
+pub(crate) fn run(db: &Arc<CardDb>, pool: &DeckPool<'_>, settings: Settings) -> Summary {
+    let mut summary = Summary::default();
+    let end = settings.start.saturating_add(settings.games);
+    for index in settings.start..end {
+        summary.add(play(db, pool, settings, index));
+    }
+    summary
+}
+
+/// 1 対戦を回す。panic も結果として返し、どの対戦で起きたかを報告できるようにする。
+fn play(db: &Arc<CardDb>, pool: &DeckPool<'_>, settings: Settings, index: u64) -> GameRecord {
+    let mut progress = Progress::default();
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        play_to_end(db, pool, settings, index, &mut progress)
+    }));
+    let end = result.unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(ToString::to_string))
+            .unwrap_or_default();
+        GameEnd::Failed(Failure::Panic(message))
+    });
+    GameRecord {
+        index,
+        end,
+        turns: progress.turns,
+        decisions: progress.decisions,
+    }
+}
+
+/// panic しても、そこまでの進み具合を報告に残す。
+#[derive(Default)]
+struct Progress {
+    turns: u32,
+    decisions: u32,
+}
+
+fn play_to_end(
+    db: &Arc<CardDb>,
+    pool: &DeckPool<'_>,
+    settings: Settings,
+    index: u64,
+    progress: &mut Progress,
+) -> GameEnd {
+    let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
+    let decks = [pool.build(&mut deck_rng), pool.build(&mut deck_rng)];
+    let catalog: Arc<CardDb> = Arc::clone(db);
+    let game_seed = derive_seed(settings.seed, index, Purpose::Game);
+    let mut state = match GameState::new(catalog, decks, game_seed) {
+        Ok(state) => state,
+        Err(error) => return GameEnd::Failed(Failure::NewGame(error)),
+    };
+    let mut rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Choices));
+    loop {
+        let result = state.step();
+        progress.turns = state.turn().map_or(0, |turn| turn.number());
+        // 打ち切ったあとは状態が途中で止まっていることがあるので確かめない（engine と同じ）。
+        if !matches!(result, StepResult::Finished(Outcome::Aborted(_)))
+            && let Some(failure) = check(&state, settings.check)
+        {
+            return GameEnd::Failed(failure);
+        }
+        let decision = match result {
+            StepResult::Decision(decision) => decision,
+            StepResult::Finished(Outcome::Win(player)) => return GameEnd::Win(player),
+            StepResult::Finished(Outcome::Draw) => return GameEnd::Draw,
+            StepResult::Finished(Outcome::Aborted(reason)) => {
+                return GameEnd::Failed(Failure::Aborted(reason));
+            }
+            // 偶然を外から与えるモードは使っていないので、来たら不具合。
+            StepResult::Chance(node) => {
+                return GameEnd::Failed(Failure::Rejected(format!("偶然の分岐が来た {node:?}")));
+            }
+        };
+        if progress.decisions >= settings.max_decisions {
+            return GameEnd::Failed(Failure::DecisionLimit);
+        }
+        let Some(&choice) = pick(&mut rng, decision.choices()) else {
+            return GameEnd::Failed(Failure::Rejected("選択肢が空".to_owned()));
+        };
+        if let Err(error) = state.apply(choice) {
+            return GameEnd::Failed(Failure::Rejected(error.to_string()));
+        }
+        progress.decisions = progress.decisions.saturating_add(1);
+    }
+}
+
+fn check(state: &GameState, check: Check) -> Option<Failure> {
+    match check {
+        Check::Engine => None,
+        Check::EveryStep => state.check_invariants().err().map(Failure::Invariant),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample;
+
+    fn settings(seed: u64, games: u64) -> Settings {
+        Settings {
+            seed,
+            start: 0,
+            games,
+            max_decisions: 10_000,
+            check: Check::EveryStep,
+        }
+    }
+
+    fn run_sample(settings: Settings) -> Summary {
+        let db = Arc::new(sample::card_db().unwrap());
+        let pool = DeckPool::new(&db).unwrap();
+        run(&db, &pool, settings)
+    }
+
+    /// デバッグビルドでは engine が step と apply のたびに不変条件を確かめ、破れば panic する。
+    #[test]
+    fn hundreds_of_random_games_finish_without_failure() {
+        let summary = run_sample(settings(1, 300));
+        assert_eq!(summary.games(), 300);
+        assert!(summary.failures.is_empty(), "{:?}", summary.failures);
+        assert!(summary.wins[0] > 0 && summary.wins[1] > 0);
+        assert!(summary.turns > 0);
+    }
+
+    #[test]
+    fn same_seed_gives_same_result() {
+        let a = run_sample(settings(42, 30));
+        let b = run_sample(settings(42, 30));
+        assert_eq!(a, b);
+        let c = run_sample(settings(43, 30));
+        assert_ne!(a.digest, c.digest);
+    }
+
+    #[test]
+    fn a_game_can_be_rerun_alone_by_its_index() {
+        let db = Arc::new(sample::card_db().unwrap());
+        let pool = DeckPool::new(&db).unwrap();
+        let all: Vec<GameRecord> = (0..5)
+            .map(|i| play(&db, &pool, settings(9, 5), i))
+            .collect();
+        let alone = run(
+            &db,
+            &pool,
+            Settings {
+                start: 3,
+                games: 1,
+                ..settings(9, 1)
+            },
+        );
+        let mut expected = Summary::default();
+        expected.add(all[3].clone());
+        assert_eq!(alone, expected);
+    }
+
+    #[test]
+    fn decision_limit_is_a_failure() {
+        let summary = run_sample(Settings {
+            max_decisions: 3,
+            ..settings(1, 2)
+        });
+        assert_eq!(summary.failures.len(), 2);
+        assert_eq!(
+            summary.failures[0].end,
+            GameEnd::Failed(Failure::DecisionLimit)
+        );
+    }
+
+    #[test]
+    fn games_counts_every_end() {
+        let mut summary = Summary::default();
+        for (index, end) in [
+            GameEnd::Win(PlayerId::P0),
+            GameEnd::Win(PlayerId::P1),
+            GameEnd::Draw,
+            GameEnd::Failed(Failure::DecisionLimit),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            summary.add(GameRecord {
+                index: index as u64,
+                end,
+                turns: 10,
+                decisions: 20,
+            });
+        }
+        assert_eq!(summary.games(), 4);
+        assert_eq!((summary.wins, summary.draws), ([1, 1], 1));
+        assert_eq!((summary.turns, summary.decisions), (40, 80));
+    }
+}
