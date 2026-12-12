@@ -88,7 +88,10 @@ impl CardDb {
 impl CardCatalog for CardDb {
     fn kind(&self, id: CardId) -> Option<CardKind> {
         Some(match self.get(id)? {
-            CardData::Pokemon(p) => CardKind::Pokemon { stage: p.stage },
+            CardData::Pokemon(p) => CardKind::Pokemon {
+                stage: p.stage,
+                retreat: p.retreat,
+            },
             CardData::BasicEnergy(e) => CardKind::BasicEnergy {
                 energy_type: e.energy_type,
             },
@@ -211,9 +214,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use ptcg_engine::EnergyType;
+    use ptcg_engine::{EnergyType, RetreatCost};
 
-    use crate::data::{Attack, Damage, RetreatCost, Weakness, WeaknessModifier};
+    use crate::data::{Attack, Damage, Weakness, WeaknessModifier};
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
@@ -298,13 +301,15 @@ mod tests {
         assert_eq!(
             db.kind(CardId(10)),
             Some(CardKind::Pokemon {
-                stage: Stage::Basic
+                stage: Stage::Basic,
+                retreat: RetreatCost(1),
             })
         );
         assert_eq!(
             db.kind(CardId(20)),
             Some(CardKind::Pokemon {
-                stage: Stage::Stage1
+                stage: Stage::Stage1,
+                retreat: RetreatCost(2),
             })
         );
         assert_eq!(

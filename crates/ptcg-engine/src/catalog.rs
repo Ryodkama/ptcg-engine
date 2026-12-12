@@ -26,6 +26,8 @@ pub enum CardKind {
     Pokemon {
         /// 進化段階。
         stage: Stage,
+        /// にげるためのエネルギーの数。
+        retreat: RetreatCost,
     },
     /// 基本エネルギー。
     BasicEnergy {
@@ -39,8 +41,17 @@ impl CardKind {
     #[must_use]
     pub fn is_basic_pokemon(self) -> bool {
         match self {
-            CardKind::Pokemon { stage } => stage == Stage::Basic,
+            CardKind::Pokemon { stage, .. } => stage == Stage::Basic,
             CardKind::BasicEnergy { .. } => false,
+        }
+    }
+
+    /// 基本エネルギーか。
+    #[must_use]
+    pub fn is_basic_energy(self) -> bool {
+        match self {
+            CardKind::BasicEnergy { .. } => true,
+            CardKind::Pokemon { .. } => false,
         }
     }
 }
@@ -85,6 +96,11 @@ pub enum EnergyType {
     Colorless,
 }
 
+/// にげるためのエネルギーの数（カードの表記の【無】の数）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RetreatCost(pub u8);
+
 /// 最大 HP。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -109,6 +125,19 @@ impl Catalog {
     /// `id` がたねポケモンか。知らない ID は、たねポケモンとして扱わない。
     pub(crate) fn is_basic_pokemon(&self, id: CardId) -> bool {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon)
+    }
+
+    /// `id` が基本エネルギーか。知らない ID は、基本エネルギーとして扱わない。
+    pub(crate) fn is_basic_energy(&self, id: CardId) -> bool {
+        self.kind(id).is_some_and(CardKind::is_basic_energy)
+    }
+
+    /// `id` のポケモンの、にげるためのエネルギーの数。ポケモンでなければ `None`。
+    pub(crate) fn retreat_cost(&self, id: CardId) -> Option<RetreatCost> {
+        match self.kind(id)? {
+            CardKind::Pokemon { retreat, .. } => Some(retreat),
+            CardKind::BasicEnergy { .. } => None,
+        }
     }
 }
 
@@ -136,14 +165,16 @@ pub(crate) mod testing {
     use super::*;
     use crate::state::GameState;
 
-    /// 架空のたねポケモン。
+    /// 架空のたねポケモン。にげるためのエネルギーは 1 個。
     pub(crate) const BASIC: CardId = CardId(1);
-    /// 架空の別のたねポケモン。
+    /// 架空の別のたねポケモン。にげるためのエネルギーは 0 個。
     pub(crate) const OTHER_BASIC: CardId = CardId(2);
-    /// 架空の 1 進化ポケモン。
+    /// 架空の 1 進化ポケモン。にげるためのエネルギーは 2 個。
     pub(crate) const STAGE1: CardId = CardId(3);
-    /// 架空の基本エネルギー。
+    /// 架空の基本エネルギー（炎）。
     pub(crate) const ENERGY: CardId = CardId(4);
+    /// 架空の別の基本エネルギー（水）。
+    pub(crate) const OTHER_ENERGY: CardId = CardId(5);
 
     /// 決めた ID だけを知っている定義。
     struct Listed(BTreeMap<CardId, CardKind>);
@@ -154,26 +185,25 @@ pub(crate) mod testing {
         }
     }
 
-    /// [`BASIC`]、[`OTHER_BASIC`]、[`STAGE1`]、[`ENERGY`] を知っている定義。
+    fn pokemon(stage: Stage, retreat: u8) -> CardKind {
+        CardKind::Pokemon {
+            stage,
+            retreat: RetreatCost(retreat),
+        }
+    }
+
+    fn energy(energy_type: EnergyType) -> CardKind {
+        CardKind::BasicEnergy { energy_type }
+    }
+
+    /// [`BASIC`]、[`OTHER_BASIC`]、[`STAGE1`]、[`ENERGY`]、[`OTHER_ENERGY`] を知っている定義。
     pub(crate) fn sample() -> Arc<dyn CardCatalog> {
-        let basic = CardKind::Pokemon {
-            stage: Stage::Basic,
-        };
         Arc::new(Listed(BTreeMap::from([
-            (BASIC, basic),
-            (OTHER_BASIC, basic),
-            (
-                STAGE1,
-                CardKind::Pokemon {
-                    stage: Stage::Stage1,
-                },
-            ),
-            (
-                ENERGY,
-                CardKind::BasicEnergy {
-                    energy_type: EnergyType::Fire,
-                },
-            ),
+            (BASIC, pokemon(Stage::Basic, 1)),
+            (OTHER_BASIC, pokemon(Stage::Basic, 0)),
+            (STAGE1, pokemon(Stage::Stage1, 2)),
+            (ENERGY, energy(EnergyType::Fire)),
+            (OTHER_ENERGY, energy(EnergyType::Water)),
         ])))
     }
 
@@ -182,9 +212,7 @@ pub(crate) mod testing {
 
     impl CardCatalog for AllBasic {
         fn kind(&self, _id: CardId) -> Option<CardKind> {
-            Some(CardKind::Pokemon {
-                stage: Stage::Basic,
-            })
+            Some(pokemon(Stage::Basic, 1))
         }
     }
 
@@ -216,5 +244,17 @@ mod tests {
         assert!(!catalog.is_basic_pokemon(STAGE1));
         assert!(!catalog.is_basic_pokemon(ENERGY));
         assert!(!catalog.is_basic_pokemon(CardId(999)));
+    }
+
+    #[test]
+    fn retreat_cost_is_read_only_for_pokemon() {
+        let catalog = Catalog::new(sample());
+        assert_eq!(catalog.retreat_cost(STAGE1), Some(RetreatCost(2)));
+        assert_eq!(catalog.retreat_cost(OTHER_BASIC), Some(RetreatCost(0)));
+        assert_eq!(catalog.retreat_cost(ENERGY), None);
+        assert_eq!(catalog.retreat_cost(CardId(999)), None);
+        assert!(catalog.is_basic_energy(ENERGY));
+        assert!(!catalog.is_basic_energy(BASIC));
+        assert!(!catalog.is_basic_energy(CardId(999)));
     }
 }

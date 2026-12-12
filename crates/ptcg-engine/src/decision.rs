@@ -156,6 +156,15 @@ impl Picks {
         })
     }
 
+    /// まだ何も選んでいない、ちょうど `count` 個を選ぶ判断。
+    pub(crate) const fn exactly(count: u8) -> Self {
+        Self {
+            picked: 0,
+            min: count,
+            max: count,
+        }
+    }
+
     /// まだ何も選んでいない、0 以上 `max` 以下を選ぶ判断。
     pub(crate) const fn up_to(max: u8) -> Self {
         Self {

@@ -3,7 +3,7 @@
 //! ここの型はファイルに書かれたとおりの値で、ID の重複や進化元の解決は確かめていない。
 //! 確かめるのは [`crate::CardDb::new`]。
 
-use ptcg_engine::{CardId, EnergyType, Hp, Stage};
+use ptcg_engine::{CardId, EnergyType, Hp, RetreatCost, Stage};
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
@@ -85,11 +85,6 @@ pub struct BasicEnergy {
     #[serde(rename = "type")]
     pub energy_type: EnergyType,
 }
-
-/// にげるためのエネルギーの数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RetreatCost(pub u8);
 
 /// 弱点。カードの表記は `×2` か `＋20`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

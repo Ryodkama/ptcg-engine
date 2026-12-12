@@ -4,7 +4,6 @@
 //! サイドを置き、相手の引き直しの回数ぶん追加で引き、表にする。
 //! 番の進行は持たず、最後に先攻の最初の番を始める。
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -18,7 +17,7 @@ use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
-use crate::zones::{Location, Zone};
+use crate::zones::{FieldPokemon, Location, Zone};
 
 /// 最初に引く手札の枚数。
 const HAND_SIZE: usize = 7;
@@ -189,11 +188,10 @@ impl SetupFrame {
             }
             SetupFrame::Reveal { first } => {
                 for player in turn_order(first) {
-                    let zones = state.zones(player);
-                    let field: Vec<CardIdx> = zones
-                        .active()
-                        .into_iter()
-                        .chain(zones.bench().iter().copied())
+                    let field: Vec<CardIdx> = state
+                        .zones(player)
+                        .field()
+                        .map(FieldPokemon::card)
                         .collect();
                     for card in field {
                         state.turn_face_up(card)?;
@@ -402,22 +400,11 @@ fn is_basic(state: &GameState, card: CardIdx) -> bool {
         .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()))
 }
 
-/// 手札のたねポケモンの選択肢。同じカード ID のものは、`CardIdx` の最も小さい 1 枚にまとめる
-/// （docs/design-decisions.md 5 章）。並びは手札の順。
+/// 手札のたねポケモンの選択肢。同じカードはまとめる（docs/design-decisions.md 5 章）。
 fn basic_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
-    let hand = state.zones(player).hand();
-    let mut smallest: BTreeMap<CardId, CardIdx> = BTreeMap::new();
-    for &card in hand {
-        if let Some(instance) = state.card(card)
-            && is_basic(state, card)
-        {
-            let entry = smallest.entry(instance.id()).or_insert(card);
-            *entry = (*entry).min(card);
-        }
-    }
-    hand.iter()
-        .copied()
-        .filter(|card| smallest.values().any(|kept| kept == card))
+    state
+        .distinct_cards(state.zones(player).hand(), CardKind::is_basic_pokemon)
+        .into_iter()
         .map(Choice::Card)
         .collect()
 }
@@ -431,10 +418,7 @@ fn bench_setup(state: &GameState, player: PlayerId) -> SetupFrame {
 }
 
 fn bench_room(state: &GameState, player: PlayerId) -> u8 {
-    let zones = state.zones(player);
-    let room = usize::from(zones.bench_capacity()).saturating_sub(zones.bench().len());
-    // ベンチの枠は u8 なので、空きも u8 に収まる。
-    u8::try_from(room).unwrap_or(u8::MAX)
+    state.zones(player).bench_room()
 }
 
 /// 追加で引ける枚数の最大。山札の枚数を超えては引けない。

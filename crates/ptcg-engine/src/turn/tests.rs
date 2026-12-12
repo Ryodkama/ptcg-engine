@@ -75,7 +75,12 @@ fn first_players_first_turn_starts_with_a_draw() {
     let pending = decision(&mut state);
     assert_eq!(pending.player(), P0);
     assert_eq!(pending.kind(), DecisionKind::MainAction);
-    assert_eq!(pending.choices(), [Choice::EndTurn]);
+    // 引いたたねポケモンを、ベンチに出せる。
+    let drawn = state.zones(P0).hand()[0];
+    assert_eq!(
+        pending.choices(),
+        [Choice::PlayBasic { card: drawn }, Choice::EndTurn]
+    );
     assert_eq!((hand_len(&state, P0), hand_len(&state, P1)), (1, 0));
     assert_eq!(state.zones(P0).deck().len(), 2);
 
@@ -147,7 +152,7 @@ fn empty_deck_loses_only_when_its_owner_must_draw() {
 fn deck_out_together_with_the_opponents_empty_field_is_a_draw() {
     // 上級ガイド p.13：勝ちの条件と負けの条件が 1 つずつなので引き分け。
     let mut state = in_turn([2, 5], P0);
-    let active = state.zones(P1).active().unwrap();
+    let active = state.zones(P1).active().unwrap().card();
     state
         .move_card(
             active,
@@ -237,7 +242,7 @@ fn restoring_inconsistent_turn_information_fails() {
     let mut state = new_game(0);
     decision(&mut state);
     let mut value = serde_json::to_value(&state).unwrap();
-    value["turn"] = serde_json::json!({ "number": 1, "first": "P0" });
+    value["turn"] = serde_json::to_value(TurnInfo::first_turn(P0)).unwrap();
     let error = restore(value).unwrap_err();
     assert!(error.to_string().contains("TurnDuringSetup"), "{error}");
 }
@@ -261,7 +266,7 @@ fn turn_number_overflow_aborts_instead_of_repeating_the_turn() {
     let mut state = GameState::with_decks(sample(), decks, [0; 32]).unwrap();
     state.set_turn(TurnInfo {
         number: NonZeroU32::MAX,
-        first: P0,
+        ..TurnInfo::first_turn(P0)
     });
     state.push_frame(Frame::Turn(TurnFrame::End));
     assert_eq!(

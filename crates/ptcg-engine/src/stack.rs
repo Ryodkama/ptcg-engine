@@ -236,7 +236,7 @@ mod tests {
     use crate::decision::{DecisionKind, Picks};
     use crate::ids::{CardId, CardIdx, PlayerId};
     use crate::state::ZoneError;
-    use crate::zones::{Location, Zone};
+    use crate::zones::{FieldPokemon, Location, Zone};
 
     /// 仕組みを確かめるためだけのフレーム。ルールとは関係しない。
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,7 +326,12 @@ mod tests {
     }
 
     fn bench(state: &GameState) -> Vec<CardIdx> {
-        state.zones(PlayerId::P0).bench().to_vec()
+        state
+            .zones(PlayerId::P0)
+            .bench()
+            .iter()
+            .map(FieldPokemon::card)
+            .collect()
     }
 
     fn decision(state: &mut GameState) -> PendingDecision {
