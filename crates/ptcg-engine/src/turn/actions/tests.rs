@@ -9,6 +9,8 @@ use crate::decision::{
 use crate::ids::{CardId, CardIdx};
 use crate::zones::FieldPokemon;
 
+mod evolve;
+
 const P0: PlayerId = PlayerId::P0;
 const P1: PlayerId = PlayerId::P1;
 
