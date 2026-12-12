@@ -107,7 +107,21 @@ impl GameState {
     /// 判断待ちか、対戦の終わりまで進める。
     ///
     /// 判断待ちのときに呼んでも、状態を変えずに同じ判断を返す。
+    ///
+    /// # Panics
+    ///
+    /// デバッグビルドでだけ、進めたあとの状態が不変条件を破っていれば panic する
+    /// （[`GameState::check_invariants`]、docs/design-decisions.md 2.12）。ルールの処理の不具合。
     pub fn step(&mut self) -> StepResult {
+        #[cfg(debug_assertions)]
+        let before = self.baseline();
+        let result = self.step_unchecked();
+        #[cfg(debug_assertions)]
+        self.assert_invariants(&before);
+        result
+    }
+
+    fn step_unchecked(&mut self) -> StepResult {
         loop {
             match &self.stack().progress {
                 Progress::Waiting(frame) => {
@@ -143,7 +157,21 @@ impl GameState {
     /// - `choice` が判断の選択肢に無い：[`ChoiceError::NotOffered`]
     ///
     /// どちらのときも、状態は変えない。
+    ///
+    /// # Panics
+    ///
+    /// デバッグビルドでだけ、選択を受け付けたあとの状態が不変条件を破っていれば panic する
+    /// （[`GameState::step`] と同じ）。
     pub fn apply(&mut self, choice: Choice) -> Result<(), ChoiceError> {
+        #[cfg(debug_assertions)]
+        let before = self.baseline();
+        self.apply_unchecked(choice)?;
+        #[cfg(debug_assertions)]
+        self.assert_invariants(&before);
+        Ok(())
+    }
+
+    fn apply_unchecked(&mut self, choice: Choice) -> Result<(), ChoiceError> {
         // 取り出してから確かめ、拒むときは元に戻す。
         let frame = match mem::replace(&mut self.stack_mut().progress, Progress::Running) {
             Progress::Waiting(frame) => frame,
@@ -174,6 +202,20 @@ impl GameState {
             Progress::Waiting(frame) => frame.decision(self),
             Progress::Running | Progress::Finished(_) => None,
         }
+    }
+
+    /// ルールの処理の不具合で対戦を打ち切ったか。
+    #[cfg(debug_assertions)]
+    pub(crate) fn is_aborted(&self) -> bool {
+        matches!(
+            self.stack().progress,
+            Progress::Finished(Outcome::Aborted(_))
+        )
+    }
+
+    /// 判断待ちか。
+    pub(crate) fn is_waiting(&self) -> bool {
+        matches!(self.stack().progress, Progress::Waiting(_))
     }
 
     /// 準備の途中か。準備のフレームが、判断待ちかスタックにある。
@@ -261,6 +303,12 @@ mod tests {
         Finish(Outcome),
         /// アリーナに無いカードを動かそうとする（ルールの処理の不具合を模す）。
         MoveMissingCard,
+        /// プレイヤー 0 の手札のカードを、相手の手札へ動かす（不変条件を破る不具合を模す）。
+        MisplaceHandCard,
+        /// 手札のカードを 1 枚選ばせ、相手の手札へ動かす（答えで不変条件を破る不具合を模す）。
+        PickToOpponentHand { player: PlayerId },
+        /// アリーナにカードを足す（カードの総数を変える不具合を模す）。
+        AddCard,
     }
 
     impl TestFrame {
@@ -272,7 +320,15 @@ mod tests {
                     let choices = picks.choices(remaining)?;
                     PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
                 }
-                TestFrame::Finish(_) | TestFrame::MoveMissingCard => None,
+                TestFrame::PickToOpponentHand { player } => {
+                    let hand = state.zones(player).hand();
+                    let choices = hand.iter().map(|&card| Choice::Card(card)).collect();
+                    PendingDecision::new(player, DecisionKind::SetupBench, choices, Picks::ONE)
+                }
+                TestFrame::Finish(_)
+                | TestFrame::MoveMissingCard
+                | TestFrame::MisplaceHandCard
+                | TestFrame::AddCard => None,
             }
         }
 
@@ -287,6 +343,16 @@ mod tests {
                     state.move_card(CardIdx(999), hand, bench)?;
                     Ok(Progress::Running)
                 }
+                TestFrame::MisplaceHandCard => {
+                    let card = state.zones(PlayerId::P0).hand()[0];
+                    move_to_opponent_hand(state, PlayerId::P0, card)?;
+                    Ok(Progress::Running)
+                }
+                TestFrame::PickToOpponentHand { .. } => Ok(Progress::Running),
+                TestFrame::AddCard => {
+                    state.add_card_to_deck(CardId(1), PlayerId::P0);
+                    Ok(Progress::Running)
+                }
             }
         }
 
@@ -295,6 +361,12 @@ mod tests {
             state: &mut GameState,
             choice: Choice,
         ) -> Result<(), InternalError> {
+            if let TestFrame::PickToOpponentHand { player } = self {
+                let Choice::Card(card) = choice else {
+                    panic!("出していない選択 {choice:?}");
+                };
+                return move_to_opponent_hand(state, player, card);
+            }
             let TestFrame::PickToBench { player, picks } = self else {
                 panic!("判断を出さないフレームに答えた");
             };
@@ -315,6 +387,21 @@ mod tests {
             }));
             Ok(())
         }
+    }
+
+    /// `player` の手札の `card` を、相手の手札へ動かす。カードは持ち主の領域にしか置かないので、
+    /// ルールの処理の不具合。
+    fn move_to_opponent_hand(
+        state: &mut GameState,
+        player: PlayerId,
+        card: CardIdx,
+    ) -> Result<(), InternalError> {
+        state.move_card(
+            card,
+            Location::new(player, Zone::Hand),
+            Location::new(player.opponent(), Zone::Hand),
+        )?;
+        Ok(())
     }
 
     /// プレイヤー 0 の手札に 3 枚、山札に 2 枚あり、手札からベンチに `min..=max` 枚出したあと、
@@ -692,5 +779,66 @@ mod tests {
                 InternalError::Zone(ZoneError::LocationFull(bench))
             )))
         );
+    }
+
+    /// `frame` を積んで、プレイヤー 0 の勝ちで終わる状態。手札は [`waiting_state`] と同じ 3 枚。
+    fn state_running(frame: TestFrame) -> GameState {
+        let mut state = waiting_state(0, 0);
+        state.stack_mut().frames.pop();
+        state.push_frame(Frame::Test(frame));
+        state
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "状態の不変条件の違反：[WrongOwner")]
+    fn step_that_breaks_an_invariant_panics_in_debug_builds() {
+        let mut state = state_running(TestFrame::MisplaceHandCard);
+        state.step();
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "状態の不変条件の違反：[WrongOwner")]
+    fn apply_that_breaks_an_invariant_panics_in_debug_builds() {
+        let mut state = state_running(TestFrame::PickToOpponentHand {
+            player: PlayerId::P0,
+        });
+        let card = decision(&mut state).choices()[0];
+        let _ = state.apply(card);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "カードの総数か、カードの ID・持ち主が変わった：10 枚から 11 枚")]
+    fn step_that_changes_the_number_of_cards_panics_in_debug_builds() {
+        let mut state = state_running(TestFrame::AddCard);
+        state.step();
+    }
+
+    #[test]
+    fn a_state_broken_before_step_is_not_blamed_on_step() {
+        // 壊したのは step の外なので、step は進める。復元は壊れた状態を拒むので、
+        // こうした状態はクレートの中でしか作れない。
+        let mut state = state_running(TestFrame::Finish(Outcome::Win(PlayerId::P1)));
+        let card = hand(&state)[0];
+        move_to_opponent_hand(&mut state, PlayerId::P0, card).unwrap();
+        assert!(state.check_invariants().is_err());
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Win(PlayerId::P1))
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_builds_do_not_check_invariants_after_step() {
+        // 大量の対戦の速さのため、リリースビルドでは確かめない。
+        let mut state = state_running(TestFrame::MisplaceHandCard);
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Win(PlayerId::P0))
+        );
+        assert!(state.check_invariants().is_err());
     }
 }

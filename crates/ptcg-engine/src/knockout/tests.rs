@@ -574,3 +574,20 @@ fn evolving_with_hp_left_goes_on_without_knocking_out() {
     assert_eq!(waiting(&mut state), (P0, DecisionKind::MainAction));
     assert_eq!(state.zones(P0).active().unwrap().card(), evolution);
 }
+
+#[test]
+fn a_knocked_out_pokemon_left_in_play_while_waiting_is_detected() {
+    // p.12 の 1.：残り HP がなくなったポケモンは、次の判断より前にきぜつの処理をする。
+    let mut state = start(Board::default());
+    let benched = state.zones(P1).bench()[0].card();
+    knock_out_in_advance(&mut state, benched);
+    assert_eq!(
+        state.check_invariants(),
+        Err(vec![InvariantViolation::KnockedOutInPlay {
+            pokemon: benched
+        }])
+    );
+    // 判断待ちでなければ、きぜつの処理の前なので違反ではない。
+    state.apply(Choice::EndTurn).unwrap();
+    assert_eq!(state.check_invariants(), Ok(()));
+}

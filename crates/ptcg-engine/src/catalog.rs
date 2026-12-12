@@ -59,6 +59,15 @@ impl CardKind {
         }
     }
 
+    /// ポケモンか。
+    #[must_use]
+    pub(crate) fn is_pokemon(self) -> bool {
+        match self {
+            CardKind::Pokemon { .. } => true,
+            CardKind::BasicEnergy { .. } => false,
+        }
+    }
+
     /// 基本エネルギーか。
     #[must_use]
     pub fn is_basic_energy(self) -> bool {
