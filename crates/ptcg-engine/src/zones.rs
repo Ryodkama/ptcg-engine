@@ -255,13 +255,6 @@ impl PlayerZones {
     }
 
     /// `zone` から `card` を取り除く。無ければ `false` を返し、何も変えない。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "GameState の移動の操作から使い、その操作は今はテストからだけ使う"
-        )
-    )]
     pub(crate) fn remove(&mut self, zone: Zone, card: CardIdx) -> bool {
         if zone == Zone::Active {
             if self.active == Some(card) {
@@ -313,25 +306,11 @@ impl PlayerZones {
     }
 
     /// 山札を切り混ぜるための、並びを書き換えられる山札。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "山札を切るルール（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn deck_mut(&mut self) -> &mut [CardIdx] {
         &mut self.deck
     }
 
     /// 山札の上のカードを取り除いて返す。山札が無ければ `None`。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "GameState の移動の操作から使い、その操作は今はテストからだけ使う"
-        )
-    )]
     pub(crate) fn pop_deck_top(&mut self) -> Option<CardIdx> {
         self.deck.pop()
     }
@@ -341,7 +320,7 @@ impl PlayerZones {
         not(test),
         expect(
             dead_code,
-            reason = "GameState の移動の操作から使い、その操作は今はテストからだけ使う"
+            reason = "ベンチの枠を変えるスタジアム（M2 以降）ができるまでは、テストからだけ使う"
         )
     )]
     pub(crate) fn set_bench_capacity(&mut self, capacity: u8) {

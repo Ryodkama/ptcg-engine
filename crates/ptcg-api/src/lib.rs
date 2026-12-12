@@ -6,6 +6,7 @@
 
 pub use ptcg_engine::{
     AbortReason, AttackIndex, CardId, CardIdx, CardView, ChanceKind, ChanceNode, ChanceOutcome,
-    Choice, ChoiceError, DecisionKind, HiddenZone, NewActiveReason, Observation, Outcome,
-    PendingDecision, Picks, PlayerId, PlayerView, PokemonView, StepResult,
+    Choice, ChoiceError, DecisionKind, HiddenZone, InternalError, Location, NewActiveReason,
+    Observation, Outcome, PendingDecision, Picks, PlayerId, PlayerView, PokemonView, StepResult,
+    Zone, ZoneError,
 };

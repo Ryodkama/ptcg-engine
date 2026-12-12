@@ -3,7 +3,7 @@
 //! ここの型はファイルに書かれたとおりの値で、ID の重複や進化元の解決は確かめていない。
 //! 確かめるのは [`crate::CardDb::new`]。
 
-use ptcg_engine::CardId;
+use ptcg_engine::{CardId, EnergyType, Hp, Stage};
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
@@ -85,51 +85,6 @@ pub struct BasicEnergy {
     #[serde(rename = "type")]
     pub energy_type: EnergyType,
 }
-
-/// 進化段階。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    /// たね
-    Basic,
-    /// 1 進化
-    Stage1,
-    /// 2 進化
-    Stage2,
-}
-
-/// ポケモンとエネルギーのタイプ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EnergyType {
-    /// 草
-    Grass,
-    /// 炎
-    Fire,
-    /// 水
-    Water,
-    /// 雷
-    Lightning,
-    /// 超
-    Psychic,
-    /// 闘
-    Fighting,
-    /// 悪
-    Darkness,
-    /// 鋼
-    Metal,
-    /// ドラゴン
-    Dragon,
-    /// フェアリー
-    Fairy,
-    /// 無色
-    Colorless,
-}
-
-/// 最大 HP。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Hp(pub u16);
 
 /// にげるためのエネルギーの数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

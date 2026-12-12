@@ -9,13 +9,24 @@ use std::mem;
 
 use serde::{Deserialize, Serialize};
 
-use crate::decision::{AbortReason, Choice, ChoiceError, Outcome, PendingDecision, StepResult};
+use crate::decision::{
+    AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
+};
+use crate::ids::PlayerId;
+use crate::setup::SetupFrame;
 use crate::state::GameState;
 
 /// 処理のスタックの 1 段。上の段から順に処理する。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Frame {
-    /// 仕組みを確かめるためのフレーム。ルールのフレーム（#15 以降）ができるまでは、これだけ。
+    /// 対戦の準備。
+    Setup(SetupFrame),
+    /// 番の進行の入口。準備の最後に積む。`player` が最初の番を行う（先攻）。
+    TurnStart {
+        /// 番を行うプレイヤー。
+        player: PlayerId,
+    },
+    /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
     #[cfg(test)]
     Test(tests::TestFrame),
 }
@@ -25,46 +36,33 @@ impl Frame {
     ///
     /// 判断は保存せず、`step` と `apply` のたびにここで作り直す。選択肢の一覧と `apply` の検証が
     /// いつも同じ盤面から作られ、復元した状態でも盤面と食い違わない。
-    #[cfg_attr(
-        not(test),
-        expect(
-            unused_variables,
-            reason = "ルールのフレーム（#15 以降）ができるまでは、フレームが無い"
-        )
-    )]
     fn decision(&self, state: &GameState) -> Option<PendingDecision> {
-        // 参照のままでは、変種の無い本番の Frame を網羅できない。
-        match *self {
+        match self {
+            Frame::Setup(frame) => frame.decision(state),
+            Frame::TurnStart { .. } => None,
             #[cfg(test)]
-            Frame::Test(ref frame) => frame.decision(state),
+            Frame::Test(frame) => frame.decision(state),
         }
     }
 
     /// 判断を出さないときに、このフレームを処理して次の進み具合を返す。
-    #[cfg_attr(
-        not(test),
-        expect(
-            unused_variables,
-            reason = "ルールのフレーム（#15 以降）ができるまでは、フレームが無い"
-        )
-    )]
-    fn run(self, state: &mut GameState) -> Progress {
+    fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self {
+            Frame::Setup(frame) => frame.run(state),
+            // 番の進行は #16 で作る。
+            Frame::TurnStart { .. } => Ok(Progress::Finished(Outcome::Aborted(
+                AbortReason::Unimplemented,
+            ))),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
         }
     }
 
     /// このフレームが出した判断に、検証済みの `choice` で答える。
-    #[cfg_attr(
-        not(test),
-        expect(
-            unused_variables,
-            reason = "ルールのフレーム（#15 以降）ができるまでは、フレームが無い"
-        )
-    )]
-    fn answer(self, state: &mut GameState, choice: Choice) {
+    fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
         match self {
+            Frame::Setup(frame) => frame.answer(state, choice),
+            Frame::TurnStart { .. } => Err(InternalError::UnexpectedChoice(choice)),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),
         }
@@ -126,8 +124,7 @@ impl GameState {
                 self.stack_mut().progress = Progress::Waiting(frame);
                 return StepResult::Decision(decision);
             }
-            let progress = frame.run(self);
-            self.stack_mut().progress = progress;
+            self.stack_mut().progress = frame.run(self).unwrap_or_else(abort_internal);
         }
     }
 
@@ -157,7 +154,10 @@ impl GameState {
             self.stack_mut().progress = Progress::Waiting(frame);
             return Err(error);
         }
-        frame.answer(self, choice);
+        // 選択は正しかったので、続きで食い違いが見つかっても選択のエラーにはせず、対戦を打ち切る。
+        if let Err(error) = frame.answer(self, choice) {
+            self.stack_mut().progress = abort_internal(error);
+        }
         Ok(())
     }
 
@@ -200,23 +200,30 @@ impl GameState {
     }
 
     /// スタックの上にフレームを積む。次の `step` で、最後に積んだものから処理する。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "フレームを積むルール（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn push_frame(&mut self, frame: Frame) {
         self.stack_mut().frames.push(frame);
     }
+
+    /// `frames` を、先頭のものから順に処理されるように積む。
+    pub(crate) fn push_frames(&mut self, frames: impl DoubleEndedIterator<Item = Frame>) {
+        for frame in frames.rev() {
+            self.push_frame(frame);
+        }
+    }
+}
+
+/// ルールの処理の中の食い違いで、対戦を打ち切る。
+fn abort_internal(error: InternalError) -> Progress {
+    Progress::Finished(Outcome::Aborted(AbortReason::Internal(error)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::testing::{all_basic, restore, restore_json};
     use crate::decision::{DecisionKind, Picks};
-    use crate::ids::{CardId, CardIdx, PlayerId};
+    use crate::ids::{CardId, CardIdx};
+    use crate::state::ZoneError;
     use crate::zones::{Location, Zone};
 
     /// 仕組みを確かめるためだけのフレーム。ルールとは関係しない。
@@ -226,6 +233,8 @@ mod tests {
         PickToBench { player: PlayerId, picks: Picks },
         /// 対戦を終える。
         Finish(Outcome),
+        /// アリーナに無いカードを動かそうとする（ルールの処理の不具合を模す）。
+        MoveMissingCard,
     }
 
     impl TestFrame {
@@ -237,39 +246,48 @@ mod tests {
                     let choices = picks.choices(remaining)?;
                     PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
                 }
-                TestFrame::Finish(_) => None,
+                TestFrame::Finish(_) | TestFrame::MoveMissingCard => None,
             }
         }
 
-        pub(super) fn run(self, _state: &mut GameState) -> Progress {
+        pub(super) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
             match self {
                 // 判断が自動で終わった。
-                TestFrame::PickToBench { .. } => Progress::Running,
-                TestFrame::Finish(outcome) => Progress::Finished(outcome),
+                TestFrame::PickToBench { .. } => Ok(Progress::Running),
+                TestFrame::Finish(outcome) => Ok(Progress::Finished(outcome)),
+                TestFrame::MoveMissingCard => {
+                    let hand = Location::new(PlayerId::P0, Zone::Hand);
+                    let bench = Location::new(PlayerId::P0, Zone::Bench);
+                    state.move_card(CardIdx(999), hand, bench)?;
+                    Ok(Progress::Running)
+                }
             }
         }
 
-        pub(super) fn answer(self, state: &mut GameState, choice: Choice) {
+        pub(super) fn answer(
+            self,
+            state: &mut GameState,
+            choice: Choice,
+        ) -> Result<(), InternalError> {
             let TestFrame::PickToBench { player, picks } = self else {
                 panic!("判断を出さないフレームに答えた");
             };
             if choice == Choice::Done {
-                return;
+                return Ok(());
             }
             let Choice::Card(card) = choice else {
                 panic!("出していない選択 {choice:?}");
             };
-            state
-                .move_card(
-                    card,
-                    Location::new(player, Zone::Hand),
-                    Location::new(player, Zone::Bench),
-                )
-                .unwrap();
+            state.move_card(
+                card,
+                Location::new(player, Zone::Hand),
+                Location::new(player, Zone::Bench),
+            )?;
             state.push_frame(Frame::Test(TestFrame::PickToBench {
                 player,
                 picks: picks.after_pick(),
             }));
+            Ok(())
         }
     }
 
@@ -277,7 +295,7 @@ mod tests {
     /// プレイヤー 0 の勝ちで終わる状態。
     fn waiting_state(min: u8, max: u8) -> GameState {
         let deck: Vec<CardId> = (1..=5).map(CardId).collect();
-        let mut state = GameState::new([deck.clone(), deck], [0; 32]).unwrap();
+        let mut state = GameState::with_decks(all_basic(), [deck.clone(), deck], [0; 32]).unwrap();
         for _ in 0..3 {
             state
                 .move_deck_top(PlayerId::P0, Location::new(PlayerId::P0, Zone::Hand))
@@ -332,7 +350,8 @@ mod tests {
 
     #[test]
     fn empty_stack_aborts_the_game() {
-        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
+        let mut state =
+            GameState::with_decks(all_basic(), [Vec::new(), Vec::new()], [0; 32]).unwrap();
         assert_eq!(
             state.step(),
             StepResult::Finished(Outcome::Aborted(AbortReason::NoFrame))
@@ -538,7 +557,7 @@ mod tests {
         let mut state = waiting_state(0, 2);
         decision(&mut state);
         let json = serde_json::to_string(&state).unwrap();
-        let mut restored: GameState = serde_json::from_str(&json).unwrap();
+        let mut restored = restore_json(&json).unwrap();
         assert_eq!(restored, state);
 
         let card = hand(&state)[0];
@@ -572,7 +591,7 @@ mod tests {
         // 判断は保存せず盤面から作り直すので、盤面だけを書き換えても食い違わない。
         let mut value = serde_json::to_value(&state).unwrap();
         discard_in_json(&mut value, b);
-        let mut restored: GameState = serde_json::from_value(value).unwrap();
+        let mut restored = restore(value).unwrap();
         assert_eq!(
             decision(&mut restored).choices(),
             [Choice::Card(a), Choice::Card(c), Choice::Done]
@@ -591,14 +610,15 @@ mod tests {
         for card in hand(&state) {
             discard_in_json(&mut value, card);
         }
-        let error = serde_json::from_value::<GameState>(value).unwrap_err();
+        let error = restore(value).unwrap_err();
         assert!(error.to_string().contains("NoDecision"), "{error}");
     }
 
     #[test]
     fn waiting_without_choices_aborts_instead_of_panicking() {
         // 復元では拒むので、ルールの処理の不具合でだけ起きる。
-        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
+        let mut state =
+            GameState::with_decks(all_basic(), [Vec::new(), Vec::new()], [0; 32]).unwrap();
         state.stack_mut().progress = Progress::Waiting(Frame::Test(TestFrame::PickToBench {
             player: PlayerId::P0,
             picks: Picks::new(0, 2).unwrap(),
@@ -609,6 +629,37 @@ mod tests {
         assert_eq!(
             state.step(),
             StepResult::Finished(Outcome::Aborted(AbortReason::NoChoices))
+        );
+    }
+
+    #[test]
+    fn internal_error_while_running_aborts_instead_of_panicking() {
+        let mut state =
+            GameState::with_decks(all_basic(), [Vec::new(), Vec::new()], [0; 32]).unwrap();
+        state.push_frame(Frame::Test(TestFrame::MoveMissingCard));
+        let unknown = ZoneError::UnknownCard(CardIdx(999));
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
+                InternalError::Zone(unknown)
+            )))
+        );
+    }
+
+    #[test]
+    fn internal_error_while_answering_aborts_instead_of_panicking() {
+        let mut state = waiting_state(0, 2);
+        decision(&mut state);
+        // 選択肢を作るときには見ていないベンチの枠を 0 にして、答えたときの移動を失敗させる。
+        state.set_bench_capacity(PlayerId::P0, 0).unwrap();
+        let card = hand(&state)[0];
+        assert_eq!(state.apply(Choice::Card(card)), Ok(()));
+        let bench = Location::new(PlayerId::P0, Zone::Bench);
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
+                InternalError::Zone(ZoneError::LocationFull(bench))
+            )))
         );
     }
 }

@@ -1,0 +1,535 @@
+//! 対戦の準備のテスト。根拠は上級ガイド p.14〜15「G 対戦準備」。
+
+use super::*;
+use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
+use crate::decision::StepResult;
+use crate::observe::{CardView, PokemonView};
+use crate::rng::GameRng;
+
+const P0: PlayerId = PlayerId::P0;
+const P1: PlayerId = PlayerId::P1;
+
+fn copies(id: CardId, count: usize) -> Vec<CardId> {
+    vec![id; count]
+}
+
+fn seed(n: u8) -> [u8; 32] {
+    [n; 32]
+}
+
+/// 判断待ちの判断。対戦が終わっていたら（打ち切りを含めて）失敗にする。
+fn decision(state: &mut GameState) -> PendingDecision {
+    match state.step() {
+        StepResult::Decision(decision) => decision,
+        other @ (StepResult::Chance(_) | StepResult::Finished(_)) => {
+            panic!("判断待ちではない：{other:?}")
+        }
+    }
+}
+
+/// 準備の判断の答え方。先攻を選び、最初の選択肢を出し、ベンチには出さず、追加で引けるだけ引く。
+fn simple(decision: &PendingDecision) -> Choice {
+    let choices = decision.choices();
+    match decision.kind() {
+        DecisionKind::SetupBench => Choice::Done,
+        DecisionKind::MulliganExtraDraw { .. } => *choices.last().unwrap(),
+        DecisionKind::ChooseTurnOrder
+        | DecisionKind::SetupActive
+        | DecisionKind::MainAction
+        | DecisionKind::RetreatEnergy { .. }
+        | DecisionKind::NewActive { .. }
+        | DecisionKind::TakePrize { .. } => choices[0],
+    }
+}
+
+/// 準備の終わりまで `choose` で答え、来た判断の順（答えるプレイヤーと種類）を返す。
+fn play(
+    state: &mut GameState,
+    mut choose: impl FnMut(&GameState, &PendingDecision) -> Choice,
+) -> Vec<(PlayerId, DecisionKind)> {
+    let mut trace = Vec::new();
+    loop {
+        match state.step() {
+            StepResult::Decision(decision) => {
+                trace.push((decision.player(), decision.kind()));
+                let choice = choose(state, &decision);
+                state.apply(choice).unwrap();
+            }
+            StepResult::Finished(Outcome::Aborted(AbortReason::Unimplemented)) => return trace,
+            other @ (StepResult::Chance(_) | StepResult::Finished(_)) => {
+                panic!("準備の途中で止まった：{other:?}")
+            }
+        }
+    }
+}
+
+/// たねポケモンだけの 20 枚のデッキどうしで始めた状態。引き直しは起きない。
+fn all_basic_game(seed_byte: u8) -> GameState {
+    GameState::new(
+        sample(),
+        [copies(BASIC, 20), copies(BASIC, 20)],
+        seed(seed_byte),
+    )
+    .unwrap()
+}
+
+/// 手札を配り終えた状態。山札は切らず、`hands` のカードがそのまま手札に、`rests` が山札に残る。
+/// 次の `step` で、上級ガイド p.14 の 5.（たねポケモンがあるかを伝える）から進む。先攻はプレイヤー 0。
+fn dealt(hands: [Vec<CardId>; 2], rests: [Vec<CardId>; 2], seed_byte: u8) -> GameState {
+    let [hand0, hand1] = hands;
+    let [rest0, rest1] = rests;
+    // 末尾が山札の上なので、手札にするカードを後ろに置く。
+    let deck0: Vec<CardId> = rest0.into_iter().chain(hand0).collect();
+    let deck1: Vec<CardId> = rest1.into_iter().chain(hand1).collect();
+    let mut state = GameState::with_decks(sample(), [deck0, deck1], seed(seed_byte)).unwrap();
+    for player in PlayerId::ALL {
+        draw(&mut state, player, HAND_SIZE).unwrap();
+    }
+    state.push_frame(Frame::Setup(SetupFrame::CheckBasics { first: P0 }));
+    state
+}
+
+fn hand_len(state: &GameState, player: PlayerId) -> usize {
+    state.zones(player).hand().len()
+}
+
+fn prize_len(state: &GameState, player: PlayerId) -> usize {
+    state.zones(player).prizes().len()
+}
+
+#[test]
+fn coin_decides_who_chooses_the_turn_order() {
+    // 上級ガイド p.14 の 2.：じゃんけん（Rust 版ではコイン）に勝ったプレイヤーが選ぶ。
+    let mut choosers = Vec::new();
+    for n in 0..16 {
+        let mut state = all_basic_game(n);
+        let pending = decision(&mut state);
+        assert_eq!(pending.kind(), DecisionKind::ChooseTurnOrder);
+        assert_eq!(pending.choices(), [Choice::GoFirst, Choice::GoSecond]);
+        let expected = match GameRng::from_seed(seed(n)).flip_coin() {
+            CoinFace::Heads => P0,
+            CoinFace::Tails => P1,
+        };
+        assert_eq!(pending.player(), expected);
+        // 同じシードなら同じプレイヤーが選ぶ。
+        assert_eq!(decision(&mut all_basic_game(n)).player(), expected);
+        choosers.push(expected);
+    }
+    assert!(choosers.contains(&P0) && choosers.contains(&P1));
+}
+
+#[test]
+fn chooser_decides_who_goes_first() {
+    for (choice, first_is_chooser) in [(Choice::GoFirst, true), (Choice::GoSecond, false)] {
+        let mut state = all_basic_game(0);
+        let chooser = decision(&mut state).player();
+        state.apply(choice).unwrap();
+        let first = if first_is_chooser {
+            chooser
+        } else {
+            chooser.opponent()
+        };
+        // 上級ガイド p.14 の 5.：先攻のプレイヤーから、バトル場に出す。
+        let pending = decision(&mut state);
+        assert_eq!(pending.kind(), DecisionKind::SetupActive);
+        assert_eq!(pending.player(), first);
+    }
+}
+
+#[test]
+fn both_players_draw_seven_from_a_shuffled_deck() {
+    // 上級ガイド p.14〜15 の 3.〜4.：デッキをよく切り、7 枚引く。
+    let mut state = all_basic_game(0);
+    decision(&mut state);
+    state.apply(Choice::GoFirst).unwrap();
+    decision(&mut state);
+    for player in PlayerId::ALL {
+        assert_eq!(hand_len(&state, player), 7);
+        assert_eq!(state.zones(player).deck().len(), 13);
+    }
+    // 切らずに引くと、山札の上の 7 枚（最後に置いた 7 枚）になる。
+    let unshuffled: Vec<CardIdx> = (13..20).rev().map(CardIdx).collect();
+    assert_ne!(state.zones(P0).hand(), unshuffled.as_slice());
+}
+
+#[test]
+fn setup_without_mulligan_follows_the_official_order() {
+    // 上級ガイド p.14〜15 の 5.〜8.：バトル場 → ベンチ → サイド → オモテにする。
+    let mut state = all_basic_game(0);
+    let trace = play(&mut state, |_, d| simple(d));
+    let chooser = trace[0].0;
+    let (first, second) = (chooser, chooser.opponent());
+    assert_eq!(
+        trace,
+        [
+            (chooser, DecisionKind::ChooseTurnOrder),
+            (first, DecisionKind::SetupActive),
+            (second, DecisionKind::SetupActive),
+            (first, DecisionKind::SetupBench),
+            (second, DecisionKind::SetupBench),
+        ]
+    );
+    for player in PlayerId::ALL {
+        let zones = state.zones(player);
+        assert!(zones.active().is_some());
+        assert_eq!(zones.prizes().len(), 6);
+        assert_eq!(zones.hand().len(), 6);
+        assert_eq!(zones.deck().len(), 7);
+    }
+    assert_eq!(state.check_invariants(), Ok(()));
+}
+
+#[test]
+fn pokemon_stay_face_down_until_prizes_are_set() {
+    // 上級ガイド p.14〜15：ウラにして出し、サイドを置いたあとでオモテにする。
+    let mut state = all_basic_game(0);
+    decision(&mut state);
+    state.apply(Choice::GoFirst).unwrap();
+    let pending = decision(&mut state);
+    let first = pending.player();
+    let second = first.opponent();
+    state.apply(pending.choices()[0]).unwrap();
+
+    let active = |state: &GameState, viewer, owner| {
+        state
+            .observe(viewer)
+            .player(owner)
+            .active()
+            .map(PokemonView::card)
+    };
+    // 出した本人には見え、相手にはいることだけが見える。
+    assert!(matches!(active(&state, first, first), Some(Some(_))));
+    assert_eq!(active(&state, second, first), Some(None));
+
+    // 後攻のバトル場と、ベンチ 1 匹も出す。
+    let pending = decision(&mut state);
+    state.apply(pending.choices()[0]).unwrap();
+    let pending = decision(&mut state);
+    assert_eq!(pending.kind(), DecisionKind::SetupBench);
+    state.apply(pending.choices()[0]).unwrap();
+    let bench = state.zones(first).bench()[0];
+    let bench_seen_by =
+        |state: &GameState, viewer| state.observe(viewer).player(first).bench()[0].card();
+    assert!(bench_seen_by(&state, first).is_some());
+    assert_eq!(bench_seen_by(&state, second), None);
+
+    play(&mut state, |_, d| simple(d));
+    for viewer in PlayerId::ALL {
+        for owner in PlayerId::ALL {
+            assert!(matches!(active(&state, viewer, owner), Some(Some(_))));
+            // サイドはだれも知らない。
+            assert_eq!(state.observe(viewer).player(owner).prizes().known(), []);
+        }
+        assert_eq!(
+            bench_seen_by(&state, viewer).map(CardView::idx),
+            Some(bench)
+        );
+    }
+}
+
+#[test]
+fn setup_active_offers_each_basic_pokemon_once() {
+    // docs/design-decisions.md 5 章：同じカードは、CardIdx の最も小さい 1 枚にまとめる。
+    let hand = vec![BASIC, STAGE1, BASIC, ENERGY, OTHER_BASIC, BASIC, ENERGY];
+    let mut state = dealt(
+        [hand, copies(BASIC, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    let pending = decision(&mut state);
+    assert_eq!(pending.kind(), DecisionKind::SetupActive);
+    let id_of = |card: CardIdx| state.card(card).unwrap().id();
+    let hand = state.zones(P0).hand();
+    let smallest = |id| {
+        hand.iter()
+            .copied()
+            .filter(|&card| id_of(card) == id)
+            .min()
+            .unwrap()
+    };
+    let offered: Vec<CardIdx> = pending
+        .choices()
+        .iter()
+        .map(|&choice| {
+            let Choice::Card(card) = choice else {
+                panic!("カード以外の選択肢 {choice:?}");
+            };
+            card
+        })
+        .collect();
+    let mut expected = vec![smallest(BASIC), smallest(OTHER_BASIC)];
+    // 選択肢の並びは手札の順。
+    expected.sort_by_key(|card| hand.iter().position(|c| c == card));
+    assert_eq!(offered, expected);
+    // 1 進化とエネルギーは選べない。
+    let stage1 = hand.iter().copied().find(|&c| id_of(c) == STAGE1).unwrap();
+    assert!(state.apply(Choice::Card(stage1)).is_err());
+}
+
+#[test]
+fn bench_is_filled_one_at_a_time_up_to_the_free_slots() {
+    // 上級ガイド p.15 の 6.：出さなくてもよい。ベンチは 5 匹まで。
+    let mut state = dealt(
+        [
+            vec![
+                BASIC,
+                OTHER_BASIC,
+                BASIC,
+                OTHER_BASIC,
+                BASIC,
+                OTHER_BASIC,
+                BASIC,
+            ],
+            copies(BASIC, 7),
+        ],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    for _ in 0..2 {
+        let pending = decision(&mut state);
+        state.apply(pending.choices()[0]).unwrap();
+    }
+    for picked in 0..5 {
+        let pending = decision(&mut state);
+        assert_eq!(
+            (pending.player(), pending.kind()),
+            (P0, DecisionKind::SetupBench)
+        );
+        assert_eq!(pending.picks().picked(), picked);
+        assert_eq!(pending.picks().max(), 5);
+        assert_eq!(pending.choices().last(), Some(&Choice::Done));
+        state.apply(pending.choices()[0]).unwrap();
+    }
+    assert_eq!(state.zones(P0).bench().len(), 5);
+    // 5 匹出したので、終わりを選ばなくても後攻のベンチに進む。
+    let pending = decision(&mut state);
+    assert_eq!(
+        (pending.player(), pending.kind()),
+        (P1, DecisionKind::SetupBench)
+    );
+}
+
+#[test]
+fn one_players_mulligan_lets_the_opponent_draw_after_prizes() {
+    // 上級ガイド p.15 の 5.a.〜d.、7.：自分だけ無いときは、相手が先にサイドを置くまで進める。
+    // 相手は、引き直しの回数ぶんまで枚数を選んで引き、引いたたねポケモンをベンチに出せる。
+    let mut state = dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    let mut snapshots = Vec::new();
+    let trace = play(&mut state, |state, d| {
+        snapshots.push((
+            d.kind(),
+            prize_len(state, P0),
+            prize_len(state, P1),
+            hand_len(state, P0),
+        ));
+        if let DecisionKind::MulliganExtraDraw { .. } = d.kind() {
+            assert_eq!(d.choices(), [Choice::Count(0), Choice::Count(1)]);
+            return Choice::Count(1);
+        }
+        let after_extra_draw = d.player() == P0 && prize_len(state, P1) == 6;
+        if d.kind() == DecisionKind::SetupBench && after_extra_draw && d.picks().picked() == 0 {
+            // 追加で引いたあとのベンチ。前のベンチでは出していないので、1 枠目から。
+            assert_eq!(d.picks().max(), 5);
+            return d.choices()[0];
+        }
+        simple(d)
+    });
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::SetupActive),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupActive),
+            (P1, DecisionKind::SetupBench),
+            (P0, DecisionKind::MulliganExtraDraw { max: 1 }),
+            (P0, DecisionKind::SetupBench),
+            (P0, DecisionKind::SetupBench),
+        ]
+    );
+    // プレイヤー 1 がバトル場に出すときには、プレイヤー 0 はサイドを置き終えている。
+    assert_eq!(snapshots[2], (DecisionKind::SetupActive, 6, 0, 6));
+    // 追加で引くのは、プレイヤー 1 がサイドを置いたあと。
+    assert_eq!((snapshots[4].1, snapshots[4].2), (6, 6));
+    // 1 枚引いて 7 枚になり、1 匹ベンチに出して 6 枚。
+    assert_eq!(snapshots[5].3, 7);
+    assert_eq!(state.zones(P0).bench().len(), 1);
+    assert_eq!(hand_len(&state, P0), 6);
+    assert_eq!(state.check_invariants(), Ok(()));
+}
+
+#[test]
+fn drawing_no_extra_cards_skips_the_extra_bench() {
+    let mut state = dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    let trace = play(&mut state, |_, d| {
+        if let DecisionKind::MulliganExtraDraw { .. } = d.kind() {
+            return Choice::Count(0);
+        }
+        simple(d)
+    });
+    assert_eq!(
+        trace.last(),
+        Some(&(P0, DecisionKind::MulliganExtraDraw { max: 1 }))
+    );
+    assert_eq!(hand_len(&state, P0), 6);
+}
+
+#[test]
+fn simultaneous_mulligans_give_no_extra_draw() {
+    // 上級ガイド p.15 の 5.a.：おたがいに無いときは見せ合ってやり直し、5.d. の回数に数えない。
+    let mut state = dealt(
+        [copies(ENERGY, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    let trace = play(&mut state, |_, d| simple(d));
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::SetupActive),
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+    for player in PlayerId::ALL {
+        assert_eq!(hand_len(&state, player), 6);
+        assert_eq!(prize_len(&state, player), 6);
+    }
+}
+
+#[test]
+fn repeated_mulligans_raise_the_extra_draw_limit() {
+    // たねポケモンが 1 枚だけのデッキは、何度も引き直しやすい。2 回引き直したシードを探す。
+    let found = (0..64).find_map(|n| {
+        let mut state = dealt(
+            [copies(BASIC, 7), copies(ENERGY, 7)],
+            [
+                copies(BASIC, 13),
+                [copies(ENERGY, 12), vec![BASIC]].concat(),
+            ],
+            n,
+        );
+        let mut max = None;
+        let mut hand_before = 0;
+        play(&mut state, |state, d| {
+            if let DecisionKind::MulliganExtraDraw { max: m } = d.kind() {
+                max = Some(m);
+                hand_before = hand_len(state, P0);
+            }
+            simple(d)
+        });
+        (max == Some(2)).then_some((state, hand_before))
+    });
+    let (state, hand_before) = found.expect("2 回引き直すシードが無い");
+    // 引けるだけ（2 枚）引いた。
+    assert_eq!(hand_len(&state, P0), hand_before + 2);
+}
+
+#[test]
+fn extra_draw_is_limited_by_the_cards_left_in_the_deck() {
+    // 13 枚のデッキは、手札とサイドを置くと山札が残らない。
+    let mut state = dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 6), copies(BASIC, 13)],
+        0,
+    );
+    let trace = play(&mut state, |_, d| simple(d));
+    assert_eq!(
+        trace.last(),
+        Some(&(P0, DecisionKind::MulliganExtraDraw { max: 0 }))
+    );
+}
+
+#[test]
+fn new_rejects_decks_that_cannot_finish_setup() {
+    let ok = copies(BASIC, 20);
+    let no_basic = [copies(ENERGY, 19), vec![STAGE1]].concat();
+    assert_eq!(
+        GameState::new(sample(), [ok.clone(), no_basic], seed(0)).unwrap_err(),
+        NewGameError::NoBasicPokemon(P1)
+    );
+    assert_eq!(
+        GameState::new(sample(), [copies(BASIC, 12), ok.clone()], seed(0)).unwrap_err(),
+        NewGameError::DeckTooSmall {
+            player: P0,
+            len: 12
+        }
+    );
+    let undefined = [copies(BASIC, 19), vec![CardId(999)]].concat();
+    assert_eq!(
+        GameState::new(sample(), [undefined, ok.clone()], seed(0)).unwrap_err(),
+        NewGameError::UndefinedCard {
+            player: P0,
+            id: CardId(999)
+        }
+    );
+    assert!(GameState::new(sample(), [copies(BASIC, 13), ok], seed(0)).is_ok());
+}
+
+#[test]
+fn same_seed_and_choices_give_the_same_setup() {
+    let deck = [copies(BASIC, 4), copies(ENERGY, 16)].concat();
+    let run = |n| {
+        let mut state = GameState::new(sample(), [deck.clone(), deck.clone()], seed(n)).unwrap();
+        let trace = play(&mut state, |_, d| simple(d));
+        (state, trace)
+    };
+    assert_eq!(run(3), run(3));
+    assert_ne!(run(3).0, run(4).0);
+}
+
+#[test]
+fn setup_continues_the_same_after_save_and_restore() {
+    let deck = [copies(BASIC, 4), copies(ENERGY, 16)].concat();
+    let mut state = GameState::new(sample(), [deck.clone(), deck], seed(5)).unwrap();
+    decision(&mut state);
+    state.apply(Choice::GoFirst).unwrap();
+    decision(&mut state);
+    let json = serde_json::to_string(&state).unwrap();
+    let mut restored =
+        GameState::restore(&mut serde_json::Deserializer::from_str(&json), sample()).unwrap();
+    assert_eq!(restored, state);
+    let trace = play(&mut state, |_, d| simple(d));
+    assert_eq!(play(&mut restored, |_, d| simple(d)), trace);
+    assert_eq!(restored, state);
+}
+
+#[test]
+fn restoring_with_definitions_lacking_a_card_fails() {
+    let state = all_basic_game(0);
+    let value = serde_json::to_value(&state).unwrap();
+    assert!(GameState::restore(value.clone(), sample()).is_ok());
+    // 1 枚目のカードを、定義に無い ID に書き換える。
+    let mut broken = value;
+    broken["cards"][0]["id"] = serde_json::json!(999);
+    let error = GameState::restore(broken, sample()).unwrap_err();
+    assert!(error.to_string().contains("UndefinedCard"), "{error}");
+}
+
+#[test]
+fn missing_cards_during_setup_abort_instead_of_panicking() {
+    // 確かめずに作った、サイドを置けない 7 枚のデッキ。ルールの処理から見ると状態の食い違い。
+    let mut state =
+        GameState::with_decks(sample(), [copies(BASIC, 7), copies(BASIC, 7)], seed(0)).unwrap();
+    state.push_frame(Frame::Setup(SetupFrame::Deal { first: P0 }));
+    let trace_end = loop {
+        match state.step() {
+            StepResult::Decision(d) => state.apply(simple(&d)).unwrap(),
+            other @ (StepResult::Chance(_) | StepResult::Finished(_)) => break other,
+        }
+    };
+    assert_eq!(
+        trace_end,
+        StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
+            InternalError::Zone(ZoneError::EmptyLocation(Location::new(P0, Zone::Deck)))
+        )))
+    );
+}
