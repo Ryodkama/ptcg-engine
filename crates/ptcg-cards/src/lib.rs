@@ -3,10 +3,10 @@
 mod data;
 mod db;
 
-pub use data::{
-    Attack, BasicEnergy, CardData, CardDataFile, Damage, DamageMark, FORMAT_VERSION, Pokemon,
-    Resistance, Weakness, WeaknessModifier,
-};
-// 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
+pub use data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon};
 pub use db::{CardDb, CardDbError};
-pub use ptcg_engine::{EnergyType, Hp, RetreatCost, Stage};
+// 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
+pub use ptcg_engine::{
+    Attack, Damage, DamageMark, EnergyType, Hp, Resistance, RetreatCost, Stage, Weakness,
+    WeaknessModifier,
+};

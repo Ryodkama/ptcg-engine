@@ -4,6 +4,8 @@
 //! engine が `ptcg-cards` に依存せずに定義を使えるよう、形だけをここで決める（依存性の逆転）。
 //! 引ける内容は、ルールの処理が要るようになった Issue で足す。
 
+mod pokemon;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -11,12 +13,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::CardId;
 
+pub use pokemon::{
+    Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
+};
+
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
 ///
 /// 状態は `Arc` で持ち、探索で複製しても定義は複製しない（docs/design.md 3 章）。
 pub trait CardCatalog: Send + Sync {
     /// `id` のカードの種類。知らない ID なら `None`。
     fn kind(&self, id: CardId) -> Option<CardKind>;
+
+    /// `id` のポケモンの、ワザとダメージ計算に使う定義。ポケモンでないか、知らない ID なら `None`。
+    fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
 }
 
 /// カードの種類と、種類ごとにルールが使う定義。
@@ -139,6 +148,11 @@ impl Catalog {
             CardKind::BasicEnergy { .. } => None,
         }
     }
+
+    /// `id` のポケモンの、ワザとダメージ計算に使う定義。
+    pub(crate) fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
+        self.0.pokemon(id)
+    }
 }
 
 impl fmt::Debug for Catalog {
@@ -183,6 +197,11 @@ pub(crate) mod testing {
         fn kind(&self, id: CardId) -> Option<CardKind> {
             self.0.get(&id).copied()
         }
+
+        // ワザを使わないテストのための定義なので、ワザとダメージ計算の定義は持たない。
+        fn pokemon(&self, _id: CardId) -> Option<PokemonStats<'_>> {
+            None
+        }
     }
 
     fn pokemon(stage: Stage, retreat: u8) -> CardKind {
@@ -213,6 +232,10 @@ pub(crate) mod testing {
     impl CardCatalog for AllBasic {
         fn kind(&self, _id: CardId) -> Option<CardKind> {
             Some(pokemon(Stage::Basic, 1))
+        }
+
+        fn pokemon(&self, _id: CardId) -> Option<PokemonStats<'_>> {
+            None
         }
     }
 

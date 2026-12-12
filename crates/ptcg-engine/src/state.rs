@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
+use crate::damage::DamageCounters;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
@@ -437,6 +438,27 @@ impl GameState {
         Ok(())
     }
 
+    /// 場のポケモン `pokemon`（いちばん上のカード）に、ダメカンを `counters` 個のせる。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    pub(crate) fn place_damage_counters(
+        &mut self,
+        pokemon: CardIdx,
+        counters: DamageCounters,
+    ) -> Result<(), ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let target = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        target.place_damage_counters(counters);
+        Ok(())
+    }
+
     /// いちばん上のカードが `pokemon` の場のポケモンの場所。
     pub(crate) fn find_pokemon(&self, pokemon: CardIdx) -> Option<Location> {
         PlayerId::ALL.into_iter().find_map(|player| {
@@ -788,6 +810,7 @@ impl GameState {
         }
         if self.has_frame(|frame| match frame {
             Frame::Turn(turn) => !turn.is_consistent(self),
+            Frame::Attack(attack) => !attack.is_consistent(self),
             Frame::Setup(_) => false,
             #[cfg(test)]
             Frame::Test(_) => false,

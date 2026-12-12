@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::setup::SetupReport;
@@ -120,6 +121,7 @@ pub struct PokemonView {
     card: Option<CardView>,
     evolved_from: Vec<CardView>,
     energies: Vec<CardView>,
+    damage_counters: DamageCounters,
 }
 
 impl PokemonView {
@@ -140,6 +142,12 @@ impl PokemonView {
     #[must_use]
     pub fn energies(&self) -> &[CardView] {
         &self.energies
+    }
+
+    /// のっているダメカン。裏向きのポケモンにも公開する（準備の間は 0 個）。
+    #[must_use]
+    pub fn damage_counters(&self) -> DamageCounters {
+        self.damage_counters
     }
 }
 
@@ -222,6 +230,7 @@ impl GameState {
                 .flatten(),
             evolved_from: known(pokemon.evolved_from()),
             energies: known(pokemon.energies()),
+            damage_counters: pokemon.damage_counters(),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
