@@ -1,4 +1,5 @@
 /target
+/bin/
 /data/
 __pycache__/
 .DS_Store

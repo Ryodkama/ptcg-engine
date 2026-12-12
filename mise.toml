@@ -19,6 +19,16 @@ run = [
 description = "Rust と TOML を整形する"
 run = ["cargo fmt --all", "taplo fmt"]
 
+[tasks.build]
+description = "ptcg-cli をリリースビルドして bin/ に入れる"
+shell = "bash -c"
+run = [
+  "cargo build --release --locked -p ptcg-cli",
+  "mkdir -p bin",
+  # Windows では .exe が付く
+  "if [ -f target/release/ptcg-cli.exe ]; then cp target/release/ptcg-cli.exe bin/; else cp target/release/ptcg-cli bin/; fi",
+]
+
 [tasks.lint]
 description = "静的解析（依存、TOML、シェル、GitHub Actions、綴り）"
 # Windows でも glob を展開するため
