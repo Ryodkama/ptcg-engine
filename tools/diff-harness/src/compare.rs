@@ -1,7 +1,8 @@
 //! Rust 版が書いた観測の行と、C++ 版のドライバーが書いた行を、対戦ごとに比べる。
 //!
 //! 最初に食い違った行だけを報告する。それより前の判断はすべて一致しているので、
-//! 記録をその判断の直前までで切ったものが、ずれを再現する最小の記録になる。
+//! 記録をその判断の直前まで（ドライバーが答えを進められなかったときは、その判断まで）で
+//! 切ったものが、ずれを再現する最小の記録になる。
 
 use std::collections::BTreeMap;
 
@@ -13,8 +14,13 @@ use crate::record::GameRecord;
 pub(crate) struct Divergence {
     /// 対戦の番号。
     pub(crate) index: u64,
+    /// 食い違った行の位置（`game` の行が 0）。
+    pub(crate) line: usize,
     /// 食い違った判断の番号。準備の前や結果の行なら `None`。
     pub(crate) decision: Option<usize>,
+    /// ドライバーが `error` の行を書いた。観測は一致したが答えを進められなかったか、
+    /// 観測を書けなかった。
+    pub(crate) driver_error: bool,
     /// Rust 版の行。C++ 版の行のほうが多ければ `None`。
     pub(crate) expected: Option<String>,
     /// C++ 版の行。足りなければ `None`。
@@ -46,16 +52,25 @@ pub(crate) fn compare(game: &GameRecord, actual: Option<&[String]>) -> Option<Di
         .find(|&i| game.expected.get(i) != actual.get(i))?;
     let expected = game.expected.get(at).cloned();
     let actual = actual.get(at).cloned();
-    let decision = expected
-        .as_deref()
+    let error = actual.as_deref().and_then(|l| l.strip_prefix("error "));
+    let decision = error
+        .or(expected.as_deref())
         .or(actual.as_deref())
         .and_then(decision_number);
     Some(Divergence {
         index: game.index,
+        line: at,
         decision,
+        driver_error: error.is_some(),
         expected,
         actual,
     })
+}
+
+/// 記録に残す判断の数。ドライバーが答えを進められなかったときは、その判断まで含める。
+pub(crate) fn repro_decisions(divergence: &Divergence) -> Option<usize> {
+    let n = divergence.decision?;
+    Some(if divergence.driver_error { n + 1 } else { n })
 }
 
 /// 観測の行の、判断の番号。
@@ -78,7 +93,7 @@ pub(crate) fn is_decision(event: &Event) -> bool {
     }
 }
 
-/// `decision` 番目の判断の直前までの記録。ずれを再現する最小の記録。
+/// `decision` 番目の判断の直前までの記録。
 pub(crate) fn prefix(game: &GameRecord, decision: usize) -> Vec<&Event> {
     let mut seen = 0;
     game.events
@@ -92,12 +107,12 @@ pub(crate) fn prefix(game: &GameRecord, decision: usize) -> Vec<&Event> {
         .collect()
 }
 
-/// `decision` 番目の判断の 1 つ前の判断（ずれの直前に選んだもの）。
-pub(crate) fn previous_decision(game: &GameRecord, decision: usize) -> Option<&Event> {
+/// `decision` 番目の判断の記録（1 から数える）。
+pub(crate) fn nth_decision(game: &GameRecord, decision: usize) -> Option<&Event> {
     game.events
         .iter()
         .filter(|e| is_decision(e))
-        .nth(decision.checked_sub(2)?)
+        .nth(decision.checked_sub(1)?)
 }
 
 #[cfg(test)]
@@ -148,12 +163,29 @@ mod tests {
         assert_eq!(divergence.decision, Some(2));
         assert_eq!(divergence.expected.as_deref(), Some("2 active 0 1"));
         assert_eq!(divergence.actual.as_deref(), Some("2 active 0 1,5"));
-        let prefix: Vec<String> = prefix(&game, 2).iter().map(|e| e.line()).collect();
+        assert_eq!(divergence.line, 2);
+        assert!(!divergence.driver_error);
+        let prefix: Vec<String> = prefix(&game, repro_decisions(&divergence).unwrap())
+            .iter()
+            .map(|e| e.line())
+            .collect();
         assert_eq!(prefix, ["game 7", "first 0"]);
-        assert_eq!(
-            previous_decision(&game, 2),
-            Some(&Event::First(PlayerId::P0))
-        );
+        assert_eq!(nth_decision(&game, 1), Some(&Event::First(PlayerId::P0)));
+    }
+
+    /// 観測は一致したが答えを進められなかったときは、その答えまでを再現の記録に含める。
+    #[test]
+    fn driver_errors_keep_the_rejected_answer() {
+        let game = game();
+        let actual = lines("game 7\n1 first\n2 active 0 1\nerror 2 選択肢に無い 1\n");
+        let divergence = compare(&game, Some(&actual)).unwrap();
+        assert_eq!(divergence.decision, Some(2));
+        assert!(divergence.driver_error);
+        let prefix: Vec<String> = prefix(&game, repro_decisions(&divergence).unwrap())
+            .iter()
+            .map(|e| e.line())
+            .collect();
+        assert_eq!(prefix, ["game 7", "first 0", "active 0 1"]);
     }
 
     #[test]

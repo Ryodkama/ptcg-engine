@@ -25,7 +25,7 @@ use clap::{Parser, Subcommand};
 use ptcg_cards::CardDb;
 use ptcg_engine::CardId;
 
-use crate::compare::{Divergence, compare, prefix, previous_decision, split_games};
+use crate::compare::{Divergence, compare, nth_decision, prefix, repro_decisions, split_games};
 use crate::deck::DeckPool;
 use crate::record::{GameRecord, Recorded, Skip, record};
 
@@ -90,7 +90,7 @@ fn main() -> Result<ExitCode> {
             write_records(&out, &recorded)?;
             let mut stdout = io::stdout().lock();
             writeln!(stdout, "{}", counts(&games, &recorded, &[]))?;
-            Ok(ExitCode::SUCCESS)
+            Ok(exit_code(rust_failed(&recorded)))
         }
         Mode::Run { games, driver, out } => run(&games, &driver, out.as_deref()),
     }
@@ -169,6 +169,12 @@ fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
             compare(game, actual.get(&game.index).map(Vec::as_slice)).map(|d| (game, d))
         })
         .collect();
+    // 渡していない対戦の行は、ドライバーの読み違いなので失敗にする。
+    let extra: Vec<u64> = actual
+        .keys()
+        .copied()
+        .filter(|&index| games(&recorded).all(|g| g.index != index))
+        .collect();
     if let Some(out) = out {
         fs::create_dir_all(out).with_context(|| format!("{} を作れない", out.display()))?;
         write_records(out, &recorded)?;
@@ -185,14 +191,26 @@ fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
     for (game, divergence) in &divergences {
         write!(stdout, "{}", describe(args, game, divergence))?;
     }
-    let failed = recorded
+    if !extra.is_empty() {
+        writeln!(stdout, "渡していない対戦の行がある：{extra:?}")?;
+    }
+    Ok(exit_code(
+        rust_failed(&recorded) || !divergences.is_empty() || !extra.is_empty(),
+    ))
+}
+
+fn rust_failed(recorded: &[Recorded]) -> bool {
+    recorded
         .iter()
-        .any(|r| matches!(r, Recorded::Skipped(_, Skip::Failed(_))));
-    Ok(if divergences.is_empty() && !failed {
-        ExitCode::SUCCESS
-    } else {
+        .any(|r| matches!(r, Recorded::Skipped(_, Skip::Failed(_))))
+}
+
+fn exit_code(failed: bool) -> ExitCode {
+    if failed {
         ExitCode::FAILURE
-    })
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// ドライバーに記録を渡し、観測の行を受け取る。
@@ -265,16 +283,24 @@ fn describe(args: &GameArgs, game: &GameRecord, divergence: &Divergence) -> Stri
         line(&divergence.expected),
         line(&divergence.actual),
     );
-    if let Some(event) = divergence.decision.and_then(|n| previous_decision(game, n)) {
-        let _ = writeln!(text, "  直前の選択：{}", event.line());
+    let (label, decision) = if divergence.driver_error {
+        ("C++ 版で進められなかった選択", divergence.decision)
+    } else {
+        (
+            "直前の選択",
+            divergence.decision.and_then(|n| n.checked_sub(1)),
+        )
+    };
+    if let Some(event) = decision.and_then(|n| nth_decision(game, n)) {
+        let _ = writeln!(text, "  {label}：{}", event.line());
     }
     text
 }
 
 /// ずれを再現する最小の記録と、そこまでの Rust 版の行。
 fn repro(game: &GameRecord, divergence: &Divergence) -> String {
-    let mut text = String::from("# 記録（ずれた判断の直前まで）\n");
-    let events = match divergence.decision {
+    let mut text = String::from("# 記録\n");
+    let events = match repro_decisions(divergence) {
         Some(n) => prefix(game, n),
         None => game.events.iter().collect(),
     };
@@ -283,12 +309,7 @@ fn repro(game: &GameRecord, divergence: &Divergence) -> String {
         text.push('\n');
     }
     text.push_str("# Rust 版の行（ずれた行まで）\n");
-    let until = divergence
-        .expected
-        .as_ref()
-        .and_then(|l| game.expected.iter().position(|e| e == l))
-        .map_or(game.expected.len(), |i| i + 1);
-    for line in game.expected.iter().take(until) {
+    for line in game.expected.iter().take(divergence.line + 1) {
         text.push_str(line);
         text.push('\n');
     }
