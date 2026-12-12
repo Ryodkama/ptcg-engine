@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::decision::PendingDecision;
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::setup::SetupReport;
 use crate::state::GameState;
 
 /// 1 人のプレイヤーから見える対戦の様子。
@@ -51,6 +52,7 @@ pub struct PlayerView {
     hand: HiddenZone,
     deck: HiddenZone,
     prizes: HiddenZone,
+    setup: SetupReport,
 }
 
 impl PlayerView {
@@ -94,6 +96,12 @@ impl PlayerView {
     #[must_use]
     pub fn prizes(&self) -> &HiddenZone {
         &self.prizes
+    }
+
+    /// 準備の中で相手に伝えたこと（たねポケモンがあるか、引き直した回数）。公開の情報。
+    #[must_use]
+    pub fn setup(&self) -> SetupReport {
+        self.setup
     }
 }
 
@@ -198,6 +206,7 @@ impl GameState {
             hand,
             deck: self.hidden_zone(zones.deck(), me),
             prizes: self.hidden_zone(zones.prizes(), me),
+            setup: self.setup_report(owner),
         }
     }
 
@@ -243,6 +252,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::catalog::testing::all_basic;
     use crate::zones::{Location, Zone};
 
     const P0: PlayerId = PlayerId::P0;
@@ -267,7 +277,8 @@ mod tests {
 
     fn scenario() -> Scenario {
         let deck = |base: u32| (1..=20).map(|i| CardId(base + i)).collect();
-        let mut state = GameState::new([deck(100_000), deck(200_000)], [7; 32]).unwrap();
+        let mut state =
+            GameState::with_decks(all_basic(), [deck(100_000), deck(200_000)], [7; 32]).unwrap();
         for player in PlayerId::ALL {
             state.shuffle_deck(player);
             for _ in 0..7 {
@@ -478,8 +489,12 @@ mod tests {
     #[test]
     fn known_cards_are_listed_in_index_order_not_zone_order() {
         // 山札の中の位置は記録しない知識なので、並びから位置を推測させない。
-        let mut state =
-            GameState::new([Vec::new(), (1..=4).map(CardId).collect()], [0; 32]).unwrap();
+        let mut state = GameState::with_decks(
+            all_basic(),
+            [Vec::new(), (1..=4).map(CardId).collect()],
+            [0; 32],
+        )
+        .unwrap();
         for _ in 0..2 {
             state.move_deck_top(P1, loc(P1, Zone::Discard)).unwrap();
         }
@@ -524,7 +539,8 @@ mod tests {
     #[test]
     fn face_down_pokemon_are_shown_only_as_present() {
         // 準備では、両者がポケモンを裏向きに置き、サイドを置いてから表にする（上級ガイド「対戦の準備」）。
-        let mut state = GameState::new(
+        let mut state = GameState::with_decks(
+            all_basic(),
             [
                 vec![CardId(100_001)],
                 vec![CardId(200_001), CardId(200_002)],
@@ -584,7 +600,7 @@ mod tests {
     /// 返すのは状態と A。
     fn deck_with_known_card(a_on_top: bool) -> (GameState, CardIdx) {
         let deck = (1..=5).map(|i| CardId(100_000 + i)).collect();
-        let mut state = GameState::new([deck, Vec::new()], [0; 32]).unwrap();
+        let mut state = GameState::with_decks(all_basic(), [deck, Vec::new()], [0; 32]).unwrap();
         let a = state.move_deck_top(P0, loc(P0, Zone::Discard)).unwrap();
         let hidden = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
         let mut returns = [(a, loc(P0, Zone::Discard)), (hidden, loc(P0, Zone::Hand))];
@@ -630,7 +646,8 @@ mod tests {
         let mut observations = Vec::new();
         for play_revealed in [true, false] {
             let deck = vec![CardId(100_001), CardId(100_002)];
-            let mut state = GameState::new([deck, Vec::new()], [0; 32]).unwrap();
+            let mut state =
+                GameState::with_decks(all_basic(), [deck, Vec::new()], [0; 32]).unwrap();
             let revealed = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
             let other = state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
             state.reveal(revealed, P1).unwrap();
@@ -649,7 +666,8 @@ mod tests {
 
     #[test]
     fn bench_capacity_is_observed_by_both_players() {
-        let mut state = GameState::new([Vec::new(), Vec::new()], [0; 32]).unwrap();
+        let mut state =
+            GameState::with_decks(all_basic(), [Vec::new(), Vec::new()], [0; 32]).unwrap();
         state.set_bench_capacity(P1, 8).unwrap();
         for me in PlayerId::ALL {
             let observation = state.observe(me);

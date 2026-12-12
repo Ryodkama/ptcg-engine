@@ -1,0 +1,559 @@
+//! 対戦の準備（上級ガイド p.14〜15「G 対戦準備」）。
+//!
+//! 先攻・後攻を決め、手札を配り、たねポケモンが無ければ引き直し、ポケモンを裏向きで出し、
+//! サイドを置き、相手の引き直しの回数ぶん追加で引き、表にする。
+//! 番の進行は持たず、最後に番の進行の入口（`Frame::TurnStart`）を積む。
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::{CardCatalog, CardKind};
+use crate::decision::{
+    AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
+};
+use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::rng::CoinFace;
+use crate::stack::{Frame, Progress};
+use crate::state::{GameState, ZoneError};
+use crate::zones::{Location, Zone};
+
+/// 最初に引く手札の枚数。
+const HAND_SIZE: usize = 7;
+
+/// 準備で置くサイドの枚数。
+const PRIZE_COUNT: usize = 6;
+
+/// 準備を最後まで進めるのに要る山札の枚数。手札とサイドを、追加で引く前に置ける数。
+const MIN_DECK_SIZE: usize = HAND_SIZE + PRIZE_COUNT;
+
+/// 準備の中で、プレイヤーが相手に伝えたこと。手札の中身とは別に、両者に見せる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SetupReport {
+    has_basic: Option<bool>,
+    mulligans: u16,
+}
+
+impl SetupReport {
+    /// 最後に伝えた、手札にたねポケモンがあるか。まだ伝えていなければ `None`。
+    ///
+    /// 上級ガイド p.14 の 5.：ポケモンを出す前に伝える。
+    #[must_use]
+    pub fn has_basic(self) -> Option<bool> {
+        self.has_basic
+    }
+
+    /// 手札を見せて引き直した回数。おたがいに無かったときの引き直しも含む。
+    /// 相手が追加で引ける枚数は、自分だけで引き直した回数で、これとは別に数える。
+    #[must_use]
+    pub fn mulligans(self) -> u16 {
+        self.mulligans
+    }
+
+    fn declare(&mut self, has_basic: bool) {
+        self.has_basic = Some(has_basic);
+    }
+
+    fn count_mulligan(&mut self) {
+        self.mulligans = self.mulligans.saturating_add(1);
+    }
+}
+
+/// 準備の処理の 1 段。並びは、準備で起きる順。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SetupFrame {
+    /// コインを投げ、先攻・後攻を選ぶプレイヤーを決める。
+    Start,
+    /// `chooser` が先攻か後攻かを選ぶ。
+    ChooseTurnOrder {
+        /// コインで決まった、選ぶプレイヤー。
+        chooser: PlayerId,
+    },
+    /// 両者が山札を切って 7 枚引く。
+    Deal {
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+    },
+    /// 両者の手札にたねポケモンがあるかで、次の手順を決める。
+    CheckBasics {
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+    },
+    /// `player` だけが、手札を見せて山札にもどし、切って 7 枚引き直す。
+    Mulligan {
+        /// 引き直すプレイヤー。
+        player: PlayerId,
+        /// これより前に、`player` だけで引き直した回数。
+        before: u16,
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+    },
+    /// バトル場に裏向きで出すたねポケモンを選ぶ。
+    Active {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+    },
+    /// ベンチに裏向きで出すたねポケモンを、1 つずつ選ぶ。
+    Bench {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+        /// 選んだ数と、ベンチの空きによる上限。
+        picks: Picks,
+    },
+    /// 山札の上から 6 枚を、裏のままサイドに置く。
+    Prizes {
+        /// 置くプレイヤー。
+        player: PlayerId,
+    },
+    /// 相手が引き直した回数ぶんまで、追加で引く枚数を選ぶ。
+    ExtraDraw {
+        /// 引くプレイヤー。
+        player: PlayerId,
+        /// 相手だけで引き直した回数。
+        mulligans: u16,
+    },
+    /// 両者の場のポケモンを表にする。
+    Reveal {
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+    },
+}
+
+impl SetupFrame {
+    pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
+        match *self {
+            SetupFrame::ChooseTurnOrder { chooser } => PendingDecision::new(
+                chooser,
+                DecisionKind::ChooseTurnOrder,
+                vec![Choice::GoFirst, Choice::GoSecond],
+                Picks::ONE,
+            ),
+            SetupFrame::Active { player } => PendingDecision::new(
+                player,
+                DecisionKind::SetupActive,
+                basic_choices(state, player),
+                Picks::ONE,
+            ),
+            SetupFrame::Bench { player, picks } => {
+                // 保存データでベンチの枠が減っていても、満杯のベンチに出す選択肢は出さない。
+                let picks = picks.capped(bench_room(state, player));
+                let choices = picks.choices(basic_choices(state, player))?;
+                PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
+            }
+            SetupFrame::ExtraDraw { player, mulligans } => {
+                let max = extra_draw_max(state, player, mulligans);
+                PendingDecision::new(
+                    player,
+                    DecisionKind::MulliganExtraDraw { max },
+                    (0..=max).map(Choice::Count).collect(),
+                    Picks::ONE,
+                )
+            }
+            SetupFrame::Start
+            | SetupFrame::Deal { .. }
+            | SetupFrame::CheckBasics { .. }
+            | SetupFrame::Mulligan { .. }
+            | SetupFrame::Prizes { .. }
+            | SetupFrame::Reveal { .. } => None,
+        }
+    }
+
+    pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
+        match self {
+            SetupFrame::Start => {
+                let chooser = match state.rng_mut().flip_coin() {
+                    CoinFace::Heads => PlayerId::P0,
+                    CoinFace::Tails => PlayerId::P1,
+                };
+                state.push_frame(Frame::Setup(SetupFrame::ChooseTurnOrder { chooser }));
+            }
+            SetupFrame::Deal { first } => {
+                for player in turn_order(first) {
+                    state.shuffle_deck(player);
+                    draw(state, player, HAND_SIZE)?;
+                }
+                state.push_frame(Frame::Setup(SetupFrame::CheckBasics { first }));
+            }
+            SetupFrame::CheckBasics { first } => check_basics(state, first)?,
+            SetupFrame::Mulligan {
+                player,
+                before,
+                first,
+            } => mulligan(state, player, before, first)?,
+            SetupFrame::Prizes { player } => {
+                for _ in 0..PRIZE_COUNT {
+                    state.move_deck_top(player, Location::new(player, Zone::Prizes))?;
+                }
+            }
+            SetupFrame::Reveal { first } => {
+                for player in turn_order(first) {
+                    let zones = state.zones(player);
+                    let field: Vec<CardIdx> = zones
+                        .active()
+                        .into_iter()
+                        .chain(zones.bench().iter().copied())
+                        .collect();
+                    for card in field {
+                        state.turn_face_up(card)?;
+                    }
+                }
+                state.push_frame(Frame::TurnStart { player: first });
+            }
+            // 判断が自動で終わった。
+            SetupFrame::Bench { .. } => {}
+            // 必ず判断を出すフレームが出せなかった。ルールの処理の不具合。
+            SetupFrame::ChooseTurnOrder { .. }
+            | SetupFrame::Active { .. }
+            | SetupFrame::ExtraDraw { .. } => {
+                return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
+            }
+        }
+        Ok(Progress::Running)
+    }
+
+    pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+        let unexpected = InternalError::UnexpectedChoice(choice);
+        match self {
+            SetupFrame::ChooseTurnOrder { chooser } => {
+                let first = if choice == Choice::GoFirst {
+                    chooser
+                } else if choice == Choice::GoSecond {
+                    chooser.opponent()
+                } else {
+                    return Err(unexpected);
+                };
+                state.push_frame(Frame::Setup(SetupFrame::Deal { first }));
+            }
+            SetupFrame::Active { player } => {
+                let Choice::Card(card) = choice else {
+                    return Err(unexpected);
+                };
+                state.move_card_face_down(
+                    card,
+                    Location::new(player, Zone::Hand),
+                    Location::new(player, Zone::Active),
+                )?;
+            }
+            SetupFrame::Bench { player, picks } => {
+                if choice == Choice::Done {
+                    return Ok(());
+                }
+                let Choice::Card(card) = choice else {
+                    return Err(unexpected);
+                };
+                state.move_card_face_down(
+                    card,
+                    Location::new(player, Zone::Hand),
+                    Location::new(player, Zone::Bench),
+                )?;
+                state.push_frame(Frame::Setup(SetupFrame::Bench {
+                    player,
+                    picks: picks.after_pick(),
+                }));
+            }
+            SetupFrame::ExtraDraw { player, .. } => {
+                let Choice::Count(count) = choice else {
+                    return Err(unexpected);
+                };
+                draw(state, player, usize::from(count))?;
+                // 引いたたねポケモンは、ベンチに出せる（上級ガイド p.15 の 7.）。
+                if count > 0 {
+                    state.push_frame(Frame::Setup(bench_setup(state, player)));
+                }
+            }
+            SetupFrame::Start
+            | SetupFrame::Deal { .. }
+            | SetupFrame::CheckBasics { .. }
+            | SetupFrame::Mulligan { .. }
+            | SetupFrame::Prizes { .. }
+            | SetupFrame::Reveal { .. } => return Err(unexpected),
+        }
+        Ok(())
+    }
+}
+
+/// 上級ガイド p.14〜15 の 5.：先攻、後攻の順に、手札にたねポケモンがあるかを伝える。
+fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalError> {
+    let second = first.opponent();
+    let (has_first, has_second) = (has_basic(state, first), has_basic(state, second));
+    // 配置の前に、たねポケモンがあるかを相手に伝える（上級ガイド p.14 の 5.）。
+    state.setup_report_mut(first).declare(has_first);
+    state.setup_report_mut(second).declare(has_second);
+    match (has_first, has_second) {
+        (true, true) => {
+            let frames = [
+                SetupFrame::Active { player: first },
+                SetupFrame::Active { player: second },
+                bench_setup(state, first),
+                bench_setup(state, second),
+                SetupFrame::Prizes { player: first },
+                SetupFrame::Prizes { player: second },
+                SetupFrame::Reveal { first },
+            ];
+            state.push_frames(frames.into_iter().map(Frame::Setup));
+        }
+        // おたがいに無いときは、手札を見せ合って山札にもどし、配り直す。引き直しの回数に数えない。
+        (false, false) => {
+            for player in turn_order(first) {
+                ensure_basic_owned(state, player)?;
+            }
+            for player in turn_order(first) {
+                return_hand_revealed(state, player)?;
+                state.setup_report_mut(player).count_mulligan();
+            }
+            state.push_frame(Frame::Setup(SetupFrame::Deal { first }));
+        }
+        // 片方だけ無いときは、相手が先にサイドを置くところまで進めてから、引き直す。
+        (has_first, _) => {
+            let (lacking, ready) = if has_first {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            let frames = [
+                SetupFrame::Active { player: ready },
+                bench_setup(state, ready),
+                SetupFrame::Prizes { player: ready },
+                SetupFrame::Mulligan {
+                    player: lacking,
+                    before: 0,
+                    first,
+                },
+            ];
+            state.push_frames(frames.into_iter().map(Frame::Setup));
+        }
+    }
+    Ok(())
+}
+
+/// 上級ガイド p.15 の 5.c.〜d.：`player` だけが手札を見せて山札にもどし、引き直す。
+fn mulligan(
+    state: &mut GameState,
+    player: PlayerId,
+    before: u16,
+    first: PlayerId,
+) -> Result<(), InternalError> {
+    ensure_basic_owned(state, player)?;
+    return_hand_revealed(state, player)?;
+    state.shuffle_deck(player);
+    draw(state, player, HAND_SIZE)?;
+    let mulligans = before.saturating_add(1);
+    let found = has_basic(state, player);
+    let report = state.setup_report_mut(player);
+    report.count_mulligan();
+    report.declare(found);
+    if !found {
+        state.push_frame(Frame::Setup(SetupFrame::Mulligan {
+            player,
+            before: mulligans,
+            first,
+        }));
+        return Ok(());
+    }
+    let frames = [
+        SetupFrame::Active { player },
+        bench_setup(state, player),
+        SetupFrame::Prizes { player },
+        SetupFrame::ExtraDraw {
+            player: player.opponent(),
+            mulligans,
+        },
+        SetupFrame::Reveal { first },
+    ];
+    state.push_frames(frames.into_iter().map(Frame::Setup));
+    Ok(())
+}
+
+/// 引き直しても、たねポケモンが来ることはあるか。手札と山札に 1 枚も無ければ、引き直しが終わらない。
+///
+/// `GameState::new` と復元で確かめているので、ここで見つかるのはルールの処理の不具合。
+fn ensure_basic_owned(state: &GameState, player: PlayerId) -> Result<(), InternalError> {
+    let zones = state.zones(player);
+    let any = zones
+        .hand()
+        .iter()
+        .chain(zones.deck())
+        .any(|&card| is_basic(state, card));
+    if any {
+        Ok(())
+    } else {
+        Err(InternalError::NoBasicPokemon(player))
+    }
+}
+
+/// `first`、その相手の順。
+fn turn_order(first: PlayerId) -> [PlayerId; 2] {
+    [first, first.opponent()]
+}
+
+fn has_basic(state: &GameState, player: PlayerId) -> bool {
+    state
+        .zones(player)
+        .hand()
+        .iter()
+        .any(|&card| is_basic(state, card))
+}
+
+fn is_basic(state: &GameState, card: CardIdx) -> bool {
+    state
+        .card(card)
+        .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()))
+}
+
+/// 手札のたねポケモンの選択肢。同じカード ID のものは、`CardIdx` の最も小さい 1 枚にまとめる
+/// （docs/design-decisions.md 5 章）。並びは手札の順。
+fn basic_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+    let hand = state.zones(player).hand();
+    let mut smallest: BTreeMap<CardId, CardIdx> = BTreeMap::new();
+    for &card in hand {
+        if let Some(instance) = state.card(card)
+            && is_basic(state, card)
+        {
+            let entry = smallest.entry(instance.id()).or_insert(card);
+            *entry = (*entry).min(card);
+        }
+    }
+    hand.iter()
+        .copied()
+        .filter(|card| smallest.values().any(|kept| kept == card))
+        .map(Choice::Card)
+        .collect()
+}
+
+/// 準備でベンチに出すフレーム。上限は今のベンチの空き。
+fn bench_setup(state: &GameState, player: PlayerId) -> SetupFrame {
+    SetupFrame::Bench {
+        player,
+        picks: Picks::up_to(bench_room(state, player)),
+    }
+}
+
+fn bench_room(state: &GameState, player: PlayerId) -> u8 {
+    let zones = state.zones(player);
+    let room = usize::from(zones.bench_capacity()).saturating_sub(zones.bench().len());
+    // ベンチの枠は u8 なので、空きも u8 に収まる。
+    u8::try_from(room).unwrap_or(u8::MAX)
+}
+
+/// 追加で引ける枚数の最大。山札の枚数を超えては引けない。
+fn extra_draw_max(state: &GameState, player: PlayerId, mulligans: u16) -> u8 {
+    let deck = state.zones(player).deck().len();
+    let max = usize::from(mulligans).min(deck);
+    u8::try_from(max).unwrap_or(u8::MAX)
+}
+
+fn draw(state: &mut GameState, player: PlayerId, count: usize) -> Result<(), ZoneError> {
+    for _ in 0..count {
+        state.move_deck_top(player, Location::new(player, Zone::Hand))?;
+    }
+    Ok(())
+}
+
+/// 手札を相手に見せてから、山札にもどす。切るのは呼ぶ側。
+fn return_hand_revealed(state: &mut GameState, player: PlayerId) -> Result<(), ZoneError> {
+    let hand: Vec<CardIdx> = state.zones(player).hand().to_vec();
+    for &card in &hand {
+        state.reveal(card, player.opponent())?;
+    }
+    for card in hand {
+        state.move_card(
+            card,
+            Location::new(player, Zone::Hand),
+            Location::new(player, Zone::Deck),
+        )?;
+    }
+    Ok(())
+}
+
+impl GameState {
+    /// 対戦を始める。両プレイヤーのデッキを山札に置き、最初の `step` から準備を進める。
+    ///
+    /// `decks` は `[プレイヤー 0, プレイヤー 1]` の順。対戦の中の偶然は、すべて `seed` から決まる。
+    /// デッキの枚数（60 枚）は確かめず、準備を最後まで進められるかだけを確かめる。
+    ///
+    /// # Errors
+    ///
+    /// - `catalog` に無いカード ID がある：[`NewGameError::UndefinedCard`]
+    /// - 手札とサイドを置けない枚数（13 枚未満）：[`NewGameError::DeckTooSmall`]
+    /// - たねポケモンが 1 枚も無い：[`NewGameError::NoBasicPokemon`]
+    /// - 両者のカードが合わせて 65536 枚を超える：[`NewGameError::TooManyCards`]
+    pub fn new(
+        catalog: Arc<dyn CardCatalog>,
+        decks: [Vec<CardId>; 2],
+        seed: [u8; 32],
+    ) -> Result<Self, NewGameError> {
+        for (player, deck) in PlayerId::ALL.into_iter().zip(&decks) {
+            if let Some(&id) = deck.iter().find(|&&id| catalog.kind(id).is_none()) {
+                return Err(NewGameError::UndefinedCard { player, id });
+            }
+            if deck.len() < MIN_DECK_SIZE {
+                return Err(NewGameError::DeckTooSmall {
+                    player,
+                    len: deck.len(),
+                });
+            }
+            // たねポケモンが無いと、引き直しが終わらない。公式ではデッキに必ず入れる決まり。
+            let has_basic = deck
+                .iter()
+                .any(|&id| catalog.kind(id).is_some_and(CardKind::is_basic_pokemon));
+            if !has_basic {
+                return Err(NewGameError::NoBasicPokemon(player));
+            }
+        }
+        // 山札に置くときの失敗は、カードの数が多すぎることだけ。
+        let mut state =
+            Self::with_decks(catalog, decks, seed).map_err(|_| NewGameError::TooManyCards)?;
+        state.push_frame(Frame::Setup(SetupFrame::Start));
+        Ok(state)
+    }
+}
+
+/// 対戦を始められない理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewGameError {
+    /// カードの定義に無いカード ID がある。
+    UndefinedCard {
+        /// デッキの持ち主。
+        player: PlayerId,
+        /// 定義に無い ID。
+        id: CardId,
+    },
+    /// 手札とサイドを置けるだけの枚数が無い。
+    DeckTooSmall {
+        /// デッキの持ち主。
+        player: PlayerId,
+        /// デッキの枚数。
+        len: usize,
+    },
+    /// たねポケモンが 1 枚も無い。
+    NoBasicPokemon(PlayerId),
+    /// 両者のカードが合わせて、状態に置ける数（65536 枚）を超える。
+    TooManyCards,
+}
+
+impl fmt::Display for NewGameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NewGameError::UndefinedCard { player, id } => {
+                write!(f, "{player:?} のデッキのカード ID {} は定義に無い", id.0)
+            }
+            NewGameError::DeckTooSmall { player, len } => {
+                write!(
+                    f,
+                    "{player:?} のデッキは {len} 枚で、{MIN_DECK_SIZE} 枚に足りない"
+                )
+            }
+            NewGameError::NoBasicPokemon(player) => {
+                write!(f, "{player:?} のデッキにたねポケモンが無い")
+            }
+            NewGameError::TooManyCards => write!(f, "両者のカードの数が多すぎる"),
+        }
+    }
+}
+
+impl std::error::Error for NewGameError {}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,8 @@
 //! 担当するのは、カードを領域の間で動かす操作と、それに伴う各プレイヤーの知識の更新、
 //! 「どのカードもちょうど 1 つの領域にある」の検査まで。
 //! 処理のスタックは持つが、その進め方は `stack` が担当する。
-//! 乱数は、複製と保存に含めるために状態が持つ。ルール（いつ、何を動かせるか）は持たない。
+//! 乱数は、複製と保存に含めるために状態が持つ。カードの定義は `Arc` で共有して持ち、保存しない。
+//! ルール（いつ、何を動かせるか）は持たない。
 
 use std::fmt;
 
@@ -12,20 +13,27 @@ use arrayvec::ArrayVec;
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use std::sync::Arc;
+
 use crate::card::CardInstance;
+use crate::catalog::{CardCatalog, Catalog};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
+use crate::setup::SetupReport;
 use crate::stack::Stack;
 use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
 const MAX_CARDS: usize = 1 << u16::BITS;
 
-/// ゲームの状態。複製（`Clone`）と serde での保存・復元ができる。
+/// ゲームの状態。複製（`Clone`）と serde での保存（[`GameState::restore`] で復元）ができる。
 ///
-/// 復元のときは [`GameState::check_invariants`] で確かめ、違反があれば復元のエラーにする。
+/// カードの定義は `Arc` で共有して持ち、保存しない。比べるときも定義は見ない。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GameState {
+    /// カードの定義。
+    #[serde(skip)]
+    catalog: Catalog,
     /// カードの置き場。添字が [`CardIdx`]。
     cards: Vec<CardInstance>,
     /// プレイヤー 0 と 1 の領域。
@@ -34,6 +42,8 @@ pub struct GameState {
     stack: Stack,
     /// 対戦の中の偶然に使う、ただ 1 つの乱数。
     rng: GameRng,
+    /// プレイヤー 0 と 1 が、準備の中で相手に伝えたこと。
+    setup_reports: [SetupReport; 2],
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -49,6 +59,7 @@ struct UncheckedGameState {
     players: [UncheckedPlayerZones; 2],
     stack: Stack,
     rng: GameRng,
+    setup_reports: [SetupReport; 2],
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -82,43 +93,60 @@ impl<'de> Visitor<'de> for BoundedCardsVisitor {
     }
 }
 
-impl<'de> Deserialize<'de> for GameState {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl GameState {
+    /// 保存した状態を、カードの定義 `catalog` と合わせて復元する。
+    ///
+    /// 定義は保存しないので、保存したときと同じ定義を渡す。
+    ///
+    /// # Errors
+    ///
+    /// 形が違うときと、[`GameState::check_invariants`] の違反があるとき。
+    pub fn restore<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        catalog: Arc<dyn CardCatalog>,
+    ) -> Result<Self, D::Error> {
         let UncheckedGameState {
             cards,
             players: [p0, p1],
             stack,
             rng,
+            setup_reports,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
+            catalog: Catalog::new(catalog),
             cards,
             players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
             stack,
             rng,
+            setup_reports,
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
         })?;
         Ok(state)
     }
-}
 
-impl GameState {
-    /// 両プレイヤーのデッキのカードを、それぞれの山札に置いた状態を作る。
+    /// 両プレイヤーのデッキのカードを、それぞれの山札に置いた状態を作る。処理のスタックは空。
     ///
     /// `decks` は `[プレイヤー 0, プレイヤー 1]` の順。各デッキの末尾のカードが山札の上になる。
-    /// 枚数（60 枚など）は確かめない。対戦の中の偶然は、すべて `seed` から決まる。
+    /// デッキの中身は確かめない（確かめるのは [`GameState::new`]）。
     ///
     /// # Errors
     ///
     /// 両者のカードが合わせて [`CardIdx`] で指せる数（65536 枚）を超えると
     /// [`ZoneError::TooManyCards`] を返す。
-    pub fn new(decks: [Vec<CardId>; 2], seed: [u8; 32]) -> Result<Self, ZoneError> {
+    pub(crate) fn with_decks(
+        catalog: Arc<dyn CardCatalog>,
+        decks: [Vec<CardId>; 2],
+        seed: [u8; 32],
+    ) -> Result<Self, ZoneError> {
         let mut state = Self {
+            catalog: Catalog::new(catalog),
             cards: Vec::new(),
             players: [PlayerZones::default(), PlayerZones::default()],
             stack: Stack::default(),
             rng: GameRng::from_seed(seed),
+            setup_reports: [SetupReport::default(); 2],
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -159,6 +187,30 @@ impl GameState {
         }
     }
 
+    pub(crate) fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// `player` が準備の中で相手に伝えたこと。
+    #[must_use]
+    pub fn setup_report(&self, player: PlayerId) -> SetupReport {
+        match player {
+            PlayerId::P0 => self.setup_reports[0],
+            PlayerId::P1 => self.setup_reports[1],
+        }
+    }
+
+    pub(crate) fn setup_report_mut(&mut self, player: PlayerId) -> &mut SetupReport {
+        match player {
+            PlayerId::P0 => &mut self.setup_reports[0],
+            PlayerId::P1 => &mut self.setup_reports[1],
+        }
+    }
+
+    pub(crate) fn rng_mut(&mut self) -> &mut GameRng {
+        &mut self.rng
+    }
+
     pub(crate) fn stack(&self) -> &Stack {
         &self.stack
     }
@@ -183,13 +235,6 @@ impl GameState {
     /// - `from` と `to` が同じ：[`ZoneError::SameLocation`]
     /// - `card` が `from` に無い：[`ZoneError::NotInLocation`]
     /// - `to` に空きが無い（バトル場にポケモンがいる、ベンチが満杯）：[`ZoneError::LocationFull`]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn move_card(
         &mut self,
         card: CardIdx,
@@ -206,13 +251,6 @@ impl GameState {
     ///
     /// - `to` がバトル場でもベンチでもない：[`ZoneError::FaceDownOutsideField`]
     /// - そのほかは [`GameState::move_card`] と同じ。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "準備のルール（#15）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn move_card_face_down(
         &mut self,
         card: CardIdx,
@@ -227,13 +265,6 @@ impl GameState {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
-        )
-    )]
     fn move_card_facing(
         &mut self,
         card: CardIdx,
@@ -273,13 +304,6 @@ impl GameState {
     ///
     /// - 山札が無い：[`ZoneError::EmptyLocation`]
     /// - そのほかは [`GameState::move_card`] と同じ。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn move_deck_top(
         &mut self,
         player: PlayerId,
@@ -310,13 +334,6 @@ impl GameState {
     /// `card` を `from` から `to` へ動かすのが見えないプレイヤー。動かす前に呼ぶ。
     ///
     /// 移動先でカードが見えるか、移動元でどのカードか分かっていれば、見える。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
-        )
-    )]
     fn blind_viewers(
         &self,
         card: CardIdx,
@@ -344,13 +361,6 @@ impl GameState {
     /// 移動先でカードが見える側は、そのカードを知る。移動が見えない側（`blind`）は、
     /// 動いたカードと、非公開の移動元に残ったカードの知識を失う。位置を記録しないので、
     /// どれが動いたかを区別できず、残すと知識の差から何が動いたか分かってしまうため。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
-        )
-    )]
     fn update_knowledge(
         &mut self,
         card: CardIdx,
@@ -405,13 +415,6 @@ impl GameState {
     /// 山札のどのカードも、両者とも知らない状態になる。持ち主の知識も消すのは、
     /// 山札の上から裏向きで動かしたカード（サイドなど）を、残りの知識との差から特定させないため。
     /// 持ち主が山札の中身を知っていることは、デッキリストから分かる（docs/design-decisions.md 7.1）。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "山札を切るルール（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn shuffle_deck(&mut self, player: PlayerId) {
         let Self {
             cards,
@@ -439,13 +442,6 @@ impl GameState {
     /// # Errors
     ///
     /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "カードを見せる効果（M2 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn reveal(&mut self, card: CardIdx, viewer: PlayerId) -> Result<(), ZoneError> {
         let instance = self
             .cards
@@ -460,13 +456,6 @@ impl GameState {
     /// # Errors
     ///
     /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "準備のルール（#15）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn turn_face_up(&mut self, card: CardIdx) -> Result<(), ZoneError> {
         for viewer in PlayerId::ALL {
             self.reveal(card, viewer)?;
@@ -487,7 +476,7 @@ impl GameState {
         not(test),
         expect(
             dead_code,
-            reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
+            reason = "ベンチの枠を変えるスタジアム（M2 以降）ができるまでは、テストからだけ使う"
         )
     )]
     pub(crate) fn set_bench_capacity(
@@ -509,11 +498,12 @@ impl GameState {
     /// 不変条件を確かめる。
     ///
     /// - アリーナのカードの数が、[`CardIdx`] で指せる数（65536 枚）以下。
-    /// - アリーナのどのカードも、ちょうど 1 つの領域にある。
+    /// - アリーナのどのカードも、ちょうど 1 つの領域にあり、カードの定義に ID がある。
     /// - 領域にある添字は、どれもアリーナを指す。
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
     /// - トラッシュのカードは両者が、手札と場のカードは領域の持ち主が知っている。
     ///   場は裏向きのことがあるので、相手の知識は確かめない。
+    /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
@@ -565,10 +555,29 @@ impl GameState {
                 break;
             };
             let card = CardIdx(raw);
+            if let Some(instance) = self.card(card)
+                && self.catalog.kind(instance.id()).is_none()
+            {
+                violations.push(InvariantViolation::UndefinedCard {
+                    card,
+                    id: instance.id(),
+                });
+            }
             match count {
                 0 => violations.push(InvariantViolation::Missing(card)),
                 1 => {}
                 _ => violations.push(InvariantViolation::Duplicated { card, count }),
+            }
+        }
+        // 準備の間は、たねポケモンが無いと引き直しが終わらない。
+        if self.in_setup() {
+            for player in PlayerId::ALL {
+                let owns_basic = self.cards.iter().any(|instance| {
+                    instance.owner() == player && self.catalog.is_basic_pokemon(instance.id())
+                });
+                if !owns_basic {
+                    violations.push(InvariantViolation::NoBasicPokemonInSetup(player));
+                }
             }
         }
         // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
@@ -596,13 +605,6 @@ fn must_know(location: Location) -> &'static [PlayerId] {
 }
 
 /// `to` に `facing` で置かれたカードが、`viewer` に見えるか。
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "状態を変える入口（step、apply）ができるまでは、テストからだけ使う"
-    )
-)]
 fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
     match (to.zone, facing) {
         (Zone::Active | Zone::Bench | Zone::Discard, Facing::Up) => true,
@@ -622,7 +624,7 @@ enum Facing {
 }
 
 /// 領域の操作の失敗。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ZoneError {
     /// カードの数が [`CardIdx`] で指せる数を超えた。
     TooManyCards,
@@ -732,6 +734,15 @@ pub enum InvariantViolation {
         /// カードのある場所。
         location: Location,
     },
+    /// カードの ID が、カードの定義に無い。
+    UndefinedCard {
+        /// 定義の無いカード。
+        card: CardIdx,
+        /// そのカードの ID。
+        id: CardId,
+    },
+    /// 準備の間なのに、プレイヤーのカードにたねポケモンが無い。引き直しが終わらない。
+    NoBasicPokemonInSetup(PlayerId),
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
 }
@@ -739,6 +750,7 @@ pub enum InvariantViolation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::testing::{all_basic, restore, restore_json};
 
     fn deck(ids: &[u32]) -> Vec<CardId> {
         ids.iter().copied().map(CardId).collect()
@@ -746,7 +758,7 @@ mod tests {
 
     /// プレイヤー 0 に 10 枚、プレイヤー 1 に 10 枚のデッキを持たせた状態。
     fn sample_state() -> GameState {
-        GameState::new([deck(&[1; 10]), deck(&[2; 10])], [0; 32]).unwrap()
+        GameState::with_decks(all_basic(), [deck(&[1; 10]), deck(&[2; 10])], [0; 32]).unwrap()
     }
 
     fn loc(player: PlayerId, zone: Zone) -> Location {
@@ -763,7 +775,8 @@ mod tests {
             }
         }
         // デッキの末尾が山札の上。
-        let state = GameState::new([deck(&[1, 2, 3]), deck(&[])], [0; 32]).unwrap();
+        let state =
+            GameState::with_decks(all_basic(), [deck(&[1, 2, 3]), deck(&[])], [0; 32]).unwrap();
         let top = *state.zones(PlayerId::P0).deck().last().unwrap();
         assert_eq!(state.card(top).unwrap().id(), CardId(3));
         assert_eq!(state.check_invariants(), Ok(()));
@@ -773,7 +786,7 @@ mod tests {
     fn too_many_cards_is_an_error() {
         let big = vec![CardId(1); 40_000];
         assert_eq!(
-            GameState::new([big.clone(), big], [0; 32]),
+            GameState::with_decks(all_basic(), [big.clone(), big], [0; 32]),
             Err(ZoneError::TooManyCards)
         );
     }
@@ -888,7 +901,8 @@ mod tests {
 
     #[test]
     fn drawing_from_empty_deck_is_an_error() {
-        let mut state = GameState::new([deck(&[1]), deck(&[])], [0; 32]).unwrap();
+        let mut state =
+            GameState::with_decks(all_basic(), [deck(&[1]), deck(&[])], [0; 32]).unwrap();
         let hand = loc(PlayerId::P0, Zone::Hand);
         state.move_deck_top(PlayerId::P0, hand).unwrap();
         let before = state.clone();
@@ -1042,7 +1056,8 @@ mod tests {
 
         // アリーナのカードが CardIdx で指せる数を超える。
         // 指せる 65536 枚は山札に置き、指せない 1 枚だけが余る。
-        let mut state = GameState::new([deck(&[]), deck(&[])], [0; 32]).unwrap();
+        let mut state =
+            GameState::with_decks(all_basic(), [deck(&[]), deck(&[])], [0; 32]).unwrap();
         let len = usize::from(u16::MAX) + 2;
         state.cards = vec![CardInstance::new(CardId(1), p0); len];
         for raw in 0..=u16::MAX {
@@ -1202,7 +1217,7 @@ mod tests {
         state.shuffle_deck(PlayerId::P0);
         let mut copy = state.clone();
         let json = serde_json::to_string(&state).unwrap();
-        let mut restored: GameState = serde_json::from_str(&json).unwrap();
+        let mut restored = restore_json(&json).unwrap();
         for player in PlayerId::ALL {
             state.shuffle_deck(player);
             copy.shuffle_deck(player);
@@ -1211,7 +1226,8 @@ mod tests {
         assert_eq!(copy, state);
         assert_eq!(restored, state);
         // シードが違えば、並びも違う。
-        let mut other = GameState::new([deck(&[1; 10]), deck(&[2; 10])], [1; 32]).unwrap();
+        let mut other =
+            GameState::with_decks(all_basic(), [deck(&[1; 10]), deck(&[2; 10])], [1; 32]).unwrap();
         let mut same_seed = sample_state();
         other.shuffle_deck(PlayerId::P0);
         same_seed.shuffle_deck(PlayerId::P0);
@@ -1260,7 +1276,7 @@ mod tests {
         let state = played_state();
         let mut value = serde_json::to_value(&state).unwrap();
         value["cards"][hand.as_usize()]["known"] = serde_json::json!([false, true]);
-        let error = serde_json::from_value::<GameState>(value).unwrap_err();
+        let error = restore(value).unwrap_err();
         assert!(error.to_string().contains("NotKnown"), "{error}");
     }
 
@@ -1299,7 +1315,7 @@ mod tests {
     fn serde_round_trip_restores_the_same_state() {
         let state = played_state();
         let json = serde_json::to_string(&state).unwrap();
-        let restored: GameState = serde_json::from_str(&json).unwrap();
+        let restored = restore_json(&json).unwrap();
         assert_eq!(restored, state);
         assert_eq!(restored.check_invariants(), Ok(()));
     }
@@ -1315,12 +1331,12 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!(card.0));
-        assert!(serde_json::from_value::<GameState>(value).is_err());
+        assert!(restore(value).is_err());
 
         // 手札からカードを消す（どこにも無いカードがある）。
         let mut value = serde_json::to_value(&state).unwrap();
         value["players"][0]["hand"].as_array_mut().unwrap().clear();
-        assert!(serde_json::from_value::<GameState>(value).is_err());
+        assert!(restore(value).is_err());
 
         // 同じ領域に同じカードが 2 回ある。
         let mut value = serde_json::to_value(&state).unwrap();
@@ -1328,21 +1344,21 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!(card.0));
-        assert!(serde_json::from_value::<GameState>(value).is_err());
+        assert!(restore(value).is_err());
 
         // ベンチの枠の数が MAX_BENCH を超える。
         let mut value = serde_json::to_value(&state).unwrap();
         value["players"][0]["bench_capacity"] = serde_json::json!(9);
-        assert!(serde_json::from_value::<GameState>(value).is_err());
+        assert!(restore(value).is_err());
 
         // ベンチの枚数（1 枚）が枠の数を超える。
         let mut value = serde_json::to_value(&state).unwrap();
         value["players"][0]["bench_capacity"] = serde_json::json!(0);
-        assert!(serde_json::from_value::<GameState>(value).is_err());
+        assert!(restore(value).is_err());
 
         // 書き換えなければ復元できる。
         let value = serde_json::to_value(&state).unwrap();
-        assert_eq!(serde_json::from_value::<GameState>(value).unwrap(), state);
+        assert_eq!(restore(value).unwrap(), state);
     }
 
     #[test]
@@ -1360,7 +1376,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!(0));
-        assert!(serde_json::from_value::<GameState>(value).is_err());
+        assert!(restore(value).is_err());
     }
 
     #[test]
@@ -1370,7 +1386,7 @@ mod tests {
         let cards = vec![CardInstance::new(CardId(1), PlayerId::P0); MAX_CARDS + 1];
         let empty = PlayerZones::default();
         let value = serde_json::json!({ "cards": cards, "players": [empty, empty] });
-        let error = serde_json::from_value::<GameState>(value).unwrap_err();
+        let error = restore(value).unwrap_err();
         assert!(error.to_string().contains("invalid length"), "{error}");
     }
 
@@ -1420,7 +1436,10 @@ mod tests {
             limit: MAX_CARDS * 2,
             completed: 0,
         };
-        let result = serde_json::from_reader::<_, GameState>(&mut reader);
+        let result = GameState::restore(
+            &mut serde_json::Deserializer::from_reader(&mut reader),
+            all_basic(),
+        );
         assert!(result.is_err());
         // 上限 + 1 枚目を読んだところで止まり、その先のカードは読まない。
         assert_eq!(reader.completed, MAX_CARDS + 1);

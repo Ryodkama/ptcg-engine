@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AttackIndex, CardIdx, PlayerId};
+use crate::state::ZoneError;
 
 /// `step` の結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +156,15 @@ impl Picks {
         })
     }
 
+    /// まだ何も選んでいない、0 以上 `max` 以下を選ぶ判断。
+    pub(crate) const fn up_to(max: u8) -> Self {
+        Self {
+            picked: 0,
+            min: 0,
+            max,
+        }
+    }
+
     /// これまでに選んだ数。
     #[must_use]
     pub fn picked(self) -> u8 {
@@ -177,13 +187,6 @@ impl Picks {
     /// 判断が自動で終わるときは `None`。
     ///
     /// 選択肢の一覧と `apply` の検証を同じものから作るため、1 つずつ選ぶ判断はみなこれを通す。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "1 つずつ選ぶ判断を作るルール（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn choices(self, mut remaining: Vec<Choice>) -> Option<Vec<Choice>> {
         if self.picked >= self.max || remaining.is_empty() {
             return None;
@@ -194,14 +197,18 @@ impl Picks {
         Some(remaining)
     }
 
+    /// これから選べる数を、多くても `remaining` にした進み具合。
+    #[must_use]
+    pub(crate) fn capped(self, remaining: u8) -> Self {
+        let max = self.max.min(self.picked.saturating_add(remaining));
+        Self {
+            max,
+            min: self.min.min(max),
+            ..self
+        }
+    }
+
     /// 1 つ選んだあとの進み具合。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "1 つずつ選ぶ判断を作るルール（#15 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     #[must_use]
     pub(crate) fn after_pick(self) -> Self {
         Self {
@@ -407,6 +414,29 @@ pub enum AbortReason {
     NoFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。ルールの処理の不具合。
     NoChoices,
+    /// ルールの処理の中で、状態が食い違っていた。ルールの処理の不具合。
+    Internal(InternalError),
+    /// 番の進行（#16）ができるまで、準備が終わったところで打ち切る。
+    Unimplemented,
+}
+
+/// ルールの処理の中で見つけた、状態の食い違い。正しい処理では起きない。
+///
+/// panic せずに対戦を打ち切り、理由として [`AbortReason::Internal`] に入れる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InternalError {
+    /// カードを動かせなかった。あるはずのカードが無い、置くはずの場所に空きが無い、など。
+    Zone(ZoneError),
+    /// フレームが、出していない選択を受け取った。
+    UnexpectedChoice(Choice),
+    /// 準備で、手札と山札にたねポケモンが 1 枚も無いのに引き直そうとした。
+    NoBasicPokemon(PlayerId),
+}
+
+impl From<ZoneError> for InternalError {
+    fn from(error: ZoneError) -> Self {
+        InternalError::Zone(error)
+    }
 }
 
 #[cfg(test)]

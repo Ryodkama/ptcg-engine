@@ -6,10 +6,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use ptcg_engine::CardId;
+use ptcg_engine::{CardCatalog, CardId, CardKind, Hp, Stage};
 use serde::Deserialize;
 
-use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Hp, Pokemon, Stage};
+use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Pokemon};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +82,17 @@ impl CardDb {
             CardData::Pokemon(p) => Some(p),
             CardData::BasicEnergy(_) => None,
         }
+    }
+}
+
+impl CardCatalog for CardDb {
+    fn kind(&self, id: CardId) -> Option<CardKind> {
+        Some(match self.get(id)? {
+            CardData::Pokemon(p) => CardKind::Pokemon { stage: p.stage },
+            CardData::BasicEnergy(e) => CardKind::BasicEnergy {
+                energy_type: e.energy_type,
+            },
+        })
     }
 }
 
@@ -200,7 +211,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::data::{Attack, Damage, EnergyType, RetreatCost, Weakness, WeaknessModifier};
+    use ptcg_engine::EnergyType;
+
+    use crate::data::{Attack, Damage, RetreatCost, Weakness, WeaknessModifier};
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
@@ -277,6 +290,30 @@ mod tests {
             panic!("ID 30 は基本エネルギー");
         };
         assert_eq!(energy.energy_type, EnergyType::Fire);
+    }
+
+    #[test]
+    fn engine_reads_the_kind_of_each_card() {
+        let db = load(&file()).unwrap();
+        assert_eq!(
+            db.kind(CardId(10)),
+            Some(CardKind::Pokemon {
+                stage: Stage::Basic
+            })
+        );
+        assert_eq!(
+            db.kind(CardId(20)),
+            Some(CardKind::Pokemon {
+                stage: Stage::Stage1
+            })
+        );
+        assert_eq!(
+            db.kind(CardId(30)),
+            Some(CardKind::BasicEnergy {
+                energy_type: EnergyType::Fire
+            })
+        );
+        assert_eq!(db.kind(CardId(15)), None);
     }
 
     #[test]
