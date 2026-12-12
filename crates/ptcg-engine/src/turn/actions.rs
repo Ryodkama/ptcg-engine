@@ -1,0 +1,169 @@
+//! 番の中の行動：たねポケモンをベンチに出す、エネルギーをつける、にげる（上級ガイド p.7〜11）。
+//!
+//! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
+//! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
+
+use crate::catalog::CardKind;
+use crate::decision::{Choice, InternalError, NewActiveReason};
+use crate::ids::PlayerId;
+use crate::stack::Frame;
+use crate::state::GameState;
+use crate::zones::{Location, Zone};
+
+use super::{OncePerTurn, TurnFrame, TurnInfo};
+
+/// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
+///
+/// 並びは、手札のカードの行動（手札の順。たねポケモンを出す、エネルギーをつける）、にげる、
+/// 番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
+pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
+    let player = turn.player();
+    let zones = state.zones(player);
+    let can_play_basic = zones.bench_room() > 0;
+    let can_attach = !turn.has_used(OncePerTurn::AttachEnergy);
+    let mut choices = Vec::new();
+    for card in state.distinct_cards(zones.hand(), |_| true) {
+        let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
+            continue;
+        };
+        if kind.is_basic_pokemon() && can_play_basic {
+            choices.push(Choice::PlayBasic { card });
+        }
+        // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
+        if kind.is_basic_energy() && can_attach {
+            choices.extend(zones.field().map(|pokemon| Choice::Attach {
+                energy: card,
+                to: pokemon.card(),
+            }));
+        }
+    }
+    if can_retreat(state, turn) {
+        choices.push(Choice::Retreat);
+    }
+    choices.push(Choice::EndTurn);
+    choices
+}
+
+/// にげられるか（上級ガイド p.7〜8）。この番にまだにげておらず、ベンチにポケモンがいて、
+/// バトルポケモンに、にげるためのエネルギーの数以上のエネルギーが付いている。
+/// ベンチが満員でもにげられる。
+fn can_retreat(state: &GameState, turn: TurnInfo) -> bool {
+    let player = turn.player();
+    let zones = state.zones(player);
+    let enough_energy = match (zones.active(), retreat_cost(state, player)) {
+        // M1 では基本エネルギーだけなので、付いているカード 1 枚がエネルギー 1 個。
+        (Some(active), Some(cost)) => active.energies().len() >= usize::from(cost),
+        (None, _) | (_, None) => false,
+    };
+    !turn.has_used(OncePerTurn::Retreat) && !zones.bench().is_empty() && enough_energy
+}
+
+/// `player` のバトルポケモンの、にげるためのエネルギーの数。バトルポケモンがいなければ `None`。
+pub(super) fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
+    let active = state.zones(player).active()?;
+    let id = state.card(active.card())?.id();
+    state.catalog().retreat_cost(id).map(|cost| cost.0)
+}
+
+/// 番の中の行動を選んだあとの処理。
+pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+    let unexpected = InternalError::UnexpectedChoice(choice);
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    let hand = Location::new(player, Zone::Hand);
+    match choice {
+        Choice::PlayBasic { card } => {
+            state.move_card(card, hand, Location::new(player, Zone::Bench))?;
+        }
+        Choice::Attach { energy, to } => {
+            state.attach_energy(energy, hand, to)?;
+            state.mark_used(OncePerTurn::AttachEnergy)?;
+        }
+        Choice::Retreat => {
+            state.mark_used(OncePerTurn::Retreat)?;
+            // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
+            let frames = [
+                TurnFrame::RetreatEnergy { discarded: 0 },
+                TurnFrame::RetreatSwitch,
+            ];
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frames(frames.into_iter().map(Frame::Turn));
+            return Ok(());
+        }
+        Choice::EndTurn => {
+            state.push_frame(Frame::Turn(TurnFrame::End));
+            return Ok(());
+        }
+        Choice::GoFirst
+        | Choice::GoSecond
+        | Choice::Count(_)
+        | Choice::Card(_)
+        | Choice::PrizeSlot(_)
+        | Choice::Evolve { .. }
+        | Choice::Attack { .. }
+        | Choice::Done => return Err(unexpected),
+    }
+    state.push_frame(Frame::Turn(TurnFrame::Main));
+    Ok(())
+}
+
+/// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、
+/// 同じカードはまとめる（付属物の無い 1 枚なので、docs/design-decisions.md 5 章の考えでまとめる）。
+pub(super) fn retreat_energy_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+    let Some(active) = state.zones(player).active() else {
+        return Vec::new();
+    };
+    state
+        .distinct_cards(active.energies(), CardKind::is_basic_energy)
+        .into_iter()
+        .map(Choice::Card)
+        .collect()
+}
+
+pub(super) fn answer_retreat_energy(
+    state: &mut GameState,
+    discarded: u8,
+    choice: Choice,
+) -> Result<(), InternalError> {
+    let Choice::Card(energy) = choice else {
+        return Err(InternalError::UnexpectedChoice(choice));
+    };
+    state.discard_energy(energy)?;
+    // 判断はトラッシュした数がコストに届く前にだけ出すので、あふれない。
+    state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
+        discarded: discarded.saturating_add(1),
+    }));
+    Ok(())
+}
+
+/// 新しいバトルポケモンにできる、ベンチのポケモン。場のポケモンはまとめない。
+pub(super) fn new_active_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+    state
+        .zones(player)
+        .bench()
+        .iter()
+        .map(|pokemon| Choice::Card(pokemon.card()))
+        .collect()
+}
+
+pub(super) fn answer_new_active(
+    state: &mut GameState,
+    player: PlayerId,
+    reason: NewActiveReason,
+    choice: Choice,
+) -> Result<(), InternalError> {
+    let Choice::Card(card) = choice else {
+        return Err(InternalError::UnexpectedChoice(choice));
+    };
+    match reason {
+        NewActiveReason::Retreat => state.switch_active(player, card)?,
+        NewActiveReason::KnockedOut => state.move_card(
+            card,
+            Location::new(player, Zone::Bench),
+            Location::new(player, Zone::Active),
+        )?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

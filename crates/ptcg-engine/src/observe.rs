@@ -11,6 +11,7 @@ use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::setup::SetupReport;
 use crate::state::GameState;
 use crate::turn::TurnInfo;
+use crate::zones::FieldPokemon;
 
 /// 1 人のプレイヤーから見える対戦の様子。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -113,10 +114,12 @@ impl PlayerView {
     }
 }
 
-/// 場のポケモンの見え方。付いているカード、ダメカン、特殊状態は、それを持つ Issue で足す。
+/// 場のポケモンの見え方。ダメカン、特殊状態は、それを持つ Issue で足す。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PokemonView {
     card: Option<CardView>,
+    evolved_from: Vec<CardView>,
+    energies: Vec<CardView>,
 }
 
 impl PokemonView {
@@ -125,6 +128,18 @@ impl PokemonView {
     #[must_use]
     pub fn card(&self) -> Option<CardView> {
         self.card
+    }
+
+    /// 下に重なっている進化前のカード。下から順。
+    #[must_use]
+    pub fn evolved_from(&self) -> &[CardView] {
+        &self.evolved_from
+    }
+
+    /// 付いているエネルギー。並びはつけた順。
+    #[must_use]
+    pub fn energies(&self) -> &[CardView] {
+        &self.energies
     }
 }
 
@@ -192,11 +207,21 @@ impl GameState {
 
     fn player_view(&self, me: PlayerId, owner: PlayerId) -> PlayerView {
         let zones = self.zones(owner);
-        let pokemon = |card| PokemonView {
+        // 下に重なるカードと付いているカードは公開だが、見せるのは知っているカードだけにする。
+        let known = |cards: &[CardIdx]| {
+            cards
+                .iter()
+                .filter(|&&card| self.is_known(card, me))
+                .filter_map(|&card| self.card_view(card))
+                .collect()
+        };
+        let pokemon = |pokemon: &FieldPokemon| PokemonView {
             card: self
-                .is_known(card, me)
-                .then(|| self.card_view(card))
+                .is_known(pokemon.card(), me)
+                .then(|| self.card_view(pokemon.card()))
                 .flatten(),
+            evolved_from: known(pokemon.evolved_from()),
+            energies: known(pokemon.energies()),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
@@ -209,7 +234,7 @@ impl GameState {
         };
         PlayerView {
             active: zones.active().map(pokemon),
-            bench: zones.bench().iter().map(|&card| pokemon(card)).collect(),
+            bench: zones.bench().iter().map(pokemon).collect(),
             bench_capacity: zones.bench_capacity(),
             discard: self.card_views(zones.discard()),
             hand,
@@ -307,7 +332,7 @@ mod tests {
                     .unwrap();
             }
         }
-        let returned_to_hand = state.zones(P1).bench()[0];
+        let returned_to_hand = state.zones(P1).bench()[0].card();
         state
             .move_card(returned_to_hand, loc(P1, Zone::Bench), loc(P1, Zone::Hand))
             .unwrap();
@@ -383,7 +408,7 @@ mod tests {
             for player in PlayerId::ALL {
                 let zones = state.zones(player);
                 for zone in [Zone::Active, Zone::Bench, Zone::Discard] {
-                    visible.extend(zones.cards(zone).iter().map(|&c| as_json_pair(&state, c)));
+                    visible.extend(zones.cards(zone).map(|c| as_json_pair(&state, c)));
                 }
             }
             visible.extend(
@@ -478,7 +503,7 @@ mod tests {
         let zones = state.zones(P1);
         assert_eq!(
             theirs.active().map(PokemonView::card),
-            Some(zones.active().map(view))
+            Some(zones.active().map(|p| view(p.card())))
         );
         let bench: Vec<Option<CardView>> = theirs.bench().iter().map(PokemonView::card).collect();
         assert_eq!(
@@ -486,7 +511,7 @@ mod tests {
             zones
                 .bench()
                 .iter()
-                .map(|&c| Some(view(c)))
+                .map(|p| Some(view(p.card())))
                 .collect::<Vec<_>>()
         );
         assert_eq!(

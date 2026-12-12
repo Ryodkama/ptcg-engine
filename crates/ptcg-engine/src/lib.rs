@@ -14,7 +14,7 @@ mod victory;
 mod zones;
 
 pub use card::CardInstance;
-pub use catalog::{CardCatalog, CardKind, EnergyType, Hp, Stage};
+pub use catalog::{CardCatalog, CardKind, EnergyType, Hp, RetreatCost, Stage};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
@@ -24,5 +24,5 @@ pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};
 pub use state::{GameState, InvariantViolation, ZoneError};
-pub use turn::TurnInfo;
-pub use zones::{DEFAULT_BENCH_CAPACITY, Location, MAX_BENCH, PlayerZones, Zone};
+pub use turn::{OncePerTurn, TurnInfo};
+pub use zones::{DEFAULT_BENCH_CAPACITY, FieldPokemon, Location, MAX_BENCH, PlayerZones, Zone};

@@ -1,15 +1,18 @@
 //! 番の進行。番の最初に山札を引き、番の中の行動を選び、番を終えて相手の番へ進む。
 //!
-//! 番の中の行動は、今は番を終えることだけ。たねポケモンを出す、エネルギーをつける、にげる、
-//! 進化、ワザは、それぞれの Issue で [`main_actions`] と [`TurnFrame::answer`] に足す。
+//! 番の中の行動（たねポケモンを出す、エネルギーをつける、にげる）は `actions` が持つ。
+//! 進化、ワザは、それぞれの Issue で `actions` に足す。
 //! 番の終わりの効果とポケモンチェック（M2）は持たない。
+
+mod actions;
 
 use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{
-    AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
+    AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
+    Picks,
 };
 use crate::ids::PlayerId;
 use crate::stack::{Frame, Progress};
@@ -17,13 +20,31 @@ use crate::state::GameState;
 use crate::victory::judge;
 use crate::zones::{Location, Zone};
 
-/// 今の番の情報。準備が終わってから対戦の終わりまで、状態が持つ。
+/// 今の番の情報。準備が終わってから対戦の終わりまで、状態が持つ。両者に公開する。
 ///
 /// 手番のプレイヤーは、番の数と先攻から決まるので持たない（食い違う状態を作れないようにする）。
+/// この番にしたことは番ごとの情報なので、次の番へ進むときに消える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnInfo {
     number: NonZeroU32,
     first: PlayerId,
+    used: UsedThisTurn,
+}
+
+/// この番に使った、1 つの番に 1 回だけの行動。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+struct UsedThisTurn {
+    attach_energy: bool,
+    retreat: bool,
+}
+
+/// 1 つの番に 1 回だけできる行動（上級ガイド p.7〜11）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OncePerTurn {
+    /// 手札のエネルギーをポケモンにつける。
+    AttachEnergy,
+    /// にげる。
+    Retreat,
 }
 
 impl TurnInfo {
@@ -32,6 +53,7 @@ impl TurnInfo {
         Self {
             number: NonZeroU32::MIN,
             first,
+            used: UsedThisTurn::default(),
         }
     }
 
@@ -63,37 +85,86 @@ impl TurnInfo {
         self.number == NonZeroU32::MIN
     }
 
-    /// 次の番。番の数があふれるなら `None`。
+    /// この番に `action` をもう使ったか。
+    #[must_use]
+    pub fn has_used(self, action: OncePerTurn) -> bool {
+        match action {
+            OncePerTurn::AttachEnergy => self.used.attach_energy,
+            OncePerTurn::Retreat => self.used.retreat,
+        }
+    }
+
+    /// この番に `action` を使ったことを記録する。
+    fn mark_used(&mut self, action: OncePerTurn) {
+        let flag = match action {
+            OncePerTurn::AttachEnergy => &mut self.used.attach_energy,
+            OncePerTurn::Retreat => &mut self.used.retreat,
+        };
+        *flag = true;
+    }
+
+    /// 次の番。この番にしたことは引き継がない。番の数があふれるなら `None`。
     fn next(self) -> Option<Self> {
         Some(Self {
             number: self.number.checked_add(1)?,
-            ..self
+            first: self.first,
+            used: UsedThisTurn::default(),
         })
     }
 }
 
-/// 番の進行の 1 段。並びは、番の中で起きる順。
+/// 番の進行の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum TurnFrame {
     /// 番の最初に、山札を 1 枚引く。引けなければ負け。
     Draw,
     /// 番の中の行動を選ぶ。行動のあとは、番を終えるまでこのフレームをもう一度積む。
     Main,
+    /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
+    ///
+    /// にげるプレイヤーと必要な数は保存せず、手番とバトルポケモンのにげるコストから毎回導く
+    /// （判断を保存せず作り直すのと同じ考え。保存データを書き換えても、少なくにげられない）。
+    RetreatEnergy {
+        /// これまでにトラッシュした数。
+        discarded: u8,
+    },
+    /// 手番のプレイヤーが、にげたあとの新しいバトルポケモンをベンチから選び、入れ替える。
+    RetreatSwitch,
+    /// きぜつしたあと、空のバトル場に出すポケモンをベンチから選ぶ（#20）。
+    /// 手番でないプレイヤーも選ぶので、プレイヤーを持つ。
+    KnockedOutNewActive {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+    },
     /// 番を終え、相手の番へ進む。
     End,
 }
 
 impl TurnFrame {
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
-        match self {
+        match *self {
             TurnFrame::Main => {
-                let player = state.turn()?.player();
+                let turn = state.turn()?;
                 PendingDecision::new(
-                    player,
+                    turn.player(),
                     DecisionKind::MainAction,
-                    main_actions(state, player),
+                    actions::main_actions(state, turn),
                     Picks::ONE,
                 )
+            }
+            TurnFrame::RetreatEnergy { discarded } => {
+                let player = state.turn()?.player();
+                let cost = actions::retreat_cost(state, player)?;
+                let picks = Picks::exactly(cost).with_picked(discarded)?;
+                let choices = picks.choices(actions::retreat_energy_choices(state, player))?;
+                PendingDecision::new(player, DecisionKind::RetreatEnergy { cost }, choices, picks)
+            }
+            TurnFrame::RetreatSwitch => {
+                let player = state.turn()?.player();
+                new_active(state, player, NewActiveReason::Retreat)
+            }
+            TurnFrame::KnockedOutNewActive { player } => {
+                new_active(state, player, NewActiveReason::KnockedOut)
             }
             TurnFrame::Draw | TurnFrame::End => None,
         }
@@ -112,8 +183,17 @@ impl TurnFrame {
                 state.move_deck_top(player, Location::new(player, Zone::Hand))?;
                 state.push_frame(Frame::Turn(TurnFrame::Main));
             }
-            // 番を終える行動はいつも選べるので、判断を出せないのはルールの処理の不具合。
-            TurnFrame::Main => {
+            // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
+            // にげられるかの判定と食い違っている。
+            TurnFrame::RetreatEnergy { discarded } => {
+                let cost = actions::retreat_cost(state, turn.player());
+                if cost != Some(discarded) {
+                    return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
+                }
+            }
+            // 番を終える行動はいつも選べ、ベンチにポケモンがいるときだけ新しいバトルポケモンを
+            // 選ばせるので、判断を出せないのはルールの処理の不具合。
+            TurnFrame::Main | TurnFrame::RetreatSwitch | TurnFrame::KnockedOutNewActive { .. } => {
                 return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
             }
             // 番の終わりの効果とポケモンチェック（M2）は、次の番へ進める前にここへ入れる。
@@ -126,31 +206,53 @@ impl TurnFrame {
     }
 
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
-        let unexpected = InternalError::UnexpectedChoice(choice);
         match self {
-            TurnFrame::Main => match choice {
-                Choice::EndTurn => state.push_frame(Frame::Turn(TurnFrame::End)),
-                Choice::GoFirst
-                | Choice::GoSecond
-                | Choice::Count(_)
-                | Choice::Card(_)
-                | Choice::PrizeSlot(_)
-                | Choice::PlayBasic { .. }
-                | Choice::Evolve { .. }
-                | Choice::Attach { .. }
-                | Choice::Retreat
-                | Choice::Attack { .. }
-                | Choice::Done => return Err(unexpected),
-            },
-            TurnFrame::Draw | TurnFrame::End => return Err(unexpected),
+            TurnFrame::Main => actions::answer_main(state, choice),
+            TurnFrame::RetreatEnergy { discarded } => {
+                actions::answer_retreat_energy(state, discarded, choice)
+            }
+            TurnFrame::RetreatSwitch => {
+                let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+                actions::answer_new_active(state, player, NewActiveReason::Retreat, choice)
+            }
+            TurnFrame::KnockedOutNewActive { player } => {
+                actions::answer_new_active(state, player, NewActiveReason::KnockedOut, choice)
+            }
+            TurnFrame::Draw | TurnFrame::End => Err(InternalError::UnexpectedChoice(choice)),
         }
-        Ok(())
     }
 }
 
-/// 番の中で `player` が選べる行動。番を終えることは、いつでも選べる。
-fn main_actions(_state: &GameState, _player: PlayerId) -> Vec<Choice> {
-    vec![Choice::EndTurn]
+/// `player` がベンチから新しいバトルポケモンを選ぶ判断。
+fn new_active(
+    state: &GameState,
+    player: PlayerId,
+    reason: NewActiveReason,
+) -> Option<PendingDecision> {
+    PendingDecision::new(
+        player,
+        DecisionKind::NewActive { reason },
+        actions::new_active_choices(state, player),
+        Picks::ONE,
+    )
+}
+
+impl TurnFrame {
+    /// 盤面から導く値と食い違っていないか。にげる途中でトラッシュした数が、
+    /// バトルポケモンのにげるためのエネルギーの数を超えていれば食い違い。
+    pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
+        match *self {
+            TurnFrame::RetreatEnergy { discarded } => state
+                .turn()
+                .and_then(|turn| actions::retreat_cost(state, turn.player()))
+                .is_some_and(|cost| discarded <= cost),
+            TurnFrame::Draw
+            | TurnFrame::Main
+            | TurnFrame::RetreatSwitch
+            | TurnFrame::KnockedOutNewActive { .. }
+            | TurnFrame::End => true,
+        }
+    }
 }
 
 impl GameState {
@@ -158,6 +260,14 @@ impl GameState {
     pub(crate) fn start_first_turn(&mut self, first: PlayerId) {
         self.set_turn(TurnInfo::first_turn(first));
         self.push_frame(Frame::Turn(TurnFrame::Draw));
+    }
+
+    /// 今の番に `action` を使ったことを記録する。
+    fn mark_used(&mut self, action: OncePerTurn) -> Result<(), InternalError> {
+        let mut turn = self.turn().ok_or(InternalError::NotInTurn)?;
+        turn.mark_used(action);
+        self.set_turn(turn);
+        Ok(())
     }
 }
 

@@ -1,9 +1,9 @@
 //! プレイヤーごとの領域（山札、手札、トラッシュ、サイド、バトル場、ベンチ）。
 //!
-//! 領域はカードの添字（[`CardIdx`]）だけを持つ。カードを領域の間で動かす操作と、
-//! 「どのカードもちょうど 1 つの領域にある」の検査は `state` が担当する。
-//! スタジアム、ロストゾーン、ポケモンに付いているカード（エネルギー、どうぐ、進化前）は、
-//! 使う Issue で足す。
+//! 領域はカードの添字（[`CardIdx`]）だけを持つ。バトル場とベンチは、場のポケモン 1 匹ずつ
+//! （[`FieldPokemon`]）を持ち、その下に重なる進化前と付いているエネルギーもそこに持つ。
+//! カードを領域の間で動かす操作と、「どのカードもちょうど 1 つの場所にある」の検査は
+//! `state` が担当する。スタジアム、ロストゾーン、どうぐ、ダメカンは、使う Issue で足す。
 
 use arrayvec::ArrayVec;
 use serde::de::Error as _;
@@ -64,6 +64,93 @@ impl Location {
     }
 }
 
+/// 場のポケモン 1 匹。いちばん上のカードと、そのポケモンに付いているカードをまとめて持つ。
+///
+/// 場を離れるときは、付いているカードも一緒に動く。にげる・入れ替えではまとめて動き、
+/// 付いているカードは残る（上級ガイド p.7〜9、docs/design-effects.md 9.3）。
+/// ダメカンは、それを扱う Issue（#19）でここに足す。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldPokemon {
+    card: CardIdx,
+    /// 下から順。進化（#18）で重なる。
+    evolved_from: EvolvedFrom,
+    /// つけた順。
+    energies: AttachedEnergies,
+}
+
+// 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
+type EvolvedFrom = SmallVec<[CardIdx; 2]>;
+type AttachedEnergies = SmallVec<[CardIdx; 4]>;
+
+impl FieldPokemon {
+    /// `card` だけの、何も付いていないポケモン。
+    pub(crate) fn new(card: CardIdx) -> Self {
+        Self {
+            card,
+            evolved_from: SmallVec::new(),
+            energies: SmallVec::new(),
+        }
+    }
+
+    /// いちばん上のカード。選択肢や効果では、このカードでポケモンを指す。
+    #[must_use]
+    pub fn card(&self) -> CardIdx {
+        self.card
+    }
+
+    /// 下に重なっている進化前のカード。下から順。
+    #[must_use]
+    pub fn evolved_from(&self) -> &[CardIdx] {
+        &self.evolved_from
+    }
+
+    /// 付いているエネルギー。並びはつけた順。
+    #[must_use]
+    pub fn energies(&self) -> &[CardIdx] {
+        &self.energies
+    }
+
+    /// このポケモンのすべてのカード。上のカード、進化前（上から順）、エネルギーの順。
+    /// 場を離れるときは、この順に移る。
+    pub(crate) fn cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
+        std::iter::once(self.card)
+            .chain(self.evolved_from.iter().rev().copied())
+            .chain(self.energies.iter().copied())
+    }
+
+    pub(crate) fn attach_energy(&mut self, energy: CardIdx) {
+        self.energies.push(energy);
+    }
+
+    /// 付いているエネルギー `energy` を外す。付いていなければ `false`。
+    pub(crate) fn detach_energy(&mut self, energy: CardIdx) -> bool {
+        let Some(position) = self.energies.iter().position(|&e| e == energy) else {
+            return false;
+        };
+        self.energies.remove(position);
+        true
+    }
+}
+
+/// 領域から取り除いたもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Removed {
+    /// 山札、手札、トラッシュ、サイドの 1 枚。
+    Card(CardIdx),
+    /// バトル場かベンチのポケモン。付いているカードを含む。
+    Pokemon(FieldPokemon),
+}
+
+impl Removed {
+    /// 場に置くときの形。山札などのカードは、何も付いていないポケモンになる。
+    pub(crate) fn into_pokemon(self) -> FieldPokemon {
+        match self {
+            Removed::Card(card) => FieldPokemon::new(card),
+            Removed::Pokemon(pokemon) => pokemon,
+        }
+    }
+}
+
 // 山札、手札、トラッシュ、サイドは、インラインの大きさまではヒープを確保しない配列にする
 // （design-runtime.md 4.2）。状態の複製でメモリの確保を減らすためで、超えたときはヒープに移る。
 // CardIdx は 2 バイトなので、インラインの分は 1 人あたり (64 + 16 + 32 + 8) × 2 = 240 バイト。
@@ -94,8 +181,8 @@ pub struct PlayerZones {
     discard: DiscardCards,
     /// 準備で置くのは 6 枚だが、効果で足されることがあるので上限を設けない。
     prizes: PrizeCards,
-    active: Option<CardIdx>,
-    bench: ArrayVec<CardIdx, MAX_BENCH>,
+    active: Option<FieldPokemon>,
+    bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     /// 今のベンチの枠の数。`MAX_BENCH` 以下。
     bench_capacity: u8,
 }
@@ -112,8 +199,8 @@ pub(crate) struct UncheckedPlayerZones {
     hand: HandCards,
     discard: DiscardCards,
     prizes: PrizeCards,
-    active: Option<CardIdx>,
-    bench: ArrayVec<CardIdx, MAX_BENCH>,
+    active: Option<FieldPokemon>,
+    bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     bench_capacity: u8,
 }
 
@@ -155,7 +242,6 @@ impl<'de> Deserialize<'de> for PlayerZones {
         let mut all: Vec<CardIdx> = Zone::ALL
             .iter()
             .flat_map(|&zone| zones.cards(zone))
-            .copied()
             .collect();
         all.sort_unstable();
         if let Some(pair) = all.windows(2).find(|pair| pair.first() == pair.last()) {
@@ -215,13 +301,13 @@ impl PlayerZones {
 
     /// バトル場のポケモン。いなければ `None`。
     #[must_use]
-    pub fn active(&self) -> Option<CardIdx> {
-        self.active
+    pub fn active(&self) -> Option<&FieldPokemon> {
+        self.active.as_ref()
     }
 
-    /// ベンチのポケモン。並びは出した順。
+    /// ベンチのポケモン。並びは出した順で、入れ替えたポケモンは入れ替えた相手の位置に入る。
     #[must_use]
-    pub fn bench(&self) -> &[CardIdx] {
+    pub fn bench(&self) -> &[FieldPokemon] {
         &self.bench
     }
 
@@ -231,19 +317,79 @@ impl PlayerZones {
         self.bench_capacity
     }
 
-    /// `zone` にあるカード。
-    pub(crate) fn cards(&self, zone: Zone) -> &[CardIdx] {
+    /// ベンチの空きの数。
+    #[must_use]
+    pub fn bench_room(&self) -> u8 {
+        let room = usize::from(self.bench_capacity).saturating_sub(self.bench.len());
+        // ベンチの枠は u8 なので、空きも u8 に収まる。
+        u8::try_from(room).unwrap_or(u8::MAX)
+    }
+
+    /// バトル場、ベンチの順に、場のポケモン。
+    pub(crate) fn field(&self) -> impl Iterator<Item = &FieldPokemon> {
+        self.active.iter().chain(&self.bench)
+    }
+
+    /// `zone` にあるすべてのカード。場では、ポケモンに付いているカードも含む。
+    pub(crate) fn cards(&self, zone: Zone) -> impl Iterator<Item = CardIdx> + '_ {
+        let (pile, field): (&[CardIdx], &[FieldPokemon]) = match zone {
+            Zone::Deck => (&self.deck, &[]),
+            Zone::Hand => (&self.hand, &[]),
+            Zone::Discard => (&self.discard, &[]),
+            Zone::Prizes => (&self.prizes, &[]),
+            Zone::Active => (&[], self.active.as_slice()),
+            Zone::Bench => (&[], &self.bench),
+        };
+        pile.iter()
+            .copied()
+            .chain(field.iter().flat_map(FieldPokemon::cards))
+    }
+
+    /// `card` を `zone` から取り出せるか。場では、ポケモンのいちばん上のカードだけを取り出せる。
+    pub(crate) fn contains(&self, zone: Zone, card: CardIdx) -> bool {
         match zone {
-            Zone::Deck => &self.deck,
-            Zone::Hand => &self.hand,
-            Zone::Discard => &self.discard,
-            Zone::Prizes => &self.prizes,
-            Zone::Active => self.active.as_slice(),
-            Zone::Bench => &self.bench,
+            Zone::Deck => self.deck.contains(&card),
+            Zone::Hand => self.hand.contains(&card),
+            Zone::Discard => self.discard.contains(&card),
+            Zone::Prizes => self.prizes.contains(&card),
+            Zone::Active => self.active.as_ref().is_some_and(|p| p.card == card),
+            Zone::Bench => self.bench.iter().any(|p| p.card == card),
         }
     }
 
-    /// `zone` にもう 1 枚置けるか。
+    /// いちばん上のカードが `card` の場のポケモンと、その領域。
+    pub(crate) fn find_pokemon(&self, card: CardIdx) -> Option<(Zone, &FieldPokemon)> {
+        if let Some(active) = self.active.as_ref().filter(|p| p.card == card) {
+            return Some((Zone::Active, active));
+        }
+        self.bench
+            .iter()
+            .find(|p| p.card == card)
+            .map(|p| (Zone::Bench, p))
+    }
+
+    /// いちばん上のカードが `card` の場のポケモン。
+    pub(crate) fn pokemon_mut(&mut self, card: CardIdx) -> Option<&mut FieldPokemon> {
+        self.active
+            .iter_mut()
+            .chain(&mut self.bench)
+            .find(|p| p.card == card)
+    }
+
+    /// エネルギー `energy` が付いている場のポケモンの領域。
+    pub(crate) fn holder_of_energy(&self, energy: CardIdx) -> Option<(Zone, CardIdx)> {
+        if let Some(active) = &self.active
+            && active.energies.contains(&energy)
+        {
+            return Some((Zone::Active, active.card));
+        }
+        self.bench
+            .iter()
+            .find(|p| p.energies.contains(&energy))
+            .map(|p| (Zone::Bench, p.card))
+    }
+
+    /// `zone` にもう 1 枚（場なら 1 匹）置けるか。
     pub(crate) fn has_room(&self, zone: Zone) -> bool {
         match zone {
             Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => true,
@@ -254,54 +400,83 @@ impl PlayerZones {
         }
     }
 
-    /// `zone` から `card` を取り除く。無ければ `false` を返し、何も変えない。
-    pub(crate) fn remove(&mut self, zone: Zone, card: CardIdx) -> bool {
-        if zone == Zone::Active {
-            if self.active == Some(card) {
-                self.active = None;
-                return true;
-            }
-            return false;
+    /// `zone` から `card` を取り除く。場では、`card` が上にあるポケモンを付いているカードごと
+    /// 取り除く。無ければ `None` を返し、何も変えない。
+    pub(crate) fn remove(&mut self, zone: Zone, card: CardIdx) -> Option<Removed> {
+        fn index_of(cards: &[CardIdx], card: CardIdx) -> Option<usize> {
+            cards.iter().position(|&c| c == card)
         }
-        let Some(position) = self.cards(zone).iter().position(|&c| c == card) else {
-            return false;
-        };
         match zone {
             Zone::Deck => {
+                let position = index_of(&self.deck, card)?;
                 self.deck.remove(position);
             }
             Zone::Hand => {
+                let position = index_of(&self.hand, card)?;
                 self.hand.remove(position);
             }
             Zone::Discard => {
+                let position = index_of(&self.discard, card)?;
                 self.discard.remove(position);
             }
             Zone::Prizes => {
+                let position = index_of(&self.prizes, card)?;
                 self.prizes.remove(position);
             }
-            Zone::Bench => {
-                self.bench.remove(position);
+            Zone::Active => {
+                if self.active.as_ref()?.card != card {
+                    return None;
+                }
+                return self.active.take().map(Removed::Pokemon);
             }
-            // 上で扱って戻っている。
-            Zone::Active => {}
+            Zone::Bench => {
+                let position = self.bench.iter().position(|p| p.card == card)?;
+                return Some(Removed::Pokemon(self.bench.remove(position)));
+            }
         }
-        true
+        Some(Removed::Card(card))
     }
 
-    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。
-    /// 置けなければ `false` を返し、何も変えない。
+    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。場では、何も付いていない
+    /// ポケモンとして置く。置けなければ `false` を返し、何も変えない。
     pub(crate) fn insert(&mut self, zone: Zone, card: CardIdx) -> bool {
-        if !self.has_room(zone) {
-            return false;
-        }
         match zone {
             Zone::Deck => self.deck.push(card),
             Zone::Hand => self.hand.push(card),
             Zone::Discard => self.discard.push(card),
             Zone::Prizes => self.prizes.push(card),
-            Zone::Active => self.active = Some(card),
-            Zone::Bench => return self.bench.try_push(card).is_ok(),
+            Zone::Active | Zone::Bench => {
+                return self.insert_pokemon(zone, FieldPokemon::new(card));
+            }
         }
+        true
+    }
+
+    /// 場の `zone` に `pokemon` を置く。場でないか空きが無ければ `false` を返し、何も変えない。
+    pub(crate) fn insert_pokemon(&mut self, zone: Zone, pokemon: FieldPokemon) -> bool {
+        if !self.has_room(zone) {
+            return false;
+        }
+        match zone {
+            Zone::Active => {
+                self.active = Some(pokemon);
+                true
+            }
+            Zone::Bench => self.bench.try_push(pokemon).is_ok(),
+            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => false,
+        }
+    }
+
+    /// バトルポケモンと、ベンチの `bench_card` が上にあるポケモンを入れ替える。ベンチの枠を
+    /// 使わないので、ベンチが満員でも入れ替えられる。どちらかがいなければ `false` を返し、何も変えない。
+    pub(crate) fn switch_active(&mut self, bench_card: CardIdx) -> bool {
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        let Some(benched) = self.bench.iter_mut().find(|p| p.card == bench_card) else {
+            return false;
+        };
+        std::mem::swap(active, benched);
         true
     }
 
@@ -355,10 +530,60 @@ mod tests {
         let mut zones = PlayerZones::default();
         assert!(zones.insert(Zone::Active, CardIdx(0)));
         assert!(!zones.insert(Zone::Active, CardIdx(1)));
-        assert_eq!(zones.active(), Some(CardIdx(0)));
-        assert!(!zones.remove(Zone::Active, CardIdx(1)));
-        assert!(zones.remove(Zone::Active, CardIdx(0)));
+        assert_eq!(zones.active().map(FieldPokemon::card), Some(CardIdx(0)));
+        assert_eq!(zones.remove(Zone::Active, CardIdx(1)), None);
+        assert_eq!(
+            zones.remove(Zone::Active, CardIdx(0)),
+            Some(Removed::Pokemon(FieldPokemon::new(CardIdx(0))))
+        );
         assert_eq!(zones.active(), None);
+    }
+
+    #[test]
+    fn removing_a_pokemon_takes_its_attached_cards() {
+        let mut zones = PlayerZones::default();
+        let mut pokemon = FieldPokemon::new(CardIdx(0));
+        pokemon.attach_energy(CardIdx(1));
+        pokemon.attach_energy(CardIdx(2));
+        assert!(zones.insert_pokemon(Zone::Bench, pokemon.clone()));
+        assert_eq!(
+            zones.cards(Zone::Bench).collect::<Vec<_>>(),
+            [CardIdx(0), CardIdx(1), CardIdx(2)]
+        );
+        // 付いているカードは、領域から直接は取り出せない。
+        assert!(!zones.contains(Zone::Bench, CardIdx(1)));
+        assert_eq!(zones.remove(Zone::Bench, CardIdx(1)), None);
+        assert_eq!(
+            zones.remove(Zone::Bench, CardIdx(0)),
+            Some(Removed::Pokemon(pokemon))
+        );
+        assert!(zones.bench().is_empty());
+    }
+
+    #[test]
+    fn switching_works_with_a_full_bench_and_keeps_attached_cards() {
+        let mut zones = PlayerZones::default();
+        let mut active = FieldPokemon::new(CardIdx(10));
+        active.attach_energy(CardIdx(11));
+        assert!(zones.insert_pokemon(Zone::Active, active.clone()));
+        for i in 0..5 {
+            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+        }
+        assert_eq!(zones.bench_room(), 0);
+        assert!(zones.switch_active(CardIdx(2)));
+        assert_eq!(zones.active(), Some(&FieldPokemon::new(CardIdx(2))));
+        // 入れ替えた相手の位置に入る。
+        assert_eq!(zones.bench().get(2), Some(&active));
+        assert_eq!(zones.bench().len(), 5);
+        // ベンチにいないポケモンとは入れ替えられない。
+        let before = zones.clone();
+        assert!(!zones.switch_active(CardIdx(11)));
+        assert!(!zones.switch_active(CardIdx(99)));
+        assert_eq!(zones, before);
+        // バトル場が空なら入れ替えられない。
+        let mut empty = PlayerZones::default();
+        assert!(empty.insert(Zone::Bench, CardIdx(0)));
+        assert!(!empty.switch_active(CardIdx(0)));
     }
 
     #[test]
@@ -406,8 +631,13 @@ mod tests {
         assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
 
         // バトル場とベンチに同じカードがある。
+        let mut broken = value.clone();
+        broken["active"] = serde_json::to_value(FieldPokemon::new(CardIdx(1))).unwrap();
+        assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
+
+        // ポケモンに付いているカードが、手札にもある。
         let mut broken = value;
-        broken["active"] = serde_json::json!(1);
+        broken["bench"][0]["energies"] = serde_json::json!([0]);
         assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
     }
 
@@ -417,8 +647,11 @@ mod tests {
         for i in 0..4 {
             assert!(zones.insert(Zone::Hand, CardIdx(i)));
         }
-        assert!(zones.remove(Zone::Hand, CardIdx(1)));
+        assert_eq!(
+            zones.remove(Zone::Hand, CardIdx(1)),
+            Some(Removed::Card(CardIdx(1)))
+        );
         assert_eq!(zones.hand(), &[CardIdx(0), CardIdx(2), CardIdx(3)]);
-        assert!(!zones.remove(Zone::Hand, CardIdx(1)));
+        assert_eq!(zones.remove(Zone::Hand, CardIdx(1)), None);
     }
 }

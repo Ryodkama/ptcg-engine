@@ -214,7 +214,7 @@ fn pokemon_stay_face_down_until_prizes_are_set() {
     let pending = decision(&mut state);
     assert_eq!(pending.kind(), DecisionKind::SetupBench);
     state.apply(pending.choices()[0]).unwrap();
-    let bench = state.zones(first).bench()[0];
+    let bench = state.zones(first).bench()[0].card();
     let bench_seen_by =
         |state: &GameState, viewer| state.observe(viewer).player(first).bench()[0].card();
     assert!(bench_seen_by(&state, first).is_some());
