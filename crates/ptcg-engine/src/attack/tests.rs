@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{
-    CardCatalog, Damage, Hp, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    CardCatalog, Damage, Hp, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageCounters;
 use crate::decision::{AbortReason, DecisionKind, Outcome, PendingDecision, StepResult};
@@ -23,11 +23,11 @@ const P1: PlayerId = PlayerId::P1;
 /// - 2：なし、20×
 /// - 3：【無】、ダメージなし
 const ATTACKER: CardId = CardId(101);
-/// 水のたねポケモン。HP 60、弱点は炎 ×2。ワザは無い。
+/// 水のたねポケモン。HP 70、弱点は炎 ×2。ワザは無い。弱点で 60 のせても、きぜつしない。
 const WEAK_TO_FIRE: CardId = CardId(102);
 /// 草のたねポケモン。HP 60、抵抗力は炎 −20。
 const RESISTS_FIRE: CardId = CardId(103);
-/// 無色のたねポケモン。HP 60、弱点と抵抗力は無い。
+/// 無色のたねポケモン。HP 70、弱点と抵抗力は無い。30 を 2 回受けても、きぜつしない。
 const PLAIN: CardId = CardId(104);
 /// 山札を埋める 1 進化ポケモン。番の最初に引くのはこれ。
 const FILLER: CardId = CardId(105);
@@ -72,6 +72,7 @@ impl CardCatalog for TestCards {
             weakness: def.weakness,
             resistance: def.resistance,
             attacks: &def.attacks,
+            prizes: PrizeCount(1),
         })
     }
 
@@ -118,7 +119,7 @@ fn cards() -> Arc<dyn CardCatalog> {
             energy_type: FIRE,
             modifier: WeaknessModifier::Times(2),
         }),
-        ..basic(WATER, 60)
+        ..basic(WATER, 70)
     };
     let resists = PokemonDef {
         resistance: Some(Resistance {
@@ -136,7 +137,7 @@ fn cards() -> Arc<dyn CardCatalog> {
             (ATTACKER, attacker),
             (WEAK_TO_FIRE, weak),
             (RESISTS_FIRE, resists),
-            (PLAIN, basic(COLORLESS, 60)),
+            (PLAIN, basic(COLORLESS, 70)),
             (FILLER, filler),
         ]),
         energies: BTreeMap::from([(FIRE_ENERGY, FIRE), (WATER_ENERGY, WATER)]),
@@ -354,7 +355,7 @@ fn an_attack_puts_damage_counters_and_ends_the_turn() {
 
 #[test]
 fn weakness_doubles_the_damage_by_the_value_on_the_card() {
-    // 上級ガイド p.6 の 3.：30 × 2 = 60。HP 60 なので残り HP はなくなる（きぜつの処理は #20）。
+    // 上級ガイド p.6 の 3.：30 × 2 = 60。
     let mut state = start(Board {
         defender: WEAK_TO_FIRE,
         ..Board::default()
@@ -362,7 +363,6 @@ fn weakness_doubles_the_damage_by_the_value_on_the_card() {
     state.apply(use_attack(0)).unwrap();
     decision(&mut state);
     assert_eq!(counters(&state, P1), DamageCounters(6));
-    assert!(counters(&state, P1).knocks_out(Hp(60)));
 }
 
 #[test]

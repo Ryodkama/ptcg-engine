@@ -101,6 +101,9 @@ pub(crate) struct CardText {
     pub(crate) retreat: Option<u8>,
     #[serde(default)]
     pub(crate) attacks: Vec<TextAttack>,
+    /// 特別なルール（「ポケモンexがきぜつしたとき、相手はサイドを2枚とる。」など）。
+    #[serde(default)]
+    pub(crate) rules: Vec<String>,
 }
 
 /// 弱点・抵抗力：`{"type": タイプのコード, "value": "×2" など}`。

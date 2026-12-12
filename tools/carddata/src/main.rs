@@ -132,6 +132,15 @@ fn print_report(report: &Report) {
         "生成: {} 枚（ポケモン {pokemon}、基本エネルギー {energy}）",
         report.cards.len()
     );
+    let mut prizes = std::collections::BTreeMap::new();
+    for card in &report.cards {
+        if let CardData::Pokemon(p) = card {
+            *prizes.entry(p.prizes.0).or_insert(0_usize) += 1;
+        }
+    }
+    for (count, cards) in &prizes {
+        eprintln!("とられるサイド {count} 枚: {cards} 枚");
+    }
     for (reason, count) in &report.skipped {
         eprintln!("対象外: {reason} {count} 枚");
     }

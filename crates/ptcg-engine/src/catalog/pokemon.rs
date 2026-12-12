@@ -1,12 +1,13 @@
-//! ポケモンの、ワザとダメージ計算に使う定義（最大 HP、タイプ、弱点、抵抗力、ワザ）。
+//! ポケモンの、ワザ、ダメージ計算、きぜつに使う定義（最大 HP、タイプ、弱点、抵抗力、ワザ、
+//! とられるサイドの枚数）。
 //!
 //! 形は基本データのファイルと同じで、`ptcg-cards` はこの型でファイルを読む（#15 の決まり）。
 
 use serde::{Deserialize, Serialize};
 
-use super::{EnergyType, Hp};
+use super::{EnergyType, Hp, PrizeCount};
 
-/// ポケモンの、ワザとダメージ計算に使う定義。[`super::CardCatalog::pokemon`] が返す。
+/// ポケモンの、ワザ、ダメージ計算、きぜつに使う定義。[`super::CardCatalog::pokemon`] が返す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PokemonStats<'a> {
     /// 最大 HP。
@@ -19,6 +20,8 @@ pub struct PokemonStats<'a> {
     pub resistance: Option<Resistance>,
     /// ワザ。並び順はカードの表記どおりで、[`crate::AttackIndex`] はこの並びの位置。
     pub attacks: &'a [Attack],
+    /// きぜつしたときに相手がとるサイドの枚数。
+    pub prizes: PrizeCount,
 }
 
 /// 弱点。カードの表記は `×2` か `＋20`。

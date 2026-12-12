@@ -1,8 +1,8 @@
 //! ワザ（上級ガイド p.4〜5「ワザを使う手順」、docs/design-effects.md 2 章）。
 //!
 //! 宣言できるワザの一覧と、宣言したあとの手順を処理のスタックの段階（[`AttackStage`]）として持つ。
-//! M1 は効果文を扱わないので、段階はダメージ計算だけにする（docs/design-decisions.md 2.10）。
-//! 失敗のコイン、こんらん、効果、ダメージを受けたとき（M2）と、きぜつの確認（#20）は、
+//! M1 は効果文を扱わないので、段階はダメージ計算ときぜつの確認だけにする
+//! （docs/design-decisions.md 2.10）。失敗のコイン、こんらん、効果、ダメージを受けたとき（M2）は、
 //! ガイドの手順の順に段階を足す。
 
 use std::slice;
@@ -13,6 +13,7 @@ use crate::catalog::{Attack, CardKind, DamageMark, EnergyType, PokemonStats};
 use crate::damage::{Defender, attack_damage};
 use crate::decision::{Choice, InternalError};
 use crate::ids::{AttackIndex, CardIdx, PlayerId};
+use crate::knockout;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
 use crate::turn::{TurnFrame, TurnInfo};
@@ -130,12 +131,22 @@ pub(crate) struct AttackFrame {
 pub(crate) enum AttackStage {
     /// 4. ダメージ計算。相手のバトルポケモンにダメカンをのせる。
     Damage,
+    /// 7. きぜつの確認（上級ガイド p.5、p.12）。
+    KnockOut,
 }
 
 impl AttackFrame {
     pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self.stage {
-            AttackStage::Damage => self.deal_damage(state)?,
+            AttackStage::Damage => {
+                let attack = self.attack;
+                self.deal_damage(state)?;
+                state.push_frame(Frame::Attack(AttackFrame {
+                    attack,
+                    stage: AttackStage::KnockOut,
+                }));
+            }
+            AttackStage::KnockOut => knockout::check(state)?,
         }
         Ok(Progress::Running)
     }

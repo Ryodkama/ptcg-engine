@@ -24,7 +24,7 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のカードの種類。知らない ID なら `None`。
     fn kind(&self, id: CardId) -> Option<CardKind>;
 
-    /// `id` のポケモンの、ワザとダメージ計算に使う定義。ポケモンでないか、知らない ID なら `None`。
+    /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。ポケモンでないか、知らない ID なら `None`。
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
 
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。どちらかを知らないか、
@@ -118,6 +118,12 @@ pub struct RetreatCost(pub u8);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Hp(pub u16);
+
+/// きぜつしたときに相手がとるサイドの枚数。ふつうは 1 枚で、カードの特別なルール
+/// （「ポケモンexがきぜつしたとき、相手はサイドを2枚とる。」など）があればその枚数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PrizeCount(pub u8);
 
 /// 状態が持つカードの定義。
 ///

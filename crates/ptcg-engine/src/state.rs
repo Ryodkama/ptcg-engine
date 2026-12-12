@@ -877,6 +877,7 @@ impl GameState {
         if self.has_frame(|frame| match frame {
             Frame::Turn(turn) => !turn.is_consistent(self),
             Frame::Attack(attack) => !attack.is_consistent(self),
+            Frame::KnockOut(knockout) => !knockout.is_consistent(self),
             Frame::Setup(_) => false,
             #[cfg(test)]
             Frame::Test(_) => false,
