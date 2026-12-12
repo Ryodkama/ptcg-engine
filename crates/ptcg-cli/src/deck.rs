@@ -19,6 +19,8 @@ pub(crate) const DECK_SIZE: usize = 60;
 const BASIC_COPIES: usize = 4;
 const STAGE1_COPIES: usize = 3;
 const STAGE2_COPIES: usize = 2;
+/// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く。docs/design.md 3 章）。
+const MAX_COPIES_PER_NAME: usize = 4;
 const MIN_LINES: usize = 2;
 const MAX_LINES: usize = 4;
 
@@ -74,17 +76,21 @@ impl<'a> DeckPool<'a> {
     pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
         let mut deck = Vec::with_capacity(DECK_SIZE);
         let mut chosen: Vec<&Pokemon> = Vec::new();
+        // 同名グループの ID はまだ無いので、`CardDb::can_evolve_from` と同じく名前で数える。
+        let mut copies_by_name: BTreeMap<&str, usize> = BTreeMap::new();
         let line_counts: Vec<usize> = (MIN_LINES..=MAX_LINES).collect();
         let lines = pick(rng, &line_counts).copied().unwrap_or(MIN_LINES);
         for _ in 0..lines {
             let Some(&basic) = pick(rng, &self.basics) else {
                 break;
             };
-            // 同じたねを選び直したら系統を増やさない。データが少ないと系統の数が減るだけ。
-            if chosen.iter().any(|p| p.id == basic.id) {
-                continue;
-            }
+            // 同名の上限を超える段から上は入れない。データが少ないと系統が短くなるか、減るだけ。
             for (pokemon, copies) in self.line(rng, basic) {
+                let count = copies_by_name.entry(pokemon.name.as_str()).or_default();
+                if *count + copies > MAX_COPIES_PER_NAME {
+                    break;
+                }
+                *count += copies;
                 deck.extend(std::iter::repeat_n(pokemon.id, copies));
                 chosen.push(pokemon);
             }
@@ -255,6 +261,47 @@ mod tests {
         // 【無】だけのワザで、ポケモンのタイプの基本エネルギーも無い
         let types = pool.energy_types(&mut rng(0), &[p(7)]);
         assert_eq!(types.len(), 1);
+    }
+
+    /// 再録のように ID の違う同名のたねを両方選んでも、同名は 4 枚まで。
+    #[test]
+    fn same_name_cards_with_different_ids_are_limited_to_four() {
+        let db = CardDb::from_json(
+            r#"{"v": 2, "cards": [
+              {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "stage": "basic", "hp": 70,
+               "type": "fire", "weakness": null, "resistance": null, "retreat": 1,
+               "attacks": [{"name": "ひっかく", "cost": ["fire"], "damage": {"base": 10, "mark": null}}],
+               "evolves_from": null, "prizes": 1},
+              {"kind": "pokemon", "id": 2, "name": "ヒノコグマ", "stage": "basic", "hp": 60,
+               "type": "fire", "weakness": null, "resistance": null, "retreat": 2,
+               "attacks": [{"name": "たいあたり", "cost": ["fire"], "damage": {"base": 20, "mark": null}}],
+               "evolves_from": null, "prizes": 1},
+              {"kind": "basic_energy", "id": 101, "name": "基本炎エネルギー", "type": "fire"}
+            ]}"#,
+        )
+        .unwrap();
+        let pool = DeckPool::new(&db).unwrap();
+        for seed in 0..50 {
+            let deck = pool.build(&mut rng(seed));
+            let pokemon = deck.iter().filter(|id| id.0 <= 2).count();
+            assert_eq!(pokemon, MAX_COPIES_PER_NAME, "シード {seed}");
+            assert_eq!(deck.len(), DECK_SIZE);
+        }
+        // 架空のカード全体でも、基本エネルギー以外の同名は 4 枚まで。
+        let db = sample::card_db().unwrap();
+        let pool = DeckPool::new(&db).unwrap();
+        for seed in 0..200 {
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for id in pool.build(&mut rng(seed)) {
+                if let CardData::Pokemon(p) = db.get(id).unwrap() {
+                    *counts.entry(p.name.as_str()).or_default() += 1;
+                }
+            }
+            assert!(
+                counts.values().all(|&n| n <= MAX_COPIES_PER_NAME),
+                "{counts:?}"
+            );
+        }
     }
 
     #[test]

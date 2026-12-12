@@ -154,11 +154,30 @@ fn report(
         };
         writeln!(
             out,
-            "打ち切り：シード {} の {} 番（--seed {} --start {} --games 1）、番 {}、判断 {}：{failure}",
-            args.seed, record.index, args.seed, record.index, record.turns, record.decisions
+            "打ち切り：シード {} の {} 番（{}）、番 {}、判断 {}：{failure}",
+            args.seed,
+            record.index,
+            rerun_args(args, record.index),
+            record.turns,
+            record.decisions
         )?;
     }
     Ok(())
+}
+
+/// `index` 番の対戦だけを、同じ条件で回し直す引数。
+fn rerun_args(args: &RandomArgs, index: u64) -> String {
+    let mut rerun = format!(
+        "--seed {} --start {index} --games 1 --max-decisions {}",
+        args.seed, args.max_decisions
+    );
+    if let Some(path) = &args.cards {
+        rerun.push_str(&format!(" --cards {}", path.display()));
+    }
+    if args.check {
+        rerun.push_str(" --check");
+    }
+    rerun
 }
 
 /// 小数点以下 2 桁の割り算。浮動小数点の計算は lint で禁じているので整数で行う。
@@ -178,6 +197,34 @@ mod tests {
         assert_eq!(hundredths(2345, 100), "23.45");
         assert_eq!(hundredths(7, 3), "2.33");
         assert_eq!(hundredths(1, 0), "-");
+    }
+
+    #[test]
+    fn rerun_args_keep_the_given_options() {
+        let parse = |argv: &[&str]| {
+            let Command::Random(args) = Cli::try_parse_from(argv).unwrap().command;
+            args
+        };
+        let args = parse(&["ptcg-cli", "random", "--seed", "3"]);
+        assert_eq!(
+            rerun_args(&args, 7),
+            "--seed 3 --start 7 --games 1 --max-decisions 10000"
+        );
+        let args = parse(&[
+            "ptcg-cli",
+            "random",
+            "--seed",
+            "3",
+            "--cards",
+            "data/cards.json",
+            "--check",
+            "--max-decisions",
+            "50",
+        ]);
+        assert_eq!(
+            rerun_args(&args, 7),
+            "--seed 3 --start 7 --games 1 --max-decisions 50 --cards data/cards.json --check"
+        );
     }
 
     #[test]
