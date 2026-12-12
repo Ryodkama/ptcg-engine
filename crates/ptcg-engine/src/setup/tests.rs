@@ -533,3 +533,143 @@ fn missing_cards_during_setup_abort_instead_of_panicking() {
         )))
     );
 }
+
+#[test]
+fn deck_without_basic_aborts_instead_of_mulliganing_forever() {
+    // 確かめずに作った、エネルギーだけのデッキ。引き直しの前に止まる。
+    let mut state =
+        GameState::with_decks(sample(), [copies(BASIC, 20), copies(ENERGY, 20)], seed(0)).unwrap();
+    state.push_frame(Frame::Setup(SetupFrame::Deal { first: P0 }));
+    let end = loop {
+        match state.step() {
+            StepResult::Decision(d) => state.apply(simple(&d)).unwrap(),
+            other @ (StepResult::Chance(_) | StepResult::Finished(_)) => break other,
+        }
+    };
+    assert_eq!(
+        end,
+        StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
+            InternalError::NoBasicPokemon(P1)
+        )))
+    );
+
+    // おたがいに無いときも、配り直しを繰り返さない。
+    let mut state =
+        GameState::with_decks(sample(), [copies(ENERGY, 20), copies(ENERGY, 20)], seed(0)).unwrap();
+    state.push_frame(Frame::Setup(SetupFrame::Deal { first: P0 }));
+    assert_eq!(
+        state.step(),
+        StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
+            InternalError::NoBasicPokemon(P0)
+        )))
+    );
+}
+
+#[test]
+fn restoring_a_setup_without_basic_pokemon_fails() {
+    let mut state = all_basic_game(0);
+    decision(&mut state);
+    let mut value = serde_json::to_value(&state).unwrap();
+    // プレイヤー 1 のカード（後ろの 20 枚）を、すべてエネルギーにする。
+    for card in value["cards"].as_array_mut().unwrap().iter_mut().skip(20) {
+        card["id"] = serde_json::json!(ENERGY.0);
+    }
+    let error = GameState::restore(value, sample()).unwrap_err();
+    assert!(
+        error.to_string().contains("NoBasicPokemonInSetup"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whether_each_player_has_basic_pokemon_is_announced_before_placing() {
+    // 上級ガイド p.14 の 5.：ポケモンを出す前に、たねポケモンがあるかを相手に伝える。
+    let mut state = dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    let report = |state: &GameState, viewer, owner| state.observe(viewer).player(owner).setup();
+    let pending = decision(&mut state);
+    assert_eq!(
+        (pending.player(), pending.kind()),
+        (P0, DecisionKind::SetupActive)
+    );
+    // 先攻がバトル場に出すときには、後攻が引き直すことが分かる。
+    for viewer in PlayerId::ALL {
+        assert_eq!(report(&state, viewer, P1).has_basic(), Some(false));
+        assert_eq!(report(&state, viewer, P1).mulligans(), 0);
+        assert_eq!(report(&state, viewer, P0).has_basic(), Some(true));
+    }
+    let trace = play(&mut state, |state, d| {
+        if d.player() == P1 && d.kind() == DecisionKind::SetupActive {
+            assert_eq!(report(state, P0, P1).has_basic(), Some(true));
+            assert_eq!(report(state, P0, P1).mulligans(), 1);
+        }
+        simple(d)
+    });
+    assert!(trace.contains(&(P1, DecisionKind::SetupActive)));
+}
+
+#[test]
+fn simultaneous_mulligans_are_announced_for_both() {
+    let mut state = dealt(
+        [copies(ENERGY, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    );
+    decision(&mut state);
+    for player in PlayerId::ALL {
+        let report = state.observe(player.opponent()).player(player).setup();
+        assert_eq!(report.mulligans(), 1);
+        assert_eq!(report.has_basic(), Some(true));
+    }
+}
+
+#[test]
+fn bench_choices_follow_a_bench_capacity_reduced_while_waiting() {
+    let start = || {
+        let mut state = dealt(
+            [copies(BASIC, 7), copies(BASIC, 7)],
+            [copies(BASIC, 13), copies(BASIC, 13)],
+            0,
+        );
+        for _ in 0..2 {
+            let pending = decision(&mut state);
+            state.apply(pending.choices()[0]).unwrap();
+        }
+        let pending = decision(&mut state);
+        state.apply(pending.choices()[0]).unwrap();
+        decision(&mut state);
+        assert_eq!(state.zones(P0).bench().len(), 1);
+        state
+    };
+
+    let with_capacity = |capacity: u8| {
+        let mut value = serde_json::to_value(start()).unwrap();
+        value["players"][0]["bench_capacity"] = serde_json::json!(capacity);
+        GameState::restore(value, sample())
+    };
+
+    // 保存データで枠が 3 に減っていたら、あと 2 匹まで。
+    let mut state = with_capacity(3).unwrap();
+    let pending = decision(&mut state);
+    assert_eq!(
+        (pending.player(), pending.kind()),
+        (P0, DecisionKind::SetupBench)
+    );
+    assert_eq!((pending.picks().picked(), pending.picks().max()), (1, 3));
+    state.apply(pending.choices()[0]).unwrap();
+    let pending = decision(&mut state);
+    state.apply(pending.choices()[0]).unwrap();
+    // 3 匹で満杯なので、終わりを選ばなくても後攻のベンチへ進む。
+    let pending = decision(&mut state);
+    assert_eq!(
+        (pending.player(), pending.kind()),
+        (P1, DecisionKind::SetupBench)
+    );
+
+    // 満杯（枠 1）になる保存データは、出せる判断が無いので復元で拒む。
+    let error = with_capacity(1).unwrap_err();
+    assert!(error.to_string().contains("NoDecision"), "{error}");
+}

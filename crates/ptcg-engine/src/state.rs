@@ -19,6 +19,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, Catalog};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
+use crate::setup::SetupReport;
 use crate::stack::Stack;
 use crate::zones::{Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
 
@@ -41,6 +42,8 @@ pub struct GameState {
     stack: Stack,
     /// 対戦の中の偶然に使う、ただ 1 つの乱数。
     rng: GameRng,
+    /// プレイヤー 0 と 1 が、準備の中で相手に伝えたこと。
+    setup_reports: [SetupReport; 2],
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -56,6 +59,7 @@ struct UncheckedGameState {
     players: [UncheckedPlayerZones; 2],
     stack: Stack,
     rng: GameRng,
+    setup_reports: [SetupReport; 2],
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -106,6 +110,7 @@ impl GameState {
             players: [p0, p1],
             stack,
             rng,
+            setup_reports,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             catalog: Catalog::new(catalog),
@@ -113,6 +118,7 @@ impl GameState {
             players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
             stack,
             rng,
+            setup_reports,
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
@@ -140,6 +146,7 @@ impl GameState {
             players: [PlayerZones::default(), PlayerZones::default()],
             stack: Stack::default(),
             rng: GameRng::from_seed(seed),
+            setup_reports: [SetupReport::default(); 2],
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -182,6 +189,22 @@ impl GameState {
 
     pub(crate) fn catalog(&self) -> &Catalog {
         &self.catalog
+    }
+
+    /// `player` が準備の中で相手に伝えたこと。
+    #[must_use]
+    pub fn setup_report(&self, player: PlayerId) -> SetupReport {
+        match player {
+            PlayerId::P0 => self.setup_reports[0],
+            PlayerId::P1 => self.setup_reports[1],
+        }
+    }
+
+    pub(crate) fn setup_report_mut(&mut self, player: PlayerId) -> &mut SetupReport {
+        match player {
+            PlayerId::P0 => &mut self.setup_reports[0],
+            PlayerId::P1 => &mut self.setup_reports[1],
+        }
     }
 
     pub(crate) fn rng_mut(&mut self) -> &mut GameRng {
@@ -480,6 +503,7 @@ impl GameState {
     /// - ベンチの枠の数が [`MAX_BENCH`] 以下で、ベンチの枚数が枠の数以下。
     /// - トラッシュのカードは両者が、手札と場のカードは領域の持ち主が知っている。
     ///   場は裏向きのことがあるので、相手の知識は確かめない。
+    /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 判断待ちなら、今の盤面で選択肢がある。
     ///
     /// # Errors
@@ -543,6 +567,17 @@ impl GameState {
                 0 => violations.push(InvariantViolation::Missing(card)),
                 1 => {}
                 _ => violations.push(InvariantViolation::Duplicated { card, count }),
+            }
+        }
+        // 準備の間は、たねポケモンが無いと引き直しが終わらない。
+        if self.in_setup() {
+            for player in PlayerId::ALL {
+                let owns_basic = self.cards.iter().any(|instance| {
+                    instance.owner() == player && self.catalog.is_basic_pokemon(instance.id())
+                });
+                if !owns_basic {
+                    violations.push(InvariantViolation::NoBasicPokemonInSetup(player));
+                }
             }
         }
         // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
@@ -706,6 +741,8 @@ pub enum InvariantViolation {
         /// そのカードの ID。
         id: CardId,
     },
+    /// 準備の間なのに、プレイヤーのカードにたねポケモンが無い。引き直しが終わらない。
+    NoBasicPokemonInSetup(PlayerId),
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
 }

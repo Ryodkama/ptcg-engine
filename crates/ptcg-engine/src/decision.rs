@@ -197,6 +197,17 @@ impl Picks {
         Some(remaining)
     }
 
+    /// これから選べる数を、多くても `remaining` にした進み具合。
+    #[must_use]
+    pub(crate) fn capped(self, remaining: u8) -> Self {
+        let max = self.max.min(self.picked.saturating_add(remaining));
+        Self {
+            max,
+            min: self.min.min(max),
+            ..self
+        }
+    }
+
     /// 1 つ選んだあとの進み具合。
     #[must_use]
     pub(crate) fn after_pick(self) -> Self {
@@ -418,6 +429,8 @@ pub enum InternalError {
     Zone(ZoneError),
     /// フレームが、出していない選択を受け取った。
     UnexpectedChoice(Choice),
+    /// 準備で、手札と山札にたねポケモンが 1 枚も無いのに引き直そうとした。
+    NoBasicPokemon(PlayerId),
 }
 
 impl From<ZoneError> for InternalError {

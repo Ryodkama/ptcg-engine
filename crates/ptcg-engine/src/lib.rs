@@ -20,6 +20,6 @@ pub use decision::{
 pub use ids::{AttackIndex, CardId, CardIdx, PlayerId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
-pub use setup::NewGameError;
+pub use setup::{NewGameError, SetupReport};
 pub use state::{GameState, InvariantViolation, ZoneError};
 pub use zones::{DEFAULT_BENCH_CAPACITY, Location, MAX_BENCH, PlayerZones, Zone};

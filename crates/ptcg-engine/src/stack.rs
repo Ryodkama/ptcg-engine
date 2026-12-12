@@ -169,6 +169,16 @@ impl GameState {
         }
     }
 
+    /// 準備の途中か。準備のフレームが、判断待ちかスタックにある。
+    pub(crate) fn in_setup(&self) -> bool {
+        let is_setup = |frame: &Frame| matches!(frame, Frame::Setup(_));
+        let waiting = match &self.stack().progress {
+            Progress::Waiting(frame) => is_setup(frame),
+            Progress::Running | Progress::Finished(_) => false,
+        };
+        waiting || self.stack().frames.iter().any(is_setup)
+    }
+
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
     pub(crate) fn waiting_has_decision(&self) -> bool {
         match &self.stack().progress {

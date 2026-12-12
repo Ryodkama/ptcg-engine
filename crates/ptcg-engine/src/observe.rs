@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::decision::PendingDecision;
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::setup::SetupReport;
 use crate::state::GameState;
 
 /// 1 人のプレイヤーから見える対戦の様子。
@@ -51,6 +52,7 @@ pub struct PlayerView {
     hand: HiddenZone,
     deck: HiddenZone,
     prizes: HiddenZone,
+    setup: SetupReport,
 }
 
 impl PlayerView {
@@ -94,6 +96,12 @@ impl PlayerView {
     #[must_use]
     pub fn prizes(&self) -> &HiddenZone {
         &self.prizes
+    }
+
+    /// 準備の中で相手に伝えたこと（たねポケモンがあるか、引き直した回数）。公開の情報。
+    #[must_use]
+    pub fn setup(&self) -> SetupReport {
+        self.setup
     }
 }
 
@@ -198,6 +206,7 @@ impl GameState {
             hand,
             deck: self.hidden_zone(zones.deck(), me),
             prizes: self.hidden_zone(zones.prizes(), me),
+            setup: self.setup_report(owner),
         }
     }
 

@@ -29,6 +29,38 @@ const PRIZE_COUNT: usize = 6;
 /// 準備を最後まで進めるのに要る山札の枚数。手札とサイドを、追加で引く前に置ける数。
 const MIN_DECK_SIZE: usize = HAND_SIZE + PRIZE_COUNT;
 
+/// 準備の中で、プレイヤーが相手に伝えたこと。手札の中身とは別に、両者に見せる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SetupReport {
+    has_basic: Option<bool>,
+    mulligans: u16,
+}
+
+impl SetupReport {
+    /// 最後に伝えた、手札にたねポケモンがあるか。まだ伝えていなければ `None`。
+    ///
+    /// 上級ガイド p.14 の 5.：ポケモンを出す前に伝える。
+    #[must_use]
+    pub fn has_basic(self) -> Option<bool> {
+        self.has_basic
+    }
+
+    /// 手札を見せて引き直した回数。おたがいに無かったときの引き直しも含む。
+    /// 相手が追加で引ける枚数は、自分だけで引き直した回数で、これとは別に数える。
+    #[must_use]
+    pub fn mulligans(self) -> u16 {
+        self.mulligans
+    }
+
+    fn declare(&mut self, has_basic: bool) {
+        self.has_basic = Some(has_basic);
+    }
+
+    fn count_mulligan(&mut self) {
+        self.mulligans = self.mulligans.saturating_add(1);
+    }
+}
+
 /// 準備の処理の 1 段。並びは、準備で起きる順。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum SetupFrame {
@@ -105,6 +137,8 @@ impl SetupFrame {
                 Picks::ONE,
             ),
             SetupFrame::Bench { player, picks } => {
+                // 保存データでベンチの枠が減っていても、満杯のベンチに出す選択肢は出さない。
+                let picks = picks.capped(bench_room(state, player));
                 let choices = picks.choices(basic_choices(state, player))?;
                 PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
             }
@@ -243,7 +277,11 @@ impl SetupFrame {
 /// 上級ガイド p.14〜15 の 5.：先攻、後攻の順に、手札にたねポケモンがあるかを伝える。
 fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalError> {
     let second = first.opponent();
-    match (has_basic(state, first), has_basic(state, second)) {
+    let (has_first, has_second) = (has_basic(state, first), has_basic(state, second));
+    // 配置の前に、たねポケモンがあるかを相手に伝える（上級ガイド p.14 の 5.）。
+    state.setup_report_mut(first).declare(has_first);
+    state.setup_report_mut(second).declare(has_second);
+    match (has_first, has_second) {
         (true, true) => {
             let frames = [
                 SetupFrame::Active { player: first },
@@ -259,7 +297,11 @@ fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalEr
         // おたがいに無いときは、手札を見せ合って山札にもどし、配り直す。引き直しの回数に数えない。
         (false, false) => {
             for player in turn_order(first) {
+                ensure_basic_owned(state, player)?;
+            }
+            for player in turn_order(first) {
                 return_hand_revealed(state, player)?;
+                state.setup_report_mut(player).count_mulligan();
             }
             state.push_frame(Frame::Setup(SetupFrame::Deal { first }));
         }
@@ -293,11 +335,16 @@ fn mulligan(
     before: u16,
     first: PlayerId,
 ) -> Result<(), InternalError> {
+    ensure_basic_owned(state, player)?;
     return_hand_revealed(state, player)?;
     state.shuffle_deck(player);
     draw(state, player, HAND_SIZE)?;
     let mulligans = before.saturating_add(1);
-    if !has_basic(state, player) {
+    let found = has_basic(state, player);
+    let report = state.setup_report_mut(player);
+    report.count_mulligan();
+    report.declare(found);
+    if !found {
         state.push_frame(Frame::Setup(SetupFrame::Mulligan {
             player,
             before: mulligans,
@@ -317,6 +364,23 @@ fn mulligan(
     ];
     state.push_frames(frames.into_iter().map(Frame::Setup));
     Ok(())
+}
+
+/// 引き直しても、たねポケモンが来ることはあるか。手札と山札に 1 枚も無ければ、引き直しが終わらない。
+///
+/// `GameState::new` と復元で確かめているので、ここで見つかるのはルールの処理の不具合。
+fn ensure_basic_owned(state: &GameState, player: PlayerId) -> Result<(), InternalError> {
+    let zones = state.zones(player);
+    let any = zones
+        .hand()
+        .iter()
+        .chain(zones.deck())
+        .any(|&card| is_basic(state, card));
+    if any {
+        Ok(())
+    } else {
+        Err(InternalError::NoBasicPokemon(player))
+    }
 }
 
 /// `first`、その相手の順。
@@ -360,13 +424,17 @@ fn basic_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
 
 /// 準備でベンチに出すフレーム。上限は今のベンチの空き。
 fn bench_setup(state: &GameState, player: PlayerId) -> SetupFrame {
-    let zones = state.zones(player);
-    let room = usize::from(zones.bench_capacity()).saturating_sub(zones.bench().len());
     SetupFrame::Bench {
         player,
-        // ベンチの枠は u8 なので、空きも u8 に収まる。
-        picks: Picks::up_to(u8::try_from(room).unwrap_or(u8::MAX)),
+        picks: Picks::up_to(bench_room(state, player)),
     }
+}
+
+fn bench_room(state: &GameState, player: PlayerId) -> u8 {
+    let zones = state.zones(player);
+    let room = usize::from(zones.bench_capacity()).saturating_sub(zones.bench().len());
+    // ベンチの枠は u8 なので、空きも u8 に収まる。
+    u8::try_from(room).unwrap_or(u8::MAX)
 }
 
 /// 追加で引ける枚数の最大。山札の枚数を超えては引けない。
