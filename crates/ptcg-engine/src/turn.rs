@@ -1,7 +1,7 @@
 //! 番の進行。番の最初に山札を引き、番の中の行動を選び、番を終えて相手の番へ進む。
 //!
-//! 番の中の行動（たねポケモンを出す、エネルギーをつける、にげる、ワザ）は `actions` が持つ。
-//! ワザを宣言したあとの手順は `attack` が持つ。進化は #18 で `actions` に足す。
+//! 番の中の行動（たねポケモンを出す、進化させる、エネルギーをつける、にげる、ワザ）は `actions` が持つ。
+//! ワザを宣言したあとの手順は `attack` が持つ。
 //! 番の終わりの効果とポケモンチェック（M2）は持たない。
 
 mod actions;
@@ -61,6 +61,11 @@ impl TurnInfo {
     #[must_use]
     pub fn number(self) -> u32 {
         self.number.get()
+    }
+
+    /// [`TurnInfo::number`] と同じ値。場のポケモンに出した番として持たせる形。
+    pub(crate) fn number_nonzero(self) -> NonZeroU32 {
+        self.number
     }
 
     /// この番を行うプレイヤー。

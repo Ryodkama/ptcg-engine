@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroU32;
 
 use arrayvec::ArrayVec;
 
@@ -320,6 +321,7 @@ impl GameState {
         .collect();
         // 上で、from にあることと to に空きがあることを確かめたので、取り除くのも置くのも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
+        let turn_number = self.turn_number();
         let Some(removed) = self.zones_mut(from.player).remove(from.zone, card) else {
             return Err(ZoneError::NotInLocation {
                 card,
@@ -328,7 +330,7 @@ impl GameState {
         };
         let to_zones = self.zones_mut(to.player);
         if is_field(to.zone) {
-            to_zones.insert_pokemon(to.zone, removed.into_pokemon());
+            to_zones.insert_pokemon(to.zone, removed.into_pokemon(turn_number));
         } else {
             for &(moved, _) in &moving {
                 to_zones.insert(to.zone, moved);
@@ -406,6 +408,58 @@ impl GameState {
         self.zones_mut(owner).insert(Zone::Discard, energy);
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
         Ok(())
+    }
+
+    /// `from` の `card` を、場のポケモン `pokemon`（いちばん上のカード）に重ねて進化させる。
+    /// 付いているカードは残り、出した番は今の番になる。場のカードは公開なので、両者が知る。
+    /// 進化できるか（進化元、時期）はルールの側で確かめる。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// - `card` がアリーナに無い：[`ZoneError::UnknownCard`]
+    /// - `from` がバトル場かベンチ：[`ZoneError::EvolveFromField`]
+    /// - `card` が `from` に無い：[`ZoneError::NotInLocation`]
+    /// - `pokemon` が、`from` のプレイヤーの場のポケモンでない：[`ZoneError::NotInPlay`]
+    /// - 番の進行の間でない：[`ZoneError::NoTurn`]
+    pub(crate) fn evolve(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        pokemon: CardIdx,
+    ) -> Result<(), ZoneError> {
+        if self.card(card).is_none() {
+            return Err(ZoneError::UnknownCard(card));
+        }
+        if is_field(from.zone) {
+            return Err(ZoneError::EvolveFromField(from));
+        }
+        if !self.zones(from.player).contains(from.zone, card) {
+            return Err(ZoneError::NotInLocation {
+                card,
+                location: from,
+            });
+        }
+        let Some((zone, _)) = self.zones(from.player).find_pokemon(pokemon) else {
+            return Err(ZoneError::NotInPlay(pokemon));
+        };
+        let turn = self.turn_number().ok_or(ZoneError::NoTurn)?;
+        let to = Location::new(from.player, zone);
+        let blind = self.blind_viewers(card, from, to, Facing::Up);
+        // 上で、from にあることと pokemon が場にいることを確かめた。
+        self.zones_mut(from.player).remove(from.zone, card);
+        if let Some(target) = self.zones_mut(from.player).pokemon_mut(pokemon) {
+            target.evolve(card, turn);
+        }
+        self.update_knowledge(card, from, to, Facing::Up, &blind);
+        // 下に重なったカードは表向きなので、裏向きのままだった保存データでも公開にする。
+        self.turn_face_up(pokemon)
+    }
+
+    /// 今の番の数。準備の間は `None`。
+    fn turn_number(&self) -> Option<NonZeroU32> {
+        self.turn.map(TurnInfo::number_nonzero)
     }
 
     /// `player` のバトルポケモンと、ベンチの `bench_card` が上にあるポケモンを入れ替える。
@@ -524,7 +578,13 @@ impl GameState {
         // 上で山札が空でないことを確かめたので、取り出すのは top。
         // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
         self.zones_mut(player).pop_deck_top();
-        self.zones_mut(to.player).insert(to.zone, top);
+        let turn_number = self.turn_number();
+        let to_zones = self.zones_mut(to.player);
+        if is_field(to.zone) {
+            to_zones.insert_pokemon(to.zone, FieldPokemon::new(top, turn_number));
+        } else {
+            to_zones.insert(to.zone, top);
+        }
         self.update_knowledge(top, from, to, Facing::Up, &blind);
         Ok(top)
     }
@@ -704,6 +764,7 @@ impl GameState {
     ///   場のポケモンは裏向きのことがあるので、相手の知識は確かめない。ポケモンの下に重なる
     ///   カードと付いているカードは、表向きでしか置かれないので両者が知っている。
     /// - 場のポケモンに付いているカードは、基本エネルギー。
+    /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
     /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - フレームが、盤面から導く値と食い違わない。
@@ -751,6 +812,11 @@ impl GameState {
                 }
             }
             for pokemon in zones.field() {
+                if pokemon.entered_turn() > self.turn.map(TurnInfo::number) {
+                    violations.push(InvariantViolation::EnteredLater {
+                        pokemon: pokemon.card(),
+                    });
+                }
                 for &card in pokemon.energies() {
                     let is_energy = self
                         .card(card)
@@ -905,6 +971,10 @@ pub enum ZoneError {
     NotInPlay(CardIdx),
     /// どの場のポケモンにも付いていない。
     NotAttached(CardIdx),
+    /// 場のポケモンを、ほかのポケモンに重ねて進化させることはできない。
+    EvolveFromField(Location),
+    /// 番の進行の間でないので、出した番を記録できない。
+    NoTurn,
 }
 
 impl fmt::Display for ZoneError {
@@ -937,6 +1007,10 @@ impl fmt::Display for ZoneError {
             }
             ZoneError::NotInPlay(card) => write!(f, "{card:?} は場のポケモンではない"),
             ZoneError::NotAttached(card) => write!(f, "{card:?} はポケモンに付いていない"),
+            ZoneError::EvolveFromField(location) => {
+                write!(f, "{location:?} のポケモンは重ねられない")
+            }
+            ZoneError::NoTurn => write!(f, "番の進行の間でない"),
         }
     }
 }
@@ -1014,6 +1088,11 @@ pub enum InvariantViolation {
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
+    /// 場のポケモンを出した番が、今の番より後（準備の間は、番が記録されている）。
+    EnteredLater {
+        /// 場のポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
 }
 
 #[cfg(test)]
@@ -1103,7 +1182,7 @@ mod tests {
         assert_eq!(zones.deck().len(), 2);
         assert_eq!(zones.prizes().len(), 2);
         assert_eq!(zones.active().map(FieldPokemon::card), Some(hand[1]));
-        assert_eq!(zones.bench(), &[FieldPokemon::new(hand[0])]);
+        assert_eq!(zones.bench(), &[FieldPokemon::new(hand[0], None)]);
         assert_eq!(zones.discard(), &[hand[2]]);
         assert_eq!(zones.deck().last(), Some(&hand[3]));
         assert_eq!(state.check_invariants(), Ok(()));

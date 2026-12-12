@@ -74,6 +74,11 @@ impl CardCatalog for TestCards {
             attacks: &def.attacks,
         })
     }
+
+    // 進化しないテストなので、どれも進化元にならない。
+    fn can_evolve_from(&self, _evolution: CardId, _base: CardId) -> bool {
+        false
+    }
 }
 
 fn attack(cost: &[EnergyType], damage: Option<(u16, Option<DamageMark>)>) -> Attack {
