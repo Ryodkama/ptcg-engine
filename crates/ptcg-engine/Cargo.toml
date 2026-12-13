@@ -7,6 +7,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# 盤面を組み立てるテストの道具（`testing` モジュール）。ほかのクレートのテストが使う。
+testing = []
+
 [dependencies]
 arrayvec = { version = "0.7.9", features = ["serde"] }
 rand_chacha = { version = "0.10.0", features = ["serde"] }

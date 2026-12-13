@@ -15,6 +15,8 @@ mod rng;
 mod setup;
 mod stack;
 mod state;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 mod turn;
 mod victory;
 mod zones;

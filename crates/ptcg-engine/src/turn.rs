@@ -58,6 +58,15 @@ impl TurnInfo {
         }
     }
 
+    /// `first` が先攻の対戦の、`number` 番目の番。テストで途中の番から始めるのに使う。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn nth(number: NonZeroU32, first: PlayerId) -> Self {
+        Self {
+            number,
+            ..Self::first_turn(first)
+        }
+    }
+
     /// 何番目の番か。先攻の最初の番が 1 で、番ごとに 1 つ増える。
     #[must_use]
     pub fn number(self) -> u32 {
