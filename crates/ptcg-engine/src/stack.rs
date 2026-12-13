@@ -249,7 +249,11 @@ impl GameState {
     }
 
     /// 今の判断待ち。`step` が判断を返したあとだけ `Some` になる。状態は変えない。
+    /// 答えた判断の数が上限に達していれば、`apply` が受け付けないので `None` にする。
     pub(crate) fn pending_decision(&self) -> Option<PendingDecision> {
+        if self.decision_limit_reached() {
+            return None;
+        }
         match &self.stack().progress {
             Progress::Waiting(frame) => frame.decision(self),
             Progress::Running | Progress::Finished(_) => None,
@@ -573,6 +577,7 @@ mod tests {
             max_decisions: Some(1),
         });
         let before = state.clone();
+        assert_eq!(state.observe(PlayerId::P0).decision(), None);
         assert_eq!(
             state.apply(pending.choices()[0]),
             Err(ChoiceError::NotWaiting)
