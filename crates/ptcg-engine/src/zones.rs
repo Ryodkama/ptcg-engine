@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use smallvec::SmallVec;
 
 use crate::damage::DamageCounters;
-use crate::ids::{CardIdx, PlayerId};
+use crate::ids::{CardIdx, PlayerId, PokemonId};
 
 /// ベンチの最大の枠の数。スタジアムで増えたとき（8 枠）を含む。
 pub const MAX_BENCH: usize = 8;
@@ -74,6 +74,7 @@ impl Location {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldPokemon {
     card: CardIdx,
+    id: PokemonId,
     /// 下から順。進化（#18）で重なる。
     evolved_from: EvolvedFrom,
     /// つけた順。
@@ -89,10 +90,11 @@ type EvolvedFrom = SmallVec<[CardIdx; 2]>;
 type AttachedEnergies = SmallVec<[CardIdx; 4]>;
 
 impl FieldPokemon {
-    /// `card` だけの、何も付いていないポケモン。`entered_turn` は場に出した番。
-    pub(crate) fn new(card: CardIdx, entered_turn: Option<NonZeroU32>) -> Self {
+    /// `card` だけの、何も付いていないポケモン。`id` は新しく振った番号、`entered_turn` は場に出した番。
+    pub(crate) fn new(card: CardIdx, id: PokemonId, entered_turn: Option<NonZeroU32>) -> Self {
         Self {
             card,
+            id,
             evolved_from: SmallVec::new(),
             energies: SmallVec::new(),
             entered_turn,
@@ -104,6 +106,12 @@ impl FieldPokemon {
     #[must_use]
     pub fn card(&self) -> CardIdx {
         self.card
+    }
+
+    /// 場のポケモンの番号。進化しても入れ替えても変わらない。
+    #[must_use]
+    pub fn id(&self) -> PokemonId {
+        self.id
     }
 
     /// 下に重なっている進化前のカード。下から順。
@@ -170,17 +178,6 @@ pub(crate) enum Removed {
     Card(CardIdx),
     /// バトル場かベンチのポケモン。付いているカードを含む。
     Pokemon(FieldPokemon),
-}
-
-impl Removed {
-    /// 場に置くときの形。山札などのカードは、`entered_turn` に場に出した、何も付いていない
-    /// ポケモンになる。場のポケモンは、出した番を含めてそのまま。
-    pub(crate) fn into_pokemon(self, entered_turn: Option<NonZeroU32>) -> FieldPokemon {
-        match self {
-            Removed::Card(card) => FieldPokemon::new(card, entered_turn),
-            Removed::Pokemon(pokemon) => pokemon,
-        }
-    }
 }
 
 // 山札、手札、トラッシュ、サイドは、インラインの大きさまではヒープを確保しない配列にする
@@ -469,17 +466,15 @@ impl PlayerZones {
         Some(Removed::Card(card))
     }
 
-    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。場では、何も付いていない
-    /// 準備で置いたポケモンとして置く。置けなければ `false` を返し、何も変えない。
+    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。場には番号が要るので
+    /// [`PlayerZones::insert_pokemon`] で置き、ここでは `false` を返して何も変えない。
     pub(crate) fn insert(&mut self, zone: Zone, card: CardIdx) -> bool {
         match zone {
             Zone::Deck => self.deck.push(card),
             Zone::Hand => self.hand.push(card),
             Zone::Discard => self.discard.push(card),
             Zone::Prizes => self.prizes.push(card),
-            Zone::Active | Zone::Bench => {
-                return self.insert_pokemon(zone, FieldPokemon::new(card, None));
-            }
+            Zone::Active | Zone::Bench => return false,
         }
         true
     }
@@ -539,34 +534,47 @@ impl PlayerZones {
 mod tests {
     use super::*;
 
+    /// 何も付いていない、番号がカードの添字と同じポケモン。
+    fn pokemon(card: u16) -> FieldPokemon {
+        FieldPokemon::new(CardIdx(card), PokemonId(u32::from(card)), None)
+    }
+
+    #[test]
+    fn field_needs_a_pokemon_not_a_bare_card() {
+        let mut zones = PlayerZones::default();
+        assert!(!zones.insert(Zone::Active, CardIdx(0)));
+        assert!(!zones.insert(Zone::Bench, CardIdx(0)));
+        assert_eq!(zones, PlayerZones::default());
+    }
+
     #[test]
     fn bench_has_room_up_to_capacity() {
         let mut zones = PlayerZones::default();
         for i in 0..5 {
-            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+            assert!(zones.insert_pokemon(Zone::Bench, pokemon(i)));
         }
         assert!(!zones.has_room(Zone::Bench));
-        assert!(!zones.insert(Zone::Bench, CardIdx(5)));
+        assert!(!zones.insert_pokemon(Zone::Bench, pokemon(5)));
         assert_eq!(zones.bench().len(), 5);
 
         // スタジアムで 8 枠に増えたとき。
         zones.set_bench_capacity(8);
         for i in 5..8 {
-            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+            assert!(zones.insert_pokemon(Zone::Bench, pokemon(i)));
         }
-        assert!(!zones.insert(Zone::Bench, CardIdx(8)));
+        assert!(!zones.insert_pokemon(Zone::Bench, pokemon(8)));
     }
 
     #[test]
     fn active_holds_one_card() {
         let mut zones = PlayerZones::default();
-        assert!(zones.insert(Zone::Active, CardIdx(0)));
-        assert!(!zones.insert(Zone::Active, CardIdx(1)));
+        assert!(zones.insert_pokemon(Zone::Active, pokemon(0)));
+        assert!(!zones.insert_pokemon(Zone::Active, pokemon(1)));
         assert_eq!(zones.active().map(FieldPokemon::card), Some(CardIdx(0)));
         assert_eq!(zones.remove(Zone::Active, CardIdx(1)), None);
         assert_eq!(
             zones.remove(Zone::Active, CardIdx(0)),
-            Some(Removed::Pokemon(FieldPokemon::new(CardIdx(0), None)))
+            Some(Removed::Pokemon(pokemon(0)))
         );
         assert_eq!(zones.active(), None);
     }
@@ -574,7 +582,7 @@ mod tests {
     #[test]
     fn removing_a_pokemon_takes_its_attached_cards() {
         let mut zones = PlayerZones::default();
-        let mut pokemon = FieldPokemon::new(CardIdx(0), None);
+        let mut pokemon = pokemon(0);
         pokemon.attach_energy(CardIdx(1));
         pokemon.attach_energy(CardIdx(2));
         assert!(zones.insert_pokemon(Zone::Bench, pokemon.clone()));
@@ -595,15 +603,15 @@ mod tests {
     #[test]
     fn switching_works_with_a_full_bench_and_keeps_attached_cards() {
         let mut zones = PlayerZones::default();
-        let mut active = FieldPokemon::new(CardIdx(10), None);
+        let mut active = pokemon(10);
         active.attach_energy(CardIdx(11));
         assert!(zones.insert_pokemon(Zone::Active, active.clone()));
         for i in 0..5 {
-            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+            assert!(zones.insert_pokemon(Zone::Bench, pokemon(i)));
         }
         assert_eq!(zones.bench_room(), 0);
         assert!(zones.switch_active(CardIdx(2)));
-        assert_eq!(zones.active(), Some(&FieldPokemon::new(CardIdx(2), None)));
+        assert_eq!(zones.active(), Some(&pokemon(2)));
         // 入れ替えた相手の位置に入る。
         assert_eq!(zones.bench().get(2), Some(&active));
         assert_eq!(zones.bench().len(), 5);
@@ -614,7 +622,7 @@ mod tests {
         assert_eq!(zones, before);
         // バトル場が空なら入れ替えられない。
         let mut empty = PlayerZones::default();
-        assert!(empty.insert(Zone::Bench, CardIdx(0)));
+        assert!(empty.insert_pokemon(Zone::Bench, pokemon(0)));
         assert!(!empty.switch_active(CardIdx(0)));
     }
 
@@ -622,7 +630,7 @@ mod tests {
     fn deserializing_checks_bench_capacity() {
         let mut zones = PlayerZones::default();
         for i in 0..5 {
-            assert!(zones.insert(Zone::Bench, CardIdx(i)));
+            assert!(zones.insert_pokemon(Zone::Bench, pokemon(i)));
         }
         let value = serde_json::to_value(&zones).unwrap();
         assert_eq!(
@@ -645,7 +653,7 @@ mod tests {
     fn deserializing_rejects_a_card_twice_in_one_players_zones() {
         let mut zones = PlayerZones::default();
         assert!(zones.insert(Zone::Hand, CardIdx(0)));
-        assert!(zones.insert(Zone::Bench, CardIdx(1)));
+        assert!(zones.insert_pokemon(Zone::Bench, pokemon(1)));
         let value = serde_json::to_value(&zones).unwrap();
         assert_eq!(
             serde_json::from_value::<PlayerZones>(value.clone()).unwrap(),
@@ -664,7 +672,7 @@ mod tests {
 
         // バトル場とベンチに同じカードがある。
         let mut broken = value.clone();
-        broken["active"] = serde_json::to_value(FieldPokemon::new(CardIdx(1), None)).unwrap();
+        broken["active"] = serde_json::to_value(pokemon(1)).unwrap();
         assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
 
         // ポケモンに付いているカードが、手札にもある。

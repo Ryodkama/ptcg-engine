@@ -1,0 +1,245 @@
+//! 場のポケモンが受けている効果の記録（docs/design-effects.md 9 章）。
+//!
+//! 記録は [`PokemonId`] に結びつけ、期間が過ぎたときと、にげる・入れ替え・進化・場を離れる
+//! ときに消す。消す時点の判断は `state`（カードを動かす操作）と `turn`（番の終わり）が持つ。
+//! 効果の中身と、それを派生値やダメージ計算に使う処理は、効果を作る Issue で足す。
+
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::state::{GameState, ZoneError};
+use crate::turn::TurnInfo;
+
+/// 効果が働く期間（docs/design-effects.md 9.2）。「自分」「相手」は、効果を使ったプレイヤーから見る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "効果を作る Issue（#78 以降）ができるまでは、テストからだけ作る"
+    )
+)]
+pub(crate) enum Duration {
+    /// この番の間。
+    ThisTurn,
+    /// 次の相手の番の間。ポケモンチェックを含まない（上級ガイド p.51）。
+    OpponentsNextTurn,
+    /// 次の自分の番の間。ポケモンチェックを含まない（p.51）。
+    OwnNextTurn,
+    /// 次の相手の番の終わりまで。それまでのポケモンチェックでも働く（p.63）。
+    UntilEndOfOpponentsNextTurn,
+    /// 次の自分の番の終わりまで。それまでのポケモンチェックでも働く（p.62）。
+    UntilEndOfOwnNextTurn,
+    /// 場にいるかぎり。
+    WhileInPlay,
+}
+
+impl Duration {
+    /// 今の番 `now` に `user` が使った効果の期間を、番の数で表す。
+    fn span(self, now: TurnInfo, user: PlayerId) -> Span {
+        let this = now.number_nonzero();
+        let next_turn_of = |player: PlayerId| {
+            let after = if now.player() == player { 2 } else { 1 };
+            // 番の数があふれる前に対戦を打ち切るので、飽和させても働く番を取り違えない。
+            this.saturating_add(after)
+        };
+        match self {
+            Duration::ThisTurn => Span::During(this),
+            Duration::OpponentsNextTurn => Span::During(next_turn_of(user.opponent())),
+            Duration::OwnNextTurn => Span::During(next_turn_of(user)),
+            Duration::UntilEndOfOpponentsNextTurn => Span::Through(next_turn_of(user.opponent())),
+            Duration::UntilEndOfOwnNextTurn => Span::Through(next_turn_of(user)),
+            Duration::WhileInPlay => Span::WhileInPlay,
+        }
+    }
+}
+
+/// 記録に持つ期間。自分・相手を解決し、番の数で持つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Span {
+    /// その番の中だけ。前後のポケモンチェックでは働かない。
+    During(NonZeroU32),
+    /// 使ったときから、その番の終わりまで。間のポケモンチェックでも働く。
+    Through(NonZeroU32),
+    /// 場にいるかぎり。
+    WhileInPlay,
+}
+
+impl Span {
+    /// 最後に働く番。この番の終わりに消す。
+    fn last_turn(self) -> Option<NonZeroU32> {
+        match self {
+            Span::During(turn) | Span::Through(turn) => Some(turn),
+            Span::WhileInPlay => None,
+        }
+    }
+
+    fn is_in_effect(self, turn: NonZeroU32, phase: Phase) -> bool {
+        match self {
+            Span::During(last) => turn == last && phase == Phase::Turn,
+            Span::Through(last) => turn < last || (turn == last && phase == Phase::Turn),
+            Span::WhileInPlay => true,
+        }
+    }
+}
+
+/// 番の数が同じ時点のうち、番の中か、その番の後のポケモンチェックか。
+/// 番の終わり（p.62）は番の中に含める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ポケモンチェック（M2）ができるまでは、テストからだけ使う"
+    )
+)]
+pub(crate) enum Phase {
+    /// 番の中。
+    Turn,
+    /// 番の後のポケモンチェック。
+    Checkup,
+}
+
+/// 効果の出どころ。解除には使わず、防ぐ効果の判定（docs/design-effects.md 4 章）とログに使う。
+/// 持つカードの持ち主を、効果を使ったプレイヤーとする。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Origin {
+    /// ワザ。ワザを使ったポケモンのいちばん上のカード。
+    Attack(CardIdx),
+    /// 特性。特性を持つポケモンのいちばん上のカード。
+    Ability(CardIdx),
+    /// トレーナーズ。使ったカード。
+    Trainer(CardIdx),
+    /// ポケモンのどうぐ。付いているどうぐのカード。
+    Tool(CardIdx),
+}
+
+impl Origin {
+    fn card(self) -> CardIdx {
+        match self {
+            Origin::Attack(card)
+            | Origin::Ability(card)
+            | Origin::Trainer(card)
+            | Origin::Tool(card) => card,
+        }
+    }
+}
+
+/// 受けている効果の中身。効果を作る Issue（#78〜#84）で場合を足す。
+///
+/// 今は試験用の場合だけで、テストでないビルドでは値を作れない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum AppliedKind {
+    /// 試験用。数は効果を見分けるためだけに使う。
+    #[cfg(test)]
+    Test(u8),
+}
+
+/// 場のポケモン 1 匹が受けている効果 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AppliedEffect {
+    pokemon: PokemonId,
+    kind: AppliedKind,
+    span: Span,
+    origin: Origin,
+}
+
+/// 両者の場のポケモンが受けている効果。並びは受けた順。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct AppliedEffects(Vec<AppliedEffect>);
+
+impl AppliedEffects {
+    /// `pokemon` が受けている効果をすべて消す。
+    pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) {
+        self.0.retain(|effect| effect.pokemon != pokemon);
+    }
+
+    /// 番 `turn` の終わりで期限が切れる効果を消す。
+    pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
+        self.0
+            .retain(|effect| effect.span.last_turn().is_none_or(|last| last > turn));
+    }
+
+    /// 効果を受けているポケモンと、その効果が最後に働く番。受けた順。
+    pub(crate) fn holders(&self) -> impl Iterator<Item = (PokemonId, Option<NonZeroU32>)> + '_ {
+        self.0
+            .iter()
+            .map(|effect| (effect.pokemon, effect.span.last_turn()))
+    }
+}
+
+impl GameState {
+    /// 場のポケモン `pokemon`（いちばん上のカード）に、`origin` からの効果 `kind` を `duration` の間かける。
+    ///
+    /// # Errors
+    ///
+    /// - 番の進行の間でない：[`ZoneError::NoTurn`]
+    /// - `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
+    /// - `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "効果を作る Issue（#78 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn apply_effect(
+        &mut self,
+        pokemon: CardIdx,
+        kind: AppliedKind,
+        duration: Duration,
+        origin: Origin,
+    ) -> Result<(), ZoneError> {
+        let now = self.turn().ok_or(ZoneError::NoTurn)?;
+        let user = self
+            .card(origin.card())
+            .ok_or(ZoneError::UnknownCard(origin.card()))?
+            .owner();
+        let id = self
+            .pokemon_id(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        self.effects_mut().0.push(AppliedEffect {
+            pokemon: id,
+            kind,
+            span: duration.span(now, user),
+            origin,
+        });
+        Ok(())
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）が、今の番の `phase` に受けて働いている効果。
+    /// 受けた順。場にいないときと、番の進行の間でないときは空。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "効果を使う Issue（#78 以降）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn effects_on(
+        &self,
+        pokemon: CardIdx,
+        phase: Phase,
+    ) -> impl Iterator<Item = (&AppliedKind, Origin)> + '_ {
+        let target = self.pokemon_id(pokemon);
+        let turn = self.turn().map(TurnInfo::number_nonzero);
+        self.effects().0.iter().filter_map(move |effect| {
+            let in_effect = Some(effect.pokemon) == target
+                && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase));
+            in_effect.then_some((&effect.kind, effect.origin))
+        })
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）の番号。
+    fn pokemon_id(&self, pokemon: CardIdx) -> Option<PokemonId> {
+        let location = self.find_pokemon(pokemon)?;
+        let (_, field) = self.zones(location.player).find_pokemon(pokemon)?;
+        Some(field.id())
+    }
+}
+
+#[cfg(test)]
+mod tests;
