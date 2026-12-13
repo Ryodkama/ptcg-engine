@@ -166,6 +166,12 @@ pub enum Event {
         /// 番を終えたプレイヤー。
         player: PlayerId,
     },
+    /// 引き分けのあと、タイブレーク（上級ガイド p.13）を始めた。カードはすべて持ち主の山札に
+    /// もどり、準備の最初からやり直す。もどす移動は 1 枚ずつは出さない。
+    TiebreakStarted {
+        /// 何回目のタイブレークか。1 から数える。
+        number: u16,
+    },
     /// 対戦が終わった。
     GameEnded {
         /// 結果。
@@ -231,6 +237,7 @@ impl Event {
             | Event::Damaged { .. }
             | Event::KnockedOut { .. }
             | Event::TurnEnded { .. }
+            | Event::TiebreakStarted { .. }
             | Event::GameEnded { .. } => self,
         }
     }

@@ -12,6 +12,7 @@ use crate::catalog::{
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::{NewActiveReason, StepResult};
+use crate::event::Event;
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 use crate::setup::SetupReport;
 use crate::state::InvariantViolation;
@@ -643,6 +644,21 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
     knock_out_both_last_pokemon(&mut state);
     assert_eq!(waiting(&mut state).1, DecisionKind::ChooseTurnOrder);
     assert_eq!(state.tiebreaks(), 1);
+    // 対戦は終えず、タイブレークを始めたことを出してから、コインを投げ直す。
+    let events: Vec<Event> = state.take_events().events().collect();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::GameEnded { .. }))
+    );
+    let started = events
+        .iter()
+        .position(|&event| event == Event::TiebreakStarted { number: 1 })
+        .unwrap();
+    assert!(matches!(
+        events.get(started + 1),
+        Some(Event::CoinFlipped { .. })
+    ));
     // 勝ちの条件が変わるので、両者に見せる。
     for player in PlayerId::ALL {
         assert_eq!(state.observe(player).tiebreaks(), 1);

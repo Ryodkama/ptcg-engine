@@ -283,6 +283,8 @@ pub(crate) fn start_tiebreak(state: &mut GameState) -> Result<(), InternalError>
     let stack = state.stack_mut();
     stack.clear_frames();
     stack.count_tiebreak();
+    let number = stack.tiebreaks();
+    state.emit(Event::TiebreakStarted { number });
     state.push_frame(Frame::Setup(SetupFrame::Start));
     Ok(())
 }
