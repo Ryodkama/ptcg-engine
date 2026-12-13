@@ -5,6 +5,7 @@ use super::*;
 use crate::catalog::testing::{BASIC, sample};
 use crate::decision::{ChoiceError, StepResult};
 use crate::ids::CardId;
+use crate::testing::{Scenario, Side};
 
 const P0: PlayerId = PlayerId::P0;
 const P1: PlayerId = PlayerId::P1;
@@ -35,6 +36,23 @@ fn in_turn(sizes: [usize; 2], first: PlayerId) -> GameState {
     }
     state.start_first_turn(first);
     state
+}
+
+/// たねポケモンがバトル場に 1 匹、サイドが 1 枚、山札が `deck` 枚の盤面。
+fn side(deck: usize) -> Side {
+    Side::new()
+        .active(BASIC)
+        .prizes([BASIC])
+        .deck(vec![BASIC; deck])
+}
+
+/// プレイヤー 0 が先攻で、最初の番を山札を引くところから始める。
+fn first_turn(you: Side, opponent: Side) -> Scenario {
+    Scenario::new(sample())
+        .you(you)
+        .opponent(opponent)
+        .turn(1)
+        .from_turn_start()
 }
 
 fn hand_len(state: &GameState, player: PlayerId) -> usize {
@@ -131,36 +149,28 @@ fn only_actions_offered_are_accepted_in_the_turn() {
 #[test]
 fn player_who_cannot_draw_at_turn_start_loses() {
     // 上級ガイド p.13：山札が無く、番の最初に引けなかったプレイヤーは負け。
-    let mut state = in_turn([2, 5], P0);
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(P1)));
+    let mut game = first_turn(side(0), side(3)).build();
+    assert_eq!(game.outcome(), Outcome::Win(P1));
 
     // 相手の番の最初でも同じ。
-    let mut state = in_turn([5, 2], P0);
-    decision(&mut state);
-    state.apply(Choice::EndTurn).unwrap();
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(P0)));
+    let mut game = first_turn(side(3), side(0)).build();
+    game.end_turn();
+    assert_eq!(game.outcome(), Outcome::Win(P0));
 }
 
 #[test]
 fn empty_deck_loses_only_when_its_owner_must_draw() {
     // 山札切れの負けは、番の最初に引くときだけ（docs/design-effects.md 7.3）。
-    let mut state = in_turn([5, 2], P0);
-    assert_eq!(decision(&mut state).player(), P0);
+    let mut game = first_turn(side(3), side(0)).build();
+    assert_eq!(game.waiting(), (P0, DecisionKind::MainAction));
 }
 
 #[test]
 fn deck_out_together_with_the_opponents_empty_field_is_a_draw() {
     // 上級ガイド p.13：勝ちの条件と負けの条件が 1 つずつなので引き分け。
-    let mut state = in_turn([2, 5], P0);
-    let active = state.zones(P1).active().unwrap().card();
-    state
-        .move_card(
-            active,
-            Location::new(P1, Zone::Active),
-            Location::new(P1, Zone::Discard),
-        )
-        .unwrap();
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Draw));
+    let opponent = Side::new().prizes([BASIC]).deck([BASIC; 3]);
+    let mut game = first_turn(side(0), opponent).build();
+    assert_eq!(game.outcome(), Outcome::Draw);
 }
 
 #[test]
