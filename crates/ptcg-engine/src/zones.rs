@@ -285,6 +285,16 @@ impl<'de> Deserialize<'de> for PlayerZones {
                 zones.bench.len()
             )));
         }
+        // 場のポケモンの番号も、同じプレイヤーの場で重ならない。両プレイヤーにまたがる重複は
+        // GameState の復元で確かめる。
+        let mut ids: Vec<PokemonId> = zones.field().map(FieldPokemon::id).collect();
+        ids.sort_unstable();
+        if let Some(pair) = ids.windows(2).find(|pair| pair.first() == pair.last()) {
+            return Err(D::Error::custom(format!(
+                "同じ番号 {:?} の場のポケモンが 2 匹以上いる",
+                pair.first()
+            )));
+        }
         Ok(zones)
     }
 }
@@ -679,6 +689,16 @@ mod tests {
         let mut broken = value;
         broken["bench"][0]["energies"] = serde_json::json!([0]);
         assert!(serde_json::from_value::<PlayerZones>(broken).is_err());
+    }
+
+    #[test]
+    fn deserializing_rejects_two_pokemon_with_the_same_id() {
+        let mut zones = PlayerZones::default();
+        assert!(zones.insert_pokemon(Zone::Active, pokemon(0)));
+        assert!(zones.insert_pokemon(Zone::Bench, pokemon(1)));
+        let mut value = serde_json::to_value(&zones).unwrap();
+        value["bench"][0]["id"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<PlayerZones>(value).is_err());
     }
 
     #[test]

@@ -467,3 +467,40 @@ fn running_out_of_pokemon_ids_is_an_error_that_changes_nothing() {
     );
     assert_eq!(state, before);
 }
+
+#[test]
+fn a_next_turn_beyond_the_last_turn_never_comes() {
+    // 番の数の上限の 1 つ前の番で使った「次の自分の番」は、上限を超えるので来ない。
+    // 直後の相手の番（上限の番）に働かせてはいけない。
+    let Board {
+        state,
+        active,
+        opponent,
+        ..
+    } = board();
+    let mut value = serde_json::to_value(&state).unwrap();
+    value["turn"]["number"] = serde_json::json!(u32::MAX - 1);
+    let mut state = GameState::restore(value, sample()).unwrap();
+    let user = state.turn().unwrap().player();
+    let (own, other) = if user == P0 {
+        (active, opponent)
+    } else {
+        (opponent, active)
+    };
+    let durations = [
+        (1, Duration::OwnNextTurn),
+        (2, Duration::UntilEndOfOwnNextTurn),
+        (3, Duration::OpponentsNextTurn),
+    ];
+    for (n, duration) in durations {
+        state
+            .apply_effect(other, AppliedKind::Test(n), duration, Origin::Attack(own))
+            .unwrap();
+    }
+    assert_eq!(recorded(&state), 2);
+    // 「次の自分の番の終わりまで」は、来ない番の終わりまでなので、対戦の終わりまで働く。
+    assert_eq!(working(&state, other, Phase::Checkup), [2]);
+    end_turn(&mut state);
+    assert_eq!(state.turn().unwrap().number(), u32::MAX);
+    assert_eq!(working(&state, other, Phase::Turn), [2, 3]);
+}

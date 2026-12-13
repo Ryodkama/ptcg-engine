@@ -38,21 +38,23 @@ pub(crate) enum Duration {
 
 impl Duration {
     /// 今の番 `now` に `user` が使った効果の期間を、番の数で表す。
-    fn span(self, now: TurnInfo, user: PlayerId) -> Span {
+    /// 働く番が番の数の上限を超えて来ないときは `None`。
+    fn span(self, now: TurnInfo, user: PlayerId) -> Option<Span> {
         let this = now.number_nonzero();
         let next_turn_of = |player: PlayerId| {
             let after = if now.player() == player { 2 } else { 1 };
-            // 番の数があふれる前に対戦を打ち切るので、飽和させても働く番を取り違えない。
-            this.saturating_add(after)
+            this.checked_add(after)
         };
-        match self {
+        // 上限を超えた番は来ないので、「その番の終わりまで」は対戦の終わりまで働く。
+        let through = |turn: Option<NonZeroU32>| Span::Through(turn.unwrap_or(NonZeroU32::MAX));
+        Some(match self {
             Duration::ThisTurn => Span::During(this),
-            Duration::OpponentsNextTurn => Span::During(next_turn_of(user.opponent())),
-            Duration::OwnNextTurn => Span::During(next_turn_of(user)),
-            Duration::UntilEndOfOpponentsNextTurn => Span::Through(next_turn_of(user.opponent())),
-            Duration::UntilEndOfOwnNextTurn => Span::Through(next_turn_of(user)),
+            Duration::OpponentsNextTurn => Span::During(next_turn_of(user.opponent())?),
+            Duration::OwnNextTurn => Span::During(next_turn_of(user)?),
+            Duration::UntilEndOfOpponentsNextTurn => through(next_turn_of(user.opponent())),
+            Duration::UntilEndOfOwnNextTurn => through(next_turn_of(user)),
             Duration::WhileInPlay => Span::WhileInPlay,
-        }
+        })
     }
 }
 
@@ -201,12 +203,15 @@ impl GameState {
         let id = self
             .pokemon_id(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
-        self.effects_mut().0.push(AppliedEffect {
-            pokemon: id,
-            kind,
-            span: duration.span(now, user),
-            origin,
-        });
+        // 働く番が来ない効果は、記録しても働かないので記録しない。
+        if let Some(span) = duration.span(now, user) {
+            self.effects_mut().0.push(AppliedEffect {
+                pokemon: id,
+                kind,
+                span,
+                origin,
+            });
+        }
         Ok(())
     }
 
