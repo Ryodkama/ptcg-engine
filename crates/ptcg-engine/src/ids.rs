@@ -1,4 +1,4 @@
-//! 識別子の型。カードの種類、状態の中のカード、プレイヤーを取り違えないように分ける。
+//! 識別子の型。カードの種類、状態の中のカード、場のポケモン、プレイヤーを取り違えないように分ける。
 //!
 //! ワザや特性の ID は、使う Issue で足す。
 
@@ -38,6 +38,14 @@ impl CardIdx {
         usize::from(self.0)
     }
 }
+
+/// 場のポケモンの番号（docs/design-effects.md 9.1）。
+///
+/// 場に出たときに新しい番号を振り、進化や入れ替えでは変えない。場を離れて戻ったポケモンは
+/// 新しい番号になり、別のポケモンとして扱う（上級ガイド p.50、56、60）。
+/// 一度振った番号は、対戦の間ほかのポケモンに振らない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PokemonId(pub u32);
 
 /// バトルポケモンのワザの並び順（0 から）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

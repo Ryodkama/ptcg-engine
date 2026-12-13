@@ -1,5 +1,6 @@
 //! ゲームの状態、進行、効果の仕組み、ルール。入出力はしない。
 
+mod applied;
 mod attack;
 mod card;
 mod catalog;
@@ -26,7 +27,7 @@ pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
-pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId};
+pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

@@ -17,15 +17,18 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use std::sync::Arc;
 
+use crate::applied::AppliedEffects;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
-use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
 use crate::turn::TurnInfo;
-use crate::zones::{FieldPokemon, Location, MAX_BENCH, PlayerZones, UncheckedPlayerZones, Zone};
+use crate::zones::{
+    FieldPokemon, Location, MAX_BENCH, PlayerZones, Removed, UncheckedPlayerZones, Zone,
+};
 
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
 const MAX_CARDS: usize = 1 << u16::BITS;
@@ -50,6 +53,10 @@ pub struct GameState {
     setup_reports: [SetupReport; 2],
     /// 今の番。準備の間は `None`。
     turn: Option<TurnInfo>,
+    /// 次に場に出るポケモンに振る番号。振るたびに 1 つ増える。
+    next_pokemon_id: PokemonId,
+    /// 場のポケモンが受けている効果。
+    effects: AppliedEffects,
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -67,6 +74,8 @@ struct UncheckedGameState {
     rng: GameRng,
     setup_reports: [SetupReport; 2],
     turn: Option<TurnInfo>,
+    next_pokemon_id: PokemonId,
+    effects: AppliedEffects,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -119,6 +128,8 @@ impl GameState {
             rng,
             setup_reports,
             turn,
+            next_pokemon_id,
+            effects,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             catalog: Catalog::new(catalog),
@@ -128,6 +139,8 @@ impl GameState {
             rng,
             setup_reports,
             turn,
+            next_pokemon_id,
+            effects,
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
@@ -157,6 +170,8 @@ impl GameState {
             rng: GameRng::from_seed(seed),
             setup_reports: [SetupReport::default(); 2],
             turn: None,
+            next_pokemon_id: PokemonId(0),
+            effects: AppliedEffects::default(),
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -239,6 +254,41 @@ impl GameState {
         &mut self.stack
     }
 
+    pub(crate) fn effects(&self) -> &AppliedEffects {
+        &self.effects
+    }
+
+    pub(crate) fn effects_mut(&mut self) -> &mut AppliedEffects {
+        &mut self.effects
+    }
+
+    /// 次に場に出るポケモンに振る番号。振れる番号が尽きていれば [`ZoneError::TooManyPokemon`]。
+    /// 振ったら [`GameState::issue_pokemon_id`] で進める。
+    fn unissued_pokemon_id(&self) -> Result<PokemonId, ZoneError> {
+        if self.next_pokemon_id.0 == u32::MAX {
+            return Err(ZoneError::TooManyPokemon);
+        }
+        Ok(self.next_pokemon_id)
+    }
+
+    /// [`GameState::unissued_pokemon_id`] で確かめた番号を振り、次の番号へ進める。
+    fn issue_pokemon_id(
+        &mut self,
+        card: CardIdx,
+        entered_turn: Option<NonZeroU32>,
+    ) -> FieldPokemon {
+        let id = self.next_pokemon_id;
+        // 呼ぶ前に u32::MAX でないことを確かめている。
+        self.next_pokemon_id = PokemonId(id.0.saturating_add(1));
+        FieldPokemon::new(card, id, entered_turn)
+    }
+
+    /// 場のポケモン `pokemon` が受けていた効果をすべて解除する（docs/design-effects.md 9.3）。
+    /// 特殊状態は、作る Issue でここに足す。
+    fn clear_effects(&mut self, pokemon: PokemonId) {
+        self.effects.remove_pokemon(pokemon);
+    }
+
     /// アリーナにカードを足して、持ち主の山札の上に置く。ルールの処理には無い操作で、
     /// カードの総数の確認を試すためにだけ使う。
     #[cfg(test)]
@@ -260,6 +310,9 @@ impl GameState {
     /// 場へ動かすならそのまま置き、ほかの領域へなら、付いているカードもすべてその領域へ移す
     /// （[`FieldPokemon::cards`] の順）。
     ///
+    /// 場の外から場に出たポケモンには、新しい番号を振る。バトル場からベンチにもどるか、
+    /// 場を離れたポケモンは、受けていた効果を解除する。
+    ///
     /// 失敗したときは状態を変えない。
     ///
     /// # Errors
@@ -268,6 +321,7 @@ impl GameState {
     /// - `from` と `to` が同じ：[`ZoneError::SameLocation`]
     /// - `card` が `from` に無い（場では、ポケモンのいちばん上のカードでない）：[`ZoneError::NotInLocation`]
     /// - `to` に空きが無い（バトル場にポケモンがいる、ベンチが満杯）：[`ZoneError::LocationFull`]
+    /// - 場に出すのに、振れる番号が尽きた：[`ZoneError::TooManyPokemon`]
     pub(crate) fn move_card(
         &mut self,
         card: CardIdx,
@@ -321,6 +375,10 @@ impl GameState {
         if !self.zones(to.player).has_room(to.zone) {
             return Err(ZoneError::LocationFull(to));
         }
+        // 場に出るカードには新しい番号を振るので、振れるかを先に確かめる。
+        if is_field(to.zone) && !is_field(from.zone) {
+            self.unissued_pokemon_id()?;
+        }
         let moving: Vec<(CardIdx, ArrayVec<PlayerId, 2>)> = match zones.find_pokemon(card) {
             Some((_, pokemon)) if is_field(from.zone) => pokemon.cards().collect(),
             Some(_) | None => vec![card],
@@ -337,12 +395,30 @@ impl GameState {
                 location: from,
             });
         };
-        let to_zones = self.zones_mut(to.player);
-        if is_field(to.zone) {
-            to_zones.insert_pokemon(to.zone, removed.into_pokemon(turn_number));
-        } else {
-            for &(moved, _) in &moving {
-                to_zones.insert(to.zone, moved);
+        match removed {
+            Removed::Pokemon(pokemon) => {
+                // ベンチにもどるか場を離れると、受けていた効果を解除する。場を離れたポケモンの
+                // 番号はもう使わない（上級ガイド p.8、24、docs/design-effects.md 9.3）。
+                let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
+                if returns_to_bench || !is_field(to.zone) {
+                    self.clear_effects(pokemon.id());
+                }
+                let to_zones = self.zones_mut(to.player);
+                if is_field(to.zone) {
+                    to_zones.insert_pokemon(to.zone, pokemon);
+                } else {
+                    for &(moved, _) in &moving {
+                        to_zones.insert(to.zone, moved);
+                    }
+                }
+            }
+            Removed::Card(moved) => {
+                if is_field(to.zone) {
+                    let pokemon = self.issue_pokemon_id(moved, turn_number);
+                    self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
+                } else {
+                    self.zones_mut(to.player).insert(to.zone, moved);
+                }
             }
         }
         for (moved, blind) in &moving {
@@ -420,7 +496,8 @@ impl GameState {
     }
 
     /// `from` の `card` を、場のポケモン `pokemon`（いちばん上のカード）に重ねて進化させる。
-    /// 付いているカードは残り、出した番は今の番になる。場のカードは公開なので、両者が知る。
+    /// 付いているカードと番号は残り、受けていた効果は解除し、出した番は今の番になる。
+    /// 場のカードは公開なので、両者が知る。
     /// 進化できるか（進化元、時期）はルールの側で確かめる。
     ///
     /// 失敗したときは状態を変えない。
@@ -450,9 +527,10 @@ impl GameState {
                 location: from,
             });
         }
-        let Some((zone, _)) = self.zones(from.player).find_pokemon(pokemon) else {
+        let Some((zone, evolving)) = self.zones(from.player).find_pokemon(pokemon) else {
             return Err(ZoneError::NotInPlay(pokemon));
         };
+        let id = evolving.id();
         let turn = self.turn_number().ok_or(ZoneError::NoTurn)?;
         let to = Location::new(from.player, zone);
         let blind = self.blind_viewers(card, from, to, Facing::Up);
@@ -461,6 +539,8 @@ impl GameState {
         if let Some(target) = self.zones_mut(from.player).pokemon_mut(pokemon) {
             target.evolve(card, turn);
         }
+        // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
+        self.clear_effects(id);
         self.update_knowledge(card, from, to, Facing::Up, &blind);
         // 下に重なったカードは表向きなので、裏向きのままだった保存データでも公開にする。
         self.turn_face_up(pokemon)
@@ -473,6 +553,7 @@ impl GameState {
 
     /// `player` のバトルポケモンと、ベンチの `bench_card` が上にあるポケモンを入れ替える。
     /// 付いているカードは、それぞれのポケモンに付いたまま。ベンチが満員でも入れ替えられる。
+    /// ベンチにもどるポケモンは、受けていた効果を解除する。
     ///
     /// # Errors
     ///
@@ -484,12 +565,12 @@ impl GameState {
         bench_card: CardIdx,
     ) -> Result<(), ZoneError> {
         let zones = self.zones(player);
-        if zones.active().is_none() {
+        let Some(active) = zones.active().map(FieldPokemon::id) else {
             return Err(ZoneError::EmptyLocation(Location::new(
                 player,
                 Zone::Active,
             )));
-        }
+        };
         if !zones.contains(Zone::Bench, bench_card) {
             return Err(ZoneError::NotInLocation {
                 card: bench_card,
@@ -498,6 +579,8 @@ impl GameState {
         }
         // 両方とも場に残り、表向きのまま位置が変わるだけなので、知識は変わらない。
         self.zones_mut(player).switch_active(bench_card);
+        // ベンチにもどるポケモンだけが、受けていた効果を解除する（上級ガイド p.8、25〜26）。
+        self.clear_effects(active);
         Ok(())
     }
 
@@ -583,16 +666,18 @@ impl GameState {
         if !self.zones(to.player).has_room(to.zone) {
             return Err(ZoneError::LocationFull(to));
         }
+        if is_field(to.zone) {
+            self.unissued_pokemon_id()?;
+        }
         let blind = self.blind_viewers(top, from, to, Facing::Up);
         // 上で山札が空でないことを確かめたので、取り出すのは top。
         // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
         self.zones_mut(player).pop_deck_top();
-        let turn_number = self.turn_number();
-        let to_zones = self.zones_mut(to.player);
         if is_field(to.zone) {
-            to_zones.insert_pokemon(to.zone, FieldPokemon::new(top, turn_number));
+            let pokemon = self.issue_pokemon_id(top, self.turn_number());
+            self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
         } else {
-            to_zones.insert(to.zone, top);
+            self.zones_mut(to.player).insert(to.zone, top);
         }
         self.update_knowledge(top, from, to, Facing::Up, &blind);
         Ok(top)
@@ -778,6 +863,8 @@ impl GameState {
     ///   基本エネルギー。
     /// - 判断待ちなら、残り HP がなくなったポケモンが場にいない。
     /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
+    /// - 場のポケモンの番号は互いに違い、どれも振り済み（次に振る番号より小さい）。
+    /// - 受けている効果は、どれも場のポケモンのもので、期限が切れていない。準備の間は無い。
     /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - フレームが、盤面から導く値と食い違わない。
@@ -877,6 +964,7 @@ impl GameState {
                 violations.push(InvariantViolation::BenchOverCapacity { player, capacity });
             }
         }
+        self.check_pokemon_ids(&mut violations);
         for (i, &count) in counts.iter().enumerate() {
             // CardIdx で指せない添字のカードは、上で TooManyCards として報告した。
             // どの領域からも指せないので、1 枚ずつの Missing にはしない。
@@ -995,6 +1083,41 @@ impl GameState {
 }
 
 impl GameState {
+    /// 場のポケモンの番号と、受けている効果の不変条件を確かめる。
+    fn check_pokemon_ids(&self, violations: &mut Vec<InvariantViolation>) {
+        let mut ids: Vec<PokemonId> = PlayerId::ALL
+            .into_iter()
+            .flat_map(|player| self.zones(player).field().map(FieldPokemon::id))
+            .collect();
+        for &id in &ids {
+            if id >= self.next_pokemon_id {
+                violations.push(InvariantViolation::UnissuedPokemonId(id));
+            }
+        }
+        ids.sort_unstable();
+        for pair in ids.windows(2) {
+            if let [first, second] = *pair
+                && first == second
+            {
+                violations.push(InvariantViolation::DuplicatedPokemonId(first));
+            }
+        }
+        let turn = self.turn.map(TurnInfo::number_nonzero);
+        for (pokemon, last_turn) in self.effects.holders() {
+            if ids.binary_search(&pokemon).is_err() {
+                violations.push(InvariantViolation::EffectNotInPlay(pokemon));
+            }
+            let expired = match (turn, last_turn) {
+                (None, _) => true,
+                (Some(turn), Some(last)) => last < turn,
+                (Some(_), None) => false,
+            };
+            if expired {
+                violations.push(InvariantViolation::ExpiredEffect(pokemon));
+            }
+        }
+    }
+
     /// 場のポケモンの残り HP がなくなっているか。定義にワザとダメージ計算の定義が無ければ
     /// 判定できないので `false` を返し、きぜつの処理の打ち切りに任せる。
     fn is_knocked_out(&self, pokemon: &FieldPokemon) -> bool {
@@ -1088,6 +1211,8 @@ pub enum ZoneError {
     EvolveFromField(Location),
     /// 番の進行の間でないので、出した番を記録できない。
     NoTurn,
+    /// 場のポケモンに振れる番号が尽きた。
+    TooManyPokemon,
 }
 
 impl fmt::Display for ZoneError {
@@ -1124,6 +1249,7 @@ impl fmt::Display for ZoneError {
                 write!(f, "{location:?} のポケモンは重ねられない")
             }
             ZoneError::NoTurn => write!(f, "番の進行の間でない"),
+            ZoneError::TooManyPokemon => write!(f, "場のポケモンに振れる番号が尽きた"),
         }
     }
 }
@@ -1225,6 +1351,14 @@ pub enum InvariantViolation {
         /// 場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
+    /// 2 匹以上の場のポケモンが、同じ番号を持つ。
+    DuplicatedPokemonId(PokemonId),
+    /// 場のポケモンの番号が、まだ振っていない番号（次に振る番号以上）。
+    UnissuedPokemonId(PokemonId),
+    /// 場にいないポケモンの番号に、効果が残っている。
+    EffectNotInPlay(PokemonId),
+    /// 期限の切れた効果が残っているか、準備の間に効果がある。
+    ExpiredEffect(PokemonId),
 }
 
 #[cfg(test)]
@@ -1314,7 +1448,14 @@ mod tests {
         assert_eq!(zones.deck().len(), 2);
         assert_eq!(zones.prizes().len(), 2);
         assert_eq!(zones.active().map(FieldPokemon::card), Some(hand[1]));
-        assert_eq!(zones.bench(), &[FieldPokemon::new(hand[0], None)]);
+        assert_eq!(
+            zones
+                .bench()
+                .iter()
+                .map(FieldPokemon::card)
+                .collect::<Vec<_>>(),
+            [hand[0]]
+        );
         assert_eq!(zones.discard(), &[hand[2]]);
         assert_eq!(zones.deck().last(), Some(&hand[3]));
         assert_eq!(state.check_invariants(), Ok(()));

@@ -203,6 +203,9 @@ impl TurnFrame {
             }
             // 番の終わりの効果とポケモンチェック（M2）は、次の番へ進める前にここへ入れる。
             TurnFrame::End => {
+                // 期限が「この番」までの効果は、番の終わりで消え、ポケモンチェックでは働かない
+                // （上級ガイド p.51、62）。
+                state.effects_mut().end_turn(turn.number_nonzero());
                 state.set_turn(turn.next().ok_or(InternalError::TurnOverflow)?);
                 state.push_frame(Frame::Turn(TurnFrame::Draw));
             }
