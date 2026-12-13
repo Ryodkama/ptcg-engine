@@ -137,6 +137,9 @@ fn a_knocked_out_pokemon_may_stay_while_the_effect_waits() {
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(10));
     assert_eq!(game.state().check_invariants(), Ok(()));
     game.no();
+    // 効果を解決し終えたら、きぜつを確かめる。相手はベンチが無いので、サイドをとって勝つ。
+    game.take_prize(0);
+    assert_eq!(game.outcome(), Outcome::Win(YOU));
 }
 
 /// 試験用のカードのワザに効果を持たせ、その効果を解決できる。

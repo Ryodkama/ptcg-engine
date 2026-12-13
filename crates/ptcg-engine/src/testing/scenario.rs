@@ -10,6 +10,7 @@ use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, Outcome, PendingDecision, StepResult};
 use crate::effect::{Effect, EffectFrame};
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
+use crate::knockout::KnockOutFrame;
 use crate::rng::CoinFace;
 use crate::stack::Frame;
 use crate::state::GameState;
@@ -514,7 +515,7 @@ impl Game {
     }
 
     /// [`YOU`] のバトルポケモンが使うワザの効果として、`effect` を解決し始める。
-    /// 解決し終えると、番の中の行動を待つところにもどる。ワザの手順は通さない。
+    /// 解決し終えるときぜつを確かめ、番の中の行動を待つところにもどる。ワザの手順は通さない。
     ///
     /// # Panics
     ///
@@ -523,7 +524,9 @@ impl Game {
         let attacker = self.active(YOU).card();
         let frame = EffectFrame::new(&self.state, effect, Origin::Attack(attacker))
             .expect("バトルポケモンはアリーナにある");
-        self.state.interrupt_with(Frame::Effect(frame));
+        self.state.interrupt_with(
+            [Frame::Effect(frame), Frame::KnockOut(KnockOutFrame::Check)].into_iter(),
+        );
     }
 
     /// [`YOU`] のバトルポケモンの `index` 番目のワザの効果を、[`Game::resolve`] で解決し始める。

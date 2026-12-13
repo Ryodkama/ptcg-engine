@@ -359,10 +359,11 @@ impl GameState {
         Ok(())
     }
 
-    /// 判断待ちのフレームをスタックにもどし、その上に `frame` を積む。テストで、番の中の行動を
-    /// 待っている間に効果を割り込ませるのに使う。対戦が終わっていれば何もしない。
+    /// 判断待ちのフレームをスタックにもどし、その上に `frames` を、先頭のものから処理されるように
+    /// 積む。テストで、番の中の行動を待っている間に効果を割り込ませるのに使う。対戦が終わって
+    /// いれば何もしない。
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn interrupt_with(&mut self, frame: Frame) {
+    pub(crate) fn interrupt_with(&mut self, frames: impl DoubleEndedIterator<Item = Frame>) {
         let stack = self.stack_mut();
         match mem::replace(&mut stack.progress, Progress::Running) {
             Progress::Waiting(waiting) => stack.frames.push(waiting),
@@ -372,7 +373,7 @@ impl GameState {
                 return;
             }
         }
-        stack.frames.push(frame);
+        stack.frames.extend(frames.rev());
     }
 
     /// スタックの上にフレームを積む。次の `step` で、最後に積んだものから処理する。

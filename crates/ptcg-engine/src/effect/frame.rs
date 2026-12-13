@@ -544,21 +544,24 @@ impl EffectFrame {
         Ok(())
     }
 
-    /// `from` のうち、選ぶ側 `chooser` がまだ知らないカード。山札と、相手の手札にある。
+    /// `from` のうち、選ぶ側 `chooser` がまだ知らないカード。山札（見たカードを含む）と、
+    /// 相手の手札にある。
     fn unseen_cards(&self, state: &GameState, from: CardSource, chooser: PlayerId) -> Vec<CardIdx> {
-        let CardSource::Zone { player, zone } = from else {
-            return Vec::new();
-        };
-        let player = self.player(player);
-        let zones = state.zones(player);
-        let cards = match zone {
-            CardZone::Deck => zones.deck(),
-            CardZone::Hand if player != chooser => zones.hand(),
-            CardZone::Hand | CardZone::Discard => &[],
+        let cards: Vec<CardIdx> = match from {
+            CardSource::Zone { player, zone } => {
+                let player = self.player(player);
+                let zones = state.zones(player);
+                match zone {
+                    CardZone::Deck => zones.deck().to_vec(),
+                    CardZone::Hand if player != chooser => zones.hand().to_vec(),
+                    CardZone::Hand | CardZone::Discard => Vec::new(),
+                }
+            }
+            CardSource::Looked(_) => self.scope(state).source_cards(from, CardFilter::Any),
+            CardSource::Attached(_) => Vec::new(),
         };
         cards
-            .iter()
-            .copied()
+            .into_iter()
             .filter(|&card| {
                 state
                     .card(card)

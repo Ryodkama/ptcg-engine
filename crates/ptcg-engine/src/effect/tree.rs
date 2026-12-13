@@ -449,14 +449,6 @@ impl Effect {
         to: Destination,
         store: Var,
     ) -> Effect {
-        // ベンチに出すなら、空きより多くは選ばせない。
-        let selection = match to {
-            Destination::Bench => selection.at_most(Expr::BenchRoom(PlayerSpec::You)),
-            Destination::Hand
-            | Destination::Discard
-            | Destination::DeckTop
-            | Destination::DeckBottom => selection,
-        };
         let search = Effect::seq([
             Effect::ChooseCards {
                 chooser: PlayerSpec::You,
@@ -465,7 +457,7 @@ impl Effect {
                     zone: CardZone::Deck,
                 },
                 filter,
-                selection,
+                selection: limit_to_bench_room(selection, to),
                 store,
             },
             Effect::MoveCards { cards: store, to },
@@ -473,20 +465,12 @@ impl Effect {
                 player: PlayerSpec::You,
             },
         ]);
-        match to {
-            Destination::Bench => Effect::when(
-                Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Gt, Expr::Const(0)),
-                search,
-            ),
-            Destination::Hand
-            | Destination::Discard
-            | Destination::DeckTop
-            | Destination::DeckBottom => search,
-        }
+        only_with_bench_room(search, to)
     }
 
     /// 自分の山札を上から `count` 枚見て、その中から `filter` のカードを `selection` の数だけ選んで
     /// `to` へ動かし、残りを山札にもどして切る。もどすカードが無ければ切らない（上級ガイド p.70〜71）。
+    /// ベンチに出すときは、空きが無ければ山札を見ずに終え、空きより多くは選ばせない（上級ガイド p.31）。
     /// 見たカードは `looked` に、選んだカードは `chosen` に入れる。
     #[must_use]
     pub fn look_and_take(
@@ -497,7 +481,7 @@ impl Effect {
         looked: Var,
         chosen: Var,
     ) -> Effect {
-        Effect::seq([
+        let look = Effect::seq([
             Effect::LookAtDeckTop {
                 player: PlayerSpec::You,
                 count,
@@ -507,7 +491,7 @@ impl Effect {
                 chooser: PlayerSpec::You,
                 from: CardSource::Looked(looked),
                 filter,
-                selection,
+                selection: limit_to_bench_room(selection, to),
                 store: chosen,
             },
             Effect::MoveCards { cards: chosen, to },
@@ -517,7 +501,8 @@ impl Effect {
                     player: PlayerSpec::You,
                 },
             ),
-        ])
+        ]);
+        only_with_bench_room(look, to)
     }
 
     /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは
@@ -561,6 +546,31 @@ impl Effect {
     }
 }
 
+/// ベンチに出すなら、空きより多くは選ばせない。
+fn limit_to_bench_room(selection: Selection, to: Destination) -> Selection {
+    match to {
+        Destination::Bench => selection.at_most(Expr::BenchRoom(PlayerSpec::You)),
+        Destination::Hand
+        | Destination::Discard
+        | Destination::DeckTop
+        | Destination::DeckBottom => selection,
+    }
+}
+
+/// ベンチに出すなら、空きが無いときは何もしない（上級ガイド p.31）。
+fn only_with_bench_room(effect: Effect, to: Destination) -> Effect {
+    match to {
+        Destination::Bench => Effect::when(
+            Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Gt, Expr::Const(0)),
+            effect,
+        ),
+        Destination::Hand
+        | Destination::Discard
+        | Destination::DeckTop
+        | Destination::DeckBottom => effect,
+    }
+}
+
 impl Selection {
     /// 多くても `limit` にした選ぶ数。
     #[must_use]
@@ -570,7 +580,8 @@ impl Selection {
             Selection::Exactly(count) => Selection::Exactly(min(count)),
             Selection::UpTo(count) => Selection::UpTo(min(count)),
             Selection::AnyNumber => Selection::UpTo(limit),
-            Selection::All => Selection::All,
+            // 順番は決めず、上限までを選ぶ。
+            Selection::All => Selection::Exactly(limit),
         }
     }
 }

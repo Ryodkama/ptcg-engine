@@ -293,3 +293,71 @@ impl ChoiceCard for Choice {
         card
     }
 }
+
+/// 山札の上から見てベンチに出すときも、空きが無ければ山札を見ない（上級ガイド p.31）。
+#[test]
+fn looking_to_bench_with_a_full_bench_does_not_look() {
+    let mut you = Side::new().active(MON).deck([OTHER, MON]);
+    for _ in 0..5 {
+        you = you.bench(OTHER);
+    }
+    let mut game = resolving(
+        you,
+        Effect::look_and_take(
+            Expr::Const(2),
+            CardFilter::BasicPokemon,
+            Selection::AnyNumber,
+            Destination::Bench,
+            V0,
+            V1,
+        ),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(shuffles(&mut game), 0);
+    let top = card_in(&game, YOU, Zone::Deck, OTHER);
+    assert!(!game.state().card(top).unwrap().is_known_by(YOU));
+}
+
+/// 「すべて」をベンチに出すときも、空きより多くは選ばせない。
+#[test]
+fn benching_all_is_limited_by_the_room() {
+    let mut you = Side::new().active(MON).deck([OTHER, MON, OTHER]);
+    for _ in 0..4 {
+        you = you.bench(OTHER);
+    }
+    let mut game = resolving(
+        you,
+        Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::All,
+            Destination::Bench,
+            V0,
+        ),
+    );
+    assert_eq!(effect_decision(&mut game).picks().max(), 1);
+}
+
+/// 見たカードから相手が選ぶときは、相手にもそのカードを見せる。
+#[test]
+fn the_opponent_choosing_from_looked_cards_sees_them() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FIRE_ENERGY]),
+        Effect::seq([
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(1),
+                store: V0,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::Opponent,
+                from: CardSource::Looked(V0),
+                filter: CardFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V1,
+            },
+        ]),
+    );
+    assert_eq!(effect_decision(&mut game).player(), OPPONENT);
+    let top = card_in(&game, YOU, Zone::Deck, OTHER);
+    assert!(game.state().card(top).unwrap().is_known_by(OPPONENT));
+}
