@@ -4,6 +4,7 @@
 //! engine が `ptcg-cards` に依存せずに定義を使えるよう、形だけをここで決める（依存性の逆転）。
 //! 引ける内容は、ルールの処理が要るようになった Issue で足す。
 
+mod passive;
 mod pokemon;
 
 use std::fmt;
@@ -13,6 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{CardId, DefId, NameId};
 
+pub use passive::{
+    Ability, ContinuousEffect, DamageCondition, FieldFilter, Passive, PokemonAction, Position,
+    Recipients, Stacking, Whose,
+};
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
@@ -36,6 +41,16 @@ pub trait CardCatalog: Send + Sync {
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
     /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
+
+    /// `id` のポケモンの特性。並びはカードの表記どおり。特性が無いか、知らない ID なら空。
+    fn abilities(&self, _id: CardId) -> &[Ability] {
+        &[]
+    }
+
+    /// `id` のどうぐかスタジアムが、場にあるかぎり働く効果。無いか、知らない ID なら空。
+    fn trainer_passives(&self, _id: CardId) -> &[Passive] {
+        &[]
+    }
 }
 
 /// カードの種類と、種類ごとにルールが使う定義。
@@ -177,6 +192,21 @@ impl Catalog {
     /// `id` のポケモンの、ワザとダメージ計算に使う定義。
     pub(crate) fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
         self.0.pokemon(id)
+    }
+
+    /// `id` の定義の ID。
+    pub(crate) fn def_id(&self, id: CardId) -> Option<DefId> {
+        self.0.def_id(id)
+    }
+
+    /// `id` のポケモンの特性。
+    pub(crate) fn abilities(&self, id: CardId) -> &[Ability] {
+        self.0.abilities(id)
+    }
+
+    /// `id` のどうぐかスタジアムの、場にあるかぎり働く効果。
+    pub(crate) fn trainer_passives(&self, id: CardId) -> &[Passive] {
+        self.0.trainer_passives(id)
     }
 
     /// `evolution` を `base` に重ねて進化できるか。

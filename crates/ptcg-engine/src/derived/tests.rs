@@ -1,0 +1,713 @@
+//! 派生値のテスト。根拠は上級ガイド p.17、19〜20、24、30、43、45〜48、58、68 と
+//! docs/design-effects.md 8 章。カードは架空のもの。
+
+use std::sync::Arc;
+
+use super::*;
+use crate::applied::Duration;
+use crate::catalog::{CardCatalog, Passive};
+use crate::damage::DamageCounters;
+use crate::decision::{Choice, DecisionKind};
+use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+
+const FIRE: EnergyType = EnergyType::Fire;
+const WATER: EnergyType = EnergyType::Water;
+const COLORLESS: EnergyType = EnergyType::Colorless;
+
+/// 特性の無い炎のたねポケモン。HP 60、弱点は水 ×2、にげるためのエネルギーは 2 個。
+/// ワザは【炎】【無】10。
+const PLAIN: CardId = CardId(1);
+/// 水のたねポケモン。HP 100。ワザは【水】30。
+const WATER_MON: CardId = CardId(2);
+const FIRE_ENERGY: CardId = CardId(10);
+const WATER_ENERGY: CardId = CardId(11);
+/// 特性を持つポケモン。中身はテストごとに決める。
+const ABILITY_A: CardId = CardId(20);
+const ABILITY_B: CardId = CardId(21);
+const ABILITY_C: CardId = CardId(22);
+const TOOL: CardId = CardId(50);
+const STADIUM: CardId = CardId(51);
+
+fn own(position: Position) -> Recipients {
+    Recipients::Field(FieldFilter::new(Whose::Own, position))
+}
+
+fn opponents(position: Position) -> Recipients {
+    Recipients::Field(FieldFilter::new(Whose::Opponent, position))
+}
+
+fn this(effect: ContinuousEffect) -> Passive {
+    Passive::new(Recipients::This, effect)
+}
+
+fn plain() -> TestPokemon {
+    TestPokemon::basic(FIRE, 60)
+        .weak_to(WATER, 2)
+        .retreat(2)
+        .attack(&[FIRE, COLORLESS], 10)
+}
+
+/// [`plain`] と同じで、特性 `passives` を持つポケモン。
+fn with_ability(passives: impl IntoIterator<Item = Passive>) -> TestPokemon {
+    plain().ability(passives)
+}
+
+fn catalog_with(add: impl FnOnce(TestCatalog) -> TestCatalog) -> Arc<dyn CardCatalog> {
+    let catalog = TestCatalog::new()
+        .add_pokemon(PLAIN, plain())
+        .add_pokemon(
+            WATER_MON,
+            TestPokemon::basic(WATER, 100).attack(&[WATER], 30),
+        )
+        .add_energy(FIRE_ENERGY, FIRE)
+        .add_energy(WATER_ENERGY, WATER);
+    add(catalog).build()
+}
+
+fn derived(game: &Game) -> Derived {
+    compute_derived(game.state(), Phase::Turn)
+}
+
+fn derived_with(game: &Game, trainers: &[InPlayTrainer]) -> Derived {
+    compute_with(game.state(), Phase::Turn, trainers)
+}
+
+fn of(derived: &Derived, card: CardIdx) -> &PokemonDerived {
+    derived.pokemon(card).expect("場にいる")
+}
+
+/// [`YOU`] のバトルポケモンが `active` でベンチに [`PLAIN`]、相手のバトルポケモンが [`WATER_MON`]。
+fn duel(catalog: Arc<dyn CardCatalog>, active: CardId) -> Game {
+    Scenario::new(catalog)
+        .you(Side::new().active(active).bench(PLAIN))
+        .opponent(Side::new().active(WATER_MON))
+        .build()
+}
+
+#[test]
+fn cannot_wins_over_no_retreat_cost() {
+    // 上級ガイド p.17：「にげるためのエネルギーがなくなる」と「にげられない」が重なったら、にげられない。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                this(ContinuousEffect::NoRetreatCost),
+                this(ContinuousEffect::Cannot(PokemonAction::Retreat)),
+            ]),
+        )
+    });
+    let mut game = duel(catalog, ABILITY_A);
+    let active = game.active(YOU).card();
+    let d = derived(&game);
+    assert_eq!(of(&d, active).retreat_cost(), Some(RetreatCost(0)));
+    assert!(!of(&d, active).may(PokemonAction::Retreat, true));
+    assert!(!game.decision().choices().contains(&Choice::Retreat));
+}
+
+#[test]
+fn can_works_only_where_the_rule_forbids_and_loses_to_cannot() {
+    // 上級ガイド p.17：「●●できる」と「●●できない」が重なったら「できない」。
+    let can = this(ContinuousEffect::Can(PokemonAction::Attack));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, with_ability([can.clone()]))
+            .add_pokemon(
+                ABILITY_B,
+                with_ability([can, this(ContinuousEffect::Cannot(PokemonAction::Attack))]),
+            )
+    });
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).bench(ABILITY_B).bench(PLAIN))
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let d = derived(&game);
+    let a = of(&d, game.active(YOU).card());
+    let b = of(&d, game.bench(YOU, 0).card());
+    let p = of(&d, game.bench(YOU, 1).card());
+    assert!(a.may(PokemonAction::Attack, false));
+    assert!(!b.may(PokemonAction::Attack, false));
+    assert!(!b.may(PokemonAction::Attack, true));
+    assert!(!p.may(PokemonAction::Attack, false));
+    assert!(p.may(PokemonAction::Attack, true));
+}
+
+#[test]
+fn cannot_attack_removes_the_attacks_from_the_choices() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([this(ContinuousEffect::Cannot(PokemonAction::Attack))]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(pokemon(ABILITY_A).energies([FIRE_ENERGY, FIRE_ENERGY])))
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    assert!(game.offered_attacks().is_empty());
+}
+
+#[test]
+fn increases_and_decreases_add_up() {
+    // 上級ガイド p.45〜46：「多くなる」と「少なくなる」は合計する。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                this(ContinuousEffect::RetreatCost(2)),
+                this(ContinuousEffect::RetreatCost(-1)),
+                this(ContinuousEffect::AttackCost(1)),
+                this(ContinuousEffect::MaxHp(30)),
+                this(ContinuousEffect::MaxHp(-10)),
+            ]),
+        )
+        .add_pokemon(
+            ABILITY_B,
+            with_ability([
+                this(ContinuousEffect::RetreatCost(-5)),
+                this(ContinuousEffect::AttackCost(-3)),
+            ]),
+        )
+    });
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).bench(ABILITY_B))
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let d = derived(&game);
+    let a = of(&d, game.active(YOU).card());
+    assert_eq!(a.retreat_cost(), Some(RetreatCost(3)));
+    assert_eq!(a.max_hp(), Some(Hp(80)));
+    let cost = a.attack_cost(&[FIRE, COLORLESS], CostBasis::Printed);
+    assert_eq!(cost.typed, [FIRE]);
+    assert_eq!(cost.colorless, 2);
+    // 0 より少なくはならず、タイプの指定は減らない。
+    let b = of(&d, game.bench(YOU, 0).card());
+    assert_eq!(b.retreat_cost(), Some(RetreatCost(0)));
+    let cost = b.attack_cost(&[FIRE, COLORLESS], CostBasis::Printed);
+    assert_eq!(cost.typed, [FIRE]);
+    assert_eq!(cost.colorless, 0);
+}
+
+#[test]
+fn removal_wins_over_increases() {
+    // 上級ガイド p.46〜47：「なくなる」はほかのすべてより優先する。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                this(ContinuousEffect::RetreatCost(2)),
+                this(ContinuousEffect::NoRetreatCost),
+                this(ContinuousEffect::AttackCost(2)),
+                this(ContinuousEffect::NoAttackCost),
+                this(ContinuousEffect::NoWeakness),
+            ]),
+        )
+    });
+    let mut game = duel(catalog, ABILITY_A);
+    let active = game.active(YOU).card();
+    let d = derived(&game);
+    let a = of(&d, active);
+    assert_eq!(a.retreat_cost(), Some(RetreatCost(0)));
+    assert_eq!(
+        a.attack_cost(&[FIRE, COLORLESS], CostBasis::Printed),
+        Cost::default()
+    );
+    assert_eq!(a.weakness(), None);
+    // エネルギーが無くてもワザを使え、にげられる。
+    assert_eq!(game.offered_attacks(), [0]);
+    assert!(game.decision().choices().contains(&Choice::Retreat));
+}
+
+#[test]
+fn derived_retreat_cost_is_what_the_player_discards() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([this(ContinuousEffect::RetreatCost(-1))]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(pokemon(ABILITY_A).energies([FIRE_ENERGY]))
+                .bench(PLAIN),
+        )
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    game.apply(Choice::Retreat);
+    assert_eq!(
+        game.waiting(),
+        (YOU, DecisionKind::RetreatEnergy { cost: 1 })
+    );
+}
+
+#[test]
+fn attacks_and_knock_outs_use_derived_weakness_and_max_hp() {
+    // 弱点がなくなったポケモンは、弱点のタイプのワザでダメージが 2 倍にならない（p.46〜47）。
+    // 最大 HP が増えたポケモンは、カードの HP ぶんのダメカンではきぜつしない（p.48）。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                this(ContinuousEffect::NoWeakness),
+                this(ContinuousEffect::MaxHp(40)),
+            ]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(
+            Side::new()
+                .active(pokemon(WATER_MON).energies([WATER_ENERGY]))
+                .prizes([PLAIN]),
+        )
+        .opponent(
+            Side::new()
+                .active(pokemon(ABILITY_A).counters(4))
+                .deck([PLAIN])
+                .prizes([PLAIN]),
+        )
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    // 30 ダメージで、のっているのは 7 個。カードの HP 60 なら、きぜつしている。
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(7));
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), ABILITY_A);
+}
+
+#[test]
+fn max_hp_changes_only_pokemon_in_play() {
+    // 上級ガイド p.48：最大 HP を変える効果は、場のポケモンにだけ働く。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                own(Position::Any),
+                ContinuousEffect::MaxHp(20),
+            )]),
+        )
+    });
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).bench(PLAIN).hand([PLAIN]))
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let d = derived(&game);
+    assert_eq!(of(&d, game.bench(YOU, 0).card()).max_hp(), Some(Hp(80)));
+    assert_eq!(of(&d, game.active(OPPONENT).card()).max_hp(), Some(Hp(100)));
+    assert!(d.pokemon(game.in_hand(YOU, PLAIN)).is_none());
+}
+
+#[test]
+fn non_stacking_ability_works_once_however_many_are_in_play() {
+    // 上級ガイド p.58：「この特性の効果は重ならない」は、場に何匹いても 1 匹ぶんだけ働く。
+    let boost = Passive::new(own(Position::Active), ContinuousEffect::MaxHp(20));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, with_ability([boost.clone().once()]))
+            .add_pokemon(ABILITY_B, with_ability([boost]))
+    });
+    let once = Scenario::new(Arc::clone(&catalog))
+        .you(
+            Side::new()
+                .active(ABILITY_A)
+                .bench(ABILITY_A)
+                .bench(ABILITY_A),
+        )
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let active = once.active(YOU).card();
+    assert_eq!(of(&derived(&once), active).max_hp(), Some(Hp(80)));
+    let stacks = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(ABILITY_B)
+                .bench(ABILITY_B)
+                .bench(ABILITY_B),
+        )
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let active = stacks.active(YOU).card();
+    assert_eq!(of(&derived(&stacks), active).max_hp(), Some(Hp(120)));
+}
+
+#[test]
+fn conditional_cost_ignores_increases_and_decreases() {
+    // 上級ガイド p.68：条件で必要なエネルギーが決まるワザは、増減の効果を受けない。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([this(ContinuousEffect::AttackCost(1))]),
+        )
+    });
+    let game = duel(catalog, ABILITY_A);
+    let d = derived(&game);
+    let a = of(&d, game.active(YOU).card());
+    assert_eq!(
+        a.attack_cost(&[FIRE], CostBasis::Conditional),
+        Cost::printed(&[FIRE])
+    );
+    assert_eq!(
+        a.attack_cost(&[FIRE], CostBasis::Printed),
+        Cost::printed(&[FIRE, COLORLESS])
+    );
+}
+
+#[test]
+fn negated_pokemon_does_not_count_as_having_an_ability() {
+    // 上級ガイド p.47：特性がなくなっているポケモンは、「特性を持つポケモン」を条件にする効果の
+    // 対象にならない。
+    let with_ability_only = Recipients::Field(FieldFilter {
+        with_ability: true,
+        ..FieldFilter::new(Whose::Opponent, Position::Any)
+    });
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                Passive::new(
+                    opponents(Position::Active),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(with_ability_only, ContinuousEffect::RetreatCost(1)),
+            ]),
+        )
+        .add_pokemon(ABILITY_B, with_ability([this(ContinuousEffect::MaxHp(30))]))
+    });
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A))
+        .opponent(Side::new().active(ABILITY_B).bench(ABILITY_B).bench(PLAIN))
+        .build();
+    let d = derived(&game);
+    let active = of(&d, game.active(OPPONENT).card());
+    assert!(!active.abilities_active());
+    assert_eq!(active.max_hp(), Some(Hp(60)));
+    assert_eq!(active.retreat_cost(), Some(RetreatCost(2)));
+    let bench = of(&d, game.bench(OPPONENT, 0).card());
+    assert!(bench.abilities_active());
+    assert_eq!(bench.max_hp(), Some(Hp(90)));
+    assert_eq!(bench.retreat_cost(), Some(RetreatCost(3)));
+    // 特性を持たないポケモンも対象にならない。
+    let no_ability = of(&d, game.bench(OPPONENT, 1).card());
+    assert_eq!(no_ability.retreat_cost(), Some(RetreatCost(2)));
+}
+
+/// 相手のバトルポケモンの特性をなくし、自分の最大 HP を 10 増やす特性を持つポケモン。
+fn negator() -> TestPokemon {
+    with_ability([
+        Passive::new(
+            opponents(Position::Active),
+            ContinuousEffect::NegateAbilities,
+        ),
+        this(ContinuousEffect::MaxHp(10)),
+    ])
+}
+
+#[test]
+fn abilities_negating_each_other_both_disappear() {
+    // ガイドに記述なし（docs/design-effects.md 8.3）：特性をなくす特性どうしは同時に適用し、
+    // 互いになくしあうなら両方なくなる。
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A))
+        .opponent(Side::new().active(ABILITY_A))
+        .build();
+    let d = derived(&game);
+    for player in [YOU, OPPONENT] {
+        let pokemon = of(&d, game.active(player).card());
+        assert!(!pokemon.abilities_active());
+        assert_eq!(pokemon.max_hp(), Some(Hp(60)));
+    }
+}
+
+#[test]
+fn ability_negation_is_simultaneous_not_chained() {
+    // ガイドに記述なし（8.3）：A が B の特性をなくし、B が C の特性をなくすとき、同時に適用するので
+    // B による無効化も働き、B と C の特性がなくなる。適用し直して C を戻すことはしない。
+    let own_bench_but_this = Recipients::Field(FieldFilter {
+        exclude_this: true,
+        ..FieldFilter::new(Whose::Own, Position::Bench)
+    });
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                opponents(Position::Active),
+                ContinuousEffect::NegateAbilities,
+            )]),
+        )
+        .add_pokemon(
+            ABILITY_B,
+            with_ability([Passive::new(
+                own_bench_but_this,
+                ContinuousEffect::NegateAbilities,
+            )]),
+        )
+        .add_pokemon(ABILITY_C, with_ability([this(ContinuousEffect::MaxHp(10))]))
+    });
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A))
+        .opponent(Side::new().active(ABILITY_B).bench(ABILITY_C))
+        .build();
+    let d = derived(&game);
+    assert!(of(&d, game.active(YOU).card()).abilities_active());
+    assert!(!of(&d, game.active(OPPONENT).card()).abilities_active());
+    let c = of(&d, game.bench(OPPONENT, 0).card());
+    assert!(!c.abilities_active());
+    assert_eq!(c.max_hp(), Some(Hp(60)));
+}
+
+#[test]
+fn stadium_negation_comes_before_abilities() {
+    // docs/design-effects.md 8.3：特性以外による無効化を先に適用する。それでなくなった特性は、
+    // ほかの特性をなくさない。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, negator())
+            .add_pokemon(ABILITY_B, with_ability([this(ContinuousEffect::MaxHp(30))]))
+            .add_trainer(
+                STADIUM,
+                [Passive::new(
+                    opponents(Position::Any),
+                    ContinuousEffect::NegateAbilities,
+                )],
+            )
+    });
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_B))
+        .opponent(Side::new().active(ABILITY_A))
+        .build();
+    let stadium = InPlayTrainer::Stadium {
+        owner: YOU,
+        card: STADIUM,
+    };
+    let d = derived_with(&game, &[stadium]);
+    assert!(!of(&d, game.active(OPPONENT).card()).abilities_active());
+    let mine = of(&d, game.active(YOU).card());
+    assert!(mine.abilities_active());
+    assert_eq!(mine.max_hp(), Some(Hp(90)));
+    // スタジアムが無ければ、相手の特性で自分の特性がなくなる。
+    let without = derived(&game);
+    assert!(!of(&without, game.active(YOU).card()).abilities_active());
+}
+
+#[test]
+fn negated_tools_do_not_work() {
+    // 上級ガイド p.46〜47：どうぐの効果がなくなる効果。
+    let catalog = catalog_with(|c| {
+        c.add_trainer(TOOL, [this(ContinuousEffect::MaxHp(50))])
+            .add_trainer(
+                STADIUM,
+                [Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                    ContinuousEffect::NegateTools,
+                )],
+            )
+    });
+    let game = duel(catalog, PLAIN);
+    let active = game.active(YOU).card();
+    let tool = InPlayTrainer::Tool {
+        pokemon: active,
+        card: TOOL,
+    };
+    let stadium = InPlayTrainer::Stadium {
+        owner: OPPONENT,
+        card: STADIUM,
+    };
+    let d = derived_with(&game, &[tool]);
+    assert_eq!(of(&d, active).max_hp(), Some(Hp(110)));
+    assert!(!of(&d, active).tools_negated());
+    let d = derived_with(&game, &[tool, stadium]);
+    assert_eq!(of(&d, active).max_hp(), Some(Hp(60)));
+    assert!(of(&d, active).tools_negated());
+}
+
+#[test]
+fn applied_effects_work_while_they_last() {
+    let catalog = catalog_with(|c| c);
+    let mut game = duel(catalog, PLAIN);
+    let active = game.active(YOU).card();
+    let origin = Origin::Attack(game.active(OPPONENT).card());
+    game.state_mut()
+        .apply_effect(
+            active,
+            AppliedKind::Continuous(ContinuousEffect::RetreatCost(1)),
+            Duration::ThisTurn,
+            origin,
+        )
+        .unwrap();
+    let d = derived(&game);
+    assert_eq!(of(&d, active).retreat_cost(), Some(RetreatCost(3)));
+    // 「この番」の効果は、番の後のポケモンチェックでは働かない（p.51、62）。
+    let checkup = compute_derived(game.state(), Phase::Checkup);
+    assert_eq!(of(&checkup, active).retreat_cost(), Some(RetreatCost(2)));
+}
+
+#[test]
+fn passive_effects_follow_the_position_not_the_pokemon() {
+    // docs/design-effects.md 9.3：場にいるかぎり働く効果は記録せず毎回求めるので、
+    // ポケモンが入れ替わると、新しいバトルポケモンに働く。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                own(Position::Active),
+                ContinuousEffect::NoRetreatCost,
+            )]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(PLAIN).bench(ABILITY_A))
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let first = game.active(YOU).card();
+    let second = game.bench(YOU, 0).card();
+    assert_eq!(
+        of(&derived(&game), first).retreat_cost(),
+        Some(RetreatCost(0))
+    );
+    game.apply(Choice::Retreat);
+    game.choose(second);
+    let d = derived(&game);
+    assert_eq!(game.active(YOU).card(), second);
+    assert_eq!(of(&d, second).retreat_cost(), Some(RetreatCost(0)));
+    assert_eq!(of(&d, first).retreat_cost(), Some(RetreatCost(2)));
+}
+
+#[test]
+fn damage_modifiers_are_split_by_who_has_them() {
+    // 上級ガイド p.19〜20：手順 2 と 5 は、加算か減算かではなく、どちらのポケモンが受けている効果かで決まる。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                this(ContinuousEffect::DamageDealt {
+                    amount: -20,
+                    when: DamageCondition::Always,
+                }),
+                Passive::new(
+                    opponents(Position::Active),
+                    ContinuousEffect::DamageTaken {
+                        amount: 30,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                ),
+            ]),
+        )
+    });
+    let game = duel(catalog, ABILITY_A);
+    let mine = game.active(YOU).card();
+    let theirs = game.active(OPPONENT).card();
+    let source = Source::Ability { pokemon: mine };
+    assert_eq!(
+        derived(&game).damage_modifiers(),
+        [
+            DamageModifier {
+                holder: mine,
+                step: ModifierStep::Attacker,
+                amount: -20,
+                when: DamageCondition::Always,
+                source,
+            },
+            DamageModifier {
+                holder: theirs,
+                step: ModifierStep::Defender,
+                amount: 30,
+                when: DamageCondition::OpponentsPokemon,
+                source,
+            },
+        ]
+    );
+}
+
+#[test]
+fn added_type_keeps_the_printed_type_first() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                this(ContinuousEffect::AddType(WATER)),
+                this(ContinuousEffect::AddType(FIRE)),
+            ]),
+        )
+    });
+    let game = duel(catalog, ABILITY_A);
+    let d = derived(&game);
+    assert_eq!(of(&d, game.active(YOU).card()).types(), [FIRE, WATER]);
+}
+
+#[test]
+fn compute_derived_does_not_change_the_state() {
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
+    let game = duel(catalog, ABILITY_A);
+    let before = game.state().clone();
+    let _ = derived(&game);
+    assert_eq!(game.state(), &before);
+}
+
+mod energy_units {
+    //! エネルギーの数え方。上級ガイド p.24、30、43。
+
+    use super::*;
+
+    const ALL: Provides = Provides::AllTypes;
+
+    fn units(list: &[(Provides, u8)]) -> EnergyUnits {
+        (0..)
+            .zip(list)
+            .map(|(i, &(provides, count))| EnergyUnit {
+                card: CardIdx(i),
+                provides,
+                count,
+            })
+            .collect()
+    }
+
+    fn of_type(energy_type: EnergyType) -> Provides {
+        Provides::Type(energy_type)
+    }
+
+    #[test]
+    fn all_types_energy_counts_as_every_type() {
+        // 上級ガイド p.43：すべてのタイプとして働くエネルギーは、一部のタイプだけを働かせられない。
+        // 「炎エネルギーをすべてトラッシュする」では一緒にトラッシュする。
+        let energy = units(&[(ALL, 1), (of_type(FIRE), 1), (of_type(WATER), 1)]);
+        assert_eq!(energy.count_of(FIRE), 2);
+        assert_eq!(energy.count_of(WATER), 2);
+        assert_eq!(energy.count_of(EnergyType::Grass), 1);
+        let fire: Vec<CardIdx> = energy.cards_of(FIRE).collect();
+        assert_eq!(fire, [CardIdx(0), CardIdx(1)]);
+    }
+
+    #[test]
+    fn all_types_energy_pays_any_one_type() {
+        let energy = units(&[(ALL, 1), (of_type(FIRE), 1)]);
+        assert!(energy.pays(&Cost::printed(&[WATER, FIRE])));
+        assert!(!energy.pays(&Cost::printed(&[WATER, WATER])));
+        assert!(!energy.pays(&Cost::printed(&[WATER, FIRE, COLORLESS])));
+    }
+
+    #[test]
+    fn multi_count_energy_counts_by_units() {
+        // 上級ガイド p.24、30：1 枚で 2 個ぶんのエネルギーは 2 個として数える。
+        let energy = units(&[(of_type(COLORLESS), 2), (of_type(FIRE), 1)]);
+        assert_eq!(energy.total(), 3);
+        assert!(energy.pays(&Cost::printed(&[FIRE, COLORLESS, COLORLESS])));
+        assert!(!energy.pays(&Cost::printed(&[FIRE, FIRE])));
+    }
+
+    #[test]
+    fn one_unit_may_be_paid_with_a_two_unit_card() {
+        // 上級ガイド p.24、30：1 個をトラッシュするとき、2 個ぶんのカード 1 枚を選んでもよい。
+        let energy = units(&[
+            (of_type(COLORLESS), 2),
+            (of_type(FIRE), 1),
+            (of_type(FIRE), 1),
+        ]);
+        assert!(energy.is_minimal_cover(&[CardIdx(0)], 1));
+        assert!(energy.is_minimal_cover(&[CardIdx(1)], 1));
+        assert!(energy.is_minimal_cover(&[CardIdx(0)], 2));
+        assert!(energy.is_minimal_cover(&[CardIdx(1), CardIdx(2)], 2));
+        // 余分なカードは選べない。
+        assert!(!energy.is_minimal_cover(&[CardIdx(0), CardIdx(1)], 2));
+        // 足りない、同じカードを 2 度、付いていないカードは選べない。
+        assert!(!energy.is_minimal_cover(&[CardIdx(1)], 2));
+        assert!(!energy.is_minimal_cover(&[CardIdx(1), CardIdx(1)], 2));
+        assert!(!energy.is_minimal_cover(&[CardIdx(9)], 1));
+    }
+}

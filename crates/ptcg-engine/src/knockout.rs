@@ -7,10 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Phase;
 use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
+use crate::derived::compute_derived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::stack::{Frame, Progress};
@@ -100,6 +102,8 @@ fn knocked_out(
     order: [PlayerId; 2],
 ) -> Result<Vec<(PlayerId, CardIdx, u8)>, InternalError> {
     let mut knocked_out = Vec::new();
+    // 最大 HP は継続効果を反映した値で比べる。
+    let derived = compute_derived(state, Phase::Turn);
     for player in order {
         for pokemon in state.zones(player).field() {
             // 最大 HP は 1 以上なので、ダメカンの無いポケモンはきぜつしない。定義を引かずに済ませ、
@@ -113,7 +117,11 @@ fn knocked_out(
                 .catalog()
                 .pokemon(id)
                 .ok_or(InternalError::NoPokemonStats(id))?;
-            if pokemon.damage_counters().knocks_out(stats.hp) {
+            let max_hp = derived
+                .pokemon(card)
+                .and_then(|derived| derived.max_hp())
+                .unwrap_or(stats.hp);
+            if pokemon.damage_counters().knocks_out(max_hp) {
                 knocked_out.push((player, card, stats.prizes.0));
             }
         }

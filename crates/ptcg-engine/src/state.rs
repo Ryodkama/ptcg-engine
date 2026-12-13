@@ -17,10 +17,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use std::sync::Arc;
 
-use crate::applied::AppliedEffects;
+use crate::applied::{AppliedEffects, Phase};
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
+use crate::derived::{PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::rng::GameRng;
@@ -1268,9 +1269,10 @@ impl GameState {
         if pokemon.damage_counters() == DamageCounters::default() {
             return false;
         }
-        self.card(pokemon.card())
-            .and_then(|instance| self.catalog.pokemon(instance.id()))
-            .is_some_and(|stats| pokemon.damage_counters().knocks_out(stats.hp))
+        compute_derived(self, Phase::Turn)
+            .pokemon(pokemon.card())
+            .and_then(PokemonDerived::max_hp)
+            .is_some_and(|hp| pokemon.damage_counters().knocks_out(hp))
     }
 }
 

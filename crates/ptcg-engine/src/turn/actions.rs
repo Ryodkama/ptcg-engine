@@ -4,10 +4,12 @@
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
+use crate::applied::Phase;
 use crate::attack;
 use crate::card::CardInstance;
-use crate::catalog::CardKind;
+use crate::catalog::{CardKind, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
+use crate::derived::{PokemonDerived, compute_derived};
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
@@ -78,23 +80,38 @@ fn can_evolve(state: &GameState, turn: TurnInfo, card: CardIdx, pokemon: &FieldP
 
 /// にげられるか（上級ガイド p.7〜8）。この番にまだにげておらず、ベンチにポケモンがいて、
 /// バトルポケモンに、にげるためのエネルギーの数以上のエネルギーが付いている。
-/// ベンチが満員でもにげられる。
+/// ベンチが満員でもにげられる。にげられない効果は、にげるためのエネルギーが
+/// なくなる効果より優先する（p.17）。
 fn can_retreat(state: &GameState, turn: TurnInfo) -> bool {
     let player = turn.player();
     let zones = state.zones(player);
-    let enough_energy = match (zones.active(), retreat_cost(state, player)) {
-        // M1 では基本エネルギーだけなので、付いているカード 1 枚がエネルギー 1 個。
-        (Some(active), Some(cost)) => active.energies().len() >= usize::from(cost),
-        (None, _) | (_, None) => false,
+    let derived = compute_derived(state, Phase::Turn);
+    let Some(active) = zones
+        .active()
+        .and_then(|active| derived.pokemon(active.card()))
+    else {
+        return false;
     };
-    !turn.has_used(OncePerTurn::Retreat) && !zones.bench().is_empty() && enough_energy
+    let enough_energy = active
+        .retreat_cost()
+        .is_some_and(|cost| active.energy().total() >= u32::from(cost.0));
+    !turn.has_used(OncePerTurn::Retreat)
+        && !zones.bench().is_empty()
+        && enough_energy
+        && active.may(PokemonAction::Retreat, true)
 }
 
-/// `player` のバトルポケモンの、にげるためのエネルギーの数。バトルポケモンがいなければ `None`。
+/// `player` のバトルポケモンの、継続効果を反映したにげるためのエネルギーの数。
+/// バトルポケモンがいなければ `None`。
+///
+/// トラッシュするエネルギーは 1 枚 1 個として選ばせる。付けられるのは基本エネルギーだけなので、
+/// 1 枚で複数個ぶんのエネルギー（p.24、30）は、特殊エネルギー（#84）と一緒に扱う。
 pub(super) fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
     let active = state.zones(player).active()?;
-    let id = state.card(active.card())?.id();
-    state.catalog().retreat_cost(id).map(|cost| cost.0)
+    compute_derived(state, Phase::Turn)
+        .pokemon(active.card())
+        .and_then(PokemonDerived::retreat_cost)
+        .map(|cost| cost.0)
 }
 
 /// 番の中の行動を選んだあとの処理。

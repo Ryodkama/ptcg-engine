@@ -5,13 +5,13 @@
 //! （docs/design-decisions.md 2.10）。失敗のコイン、こんらん、効果、ダメージを受けたとき（M2）は、
 //! ガイドの手順の順に段階を足す。
 
-use std::slice;
-
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Attack, CardKind, DamageMark, EnergyType, PokemonStats};
+use crate::applied::Phase;
+use crate::catalog::{Attack, DamageMark, PokemonAction, PokemonStats};
 use crate::damage::{Defender, attack_damage};
 use crate::decision::{Choice, InternalError};
+use crate::derived::{CostBasis, compute_derived};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId};
 use crate::knockout;
@@ -33,12 +33,22 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let Some(stats) = pokemon_stats(state, active.card()) else {
         return Vec::new();
     };
-    let energies = attached_energy_types(state, active.energies());
+    let derived = compute_derived(state, Phase::Turn);
+    let Some(derived) = derived.pokemon(active.card()) else {
+        return Vec::new();
+    };
+    if !derived.may(PokemonAction::Attack, true) {
+        return Vec::new();
+    }
+    let pays = |attack: &Attack| {
+        let cost = derived.attack_cost(&attack.cost, CostBasis::Printed);
+        derived.energy().pays(&cost)
+    };
     stats
         .attacks
         .iter()
         .enumerate()
-        .filter(|(_, attack)| has_printed_damage_only(attack) && pays_cost(&attack.cost, &energies))
+        .filter(|(_, attack)| has_printed_damage_only(attack) && pays(attack))
         .filter_map(|(i, _)| u8::try_from(i).ok())
         .map(|i| Choice::Attack {
             attack: AttackIndex(i),
@@ -71,35 +81,6 @@ fn has_printed_damage_only(attack: &Attack) -> bool {
         Some(DamageMark::Times) => false,
         Some(DamageMark::Plus | DamageMark::Minus) | None => true,
     }
-}
-
-/// 付いているエネルギーで `cost` を満たすか（上級ガイド p.4）。
-///
-/// タイプの指定は同じタイプのエネルギーでだけ満たし、【無】は残りのどのエネルギーでも満たす。
-/// M1 は基本エネルギーだけなので、1 枚が 1 個のエネルギーで、タイプは 1 つ。
-fn pays_cost(cost: &[EnergyType], energies: &[EnergyType]) -> bool {
-    let typed_needs_met = cost
-        .iter()
-        .filter(|&&need| need != EnergyType::Colorless)
-        .all(|&need| {
-            let required = cost.iter().filter(|&&c| c == need).count();
-            let attached = energies.iter().filter(|&&e| e == need).count();
-            attached >= required
-        });
-    typed_needs_met && energies.len() >= cost.len()
-}
-
-/// 付いているエネルギーのタイプ。基本エネルギーでないカードは数えない。
-fn attached_energy_types(state: &GameState, energies: &[CardIdx]) -> Vec<EnergyType> {
-    energies
-        .iter()
-        .filter_map(
-            |&card| match state.catalog().kind(state.card(card)?.id())? {
-                CardKind::BasicEnergy { energy_type } => Some(energy_type),
-                CardKind::Pokemon { .. } => None,
-            },
-        )
-        .collect()
 }
 
 fn pokemon_stats(state: &GameState, card: CardIdx) -> Option<PokemonStats<'_>> {
@@ -162,8 +143,7 @@ impl AttackFrame {
     /// 相手のバトルポケモンに、ワザのダメージを与える。ダメージの表記が無いワザは何もしない。
     fn deal_damage(self, state: &mut GameState) -> Result<(), InternalError> {
         let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-        let (_, attacker) = active_stats(state, player)?;
-        let attacker_type = attacker.pokemon_type;
+        let (attacker_card, attacker) = active_stats(state, player)?;
         let Some(damage) = attacker
             .attacks
             .get(usize::from(self.attack.0))
@@ -172,12 +152,20 @@ impl AttackFrame {
         else {
             return Ok(());
         };
-        let (target, defender) = active_stats(state, player.opponent())?;
-        let defender = Defender {
-            weakness: defender.weakness,
-            resistance: defender.resistance,
+        let (target, _) = active_stats(state, player.opponent())?;
+        // タイプ、弱点、抵抗力は、継続効果を反映した値を使う。
+        let derived = compute_derived(state, Phase::Turn);
+        let attacker = derived
+            .pokemon(attacker_card)
+            .ok_or(ZoneError::NotInPlay(attacker_card))?;
+        let defender = derived
+            .pokemon(target)
+            .ok_or(ZoneError::NotInPlay(target))?;
+        let defender_values = Defender {
+            weakness: defender.weakness(),
+            resistance: defender.resistance(),
         };
-        let counters = attack_damage(damage.base, slice::from_ref(&attacker_type), defender);
+        let counters = attack_damage(damage.base, attacker.types(), defender_values);
         state.place_damage_counters(target, counters)?;
         Ok(())
     }
