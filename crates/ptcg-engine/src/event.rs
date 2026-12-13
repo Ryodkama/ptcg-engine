@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
-use crate::ids::{AttackIndex, PlayerId};
+use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
 use crate::state::GameState;
@@ -107,15 +107,15 @@ pub enum Event {
         energy: CardView,
         /// エネルギーがあった場所。
         from: Location,
-        /// つけた先のポケモンのいちばん上のカード。
-        pokemon: CardView,
+        /// つけた先のポケモン。
+        pokemon: PokemonRef,
     },
     /// 場のポケモンに付いているエネルギーを、持ち主のトラッシュへ移した。
     EnergyDiscarded {
         /// トラッシュしたエネルギー。
         energy: CardView,
-        /// 付いていたポケモンのいちばん上のカード。
-        pokemon: CardView,
+        /// 付いていたポケモン。
+        pokemon: PokemonRef,
     },
     /// 場のポケモンを進化させた。
     Evolved {
@@ -123,17 +123,17 @@ pub enum Event {
         card: CardView,
         /// 重ねたカードがあった場所。
         from: Location,
-        /// 進化したポケモンの、進化前のいちばん上のカード。
-        pokemon: CardView,
+        /// 進化したポケモン。カードは進化前のいちばん上のカード。番号は進化しても変わらない。
+        pokemon: PokemonRef,
     },
     /// バトルポケモンとベンチのポケモンを入れ替えた。
     Switched {
         /// 場の持ち主。
         player: PlayerId,
         /// 新しいバトルポケモン（ベンチにいたポケモン）。
-        active: CardView,
+        active: PokemonRef,
         /// ベンチに移ったポケモン。
-        benched: CardView,
+        benched: PokemonRef,
     },
     /// にげることを選んだ。続いて、エネルギーのトラッシュと入れ替えを出す。
     Retreat {
@@ -142,22 +142,22 @@ pub enum Event {
     },
     /// ワザを使った（宣言した）。
     AttackUsed {
-        /// ワザを使うポケモンのいちばん上のカード。
-        pokemon: CardView,
+        /// ワザを使うポケモン。
+        pokemon: PokemonRef,
         /// ワザの並び順。
         attack: AttackIndex,
     },
     /// ワザのダメージで、ダメカンをのせた。0 個のときは出さない。
     Damaged {
-        /// ダメージを受けたポケモンのいちばん上のカード。
-        pokemon: CardView,
+        /// ダメージを受けたポケモン。
+        pokemon: PokemonRef,
         /// のせたダメカンの数。
         counters: DamageCounters,
     },
     /// ポケモンがきぜつした。トラッシュへの移動は続く [`Event::CardMoved`] で出す。
     KnockedOut {
-        /// きぜつしたポケモンのいちばん上のカード。
-        pokemon: CardView,
+        /// きぜつしたポケモン。
+        pokemon: PokemonRef,
         /// きぜつしたときにいた場所。
         location: Location,
     },
@@ -171,6 +171,32 @@ pub enum Event {
         /// 結果。
         outcome: Outcome,
     },
+}
+
+/// 出来事が指す場のポケモン。場に出たときの番号（docs/design-effects.md 9.1）と、
+/// そのときのいちばん上のカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PokemonRef {
+    id: PokemonId,
+    card: CardView,
+}
+
+impl PokemonRef {
+    pub(crate) fn new(id: PokemonId, card: CardView) -> Self {
+        Self { id, card }
+    }
+
+    /// 場のポケモンの番号。場を離れるまで変わらない。
+    #[must_use]
+    pub fn id(self) -> PokemonId {
+        self.id
+    }
+
+    /// いちばん上のカード。
+    #[must_use]
+    pub fn card(self) -> CardView {
+        self.card
+    }
 }
 
 impl Event {
@@ -312,6 +338,16 @@ impl EventLog {
 }
 
 impl GameState {
+    /// いちばん上のカードが `card` の場のポケモン。場にいなければ `None`。
+    pub(crate) fn pokemon_ref(&self, card: CardIdx) -> Option<PokemonRef> {
+        let id = PlayerId::ALL
+            .into_iter()
+            .find_map(|player| self.zones(player).find_pokemon(card))?
+            .1
+            .id();
+        Some(PokemonRef::new(id, self.card_view(card)?))
+    }
+
     /// まだ取り出していない出来事を、起きた順に取り出す。キューは空になる。
     pub fn take_events(&mut self) -> EventLog {
         EventLog {

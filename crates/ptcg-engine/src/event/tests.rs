@@ -160,6 +160,8 @@ struct Board {
     energy1: CardIdx,
     /// プレイヤー 1 のベンチの [`BASIC`]。
     bench1: CardIdx,
+    /// 場のポケモン。いちばん上のカードから引く。
+    pokemon: BTreeMap<CardIdx, PokemonRef>,
 }
 
 /// 先攻のプレイヤー 1 が番を終え、プレイヤー 0 の最初の番（番の数 2）の行動を待つ盤面。
@@ -196,7 +198,12 @@ fn board(prizes: usize) -> Board {
     assert_eq!(decision(&mut state).player(), P0);
     assert_eq!(state.check_invariants(), Ok(()));
     state.take_events();
+    let pokemon = [active0, bench0, active1, bench1]
+        .into_iter()
+        .map(|card| (card, state.pokemon_ref(card).unwrap()))
+        .collect();
     Board {
+        pokemon,
         state,
         active0,
         energy0,
@@ -247,6 +254,7 @@ fn playing_a_basic_pokemon_moves_it_from_hand_to_bench() {
 #[test]
 fn attaching_energy_names_the_energy_and_the_pokemon() {
     let Board {
+        pokemon,
         mut state,
         hand_energy,
         bench0,
@@ -264,7 +272,7 @@ fn attaching_energy_names_the_energy_and_the_pokemon() {
         [Event::EnergyAttached {
             energy: view(&state, hand_energy),
             from: loc(P0, Zone::Hand),
-            pokemon: view(&state, bench0),
+            pokemon: pokemon[&bench0],
         }]
     );
 }
@@ -272,7 +280,10 @@ fn attaching_energy_names_the_energy_and_the_pokemon() {
 #[test]
 fn evolving_names_the_card_and_the_pokemon() {
     let Board {
-        mut state, bench0, ..
+        pokemon,
+        mut state,
+        bench0,
+        ..
     } = board(2);
     // おたがいの最初の番は進化できないので、次のプレイヤー 0 の番まで進める。
     let mut pending = decision(&mut state);
@@ -307,7 +318,7 @@ fn evolving_names_the_card_and_the_pokemon() {
         [Event::Evolved {
             card: view(&state, card),
             from: loc(P0, Zone::Hand),
-            pokemon: view(&state, bench0),
+            pokemon: pokemon[&bench0],
         }]
     );
 }
@@ -316,6 +327,7 @@ fn evolving_names_the_card_and_the_pokemon() {
 fn retreating_discards_energy_then_switches() {
     // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
     let Board {
+        pokemon,
         mut state,
         active0,
         energy0,
@@ -330,15 +342,15 @@ fn retreating_discards_energy_then_switches() {
         act(&mut state, Choice::Card(energy0)),
         [Event::EnergyDiscarded {
             energy: view(&state, energy0),
-            pokemon: view(&state, active0),
+            pokemon: pokemon[&active0],
         }]
     );
     assert_eq!(
         act(&mut state, Choice::Card(bench0)),
         [Event::Switched {
             player: P0,
-            active: view(&state, bench0),
-            benched: view(&state, active0),
+            active: pokemon[&bench0],
+            benched: pokemon[&active0],
         }]
     );
 }
@@ -355,6 +367,7 @@ fn ending_the_turn_starts_the_next_with_a_draw() {
 fn an_attack_that_knocks_out_is_followed_by_prizes_and_a_new_active() {
     // 上級ガイド p.4〜5、p.12：ダメージ、きぜつ、トラッシュ、サイド、次のバトルポケモン、番の終わり。
     let Board {
+        pokemon,
         mut state,
         active0,
         active1,
@@ -373,15 +386,15 @@ fn an_attack_that_knocks_out_is_followed_by_prizes_and_a_new_active() {
         events,
         [
             Event::AttackUsed {
-                pokemon: view(&state, active0),
+                pokemon: pokemon[&active0],
                 attack: AttackIndex(0),
             },
             Event::Damaged {
-                pokemon: view(&state, active1),
+                pokemon: pokemon[&active1],
                 counters: DamageCounters(3),
             },
             Event::KnockedOut {
-                pokemon: view(&state, active1),
+                pokemon: pokemon[&active1],
                 location: loc(P1, Zone::Active),
             },
             Event::CardMoved {
@@ -813,6 +826,7 @@ fn events_are_not_copied_compared_or_saved_with_the_state() {
 #[test]
 fn apply_many_keeps_earlier_events_and_adds_its_own() {
     let Board {
+        pokemon,
         mut state,
         hand_basic,
         hand_energy,
@@ -837,7 +851,7 @@ fn apply_many_keeps_earlier_events_and_adds_its_own() {
             Event::EnergyAttached {
                 energy: view(&state, hand_energy),
                 from: loc(P0, Zone::Hand),
-                pokemon: view(&state, active0),
+                pokemon: pokemon[&active0],
             },
         ]
     );
@@ -851,7 +865,10 @@ fn apply_many_keeps_earlier_events_and_adds_its_own() {
 #[test]
 fn damage_up_to_the_limit_reports_the_counters_actually_placed() {
     let Board {
-        mut state, active1, ..
+        pokemon,
+        mut state,
+        active1,
+        ..
     } = board(2);
     state
         .place_damage_counters(active1, DamageCounters(1))
@@ -863,11 +880,11 @@ fn damage_up_to_the_limit_reports_the_counters_actually_placed() {
         state.take_events().events().collect::<Vec<_>>(),
         [
             Event::Damaged {
-                pokemon: view(&state, active1),
+                pokemon: pokemon[&active1],
                 counters: DamageCounters(1),
             },
             Event::Damaged {
-                pokemon: view(&state, active1),
+                pokemon: pokemon[&active1],
                 counters: DamageCounters(u16::MAX - 1),
             },
         ]

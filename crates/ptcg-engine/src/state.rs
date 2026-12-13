@@ -21,7 +21,7 @@ use crate::applied::AppliedEffects;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
-use crate::event::{Event, EventQueue};
+use crate::event::{Event, EventQueue, PokemonRef};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
@@ -502,7 +502,7 @@ impl GameState {
             target.attach_energy(energy);
         }
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
-        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.card_view(pokemon)) {
+        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.pokemon_ref(pokemon)) {
             self.emit(Event::EnergyAttached {
                 energy,
                 from,
@@ -535,7 +535,7 @@ impl GameState {
         }
         self.zones_mut(owner).insert(Zone::Discard, energy);
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
-        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.card_view(holder)) {
+        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.pokemon_ref(holder)) {
             self.emit(Event::EnergyDiscarded { energy, pokemon });
         }
         Ok(())
@@ -588,11 +588,11 @@ impl GameState {
         // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
         self.clear_effects(id);
         self.update_knowledge(card, from, to, Facing::Up, &blind);
-        if let (Some(card), Some(pokemon)) = (self.card_view(card), self.card_view(pokemon)) {
+        if let (Some(card), Some(base)) = (self.card_view(card), self.card_view(pokemon)) {
             self.emit(Event::Evolved {
                 card,
                 from,
-                pokemon,
+                pokemon: PokemonRef::new(id, base),
             });
         }
         // 下に重なったカードは表向きなので、裏向きのままだった保存データでも公開にする。
@@ -636,8 +636,8 @@ impl GameState {
         // ベンチにもどるポケモンだけが、受けていた効果を解除する（上級ガイド p.8、25〜26）。
         self.clear_effects(active);
         if let (Some(active), Some(benched)) = (
-            self.card_view(bench_card),
-            benched.and_then(|card| self.card_view(card)),
+            self.pokemon_ref(bench_card),
+            benched.and_then(|card| self.pokemon_ref(card)),
         ) {
             self.emit(Event::Switched {
                 player,
@@ -670,7 +670,7 @@ impl GameState {
         // 上限で止まったときは、実際に増えた数を出す。
         let placed = DamageCounters(target.damage_counters().0.saturating_sub(before.0));
         if placed != DamageCounters::default()
-            && let Some(pokemon) = self.card_view(pokemon)
+            && let Some(pokemon) = self.pokemon_ref(pokemon)
         {
             self.emit(Event::Damaged {
                 pokemon,

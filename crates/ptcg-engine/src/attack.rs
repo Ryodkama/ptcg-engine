@@ -51,7 +51,7 @@ pub(crate) fn declare(state: &mut GameState, attack: AttackIndex) {
     let attacker = state
         .turn()
         .and_then(|turn| state.zones(turn.player()).active())
-        .and_then(|active| state.card_view(active.card()));
+        .and_then(|active| state.pokemon_ref(active.card()));
     if let Some(pokemon) = attacker {
         state.emit(Event::AttackUsed { pokemon, attack });
     }

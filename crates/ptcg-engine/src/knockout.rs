@@ -49,7 +49,7 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     // きぜつは同時なので、きぜつの出来事をすべて出してから、トラッシュへの移動を出す。
     for &(_, card, _) in &knocked_out {
         let location = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
-        if let Some(pokemon) = state.card_view(card) {
+        if let Some(pokemon) = state.pokemon_ref(card) {
             state.emit(Event::KnockedOut { pokemon, location });
         }
     }
