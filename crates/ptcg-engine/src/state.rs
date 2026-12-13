@@ -1024,10 +1024,9 @@ impl GameState {
                 len: self.cards.len(),
             });
         }
-        // 残り HP は、継続効果を反映した最大 HP で求める。
-        let derived = self
-            .is_waiting()
-            .then(|| compute_derived(self, Phase::Turn));
+        // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
+        let derived =
+            (self.is_waiting() && !self.in_setup()).then(|| compute_derived(self, Phase::Turn));
         // カードごとに、置かれている場所の数を数える。
         let mut counts = vec![0_u32; self.cards.len()];
         for player in PlayerId::ALL {

@@ -751,6 +751,99 @@ fn moving_out_of_a_boosted_position_can_knock_out() {
 }
 
 #[test]
+fn pokemon_placed_in_setup_are_checked_before_the_first_action() {
+    // 準備で裏向きに置いたポケモンは、公開してから継続効果が働く。最初の番の行動の前にきぜつを確かめる。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                opponents(Position::Bench),
+                ContinuousEffect::MaxHp(-60),
+            )]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .turn(1)
+        .from_turn_start()
+        .you(
+            Side::new()
+                .active(PLAIN)
+                .bench(PLAIN)
+                .deck([PLAIN])
+                .prizes([PLAIN]),
+        )
+        .opponent(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .build();
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+}
+
+#[test]
+fn a_knock_out_while_choosing_new_actives_does_not_ask_twice() {
+    // 両者のバトルポケモンが同時にきぜつし、先に選んだ側の新しいバトルポケモンが、ベンチだけの最大 HP の
+    // 増加を失ってきぜつする。まだ選んでいない側には、1 度だけ選ばせる。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Active)),
+                ContinuousEffect::MaxHp(30),
+            )]),
+        )
+        .add_pokemon(
+            ABILITY_B,
+            with_ability([Passive::new(
+                own(Position::Bench),
+                ContinuousEffect::MaxHp(30),
+            )]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(
+            Side::new()
+                .active(pokemon(WATER_MON).energies([WATER_ENERGY]).counters(10))
+                .bench(PLAIN)
+                .prizes([PLAIN, PLAIN, PLAIN]),
+        )
+        .opponent(
+            Side::new()
+                .active(pokemon(ABILITY_A).counters(4))
+                .bench(pokemon(PLAIN).counters(7))
+                .bench(ABILITY_B)
+                .deck([PLAIN])
+                .prizes([PLAIN, PLAIN, PLAIN]),
+        )
+        .build();
+    game.use_attack(0);
+    // ABILITY_A がきぜつし、増加を失った自分の WATER_MON も続けてきぜつする。
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    game.take_prize(0);
+    let new_active = |reason| DecisionKind::NewActive { reason };
+    let knocked_out = new_active(crate::decision::NewActiveReason::KnockedOut);
+    assert_eq!(game.waiting(), (OPPONENT, knocked_out));
+    let weak = game.bench(OPPONENT, 0).card();
+    game.choose(weak);
+    // 出したポケモンはベンチの増加を失ってきぜつする。
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (OPPONENT, knocked_out));
+    let last = game.bench(OPPONENT, 0).card();
+    game.choose(last);
+    assert_eq!(game.waiting(), (YOU, knocked_out));
+    let mine = game.bench(YOU, 0).card();
+    game.choose(mine);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+#[test]
 fn compute_derived_does_not_change_the_state() {
     let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
     let game = duel(catalog, ABILITY_A);

@@ -181,9 +181,15 @@ impl KnockOutFrame {
                 // 上級ガイド p.12 の 4.：両者のバトルポケモンが同時にきぜつしたときは、
                 // 次の番を行うプレイヤーから出す。ベンチが空なら勝敗が決まっているので、ここには来ない。
                 let order = next_turn_order(state)?;
+                // 続けてきぜつしたときは、まだ選んでいない側の判断が残っているので、重ねて積まない。
+                let pending = |player: PlayerId| {
+                    state.has_frame(|frame| {
+                        *frame == Frame::Turn(TurnFrame::KnockedOutNewActive { player })
+                    })
+                };
                 let frames: Vec<Frame> = order
                     .into_iter()
-                    .filter(|&player| state.zones(player).active().is_none())
+                    .filter(|&player| state.zones(player).active().is_none() && !pending(player))
                     .map(|player| Frame::Turn(TurnFrame::KnockedOutNewActive { player }))
                     .collect();
                 state.push_frames(frames.into_iter());

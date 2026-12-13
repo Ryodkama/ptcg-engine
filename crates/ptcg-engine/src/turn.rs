@@ -16,6 +16,7 @@ use crate::decision::{
 };
 use crate::event::Event;
 use crate::ids::PlayerId;
+use crate::knockout;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::victory::conclude;
@@ -197,6 +198,9 @@ impl TurnFrame {
                 }
                 state.move_deck_top(player, Location::new(player, Zone::Hand))?;
                 state.push_frame(Frame::Turn(TurnFrame::Main));
+                // 準備で裏向きに置いたポケモンは、公開してから継続効果が働くので、
+                // 最初の番の行動の前に残り HP を確かめる。
+                knockout::check(state)?;
             }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
