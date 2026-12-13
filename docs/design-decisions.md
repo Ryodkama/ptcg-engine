@@ -453,6 +453,7 @@ struct CardInstance { id: CardId, owner: PlayerId, known: [bool; 2] }  // known[
 struct Observation {
     me: PlayerId,
     turn: TurnInfo,                     // 番の数、手番のプレイヤー、先攻、この番にしたこと
+    tiebreaks: u16,                     // 始めたタイブレークの数（design-effects.md 7.3）
     players: [PlayerView; 2],
     decision: Option<PendingDecision>,  // 自分が答える判断（相手の判断は出さない）
 }
