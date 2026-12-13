@@ -10,6 +10,7 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackFrame;
+use crate::config::GameConfig;
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
 };
@@ -92,6 +93,10 @@ pub(crate) enum Progress {
 pub(crate) struct Stack {
     frames: Vec<Frame>,
     progress: Progress,
+    /// 対戦の長さの上限を決める設定。保存した状態から再開しても同じ上限で止まるように、状態に持つ。
+    config: GameConfig,
+    /// 答えた判断の数。
+    answered: u32,
 }
 
 impl Default for Stack {
@@ -99,6 +104,8 @@ impl Default for Stack {
         Self {
             frames: Vec::new(),
             progress: Progress::Running,
+            config: GameConfig::default(),
+            answered: 0,
         }
     }
 }
@@ -107,6 +114,9 @@ impl GameState {
     /// 判断待ちか、対戦の終わりまで進める。
     ///
     /// 判断待ちのときに呼んでも、状態を変えずに同じ判断を返す。
+    ///
+    /// 答えた判断の数が設定の上限に達していれば、次の判断を返す代わりに
+    /// [`AbortReason::DecisionLimit`] で対戦を打ち切る。
     ///
     /// # Panics
     ///
@@ -126,7 +136,7 @@ impl GameState {
             match &self.stack().progress {
                 Progress::Waiting(frame) => {
                     if let Some(decision) = frame.decision(self) {
-                        return StepResult::Decision(decision);
+                        return self.offer(decision);
                     }
                     // 判断待ちに入るときと復元のときに確かめているので、ルールの処理の不具合。
                     let outcome = Outcome::Aborted(AbortReason::NoChoices);
@@ -143,10 +153,46 @@ impl GameState {
             };
             if let Some(decision) = frame.decision(self) {
                 self.stack_mut().progress = Progress::Waiting(frame);
-                return StepResult::Decision(decision);
+                return self.offer(decision);
             }
             self.stack_mut().progress = frame.run(self).unwrap_or_else(abort_internal);
         }
+    }
+
+    /// 判断を返す。答えた数が上限に達していれば、代わりに対戦を打ち切る。
+    fn offer(&mut self, decision: PendingDecision) -> StepResult {
+        if self.decision_limit_reached() {
+            let outcome = Outcome::Aborted(AbortReason::DecisionLimit);
+            self.stack_mut().progress = Progress::Finished(outcome);
+            return StepResult::Finished(outcome);
+        }
+        StepResult::Decision(decision)
+    }
+
+    /// 答えた判断の数が、設定の上限に達したか。
+    fn decision_limit_reached(&self) -> bool {
+        let stack = self.stack();
+        stack
+            .config
+            .max_decisions
+            .is_some_and(|max| stack.answered >= max)
+    }
+
+    /// 対戦の設定を変える。答えた判断の数はそのまま数え続ける。
+    #[must_use]
+    pub fn with_config(mut self, config: GameConfig) -> Self {
+        self.stack_mut().config = config;
+        self
+    }
+
+    /// 対戦の設定。
+    pub fn config(&self) -> GameConfig {
+        self.stack().config
+    }
+
+    /// これまでに答えた判断の数。
+    pub fn decisions(&self) -> u32 {
+        self.stack().answered
     }
 
     /// `step` が返した判断に答える。続きは次の `step` で進める。
@@ -155,8 +201,9 @@ impl GameState {
     ///
     /// - 判断待ちではない：[`ChoiceError::NotWaiting`]
     /// - `choice` が判断の選択肢に無い：[`ChoiceError::NotOffered`]
+    /// - 答えた判断の数が上限に達している：[`ChoiceError::NotWaiting`]。次の `step` で打ち切る
     ///
-    /// どちらのときも、状態は変えない。
+    /// どのときも、状態は変えない。
     ///
     /// # Panics
     ///
@@ -172,6 +219,10 @@ impl GameState {
     }
 
     fn apply_unchecked(&mut self, choice: Choice) -> Result<(), ChoiceError> {
+        // `step` を経ずに上限を下げた設定に変えたときも、上限を超えて答えさせない。
+        if self.decision_limit_reached() {
+            return Err(ChoiceError::NotWaiting);
+        }
         // 取り出してから確かめ、拒むときは元に戻す。
         let frame = match mem::replace(&mut self.stack_mut().progress, Progress::Running) {
             Progress::Waiting(frame) => frame,
@@ -189,6 +240,7 @@ impl GameState {
             self.stack_mut().progress = Progress::Waiting(frame);
             return Err(error);
         }
+        self.stack_mut().answered = self.stack().answered.saturating_add(1);
         // 選択は正しかったので、続きで食い違いが見つかっても選択のエラーにはせず、対戦を打ち切る。
         if let Err(error) = frame.answer(self, choice) {
             self.stack_mut().progress = abort_internal(error);
@@ -473,6 +525,78 @@ mod tests {
         assert_eq!(
             state.step(),
             StepResult::Finished(Outcome::Aborted(AbortReason::NoFrame))
+        );
+    }
+
+    /// 2 回の判断で、上限が `max_decisions` の対戦を終わりまで進める。
+    fn play_two_decisions(max_decisions: Option<u32>) -> (GameState, StepResult) {
+        let mut state = waiting_state(2, 2).with_config(GameConfig { max_decisions });
+        loop {
+            match state.step() {
+                StepResult::Decision(decision) => state.apply(decision.choices()[0]).unwrap(),
+                result @ (StepResult::Chance(_) | StepResult::Finished(_)) => {
+                    return (state, result);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn game_ends_normally_with_exactly_the_limit_of_decisions() {
+        for max_decisions in [None, Some(2), Some(3)] {
+            let (state, result) = play_two_decisions(max_decisions);
+            assert_eq!(result, StepResult::Finished(Outcome::Win(PlayerId::P0)));
+            assert_eq!(state.decisions(), 2);
+        }
+    }
+
+    #[test]
+    fn game_over_the_decision_limit_is_aborted() {
+        // docs/design-runtime.md 3.2：上限に達した対戦は、引き分けではなく打ち切りにする。
+        for (max_decisions, answered) in [(0, 0), (1, 1)] {
+            let (mut state, result) = play_two_decisions(Some(max_decisions));
+            let aborted = StepResult::Finished(Outcome::Aborted(AbortReason::DecisionLimit));
+            assert_eq!(result, aborted);
+            assert_eq!(state.decisions(), answered);
+            assert_eq!(state.step(), aborted);
+            assert_eq!(state.apply(Choice::Done), Err(ChoiceError::NotWaiting));
+        }
+    }
+
+    #[test]
+    fn lowering_the_limit_while_waiting_rejects_the_answer() {
+        let mut state = waiting_state(2, 2);
+        let pending = decision(&mut state);
+        state.apply(pending.choices()[0]).unwrap();
+        let pending = decision(&mut state);
+        let mut state = state.with_config(GameConfig {
+            max_decisions: Some(1),
+        });
+        let before = state.clone();
+        assert_eq!(
+            state.apply(pending.choices()[0]),
+            Err(ChoiceError::NotWaiting)
+        );
+        assert_eq!(state, before);
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Aborted(AbortReason::DecisionLimit))
+        );
+    }
+
+    #[test]
+    fn decision_count_and_limit_survive_save_and_restore() {
+        let mut state = waiting_state(2, 2).with_config(GameConfig {
+            max_decisions: Some(1),
+        });
+        let pending = decision(&mut state);
+        state.apply(pending.choices()[0]).unwrap();
+        let mut restored = restore_json(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(restored.decisions(), 1);
+        assert_eq!(restored.config(), state.config());
+        assert_eq!(
+            restored.step(),
+            StepResult::Finished(Outcome::Aborted(AbortReason::DecisionLimit))
         );
     }
 

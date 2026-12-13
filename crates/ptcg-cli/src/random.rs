@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use ptcg_cards::CardDb;
 use ptcg_engine::{
-    AbortReason, GameState, InvariantViolation, NewGameError, Outcome, PlayerId, StepResult,
+    AbortReason, GameConfig, GameState, InvariantViolation, NewGameError, Outcome, PlayerId,
+    StepResult,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
@@ -37,7 +38,7 @@ pub(crate) struct Settings {
     pub(crate) start: u64,
     /// 対戦の数。
     pub(crate) games: u64,
-    /// 1 対戦の判断の数の上限。超えたら止まらない不具合として打ち切る。
+    /// 1 対戦の判断の数の上限。engine の設定に渡し、超えたら止まらない不具合として扱う。
     pub(crate) max_decisions: u32,
     /// 不変条件の確かめ方。
     pub(crate) check: Check,
@@ -70,10 +71,8 @@ pub(crate) enum GameEnd {
 /// ルールの不具合を示す終わり方。どれも `random` を失敗で終える。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failure {
-    /// engine が打ち切った。
+    /// engine が打ち切った。判断の数が上限に達したときも、ここに来る。
     Aborted(AbortReason),
-    /// 判断の数が上限に達した。
-    DecisionLimit,
     /// `--check` で見つけた不変条件の違反。
     Invariant(Vec<InvariantViolation>),
     /// panic した。デバッグビルドの不変条件の違反もここに来る。
@@ -88,7 +87,6 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Failure::Aborted(reason) => write!(f, "打ち切り {reason:?}"),
-            Failure::DecisionLimit => write!(f, "判断の数が上限に達した"),
             Failure::Invariant(violations) => write!(f, "不変条件の違反 {violations:?}"),
             Failure::Panic(message) => write!(f, "panic {message}"),
             Failure::NewGame(error) => write!(f, "対戦を始められない {error}"),
@@ -244,8 +242,11 @@ fn play_to_end(
     let decks = [pool.build(&mut deck_rng), pool.build(&mut deck_rng)];
     let catalog: Arc<CardDb> = Arc::clone(db);
     let game_seed = derive_seed(settings.seed, index, Purpose::Game);
+    let config = GameConfig {
+        max_decisions: Some(settings.max_decisions),
+    };
     let mut state = match GameState::new(catalog, decks, game_seed) {
-        Ok(state) => state,
+        Ok(state) => state.with_config(config),
         Err(error) => return GameEnd::Failed(Failure::NewGame(error)),
     };
     let mut rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Choices));
@@ -270,9 +271,6 @@ fn play_to_end(
                 return GameEnd::Failed(Failure::Rejected(format!("偶然の分岐が来た {node:?}")));
             }
         };
-        if progress.decisions >= settings.max_decisions {
-            return GameEnd::Failed(Failure::DecisionLimit);
-        }
         let Some(&choice) = pick(&mut rng, decision.choices()) else {
             return GameEnd::Failed(Failure::Rejected("選択肢が空".to_owned()));
         };
@@ -358,10 +356,13 @@ mod tests {
             ..settings(1, 2)
         });
         assert_eq!(summary.failures.len(), 2);
-        assert_eq!(
-            summary.failures[0].end,
-            GameEnd::Failed(Failure::DecisionLimit)
-        );
+        for record in &summary.failures {
+            assert_eq!(
+                record.end,
+                GameEnd::Failed(Failure::Aborted(AbortReason::DecisionLimit))
+            );
+            assert_eq!(record.decisions, 3);
+        }
     }
 
     #[test]
@@ -371,7 +372,7 @@ mod tests {
             GameEnd::Win(PlayerId::P0),
             GameEnd::Win(PlayerId::P1),
             GameEnd::Draw,
-            GameEnd::Failed(Failure::DecisionLimit),
+            GameEnd::Failed(Failure::Aborted(AbortReason::DecisionLimit)),
         ]
         .into_iter()
         .enumerate()
