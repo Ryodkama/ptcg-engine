@@ -64,7 +64,7 @@ Cargo のワークスペースで、役割ごとにクレートを分けます�
 - 領域（山札、手札、トラッシュ、サイド、ベンチなど）は `ArrayVec`/`SmallVec` にします。ベンチの容量は、スタジアムによる増加（8 枠）を含めて持ちます。
 - エネルギー、どうぐ、進化前などの付属関係は、ポケモンごとの一覧として明示的に持ちます。C++ 版の move counter の照合はやめます（分析 1）。
 - 弱い参照は `CardRef { idx: CardIdx, gen: u32 }` で、カードが動くたびに `gen` を進めます。
-- カードごとの状態は、寿命ごとの普通の構造体（`ThisTurn`、`NextTurn`、`UntilLeavesPlay` など）にまとめ、`Default` で一括で消します。union による型の読み替えはしません。
+- 場のポケモンが受けている効果は、場のポケモンの番号（`PokemonId`）に結びつく期間つきの記録（`AppliedEffect`）の一覧として持ちます（[design-effects.md](design-effects.md) 9 章）。union による型の読み替えはしません。
 
 ### 識別子
 
