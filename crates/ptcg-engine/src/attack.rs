@@ -22,10 +22,9 @@ use crate::turn::{TurnFrame, TurnInfo};
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並び。
 ///
 /// 先攻の最初の番は、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
+/// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.17）。
 pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
-    if turn.is_first_players_first_turn() {
-        return Vec::new();
-    }
+    let by_rule = !turn.is_first_players_first_turn();
     let player = turn.player();
     let Some(active) = state.zones(player).active() else {
         return Vec::new();
@@ -37,7 +36,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let Some(derived) = derived.pokemon(active.card()) else {
         return Vec::new();
     };
-    if !derived.may(PokemonAction::Attack, true) {
+    if !derived.may(PokemonAction::Attack, by_rule) {
         return Vec::new();
     }
     let pays = |attack: &Attack| {

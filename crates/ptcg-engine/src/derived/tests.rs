@@ -9,6 +9,7 @@ use crate::catalog::{CardCatalog, Passive};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use crate::zones::Zone;
 
 const FIRE: EnergyType = EnergyType::Fire;
 const WATER: EnergyType = EnergyType::Water;
@@ -629,6 +630,124 @@ fn added_type_keeps_the_printed_type_first() {
     let game = duel(catalog, ABILITY_A);
     let d = derived(&game);
     assert_eq!(of(&d, game.active(YOU).card()).types(), [FIRE, WATER]);
+}
+
+#[test]
+fn can_attack_overrides_the_first_turn_rule() {
+    // 「ルールでできないときでもできる」効果は、先攻の最初の番の制限に働く。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([this(ContinuousEffect::Can(PokemonAction::Attack))]),
+        )
+    });
+    let first_turn = |active| {
+        Scenario::new(Arc::clone(&catalog))
+            .turn(1)
+            .you(Side::new().active(pokemon(active).energies([FIRE_ENERGY, FIRE_ENERGY])))
+            .opponent(Side::new().active(WATER_MON))
+            .build()
+    };
+    assert_eq!(first_turn(ABILITY_A).offered_attacks(), [0]);
+    assert!(first_turn(PLAIN).offered_attacks().is_empty());
+}
+
+/// 自分の場のポケモン全員の最大 HP を 30 増やす特性を持つポケモン。
+fn hp_booster() -> TestPokemon {
+    with_ability([Passive::new(
+        own(Position::Any),
+        ContinuousEffect::MaxHp(30),
+    )])
+}
+
+#[test]
+fn losing_a_max_hp_bonus_knocks_out_at_once() {
+    // 最大 HP を増やす特性の持ち主がきぜつすると、増えた HP で残っていたポケモンも残り HP がなくなる。
+    // 続けてトラッシュし、サイドはまとめてとる（ガイドに記述なし）。
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, hp_booster()));
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(
+            Side::new()
+                .active(pokemon(WATER_MON).energies([WATER_ENERGY]))
+                .prizes([PLAIN, PLAIN, PLAIN]),
+        )
+        .opponent(
+            Side::new()
+                .active(pokemon(ABILITY_A).counters(8))
+                .bench(pokemon(PLAIN).counters(7))
+                .bench(PLAIN)
+                .prizes([PLAIN]),
+        )
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 2 }));
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [ABILITY_A, PLAIN]);
+    assert_eq!(game.state().zones(OPPONENT).bench().len(), 1);
+}
+
+#[test]
+fn max_hp_reduced_to_zero_knocks_out_without_counters() {
+    // 残り HP がなくなったポケモンは、ダメカンが無くてもきぜつする（上級ガイド p.12）。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                opponents(Position::Bench),
+                ContinuousEffect::MaxHp(-60),
+            )]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(PLAIN).hand([PLAIN]).prizes([PLAIN]))
+        .opponent(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .build();
+    let card = game.in_hand(YOU, PLAIN);
+    game.apply(Choice::PlayBasic { card });
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+    assert_eq!(game.ids(YOU, Zone::Discard), [PLAIN]);
+}
+
+#[test]
+fn moving_out_of_a_boosted_position_can_knock_out() {
+    // バトル場のポケモンだけの最大 HP を増やす効果は、にげてベンチに移ると働かなくなる。
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(
+                own(Position::Active),
+                ContinuousEffect::MaxHp(30),
+            )]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(
+                    pokemon(PLAIN)
+                        .energies([FIRE_ENERGY, WATER_ENERGY])
+                        .counters(7),
+                )
+                .bench(ABILITY_A)
+                .prizes([PLAIN]),
+        )
+        .opponent(Side::new().active(WATER_MON).prizes([PLAIN]))
+        .build();
+    let energies = game.active(YOU).energies().to_vec();
+    let bench = game.bench(YOU, 0).card();
+    game.apply(Choice::Retreat);
+    for energy in energies {
+        game.choose(energy);
+    }
+    game.choose(bench);
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+    assert_eq!(game.id_of(game.active(YOU).card()), ABILITY_A);
 }
 
 #[test]

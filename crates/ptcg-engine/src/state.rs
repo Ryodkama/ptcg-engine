@@ -21,7 +21,7 @@ use crate::applied::{AppliedEffects, Phase};
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
-use crate::derived::{PokemonDerived, compute_derived};
+use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::rng::GameRng;
@@ -1024,6 +1024,10 @@ impl GameState {
                 len: self.cards.len(),
             });
         }
+        // 残り HP は、継続効果を反映した最大 HP で求める。
+        let derived = self
+            .is_waiting()
+            .then(|| compute_derived(self, Phase::Turn));
         // カードごとに、置かれている場所の数を数える。
         let mut counts = vec![0_u32; self.cards.len()];
         for player in PlayerId::ALL {
@@ -1079,7 +1083,10 @@ impl GameState {
                         });
                     }
                 }
-                if self.is_waiting() && self.is_knocked_out(pokemon) {
+                if derived
+                    .as_ref()
+                    .is_some_and(|derived| is_knocked_out(derived, pokemon))
+                {
                     violations.push(InvariantViolation::KnockedOutInPlay {
                         pokemon: pokemon.card(),
                     });
@@ -1261,19 +1268,15 @@ impl GameState {
             }
         }
     }
+}
 
-    /// 場のポケモンの残り HP がなくなっているか。定義にワザとダメージ計算の定義が無ければ
-    /// 判定できないので `false` を返し、きぜつの処理の打ち切りに任せる。
-    fn is_knocked_out(&self, pokemon: &FieldPokemon) -> bool {
-        // ダメカンが無ければ、最大 HP が 1 以上なのできぜつしていない。定義を引かずに済ませる。
-        if pokemon.damage_counters() == DamageCounters::default() {
-            return false;
-        }
-        compute_derived(self, Phase::Turn)
-            .pokemon(pokemon.card())
-            .and_then(PokemonDerived::max_hp)
-            .is_some_and(|hp| pokemon.damage_counters().knocks_out(hp))
-    }
+/// 場のポケモンの残り HP がなくなっているか。定義にワザとダメージ計算の定義が無ければ
+/// 判定できないので `false` を返し、きぜつの処理の打ち切りに任せる。
+fn is_knocked_out(derived: &Derived, pokemon: &FieldPokemon) -> bool {
+    derived
+        .pokemon(pokemon.card())
+        .and_then(PokemonDerived::max_hp)
+        .is_some_and(|hp| pokemon.damage_counters().knocks_out(hp))
 }
 
 /// `location` にあるカードを、必ず知っているプレイヤー（docs/design-decisions.md 7.1）。
