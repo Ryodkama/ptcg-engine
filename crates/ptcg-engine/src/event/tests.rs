@@ -11,7 +11,7 @@ use crate::catalog::{
     Stage,
 };
 use crate::decision::{Choice, DecisionKind, PendingDecision, StepResult};
-use crate::ids::{CardId, CardIdx};
+use crate::ids::{CardId, CardIdx, DefId, NameId};
 use crate::setup::SetupFrame;
 use crate::stack::Frame;
 use crate::zones::{FieldPokemon, Zone};
@@ -49,6 +49,14 @@ impl CardCatalog for TestCards {
             stage,
             retreat: RetreatCost(1),
         })
+    }
+
+    fn name_id(&self, id: CardId) -> Option<NameId> {
+        self.kind(id).map(|_| NameId(id.0))
+    }
+
+    fn def_id(&self, id: CardId) -> Option<DefId> {
+        self.kind(id).map(|_| DefId(id.0))
     }
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {

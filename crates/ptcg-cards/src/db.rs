@@ -3,19 +3,32 @@
 //! 起動時に一度だけ作り、`Arc` で対戦や探索のスレッドに共有する（docs/design.md 3 章）。
 //! 効果の登録とその検証は M2 で足す。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ptcg_engine::{CardCatalog, CardId, CardKind, Hp, PokemonStats, PrizeCount, Stage};
+use ptcg_engine::{
+    CardCatalog, CardId, CardKind, DefId, Hp, NameId, PokemonStats, PrizeCount, Stage,
+};
 use serde::Deserialize;
 
-use crate::data::{CardData, CardDataFile, FORMAT_VERSION, Pokemon};
+use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardDb {
     /// ID の昇順で、重複は無い。
     cards: Vec<CardData>,
+    /// `cards` と同じ並びの、名前の ID など。
+    groups: Vec<Groups>,
+}
+
+/// 1 枚のカードが属する、同じ名前と同じ定義のまとまり。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Groups {
+    name: NameId,
+    def: DefId,
+    /// 進化元の名前。進化するポケモンでなければ `None`。
+    evolves_from: Option<NameId>,
 }
 
 impl CardDb {
@@ -40,7 +53,8 @@ impl CardDb {
     ///
     /// 形の版が読めないもの、カード ID の重複、HP かとられるサイドの枚数が 0 のポケモン、
     /// 進化段階と進化元の食い違い、
-    /// 進化元の名前のポケモンが無いとき。見つけた最初の 1 つを返す。
+    /// 進化元の名前のポケモンが無いとき、名前か定義の種類が `u32` に収まらないとき。
+    /// 見つけた最初の 1 つを返す。
     pub fn new(file: CardDataFile) -> Result<Self, CardDbError> {
         if file.v != FORMAT_VERSION {
             return Err(CardDbError::UnsupportedVersion(file.v));
@@ -51,14 +65,32 @@ impl CardDb {
             return Err(CardDbError::DuplicateCardId(id));
         }
         check_pokemon(&cards)?;
-        Ok(Self { cards })
+        let groups = group(&cards)?;
+        Ok(Self { cards, groups })
     }
 
     /// ID のカード。無ければ `None`。
     #[must_use]
     pub fn get(&self, id: CardId) -> Option<&CardData> {
-        let i = self.cards.binary_search_by_key(&id, CardData::id).ok()?;
-        self.cards.get(i)
+        self.cards.get(self.index(id)?)
+    }
+
+    /// ID のカードの名前の ID。無ければ `None`。
+    #[must_use]
+    pub fn name_id(&self, id: CardId) -> Option<NameId> {
+        Some(self.groups(id)?.name)
+    }
+
+    /// ID のカードの、名前と効果が同じカードの ID。無ければ `None`。
+    #[must_use]
+    pub fn def_id(&self, id: CardId) -> Option<DefId> {
+        Some(self.groups(id)?.def)
+    }
+
+    /// ID のポケモンの進化元の名前の ID。進化するポケモンでないか、無ければ `None`。
+    #[must_use]
+    pub fn evolves_from(&self, id: CardId) -> Option<NameId> {
+        self.groups(id)?.evolves_from
     }
 
     /// すべてのカード。ID の昇順。
@@ -69,13 +101,25 @@ impl CardDb {
 
     /// `evolution` を `base` に重ねて進化できるか。どちらかがポケモンでなければ `false`。
     ///
-    /// 当面は名前の一致で決める。同名グループを入れたら、ここをグループの比較にする。
+    /// 進化元の名前の ID と `base` の名前の ID を比べるので、別のエキスパンションの同じ名前の
+    /// ポケモンからも進化できる。
     #[must_use]
     pub fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
-        let (Some(evolution), Some(base)) = (self.pokemon(evolution), self.pokemon(base)) else {
+        if self.pokemon(base).is_none() {
             return false;
-        };
-        evolution.evolves_from.as_deref() == Some(base.name.as_str())
+        }
+        match (self.evolves_from(evolution), self.name_id(base)) {
+            (Some(from), Some(name)) => from == name,
+            _ => false,
+        }
+    }
+
+    fn index(&self, id: CardId) -> Option<usize> {
+        self.cards.binary_search_by_key(&id, CardData::id).ok()
+    }
+
+    fn groups(&self, id: CardId) -> Option<&Groups> {
+        self.groups.get(self.index(id)?)
     }
 
     fn pokemon(&self, id: CardId) -> Option<&Pokemon> {
@@ -97,6 +141,14 @@ impl CardCatalog for CardDb {
                 energy_type: e.energy_type,
             },
         })
+    }
+
+    fn name_id(&self, id: CardId) -> Option<NameId> {
+        CardDb::name_id(self, id)
+    }
+
+    fn def_id(&self, id: CardId) -> Option<DefId> {
+        CardDb::def_id(self, id)
     }
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
@@ -167,6 +219,88 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
     Ok(())
 }
 
+/// 名前の ID、名前と効果が同じカードの ID、進化元の名前の ID を振る。`cards` は ID の昇順で、
+/// どの ID も、その値を持つ最初のカードが現れた順に 0 から振る。
+fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
+    let mut names: BTreeMap<&str, NameId> = BTreeMap::new();
+    let mut card_names = Vec::with_capacity(cards.len());
+    for card in cards {
+        let next = NameId(u32::try_from(names.len()).map_err(|_| CardDbError::TooManyCards)?);
+        card_names.push(*names.entry(card.name()).or_insert(next));
+    }
+    // 名前の ID ごとの、定義の ID と、その定義を初めて持ったカード。
+    let mut defs: BTreeMap<NameId, Vec<(DefId, &CardData)>> = BTreeMap::new();
+    let mut def_count: u32 = 0;
+    let mut groups = Vec::with_capacity(cards.len());
+    for (card, name) in cards.iter().zip(card_names) {
+        let same_name = defs.entry(name).or_default();
+        let def = match same_name.iter().find(|(_, c)| same_effects(c, card)) {
+            Some(&(def, _)) => def,
+            None => {
+                let def = DefId(def_count);
+                def_count = def_count.checked_add(1).ok_or(CardDbError::TooManyCards)?;
+                same_name.push((def, card));
+                def
+            }
+        };
+        let evolves_from = match card {
+            CardData::Pokemon(Pokemon {
+                id,
+                evolves_from: Some(from),
+                ..
+            }) => Some(*names.get(from.as_str()).ok_or_else(|| {
+                CardDbError::UnresolvedEvolvesFrom {
+                    id: *id,
+                    name: from.clone(),
+                }
+            })?),
+            CardData::Pokemon(_) | CardData::BasicEnergy(_) => None,
+        };
+        groups.push(Groups {
+            name,
+            def,
+            evolves_from,
+        });
+    }
+    Ok(groups)
+}
+
+/// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ、基本エネルギーでは出すタイプ。
+///
+/// HP などの数値は効果の実装に関わらないので比べない（docs/design-cards.md 3 章）。
+/// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
+/// 足すとコンパイルが通らなくなる）。
+fn same_effects(a: &CardData, b: &CardData) -> bool {
+    match (a, b) {
+        (CardData::Pokemon(a), CardData::Pokemon(b)) => {
+            let Pokemon {
+                id: _,
+                name: _,
+                stage: _,
+                hp: _,
+                pokemon_type: _,
+                weakness: _,
+                resistance: _,
+                retreat: _,
+                attacks,
+                evolves_from: _,
+                prizes: _,
+            } = a;
+            *attacks == b.attacks
+        }
+        (CardData::BasicEnergy(a), CardData::BasicEnergy(b)) => {
+            let BasicEnergy {
+                id: _,
+                name: _,
+                energy_type,
+            } = a;
+            *energy_type == b.energy_type
+        }
+        (CardData::Pokemon(_), CardData::BasicEnergy(_))
+        | (CardData::BasicEnergy(_), CardData::Pokemon(_)) => false,
+    }
+}
+
 /// [`CardDb`] を作れなかった理由。
 #[derive(Debug)]
 pub enum CardDbError {
@@ -191,6 +325,8 @@ pub enum CardDbError {
         /// 見つからなかった進化元の名前
         name: String,
     },
+    /// 名前か定義の種類が多すぎて ID を振れない
+    TooManyCards,
 }
 
 impl fmt::Display for CardDbError {
@@ -214,6 +350,7 @@ impl fmt::Display for CardDbError {
             CardDbError::UnresolvedEvolvesFrom { id, name } => {
                 write!(f, "カード ID {} の進化元 {name} のポケモンが無い", id.0)
             }
+            CardDbError::TooManyCards => f.write_str("カードの名前か定義の種類が多すぎる"),
         }
     }
 }
@@ -228,7 +365,8 @@ impl std::error::Error for CardDbError {
             | CardDbError::ZeroPrizes(_)
             | CardDbError::BasicWithEvolvesFrom(_)
             | CardDbError::MissingEvolvesFrom(_)
-            | CardDbError::UnresolvedEvolvesFrom { .. } => None,
+            | CardDbError::UnresolvedEvolvesFrom { .. }
+            | CardDbError::TooManyCards => None,
         }
     }
 }
@@ -530,22 +668,79 @@ mod tests {
         assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
     }
 
-    #[test]
-    fn evolves_by_name() {
+    /// [`file`] に、ID 10 の再録（ID 11）と、別のエキスパンションの同じ名前で
+    /// ワザの違うたね（ID 12）を足す。
+    fn file_with_same_names() -> Value {
         let mut f = file();
-        // 同じ名前の再録も進化元になる
         let mut reprint = pokemon(&mut f, 10).clone();
         reprint["id"] = json!(11);
+        let mut other = pokemon(&mut f, 10).clone();
+        other["id"] = json!(12);
+        other["hp"] = json!(70);
+        other["attacks"] = json!([{"name": "ひのこ", "cost": ["fire"],
+                                   "damage": {"base": 10, "mark": null}}]);
+        f["cards"].as_array_mut().unwrap().extend([reprint, other]);
+        f
+    }
+
+    #[test]
+    fn same_name_shares_name_id_and_same_effects_share_def_id() {
+        let db = load(&file_with_same_names()).unwrap();
+        let name = |id| db.name_id(CardId(id)).unwrap();
+        let def = |id| db.def_id(CardId(id)).unwrap();
+        assert_eq!(name(10), name(11));
+        assert_eq!(name(10), name(12));
+        assert_ne!(name(10), name(20));
+        assert_ne!(name(10), name(30));
+        assert_eq!(def(10), def(11));
+        assert_ne!(def(10), def(12));
+        assert_ne!(def(10), def(20));
+        assert_eq!(db.name_id(CardId(99)), None);
+        assert_eq!(db.def_id(CardId(99)), None);
+        assert_eq!(db.evolves_from(CardId(20)), Some(name(10)));
+        assert_eq!(db.evolves_from(CardId(10)), None);
+        assert_eq!(db.evolves_from(CardId(30)), None);
+        // エンジンはトレイトを通して引く。
+        let catalog: &dyn CardCatalog = &db;
+        assert_eq!(catalog.name_id(CardId(12)), Some(name(10)));
+        assert_eq!(catalog.def_id(CardId(11)), Some(def(10)));
+    }
+
+    #[test]
+    fn hp_does_not_split_def_id() {
+        let mut f = file();
+        let mut reprint = pokemon(&mut f, 10).clone();
+        reprint["id"] = json!(11);
+        reprint["hp"] = json!(70);
         f["cards"].as_array_mut().unwrap().push(reprint);
         let db = load(&f).unwrap();
+        assert_eq!(db.def_id(CardId(10)), db.def_id(CardId(11)));
+    }
+
+    #[test]
+    fn basic_energy_of_same_name_shares_ids() {
+        let mut f = file();
+        let mut reprint = pokemon(&mut f, 30).clone();
+        reprint["id"] = json!(31);
+        f["cards"].as_array_mut().unwrap().push(reprint);
+        let db = load(&f).unwrap();
+        assert_eq!(db.name_id(CardId(30)), db.name_id(CardId(31)));
+        assert_eq!(db.def_id(CardId(30)), db.def_id(CardId(31)));
+    }
+
+    #[test]
+    fn evolves_from_any_card_of_the_same_name() {
+        let db = load(&file_with_same_names()).unwrap();
+        // 再録も、ワザの違う別のエキスパンションのカードも、同じ名前なら進化元になる
         assert!(db.can_evolve_from(CardId(20), CardId(10)));
         assert!(db.can_evolve_from(CardId(20), CardId(11)));
+        assert!(db.can_evolve_from(CardId(20), CardId(12)));
         assert!(!db.can_evolve_from(CardId(10), CardId(20)));
         assert!(!db.can_evolve_from(CardId(20), CardId(30)));
         assert!(!db.can_evolve_from(CardId(20), CardId(99)));
         // エンジンはトレイトを通して引く。
         let catalog: &dyn CardCatalog = &db;
-        assert!(catalog.can_evolve_from(CardId(20), CardId(11)));
+        assert!(catalog.can_evolve_from(CardId(20), CardId(12)));
         assert!(!catalog.can_evolve_from(CardId(10), CardId(20)));
     }
 

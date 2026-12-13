@@ -28,7 +28,7 @@ pub use decision::{
     InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
 pub use event::{Event, EventLog, EventRecording};
-pub use ids::{AttackIndex, CardId, CardIdx, PlayerId};
+pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

@@ -10,7 +10,7 @@ use crate::catalog::{
 };
 use crate::damage::DamageCounters;
 use crate::decision::{AbortReason, DecisionKind, Outcome, PendingDecision, StepResult};
-use crate::ids::CardId;
+use crate::ids::{CardId, DefId, NameId};
 use crate::state::InvariantViolation;
 use crate::zones::{Location, Zone};
 
@@ -62,6 +62,15 @@ impl CardCatalog for TestCards {
         }
         let &energy_type = self.energies.get(&id)?;
         Some(CardKind::BasicEnergy { energy_type })
+    }
+
+    // 架空のカードは、どれも名前が違う。
+    fn name_id(&self, id: CardId) -> Option<NameId> {
+        self.kind(id).map(|_| NameId(id.0))
+    }
+
+    fn def_id(&self, id: CardId) -> Option<DefId> {
+        self.kind(id).map(|_| DefId(id.0))
     }
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
