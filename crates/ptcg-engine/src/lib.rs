@@ -27,7 +27,7 @@ pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
-pub use ids::{AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
+pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

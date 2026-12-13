@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::CardId;
+use crate::ids::{CardId, DefId, NameId};
 
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
@@ -24,11 +24,17 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のカードの種類。知らない ID なら `None`。
     fn kind(&self, id: CardId) -> Option<CardKind>;
 
+    /// `id` のカードの名前の ID。知らない ID なら `None`。
+    fn name_id(&self, id: CardId) -> Option<NameId>;
+
+    /// `id` のカードの、名前と効果が同じカードの ID。知らない ID なら `None`。
+    fn def_id(&self, id: CardId) -> Option<DefId>;
+
     /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。ポケモンでないか、知らない ID なら `None`。
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
 
-    /// 手札の `evolution` を、場の `base` に重ねて進化できるか。どちらかを知らないか、
-    /// ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
+    /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
+    /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
 }
 
@@ -228,6 +234,15 @@ pub(crate) mod testing {
             self.kinds.get(&id).copied()
         }
 
+        // 架空のカードは、どれも名前が違う。
+        fn name_id(&self, id: CardId) -> Option<NameId> {
+            self.kinds.contains_key(&id).then_some(NameId(id.0))
+        }
+
+        fn def_id(&self, id: CardId) -> Option<DefId> {
+            self.kinds.contains_key(&id).then_some(DefId(id.0))
+        }
+
         fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
             self.evolves_from.get(&evolution) == Some(&base)
         }
@@ -270,6 +285,14 @@ pub(crate) mod testing {
     impl CardCatalog for AllBasic {
         fn kind(&self, _id: CardId) -> Option<CardKind> {
             Some(pokemon(Stage::Basic, 1))
+        }
+
+        fn name_id(&self, id: CardId) -> Option<NameId> {
+            Some(NameId(id.0))
+        }
+
+        fn def_id(&self, id: CardId) -> Option<DefId> {
+            Some(DefId(id.0))
         }
 
         fn pokemon(&self, _id: CardId) -> Option<PokemonStats<'_>> {
