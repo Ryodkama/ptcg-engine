@@ -117,6 +117,7 @@ enum AbortReason {
     NoFrame,                  // 勝敗が決まらないまま処理のスタックが空になった（ルールの処理の不具合）
     NoChoices,                // 判断待ちのフレームが選択肢を作れない（ルールの処理の不具合）
     Internal(InternalError),  // ルールの処理の中で状態が食い違った（ルールの処理の不具合）
+    DecisionLimit,            // 答えた判断の数が設定の上限に達した（#89、design-runtime.md 3.2）
 }
 enum InternalError {
     Zone(ZoneError),          // あるはずのカードが無い、置く場所に空きが無い、など
@@ -130,7 +131,7 @@ enum InternalError {
 }
 ```
 
-勝ちの理由や、上限による打ち切り（design-runtime.md）は、それを作る Issue で足します。
+勝ちの理由は、それを作る Issue で足します。
 
 ### 2.5 ルールの処理の中の食い違い
 

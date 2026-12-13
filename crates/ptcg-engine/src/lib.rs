@@ -4,6 +4,7 @@ mod applied;
 mod attack;
 mod card;
 mod catalog;
+mod config;
 mod damage;
 mod decision;
 mod event;
@@ -23,6 +24,7 @@ pub use catalog::{
     Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, PokemonStats, PrizeCount,
     Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
 };
+pub use config::GameConfig;
 pub use damage::DamageCounters;
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
