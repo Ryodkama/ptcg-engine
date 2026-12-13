@@ -53,6 +53,10 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
             state.emit(Event::KnockedOut { pokemon, location });
         }
     }
+    let turn = state.turn();
+    for &(owner, _, _) in &knocked_out {
+        state.history_mut().record_knock_out(turn, owner);
+    }
     // きぜつしたポケモンは同時にトラッシュする。M1 では効果が無いので、動かす順は結果に影響しない。
     for &(owner, card, _) in &knocked_out {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;

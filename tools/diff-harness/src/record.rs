@@ -333,7 +333,10 @@ impl Recorder {
                 }
                 taken.push(remaining.remove(slot));
             }
-            DecisionKind::MulliganExtraDraw { .. } => return Err(unexpected()),
+            // M1 のカードには効果が無いので、効果の中の判断は来ない。
+            DecisionKind::MulliganExtraDraw { .. } | DecisionKind::EffectChoice { .. } => {
+                return Err(unexpected());
+            }
         }
         Ok(())
     }
@@ -407,7 +410,10 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::Count(_)
         | Choice::Card(_)
         | Choice::PrizeSlot(_)
-        | Choice::Done => return None,
+        | Choice::Done
+        | Choice::Yes
+        | Choice::No
+        | Choice::Option(_) => return None,
     })
 }
 

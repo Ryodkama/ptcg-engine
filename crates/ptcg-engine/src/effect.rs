@@ -1,0 +1,20 @@
+//! 効果の木と、効果を解決するフレーム（docs/design.md 5 章、docs/design-effects.md 2.3）。
+//!
+//! 効果は木構造の値（[`Effect`]）で表し、処理のスタックの [`EffectFrame`] が 1 段ずつ行う。
+//! 効果の中の選択は、フレームが待っている選択と盤面から判断を作るので、途中でも状態を
+//! 複製・保存できる。カード固有の処理は [`Effect::Custom`] から `ptcg-cards` の関数を呼ぶ。
+//!
+//! ワザの手順、トリガー、トレーナーズと特性は、[`EffectFrame::new`] で作ったフレームを
+//! 積んで効果を解決する。ダメージ計算と防ぐ効果（#80）、特殊状態（#81）は持たない。
+
+mod custom;
+mod eval;
+mod frame;
+mod tree;
+
+pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
+pub(crate) use frame::EffectFrame;
+pub use tree::{
+    CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, Expr, Flips,
+    PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
+};

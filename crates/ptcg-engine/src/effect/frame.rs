@@ -1,0 +1,771 @@
+//! 効果を解決するフレーム。効果の木を、これから行うことの列（[`Task`]）に分けて 1 つずつ行い、
+//! 選択が要るところで判断を待つ。
+//!
+//! 判断は保存せず、`step` と `apply` のたびに、待っている選択と盤面から作り直す
+//! （docs/design-decisions.md 2.4）。
+
+use serde::{Deserialize, Serialize};
+
+use crate::applied::Origin;
+use crate::damage::DamageCounters;
+use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
+use crate::event::Event;
+use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::rng::CoinFace;
+use crate::stack::{Frame, Progress};
+use crate::state::{GameState, ZoneError};
+use crate::zones::{DeckEnd, Location, Pile, Zone};
+
+use super::custom::{CustomCtx, CustomStage, CustomStep};
+use super::eval::{Scope, Value, Vars};
+use super::tree::{
+    CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
+    PokemonFilter, PokemonGroup, Selection, Target, Var,
+};
+
+/// 効果を解決するフレーム。効果の出どころと、効果の中の変数、これから行うことを持つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EffectFrame {
+    origin: Origin,
+    /// 効果を使ったプレイヤー。出どころのカードの持ち主。
+    owner: PlayerId,
+    /// 効果の出どころのポケモン。
+    pokemon: Option<PokemonId>,
+    vars: Vars,
+    /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。
+    performed: u32,
+    /// これから行うこと。末尾から行う。
+    tasks: Vec<Task>,
+}
+
+/// これから行うこと 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum Task {
+    /// 効果の木を行う。
+    Run(Effect),
+    /// `body` をあと `remaining` 回行う。
+    Repeat { remaining: u32, body: Effect },
+    /// 行えた命令の数が `since` から増えていれば `then` を行う。
+    AndThen { since: u32, then: Effect },
+    /// 選択を待つ。
+    Ask(Ask),
+    /// カード固有の処理を `stage` から続ける。
+    Custom { id: CustomId, stage: CustomStage },
+}
+
+/// 待っている選択。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Ask {
+    chooser: PlayerId,
+    kind: AskKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum AskKind {
+    /// カードを 1 つずつ選ぶ。
+    Cards {
+        from: CardSource,
+        filter: CardFilter,
+        picks: Picks,
+        picked: Vec<CardIdx>,
+        store: Var,
+        /// すべてを選んで順番を決めるか。
+        order: bool,
+    },
+    /// 場のポケモンを 1 匹ずつ選ぶ。
+    Pokemon {
+        from: PokemonGroup,
+        filter: PokemonFilter,
+        picks: Picks,
+        picked: Vec<PokemonId>,
+        store: Var,
+    },
+    /// 「のぞむなら」の部分を行うか。
+    YesNo { effect: Effect },
+    /// 1 つを選んで行う。
+    Option { options: Vec<Effect> },
+}
+
+impl EffectFrame {
+    /// `origin` のカードの効果 `effect` を解決し始めるフレーム。ワザと特性の効果では、
+    /// 出どころのカードを上にもつ場のポケモンを「このポケモン」とする。
+    ///
+    /// # Errors
+    ///
+    /// `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            dead_code,
+            reason = "ワザ（#80）、トリガー（#82）、トレーナーズと特性（#84）が使うまでは、テストからだけ作る"
+        )
+    )]
+    pub(crate) fn new(
+        state: &GameState,
+        effect: Effect,
+        origin: Origin,
+    ) -> Result<Self, ZoneError> {
+        let card = origin.card();
+        let owner = state
+            .card(card)
+            .ok_or(ZoneError::UnknownCard(card))?
+            .owner();
+        let pokemon = match origin {
+            Origin::Attack(card) | Origin::Ability(card) => state.pokemon_id(card),
+            Origin::Trainer(_) | Origin::Tool(_) => None,
+        };
+        Ok(Self {
+            origin,
+            owner,
+            pokemon,
+            vars: Vars::default(),
+            performed: 0,
+            tasks: vec![Task::Run(effect)],
+        })
+    }
+
+    fn scope<'a>(&'a self, state: &'a GameState) -> Scope<'a> {
+        Scope {
+            state,
+            owner: self.owner,
+            pokemon: self.pokemon,
+            vars: &self.vars,
+        }
+    }
+
+    /// 今の盤面で出す判断。選択を待っていないか、選択が自動で終わるときは `None`。
+    pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
+        match self.tasks.last()? {
+            Task::Ask(ask) => self.ask_decision(state, ask),
+            Task::Run(_) | Task::Repeat { .. } | Task::AndThen { .. } | Task::Custom { .. } => None,
+        }
+    }
+
+    /// 選択を待つまで、または終わるまで行う。選択を待つときは、自分をスタックにもどす。
+    pub(crate) fn run(mut self, state: &mut GameState) -> Result<Progress, InternalError> {
+        while let Some(task) = self.tasks.pop() {
+            match task {
+                Task::Ask(ask) => {
+                    if self.ask_decision(state, &ask).is_some() {
+                        self.tasks.push(Task::Ask(ask));
+                        state.push_frame(Frame::Effect(self));
+                        return Ok(Progress::Running);
+                    }
+                    self.finish(ask);
+                }
+                Task::Run(effect) => self.execute(state, effect)?,
+                Task::Repeat { remaining, body } => {
+                    if remaining > 1 {
+                        self.tasks.push(Task::Repeat {
+                            remaining: remaining - 1,
+                            body: body.clone(),
+                        });
+                    }
+                    self.tasks.push(Task::Run(body));
+                }
+                Task::AndThen { since, then } => {
+                    if self.performed > since {
+                        self.tasks.push(Task::Run(then));
+                    }
+                }
+                Task::Custom { id, stage } => self.custom(state, id, stage)?,
+            }
+        }
+        Ok(Progress::Running)
+    }
+
+    /// 出した判断に、検証済みの `choice` で答える。
+    pub(crate) fn answer(
+        mut self,
+        state: &mut GameState,
+        choice: Choice,
+    ) -> Result<(), InternalError> {
+        let Some(Task::Ask(mut ask)) = self.tasks.pop() else {
+            return Err(InternalError::UnexpectedChoice(choice));
+        };
+        match (&mut ask.kind, choice) {
+            (AskKind::Cards { picks, picked, .. }, Choice::Card(card)) => {
+                picked.push(card);
+                *picks = picks.after_pick();
+                self.tasks.push(Task::Ask(ask));
+            }
+            (AskKind::Pokemon { picks, picked, .. }, Choice::Card(card)) => {
+                let id = state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?;
+                picked.push(id);
+                *picks = picks.after_pick();
+                self.tasks.push(Task::Ask(ask));
+            }
+            (AskKind::Cards { .. } | AskKind::Pokemon { .. }, Choice::Done) => self.finish(ask),
+            (AskKind::YesNo { effect }, Choice::Yes) => {
+                let effect = effect.clone();
+                self.tasks.push(Task::Run(effect));
+            }
+            (AskKind::YesNo { .. }, Choice::No) => {}
+            (AskKind::Option { options }, Choice::Option(index)) => {
+                let effect = options
+                    .get(usize::from(index))
+                    .cloned()
+                    .ok_or(InternalError::UnexpectedChoice(choice))?;
+                self.tasks.push(Task::Run(effect));
+            }
+            (
+                AskKind::Cards { .. }
+                | AskKind::Pokemon { .. }
+                | AskKind::YesNo { .. }
+                | AskKind::Option { .. },
+                _,
+            ) => return Err(InternalError::UnexpectedChoice(choice)),
+        }
+        state.push_frame(Frame::Effect(self));
+        Ok(())
+    }
+
+    /// 盤面と食い違っていないか。出どころのカードがアリーナにあり、持ち主が効果を使ったプレイヤー。
+    pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
+        state
+            .card(self.origin.card())
+            .is_some_and(|card| card.owner() == self.owner)
+    }
+
+    /// 待っている選択の判断。
+    fn ask_decision(&self, state: &GameState, ask: &Ask) -> Option<PendingDecision> {
+        let scope = self.scope(state);
+        let (prompt, choices, picks) = match &ask.kind {
+            AskKind::Cards {
+                from,
+                filter,
+                picks,
+                picked,
+                order,
+                ..
+            } => {
+                let remaining: Vec<CardIdx> = scope
+                    .source_cards(*from, *filter)
+                    .into_iter()
+                    .filter(|card| !picked.contains(card))
+                    .collect();
+                let distinct = distinct(state, *from, &remaining);
+                let picks = picks.capped(len_u8(remaining.len()));
+                let choices = picks.choices(distinct.into_iter().map(Choice::Card).collect())?;
+                let prompt = if *order {
+                    EffectPrompt::Order
+                } else {
+                    EffectPrompt::Cards
+                };
+                (prompt, choices, picks)
+            }
+            AskKind::Pokemon {
+                from,
+                filter,
+                picks,
+                picked,
+                ..
+            } => {
+                let remaining: Vec<Choice> = scope
+                    .pokemon_group(*from, *filter)
+                    .into_iter()
+                    .filter(|pokemon| !picked.contains(&pokemon.id()))
+                    .map(|pokemon| Choice::Card(pokemon.card()))
+                    .collect();
+                let picks = picks.capped(len_u8(remaining.len()));
+                (EffectPrompt::Pokemon, picks.choices(remaining)?, picks)
+            }
+            AskKind::YesNo { .. } => (
+                EffectPrompt::YesNo,
+                vec![Choice::Yes, Choice::No],
+                Picks::ONE,
+            ),
+            AskKind::Option { options } => {
+                let count = len_u8(options.len());
+                let choices = (0..count).map(Choice::Option).collect();
+                (EffectPrompt::Option { count }, choices, Picks::ONE)
+            }
+        };
+        let kind = DecisionKind::EffectChoice {
+            source: self.origin.card(),
+            prompt,
+        };
+        PendingDecision::new(ask.chooser, kind, choices, picks)
+    }
+
+    /// 選び終えた選択の結果を変数に入れる。答えを要しない選択（はい・いいえ、1 つを選ぶ）は、
+    /// 判断を出せないときだけここに来て、何もしない。
+    fn finish(&mut self, ask: Ask) {
+        match ask.kind {
+            AskKind::Cards { picked, store, .. } => self.vars.set(store, Value::Cards(picked)),
+            AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
+            AskKind::YesNo { .. } | AskKind::Option { .. } => {}
+        }
+    }
+
+    /// 1 つ行えたと記録する。
+    fn mark_performed(&mut self) {
+        self.performed = self.performed.saturating_add(1);
+    }
+
+    /// 効果の木を 1 段行う。中の効果は、これから行うことに積む。
+    fn execute(&mut self, state: &mut GameState, effect: Effect) -> Result<(), InternalError> {
+        match effect {
+            Effect::Seq(effects) => {
+                self.tasks.extend(effects.into_iter().rev().map(Task::Run));
+            }
+            Effect::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let branch = if self.scope(state).holds(&cond) {
+                    Some(*then)
+                } else {
+                    otherwise.map(|effect| *effect)
+                };
+                self.tasks.extend(branch.map(Task::Run));
+            }
+            Effect::ChooseOne { chooser, options } => {
+                // 選べる効果が無ければ、何もしない。
+                if !options.is_empty() {
+                    self.ask(chooser, AskKind::Option { options });
+                }
+            }
+            Effect::Optional { chooser, effect } => {
+                self.ask(chooser, AskKind::YesNo { effect: *effect });
+            }
+            Effect::AndThen { first, then } => {
+                self.tasks.push(Task::AndThen {
+                    since: self.performed,
+                    then: *then,
+                });
+                self.tasks.push(Task::Run(*first));
+            }
+            Effect::Repeat { times, body } => {
+                let remaining = self.scope(state).eval(&times);
+                if remaining > 0 {
+                    self.tasks.push(Task::Repeat {
+                        remaining,
+                        body: *body,
+                    });
+                }
+            }
+            Effect::FlipCoins { flips, store } => self.flip_coins(state, &flips, store),
+            Effect::LookAtDeckTop {
+                player,
+                count,
+                store,
+            } => self.look_at_deck_top(state, player, &count, store)?,
+            Effect::ChooseCards {
+                chooser,
+                from,
+                filter,
+                selection,
+                store,
+            } => self.choose_cards(state, chooser, from, filter, &selection, store)?,
+            Effect::ChoosePokemon {
+                chooser,
+                from,
+                filter,
+                selection,
+                store,
+            } => {
+                let available = self.scope(state).pokemon_group(from, filter).len();
+                let picks = self.picks(state, &selection, available, Strictness::Exact);
+                self.ask(
+                    chooser,
+                    AskKind::Pokemon {
+                        from,
+                        filter,
+                        picks,
+                        picked: Vec::new(),
+                        store,
+                    },
+                );
+            }
+            Effect::MoveCards { cards, to } => {
+                let cards = self.scope(state).cards_to_move(cards);
+                for card in cards {
+                    if move_card(state, card, to)? {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::Draw { player, count } => {
+                let player = self.player(player);
+                let count = self.scope(state).eval(&count);
+                let hand = Location::new(player, Zone::Hand);
+                for _ in 0..count {
+                    // 山札が無くなったら、引けたぶんで終える（上級ガイド p.17）。
+                    if state.zones(player).deck().is_empty() {
+                        break;
+                    }
+                    state.move_deck_top(player, hand)?;
+                    self.mark_performed();
+                }
+            }
+            Effect::ShuffleDeck { player } => {
+                let player = self.player(player);
+                state.shuffle_deck(player);
+                self.mark_performed();
+            }
+            Effect::PlaceDamageCounters { target, count } => {
+                let counters = counters(self.scope(state).eval(&count));
+                for card in self.target_cards(state, target) {
+                    if state.put_damage_counters(card, counters)? != DamageCounters::default() {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::Heal { target, amount } => {
+                let counters = counters(self.scope(state).eval(&amount) / 10);
+                for card in self.target_cards(state, target) {
+                    if state.heal(card, counters)? != DamageCounters::default() {
+                        self.mark_performed();
+                    }
+                }
+            }
+            // どちらが効果を受けるかは、防ぐ効果の判定（#80）で使う。
+            Effect::Switch { player, with, .. } => {
+                let player = self.player(player);
+                if self.switch(state, player, with)? {
+                    self.mark_performed();
+                }
+            }
+            Effect::Custom(id) => self.tasks.push(Task::Custom {
+                id,
+                stage: CustomStage(0),
+            }),
+        }
+        Ok(())
+    }
+
+    /// 選択を待つ。
+    fn ask(&mut self, chooser: PlayerSpec, kind: AskKind) {
+        let chooser = self.player(chooser);
+        self.tasks.push(Task::Ask(Ask { chooser, kind }));
+    }
+
+    fn player(&self, spec: PlayerSpec) -> PlayerId {
+        match spec {
+            PlayerSpec::You => self.owner,
+            PlayerSpec::Opponent => self.owner.opponent(),
+        }
+    }
+
+    /// 対象の場のポケモンのいちばん上のカード。
+    fn target_cards(&self, state: &GameState, target: Target) -> Vec<CardIdx> {
+        self.scope(state)
+            .targets(target)
+            .into_iter()
+            .map(|pokemon| pokemon.card())
+            .collect()
+    }
+
+    fn flip_coins(&mut self, state: &mut GameState, flips: &Flips, store: Var) {
+        let (mut heads, mut tails) = (0_u32, 0_u32);
+        let source = state.card_view(self.origin.card());
+        let mut flip = |state: &mut GameState| {
+            let face = state.rng_mut().flip_coin();
+            if let Some(source) = source {
+                state.emit(Event::EffectCoinFlipped { source, face });
+            }
+            match face {
+                CoinFace::Heads => heads = heads.saturating_add(1),
+                CoinFace::Tails => tails = tails.saturating_add(1),
+            }
+            face
+        };
+        match flips {
+            Flips::Times(times) => {
+                let times = self.scope(state).eval(times);
+                for _ in 0..times {
+                    flip(state);
+                }
+            }
+            Flips::UntilTails => while flip(state) == CoinFace::Heads {},
+        }
+        if heads.saturating_add(tails) > 0 {
+            self.mark_performed();
+        }
+        self.vars.set(store, Value::Coins { heads, tails });
+    }
+
+    fn look_at_deck_top(
+        &mut self,
+        state: &mut GameState,
+        player: PlayerSpec,
+        count: &Expr,
+        store: Var,
+    ) -> Result<(), InternalError> {
+        let scope = self.scope(state);
+        let player = scope.player(player);
+        let count = usize::try_from(scope.eval(count)).unwrap_or(usize::MAX);
+        let looked: Vec<CardIdx> = state
+            .zones(player)
+            .deck()
+            .iter()
+            .rev()
+            .take(count)
+            .copied()
+            .collect();
+        for &card in &looked {
+            state.reveal(card, self.owner)?;
+        }
+        if !looked.is_empty() {
+            self.mark_performed();
+        }
+        self.vars.set(store, Value::Cards(looked));
+        Ok(())
+    }
+
+    fn choose_cards(
+        &mut self,
+        state: &mut GameState,
+        chooser: PlayerSpec,
+        from: CardSource,
+        filter: CardFilter,
+        selection: &Selection,
+        store: Var,
+    ) -> Result<(), InternalError> {
+        let chooser_id = self.player(chooser);
+        // 見えないカードから選ぶときは、選ぶ前に選ぶ側に見せる。
+        for card in self.unseen_cards(state, from, chooser_id) {
+            state.reveal(card, chooser_id)?;
+        }
+        let available = self.scope(state).source_cards(from, filter).len();
+        let strictness = if filter != CardFilter::Any && self.hidden_from_others(from, chooser_id) {
+            Strictness::MayChooseFewer
+        } else {
+            Strictness::Exact
+        };
+        let picks = self.picks(state, selection, available, strictness);
+        self.ask(
+            chooser,
+            AskKind::Cards {
+                from,
+                filter,
+                picks,
+                picked: Vec::new(),
+                store,
+                order: matches!(selection, Selection::All),
+            },
+        );
+        Ok(())
+    }
+
+    /// `from` のうち、選ぶ側 `chooser` がまだ知らないカード。山札と、相手の手札にある。
+    fn unseen_cards(&self, state: &GameState, from: CardSource, chooser: PlayerId) -> Vec<CardIdx> {
+        let CardSource::Zone { player, zone } = from else {
+            return Vec::new();
+        };
+        let player = self.player(player);
+        let zones = state.zones(player);
+        let cards = match zone {
+            CardZone::Deck => zones.deck(),
+            CardZone::Hand if player != chooser => zones.hand(),
+            CardZone::Hand | CardZone::Discard => &[],
+        };
+        cards
+            .iter()
+            .copied()
+            .filter(|&card| {
+                state
+                    .card(card)
+                    .is_some_and(|instance| !instance.is_known_by(chooser))
+            })
+            .collect()
+    }
+
+    /// `from` が、選ぶ側のほかには見えない領域か。山札（見たカードを含む）と、選ぶ側の手札
+    /// （上級ガイド p.16、68〜69）。
+    fn hidden_from_others(&self, from: CardSource, chooser: PlayerId) -> bool {
+        match from {
+            CardSource::Zone { player, zone } => {
+                let player = self.player(player);
+                match zone {
+                    CardZone::Deck => true,
+                    CardZone::Hand => player == chooser,
+                    CardZone::Discard => false,
+                }
+            }
+            CardSource::Looked(_) => true,
+            CardSource::Attached(_) => false,
+        }
+    }
+
+    /// 選ぶ数。対象が足りなければ、指定に一番近い数にする（上級ガイド p.17、40）。
+    fn picks(
+        &self,
+        state: &GameState,
+        selection: &Selection,
+        available: usize,
+        strictness: Strictness,
+    ) -> Picks {
+        let available = len_u8(available);
+        let count = |expr| u8::try_from(self.scope(state).eval(expr)).unwrap_or(u8::MAX);
+        let (min, max) = match selection {
+            Selection::Exactly(expr) => {
+                let max = count(expr).min(available);
+                match strictness {
+                    Strictness::Exact => (max, max),
+                    Strictness::MayChooseFewer => (0, max),
+                }
+            }
+            Selection::UpTo(expr) => (0, count(expr).min(available)),
+            Selection::AnyNumber => (0, available),
+            Selection::All => (available, available),
+        };
+        // min は max 以下に決めている。
+        Picks::new(min, max).unwrap_or(Picks::up_to(max))
+    }
+
+    /// `player` のバトルポケモンを、`with` の最初のポケモンと入れ替える。入れ替えたら `true`。
+    fn switch(
+        &self,
+        state: &mut GameState,
+        player: PlayerId,
+        with: Var,
+    ) -> Result<bool, ZoneError> {
+        let Some(&id) = self.vars.pokemon(with).first() else {
+            return Ok(false);
+        };
+        let zones = state.zones(player);
+        let Some(benched) = zones.bench().iter().find(|pokemon| pokemon.id() == id) else {
+            return Ok(false);
+        };
+        if zones.active().is_none() {
+            return Ok(false);
+        }
+        let card = benched.card();
+        state.switch_active(player, card)?;
+        Ok(true)
+    }
+
+    fn custom(
+        &mut self,
+        state: &GameState,
+        id: CustomId,
+        stage: CustomStage,
+    ) -> Result<(), InternalError> {
+        let function = state
+            .catalog()
+            .custom_effect(id)
+            .ok_or(InternalError::NoCustomEffect(id))?;
+        let step = function(
+            &CustomCtx::new(self.scope(state), self.origin.card()),
+            stage,
+        );
+        match step {
+            CustomStep::Done => {}
+            CustomStep::Run(effect) => self.tasks.push(Task::Run(effect)),
+            CustomStep::RunThen(effect, next) => {
+                self.tasks.push(Task::Custom { id, stage: next });
+                self.tasks.push(Task::Run(effect));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 指定より少なく選んでよいか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Strictness {
+    /// 指定の数（足りなければ、あるだけ）を選ぶ。
+    Exact,
+    /// ほかのプレイヤーが確かめられないので、少なくても 0 枚でもよい（上級ガイド p.16、68〜69）。
+    MayChooseFewer,
+}
+
+/// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる
+/// （docs/design-decisions.md 5 章）。付いているエネルギーは場のポケモンのものなので、まとめない。
+fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
+    match from {
+        CardSource::Zone { .. } | CardSource::Looked(_) => state.distinct_cards(cards, |_| true),
+        CardSource::Attached(_) => cards.to_vec(),
+    }
+}
+
+fn len_u8(len: usize) -> u8 {
+    u8::try_from(len).unwrap_or(u8::MAX)
+}
+
+fn counters(count: u32) -> DamageCounters {
+    DamageCounters(u16::try_from(count).unwrap_or(u16::MAX))
+}
+
+/// `card` を持ち主の `to` へ動かす。動かせないとき（もう `to` にある、ベンチに空きが無い、
+/// たねポケモンでないのにベンチに出す、進化前のカード）は何もせず `false` を返す。
+fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bool, ZoneError> {
+    let Some(owner) = state.card(card).map(|instance| instance.owner()) else {
+        return Err(ZoneError::UnknownCard(card));
+    };
+    let Some(place) = locate(state, card) else {
+        return Ok(false);
+    };
+    let zone = match to {
+        Destination::Hand => Zone::Hand,
+        Destination::Discard => Zone::Discard,
+        Destination::DeckTop | Destination::DeckBottom => Zone::Deck,
+        Destination::Bench => Zone::Bench,
+    };
+    let target = Location::new(owner, zone);
+    match place {
+        Place::Pile(from) => match to {
+            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top)?,
+            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom)?,
+            Destination::Hand | Destination::Discard => {
+                if from == target {
+                    return Ok(false);
+                }
+                state.move_card(card, from, target)?;
+            }
+            Destination::Bench => {
+                let basic = state
+                    .card(card)
+                    .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()));
+                if !basic || !state.zones(owner).has_room(Zone::Bench) {
+                    return Ok(false);
+                }
+                state.move_card(card, from, target)?;
+            }
+        },
+        Place::Pokemon(from) => match to {
+            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top)?,
+            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom)?,
+            Destination::Hand | Destination::Discard => state.move_card(card, from, target)?,
+            // 場のポケモンはもう場にいる。
+            Destination::Bench => return Ok(false),
+        },
+        Place::Attached => match to {
+            Destination::Discard => state.detach_energy(card, Pile::Discard)?,
+            Destination::Hand => state.detach_energy(card, Pile::Hand)?,
+            Destination::DeckTop => state.detach_energy(card, Pile::Deck(DeckEnd::Top))?,
+            Destination::DeckBottom => state.detach_energy(card, Pile::Deck(DeckEnd::Bottom))?,
+            Destination::Bench => return Ok(false),
+        },
+    }
+    Ok(true)
+}
+
+/// カードのある場所。
+enum Place {
+    /// 山札、手札、トラッシュ、サイド。
+    Pile(Location),
+    /// 場のポケモンのいちばん上のカード。
+    Pokemon(Location),
+    /// 場のポケモンに付いているエネルギー。
+    Attached,
+}
+
+/// `card` のある場所。場のポケモンの下に重なっている進化前のカードなら `None`。
+fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
+    PlayerId::ALL.into_iter().find_map(|player| {
+        let zones = state.zones(player);
+        for zone in [Zone::Deck, Zone::Hand, Zone::Discard, Zone::Prizes] {
+            if zones.contains(zone, card) {
+                return Some(Place::Pile(Location::new(player, zone)));
+            }
+        }
+        if let Some((zone, _)) = zones.find_pokemon(card) {
+            return Some(Place::Pokemon(Location::new(player, zone)));
+        }
+        zones.holder_of_energy(card).map(|_| Place::Attached)
+    })
+}

@@ -7,7 +7,9 @@ mod catalog;
 mod config;
 mod damage;
 mod decision;
+mod effect;
 mod event;
+mod history;
 mod ids;
 mod knockout;
 mod observe;
@@ -30,7 +32,12 @@ pub use config::GameConfig;
 pub use damage::DamageCounters;
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
-    InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
+    EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
+};
+pub use effect::{
+    CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
+    CustomStep, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup,
+    Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};

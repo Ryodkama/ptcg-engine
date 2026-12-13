@@ -67,6 +67,26 @@ impl Location {
     }
 }
 
+/// 山札の上か下か。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum DeckEnd {
+    /// 上。
+    Top,
+    /// 下。
+    Bottom,
+}
+
+/// 場のポケモンから外したカードを置く領域。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pile {
+    /// 手札。
+    Hand,
+    /// トラッシュ。
+    Discard,
+    /// 山札の上か下。
+    Deck(DeckEnd),
+}
+
 /// 場のポケモン 1 匹。いちばん上のカードと、そのポケモンに付いているカードをまとめて持つ。
 ///
 /// 場を離れるときは、付いているカードも一緒に動く。にげる・入れ替えではまとめて動き、
@@ -134,6 +154,13 @@ impl FieldPokemon {
 
     pub(crate) fn place_damage_counters(&mut self, counters: DamageCounters) {
         self.damage = self.damage.saturating_add(counters);
+    }
+
+    /// ダメカンを、多くても `counters` 個取り除き、取り除いた数を返す。
+    pub(crate) fn remove_damage_counters(&mut self, counters: DamageCounters) -> DamageCounters {
+        let removed = DamageCounters(self.damage.0.min(counters.0));
+        self.damage = DamageCounters(self.damage.0.saturating_sub(removed.0));
+        removed
     }
 
     /// 場に出した番か、進化した番。準備で置いたポケモンは `None`。
@@ -487,6 +514,28 @@ impl PlayerZones {
             Zone::Active | Zone::Bench => return false,
         }
         true
+    }
+
+    /// `zone` に `card` を置く。山札なら `end` の側に置き、ほかは [`PlayerZones::insert`] と同じ。
+    pub(crate) fn insert_at(&mut self, zone: Zone, card: CardIdx, end: DeckEnd) -> bool {
+        match zone {
+            Zone::Deck => {
+                self.insert_deck(card, end);
+                true
+            }
+            Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Active | Zone::Bench => {
+                self.insert(zone, card)
+            }
+        }
+    }
+
+    /// 山札の `end` の側に `card` を置く。
+    pub(crate) fn insert_deck(&mut self, card: CardIdx, end: DeckEnd) {
+        match end {
+            // 山札は末尾が上。
+            DeckEnd::Top => self.deck.push(card),
+            DeckEnd::Bottom => self.deck.insert(0, card),
+        }
     }
 
     /// 場の `zone` に `pokemon` を置く。場でないか空きが無ければ `false` を返し、何も変えない。

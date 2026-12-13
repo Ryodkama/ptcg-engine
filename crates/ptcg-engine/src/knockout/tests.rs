@@ -490,7 +490,8 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             | DecisionKind::MulliganExtraDraw { .. }
             | DecisionKind::RetreatEnergy { .. }
             | DecisionKind::NewActive { .. }
-            | DecisionKind::TakePrize { .. } => pending.choices()[0],
+            | DecisionKind::TakePrize { .. }
+            | DecisionKind::EffectChoice { .. } => pending.choices()[0],
         };
         game.apply(choice);
     }

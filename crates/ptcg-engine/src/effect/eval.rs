@@ -1,0 +1,298 @@
+//! 効果の木の式と条件を、今の盤面で求める。状態は変えない。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::CardKind;
+use crate::history::Happening;
+use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::state::GameState;
+use crate::zones::FieldPokemon;
+
+use super::tree::{
+    CardFilter, CardSource, CardZone, Cmp, Cond, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
+    Target, Var,
+};
+
+/// 変数に入れた値。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Value {
+    /// カード。並びは見た順か選んだ順。
+    Cards(Vec<CardIdx>),
+    /// 場のポケモン。並びは選んだ順。
+    Pokemon(Vec<PokemonId>),
+    /// コインの結果。
+    Coins {
+        /// オモテの数。
+        heads: u32,
+        /// ウラの数。
+        tails: u32,
+    },
+}
+
+/// 1 つの効果の解決の中の変数。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Vars(BTreeMap<Var, Value>);
+
+impl Vars {
+    pub(crate) fn set(&mut self, var: Var, value: Value) {
+        self.0.insert(var, value);
+    }
+
+    /// 変数に入れたカード。カードでないか、入れていなければ空。
+    pub(crate) fn cards(&self, var: Var) -> &[CardIdx] {
+        match self.0.get(&var) {
+            Some(Value::Cards(cards)) => cards,
+            Some(Value::Pokemon(_) | Value::Coins { .. }) | None => &[],
+        }
+    }
+
+    /// 変数に入れたポケモン。ポケモンでないか、入れていなければ空。
+    pub(crate) fn pokemon(&self, var: Var) -> &[PokemonId] {
+        match self.0.get(&var) {
+            Some(Value::Pokemon(pokemon)) => pokemon,
+            Some(Value::Cards(_) | Value::Coins { .. }) | None => &[],
+        }
+    }
+
+    /// 変数に入れたコインのオモテとウラの数。コインでないか、入れていなければ 0。
+    pub(crate) fn coins(&self, var: Var) -> (u32, u32) {
+        match self.0.get(&var) {
+            Some(&Value::Coins { heads, tails }) => (heads, tails),
+            Some(Value::Cards(_) | Value::Pokemon(_)) | None => (0, 0),
+        }
+    }
+
+    /// 変数に入れたものの数。
+    fn count(&self, var: Var) -> u32 {
+        let len = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+        match self.0.get(&var) {
+            Some(Value::Cards(cards)) => len(cards.len()),
+            Some(Value::Pokemon(pokemon)) => len(pokemon.len()),
+            Some(&Value::Coins { heads, tails }) => heads.saturating_add(tails),
+            None => 0,
+        }
+    }
+}
+
+/// 式と条件を求めるときの文脈。効果を使ったプレイヤーと出どころのポケモン、変数。
+#[derive(Clone, Copy)]
+pub(crate) struct Scope<'a> {
+    pub(crate) state: &'a GameState,
+    pub(crate) owner: PlayerId,
+    pub(crate) pokemon: Option<PokemonId>,
+    pub(crate) vars: &'a Vars,
+}
+
+impl<'a> Scope<'a> {
+    pub(crate) fn player(&self, spec: PlayerSpec) -> PlayerId {
+        match spec {
+            PlayerSpec::You => self.owner,
+            PlayerSpec::Opponent => self.owner.opponent(),
+        }
+    }
+
+    /// 対象の場のポケモン。今は場にいないものは除く。
+    pub(crate) fn targets(&self, target: Target) -> Vec<&'a FieldPokemon> {
+        let state = self.state;
+        match target {
+            Target::This => self
+                .pokemon
+                .and_then(|id| field_pokemon(state, id))
+                .into_iter()
+                .collect(),
+            Target::Active(player) => state
+                .zones(self.player(player))
+                .active()
+                .into_iter()
+                .collect(),
+            Target::Bench(player) => state.zones(self.player(player)).bench().iter().collect(),
+            Target::Chosen(var) => self
+                .vars
+                .pokemon(var)
+                .iter()
+                .filter_map(|&id| field_pokemon(state, id))
+                .collect(),
+        }
+    }
+
+    /// 選ぶ元の場のポケモンのうち、`filter` を満たすもの。バトル場、ベンチの順。
+    pub(crate) fn pokemon_group(
+        &self,
+        group: PokemonGroup,
+        filter: PokemonFilter,
+    ) -> Vec<&'a FieldPokemon> {
+        let zones = |spec| self.state.zones(self.player(spec));
+        let pokemon: Vec<&FieldPokemon> = match group {
+            PokemonGroup::Active(player) => zones(player).active().into_iter().collect(),
+            PokemonGroup::Bench(player) => zones(player).bench().iter().collect(),
+            PokemonGroup::Field(player) => zones(player).field().collect(),
+        };
+        pokemon
+            .into_iter()
+            .filter(|pokemon| match filter {
+                PokemonFilter::Any => true,
+                PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
+            })
+            .collect()
+    }
+
+    /// 選ぶ元のカードのうち、`filter` を満たすもの。同じカードもまとめない。
+    pub(crate) fn source_cards(&self, from: CardSource, filter: CardFilter) -> Vec<CardIdx> {
+        let state = self.state;
+        let cards: Vec<CardIdx> = match from {
+            CardSource::Zone { player, zone } => {
+                let zones = state.zones(self.player(player));
+                match zone {
+                    // 山札は上から順にする。
+                    CardZone::Deck => zones.deck().iter().rev().copied().collect(),
+                    CardZone::Hand => zones.hand().to_vec(),
+                    CardZone::Discard => zones.discard().to_vec(),
+                }
+            }
+            CardSource::Looked(var) => self
+                .vars
+                .cards(var)
+                .iter()
+                .copied()
+                .filter(|&card| in_deck(state, card))
+                .collect(),
+            CardSource::Attached(target) => self
+                .targets(target)
+                .into_iter()
+                .flat_map(|pokemon| pokemon.energies().iter().copied())
+                .collect(),
+        };
+        cards
+            .into_iter()
+            .filter(|&card| matches_filter(state, card, filter))
+            .collect()
+    }
+
+    /// 変数に入れた、動かすカード。ポケモンを入れていれば、場にいるもののいちばん上のカード。
+    pub(crate) fn cards_to_move(&self, var: Var) -> Vec<CardIdx> {
+        let cards = self.vars.cards(var);
+        if !cards.is_empty() {
+            return cards.to_vec();
+        }
+        self.targets(Target::Chosen(var))
+            .into_iter()
+            .map(FieldPokemon::card)
+            .collect()
+    }
+
+    pub(crate) fn eval(&self, expr: &Expr) -> u32 {
+        let total = |values: Vec<u32>| values.into_iter().fold(0_u32, u32::saturating_add);
+        let len = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+        match expr {
+            &Expr::Const(value) => u32::from(value),
+            &Expr::Heads(var) => self.vars.coins(var).0,
+            &Expr::Tails(var) => self.vars.coins(var).1,
+            &Expr::Count(var) => self.vars.count(var),
+            &Expr::CardsIn { player, zone } => {
+                let zones = self.state.zones(self.player(player));
+                len(match zone {
+                    CardZone::Deck => zones.deck().len(),
+                    CardZone::Hand => zones.hand().len(),
+                    CardZone::Discard => zones.discard().len(),
+                })
+            }
+            &Expr::PokemonCount(target) => len(self.targets(target).len()),
+            &Expr::BenchRoom(player) => {
+                u32::from(self.state.zones(self.player(player)).bench_room())
+            }
+            &Expr::DamageCounters(target) => total(
+                self.targets(target)
+                    .iter()
+                    .map(|pokemon| u32::from(pokemon.damage_counters().0))
+                    .collect(),
+            ),
+            &Expr::Energies(target) => total(
+                self.targets(target)
+                    .iter()
+                    .map(|pokemon| len(pokemon.energies().len()))
+                    .collect(),
+            ),
+            Expr::Add(a, b) => self.eval(a).saturating_add(self.eval(b)),
+            Expr::Sub(a, b) => self.eval(a).saturating_sub(self.eval(b)),
+            Expr::Mul(a, b) => self.eval(a).saturating_mul(self.eval(b)),
+            Expr::Min(a, b) => self.eval(a).min(self.eval(b)),
+        }
+    }
+
+    pub(crate) fn holds(&self, cond: &Cond) -> bool {
+        let turn = self.state.turn();
+        let history = self.state.history();
+        let any_happened = |target: Target, happening| {
+            self.targets(target)
+                .iter()
+                .any(|pokemon| history.happened(turn, pokemon.id(), happening))
+        };
+        match cond {
+            Cond::And(conds) => conds.iter().all(|cond| self.holds(cond)),
+            Cond::Or(conds) => conds.iter().any(|cond| self.holds(cond)),
+            Cond::Not(cond) => !self.holds(cond),
+            Cond::Compare(a, cmp, b) => {
+                let (a, b) = (self.eval(a), self.eval(b));
+                match cmp {
+                    Cmp::Eq => a == b,
+                    Cmp::Ne => a != b,
+                    Cmp::Lt => a < b,
+                    Cmp::Le => a <= b,
+                    Cmp::Gt => a > b,
+                    Cmp::Ge => a >= b,
+                }
+            }
+            &Cond::KnockedOutLastTurn(player) => {
+                history.knocked_out_last_turn(turn, self.player(player))
+            }
+            // 進化した番は場のポケモンが持つ。下にカードが重なっていて、それが今の番なら、
+            // この番に進化した。
+            &Cond::Evolved(target) => self.targets(target).iter().any(|pokemon| {
+                !pokemon.evolved_from().is_empty()
+                    && turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
+            }),
+            &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
+            &Cond::Healed(target) => any_happened(target, Happening::Healed),
+        }
+    }
+}
+
+/// 番号が `id` の場のポケモン。
+pub(crate) fn field_pokemon(state: &GameState, id: PokemonId) -> Option<&FieldPokemon> {
+    PlayerId::ALL.into_iter().find_map(|player| {
+        state
+            .zones(player)
+            .field()
+            .find(|pokemon| pokemon.id() == id)
+    })
+}
+
+/// `card` が持ち主の山札にあるか。
+fn in_deck(state: &GameState, card: CardIdx) -> bool {
+    state
+        .card(card)
+        .is_some_and(|instance| state.zones(instance.owner()).deck().contains(&card))
+}
+
+/// `card` が `filter` を満たすか。
+pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: CardFilter) -> bool {
+    let Some(kind) = state
+        .card(card)
+        .and_then(|instance| state.catalog().kind(instance.id()))
+    else {
+        return false;
+    };
+    match filter {
+        CardFilter::Any => true,
+        CardFilter::Pokemon => kind.is_pokemon(),
+        CardFilter::BasicPokemon => kind.is_basic_pokemon(),
+        CardFilter::BasicEnergy => kind.is_basic_energy(),
+        CardFilter::BasicEnergyOf(wanted) => match kind {
+            CardKind::BasicEnergy { energy_type } => energy_type == wanted,
+            CardKind::Pokemon { .. } => false,
+        },
+    }
+}

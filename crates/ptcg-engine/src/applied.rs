@@ -119,7 +119,8 @@ pub(crate) enum Origin {
 }
 
 impl Origin {
-    fn card(self) -> CardIdx {
+    /// 効果を持つカード。
+    pub(crate) fn card(self) -> CardIdx {
         match self {
             Origin::Attack(card)
             | Origin::Ability(card)
@@ -241,7 +242,7 @@ impl GameState {
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の番号。
-    fn pokemon_id(&self, pokemon: CardIdx) -> Option<PokemonId> {
+    pub(crate) fn pokemon_id(&self, pokemon: CardIdx) -> Option<PokemonId> {
         let location = self.find_pokemon(pokemon)?;
         let (_, field) = self.zones(location.player).find_pokemon(pokemon)?;
         Some(field.id())

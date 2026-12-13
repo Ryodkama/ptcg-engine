@@ -144,7 +144,10 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         | Choice::Count(_)
         | Choice::Card(_)
         | Choice::PrizeSlot(_)
-        | Choice::Done => return Err(unexpected),
+        | Choice::Done
+        | Choice::Yes
+        | Choice::No
+        | Choice::Option(_) => return Err(unexpected),
     }
     state.push_frame(Frame::Turn(TurnFrame::Main));
     Ok(())

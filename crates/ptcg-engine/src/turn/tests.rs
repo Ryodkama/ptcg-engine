@@ -76,7 +76,8 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             | DecisionKind::SetupActive
             | DecisionKind::RetreatEnergy { .. }
             | DecisionKind::NewActive { .. }
-            | DecisionKind::TakePrize { .. } => choices[0],
+            | DecisionKind::TakePrize { .. }
+            | DecisionKind::EffectChoice { .. } => choices[0],
         };
         state.apply(choice).unwrap();
     }

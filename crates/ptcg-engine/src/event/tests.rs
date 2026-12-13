@@ -128,7 +128,8 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::NewActive { .. }
-        | DecisionKind::TakePrize { .. } => pending.choices()[0],
+        | DecisionKind::TakePrize { .. }
+        | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }
 }
 

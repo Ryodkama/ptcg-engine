@@ -7,6 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::effect::CustomId;
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
 use crate::state::ZoneError;
 
@@ -264,6 +265,31 @@ pub enum DecisionKind {
         /// とる枚数。
         count: u8,
     },
+    /// 効果の中の判断。
+    EffectChoice {
+        /// 効果の出どころのカード（ワザを使うポケモン、使ったトレーナーズなど）。
+        source: CardIdx,
+        /// 何を選ぶか。
+        prompt: EffectPrompt,
+    },
+}
+
+/// 効果の中で何を選ぶか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EffectPrompt {
+    /// カードを 1 枚ずつ選ぶ。[`Choice::Card`] で答える。
+    Cards,
+    /// 場のポケモンを 1 匹ずつ選ぶ。いちばん上のカードの [`Choice::Card`] で答える。
+    Pokemon,
+    /// カードを置く順番を、1 枚ずつ選ぶ。先に選んだものから置く。
+    Order,
+    /// 「のぞむなら」の部分を行うか。[`Choice::Yes`] か [`Choice::No`] で答える。
+    YesNo,
+    /// 効果の中から 1 つを選ぶ。[`Choice::Option`] で答える。
+    Option {
+        /// 選べる効果の数。
+        count: u8,
+    },
 }
 
 /// 新しいバトルポケモンを出す理由。
@@ -318,6 +344,12 @@ pub enum Choice {
     EndTurn,
     /// 1 つずつ選ぶ判断を終える。
     Done,
+    /// 「のぞむなら」の部分を行う。
+    Yes,
+    /// 「のぞむなら」の部分を行わない。
+    No,
+    /// 効果の中から選ぶ 1 つ。並び順（0 から）。
+    Option(u8),
 }
 
 /// 不正な選択。どちらのときも、状態は変わらない。
@@ -456,6 +488,8 @@ pub enum InternalError {
     NoPokemonStats(CardId),
     /// ワザを使うポケモンに、この並び順のワザが無かった。
     NoAttack(AttackIndex),
+    /// カードの定義に、効果の木が指すカード固有の処理が無かった。
+    NoCustomEffect(CustomId),
 }
 
 impl From<ZoneError> for InternalError {
