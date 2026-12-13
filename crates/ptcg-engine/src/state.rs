@@ -582,11 +582,17 @@ impl GameState {
             .zones_mut(location.player)
             .pokemon_mut(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let before = target.damage_counters();
         target.place_damage_counters(counters);
-        if counters != DamageCounters::default()
+        // 上限で止まったときは、実際に増えた数を出す。
+        let placed = DamageCounters(target.damage_counters().0.saturating_sub(before.0));
+        if placed != DamageCounters::default()
             && let Some(pokemon) = self.card_view(pokemon)
         {
-            self.emit(Event::Damaged { pokemon, counters });
+            self.emit(Event::Damaged {
+                pokemon,
+                counters: placed,
+            });
         }
         Ok(())
     }

@@ -847,3 +847,29 @@ fn apply_many_keeps_earlier_events_and_adds_its_own() {
     assert!(state.apply_many(&[Choice::Done]).is_err());
     assert!(state.take_events().is_empty());
 }
+
+#[test]
+fn damage_up_to_the_limit_reports_the_counters_actually_placed() {
+    let Board {
+        mut state, active1, ..
+    } = board(2);
+    state
+        .place_damage_counters(active1, DamageCounters(1))
+        .unwrap();
+    state
+        .place_damage_counters(active1, DamageCounters(u16::MAX))
+        .unwrap();
+    assert_eq!(
+        state.take_events().events().collect::<Vec<_>>(),
+        [
+            Event::Damaged {
+                pokemon: view(&state, active1),
+                counters: DamageCounters(1),
+            },
+            Event::Damaged {
+                pokemon: view(&state, active1),
+                counters: DamageCounters(u16::MAX - 1),
+            },
+        ]
+    );
+}
