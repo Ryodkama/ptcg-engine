@@ -6,6 +6,8 @@
 //! 最初のシードを OS の乱数などから作るのは、このモジュールの外の役目。
 
 use core::num::NonZeroU64;
+#[cfg(any(test, feature = "testing"))]
+use std::collections::VecDeque;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
@@ -17,12 +19,35 @@ use serde::{Deserialize, Serialize};
 /// serde で保存・復元でき、復元したあとも保存した時点の続きの列を出す。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct GameRng(ChaCha8Rng);
+pub struct GameRng {
+    rng: ChaCha8Rng,
+    /// テストが与えたコインの結果。投げるたびに先頭から使う。保存しない。
+    #[cfg(any(test, feature = "testing"))]
+    #[serde(skip)]
+    forced_coins: VecDeque<CoinFace>,
+}
 
 impl GameRng {
     /// 32 バイトのシードから作る。同じシードからは、どの環境でも同じ列になる。
     pub fn from_seed(seed: [u8; 32]) -> Self {
-        Self(ChaCha8Rng::from_seed(seed))
+        Self {
+            rng: ChaCha8Rng::from_seed(seed),
+            #[cfg(any(test, feature = "testing"))]
+            forced_coins: VecDeque::new(),
+        }
+    }
+
+    /// 次に投げるコインの結果を、`faces` の順に決めておく。使い切ったら、また乱数で投げる。
+    /// 与えた結果を使う間は乱数を進めないので、山札を切る並びは与えないときと変わらない。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn force_coins(&mut self, faces: impl IntoIterator<Item = CoinFace>) {
+        self.forced_coins.extend(faces);
+    }
+
+    /// [`GameRng::force_coins`] で与えて、まだ使っていない結果の数。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn forced_coins_left(&self) -> usize {
+        self.forced_coins.len()
     }
 
     /// 並びを一様に切り混ぜる（山札を切る、など）。空や 1 要素のときは何もしない。
@@ -37,7 +62,11 @@ impl GameRng {
 
     /// コインを 1 回投げる。表と裏は同じ確率で出る。
     pub fn flip_coin(&mut self) -> CoinFace {
-        if self.0.next_u32() & 1 == 0 {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(face) = self.forced_coins.pop_front() {
+            return face;
+        }
+        if self.rng.next_u32() & 1 == 0 {
             CoinFace::Heads
         } else {
             CoinFace::Tails
@@ -68,7 +97,7 @@ impl GameRng {
         // (2^64 - bound) % bound は 2^64 % bound と等しい。
         let threshold = bound.get().wrapping_neg() % bound;
         loop {
-            let value = self.0.next_u64();
+            let value = self.rng.next_u64();
             if value >= threshold {
                 return value % bound;
             }
@@ -159,6 +188,28 @@ mod tests {
         // 元を進めても、複製の列は変わらない。
         coins(&mut original, 5);
         assert_eq!(shuffled(&mut copy, 60), from_original);
+    }
+
+    #[test]
+    fn forced_coins_come_first_without_using_the_rng() {
+        use CoinFace::{Heads, Tails};
+        let mut forced = GameRng::from_seed(seed(8));
+        let mut plain = forced.clone();
+        forced.force_coins([Heads, Heads, Tails]);
+        assert_eq!(forced.forced_coins_left(), 3);
+        assert_eq!(coins(&mut forced, 3), [Heads, Heads, Tails]);
+        // 使い切ったあとは、与えなかったときと同じ列にもどる。
+        assert_eq!(forced, plain);
+        assert_eq!(coins(&mut forced, 16), coins(&mut plain, 16));
+    }
+
+    #[test]
+    fn forced_coins_are_not_saved() {
+        let mut rng = GameRng::from_seed(seed(10));
+        rng.force_coins([CoinFace::Heads]);
+        let saved = serde_json::to_string(&rng).unwrap();
+        let restored: GameRng = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored, GameRng::from_seed(seed(10)));
     }
 
     #[test]

@@ -1,24 +1,22 @@
 //! きぜつの処理のテスト。根拠は上級ガイド p.12「D きぜつ」と p.13 の勝ち負けの表。
 //! カードは架空のもの。
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::*;
-use crate::catalog::{
-    Attack, CardCatalog, CardKind, Damage, EnergyType, Hp, PokemonStats, PrizeCount, RetreatCost,
-    Stage,
-};
+use crate::catalog::{CardCatalog, EnergyType, Stage};
 use crate::config::GameConfig;
-use crate::damage::DamageCounters;
 use crate::decision::{NewActiveReason, StepResult};
 use crate::event::Event;
-use crate::ids::{AttackIndex, CardId, DefId, NameId};
+use crate::ids::{AttackIndex, CardId};
 use crate::setup::SetupReport;
 use crate::state::InvariantViolation;
+use crate::testing::{
+    Game, OPPONENT, PokemonSpec, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon,
+};
 
-const P0: PlayerId = PlayerId::P0;
-const P1: PlayerId = PlayerId::P1;
+const P0: PlayerId = YOU;
+const P1: PlayerId = OPPONENT;
 
 /// HP 200 のたねポケモン。ワザは【炎】60 の 1 つだけ。
 const ATTACKER: CardId = CardId(101);
@@ -36,199 +34,50 @@ const FILLER: CardId = CardId(106);
 const EVOLVED: CardId = CardId(107);
 const FIRE_ENERGY: CardId = CardId(201);
 
-struct Def {
-    stage: Stage,
-    hp: u16,
-    prizes: u8,
-    attacks: Vec<Attack>,
-}
-
-struct TestCards {
-    pokemon: BTreeMap<CardId, Def>,
-}
-
-impl CardCatalog for TestCards {
-    fn kind(&self, id: CardId) -> Option<CardKind> {
-        if id == FIRE_ENERGY {
-            return Some(CardKind::BasicEnergy {
-                energy_type: EnergyType::Fire,
-            });
-        }
-        let def = self.pokemon.get(&id)?;
-        Some(CardKind::Pokemon {
-            stage: def.stage,
-            retreat: RetreatCost(1),
-        })
-    }
-
-    // 架空のカードは、どれも名前が違う。
-    fn name_id(&self, id: CardId) -> Option<NameId> {
-        self.kind(id).map(|_| NameId(id.0))
-    }
-
-    fn def_id(&self, id: CardId) -> Option<DefId> {
-        self.kind(id).map(|_| DefId(id.0))
-    }
-
-    fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
-        let def = self.pokemon.get(&id)?;
-        Some(PokemonStats {
-            hp: Hp(def.hp),
-            pokemon_type: EnergyType::Fire,
-            weakness: None,
-            resistance: None,
-            attacks: &def.attacks,
-            prizes: PrizeCount(def.prizes),
-        })
-    }
-
-    fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
-        (evolution, base) == (EVOLVED, PLAIN)
-    }
-}
-
 fn cards() -> Arc<dyn CardCatalog> {
-    let basic = |hp, prizes| Def {
-        stage: Stage::Basic,
-        hp,
-        prizes,
-        attacks: vec![Attack {
-            name: "ひのこ".to_owned(),
-            cost: vec![EnergyType::Fire],
-            damage: Some(Damage {
-                base: 60,
-                mark: None,
-            }),
-        }],
-    };
-    Arc::new(TestCards {
-        pokemon: BTreeMap::from([
-            (ATTACKER, basic(200, 1)),
-            (PLAIN, basic(60, 1)),
-            (EX, basic(60, 2)),
-            (MEGA_EX, basic(60, 3)),
-            (BENCHED, basic(60, 1)),
-            (
-                FILLER,
-                Def {
-                    stage: Stage::Stage1,
-                    ..basic(60, 1)
-                },
-            ),
-            (
-                EVOLVED,
-                Def {
-                    stage: Stage::Stage1,
-                    ..basic(40, 1)
-                },
-            ),
-        ]),
-    })
+    let basic = |hp| TestPokemon::basic(EnergyType::Fire, hp).attack(&[EnergyType::Fire], 60);
+    TestCatalog::new()
+        .add_pokemon(ATTACKER, basic(200))
+        .add_pokemon(PLAIN, basic(60))
+        .add_pokemon(EX, basic(60).prizes(2))
+        .add_pokemon(MEGA_EX, basic(60).prizes(3))
+        .add_pokemon(BENCHED, basic(60))
+        .add_pokemon(FILLER, basic(60).stage(Stage::Stage1))
+        .add_pokemon(EVOLVED, basic(40).evolves_from(Stage::Stage1, PLAIN))
+        .add_energy(FIRE_ENERGY, EnergyType::Fire)
+        .build()
 }
 
-/// 場の様子。両者のバトルポケモンには、炎のエネルギーが 1 つ付いている。
-/// 先攻はプレイヤー 1 で、プレイヤー 0 の最初の番（番の数 2）から始める。
-struct Board {
-    /// プレイヤー 0 のバトルポケモン。
-    active0: CardId,
-    /// プレイヤー 0 の手札に加えておくカード。
-    hand0: Vec<CardId>,
-    /// プレイヤー 0 のベンチ。
-    bench0: Vec<CardId>,
-    /// プレイヤー 1 のバトルポケモン。
-    defender: CardId,
-    /// プレイヤー 1 のベンチ。
-    bench1: Vec<CardId>,
-    /// 両者のサイドの枚数。
-    prizes: [usize; 2],
+/// 炎のエネルギーが 1 つ付いた `id` のポケモン。
+fn armed(id: CardId) -> PokemonSpec {
+    pokemon(id).energies([FIRE_ENERGY])
 }
 
-impl Default for Board {
-    fn default() -> Self {
-        Self {
-            active0: ATTACKER,
-            hand0: Vec::new(),
-            bench0: Vec::new(),
-            defender: PLAIN,
-            bench1: vec![BENCHED],
-            prizes: [6, 6],
-        }
-    }
+/// バトルポケモンが `active` で、サイドが `prizes` 枚の盤面。山札は 10 枚。
+fn side(active: CardId, prizes: usize) -> Side {
+    Side::new()
+        .active(armed(active))
+        .deck([FILLER; 10])
+        .prizes(vec![FILLER; prizes])
 }
 
-fn take(state: &mut GameState, player: PlayerId, id: CardId, to: Location) -> CardIdx {
-    let card = *state
-        .zones(player)
-        .deck()
-        .iter()
-        .rev()
-        .find(|&&card| state.card(card).unwrap().id() == id)
-        .unwrap();
-    state
-        .move_card(card, Location::new(player, Zone::Deck), to)
-        .unwrap();
-    card
+/// プレイヤー 0 の後攻の最初の番（番の数 2）の行動を待つところから始める。
+fn game(you: Side, opponent: Side) -> Game {
+    scenario(you, opponent).build()
 }
 
-fn start(board: Board) -> GameState {
-    let loc = Location::new;
-    // タイブレークで準備をやり直せるよう、手札とサイドを置ける枚数にする。
-    let mut decks = [vec![FILLER; 12], vec![FILLER; 12]];
-    decks[0].extend([board.active0, FIRE_ENERGY]);
-    decks[0].extend(&board.bench0);
-    decks[0].extend(&board.hand0);
-    decks[1].extend([board.defender, FIRE_ENERGY]);
-    decks[1].extend(&board.bench1);
-    let mut state = GameState::with_decks(cards(), decks, [0; 32]).unwrap();
-    for (player, active, bench) in [
-        (P0, board.active0, &board.bench0),
-        (P1, board.defender, &board.bench1),
-    ] {
-        let active = take(&mut state, player, active, loc(player, Zone::Active));
-        let energy = take(&mut state, player, FIRE_ENERGY, loc(player, Zone::Hand));
-        state
-            .attach_energy(energy, loc(player, Zone::Hand), active)
-            .unwrap();
-        for &id in bench {
-            take(&mut state, player, id, loc(player, Zone::Bench));
-        }
-    }
-    for &id in &board.hand0 {
-        take(&mut state, P0, id, loc(P0, Zone::Hand));
-    }
-    for (player, count) in PlayerId::ALL.into_iter().zip(board.prizes) {
-        for _ in 0..count {
-            state
-                .move_deck_top(player, loc(player, Zone::Prizes))
-                .unwrap();
-        }
-    }
-    state.start_first_turn(P1);
-    assert_eq!(decision(&mut state).player(), P1);
-    state.apply(Choice::EndTurn).unwrap();
-    assert_eq!(decision(&mut state).kind(), DecisionKind::MainAction);
-    assert_eq!(state.check_invariants(), Ok(()));
-    state
+fn scenario(you: Side, opponent: Side) -> Scenario {
+    Scenario::new(cards()).you(you).opponent(opponent)
 }
 
-fn decision(state: &mut GameState) -> PendingDecision {
-    match state.step() {
-        StepResult::Decision(decision) => decision,
-        other @ (StepResult::Chance(_) | StepResult::Finished(_)) => {
-            panic!("判断待ちではない：{other:?}")
-        }
-    }
+/// [`ATTACKER`] で、ベンチのある [`PLAIN`] にワザを使う場面。
+fn default_game() -> Game {
+    game(side(ATTACKER, 6), side(PLAIN, 6).bench(BENCHED))
 }
 
 const ATTACK: Choice = Choice::Attack {
     attack: AttackIndex(0),
 };
-
-/// 今の判断の、答えるプレイヤーと種類。
-fn waiting(state: &mut GameState) -> (PlayerId, DecisionKind) {
-    let pending = decision(state);
-    (pending.player(), pending.kind())
-}
 
 const fn take_prize(count: u8) -> DecisionKind {
     DecisionKind::TakePrize { count }
@@ -238,53 +87,40 @@ const NEW_ACTIVE: DecisionKind = DecisionKind::NewActive {
     reason: NewActiveReason::KnockedOut,
 };
 
-/// 判断を受けてから、`slot` の位置のサイドをとる。
-fn pick(state: &mut GameState, slot: u8) {
-    decision(state);
-    state.apply(Choice::PrizeSlot(slot)).unwrap();
-}
-
 /// 場のポケモンに、残り HP がなくなるだけのダメカンをのせる。
 /// M1 のワザは相手のバトルポケモンにしかダメージを与えないので、M2 の効果（自分にもダメカンを
 /// のせるワザ、ベンチへのダメージ）で起きる場面を、先にのせて作る。
-fn knock_out_in_advance(state: &mut GameState, pokemon: CardIdx) {
-    state
-        .place_damage_counters(pokemon, DamageCounters(20))
-        .unwrap();
-}
-
-fn ids(state: &GameState, cards: &[CardIdx]) -> Vec<CardId> {
-    cards.iter().map(|&c| state.card(c).unwrap().id()).collect()
+fn knock_out_in_advance(game: &mut Game, pokemon: CardIdx) {
+    game.decision();
+    game.place_damage_counters(pokemon, 20);
 }
 
 #[test]
 fn a_knocked_out_pokemon_is_discarded_with_its_cards_and_the_opponent_takes_a_prize() {
     // p.12 の 2.〜3.：ついているカードと共にトラッシュし、相手はサイドを 1 枚とる。
-    let mut state = start(Board::default());
-    state.apply(ATTACK).unwrap();
-    assert_eq!(waiting(&mut state), (P0, take_prize(1)));
-    assert_eq!(ids(&state, state.zones(P1).discard()), [PLAIN, FIRE_ENERGY]);
-    assert!(state.zones(P1).active().is_none());
+    let mut game = default_game();
+    game.apply(ATTACK);
+    assert_eq!(game.waiting(), (P0, take_prize(1)));
+    assert_eq!(game.ids(P1, Zone::Discard), [PLAIN, FIRE_ENERGY]);
+    assert!(game.state().zones(P1).active().is_none());
     // サイドは位置で選び、位置はまとめない。
     let choices: Vec<Choice> = (0..6).map(Choice::PrizeSlot).collect();
-    assert_eq!(decision(&mut state).choices(), choices.as_slice());
+    assert_eq!(game.decision().choices(), choices.as_slice());
 
-    let prize = state.zones(P0).prizes()[2];
-    let hand = state.zones(P0).hand().len();
-    pick(&mut state, 2);
-    assert_eq!(state.zones(P0).prizes().len(), 5);
-    assert_eq!(state.zones(P0).hand().len(), hand + 1);
-    assert_eq!(state.zones(P0).hand().last(), Some(&prize));
+    let prize = game.state().zones(P0).prizes()[2];
+    game.take_prize(2);
+    assert_eq!(game.state().zones(P0).prizes().len(), 5);
+    assert_eq!(game.state().zones(P0).hand(), [prize]);
 
     // サイドをとり、勝敗が決まらなければ、きぜつした側が次のバトルポケモンを出す。
-    assert_eq!(waiting(&mut state), (P1, NEW_ACTIVE));
-    let bench = state.zones(P1).bench()[0].card();
-    state.apply(Choice::Card(bench)).unwrap();
-    assert_eq!(state.zones(P1).active().unwrap().card(), bench);
+    assert_eq!(game.waiting(), (P1, NEW_ACTIVE));
+    let bench = game.bench(P1, 0).card();
+    game.choose(bench);
+    assert_eq!(game.active(P1).card(), bench);
     // そのあと番が終わり、相手の番になる。
-    assert_eq!(waiting(&mut state), (P1, DecisionKind::MainAction));
-    assert_eq!(state.turn().unwrap().number(), 3);
-    assert_eq!(state.check_invariants(), Ok(()));
+    assert_eq!(game.waiting(), (P1, DecisionKind::MainAction));
+    assert_eq!(game.state().turn().unwrap().number(), 3);
+    assert_eq!(game.state().check_invariants(), Ok(()));
 }
 
 #[test]
@@ -292,20 +128,20 @@ fn ex_gives_two_prizes_and_mega_ex_three_taken_one_by_one() {
     // docs/analysis/04-rules.md：ex は 2 枚、メガシンカ ex は 3 枚。1 枚ずつ選ぶ
     // （docs/design-decisions.md 3 章）。
     for (defender, count) in [(EX, 2), (MEGA_EX, 3)] {
-        let mut state = start(Board {
-            defender,
-            ..Board::default()
-        });
-        state.apply(ATTACK).unwrap();
+        let mut game = game(side(ATTACKER, 6), side(defender, 6).bench(BENCHED));
+        game.apply(ATTACK);
         for picked in 0..count {
-            let pending = decision(&mut state);
+            let pending = game.decision();
             assert_eq!(pending.kind(), take_prize(count));
             assert_eq!(pending.picks().picked(), picked);
             assert!(!pending.offers(Choice::Done));
-            pick(&mut state, 0);
+            game.take_prize(0);
         }
-        assert_eq!(state.zones(P0).prizes().len(), usize::from(6 - count));
-        assert_eq!(waiting(&mut state), (P1, NEW_ACTIVE));
+        assert_eq!(
+            game.state().zones(P0).prizes().len(),
+            usize::from(6 - count)
+        );
+        assert_eq!(game.waiting(), (P1, NEW_ACTIVE));
     }
 }
 
@@ -313,61 +149,48 @@ fn ex_gives_two_prizes_and_mega_ex_three_taken_one_by_one() {
 fn only_the_remaining_prizes_are_taken_and_taking_the_last_one_wins() {
     // サイドの残りより多くはとれない。最後のサイドをとったら、次のバトルポケモンを出す前に勝つ
     // （p.13、docs/design-effects.md 7.2）。
-    let mut state = start(Board {
-        defender: MEGA_EX,
-        prizes: [1, 6],
-        ..Board::default()
-    });
-    state.apply(ATTACK).unwrap();
-    assert_eq!(waiting(&mut state), (P0, take_prize(1)));
-    pick(&mut state, 0);
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(P0)));
+    let mut game = game(side(ATTACKER, 1), side(MEGA_EX, 6).bench(BENCHED));
+    game.apply(ATTACK);
+    assert_eq!(game.waiting(), (P0, take_prize(1)));
+    game.take_prize(0);
+    assert_eq!(game.outcome(), Outcome::Win(P0));
 }
 
 #[test]
 fn knocking_out_the_last_pokemon_wins_after_taking_prizes() {
     // p.13：相手の場にポケモンがいなくなれば勝ち。サイドはとってから判定する。
-    let mut state = start(Board {
-        bench1: Vec::new(),
-        ..Board::default()
-    });
-    state.apply(ATTACK).unwrap();
-    assert_eq!(waiting(&mut state), (P0, take_prize(1)));
-    pick(&mut state, 0);
-    assert_eq!(state.zones(P0).prizes().len(), 5);
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(P0)));
+    let mut game = game(side(ATTACKER, 6), side(PLAIN, 6));
+    game.apply(ATTACK);
+    assert_eq!(game.waiting(), (P0, take_prize(1)));
+    game.take_prize(0);
+    assert_eq!(game.state().zones(P0).prizes().len(), 5);
+    assert_eq!(game.outcome(), Outcome::Win(P0));
 }
 
 #[test]
 fn a_bench_pokemon_knocked_out_gives_a_prize_but_no_new_active() {
     // p.12 の 1.：おたがいの場のどこに残り HP の無いポケモンがいても、きぜつの処理をする。
-    let mut state = start(Board {
-        bench1: vec![BENCHED, BENCHED],
-        ..Board::default()
-    });
-    let benched = state.zones(P1).bench()[1].card();
-    knock_out_in_advance(&mut state, benched);
-    state.apply(ATTACK).unwrap();
+    let opponent = side(PLAIN, 6).bench(BENCHED).bench(BENCHED);
+    let mut game = game(side(ATTACKER, 6), opponent);
+    let benched = game.bench(P1, 1).card();
+    knock_out_in_advance(&mut game, benched);
+    game.apply(ATTACK);
     // バトルポケモンとベンチの 1 匹が同時にきぜつし、2 枚とる。
-    assert_eq!(waiting(&mut state), (P0, take_prize(2)));
-    pick(&mut state, 0);
-    pick(&mut state, 0);
-    assert_eq!(waiting(&mut state), (P1, NEW_ACTIVE));
-    let remaining = state.zones(P1).bench()[0].card();
-    assert_eq!(decision(&mut state).choices(), [Choice::Card(remaining)]);
+    assert_eq!(game.waiting(), (P0, take_prize(2)));
+    game.take_prize(0);
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (P1, NEW_ACTIVE));
+    let remaining = game.bench(P1, 0).card();
+    assert_eq!(game.decision().choices(), [Choice::Card(remaining)]);
 }
 
 #[test]
 fn a_damaged_pokemon_with_hp_left_stays() {
-    let mut state = start(Board {
-        defender: ATTACKER,
-        ..Board::default()
-    });
-    state.apply(ATTACK).unwrap();
-    assert_eq!(waiting(&mut state), (P1, DecisionKind::MainAction));
-    let active = state.zones(P1).active().unwrap();
-    assert_eq!(active.damage_counters(), DamageCounters(6));
-    assert_eq!(state.zones(P0).prizes().len(), 6);
+    let mut game = game(side(ATTACKER, 6), side(ATTACKER, 6));
+    game.apply(ATTACK);
+    assert_eq!(game.waiting(), (P1, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(P1), DamageCounters(6));
+    assert_eq!(game.state().zones(P0).prizes().len(), 6);
 }
 
 #[test]
@@ -375,67 +198,54 @@ fn simultaneous_knock_outs_follow_the_next_turn_player_first() {
     // 上級ガイド p.12：両者のポケモンが同時にきぜつしたら、おたがいにサイドをとり、
     // 次の番を行うプレイヤーからバトルポケモンを出す。サイドも次の番を行うプレイヤー、
     // 相手の順にとる（docs/design-decisions.md 11.2 の 4.）。
-    let mut state = start(Board {
-        bench0: vec![BENCHED],
-        defender: EX,
-        ..Board::default()
-    });
-    let attacker = state.zones(P0).active().unwrap().card();
-    knock_out_in_advance(&mut state, attacker);
-    state.apply(ATTACK).unwrap();
+    let mut game = game(side(ATTACKER, 6).bench(BENCHED), side(EX, 6).bench(BENCHED));
+    let attacker = game.active(P0).card();
+    knock_out_in_advance(&mut game, attacker);
+    game.apply(ATTACK);
     // プレイヤー 0 の番なので、次の番を行うのはプレイヤー 1。
-    assert_eq!(waiting(&mut state), (P1, take_prize(1)));
-    pick(&mut state, 5);
-    assert_eq!(waiting(&mut state), (P0, take_prize(2)));
-    pick(&mut state, 0);
-    pick(&mut state, 0);
-    assert_eq!(state.zones(P0).prizes().len(), 4);
-    assert_eq!(state.zones(P1).prizes().len(), 5);
+    assert_eq!(game.waiting(), (P1, take_prize(1)));
+    game.take_prize(5);
+    assert_eq!(game.waiting(), (P0, take_prize(2)));
+    game.take_prize(0);
+    game.take_prize(0);
+    assert_eq!(game.state().zones(P0).prizes().len(), 4);
+    assert_eq!(game.state().zones(P1).prizes().len(), 5);
     // 両者のきぜつしたポケモンは、それぞれのトラッシュにある。
-    assert_eq!(
-        ids(&state, state.zones(P0).discard()),
-        [ATTACKER, FIRE_ENERGY]
-    );
-    assert_eq!(ids(&state, state.zones(P1).discard()), [EX, FIRE_ENERGY]);
-    assert_eq!(waiting(&mut state), (P1, NEW_ACTIVE));
-    let bench1 = state.zones(P1).bench()[0].card();
-    state.apply(Choice::Card(bench1)).unwrap();
-    assert_eq!(waiting(&mut state), (P0, NEW_ACTIVE));
-    let bench0 = state.zones(P0).bench()[0].card();
-    state.apply(Choice::Card(bench0)).unwrap();
-    assert_eq!(waiting(&mut state), (P1, DecisionKind::MainAction));
-    assert_eq!(state.check_invariants(), Ok(()));
+    assert_eq!(game.ids(P0, Zone::Discard), [ATTACKER, FIRE_ENERGY]);
+    assert_eq!(game.ids(P1, Zone::Discard), [EX, FIRE_ENERGY]);
+    assert_eq!(game.waiting(), (P1, NEW_ACTIVE));
+    game.choose(game.bench(P1, 0).card());
+    assert_eq!(game.waiting(), (P0, NEW_ACTIVE));
+    game.choose(game.bench(P0, 0).card());
+    assert_eq!(game.waiting(), (P1, DecisionKind::MainAction));
+    assert_eq!(game.state().check_invariants(), Ok(()));
 }
 
 #[test]
 fn simultaneous_knock_outs_of_the_last_pokemon_are_judged_by_the_table() {
     // p.13 の表：両者の場のポケモンがいなくなれば引き分け。最後のサイドもとっていれば、
     // 勝ち 2 つ負け 1 つで勝ち。
-    let cases = [([6, 6], Outcome::Draw), ([2, 6], Outcome::Win(P0))];
+    let cases = [(6, Outcome::Draw), (2, Outcome::Win(P0))];
     for (prizes, expected) in cases {
-        let mut state = start(Board {
-            defender: EX,
-            bench1: Vec::new(),
-            prizes,
-            ..Board::default()
-        });
-        let attacker = state.zones(P0).active().unwrap().card();
-        knock_out_in_advance(&mut state, attacker);
-        state.apply(ATTACK).unwrap();
-        pick(&mut state, 0);
-        pick(&mut state, 0);
-        pick(&mut state, 0);
-        assert_eq!(state.step(), StepResult::Finished(expected), "{prizes:?}");
+        let mut game = game(side(ATTACKER, prizes), side(EX, 6));
+        let attacker = game.active(P0).card();
+        knock_out_in_advance(&mut game, attacker);
+        game.apply(ATTACK);
+        game.take_prize(0);
+        game.take_prize(0);
+        game.take_prize(0);
+        assert_eq!(game.outcome(), expected, "{prizes}");
     }
 }
 
 #[test]
 fn a_taken_prize_is_known_to_its_owner_only_and_the_discard_to_both() {
     // docs/design-decisions.md 7.1：手札に入ったカードは持ち主が知り、トラッシュは両者が知る。
-    let mut state = start(Board::default());
-    state.apply(ATTACK).unwrap();
-    let prize = state.zones(P0).prizes()[0];
-    pick(&mut state, 0);
+    let mut game = default_game();
+    game.apply(ATTACK);
+    let prize = game.state().zones(P0).prizes()[0];
+    game.take_prize(0);
+    let state = game.state();
     let instance = state.card(prize).unwrap();
     assert!(instance.is_known_by(P0));
     assert!(!instance.is_known_by(P1));
@@ -457,25 +267,24 @@ fn a_taken_prize_is_known_to_its_owner_only_and_the_discard_to_both() {
 
 #[test]
 fn taking_prizes_survives_save_and_restore() {
-    let mut state = start(Board {
-        defender: EX,
-        ..Board::default()
-    });
-    state.apply(ATTACK).unwrap();
-    pick(&mut state, 0);
-    assert_eq!(decision(&mut state).picks().picked(), 1);
-    let value = serde_json::to_value(&state).unwrap();
-    let mut restored = GameState::restore(value, cards()).unwrap();
-    assert_eq!(restored, state);
-    assert_eq!(waiting(&mut restored), (P0, take_prize(2)));
+    let mut game = game(side(ATTACKER, 6), side(EX, 6).bench(BENCHED));
+    game.apply(ATTACK);
+    game.take_prize(0);
+    assert_eq!(game.decision().picks().picked(), 1);
+    let value = serde_json::to_value(game.state()).unwrap();
+    let mut restored = GameState::restore(value, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+    let StepResult::Decision(pending) = restored.step() else {
+        panic!("判断待ちではない");
+    };
+    assert_eq!(pending.kind(), take_prize(2));
 }
 
 #[test]
 fn a_saved_take_prizes_frame_that_needs_more_prizes_than_left_is_rejected() {
-    let mut state = start(Board {
-        prizes: [1, 6],
-        ..Board::default()
-    });
+    let mut game = game(side(ATTACKER, 1), side(PLAIN, 6));
+    game.decision();
+    let state = game.state_mut();
     state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
         player: P0,
         count: 2,
@@ -490,7 +299,9 @@ fn a_saved_take_prizes_frame_that_needs_more_prizes_than_left_is_rejected() {
 #[test]
 fn running_out_of_prizes_while_taking_aborts_instead_of_panicking() {
     // サイドの残りまでしかとらないので、とり切る前にサイドが尽きるのはルールの処理の不具合。
-    let mut state = start(Board::default());
+    let mut game = default_game();
+    game.decision();
+    let state = game.state_mut();
     let prizes: Vec<CardIdx> = state.zones(P0).prizes().to_vec();
     for card in prizes {
         state
@@ -518,82 +329,63 @@ fn running_out_of_prizes_while_taking_aborts_instead_of_panicking() {
 fn evolving_into_lower_hp_knocks_out_before_the_next_action() {
     // 上級ガイド p.12「上記以外で、ポケモンの残り HP がなくなったとき」、docs/design-effects.md 7.2：
     // HP 60 でダメカン 4 個のポケモンが HP 40 に進化すると残り HP がなくなり、すぐにきぜつする。
-    let mut state = start(Board {
-        active0: PLAIN,
-        hand0: vec![EVOLVED],
-        bench0: vec![BENCHED],
-        ..Board::default()
-    });
-    let base = state.zones(P0).active().unwrap().card();
-    state
-        .place_damage_counters(base, DamageCounters(4))
-        .unwrap();
-    // 進化できるのは 3 番目以降の番なので、プレイヤー 0 の次の番（番の数 4）まで進める。
-    state.apply(Choice::EndTurn).unwrap();
-    decision(&mut state);
-    state.apply(Choice::EndTurn).unwrap();
-    let evolution = *state
-        .zones(P0)
-        .hand()
-        .iter()
-        .find(|&&card| state.card(card).unwrap().id() == EVOLVED)
-        .unwrap();
+    // 進化できるのは 3 番目以降の番なので、プレイヤー 0 の番 4 から始める。
+    let you = Side::new()
+        .active(armed(PLAIN).counters(4))
+        .bench(BENCHED)
+        .hand([EVOLVED])
+        .deck([FILLER; 10])
+        .prizes([FILLER; 6]);
+    let mut game = Scenario::new(cards())
+        .you(you)
+        .opponent(side(PLAIN, 6))
+        .turn(4)
+        .build();
+    let base = game.active(P0).card();
     let evolve = Choice::Evolve {
-        card: evolution,
+        card: game.in_hand(P0, EVOLVED),
         target: base,
     };
-    assert!(decision(&mut state).offers(evolve));
-    state.apply(evolve).unwrap();
+    game.apply(evolve);
 
     // 相手がサイドをとり、勝敗が決まらなければ次のバトルポケモンを出してから、番の行動にもどる。
-    assert_eq!(waiting(&mut state), (P1, take_prize(1)));
-    pick(&mut state, 0);
-    assert_eq!(
-        ids(&state, state.zones(P0).discard()),
-        [EVOLVED, PLAIN, FIRE_ENERGY]
-    );
-    assert_eq!(waiting(&mut state), (P0, NEW_ACTIVE));
-    let bench = state.zones(P0).bench()[0].card();
-    state.apply(Choice::Card(bench)).unwrap();
-    assert_eq!(waiting(&mut state), (P0, DecisionKind::MainAction));
-    assert_eq!(state.turn().unwrap().number(), 4);
-    assert_eq!(state.zones(P1).prizes().len(), 5);
-    assert_eq!(state.check_invariants(), Ok(()));
+    assert_eq!(game.waiting(), (P1, take_prize(1)));
+    game.take_prize(0);
+    assert_eq!(game.ids(P0, Zone::Discard), [EVOLVED, PLAIN, FIRE_ENERGY]);
+    assert_eq!(game.waiting(), (P0, NEW_ACTIVE));
+    let bench = game.bench(P0, 0).card();
+    game.choose(bench);
+    assert_eq!(game.waiting(), (P0, DecisionKind::MainAction));
+    assert_eq!(game.state().turn().unwrap().number(), 4);
+    assert_eq!(game.state().zones(P1).prizes().len(), 5);
+    assert_eq!(game.state().check_invariants(), Ok(()));
 }
 
 #[test]
 fn evolving_with_hp_left_goes_on_without_knocking_out() {
-    let mut state = start(Board {
-        active0: PLAIN,
-        hand0: vec![EVOLVED],
-        ..Board::default()
+    let you = side(PLAIN, 6).hand([EVOLVED]);
+    let mut game = Scenario::new(cards())
+        .you(you.active(armed(PLAIN).counters(3)))
+        .opponent(side(PLAIN, 6))
+        .turn(4)
+        .build();
+    let evolution = game.in_hand(P0, EVOLVED);
+    let target = game.active(P0).card();
+    game.apply(Choice::Evolve {
+        card: evolution,
+        target,
     });
-    let base = state.zones(P0).active().unwrap().card();
-    state
-        .place_damage_counters(base, DamageCounters(3))
-        .unwrap();
-    state.apply(Choice::EndTurn).unwrap();
-    decision(&mut state);
-    state.apply(Choice::EndTurn).unwrap();
-    let evolution = *state.zones(P0).hand().first().unwrap();
-    assert_eq!(state.card(evolution).unwrap().id(), EVOLVED);
-    decision(&mut state);
-    state
-        .apply(Choice::Evolve {
-            card: evolution,
-            target: base,
-        })
-        .unwrap();
-    assert_eq!(waiting(&mut state), (P0, DecisionKind::MainAction));
-    assert_eq!(state.zones(P0).active().unwrap().card(), evolution);
+    assert_eq!(game.waiting(), (P0, DecisionKind::MainAction));
+    assert_eq!(game.active(P0).card(), evolution);
 }
 
 #[test]
 fn a_knocked_out_pokemon_left_in_play_while_waiting_is_detected() {
     // p.12 の 1.：残り HP がなくなったポケモンは、次の判断より前にきぜつの処理をする。
-    let mut state = start(Board::default());
-    let benched = state.zones(P1).bench()[0].card();
-    knock_out_in_advance(&mut state, benched);
+    let mut game = default_game();
+    let benched = game.bench(P1, 0).card();
+    knock_out_in_advance(&mut game, benched);
+    let state = game.state_mut();
     assert_eq!(
         state.check_invariants(),
         Err(vec![InvariantViolation::KnockedOutInPlay {
@@ -611,38 +403,42 @@ const TIEBREAK: GameConfig = GameConfig {
     tiebreak: true,
 };
 
+/// タイブレークを有効にした対戦。`in_tiebreak` なら、もうタイブレークの中にいる。
+fn tiebreak_game(you: Side, opponent: Side, in_tiebreak: bool) -> Game {
+    let mut game = scenario(you, opponent).config(TIEBREAK).build();
+    if in_tiebreak {
+        game.state_mut().stack_mut().count_tiebreak();
+    }
+    game
+}
+
 /// 最後のポケモンどうしが同時にきぜつする盤面で、ワザを使ってサイドをとり終える。
-/// プレイヤー 1 のバトルポケモンは `defender`。
-fn knock_out_both_last_pokemon(state: &mut GameState) {
-    let attacker = state.zones(P0).active().unwrap().card();
-    knock_out_in_advance(state, attacker);
-    state.apply(ATTACK).unwrap();
-    while let StepResult::Decision(pending) = state.step() {
+fn knock_out_both_last_pokemon(game: &mut Game) {
+    let attacker = game.active(P0).card();
+    knock_out_in_advance(game, attacker);
+    game.apply(ATTACK);
+    while let StepResult::Decision(pending) = game.step() {
         if !matches!(pending.kind(), DecisionKind::TakePrize { .. }) {
             break;
         }
-        state.apply(pending.choices()[0]).unwrap();
+        game.apply(pending.choices()[0]);
     }
 }
 
 #[test]
 fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
     // p.13：既定では引き分けで終える。
-    let board = || Board {
-        defender: EX,
-        bench1: Vec::new(),
-        ..Board::default()
-    };
-    let mut state = start(board());
-    assert!(!state.config().tiebreak);
-    knock_out_both_last_pokemon(&mut state);
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Draw));
-    assert_eq!(state.tiebreaks(), 0);
+    let mut game = game(side(ATTACKER, 6), side(EX, 6));
+    assert!(!game.state().config().tiebreak);
+    knock_out_both_last_pokemon(&mut game);
+    assert_eq!(game.outcome(), Outcome::Draw);
+    assert_eq!(game.state().tiebreaks(), 0);
 
     // 設定で有効なら、対戦をすべて最初からやり直す。先攻・後攻もコインから決め直す。
-    let mut state = start(board()).with_config(TIEBREAK);
-    knock_out_both_last_pokemon(&mut state);
-    assert_eq!(waiting(&mut state).1, DecisionKind::ChooseTurnOrder);
+    let mut game = tiebreak_game(side(ATTACKER, 6), side(EX, 6), false);
+    knock_out_both_last_pokemon(&mut game);
+    assert_eq!(game.waiting().1, DecisionKind::ChooseTurnOrder);
+    let state = game.state_mut();
     assert_eq!(state.tiebreaks(), 1);
     // 対戦は終えず、タイブレークを始めたことを出してから、コインを投げ直す。
     let events: Vec<Event> = state.take_events().events().collect();
@@ -685,7 +481,7 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
 
     // 準備を終えると、両者がサイドを 6 枚置いて先攻の番が始まる（p.13 の 2.）。
     loop {
-        let pending = decision(&mut state);
+        let pending = game.decision();
         let choice = match pending.kind() {
             DecisionKind::MainAction => break,
             DecisionKind::SetupBench => Choice::Done,
@@ -696,68 +492,59 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. } => pending.choices()[0],
         };
-        state.apply(choice).unwrap();
+        game.apply(choice);
     }
     for player in PlayerId::ALL {
-        assert_eq!(state.zones(player).prizes().len(), 6);
+        assert_eq!(game.state().zones(player).prizes().len(), 6);
     }
-    assert_eq!(state.turn().unwrap().number(), 1);
-    assert_eq!(state.tiebreaks(), 1);
+    assert_eq!(game.state().turn().unwrap().number(), 1);
+    assert_eq!(game.state().tiebreaks(), 1);
 }
 
 #[test]
 fn in_a_tiebreak_taking_more_prizes_wins_at_once() {
     // p.13 の 3.：先に相手よりサイドが少なくなったプレイヤーの勝ち。サイドをとった直後に判定し、
     // 相手のベンチにポケモンが残っていても、次のバトルポケモンを出す前に終える。
-    let mut state = start(Board::default()).with_config(TIEBREAK);
-    state.stack_mut().count_tiebreak();
-    state.apply(ATTACK).unwrap();
-    pick(&mut state, 0);
-    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(P0)));
+    let mut game = tiebreak_game(side(ATTACKER, 6), side(PLAIN, 6).bench(BENCHED), true);
+    game.apply(ATTACK);
+    game.take_prize(0);
+    assert_eq!(game.outcome(), Outcome::Win(P0));
 }
 
 #[test]
 fn in_a_tiebreak_taking_the_same_number_of_prizes_goes_on() {
     // 同時にきぜつして 1 枚ずつとると、サイドは同じなので続ける。
-    let mut state = start(Board {
-        bench0: vec![BENCHED],
-        ..Board::default()
-    })
-    .with_config(TIEBREAK);
-    state.stack_mut().count_tiebreak();
-    let attacker = state.zones(P0).active().unwrap().card();
-    knock_out_in_advance(&mut state, attacker);
-    state.apply(ATTACK).unwrap();
-    pick(&mut state, 0);
-    pick(&mut state, 0);
-    assert_eq!(state.zones(P0).prizes().len(), 5);
-    assert_eq!(state.zones(P1).prizes().len(), 5);
-    assert_eq!(waiting(&mut state), (P1, NEW_ACTIVE));
+    let you = side(ATTACKER, 6).bench(BENCHED);
+    let mut game = tiebreak_game(you, side(PLAIN, 6).bench(BENCHED), true);
+    let attacker = game.active(P0).card();
+    knock_out_in_advance(&mut game, attacker);
+    game.apply(ATTACK);
+    game.take_prize(0);
+    game.take_prize(0);
+    assert_eq!(game.state().zones(P0).prizes().len(), 5);
+    assert_eq!(game.state().zones(P1).prizes().len(), 5);
+    assert_eq!(game.waiting(), (P1, NEW_ACTIVE));
 }
 
 #[test]
 fn a_draw_in_a_tiebreak_starts_another_tiebreak() {
     // タイブレークの引き分けは、もう一度タイブレークにする（docs/design-effects.md 7.3）。
-    let mut state = start(Board {
-        bench1: Vec::new(),
-        ..Board::default()
-    })
-    .with_config(TIEBREAK);
-    state.stack_mut().count_tiebreak();
-    knock_out_both_last_pokemon(&mut state);
-    assert_eq!(waiting(&mut state).1, DecisionKind::ChooseTurnOrder);
-    assert_eq!(state.tiebreaks(), 2);
+    let mut game = tiebreak_game(side(ATTACKER, 6), side(PLAIN, 6), true);
+    knock_out_both_last_pokemon(&mut game);
+    assert_eq!(game.waiting().1, DecisionKind::ChooseTurnOrder);
+    assert_eq!(game.state().tiebreaks(), 2);
 }
 
 #[test]
 fn a_tiebreak_survives_save_and_restore() {
-    let mut state = start(Board::default()).with_config(TIEBREAK);
-    state.stack_mut().count_tiebreak();
-    let value = serde_json::to_value(&state).unwrap();
-    let mut restored = GameState::restore(value, cards()).unwrap();
-    assert_eq!(restored, state);
+    let game = tiebreak_game(side(ATTACKER, 6), side(PLAIN, 6).bench(BENCHED), true);
+    let value = serde_json::to_value(game.state()).unwrap();
+    let mut restored = GameState::restore(value, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
     assert_eq!(restored.tiebreaks(), 1);
+    restored.step();
     restored.apply(ATTACK).unwrap();
-    pick(&mut restored, 0);
+    restored.step();
+    restored.apply(Choice::PrizeSlot(0)).unwrap();
     assert_eq!(restored.step(), StepResult::Finished(Outcome::Win(P0)));
 }

@@ -124,6 +124,18 @@ fn coin_decides_who_chooses_the_turn_order() {
 }
 
 #[test]
+fn an_injected_coin_decides_who_chooses_whatever_the_seed() {
+    // 上級ガイド p.14 の 2.：コインの結果をテストから与え、オモテならプレイヤー 0 が選ぶ。
+    for (face, chooser) in [(CoinFace::Heads, P0), (CoinFace::Tails, P1)] {
+        for n in 0..4 {
+            let mut state = all_basic_game(n);
+            state.rng_mut().force_coins([face]);
+            assert_eq!(decision(&mut state).player(), chooser, "{face:?} {n}");
+        }
+    }
+}
+
+#[test]
 fn chooser_decides_who_goes_first() {
     for (choice, first_is_chooser) in [(Choice::GoFirst, true), (Choice::GoSecond, false)] {
         let mut state = all_basic_game(0);
