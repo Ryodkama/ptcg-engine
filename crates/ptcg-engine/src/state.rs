@@ -298,10 +298,16 @@ impl GameState {
         FieldPokemon::new(card, id, entered_turn)
     }
 
-    /// 場のポケモン `pokemon` が受けていた効果をすべて解除する（docs/design-effects.md 9.3）。
-    /// 特殊状態は、作る Issue でここに足す。
-    fn clear_effects(&mut self, pokemon: PokemonId) {
-        self.effects.remove_pokemon(pokemon);
+    /// 場のポケモン `pokemon`（いちばん上のカードが `card`）が受けていた効果をすべて解除する
+    /// （docs/design-effects.md 9.3）。特殊状態は、作る Issue でここに足す。
+    fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
+        if self.effects.remove_pokemon(pokemon)
+            && let Some(card) = self.card_view(card)
+        {
+            self.emit(Event::EffectsCleared {
+                pokemon: PokemonRef::new(pokemon, card),
+            });
+        }
     }
 
     /// アリーナにカードを足して、持ち主の山札の上に置く。ルールの処理には無い操作で、
@@ -452,7 +458,7 @@ impl GameState {
                 // 番号はもう使わない（上級ガイド p.8、24、docs/design-effects.md 9.3）。
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
                 if returns_to_bench || !is_field(to.zone) {
-                    self.clear_effects(pokemon.id());
+                    self.clear_effects(pokemon.id(), pokemon.card());
                 }
                 let to_zones = self.zones_mut(to.player);
                 if is_field(to.zone) {
@@ -622,7 +628,7 @@ impl GameState {
             target.evolve(card, turn);
         }
         // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
-        self.clear_effects(id);
+        self.clear_effects(id, pokemon);
         self.update_knowledge(card, from, to, Facing::Up, &blind);
         if let (Some(card), Some(base)) = (self.card_view(card), self.card_view(pokemon)) {
             self.emit(Event::Evolved {
@@ -670,7 +676,9 @@ impl GameState {
         // 両方とも場に残り、表向きのまま位置が変わるだけなので、知識は変わらない。
         self.zones_mut(player).switch_active(bench_card);
         // ベンチにもどるポケモンだけが、受けていた効果を解除する（上級ガイド p.8、25〜26）。
-        self.clear_effects(active);
+        if let Some(benched) = benched {
+            self.clear_effects(active, benched);
+        }
         if let (Some(active), Some(benched)) = (
             self.pokemon_ref(bench_card),
             benched.and_then(|card| self.pokemon_ref(card)),

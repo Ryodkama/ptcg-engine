@@ -154,9 +154,11 @@ pub(crate) struct AppliedEffect {
 pub(crate) struct AppliedEffects(Vec<AppliedEffect>);
 
 impl AppliedEffects {
-    /// `pokemon` が受けている効果をすべて消す。
-    pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) {
+    /// `pokemon` が受けている効果をすべて消す。1 つでも消したら `true`。
+    pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) -> bool {
+        let before = self.0.len();
         self.0.retain(|effect| effect.pokemon != pokemon);
+        self.0.len() != before
     }
 
     /// 番 `turn` の終わりで期限が切れる効果を消す。

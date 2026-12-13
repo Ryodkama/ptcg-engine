@@ -504,3 +504,42 @@ fn a_next_turn_beyond_the_last_turn_never_comes() {
     assert_eq!(state.turn().unwrap().number(), u32::MAX);
     assert_eq!(working(&state, other, Phase::Turn), [2, 3]);
 }
+
+#[test]
+fn clearing_effects_is_reported_only_for_pokemon_that_had_effects() {
+    // 解除したときは出来事を出す。期限が切れて消えたときと、受けていた効果が無いときは出さない。
+    let mut board = board();
+    affect_all(&mut board);
+    let Board {
+        mut state,
+        active,
+        bench,
+        stage1,
+        ..
+    } = board;
+    let cleared = |state: &mut GameState| -> Vec<(PokemonId, CardIdx)> {
+        state
+            .take_events()
+            .events()
+            .filter_map(|event| {
+                if let crate::event::Event::EffectsCleared { pokemon } = event {
+                    Some((pokemon.id(), pokemon.card().idx()))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    state.take_events();
+    let (active_id, bench_id) = (id_of(&state, active), id_of(&state, bench));
+    state.switch_active(P0, bench).unwrap();
+    assert_eq!(cleared(&mut state), [(active_id, active)]);
+    // もう効果が無いので、もう一度ベンチにもどっても出さない。
+    state.switch_active(P0, active).unwrap();
+    assert_eq!(cleared(&mut state), [(bench_id, bench)]);
+    state.switch_active(P0, bench).unwrap();
+    assert_eq!(cleared(&mut state), []);
+    // 進化しても、受けていた効果が無ければ出さない。
+    state.evolve(stage1, loc(P0, Zone::Hand), bench).unwrap();
+    assert_eq!(cleared(&mut state), []);
+}

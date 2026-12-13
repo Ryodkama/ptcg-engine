@@ -503,6 +503,10 @@ fn shape(event: Event) -> String {
         | Event::Retreat { .. }
         | Event::AttackUsed { .. }
         | Event::Damaged { .. }
+        | Event::DamageCountersPlaced { .. }
+        | Event::Healed { .. }
+        | Event::EffectsCleared { .. }
+        | Event::EffectCoinFlipped { .. }
         | Event::KnockedOut { .. }
         | Event::TurnEnded { .. }
         | Event::TiebreakStarted { .. }
