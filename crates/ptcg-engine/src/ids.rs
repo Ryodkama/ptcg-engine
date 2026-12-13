@@ -1,6 +1,6 @@
 //! 識別子の型。カードの種類、状態の中のカード、プレイヤーを取り違えないように分ける。
 //!
-//! ワザや特性の ID、同名グループの ID は、使う Issue で足す。
+//! ワザや特性の ID は、使う Issue で足す。
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,21 @@ use serde::{Deserialize, Serialize};
 /// 1 枚ずつを区別するときは [`CardIdx`] を使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct CardId(pub u32);
+
+/// カードの名前の ID。名前が同じカードは、エキスパンションや効果が違っても同じ値を持つ。
+///
+/// デッキの 4 枚の制限、名前を指定する効果、進化元の照合に使う（docs/design.md 3 章）。
+/// 値はカードのデータベースが読み込みのときに振るので、別のデータベースの値とは比べられない。
+/// そのため保存しない（`Serialize` を付けない）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NameId(pub u32);
+
+/// 名前と効果が同じカードの ID。再録のように ID だけが違うカードは同じ値を持つ。
+///
+/// 効果の実装を共有する単位に使う（docs/design-cards.md 3 章）。[`NameId`] と同じく、
+/// 値はデータベースごとに振るので保存しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DefId(pub u32);
 
 /// 状態の中の 1 枚のカードを指す、アリーナ（カードの置き場）の添字。
 ///

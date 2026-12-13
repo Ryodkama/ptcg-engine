@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 use ptcg_cards::{CardData, CardDb, DamageMark, EnergyType, Pokemon, Stage};
-use ptcg_engine::CardId;
+use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 
@@ -16,16 +16,17 @@ use rand_chacha::rand_core::Rng;
 pub(crate) const DECK_SIZE: usize = 60;
 /// 系統の段ごとに入れる枚数。
 const COPIES: [usize; 3] = [4, 3, 2];
-/// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く）。
+/// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く）。名前は [`NameId`] で比べる。
 const MAX_COPIES_PER_NAME: usize = 4;
 const MIN_LINES: u64 = 2;
 const MAX_LINES: u64 = 4;
 
 /// デッキに使えるカード。
 pub(crate) struct DeckPool<'a> {
+    db: &'a CardDb,
     basics: Vec<&'a Pokemon>,
     /// 進化元の名前ごとの進化ポケモン。
-    evolutions: BTreeMap<&'a str, Vec<&'a Pokemon>>,
+    evolutions: BTreeMap<NameId, Vec<&'a Pokemon>>,
     /// タイプごとの基本エネルギー。タイプごとに 1 つ。
     energies: Vec<(EnergyType, CardId)>,
 }
@@ -39,14 +40,14 @@ impl<'a> DeckPool<'a> {
     /// 使えるたねポケモンか基本エネルギーが無いとき。
     pub(crate) fn new(db: &'a CardDb, allowed: &BTreeSet<CardId>) -> Result<Self> {
         let mut basics = Vec::new();
-        let mut evolutions: BTreeMap<&str, Vec<&Pokemon>> = BTreeMap::new();
+        let mut evolutions: BTreeMap<NameId, Vec<&Pokemon>> = BTreeMap::new();
         let mut energies: Vec<(EnergyType, CardId)> = Vec::new();
         for card in db.cards().iter().filter(|c| allowed.contains(&c.id())) {
             match card {
                 CardData::Pokemon(pokemon) if has_times_attack(pokemon) => {}
-                CardData::Pokemon(pokemon) => match &pokemon.evolves_from {
+                CardData::Pokemon(pokemon) => match db.evolves_from(pokemon.id) {
                     None => basics.push(pokemon),
-                    Some(name) => evolutions.entry(name.as_str()).or_default().push(pokemon),
+                    Some(name) => evolutions.entry(name).or_default().push(pokemon),
                 },
                 CardData::BasicEnergy(energy) => {
                     if !energies.iter().any(|(t, _)| *t == energy.energy_type) {
@@ -62,6 +63,7 @@ impl<'a> DeckPool<'a> {
             bail!("デッキに使える基本エネルギーが無い");
         }
         Ok(Self {
+            db,
             basics,
             evolutions,
             energies,
@@ -72,14 +74,18 @@ impl<'a> DeckPool<'a> {
     pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
         let mut deck = Vec::with_capacity(DECK_SIZE);
         let mut chosen: Vec<&Pokemon> = Vec::new();
-        let mut copies_by_name: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut copies_by_name: BTreeMap<NameId, usize> = BTreeMap::new();
         let lines = MIN_LINES + rng.next_u64() % (MAX_LINES - MIN_LINES + 1);
         for _ in 0..lines {
             let Some(&basic) = pick(rng, &self.basics) else {
                 break;
             };
             for (pokemon, copies) in self.line(rng, basic).into_iter().zip(COPIES) {
-                let count = copies_by_name.entry(pokemon.name.as_str()).or_default();
+                // プールのカードは `db` から集めたので、名前の ID は必ずある。
+                let Some(name) = self.db.name_id(pokemon.id) else {
+                    break;
+                };
+                let count = copies_by_name.entry(name).or_default();
                 if *count + copies > MAX_COPIES_PER_NAME {
                     break;
                 }
@@ -105,8 +111,9 @@ impl<'a> DeckPool<'a> {
         let mut base = basic;
         for stage in [Stage::Stage1, Stage::Stage2] {
             let candidates: Vec<&Pokemon> = self
-                .evolutions
-                .get(base.name.as_str())
+                .db
+                .name_id(base.id)
+                .and_then(|name| self.evolutions.get(&name))
                 .into_iter()
                 .flatten()
                 .copied()
@@ -176,10 +183,10 @@ mod tests {
                 db.get(id),
                 Some(CardData::Pokemon(p)) if p.stage == Stage::Basic
             )));
-            let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut names: BTreeMap<NameId, usize> = BTreeMap::new();
             for id in &deck {
-                if let Some(CardData::Pokemon(p)) = db.get(*id) {
-                    *names.entry(p.name.as_str()).or_default() += 1;
+                if let Some(CardData::Pokemon(_)) = db.get(*id) {
+                    *names.entry(db.name_id(*id).unwrap()).or_default() += 1;
                 }
             }
             assert!(names.values().all(|&n| n <= MAX_COPIES_PER_NAME));

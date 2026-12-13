@@ -11,7 +11,7 @@ use crate::catalog::{
 };
 use crate::damage::DamageCounters;
 use crate::decision::{NewActiveReason, StepResult};
-use crate::ids::{AttackIndex, CardId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId};
 use crate::state::InvariantViolation;
 
 const P0: PlayerId = PlayerId::P0;
@@ -56,6 +56,15 @@ impl CardCatalog for TestCards {
             stage: def.stage,
             retreat: RetreatCost(1),
         })
+    }
+
+    // 架空のカードは、どれも名前が違う。
+    fn name_id(&self, id: CardId) -> Option<NameId> {
+        self.kind(id).map(|_| NameId(id.0))
+    }
+
+    fn def_id(&self, id: CardId) -> Option<DefId> {
+        self.kind(id).map(|_| DefId(id.0))
     }
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
