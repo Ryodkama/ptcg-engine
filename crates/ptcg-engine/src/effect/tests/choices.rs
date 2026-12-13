@@ -1,0 +1,295 @@
+//! 効果の中の選択のテスト。根拠は上級ガイド p.16〜17、31、40〜41、61、68〜71。
+
+use super::*;
+use crate::decision::Picks;
+use crate::testing::OPPONENT;
+
+/// 自分のトラッシュから `selection` の数だけ選んで手札に加える。
+fn recover(filter: CardFilter, selection: Selection) -> Effect {
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter,
+            selection,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ])
+}
+
+/// 上級ガイド p.17、40：指定の数は任意に減らせない。対象が足りなければ、指定に一番近い数を選ぶ。
+#[test]
+fn exact_count_is_capped_by_what_is_there_and_cannot_be_cut_short() {
+    let you = Side::new()
+        .active(MON)
+        .discard([FIRE_ENERGY, OTHER, FIRE_ENERGY]);
+    let mut game = resolving(
+        you,
+        recover(CardFilter::BasicEnergy, Selection::Exactly(Expr::Const(3))),
+    );
+    let decision = effect_decision(&mut game);
+    assert_eq!(decision.picks(), Picks::exactly(2));
+    // 同じカードは 1 つの選択肢にまとめる。数が足りないうちは「終わり」を選べない。
+    let fire = card_in(&game, YOU, Zone::Discard, FIRE_ENERGY);
+    assert_eq!(decision.choices(), [Choice::Card(fire)]);
+    game.choose(fire);
+    let decision = effect_decision(&mut game);
+    assert!(!decision.offers(Choice::Done));
+    game.choose(decision.choices()[0].card());
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [FIRE_ENERGY, FIRE_ENERGY]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [OTHER]);
+}
+
+/// 上級ガイド p.40〜41：「●●まで」は、ワザなら 0 枚を選べる。
+#[test]
+fn up_to_allows_choosing_none() {
+    let mut game = resolving(
+        Side::new().active(MON).discard([OTHER]),
+        recover(CardFilter::Any, Selection::UpTo(Expr::Const(2))),
+    );
+    let decision = effect_decision(&mut game);
+    assert!(decision.offers(Choice::Done));
+    game.done();
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Discard), [OTHER]);
+}
+
+/// 上級ガイド p.16、68〜69：山札から条件つきで選ぶときは、指定より少なくても 0 枚でもよい。
+/// 「好きなカード」は指定の枚数を選ぶ。
+#[test]
+fn searching_the_deck_for_a_kind_may_find_nothing_but_any_card_must_be_taken() {
+    let deck = [OTHER, FIRE_ENERGY, FILLER];
+    let search = |filter| {
+        Effect::search_deck(
+            filter,
+            Selection::Exactly(Expr::Const(1)),
+            Destination::Hand,
+            V0,
+        )
+    };
+
+    let mut game = resolving(
+        Side::new().active(MON).deck(deck),
+        search(CardFilter::BasicEnergy),
+    );
+    let decision = effect_decision(&mut game);
+    assert_eq!(prompt(&mut game), EffectPrompt::Cards);
+    assert!(decision.offers(Choice::Done));
+
+    let mut game = resolving(Side::new().active(MON).deck(deck), search(CardFilter::Any));
+    let decision = effect_decision(&mut game);
+    assert!(!decision.offers(Choice::Done));
+    assert_eq!(decision.choices().len(), 3);
+}
+
+/// 上級ガイド p.16、61：山札を見たら、何も選ばなくても山札を切る。選ぶ側は山札を見る。
+#[test]
+fn searching_shuffles_even_when_nothing_is_taken() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FILLER]),
+        Effect::search_deck(
+            CardFilter::BasicEnergy,
+            Selection::Exactly(Expr::Const(1)),
+            Destination::Hand,
+            V0,
+        ),
+    );
+    // 選べるものが無いので、判断を出さずに終える。
+    assert_resolved(&mut game);
+    assert_eq!(shuffles(&mut game), 1);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+}
+
+/// 選ぶ側は山札を見るが、相手は見ない。
+#[test]
+fn the_searcher_sees_the_deck_and_the_opponent_does_not() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FIRE_ENERGY]),
+        Effect::search_deck(
+            CardFilter::BasicEnergy,
+            Selection::Exactly(Expr::Const(1)),
+            Destination::Hand,
+            V0,
+        ),
+    );
+    effect_decision(&mut game);
+    let energy = card_in(&game, YOU, Zone::Deck, FIRE_ENERGY);
+    let card = game.state().card(energy).unwrap();
+    assert!(card.is_known_by(YOU));
+    assert!(!card.is_known_by(OPPONENT));
+}
+
+/// 上級ガイド p.31：ベンチに空きが無いとき、ベンチに出すワザは山札を見ずに終える。
+#[test]
+fn benching_from_the_deck_with_a_full_bench_does_not_look() {
+    let mut you = Side::new().active(MON).deck([OTHER, MON]);
+    for _ in 0..5 {
+        you = you.bench(OTHER);
+    }
+    let mut game = resolving(
+        you,
+        Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::UpTo(Expr::Const(2)),
+            Destination::Bench,
+            V0,
+        ),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(shuffles(&mut game), 0);
+    let deck = card_in(&game, YOU, Zone::Deck, MON);
+    assert!(!game.state().card(deck).unwrap().is_known_by(YOU));
+}
+
+/// ベンチに出すときは、空きより多くは選ばせない。
+#[test]
+fn benching_from_the_deck_chooses_at_most_the_room() {
+    let mut you = Side::new().active(MON).deck([OTHER, MON, OTHER]);
+    for _ in 0..4 {
+        you = you.bench(OTHER);
+    }
+    let mut game = resolving(
+        you,
+        Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::UpTo(Expr::Const(2)),
+            Destination::Bench,
+            V0,
+        ),
+    );
+    assert_eq!(effect_decision(&mut game).picks().max(), 1);
+    let mon = card_in(&game, YOU, Zone::Deck, MON);
+    game.choose(mon);
+    assert_resolved(&mut game);
+    assert_eq!(game.bench(YOU, 4).card(), mon);
+    assert_eq!(shuffles(&mut game), 1);
+}
+
+/// 上級ガイド p.70〜71：山札の上から見たカードを、もどすカードが 1 枚も無ければ山札を切らない。
+#[test]
+fn looking_at_the_top_shuffles_only_when_cards_go_back() {
+    let look = || {
+        Effect::look_and_take(
+            Expr::Const(2),
+            CardFilter::Any,
+            Selection::AnyNumber,
+            Destination::Hand,
+            V0,
+            V1,
+        )
+    };
+    let deck = [OTHER, FIRE_ENERGY, FILLER];
+
+    // 2 枚とも加えたら、もどすカードが無いので切らない。
+    let mut game = resolving(Side::new().active(MON).deck(deck), look());
+    for _ in 0..2 {
+        let card = effect_decision(&mut game).choices()[0].card();
+        game.choose(card);
+    }
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER, FIRE_ENERGY]);
+    assert_eq!(shuffles(&mut game), 0);
+
+    // 1 枚だけ加えたら、残りを山札にもどして切る。
+    let mut game = resolving(Side::new().active(MON).deck(deck), look());
+    let other = card_in(&game, YOU, Zone::Deck, OTHER);
+    // 見るのは上から 2 枚だけ。
+    assert_eq!(
+        effect_decision(&mut game).choices(),
+        [
+            Choice::Card(other),
+            Choice::Card(card_in(&game, YOU, Zone::Deck, FIRE_ENERGY)),
+            Choice::Done
+        ]
+    );
+    game.choose(other);
+    game.done();
+    assert_resolved(&mut game);
+    assert_eq!(shuffles(&mut game), 1);
+}
+
+/// 順番を選ぶ判断：手札のカードを 1 枚ずつ選び、選んだ順に山札の下に置く。
+#[test]
+fn ordering_puts_cards_in_the_chosen_order() {
+    let mut game = resolving(
+        Side::new()
+            .active(MON)
+            .hand([OTHER, FIRE_ENERGY])
+            .deck([FILLER]),
+        Effect::seq([
+            choose_from_hand(CardFilter::Any, Selection::All, V0),
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::DeckBottom,
+            },
+        ]),
+    );
+    assert_eq!(prompt(&mut game), EffectPrompt::Order);
+    let energy = game.in_hand(YOU, FIRE_ENERGY);
+    game.choose(energy);
+    let other = game.in_hand(YOU, OTHER);
+    // 残りが 1 枚でも、順番を決める判断として出す。
+    assert_eq!(effect_decision(&mut game).choices(), [Choice::Card(other)]);
+    game.choose(other);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Deck), [FILLER, FIRE_ENERGY, OTHER]);
+}
+
+/// 「のぞむなら」に答える。
+#[test]
+fn optional_part_runs_only_when_wanted() {
+    let effect = || Effect::Optional {
+        chooser: PlayerSpec::You,
+        effect: Box::new(draw(1)),
+    };
+    let mut game = resolving(Side::new().active(MON).deck([OTHER]), effect());
+    assert_eq!(prompt(&mut game), EffectPrompt::YesNo);
+    game.yes();
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+
+    let mut game = resolving(Side::new().active(MON).deck([OTHER]), effect());
+    game.no();
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+}
+
+/// 効果の中から 1 つを選ぶ。選ぶのは指定したプレイヤー。
+#[test]
+fn choosing_one_runs_the_chosen_option() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER]),
+        Effect::ChooseOne {
+            chooser: PlayerSpec::Opponent,
+            options: vec![draw(1), counters_on_opponent(2)],
+        },
+    );
+    let decision = effect_decision(&mut game);
+    assert_eq!(decision.player(), OPPONENT);
+    assert_eq!(prompt(&mut game), EffectPrompt::Option { count: 2 });
+    game.choose_option(1);
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+    assert_eq!(game.damage_counters(OPPONENT).0, 2);
+}
+
+trait ChoiceCard {
+    fn card(&self) -> CardIdx;
+}
+
+impl ChoiceCard for Choice {
+    fn card(&self) -> CardIdx {
+        let Choice::Card(card) = *self else {
+            panic!("カードの選択肢ではない：{self:?}");
+        };
+        card
+    }
+}

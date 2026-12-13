@@ -1,0 +1,328 @@
+//! 命令ごとのテスト。
+
+use super::*;
+use crate::applied::{AppliedKind, Duration, Origin};
+use crate::damage::DamageCounters;
+use crate::rng::CoinFace::{Heads, Tails};
+use crate::testing::{OPPONENT, pokemon};
+
+/// 上級ガイド p.17：効果の一部に従えなくても、従える部分だけを行う。山札が 1 枚なら 1 枚だけ引き、
+/// 効果で引けなくても負けない。
+#[test]
+fn draw_takes_what_the_deck_has_and_does_not_lose() {
+    let mut game = resolving(Side::new().active(MON).deck([OTHER]), draw(3));
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+    assert!(game.ids(YOU, Zone::Deck).is_empty());
+}
+
+/// 上級ガイド p.27：ダメカンをのせる効果はダメージではない。弱点を計算せず、ワザのダメージの
+/// 出来事とは別の出来事を出す。
+#[test]
+fn placing_counters_is_not_damage() {
+    let mut game = resolving(Side::new().active(MON), counters_on_opponent(3));
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    let all: Vec<Event> = game.state_mut().take_events().events().collect();
+    assert!(
+        !all.iter()
+            .any(|event| matches!(event, Event::Damaged { .. }))
+    );
+    let placed: Vec<_> = all
+        .into_iter()
+        .filter_map(|event| {
+            if let Event::DamageCountersPlaced { pokemon, counters } = event {
+                Some((pokemon.id(), counters))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(placed, [(game.active(OPPONENT).id(), DamageCounters(3))]);
+}
+
+/// 回復は、のっているダメカンより多くは取り除かない。取り除いた数を出来事に出す。
+#[test]
+fn healing_removes_at_most_the_counters_on_the_pokemon() {
+    let effect = Effect::Heal {
+        target: Target::This,
+        amount: Expr::Const(50),
+    };
+    let mut game = resolving(Side::new().active(pokemon(MON).counters(2)), effect);
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+    let healed = events(&mut game, |event| {
+        if let Event::Healed { counters, .. } = event {
+            Some(counters)
+        } else {
+            None
+        }
+    });
+    assert_eq!(healed, [DamageCounters(2)]);
+}
+
+/// コインは状態の乱数から投げ、結果を出来事に出す。オモテの数を式で使える。
+#[test]
+fn coin_flips_come_from_the_rng_and_are_reported() {
+    let effect = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(3)),
+            store: V0,
+        },
+        Effect::PlaceDamageCounters {
+            target: Target::Active(PlayerSpec::Opponent),
+            count: Expr::Mul(Box::new(Expr::Heads(V0)), Box::new(Expr::Const(2))),
+        },
+    ]);
+    let mut game = scenario(Side::new().active(MON))
+        .coins([Heads, Tails, Heads])
+        .build();
+    game.resolve(effect);
+    assert_resolved(&mut game);
+    assert_eq!(game.coins_left(), 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(4));
+    let faces = events(&mut game, |event| {
+        if let Event::EffectCoinFlipped { face, .. } = event {
+            Some(face)
+        } else {
+            None
+        }
+    });
+    assert_eq!(faces, [Heads, Tails, Heads]);
+}
+
+/// ウラが出るまで投げる。
+#[test]
+fn flipping_until_tails_counts_the_heads() {
+    let effect = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::UntilTails,
+            store: V0,
+        },
+        Effect::PlaceDamageCounters {
+            target: Target::Active(PlayerSpec::Opponent),
+            count: Expr::Heads(V0),
+        },
+    ]);
+    let mut game = scenario(Side::new().active(MON))
+        .coins([Heads, Heads, Tails, Heads])
+        .build();
+    game.resolve(effect);
+    assert_resolved(&mut game);
+    assert_eq!(game.coins_left(), 1);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+}
+
+/// 上級ガイド p.25、33：入れ替える効果は、にげられないとき（にげるためのエネルギーが足りない）
+/// でも使え、エネルギーをトラッシュしない。ベンチにもどったポケモンは受けていた効果がなくなる。
+#[test]
+fn switching_needs_no_retreat_cost_and_clears_effects_of_the_benched() {
+    let you = Side::new()
+        .active(pokemon(MON).energies([FIRE_ENERGY]))
+        .bench(OTHER);
+    let mut game = scenario(you).build();
+    let active = game.active(YOU).card();
+    game.state_mut()
+        .apply_effect(
+            active,
+            AppliedKind::Test(1),
+            Duration::WhileInPlay,
+            Origin::Attack(active),
+        )
+        .unwrap();
+    let benched = game.bench(YOU, 0).card();
+    game.resolve(Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Bench(PlayerSpec::You),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::Switch {
+            player: PlayerSpec::You,
+            with: V0,
+            receiver: SwitchReceiver::Active,
+        },
+    ]));
+    assert_eq!(prompt(&mut game), EffectPrompt::Pokemon);
+    game.choose(benched);
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).card(), benched);
+    assert_eq!(game.bench(YOU, 0).card(), active);
+    assert_eq!(game.bench(YOU, 0).energies().len(), 1);
+    assert!(game.ids(YOU, Zone::Discard).is_empty());
+    let cleared = events(&mut game, |event| {
+        if let Event::EffectsCleared { pokemon } = event {
+            Some(pokemon.card().idx())
+        } else {
+            None
+        }
+    });
+    assert_eq!(cleared, [active]);
+}
+
+/// 付いているエネルギーを選んでトラッシュする。
+#[test]
+fn attached_energy_can_be_chosen_and_discarded() {
+    let you = Side::new().active(pokemon(MON).energies([FIRE_ENERGY, WATER_ENERGY]));
+    let mut game = resolving(
+        you,
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Attached(Target::This),
+                filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]),
+    );
+    let water = game.active(YOU).energies()[1];
+    assert_eq!(effect_decision(&mut game).choices(), [Choice::Card(water)]);
+    game.choose(water);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Discard), [WATER_ENERGY]);
+    assert_eq!(game.active(YOU).energies().len(), 1);
+}
+
+/// 効果を受ける側（docs/design-effects.md 4.1、上級ガイド p.25〜26、37）。
+#[test]
+fn each_instruction_names_its_recipient() {
+    let opponent = PlayerSpec::Opponent;
+    assert_eq!(
+        counters_on_opponent(1).recipient(),
+        Recipient::Pokemon(Target::Active(opponent))
+    );
+    assert_eq!(draw(1).recipient(), Recipient::Player(PlayerSpec::You));
+    assert_eq!(
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand
+        }
+        .recipient(),
+        Recipient::HoldersOf(V0)
+    );
+    // 相手のベンチポケモンを選んで出すなら、選んだポケモンが受ける。
+    let Effect::Seq(gust) = Effect::gust_opponent(V0) else {
+        panic!("順に行う効果");
+    };
+    assert_eq!(gust[1].recipient(), Recipient::Pokemon(Target::Chosen(V0)));
+    // 相手のバトルポケモンをベンチと入れ替えるなら、バトルポケモンが受ける。
+    let Effect::Seq(switch) = Effect::switch_opponent_active(V0) else {
+        panic!("順に行う効果");
+    };
+    assert_eq!(
+        switch[1].recipient(),
+        Recipient::Pokemon(Target::Active(opponent))
+    );
+    assert_eq!(gust[0].recipient(), Recipient::Nobody);
+    assert_eq!(Effect::Custom(CustomId(1)).recipient(), Recipient::Nobody);
+}
+
+/// 相手のベンチポケモンを選び、バトルポケモンと入れ替える。新しいバトルポケモンにダメカンをのせる。
+#[test]
+fn gusting_brings_the_chosen_bench_pokemon_out() {
+    let mut game = Scenario::new(cards())
+        .you(Side::new().active(MON).prizes([OTHER]))
+        .opponent(Side::new().active(MON).bench(OTHER).prizes([OTHER]))
+        .build();
+    game.resolve(
+        Effect::gust_opponent(V0).and_then(Effect::PlaceDamageCounters {
+            target: Target::Chosen(V0),
+            count: Expr::Const(2),
+        }),
+    );
+    let benched = game.bench(OPPONENT, 0).card();
+    game.choose(benched);
+    assert_resolved(&mut game);
+    assert_eq!(game.active(OPPONENT).card(), benched);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+}
+
+/// 場のポケモンを山札の上にもどすと、付いているカードも一緒にもどり、受けていた効果は
+/// なくなる（上級ガイド p.24）。
+#[test]
+fn returning_a_pokemon_to_the_deck_takes_its_cards_and_clears_effects() {
+    let you = Side::new()
+        .active(MON)
+        .bench(pokemon(OTHER).energies([WATER_ENERGY]))
+        .deck([FILLER]);
+    let mut game = scenario(you).build();
+    let benched = game.bench(YOU, 0).card();
+    let active = game.active(YOU).card();
+    game.state_mut()
+        .apply_effect(
+            benched,
+            AppliedKind::Test(1),
+            Duration::WhileInPlay,
+            Origin::Attack(active),
+        )
+        .unwrap();
+    game.resolve(Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Bench(PlayerSpec::You),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::DeckTop,
+        },
+    ]));
+    game.choose(benched);
+    assert_resolved(&mut game);
+    assert!(game.state().zones(YOU).bench().is_empty());
+    assert_eq!(game.ids(YOU, Zone::Deck), [WATER_ENERGY, OTHER, FILLER]);
+    let cleared = events(&mut game, |event| {
+        if let Event::EffectsCleared { pokemon } = event {
+            Some(pokemon.card().idx())
+        } else {
+            None
+        }
+    });
+    assert_eq!(cleared, [benched]);
+}
+
+/// 山札の上から見たカードを、好きな順番で山札の下にもどす。
+#[test]
+fn looked_cards_can_be_put_on_the_bottom_in_any_order() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FIRE_ENERGY, FILLER]),
+        Effect::seq([
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(2),
+                store: V0,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Looked(V0),
+                filter: CardFilter::Any,
+                selection: Selection::All,
+                store: V1,
+            },
+            Effect::MoveCards {
+                cards: V1,
+                to: Destination::DeckBottom,
+            },
+        ]),
+    );
+    let other = card_in(&game, YOU, Zone::Deck, OTHER);
+    let energy = card_in(&game, YOU, Zone::Deck, FIRE_ENERGY);
+    assert_eq!(prompt(&mut game), EffectPrompt::Order);
+    // 見たカードは自分だけが知る。
+    let state = game.state();
+    assert!(state.card(other).unwrap().is_known_by(YOU));
+    assert!(!state.card(other).unwrap().is_known_by(OPPONENT));
+    game.choose(energy);
+    game.choose(other);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Deck), [FILLER, FIRE_ENERGY, OTHER]);
+}

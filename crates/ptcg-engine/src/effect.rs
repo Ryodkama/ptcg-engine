@@ -18,3 +18,6 @@ pub use tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
+
+#[cfg(test)]
+mod tests;
