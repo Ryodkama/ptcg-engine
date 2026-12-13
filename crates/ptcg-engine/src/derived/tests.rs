@@ -844,6 +844,34 @@ fn a_knock_out_while_choosing_new_actives_does_not_ask_twice() {
 }
 
 #[test]
+fn an_expiring_max_hp_bonus_knocks_out_before_the_next_turn() {
+    // 「この番」の効果は番の終わりで消える（p.51、62）。残り HP がなくなったら、次の番の
+    // 山札を引く前にきぜつの処理をする。
+    let catalog = catalog_with(|c| c);
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(PLAIN).bench(PLAIN).prizes([PLAIN]))
+        .opponent(Side::new().active(WATER_MON).prizes([PLAIN]))
+        .build();
+    let active = game.active(YOU).card();
+    let origin = Origin::Attack(game.active(OPPONENT).card());
+    game.state_mut()
+        .apply_effect(
+            active,
+            AppliedKind::Continuous(ContinuousEffect::MaxHp(30)),
+            Duration::ThisTurn,
+            origin,
+        )
+        .unwrap();
+    game.place_damage_counters(active, 7);
+    game.end_turn();
+    // 相手の山札は空だが、山札切れより先に、きぜつでサイドをとる。
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+}
+
+#[test]
 fn compute_derived_does_not_change_the_state() {
     let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
     let game = duel(catalog, ABILITY_A);

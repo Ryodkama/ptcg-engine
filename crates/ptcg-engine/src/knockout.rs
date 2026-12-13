@@ -82,6 +82,12 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     Ok(())
 }
 
+/// 残り HP がなくなった場のポケモンがいるか。
+pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> {
+    let order = next_turn_order(state)?;
+    Ok(!knocked_out_now(state, order)?.is_empty())
+}
+
 /// きぜつしたポケモンを同時にトラッシュする。
 fn trash(
     state: &mut GameState,
