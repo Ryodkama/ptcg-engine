@@ -20,6 +20,7 @@ use std::sync::Arc;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
+use crate::event::{Event, EventQueue};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
@@ -50,6 +51,9 @@ pub struct GameState {
     setup_reports: [SetupReport; 2],
     /// 今の番。準備の間は `None`。
     turn: Option<TurnInfo>,
+    /// まだ取り出していない出来事。状態の外へ出す出力なので、保存しない。
+    #[serde(skip)]
+    events: EventQueue,
 }
 
 /// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
@@ -128,6 +132,7 @@ impl GameState {
             rng,
             setup_reports,
             turn,
+            events: EventQueue::default(),
         };
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
@@ -157,6 +162,7 @@ impl GameState {
             rng: GameRng::from_seed(seed),
             setup_reports: [SetupReport::default(); 2],
             turn: None,
+            events: EventQueue::default(),
         };
         let [deck0, deck1] = decks;
         for (player, deck) in [(PlayerId::P0, deck0), (PlayerId::P1, deck1)] {
@@ -237,6 +243,15 @@ impl GameState {
 
     pub(crate) fn stack_mut(&mut self) -> &mut Stack {
         &mut self.stack
+    }
+
+    pub(crate) fn events_mut(&mut self) -> &mut EventQueue {
+        &mut self.events
+    }
+
+    /// 両者に見える出来事を出す。
+    pub(crate) fn emit(&mut self, event: Event) {
+        self.events.push(event);
     }
 
     /// アリーナにカードを足して、持ち主の山札の上に置く。ルールの処理には無い操作で、
@@ -348,7 +363,28 @@ impl GameState {
         for (moved, blind) in &moving {
             self.update_knowledge(*moved, from, to, facing, blind);
         }
+        // 場の中の移動では、付いているカードはポケモンと一緒に動くので、いちばん上のカードだけを出す。
+        let field_to_field = is_field(from.zone) && is_field(to.zone);
+        for (moved, blind) in moving {
+            if !field_to_field || moved == card {
+                self.emit_move(moved, from, to, blind);
+            }
+        }
         Ok(())
+    }
+
+    /// カードの移動を、`blind` のプレイヤーにはカードを伏せて出す。
+    fn emit_move(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        blind: ArrayVec<PlayerId, 2>,
+    ) {
+        if let Some(card) = self.card_view(card) {
+            self.events
+                .push_hidden(Event::CardMoved { card, from, to }, blind);
+        }
     }
 
     /// `from` の `energy` を、場のポケモン `pokemon`（いちばん上のカード）につける。
@@ -390,6 +426,13 @@ impl GameState {
             target.attach_energy(energy);
         }
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
+        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.card_view(pokemon)) {
+            self.emit(Event::EnergyAttached {
+                energy,
+                from,
+                pokemon,
+            });
+        }
         Ok(())
     }
 
@@ -416,6 +459,9 @@ impl GameState {
         }
         self.zones_mut(owner).insert(Zone::Discard, energy);
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
+        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.card_view(holder)) {
+            self.emit(Event::EnergyDiscarded { energy, pokemon });
+        }
         Ok(())
     }
 
@@ -462,6 +508,13 @@ impl GameState {
             target.evolve(card, turn);
         }
         self.update_knowledge(card, from, to, Facing::Up, &blind);
+        if let (Some(card), Some(pokemon)) = (self.card_view(card), self.card_view(pokemon)) {
+            self.emit(Event::Evolved {
+                card,
+                from,
+                pokemon,
+            });
+        }
         // 下に重なったカードは表向きなので、裏向きのままだった保存データでも公開にする。
         self.turn_face_up(pokemon)
     }
@@ -496,8 +549,19 @@ impl GameState {
                 location: Location::new(player, Zone::Bench),
             });
         }
+        let benched = zones.active().map(FieldPokemon::card);
         // 両方とも場に残り、表向きのまま位置が変わるだけなので、知識は変わらない。
         self.zones_mut(player).switch_active(bench_card);
+        if let (Some(active), Some(benched)) = (
+            self.card_view(bench_card),
+            benched.and_then(|card| self.card_view(card)),
+        ) {
+            self.emit(Event::Switched {
+                player,
+                active,
+                benched,
+            });
+        }
         Ok(())
     }
 
@@ -519,6 +583,11 @@ impl GameState {
             .pokemon_mut(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         target.place_damage_counters(counters);
+        if counters != DamageCounters::default()
+            && let Some(pokemon) = self.card_view(pokemon)
+        {
+            self.emit(Event::Damaged { pokemon, counters });
+        }
         Ok(())
     }
 
@@ -595,6 +664,7 @@ impl GameState {
             to_zones.insert(to.zone, top);
         }
         self.update_knowledge(top, from, to, Facing::Up, &blind);
+        self.emit_move(top, from, to, blind);
         Ok(top)
     }
 
@@ -701,6 +771,7 @@ impl GameState {
                 }
             }
         }
+        self.emit(Event::DeckShuffled { player });
     }
 
     /// `card` を `viewer` に見せる（「相手に見せる」効果、山札を見る効果）。
@@ -714,18 +785,48 @@ impl GameState {
             .cards
             .get_mut(card.as_usize())
             .ok_or(ZoneError::UnknownCard(card))?;
+        // 見る側と、前から知っている側には、どのカードか見える。
+        let blind = PlayerId::ALL
+            .into_iter()
+            .filter(|&player| player != viewer && !instance.is_known_by(player))
+            .collect();
         instance.set_known(viewer, true);
+        let owner = instance.owner();
+        if let Some(card) = self.card_view(card) {
+            self.events.push_hidden(
+                Event::CardRevealed {
+                    card,
+                    owner,
+                    to: viewer,
+                },
+                blind,
+            );
+        }
         Ok(())
     }
 
     /// 裏向きの `card` を表にする。両者が知る（準備で、サイドを置いたあと）。
+    /// もう両者が知っていれば何もしない。
     ///
     /// # Errors
     ///
     /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
     pub(crate) fn turn_face_up(&mut self, card: CardIdx) -> Result<(), ZoneError> {
+        let instance = self
+            .cards
+            .get_mut(card.as_usize())
+            .ok_or(ZoneError::UnknownCard(card))?;
+        if PlayerId::ALL
+            .into_iter()
+            .all(|player| instance.is_known_by(player))
+        {
+            return Ok(());
+        }
         for viewer in PlayerId::ALL {
-            self.reveal(card, viewer)?;
+            instance.set_known(viewer, true);
+        }
+        if let Some(card) = self.card_view(card) {
+            self.emit(Event::TurnedFaceUp { card });
         }
         Ok(())
     }

@@ -13,6 +13,7 @@ use crate::attack::AttackFrame;
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
 };
+use crate::event::Event;
 use crate::knockout::KnockOutFrame;
 use crate::setup::SetupFrame;
 use crate::state::GameState;
@@ -130,23 +131,31 @@ impl GameState {
                     }
                     // 判断待ちに入るときと復元のときに確かめているので、ルールの処理の不具合。
                     let outcome = Outcome::Aborted(AbortReason::NoChoices);
-                    self.stack_mut().progress = Progress::Finished(outcome);
+                    self.set_progress(Progress::Finished(outcome));
                     return StepResult::Finished(outcome);
                 }
                 Progress::Finished(outcome) => return StepResult::Finished(*outcome),
                 Progress::Running => {}
             }
             let Some(frame) = self.stack_mut().frames.pop() else {
-                self.stack_mut().progress =
-                    Progress::Finished(Outcome::Aborted(AbortReason::NoFrame));
+                self.set_progress(Progress::Finished(Outcome::Aborted(AbortReason::NoFrame)));
                 continue;
             };
             if let Some(decision) = frame.decision(self) {
                 self.stack_mut().progress = Progress::Waiting(frame);
                 return StepResult::Decision(decision);
             }
-            self.stack_mut().progress = frame.run(self).unwrap_or_else(abort_internal);
+            let progress = frame.run(self).unwrap_or_else(abort_internal);
+            self.set_progress(progress);
         }
+    }
+
+    /// 進み具合を変える。対戦が終わるなら、終わったことを出来事に出す。
+    fn set_progress(&mut self, progress: Progress) {
+        if let Progress::Finished(outcome) = progress {
+            self.emit(Event::GameEnded { outcome });
+        }
+        self.stack_mut().progress = progress;
     }
 
     /// `step` が返した判断に答える。続きは次の `step` で進める。
@@ -191,7 +200,7 @@ impl GameState {
         }
         // 選択は正しかったので、続きで食い違いが見つかっても選択のエラーにはせず、対戦を打ち切る。
         if let Err(error) = frame.answer(self, choice) {
-            self.stack_mut().progress = abort_internal(error);
+            self.set_progress(abort_internal(error));
         }
         Ok(())
     }
@@ -254,6 +263,7 @@ impl GameState {
     /// 失敗したときは、それまでの選択も取り消し、状態は変えない。
     pub fn apply_many(&mut self, choices: &[Choice]) -> Result<(), (usize, ChoiceError)> {
         // 途中で失敗したら全部を取り消すため、複製の上で進めて、通ったら入れ替える。
+        // 出来事は複製されないので、入れ替えるときに前の出来事を引き継ぐ。
         let mut next = self.clone();
         for (i, &choice) in choices.iter().enumerate() {
             match next.step() {
@@ -263,6 +273,8 @@ impl GameState {
                 }
             }
         }
+        let earlier = std::mem::take(self.events_mut());
+        next.events_mut().prepend(earlier);
         *self = next;
         Ok(())
     }

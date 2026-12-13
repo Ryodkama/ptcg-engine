@@ -14,6 +14,7 @@ use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
     Picks,
 };
+use crate::event::Event;
 use crate::ids::PlayerId;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
@@ -203,8 +204,11 @@ impl TurnFrame {
             }
             // 番の終わりの効果とポケモンチェック（M2）は、次の番へ進める前にここへ入れる。
             TurnFrame::End => {
-                state.set_turn(turn.next().ok_or(InternalError::TurnOverflow)?);
-                state.push_frame(Frame::Turn(TurnFrame::Draw));
+                let next = turn.next().ok_or(InternalError::TurnOverflow)?;
+                state.emit(Event::TurnEnded {
+                    player: turn.player(),
+                });
+                state.begin_turn(next);
             }
         }
         Ok(Progress::Running)
@@ -263,7 +267,16 @@ impl TurnFrame {
 impl GameState {
     /// 準備を終え、先攻 `first` の最初の番を始める。
     pub(crate) fn start_first_turn(&mut self, first: PlayerId) {
-        self.set_turn(TurnInfo::first_turn(first));
+        self.begin_turn(TurnInfo::first_turn(first));
+    }
+
+    /// `turn` を始め、最初に山札を引く。
+    fn begin_turn(&mut self, turn: TurnInfo) {
+        self.set_turn(turn);
+        self.emit(Event::TurnStarted {
+            number: turn.number(),
+            player: turn.player(),
+        });
         self.push_frame(Frame::Turn(TurnFrame::Draw));
     }
 

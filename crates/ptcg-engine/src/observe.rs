@@ -288,7 +288,7 @@ impl GameState {
     }
 
     /// 領域の添字はアリーナを指す（不変条件）ので、`None` にはならない。
-    fn card_view(&self, idx: CardIdx) -> Option<CardView> {
+    pub(crate) fn card_view(&self, idx: CardIdx) -> Option<CardView> {
         self.card(idx).map(|card| CardView { idx, id: card.id() })
     }
 }

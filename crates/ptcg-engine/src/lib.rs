@@ -5,6 +5,7 @@ mod card;
 mod catalog;
 mod damage;
 mod decision;
+mod event;
 mod ids;
 mod knockout;
 mod observe;
@@ -26,6 +27,7 @@ pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
+pub use event::{Event, EventLog, EventRecording};
 pub use ids::{AttackIndex, CardId, CardIdx, PlayerId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};

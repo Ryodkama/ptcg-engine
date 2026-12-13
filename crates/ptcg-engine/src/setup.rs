@@ -13,6 +13,7 @@ use crate::catalog::{CardCatalog, CardKind};
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
+use crate::event::Event;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
@@ -162,7 +163,9 @@ impl SetupFrame {
     pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self {
             SetupFrame::Start => {
-                let chooser = match state.rng_mut().flip_coin() {
+                let face = state.rng_mut().flip_coin();
+                state.emit(Event::CoinFlipped { face });
+                let chooser = match face {
                     CoinFace::Heads => PlayerId::P0,
                     CoinFace::Tails => PlayerId::P1,
                 };
@@ -222,6 +225,7 @@ impl SetupFrame {
                 } else {
                     return Err(unexpected);
                 };
+                state.emit(Event::TurnOrderChosen { chooser, first });
                 state.push_frame(Frame::Setup(SetupFrame::Deal { first }));
             }
             SetupFrame::Active { player } => {
@@ -277,8 +281,8 @@ fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalEr
     let second = first.opponent();
     let (has_first, has_second) = (has_basic(state, first), has_basic(state, second));
     // 配置の前に、たねポケモンがあるかを相手に伝える（上級ガイド p.14 の 5.）。
-    state.setup_report_mut(first).declare(has_first);
-    state.setup_report_mut(second).declare(has_second);
+    announce_basic(state, first, has_first);
+    announce_basic(state, second, has_second);
     match (has_first, has_second) {
         (true, true) => {
             let frames = [
@@ -298,8 +302,8 @@ fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalEr
                 ensure_basic_owned(state, player)?;
             }
             for player in turn_order(first) {
+                count_mulligan(state, player);
                 return_hand_revealed(state, player)?;
-                state.setup_report_mut(player).count_mulligan();
             }
             state.push_frame(Frame::Setup(SetupFrame::Deal { first }));
         }
@@ -334,14 +338,13 @@ fn mulligan(
     first: PlayerId,
 ) -> Result<(), InternalError> {
     ensure_basic_owned(state, player)?;
+    count_mulligan(state, player);
     return_hand_revealed(state, player)?;
     state.shuffle_deck(player);
     draw(state, player, HAND_SIZE)?;
     let mulligans = before.saturating_add(1);
     let found = has_basic(state, player);
-    let report = state.setup_report_mut(player);
-    report.count_mulligan();
-    report.declare(found);
+    announce_basic(state, player, found);
     if !found {
         state.push_frame(Frame::Setup(SetupFrame::Mulligan {
             player,
@@ -384,6 +387,18 @@ fn ensure_basic_owned(state: &GameState, player: PlayerId) -> Result<(), Interna
 /// `first`、その相手の順。
 fn turn_order(first: PlayerId) -> [PlayerId; 2] {
     [first, first.opponent()]
+}
+
+/// `player` が、手札にたねポケモンがあるかを相手に伝える。
+fn announce_basic(state: &mut GameState, player: PlayerId, has_basic: bool) {
+    state.setup_report_mut(player).declare(has_basic);
+    state.emit(Event::BasicPokemonAnnounced { player, has_basic });
+}
+
+/// `player` の引き直しを数える。見せる手札より先に出す。
+fn count_mulligan(state: &mut GameState, player: PlayerId) {
+    state.setup_report_mut(player).count_mulligan();
+    state.emit(Event::Mulligan { player });
 }
 
 fn has_basic(state: &GameState, player: PlayerId) -> bool {

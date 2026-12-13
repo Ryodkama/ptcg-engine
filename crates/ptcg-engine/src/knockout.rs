@@ -11,6 +11,7 @@ use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
+use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -44,6 +45,13 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     let knocked_out = knocked_out(state, order)?;
     if knocked_out.is_empty() {
         return Ok(());
+    }
+    // きぜつは同時なので、きぜつの出来事をすべて出してから、トラッシュへの移動を出す。
+    for &(_, card, _) in &knocked_out {
+        let location = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        if let Some(pokemon) = state.card_view(card) {
+            state.emit(Event::KnockedOut { pokemon, location });
+        }
     }
     // きぜつしたポケモンは同時にトラッシュする。M1 では効果が無いので、動かす順は結果に影響しない。
     for &(owner, card, _) in &knocked_out {
