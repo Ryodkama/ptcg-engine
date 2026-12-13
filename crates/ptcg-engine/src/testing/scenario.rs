@@ -110,6 +110,8 @@ impl Scenario {
         for (player, side) in PlayerId::ALL.into_iter().zip(&self.sides) {
             side.place(&mut state, player);
         }
+        // 盤面はルールを通さずに置いたので、置いたときの出来事は残さない。
+        state.take_events();
         let first = if self.turn.get() % 2 == 1 {
             YOU
         } else {
@@ -573,6 +575,19 @@ mod tests {
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         // 行動を待つところから始めるので、山札は引いていない。
         assert_eq!(game.ids(YOU, Zone::Deck).len(), 3);
+    }
+
+    #[test]
+    fn placing_the_board_leaves_no_events() {
+        let you = Side::new()
+            .active(pokemon(MON).energies([ENERGY]).counters(1))
+            .hand([OTHER])
+            .prizes([MON]);
+        let mut game = Scenario::new(cards())
+            .you(you)
+            .opponent(Side::new().active(OTHER).prizes([MON]))
+            .build();
+        assert_eq!(game.state_mut().take_events().events().count(), 0);
     }
 
     #[test]
