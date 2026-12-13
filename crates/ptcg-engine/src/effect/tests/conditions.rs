@@ -19,6 +19,34 @@ fn and_then_runs_only_after_something_was_done() {
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
 }
 
+/// 何も手に入らずに山札を切っただけ、コインを投げただけでは、「その後」を行わない。
+/// ガイドに記述が無いので、C++ 版に合わせる。
+#[test]
+fn shuffling_or_flipping_alone_does_not_count_for_and_then() {
+    let searched = Effect::search_deck(
+        CardFilter::BasicEnergy,
+        Selection::Exactly(Expr::Const(1)),
+        Destination::Hand,
+        V0,
+    );
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER]),
+        searched.and_then(counters_on_opponent(1)),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(shuffles(&mut game), 1);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+
+    let flipped = Effect::FlipCoins {
+        flips: Flips::Times(Expr::Const(1)),
+        store: V0,
+    };
+    let mut game = scenario(Side::new().active(MON)).coins([Heads]).build();
+    game.resolve(flipped.and_then(counters_on_opponent(1)));
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
 /// 上級ガイド p.61：後の文に従えなくても、前の文は行う。
 #[test]
 fn and_then_keeps_the_first_part_when_the_second_cannot_be_done() {

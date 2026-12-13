@@ -32,7 +32,8 @@ pub(crate) struct EffectFrame {
     /// 効果の出どころのポケモン。
     pokemon: Option<PokemonId>,
     vars: Vars,
-    /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。
+    /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
+    /// 動かした、入れ替えた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
@@ -403,7 +404,6 @@ impl EffectFrame {
             Effect::ShuffleDeck { player } => {
                 let player = self.player(player);
                 state.shuffle_deck(player);
-                self.mark_performed();
             }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
@@ -481,9 +481,6 @@ impl EffectFrame {
             }
             Flips::UntilTails => while flip(state) == CoinFace::Heads {},
         }
-        if heads.saturating_add(tails) > 0 {
-            self.mark_performed();
-        }
         self.vars.set(store, Value::Coins { heads, tails });
     }
 
@@ -507,9 +504,6 @@ impl EffectFrame {
             .collect();
         for &card in &looked {
             state.reveal(card, self.owner)?;
-        }
-        if !looked.is_empty() {
-            self.mark_performed();
         }
         self.vars.set(store, Value::Cards(looked));
         Ok(())
