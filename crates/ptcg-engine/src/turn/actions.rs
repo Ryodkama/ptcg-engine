@@ -8,6 +8,7 @@ use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::CardKind;
 use crate::decision::{Choice, InternalError, NewActiveReason};
+use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::knockout;
@@ -120,6 +121,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         }
         Choice::Retreat => {
             state.mark_used(OncePerTurn::Retreat)?;
+            state.emit(Event::Retreat { player });
             // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
             let frames = [
                 TurnFrame::RetreatEnergy { discarded: 0 },
