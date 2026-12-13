@@ -62,7 +62,7 @@ enum DecisionKind {
 enum NewActiveReason { Retreat, KnockedOut }
 ```
 
-M2 以降で、効果の中の選択（`EffectChoice { source, prompt }`）、トリガーの順番（8 章）などを足します。
+M2 以降で、効果の中の選択（`EffectChoice { source, prompt }`）、トリガーの順番（8 章）などを足します。効果の中の選択は #78 で足しました（design-effects.md 2.3）。答えは `Choice::Card`、`Choice::Yes`、`Choice::No`、`Choice::Option(n)` で、カードを選ぶ判断は 3 章の 1 つずつ選ぶ形です。
 
 ### 2.2 選択肢
 
@@ -534,6 +534,7 @@ UI の演出と記録のために、状態の変化を出来事（`Event`）の�
 - 引き直しで見せた手札は、`Mulligan` に続く `CardRevealed` で相手に渡します（7.1 の後でとしていたもの）。
 - キューは状態の中に置きますが、状態の一部とは扱いません。複製では空になり、比べるときは見ず、保存しません（10.3）。`apply_many` は、入れ替えるときに前の出来事を引き継ぎます。
 - 作らない設定は `set_event_recording(EventRecording::Off)` です。保存しないので、復元した状態は作る設定になります。
+- #78 で、効果でダメカンをのせた（`DamageCountersPlaced`、ワザのダメージの `Damaged` とは別）、回復した（`Healed`）、受けていた効果を解除した（`EffectsCleared`）、効果でコインを投げた（`EffectCoinFlipped`）を足しました。期限が切れて消えた効果は出しません。
 - ルールの判定に使う履歴（この番にしたこと、場に出した番）は、これまでどおり状態が持ちます。トリガーの照合（#82）が出来事を使うときは、作らない設定でも照合できるよう、照合用の持ち方をそこで決めます。
 
 ## 11. 決めたこと
