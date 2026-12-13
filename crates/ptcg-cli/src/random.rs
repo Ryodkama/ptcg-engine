@@ -244,6 +244,7 @@ fn play_to_end(
     let game_seed = derive_seed(settings.seed, index, Purpose::Game);
     let config = GameConfig {
         max_decisions: Some(settings.max_decisions),
+        ..GameConfig::default()
     };
     let mut state = match GameState::new(catalog, decks, game_seed) {
         Ok(state) => state.with_config(config),

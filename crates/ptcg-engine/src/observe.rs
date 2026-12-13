@@ -19,6 +19,7 @@ use crate::zones::FieldPokemon;
 pub struct Observation {
     me: PlayerId,
     turn: Option<TurnInfo>,
+    tiebreaks: u16,
     players: [PlayerView; 2],
     decision: Option<PendingDecision>,
 }
@@ -34,6 +35,13 @@ impl Observation {
     #[must_use]
     pub fn turn(&self) -> Option<TurnInfo> {
         self.turn
+    }
+
+    /// これまでに始めたタイブレークの数。1 以上なら、相手よりサイドが少なくなれば勝つ
+    /// （上級ガイド p.13、docs/design-effects.md 7.3）。両者に公開する。
+    #[must_use]
+    pub fn tiebreaks(&self) -> u16 {
+        self.tiebreaks
     }
 
     /// `player` の領域の見え方。
@@ -215,6 +223,7 @@ impl GameState {
         Observation {
             me,
             turn: self.turn(),
+            tiebreaks: self.tiebreaks(),
             players: PlayerId::ALL.map(|owner| self.player_view(me, owner)),
             decision,
         }

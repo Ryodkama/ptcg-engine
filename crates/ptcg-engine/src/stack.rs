@@ -97,6 +97,8 @@ pub(crate) struct Stack {
     config: GameConfig,
     /// 答えた判断の数。
     answered: u32,
+    /// 始めたタイブレークの数。最初からやり直しても残す。
+    tiebreaks: u16,
 }
 
 impl Default for Stack {
@@ -106,7 +108,23 @@ impl Default for Stack {
             progress: Progress::Running,
             config: GameConfig::default(),
             answered: 0,
+            tiebreaks: 0,
         }
+    }
+}
+
+impl Stack {
+    pub(crate) fn tiebreaks(&self) -> u16 {
+        self.tiebreaks
+    }
+
+    /// 処理の途中のフレームをすべて捨てる。
+    pub(crate) fn clear_frames(&mut self) {
+        self.frames.clear();
+    }
+
+    pub(crate) fn count_tiebreak(&mut self) {
+        self.tiebreaks = self.tiebreaks.saturating_add(1);
     }
 }
 
@@ -534,7 +552,10 @@ mod tests {
 
     /// 2 回の判断で、上限が `max_decisions` の対戦を終わりまで進める。
     fn play_two_decisions(max_decisions: Option<u32>) -> (GameState, StepResult) {
-        let mut state = waiting_state(2, 2).with_config(GameConfig { max_decisions });
+        let mut state = waiting_state(2, 2).with_config(GameConfig {
+            max_decisions,
+            ..GameConfig::default()
+        });
         loop {
             match state.step() {
                 StepResult::Decision(decision) => state.apply(decision.choices()[0]).unwrap(),
@@ -575,6 +596,7 @@ mod tests {
         let pending = decision(&mut state);
         let mut state = state.with_config(GameConfig {
             max_decisions: Some(1),
+            ..GameConfig::default()
         });
         let before = state.clone();
         assert_eq!(state.observe(PlayerId::P0).decision(), None);
@@ -593,6 +615,7 @@ mod tests {
     fn decision_count_and_limit_survive_save_and_restore() {
         let mut state = waiting_state(2, 2).with_config(GameConfig {
             max_decisions: Some(1),
+            ..GameConfig::default()
         });
         let pending = decision(&mut state);
         state.apply(pending.choices()[0]).unwrap();

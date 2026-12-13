@@ -9,9 +9,11 @@ use crate::catalog::{
     Attack, CardCatalog, CardKind, Damage, EnergyType, Hp, PokemonStats, PrizeCount, RetreatCost,
     Stage,
 };
+use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::{NewActiveReason, StepResult};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
+use crate::setup::SetupReport;
 use crate::state::InvariantViolation;
 
 const P0: PlayerId = PlayerId::P0;
@@ -169,7 +171,8 @@ fn take(state: &mut GameState, player: PlayerId, id: CardId, to: Location) -> Ca
 
 fn start(board: Board) -> GameState {
     let loc = Location::new;
-    let mut decks = [vec![FILLER; 10], vec![FILLER; 10]];
+    // タイブレークで準備をやり直せるよう、手札とサイドを置ける枚数にする。
+    let mut decks = [vec![FILLER; 12], vec![FILLER; 12]];
     decks[0].extend([board.active0, FIRE_ENERGY]);
     decks[0].extend(&board.bench0);
     decks[0].extend(&board.hand0);
@@ -599,4 +602,146 @@ fn a_knocked_out_pokemon_left_in_play_while_waiting_is_detected() {
     // 判断待ちでなければ、きぜつの処理の前なので違反ではない。
     state.apply(Choice::EndTurn).unwrap();
     assert_eq!(state.check_invariants(), Ok(()));
+}
+
+/// 引き分けのときにタイブレークを始める設定。
+const TIEBREAK: GameConfig = GameConfig {
+    max_decisions: None,
+    tiebreak: true,
+};
+
+/// 最後のポケモンどうしが同時にきぜつする盤面で、ワザを使ってサイドをとり終える。
+/// プレイヤー 1 のバトルポケモンは `defender`。
+fn knock_out_both_last_pokemon(state: &mut GameState) {
+    let attacker = state.zones(P0).active().unwrap().card();
+    knock_out_in_advance(state, attacker);
+    state.apply(ATTACK).unwrap();
+    while let StepResult::Decision(pending) = state.step() {
+        if !matches!(pending.kind(), DecisionKind::TakePrize { .. }) {
+            break;
+        }
+        state.apply(pending.choices()[0]).unwrap();
+    }
+}
+
+#[test]
+fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
+    // p.13：既定では引き分けで終える。
+    let board = || Board {
+        defender: EX,
+        bench1: Vec::new(),
+        ..Board::default()
+    };
+    let mut state = start(board());
+    assert!(!state.config().tiebreak);
+    knock_out_both_last_pokemon(&mut state);
+    assert_eq!(state.step(), StepResult::Finished(Outcome::Draw));
+    assert_eq!(state.tiebreaks(), 0);
+
+    // 設定で有効なら、対戦をすべて最初からやり直す。先攻・後攻もコインから決め直す。
+    let mut state = start(board()).with_config(TIEBREAK);
+    knock_out_both_last_pokemon(&mut state);
+    assert_eq!(waiting(&mut state).1, DecisionKind::ChooseTurnOrder);
+    assert_eq!(state.tiebreaks(), 1);
+    // 勝ちの条件が変わるので、両者に見せる。
+    for player in PlayerId::ALL {
+        assert_eq!(state.observe(player).tiebreaks(), 1);
+    }
+    assert_eq!(state.turn(), None);
+    for player in PlayerId::ALL {
+        let zones = state.zones(player);
+        let owned = state
+            .cards()
+            .iter()
+            .filter(|card| card.owner() == player)
+            .count();
+        assert_eq!(zones.deck().len(), owned);
+        assert!(zones.prizes().is_empty() && zones.hand().is_empty());
+        assert!(zones.discard().is_empty() && zones.field().next().is_none());
+        assert_eq!(state.setup_report(player), SetupReport::default());
+    }
+    assert!(state.cards().iter().all(|card| {
+        PlayerId::ALL
+            .iter()
+            .all(|&player| !card.is_known_by(player))
+    }));
+    assert_eq!(state.check_invariants(), Ok(()));
+
+    // 準備を終えると、両者がサイドを 6 枚置いて先攻の番が始まる（p.13 の 2.）。
+    loop {
+        let pending = decision(&mut state);
+        let choice = match pending.kind() {
+            DecisionKind::MainAction => break,
+            DecisionKind::SetupBench => Choice::Done,
+            DecisionKind::ChooseTurnOrder
+            | DecisionKind::SetupActive
+            | DecisionKind::MulliganExtraDraw { .. }
+            | DecisionKind::RetreatEnergy { .. }
+            | DecisionKind::NewActive { .. }
+            | DecisionKind::TakePrize { .. } => pending.choices()[0],
+        };
+        state.apply(choice).unwrap();
+    }
+    for player in PlayerId::ALL {
+        assert_eq!(state.zones(player).prizes().len(), 6);
+    }
+    assert_eq!(state.turn().unwrap().number(), 1);
+    assert_eq!(state.tiebreaks(), 1);
+}
+
+#[test]
+fn in_a_tiebreak_taking_more_prizes_wins_at_once() {
+    // p.13 の 3.：先に相手よりサイドが少なくなったプレイヤーの勝ち。サイドをとった直後に判定し、
+    // 相手のベンチにポケモンが残っていても、次のバトルポケモンを出す前に終える。
+    let mut state = start(Board::default()).with_config(TIEBREAK);
+    state.stack_mut().count_tiebreak();
+    state.apply(ATTACK).unwrap();
+    pick(&mut state, 0);
+    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(P0)));
+}
+
+#[test]
+fn in_a_tiebreak_taking_the_same_number_of_prizes_goes_on() {
+    // 同時にきぜつして 1 枚ずつとると、サイドは同じなので続ける。
+    let mut state = start(Board {
+        bench0: vec![BENCHED],
+        ..Board::default()
+    })
+    .with_config(TIEBREAK);
+    state.stack_mut().count_tiebreak();
+    let attacker = state.zones(P0).active().unwrap().card();
+    knock_out_in_advance(&mut state, attacker);
+    state.apply(ATTACK).unwrap();
+    pick(&mut state, 0);
+    pick(&mut state, 0);
+    assert_eq!(state.zones(P0).prizes().len(), 5);
+    assert_eq!(state.zones(P1).prizes().len(), 5);
+    assert_eq!(waiting(&mut state), (P1, NEW_ACTIVE));
+}
+
+#[test]
+fn a_draw_in_a_tiebreak_starts_another_tiebreak() {
+    // タイブレークの引き分けは、もう一度タイブレークにする（docs/design-effects.md 7.3）。
+    let mut state = start(Board {
+        bench1: Vec::new(),
+        ..Board::default()
+    })
+    .with_config(TIEBREAK);
+    state.stack_mut().count_tiebreak();
+    knock_out_both_last_pokemon(&mut state);
+    assert_eq!(waiting(&mut state).1, DecisionKind::ChooseTurnOrder);
+    assert_eq!(state.tiebreaks(), 2);
+}
+
+#[test]
+fn a_tiebreak_survives_save_and_restore() {
+    let mut state = start(Board::default()).with_config(TIEBREAK);
+    state.stack_mut().count_tiebreak();
+    let value = serde_json::to_value(&state).unwrap();
+    let mut restored = GameState::restore(value, cards()).unwrap();
+    assert_eq!(restored, state);
+    assert_eq!(restored.tiebreaks(), 1);
+    restored.apply(ATTACK).unwrap();
+    pick(&mut restored, 0);
+    assert_eq!(restored.step(), StepResult::Finished(Outcome::Win(P0)));
 }
