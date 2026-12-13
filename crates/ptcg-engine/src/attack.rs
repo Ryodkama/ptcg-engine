@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::{Attack, CardKind, DamageMark, EnergyType, PokemonStats};
 use crate::damage::{Defender, attack_damage};
 use crate::decision::{Choice, InternalError};
+use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId};
 use crate::knockout;
 use crate::stack::{Frame, Progress};
@@ -47,6 +48,13 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。
 pub(crate) fn declare(state: &mut GameState, attack: AttackIndex) {
+    let attacker = state
+        .turn()
+        .and_then(|turn| state.zones(turn.player()).active())
+        .and_then(|active| state.pokemon_ref(active.card()));
+    if let Some(pokemon) = attacker {
+        state.emit(Event::AttackUsed { pokemon, attack });
+    }
     state.push_frame(Frame::Turn(TurnFrame::End));
     state.push_frame(Frame::Attack(AttackFrame {
         attack,

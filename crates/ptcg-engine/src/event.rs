@@ -1,0 +1,366 @@
+//! 出来事の列（docs/design-decisions.md 10 章）。状態の変化を、起きた順に [`Event`] として並べる。
+//!
+//! 出来事は状態を変える共通の処理（カードを動かす、山札を切る、見せる、など）とルールの処理が
+//! 状態の中のキューに出し、呼ぶ側が [`GameState::take_events`] で状態の外へ取り出す。
+//! キューは状態の比較と保存に含めず、複製しない（docs/design-runtime.md 4.2）。
+//!
+//! 見えない移動は、出したときの知識で「見えないプレイヤー」を記録しておき、
+//! プレイヤーごとの列（[`EventLog::view`]）ではカードを伏せる。トリガーの照合（#82）は持たない。
+
+use std::mem;
+
+use arrayvec::ArrayVec;
+use serde::{Deserialize, Serialize};
+
+use crate::damage::DamageCounters;
+use crate::decision::Outcome;
+use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
+use crate::observe::CardView;
+use crate::rng::CoinFace;
+use crate::state::GameState;
+use crate::zones::Location;
+
+/// 状態の変化 1 つ。
+///
+/// カードの移動の名前は移動元と移動先で表す。山札から手札は「引く」、手札から場は「場に出す」、
+/// サイドから手札は「サイドをとる」。場のポケモンが場の中で動くとき（ベンチからバトル場）は
+/// いちばん上のカードの 1 件で、付いているカードも一緒に動く。場からほかの領域へ動くときは、
+/// 付いているカードも 1 枚ずつ出す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Event {
+    /// コインを投げた。準備で、先攻・後攻を選ぶプレイヤーを決めるとき。
+    CoinFlipped {
+        /// 出た面。
+        face: CoinFace,
+    },
+    /// 先攻・後攻が決まった。
+    TurnOrderChosen {
+        /// 選んだプレイヤー。
+        chooser: PlayerId,
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+    },
+    /// 手札にたねポケモンがあるかを相手に伝えた（上級ガイド p.14 の 5.）。
+    BasicPokemonAnnounced {
+        /// 伝えたプレイヤー。
+        player: PlayerId,
+        /// たねポケモンがあるか。
+        has_basic: bool,
+    },
+    /// 手札を見せて引き直す（上級ガイド p.15）。見せたカードは続く [`Event::CardRevealed`] で出す。
+    Mulligan {
+        /// 引き直すプレイヤー。
+        player: PlayerId,
+    },
+    /// 山札を切った。
+    DeckShuffled {
+        /// 山札の持ち主。
+        player: PlayerId,
+    },
+    /// カードが動いた。
+    CardMoved {
+        /// 動いたカード。
+        card: CardView,
+        /// 移動元。
+        from: Location,
+        /// 移動先。
+        to: Location,
+    },
+    /// 見えないカードが動いた。プレイヤーごとの列にだけ出る。
+    HiddenCardMoved {
+        /// 移動元。
+        from: Location,
+        /// 移動先。
+        to: Location,
+    },
+    /// カードを `to` に見せた。
+    CardRevealed {
+        /// 見せたカード。
+        card: CardView,
+        /// カードの持ち主。
+        owner: PlayerId,
+        /// 見たプレイヤー。
+        to: PlayerId,
+    },
+    /// 見えないカードを `to` に見せた。プレイヤーごとの列にだけ出る。
+    HiddenCardRevealed {
+        /// カードの持ち主。
+        owner: PlayerId,
+        /// 見たプレイヤー。
+        to: PlayerId,
+    },
+    /// 裏向きの場のポケモンを表にした（準備で、サイドを置いたあと）。
+    TurnedFaceUp {
+        /// 表にしたカード。
+        card: CardView,
+    },
+    /// 番が始まった。
+    TurnStarted {
+        /// 何番目の番か。
+        number: u32,
+        /// 番を行うプレイヤー。
+        player: PlayerId,
+    },
+    /// 場のポケモンに手札などからエネルギーをつけた。
+    EnergyAttached {
+        /// つけたエネルギー。
+        energy: CardView,
+        /// エネルギーがあった場所。
+        from: Location,
+        /// つけた先のポケモン。
+        pokemon: PokemonRef,
+    },
+    /// 場のポケモンに付いているエネルギーを、持ち主のトラッシュへ移した。
+    EnergyDiscarded {
+        /// トラッシュしたエネルギー。
+        energy: CardView,
+        /// 付いていたポケモン。
+        pokemon: PokemonRef,
+    },
+    /// 場のポケモンを進化させた。
+    Evolved {
+        /// 重ねたカード。
+        card: CardView,
+        /// 重ねたカードがあった場所。
+        from: Location,
+        /// 進化したポケモン。カードは進化前のいちばん上のカード。番号は進化しても変わらない。
+        pokemon: PokemonRef,
+    },
+    /// バトルポケモンとベンチのポケモンを入れ替えた。
+    Switched {
+        /// 場の持ち主。
+        player: PlayerId,
+        /// 新しいバトルポケモン（ベンチにいたポケモン）。
+        active: PokemonRef,
+        /// ベンチに移ったポケモン。
+        benched: PokemonRef,
+    },
+    /// にげることを選んだ。続いて、エネルギーのトラッシュと入れ替えを出す。
+    Retreat {
+        /// にげるプレイヤー。
+        player: PlayerId,
+    },
+    /// ワザを使った（宣言した）。
+    AttackUsed {
+        /// ワザを使うポケモン。
+        pokemon: PokemonRef,
+        /// ワザの並び順。
+        attack: AttackIndex,
+    },
+    /// ワザのダメージで、ダメカンをのせた。0 個のときは出さない。
+    Damaged {
+        /// ダメージを受けたポケモン。
+        pokemon: PokemonRef,
+        /// のせたダメカンの数。
+        counters: DamageCounters,
+    },
+    /// ポケモンがきぜつした。トラッシュへの移動は続く [`Event::CardMoved`] で出す。
+    KnockedOut {
+        /// きぜつしたポケモン。
+        pokemon: PokemonRef,
+        /// きぜつしたときにいた場所。
+        location: Location,
+    },
+    /// 番を終えた。
+    TurnEnded {
+        /// 番を終えたプレイヤー。
+        player: PlayerId,
+    },
+    /// 対戦が終わった。
+    GameEnded {
+        /// 結果。
+        outcome: Outcome,
+    },
+}
+
+/// 出来事が指す場のポケモン。場に出たときの番号（docs/design-effects.md 9.1）と、
+/// そのときのいちばん上のカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PokemonRef {
+    id: PokemonId,
+    card: CardView,
+}
+
+impl PokemonRef {
+    pub(crate) fn new(id: PokemonId, card: CardView) -> Self {
+        Self { id, card }
+    }
+
+    /// 場のポケモンの番号。場を離れるまで変わらない。
+    #[must_use]
+    pub fn id(self) -> PokemonId {
+        self.id
+    }
+
+    /// いちばん上のカード。
+    #[must_use]
+    pub fn card(self) -> CardView {
+        self.card
+    }
+}
+
+impl Event {
+    /// `viewer` から見た形。見えないカードの移動と見せたカードは、カードを伏せる。
+    ///
+    /// 伏せるのは、カードを持つ出来事のうち、見えないことがあるものだけ。ほかは公開の領域の
+    /// カードか公開の情報なので、そのまま見せる。漏れを防ぐため、すべての場合を書く。
+    fn view(self, blind: &[PlayerId], viewer: PlayerId) -> Event {
+        let hidden = blind.contains(&viewer);
+        match self {
+            Event::CardMoved { from, to, .. } if hidden => Event::HiddenCardMoved { from, to },
+            Event::CardRevealed { owner, to, .. } if hidden => {
+                Event::HiddenCardRevealed { owner, to }
+            }
+            Event::CardMoved { .. }
+            | Event::CardRevealed { .. }
+            | Event::HiddenCardMoved { .. }
+            | Event::HiddenCardRevealed { .. }
+            | Event::CoinFlipped { .. }
+            | Event::TurnOrderChosen { .. }
+            | Event::BasicPokemonAnnounced { .. }
+            | Event::Mulligan { .. }
+            | Event::DeckShuffled { .. }
+            | Event::TurnedFaceUp { .. }
+            | Event::TurnStarted { .. }
+            | Event::EnergyAttached { .. }
+            | Event::EnergyDiscarded { .. }
+            | Event::Evolved { .. }
+            | Event::Switched { .. }
+            | Event::Retreat { .. }
+            | Event::AttackUsed { .. }
+            | Event::Damaged { .. }
+            | Event::KnockedOut { .. }
+            | Event::TurnEnded { .. }
+            | Event::GameEnded { .. } => self,
+        }
+    }
+}
+
+/// 出来事をキューに出すか。強化学習と探索では出さない設定にできる。
+/// 出さないときも、状態の変化と結果は同じ（docs/design-decisions.md 10.4）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EventRecording {
+    /// 出す。
+    #[default]
+    On,
+    /// 出さない。
+    Off,
+}
+
+/// 出した出来事と、出したときにそのカードが見えなかったプレイヤー。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    event: Event,
+    blind: ArrayVec<PlayerId, 2>,
+}
+
+/// 状態の中の、まだ取り出していない出来事。
+///
+/// 状態の外へ出すための出力で、状態の一部ではない。状態を複製しても複製せず（空になる）、
+/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定だけを複製する。
+#[derive(Debug, Default)]
+pub(crate) struct EventQueue {
+    recording: EventRecording,
+    entries: Vec<Entry>,
+}
+
+impl Clone for EventQueue {
+    fn clone(&self) -> Self {
+        Self {
+            recording: self.recording,
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl PartialEq for EventQueue {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for EventQueue {}
+
+impl EventQueue {
+    /// 両者に見える出来事を出す。
+    pub(crate) fn push(&mut self, event: Event) {
+        self.push_hidden(event, ArrayVec::new());
+    }
+
+    /// `blind` のプレイヤーにはカードを伏せる出来事を出す。
+    pub(crate) fn push_hidden(&mut self, event: Event, blind: ArrayVec<PlayerId, 2>) {
+        match self.recording {
+            EventRecording::On => self.entries.push(Entry { event, blind }),
+            EventRecording::Off => {}
+        }
+    }
+
+    /// `earlier` のあとに、今の出来事を続ける。
+    pub(crate) fn prepend(&mut self, earlier: EventQueue) {
+        let later = mem::replace(&mut self.entries, earlier.entries);
+        self.entries.extend(later);
+    }
+}
+
+/// 取り出した出来事の列。全体の列と、プレイヤーごとの列を作れる。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EventLog {
+    entries: Vec<Entry>,
+}
+
+impl EventLog {
+    /// すべての出来事。見えないカードも伏せない。記録と C++ 版との比較に使い、
+    /// プレイヤーには見せない。
+    pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
+        self.entries.iter().map(|entry| entry.event)
+    }
+
+    /// `viewer` に見せてよい形の出来事の列。見えなかったカードは、添字も ID も出さない。
+    #[must_use]
+    pub fn view(&self, viewer: PlayerId) -> Vec<Event> {
+        self.entries
+            .iter()
+            .map(|entry| entry.event.view(&entry.blind, viewer))
+            .collect()
+    }
+
+    /// 出来事の数。
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// 出来事が無いか。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+impl GameState {
+    /// いちばん上のカードが `card` の場のポケモン。場にいなければ `None`。
+    pub(crate) fn pokemon_ref(&self, card: CardIdx) -> Option<PokemonRef> {
+        let id = PlayerId::ALL
+            .into_iter()
+            .find_map(|player| self.zones(player).find_pokemon(card))?
+            .1
+            .id();
+        Some(PokemonRef::new(id, self.card_view(card)?))
+    }
+
+    /// まだ取り出していない出来事を、起きた順に取り出す。キューは空になる。
+    pub fn take_events(&mut self) -> EventLog {
+        EventLog {
+            entries: mem::take(&mut self.events_mut().entries),
+        }
+    }
+
+    /// 出来事をキューに出すかを変える。`Off` にしても、出してある出来事は残る。
+    /// 保存しないので、復元した状態は `On` になる。
+    pub fn set_event_recording(&mut self, recording: EventRecording) {
+        self.events_mut().recording = recording;
+    }
+}
+
+#[cfg(test)]
+mod tests;
