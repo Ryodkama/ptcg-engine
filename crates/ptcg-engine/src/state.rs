@@ -313,6 +313,42 @@ impl GameState {
         idx
     }
 
+    /// タイブレーク（上級ガイド p.13）のために、準備の前にもどす。カードはすべて持ち主の山札に
+    /// 最初と同じ順でもどし、だれにも知られていない状態にする。乱数と処理のスタックは残す。
+    pub(crate) fn reset_for_tiebreak(&mut self) -> Result<(), ZoneError> {
+        // フィールドを足したときに、もどすか残すかを決め忘れないよう、すべて書き出す。
+        let Self {
+            catalog: _,
+            cards,
+            players,
+            stack: _,
+            rng: _,
+            setup_reports,
+            turn,
+            // 番号は振り直さず、前の対戦のポケモンと取り違えないようにする。
+            next_pokemon_id: _,
+            effects,
+            // 取り出す前の出来事は残し、続けてタイブレークの出来事を出す。
+            events: _,
+        } = self;
+        *players = [PlayerZones::default(), PlayerZones::default()];
+        *setup_reports = [SetupReport::default(); 2];
+        *turn = None;
+        *effects = AppliedEffects::default();
+        let owners: Vec<PlayerId> = cards
+            .iter_mut()
+            .map(|card| {
+                *card = CardInstance::new(card.id(), card.owner());
+                card.owner()
+            })
+            .collect();
+        for (i, owner) in owners.into_iter().enumerate() {
+            let idx = u16::try_from(i).map_err(|_| ZoneError::TooManyCards)?;
+            self.zones_mut(owner).insert(Zone::Deck, CardIdx(idx));
+        }
+        Ok(())
+    }
+
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
         let idx = u16::try_from(self.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
         self.cards.push(card);

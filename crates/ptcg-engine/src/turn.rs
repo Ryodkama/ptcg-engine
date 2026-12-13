@@ -18,7 +18,7 @@ use crate::event::Event;
 use crate::ids::PlayerId;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
-use crate::victory::judge;
+use crate::victory::conclude;
 use crate::zones::{Location, Zone};
 
 /// 今の番の情報。準備が終わってから対戦の終わりまで、状態が持つ。両者に公開する。
@@ -183,8 +183,8 @@ impl TurnFrame {
                 let player = turn.player();
                 // 山札切れは番の最初に引くときだけ判定する（上級ガイド p.13、docs/design-effects.md 7.3）。
                 let cannot_draw = state.zones(player).deck().is_empty().then_some(player);
-                if let Some(outcome) = judge(state, cannot_draw) {
-                    return Ok(Progress::Finished(outcome));
+                if let Some(progress) = conclude(state, cannot_draw)? {
+                    return Ok(progress);
                 }
                 state.move_deck_top(player, Location::new(player, Zone::Hand))?;
                 state.push_frame(Frame::Turn(TurnFrame::Main));
