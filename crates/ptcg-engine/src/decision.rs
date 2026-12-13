@@ -430,6 +430,9 @@ pub enum AbortReason {
     NoChoices,
     /// ルールの処理の中で、状態が食い違っていた。ルールの処理の不具合。
     Internal(InternalError),
+    /// 答えた判断の数が、設定の上限（[`GameConfig::max_decisions`](crate::GameConfig::max_decisions)）に達した。
+    /// ルールの処理の不具合とは限らない。引き分けと分けて数える（docs/design-runtime.md 3.2）。
+    DecisionLimit,
 }
 
 /// ルールの処理の中で見つけた、状態の食い違い。正しい処理では起きない。
