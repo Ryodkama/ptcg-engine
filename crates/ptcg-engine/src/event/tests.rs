@@ -505,6 +505,7 @@ fn shape(event: Event) -> String {
         | Event::Damaged { .. }
         | Event::KnockedOut { .. }
         | Event::TurnEnded { .. }
+        | Event::TiebreakStarted { .. }
         | Event::GameEnded { .. }) => format!("{other:?}"),
     }
 }

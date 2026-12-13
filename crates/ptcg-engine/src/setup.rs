@@ -23,7 +23,7 @@ use crate::zones::{FieldPokemon, Location, Zone};
 /// 最初に引く手札の枚数。
 const HAND_SIZE: usize = 7;
 
-/// 準備で置くサイドの枚数。
+/// 準備で置くサイドの枚数。タイブレークでも同じ（上級ガイド p.13）。
 const PRIZE_COUNT: usize = 6;
 
 /// 準備を最後まで進めるのに要る山札の枚数。手札とサイドを、追加で引く前に置ける数。
@@ -274,6 +274,19 @@ impl SetupFrame {
         }
         Ok(())
     }
+}
+
+/// タイブレーク（上級ガイド p.13）を始める。対戦をすべて最初からやり直すので、先攻・後攻も
+/// 準備の最初（p.14 の 2.）から決め直す。
+pub(crate) fn start_tiebreak(state: &mut GameState) -> Result<(), InternalError> {
+    state.reset_for_tiebreak()?;
+    let stack = state.stack_mut();
+    stack.clear_frames();
+    stack.count_tiebreak();
+    let number = stack.tiebreaks();
+    state.emit(Event::TiebreakStarted { number });
+    state.push_frame(Frame::Setup(SetupFrame::Start));
+    Ok(())
 }
 
 /// 上級ガイド p.14〜15 の 5.：先攻、後攻の順に、手札にたねポケモンがあるかを伝える。

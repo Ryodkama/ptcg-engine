@@ -5,8 +5,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{CardCatalog, EnergyType, Stage};
+use crate::config::GameConfig;
 use crate::decision::{NewActiveReason, StepResult};
+use crate::event::Event;
 use crate::ids::{AttackIndex, CardId};
+use crate::setup::SetupReport;
 use crate::state::InvariantViolation;
 use crate::testing::{
     Game, OPPONENT, PokemonSpec, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon,
@@ -60,7 +63,11 @@ fn side(active: CardId, prizes: usize) -> Side {
 
 /// プレイヤー 0 の後攻の最初の番（番の数 2）の行動を待つところから始める。
 fn game(you: Side, opponent: Side) -> Game {
-    Scenario::new(cards()).you(you).opponent(opponent).build()
+    scenario(you, opponent).build()
+}
+
+fn scenario(you: Side, opponent: Side) -> Scenario {
+    Scenario::new(cards()).you(you).opponent(opponent)
 }
 
 /// [`ATTACKER`] で、ベンチのある [`PLAIN`] にワザを使う場面。
@@ -388,4 +395,156 @@ fn a_knocked_out_pokemon_left_in_play_while_waiting_is_detected() {
     // 判断待ちでなければ、きぜつの処理の前なので違反ではない。
     state.apply(Choice::EndTurn).unwrap();
     assert_eq!(state.check_invariants(), Ok(()));
+}
+
+/// 引き分けのときにタイブレークを始める設定。
+const TIEBREAK: GameConfig = GameConfig {
+    max_decisions: None,
+    tiebreak: true,
+};
+
+/// タイブレークを有効にした対戦。`in_tiebreak` なら、もうタイブレークの中にいる。
+fn tiebreak_game(you: Side, opponent: Side, in_tiebreak: bool) -> Game {
+    let mut game = scenario(you, opponent).config(TIEBREAK).build();
+    if in_tiebreak {
+        game.state_mut().stack_mut().count_tiebreak();
+    }
+    game
+}
+
+/// 最後のポケモンどうしが同時にきぜつする盤面で、ワザを使ってサイドをとり終える。
+fn knock_out_both_last_pokemon(game: &mut Game) {
+    let attacker = game.active(P0).card();
+    knock_out_in_advance(game, attacker);
+    game.apply(ATTACK);
+    while let StepResult::Decision(pending) = game.step() {
+        if !matches!(pending.kind(), DecisionKind::TakePrize { .. }) {
+            break;
+        }
+        game.apply(pending.choices()[0]);
+    }
+}
+
+#[test]
+fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
+    // p.13：既定では引き分けで終える。
+    let mut game = game(side(ATTACKER, 6), side(EX, 6));
+    assert!(!game.state().config().tiebreak);
+    knock_out_both_last_pokemon(&mut game);
+    assert_eq!(game.outcome(), Outcome::Draw);
+    assert_eq!(game.state().tiebreaks(), 0);
+
+    // 設定で有効なら、対戦をすべて最初からやり直す。先攻・後攻もコインから決め直す。
+    let mut game = tiebreak_game(side(ATTACKER, 6), side(EX, 6), false);
+    knock_out_both_last_pokemon(&mut game);
+    assert_eq!(game.waiting().1, DecisionKind::ChooseTurnOrder);
+    let state = game.state_mut();
+    assert_eq!(state.tiebreaks(), 1);
+    // 対戦は終えず、タイブレークを始めたことを出してから、コインを投げ直す。
+    let events: Vec<Event> = state.take_events().events().collect();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::GameEnded { .. }))
+    );
+    let started = events
+        .iter()
+        .position(|&event| event == Event::TiebreakStarted { number: 1 })
+        .unwrap();
+    assert!(matches!(
+        events.get(started + 1),
+        Some(Event::CoinFlipped { .. })
+    ));
+    // 勝ちの条件が変わるので、両者に見せる。
+    for player in PlayerId::ALL {
+        assert_eq!(state.observe(player).tiebreaks(), 1);
+    }
+    assert_eq!(state.turn(), None);
+    for player in PlayerId::ALL {
+        let zones = state.zones(player);
+        let owned = state
+            .cards()
+            .iter()
+            .filter(|card| card.owner() == player)
+            .count();
+        assert_eq!(zones.deck().len(), owned);
+        assert!(zones.prizes().is_empty() && zones.hand().is_empty());
+        assert!(zones.discard().is_empty() && zones.field().next().is_none());
+        assert_eq!(state.setup_report(player), SetupReport::default());
+    }
+    assert!(state.cards().iter().all(|card| {
+        PlayerId::ALL
+            .iter()
+            .all(|&player| !card.is_known_by(player))
+    }));
+    assert_eq!(state.check_invariants(), Ok(()));
+
+    // 準備を終えると、両者がサイドを 6 枚置いて先攻の番が始まる（p.13 の 2.）。
+    loop {
+        let pending = game.decision();
+        let choice = match pending.kind() {
+            DecisionKind::MainAction => break,
+            DecisionKind::SetupBench => Choice::Done,
+            DecisionKind::ChooseTurnOrder
+            | DecisionKind::SetupActive
+            | DecisionKind::MulliganExtraDraw { .. }
+            | DecisionKind::RetreatEnergy { .. }
+            | DecisionKind::NewActive { .. }
+            | DecisionKind::TakePrize { .. } => pending.choices()[0],
+        };
+        game.apply(choice);
+    }
+    for player in PlayerId::ALL {
+        assert_eq!(game.state().zones(player).prizes().len(), 6);
+    }
+    assert_eq!(game.state().turn().unwrap().number(), 1);
+    assert_eq!(game.state().tiebreaks(), 1);
+}
+
+#[test]
+fn in_a_tiebreak_taking_more_prizes_wins_at_once() {
+    // p.13 の 3.：先に相手よりサイドが少なくなったプレイヤーの勝ち。サイドをとった直後に判定し、
+    // 相手のベンチにポケモンが残っていても、次のバトルポケモンを出す前に終える。
+    let mut game = tiebreak_game(side(ATTACKER, 6), side(PLAIN, 6).bench(BENCHED), true);
+    game.apply(ATTACK);
+    game.take_prize(0);
+    assert_eq!(game.outcome(), Outcome::Win(P0));
+}
+
+#[test]
+fn in_a_tiebreak_taking_the_same_number_of_prizes_goes_on() {
+    // 同時にきぜつして 1 枚ずつとると、サイドは同じなので続ける。
+    let you = side(ATTACKER, 6).bench(BENCHED);
+    let mut game = tiebreak_game(you, side(PLAIN, 6).bench(BENCHED), true);
+    let attacker = game.active(P0).card();
+    knock_out_in_advance(&mut game, attacker);
+    game.apply(ATTACK);
+    game.take_prize(0);
+    game.take_prize(0);
+    assert_eq!(game.state().zones(P0).prizes().len(), 5);
+    assert_eq!(game.state().zones(P1).prizes().len(), 5);
+    assert_eq!(game.waiting(), (P1, NEW_ACTIVE));
+}
+
+#[test]
+fn a_draw_in_a_tiebreak_starts_another_tiebreak() {
+    // タイブレークの引き分けは、もう一度タイブレークにする（docs/design-effects.md 7.3）。
+    let mut game = tiebreak_game(side(ATTACKER, 6), side(PLAIN, 6), true);
+    knock_out_both_last_pokemon(&mut game);
+    assert_eq!(game.waiting().1, DecisionKind::ChooseTurnOrder);
+    assert_eq!(game.state().tiebreaks(), 2);
+}
+
+#[test]
+fn a_tiebreak_survives_save_and_restore() {
+    let game = tiebreak_game(side(ATTACKER, 6), side(PLAIN, 6).bench(BENCHED), true);
+    let value = serde_json::to_value(game.state()).unwrap();
+    let mut restored = GameState::restore(value, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+    assert_eq!(restored.tiebreaks(), 1);
+    restored.step();
+    restored.apply(ATTACK).unwrap();
+    restored.step();
+    restored.apply(Choice::PrizeSlot(0)).unwrap();
+    assert_eq!(restored.step(), StepResult::Finished(Outcome::Win(P0)));
 }

@@ -4,6 +4,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::catalog::CardCatalog;
+use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, Outcome, PendingDecision, StepResult};
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
@@ -30,6 +31,7 @@ pub struct Scenario {
     from_turn_start: bool,
     coins: Vec<CoinFace>,
     seed: [u8; 32],
+    config: GameConfig,
 }
 
 impl Scenario {
@@ -43,6 +45,7 @@ impl Scenario {
             from_turn_start: false,
             coins: Vec::new(),
             seed: [0; 32],
+            config: GameConfig::default(),
         }
     }
 
@@ -87,6 +90,12 @@ impl Scenario {
         self
     }
 
+    /// 対戦の設定。決めなければ既定の設定。
+    pub fn config(mut self, config: GameConfig) -> Self {
+        self.config = config;
+        self
+    }
+
     /// 盤面を作る。
     ///
     /// # Panics
@@ -96,7 +105,8 @@ impl Scenario {
     pub fn build(self) -> Game {
         let decks = self.sides.each_ref().map(Side::deck_list);
         let mut state = GameState::with_decks(Arc::clone(&self.catalog), decks, self.seed)
-            .expect("カードが多すぎる");
+            .expect("カードが多すぎる")
+            .with_config(self.config);
         for (player, side) in PlayerId::ALL.into_iter().zip(&self.sides) {
             side.place(&mut state, player);
         }

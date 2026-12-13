@@ -16,7 +16,7 @@ use crate::ids::{CardIdx, PlayerId};
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnFrame;
-use crate::victory::judge;
+use crate::victory::conclude;
 use crate::zones::{Location, Zone};
 
 /// きぜつの処理の 1 段。
@@ -149,8 +149,8 @@ impl KnockOutFrame {
             KnockOutFrame::Judge => {
                 // 勝敗は、サイドをとったあと、次のバトルポケモンを出す前に判定する
                 // （docs/design-effects.md 7.2、7.3）。
-                if let Some(outcome) = judge(state, None) {
-                    return Ok(Progress::Finished(outcome));
+                if let Some(progress) = conclude(state, None)? {
+                    return Ok(progress);
                 }
                 // 上級ガイド p.12 の 4.：両者のバトルポケモンが同時にきぜつしたときは、
                 // 次の番を行うプレイヤーから出す。ベンチが空なら勝敗が決まっているので、ここには来ない。
