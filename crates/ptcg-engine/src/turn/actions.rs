@@ -98,6 +98,7 @@ fn can_retreat(state: &GameState, turn: TurnInfo) -> bool {
     !turn.has_used(OncePerTurn::Retreat)
         && !zones.bench().is_empty()
         && enough_energy
+        // 「できる」効果で越えられるルールの制限（特殊状態、#81）は、まだ無い。
         && active.may(PokemonAction::Retreat, true)
 }
 

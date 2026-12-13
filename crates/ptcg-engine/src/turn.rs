@@ -190,6 +190,13 @@ impl TurnFrame {
         let turn = state.turn().ok_or(InternalError::NotInTurn)?;
         match self {
             TurnFrame::Draw => {
+                // 準備で裏向きに置いたポケモンは、公開してから継続効果が働くので、
+                // 最初の番の山札を引く前に残り HP を確かめ、きぜつの処理を終えてからもう一度ここに来る。
+                if knockout::any_knocked_out(state)? {
+                    state.push_frame(Frame::Turn(TurnFrame::Draw));
+                    knockout::check(state)?;
+                    return Ok(Progress::Running);
+                }
                 let player = turn.player();
                 // 山札切れは番の最初に引くときだけ判定する（上級ガイド p.13、docs/design-effects.md 7.3）。
                 let cannot_draw = state.zones(player).deck().is_empty().then_some(player);
@@ -198,9 +205,6 @@ impl TurnFrame {
                 }
                 state.move_deck_top(player, Location::new(player, Zone::Hand))?;
                 state.push_frame(Frame::Turn(TurnFrame::Main));
-                // 準備で裏向きに置いたポケモンは、公開してから継続効果が働くので、
-                // 最初の番の行動の前に残り HP を確かめる。
-                knockout::check(state)?;
             }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。

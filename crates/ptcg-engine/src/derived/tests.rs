@@ -751,8 +751,9 @@ fn moving_out_of_a_boosted_position_can_knock_out() {
 }
 
 #[test]
-fn pokemon_placed_in_setup_are_checked_before_the_first_action() {
-    // 準備で裏向きに置いたポケモンは、公開してから継続効果が働く。最初の番の行動の前にきぜつを確かめる。
+fn pokemon_placed_in_setup_are_checked_before_the_first_draw() {
+    // 準備で裏向きに置いたポケモンは、公開してから継続効果が働く。最初の番の山札を引く前に
+    // きぜつを確かめる。
     let catalog = catalog_with(|c| {
         c.add_pokemon(
             ABILITY_A,
@@ -772,12 +773,16 @@ fn pokemon_placed_in_setup_are_checked_before_the_first_action() {
                 .deck([PLAIN])
                 .prizes([PLAIN]),
         )
-        .opponent(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .opponent(Side::new().active(ABILITY_A).prizes([PLAIN, PLAIN]))
         .build();
     assert_eq!(
         game.waiting(),
         (OPPONENT, DecisionKind::TakePrize { count: 1 })
     );
+    assert_eq!(game.ids(YOU, Zone::Hand), Vec::<CardId>::new());
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand), [PLAIN]);
 }
 
 #[test]
