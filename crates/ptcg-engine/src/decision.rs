@@ -279,6 +279,10 @@ pub enum DecisionKind {
         /// 効果が働く時期。
         timing: TriggerTiming,
     },
+    /// ポケモンチェックで働く効果のうち、特殊状態を確かめる前に行うものを、出どころのカードの
+    /// [`Choice::Card`] で 1 つずつ選ぶ。[`Choice::Done`] で特殊状態の確認に進み、残りはそのあとに
+    /// 行う（上級ガイド p.14、docs/design-effects.md 7.1）。
+    CheckupBefore,
     /// 効果の中の判断。
     EffectChoice {
         /// 効果の出どころのカード（ワザを使うポケモン、使ったトレーナーズなど）。
