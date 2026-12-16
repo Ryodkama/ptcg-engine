@@ -447,15 +447,10 @@ impl EffectFrame {
                 );
             }
             Effect::MoveCards { cards, to } => {
-                let cards = self.scope(state).cards_to_move(cards);
-                for card in cards {
-                    if holder(state, card).is_some_and(|holder| shielded.contains(&holder)) {
-                        continue;
-                    }
-                    if move_card(state, card, to)? {
-                        self.mark_performed();
-                    }
-                }
+                self.move_cards(state, cards, to, false, &shielded)?
+            }
+            Effect::MoveCardsRevealed { cards, to } => {
+                self.move_cards(state, cards, to, true, &shielded)?;
             }
             Effect::Draw { player, count } => {
                 let player = self.player(player);
@@ -697,6 +692,26 @@ impl EffectFrame {
         self.vars.set(store, Value::Coins { heads, tails });
     }
 
+    /// `cards` のカードを `to` へ動かす。`reveal` なら全員に見せて動かす。
+    fn move_cards(
+        &mut self,
+        state: &mut GameState,
+        cards: Var,
+        to: Destination,
+        reveal: bool,
+        shielded: &[CardIdx],
+    ) -> Result<(), ZoneError> {
+        for card in self.scope(state).cards_to_move(cards) {
+            if holder(state, card).is_some_and(|holder| shielded.contains(&holder)) {
+                continue;
+            }
+            if move_card(state, card, to, reveal)? {
+                self.mark_performed();
+            }
+        }
+        Ok(())
+    }
+
     fn look_at_deck_top(
         &mut self,
         state: &mut GameState,
@@ -912,7 +927,13 @@ fn counters(count: u32) -> DamageCounters {
 
 /// `card` を持ち主の `to` へ動かす。動かせないとき（もう `to` にある、ベンチに空きが無い、
 /// たねポケモンでないのにベンチに出す、進化前のカード）は何もせず `false` を返す。
-fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bool, ZoneError> {
+/// `reveal` なら全員に見せて動かす。場のカードと付いているカードは公開なので、見せても変わらない。
+fn move_card(
+    state: &mut GameState,
+    card: CardIdx,
+    to: Destination,
+    reveal: bool,
+) -> Result<bool, ZoneError> {
     let Some(owner) = state.card(card).map(|instance| instance.owner()) else {
         return Err(ZoneError::UnknownCard(card));
     };
@@ -928,13 +949,15 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
     let target = Location::new(owner, zone);
     match place {
         Place::Pile(from) => match to {
-            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top)?,
-            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom)?,
+            Destination::DeckTop => move_pile(state, card, from, target, DeckEnd::Top, reveal)?,
+            Destination::DeckBottom => {
+                move_pile(state, card, from, target, DeckEnd::Bottom, reveal)?;
+            }
             Destination::Hand | Destination::Discard => {
                 if from == target {
                     return Ok(false);
                 }
-                state.move_card(card, from, target)?;
+                move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
             }
             Destination::Bench => {
                 let basic = state
@@ -943,7 +966,7 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
                 if !basic || !state.zones(owner).has_room(Zone::Bench) {
                     return Ok(false);
                 }
-                state.move_card(card, from, target)?;
+                move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
             }
         },
         Place::Pokemon(from) => match to {
@@ -962,6 +985,29 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
         },
     }
     Ok(true)
+}
+
+/// 場の外の `from` にある `card` を `to` へ動かす。山札へは `end` に置く。`reveal` なら全員に見せて動かす。
+fn move_pile(
+    state: &mut GameState,
+    card: CardIdx,
+    from: Location,
+    to: Location,
+    end: DeckEnd,
+    reveal: bool,
+) -> Result<(), ZoneError> {
+    match (reveal, to.zone == Zone::Deck) {
+        (false, true) => state.move_to_deck(card, from, end),
+        (false, false) => state.move_card(card, from, to),
+        // 山札の中で置き直すときは、見せてから置き直す。
+        (true, _) if from == to => {
+            for viewer in PlayerId::ALL {
+                state.reveal(card, viewer)?;
+            }
+            state.move_to_deck(card, from, end)
+        }
+        (true, _) => state.move_card_revealed(card, from, to, end),
+    }
 }
 
 /// `card` を受けとめる場のポケモン（いちばん上のカード）。場のポケモンならそれ自身、付いている

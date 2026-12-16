@@ -145,7 +145,7 @@ impl Walker<'_> {
                 self.owners.remove(store);
                 false
             }
-            Effect::MoveCards { cards, to } => {
+            Effect::MoveCards { cards, to } | Effect::MoveCardsRevealed { cards, to } => {
                 // カードは持ち主のベンチに出すので、持ち主のベンチに空きが無ければ何も出せない（p.31）。
                 // 持ち主が分からなければ、どちらかに空きがあれば出せるとする。
                 let full = |player: PlayerId| self.scope.state.zones(player).bench_room() == 0;
