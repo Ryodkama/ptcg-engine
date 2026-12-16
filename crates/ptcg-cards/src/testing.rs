@@ -1,0 +1,205 @@
+//! テストの道具：効果文の登録のテスト（`#[effect_test]`）の確かめと、架空のカード
+//! （docs/design-cards.md 6 章）。
+//!
+//! 登録にはテストが 1 つ以上要る。テストの無い登録があると、ここのテストが失敗する。
+//! テストの一覧は、このクレートのソースの `#[effect_test("…")]` の行から読む。
+
+use std::path::Path;
+use std::sync::Arc;
+
+use ptcg_engine::{
+    CardId, Damage, DamageMark, EnergyType, Hp, PrizeCount, RetreatCost, Stage, TrainerKind,
+};
+
+use crate::data::{
+    BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
+    Trainer,
+};
+use crate::db::CardDb;
+use crate::registry::{Registry, TextKind, normalize};
+
+/// `#[effect_test]` の効果文が、登録の鍵そのものか、1 つ以上の登録にあいまいでなく当てはまること。
+pub(crate) fn assert_registered(text: &str) {
+    let registry = Registry::builtin().unwrap();
+    let tested = tested_keys(&registry, text);
+    assert!(
+        !tested.is_empty(),
+        "効果文 {text:?} に当てはまる登録が無いか、あいまい"
+    );
+}
+
+/// `text` のテストが確かめる登録。
+fn tested_keys(registry: &Registry, text: &str) -> Vec<(TextKind, &'static str)> {
+    let text = normalize(text);
+    let keys: Vec<_> = registry
+        .keys()
+        .filter(|(_, key)| normalize(key) == text)
+        .collect();
+    if !keys.is_empty() {
+        return keys;
+    }
+    registry.resolve_any(&text).unwrap_or_default()
+}
+
+/// ソースの `#[effect_test("…")]` の効果文。
+fn effect_test_texts() -> Vec<String> {
+    let mut texts = Vec::new();
+    collect_effect_tests(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut texts,
+    );
+    texts
+}
+
+fn collect_effect_tests(dir: &Path, texts: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_effect_tests(&path, texts);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            texts.extend(attribute_texts(&source).unwrap_or_else(|line| {
+                panic!(
+                    "{} の {line} 行目の #[effect_test] を読めない",
+                    path.display()
+                )
+            }));
+        }
+    }
+}
+
+/// 行の頭にある `#[effect_test("…")]` の文字列。読めなければ、その行の番号（1 から）。
+fn attribute_texts(source: &str) -> Result<Vec<String>, usize> {
+    const OPEN: &str = "#[effect_test(";
+    let mut texts = Vec::new();
+    let mut offset = 0;
+    for (number, line) in source.split_inclusive('\n').enumerate() {
+        let start = offset;
+        offset += line.len();
+        let Some(at) = line.find(OPEN).filter(|&at| line[..at].trim().is_empty()) else {
+            continue;
+        };
+        let rest = &source[start + at + OPEN.len()..];
+        texts.push(string_literal(rest.trim_start()).ok_or(number + 1)?);
+    }
+    Ok(texts)
+}
+
+/// `rest` の先頭の文字列リテラルの中身。`\` での改行と、`\"`、`\\` だけを読む。
+fn string_literal(rest: &str) -> Option<String> {
+    let mut chars = rest.strip_prefix('"')?.chars().peekable();
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(text),
+            '\\' => match chars.next()? {
+                '\n' => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                escaped @ ('"' | '\\') => text.push(escaped),
+                _ => return None,
+            },
+            _ => text.push(c),
+        }
+    }
+    None
+}
+
+/// 炎のたねポケモン。弱点・抵抗力は無く、にげるは 1、サイドは 1 枚。
+pub(crate) fn basic(id: u32, name: &str, hp: u16) -> Pokemon {
+    Pokemon {
+        id: CardId(id),
+        name: name.to_owned(),
+        stage: Stage::Basic,
+        hp: Hp(hp),
+        pokemon_type: EnergyType::Fire,
+        weakness: None,
+        resistance: None,
+        retreat: RetreatCost(1),
+        abilities: Vec::new(),
+        attacks: Vec::new(),
+        evolves_from: None,
+        prizes: PrizeCount(1),
+    }
+}
+
+/// エネルギーの要らないワザ。
+pub(crate) fn attack(damage: Option<(u16, Option<DamageMark>)>, text: &str) -> PokemonAttack {
+    PokemonAttack {
+        name: "ワザ".to_owned(),
+        cost: Vec::new(),
+        damage: damage.map(|(base, mark)| Damage { base, mark }),
+        text: text.to_owned(),
+    }
+}
+
+/// 特性。
+pub(crate) fn ability(text: &str) -> PokemonAbility {
+    PokemonAbility {
+        name: "とくせい".to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+/// 基本炎エネルギー。
+pub(crate) fn energy(id: u32) -> CardData {
+    CardData::BasicEnergy(BasicEnergy {
+        id: CardId(id),
+        name: "基本炎エネルギー".to_owned(),
+        energy_type: EnergyType::Fire,
+    })
+}
+
+/// トレーナーズ。
+pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
+    CardData::Trainer(Trainer {
+        id: CardId(id),
+        name: format!("トレーナーズ{id}"),
+        trainer_kind: kind,
+        text: text.to_owned(),
+    })
+}
+
+/// `cards` に、このクレートの登録を当てたデータベース。
+pub(crate) fn db(cards: Vec<CardData>) -> Arc<CardDb> {
+    Arc::new(
+        CardDb::new(CardDataFile {
+            v: FORMAT_VERSION,
+            cards,
+        })
+        .unwrap(),
+    )
+}
+
+#[test]
+fn every_registration_has_an_effect_test() {
+    let registry = Registry::builtin().unwrap();
+    let texts = effect_test_texts();
+    let tested: Vec<_> = texts
+        .iter()
+        .flat_map(|text| tested_keys(&registry, text))
+        .collect();
+    let untested: Vec<_> = registry
+        .keys()
+        .filter(|key| !tested.contains(key))
+        .collect();
+    assert!(
+        untested.is_empty(),
+        "#[effect_test] の無い登録がある: {untested:?}"
+    );
+}
+
+#[test]
+fn effect_test_attributes_are_read_from_source() {
+    let source = "    #[effect_test(\"A\\\n     B\\\"C\")]\n// #[effect_test(\"コメント\")]\n#[effect_test(\"D\")]\n";
+    assert_eq!(
+        attribute_texts(source),
+        Ok(vec!["AB\"C".to_owned(), "D".to_owned()])
+    );
+    // rustfmt が長い効果文を次の行に送った形
+    assert_eq!(
+        attribute_texts("#[effect_test(\n    \"E\"\n)]"),
+        Ok(vec!["E".to_owned()])
+    );
+    assert_eq!(attribute_texts("#[effect_test(r\"A\")]"), Err(1));
+    assert_eq!(attribute_texts("\n#[effect_test(\"A\\u{3042}\")]"), Err(2));
+    assert!(effect_test_texts().len() >= 7);
+}

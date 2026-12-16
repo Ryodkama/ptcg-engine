@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
+use crate::attachment;
 use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
@@ -83,6 +84,8 @@ fn begin(
     owed: Option<Owed>,
 ) -> Result<(), InternalError> {
     let turn = state.turn().ok_or(InternalError::NotInTurn)?;
+    // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
+    attachment::discard_unattachable_energy(state)?;
     let order = next_turn_order(state)?;
     let batch = knocked_out_now(state, order)?;
     if batch.is_empty() {

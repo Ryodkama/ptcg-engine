@@ -101,6 +101,8 @@ pub(crate) struct CardText {
     pub(crate) retreat: Option<u8>,
     #[serde(default)]
     pub(crate) attacks: Vec<TextAttack>,
+    #[serde(default)]
+    pub(crate) abilities: Vec<TextAbility>,
     /// 特別なルール（「ポケモンexがきぜつしたとき、相手はサイドを2枚とる。」など）。
     #[serde(default)]
     pub(crate) rules: Vec<String>,
@@ -118,9 +120,20 @@ pub(crate) struct TypeValue {
 #[derive(Debug, Deserialize)]
 pub(crate) struct TextAttack {
     pub(crate) name: String,
+    /// 効果文。効果文の無いワザは空。
+    pub(crate) text: String,
     pub(crate) cost: Vec<String>,
     pub(crate) damage: String,
     /// GX ワザなど、見出しが「ワザ」でない節のときだけある。
+    pub(crate) section: Option<String>,
+}
+
+/// 効果文のデータの特性。
+#[derive(Debug, Deserialize)]
+pub(crate) struct TextAbility {
+    pub(crate) name: String,
+    pub(crate) text: String,
+    /// ポケパワー、ポケボディーなど、見出しが「特性」でない節のときだけある。
     pub(crate) section: Option<String>,
 }
 

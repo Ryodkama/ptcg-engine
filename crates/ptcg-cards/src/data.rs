@@ -2,15 +2,16 @@
 //!
 //! ここの型はファイルに書かれたとおりの値で、ID の重複や進化元の解決は確かめていない。
 //! 確かめるのは [`crate::CardDb::new`]。
-//! ルールが使う定義の型（弱点、抵抗力、ワザなど）は `ptcg-engine` にあり、ここではそれを使う。
+//! ルールが使う定義の型（弱点、抵抗力など）は `ptcg-engine` にあり、ここではそれを使う。
 
 use ptcg_engine::{
-    Attack, CardId, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage, Weakness,
+    Attack, CardId, Damage, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage,
+    TrainerKind, Weakness,
 };
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,8 @@ pub enum CardData {
     Pokemon(Pokemon),
     /// 基本エネルギー
     BasicEnergy(BasicEnergy),
+    /// トレーナーズ
+    Trainer(Trainer),
 }
 
 impl CardData {
@@ -38,6 +41,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => p.id,
             CardData::BasicEnergy(e) => e.id,
+            CardData::Trainer(t) => t.id,
         }
     }
 
@@ -47,6 +51,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => &p.name,
             CardData::BasicEnergy(e) => &e.name,
+            CardData::Trainer(t) => &t.name,
         }
     }
 }
@@ -71,12 +76,50 @@ pub struct Pokemon {
     pub resistance: Option<Resistance>,
     /// にげるためのエネルギーの数。
     pub retreat: RetreatCost,
-    /// ワザ。
-    pub attacks: Vec<Attack>,
+    /// 特性。並びはカードの表記どおり。
+    #[serde(default)]
+    pub abilities: Vec<PokemonAbility>,
+    /// ワザ。並びはカードの表記どおり。
+    pub attacks: Vec<PokemonAttack>,
     /// 進化元の名前。たねは `None`。
     pub evolves_from: Option<String>,
     /// きぜつしたときに相手がとるサイドの枚数。
     pub prizes: PrizeCount,
+}
+
+/// ポケモンのワザ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PokemonAttack {
+    /// ワザの名前。
+    pub name: String,
+    /// 空ならエネルギーなしで使える。
+    pub cost: Vec<EnergyType>,
+    /// ダメージの表記が無いワザは `None`。
+    pub damage: Option<Damage>,
+    /// 効果文。公式の表記のまま。効果文の無いワザは空。
+    #[serde(default)]
+    pub text: String,
+}
+
+impl PokemonAttack {
+    /// ルールが使う形。効果文は効果の登録だけが使う。
+    #[must_use]
+    pub fn to_attack(&self) -> Attack {
+        Attack {
+            name: self.name.clone(),
+            cost: self.cost.clone(),
+            damage: self.damage,
+        }
+    }
+}
+
+/// ポケモンの特性。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PokemonAbility {
+    /// 特性の名前。
+    pub name: String,
+    /// 効果文。公式の表記のまま。
+    pub text: String,
 }
 
 /// 基本エネルギー。
@@ -89,4 +132,18 @@ pub struct BasicEnergy {
     /// 出すエネルギーのタイプ。
     #[serde(rename = "type")]
     pub energy_type: EnergyType,
+}
+
+/// トレーナーズ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trainer {
+    /// 公式のカード ID。
+    pub id: CardId,
+    /// カードの表記の名前。
+    pub name: String,
+    /// グッズ、サポート、スタジアム、ポケモンのどうぐ。
+    #[serde(rename = "trainer")]
+    pub trainer_kind: TrainerKind,
+    /// 効果文。公式の表記のまま。種類ごとのルールの文（「グッズは、自分の番に何枚でも使える。」など）は含まない。
+    pub text: String,
 }

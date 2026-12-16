@@ -1,0 +1,291 @@
+//! ワザの効果文から作る部品と、部品からワザの定義を組み立てる処理（docs/design-cards.md 4 章）。
+//!
+//! 「ダメージ追加」「×」「このポケモンにも」「ベンチにも」は効果ではなくダメージ計算の一部
+//! （上級ガイド p.17〜22、docs/design-effects.md 2.2）なので、[`AttackDef::damage`] に入れる。
+//! それ以外は段階 3（ダメージを与える前に）か段階 5 の効果に入れる。
+
+use std::fmt;
+
+use ptcg_engine::{AttackDef, Damage, DamageMark, DamageSpec, Effect, Expr, Target};
+
+/// ワザの効果文 1 つから作った部品の集まり。[`AttackText::and`] でつなぐ。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AttackText {
+    before_damage: Vec<Effect>,
+    modifiers: Vec<Modifier>,
+    extra_damage: Vec<DamageSpec>,
+    effects: Vec<Effect>,
+}
+
+/// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Modifier {
+    Plus(Expr),
+    Times(Expr),
+    #[cfg_attr(not(test), expect(dead_code, reason = "「−」のワザの登録は M3 で書く"))]
+    Minus(Expr),
+}
+
+impl Modifier {
+    fn mark(&self) -> DamageMark {
+        match self {
+            Modifier::Plus(_) => DamageMark::Plus,
+            Modifier::Times(_) => DamageMark::Times,
+            Modifier::Minus(_) => DamageMark::Minus,
+        }
+    }
+}
+
+impl AttackText {
+    /// `other` の部品を後ろにつなぐ。効果は文の順に並ぶ。
+    #[must_use]
+    pub fn and(mut self, other: AttackText) -> AttackText {
+        self.before_damage.extend(other.before_damage);
+        self.modifiers.extend(other.modifiers);
+        self.extra_damage.extend(other.extra_damage);
+        self.effects.extend(other.effects);
+        self
+    }
+
+    /// ダメージの表記 `printed` と合わせて、ワザの定義を組み立てる。
+    ///
+    /// # Errors
+    ///
+    /// 表記の記号と、素点の変え方の部品が合わないとき。
+    pub(crate) fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, AttackTextError> {
+        let main = match (printed, self.modifiers.as_slice()) {
+            (None, []) => None,
+            (None, [modifier]) => {
+                return Err(AttackTextError::MarkMismatch(None, Some(modifier.mark())));
+            }
+            (Some(damage), []) => match damage.mark {
+                None => Some(Expr::Const(damage.base)),
+                Some(mark) => return Err(AttackTextError::MarkMismatch(Some(mark), None)),
+            },
+            (Some(damage), [modifier]) => {
+                let base = Box::new(Expr::Const(damage.base));
+                let expr = match (damage.mark, modifier.clone()) {
+                    (Some(DamageMark::Plus), Modifier::Plus(e)) => Expr::Add(base, Box::new(e)),
+                    (Some(DamageMark::Times), Modifier::Times(e)) => Expr::Mul(base, Box::new(e)),
+                    (Some(DamageMark::Minus), Modifier::Minus(e)) => Expr::Sub(base, Box::new(e)),
+                    (mark, _) => {
+                        return Err(AttackTextError::MarkMismatch(mark, Some(modifier.mark())));
+                    }
+                };
+                Some(expr)
+            }
+            (_, [_, _, ..]) => return Err(AttackTextError::TwoModifiers),
+        };
+        let damage = main
+            .map(|base| DamageSpec::new(Target::Active(ptcg_engine::PlayerSpec::Opponent), base))
+            .into_iter()
+            .chain(self.extra_damage)
+            .collect();
+        Ok(AttackDef {
+            before_damage: seq(self.before_damage),
+            damage,
+            effects: seq(self.effects),
+            ..AttackDef::default()
+        })
+    }
+}
+
+fn seq(mut effects: Vec<Effect>) -> Option<Effect> {
+    match effects.len() {
+        0 => None,
+        1 => effects.pop(),
+        _ => Some(Effect::seq(effects)),
+    }
+}
+
+impl From<Effect> for AttackText {
+    fn from(effect: Effect) -> Self {
+        effects(effect)
+    }
+}
+
+/// 段階 5 の効果。
+#[must_use]
+pub fn effects(effect: Effect) -> AttackText {
+    AttackText {
+        effects: vec![effect],
+        ..AttackText::default()
+    }
+}
+
+/// 段階 3「ダメージを与える前に」の効果。ダメージを決めるコインや、ダメージを与える
+/// ポケモンを選ぶことにも使う。
+#[must_use]
+pub fn before_damage(effect: Effect) -> AttackText {
+    AttackText {
+        before_damage: vec![effect],
+        ..AttackText::default()
+    }
+}
+
+/// 「{n}ダメージ追加」。表記「＋」の素点に足す。
+#[must_use]
+pub fn bonus_damage(amount: Expr) -> AttackText {
+    modifier(Modifier::Plus(amount))
+}
+
+/// 「×{n}ダメージ」。表記「×」の数に掛ける。
+#[must_use]
+pub fn times_damage(count: Expr) -> AttackText {
+    modifier(Modifier::Times(count))
+}
+
+/// 「{n}ダメージ小さくなる」。表記「−」の素点から引く。
+#[cfg_attr(not(test), expect(dead_code, reason = "「−」のワザの登録は M3 で書く"))]
+#[must_use]
+pub fn minus_damage(amount: Expr) -> AttackText {
+    modifier(Modifier::Minus(amount))
+}
+
+fn modifier(modifier: Modifier) -> AttackText {
+    AttackText {
+        modifiers: vec![modifier],
+        ..AttackText::default()
+    }
+}
+
+/// 「このポケモンにも」「ベンチにも」。相手のバトルポケモンへのダメージのあとに、
+/// `target` に `amount` のダメージを与える。弱点・抵抗力はバトル場のポケモンにだけ計算する
+/// （上級ガイド p.22〜23）。
+#[must_use]
+pub fn also_damage(target: Target, amount: u16) -> AttackText {
+    AttackText {
+        extra_damage: vec![DamageSpec::new(target, Expr::Const(amount))],
+        ..AttackText::default()
+    }
+}
+
+/// 部品からワザの定義を組み立てられない理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttackTextError {
+    /// ダメージの表記の記号（左）と、効果文の素点の変え方（右）が合わない。
+    MarkMismatch(Option<DamageMark>, Option<DamageMark>),
+    /// 素点の変え方が 2 つある。
+    TwoModifiers,
+}
+
+impl fmt::Display for AttackTextError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AttackTextError::MarkMismatch(printed, text) => {
+                write!(
+                    f,
+                    "ダメージの記号 {printed:?} と効果文の {text:?} が合わない"
+                )
+            }
+            AttackTextError::TwoModifiers => f.write_str("素点の変え方が 2 つある"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ptcg_engine::{PlayerSpec, Var};
+
+    use super::*;
+
+    fn damage(base: u16, mark: Option<DamageMark>) -> Option<Damage> {
+        Some(Damage { base, mark })
+    }
+
+    fn opponent_active(base: Expr) -> DamageSpec {
+        DamageSpec::new(Target::Active(PlayerSpec::Opponent), base)
+    }
+
+    #[test]
+    fn damage_parts_go_to_damage_and_the_rest_to_effects() {
+        let draw = Effect::Draw {
+            player: PlayerSpec::You,
+            count: Expr::Const(1),
+        };
+        let def = also_damage(Target::This, 10)
+            .and(effects(draw.clone()))
+            .into_def(damage(30, None))
+            .unwrap();
+        assert_eq!(
+            def.damage,
+            [
+                opponent_active(Expr::Const(30)),
+                DamageSpec::new(Target::This, Expr::Const(10)),
+            ]
+        );
+        assert_eq!(def.effects, Some(draw));
+        assert_eq!(def.before_damage, None);
+    }
+
+    #[test]
+    fn modifier_follows_the_printed_mark() {
+        let heads = Expr::Heads(Var(0));
+        let def = times_damage(heads.clone())
+            .into_def(damage(20, Some(DamageMark::Times)))
+            .unwrap();
+        assert_eq!(
+            def.damage,
+            [opponent_active(Expr::Mul(
+                Box::new(Expr::Const(20)),
+                Box::new(heads.clone())
+            ))]
+        );
+        let def = bonus_damage(heads.clone())
+            .into_def(damage(20, Some(DamageMark::Plus)))
+            .unwrap();
+        assert_eq!(
+            def.damage,
+            [opponent_active(Expr::Add(
+                Box::new(Expr::Const(20)),
+                Box::new(heads.clone())
+            ))]
+        );
+        let def = minus_damage(heads.clone())
+            .into_def(damage(90, Some(DamageMark::Minus)))
+            .unwrap();
+        assert_eq!(
+            def.damage,
+            [opponent_active(Expr::Sub(
+                Box::new(Expr::Const(90)),
+                Box::new(heads)
+            ))]
+        );
+    }
+
+    #[test]
+    fn mark_and_modifier_must_agree() {
+        let bonus = || bonus_damage(Expr::Const(20));
+        assert_eq!(
+            bonus().into_def(damage(20, Some(DamageMark::Times))),
+            Err(AttackTextError::MarkMismatch(
+                Some(DamageMark::Times),
+                Some(DamageMark::Plus)
+            ))
+        );
+        assert_eq!(
+            bonus().into_def(damage(20, None)),
+            Err(AttackTextError::MarkMismatch(None, Some(DamageMark::Plus)))
+        );
+        assert_eq!(
+            bonus().into_def(None),
+            Err(AttackTextError::MarkMismatch(None, Some(DamageMark::Plus)))
+        );
+        assert_eq!(
+            AttackText::default().into_def(damage(20, Some(DamageMark::Plus))),
+            Err(AttackTextError::MarkMismatch(Some(DamageMark::Plus), None))
+        );
+        assert_eq!(
+            bonus()
+                .and(bonus())
+                .into_def(damage(20, Some(DamageMark::Plus))),
+            Err(AttackTextError::TwoModifiers)
+        );
+    }
+
+    #[test]
+    fn no_printed_damage_and_no_parts_deal_no_damage() {
+        let def = AttackText::default().into_def(None).unwrap();
+        assert_eq!(def, AttackDef::default());
+    }
+}

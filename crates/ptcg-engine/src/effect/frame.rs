@@ -87,7 +87,8 @@ enum AskKind {
         picks: Picks,
         picked: Vec<CardIdx>,
         store: Var,
-        /// すべてを選んで順番を決めるか。
+        /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
+        #[serde(default)]
         order: bool,
     },
     /// 場のポケモンを 1 匹ずつ選ぶ。
@@ -97,6 +98,9 @@ enum AskKind {
         picks: Picks,
         picked: Vec<PokemonId>,
         store: Var,
+        /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
+        #[serde(default)]
+        order: bool,
     },
     /// 「のぞむなら」の部分を行うか。
     YesNo { effect: Effect },
@@ -325,6 +329,7 @@ impl EffectFrame {
                 filter,
                 picks,
                 picked,
+                order,
                 ..
             } => {
                 let remaining: Vec<Choice> = scope
@@ -334,7 +339,12 @@ impl EffectFrame {
                     .map(|pokemon| Choice::Card(pokemon.card()))
                     .collect();
                 let picks = picks.capped(len_u8(remaining.len()));
-                (EffectPrompt::Pokemon, picks.choices(remaining)?, picks)
+                let prompt = if *order {
+                    EffectPrompt::Order
+                } else {
+                    EffectPrompt::Pokemon
+                };
+                (prompt, picks.choices(remaining)?, picks)
             }
             AskKind::YesNo { .. } => (
                 EffectPrompt::YesNo,
@@ -414,6 +424,9 @@ impl EffectFrame {
                 }
             }
             Effect::FlipCoins { flips, store } => self.flip_coins(state, &flips, store),
+            Effect::FlipCoinForEach { pokemon, heads } => {
+                self.flip_coin_for_each(state, pokemon, heads);
+            }
             Effect::LookAtDeckTop {
                 player,
                 count,
@@ -443,6 +456,7 @@ impl EffectFrame {
                         picks,
                         picked: Vec::new(),
                         store,
+                        order: matches!(selection, Selection::All),
                     },
                 );
             }
@@ -666,14 +680,19 @@ impl EffectFrame {
             .collect()
     }
 
+    /// 効果のコインを 1 回投げ、結果を出来事に出す。
+    fn flip_coin(&self, state: &mut GameState) -> CoinFace {
+        let face = state.rng_mut().flip_coin();
+        if let Some(source) = state.card_view(self.origin.card()) {
+            state.emit(Event::EffectCoinFlipped { source, face });
+        }
+        face
+    }
+
     fn flip_coins(&mut self, state: &mut GameState, flips: &Flips, store: Var) {
         let (mut heads, mut tails) = (0_u32, 0_u32);
-        let source = state.card_view(self.origin.card());
         let mut flip = |state: &mut GameState| {
-            let face = state.rng_mut().flip_coin();
-            if let Some(source) = source {
-                state.emit(Event::EffectCoinFlipped { source, face });
-            }
+            let face = self.flip_coin(state);
             match face {
                 CoinFace::Heads => heads = heads.saturating_add(1),
                 CoinFace::Tails => tails = tails.saturating_add(1),
@@ -710,6 +729,16 @@ impl EffectFrame {
             }
         }
         Ok(())
+    }
+
+    fn flip_coin_for_each(&mut self, state: &mut GameState, pokemon: Var, heads: Var) {
+        let mut landed = Vec::new();
+        for id in self.vars.pokemon(pokemon).to_vec() {
+            if field_pokemon(state, id).is_some() && self.flip_coin(state) == CoinFace::Heads {
+                landed.push(id);
+            }
+        }
+        self.vars.set(heads, Value::Pokemon(landed));
     }
 
     fn look_at_deck_top(

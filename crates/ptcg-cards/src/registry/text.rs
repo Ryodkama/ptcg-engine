@@ -1,0 +1,462 @@
+//! 効果文の正規化と、型（テンプレート）の照合（docs/design-cards.md 4 章）。
+
+use std::fmt;
+
+use ptcg_engine::{EnergyType, SpecialCondition};
+
+/// 効果文を鍵にする形。空白と改行を除くだけにする。公式の表記は統一されていて、
+/// それ以上の変換は誤った一致のもとになる。
+pub(crate) fn normalize(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// 型の変数の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Placeholder {
+    /// `{n}`：数。ASCII の数字の並び。
+    Number,
+    /// `{type}`：タイプ（草、炎、水、雷、超、闘、悪、鋼、ドラゴン、フェアリー、無色）。
+    Type,
+    /// `{condition}`：特殊状態（マヒ、ねむり、どく、やけど、こんらん）。
+    Condition,
+    /// `{card_name}`：「」の中のカード名。型には `「{card_name}」` と書く。
+    CardName,
+}
+
+impl Placeholder {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "n" => Some(Placeholder::Number),
+            "type" => Some(Placeholder::Type),
+            "condition" => Some(Placeholder::Condition),
+            "card_name" => Some(Placeholder::CardName),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Placeholder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Placeholder::Number => "{n}",
+            Placeholder::Type => "{type}",
+            Placeholder::Condition => "{condition}",
+            Placeholder::CardName => "{card_name}",
+        })
+    }
+}
+
+const TYPES: [(&str, EnergyType); 11] = [
+    ("草", EnergyType::Grass),
+    ("炎", EnergyType::Fire),
+    ("水", EnergyType::Water),
+    ("雷", EnergyType::Lightning),
+    ("超", EnergyType::Psychic),
+    ("闘", EnergyType::Fighting),
+    ("悪", EnergyType::Darkness),
+    ("鋼", EnergyType::Metal),
+    ("ドラゴン", EnergyType::Dragon),
+    ("フェアリー", EnergyType::Fairy),
+    ("無色", EnergyType::Colorless),
+];
+
+const CONDITIONS: [(&str, SpecialCondition); 5] = [
+    ("ねむり", SpecialCondition::Asleep),
+    ("やけど", SpecialCondition::Burned),
+    ("こんらん", SpecialCondition::Confused),
+    ("マヒ", SpecialCondition::Paralyzed),
+    ("どく", SpecialCondition::Poisoned),
+];
+
+/// 型の変数に当てはまった値。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Value {
+    Number(u16),
+    Type(EnergyType),
+    Condition(SpecialCondition),
+    CardName(String),
+}
+
+/// 型に当てはまった値。種類ごとに、文に現れた順に番号で引く。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Params {
+    values: Vec<Value>,
+}
+
+impl Params {
+    /// `index` 番目の `{n}`。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{n}` が無いとき。
+    pub fn n(&self, index: usize) -> Result<u16, ParamError> {
+        self.find(Placeholder::Number, index, |v| match v {
+            Value::Number(n) => Some(*n),
+            Value::Type(_) | Value::Condition(_) | Value::CardName(_) => None,
+        })
+    }
+
+    /// `index` 番目の `{n}` を、符号付きの量にする（「-{n}」される、など）。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{n}` が無いか、`i16` に収まらないとき。
+    pub fn signed(&self, index: usize) -> Result<i16, ParamError> {
+        let n = self.n(index)?;
+        i16::try_from(n).map_err(|_| ParamError::OutOfRange(n))
+    }
+
+    /// `index` 番目の `{type}`。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{type}` が無いとき。
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "この変数を使う登録は M3 で書く")
+    )]
+    pub fn energy_type(&self, index: usize) -> Result<EnergyType, ParamError> {
+        self.find(Placeholder::Type, index, |v| match v {
+            Value::Type(t) => Some(*t),
+            Value::Number(_) | Value::Condition(_) | Value::CardName(_) => None,
+        })
+    }
+
+    /// `index` 番目の `{condition}`。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{condition}` が無いとき。
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "この変数を使う登録は M3 で書く")
+    )]
+    pub fn condition(&self, index: usize) -> Result<SpecialCondition, ParamError> {
+        self.find(Placeholder::Condition, index, |v| match v {
+            Value::Condition(c) => Some(*c),
+            Value::Number(_) | Value::Type(_) | Value::CardName(_) => None,
+        })
+    }
+
+    /// `index` 番目の `{card_name}`。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{card_name}` が無いとき。
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "この変数を使う登録は M3 で書く")
+    )]
+    pub fn card_name(&self, index: usize) -> Result<&str, ParamError> {
+        self.find(Placeholder::CardName, index, |v| match v {
+            Value::CardName(name) => Some(name.as_str()),
+            Value::Number(_) | Value::Type(_) | Value::Condition(_) => None,
+        })
+    }
+
+    fn find<'a, T>(
+        &'a self,
+        kind: Placeholder,
+        index: usize,
+        pick: impl Fn(&'a Value) -> Option<T>,
+    ) -> Result<T, ParamError> {
+        self.values
+            .iter()
+            .filter_map(pick)
+            .nth(index)
+            .ok_or(ParamError::Missing { kind, index })
+    }
+}
+
+/// 型の値を引けなかった理由。登録の書き誤りなので、読み込みのときのエラーにする。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamError {
+    /// 型に無い変数を引いた。
+    Missing {
+        /// 変数の種類。
+        kind: Placeholder,
+        /// 0 から数えた番号。
+        index: usize,
+    },
+    /// 値が大きすぎる。
+    OutOfRange(u16),
+}
+
+impl fmt::Display for ParamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ParamError::Missing { kind, index } => {
+                write!(f, "型に {index} 番目の {kind} が無い")
+            }
+            ParamError::OutOfRange(n) => write!(f, "値 {n} が大きすぎる"),
+        }
+    }
+}
+
+/// 型の区切り。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Segment {
+    Literal(String),
+    Var(Placeholder),
+}
+
+/// 変数を含む効果文の型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Template {
+    segments: Vec<Segment>,
+}
+
+/// 型の書き方の誤り。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateError {
+    /// 決まった種類に無い変数。
+    UnknownPlaceholder(String),
+    /// `{` が閉じていないか、`}` だけがある。
+    Unbalanced,
+    /// 変数が並んでいて、境目が決まらない。
+    AdjacentPlaceholders,
+    /// `{card_name}` が「」で囲まれていない。
+    BareCardName,
+}
+
+impl fmt::Display for TemplateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TemplateError::UnknownPlaceholder(name) => write!(f, "分からない変数 {{{name}}}"),
+            TemplateError::Unbalanced => f.write_str("{ と } が対応していない"),
+            TemplateError::AdjacentPlaceholders => f.write_str("変数が続けて並んでいる"),
+            TemplateError::BareCardName => f.write_str("{card_name} が「」で囲まれていない"),
+        }
+    }
+}
+
+impl Template {
+    /// 正規化した鍵を読む。変数が無ければ `None`（完全一致の文）。
+    pub(crate) fn parse(key: &str) -> Result<Option<Self>, TemplateError> {
+        let mut segments = Vec::new();
+        let mut rest = key;
+        while let Some(open) = rest.find(['{', '}']) {
+            let (literal, tail) = rest.split_at(open);
+            let Some(inner) = tail.strip_prefix('{') else {
+                return Err(TemplateError::Unbalanced);
+            };
+            let Some((name, after)) = inner.split_once('}') else {
+                return Err(TemplateError::Unbalanced);
+            };
+            if name.contains('{') {
+                return Err(TemplateError::Unbalanced);
+            }
+            let placeholder = Placeholder::from_name(name)
+                .ok_or_else(|| TemplateError::UnknownPlaceholder(name.to_owned()))?;
+            // カード名は「」の中だけにして、任意の文に当てはまらないようにする
+            if placeholder == Placeholder::CardName
+                && !(literal.ends_with('「') && after.starts_with('」'))
+            {
+                return Err(TemplateError::BareCardName);
+            }
+            if literal.is_empty() && matches!(segments.last(), Some(Segment::Var(_))) {
+                return Err(TemplateError::AdjacentPlaceholders);
+            }
+            if !literal.is_empty() {
+                segments.push(Segment::Literal(literal.to_owned()));
+            }
+            segments.push(Segment::Var(placeholder));
+            rest = after;
+        }
+        if segments.is_empty() {
+            return Ok(None);
+        }
+        if !rest.is_empty() {
+            segments.push(Segment::Literal(rest.to_owned()));
+        }
+        Ok(Some(Self { segments }))
+    }
+
+    /// 正規化した効果文 `text` が型に当てはまれば、変数の値。
+    pub(crate) fn matches(&self, text: &str) -> Option<Params> {
+        let mut values = Vec::new();
+        match_segments(&self.segments, text, &mut values).then_some(Params { values })
+    }
+}
+
+/// 区切りを前から順に当てはめる。変数は当てはまる長さを短い順に試す。
+fn match_segments(segments: &[Segment], text: &str, values: &mut Vec<Value>) -> bool {
+    let Some((first, rest)) = segments.split_first() else {
+        return text.is_empty();
+    };
+    match first {
+        Segment::Literal(literal) => text
+            .strip_prefix(literal.as_str())
+            .is_some_and(|tail| match_segments(rest, tail, values)),
+        Segment::Var(kind) => {
+            for (value, len) in candidates(*kind, text) {
+                let Some(tail) = text.get(len..) else {
+                    continue;
+                };
+                values.push(value);
+                if match_segments(rest, tail, values) {
+                    return true;
+                }
+                values.pop();
+            }
+            false
+        }
+    }
+}
+
+/// `text` の先頭で変数に当てはまる値と、その長さ（バイト数）。
+fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
+    match kind {
+        Placeholder::Number => {
+            let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+            (1..=digits)
+                .filter_map(|len| {
+                    let n = text.get(..len)?.parse().ok()?;
+                    Some((Value::Number(n), len))
+                })
+                .collect()
+        }
+        Placeholder::Type => TYPES
+            .iter()
+            .filter(|(label, _)| text.starts_with(label))
+            .map(|&(label, t)| (Value::Type(t), label.len()))
+            .collect(),
+        Placeholder::Condition => CONDITIONS
+            .iter()
+            .filter(|(label, _)| text.starts_with(label))
+            .map(|&(label, c)| (Value::Condition(c), label.len()))
+            .collect(),
+        Placeholder::CardName => text
+            .char_indices()
+            .skip(1)
+            .map(|(end, _)| end)
+            .chain(std::iter::once(text.len()))
+            .take_while(|&end| {
+                text.get(..end)
+                    .is_some_and(|name| !name.contains(['「', '」']))
+            })
+            .filter(|&end| end > 0)
+            .filter_map(|end| Some((Value::CardName(text.get(..end)?.to_owned()), end)))
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn template(key: &str) -> Template {
+        Template::parse(&normalize(key)).unwrap().unwrap()
+    }
+
+    #[test]
+    fn normalize_removes_only_whitespace() {
+        assert_eq!(
+            normalize(" 自分の山札を\n2枚　引く。"),
+            "自分の山札を2枚引く。"
+        );
+        assert_eq!(normalize("「-30」"), "「-30」");
+    }
+
+    #[test]
+    fn text_without_placeholder_is_exact() {
+        assert_eq!(Template::parse("自分の山札を2枚引く。"), Ok(None));
+    }
+
+    #[test]
+    fn number_and_type_are_read_in_order() {
+        let t = template("このポケモンについている{type}エネルギーの数×{n}ダメージ追加。");
+        let p = t
+            .matches("このポケモンについている炎エネルギーの数×20ダメージ追加。")
+            .unwrap();
+        assert_eq!(p.energy_type(0), Ok(EnergyType::Fire));
+        assert_eq!(p.n(0), Ok(20));
+        assert_eq!(
+            p.n(1),
+            Err(ParamError::Missing {
+                kind: Placeholder::Number,
+                index: 1
+            })
+        );
+        assert!(
+            t.matches("このポケモンについている光エネルギーの数×20ダメージ追加。")
+                .is_none()
+        );
+        assert!(
+            t.matches("このポケモンについている炎エネルギーの数×ダメージ追加。")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn same_kind_twice_is_numbered() {
+        let t = template("コインを{n}回投げ、オモテの数×{n}ダメージ。");
+        let p = t
+            .matches("コインを3回投げ、オモテの数×10ダメージ。")
+            .unwrap();
+        assert_eq!((p.n(0), p.n(1)), (Ok(3), Ok(10)));
+    }
+
+    #[test]
+    fn condition_and_card_name() {
+        let t = template("相手のバトルポケモンを{condition}にする。");
+        let p = t.matches("相手のバトルポケモンをこんらんにする。").unwrap();
+        assert_eq!(p.condition(0), Ok(SpecialCondition::Confused));
+        assert!(
+            t.matches("相手のバトルポケモンをねむりとどくにする。")
+                .is_none()
+        );
+
+        let t = template("自分の山札から「{card_name}」を1枚選び、手札に加える。");
+        let p = t
+            .matches(
+                "自分の山札から「ポケモン いれかえ」を1枚選び、手札に加える。"
+                    .replace(' ', "")
+                    .as_str(),
+            )
+            .unwrap();
+        assert_eq!(p.card_name(0), Ok("ポケモンいれかえ"));
+        // 」をまたいで当てはめない
+        assert!(
+            t.matches("自分の山札から「A」と「B」を1枚選び、手札に加える。")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn signed_amount_must_fit() {
+        let t = template("「-{n}」");
+        assert_eq!(t.matches("「-30」").unwrap().signed(0), Ok(30));
+        assert_eq!(
+            t.matches("「-40000」").unwrap().signed(0),
+            Err(ParamError::OutOfRange(40000))
+        );
+        // u16 に収まらない数は当てはまらない
+        assert!(t.matches("「-70000」").is_none());
+    }
+
+    #[test]
+    fn malformed_templates_are_errors() {
+        assert_eq!(
+            Template::parse("{x}ダメージ"),
+            Err(TemplateError::UnknownPlaceholder("x".to_owned()))
+        );
+        assert_eq!(
+            Template::parse("{nダメージ"),
+            Err(TemplateError::Unbalanced)
+        );
+        assert_eq!(
+            Template::parse("n}ダメージ"),
+            Err(TemplateError::Unbalanced)
+        );
+        assert_eq!(Template::parse("{{n}}"), Err(TemplateError::Unbalanced));
+        assert_eq!(
+            Template::parse("{n}{type}"),
+            Err(TemplateError::AdjacentPlaceholders)
+        );
+        assert_eq!(
+            Template::parse("{card_name}を手札に加える。"),
+            Err(TemplateError::BareCardName)
+        );
+    }
+}

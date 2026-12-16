@@ -4,7 +4,10 @@ use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{ContinuousEffect, DamageCondition, TriggerWhen};
 use crate::damage::{DamageSpec, WeaknessRule};
-use crate::effect::{Cond, Expr, Flips, PlayerSpec, Target, Var};
+use crate::decision::EffectPrompt;
+use crate::effect::{
+    CardFilter, Cond, Destination, Expr, Flips, PlayerSpec, PokemonGroup, Selection, Target, Var,
+};
 use crate::event::Event;
 use crate::rng::CoinFace::{Heads, Tails};
 
@@ -18,6 +21,7 @@ const BENCHED: CardId = CardId(3);
 const FILL: CardId = CardId(4);
 
 const V0: Var = Var(0);
+const V1: Var = Var(1);
 
 fn plain(hp: u16) -> TestPokemon {
     TestPokemon::basic(COLORLESS, hp)
@@ -229,7 +233,7 @@ fn an_explicit_order_deals_the_damage_after_the_effect() {
 
 #[test]
 fn an_attack_whose_effect_cannot_resolve_can_still_be_used() {
-    // 上級ガイド p.7、9〜11（docs/design.md 7 章）：ワザは、効果を最後まで解決できなくても宣言できる。
+    // 上級ガイド p.7、9〜11（docs/design.md 7 章「効果を最後まで解決できないワザ」）：ワザは、効果を最後まで解決できなくても宣言できる。
     // 相手のベンチが空なので入れ替えは起きず、番が終わる。
     let user = fire()
         .attack_without_damage(&[])
@@ -248,6 +252,93 @@ fn an_attack_whose_effect_cannot_resolve_can_still_be_used() {
     attack_and_pass(&mut game, 0);
     assert_eq!(game.active(OPPONENT).card(), defender);
     assert_eq!(last_attack(&game), Some(AttackIndex(0)));
+}
+
+#[test]
+fn attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used() {
+    // 上級ガイド p.17、31（docs/design.md 7 章「効果を最後まで解決できないワザ」）：ベンチに空きが無くても、山札が無くても宣言でき、
+    // 何も起きずに番が終わる。C++ 版はこの 2 つを選べない。
+    let user = fire()
+        .attack_without_damage(&[])
+        .effect(Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::Exactly(Expr::Const(1)),
+            Destination::Bench,
+            V0,
+        ))
+        .attack_without_damage(&[])
+        .effect(Effect::Draw {
+            player: PlayerSpec::You,
+            count: Expr::Const(2),
+        });
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(BENCHED, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    for index in [0, 1] {
+        let mut game = Scenario::new(Arc::clone(&cards))
+            .you(
+                Side::new()
+                    .active(USER)
+                    .bench(BENCHED)
+                    .bench(BENCHED)
+                    .bench(BENCHED)
+                    .bench(BENCHED)
+                    .bench(BENCHED)
+                    .prizes([FILL]),
+            )
+            .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]))
+            .build();
+        assert_eq!(game.offered_attacks(), [0, 1]);
+        attack_and_pass(&mut game, index);
+        assert_eq!(game.state().zones(YOU).bench().len(), 5);
+        assert!(game.ids(YOU, Zone::Hand).is_empty());
+        assert_eq!(last_attack(&game), Some(AttackIndex(index)));
+    }
+}
+
+#[test]
+fn the_attacker_chooses_the_order_of_coins_for_each_pokemon() {
+    // docs/design.md 7 章、メガジガルデex「ムニキスゼロ」：「相手のポケモン全員に対して、それぞれ
+    // 1回ずつコインを投げ、オモテが出たポケモン全員に、それぞれ150ダメージ。」ワザを使うプレイヤーが
+    // 順番を決める。C++ 版は左から右（バトルポケモンから）に投げる。
+    let user = fire()
+        .attack(&[], 150)
+        .before_damage(Effect::flip_coin_for_each(
+            PlayerSpec::You,
+            PokemonGroup::Field(PlayerSpec::Opponent),
+            V0,
+            V1,
+        ))
+        .damage([DamageSpec::new(Target::Chosen(V1), Expr::Const(150))]);
+    let mut game = scenario_with(user, plain(200))
+        .coins([Tails, Heads])
+        .build();
+    let active = game.active(OPPONENT).card();
+    let benched = game.bench(OPPONENT, 0).card();
+    game.use_attack(0);
+    let decision = game.decision();
+    assert_eq!(decision.player(), YOU);
+    assert_eq!(
+        decision.kind(),
+        DecisionKind::EffectChoice {
+            source: game.active(YOU).card(),
+            prompt: EffectPrompt::Order,
+        }
+    );
+    assert_eq!(
+        decision.choices(),
+        [Choice::Card(active), Choice::Card(benched)]
+    );
+    // ベンチから投げるので、ウラはベンチ、オモテはバトルポケモンになる。
+    game.choose(benched);
+    game.choose(active);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(15));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(0));
+    assert_eq!(game.coins_left(), 0);
 }
 
 #[test]
