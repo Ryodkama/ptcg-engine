@@ -3,10 +3,11 @@
 //!
 //! 効果の木を、行う順にたどる。前の命令がどれも何も変えないなら盤面は今のままなので、
 //! 次の命令も今の盤面で判定できる。何かを変えるかもしれない命令に来たら、そこで「変わる」とする。
-//! 変数は、中身があるかもしれないかだけを持つ。判定できないもの（カード固有の処理、
-//! 変数を使う式）は、変わるかもしれないとして扱い、使えるほうに倒す。
+//! 変数は、中身があるかもしれないかと、選んだポケモンの候補だけを持つ。行うかどうか分からない
+//! 分岐は、分岐の前の状態からそれぞれたどって合わせる。判定できないもの（カード固有の処理、
+//! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -21,12 +22,14 @@ use super::tree::{
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
 /// 分かっているので、トレーナーズと特性は使えない。`pokemon` は「このポケモン」、`playing` は
 /// 使っているトレーナーズ自身で、使うときには手札を離れているので選ぶ元から除く。
+/// `paying` なら、効果の前にコストで手札をトラッシュする。
 pub(crate) fn may_change(
     state: &GameState,
     effect: &Effect,
     owner: PlayerId,
     pokemon: Option<PokemonId>,
     playing: Option<CardIdx>,
+    paying: bool,
 ) -> bool {
     let vars = Vars::default();
     let mut walker = Walker {
@@ -37,7 +40,9 @@ pub(crate) fn may_change(
             vars: &vars,
         },
         playing,
+        paying,
         filled: BTreeSet::new(),
+        chosen: BTreeMap::new(),
     };
     walker.walk(effect)
 }
@@ -63,8 +68,11 @@ struct Walker<'a> {
     /// 変数はいつも空。中身があるかもしれない変数は `filled` で持つ。
     scope: Scope<'a>,
     playing: Option<CardIdx>,
+    paying: bool,
     /// 中身があるかもしれない変数。
     filled: BTreeSet<Var>,
+    /// 選んだポケモンを入れる変数の、選べるポケモンのいちばん上のカード。
+    chosen: BTreeMap<Var, Vec<CardIdx>>,
 }
 
 impl Walker<'_> {
@@ -79,15 +87,19 @@ impl Walker<'_> {
             } => match self.holds(cond) {
                 Some(true) => self.walk(then),
                 Some(false) => otherwise.as_ref().is_some_and(|effect| self.walk(effect)),
-                None => self.walk(then) || otherwise.as_ref().is_some_and(|e| self.walk(e)),
+                None => self.branches(&[Some(then), otherwise.as_deref()]),
             },
-            Effect::ChooseOne { options, .. } => options.iter().any(|effect| self.walk(effect)),
-            Effect::Optional { effect, .. } => self.walk(effect),
+            Effect::ChooseOne { options, .. } => {
+                let paths: Vec<Option<&Effect>> = options.iter().map(Some).collect();
+                self.branches(&paths)
+            }
+            Effect::Optional { effect, .. } => self.branches(&[Some(effect), None]),
             // 前の文で何も行えなければ、後の文は行わない（p.61、66）。
             Effect::AndThen { first, .. } => self.walk(first),
             Effect::Repeat { times, body } => self.count(times) != Some(0) && self.walk(body),
             Effect::FlipCoins { flips, store } => {
                 // コインを投げるだけでは何も変わらない。
+                self.chosen.remove(store);
                 if !matches!(flips, Flips::Times(times) if self.count(times) == Some(0)) {
                     self.filled.insert(*store);
                 }
@@ -111,8 +123,16 @@ impl Walker<'_> {
                 store,
                 ..
             } => {
-                let available = self.scope.pokemon_group(*from, *filter).len();
-                self.fill(*store, Some(available), selection);
+                let candidates: Vec<CardIdx> = self
+                    .scope
+                    .pokemon_group(*from, *filter)
+                    .into_iter()
+                    .map(FieldPokemon::card)
+                    .collect();
+                self.fill(*store, Some(candidates.len()), selection);
+                if self.filled.contains(store) {
+                    self.chosen.insert(*store, candidates);
+                }
                 false
             }
             Effect::MoveCards { cards, to } => {
@@ -127,6 +147,7 @@ impl Walker<'_> {
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
             Effect::Clear(var) => {
                 self.filled.remove(var);
+                self.chosen.remove(var);
                 false
             }
             Effect::PlaceDamageCounters { target, count } => {
@@ -148,6 +169,34 @@ impl Walker<'_> {
         }
     }
 
+    /// 行うかどうか分からない分岐。`None` は何もしない道。どれかの道で変わるかもしれないなら
+    /// `true`。どの道でも変わらないなら、変数の状態を道ごとに求めて合わせる。
+    fn branches(&mut self, paths: &[Option<&Effect>]) -> bool {
+        let filled = std::mem::take(&mut self.filled);
+        let chosen = std::mem::take(&mut self.chosen);
+        let mut merged_filled = BTreeSet::new();
+        let mut merged_chosen: Option<BTreeMap<Var, Vec<CardIdx>>> = None;
+        for path in paths {
+            self.filled.clone_from(&filled);
+            self.chosen.clone_from(&chosen);
+            if path.is_some_and(|effect| self.walk(effect)) {
+                return true;
+            }
+            merged_filled.extend(self.filled.iter().copied());
+            // 道によって候補が違う変数は、候補を持たない（どのポケモンでもありうる）とする。
+            merged_chosen = Some(match merged_chosen {
+                None => self.chosen.clone(),
+                Some(merged) => merged
+                    .into_iter()
+                    .filter(|(var, cards)| self.chosen.get(var) == Some(cards))
+                    .collect(),
+            });
+        }
+        self.filled = merged_filled;
+        self.chosen = merged_chosen.unwrap_or_default();
+        false
+    }
+
     fn choose_cards(
         &mut self,
         chooser: PlayerSpec,
@@ -156,6 +205,7 @@ impl Walker<'_> {
         selection: &Selection,
         store: Var,
     ) -> bool {
+        self.chosen.remove(&store);
         let chooser = self.scope.player(chooser);
         let hidden_cards = match from {
             CardSource::Zone { player, zone } => {
@@ -175,6 +225,8 @@ impl Walker<'_> {
         }
         let available = match from {
             CardSource::Attached(Target::Chosen(var)) if self.filled.contains(&var) => None,
+            // 使っているトレーナーズは下で除くので、コストで変わるときだけ分からないとする。
+            CardSource::Zone { player, zone } if self.paying && self.shifts(player, zone) => None,
             CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Attached(_) => {
                 let cards = self.scope.source_cards(from, filter);
                 Some(
@@ -202,10 +254,24 @@ impl Walker<'_> {
         }
     }
 
-    /// 対象のどれかが `pred` を満たすかもしれないか。選んだポケモンは分からないので満たすとする。
+    /// 対象のどれかが `pred` を満たすかもしれないか。選んだポケモンは、選べたポケモンの
+    /// どれかが満たせば満たすとする。
     fn any_target(&self, target: Target, pred: impl Fn(&FieldPokemon) -> bool) -> bool {
         match target {
-            Target::Chosen(var) => self.filled.contains(&var),
+            Target::Chosen(var) => {
+                self.filled.contains(&var)
+                    && self.chosen.get(&var).is_none_or(|cards| {
+                        cards.iter().any(|&card| {
+                            PlayerId::ALL.into_iter().any(|player| {
+                                self.scope
+                                    .state
+                                    .zones(player)
+                                    .find_pokemon(card)
+                                    .is_some_and(|(_, pokemon)| pred(pokemon))
+                            })
+                        })
+                    })
+            }
             Target::This | Target::Active(_) | Target::Bench(_) => {
                 self.scope.targets(target).into_iter().any(pred)
             }
@@ -216,14 +282,29 @@ impl Walker<'_> {
         self.scope.state.zones(self.scope.player(player)).deck()
     }
 
-    /// 式の値。変数を使う式は分からないので `None`。
+    /// 式の値。変数を使う式と、使う前に中身が変わる領域の枚数を使う式は、分からないので `None`。
     fn count(&self, expr: &Expr) -> Option<u32> {
-        (!expr_uses_vars(expr)).then(|| self.scope.eval(expr))
+        let shifts = |player, zone| self.shifts(player, zone);
+        let known = !expr_uses_vars(expr) && !expr_reads(expr, &shifts);
+        known.then(|| self.scope.eval(expr))
     }
 
-    /// 条件を満たすか。変数を使う条件は分からないので `None`。
+    /// 条件を満たすか。`count` と同じく、分からなければ `None`。
     fn holds(&self, cond: &Cond) -> Option<bool> {
-        (!cond_uses_vars(cond)).then(|| self.scope.holds(cond))
+        let shifts = |player, zone| self.shifts(player, zone);
+        let known = !cond_uses_vars(cond) && !cond_reads(cond, &shifts);
+        known.then(|| self.scope.holds(cond))
+    }
+
+    /// 効果を行うときに、`player` の `zone` の中身が今と違うか。使っているトレーナーズは手札を
+    /// 離れ、コストは手札からトラッシュへ移る。
+    fn shifts(&self, player: PlayerSpec, zone: CardZone) -> bool {
+        player == PlayerSpec::You
+            && match zone {
+                CardZone::Hand => self.playing.is_some() || self.paying,
+                CardZone::Discard => self.paying,
+                CardZone::Deck => false,
+            }
     }
 }
 
@@ -237,6 +318,36 @@ fn expr_uses_vars(expr: &Expr) -> bool {
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
         }
+    }
+}
+
+/// `expr` が、`pred` を満たす領域の枚数を使うか。
+fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool {
+    match expr {
+        Expr::CardsIn { player, zone } => pred(*player, *zone),
+        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
+            expr_reads(a, pred) || expr_reads(b, pred)
+        }
+        Expr::Const(_)
+        | Expr::Heads(_)
+        | Expr::Tails(_)
+        | Expr::Count(_)
+        | Expr::PokemonCount(_)
+        | Expr::BenchRoom(_)
+        | Expr::DamageCounters(_)
+        | Expr::Energies(_) => false,
+    }
+}
+
+fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool {
+    match cond {
+        Cond::And(conds) | Cond::Or(conds) => conds.iter().any(|cond| cond_reads(cond, pred)),
+        Cond::Not(cond) => cond_reads(cond, pred),
+        Cond::Compare(a, _, b) => expr_reads(a, pred) || expr_reads(b, pred),
+        Cond::KnockedOutLastTurn(_)
+        | Cond::Evolved(_)
+        | Cond::MovedFromBench(_)
+        | Cond::Healed(_) => false,
     }
 }
 

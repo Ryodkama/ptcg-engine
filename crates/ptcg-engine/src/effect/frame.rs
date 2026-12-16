@@ -753,13 +753,12 @@ fn attach_energy(
     pokemon: CardIdx,
 ) -> Result<bool, ZoneError> {
     let catalog = state.catalog();
-    let (Some(id), Some(target)) = (
-        state.card(card).map(|instance| instance.id()),
-        state.card(pokemon).map(|instance| instance.id()),
-    ) else {
+    let (Some(energy), Some(holder)) = (state.card(card), state.card(pokemon)) else {
         return Ok(false);
     };
-    if !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
+    let (id, target) = (energy.id(), holder.id());
+    // 相手のポケモンには、自分のカードをつけない。
+    if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
         return Ok(false);
     }
     let allowed = catalog.can_attach(id, target);
