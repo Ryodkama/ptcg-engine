@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{EnergyType, Trigger};
+use crate::damage::DamageSpec;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
 ///
@@ -147,6 +148,12 @@ pub enum Effect {
         /// 効果を受けるポケモン（上級ガイド p.25〜26）。
         receiver: SwitchReceiver,
     },
+    /// ワザのダメージを与える。ダメージ計算（上級ガイド p.5〜6）を通し、対象が 2 匹以上なら同時に与える。
+    /// ワザを使ったポケモンが与えるので、ワザの効果でないか、そのポケモンが場にいなければ何もしない。
+    Damage(DamageSpec),
+    /// 「このワザは失敗」。残りの効果を行わない。ワザ自身の条件による失敗なので、ワザを使ったことになり、
+    /// ダメージを与える前なら、ダメージも与えない（上級ガイド p.39）。
+    FailAttack,
     /// `cards` のエネルギーを、`to` のポケモン（最初の 1 匹）に 1 枚ずつつける。手札・山札・
     /// トラッシュのカードはつけ、場のポケモンに付いているカードはつけ替える。手札からつけるとき
     /// も、番に 1 回の手札からつける行動とは別に数える（上級ガイド p.29）。
@@ -418,6 +425,7 @@ impl Effect {
             | Effect::AndThen { .. }
             | Effect::Repeat { .. }
             | Effect::Custom(_)
+            | Effect::FailAttack
             | Effect::Clear(_)
             | Effect::FlipCoins { .. }
             | Effect::LookAtDeckTop { .. }
@@ -431,6 +439,7 @@ impl Effect {
             | Effect::Heal { target, .. }
             | Effect::AttachEnergy { to: target, .. }
             | Effect::Listen { target, .. } => Recipient::Pokemon(*target),
+            Effect::Damage(spec) => Recipient::Pokemon(spec.target),
             Effect::Switch {
                 player,
                 with,

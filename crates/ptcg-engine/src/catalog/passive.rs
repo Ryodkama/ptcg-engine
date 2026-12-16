@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
 use super::{Activated, EnergyType, TrainerKind};
+use crate::ids::{AttackIndex, PlayerId};
 
 /// ポケモンの特性 1 つ。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +152,14 @@ pub enum ContinuousEffect {
     Cannot(PokemonAction),
     /// 層 4：ルールでできないときでもできる。「できない」効果には負ける（上級ガイド p.17）。
     Can(PokemonAction),
+    /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
+    CannotUseAttack(AttackIndex),
+    /// 層 4：ワザを使うとき、コインを 1 回投げ、ウラならそのワザは失敗（上級ガイド p.4〜5）。
+    AttackNeedsHeads,
+    /// 層 4：ワザのダメージを受けない（ダメージ計算の手順 6、上級ガイド p.6、34）。
+    NoAttackDamage(DamageCondition),
+    /// 層 4：ワザの効果を受けない（ワザの手順の段階 3 と 5 の命令ごと、上級ガイド p.34〜35）。
+    NoAttackEffects(DamageCondition),
     /// 層 5：与えるワザのダメージを増減する（ダメージ計算の手順 2）。
     DamageDealt {
         /// 増減する量。
@@ -179,11 +188,21 @@ pub enum PokemonAction {
     Retreat,
 }
 
-/// ダメージの修正が働く条件。
+/// ダメージの修正と、ワザのダメージや効果を受けない効果が働く条件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DamageCondition {
     /// いつも。
     Always,
-    /// 相手のポケモンとの間のダメージだけ。自分のワザで自分のポケモンにダメージを与えるときは働かない（上級ガイド p.23）。
+    /// 相手のポケモンとの間のワザだけ。自分のワザで自分のポケモンにダメージを与えるときは働かない（上級ガイド p.23）。
     OpponentsPokemon,
+}
+
+impl DamageCondition {
+    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。
+    pub(crate) fn holds(self, user: PlayerId, receiver: PlayerId) -> bool {
+        match self {
+            DamageCondition::Always => true,
+            DamageCondition::OpponentsPokemon => user != receiver,
+        }
+    }
 }

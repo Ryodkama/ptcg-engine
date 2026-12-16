@@ -27,6 +27,7 @@ mod victory;
 mod zones;
 
 pub use applied::Duration;
+pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect, Damage,
@@ -36,7 +37,7 @@ pub use catalog::{
     UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
-pub use damage::DamageCounters;
+pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,

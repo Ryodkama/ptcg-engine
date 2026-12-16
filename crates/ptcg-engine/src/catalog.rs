@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::effect::{CustomFn, CustomId, Effect};
+use crate::attack::AttackDef;
+use crate::effect::{CustomFn, CustomId};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
 pub use passive::{
@@ -47,9 +48,10 @@ pub trait CardCatalog: Send + Sync {
     /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
 
-    /// `id` のポケモンの `attack` 番目のワザの、ダメージ以外の効果。効果が無いか、
-    /// 知らない ID なら `None`。既定では、どのワザにも効果が無い。
-    fn attack_effect(&self, _id: CardId, _attack: AttackIndex) -> Option<&Effect> {
+    /// `id` のポケモンの `attack` 番目のワザの、効果文を反映した定義（docs/design-effects.md 2.2）。
+    /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
+    /// ダメージの表記だけで決まる。
+    fn attack_def(&self, _id: CardId, _attack: AttackIndex) -> Option<&AttackDef> {
         None
     }
 
@@ -318,6 +320,11 @@ impl Catalog {
     /// `evolution` を `base` に重ねて進化できるか。
     pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_from(evolution, base)
+    }
+
+    /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。
+    pub(crate) fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
+        self.0.attack_def(id, attack)
     }
 
     /// カード固有の処理 `id`。

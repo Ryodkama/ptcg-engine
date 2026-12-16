@@ -183,6 +183,8 @@ impl Walker<'_> {
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } => self.any_target(*target, |_| true),
+            // ワザの効果でなければ、ダメージを与えず、失敗もしない。
+            Effect::Damage(_) | Effect::FailAttack => false,
             Effect::Custom(_) => true,
         }
     }

@@ -6,22 +6,23 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{AppliedKind, Origin};
-use crate::damage::DamageCounters;
+use crate::applied::{AppliedKind, Origin, Phase};
+use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
+use crate::derived::compute_derived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
-use crate::trigger::{self, TriggerTiming};
-use crate::zones::{DeckEnd, Location, Pile, Zone};
+use crate::trigger::{self, TriggerEvent, TriggerTiming};
+use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::custom::{CustomCtx, CustomStage, CustomStep};
-use super::eval::{Scope, Value, Vars};
+use super::eval::{Scope, Value, Vars, field_pokemon};
 use super::tree::{
     CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, Selection, Target, Var,
+    PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 
 /// 効果を解決するフレーム。効果の出どころと、効果の中の変数、これから行うことを持つ。
@@ -36,8 +37,19 @@ pub(crate) struct EffectFrame {
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
     /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
+    /// 「このワザは失敗」を行ったか。
+    attack_failed: bool,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
+}
+
+/// 効果を進めた結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Advance {
+    /// 選択を待っている。
+    Waiting,
+    /// 解決し終えた。
+    Done,
 }
 
 /// これから行うこと 1 つ。
@@ -115,8 +127,30 @@ impl EffectFrame {
             pokemon,
             vars: Vars::default(),
             performed: 0,
+            attack_failed: false,
             tasks: vec![Task::Run(effect)],
         })
+    }
+
+    /// 続けて `effect` を解決する。変数と、それまでの結果は引き継ぐ。ワザの手順が、段階ごとの
+    /// 効果を 1 つのフレームで解決するのに使う。
+    pub(crate) fn start(&mut self, effect: Effect) {
+        self.tasks.push(Task::Run(effect));
+    }
+
+    /// 効果の出どころ。
+    pub(crate) fn origin(&self) -> Origin {
+        self.origin
+    }
+
+    /// 効果の出どころのポケモン（「このポケモン」）。
+    pub(crate) fn pokemon(&self) -> Option<PokemonId> {
+        self.pokemon
+    }
+
+    /// 「このワザは失敗」を行ったか。
+    pub(crate) fn attack_failed(&self) -> bool {
+        self.attack_failed
     }
 
     /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
@@ -146,13 +180,22 @@ impl EffectFrame {
 
     /// 選択を待つまで、または終わるまで行う。選択を待つときは、自分をスタックにもどす。
     pub(crate) fn run(mut self, state: &mut GameState) -> Result<Progress, InternalError> {
+        match self.advance(state)? {
+            Advance::Waiting => state.push_frame(Frame::Effect(self)),
+            // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
+            Advance::Done => trigger::queue(state, TriggerTiming::OnAttachEnergy),
+        }
+        Ok(Progress::Running)
+    }
+
+    /// 選択を待つまで、または終わるまで行う。スタックには積まない。
+    pub(crate) fn advance(&mut self, state: &mut GameState) -> Result<Advance, InternalError> {
         while let Some(task) = self.tasks.pop() {
             match task {
                 Task::Ask(ask) => {
                     if self.ask_decision(state, &ask).is_some() {
                         self.tasks.push(Task::Ask(ask));
-                        state.push_frame(Frame::Effect(self));
-                        return Ok(Progress::Running);
+                        return Ok(Advance::Waiting);
                     }
                     self.finish(ask);
                 }
@@ -174,15 +217,24 @@ impl EffectFrame {
                 Task::Custom { id, stage } => self.custom(state, id, stage)?,
             }
         }
-        // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
-        trigger::queue(state, TriggerTiming::OnAttachEnergy);
-        Ok(Progress::Running)
+        Ok(Advance::Done)
     }
 
-    /// 出した判断に、検証済みの `choice` で答える。
+    /// 出した判断に、検証済みの `choice` で答える。続きを行うため、自分をスタックにもどす。
     pub(crate) fn answer(
         mut self,
         state: &mut GameState,
+        choice: Choice,
+    ) -> Result<(), InternalError> {
+        self.answer_in_place(state, choice)?;
+        state.push_frame(Frame::Effect(self));
+        Ok(())
+    }
+
+    /// 出した判断に、検証済みの `choice` で答える。スタックには積まない。
+    pub(crate) fn answer_in_place(
+        &mut self,
+        state: &GameState,
         choice: Choice,
     ) -> Result<(), InternalError> {
         let Some(Task::Ask(mut ask)) = self.tasks.pop() else {
@@ -221,7 +273,6 @@ impl EffectFrame {
                 _,
             ) => return Err(InternalError::UnexpectedChoice(choice)),
         }
-        state.push_frame(Frame::Effect(self));
         Ok(())
     }
 
@@ -310,6 +361,7 @@ impl EffectFrame {
 
     /// 効果の木を 1 段行う。中の効果は、これから行うことに積む。
     fn execute(&mut self, state: &mut GameState, effect: Effect) -> Result<(), InternalError> {
+        let shielded = self.shielded(state, &effect);
         match effect {
             Effect::Seq(effects) => {
                 self.tasks.extend(effects.into_iter().rev().map(Task::Run));
@@ -387,6 +439,9 @@ impl EffectFrame {
             Effect::MoveCards { cards, to } => {
                 let cards = self.scope(state).cards_to_move(cards);
                 for card in cards {
+                    if holder(state, card).is_some_and(|holder| shielded.contains(&holder)) {
+                        continue;
+                    }
                     if move_card(state, card, to)? {
                         self.mark_performed();
                     }
@@ -413,6 +468,9 @@ impl EffectFrame {
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
                 for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
                     if state.put_damage_counters(card, counters)? != DamageCounters::default() {
                         self.mark_performed();
                     }
@@ -421,15 +479,22 @@ impl EffectFrame {
             Effect::Heal { target, amount } => {
                 let counters = counters(self.scope(state).eval(&amount) / 10);
                 for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
                     if state.heal(card, counters)? != DamageCounters::default() {
                         self.mark_performed();
                     }
                 }
             }
-            // どちらが効果を受けるかは、防ぐ効果の判定（#80）で使う。
-            Effect::Switch { player, with, .. } => {
+            // 効果を受けるポケモン（上級ガイド p.25〜26）が受けないなら、入れ替えない。
+            Effect::Switch {
+                player,
+                with,
+                receiver,
+            } => {
                 let player = self.player(player);
-                if self.switch(state, player, with)? {
+                if self.switch(state, player, with, receiver, &shielded)? {
                     self.mark_performed();
                 }
             }
@@ -437,6 +502,9 @@ impl EffectFrame {
                 let Some(&pokemon) = self.target_cards(state, to).first() else {
                     return Ok(());
                 };
+                if shielded.contains(&pokemon) {
+                    return Ok(());
+                }
                 for card in self.vars.cards(cards).to_vec() {
                     if attach_energy(state, card, pokemon)? {
                         self.mark_performed();
@@ -449,15 +517,93 @@ impl EffectFrame {
                 duration,
             } => {
                 for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
                     let kind = AppliedKind::Listener((*trigger).clone());
                     state.apply_effect(card, kind, duration, self.origin)?;
                     self.mark_performed();
                 }
             }
+            Effect::Damage(spec) => self.damage(state, &spec)?,
+            Effect::FailAttack => {
+                self.attack_failed = true;
+                self.tasks.clear();
+            }
             Effect::Custom(id) => self.tasks.push(Task::Custom {
                 id,
                 stage: CustomStage(0),
             }),
+        }
+        Ok(())
+    }
+
+    /// `effect` を受けるポケモンのうち、ワザの効果を受けないもの（いちばん上のカード）。
+    /// 防ぐ効果は、効果を受ける瞬間に、受ける側について判定する（docs/design-effects.md 4 章、
+    /// 上級ガイド p.34〜36）。プレイヤーが受ける効果は防げない（p.37）。ワザのダメージは
+    /// ダメージ計算の手順 6 で判定するので、ここでは扱わない。
+    fn shielded(&self, state: &GameState, effect: &Effect) -> Vec<CardIdx> {
+        if !matches!(self.origin, Origin::Attack(_)) || matches!(effect, Effect::Damage(_)) {
+            return Vec::new();
+        }
+        let receivers: Vec<CardIdx> = match effect.recipient() {
+            Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
+            Recipient::Pokemon(target) => self.target_cards(state, target),
+            Recipient::HoldersOf(var) => self
+                .scope(state)
+                .cards_to_move(var)
+                .into_iter()
+                .filter_map(|card| holder(state, card))
+                .collect(),
+        };
+        if receivers.is_empty() {
+            return receivers;
+        }
+        let derived = compute_derived(state, Phase::Turn);
+        receivers
+            .into_iter()
+            .filter(|&card| {
+                let owner = state.find_pokemon(card).map(|at| at.player);
+                let values = derived.pokemon(card);
+                owner
+                    .zip(values)
+                    .is_some_and(|(owner, values)| values.blocks_attack_effects(self.owner, owner))
+            })
+            .collect()
+    }
+
+    /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが場にいなければ与えない。
+    fn damage(&mut self, state: &mut GameState, spec: &DamageSpec) -> Result<(), InternalError> {
+        let Origin::Attack(_) = self.origin else {
+            return Ok(());
+        };
+        let Some(attacker) = self
+            .pokemon
+            .and_then(|id| field_pokemon(state, id))
+            .map(FieldPokemon::card)
+        else {
+            return Ok(());
+        };
+        let base = self.scope(state).eval(&spec.base);
+        let targets = self.target_cards(state, spec.target);
+        let derived = compute_derived(state, Phase::Turn);
+        // 同時に受けるので、すべて計算してからのせる。
+        let results = targets
+            .iter()
+            .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, spec))
+            .collect::<Result<Vec<_>, _>>()?;
+        // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
+        for (target, result) in targets.into_iter().zip(results) {
+            state.place_damage_counters(target, result.amount)?;
+            if let Some(pokemon) = state.pokemon_id(target) {
+                state.push_trigger_event(TriggerEvent::Damaged {
+                    pokemon,
+                    received: result.received,
+                });
+            }
+            if result.received {
+                self.mark_performed();
+            }
         }
         Ok(())
     }
@@ -640,11 +786,14 @@ impl EffectFrame {
     }
 
     /// `player` のバトルポケモンを、`with` の最初のポケモンと入れ替える。入れ替えたら `true`。
+    /// 効果を受けるポケモン（`receiver`）が `shielded` にあれば入れ替えない。
     fn switch(
         &self,
         state: &mut GameState,
         player: PlayerId,
         with: Var,
+        receiver: SwitchReceiver,
+        shielded: &[CardIdx],
     ) -> Result<bool, ZoneError> {
         let Some(&id) = self.vars.pokemon(with).first() else {
             return Ok(false);
@@ -653,10 +802,17 @@ impl EffectFrame {
         let Some(benched) = zones.bench().iter().find(|pokemon| pokemon.id() == id) else {
             return Ok(false);
         };
-        if zones.active().is_none() {
+        let Some(active) = zones.active() else {
+            return Ok(false);
+        };
+        let card = benched.card();
+        let receiving = match receiver {
+            SwitchReceiver::Active => active.card(),
+            SwitchReceiver::Benched => card,
+        };
+        if shielded.contains(&receiving) {
             return Ok(false);
         }
-        let card = benched.card();
         state.switch_active(player, card)?;
         Ok(true)
     }
@@ -765,6 +921,18 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
         },
     }
     Ok(true)
+}
+
+/// `card` を受けとめる場のポケモン（いちばん上のカード）。場のポケモンならそれ自身、付いている
+/// エネルギーなら付いている先。場に無ければ `None`。
+fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
+    PlayerId::ALL.into_iter().find_map(|player| {
+        let zones = state.zones(player);
+        if zones.find_pokemon(card).is_some() {
+            return Some(card);
+        }
+        zones.holder_of_energy(card).map(|(_, holder)| holder)
+    })
 }
 
 /// エネルギー `card` を場のポケモン `pokemon` につけるか、つけ替える。何もしなければ `false`。

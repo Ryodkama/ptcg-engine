@@ -1,14 +1,17 @@
 //! ワザのテスト。根拠は上級ガイド p.4〜6（ワザを使う手順、ダメージ計算の手順）。
 //! カードは架空のもの。
 
+mod prevention;
+mod procedure;
+
 use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{CardCatalog, EnergyType, Provides, Stage};
 use crate::damage::DamageCounters;
-use crate::decision::{AbortReason, ChoiceError, DecisionKind, Outcome, StepResult};
+use crate::decision::{ChoiceError, DecisionKind, Outcome, StepResult};
 use crate::derived::{Cost, EnergyUnit, EnergyUnits};
-use crate::ids::{CardId, CardIdx};
+use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::state::InvariantViolation;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::{Location, Zone};
@@ -233,27 +236,54 @@ fn damage_counters_survive_save_and_restore() {
     assert_eq!(active.damage_counters(), DamageCounters(3));
 }
 
+/// `card` の `index` 番目のワザを、段階 2a から行うフレーム。
+fn attack_frame(state: &GameState, card: CardIdx, index: u8) -> AttackFrame {
+    let resolver = EffectFrame::new(state, Effect::seq([]), Origin::Attack(card)).unwrap();
+    AttackFrame {
+        attacker: state.pokemon_id(card).unwrap(),
+        card,
+        attack: AttackIndex(index),
+        stage: AttackStage::FailCoin,
+        ctx: AttackCtx {
+            used: false,
+            next_part: 0,
+            resolver,
+        },
+    }
+}
+
 #[test]
 fn a_saved_attack_frame_that_the_attacker_cannot_use_is_rejected() {
-    // 宣言したワザが、バトルポケモンに無いか、M1 で扱えないものなら食い違い。
+    // 宣言したワザが、カードに無いか、定義が作れない（効果文の無い「×」）なら食い違い。
     for index in [2, 9] {
         let mut game = game(PLAIN);
         game.decision();
+        let attacker = game.active(YOU).card();
         let state = game.state_mut();
-        state.push_frame(Frame::Attack(AttackFrame {
-            attack: AttackIndex(index),
-            stage: AttackStage::Damage,
-        }));
+        let frame = attack_frame(state, attacker, index);
+        state.push_frame(Frame::Attack(frame));
         assert_eq!(
             state.check_invariants(),
             Err(vec![InvariantViolation::InconsistentFrame])
         );
     }
+    // 相手のポケモンのワザとして宣言したものも食い違い。
+    let mut game = game(PLAIN);
+    game.decision();
+    let defender = game.active(OPPONENT).card();
+    let state = game.state_mut();
+    let frame = attack_frame(state, defender, 0);
+    state.push_frame(Frame::Attack(frame));
+    assert_eq!(
+        state.check_invariants(),
+        Err(vec![InvariantViolation::InconsistentFrame])
+    );
 }
 
 #[test]
-fn a_missing_defender_aborts_instead_of_panicking() {
-    // docs/design-decisions.md 2.5：ルールの処理の中の食い違いは打ち切る。
+fn a_missing_defender_takes_no_damage_and_the_empty_field_is_judged() {
+    // 上級ガイド p.17：対象がいなければ、行える部分だけを行う。ダメージは与えず、きぜつの確認で
+    // 場のポケモンがいなくなった相手の負けになる（p.13）。
     let mut game = game(PLAIN);
     game.use_attack(0);
     let defender = game.active(OPPONENT).card();
@@ -265,10 +295,5 @@ fn a_missing_defender_aborts_instead_of_panicking() {
             Location::new(OPPONENT, Zone::Discard),
         )
         .unwrap();
-    assert_eq!(
-        state.step(),
-        StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
-            InternalError::NoActive(OPPONENT)
-        )))
-    );
+    assert_eq!(state.step(), StepResult::Finished(Outcome::Win(YOU)));
 }

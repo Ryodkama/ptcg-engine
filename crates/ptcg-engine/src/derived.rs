@@ -16,7 +16,7 @@ use crate::catalog::{
     ContinuousEffect, DamageCondition, EnergyType, FieldFilter, Hp, Passive, PokemonAction,
     Position, Recipients, Resistance, RetreatCost, Stacking, TrainerKind, Weakness, Whose,
 };
-use crate::ids::{CardId, CardIdx, DefId, PlayerId};
+use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
 use crate::state::GameState;
 use crate::zones::Zone;
 
@@ -29,10 +29,21 @@ pub(crate) enum Source {
     Ability { pokemon: CardIdx },
     /// 場のポケモン `pokemon` に付いているどうぐ。
     Tool { pokemon: CardIdx },
-    /// 場のスタジアム。
-    Stadium,
+    /// 場のスタジアム `card`。
+    Stadium { card: CardIdx },
     /// ポケモンが受けている効果（`AppliedEffects`）。
     Applied(Origin),
+}
+
+impl Source {
+    /// 効果を持つカード。どうぐは付いているポケモン。
+    pub(crate) fn card(self) -> CardIdx {
+        match self {
+            Source::Ability { pokemon } | Source::Tool { pokemon } => pokemon,
+            Source::Stadium { card } => card,
+            Source::Applied(origin) => origin.card(),
+        }
+    }
 }
 
 /// ワザのダメージの修正 1 つ（docs/design-effects.md 3.2）。
@@ -89,6 +100,10 @@ pub(crate) struct PokemonDerived {
     no_attack_cost: bool,
     cannot: BTreeSet<PokemonAction>,
     can: BTreeSet<PokemonAction>,
+    forbidden_attacks: BTreeSet<AttackIndex>,
+    attack_coins: Vec<Source>,
+    no_attack_damage: Vec<DamageCondition>,
+    no_attack_effects: Vec<DamageCondition>,
     energy: EnergyUnits,
 }
 
@@ -158,6 +173,30 @@ impl PokemonDerived {
         !self.cannot.contains(&action) && (by_rule || self.can.contains(&action))
     }
 
+    /// `attack` 番目のワザを使えるか。「【ワザ名】が使えない」はそのワザだけを禁じる（p.33）。
+    pub(crate) fn may_use_attack(&self, attack: AttackIndex) -> bool {
+        !self.forbidden_attacks.contains(&attack)
+    }
+
+    /// 「ワザを使うとき、コインを投げ、ウラなら失敗」の効果の出どころ。効果ごとに 1 回投げる。
+    pub(crate) fn attack_coins(&self) -> &[Source] {
+        &self.attack_coins
+    }
+
+    /// `user` のワザのダメージを、`owner` のこのポケモンが受けないか。
+    pub(crate) fn blocks_attack_damage(&self, user: PlayerId, owner: PlayerId) -> bool {
+        self.no_attack_damage
+            .iter()
+            .any(|when| when.holds(user, owner))
+    }
+
+    /// `user` のワザの効果を、`owner` のこのポケモンが受けないか。
+    pub(crate) fn blocks_attack_effects(&self, user: PlayerId, owner: PlayerId) -> bool {
+        self.no_attack_effects
+            .iter()
+            .any(|when| when.holds(user, owner))
+    }
+
     /// 付いているエネルギー。
     pub(crate) fn energy(&self) -> &EnergyUnits {
         &self.energy
@@ -189,13 +228,6 @@ impl Derived {
     }
 
     /// ダメージの修正の一覧。並びに意味は無く、同じ手順の修正は合計する（p.19〜20）。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ダメージ計算の手順 2 と 5（#80）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn damage_modifiers(&self) -> &[DamageModifier] {
         &self.damage_modifiers
     }
@@ -363,13 +395,14 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
         }
     }
     for owner in PlayerId::ALL {
-        if let Some(stadium) = state
+        if let Some((card, stadium)) = state
             .zones(owner)
             .stadium()
-            .and_then(|card| state.card(card))
+            .and_then(|card| Some((card, state.card(card)?)))
         {
             let passives = [catalog.trainer_passives(stadium.id())];
-            push_passives(Source::Stadium, owner, None, stadium.id(), &passives);
+            let source = Source::Stadium { card };
+            push_passives(source, owner, None, stadium.id(), &passives);
         }
     }
     // 受けている効果は、受けているポケモンだけに働き、いつも重なる。
@@ -467,13 +500,13 @@ impl Negation {
                 .collect::<BTreeSet<CardIdx>>()
         };
         let not_from_card =
-            |entry: &Entry| matches!(entry.source, Source::Stadium | Source::Applied(_));
+            |entry: &Entry| matches!(entry.source, Source::Stadium { .. } | Source::Applied(_));
         // 1.
         let mut tools = targets(ContinuousEffect::NegateTools, &not_from_card, &printed);
         // 2.
         let tool_active = |entry: &Entry| match entry.source {
             Source::Tool { pokemon } => !tools.contains(&pokemon),
-            Source::Stadium | Source::Applied(_) => true,
+            Source::Stadium { .. } | Source::Applied(_) => true,
             Source::Ability { .. } => false,
         };
         let first = targets(ContinuousEffect::NegateAbilities, &tool_active, &printed);
@@ -481,7 +514,7 @@ impl Negation {
         let survived = |card: CardIdx| printed(card) && !first.contains(&card);
         let by_ability = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => survived(pokemon),
-            Source::Tool { .. } | Source::Stadium | Source::Applied(_) => false,
+            Source::Tool { .. } | Source::Stadium { .. } | Source::Applied(_) => false,
         };
         let second = targets(ContinuousEffect::NegateAbilities, &by_ability, &survived);
         let abilities: BTreeSet<CardIdx> = first.union(&second).copied().collect();
@@ -490,7 +523,7 @@ impl Negation {
         let from_cards = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => active(pokemon),
             Source::Tool { pokemon } => !tools.contains(&pokemon),
-            Source::Stadium | Source::Applied(_) => false,
+            Source::Stadium { .. } | Source::Applied(_) => false,
         };
         let later = targets(ContinuousEffect::NegateTools, &from_cards, &active);
         tools.extend(later);
@@ -509,7 +542,7 @@ impl Negation {
         match entry.source {
             Source::Ability { pokemon } => self.ability_active(pokemon),
             Source::Tool { pokemon } => !self.tools.contains(&pokemon),
-            Source::Stadium | Source::Applied(_) => true,
+            Source::Stadium { .. } | Source::Applied(_) => true,
         }
     }
 }
@@ -527,6 +560,10 @@ struct Accumulated {
     no_retreat_cost: bool,
     cannot: BTreeSet<PokemonAction>,
     can: BTreeSet<PokemonAction>,
+    forbidden_attacks: BTreeSet<AttackIndex>,
+    attack_coins: Vec<Source>,
+    no_attack_damage: Vec<DamageCondition>,
+    no_attack_effects: Vec<DamageCondition>,
 }
 
 impl Accumulated {
@@ -564,6 +601,12 @@ impl Accumulated {
             ContinuousEffect::Can(action) => {
                 self.can.insert(action);
             }
+            ContinuousEffect::CannotUseAttack(attack) => {
+                self.forbidden_attacks.insert(attack);
+            }
+            ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
+            ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
+            ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
             ContinuousEffect::DamageDealt { amount, when } => {
                 return Some(modifier(ModifierStep::Attacker, amount, when));
             }
@@ -618,6 +661,10 @@ impl Accumulated {
             no_attack_cost: self.no_attack_cost,
             cannot: self.cannot,
             can: self.can,
+            forbidden_attacks: self.forbidden_attacks,
+            attack_coins: self.attack_coins,
+            no_attack_damage: self.no_attack_damage,
+            no_attack_effects: self.no_attack_effects,
             energy: attached_energy(state, pokemon),
         }
     }

@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{PlayerId, PokemonId};
+use crate::ids::{AttackIndex, PlayerId, PokemonId};
 use crate::turn::TurnInfo;
 
 /// 場のポケモンに、この番に起きたこと。
@@ -38,6 +38,20 @@ pub(crate) struct History {
     knocked_out: [[Option<NonZeroU32>; 2]; 2],
     /// 今の番に起きたこと。前の番の記録は、次に記録するときに捨てる。
     records: Vec<Record>,
+    /// プレイヤー 0 と 1 が、最後にワザを使った番と、使ったポケモンとワザ。ワザを使ったことに
+    /// ならなかった宣言は数えない（上級ガイド p.39）。
+    attacks: [Option<UsedAttack>; 2],
+}
+
+/// ワザを使ったことの記録。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct UsedAttack {
+    /// 使った番。
+    pub(crate) turn: NonZeroU32,
+    /// 使ったポケモン。
+    pub(crate) pokemon: PokemonId,
+    /// 使ったワザ。
+    pub(crate) attack: AttackIndex,
 }
 
 impl History {
@@ -103,6 +117,43 @@ impl History {
                 .iter()
                 .any(|turn| turn.map(NonZeroU32::get) == Some(previous))
         })
+    }
+
+    /// 今の番 `turn` に、`player` の `pokemon` がワザ `attack` を使ったと記録する。
+    pub(crate) fn record_attack(
+        &mut self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+        pokemon: PokemonId,
+        attack: AttackIndex,
+    ) {
+        let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
+            return;
+        };
+        let slot = match player {
+            PlayerId::P0 => &mut self.attacks[0],
+            PlayerId::P1 => &mut self.attacks[1],
+        };
+        *slot = Some(UsedAttack {
+            turn,
+            pokemon,
+            attack,
+        });
+    }
+
+    /// `player` が最後にワザを使ったことの記録。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "「前の番にワザを使っていたなら」の条件（M3）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn last_attack(&self, player: PlayerId) -> Option<UsedAttack> {
+        match player {
+            PlayerId::P0 => self.attacks[0],
+            PlayerId::P1 => self.attacks[1],
+        }
     }
 
     fn knocked_out_mut(&mut self, player: PlayerId) -> &mut [Option<NonZeroU32>; 2] {
