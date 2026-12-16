@@ -49,6 +49,8 @@ const DECLARED: CardId = CardId(12);
 const FINISHER: CardId = CardId(13);
 /// [`STURDY`] の特性と [`TO_HAND`] の特性を持つ。
 const STURDY_TO_HAND: CardId = CardId(14);
+/// HP 200。ダメージを与える前に相手のバトルポケモンにダメカンを 6 個のせ、そのあと 60 ダメージ。
+const OPENER: CardId = CardId(15);
 const ENERGY: CardId = CardId(21);
 
 fn counters_on_opponent(count: u16) -> Effect {
@@ -128,6 +130,7 @@ fn cards() -> Arc<dyn CardCatalog> {
             DECLARED,
             basic(60).declared(DeclaredWhen::PlayedToBench, counters_on_opponent(6)),
         )
+        .add_pokemon(OPENER, basic(200).before_damage(counters_on_opponent(6)))
         .add_pokemon(FINISHER, basic(200).effect(counters_on_opponent(1)))
         .add_pokemon(
             STURDY_TO_HAND,
@@ -502,4 +505,16 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
     assert!(frame(vec![ko]).is_consistent(game.state()));
     assert!(!frame(vec![ko, ko]).is_consistent(game.state()));
     assert!(!frame(Vec::new()).is_consistent(game.state()));
+}
+
+/// ダメージを与える前の効果で残り HP がなくなっていたときも、ワザのダメージによるきぜつではない。
+#[test]
+fn a_knock_out_before_the_damage_is_not_by_attack_damage() {
+    let mut game = game(
+        Side::new().active(OPENER),
+        Side::new().active(TO_HAND).bench(PLAIN),
+    );
+    attack(&mut game);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [TO_HAND]);
+    assert!(game.ids(OPPONENT, Zone::Hand).is_empty());
 }

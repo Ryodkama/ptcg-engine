@@ -606,18 +606,24 @@ impl EffectFrame {
         for (target, result) in targets.into_iter().zip(results) {
             // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
             let amount = knockout::attack_damage_counters(state, &derived, target, result.amount)?;
+            let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
+            let knocked_out = |state: &GameState| {
+                state.pokemon_id(target).is_some_and(|id| {
+                    field_pokemon(state, id)
+                        .zip(max_hp)
+                        .is_some_and(|(on_field, hp)| on_field.damage_counters().knocks_out(hp))
+                })
+            };
+            let alive_before = !knocked_out(state);
             state.place_damage_counters(target, amount)?;
             if let Some(pokemon) = state.pokemon_id(target) {
                 state.push_trigger_event(TriggerEvent::Damaged {
                     pokemon,
                     received: result.received,
                 });
-                // ダメージでは残り HP が残り、あとの効果できぜつしたときは、ワザのダメージによる
-                // きぜつではない。
-                let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
-                let lethal = field_pokemon(state, pokemon)
-                    .zip(max_hp)
-                    .is_some_and(|(on_field, hp)| on_field.damage_counters().knocks_out(hp));
+                // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
+                // 前後の効果でのせたダメカンによるきぜつは含めない。
+                let lethal = alive_before && knocked_out(state);
                 if result.received && lethal && !self.knocked_out_by_damage.contains(&pokemon) {
                     self.knocked_out_by_damage.push(pokemon);
                 }
