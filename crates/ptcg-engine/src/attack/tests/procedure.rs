@@ -482,3 +482,28 @@ fn an_attack_waiting_for_a_choice_survives_save_and_restore() {
     assert_eq!(active.card(), benched);
     assert_eq!(active.damage_counters(), DamageCounters(4));
 }
+
+#[test]
+fn a_choice_after_lethal_damage_waits_until_the_knock_out_check() {
+    // 上級ガイド p.5、12：きぜつの確認はワザの最後。残り HP がなくなったポケモンがいても、段階 5 の
+    // 選択を待てる。その状態も保存して続きを行える。
+    let user = fire().attack(&[], 100).effect(Effect::gust_opponent(V0));
+    let mut game = game_with(user, plain(100));
+    game.use_attack(0);
+    let benched = game.bench(OPPONENT, 0).card();
+    let defender = game.active(OPPONENT).card();
+    assert!(matches!(
+        game.waiting().1,
+        DecisionKind::EffectChoice { .. }
+    ));
+    assert_eq!(game.state().check_invariants(), Ok(()));
+    let value = serde_json::to_value(game.state()).unwrap();
+    let mut restored = GameState::restore(value, game.catalog()).unwrap();
+    restored.apply(Choice::Card(benched)).unwrap();
+    let StepResult::Decision(decision) = restored.step() else {
+        panic!("判断待ちではない");
+    };
+    // 入れ替えでベンチにもどったポケモンが、ワザの最後にきぜつする。
+    assert_eq!(decision.kind(), DecisionKind::TakePrize { count: 1 });
+    assert!(restored.zones(OPPONENT).discard().contains(&defender));
+}

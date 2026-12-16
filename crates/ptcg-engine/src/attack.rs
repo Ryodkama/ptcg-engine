@@ -205,7 +205,7 @@ struct AttackCtx {
     /// ワザ自身の条件による失敗では使ったことになる（上級ガイド p.39）。
     used: bool,
     /// 次に行う部分の、[`AttackDef`] の部分の並びでの位置。
-    next_part: u8,
+    next_part: usize,
     /// 段階 3〜5 の効果とダメージを解決するフレーム。変数と、ダメージを受けたポケモンを持つ。
     resolver: EffectFrame,
 }
@@ -346,7 +346,7 @@ impl AttackFrame {
     fn enter_next_part(&mut self, state: &GameState) -> Result<(), InternalError> {
         let def = attack_def(state, self.card, self.attack)
             .ok_or(InternalError::NoAttack(self.attack))?;
-        while let Some(&part) = def.parts().get(usize::from(self.ctx.next_part)) {
+        while let Some(&part) = def.parts().get(self.ctx.next_part) {
             self.ctx.next_part = self.ctx.next_part.saturating_add(1);
             if let Some(effect) = def.effect(part) {
                 self.ctx.resolver.start(effect);
