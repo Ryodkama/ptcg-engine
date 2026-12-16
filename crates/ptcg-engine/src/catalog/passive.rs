@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::trigger::{Declared, Trigger};
 use super::{Activated, EnergyType, TrainerKind};
 
 /// ポケモンの特性 1 つ。
@@ -16,6 +17,10 @@ pub struct Ability {
     pub passives: Vec<Passive>,
     /// 番の中の行動として使う効果。使えない特性なら `None`。
     pub activated: Option<Activated>,
+    /// 出来事に合わせて働く効果。
+    pub triggers: Vec<Trigger>,
+    /// 宣言して使う「〜したとき、1 回使える」効果。
+    pub declared: Option<Declared>,
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。

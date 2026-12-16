@@ -5,8 +5,10 @@ use crate::catalog::{CardKind, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::ids::{CardIdx, PlayerId};
+use crate::knockout::KnockOutFrame;
+use crate::stack::Frame;
 use crate::state::GameState;
-use crate::turn::{OncePerTurn, TurnInfo};
+use crate::turn::{OncePerTurn, TurnFrame, TurnInfo};
 use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{PlayFrame, User, start, usable};
@@ -127,9 +129,10 @@ pub(crate) fn play(
             }
             state.move_card(card, hand, Location::new(player, Zone::Stadium))?;
             state.mark_used(OncePerTurn::PlayStadium)?;
-            state.push_frame(crate::stack::Frame::Turn(crate::turn::TurnFrame::Main));
-            // 出どころが変わって、残り HP がなくなることがある。
-            crate::knockout::check(state)
+            // 出どころが変わって、残り HP がなくなることがある。きぜつを確かめてから次の行動を選ぶ。
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+            Ok(())
         }
         Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => {
             let usage = state

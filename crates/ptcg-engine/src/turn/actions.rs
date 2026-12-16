@@ -8,32 +8,33 @@
 use crate::applied::Phase;
 use crate::attack;
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, PokemonAction};
+use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
 use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
-use crate::knockout;
+use crate::knockout::{self, KnockOutFrame};
 use crate::play;
 use crate::stack::Frame;
 use crate::state::GameState;
+use crate::trigger::{self, TriggerTiming};
 use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{OncePerTurn, TurnFrame, TurnInfo};
 
 /// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
 ///
-/// 並びは、手札のカードの行動（手札の順。たねポケモンを出す、進化させる、エネルギーをつける、
-/// トレーナーズを使う）、特性、ワザ、にげる、番を終える。公式ルールでは決まらないので、
-/// C++ 版の選択肢の並びに合わせる。
+/// 並びは、直前の行動で使えるようになった宣言して使う特性、手札のカードの行動（手札の順。
+/// たねポケモンを出す、進化させる、エネルギーをつける、トレーナーズを使う）、起動の特性、ワザ、
+/// にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
 pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
     let zones = state.zones(player);
     let can_play_basic = zones.bench_room() > 0;
     let can_attach = !turn.has_used(OncePerTurn::AttachEnergy);
     let derived = compute_derived(state, Phase::Turn);
-    let mut choices = Vec::new();
+    let mut choices = trigger::declared_choices(state, player);
     for card in state.distinct_cards(zones.hand(), |_| true) {
         let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
             continue;
@@ -130,21 +131,32 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     let unexpected = InternalError::UnexpectedChoice(choice);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let hand = Location::new(player, Zone::Hand);
+    // 宣言して使う特性は、ほかの行動を選んだら使えなくなる（上級ガイド p.53〜54）。
+    trigger::clear_opportunities(state);
     match choice {
         Choice::PlayBasic { card } => {
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
+            trigger::open_opportunities(state, card, DeclaredWhen::PlayedToBench);
         }
         Choice::Play { card } => return play::play(state, player, card),
         Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
-        Choice::UseAbility { pokemon, ability } => {
-            return play::use_ability(state, player, pokemon, ability);
-        }
         Choice::Evolve { card, target } => {
             state.evolve(card, hand, target)?;
+            trigger::open_opportunities(state, card, DeclaredWhen::Evolved);
         }
         Choice::Attach { energy, to } => {
             state.attach_energy(energy, hand, to)?;
             state.mark_used(OncePerTurn::AttachEnergy)?;
+            trigger::open_opportunities(state, to, DeclaredWhen::EnergyAttached);
+        }
+        // 起動の特性と宣言して使う特性は、カードの定義で分ける。
+        Choice::UseAbility { pokemon, ability } if !play::is_declared(state, pokemon, ability) => {
+            return play::use_ability(state, player, pokemon, ability);
+        }
+        Choice::UseAbility { pokemon, ability } => {
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+            return trigger::use_declared(state, pokemon, ability);
         }
         Choice::Retreat => {
             state.mark_used(OncePerTurn::Retreat)?;
@@ -182,8 +194,11 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     // 進化で最大 HP が下がったり、継続効果の出どころや受ける位置が変わったりして、残り HP が
     // なくなることがある。ワザやポケモンチェック以外で残り HP がなくなったときも、すぐにきぜつの
     // 処理をする（上級ガイド p.12、docs/design-effects.md 7.2）。処理を終えてから次の行動を選ぶ。
+    // 「エネルギーをつけるたび」の効果は、その前に行う。
     state.push_frame(Frame::Turn(TurnFrame::Main));
-    knockout::check(state)
+    state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+    trigger::queue(state, TriggerTiming::OnAttachEnergy);
+    Ok(())
 }
 
 /// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、同じカードは

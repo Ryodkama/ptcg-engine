@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::effect::CustomId;
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
 use crate::state::ZoneError;
+use crate::trigger::TriggerTiming;
 
 /// `step` の結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +273,12 @@ pub enum DecisionKind {
         /// トラッシュする枚数。
         count: u8,
     },
+    /// 同じ時期に働く効果の残りから、次に行うものを出どころのカードの [`Choice::Card`] で選ぶ
+    /// （docs/design-effects.md 6.1）。
+    TriggerOrder {
+        /// 効果が働く時期。
+        timing: TriggerTiming,
+    },
     /// 効果の中の判断。
     EffectChoice {
         /// 効果の出どころのカード（ワザを使うポケモン、使ったトレーナーズなど）。
@@ -352,19 +359,20 @@ pub enum Choice {
         /// つける先のポケモン。
         to: CardIdx,
     },
-    /// 場のポケモンの起動の特性を使う。
-    UseAbility {
-        /// 特性を持つポケモン。
-        pokemon: CardIdx,
-        /// 特性の並び順。
-        ability: AbilityIndex,
-    },
     /// にげる。このあとトラッシュするエネルギーと、新しいバトルポケモンの判断が続く。
     Retreat,
     /// ワザを使う。
     Attack {
         /// バトルポケモンのワザの並び順。
         attack: AttackIndex,
+    },
+    /// 場のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、
+    /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）がある。
+    UseAbility {
+        /// 特性を持つ場のポケモン。
+        pokemon: CardIdx,
+        /// 特性の並び順。
+        ability: AbilityIndex,
     },
     /// 番を終える。
     EndTurn,

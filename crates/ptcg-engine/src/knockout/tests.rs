@@ -492,6 +492,7 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             | DecisionKind::UseCost { .. }
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
+            | DecisionKind::TriggerOrder { .. }
             | DecisionKind::EffectChoice { .. } => pending.choices()[0],
         };
         game.apply(choice);

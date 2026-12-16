@@ -165,6 +165,8 @@ impl Walker<'_> {
             Effect::AttachEnergy { cards, to } => {
                 self.filled.contains(cards) && self.any_target(*to, |_| true)
             }
+            // 効果をかけるので、かける先がいれば変わる。
+            Effect::Listen { target, .. } => self.any_target(*target, |_| true),
             Effect::Custom(_) => true,
         }
     }

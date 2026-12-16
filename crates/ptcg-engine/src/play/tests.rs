@@ -60,6 +60,8 @@ const BOUNCE_ITEM: CardId = CardId(28);
 const MOVE_ITEM: CardId = CardId(29);
 /// 手札を 1 枚選んでトラッシュするサポート。
 const DISCARD_SUPPORTER: CardId = CardId(30);
+/// 自分の場のポケモンを 1 匹選び、30 回復するグッズ。
+const CHOSEN_HEAL_ITEM: CardId = CardId(34);
 const STADIUM: CardId = CardId(31);
 const OTHER_STADIUM: CardId = CardId(32);
 const TOOL: CardId = CardId(33);
@@ -210,6 +212,22 @@ fn catalog() -> Arc<dyn CardCatalog> {
             UseEffect::new(Effect::Seq(vec![
                 choose(own(CardZone::Hand), CardFilter::Any),
                 move_to(Destination::Discard),
+            ])),
+        )
+        .add_item(
+            CHOSEN_HEAL_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::Heal {
+                    target: Target::Chosen(V0),
+                    amount: Expr::Const(30),
+                },
             ])),
         )
         .add_stadium(STADIUM, [])
@@ -620,4 +638,23 @@ fn retreat_counts_energy_in_units() {
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.bench(YOU, 0).energies(), [energy]);
     assert_eq!(game.ids(YOU, Zone::Discard), [DOUBLE]);
+}
+
+#[test]
+fn healing_a_chosen_pokemon_needs_a_damaged_one() {
+    // 上級ガイド p.27：選んだポケモンを回復するときも、ダメカンののったポケモンがいなければ使えない。
+    let mut game = game(
+        Side::new()
+            .active(MON)
+            .bench(OTHER)
+            .hand([CHOSEN_HEAL_ITEM]),
+    );
+    assert!(!play_offered(&mut game, CHOSEN_HEAL_ITEM));
+    let mut game = self::game(
+        Side::new()
+            .active(MON)
+            .bench(pokemon(OTHER).counters(1))
+            .hand([CHOSEN_HEAL_ITEM]),
+    );
+    assert!(play_offered(&mut game, CHOSEN_HEAL_ITEM));
 }

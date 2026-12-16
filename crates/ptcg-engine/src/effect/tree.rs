@@ -5,7 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::EnergyType;
+use crate::applied::Duration;
+use crate::catalog::{EnergyType, Trigger};
 
 /// 効果の木。命令と、命令を組み合わせるもの。
 ///
@@ -151,11 +152,24 @@ pub enum Effect {
     /// も、番に 1 回の手札からつける行動とは別に数える（上級ガイド p.29）。
     /// つけられないカード（エネルギーでない、つけられない特殊エネルギー）は飛ばす。ただし、
     /// つけ替える先につけられない特殊エネルギーはトラッシュする（上級ガイド p.30）。
+    /// 相手のポケモンには、自分のカードをつけない。
+    /// 「エネルギーをつけるたび」の効果は、効果を解決し終えてから、つけた枚数ぶん働く（上級ガイド p.29、54）。
     AttachEnergy {
         /// つけるエネルギー。
         cards: Var,
         /// つける先のポケモン。
         to: Target,
+    },
+    /// `target` のポケモンそれぞれに、`duration` の間働くリスナー `trigger` をかける
+    /// （「次の相手の番、このポケモンがワザのダメージを受けたとき」など）。
+    /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
+    Listen {
+        /// かける先。リスナーの「このポケモン」になる。
+        target: Target,
+        /// 働く出来事と効果。効果の出どころは、この効果の出どころ。
+        trigger: Box<Trigger>,
+        /// 働く期間。
+        duration: Duration,
     },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
@@ -413,10 +427,10 @@ impl Effect {
             Effect::Draw { player, .. } | Effect::ShuffleDeck { player } => {
                 Recipient::Player(*player)
             }
-            Effect::PlaceDamageCounters { target, .. } | Effect::Heal { target, .. } => {
-                Recipient::Pokemon(*target)
-            }
-            Effect::AttachEnergy { to, .. } => Recipient::Pokemon(*to),
+            Effect::PlaceDamageCounters { target, .. }
+            | Effect::Heal { target, .. }
+            | Effect::AttachEnergy { to: target, .. }
+            | Effect::Listen { target, .. } => Recipient::Pokemon(*target),
             Effect::Switch {
                 player,
                 with,

@@ -377,6 +377,8 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
         for (kind, origin) in state.effects_on(pokemon.card, phase) {
             let effect = match kind {
                 AppliedKind::Continuous(effect) => *effect,
+                // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
+                AppliedKind::Listener(_) => continue,
                 #[cfg(test)]
                 AppliedKind::Test(_) => continue,
             };

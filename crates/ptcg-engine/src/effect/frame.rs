@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Origin;
+use crate::applied::{AppliedKind, Origin};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::event::Event;
@@ -14,6 +14,7 @@ use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
+use crate::trigger::{self, TriggerTiming};
 use crate::zones::{DeckEnd, Location, Pile, Zone};
 
 use super::custom::{CustomCtx, CustomStage, CustomStep};
@@ -33,7 +34,7 @@ pub(crate) struct EffectFrame {
     pokemon: Option<PokemonId>,
     vars: Vars,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
-    /// 動かした、入れ替えた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
+    /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
@@ -118,6 +119,14 @@ impl EffectFrame {
         })
     }
 
+    /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
+    pub(crate) fn with_pokemon(self, pokemon: PokemonId) -> Self {
+        Self {
+            pokemon: Some(pokemon),
+            ..self
+        }
+    }
+
     fn scope<'a>(&'a self, state: &'a GameState) -> Scope<'a> {
         Scope {
             state,
@@ -165,6 +174,8 @@ impl EffectFrame {
                 Task::Custom { id, stage } => self.custom(state, id, stage)?,
             }
         }
+        // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
+        trigger::queue(state, TriggerTiming::OnAttachEnergy);
         Ok(Progress::Running)
     }
 
@@ -430,6 +441,17 @@ impl EffectFrame {
                     if attach_energy(state, card, pokemon)? {
                         self.mark_performed();
                     }
+                }
+            }
+            Effect::Listen {
+                target,
+                trigger,
+                duration,
+            } => {
+                for card in self.target_cards(state, target) {
+                    let kind = AppliedKind::Listener((*trigger).clone());
+                    state.apply_effect(card, kind, duration, self.origin)?;
+                    self.mark_performed();
                 }
             }
             Effect::Custom(id) => self.tasks.push(Task::Custom {

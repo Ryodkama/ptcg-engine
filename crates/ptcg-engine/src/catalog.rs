@@ -6,6 +6,7 @@
 
 mod passive;
 mod pokemon;
+mod trigger;
 mod usage;
 
 use std::fmt;
@@ -23,6 +24,7 @@ pub use passive::{
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
+pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
 pub use usage::{AbilityLimit, Activated, UseCost, UseEffect};
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。

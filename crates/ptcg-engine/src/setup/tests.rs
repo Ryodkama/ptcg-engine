@@ -40,6 +40,7 @@ fn simple(decision: &PendingDecision) -> Choice {
         | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
+        | DecisionKind::TriggerOrder { .. }
         | DecisionKind::EffectChoice { .. } => choices[0],
     }
 }

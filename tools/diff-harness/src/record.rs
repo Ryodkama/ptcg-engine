@@ -333,9 +333,11 @@ impl Recorder {
                 }
                 taken.push(remaining.remove(slot));
             }
-            // M1 のカードには効果が無いので、効果の中の判断は来ない。
+            // M1 のカードには効果もトレーナーズも無いので、効果の中の判断、トリガーの順番、
+            // 使うためのコストは来ない。
             DecisionKind::MulliganExtraDraw { .. }
             | DecisionKind::EffectChoice { .. }
+            | DecisionKind::TriggerOrder { .. }
             | DecisionKind::UseCost { .. } => {
                 return Err(unexpected());
             }

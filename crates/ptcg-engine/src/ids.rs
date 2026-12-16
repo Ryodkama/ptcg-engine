@@ -51,7 +51,7 @@ pub struct PokemonId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AttackIndex(pub u8);
 
-/// 場のポケモンの特性の並び順（0 から）。
+/// ポケモンの特性の並び順（0 から）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AbilityIndex(pub u8);
 

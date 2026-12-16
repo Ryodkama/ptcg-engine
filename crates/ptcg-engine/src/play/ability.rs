@@ -94,6 +94,17 @@ impl UsedAbilities {
     }
 }
 
+/// 場のポケモン `pokemon` の `index` 番目の特性が、宣言して使う特性か。
+pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityIndex) -> bool {
+    state.card(pokemon).is_some_and(|card| {
+        state
+            .catalog()
+            .abilities(card.id())
+            .get(usize::from(index.0))
+            .is_some_and(|ability| ability.declared.is_some())
+    })
+}
+
 /// 場のポケモン `pokemon` の `index` 番目の特性を使う。
 pub(crate) fn use_ability(
     state: &mut GameState,

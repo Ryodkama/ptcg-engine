@@ -96,7 +96,8 @@ fn prompt(game: &mut Game) -> EffectPrompt {
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
-        | DecisionKind::TakePrize { .. }) => panic!("効果の中の判断ではない：{other:?}"),
+        | DecisionKind::TakePrize { .. }
+        | DecisionKind::TriggerOrder { .. }) => panic!("効果の中の判断ではない：{other:?}"),
     }
 }
 

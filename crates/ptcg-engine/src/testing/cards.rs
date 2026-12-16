@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, Damage, DamageMark,
-    EnergyType, Hp, Passive, PokemonStats, PrizeCount, Provides, Resistance, RetreatCost, Stage,
-    TrainerKind, UseEffect, Weakness, WeaknessModifier,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, Damage, DamageMark, Declared,
+    DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PrizeCount, Provides, Resistance,
+    RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect, Weakness, WeaknessModifier,
 };
 use crate::effect::{CustomFn, CustomId, Effect};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
@@ -410,7 +410,7 @@ impl TestPokemon {
         self.abilities.push(Ability {
             name,
             passives: passives.into_iter().collect(),
-            activated: None,
+            ..Ability::default()
         });
         self
     }
@@ -423,6 +423,27 @@ impl TestPokemon {
             name: name.to_owned(),
             passives: Vec::new(),
             activated: Some(Activated { limit, usage }),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// `when` の出来事に合わせて `effect` が働く特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn trigger(mut self, when: TriggerWhen, effect: Effect) -> Self {
+        self.abilities.push(Ability {
+            triggers: vec![Trigger { when, effect }],
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// `when` の行動のあとに宣言して `effect` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn declared(mut self, when: DeclaredWhen, effect: Effect) -> Self {
+        self.abilities.push(Ability {
+            declared: Some(Declared { when, effect }),
+            ..Ability::default()
         });
         self
     }
