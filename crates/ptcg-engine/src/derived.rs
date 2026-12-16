@@ -110,13 +110,6 @@ pub(crate) struct PokemonDerived {
 
 impl PokemonDerived {
     /// 特性を持ち、それがなくなっていないか。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "特性を使う Issue（#82、#84）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn abilities_active(&self) -> bool {
         self.abilities_active
     }
@@ -368,6 +361,8 @@ fn entries(
         for (kind, origin) in state.effects_on(pokemon.card, phase) {
             let effect = match kind {
                 AppliedKind::Continuous(effect) => *effect,
+                // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
+                AppliedKind::Listener(_) => continue,
                 #[cfg(test)]
                 AppliedKind::Test(_) => continue,
             };

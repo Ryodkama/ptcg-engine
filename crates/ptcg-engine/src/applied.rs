@@ -8,21 +8,14 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::ContinuousEffect;
+use crate::catalog::{ContinuousEffect, Trigger};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 
 /// 効果が働く期間（docs/design-effects.md 9.2）。「自分」「相手」は、効果を使ったプレイヤーから見る。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "効果を作る Issue（#78 以降）ができるまでは、テストからだけ作る"
-    )
-)]
-pub(crate) enum Duration {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Duration {
     /// この番の間。
     ThisTurn,
     /// 次の相手の番の間。ポケモンチェックを含まない（上級ガイド p.51）。
@@ -91,13 +84,6 @@ impl Span {
 /// 番の数が同じ時点のうち、番の中か、その番の後のポケモンチェックか。
 /// 番の終わり（p.62）は番の中に含める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ポケモンチェック（M2）ができるまでは、テストからだけ使う"
-    )
-)]
 pub(crate) enum Phase {
     /// 番の中。
     Turn,
@@ -139,6 +125,8 @@ pub(crate) enum AppliedKind {
     Test(u8),
     /// 期間のあいだ働く継続効果。派生値（`derived`）に反映する。
     Continuous(ContinuousEffect),
+    /// 期間のあいだ働くリスナー。「このポケモン」は効果を受けているポケモン（`trigger`）。
+    Listener(Trigger),
 }
 
 /// 場のポケモン 1 匹が受けている効果 1 つ。
@@ -185,13 +173,6 @@ impl GameState {
     /// - 番の進行の間でない：[`ZoneError::NoTurn`]
     /// - `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
     /// - `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "効果を作る Issue（#78 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn apply_effect(
         &mut self,
         pokemon: CardIdx,

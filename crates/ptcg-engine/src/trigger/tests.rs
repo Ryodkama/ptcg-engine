@@ -1,0 +1,572 @@
+//! トリガーと順番を決める人のテスト。カードは架空のもの。
+
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+use super::*;
+use crate::applied::Duration;
+use crate::catalog::{CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, Stage};
+use crate::damage::DamageCounters;
+use crate::decision::{Choice, DecisionKind};
+use crate::effect::{Expr, PlayerSpec, Recipient, Target, Var};
+use crate::event::{Event, EventRecording};
+use crate::ids::{AbilityIndex, CardId, CardIdx};
+use crate::knockout::KnockOutFrame;
+use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+
+/// 特性の無いたねポケモン。HP 100。
+const PLAIN: CardId = CardId(1);
+/// このポケモンにエネルギーをつけるたび、相手のバトルポケモンにダメカンを 1 個のせる。
+const ON_ATTACH: CardId = CardId(2);
+/// 自分のポケモンにエネルギーをつけるたび、相手のバトルポケモンにダメカンを 2 個のせる。
+const ON_OWN_ATTACH: CardId = CardId(3);
+/// 相手がポケモンにエネルギーをつけるたび、相手のバトルポケモンにダメカンを 3 個のせる。
+const ON_OPPONENT_ATTACH: CardId = CardId(4);
+/// このポケモンがワザのダメージを受けたとき、相手のバトルポケモンにダメカンを 1 個のせる。
+const ON_DAMAGED: CardId = CardId(5);
+/// [`ON_DAMAGED`] と同じで、ダメカンを 2 個のせる。
+const ON_DAMAGED_TWO: CardId = CardId(6);
+/// 自分の番の終わりに、相手のバトルポケモンにダメカンを 1 個のせる。
+const END_OF_OWN_TURN: CardId = CardId(7);
+/// 手札からベンチに出したとき、1 回使える：相手のバトルポケモンにダメカンを 1 個のせる。
+const BENCH_DECLARED: CardId = CardId(8);
+/// [`PLAIN`] から進化する 1 進化ポケモン。進化させたとき、1 回使える：
+/// 相手のバトルポケモンにダメカンを 2 個のせる。
+const EVOLVE_DECLARED: CardId = CardId(9);
+const ENERGY: CardId = CardId(11);
+
+fn counters_on_opponent(count: u16) -> Effect {
+    Effect::PlaceDamageCounters {
+        target: Target::Active(PlayerSpec::Opponent),
+        count: Expr::Const(count),
+    }
+}
+
+fn cards() -> Arc<dyn CardCatalog> {
+    let basic = |hp| TestPokemon::basic(EnergyType::Colorless, hp);
+    TestCatalog::new()
+        .add_pokemon(PLAIN, basic(100))
+        .add_pokemon(
+            ON_ATTACH,
+            basic(100).trigger(
+                TriggerWhen::EnergyAttached(TriggerPokemon::This),
+                counters_on_opponent(1),
+            ),
+        )
+        .add_pokemon(
+            ON_OWN_ATTACH,
+            basic(100).trigger(
+                TriggerWhen::EnergyAttached(TriggerPokemon::Field(Whose::Own)),
+                counters_on_opponent(2),
+            ),
+        )
+        .add_pokemon(
+            ON_OPPONENT_ATTACH,
+            basic(100).trigger(
+                TriggerWhen::EnergyAttached(TriggerPokemon::Field(Whose::Opponent)),
+                counters_on_opponent(3),
+            ),
+        )
+        .add_pokemon(
+            ON_DAMAGED,
+            basic(100).trigger(TriggerWhen::Damaged, counters_on_opponent(1)),
+        )
+        .add_pokemon(
+            ON_DAMAGED_TWO,
+            basic(100).trigger(TriggerWhen::Damaged, counters_on_opponent(2)),
+        )
+        .add_pokemon(
+            END_OF_OWN_TURN,
+            basic(100).trigger(TriggerWhen::EndOfTurn(Whose::Own), counters_on_opponent(1)),
+        )
+        .add_pokemon(
+            BENCH_DECLARED,
+            basic(100).declared(DeclaredWhen::PlayedToBench, counters_on_opponent(1)),
+        )
+        .add_pokemon(
+            EVOLVE_DECLARED,
+            basic(130)
+                .evolves_from(Stage::Stage1, PLAIN)
+                .declared(DeclaredWhen::Evolved, counters_on_opponent(2)),
+        )
+        .add_energy(ENERGY, EnergyType::Fire)
+        .build()
+}
+
+fn scenario(you: Side, opponent: Side) -> Scenario {
+    Scenario::new(cards())
+        .you(you.prizes([PLAIN]))
+        .opponent(opponent.prizes([PLAIN]))
+}
+
+fn attach(game: &mut Game, to: CardIdx) {
+    let energy = game.in_hand(YOU, ENERGY);
+    game.apply(Choice::Attach { energy, to });
+}
+
+/// 効果でのせたダメカンの数を、のせた順に。
+fn placed(game: &mut Game) -> Vec<u16> {
+    game.state_mut()
+        .take_events()
+        .events()
+        .filter_map(|event| {
+            if let Event::DamageCountersPlaced { counters, .. } = event {
+                Some(counters.0)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// 番の中の行動を待っている間に、`events` を出して `timing` で照合する。
+fn fire(game: &mut Game, timing: TriggerTiming, events: &[TriggerEvent]) {
+    let state = game.state_mut();
+    state.interrupt_with(std::iter::empty());
+    for &event in events {
+        state.push_trigger_event(event);
+    }
+    queue(state, timing);
+}
+
+fn damaged(game: &Game, pokemon: CardIdx, received: bool) -> TriggerEvent {
+    let pokemon = game.state().pokemon_id(pokemon).unwrap();
+    TriggerEvent::Damaged { pokemon, received }
+}
+
+/// `pokemon` の特性を、この番のあいだなくす。
+fn negate_abilities(game: &mut Game, pokemon: CardIdx) {
+    let source = game.active(YOU).card();
+    game.state_mut()
+        .apply_effect(
+            pokemon,
+            AppliedKind::Continuous(ContinuousEffect::NegateAbilities),
+            Duration::ThisTurn,
+            Origin::Attack(source),
+        )
+        .unwrap();
+}
+
+/// 順番を選ぶ判断を待っていることを確かめ、選べる出どころを返す。
+fn order_decision(game: &mut Game, orderer: PlayerId, timing: TriggerTiming) -> Vec<Choice> {
+    let decision = game.decision();
+    assert_eq!(
+        (decision.player(), decision.kind()),
+        (orderer, DecisionKind::TriggerOrder { timing })
+    );
+    decision.choices().to_vec()
+}
+
+fn assert_main(game: &mut Game) {
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+}
+
+/// 上級ガイド p.14、52、54、62（G45、R22）：順番を決める人は時期ごとに 1 人に決まっている。
+/// ダメージを受けたときとポケモンチェックは番のプレイヤーの相手、ほかは番のプレイヤー。
+#[test]
+fn the_orderer_is_fixed_for_each_timing() {
+    for (number, current) in [(1, PlayerId::P0), (2, PlayerId::P1)] {
+        let turn = TurnInfo::nth(NonZeroU32::new(number).unwrap(), PlayerId::P0);
+        assert_eq!(turn.player(), current);
+        let expected = [
+            (TriggerTiming::OnDamaged, current.opponent()),
+            (TriggerTiming::OnKnockOut, current),
+            (TriggerTiming::OnAttachEnergy, current),
+            (TriggerTiming::EndOfTurn, current),
+            (TriggerTiming::Checkup, current.opponent()),
+        ];
+        for (timing, orderer) in expected {
+            assert_eq!(timing.orderer(turn), orderer, "{timing:?}");
+        }
+    }
+}
+
+/// 上級ガイド p.54：手札からエネルギーをつけると、「エネルギーをつけるたび」の効果が働く。
+/// 効果のあとに番の中の行動を選ぶ。
+#[test]
+fn attaching_energy_from_hand_triggers_the_ability() {
+    let mut game = scenario(
+        Side::new().active(ON_ATTACH).hand([ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let active = game.active(YOU).card();
+    attach(&mut game, active);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+}
+
+/// エネルギーをつけていないポケモンの「このポケモンにつけるたび」は働かない。
+#[test]
+fn attaching_to_another_pokemon_does_not_trigger_this_pokemon() {
+    let mut game = scenario(
+        Side::new().active(ON_ATTACH).bench(PLAIN).hand([ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let bench = game.bench(YOU, 0).card();
+    attach(&mut game, bench);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
+/// 上級ガイド p.29、54（G49）：効果でつけたときも働き、つけた枚数ぶん働く。
+/// 効果を解決し終えてから働く。
+#[test]
+fn attaching_energy_by_an_effect_triggers_once_per_card() {
+    let mut game = scenario(
+        Side::new().active(ON_ATTACH).deck([ENERGY, ENERGY, ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    game.resolve(Effect::seq([
+        Effect::LookAtDeckTop {
+            player: PlayerSpec::You,
+            count: Expr::Const(2),
+            store: Var(0),
+        },
+        Effect::AttachEnergy {
+            cards: Var(0),
+            to: Target::This,
+        },
+    ]));
+    assert_main(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 2);
+    assert_eq!(placed(&mut game), [1, 1]);
+}
+
+/// 上級ガイド p.54（G45）：エネルギーをつけるたびの効果が 2 つ以上働くときは、番のプレイヤーが
+/// 相手の効果も含めて順番を決める。残りから 1 つずつ選ぶ。
+#[test]
+fn the_turn_player_orders_attach_triggers_one_at_a_time() {
+    let mut game = scenario(
+        Side::new()
+            .active(ON_ATTACH)
+            .bench(ON_OWN_ATTACH)
+            .hand([ENERGY]),
+        Side::new().active(ON_OPPONENT_ATTACH),
+    )
+    .build();
+    let active = game.active(YOU).card();
+    let bench = game.bench(YOU, 0).card();
+    let theirs = game.active(OPPONENT).card();
+    attach(&mut game, active);
+    let choices = order_decision(&mut game, YOU, TriggerTiming::OnAttachEnergy);
+    assert_eq!(
+        choices,
+        [
+            Choice::Card(active),
+            Choice::Card(bench),
+            Choice::Card(theirs)
+        ]
+    );
+    game.choose(theirs);
+    let choices = order_decision(&mut game, YOU, TriggerTiming::OnAttachEnergy);
+    assert_eq!(choices, [Choice::Card(active), Choice::Card(bench)]);
+    game.choose(bench);
+    // 残りが 1 つなら、選ばずに行う。
+    assert_main(&mut game);
+    assert_eq!(placed(&mut game), [3, 2, 1]);
+}
+
+/// 上級ガイド p.52（G45）：ダメージを受けたときの効果の順番は、ワザを受けたポケモンの持ち主が決める。
+/// ワザの手順の段階 6（#80）の代わりに、照合の出来事を直接出して確かめる。
+#[test]
+fn the_damaged_side_orders_on_damaged_triggers() {
+    let mut game = scenario(
+        Side::new().active(PLAIN),
+        Side::new().active(ON_DAMAGED).bench(ON_DAMAGED_TWO),
+    )
+    .build();
+    let active = game.active(OPPONENT).card();
+    let bench = game.bench(OPPONENT, 0).card();
+    let events = [damaged(&game, active, true), damaged(&game, bench, true)];
+    fire(&mut game, TriggerTiming::OnDamaged, &events);
+    let choices = order_decision(&mut game, OPPONENT, TriggerTiming::OnDamaged);
+    assert_eq!(choices, [Choice::Card(active), Choice::Card(bench)]);
+    game.choose(bench);
+    assert_main(&mut game);
+    // 「相手」は特性の持ち主から見るので、番のプレイヤーのバトルポケモンにのる。
+    assert_eq!(placed(&mut game), [2, 1]);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+}
+
+/// 上級ガイド p.51：「ダメージを受けたとき」は、10 以上のダメージを受けたときだけ働く。
+#[test]
+fn on_damaged_needs_received_damage() {
+    let mut game = scenario(Side::new().active(PLAIN), Side::new().active(ON_DAMAGED)).build();
+    let active = game.active(OPPONENT).card();
+    let events = [damaged(&game, active, false)];
+    fire(&mut game, TriggerTiming::OnDamaged, &events);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// 上級ガイド p.62〜63（G48）：照合する時点の派生値で、特性が有効かを決める。ダメージを受けたあと、
+/// 照合する前に特性がなくなったポケモンの「ダメージを受けたとき」は働かない。
+#[test]
+fn abilities_negated_before_matching_do_not_trigger() {
+    let mut game = scenario(Side::new().active(PLAIN), Side::new().active(ON_DAMAGED)).build();
+    let theirs = game.active(OPPONENT).card();
+    let events = [damaged(&game, theirs, true)];
+    let state = game.state_mut();
+    state.interrupt_with(std::iter::empty());
+    for event in events {
+        state.push_trigger_event(event);
+    }
+    // 段階 5 の効果で特性がなくなった。
+    negate_abilities(&mut game, theirs);
+    queue(game.state_mut(), TriggerTiming::OnDamaged);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// 期限付きのリスナー：「次の相手の番、このポケモンがワザのダメージを受けたとき」は、次の相手の番
+/// にだけ働き、その次の番には働かない。
+#[test]
+fn delayed_listeners_work_only_during_their_duration() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).deck([PLAIN, PLAIN, PLAIN]),
+        Side::new().active(PLAIN).deck([PLAIN, PLAIN, PLAIN]),
+    )
+    .build();
+    let mine = game.active(YOU).card();
+    game.resolve(Effect::Listen {
+        target: Target::This,
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::Damaged,
+            effect: counters_on_opponent(1),
+        }),
+        duration: Duration::OpponentsNextTurn,
+    });
+    assert_main(&mut game);
+    // この番は、まだ働かない。
+    let events = [damaged(&game, mine, true)];
+    fire(&mut game, TriggerTiming::OnDamaged, &events);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    fire(&mut game, TriggerTiming::OnDamaged, &events);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    // 「相手」はリスナーをかけた効果を使ったプレイヤーから見る。
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+
+    game.end_turn();
+    assert_main(&mut game);
+    fire(&mut game, TriggerTiming::OnDamaged, &events);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+}
+
+/// 上級ガイド p.62：番の終わりの効果は、「この番」の効果が消える前に行うので、この番のあいだの
+/// リスナーも働く。相手の「自分の番の終わり」は働かない。
+#[test]
+fn end_of_turn_triggers_include_listeners_for_this_turn() {
+    let mut game = scenario(
+        Side::new().active(END_OF_OWN_TURN).deck([PLAIN]),
+        Side::new().active(END_OF_OWN_TURN).deck([PLAIN]),
+    )
+    .build();
+    game.resolve(Effect::Listen {
+        target: Target::This,
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Own),
+            effect: counters_on_opponent(2),
+        }),
+        duration: Duration::ThisTurn,
+    });
+    assert_main(&mut game);
+    game.end_turn();
+    // 特性と、ワザでかけたリスナーは出どころのカードが同じなので、1 つの選択肢にまとめ、
+    // 特性、リスナーの順に行う。
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(placed(&mut game), [1, 2]);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// docs/design-decisions.md 10.5：出来事の列を作らない設定でも、トリガーは同じように働く。
+#[test]
+fn triggers_work_without_event_recording() {
+    let mut game = scenario(
+        Side::new().active(ON_ATTACH).hand([ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    game.state_mut().set_event_recording(EventRecording::Off);
+    let active = game.active(YOU).card();
+    attach(&mut game, active);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+    assert!(game.state_mut().take_events().is_empty());
+}
+
+/// 順番を選ぶ判断を待っている状態を保存して読み込むと、同じ判断になり、同じ選択で同じ結果になる。
+#[test]
+fn saving_while_ordering_triggers_gives_the_same_result() {
+    let mut game = scenario(
+        Side::new()
+            .active(ON_ATTACH)
+            .bench(ON_OWN_ATTACH)
+            .hand([ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let active = game.active(YOU).card();
+    attach(&mut game, active);
+    let decision = game.decision();
+    let saved = serde_json::to_value(game.state()).unwrap();
+    let mut restored = GameState::restore(saved, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+    assert_eq!(restored.pending_decision(), Some(decision));
+    let bench = game.bench(YOU, 0).card();
+    game.choose(bench);
+    restored.apply(Choice::Card(bench)).unwrap();
+    assert_main(&mut game);
+    restored.step();
+    assert_eq!(&restored, game.state());
+}
+
+/// 照合の出来事は、その時期でだけ照合する。
+#[test]
+fn trigger_events_are_matched_only_at_their_timing() {
+    let mut game = scenario(Side::new().active(PLAIN), Side::new().active(ON_DAMAGED)).build();
+    let theirs = game.active(OPPONENT).card();
+    let events = [damaged(&game, theirs, true)];
+    fire(&mut game, TriggerTiming::OnAttachEnergy, &events);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+    fire(&mut game, TriggerTiming::OnDamaged, &[]);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+}
+
+fn declared_choices_offered(game: &mut Game) -> Vec<Choice> {
+    game.decision()
+        .choices()
+        .iter()
+        .copied()
+        .filter(|choice| matches!(choice, Choice::UseAbility { .. }))
+        .collect()
+}
+
+/// 上級ガイド p.53〜54（G50）：「ベンチに出したとき、1 回使える」特性は、出した直後の行動として
+/// 選べ、使うと効果を行う。使ったあとは、もう選べない。
+#[test]
+fn declared_ability_can_be_used_right_after_playing_to_bench() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).hand([BENCH_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    assert!(declared_choices_offered(&mut game).is_empty());
+    let card = game.in_hand(YOU, BENCH_DECLARED);
+    game.apply(Choice::PlayBasic { card });
+    let use_ability = Choice::UseAbility {
+        pokemon: card,
+        ability: AbilityIndex(0),
+    };
+    assert_eq!(declared_choices_offered(&mut game), [use_ability]);
+    game.apply(use_ability);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+    assert!(declared_choices_offered(&mut game).is_empty());
+}
+
+/// 上級ガイド p.53〜54（G50）：ほかの行動を選ぶと、宣言して使う特性の機会は消える。
+#[test]
+fn declared_ability_is_lost_after_another_action() {
+    let mut game = scenario(
+        Side::new()
+            .active(PLAIN)
+            .bench(PLAIN)
+            .hand([EVOLVE_DECLARED, ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .turn(4)
+    .build();
+    let card = game.in_hand(YOU, EVOLVE_DECLARED);
+    let target = game.bench(YOU, 0).card();
+    game.apply(Choice::Evolve { card, target });
+    assert_eq!(
+        declared_choices_offered(&mut game),
+        [Choice::UseAbility {
+            pokemon: card,
+            ability: AbilityIndex(0),
+        }]
+    );
+    let active = game.active(YOU).card();
+    attach(&mut game, active);
+    assert!(declared_choices_offered(&mut game).is_empty());
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
+/// 特性がなくなっているポケモンは、宣言して使う特性を使えない（上級ガイド p.47）。
+#[test]
+fn declared_ability_is_not_offered_while_negated() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).hand([BENCH_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let card = game.in_hand(YOU, BENCH_DECLARED);
+    game.apply(Choice::PlayBasic { card });
+    assert_eq!(declared_choices_offered(&mut game).len(), 1);
+    negate_abilities(&mut game, card);
+    assert!(declared_choices_offered(&mut game).is_empty());
+}
+
+/// 上級ガイド p.5、51〜52（G47）：「ダメージを受けたとき」の効果は、きぜつの確認の前に行う。
+/// 残り HP がなくなったポケモンの効果も行ってから、きぜつする。
+#[test]
+fn on_damaged_triggers_resolve_before_the_knock_out_check() {
+    let mut game = scenario(
+        Side::new().active(PLAIN),
+        Side::new()
+            .active(pokemon(ON_DAMAGED).counters(10))
+            .bench(ON_DAMAGED_TWO),
+    )
+    .build();
+    let active = game.active(OPPONENT).card();
+    let bench = game.bench(OPPONENT, 0).card();
+    let events = [damaged(&game, active, true), damaged(&game, bench, true)];
+    let state = game.state_mut();
+    state.interrupt_with(std::iter::once(Frame::KnockOut(KnockOutFrame::Check)));
+    for event in events {
+        state.push_trigger_event(event);
+    }
+    queue(state, TriggerTiming::OnDamaged);
+    // 残り HP がなくなったポケモンが場にいるまま、順番を選ぶ。
+    order_decision(&mut game, OPPONENT, TriggerTiming::OnDamaged);
+    game.choose(active);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+}
+
+/// 効果でつけるのは基本エネルギーだけで、ほかのカードは飛ばす。受ける側はつける先のポケモン。
+#[test]
+fn attach_energy_skips_other_cards() {
+    let mut game = scenario(
+        Side::new().active(ON_ATTACH).deck([ENERGY, PLAIN]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let attach = Effect::AttachEnergy {
+        cards: Var(0),
+        to: Target::This,
+    };
+    assert_eq!(attach.recipient(), Recipient::Pokemon(Target::This));
+    game.resolve(Effect::seq([
+        Effect::LookAtDeckTop {
+            player: PlayerSpec::You,
+            count: Expr::Const(2),
+            store: Var(0),
+        },
+        attach,
+    ]));
+    assert_main(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 1);
+    assert_eq!(placed(&mut game), [1]);
+}

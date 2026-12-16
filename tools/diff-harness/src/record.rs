@@ -333,8 +333,10 @@ impl Recorder {
                 }
                 taken.push(remaining.remove(slot));
             }
-            // M1 のカードには効果が無いので、効果の中の判断は来ない。
-            DecisionKind::MulliganExtraDraw { .. } | DecisionKind::EffectChoice { .. } => {
+            // M1 のカードには効果が無いので、効果の中の判断とトリガーの順番は来ない。
+            DecisionKind::MulliganExtraDraw { .. }
+            | DecisionKind::EffectChoice { .. }
+            | DecisionKind::TriggerOrder { .. } => {
                 return Err(unexpected());
             }
         }
@@ -413,7 +415,8 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::Done
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => return None,
+        | Choice::Option(_)
+        | Choice::UseAbility { .. } => return None,
     })
 }
 
