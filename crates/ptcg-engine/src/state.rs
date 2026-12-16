@@ -2520,13 +2520,15 @@ mod tests {
             }
         }
         // 2 枚とも知っていれば、どちらが出ても残りの 1 枚を知っている。
-        let views: Vec<_> = [0, 1]
-            .map(|moved| opponent_view_after_discarding(&[0, 1], moved))
-            .into_iter()
-            .collect();
-        for view in &views {
-            assert_eq!(view.known().len(), 1);
-        }
+        let ids = [0, 1].map(|moved| {
+            let view = opponent_view_after_discarding(&[0, 1], moved);
+            view.known()
+                .iter()
+                .map(|card| card.id())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(ids[0], [CardId(1)]);
+        assert_eq!(ids[0], ids[1]);
     }
 
     #[test]

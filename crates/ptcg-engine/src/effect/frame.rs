@@ -447,7 +447,7 @@ impl EffectFrame {
                 );
             }
             Effect::MoveCards { cards, to } => {
-                self.move_cards(state, cards, to, false, &shielded)?
+                self.move_cards(state, cards, to, false, &shielded)?;
             }
             Effect::MoveCardsRevealed { cards, to } => {
                 self.move_cards(state, cards, to, true, &shielded)?;
@@ -1002,7 +1002,12 @@ fn move_pile(
         // 山札の中で置き直すときは、見せてから置き直す。
         (true, _) if from == to => {
             for viewer in PlayerId::ALL {
-                state.reveal(card, viewer)?;
+                if state
+                    .card(card)
+                    .is_some_and(|instance| !instance.is_known_by(viewer))
+                {
+                    state.reveal(card, viewer)?;
+                }
             }
             state.move_to_deck(card, from, end)
         }
