@@ -16,9 +16,10 @@ use serde::{Deserialize, Serialize};
 use crate::effect::{CustomFn, CustomId, Effect};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
+pub(crate) use passive::damage_condition_holds;
 pub use passive::{
-    Ability, ContinuousEffect, DamageCondition, FieldFilter, Passive, PokemonAction, Position,
-    Recipients, Stacking, Whose,
+    Ability, ContinuousEffect, DamageCondition, FieldFilter, KnockOutCondition, Passive,
+    PokemonAction, Position, Recipients, Stacking, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,

@@ -29,9 +29,9 @@ pub use applied::Duration;
 pub use card::CardInstance;
 pub use catalog::{
     Ability, Attack, CardCatalog, CardKind, ContinuousEffect, Damage, DamageCondition, DamageMark,
-    Declared, DeclaredWhen, EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats,
-    Position, PrizeCount, Recipients, Resistance, RetreatCost, Stacking, Stage, Trigger,
-    TriggerPokemon, TriggerWhen, Weakness, WeaknessModifier, Whose,
+    Declared, DeclaredWhen, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction,
+    PokemonStats, Position, PrizeCount, Recipients, Resistance, RetreatCost, Stacking, Stage,
+    Trigger, TriggerPokemon, TriggerWhen, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
 pub use damage::DamageCounters;

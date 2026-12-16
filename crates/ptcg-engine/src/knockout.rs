@@ -1,9 +1,11 @@
-//! きぜつの処理（上級ガイド p.12「D きぜつ」、docs/design-effects.md 7.2）。
+//! きぜつの処理（上級ガイド p.12「D きぜつ」、docs/design-effects.md 5 章、7.2）。
 //!
-//! 残り HP がなくなったポケモンを付いているカードごとトラッシュし、サイドをとり、勝敗を判定し、
-//! 空いたバトル場に次のバトルポケモンを出させるところまでを持つ。確かめる時点は呼ぶ側が決める
-//! （ワザの最後と、最大 HP が下がりうる進化のあと）。きぜつしたときに働く効果、とられる枚数を変える効果、きぜつを置き換える効果は
-//! M2（#24）で足す。
+//! 残り HP がなくなったポケモンについて、きぜつしたときの効果を行い、付いているカードごと
+//! トラッシュし、サイドをとり、勝敗を判定し、空いたバトル場に次のバトルポケモンを出させるところまでを
+//! 持つ。確かめる時点は呼ぶ側が決める（ワザの最後、効果を解決したあと、場のポケモンが変わる行動のあと）。
+//!
+//! 置き換える効果のうち、きぜつしてトラッシュするとき、とられるサイドの枚数、ワザのダメージで
+//! きぜつするときの 3 つの差し込み口もここに置く。
 
 use serde::{Deserialize, Serialize};
 
@@ -12,19 +14,27 @@ use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::derived::{PokemonDerived, compute_derived};
+use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::Event;
-use crate::ids::{CardIdx, PlayerId};
+use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
+use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::turn::TurnFrame;
 use crate::victory::conclude;
-use crate::zones::{Location, Zone};
+use crate::zones::{FieldPokemon, Location, Zone};
 
 /// きぜつの処理の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum KnockOutFrame {
-    /// 3. `player` が、相手のきぜつしたポケモンのぶんのサイドを 1 枚ずつ位置で選び、手札に加える。
+    /// 3. 2. の効果のあと、きぜつしたポケモンを同時にトラッシュし、とられるサイドの枚数を決める。
+    Trash {
+        /// きぜつしたポケモン。
+        knocked_out: Vec<KnockedOut>,
+        /// ここまでにトラッシュしたポケモンのぶん、プレイヤー 0 と 1 がとるサイドの枚数。
+        owed: Owed,
+    },
+    /// 4. `player` が、相手のきぜつしたポケモンのぶんのサイドを 1 枚ずつ位置で選び、手札に加える。
     ///
     /// きぜつしたポケモンはもうトラッシュにあり、盤面から導けないので、とる枚数を持つ。
     TakePrizes {
@@ -35,30 +45,96 @@ pub(crate) enum KnockOutFrame {
         /// これまでにとった枚数。
         taken: u8,
     },
-    /// 4. 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
+    /// 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
     Judge,
     /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
     /// ワザやポケモンチェックのほかで、効果を解決したあとに積む。
     Check,
 }
 
+/// きぜつしたポケモン 1 匹。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KnockedOut {
+    owner: PlayerId,
+    pokemon: PokemonId,
+    /// ワザのダメージを受けてきぜつしたなら、そのワザを使ったプレイヤー。
+    attacker: Option<PlayerId>,
+}
+
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
-///
-/// きぜつしたポケモンを同時にトラッシュし、サイドをとる段と勝敗の判定の段を積む。
+/// ワザのダメージによるきぜつは [`check_after_attack`] で始める。
 pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
+    begin(state, &[], None)
+}
+
+/// ワザの最後のきぜつの確認。`damaged` は、このワザのダメージを受けたポケモン。
+/// そのうちきぜつしたものは、ワザのダメージを受けてきぜつしたとする。
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ワザの手順（#80）がダメージを受けたポケモンを記録するまでは、テストからだけ使う"
+    )
+)]
+pub(crate) fn check_after_attack(
+    state: &mut GameState,
+    damaged: &[PokemonId],
+) -> Result<(), InternalError> {
+    begin(state, damaged, None)
+}
+
+/// きぜつしたポケモンを見つけ、きぜつしたときの効果とトラッシュの段を積む。
+/// `owed` は、続けてきぜつしたときの、それまでにとることになったサイドの枚数。
+fn begin(
+    state: &mut GameState,
+    damaged: &[PokemonId],
+    owed: Option<Owed>,
+) -> Result<(), InternalError> {
+    let turn = state.turn().ok_or(InternalError::NotInTurn)?;
     let order = next_turn_order(state)?;
-    let mut knocked_out = Vec::new();
-    // 最大 HP を増やす特性の持ち主がトラッシュされると、ほかのポケモンの残り HP がなくなることがある。
-    // それも続けてトラッシュし、サイドと勝敗はまとめて扱う（ガイドに記述なし）。
-    loop {
-        let batch = knocked_out_now(state, order)?;
-        if batch.is_empty() {
-            break;
-        }
-        trash(state, &batch)?;
-        knocked_out.extend(batch);
+    let batch = knocked_out_now(state, order)?;
+    if batch.is_empty() {
+        return finish(state, order, owed);
     }
-    if knocked_out.is_empty() {
+    // きぜつは同時なので、きぜつの出来事をすべて出してから、効果とトラッシュへの移動を行う。
+    let mut knocked_out = Vec::with_capacity(batch.len());
+    for (owner, card) in batch {
+        let location = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        let pokemon = state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?;
+        if let Some(pokemon) = state.pokemon_ref(card) {
+            state.emit(Event::KnockedOut { pokemon, location });
+        }
+        state.history_mut().record_knock_out(Some(turn), owner);
+        // ワザを使うのは番のプレイヤー。
+        let attacker = damaged.contains(&pokemon).then_some(turn.player());
+        state.push_trigger_event(TriggerEvent::KnockedOut {
+            pokemon,
+            owner,
+            attacker,
+        });
+        knocked_out.push(KnockedOut {
+            owner,
+            pokemon,
+            attacker,
+        });
+    }
+    state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
+        knocked_out,
+        owed: owed.unwrap_or_default(),
+    }));
+    // 2. きぜつしたときの効果は、トラッシュの直前に行う。順番は番を行っているプレイヤーが
+    // 決める（上級ガイド p.12、52）。
+    trigger::queue(state, TriggerTiming::OnKnockOut);
+    Ok(())
+}
+
+/// サイドをとる段と勝敗の判定の段を積む。`owed` が `None` ならきぜつしたポケモンはいない。
+fn finish(
+    state: &mut GameState,
+    order: [PlayerId; 2],
+    owed: Option<Owed>,
+) -> Result<(), InternalError> {
+    let Some(owed) = owed else {
         // 効果でバトルポケモンが場を離れたときも、勝敗を判定し、空いたバトル場を埋める。
         if PlayerId::ALL
             .into_iter()
@@ -67,22 +143,14 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
             state.push_frames(std::iter::once(Frame::KnockOut(KnockOutFrame::Judge)));
         }
         return Ok(());
-    }
-    let turn = state.turn();
-    for &(owner, _, _) in &knocked_out {
-        state.history_mut().record_knock_out(turn, owner);
-    }
+    };
     // 同時にきぜつしたときは、次の番を行うプレイヤー、相手の順にとる
     // （docs/design-decisions.md 11.2 の 4.）。
     let mut frames = Vec::with_capacity(3);
     for player in order {
-        let owed = knocked_out
-            .iter()
-            .filter(|&&(owner, _, _)| owner == player.opponent())
-            .fold(0_u8, |sum, &(_, _, prizes)| sum.saturating_add(prizes));
         let remaining = u8::try_from(state.zones(player).prizes().len()).unwrap_or(u8::MAX);
         // サイドの残りより多くはとれない。
-        let count = owed.min(remaining);
+        let count = owed.get(player).min(remaining);
         if count > 0 {
             frames.push(Frame::KnockOut(KnockOutFrame::TakePrizes {
                 player,
@@ -102,24 +170,135 @@ pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> 
     Ok(!knocked_out_now(state, order)?.is_empty())
 }
 
-/// きぜつしたポケモンを同時にトラッシュする。
+/// 3. きぜつしたポケモンを同時にトラッシュし、相手がとるサイドの枚数を `owed` に足す。
+///
+/// とられる枚数と置き換える効果は、トラッシュする直前の派生値で決める。2. の効果で場を離れた
+/// ポケモンは、トラッシュせず、サイドもとられない（ガイドに記述なし）。
 fn trash(
     state: &mut GameState,
-    knocked_out: &[(PlayerId, CardIdx, u8)],
+    knocked_out: &[KnockedOut],
+    owed: &mut Owed,
 ) -> Result<(), InternalError> {
-    // きぜつは同時なので、きぜつの出来事をすべて出してから、トラッシュへの移動を出す。
-    for &(_, card, _) in knocked_out {
-        let location = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
-        if let Some(pokemon) = state.pokemon_ref(card) {
-            state.emit(Event::KnockedOut { pokemon, location });
+    let derived = compute_derived(state, Phase::Turn);
+    let mut moves = Vec::with_capacity(knocked_out.len());
+    for ko in knocked_out {
+        let Some(card) = field_card(state, ko.pokemon) else {
+            continue;
+        };
+        let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
+        let printed = state
+            .catalog()
+            .pokemon(id)
+            .ok_or(InternalError::NoPokemonStats(id))?
+            .prizes
+            .0;
+        let pokemon = derived.pokemon(card);
+        // 4. とられる枚数を変える効果は、ここで決めた枚数をとるときに使う（上級ガイド p.12）。
+        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attacker, ko.owner));
+        owed.add(ko.owner.opponent(), prizes);
+        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attacker, ko.owner));
+        moves.push((ko.owner, card, to_hand));
+    }
+    for (owner, card, to_hand) in moves {
+        let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        if to_hand {
+            // ポケモン以外のカードはトラッシュし、ポケモンのカードを手札にもどす。
+            let attached: Vec<CardIdx> = state
+                .zones(from.player)
+                .find_pokemon(card)
+                .map(|(_, pokemon)| pokemon.energies().to_vec())
+                .unwrap_or_default();
+            for energy in attached {
+                state.discard_energy(energy)?;
+            }
+            state.move_card(card, from, Location::new(owner, Zone::Hand))?;
+        } else {
+            state.move_card(card, from, Location::new(owner, Zone::Discard))?;
         }
     }
-    // きぜつしたときに働く効果（#83）が無いので、動かす順は結果に影響しない。
-    for &(owner, card, _) in knocked_out {
-        let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
-        state.move_card(card, from, Location::new(owner, Zone::Discard))?;
-    }
     Ok(())
+}
+
+/// ワザのダメージで場のポケモン `target`（いちばん上のカード）にのせるダメカンの数。
+/// 「きぜつせず、残り HP が 10 で残る」効果を受けていれば、残り HP が 10 になるところまでに減らす
+/// （docs/design-effects.md 5 章）。`derived` は、ダメカンをのせる前の派生値。
+///
+/// 同じ効果が 2 つ以上働いても結果は同じなので、順番は決めない。
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ワザのダメージをのせる段（#80）から呼ぶまでは、テストからだけ使う"
+    )
+)]
+pub(crate) fn attack_damage_counters(
+    state: &GameState,
+    derived: &Derived,
+    target: CardIdx,
+    counters: DamageCounters,
+) -> Result<DamageCounters, InternalError> {
+    let user = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    let location = state
+        .find_pokemon(target)
+        .ok_or(ZoneError::NotInPlay(target))?;
+    let current = state
+        .zones(location.player)
+        .find_pokemon(target)
+        .ok_or(ZoneError::NotInPlay(target))?
+        .1
+        .damage_counters();
+    let Some(pokemon) = derived.pokemon(target) else {
+        return Ok(counters);
+    };
+    let Some(max_hp) = pokemon.max_hp() else {
+        return Ok(counters);
+    };
+    let full_hp = current == DamageCounters::default();
+    if !current.saturating_add(counters).knocks_out(max_hp)
+        || !pokemon.survives_attack(user, location.player, full_hp)
+    {
+        return Ok(counters);
+    }
+    // 残り HP が 10 になる数。最大 HP が 10 以下なら、のせない。
+    let limit = DamageCounters(max_hp.0 / 10).0.saturating_sub(1);
+    Ok(DamageCounters(
+        limit.saturating_sub(current.0).min(counters.0),
+    ))
+}
+
+/// 番号が `pokemon` の場のポケモンの、いちばん上のカード。
+fn field_card(state: &GameState, pokemon: PokemonId) -> Option<CardIdx> {
+    PlayerId::ALL.into_iter().find_map(|player| {
+        state
+            .zones(player)
+            .field()
+            .find(|on_field| on_field.id() == pokemon)
+            .map(FieldPokemon::card)
+    })
+}
+
+/// プレイヤーごとの、とることになったサイドの枚数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Owed {
+    p0: u8,
+    p1: u8,
+}
+
+impl Owed {
+    fn get(self, player: PlayerId) -> u8 {
+        match player {
+            PlayerId::P0 => self.p0,
+            PlayerId::P1 => self.p1,
+        }
+    }
+
+    fn add(&mut self, player: PlayerId, count: u8) {
+        let owed = match player {
+            PlayerId::P0 => &mut self.p0,
+            PlayerId::P1 => &mut self.p1,
+        };
+        *owed = owed.saturating_add(count);
+    }
 }
 
 /// 次の番を行うプレイヤー、その相手の順。きぜつの処理は番の中か、番を終えたあとの
@@ -133,12 +312,12 @@ fn next_turn_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
     Ok([next, next.opponent()])
 }
 
-/// 残り HP がなくなった場のポケモンの持ち主、いちばん上のカード、とられるサイドの枚数。
+/// 残り HP がなくなった場のポケモンの持ち主といちばん上のカード。
 /// `order` のプレイヤーの順に、バトル場、ベンチの順で並べる。
 fn knocked_out_now(
     state: &GameState,
     order: [PlayerId; 2],
-) -> Result<Vec<(PlayerId, CardIdx, u8)>, InternalError> {
+) -> Result<Vec<(PlayerId, CardIdx)>, InternalError> {
     let mut knocked_out = Vec::new();
     // 最大 HP は継続効果を反映した値で比べる。効果で 0 になれば、ダメカンが無くてもきぜつする。
     let derived = compute_derived(state, Phase::Turn);
@@ -154,13 +333,8 @@ fn knocked_out_now(
                 let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
                 return Err(InternalError::NoPokemonStats(id));
             };
-            let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
-            let stats = state
-                .catalog()
-                .pokemon(id)
-                .ok_or(InternalError::NoPokemonStats(id))?;
             if pokemon.damage_counters().knocks_out(max_hp) {
-                knocked_out.push((player, card, stats.prizes.0));
+                knocked_out.push((player, card));
             }
         }
     }
@@ -179,12 +353,22 @@ impl KnockOutFrame {
                 let choices = picks.choices(prize_slots(state, player))?;
                 PendingDecision::new(player, DecisionKind::TakePrize { count }, choices, picks)
             }
-            KnockOutFrame::Judge | KnockOutFrame::Check => None,
+            KnockOutFrame::Trash { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => None,
         }
     }
 
     pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self {
+            KnockOutFrame::Trash {
+                knocked_out,
+                mut owed,
+            } => {
+                trash(state, &knocked_out, &mut owed)?;
+                // 最大 HP を増やす特性の持ち主がトラッシュされたり、2. の効果でダメカンがのったりして、
+                // ほかのポケモンの残り HP がなくなることがある。それもきぜつの処理をし、サイドと勝敗は
+                // まとめて扱う（ガイドに記述なし）。
+                begin(state, &[], Some(owed))?;
+            }
             KnockOutFrame::TakePrizes { count, taken, .. } => {
                 // 選び終えて判断が自動で終わった。サイドが尽きて終わったのなら、とる枚数を
                 // サイドの残りまでにしたことと食い違っている。
@@ -259,7 +443,7 @@ impl KnockOutFrame {
                 count,
                 taken,
             } => taken <= count && usize::from(count - taken) <= state.zones(player).prizes().len(),
-            KnockOutFrame::Judge | KnockOutFrame::Check => true,
+            KnockOutFrame::Trash { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
     }
 }
