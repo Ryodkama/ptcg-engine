@@ -326,3 +326,57 @@ fn looked_cards_can_be_put_on_the_bottom_in_any_order() {
     assert_resolved(&mut game);
     assert_eq!(game.ids(YOU, Zone::Deck), [FILLER, FIRE_ENERGY, OTHER]);
 }
+
+/// 上級ガイド p.23〜24（G97）：トラッシュや山札にもどすカードは、効果を使った側ではなく持ち主の
+/// 領域に置く。
+#[test]
+fn moved_cards_go_to_their_owners_zones() {
+    let opponent_cards = |zone| CardSource::Zone {
+        player: PlayerSpec::Opponent,
+        zone,
+    };
+    let effect = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: opponent_cards(CardZone::Hand),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V1,
+        },
+        Effect::MoveCards {
+            cards: V1,
+            to: Destination::DeckBottom,
+        },
+    ]);
+    let mut game = Scenario::new(cards())
+        .you(Side::new().active(MON).prizes([OTHER]))
+        .opponent(
+            Side::new()
+                .active(pokemon(MON).energies([WATER_ENERGY]))
+                .hand([FIRE_ENERGY])
+                .prizes([OTHER]),
+        )
+        .build();
+    let energy = game.active(OPPONENT).energies()[0];
+    let in_hand = game.in_hand(OPPONENT, FIRE_ENERGY);
+    game.resolve(effect);
+    game.choose(energy);
+    game.choose(in_hand);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [WATER_ENERGY]);
+    assert_eq!(game.ids(OPPONENT, Zone::Deck), [FIRE_ENERGY]);
+    assert!(game.ids(YOU, Zone::Discard).is_empty());
+    assert!(game.ids(YOU, Zone::Deck).is_empty());
+    assert_eq!(game.state().check_invariants(), Ok(()));
+}

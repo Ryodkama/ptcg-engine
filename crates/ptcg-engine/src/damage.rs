@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn resistance_uses_the_value_on_the_card() {
-        // 上級ガイド p.6 の 4.：抵抗力の右の数字で計算する。C++ 版は −30 に固定（design.md 7 章）。
+        // 上級ガイド p.6 の 4.：抵抗力の右の数字で計算する。C++ 版は −30 に固定（design.md 7 章「抵抗力」）。
         let minus20 = defender(None, resist(FIRE, 20));
         assert_eq!(counters(50, &[FIRE], minus20), DamageCounters(3));
         let minus30 = defender(None, resist(FIRE, 30));

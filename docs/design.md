@@ -199,12 +199,27 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | --- | --- | --- | --- |
 | 先攻・後攻 | じゃんけん（コイン）で勝った側が選ぶ | 常にプレイヤー 0 が選ぶ | シード付きのコイン投げで選ぶ側を決める |
 | 効果を最後まで解決できないワザ | 宣言でき、解決できない効果は起きないまま番が終わる | 最初から選べない（主催者が発表） | エネルギー、特殊状態、使用の制限だけで宣言できるかを判定し、効果の成否は解決のときに判定する |
-| メガジガルデex「ナリファイングゼロ」 | ワザを使うプレイヤーがダメージを与える順番を選ぶ | 左から右へ自動でコインを投げる（主催者が発表） | 順番を選ぶ判断を出す |
+| メガジガルデex「ムニキスゼロ」 | ワザを使うプレイヤーがダメージを与える順番を選ぶ | 左から右へ自動でコインを投げる（主催者が発表） | 順番を選ぶ判断を出す |
 | 同時のきぜつのサイド | 次に番をむかえるプレイヤー、相手の順に選び、両者が同時に取る | 選んで取る、を 1 人ずつ順に行う（主催者が発表） | 次に番をむかえるプレイヤーが選んで取り、そのあと相手が選んで取る（design-decisions.md 11.2 の 4.。取ったサイドは相手に見えないので、同時に取るのと結果は同じ） |
 | 同時に起きたトリガーの順番を決める人 | 時期ごとに 1 人に決まっている（上級ガイド p.14、52、54、62） | 一覧の最後のトリガーの種類だけで決める（決める人はおおむね一致） | 時期ごとにガイドの表のとおりに決める |
 | ロケット団のエネルギーの自動トラッシュ | 付いているポケモンの持ち主のカードを捨てる | 手番のプレイヤーのカードを捨てる不具合 | カードの参照と持ち主で指定する |
 | マリガンの手順 | バトル場 → ベンチ → サイド → オモテにする | サイドを先に置く | 公式の手順とログの順にする |
 | 抵抗力 | カードに書かれた値 | −30 を固定で計算 | データの値で計算する |
+
+「ムニキスゼロ」は、主催者の発表では英語名（Nullifying Zero）から「ナリファイングゼロ」と書かれています。カードの効果文は「相手のポケモン全員に対して、それぞれ 1 回ずつコインを投げ、オモテが出たポケモン全員に、それぞれ 150 ダメージ」です。
+
+各行は、次のテストで確かめます（`crates/ptcg-engine/src` から見たファイル）。
+
+| 項目 | テスト |
+| --- | --- |
+| 先攻・後攻 | `setup/tests.rs` の `coin_decides_who_chooses_the_turn_order` |
+| 効果を最後まで解決できないワザ | `attack/tests/procedure.rs` の `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` |
+| メガジガルデex「ムニキスゼロ」 | `attack/tests/procedure.rs` の `the_attacker_chooses_the_order_of_coins_for_each_pokemon`。効果の木の命令 `Effect::flip_coin_for_each` で、順番を選ぶ判断（`EffectPrompt::Order`）を出してから 1 匹ずつコインを投げる |
+| 同時のきぜつのサイド | `knockout/tests.rs` の `simultaneous_knock_outs_follow_the_next_turn_player_first` |
+| 同時に起きたトリガーの順番を決める人 | `trigger/tests.rs` の `the_orderer_is_fixed_for_each_timing` |
+| ロケット団のエネルギーの自動トラッシュ | `attachment/tests.rs`。付いている先につけられないエネルギーを、きぜつを確かめる時点で、エネルギーの持ち主のトラッシュへ移す |
+| マリガンの手順 | `setup/tests.rs` の `setup_without_mulligan_follows_the_official_order`、`one_players_mulligan_lets_the_opponent_draw_after_prizes` |
+| 抵抗力 | `damage.rs` の `resistance_uses_the_value_on_the_card`、`attack/tests.rs` の `weakness_and_resistance_use_the_values_on_the_card` |
 
 公式の上級プレイヤー用のルールガイド（Ver.3.4）を読んで、上の表を確かめました（analysis/05-advanced-guide.md）。最初の版の表にあった次の 2 行は、ガイドを読んだ結果、誤りと分かったので改めました。
 
@@ -217,10 +232,12 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 
 C++ 版との差分テスト（9 章）では、上の違いのせいで結果がずれます。そこで、上の各項目を C++ 版の挙動に切り替えられる `RuleSet` を用意します。
 
-- `RuleSet::Official`：既定。公式ルールどおりに動く。
+- `RuleSet::Official`：既定。公式ルールどおりに動く。対戦の設定（`GameConfig::rules`）で持つ。
 - `RuleSet::CabtCompatible`：上の表の各項目を C++ 版の挙動にする。差分テストと、コンペでの検証に使う。ロケット団のエネルギーのような C++ 版の不具合は、互換モードでも再現しません（差分テストでは、既知の違いとして扱います）。
 
 ルールの分岐は `RuleSet` を見る数か所にまとめ、効果の実装の中には持ち込みません。
+
+`RuleSet::CabtCompatible` は、差分テストを作る M4 で足します。選べても挙動が公式のままの値を先に置くと、互換モードで動いていると取り違えるので、M2 では `Official` だけを置きます。
 
 ## 8. 決定性、並列、性能
 

@@ -62,6 +62,8 @@ const MOVE_ITEM: CardId = CardId(29);
 const DISCARD_SUPPORTER: CardId = CardId(30);
 /// 自分の場のポケモンを 1 匹選び、30 回復するグッズ。
 const CHOSEN_HEAL_ITEM: CardId = CardId(34);
+/// 自分の場のポケモン全員に 1 回ずつコインを投げ、オモテのポケモンを 30 回復するグッズ。
+const COIN_HEAL_ITEM: CardId = CardId(35);
 const STADIUM: CardId = CardId(31);
 const OTHER_STADIUM: CardId = CardId(32);
 const TOOL: CardId = CardId(33);
@@ -212,6 +214,21 @@ fn catalog() -> Arc<dyn CardCatalog> {
             UseEffect::new(Effect::Seq(vec![
                 choose(own(CardZone::Hand), CardFilter::Any),
                 move_to(Destination::Discard),
+            ])),
+        )
+        .add_item(
+            COIN_HEAL_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::flip_coin_for_each(
+                    PlayerSpec::You,
+                    PokemonGroup::Field(PlayerSpec::You),
+                    V0,
+                    Var(1),
+                ),
+                Effect::Heal {
+                    target: Target::Chosen(Var(1)),
+                    amount: Expr::Const(30),
+                },
             ])),
         )
         .add_item(
@@ -657,6 +674,21 @@ fn healing_a_chosen_pokemon_needs_a_damaged_one() {
             .hand([CHOSEN_HEAL_ITEM]),
     );
     assert!(play_offered(&mut game, CHOSEN_HEAL_ITEM));
+}
+
+#[test]
+fn healing_the_pokemon_that_get_heads_needs_a_damaged_one() {
+    // 上級ガイド p.27：コインでオモテが出たポケモンを回復するときも、回復しうるポケモンに
+    // ダメカンがのっていなければ使えない。
+    let mut game = game(Side::new().active(MON).bench(OTHER).hand([COIN_HEAL_ITEM]));
+    assert!(!play_offered(&mut game, COIN_HEAL_ITEM));
+    let mut game = self::game(
+        Side::new()
+            .active(MON)
+            .bench(pokemon(OTHER).counters(1))
+            .hand([COIN_HEAL_ITEM]),
+    );
+    assert!(play_offered(&mut game, COIN_HEAL_ITEM));
 }
 
 #[test]

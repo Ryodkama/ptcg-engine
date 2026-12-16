@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{CardCatalog, EnergyType, Stage};
-use crate::config::GameConfig;
+use crate::config::{GameConfig, RuleSet};
 use crate::decision::{NewActiveReason, StepResult};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardId};
@@ -197,7 +197,7 @@ fn a_damaged_pokemon_with_hp_left_stays() {
 fn simultaneous_knock_outs_follow_the_next_turn_player_first() {
     // 上級ガイド p.12：両者のポケモンが同時にきぜつしたら、おたがいにサイドをとり、
     // 次の番を行うプレイヤーからバトルポケモンを出す。サイドも次の番を行うプレイヤー、
-    // 相手の順にとる（docs/design-decisions.md 11.2 の 4.）。
+    // 相手の順にとる（docs/design-decisions.md 11.2 の 4.、docs/design.md 7 章「同時のきぜつのサイド」）。
     let mut game = game(side(ATTACKER, 6).bench(BENCHED), side(EX, 6).bench(BENCHED));
     let attacker = game.active(P0).card();
     knock_out_in_advance(&mut game, attacker);
@@ -401,6 +401,7 @@ fn a_knocked_out_pokemon_left_in_play_while_waiting_is_detected() {
 const TIEBREAK: GameConfig = GameConfig {
     max_decisions: None,
     tiebreak: true,
+    rules: RuleSet::Official,
 };
 
 /// タイブレークを有効にした対戦。`in_tiebreak` なら、もうタイブレークの中にいる。

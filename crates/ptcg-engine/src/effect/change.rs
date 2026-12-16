@@ -114,6 +114,20 @@ impl Walker<'_> {
                 }
                 false
             }
+            // オモテが出たポケモンは、投げる対象の候補のどれか。
+            Effect::FlipCoinForEach { pokemon, heads } => {
+                self.owners.remove(heads);
+                match self.chosen.get(pokemon).cloned() {
+                    Some(candidates) => self.chosen.insert(*heads, candidates),
+                    None => self.chosen.remove(heads),
+                };
+                if self.filled.contains(pokemon) {
+                    self.filled.insert(*heads);
+                } else {
+                    self.filled.remove(heads);
+                }
+                false
+            }
             // 山札にカードがあれば、見ることで知識が変わる。
             Effect::LookAtDeckTop { player, count, .. } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
