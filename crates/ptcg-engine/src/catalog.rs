@@ -20,7 +20,7 @@ use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
 pub use passive::{
     Ability, ContinuousEffect, CounterChange, CounterCondition, DamageCondition, FieldFilter,
-    Passive, PokemonAction, Position, Recipients, Stacking, Whose,
+    KnockOutCondition, Passive, PokemonAction, Position, Recipients, Stacking, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,

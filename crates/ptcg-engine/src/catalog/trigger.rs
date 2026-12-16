@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Whose;
+use super::{KnockOutCondition, Whose};
 use crate::effect::Effect;
 
 /// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
@@ -29,6 +29,13 @@ pub enum TriggerWhen {
     EndOfTurn(Whose),
     /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。
     Checkup,
+    /// ポケモンがきぜつしたとき。トラッシュする前に働く（きぜつの処理の手順 2、p.12、52）。
+    KnockedOut {
+        /// きぜつしたポケモン。
+        pokemon: TriggerPokemon,
+        /// 働く条件。
+        when: KnockOutCondition,
+    },
 }
 
 /// 出来事が起きたポケモン。

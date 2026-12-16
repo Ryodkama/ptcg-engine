@@ -184,6 +184,50 @@ pub enum ContinuousEffect {
         /// 変え方。
         change: CounterChange,
     },
+    /// 置き換え：ワザのダメージを受けてきぜつするとき、きぜつせず、残り HP が 10 で残る
+    /// （docs/design-effects.md 5 章）。ダメカンをのせるときに判定する。
+    SurviveAttack {
+        /// HP がまんたんの状態のときだけか。
+        full_hp: bool,
+        /// 働く条件。
+        when: DamageCondition,
+    },
+    /// 置き換え：きぜつしたとき、トラッシュせず、ポケモンのカードを手札にもどす。ポケモン以外の
+    /// カードはトラッシュする（きぜつの処理の手順 3）。
+    KnockedOutToHand(KnockOutCondition),
+    /// とられるサイドの枚数を増減する（きぜつの処理の手順 4）。
+    PrizesTaken {
+        /// 増減する枚数。
+        amount: i8,
+        /// 働く条件。
+        when: KnockOutCondition,
+    },
+    /// きぜつしても、相手はサイドをとれない。増減より優先する（きぜつの処理の手順 4）。
+    NoPrizesTaken(KnockOutCondition),
+    /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
+    RetreatEnergyToHand,
+}
+
+/// きぜつしたときの効果が働く条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnockOutCondition {
+    /// どうきぜつしても。
+    Any,
+    /// ワザのダメージを受けてきぜつしたときだけ。
+    AttackDamage(DamageCondition),
+}
+
+impl KnockOutCondition {
+    /// `owner` のポケモンのきぜつに働くか。`attacker` は、ワザのダメージを受けてきぜつしたなら
+    /// そのワザを使ったプレイヤー。
+    pub(crate) fn holds(self, attacker: Option<PlayerId>, owner: PlayerId) -> bool {
+        match self {
+            KnockOutCondition::Any => true,
+            KnockOutCondition::AttackDamage(when) => {
+                attacker.is_some_and(|user| when.holds(user, owner))
+            }
+        }
+    }
 }
 
 /// ポケモンチェックでダメカンをのせる特殊状態。

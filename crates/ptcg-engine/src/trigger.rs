@@ -83,6 +83,13 @@ pub(crate) enum TriggerEvent {
     Damaged { pokemon: PokemonId, received: bool },
     /// 場のポケモンにエネルギーを 1 枚つけた。1 枚で複数個ぶんのエネルギーでも 1 つ（p.29、54）。
     EnergyAttached { pokemon: PokemonId, owner: PlayerId },
+    /// 場のポケモンがきぜつした。`attacker` は、ワザのダメージを受けてきぜつしたなら、
+    /// そのワザを使ったプレイヤー。
+    KnockedOut {
+        pokemon: PokemonId,
+        owner: PlayerId,
+        attacker: Option<PlayerId>,
+    },
 }
 
 impl TriggerEvent {
@@ -90,6 +97,7 @@ impl TriggerEvent {
         match self {
             TriggerEvent::Damaged { .. } => TriggerTiming::OnDamaged,
             TriggerEvent::EnergyAttached { .. } => TriggerTiming::OnAttachEnergy,
+            TriggerEvent::KnockedOut { .. } => TriggerTiming::OnKnockOut,
         }
     }
 }
@@ -268,6 +276,21 @@ impl Listener<'_> {
                 matches!(occasion, Occasion::EndOfTurn) && is_whose(whose, self.user, turn.player())
             }
             TriggerWhen::Checkup => matches!(occasion, Occasion::Checkup),
+            TriggerWhen::KnockedOut { pokemon: of, when } => {
+                let Occasion::Event(TriggerEvent::KnockedOut {
+                    pokemon,
+                    owner,
+                    attacker,
+                }) = occasion
+                else {
+                    return false;
+                };
+                let whose = match of {
+                    TriggerPokemon::This => pokemon == self.holder,
+                    TriggerPokemon::Field(whose) => is_whose(whose, self.user, owner),
+                };
+                whose && when.holds(attacker, owner)
+            }
         }
     }
 }

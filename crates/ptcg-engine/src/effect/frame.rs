@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::compute_derived;
+use crate::derived::{PokemonDerived, compute_derived};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::knockout;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -39,6 +40,9 @@ pub(crate) struct EffectFrame {
     performed: u32,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
+    /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
+    /// きぜつかを決める。
+    knocked_out_by_damage: Vec<PokemonId>,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
 }
@@ -128,6 +132,7 @@ impl EffectFrame {
             vars: Vars::default(),
             performed: 0,
             attack_failed: false,
+            knocked_out_by_damage: Vec::new(),
             tasks: vec![Task::Run(effect)],
         })
     }
@@ -151,6 +156,11 @@ impl EffectFrame {
     /// 「このワザは失敗」を行ったか。
     pub(crate) fn attack_failed(&self) -> bool {
         self.attack_failed
+    }
+
+    /// ワザのダメージをのせて残り HP がなくなったポケモン。
+    pub(crate) fn knocked_out_by_damage(&self) -> &[PokemonId] {
+        &self.knocked_out_by_damage
     }
 
     /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
@@ -608,12 +618,29 @@ impl EffectFrame {
             .collect::<Result<Vec<_>, _>>()?;
         // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
         for (target, result) in targets.into_iter().zip(results) {
-            state.place_damage_counters(target, result.amount)?;
+            // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
+            let amount = knockout::attack_damage_counters(state, &derived, target, result.amount)?;
+            let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
+            let knocked_out = |state: &GameState| {
+                state.pokemon_id(target).is_some_and(|id| {
+                    field_pokemon(state, id)
+                        .zip(max_hp)
+                        .is_some_and(|(on_field, hp)| on_field.damage_counters().knocks_out(hp))
+                })
+            };
+            let alive_before = !knocked_out(state);
+            state.place_damage_counters(target, amount)?;
             if let Some(pokemon) = state.pokemon_id(target) {
                 state.push_trigger_event(TriggerEvent::Damaged {
                     pokemon,
                     received: result.received,
                 });
+                // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
+                // 前後の効果でのせたダメカンによるきぜつは含めない。
+                let lethal = alive_before && knocked_out(state);
+                if result.received && lethal && !self.knocked_out_by_damage.contains(&pokemon) {
+                    self.knocked_out_by_damage.push(pokemon);
+                }
             }
             if result.received {
                 self.mark_performed();

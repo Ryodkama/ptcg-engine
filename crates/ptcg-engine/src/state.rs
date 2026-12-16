@@ -807,6 +807,37 @@ impl GameState {
         Ok(())
     }
 
+    /// 場のポケモン `pokemon`（いちばん上のカード）に付いているどうぐ `tool` を、持ち主のトラッシュへ移す。
+    ///
+    /// # Errors
+    ///
+    /// - `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    /// - `tool` が `pokemon` に付いていない：[`ZoneError::NotAttached`]
+    pub(crate) fn discard_tool(
+        &mut self,
+        pokemon: CardIdx,
+        tool: CardIdx,
+    ) -> Result<(), ZoneError> {
+        let from = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let owner = self.card(tool).ok_or(ZoneError::UnknownCard(tool))?.owner();
+        let to = Location::new(owner, Zone::Discard);
+        let blind = self.blind_viewers(tool, from, to, Facing::Up);
+        let detached = self
+            .zones_mut(from.player)
+            .pokemon_mut(pokemon)
+            .is_some_and(|on_field| on_field.detach_tool(tool));
+        if !detached {
+            return Err(ZoneError::NotAttached(tool));
+        }
+        self.zones_mut(owner)
+            .insert_at(Zone::Discard, tool, DeckEnd::Top);
+        self.update_knowledge(tool, from, to, Facing::Up, &blind);
+        self.emit_move(tool, from, to, blind);
+        Ok(())
+    }
+
     /// `from` の `card` を、場のポケモン `pokemon`（いちばん上のカード）に重ねて進化させる。
     /// 付いているカードと番号は残り、受けていた効果は解除し、出した番は今の番になる。
     /// 場のカードは公開なので、両者が知る。

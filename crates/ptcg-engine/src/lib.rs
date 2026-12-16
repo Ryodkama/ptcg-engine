@@ -34,9 +34,9 @@ pub use card::CardInstance;
 pub use catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect,
     CounterChange, CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen,
-    EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats, Position, PrizeCount,
-    Provides, Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
+    EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, PokemonStats, Position,
+    PrizeCount, Provides, Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind,
+    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::GameConfig;

@@ -225,6 +225,15 @@ impl FieldPokemon {
         self.energies.push(energy);
     }
 
+    /// 付いているどうぐ `tool` を外す。付いていなければ `false`。
+    pub(crate) fn detach_tool(&mut self, tool: CardIdx) -> bool {
+        let Some(position) = self.tools.iter().position(|&t| t == tool) else {
+            return false;
+        };
+        self.tools.remove(position);
+        true
+    }
+
     /// 付いているエネルギー `energy` を外す。付いていなければ `false`。
     pub(crate) fn detach_energy(&mut self, energy: CardIdx) -> bool {
         let Some(position) = self.energies.iter().position(|&e| e == energy) else {

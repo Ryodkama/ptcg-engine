@@ -552,3 +552,5 @@ fn a_tiebreak_survives_save_and_restore() {
     restored.apply(Choice::PrizeSlot(0)).unwrap();
     assert_eq!(restored.step(), StepResult::Finished(Outcome::Win(P0)));
 }
+
+mod effects;

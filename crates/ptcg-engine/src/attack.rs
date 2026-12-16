@@ -308,7 +308,7 @@ impl AttackFrame {
                             .history_mut()
                             .record_attack(turn, player, self.attacker, self.attack);
                     }
-                    knockout::check(state)?;
+                    knockout::check_after_attack(state, self.ctx.resolver.knocked_out_by_damage())?;
                     return Ok(Progress::Running);
                 }
             }
