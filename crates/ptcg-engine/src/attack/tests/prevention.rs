@@ -1,0 +1,285 @@
+//! 防ぐ効果のテスト（上級ガイド p.6、22、25〜28、34〜37、docs/design-effects.md 4 章）。
+
+use super::*;
+use crate::applied::{AppliedKind, Duration};
+use crate::catalog::{ContinuousEffect, DamageCondition, Passive, Recipients};
+use crate::damage::DamageSpec;
+use crate::effect::{
+    CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
+    SwitchReceiver, Target, Var,
+};
+
+/// ワザを使う炎のポケモン。ワザはテストごとに決める。
+const USER: CardId = CardId(1);
+/// 相手のバトルポケモン。無色、HP 100。
+const TARGET: CardId = CardId(2);
+/// 相手のベンチポケモン。無色、HP 100。
+const BENCHED: CardId = CardId(3);
+/// 相手のポケモンからワザの効果を受けない特性を持つ、無色、HP 100 のポケモン。
+const GUARDED: CardId = CardId(4);
+const FILL: CardId = CardId(5);
+const ENERGY: CardId = CardId(6);
+
+const V0: Var = Var(0);
+
+const FROM_OPPONENT: DamageCondition = DamageCondition::OpponentsPokemon;
+
+fn plain() -> TestPokemon {
+    TestPokemon::basic(COLORLESS, 100)
+}
+
+/// ワザを使うポケモンが `user` で、相手の場が `opponent` の場面。
+fn game_with(user: TestPokemon, opponent: Side) -> Game {
+    let guard = Passive::new(
+        Recipients::This,
+        ContinuousEffect::NoAttackEffects(FROM_OPPONENT),
+    );
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain())
+        .add_pokemon(BENCHED, plain())
+        .add_pokemon(GUARDED, plain().ability([guard]))
+        .add_pokemon(FILL, plain().stage(Stage::Stage1))
+        .add_energy(ENERGY, FIRE)
+        .build();
+    Scenario::new(cards)
+        .you(Side::new().active(USER).deck([FILL; 3]).prizes([FILL]))
+        .opponent(opponent.deck([FILL; 3]).prizes([FILL]))
+        .build()
+}
+
+/// ダメージの無いワザで、段階 5 に `effect` を行うポケモン。
+fn using(effect: Effect) -> TestPokemon {
+    TestPokemon::basic(FIRE, 100)
+        .attack_without_damage(&[])
+        .effect(effect)
+}
+
+/// 場のポケモン `pokemon` に、場にいるかぎり `effect` をかける。出どころは相手のバトルポケモンのワザ。
+fn give(game: &mut Game, pokemon: CardIdx, effect: ContinuousEffect) {
+    let owner = game.state().card(pokemon).unwrap().owner();
+    let source = game.active(owner.opponent()).card();
+    game.state_mut()
+        .apply_effect(
+            pokemon,
+            AppliedKind::Continuous(effect),
+            Duration::WhileInPlay,
+            Origin::Attack(source),
+        )
+        .unwrap();
+}
+
+fn counters_on(target: Target, count: u16) -> Effect {
+    Effect::PlaceDamageCounters {
+        target,
+        count: Expr::Const(count),
+    }
+}
+
+/// ワザを使い、相手の番の行動を待つところまで進める。
+fn attack_and_pass(game: &mut Game) {
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+#[test]
+fn a_guarded_pokemon_can_be_chosen_but_takes_no_counters() {
+    // 上級ガイド p.22、28：ワザの効果を受けないポケモンも対象に選べるが、ダメカンはのらない。
+    let effect = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        counters_on(Target::Chosen(V0), 3),
+    ]);
+    for (pick_guarded, counters) in [(true, 0), (false, 3)] {
+        let mut game = game_with(
+            using(effect.clone()),
+            Side::new().active(GUARDED).bench(BENCHED),
+        );
+        game.use_attack(0);
+        let guarded = game.active(OPPONENT).card();
+        let benched = game.bench(OPPONENT, 0).card();
+        assert!(game.decision().offers(Choice::Card(guarded)));
+        let picked = if pick_guarded { guarded } else { benched };
+        game.choose(picked);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let on = |card| {
+            game.state()
+                .zones(OPPONENT)
+                .field()
+                .find(|pokemon| pokemon.card() == card)
+                .unwrap()
+                .damage_counters()
+        };
+        assert_eq!(on(picked), DamageCounters(counters), "{pick_guarded}");
+    }
+}
+
+#[test]
+fn a_guarded_pokemon_keeps_its_energy_and_takes_no_counters() {
+    // 上級ガイド p.34〜35：ワザの効果を受けないポケモンは、ダメカンをのせる、ついているカードを
+    // トラッシュする、などの段階 5 の効果を受けない。受けないポケモンのぶんだけを行わない。
+    let effect = Effect::seq([
+        counters_on(Target::Active(PlayerSpec::Opponent), 2),
+        counters_on(Target::Bench(PlayerSpec::Opponent), 1),
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ]);
+    let opponent = Side::new()
+        .active(pokemon(GUARDED).energies([ENERGY]))
+        .bench(BENCHED);
+    let mut game = game_with(using(effect), opponent);
+    game.use_attack(0);
+    let energy = game.active(OPPONENT).energies()[0];
+    game.choose(energy);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    assert_eq!(game.active(OPPONENT).energies(), [energy]);
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(1));
+}
+
+#[test]
+fn switching_is_blocked_only_by_the_pokemon_receiving_it() {
+    // 上級ガイド p.25〜26：相手のバトルポケモンをベンチと入れ替える効果はバトルポケモンが受け、
+    // ベンチポケモンを選んで出す効果は選んだベンチポケモンが受ける。
+    let cases = [
+        // (効果, バトル場, ベンチ, 入れ替わるか)
+        (Effect::switch_opponent_active(V0), GUARDED, BENCHED, false),
+        (Effect::switch_opponent_active(V0), TARGET, GUARDED, true),
+        (Effect::gust_opponent(V0), TARGET, GUARDED, false),
+        (Effect::gust_opponent(V0), GUARDED, BENCHED, true),
+    ];
+    for (effect, active, bench, switched) in cases {
+        let mut game = game_with(using(effect), Side::new().active(active).bench(bench));
+        game.use_attack(0);
+        let benched = game.bench(OPPONENT, 0).card();
+        game.choose(benched);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let now = game.id_of(game.active(OPPONENT).card());
+        assert_eq!(now == bench, switched, "{active:?} {bench:?}");
+    }
+}
+
+#[test]
+fn effects_on_the_player_are_not_blocked_by_pokemon_protection() {
+    // 上級ガイド p.37：プレイヤーが受ける効果は、ポケモンの防ぐ効果では防げない。
+    let effect = Effect::Draw {
+        player: PlayerSpec::Opponent,
+        count: Expr::Const(1),
+    };
+    let mut game = game_with(using(effect), Side::new().active(GUARDED));
+    let defender = game.active(OPPONENT).card();
+    give(
+        &mut game,
+        defender,
+        ContinuousEffect::NoAttackEffects(DamageCondition::Always),
+    );
+    attack_and_pass(&mut game);
+    // 番の最初に 1 枚引き、ワザの効果で 1 枚引いている。
+    assert_eq!(game.ids(OPPONENT, Zone::Hand).len(), 2);
+}
+
+#[test]
+fn protection_from_the_opponent_does_not_block_ones_own_attack() {
+    // 上級ガイド p.23：「相手のポケモンから」の条件の付いた効果は、自分のワザには働かない。
+    let effect = Effect::Heal {
+        target: Target::This,
+        amount: Expr::Const(30),
+    };
+    let user = using(effect);
+    let mut game = game_with(user, Side::new().active(TARGET));
+    game.decision();
+    let attacker = game.active(YOU).card();
+    game.place_damage_counters(attacker, 3);
+    give(
+        &mut game,
+        attacker,
+        ContinuousEffect::NoAttackEffects(FROM_OPPONENT),
+    );
+    attack_and_pass(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+#[test]
+fn damage_parts_still_hit_a_pokemon_guarded_from_effects() {
+    // 上級ガイド p.17〜22、34：「ベンチにも」などはダメージ計算の一部なので、ワザの効果を受けない
+    // ポケモンも受ける。p.6、34：ワザのダメージを受けないポケモンは手順 6 で 0 になり、同時に
+    // ダメージを受けるほかのポケモンは受ける。
+    let user = TestPokemon::basic(FIRE, 100).attack(&[], 30).damage([
+        DamageSpec::to_opponent_active(30),
+        DamageSpec::new(Target::Bench(PlayerSpec::Opponent), Expr::Const(10)),
+    ]);
+    let mut game = game_with(user, Side::new().active(TARGET).bench(GUARDED));
+    let defender = game.active(OPPONENT).card();
+    give(
+        &mut game,
+        defender,
+        ContinuousEffect::NoAttackDamage(FROM_OPPONENT),
+    );
+    attack_and_pass(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(1));
+}
+
+#[test]
+fn protection_gained_later_keeps_effects_already_received() {
+    // 上級ガイド p.36：防ぐ効果を後から得ても、すでに受けている効果は残る。
+    let mut game = game_with(using(Effect::seq([])), Side::new().active(TARGET));
+    let defender = game.active(OPPONENT).card();
+    give(
+        &mut game,
+        defender,
+        ContinuousEffect::Cannot(PokemonAction::Retreat),
+    );
+    give(
+        &mut game,
+        defender,
+        ContinuousEffect::NoAttackEffects(DamageCondition::Always),
+    );
+    let derived = compute_derived(game.state(), Phase::Turn);
+    let values = derived.pokemon(defender).unwrap();
+    assert!(!values.may(PokemonAction::Retreat, true));
+    assert!(values.blocks_attack_effects(YOU, OPPONENT));
+}
+
+#[test]
+fn only_the_pokemon_switched_in_decides_whether_switching_is_blocked() {
+    // 上級ガイド p.25〜26：選んだベンチポケモンが受ける入れ替えは、バトル場に出る 1 匹で判定する。
+    // ほかに選んだポケモンが効果を受けなくても、入れ替える。
+    let effect = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Bench(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(2)),
+            store: V0,
+        },
+        Effect::Switch {
+            player: PlayerSpec::Opponent,
+            with: V0,
+            receiver: SwitchReceiver::Benched,
+        },
+    ]);
+    let opponent = Side::new().active(TARGET).bench(BENCHED).bench(GUARDED);
+    let mut game = game_with(using(effect), opponent);
+    game.use_attack(0);
+    let benched = game.bench(OPPONENT, 0).card();
+    let guarded = game.bench(OPPONENT, 1).card();
+    game.choose(benched);
+    game.choose(guarded);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).card(), benched);
+}

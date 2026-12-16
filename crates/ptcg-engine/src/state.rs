@@ -1197,7 +1197,7 @@ impl GameState {
     ///   両者が知っている。
     /// - 場のポケモンのいちばん上のカードと下に重なるカードはポケモンで、付いているカードは
     ///   基本エネルギー。
-    /// - 効果の解決の途中でなく判断待ちなら、残り HP がなくなったポケモンが場にいない。
+    /// - 効果の解決とワザの途中でなく判断待ちなら、残り HP がなくなったポケモンが場にいない。
     /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
     /// - 場のポケモンの番号は互いに違い、どれも振り済み（次に振る番号より小さい）。
     /// - 受けている効果は、どれも場のポケモンのもので、期限が切れていない。準備の間は無い。
@@ -1211,15 +1211,19 @@ impl GameState {
     /// 破れている条件をすべて、見つけた順に返す。
     pub fn check_invariants(&self) -> Result<(), Vec<InvariantViolation>> {
         let mut violations = Vec::new();
-        let resolving_effect =
-            self.has_frame(|frame| matches!(frame, Frame::Effect(_) | Frame::Trigger(_)));
+        let resolving_effect = self.has_frame(|frame| {
+            matches!(
+                frame,
+                Frame::Effect(_) | Frame::Attack(_) | Frame::Trigger(_)
+            )
+        });
         if self.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.cards.len(),
             });
         }
         // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
-        // 効果の途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
+        // 効果とワザの途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
         let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
             .then(|| compute_derived(self, Phase::Turn));
         // カードごとに、置かれている場所の数を数える。

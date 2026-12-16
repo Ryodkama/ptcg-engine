@@ -156,8 +156,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             return Ok(());
         }
         Choice::Attack { attack: index } => {
-            attack::declare(state, index);
-            return Ok(());
+            return attack::declare(state, index);
         }
         Choice::EndTurn => {
             state.push_frame(Frame::Turn(TurnFrame::End));

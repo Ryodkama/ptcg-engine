@@ -540,8 +540,8 @@ impl Game {
         let id = self.id_of(self.active(YOU).card());
         let effect = self
             .catalog
-            .attack_effect(id, AttackIndex(index))
-            .cloned()
+            .attack_def(id, AttackIndex(index))
+            .and_then(|def| def.effects.clone())
             .unwrap_or_else(|| panic!("{id:?} の {index} 番目のワザに効果が無い"));
         self.resolve(effect);
     }

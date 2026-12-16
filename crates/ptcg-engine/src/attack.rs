@@ -1,186 +1,399 @@
 //! ワザ（上級ガイド p.4〜5「ワザを使う手順」、docs/design-effects.md 2 章）。
 //!
 //! 宣言できるワザの一覧と、宣言したあとの手順を処理のスタックの段階（[`AttackStage`]）として持つ。
-//! M1 は効果文を扱わないので、段階はダメージ計算ときぜつの確認だけにする
-//! （docs/design-decisions.md 2.10）。失敗のコイン、こんらん、効果、ダメージを受けたとき（M2）は、
-//! ガイドの手順の順に段階を足す。
+//! ワザの定義（[`AttackDef`]）は、ダメージと効果を分けて持ち、どちらも 1 つの効果を解決する
+//! フレームで、変数を引き継ぎながら行う。こんらん（段階 2b）は #81 で中身を足す。
+
+use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Phase;
-use crate::catalog::{Attack, DamageMark, PokemonAction, PokemonStats};
-use crate::damage::{Defender, attack_damage};
-use crate::decision::{Choice, InternalError};
+use crate::applied::{Origin, Phase};
+use crate::catalog::{Damage, DamageMark, PokemonAction};
+use crate::damage::DamageSpec;
+use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, compute_derived};
+use crate::effect::{Advance, Effect, EffectFrame, field_pokemon};
 use crate::event::Event;
-use crate::ids::{AttackIndex, CardIdx, PlayerId};
+use crate::ids::{AttackIndex, CardIdx, PokemonId};
 use crate::knockout;
+use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
+use crate::trigger::{self, TriggerTiming};
 use crate::turn::{TurnFrame, TurnInfo};
+use crate::zones::FieldPokemon;
+
+/// ワザの定義（docs/design-effects.md 2.2）。効果文の「ダメージ追加」「×」「ベンチにも」
+/// 「このポケモンにも」などはダメージ計算の一部なので（上級ガイド p.17〜22）、効果とは分けて持つ。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttackDef {
+    /// 段階 3「ダメージを与える前に」の効果。
+    pub before_damage: Option<Effect>,
+    /// 段階 4 のダメージ。並びの順に与える。
+    pub damage: Vec<DamageSpec>,
+    /// 段階 5 のダメージ以外の効果。
+    pub effects: Option<Effect>,
+    /// 段階 3〜5 を行う順。
+    pub order: AttackOrder,
+}
+
+/// ワザの段階 3〜5 を行う順。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AttackOrder {
+    /// ガイドの順（上級ガイド p.5）。ダメージを与える前に、ダメージ、効果。
+    #[default]
+    Standard,
+    /// 効果文の順。効果のあとにダメージが書かれたワザに使う。ダメージも通常の計算を通す
+    /// （ガイドに記述なし、docs/design-effects.md 2.2）。
+    Explicit(Vec<AttackPart>),
+}
+
+/// ワザの定義の部分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackPart {
+    /// [`AttackDef::before_damage`]。
+    BeforeDamage,
+    /// [`AttackDef::damage`]。
+    Damage,
+    /// [`AttackDef::effects`]。
+    Effects,
+}
+
+impl AttackDef {
+    /// ダメージの表記 `damage` だけで決まるワザの定義。表記が無ければ何もしない。
+    ///
+    /// 「＋」「−」は表記の数を素点にする（docs/design-decisions.md 2.10）。「×」は効果文が無いと
+    /// 素点が決まらないので `None`。
+    #[must_use]
+    pub fn printed(damage: Option<Damage>) -> Option<Self> {
+        let Some(damage) = damage else {
+            return Some(Self::default());
+        };
+        match damage.mark {
+            Some(DamageMark::Times) => None,
+            Some(DamageMark::Plus | DamageMark::Minus) | None => Some(Self {
+                damage: vec![DamageSpec::to_opponent_active(damage.base)],
+                ..Self::default()
+            }),
+        }
+    }
+
+    fn parts(&self) -> &[AttackPart] {
+        const STANDARD: [AttackPart; 3] = [
+            AttackPart::BeforeDamage,
+            AttackPart::Damage,
+            AttackPart::Effects,
+        ];
+        match &self.order {
+            AttackOrder::Standard => &STANDARD,
+            AttackOrder::Explicit(parts) => parts,
+        }
+    }
+
+    /// `part` で解決する効果。何もしない部分なら `None`。
+    fn effect(&self, part: AttackPart) -> Option<Effect> {
+        match part {
+            AttackPart::BeforeDamage => self.before_damage.clone(),
+            AttackPart::Damage => (!self.damage.is_empty())
+                .then(|| Effect::seq(self.damage.iter().cloned().map(Effect::Damage))),
+            AttackPart::Effects => self.effects.clone(),
+        }
+    }
+}
+
+/// カード `card` の `attack` 番目のワザの定義。カードの定義に無ければ、ダメージの表記から作る。
+/// ポケモンでないか、その並び順のワザが無いか、表記だけでは決まらなければ `None`。
+fn attack_def(state: &GameState, card: CardIdx, attack: AttackIndex) -> Option<Cow<'_, AttackDef>> {
+    let id = state.card(card)?.id();
+    let catalog = state.catalog();
+    let printed = catalog.pokemon(id)?.attacks.get(usize::from(attack.0))?;
+    match catalog.attack_def(id, attack) {
+        Some(def) => Some(Cow::Borrowed(def)),
+        None => AttackDef::printed(printed.damage).map(Cow::Owned),
+    }
+}
 
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並び。
 ///
 /// 先攻の最初の番は、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
-/// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.17）。
+/// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.4、17）。
+/// 効果を最後まで解決できないワザも宣言できる（上級ガイド p.7、9〜11、docs/design.md 7 章）。
 pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let by_rule = !turn.is_first_players_first_turn();
     let player = turn.player();
     let Some(active) = state.zones(player).active() else {
         return Vec::new();
     };
-    let Some(stats) = pokemon_stats(state, active.card()) else {
+    let card = active.card();
+    let Some(stats) = state
+        .card(card)
+        .and_then(|c| state.catalog().pokemon(c.id()))
+    else {
         return Vec::new();
     };
     let derived = compute_derived(state, Phase::Turn);
-    let Some(derived) = derived.pokemon(active.card()) else {
+    let Some(derived) = derived.pokemon(card) else {
         return Vec::new();
     };
     if !derived.may(PokemonAction::Attack, by_rule) {
         return Vec::new();
     }
-    let pays = |attack: &Attack| {
-        let cost = derived.attack_cost(&attack.cost, CostBasis::Printed);
-        derived.energy().pays(&cost)
-    };
     stats
         .attacks
         .iter()
         .enumerate()
-        .filter(|(_, attack)| has_printed_damage_only(attack) && pays(attack))
-        .filter_map(|(i, _)| u8::try_from(i).ok())
-        .map(|i| Choice::Attack {
-            attack: AttackIndex(i),
+        .filter_map(|(i, attack)| Some((AttackIndex(u8::try_from(i).ok()?), attack)))
+        .filter(|&(index, attack)| {
+            let cost = derived.attack_cost(&attack.cost, CostBasis::Printed);
+            derived.may_use_attack(index)
+                && derived.energy().pays(&cost)
+                && attack_def(state, card, index).is_some()
         })
+        .map(|(attack, _)| Choice::Attack { attack })
         .collect()
 }
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。
-pub(crate) fn declare(state: &mut GameState, attack: AttackIndex) {
-    let attacker = state
-        .turn()
-        .and_then(|turn| state.zones(turn.player()).active())
-        .and_then(|active| state.pokemon_ref(active.card()));
-    if let Some(pokemon) = attacker {
-        state.emit(Event::AttackUsed { pokemon, attack });
-    }
-    state.push_frame(Frame::Turn(TurnFrame::End));
-    state.push_frame(Frame::Attack(AttackFrame {
-        attack,
-        stage: AttackStage::Damage,
-    }));
-}
-
-/// ダメージの表記の数だけで M1 のダメージを決められるか。
 ///
-/// `×` の数は 1 回あたりのダメージで、効果文が無いと素点にならないので、M2 まで宣言させない。
-/// `＋`、`－` は表記の数を素点にする（docs/design-decisions.md 2.10）。
-fn has_printed_damage_only(attack: &Attack) -> bool {
-    match attack.damage.and_then(|damage| damage.mark) {
-        Some(DamageMark::Times) => false,
-        Some(DamageMark::Plus | DamageMark::Minus) | None => true,
-    }
-}
-
-fn pokemon_stats(state: &GameState, card: CardIdx) -> Option<PokemonStats<'_>> {
-    state.catalog().pokemon(state.card(card)?.id())
-}
-
-/// `player` のバトルポケモンと、その定義。
-fn active_stats(
-    state: &GameState,
-    player: PlayerId,
-) -> Result<(CardIdx, PokemonStats<'_>), InternalError> {
+/// # Errors
+///
+/// 手番のプレイヤーのバトルポケモンがいない：[`InternalError::NoActive`]
+pub(crate) fn declare(state: &mut GameState, attack: AttackIndex) -> Result<(), InternalError> {
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let card = state
         .zones(player)
         .active()
         .ok_or(InternalError::NoActive(player))?
         .card();
-    let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
-    let stats = state
-        .catalog()
-        .pokemon(id)
-        .ok_or(InternalError::NoPokemonStats(id))?;
-    Ok((card, stats))
+    let attacker = state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?;
+    if let Some(pokemon) = state.pokemon_ref(card) {
+        state.emit(Event::AttackUsed { pokemon, attack });
+    }
+    let resolver = EffectFrame::new(state, Effect::seq([]), Origin::Attack(card))?;
+    state.push_frame(Frame::Turn(TurnFrame::End));
+    state.push_frame(Frame::Attack(AttackFrame {
+        attacker,
+        card,
+        attack,
+        stage: AttackStage::FailCoin,
+        ctx: AttackCtx {
+            used: false,
+            next_part: 0,
+            resolver,
+        },
+    }));
+    Ok(())
 }
 
 /// 宣言したワザの手順の 1 段。
-///
-/// ワザを使うポケモンは保存せず、手番のプレイヤーのバトルポケモンから毎回導く。
-/// ポケモンの同一性（`PokemonId`、docs/design-effects.md 9.1）を入れたら、それで持つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AttackFrame {
+    /// ワザを使うポケモン。
+    attacker: PokemonId,
+    /// 宣言したときの、ワザを使うポケモンのいちばん上のカード。ワザの定義はこのカードから引く。
+    card: CardIdx,
     attack: AttackIndex,
     stage: AttackStage,
+    ctx: AttackCtx,
 }
 
-/// ワザの手順の段階（docs/design-effects.md 2.1 の `AttackStage` のうち、M1 で使うもの）。
+/// ワザの手順の中で引き継ぐもの。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct AttackCtx {
+    /// ワザを使ったことになるか。相手の効果による失敗とこんらんでは使ったことにならず、
+    /// ワザ自身の条件による失敗では使ったことになる（上級ガイド p.39）。
+    used: bool,
+    /// 次に行う部分の、[`AttackDef`] の部分の並びでの位置。
+    next_part: usize,
+    /// 段階 3〜5 の効果とダメージを解決するフレーム。変数と、ダメージを受けたポケモンを持つ。
+    resolver: EffectFrame,
+}
+
+/// ワザの手順の段階（docs/design-effects.md 2.1）。段階 1 の宣言は、選べる行動
+/// （[`attack_choices`]）と [`declare`] が受け持つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum AttackStage {
-    /// 4. ダメージ計算。相手のバトルポケモンにダメカンをのせる。
+    /// 2a. 「ワザを使うとき、コインを投げ、ウラならそのワザは失敗」の効果のコイン（上級ガイド p.4〜5）。
+    FailCoin,
+    /// 2b. こんらんのコイン（上級ガイド p.5）。
+    Confusion,
+    /// 3. ダメージを与える前に。
+    BeforeDamage,
+    /// 4. ダメージ計算。
     Damage,
+    /// 5. ダメージ以外の効果。
+    Effects,
+    /// 6. ダメージを受けたときの効果。
+    OnDamaged,
     /// 7. きぜつの確認（上級ガイド p.5、p.12）。
     KnockOut,
 }
 
-impl AttackFrame {
-    pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
-        match self.stage {
-            AttackStage::Damage => {
-                let attack = self.attack;
-                self.deal_damage(state)?;
-                state.push_frame(Frame::Attack(AttackFrame {
-                    attack,
-                    stage: AttackStage::KnockOut,
-                }));
-            }
-            AttackStage::KnockOut => knockout::check(state)?,
+impl AttackPart {
+    fn stage(self) -> AttackStage {
+        match self {
+            AttackPart::BeforeDamage => AttackStage::BeforeDamage,
+            AttackPart::Damage => AttackStage::Damage,
+            AttackPart::Effects => AttackStage::Effects,
         }
-        Ok(Progress::Running)
+    }
+}
+
+impl AttackFrame {
+    /// 今の盤面で出す判断。段階 3〜5 の効果が選択を待っているときだけ出す。
+    pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
+        match self.stage {
+            AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => {
+                self.ctx.resolver.decision(state)
+            }
+            AttackStage::FailCoin
+            | AttackStage::Confusion
+            | AttackStage::OnDamaged
+            | AttackStage::KnockOut => None,
+        }
     }
 
-    /// 相手のバトルポケモンに、ワザのダメージを与える。ダメージの表記が無いワザは何もしない。
-    fn deal_damage(self, state: &mut GameState) -> Result<(), InternalError> {
-        let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-        let (attacker_card, attacker) = active_stats(state, player)?;
-        let Some(damage) = attacker
-            .attacks
-            .get(usize::from(self.attack.0))
-            .ok_or(InternalError::NoAttack(self.attack))?
-            .damage
-        else {
-            return Ok(());
+    /// 選択を待つか、ワザの手順を終えるまで行う。
+    pub(crate) fn run(mut self, state: &mut GameState) -> Result<Progress, InternalError> {
+        loop {
+            match self.stage {
+                AttackStage::FailCoin => {
+                    self.stage = if self.fails_by_coin(state) {
+                        AttackStage::KnockOut
+                    } else {
+                        AttackStage::Confusion
+                    };
+                }
+                AttackStage::Confusion => {
+                    // こんらんのコイン（#81）を投げ終えたら、ワザを使ったことになる。
+                    self.ctx.used = true;
+                    self.enter_next_part(state)?;
+                }
+                AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => {
+                    if self.ctx.resolver.advance(state)? == Advance::Waiting {
+                        state.push_frame(Frame::Attack(self));
+                        return Ok(Progress::Running);
+                    }
+                    // 失敗しても、それまでに与えたダメージの「受けたとき」は段階 6 で照合する。
+                    if self.ctx.resolver.attack_failed() {
+                        self.stage = AttackStage::OnDamaged;
+                    } else {
+                        self.enter_next_part(state)?;
+                    }
+                    // 部分の効果でつけたエネルギーの「エネルギーをつけるたび」は、次の部分の前に行う
+                    // （上級ガイド p.54）。
+                    state.push_frame(Frame::Attack(self));
+                    trigger::queue(state, TriggerTiming::OnAttachEnergy);
+                    return Ok(Progress::Running);
+                }
+                AttackStage::OnDamaged => {
+                    // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
+                    self.stage = AttackStage::KnockOut;
+                    state.push_frame(Frame::Attack(self));
+                    trigger::queue(state, TriggerTiming::OnDamaged);
+                    return Ok(Progress::Running);
+                }
+                AttackStage::KnockOut => {
+                    if self.ctx.used {
+                        let turn = state.turn();
+                        let player = turn.ok_or(InternalError::NotInTurn)?.player();
+                        state
+                            .history_mut()
+                            .record_attack(turn, player, self.attacker, self.attack);
+                    }
+                    knockout::check(state)?;
+                    return Ok(Progress::Running);
+                }
+            }
+        }
+    }
+
+    /// 出した判断に、検証済みの `choice` で答える。
+    pub(crate) fn answer(
+        mut self,
+        state: &mut GameState,
+        choice: Choice,
+    ) -> Result<(), InternalError> {
+        match self.stage {
+            AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => {
+                self.ctx.resolver.answer_in_place(state, choice)?;
+                state.push_frame(Frame::Attack(self));
+                Ok(())
+            }
+            AttackStage::FailCoin
+            | AttackStage::Confusion
+            | AttackStage::OnDamaged
+            | AttackStage::KnockOut => Err(InternalError::UnexpectedChoice(choice)),
+        }
+    }
+
+    /// 段階 2a。受けている「ウラならワザは失敗」の効果ごとにコインを投げ、ウラが出たら失敗にする。
+    fn fails_by_coin(&self, state: &mut GameState) -> bool {
+        let Some(card) = field_pokemon(state, self.attacker).map(FieldPokemon::card) else {
+            return false;
         };
-        let (target, _) = active_stats(state, player.opponent())?;
-        // タイプ、弱点、抵抗力は、継続効果を反映した値を使う。
         let derived = compute_derived(state, Phase::Turn);
-        let attacker = derived
-            .pokemon(attacker_card)
-            .ok_or(ZoneError::NotInPlay(attacker_card))?;
-        let defender = derived
-            .pokemon(target)
-            .ok_or(ZoneError::NotInPlay(target))?;
-        let defender_values = Defender {
-            weakness: defender.weakness(),
-            resistance: defender.resistance(),
-        };
-        let counters = attack_damage(damage.base, attacker.types(), defender_values);
-        state.place_damage_counters(target, counters)?;
+        let sources = derived
+            .pokemon(card)
+            .map(|values| values.attack_coins().to_vec())
+            .unwrap_or_default();
+        for source in sources {
+            let face = state.rng_mut().flip_coin();
+            if let Some(source) = state.card_view(source.card().unwrap_or(card)) {
+                state.emit(Event::EffectCoinFlipped { source, face });
+            }
+            if face == CoinFace::Tails {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 次の部分の段階に進む。行うことの無い部分は飛ばし、部分が残っていなければ段階 6 に進む。
+    fn enter_next_part(&mut self, state: &GameState) -> Result<(), InternalError> {
+        let def = attack_def(state, self.card, self.attack)
+            .ok_or(InternalError::NoAttack(self.attack))?;
+        while let Some(&part) = def.parts().get(self.ctx.next_part) {
+            self.ctx.next_part = self.ctx.next_part.saturating_add(1);
+            if let Some(effect) = def.effect(part) {
+                self.ctx.resolver.start(effect);
+                self.stage = part.stage();
+                return Ok(());
+            }
+        }
+        self.stage = AttackStage::OnDamaged;
         Ok(())
     }
 
-    /// 盤面と食い違っていないか。手番のプレイヤーのバトルポケモンに、M1 で扱えるこのワザがある。
+    /// 盤面と食い違っていないか。宣言したカードが手番のプレイヤーのもので、そのワザの定義があり、
+    /// 効果の出どころも同じカード。ワザを使うポケモンが場にいれば、いちばん上のカードは宣言した
+    /// カードで、段階 3 より前ならバトル場にいる。効果で場を離れたあとは、場にいなくてよい。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         let Some(turn) = state.turn() else {
             return false;
         };
-        let Ok((_, stats)) = active_stats(state, turn.player()) else {
-            return false;
+        let player = turn.player();
+        let on_field = field_pokemon(state, self.attacker);
+        let attacker_matches = match self.stage {
+            AttackStage::FailCoin | AttackStage::Confusion => state
+                .zones(player)
+                .active()
+                .is_some_and(|active| active.id() == self.attacker && active.card() == self.card),
+            AttackStage::BeforeDamage
+            | AttackStage::Damage
+            | AttackStage::Effects
+            | AttackStage::OnDamaged
+            | AttackStage::KnockOut => on_field.is_none_or(|pokemon| pokemon.card() == self.card),
         };
-        stats
-            .attacks
-            .get(usize::from(self.attack.0))
-            .is_some_and(has_printed_damage_only)
+        state
+            .card(self.card)
+            .is_some_and(|card| card.owner() == player)
+            && attacker_matches
+            && attack_def(state, self.card, self.attack).is_some()
+            && self.ctx.resolver.origin() == Origin::Attack(self.card)
+            && self.ctx.resolver.pokemon() == Some(self.attacker)
+            && self.ctx.resolver.is_consistent(state)
     }
 }
 

@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
     Ability, Attack, CardCatalog, CardKind, Damage, DamageMark, Declared, DeclaredWhen, EnergyType,
     Hp, Passive, PokemonStats, PrizeCount, Resistance, RetreatCost, Stage, Trigger, TriggerWhen,
     Weakness, WeaknessModifier,
 };
+use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
@@ -158,9 +160,9 @@ impl CardCatalog for TestCatalog {
         self.pokemon_def(base).is_some() && self.name_id(from) == self.name_id(base)
     }
 
-    fn attack_effect(&self, id: CardId, attack: AttackIndex) -> Option<&Effect> {
+    fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
         self.pokemon_def(id)?
-            .effects
+            .defs
             .get(usize::from(attack.0))?
             .as_ref()
     }
@@ -182,8 +184,8 @@ pub struct TestPokemon {
     resistance: Option<Resistance>,
     retreat: RetreatCost,
     attacks: Vec<Attack>,
-    /// ワザごとの効果。並びは `attacks` と同じ。
-    effects: Vec<Option<Effect>>,
+    /// ワザごとの定義。並びは `attacks` と同じ。`None` ならダメージの表記だけから作る。
+    defs: Vec<Option<AttackDef>>,
     abilities: Vec<Ability>,
     prizes: PrizeCount,
 }
@@ -203,7 +205,7 @@ impl TestPokemon {
             resistance: None,
             retreat: RetreatCost(1),
             attacks: Vec::new(),
-            effects: Vec::new(),
+            defs: Vec::new(),
             abilities: Vec::new(),
             prizes: PrizeCount(1),
         }
@@ -292,16 +294,56 @@ impl TestPokemon {
         self.add_attack(cost, None)
     }
 
-    /// 最後に足したワザに、ダメージ以外の効果を持たせる。
+    /// 最後に足したワザに、ダメージ以外の効果（段階 5）を持たせる。
     ///
     /// # Panics
     ///
     /// まだワザを足していないとき。
     #[must_use]
     pub fn effect(mut self, effect: Effect) -> Self {
-        let last = self.effects.last_mut().expect("効果を持たせるワザが無い");
-        *last = Some(effect);
+        self.last_def().effects = Some(effect);
         self
+    }
+
+    /// 最後に足したワザに、「ダメージを与える前に」の効果（段階 3）を持たせる。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn before_damage(mut self, effect: Effect) -> Self {
+        self.last_def().before_damage = Some(effect);
+        self
+    }
+
+    /// 最後に足したワザのダメージを、表記の数ではなく `damage` にする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn damage(mut self, damage: impl IntoIterator<Item = DamageSpec>) -> Self {
+        self.last_def().damage = damage.into_iter().collect();
+        self
+    }
+
+    /// 最後に足したワザの、段階 3〜5 を行う順を変える。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn order(mut self, order: AttackOrder) -> Self {
+        self.last_def().order = order;
+        self
+    }
+
+    /// 最後に足したワザの定義。表記だけで決まらないワザ（「×」）は、何もしない定義から始める。
+    fn last_def(&mut self) -> &mut AttackDef {
+        self.defs
+            .last_mut()
+            .expect("定義を持たせるワザが無い")
+            .get_or_insert_with(AttackDef::default)
     }
 
     /// 場にいるかぎり `passives` が働く特性を、特性の並びの最後に足す。
@@ -340,7 +382,7 @@ impl TestPokemon {
             cost: cost.to_vec(),
             damage,
         });
-        self.effects.push(None);
+        self.defs.push(AttackDef::printed(damage));
         self
     }
 }
