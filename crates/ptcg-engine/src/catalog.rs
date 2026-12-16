@@ -19,8 +19,8 @@ use crate::effect::{CustomFn, CustomId};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
 pub use passive::{
-    Ability, ContinuousEffect, DamageCondition, FieldFilter, Passive, PokemonAction, Position,
-    Recipients, Stacking, Whose,
+    Ability, ContinuousEffect, DamageCondition, FieldFilter, KnockOutCondition, Passive,
+    PokemonAction, Position, Recipients, Stacking, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,

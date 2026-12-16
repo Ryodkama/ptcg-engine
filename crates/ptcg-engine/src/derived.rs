@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    ContinuousEffect, DamageCondition, EnergyType, FieldFilter, Hp, Passive, PokemonAction,
-    Position, Recipients, Resistance, RetreatCost, Stacking, TrainerKind, Weakness, Whose,
+    ContinuousEffect, DamageCondition, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive,
+    PokemonAction, Position, Recipients, Resistance, RetreatCost, Stacking, TrainerKind, Weakness,
+    Whose,
 };
 use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
 use crate::state::GameState;
@@ -104,7 +105,18 @@ pub(crate) struct PokemonDerived {
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
+    replacements: Replacements,
     energy: EnergyUnits,
+}
+
+/// 置き換える効果と、とられるサイドの枚数を変える効果（docs/design-effects.md 5 章）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Replacements {
+    survive_attack: Vec<(bool, DamageCondition)>,
+    to_hand: Vec<KnockOutCondition>,
+    prizes: Vec<(i8, KnockOutCondition)>,
+    no_prizes: Vec<KnockOutCondition>,
+    retreat_energy_to_hand: bool,
 }
 
 impl PokemonDerived {
@@ -200,6 +212,55 @@ impl PokemonDerived {
     /// 付いているエネルギー。
     pub(crate) fn energy(&self) -> &EnergyUnits {
         &self.energy
+    }
+
+    /// `user` のワザのダメージで `owner` のこのポケモンがきぜつするとき、きぜつせずに残るか。
+    /// `full_hp` は、ダメカンをのせる前に HP がまんたんだったか。
+    pub(crate) fn survives_attack(&self, user: PlayerId, owner: PlayerId, full_hp: bool) -> bool {
+        self.replacements
+            .survive_attack
+            .iter()
+            .any(|&(needs_full, when)| (full_hp || !needs_full) && when.holds(user, owner))
+    }
+
+    /// `owner` のこのポケモンがきぜつしたとき、トラッシュせず手札にもどすか。`attacker` は
+    /// [`KnockOutCondition::holds`] と同じ。
+    pub(crate) fn knocked_out_to_hand(&self, attacker: Option<PlayerId>, owner: PlayerId) -> bool {
+        self.replacements
+            .to_hand
+            .iter()
+            .any(|when| when.holds(attacker, owner))
+    }
+
+    /// `owner` のこのポケモンがきぜつしたとき、相手がとるサイドの枚数。`printed` はカードの枚数。
+    /// 「とれない」は増減より優先し、増減は合計して 0 枚より少なくはしない（ガイドに記述なし）。
+    pub(crate) fn prizes_taken(
+        &self,
+        printed: u8,
+        attacker: Option<PlayerId>,
+        owner: PlayerId,
+    ) -> u8 {
+        let replacements = &self.replacements;
+        if replacements
+            .no_prizes
+            .iter()
+            .any(|when| when.holds(attacker, owner))
+        {
+            return 0;
+        }
+        let change: i32 = replacements
+            .prizes
+            .iter()
+            .filter(|(_, when)| when.holds(attacker, owner))
+            .map(|&(amount, _)| i32::from(amount))
+            .sum();
+        let count = i32::from(printed).saturating_add(change);
+        u8::try_from(count.max(0)).unwrap_or(u8::MAX)
+    }
+
+    /// にげるためのエネルギーを、トラッシュせず手札にもどすか。
+    pub(crate) fn retreat_energy_to_hand(&self) -> bool {
+        self.replacements.retreat_energy_to_hand
     }
 }
 
@@ -564,6 +625,7 @@ struct Accumulated {
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
+    replacements: Replacements,
 }
 
 impl Accumulated {
@@ -615,6 +677,17 @@ impl Accumulated {
             }
             // プレイヤーにかかる効果で、ポケモンは受けない。
             ContinuousEffect::CannotPlay(_) => {}
+            ContinuousEffect::SurviveAttack { full_hp, when } => {
+                self.replacements.survive_attack.push((full_hp, when));
+            }
+            ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
+            ContinuousEffect::PrizesTaken { amount, when } => {
+                self.replacements.prizes.push((amount, when));
+            }
+            ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
+            ContinuousEffect::RetreatEnergyToHand => {
+                self.replacements.retreat_energy_to_hand = true;
+            }
         }
         None
     }
@@ -665,6 +738,7 @@ impl Accumulated {
             attack_coins: self.attack_coins,
             no_attack_damage: self.no_attack_damage,
             no_attack_effects: self.no_attack_effects,
+            replacements: self.replacements,
             energy: attached_energy(state, pokemon),
         }
     }

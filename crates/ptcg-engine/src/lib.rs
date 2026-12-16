@@ -31,10 +31,10 @@ pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect, Damage,
-    DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyType, FieldFilter, Hp, Passive,
-    PokemonAction, PokemonStats, Position, PrizeCount, Provides, Recipients, Resistance,
-    RetreatCost, Stacking, Stage, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Weakness, WeaknessModifier, Whose,
+    DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyType, FieldFilter, Hp,
+    KnockOutCondition, Passive, PokemonAction, PokemonStats, Position, PrizeCount, Provides,
+    Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};

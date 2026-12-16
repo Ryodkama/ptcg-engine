@@ -19,7 +19,7 @@ use crate::play;
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::trigger::{self, TriggerTiming};
-use crate::zones::{FieldPokemon, Location, Zone};
+use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
 use super::{OncePerTurn, TurnFrame, TurnInfo};
 
@@ -236,6 +236,16 @@ pub(super) fn retreat_energy_choices(
         .collect()
 }
 
+/// にげるためのエネルギーを置く領域。置き換える効果を受けていれば手札（docs/design-effects.md 5 章）。
+fn retreat_energy_pile(state: &GameState, player: PlayerId) -> Pile {
+    let to_hand = state.zones(player).active().is_some_and(|active| {
+        compute_derived(state, Phase::Turn)
+            .pokemon(active.card())
+            .is_some_and(PokemonDerived::retreat_energy_to_hand)
+    });
+    if to_hand { Pile::Hand } else { Pile::Discard }
+}
+
 pub(super) fn answer_retreat_energy(
     state: &mut GameState,
     discarded: u8,
@@ -250,7 +260,8 @@ pub(super) fn answer_retreat_energy(
         .and_then(|instance| state.catalog().kind(instance.id()))
         .and_then(CardKind::energy)
         .map_or(1, |(_, units)| units);
-    state.discard_energy(energy)?;
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    state.detach_energy(energy, retreat_energy_pile(state, player))?;
     let smallest = if discarded == 0 {
         units
     } else {
