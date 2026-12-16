@@ -6,6 +6,7 @@
 //! 乱数は、複製と保存に含めるために状態が持つ。カードの定義は `Arc` で共有して持ち、保存しない。
 //! ルール（いつ、何を動かせるか）は持たない。
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -443,6 +444,24 @@ impl GameState {
         to: Location,
     ) -> Result<(), ZoneError> {
         self.move_card_facing(card, from, to, Facing::Up, DeckEnd::Top)
+    }
+
+    /// `card` を `from` から `to` へ、全員に見せたまま動かす（「相手に見せて、手札に加える」）。
+    /// 動かしたあとも、全員がそのカードを知っている。山札へは `end` に置く。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::move_card`] と同じ。山札の中で置き直すのは [`ZoneError::SameLocation`]。
+    pub(crate) fn move_card_revealed(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        end: DeckEnd,
+    ) -> Result<(), ZoneError> {
+        self.move_card_facing(card, from, to, Facing::Revealed, end)
     }
 
     /// `card` を `from` から、持ち主の山札の `end` へ動かす。`from` が持ち主の山札なら、山札の中で
@@ -1060,20 +1079,34 @@ impl GameState {
         })
     }
 
-    /// `cards` のうち `keep` を満たすカードを、同じカード ID ごとに `CardIdx` の最も小さい 1 枚に
-    /// まとめる。並びは `cards` の順（docs/design-decisions.md 5 章）。
+    /// `cards` のうち `keep` を満たすカードを、同じカード ID ごとに 1 枚にまとめる。並びは `cards` の順
+    /// （docs/design-decisions.md 5 章）。
+    ///
+    /// 残すのは、知っているプレイヤーの最も多い 1 枚で、その中で `CardIdx` の最も小さいもの。
+    /// 相手が知っている 1 枚を先に動かせば、どれを選んでも相手の観測が同じになる（7.1）。
     pub(crate) fn distinct_cards(
         &self,
         cards: &[CardIdx],
         keep: impl Fn(CardKind) -> bool,
     ) -> Vec<CardIdx> {
-        let mut smallest: BTreeMap<CardId, CardIdx> = BTreeMap::new();
+        let rank = |card: CardIdx| {
+            let knowers = self.card(card).map_or(0, |instance| {
+                PlayerId::ALL
+                    .into_iter()
+                    .filter(|&player| instance.is_known_by(player))
+                    .count()
+            });
+            (Reverse(knowers), card)
+        };
+        let mut kept: BTreeMap<CardId, CardIdx> = BTreeMap::new();
         for &card in cards {
             if let Some(instance) = self.card(card)
                 && self.catalog.kind(instance.id()).is_some_and(&keep)
             {
-                let entry = smallest.entry(instance.id()).or_insert(card);
-                *entry = (*entry).min(card);
+                let entry = kept.entry(instance.id()).or_insert(card);
+                if rank(card) < rank(*entry) {
+                    *entry = card;
+                }
             }
         }
         cards
@@ -1081,7 +1114,7 @@ impl GameState {
             .copied()
             .filter(|&card| {
                 self.card(card)
-                    .and_then(|instance| smallest.get(&instance.id()))
+                    .and_then(|instance| kept.get(&instance.id()))
                     .is_some_and(|&kept| kept == card)
             })
             .collect()
@@ -1162,6 +1195,10 @@ impl GameState {
     /// 移動先でカードが見える側は、そのカードを知る。移動が見えない側（`blind`）は、
     /// 動いたカードと、非公開の移動元に残ったカードの知識を失う。位置を記録しないので、
     /// どれが動いたかを区別できず、残すと知識の差から何が動いたか分かってしまうため。
+    ///
+    /// 非公開の領域の知識は、同じカード ID の何枚を知っているかとして扱う。移動が見える側も、
+    /// 知らない 1 枚が動いたなら、移動元に残った同じカードの知識を 1 枚ぶん失う。
+    /// 同じカードのどれが動いても、残りの知識が同じになるようにするため。
     fn update_knowledge(
         &mut self,
         card: CardIdx,
@@ -1171,6 +1208,11 @@ impl GameState {
         blind: &[PlayerId],
     ) {
         let Self { cards, players, .. } = self;
+        let Some(moved) = cards.get(card.as_usize()) else {
+            return;
+        };
+        let id = moved.id();
+        let knew = PlayerId::ALL.map(|viewer| moved.is_known_by(viewer));
         for viewer in PlayerId::ALL {
             if sees_destination(to, facing, viewer)
                 && let Some(instance) = cards.get_mut(card.as_usize())
@@ -1207,6 +1249,24 @@ impl GameState {
                 if let Some(instance) = cards.get_mut(other.as_usize()) {
                     instance.set_known(viewer, false);
                 }
+            }
+        }
+        for (viewer, knew) in PlayerId::ALL.into_iter().zip(knew) {
+            if knew || blind.contains(&viewer) {
+                continue;
+            }
+            // どれを消しても知っている枚数は同じなので、添字の最も大きい 1 枚に決める。
+            let forgotten = remaining
+                .iter()
+                .copied()
+                .filter(|&other| {
+                    cards
+                        .get(other.as_usize())
+                        .is_some_and(|instance| instance.id() == id && instance.is_known_by(viewer))
+                })
+                .max();
+            if let Some(instance) = forgotten.and_then(|other| cards.get_mut(other.as_usize())) {
+                instance.set_known(viewer, false);
             }
         }
     }
@@ -1702,16 +1762,29 @@ fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
         )
         | (Zone::Hand, Facing::Up) => to.player == viewer,
         (Zone::Deck | Zone::Prizes, Facing::Up | Facing::Down) => false,
+        (
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Hand
+            | Zone::Deck
+            | Zone::Prizes
+            | Zone::Stadium
+            | Zone::Playing,
+            Facing::Revealed,
+        ) => true,
     }
 }
 
-/// 場に置くときの向き。
+/// 置くときの向き。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Facing {
     /// 表向き。公開の領域なら両者が見る。
     Up,
     /// 裏向き。置いた領域の持ち主だけが見る。
     Down,
+    /// 全員に見せて置く。非公開の領域へも、両者が見る。
+    Revealed,
 }
 
 /// 領域の操作の失敗。
@@ -2411,6 +2484,96 @@ mod tests {
             state.reveal(CardIdx(999), p1),
             Err(ZoneError::UnknownCard(CardIdx(999)))
         );
+    }
+
+    /// 相手の手札にある同じカード 2 枚のうち、`known` を相手が知っている状態で、`moved` を
+    /// トラッシュしたあとの、相手から見た手札。
+    fn opponent_view_after_discarding(known: &[usize], moved: usize) -> crate::observe::HiddenZone {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        let hand: Vec<CardIdx> = (0..2)
+            .map(|_| state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap())
+            .collect();
+        assert_eq!(
+            state.card(hand[0]).unwrap().id(),
+            state.card(hand[1]).unwrap().id()
+        );
+        for &i in known {
+            state.reveal(hand[i], p1).unwrap();
+        }
+        state
+            .move_card(hand[moved], loc(p0, Zone::Hand), loc(p0, Zone::Discard))
+            .unwrap();
+        state.observe(p1).player(p0).hand().clone()
+    }
+
+    #[test]
+    fn which_copy_leaves_the_hand_does_not_change_what_the_opponent_knows() {
+        // docs/design-decisions.md 7.1：非公開の領域の知識は、同じカードの枚数として扱う。
+        // 1 枚だけ知っていて 1 枚出たなら、残りの 1 枚が同じカードかは分からない。
+        for known in [0, 1] {
+            for moved in [0, 1] {
+                let view = opponent_view_after_discarding(&[known], moved);
+                assert_eq!(view.count(), 1);
+                assert_eq!(view.known(), [], "知っていた {known}、出した {moved}");
+            }
+        }
+        // 2 枚とも知っていれば、どちらが出ても残りの 1 枚を知っている。
+        let ids = [0, 1].map(|moved| {
+            let view = opponent_view_after_discarding(&[0, 1], moved);
+            view.known()
+                .iter()
+                .map(|card| card.id())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(ids[0], [CardId(1)]);
+        assert_eq!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn the_copy_the_opponent_knows_represents_the_same_cards() {
+        // docs/design-decisions.md 5 章：同じカードの選択肢には、相手が知っている 1 枚を使う。
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        let hand: Vec<CardIdx> = (0..2)
+            .map(|_| state.move_deck_top(p0, loc(p0, Zone::Hand)).unwrap())
+            .collect();
+        let smallest = *hand.iter().min().unwrap();
+        let largest = *hand.iter().max().unwrap();
+        assert_eq!(state.distinct_cards(&hand, |_| true), [smallest]);
+        state.reveal(largest, PlayerId::P1).unwrap();
+        assert_eq!(state.distinct_cards(&hand, |_| true), [largest]);
+    }
+
+    #[test]
+    fn a_revealed_move_into_a_hidden_zone_keeps_everyones_knowledge() {
+        // 「相手に見せて、手札に加える」。見せずに加えると、相手は知らない。
+        let p0 = PlayerId::P0;
+        let p1 = PlayerId::P1;
+        for revealed in [true, false] {
+            let mut state = sample_state();
+            state.take_events();
+            let card = state.zones(p0).deck()[0];
+            let (from, to) = (loc(p0, Zone::Deck), loc(p0, Zone::Hand));
+            if revealed {
+                state
+                    .move_card_revealed(card, from, to, DeckEnd::Top)
+                    .unwrap();
+            } else {
+                state.move_card(card, from, to).unwrap();
+            }
+            let expected = if revealed { vec![p0, p1] } else { vec![p0] };
+            assert_eq!(knowers(&state, card), expected);
+            assert_eq!(state.check_invariants(), Ok(()));
+            let events = state.take_events().view(p1);
+            let shown = Event::CardMoved {
+                card: state.card_view(card).unwrap(),
+                from,
+                to,
+            };
+            assert_eq!(events == [shown], revealed);
+        }
     }
 
     #[test]

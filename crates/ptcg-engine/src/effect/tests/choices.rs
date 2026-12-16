@@ -127,6 +127,53 @@ fn the_searcher_sees_the_deck_and_the_opponent_does_not() {
     assert!(!card.is_known_by(OPPONENT));
 }
 
+/// 「相手に見せて、手札に加える」：見せて手札に加えたカードは、相手も手札にあると知っている。
+/// 移す出来事も、相手にカードを伏せずに出す（docs/design-decisions.md 7.1）。
+#[test]
+fn a_card_revealed_and_added_to_the_hand_stays_known_to_the_opponent() {
+    let search = |revealed| {
+        let search = if revealed {
+            Effect::search_deck_revealed
+        } else {
+            Effect::search_deck
+        };
+        search(
+            CardFilter::BasicEnergy,
+            Selection::Exactly(Expr::Const(1)),
+            Destination::Hand,
+            V0,
+        )
+    };
+    for revealed in [true, false] {
+        let mut game = resolving(
+            Side::new().active(MON).deck([OTHER, FIRE_ENERGY]),
+            search(revealed),
+        );
+        let energy = card_in(&game, YOU, Zone::Deck, FIRE_ENERGY);
+        game.choose(energy);
+        assert_resolved(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Hand), [FIRE_ENERGY]);
+        let card = game.state().card(energy).unwrap();
+        assert!(card.is_known_by(YOU));
+        assert_eq!(card.is_known_by(OPPONENT), revealed);
+        let known = game
+            .state()
+            .observe(OPPONENT)
+            .player(YOU)
+            .hand()
+            .known()
+            .to_vec();
+        assert_eq!(known.len(), usize::from(revealed));
+        let seen = game
+            .state_mut()
+            .take_events()
+            .view(OPPONENT)
+            .into_iter()
+            .any(|event| matches!(event, Event::CardMoved { card, .. } if card.idx() == energy));
+        assert_eq!(seen, revealed);
+    }
+}
+
 /// 上級ガイド p.31：ベンチに空きが無いとき、ベンチに出すワザは山札を見ずに終える。
 #[test]
 fn benching_from_the_deck_with_a_full_bench_does_not_look() {
