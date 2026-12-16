@@ -140,6 +140,11 @@ impl EffectFrame {
         self.tasks.push(Task::Run(effect));
     }
 
+    /// 効果の出どころ。
+    pub(crate) fn origin(&self) -> Origin {
+        self.origin
+    }
+
     /// 「このワザは失敗」を行ったか。
     pub(crate) fn attack_failed(&self) -> bool {
         self.attack_failed

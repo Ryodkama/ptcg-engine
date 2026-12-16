@@ -507,3 +507,88 @@ fn a_choice_after_lethal_damage_waits_until_the_knock_out_check() {
     assert_eq!(decision.kind(), DecisionKind::TakePrize { count: 1 });
     assert!(restored.zones(OPPONENT).discard().contains(&defender));
 }
+
+#[test]
+fn a_saved_attack_frame_must_match_the_attacker_and_the_effect_source() {
+    // 保存した状態のフレームは、盤面と食い違っていれば受け付けない（docs/design-decisions.md 2.12）。
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, fire().attack(&[], 30))
+        .add_pokemon(TARGET, plain(100))
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(Side::new().active(USER).bench(USER))
+        .opponent(Side::new().active(TARGET))
+        .build();
+    game.decision();
+    let active = game.active(YOU).card();
+    let benched = game.bench(YOU, 0).card();
+    let check = |game: &mut Game, frame: AttackFrame| {
+        let mut state = game.state().clone();
+        state.push_frame(Frame::Attack(frame));
+        state.check_invariants()
+    };
+    let frame = attack_frame(game.state(), active, 0);
+    assert_eq!(check(&mut game, frame.clone()), Ok(()));
+    let other_card = AttackFrame {
+        card: benched,
+        ..frame.clone()
+    };
+    let other_source = AttackFrame {
+        ctx: attack_frame(game.state(), benched, 0).ctx,
+        ..frame
+    };
+    for frame in [other_card, other_source] {
+        assert_eq!(
+            check(&mut game, frame),
+            Err(vec![InvariantViolation::InconsistentFrame])
+        );
+    }
+}
+
+#[test]
+fn damage_after_an_effect_with_then_needs_the_effect_to_happen() {
+    // 上級ガイド p.61：「入れ替える。その後、新しく出てきたポケモンに 20 ダメージ。」は、入れ替えられた
+    // ときだけダメージを与える。ベンチが空のときと、選んだポケモンがワザの効果を受けないときは与えない。
+    let then_damage = Effect::gust_opponent(V0).and_then(Effect::Damage(DamageSpec::new(
+        opponent_active(),
+        Expr::Const(20),
+    )));
+    let user = || {
+        fire()
+            .attack_without_damage(&[])
+            .effect(then_damage.clone())
+    };
+    // 入れ替えられる。
+    let mut game = game_with(user(), plain(100));
+    game.use_attack(0);
+    let benched = game.bench(OPPONENT, 0).card();
+    game.choose(benched);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).card(), benched);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(4));
+    // 選んだポケモンがワザの効果を受けない。
+    let mut game = game_with(user(), plain(100));
+    let benched = game.bench(OPPONENT, 0).card();
+    give(
+        &mut game,
+        benched,
+        ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon),
+    );
+    game.use_attack(0);
+    game.choose(benched);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(0));
+    // ベンチが空。
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user())
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(Side::new().active(USER).deck([FILL]).prizes([FILL]))
+        .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]))
+        .build();
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}

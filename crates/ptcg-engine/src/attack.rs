@@ -359,15 +359,31 @@ impl AttackFrame {
     }
 
     /// 盤面と食い違っていないか。宣言したカードが手番のプレイヤーのもので、そのワザの定義があり、
-    /// 解決中の効果も食い違っていない。
+    /// 効果の出どころも同じカード。ワザを使うポケモンが場にいれば、いちばん上のカードは宣言した
+    /// カードで、段階 3 より前ならバトル場にいる。効果で場を離れたあとは、場にいなくてよい。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         let Some(turn) = state.turn() else {
             return false;
         };
+        let player = turn.player();
+        let on_field = field_pokemon(state, self.attacker);
+        let attacker_matches = match self.stage {
+            AttackStage::FailCoin | AttackStage::Confusion => state
+                .zones(player)
+                .active()
+                .is_some_and(|active| active.id() == self.attacker && active.card() == self.card),
+            AttackStage::BeforeDamage
+            | AttackStage::Damage
+            | AttackStage::Effects
+            | AttackStage::OnDamaged
+            | AttackStage::KnockOut => on_field.is_none_or(|pokemon| pokemon.card() == self.card),
+        };
         state
             .card(self.card)
-            .is_some_and(|card| card.owner() == turn.player())
+            .is_some_and(|card| card.owner() == player)
+            && attacker_matches
             && attack_def(state, self.card, self.attack).is_some()
+            && self.ctx.resolver.origin() == Origin::Attack(self.card)
             && self.ctx.resolver.is_consistent(state)
     }
 }
