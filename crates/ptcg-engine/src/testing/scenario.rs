@@ -335,6 +335,7 @@ impl PokemonSpec {
 
     /// 受けている特殊状態。並びの順に受ける。前の番に受けたことにするので、マヒは
     /// [`Scenario::turn`] の番が持ち主の番なら、その番のあとのポケモンチェックで回復する。
+    /// 前の番が無い 1 番目の番では、その番に受けたことにする。
     /// 特殊状態になるのはバトルポケモンだけなので、ベンチでは受けない。
     pub fn condition(mut self, condition: SpecialCondition) -> Self {
         self.conditions.push(condition);

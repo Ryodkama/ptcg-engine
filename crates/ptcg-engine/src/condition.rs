@@ -12,7 +12,7 @@ use crate::catalog::{CounterCondition, PokemonAction};
 use crate::event::{Event, PokemonRef};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
-use crate::zones::Zone;
+use crate::zones::{FieldPokemon, Zone};
 
 /// 特殊状態の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -238,6 +238,16 @@ impl GameState {
             return;
         };
         let cleared = std::mem::take(target.conditions_mut());
+        self.emit_recovered(pokemon, card, cleared);
+    }
+
+    /// 領域から取り除いた `pokemon` の特殊状態をすべて回復させる。ベンチにもどすときに呼ぶ。
+    pub(crate) fn recover_all(&mut self, pokemon: &mut FieldPokemon) {
+        let cleared = std::mem::take(pokemon.conditions_mut());
+        self.emit_recovered(pokemon.id(), pokemon.card(), cleared);
+    }
+
+    fn emit_recovered(&mut self, pokemon: PokemonId, card: CardIdx, cleared: SpecialConditions) {
         if let Some(card) = self.card_view(card) {
             for condition in cleared.iter() {
                 self.emit(Event::ConditionRecovered {

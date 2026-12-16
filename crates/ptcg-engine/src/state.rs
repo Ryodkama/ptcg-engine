@@ -555,10 +555,14 @@ impl GameState {
             });
         };
         match removed {
-            Removed::Pokemon(pokemon) => {
+            Removed::Pokemon(mut pokemon) => {
                 // ベンチにもどるか場を離れると、受けていた効果を解除する。場を離れたポケモンの
                 // 番号はもう使わない（上級ガイド p.8、24、docs/design-effects.md 9.3）。
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
+                if returns_to_bench {
+                    // 領域から取り除いたあとなので、特殊状態はここで回復させる。
+                    self.recover_all(&mut pokemon);
+                }
                 if returns_to_bench || !is_field(to.zone) {
                     self.clear_effects(pokemon.id(), pokemon.card());
                 }

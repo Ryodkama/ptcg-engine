@@ -309,3 +309,34 @@ fn a_new_poison_overwrites_the_number_of_counters() {
     game.decision();
     assert_eq!(game.active(OPPONENT).damage_counters(), DamageCounters(1));
 }
+
+/// ポケモンチェックで働いた効果がかけた「この番」の効果は、次の番へ持ち越さない。
+#[test]
+fn this_turn_effects_applied_during_the_checkup_expire_before_the_next_turn() {
+    let catalog = TestCatalog::new()
+        .add_pokemon(
+            MON,
+            basic(100).trigger(
+                TriggerWhen::Checkup,
+                Effect::Listen {
+                    target: Target::This,
+                    trigger: Box::new(crate::catalog::Trigger {
+                        when: TriggerWhen::Damaged,
+                        effect: Effect::seq([]),
+                    }),
+                    duration: crate::applied::Duration::ThisTurn,
+                },
+            ),
+        )
+        .add_pokemon(FILL, basic(100).stage(Stage::Stage1))
+        .build();
+    let side = |active| Side::new().active(active).deck([FILL; 2]).prizes([FILL]);
+    let mut game = Scenario::new(catalog)
+        .you(side(MON))
+        .opponent(side(FILL))
+        .build();
+    game.end_turn();
+    game.done();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert!(game.state().check_invariants().is_ok());
+}

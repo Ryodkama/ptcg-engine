@@ -252,6 +252,8 @@ impl TurnFrame {
                 state.push_frame(Frame::Checkup(CheckupFrame::new()));
             }
             TurnFrame::Ended => {
+                // ポケモンチェックで働いた効果がかけた「この番」の効果も、次の番へ持ち越さない。
+                state.effects_mut().end_turn(turn.number_nonzero());
                 let next = turn.next().ok_or(InternalError::TurnOverflow)?;
                 state.emit(Event::TurnEnded {
                     player: turn.player(),

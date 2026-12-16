@@ -271,3 +271,23 @@ fn conditions_on_the_bench_violate_the_invariants() {
             .contains(&crate::state::InvariantViolation::ConditionOnBench { pokemon: benched })
     );
 }
+
+/// 効果でバトル場からベンチへ直接動かしても、特殊状態は回復する。
+#[test]
+fn moving_the_active_to_the_bench_recovers_from_all_conditions() {
+    use crate::zones::{Location, Zone};
+    let mut game = scenario(
+        Side::new().active(pokemon(MON).condition(Asleep)),
+        Side::new().active(MON),
+    )
+    .build();
+    let active = game.active(YOU).card();
+    game.state_mut()
+        .move_card(
+            active,
+            Location::new(YOU, Zone::Active),
+            Location::new(YOU, Zone::Bench),
+        )
+        .unwrap();
+    assert!(game.bench(YOU, 0).conditions().is_empty());
+}
