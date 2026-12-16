@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::catalog::{CardCatalog, EnergyType, Stage};
+use crate::catalog::{CardCatalog, EnergyType, Provides, Stage};
 use crate::damage::DamageCounters;
 use crate::decision::{AbortReason, ChoiceError, DecisionKind, Outcome, StepResult};
-use crate::derived::{Cost, EnergyUnit, EnergyUnits, Provides};
+use crate::derived::{Cost, EnergyUnit, EnergyUnits};
 use crate::ids::{CardId, CardIdx};
 use crate::state::InvariantViolation;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};

@@ -51,6 +51,10 @@ pub struct PokemonId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AttackIndex(pub u8);
 
+/// 場のポケモンの特性の並び順（0 から）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AbilityIndex(pub u8);
+
 /// プレイヤー。対戦は 2 人で行う。
 ///
 /// 先攻・後攻とは別のもので、対戦の始めに決まり、対戦の間は変わらない。

@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::effect::CustomId;
-use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
+use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
 use crate::state::ZoneError;
 
 /// `step` の結果。
@@ -265,6 +265,13 @@ pub enum DecisionKind {
         /// とる枚数。
         count: u8,
     },
+    /// トレーナーズか特性を使うためにトラッシュするカードを、1 枚ずつ選ぶ。
+    UseCost {
+        /// 使うトレーナーズか、特性を持つポケモンのカード。
+        source: CardIdx,
+        /// トラッシュする枚数。
+        count: u8,
+    },
     /// 効果の中の判断。
     EffectChoice {
         /// 効果の出どころのカード（ワザを使うポケモン、使ったトレーナーズなど）。
@@ -332,6 +339,25 @@ pub enum Choice {
         energy: CardIdx,
         /// つける先のポケモン。
         to: CardIdx,
+    },
+    /// 手札のグッズかサポートを使うか、スタジアムを出す。
+    Play {
+        /// 使うカード。
+        card: CardIdx,
+    },
+    /// 手札のポケモンのどうぐをつける。
+    AttachTool {
+        /// つけるどうぐ。
+        tool: CardIdx,
+        /// つける先のポケモン。
+        to: CardIdx,
+    },
+    /// 場のポケモンの起動の特性を使う。
+    UseAbility {
+        /// 特性を持つポケモン。
+        pokemon: CardIdx,
+        /// 特性の並び順。
+        ability: AbilityIndex,
     },
     /// にげる。このあとトラッシュするエネルギーと、新しいバトルポケモンの判断が続く。
     Retreat,
@@ -490,6 +516,10 @@ pub enum InternalError {
     NoAttack(AttackIndex),
     /// カードの定義に、効果の木が指すカード固有の処理が無かった。
     NoCustomEffect(CustomId),
+    /// カードの定義に、使うトレーナーズの効果が無かった。
+    NoTrainerEffect(CardId),
+    /// 特性を使うポケモンに、この並び順の起動の特性が無かった。
+    NoAbility(AbilityIndex),
 }
 
 impl From<ZoneError> for InternalError {

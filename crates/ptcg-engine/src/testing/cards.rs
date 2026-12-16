@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::catalog::{
-    Ability, Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, Passive,
-    PokemonStats, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, Damage, DamageMark,
+    EnergyType, Hp, Passive, PokemonStats, PrizeCount, Provides, Resistance, RetreatCost, Stage,
+    TrainerKind, UseEffect, Weakness, WeaknessModifier,
 };
 use crate::effect::{CustomFn, CustomId, Effect};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
@@ -17,14 +18,25 @@ use crate::ids::{AttackIndex, CardId, DefId, NameId};
 pub struct TestCatalog {
     cards: BTreeMap<CardId, TestCard>,
     customs: BTreeMap<CustomId, CustomFn>,
+    /// つける先を限ったどうぐと特殊エネルギーの、つけられるポケモン。
+    attachable: BTreeMap<CardId, Vec<CardId>>,
 }
 
 #[derive(Debug)]
 enum TestCard {
     Pokemon(TestPokemon),
     Energy(EnergyType),
-    /// どうぐかスタジアム。場にあるかぎり働く効果だけを持つ。
-    Trainer(Vec<Passive>),
+    SpecialEnergy {
+        provides: Provides,
+        units: u8,
+    },
+    Trainer {
+        kind: TrainerKind,
+        /// どうぐとスタジアムが、場にあるかぎり働く効果。
+        passives: Vec<Passive>,
+        /// グッズとサポートを使うときの定義。
+        usage: Option<UseEffect>,
+    },
 }
 
 impl TestCatalog {
@@ -68,17 +80,88 @@ impl TestCatalog {
         self
     }
 
-    /// `id` に、場にあるかぎり `passives` が働くどうぐかスタジアムを登録する。
-    ///
-    /// カードの種類（[`CardKind`]）はトレーナーズを使う Issue（#84）で足すので、まだ山札や場には置けない。
-    /// 継続効果の出どころとして、派生値のテストだけが使う。
+    /// `id` に、`provides` として `units` 個ぶん働く特殊エネルギーを登録する。
     ///
     /// # Panics
     ///
     /// `id` をもう登録しているとき。
     #[must_use]
-    pub fn add_trainer(self, id: CardId, passives: impl IntoIterator<Item = Passive>) -> Self {
-        self.register(id, TestCard::Trainer(passives.into_iter().collect()))
+    pub fn add_special_energy(self, id: CardId, provides: Provides, units: u8) -> Self {
+        self.register(id, TestCard::SpecialEnergy { provides, units })
+    }
+
+    /// `id` に、使うと `usage` を行うグッズを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_item(self, id: CardId, usage: UseEffect) -> Self {
+        self.add_usable(id, TrainerKind::Item, usage)
+    }
+
+    /// `id` に、使うと `usage` を行うサポートを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_supporter(self, id: CardId, usage: UseEffect) -> Self {
+        self.add_usable(id, TrainerKind::Supporter, usage)
+    }
+
+    /// `id` に、場にあるかぎり `passives` が働くポケモンのどうぐを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_tool(self, id: CardId, passives: impl IntoIterator<Item = Passive>) -> Self {
+        self.add_lasting(id, TrainerKind::Tool, passives)
+    }
+
+    /// `id` に、場にあるかぎり `passives` が働くスタジアムを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_stadium(self, id: CardId, passives: impl IntoIterator<Item = Passive>) -> Self {
+        self.add_lasting(id, TrainerKind::Stadium, passives)
+    }
+
+    /// どうぐか特殊エネルギー `card` を、`pokemon` のポケモンにだけつけられるようにする。
+    #[must_use]
+    pub fn attach_only_to(
+        mut self,
+        card: CardId,
+        pokemon: impl IntoIterator<Item = CardId>,
+    ) -> Self {
+        self.attachable.insert(card, pokemon.into_iter().collect());
+        self
+    }
+
+    fn add_usable(self, id: CardId, kind: TrainerKind, usage: UseEffect) -> Self {
+        let card = TestCard::Trainer {
+            kind,
+            passives: Vec::new(),
+            usage: Some(usage),
+        };
+        self.register(id, card)
+    }
+
+    fn add_lasting(
+        self,
+        id: CardId,
+        kind: TrainerKind,
+        passives: impl IntoIterator<Item = Passive>,
+    ) -> Self {
+        let card = TestCard::Trainer {
+            kind,
+            passives: passives.into_iter().collect(),
+            usage: None,
+        };
+        self.register(id, card)
     }
 
     fn register(mut self, id: CardId, card: TestCard) -> Self {
@@ -98,7 +181,7 @@ impl TestCatalog {
     fn pokemon_def(&self, id: CardId) -> Option<&TestPokemon> {
         match self.cards.get(&id)? {
             TestCard::Pokemon(pokemon) => Some(pokemon),
-            TestCard::Energy(_) | TestCard::Trainer(_) => None,
+            TestCard::Energy(_) | TestCard::SpecialEnergy { .. } | TestCard::Trainer { .. } => None,
         }
     }
 }
@@ -111,7 +194,10 @@ impl CardCatalog for TestCatalog {
                 retreat: pokemon.retreat,
             },
             &TestCard::Energy(energy_type) => CardKind::BasicEnergy { energy_type },
-            TestCard::Trainer(_) => return None,
+            &TestCard::SpecialEnergy { provides, units } => {
+                CardKind::SpecialEnergy { provides, units }
+            }
+            &TestCard::Trainer { kind, .. } => CardKind::Trainer(kind),
         })
     }
 
@@ -145,9 +231,23 @@ impl CardCatalog for TestCatalog {
 
     fn trainer_passives(&self, id: CardId) -> &[Passive] {
         match self.cards.get(&id) {
-            Some(TestCard::Trainer(passives)) => passives,
-            Some(TestCard::Pokemon(_) | TestCard::Energy(_)) | None => &[],
+            Some(TestCard::Trainer { passives, .. }) => passives,
+            Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. })
+            | None => &[],
         }
+    }
+
+    fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
+        match self.cards.get(&id)? {
+            TestCard::Trainer { usage, .. } => usage.as_ref(),
+            TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. } => None,
+        }
+    }
+
+    fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+        self.attachable
+            .get(&card)
+            .is_none_or(|allowed| allowed.contains(&pokemon))
     }
 
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
@@ -303,11 +403,26 @@ impl TestPokemon {
         self
     }
 
-    /// 場にいるかぎり `passives` が働く特性を、特性の並びの最後に足す。
+    /// 場にいるかぎり `passives` が働く特性を、特性の並びの最後に足す。名前は「特性」と並び順。
     #[must_use]
     pub fn ability(mut self, passives: impl IntoIterator<Item = Passive>) -> Self {
+        let name = format!("特性{}", self.abilities.len());
         self.abilities.push(Ability {
+            name,
             passives: passives.into_iter().collect(),
+            activated: None,
+        });
+        self
+    }
+
+    /// 名前が `name` で、番の中の行動として `usage` を `limit` の回数まで使える特性を、
+    /// 特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_ability(mut self, name: &str, limit: AbilityLimit, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            passives: Vec::new(),
+            activated: Some(Activated { limit, usage }),
         });
         self
     }

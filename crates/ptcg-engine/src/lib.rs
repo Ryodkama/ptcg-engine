@@ -14,6 +14,7 @@ mod history;
 mod ids;
 mod knockout;
 mod observe;
+mod play;
 mod rng;
 mod setup;
 mod stack;
@@ -26,9 +27,10 @@ mod zones;
 
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, Attack, CardCatalog, CardKind, ContinuousEffect, Damage, DamageCondition, DamageMark,
-    EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats, Position, PrizeCount,
-    Recipients, Resistance, RetreatCost, Stacking, Stage, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect, Damage,
+    DamageCondition, DamageMark, EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats,
+    Position, PrizeCount, Provides, Recipients, Resistance, RetreatCost, Stacking, Stage,
+    TrainerKind, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
 pub use damage::DamageCounters;
@@ -42,7 +44,7 @@ pub use effect::{
     Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
-pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
+pub use ids::{AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

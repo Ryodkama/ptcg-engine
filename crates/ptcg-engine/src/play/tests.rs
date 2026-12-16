@@ -1,0 +1,623 @@
+//! トレーナーズと起動の特性を使うテスト。根拠は上級ガイド p.7、9〜11、29〜31、37、56〜58、
+//! 61、66 と docs/design-effects.md 2.1。カードは架空のもの。
+
+use std::sync::Arc;
+
+use crate::catalog::{
+    AbilityLimit, CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, Position,
+    Provides, Recipients, TrainerKind, UseCost, UseEffect, Whose,
+};
+use crate::decision::{Choice, DecisionKind};
+use crate::effect::{
+    CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
+    PokemonGroup, Selection, Target, Var,
+};
+use crate::ids::{AbilityIndex, CardId};
+use crate::state::GameState;
+use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use crate::zones::Zone;
+
+/// 炎のたねポケモン。HP 100、にげるためのエネルギーは 2 個。
+const MON: CardId = CardId(1);
+/// 水のたねポケモン。HP 60。
+const OTHER: CardId = CardId(2);
+/// 番に 1 回、山札を 1 枚引く特性「ドロー」を持つ。
+const DRAWER: CardId = CardId(3);
+/// 「同じ名前の特性は番に 1 回」の特性「ネーム」を持つ。山札を 1 枚引く。
+const NAMED: CardId = CardId(4);
+/// [`NAMED`] と別のカードで、同じ名前の特性「ネーム」を持つ。
+const NAMED_TOO: CardId = CardId(5);
+/// 相手はグッズを使えなくなる特性を持つ。
+const LOCKER: CardId = CardId(6);
+/// 相手の特性をなくす特性を持つ。
+const NEGATOR: CardId = CardId(7);
+/// 手札の基本エネルギーを 1 枚、バトルポケモンにつける特性を、何回でも使える。
+const ATTACHER: CardId = CardId(8);
+
+const ENERGY: CardId = CardId(11);
+/// 【無】2 個ぶんの特殊エネルギー。
+const DOUBLE: CardId = CardId(12);
+/// [`MON`] にだけつけられる特殊エネルギー。
+const PICKY: CardId = CardId(13);
+
+/// 山札を 1 枚引くグッズ。
+const DRAW_ITEM: CardId = CardId(21);
+/// 山札を 2 枚引くサポート。
+const SUPPORTER: CardId = CardId(22);
+/// 自分のバトルポケモンを 30 回復するグッズ。
+const HEAL_ITEM: CardId = CardId(23);
+/// 自分のトラッシュのたねポケモンを 1 枚ベンチに出すグッズ。
+const REVIVE_ITEM: CardId = CardId(24);
+/// 手札を 1 枚トラッシュし、その後、山札を 2 枚引くグッズ。
+const AND_THEN_ITEM: CardId = CardId(25);
+/// コストとして手札を 2 枚トラッシュし、山札を 1 枚引くグッズ。
+const COST_ITEM: CardId = CardId(26);
+/// 自分の山札が 3 枚以下のときだけ使える、山札を 1 枚引くグッズ。
+const LOW_DECK_ITEM: CardId = CardId(27);
+/// 自分のベンチポケモンを 1 匹、手札にもどすグッズ。
+const BOUNCE_ITEM: CardId = CardId(28);
+/// バトルポケモンのエネルギーを 1 枚、ベンチポケモンにつけ替えるグッズ。
+const MOVE_ITEM: CardId = CardId(29);
+/// 手札を 1 枚選んでトラッシュするサポート。
+const DISCARD_SUPPORTER: CardId = CardId(30);
+const STADIUM: CardId = CardId(31);
+const OTHER_STADIUM: CardId = CardId(32);
+const TOOL: CardId = CardId(33);
+
+const V0: Var = Var(0);
+
+fn draw(count: u16) -> Effect {
+    Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(count),
+    }
+}
+
+fn choose(from: CardSource, filter: CardFilter) -> Effect {
+    Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from,
+        filter,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: V0,
+    }
+}
+
+fn own(zone: CardZone) -> CardSource {
+    CardSource::Zone {
+        player: PlayerSpec::You,
+        zone,
+    }
+}
+
+fn move_to(to: Destination) -> Effect {
+    Effect::MoveCards { cards: V0, to }
+}
+
+fn catalog() -> Arc<dyn CardCatalog> {
+    let basic = |hp| TestPokemon::basic(EnergyType::Fire, hp).retreat(2);
+    let draw_ability =
+        |name: &str, limit| basic(100).activated_ability(name, limit, UseEffect::new(draw(1)));
+    let lock = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::CannotPlay(TrainerKind::Item),
+    );
+    let negate = Passive::new(
+        Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+        ContinuousEffect::NegateAbilities,
+    );
+    let attach = Effect::Seq(vec![
+        choose(own(CardZone::Hand), CardFilter::BasicEnergy),
+        Effect::AttachEnergy {
+            cards: V0,
+            to: Target::Active(PlayerSpec::You),
+        },
+    ]);
+    TestCatalog::new()
+        .add_pokemon(MON, basic(100))
+        .add_pokemon(OTHER, TestPokemon::basic(EnergyType::Water, 60))
+        .add_pokemon(DRAWER, draw_ability("ドロー", AbilityLimit::OncePerTurn))
+        .add_pokemon(
+            NAMED,
+            draw_ability("ネーム", AbilityLimit::OncePerTurnByName),
+        )
+        .add_pokemon(
+            NAMED_TOO,
+            draw_ability("ネーム", AbilityLimit::OncePerTurnByName),
+        )
+        .add_pokemon(LOCKER, basic(100).ability([lock]))
+        .add_pokemon(NEGATOR, basic(100).ability([negate]))
+        .add_pokemon(
+            ATTACHER,
+            basic(100).activated_ability("つける", AbilityLimit::Unlimited, UseEffect::new(attach)),
+        )
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_special_energy(DOUBLE, Provides::Type(EnergyType::Colorless), 2)
+        .add_special_energy(PICKY, Provides::AllTypes, 1)
+        .attach_only_to(PICKY, [MON])
+        .add_item(DRAW_ITEM, UseEffect::new(draw(1)))
+        .add_supporter(SUPPORTER, UseEffect::new(draw(2)))
+        .add_item(
+            HEAL_ITEM,
+            UseEffect::new(Effect::Heal {
+                target: Target::Active(PlayerSpec::You),
+                amount: Expr::Const(30),
+            }),
+        )
+        .add_item(
+            REVIVE_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                choose(own(CardZone::Discard), CardFilter::BasicPokemon),
+                move_to(Destination::Bench),
+            ])),
+        )
+        .add_item(
+            AND_THEN_ITEM,
+            UseEffect::new(Effect::AndThen {
+                first: Box::new(Effect::Seq(vec![
+                    choose(own(CardZone::Hand), CardFilter::Any),
+                    move_to(Destination::Discard),
+                ])),
+                then: Box::new(draw(2)),
+            }),
+        )
+        .add_item(
+            COST_ITEM,
+            UseEffect::new(draw(1)).cost(UseCost::DiscardFromHand {
+                filter: CardFilter::Any,
+                count: 2,
+            }),
+        )
+        .add_item(
+            LOW_DECK_ITEM,
+            UseEffect::new(draw(1)).when(crate::effect::Cond::Compare(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                crate::effect::Cmp::Le,
+                Expr::Const(3),
+            )),
+        )
+        .add_item(
+            BOUNCE_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                move_to(Destination::Hand),
+            ])),
+        )
+        .add_item(
+            MOVE_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                choose(
+                    CardSource::Attached(Target::Active(PlayerSpec::You)),
+                    CardFilter::Any,
+                ),
+                Effect::AttachEnergy {
+                    cards: V0,
+                    to: Target::Bench(PlayerSpec::You),
+                },
+            ])),
+        )
+        .add_supporter(
+            DISCARD_SUPPORTER,
+            UseEffect::new(Effect::Seq(vec![
+                choose(own(CardZone::Hand), CardFilter::Any),
+                move_to(Destination::Discard),
+            ])),
+        )
+        .add_stadium(STADIUM, [])
+        .add_stadium(OTHER_STADIUM, [])
+        .add_tool(TOOL, [])
+        .build()
+}
+
+/// 相手のバトルポケモンが [`OTHER`] で、サイドが 1 枚ずつ、山札が 5 枚ずつの場面に、
+/// 自分の盤面 `you` を置いたもの。自分の後攻の最初の番から始まる。
+fn scenario(you: Side) -> Scenario {
+    Scenario::new(catalog())
+        .you(you.prizes([ENERGY]).deck([ENERGY; 5]))
+        .opponent(Side::new().active(OTHER).prizes([ENERGY]).deck([ENERGY; 5]))
+}
+
+fn game(you: Side) -> Game {
+    scenario(you).build()
+}
+
+fn play_offered(game: &mut Game, id: CardId) -> bool {
+    let card = game.in_hand(YOU, id);
+    game.offers(Choice::Play { card })
+}
+
+fn ability(game: &Game, bench: Option<usize>) -> Choice {
+    let pokemon = match bench {
+        None => game.active(YOU).card(),
+        Some(index) => game.bench(YOU, index).card(),
+    };
+    Choice::UseAbility {
+        pokemon,
+        ability: AbilityIndex(0),
+    }
+}
+
+fn hand_len(game: &Game) -> usize {
+    game.state().zones(YOU).hand().len()
+}
+
+#[test]
+fn items_can_be_played_many_times_and_go_to_the_discard() {
+    // 上級ガイド p.10：グッズは番に何枚でも使える。使ったグッズはトラッシュする。
+    let mut game = game(Side::new().active(MON).hand([DRAW_ITEM, DRAW_ITEM]));
+    game.play(DRAW_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    game.play(DRAW_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Discard), [DRAW_ITEM, DRAW_ITEM]);
+    assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY, ENERGY]);
+    assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+#[test]
+fn supporters_are_once_per_turn() {
+    // 上級ガイド p.10：サポートは自分の番に 1 枚だけ。
+    let mut game = game(Side::new().active(MON).hand([SUPPORTER, SUPPORTER]));
+    game.play(SUPPORTER);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Discard), [SUPPORTER]);
+    assert!(!play_offered(&mut game, SUPPORTER));
+    // 次の自分の番には、また使える。
+    game.end_turn();
+    game.end_turn();
+    assert!(play_offered(&mut game, SUPPORTER));
+}
+
+#[test]
+fn the_first_player_cannot_play_a_supporter_on_the_first_turn() {
+    // 上級ガイド p.10：先攻の最初の番はサポートを使えない。グッズとスタジアムは使える。
+    let mut game = scenario(
+        Side::new()
+            .active(MON)
+            .hand([SUPPORTER, DRAW_ITEM, STADIUM]),
+    )
+    .turn(1)
+    .build();
+    assert!(!play_offered(&mut game, SUPPORTER));
+    assert!(play_offered(&mut game, DRAW_ITEM));
+    assert!(play_offered(&mut game, STADIUM));
+}
+
+#[test]
+fn the_card_being_played_waits_in_the_playing_zone() {
+    // 使っている途中のサポートは手札にもトラッシュにも無い。効果で選ぶ手札にも入らない。
+    let mut game = game(Side::new().active(MON).hand([DISCARD_SUPPORTER, ENERGY]));
+    game.play(DISCARD_SUPPORTER);
+    let decision = game.decision();
+    assert!(matches!(decision.kind(), DecisionKind::EffectChoice { .. }));
+    assert_eq!(game.ids(YOU, Zone::Playing), [DISCARD_SUPPORTER]);
+    assert_eq!(decision.choices().len(), 1);
+    assert_eq!(game.state().check_invariants(), Ok(()));
+
+    // 途中で保存して読み直しても、同じ状態にもどる。
+    let value = serde_json::to_value(game.state()).unwrap();
+    let restored = GameState::restore(value, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+
+    let energy = game.in_hand(YOU, ENERGY);
+    game.choose(energy);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert!(game.ids(YOU, Zone::Playing).is_empty());
+    assert_eq!(game.ids(YOU, Zone::Discard), [ENERGY, DISCARD_SUPPORTER]);
+}
+
+#[test]
+fn stadiums_are_once_per_turn_and_not_with_the_same_name() {
+    // 上級ガイド p.10：スタジアムは番に 1 枚。場と同じ名前のスタジアムは出せない。
+    let mut game = game(Side::new().active(MON).hand([STADIUM, OTHER_STADIUM]));
+    game.play(STADIUM);
+    assert_eq!(game.ids(YOU, Zone::Stadium), [STADIUM]);
+    assert!(!play_offered(&mut game, OTHER_STADIUM));
+
+    let mut game = game_with_opponent_stadium(Side::new().active(MON).hand([STADIUM]));
+    assert!(!play_offered(&mut game, STADIUM));
+}
+
+fn game_with_opponent_stadium(you: Side) -> Game {
+    Scenario::new(catalog())
+        .you(you.prizes([ENERGY]).deck([ENERGY; 5]))
+        .opponent(
+            Side::new()
+                .active(OTHER)
+                .prizes([ENERGY])
+                .deck([ENERGY; 5])
+                .stadium(STADIUM),
+        )
+        .build()
+}
+
+#[test]
+fn a_new_stadium_sends_the_old_one_to_its_owners_discard() {
+    // 上級ガイド p.10：別の名前のスタジアムを出すと、場のスタジアムはトラッシュする。
+    let mut game = game_with_opponent_stadium(Side::new().active(MON).hand([OTHER_STADIUM]));
+    game.play(OTHER_STADIUM);
+    assert_eq!(game.ids(YOU, Zone::Stadium), [OTHER_STADIUM]);
+    assert!(game.ids(OPPONENT, Zone::Stadium).is_empty());
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [STADIUM]);
+    assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+#[test]
+fn a_pokemon_holds_one_tool() {
+    // 上級ガイド p.11：どうぐはポケモン 1 匹に 1 枚だけつけられる。
+    let mut game = game(Side::new().active(MON).bench(OTHER).hand([TOOL, TOOL]));
+    let tool = game.in_hand(YOU, TOOL);
+    let active = game.active(YOU).card();
+    let bench = game.bench(YOU, 0).card();
+    game.apply(Choice::AttachTool { tool, to: active });
+    assert_eq!(game.active(YOU).tools(), [tool]);
+    let tool = game.in_hand(YOU, TOOL);
+    assert!(!game.offers(Choice::AttachTool { tool, to: active }));
+    // ほかのポケモンにはつけられる。どうぐは番に何枚でも使える。
+    game.apply(Choice::AttachTool { tool, to: bench });
+    assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+#[test]
+fn trainers_that_would_change_nothing_cannot_be_played() {
+    // 上級ガイド p.7、9：使っても何も変わらないトレーナーズは使えない。
+    // 山札が無ければ、引くグッズは使えない（p.9）。
+    let mut game = Scenario::new(catalog())
+        .you(Side::new().active(MON).hand([DRAW_ITEM]).prizes([ENERGY]))
+        .opponent(Side::new().active(OTHER).prizes([ENERGY]))
+        .build();
+    assert!(!play_offered(&mut game, DRAW_ITEM));
+
+    // ダメカンがのっていなければ、回復するグッズは使えない（p.66）。
+    let mut game = self::game(Side::new().active(MON).hand([HEAL_ITEM]));
+    assert!(!play_offered(&mut game, HEAL_ITEM));
+    let mut game = self::game(
+        Side::new()
+            .active(pokemon(MON).counters(1))
+            .hand([HEAL_ITEM]),
+    );
+    assert!(play_offered(&mut game, HEAL_ITEM));
+    game.play(HEAL_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).damage_counters().0, 0);
+}
+
+#[test]
+fn a_full_bench_blocks_trainers_that_only_bench_pokemon() {
+    // 上級ガイド p.31：ベンチに空きが無ければ、ベンチに出すだけのトレーナーズは使えない。
+    let full = (0..5).fold(Side::new().active(MON), |side, _| side.bench(OTHER));
+    let mut game = game(full.hand([REVIVE_ITEM]).discard([OTHER]));
+    assert!(!play_offered(&mut game, REVIVE_ITEM));
+    // トラッシュにたねポケモンが無くても使えない。
+    let mut game = self::game(Side::new().active(MON).hand([REVIVE_ITEM]));
+    assert!(!play_offered(&mut game, REVIVE_ITEM));
+    let mut game = self::game(Side::new().active(MON).hand([REVIVE_ITEM]).discard([OTHER]));
+    game.play(REVIVE_ITEM);
+    let other = game.state().zones(YOU).discard()[0];
+    game.choose(other);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.state().zones(YOU).bench().len(), 1);
+}
+
+#[test]
+fn and_then_needs_the_first_sentence() {
+    // 上級ガイド p.61：「その後」の前の文を行えなければ、使えない。
+    let mut game = game(Side::new().active(MON).hand([AND_THEN_ITEM]));
+    assert!(!play_offered(&mut game, AND_THEN_ITEM));
+    let mut game = self::game(Side::new().active(MON).hand([AND_THEN_ITEM, OTHER]));
+    game.play(AND_THEN_ITEM);
+    let other = game.in_hand(YOU, OTHER);
+    game.choose(other);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY, ENERGY]);
+}
+
+#[test]
+fn a_condition_must_hold_to_play() {
+    // 上級ガイド p.9：使うための条件を満たさなければ使えない。
+    let mut game = game(Side::new().active(MON).hand([LOW_DECK_ITEM]));
+    assert!(!play_offered(&mut game, LOW_DECK_ITEM));
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([LOW_DECK_ITEM])
+                .prizes([ENERGY])
+                .deck([ENERGY; 3]),
+        )
+        .opponent(Side::new().active(OTHER).prizes([ENERGY]))
+        .build();
+    assert!(play_offered(&mut game, LOW_DECK_ITEM));
+}
+
+#[test]
+fn a_cost_is_paid_from_the_other_cards_in_hand() {
+    // 上級ガイド p.9：コストを払えなければ使えない。使うカード自身はコストにならない。
+    let mut game = game(Side::new().active(MON).hand([COST_ITEM, COST_ITEM]));
+    assert!(!play_offered(&mut game, COST_ITEM));
+
+    let mut game = self::game(Side::new().active(MON).hand([COST_ITEM, OTHER, ENERGY]));
+    game.play(COST_ITEM);
+    let decision = game.decision();
+    let source = game.state().zones(YOU).playing()[0];
+    assert_eq!(decision.kind(), DecisionKind::UseCost { source, count: 2 });
+    let other = game.in_hand(YOU, OTHER);
+    game.choose(other);
+    let energy = game.in_hand(YOU, ENERGY);
+    game.choose(energy);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Discard), [OTHER, ENERGY, COST_ITEM]);
+    assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY]);
+}
+
+#[test]
+fn a_lock_on_the_player_stops_items() {
+    // 上級ガイド p.37：「手札からグッズを出して使えない」はプレイヤーが受ける。
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([DRAW_ITEM, SUPPORTER])
+                .prizes([ENERGY])
+                .deck([ENERGY; 5]),
+        )
+        .opponent(Side::new().active(LOCKER).prizes([ENERGY]))
+        .build();
+    assert!(!play_offered(&mut game, DRAW_ITEM));
+    assert!(play_offered(&mut game, SUPPORTER));
+}
+
+#[test]
+fn an_ability_is_once_per_turn_for_each_pokemon() {
+    // 上級ガイド p.56：「番に 1 回」の特性は、ポケモン 1 匹ごとに 1 回使える。
+    let mut game = game(Side::new().active(DRAWER).bench(DRAWER));
+    let active = ability(&game, None);
+    let bench = ability(&game, Some(0));
+    game.apply(active);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(hand_len(&game), 1);
+    assert!(!game.offers(active));
+    game.apply(bench);
+    assert!(!game.offers(bench));
+    // 次の自分の番には、また使える。
+    game.end_turn();
+    game.end_turn();
+    assert!(game.offers(active));
+}
+
+#[test]
+fn a_pokemon_that_returns_to_play_can_use_its_ability_again() {
+    // 上級ガイド p.56、60：場を離れて出直したポケモンは、別のポケモンとして数える。
+    let mut game = game(Side::new().active(MON).bench(DRAWER).hand([BOUNCE_ITEM]));
+    game.apply(ability(&game, Some(0)));
+    game.play(BOUNCE_ITEM);
+    let bench = game.bench(YOU, 0).card();
+    game.choose(bench);
+    game.apply(Choice::PlayBasic { card: bench });
+    assert!(game.offers(ability(&game, Some(0))));
+}
+
+#[test]
+fn same_name_abilities_are_once_per_turn_even_after_leaving_play() {
+    // 上級ガイド p.57〜58：同じ名前の特性は、別のポケモンでも番に 1 回。使ったポケモンが
+    // 場を離れても数える。
+    let mut game = game(
+        Side::new()
+            .active(NAMED_TOO)
+            .bench(NAMED)
+            .hand([BOUNCE_ITEM]),
+    );
+    let active = ability(&game, None);
+    assert!(game.offers(active));
+    game.apply(ability(&game, Some(0)));
+    assert!(!game.offers(active));
+    game.play(BOUNCE_ITEM);
+    let bench = game.bench(YOU, 0).card();
+    game.choose(bench);
+    assert!(!game.offers(active));
+}
+
+#[test]
+fn negated_abilities_cannot_be_used() {
+    // 上級ガイド p.46〜47：特性がなくなっているポケモンは、特性を使えない。
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(DRAWER)
+                .prizes([ENERGY])
+                .deck([ENERGY; 5]),
+        )
+        .opponent(Side::new().active(NEGATOR).prizes([ENERGY]))
+        .build();
+    assert!(!game.offers(ability(&game, None)));
+}
+
+#[test]
+fn abilities_that_would_change_nothing_cannot_be_used() {
+    // 上級ガイド p.7：使っても何も変わらない特性は使えない。
+    let mut game = Scenario::new(catalog())
+        .you(Side::new().active(DRAWER).prizes([ENERGY]))
+        .opponent(Side::new().active(OTHER).prizes([ENERGY]))
+        .build();
+    assert!(!game.offers(ability(&game, None)));
+}
+
+#[test]
+fn attaching_by_an_effect_is_counted_apart_from_the_hand_attach() {
+    // 上級ガイド p.29：効果でつけても、番に 1 回の手札からつける行動は残る。
+    let mut game = game(Side::new().active(ATTACHER).hand([ENERGY, ENERGY]));
+    game.apply(ability(&game, None));
+    let energy = game.in_hand(YOU, ENERGY);
+    game.choose(energy);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).energies().len(), 1);
+    let energy = game.in_hand(YOU, ENERGY);
+    let to = game.active(YOU).card();
+    game.apply(Choice::Attach { energy, to });
+    assert_eq!(game.active(YOU).energies().len(), 2);
+}
+
+#[test]
+fn special_energy_moved_where_it_cannot_be_attached_is_discarded() {
+    // 上級ガイド p.30：つけられないポケモンへつけ替える特殊エネルギーは、トラッシュする。
+    let mut game = game(
+        Side::new()
+            .active(pokemon(MON).energies([PICKY, ENERGY]))
+            .bench(OTHER)
+            .hand([MOVE_ITEM, MOVE_ITEM]),
+    );
+    let [picky, energy] = [0, 1].map(|i| game.active(YOU).energies()[i]);
+    game.play(MOVE_ITEM);
+    game.choose(energy);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.bench(YOU, 0).energies(), [energy]);
+    game.play(MOVE_ITEM);
+    game.choose(picky);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert!(game.active(YOU).energies().is_empty());
+    assert_eq!(game.bench(YOU, 0).energies(), [energy]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [MOVE_ITEM, PICKY, MOVE_ITEM]);
+    assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+#[test]
+fn special_energy_cannot_be_attached_from_hand_where_it_is_not_allowed() {
+    // 上級ガイド p.30：つけられるポケモンが決まっている特殊エネルギー。
+    let mut game = game(Side::new().active(MON).bench(OTHER).hand([PICKY]));
+    let energy = game.in_hand(YOU, PICKY);
+    let mon = game.active(YOU).card();
+    let other = game.bench(YOU, 0).card();
+    assert!(game.offers(Choice::Attach { energy, to: mon }));
+    assert!(!game.offers(Choice::Attach { energy, to: other }));
+}
+
+#[test]
+fn retreat_counts_energy_in_units() {
+    // 上級ガイド p.24、30：2 個ぶんのエネルギー 1 枚で、にげるためのエネルギー 2 個を払える。
+    // 1 枚を除いても足りる選び方はしない。
+    let mut game = game(
+        Side::new()
+            .active(pokemon(MON).energies([ENERGY, DOUBLE]))
+            .bench(OTHER),
+    );
+    let [energy, double] = [0, 1].map(|i| game.active(YOU).energies()[i]);
+    game.apply(Choice::Retreat);
+    let decision = game.decision();
+    assert_eq!(decision.kind(), DecisionKind::RetreatEnergy { cost: 2 });
+    assert_eq!(decision.choices(), [Choice::Card(double)]);
+    game.choose(double);
+    let bench = game.bench(YOU, 0).card();
+    game.choose(bench);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.bench(YOU, 0).energies(), [energy]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [DOUBLE]);
+}

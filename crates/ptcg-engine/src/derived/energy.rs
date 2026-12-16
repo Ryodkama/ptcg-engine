@@ -1,30 +1,20 @@
 //! 付いているエネルギーの数え方と、ワザに必要なエネルギー（docs/design-effects.md 8.2 の層 3）。
 
-use crate::catalog::EnergyType;
+use crate::catalog::{EnergyType, Provides};
 use crate::ids::CardIdx;
 
-/// エネルギー 1 枚が働くタイプ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Provides {
-    /// 1 つのタイプ。
-    Type(EnergyType),
-    /// すべてのタイプ。一部のタイプだけを働かせることはできない（上級ガイド p.43）。
-    AllTypes,
-}
-
-impl Provides {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "エネルギーを数える効果（#78 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
-    fn includes(self, energy_type: EnergyType) -> bool {
-        match self {
-            Provides::Type(own) => own == energy_type,
-            Provides::AllTypes => true,
-        }
+/// エネルギー 1 枚が働くタイプ `provides` が、`energy_type` を含むか。
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "エネルギーを数える効果（#78 以降）ができるまでは、テストからだけ使う"
+    )
+)]
+fn includes(provides: Provides, energy_type: EnergyType) -> bool {
+    match provides {
+        Provides::Type(own) => own == energy_type,
+        Provides::AllTypes => true,
     }
 }
 
@@ -64,7 +54,7 @@ impl EnergyUnits {
     pub(crate) fn count_of(&self, energy_type: EnergyType) -> u32 {
         self.0
             .iter()
-            .filter(|unit| unit.provides.includes(energy_type))
+            .filter(|unit| includes(unit.provides, energy_type))
             .map(|unit| u32::from(unit.count))
             .sum()
     }
@@ -81,7 +71,7 @@ impl EnergyUnits {
     pub(crate) fn cards_of(&self, energy_type: EnergyType) -> impl Iterator<Item = CardIdx> + '_ {
         self.0
             .iter()
-            .filter(move |unit| unit.provides.includes(energy_type))
+            .filter(move |unit| includes(unit.provides, energy_type))
             .map(|unit| unit.card)
     }
 
@@ -109,6 +99,54 @@ impl EnergyUnits {
         }
         let sum: u32 = counts.iter().sum();
         sum >= count && counts.iter().all(|&c| sum - c < count)
+    }
+
+    /// すでに `paid` 個（そのうち最も少ない 1 枚が `smallest` 個）を払ったあと、合わせて `count` 個を
+    /// 払い切るのに選べるカード。選び終えたときに、どの 1 枚を除いても足りなくなる選び方に
+    /// 入るものだけを返す（p.24、30）。並びはつけた順。
+    ///
+    /// 選び方を総当たりで調べる。付いているエネルギーが多すぎるときと、払い切れないときは、すべてを返す。
+    pub(crate) fn cover_candidates(
+        &self,
+        paid: u32,
+        smallest: Option<u32>,
+        count: u32,
+    ) -> Vec<CardIdx> {
+        const MAX_SEARCHED: usize = 16;
+        if paid >= count {
+            return Vec::new();
+        }
+        let units: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
+        if units.len() > MAX_SEARCHED {
+            return self.0.iter().map(|unit| unit.card).collect();
+        }
+        let mut usable = vec![false; units.len()];
+        for mask in 1_u32..(1 << units.len()) {
+            let chosen = || (0..units.len()).filter(move |&i| mask & (1 << i) != 0);
+            let sum = chosen()
+                .filter_map(|i| units.get(i))
+                .fold(paid, |a, &u| a.saturating_add(u));
+            let min = chosen()
+                .filter_map(|i| units.get(i).copied())
+                .chain(smallest)
+                .min()
+                .unwrap_or(0);
+            if sum >= count && sum - min < count {
+                for i in chosen() {
+                    if let Some(flag) = usable.get_mut(i) {
+                        *flag = true;
+                    }
+                }
+            }
+        }
+        if !usable.contains(&true) {
+            return self.0.iter().map(|unit| unit.card).collect();
+        }
+        self.0
+            .iter()
+            .zip(usable)
+            .filter_map(|(unit, usable)| usable.then_some(unit.card))
+            .collect()
     }
 
     /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、

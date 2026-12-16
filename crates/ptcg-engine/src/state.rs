@@ -19,12 +19,13 @@ use std::sync::Arc;
 
 use crate::applied::{AppliedEffects, Phase};
 use crate::card::CardInstance;
-use crate::catalog::{CardCatalog, CardKind, Catalog};
+use crate::catalog::{CardCatalog, CardKind, Catalog, TrainerKind};
 use crate::damage::DamageCounters;
 use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::history::{Happening, History};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::play::UsedAbilities;
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
@@ -63,6 +64,8 @@ pub struct GameState {
     effects: AppliedEffects,
     /// 効果の条件に使う、これまでに起きたこと。
     history: History,
+    /// 今の番に使った起動の特性。
+    used_abilities: UsedAbilities,
     /// まだ取り出していない出来事。状態の外へ出す出力なので、保存しない。
     #[serde(skip)]
     events: EventQueue,
@@ -88,6 +91,8 @@ struct UncheckedGameState {
     // 記録を持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     history: History,
+    #[serde(default)]
+    used_abilities: UsedAbilities,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -143,6 +148,7 @@ impl GameState {
             next_pokemon_id,
             effects,
             history,
+            used_abilities,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             catalog: Catalog::new(catalog),
@@ -155,6 +161,7 @@ impl GameState {
             next_pokemon_id,
             effects,
             history,
+            used_abilities,
             events: EventQueue::default(),
         };
         state.check_invariants().map_err(|violations| {
@@ -188,6 +195,7 @@ impl GameState {
             next_pokemon_id: PokemonId(0),
             effects: AppliedEffects::default(),
             history: History::default(),
+            used_abilities: UsedAbilities::default(),
             events: EventQueue::default(),
         };
         let [deck0, deck1] = decks;
@@ -296,6 +304,14 @@ impl GameState {
         &mut self.history
     }
 
+    pub(crate) fn used_abilities(&self) -> &UsedAbilities {
+        &self.used_abilities
+    }
+
+    pub(crate) fn used_abilities_mut(&mut self) -> &mut UsedAbilities {
+        &mut self.used_abilities
+    }
+
     /// 次に場に出るポケモンに振る番号。振れる番号が尽きていれば [`ZoneError::TooManyPokemon`]。
     /// 振ったら [`GameState::issue_pokemon_id`] で進める。
     fn unissued_pokemon_id(&self) -> Result<PokemonId, ZoneError> {
@@ -354,6 +370,7 @@ impl GameState {
             next_pokemon_id: _,
             effects,
             history,
+            used_abilities,
             // 取り出す前の出来事は残し、続けてタイブレークの出来事を出す。
             events: _,
         } = self;
@@ -362,6 +379,7 @@ impl GameState {
         *turn = None;
         *effects = AppliedEffects::default();
         *history = History::default();
+        *used_abilities = UsedAbilities::default();
         let owners: Vec<PlayerId> = cards
             .iter_mut()
             .map(|card| {
@@ -465,9 +483,12 @@ impl GameState {
             Zone::Active | Zone::Bench => {
                 self.move_card_facing(card, from, to, Facing::Down, DeckEnd::Top)
             }
-            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => {
-                Err(ZoneError::FaceDownOutsideField(to))
-            }
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Stadium
+            | Zone::Playing => Err(ZoneError::FaceDownOutsideField(to)),
         }
     }
 
@@ -617,6 +638,93 @@ impl GameState {
                 from,
                 pokemon,
             });
+        }
+        Ok(())
+    }
+
+    /// `from` のどうぐ `tool` を、場のポケモン `pokemon`（いちばん上のカード）につける。
+    /// 場のカードは公開なので、両者が知る。つけられるか（種類、数）はルールの側で確かめる。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::attach_energy`] と同じ。
+    pub(crate) fn attach_tool(
+        &mut self,
+        tool: CardIdx,
+        from: Location,
+        pokemon: CardIdx,
+    ) -> Result<(), ZoneError> {
+        if self.card(tool).is_none() {
+            return Err(ZoneError::UnknownCard(tool));
+        }
+        if is_field(from.zone) {
+            return Err(ZoneError::AttachFromField(from));
+        }
+        if !self.zones(from.player).contains(from.zone, tool) {
+            return Err(ZoneError::NotInLocation {
+                card: tool,
+                location: from,
+            });
+        }
+        let to = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let blind = self.blind_viewers(tool, from, to, Facing::Up);
+        // 上で、from にあることと pokemon が場にいることを確かめた。
+        self.zones_mut(from.player).remove(from.zone, tool);
+        if let Some(target) = self.zones_mut(to.player).pokemon_mut(pokemon) {
+            target.attach_tool(tool);
+        }
+        self.update_knowledge(tool, from, to, Facing::Up, &blind);
+        if let (Some(tool), Some(pokemon)) = (self.card_view(tool), self.pokemon_ref(pokemon)) {
+            self.emit(Event::ToolAttached {
+                tool,
+                from,
+                pokemon,
+            });
+        }
+        Ok(())
+    }
+
+    /// 場のポケモンに付いている `energy` を、場のポケモン `pokemon`（いちばん上のカード）に
+    /// つけ替える。同じポケモンには、つけ替えない。
+    ///
+    /// # Errors
+    ///
+    /// - `energy` が、どの場のポケモンにも付いていない：[`ZoneError::NotAttached`]
+    /// - `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    /// - `energy` が、もう `pokemon` に付いている：[`ZoneError::SameLocation`]
+    pub(crate) fn move_energy(
+        &mut self,
+        energy: CardIdx,
+        pokemon: CardIdx,
+    ) -> Result<(), ZoneError> {
+        let Some((from, holder)) = PlayerId::ALL.into_iter().find_map(|player| {
+            let (zone, holder) = self.zones(player).holder_of_energy(energy)?;
+            Some((Location::new(player, zone), holder))
+        }) else {
+            return Err(ZoneError::NotAttached(energy));
+        };
+        let to = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        if holder == pokemon {
+            return Err(ZoneError::SameLocation(from));
+        }
+        let previous = self.pokemon_ref(holder);
+        if let Some(source) = self.zones_mut(from.player).pokemon_mut(holder) {
+            source.detach_energy(energy);
+        }
+        if let Some(target) = self.zones_mut(to.player).pokemon_mut(pokemon) {
+            target.attach_energy(energy);
+        }
+        // 場から場への移動なので、両者とも知ったまま。
+        if let (Some(energy), Some(from), Some(to)) =
+            (self.card_view(energy), previous, self.pokemon_ref(pokemon))
+        {
+            self.emit(Event::EnergyMoved { energy, from, to });
         }
         Ok(())
     }
@@ -979,9 +1087,10 @@ impl GameState {
             .filter(|&viewer| {
                 let sees_source = match from.zone {
                     Zone::Hand => from.player == viewer,
-                    Zone::Active | Zone::Bench | Zone::Discard => self
-                        .card(card)
-                        .is_some_and(|instance| instance.is_known_by(viewer)),
+                    Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing => {
+                        self.card(card)
+                            .is_some_and(|instance| instance.is_known_by(viewer))
+                    }
                     Zone::Deck | Zone::Prizes => false,
                 };
                 !sees_source && !sees_destination(to, facing, viewer)
@@ -1018,8 +1127,8 @@ impl GameState {
             Zone::Hand => zones.hand(),
             Zone::Deck => zones.deck(),
             Zone::Prizes => zones.prizes(),
-            // 場とトラッシュは並びが見えるので、ほかのカードと取り違えない。
-            Zone::Active | Zone::Bench | Zone::Discard => &[],
+            // 公開の領域は並びが見えるので、ほかのカードと取り違えない。
+            Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing => &[],
         };
         for &viewer in blind {
             if let Some(instance) = cards.get_mut(card.as_usize()) {
@@ -1172,7 +1281,7 @@ impl GameState {
     ///   確かめる。ポケモンの下に重なるカードと付いているカードは、表向きでしか置かれないので
     ///   両者が知っている。
     /// - 場のポケモンのいちばん上のカードと下に重なるカードはポケモンで、付いているカードは
-    ///   基本エネルギー。
+    ///   エネルギーかポケモンのどうぐ。スタジアムの置き場のカードはスタジアムで、場に 1 枚まで。
     /// - 効果の解決の途中でなく判断待ちなら、残り HP がなくなったポケモンが場にいない。
     /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
     /// - 場のポケモンの番号は互いに違い、どれも振り済み（次に振る番号より小さい）。
@@ -1266,16 +1375,26 @@ impl GameState {
                     });
                 }
                 for &card in pokemon.energies() {
-                    let is_energy = self
-                        .card(card)
-                        .is_some_and(|instance| self.catalog.is_basic_energy(instance.id()));
-                    if !is_energy {
+                    if !self.has_kind(card, CardKind::is_energy) {
                         violations.push(InvariantViolation::AttachedNotEnergy {
                             card,
                             pokemon: pokemon.card(),
                         });
                     }
                 }
+                for &card in pokemon.tools() {
+                    if !self.has_kind(card, |kind| kind.trainer() == Some(TrainerKind::Tool)) {
+                        violations.push(InvariantViolation::AttachedNotTool {
+                            card,
+                            pokemon: pokemon.card(),
+                        });
+                    }
+                }
+            }
+            if let Some(card) = zones.stadium()
+                && !self.has_kind(card, |kind| kind.trainer() == Some(TrainerKind::Stadium))
+            {
+                violations.push(InvariantViolation::NotStadium(card));
             }
             let capacity = zones.bench_capacity();
             if usize::from(capacity) > MAX_BENCH {
@@ -1283,6 +1402,13 @@ impl GameState {
             } else if zones.bench().len() > usize::from(capacity) {
                 violations.push(InvariantViolation::BenchOverCapacity { player, capacity });
             }
+        }
+        let stadiums = PlayerId::ALL
+            .into_iter()
+            .filter(|&player| self.zones(player).stadium().is_some())
+            .count();
+        if stadiums > 1 {
+            violations.push(InvariantViolation::TwoStadiums);
         }
         self.check_pokemon_ids(&mut violations);
         for (i, &count) in counts.iter().enumerate() {
@@ -1328,6 +1454,7 @@ impl GameState {
             Frame::Attack(attack) => !attack.is_consistent(self),
             Frame::KnockOut(knockout) => !knockout.is_consistent(self),
             Frame::Effect(effect) => !effect.is_consistent(self),
+            Frame::Play(play) => !play.is_consistent(self),
             Frame::Setup(_) => false,
             #[cfg(test)]
             Frame::Test(_) => false,
@@ -1404,6 +1531,13 @@ impl GameState {
 }
 
 impl GameState {
+    /// `card` の種類が `is` を満たすか。アリーナに無いか定義に無いカードは満たさない。
+    fn has_kind(&self, card: CardIdx, is: impl Fn(CardKind) -> bool) -> bool {
+        self.card(card)
+            .and_then(|instance| self.catalog.kind(instance.id()))
+            .is_some_and(is)
+    }
+
     /// 場のポケモンの番号と、受けている効果の不変条件を確かめる。
     fn check_pokemon_ids(&self, violations: &mut Vec<InvariantViolation>) {
         let mut ids: Vec<PokemonId> = PlayerId::ALL
@@ -1452,7 +1586,7 @@ fn is_knocked_out(derived: &Derived, pokemon: &FieldPokemon) -> bool {
 /// `location` にあるカードを、必ず知っているプレイヤー（docs/design-decisions.md 7.1）。
 fn must_know(location: Location) -> &'static [PlayerId] {
     match location.zone {
-        Zone::Discard => &PlayerId::ALL,
+        Zone::Discard | Zone::Stadium | Zone::Playing => &PlayerId::ALL,
         Zone::Hand | Zone::Active | Zone::Bench => match location.player {
             PlayerId::P0 => &[PlayerId::P0],
             PlayerId::P1 => &[PlayerId::P1],
@@ -1465,15 +1599,23 @@ fn must_know(location: Location) -> &'static [PlayerId] {
 fn is_field(zone: Zone) -> bool {
     match zone {
         Zone::Active | Zone::Bench => true,
-        Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => false,
+        Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Stadium | Zone::Playing => {
+            false
+        }
     }
 }
 
 /// `to` に `facing` で置かれたカードが、`viewer` に見えるか。
 fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
     match (to.zone, facing) {
-        (Zone::Active | Zone::Bench | Zone::Discard, Facing::Up) => true,
-        (Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand, Facing::Down)
+        (
+            Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing,
+            Facing::Up,
+        ) => true,
+        (
+            Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand | Zone::Stadium | Zone::Playing,
+            Facing::Down,
+        )
         | (Zone::Hand, Facing::Up) => to.player == viewer,
         (Zone::Deck | Zone::Prizes, Facing::Up | Facing::Down) => false,
     }
@@ -1634,13 +1776,24 @@ pub enum InvariantViolation {
     TurnDuringSetup,
     /// 番の進行の間なのに、番の情報が無い。
     NoTurn,
-    /// 場のポケモンに、基本エネルギーでないカードが付いている。
+    /// 場のポケモンに、エネルギーとしてエネルギーでないカードが付いている。
     AttachedNotEnergy {
         /// 付いているカード。
         card: CardIdx,
         /// 付いている場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
+    /// 場のポケモンに、どうぐとしてポケモンのどうぐでないカードが付いている。
+    AttachedNotTool {
+        /// 付いているカード。
+        card: CardIdx,
+        /// 付いている場のポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
+    /// スタジアムの置き場に、スタジアムでないカードがある。
+    NotStadium(CardIdx),
+    /// 場にスタジアムが 2 枚以上ある。
+    TwoStadiums,
     /// フレームが、盤面から導く値と食い違う（にげる途中でトラッシュした数がコストを超える、など）。
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。

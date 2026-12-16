@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::applied::Duration;
-use crate::catalog::{CardCatalog, Passive};
+use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -67,10 +67,6 @@ fn catalog_with(add: impl FnOnce(TestCatalog) -> TestCatalog) -> Arc<dyn CardCat
 
 fn derived(game: &Game) -> Derived {
     compute_derived(game.state(), Phase::Turn)
-}
-
-fn derived_with(game: &Game, trainers: &[InPlayTrainer]) -> Derived {
-    compute_with(game.state(), Phase::Turn, trainers)
 }
 
 fn of(derived: &Derived, card: CardIdx) -> &PokemonDerived {
@@ -461,7 +457,7 @@ fn stadium_negation_comes_before_abilities() {
     let catalog = catalog_with(|c| {
         c.add_pokemon(ABILITY_A, negator())
             .add_pokemon(ABILITY_B, with_ability([this(ContinuousEffect::MaxHp(30))]))
-            .add_trainer(
+            .add_stadium(
                 STADIUM,
                 [Passive::new(
                     opponents(Position::Any),
@@ -469,20 +465,20 @@ fn stadium_negation_comes_before_abilities() {
                 )],
             )
     });
-    let game = Scenario::new(catalog)
-        .you(Side::new().active(ABILITY_B))
+    let game = Scenario::new(Arc::clone(&catalog))
+        .you(Side::new().active(ABILITY_B).stadium(STADIUM))
         .opponent(Side::new().active(ABILITY_A))
         .build();
-    let stadium = InPlayTrainer::Stadium {
-        owner: YOU,
-        card: STADIUM,
-    };
-    let d = derived_with(&game, &[stadium]);
+    let d = derived(&game);
     assert!(!of(&d, game.active(OPPONENT).card()).abilities_active());
     let mine = of(&d, game.active(YOU).card());
     assert!(mine.abilities_active());
     assert_eq!(mine.max_hp(), Some(Hp(90)));
     // スタジアムが無ければ、相手の特性で自分の特性がなくなる。
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_B))
+        .opponent(Side::new().active(ABILITY_A))
+        .build();
     let without = derived(&game);
     assert!(!of(&without, game.active(YOU).card()).abilities_active());
 }
@@ -491,8 +487,8 @@ fn stadium_negation_comes_before_abilities() {
 fn negated_tools_do_not_work() {
     // 上級ガイド p.46〜47：どうぐの効果がなくなる効果。
     let catalog = catalog_with(|c| {
-        c.add_trainer(TOOL, [this(ContinuousEffect::MaxHp(50))])
-            .add_trainer(
+        c.add_tool(TOOL, [this(ContinuousEffect::MaxHp(50))])
+            .add_stadium(
                 STADIUM,
                 [Passive::new(
                     Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
@@ -500,20 +496,20 @@ fn negated_tools_do_not_work() {
                 )],
             )
     });
-    let game = duel(catalog, PLAIN);
+    let game = Scenario::new(Arc::clone(&catalog))
+        .you(Side::new().active(pokemon(PLAIN).tools([TOOL])))
+        .opponent(Side::new().active(WATER_MON))
+        .build();
     let active = game.active(YOU).card();
-    let tool = InPlayTrainer::Tool {
-        pokemon: active,
-        card: TOOL,
-    };
-    let stadium = InPlayTrainer::Stadium {
-        owner: OPPONENT,
-        card: STADIUM,
-    };
-    let d = derived_with(&game, &[tool]);
+    let d = derived(&game);
     assert_eq!(of(&d, active).max_hp(), Some(Hp(110)));
     assert!(!of(&d, active).tools_negated());
-    let d = derived_with(&game, &[tool, stadium]);
+    let game = Scenario::new(catalog)
+        .you(Side::new().active(pokemon(PLAIN).tools([TOOL])))
+        .opponent(Side::new().active(WATER_MON).stadium(STADIUM))
+        .build();
+    let active = game.active(YOU).card();
+    let d = derived(&game);
     assert_eq!(of(&d, active).max_hp(), Some(Hp(60)));
     assert!(of(&d, active).tools_negated());
 }

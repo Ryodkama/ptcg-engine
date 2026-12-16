@@ -537,7 +537,10 @@ fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
     });
     state.apply(Choice::EndTurn).unwrap();
     let energy = active(&state).energies()[0];
-    state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy { discarded: 0 }));
+    state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
+        discarded: 0,
+        smallest: 0,
+    }));
     // 番を終える処理より先に、積んだフレームを処理する。
     assert_eq!(
         decision(&mut state).kind(),
@@ -552,7 +555,7 @@ fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
 
 #[test]
 fn retreat_cost_and_player_are_derived_not_saved() {
-    // にげる途中のフレームは、トラッシュした数だけを保存する。必要な数はバトルポケモンのにげるコストから、
+    // にげる途中のフレームは、トラッシュした数と最も少ない 1 枚の個数だけを保存する。必要な数はバトルポケモンのにげるコストから、
     // にげるプレイヤーは手番から導くので、保存データを書き換えても少なくにげたり、相手がにげたりできない。
     let mut state = start(Board {
         active: vec![STAGE1],
@@ -572,7 +575,7 @@ fn retreat_cost_and_player_are_derived_not_saved() {
         .unwrap();
     assert_eq!(
         frames[retreat]["Turn"]["RetreatEnergy"],
-        serde_json::json!({ "discarded": 0 })
+        serde_json::json!({ "discarded": 0, "smallest": 0 })
     );
     assert!(frames.iter().any(|frame| frame["Turn"] == "RetreatSwitch"));
     assert!(restore(value.clone()).is_ok());
@@ -586,28 +589,20 @@ fn retreat_cost_and_player_are_derived_not_saved() {
     let pending = decision(&mut state);
     assert_eq!(pending.kind(), DecisionKind::RetreatEnergy { cost: 2 });
     let value = serde_json::to_value(&state).unwrap();
-    let waiting = [
-        "stack",
-        "progress",
-        "Waiting",
-        "Turn",
-        "RetreatEnergy",
-        "discarded",
-    ];
-    let set = |value: &serde_json::Value, discarded: u8| {
+    let set = |value: &serde_json::Value, discarded: u8, smallest: u8| {
         let mut value = value.clone();
-        let mut slot = &mut value;
-        for key in waiting {
-            slot = &mut slot[key];
-        }
-        *slot = serde_json::json!(discarded);
+        value["stack"]["progress"]["Waiting"]["Turn"]["RetreatEnergy"] =
+            serde_json::json!({ "discarded": discarded, "smallest": smallest });
         value
     };
-    assert_eq!(restore(set(&value, 0)).unwrap(), state);
+    assert_eq!(restore(set(&value, 0, 0)).unwrap(), state);
     // コストに届いているのに選ばせる（選び終えたはずの）判断は、選択肢を作れない。
-    let error = restore(set(&value, 2)).unwrap_err();
+    let error = restore(set(&value, 2, 1)).unwrap_err();
     assert!(error.to_string().contains("NoDecision"), "{error}");
-    let error = restore(set(&value, 5)).unwrap_err();
+    // 最も少ない 1 枚を除いてもコストに届くのは、払いすぎ。
+    let error = restore(set(&value, 2, 0)).unwrap_err();
+    assert!(error.to_string().contains("InconsistentFrame"), "{error}");
+    let error = restore(set(&value, 5, 1)).unwrap_err();
     assert!(error.to_string().contains("InconsistentFrame"), "{error}");
 }
 

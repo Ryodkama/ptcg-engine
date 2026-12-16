@@ -94,13 +94,6 @@ impl EffectFrame {
     /// # Errors
     ///
     /// `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            dead_code,
-            reason = "ワザ（#80）、トリガー（#82）、トレーナーズと特性（#84）が使うまでは、テストからだけ作る"
-        )
-    )]
     pub(crate) fn new(
         state: &GameState,
         effect: Effect,
@@ -429,6 +422,16 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::AttachEnergy { cards, to } => {
+                let Some(&pokemon) = self.target_cards(state, to).first() else {
+                    return Ok(());
+                };
+                for card in self.vars.cards(cards).to_vec() {
+                    if attach_energy(state, card, pokemon)? {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::Custom(id) => self.tasks.push(Task::Custom {
                 id,
                 stage: CustomStage(0),
@@ -738,6 +741,49 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
             Destination::DeckBottom => state.detach_energy(card, Pile::Deck(DeckEnd::Bottom))?,
             Destination::Bench => return Ok(false),
         },
+    }
+    Ok(true)
+}
+
+/// エネルギー `card` を場のポケモン `pokemon` につけるか、つけ替える。何もしなければ `false`。
+/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。
+fn attach_energy(
+    state: &mut GameState,
+    card: CardIdx,
+    pokemon: CardIdx,
+) -> Result<bool, ZoneError> {
+    let catalog = state.catalog();
+    let (Some(id), Some(target)) = (
+        state.card(card).map(|instance| instance.id()),
+        state.card(pokemon).map(|instance| instance.id()),
+    ) else {
+        return Ok(false);
+    };
+    if !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
+        return Ok(false);
+    }
+    let allowed = catalog.can_attach(id, target);
+    match locate(state, card) {
+        Some(Place::Pile(from)) => {
+            if !allowed {
+                return Ok(false);
+            }
+            state.attach_energy(card, from, pokemon)?;
+        }
+        Some(Place::Attached) => {
+            let holder = PlayerId::ALL
+                .into_iter()
+                .find_map(|player| state.zones(player).holder_of_energy(card));
+            if holder.is_some_and(|(_, holder)| holder == pokemon) {
+                return Ok(false);
+            }
+            if allowed {
+                state.move_energy(card, pokemon)?;
+            } else {
+                state.detach_energy(card, Pile::Discard)?;
+            }
+        }
+        Some(Place::Pokemon(_)) | None => return Ok(false),
     }
     Ok(true)
 }

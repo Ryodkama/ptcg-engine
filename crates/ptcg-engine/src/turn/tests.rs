@@ -75,6 +75,7 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             DecisionKind::ChooseTurnOrder
             | DecisionKind::SetupActive
             | DecisionKind::RetreatEnergy { .. }
+            | DecisionKind::UseCost { .. }
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
             | DecisionKind::EffectChoice { .. } => choices[0],

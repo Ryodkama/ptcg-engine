@@ -70,6 +70,8 @@ pub struct PlayerView {
     hand: HiddenZone,
     deck: HiddenZone,
     prizes: HiddenZone,
+    stadium: Option<CardView>,
+    playing: Vec<CardView>,
     setup: SetupReport,
 }
 
@@ -116,6 +118,18 @@ impl PlayerView {
         &self.prizes
     }
 
+    /// このプレイヤーが出した、場のスタジアム。公開の情報。
+    #[must_use]
+    pub fn stadium(&self) -> Option<CardView> {
+        self.stadium
+    }
+
+    /// 使っている途中のグッズとサポート。公開の情報。
+    #[must_use]
+    pub fn playing(&self) -> &[CardView] {
+        &self.playing
+    }
+
     /// 準備の中で相手に伝えたこと（たねポケモンがあるか、引き直した回数）。公開の情報。
     #[must_use]
     pub fn setup(&self) -> SetupReport {
@@ -129,6 +143,7 @@ pub struct PokemonView {
     card: Option<CardView>,
     evolved_from: Vec<CardView>,
     energies: Vec<CardView>,
+    tools: Vec<CardView>,
     damage_counters: DamageCounters,
     entered_turn: Option<u32>,
 }
@@ -151,6 +166,12 @@ impl PokemonView {
     #[must_use]
     pub fn energies(&self) -> &[CardView] {
         &self.energies
+    }
+
+    /// 付いているポケモンのどうぐ。並びはつけた順。
+    #[must_use]
+    pub fn tools(&self) -> &[CardView] {
+        &self.tools
     }
 
     /// のっているダメカン。裏向きのポケモンにも公開する（準備の間は 0 個）。
@@ -246,6 +267,7 @@ impl GameState {
                 .flatten(),
             evolved_from: known(pokemon.evolved_from()),
             energies: known(pokemon.energies()),
+            tools: known(pokemon.tools()),
             damage_counters: pokemon.damage_counters(),
             entered_turn: pokemon.entered_turn(),
         };
@@ -266,6 +288,8 @@ impl GameState {
             hand,
             deck: self.hidden_zone(zones.deck(), me),
             prizes: self.hidden_zone(zones.prizes(), me),
+            stadium: zones.stadium().and_then(|card| self.card_view(card)),
+            playing: self.card_views(zones.playing()),
             setup: self.setup_report(owner),
         }
     }

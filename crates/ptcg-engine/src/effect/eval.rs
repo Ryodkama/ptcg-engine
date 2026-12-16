@@ -296,7 +296,9 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: CardFilte
         CardFilter::BasicEnergy => kind.is_basic_energy(),
         CardFilter::BasicEnergyOf(wanted) => match kind {
             CardKind::BasicEnergy { energy_type } => energy_type == wanted,
-            CardKind::Pokemon { .. } => false,
+            CardKind::Pokemon { .. } | CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => {
+                false
+            }
         },
     }
 }

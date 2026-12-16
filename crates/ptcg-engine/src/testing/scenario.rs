@@ -148,6 +148,7 @@ pub struct Side {
     deck: Vec<CardId>,
     prizes: Vec<CardId>,
     discard: Vec<CardId>,
+    stadium: Option<CardId>,
 }
 
 impl Side {
@@ -195,6 +196,14 @@ impl Side {
         self
     }
 
+    /// 場に出ているスタジアム。
+    pub fn stadium(self, card: CardId) -> Self {
+        Self {
+            stadium: Some(card),
+            ..self
+        }
+    }
+
     /// 山札以外のカードを置く順。[`Side::place`] はこの順に山札から動かす。
     fn placed(&self) -> impl Iterator<Item = CardId> + '_ {
         let field = self.active.iter().chain(&self.bench);
@@ -203,6 +212,7 @@ impl Side {
             .chain(self.hand.iter().copied())
             .chain(self.prizes.iter().copied())
             .chain(self.discard.iter().copied())
+            .chain(self.stadium)
     }
 
     /// 状態を作るときの山札。置くカードを下に、山札のカードを上にする。
@@ -232,6 +242,12 @@ impl Side {
                     .attach_energy(energy, deck, pokemon)
                     .expect("エネルギーをつけられない");
             }
+            for _ in &spec.tools {
+                let tool = next();
+                state
+                    .attach_tool(tool, deck, pokemon)
+                    .expect("どうぐをつけられない");
+            }
             state
                 .place_damage_counters(pokemon, spec.counters)
                 .expect("場にいる");
@@ -240,6 +256,7 @@ impl Side {
             (Zone::Hand, self.hand.len()),
             (Zone::Prizes, self.prizes.len()),
             (Zone::Discard, self.discard.len()),
+            (Zone::Stadium, usize::from(self.stadium.is_some())),
         ] {
             for _ in 0..count {
                 let card = next();
@@ -255,6 +272,7 @@ impl Side {
 pub struct PokemonSpec {
     id: CardId,
     energies: Vec<CardId>,
+    tools: Vec<CardId>,
     counters: DamageCounters,
 }
 
@@ -263,6 +281,7 @@ pub fn pokemon(id: CardId) -> PokemonSpec {
     PokemonSpec {
         id,
         energies: Vec::new(),
+        tools: Vec::new(),
         counters: DamageCounters(0),
     }
 }
@@ -280,6 +299,12 @@ impl PokemonSpec {
         self
     }
 
+    /// ついているどうぐ。
+    pub fn tools(mut self, cards: impl IntoIterator<Item = CardId>) -> Self {
+        self.tools.extend(cards);
+        self
+    }
+
     /// のっているダメカンの数。
     ///
     /// 残り HP がなくなる数をのせると、最初の判断の前にきぜつの処理が要る盤面になり、
@@ -293,7 +318,9 @@ impl PokemonSpec {
     }
 
     fn cards(&self) -> impl Iterator<Item = CardId> + '_ {
-        std::iter::once(self.id).chain(self.energies.iter().copied())
+        std::iter::once(self.id)
+            .chain(self.energies.iter().copied())
+            .chain(self.tools.iter().copied())
     }
 }
 
@@ -387,6 +414,22 @@ impl Game {
             .unwrap_or_else(|error| panic!("{choice:?} を受け付けない：{error}"));
     }
 
+    /// 判断待ちまで進め、`choice` が選択肢にあるかを返す。
+    pub fn offers(&mut self, choice: Choice) -> bool {
+        self.decision().offers(choice)
+    }
+
+    /// 手札にある最初の `id` のトレーナーズを使う。
+    ///
+    /// # Panics
+    ///
+    /// 手札に無いか、使えないとき。
+    pub fn play(&mut self, id: CardId) {
+        let player = self.decision().player();
+        let card = self.in_hand(player, id);
+        self.apply(Choice::Play { card });
+    }
+
     /// バトルポケモンの `index` 番目のワザを使う。
     pub fn use_attack(&mut self, index: u8) {
         self.apply(Choice::Attack {
@@ -457,7 +500,7 @@ impl Game {
         self.active(player).damage_counters()
     }
 
-    /// `player` の `zone`（山札、手札、トラッシュ、サイド）のカード ID。山札は上から、
+    /// `player` の `zone`（山札、手札、トラッシュ、サイド、スタジアム、使用中）のカード ID。山札は上から、
     /// ほかは領域の並びのとおり。場のポケモンは [`Game::active`] と [`Game::bench`] で見る。
     ///
     /// # Panics
@@ -471,6 +514,8 @@ impl Game {
             Zone::Hand => zones.hand().to_vec(),
             Zone::Discard => zones.discard().to_vec(),
             Zone::Prizes => zones.prizes().to_vec(),
+            Zone::Playing => zones.playing().to_vec(),
+            Zone::Stadium => zones.stadium().into_iter().collect(),
             Zone::Active | Zone::Bench => panic!("場のポケモンは active と bench で見る"),
         };
         cards.into_iter().map(|card| self.id_of(card)).collect()

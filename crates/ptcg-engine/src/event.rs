@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
-use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AbilityIndex, AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
 use crate::state::GameState;
@@ -110,6 +110,31 @@ pub enum Event {
         from: Location,
         /// つけた先のポケモン。
         pokemon: PokemonRef,
+    },
+    /// 場のポケモンに付いているエネルギーを、ほかの場のポケモンにつけ替えた。
+    EnergyMoved {
+        /// つけ替えたエネルギー。
+        energy: CardView,
+        /// 付いていたポケモン。
+        from: PokemonRef,
+        /// つけ替えた先のポケモン。
+        to: PokemonRef,
+    },
+    /// 場のポケモンに手札からポケモンのどうぐをつけた。
+    ToolAttached {
+        /// つけたどうぐ。
+        tool: CardView,
+        /// どうぐがあった場所。
+        from: Location,
+        /// つけた先のポケモン。
+        pokemon: PokemonRef,
+    },
+    /// 起動の特性を使った。
+    AbilityUsed {
+        /// 特性を持つポケモン。
+        pokemon: PokemonRef,
+        /// 特性の並び順。
+        ability: AbilityIndex,
     },
     /// 場のポケモンに付いているエネルギーを、持ち主のトラッシュへ移した。
     EnergyDiscarded {
@@ -258,6 +283,9 @@ impl Event {
             | Event::TurnStarted { .. }
             | Event::EnergyAttached { .. }
             | Event::EnergyDiscarded { .. }
+            | Event::EnergyMoved { .. }
+            | Event::ToolAttached { .. }
+            | Event::AbilityUsed { .. }
             | Event::Evolved { .. }
             | Event::Switched { .. }
             | Event::Retreat { .. }

@@ -6,6 +6,7 @@
 
 mod passive;
 mod pokemon;
+mod usage;
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ pub use passive::{
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
+pub use usage::{AbilityLimit, Activated, UseCost, UseEffect};
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
 ///
@@ -64,6 +66,17 @@ pub trait CardCatalog: Send + Sync {
     fn trainer_passives(&self, _id: CardId) -> &[Passive] {
         &[]
     }
+
+    /// `id` のグッズかサポートを使うときの定義。無いか、知らない ID なら `None` で、そのカードは使えない。
+    fn trainer_effect(&self, _id: CardId) -> Option<&UseEffect> {
+        None
+    }
+
+    /// どうぐか特殊エネルギー `card` を、ポケモン `pokemon`（いちばん上のカード）につけられるか。
+    /// 既定では、どのポケモンにもつけられる。
+    fn can_attach(&self, _card: CardId, _pokemon: CardId) -> bool {
+        true
+    }
 }
 
 /// カードの種類と、種類ごとにルールが使う定義。
@@ -81,6 +94,15 @@ pub enum CardKind {
         /// 出すエネルギーのタイプ。
         energy_type: EnergyType,
     },
+    /// 特殊エネルギー。
+    SpecialEnergy {
+        /// 働くタイプ。
+        provides: Provides,
+        /// 何個ぶんとして働くか（上級ガイド p.24、30）。
+        units: u8,
+    },
+    /// トレーナーズ。
+    Trainer(TrainerKind),
 }
 
 impl CardKind {
@@ -89,7 +111,9 @@ impl CardKind {
     pub fn is_basic_pokemon(self) -> bool {
         match self {
             CardKind::Pokemon { stage, .. } => stage == Stage::Basic,
-            CardKind::BasicEnergy { .. } => false,
+            CardKind::BasicEnergy { .. }
+            | CardKind::SpecialEnergy { .. }
+            | CardKind::Trainer(_) => false,
         }
     }
 
@@ -98,7 +122,9 @@ impl CardKind {
     pub(crate) fn is_pokemon(self) -> bool {
         match self {
             CardKind::Pokemon { .. } => true,
-            CardKind::BasicEnergy { .. } => false,
+            CardKind::BasicEnergy { .. }
+            | CardKind::SpecialEnergy { .. }
+            | CardKind::Trainer(_) => false,
         }
     }
 
@@ -107,9 +133,62 @@ impl CardKind {
     pub fn is_basic_energy(self) -> bool {
         match self {
             CardKind::BasicEnergy { .. } => true,
-            CardKind::Pokemon { .. } => false,
+            CardKind::Pokemon { .. } | CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => {
+                false
+            }
         }
     }
+
+    /// エネルギー（基本エネルギーか特殊エネルギー）か。
+    #[must_use]
+    pub fn is_energy(self) -> bool {
+        self.energy().is_some()
+    }
+
+    /// トレーナーズなら、その種類。
+    #[must_use]
+    pub fn trainer(self) -> Option<TrainerKind> {
+        match self {
+            CardKind::Trainer(kind) => Some(kind),
+            CardKind::Pokemon { .. }
+            | CardKind::BasicEnergy { .. }
+            | CardKind::SpecialEnergy { .. } => None,
+        }
+    }
+
+    /// エネルギーなら、働くタイプと何個ぶんか。基本エネルギーはそのタイプの 1 個ぶん。
+    #[must_use]
+    pub fn energy(self) -> Option<(Provides, u8)> {
+        match self {
+            CardKind::BasicEnergy { energy_type } => Some((Provides::Type(energy_type), 1)),
+            CardKind::SpecialEnergy { provides, units } => Some((provides, units)),
+            CardKind::Pokemon { .. } | CardKind::Trainer(_) => None,
+        }
+    }
+}
+
+/// トレーナーズの種類（上級ガイド p.10〜11）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrainerKind {
+    /// グッズ。番に何枚でも使える。
+    Item,
+    /// サポート。番に 1 枚だけ使え、先攻の最初の番は使えない。
+    Supporter,
+    /// スタジアム。番に 1 枚だけ出せ、場と同じ名前のスタジアムは出せない。
+    Stadium,
+    /// ポケモンのどうぐ。ポケモンにつける。
+    Tool,
+}
+
+/// エネルギー 1 枚が働くタイプ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provides {
+    /// 1 つのタイプ。
+    Type(EnergyType),
+    /// すべてのタイプ。一部のタイプだけを働かせることはできない（上級ガイド p.43）。
+    AllTypes,
 }
 
 /// 進化段階。
@@ -189,16 +268,13 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon)
     }
 
-    /// `id` が基本エネルギーか。知らない ID は、基本エネルギーとして扱わない。
-    pub(crate) fn is_basic_energy(&self, id: CardId) -> bool {
-        self.kind(id).is_some_and(CardKind::is_basic_energy)
-    }
-
     /// `id` のポケモンの、にげるためのエネルギーの数。ポケモンでなければ `None`。
     pub(crate) fn retreat_cost(&self, id: CardId) -> Option<RetreatCost> {
         match self.kind(id)? {
             CardKind::Pokemon { retreat, .. } => Some(retreat),
-            CardKind::BasicEnergy { .. } => None,
+            CardKind::BasicEnergy { .. }
+            | CardKind::SpecialEnergy { .. }
+            | CardKind::Trainer(_) => None,
         }
     }
 
@@ -220,6 +296,21 @@ impl Catalog {
     /// `id` のどうぐかスタジアムの、場にあるかぎり働く効果。
     pub(crate) fn trainer_passives(&self, id: CardId) -> &[Passive] {
         self.0.trainer_passives(id)
+    }
+
+    /// `id` の名前の ID。
+    pub(crate) fn name_id(&self, id: CardId) -> Option<NameId> {
+        self.0.name_id(id)
+    }
+
+    /// `id` のグッズかサポートを使うときの定義。
+    pub(crate) fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
+        self.0.trainer_effect(id)
+    }
+
+    /// `card` を `pokemon` につけられるか。
+    pub(crate) fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+        self.0.can_attach(card, pokemon)
     }
 
     /// `evolution` を `base` に重ねて進化できるか。
@@ -389,8 +480,9 @@ mod tests {
         assert_eq!(catalog.retreat_cost(OTHER_BASIC), Some(RetreatCost(0)));
         assert_eq!(catalog.retreat_cost(ENERGY), None);
         assert_eq!(catalog.retreat_cost(CardId(999)), None);
-        assert!(catalog.is_basic_energy(ENERGY));
-        assert!(!catalog.is_basic_energy(BASIC));
-        assert!(!catalog.is_basic_energy(CardId(999)));
+        let basic_energy = |id| catalog.kind(id).is_some_and(CardKind::is_basic_energy);
+        assert!(basic_energy(ENERGY));
+        assert!(!basic_energy(BASIC));
+        assert!(!basic_energy(CardId(999)));
     }
 }

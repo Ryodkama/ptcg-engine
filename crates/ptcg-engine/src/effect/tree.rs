@@ -146,6 +146,17 @@ pub enum Effect {
         /// 効果を受けるポケモン（上級ガイド p.25〜26）。
         receiver: SwitchReceiver,
     },
+    /// `cards` のエネルギーを、`to` のポケモン（最初の 1 匹）に 1 枚ずつつける。手札・山札・
+    /// トラッシュのカードはつけ、場のポケモンに付いているカードはつけ替える。手札からつけるとき
+    /// も、番に 1 回の手札からつける行動とは別に数える（上級ガイド p.29）。
+    /// つけられないカード（エネルギーでない、つけられない特殊エネルギー）は飛ばす。ただし、
+    /// つけ替える先につけられない特殊エネルギーはトラッシュする（上級ガイド p.30）。
+    AttachEnergy {
+        /// つけるエネルギー。
+        cards: Var,
+        /// つける先のポケモン。
+        to: Target,
+    },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
 }
@@ -405,6 +416,7 @@ impl Effect {
             Effect::PlaceDamageCounters { target, .. } | Effect::Heal { target, .. } => {
                 Recipient::Pokemon(*target)
             }
+            Effect::AttachEnergy { to, .. } => Recipient::Pokemon(*to),
             Effect::Switch {
                 player,
                 with,

@@ -5,13 +5,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::EnergyType;
+use super::{Activated, EnergyType, TrainerKind};
 
 /// ポケモンの特性 1 つ。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ability {
+    /// 特性の名前。「別の『●●』を使った番は使えない」の判定に使う（上級ガイド p.57〜58）。
+    pub name: String,
     /// 特性を持つポケモンが場にいるかぎり働く効果。
     pub passives: Vec<Passive>,
+    /// 番の中の行動として使う効果。使えない特性なら `None`。
+    pub activated: Option<Activated>,
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。
@@ -46,13 +50,16 @@ impl Passive {
     }
 }
 
-/// 継続効果を受けるポケモン。「自分」「相手」は出どころの持ち主から見る。
+/// 継続効果を受けるもの。「自分」「相手」は出どころの持ち主から見る。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Recipients {
     /// 特性を持つポケモンか、どうぐが付いているポケモン。スタジアムでは誰も受けない。
     This,
     /// 条件に合う場のポケモン。
     Field(FieldFilter),
+    /// プレイヤー。[`ContinuousEffect::CannotPlay`] のようにプレイヤーにかかる効果だけが働き、
+    /// ポケモンを守る効果では防げない（上級ガイド p.37）。
+    Players(Whose),
 }
 
 /// 場のポケモンの絞り込み。
@@ -153,6 +160,9 @@ pub enum ContinuousEffect {
         /// 働く条件。
         when: DamageCondition,
     },
+    /// 層 4：プレイヤーが、手札からこの種類のトレーナーズを出して使えない。
+    /// [`Recipients::Players`] と組み合わせる。
+    CannotPlay(TrainerKind),
 }
 
 /// 継続効果で、できる・できないが変わる行動。
