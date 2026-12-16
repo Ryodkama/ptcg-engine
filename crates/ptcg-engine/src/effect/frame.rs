@@ -87,7 +87,8 @@ enum AskKind {
         picks: Picks,
         picked: Vec<CardIdx>,
         store: Var,
-        /// すべてを選んで順番を決めるか。
+        /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
+        #[serde(default)]
         order: bool,
     },
     /// 場のポケモンを 1 匹ずつ選ぶ。
@@ -97,7 +98,8 @@ enum AskKind {
         picks: Picks,
         picked: Vec<PokemonId>,
         store: Var,
-        /// すべてを選んで順番を決めるか。
+        /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
+        #[serde(default)]
         order: bool,
     },
     /// 「のぞむなら」の部分を行うか。
