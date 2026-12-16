@@ -17,6 +17,7 @@ use crate::decision::{
 use crate::effect::EffectFrame;
 use crate::event::Event;
 use crate::knockout::KnockOutFrame;
+use crate::play::PlayFrame;
 use crate::setup::SetupFrame;
 use crate::state::GameState;
 use crate::trigger::TriggerFrame;
@@ -35,6 +36,8 @@ pub(crate) enum Frame {
     KnockOut(KnockOutFrame),
     /// 効果の解決。
     Effect(EffectFrame),
+    /// トレーナーズと特性を使う。
+    Play(PlayFrame),
     /// 同時に働く効果を 1 つずつ行う。
     Trigger(TriggerFrame),
     /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
@@ -54,6 +57,7 @@ impl Frame {
             Frame::Attack(frame) => frame.decision(state),
             Frame::KnockOut(frame) => frame.decision(state),
             Frame::Effect(frame) => frame.decision(state),
+            Frame::Play(frame) => frame.decision(state),
             Frame::Trigger(frame) => frame.decision(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.decision(state),
@@ -68,6 +72,7 @@ impl Frame {
             Frame::Attack(frame) => frame.run(state),
             Frame::KnockOut(frame) => frame.run(state),
             Frame::Effect(frame) => frame.run(state),
+            Frame::Play(frame) => frame.run(state),
             Frame::Trigger(frame) => frame.run(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
@@ -82,6 +87,7 @@ impl Frame {
             Frame::Attack(frame) => frame.answer(state, choice),
             Frame::KnockOut(frame) => frame.answer(state, choice),
             Frame::Effect(frame) => frame.answer(state, choice),
+            Frame::Play(frame) => frame.answer(state, choice),
             Frame::Trigger(frame) => frame.answer(state, choice),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),

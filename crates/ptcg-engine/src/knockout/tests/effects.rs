@@ -51,6 +51,12 @@ const FINISHER: CardId = CardId(13);
 const STURDY_TO_HAND: CardId = CardId(14);
 /// HP 200。ダメージを与える前に相手のバトルポケモンにダメカンを 6 個のせ、そのあと 60 ダメージ。
 const OPENER: CardId = CardId(15);
+/// 効果の無いどうぐ。
+const PLAIN_TOOL: CardId = CardId(22);
+/// つけているポケモンがきぜつしたとき、とられるサイドは 1 枚少なくなるどうぐ。
+const FEWER_PRIZES_TOOL: CardId = CardId(23);
+/// HP 60 の ex。
+const EX: CardId = CardId(16);
 const ENERGY: CardId = CardId(21);
 
 fn counters_on_opponent(count: u16) -> Effect {
@@ -142,6 +148,15 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .ability([this(ContinuousEffect::KnockedOutToHand(
                     BY_OPPONENTS_ATTACK,
                 ))]),
+        )
+        .add_pokemon(EX, basic(60).prizes(2))
+        .add_tool(PLAIN_TOOL, [])
+        .add_tool(
+            FEWER_PRIZES_TOOL,
+            [this(ContinuousEffect::PrizesTaken {
+                amount: -1,
+                when: KnockOutCondition::Any,
+            })],
         )
         .add_energy(ENERGY, EnergyType::Fire)
         .build()
@@ -321,13 +336,13 @@ fn knocked_out_to_hand_returns_the_pokemon_and_discards_the_rest() {
     let mut game = game(
         Side::new().active(ATTACKER),
         Side::new()
-            .active(pokemon(TO_HAND).energies([ENERGY]))
+            .active(pokemon(TO_HAND).energies([ENERGY]).tools([PLAIN_TOOL]))
             .bench(PLAIN),
     );
     let active = game.active(OPPONENT).card();
     knock_out(&mut game, active, true);
     assert_eq!(game.ids(OPPONENT, Zone::Hand), [TO_HAND]);
-    assert_eq!(game.ids(OPPONENT, Zone::Discard), [ENERGY]);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [ENERGY, PLAIN_TOOL]);
     take_prizes(&mut game, YOU, 1);
     assert_eq!(game.state().check_invariants(), Ok(()));
 }
@@ -517,4 +532,19 @@ fn a_knock_out_before_the_damage_is_not_by_attack_damage() {
     attack(&mut game);
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [TO_HAND]);
     assert!(game.ids(OPPONENT, Zone::Hand).is_empty());
+}
+
+/// どうぐの「とられるサイドは 1 枚少なくなる」も、トラッシュの直前に読んで使う。
+#[test]
+fn a_tool_changes_the_prizes_taken() {
+    let mut game = game(
+        Side::new().active(ATTACKER),
+        Side::new()
+            .active(pokemon(EX).tools([FEWER_PRIZES_TOOL]))
+            .bench(PLAIN),
+    );
+    attack(&mut game);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [EX, FEWER_PRIZES_TOOL]);
+    take_prizes(&mut game, YOU, 1);
+    assert_eq!(game.waiting(), (OPPONENT, NEW_ACTIVE));
 }

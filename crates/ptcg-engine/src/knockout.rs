@@ -193,13 +193,16 @@ fn trash(
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
         if to_hand {
             // ポケモン以外のカードはトラッシュし、ポケモンのカードを手札にもどす。
-            let attached: Vec<CardIdx> = state
+            let (energies, tools) = state
                 .zones(from.player)
                 .find_pokemon(card)
-                .map(|(_, pokemon)| pokemon.energies().to_vec())
+                .map(|(_, pokemon)| (pokemon.energies().to_vec(), pokemon.tools().to_vec()))
                 .unwrap_or_default();
-            for energy in attached {
+            for energy in energies {
                 state.discard_energy(energy)?;
+            }
+            for tool in tools {
+                state.discard_tool(card, tool)?;
             }
             state.move_card(card, from, Location::new(owner, Zone::Hand))?;
         } else {

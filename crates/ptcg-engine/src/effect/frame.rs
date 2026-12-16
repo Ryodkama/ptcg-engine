@@ -962,26 +962,45 @@ fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
     })
 }
 
-/// 山札、手札、トラッシュ、サイドにある基本エネルギー `card` を、持ち主の場の `pokemon` につける。
-/// つけられないときは何もせず `false` を返す。
+/// エネルギー `card` を場のポケモン `pokemon` につけるか、つけ替える。何もしなければ `false`。
+/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。
 fn attach_energy(
     state: &mut GameState,
     card: CardIdx,
     pokemon: CardIdx,
 ) -> Result<bool, ZoneError> {
-    let energy = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
-    let (id, owner) = (energy.id(), energy.owner());
-    // カードはいつも持ち主の領域に置くので、相手のポケモンにはつけない。
-    let same_owner = state
-        .find_pokemon(pokemon)
-        .is_some_and(|location| location.player == owner);
-    if !state.catalog().is_basic_energy(id) || !same_owner {
-        return Ok(false);
-    }
-    let Some(Place::Pile(from)) = locate(state, card) else {
+    let catalog = state.catalog();
+    let (Some(energy), Some(holder)) = (state.card(card), state.card(pokemon)) else {
         return Ok(false);
     };
-    state.attach_energy(card, from, pokemon)?;
+    let (id, target) = (energy.id(), holder.id());
+    // 相手のポケモンには、自分のカードをつけない。
+    if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
+        return Ok(false);
+    }
+    let allowed = catalog.can_attach(id, target);
+    match locate(state, card) {
+        Some(Place::Pile(from)) => {
+            if !allowed {
+                return Ok(false);
+            }
+            state.attach_energy(card, from, pokemon)?;
+        }
+        Some(Place::Attached) => {
+            let holder = PlayerId::ALL
+                .into_iter()
+                .find_map(|player| state.zones(player).holder_of_energy(card));
+            if holder.is_some_and(|(_, holder)| holder == pokemon) {
+                return Ok(false);
+            }
+            if allowed {
+                state.move_energy(card, pokemon)?;
+            } else {
+                state.detach_energy(card, Pile::Discard)?;
+            }
+        }
+        Some(Place::Pokemon(_)) | None => return Ok(false),
+    }
     Ok(true)
 }
 

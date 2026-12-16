@@ -340,7 +340,7 @@ impl AttackFrame {
             .unwrap_or_default();
         for source in sources {
             let face = state.rng_mut().flip_coin();
-            if let Some(source) = state.card_view(source.card().unwrap_or(card)) {
+            if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
             }
             if face == CoinFace::Tails {

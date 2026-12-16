@@ -14,6 +14,7 @@ mod history;
 mod ids;
 mod knockout;
 mod observe;
+mod play;
 mod rng;
 mod setup;
 mod stack;
@@ -29,10 +30,11 @@ pub use applied::Duration;
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, Attack, CardCatalog, CardKind, ContinuousEffect, Damage, DamageCondition, DamageMark,
-    Declared, DeclaredWhen, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction,
-    PokemonStats, Position, PrizeCount, Recipients, Resistance, RetreatCost, Stacking, Stage,
-    Trigger, TriggerPokemon, TriggerWhen, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect, Damage,
+    DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyType, FieldFilter, Hp,
+    KnockOutCondition, Passive, PokemonAction, PokemonStats, Position, PrizeCount, Provides,
+    Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};

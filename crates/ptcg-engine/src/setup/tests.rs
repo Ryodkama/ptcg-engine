@@ -37,6 +37,7 @@ fn simple(decision: &PendingDecision) -> Choice {
         | DecisionKind::SetupActive
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
+        | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
         | DecisionKind::TriggerOrder { .. }

@@ -1,0 +1,142 @@
+//! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
+
+use crate::applied::Origin;
+use crate::catalog::{AbilityLimit, Activated};
+use crate::decision::{Choice, InternalError};
+use crate::derived::Derived;
+use crate::event::Event;
+use crate::ids::{AbilityIndex, CardIdx, PlayerId};
+use crate::state::{GameState, ZoneError};
+use crate::turn::TurnInfo;
+use crate::zones::FieldPokemon;
+
+use super::{AbilityUse, UsedAbilities, User, start, usable};
+
+/// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。
+pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Derived) -> Vec<Choice> {
+    let player = turn.player();
+    let mut choices = Vec::new();
+    for pokemon in state.zones(player).field() {
+        // 特性がなくなっているポケモンは使えない（上級ガイド p.46〜47）。
+        if !derived
+            .pokemon(pokemon.card())
+            .is_some_and(|derived| derived.abilities_active())
+        {
+            continue;
+        }
+        let Some(id) = state.card(pokemon.card()).map(|instance| instance.id()) else {
+            continue;
+        };
+        for (i, ability) in state.catalog().abilities(id).iter().enumerate() {
+            let (Some(activated), Ok(index)) = (&ability.activated, u8::try_from(i)) else {
+                continue;
+            };
+            let index = AbilityIndex(index);
+            if within_limit(state, player, pokemon, index, activated, &ability.name)
+                && usable(
+                    state,
+                    &activated.usage,
+                    User {
+                        player,
+                        pokemon: Some(pokemon.id()),
+                        playing: None,
+                    },
+                )
+            {
+                choices.push(Choice::UseAbility {
+                    pokemon: pokemon.card(),
+                    ability: index,
+                });
+            }
+        }
+    }
+    choices
+}
+
+/// 使える回数の制限の内か。
+fn within_limit(
+    state: &GameState,
+    player: PlayerId,
+    pokemon: &FieldPokemon,
+    index: AbilityIndex,
+    activated: &Activated,
+    name: &str,
+) -> bool {
+    let used = state.used_abilities();
+    match activated.limit {
+        AbilityLimit::Unlimited => true,
+        // 1 匹ごとに数える。場を離れて出直したポケモンは番号が変わるので、また使える（p.56、60）。
+        AbilityLimit::OncePerTurn => !used.0.iter().any(|record| {
+            record.pokemon == pokemon.id()
+                && record.card == pokemon.card()
+                && record.ability == index
+        }),
+        // 同じ名前の特性は、どのポケモンのものでも番に 1 回（p.57〜58）。
+        AbilityLimit::OncePerTurnByName => !used.used_name(state, player, name),
+    }
+}
+
+impl UsedAbilities {
+    /// この番に、`player` が名前 `name` の特性を使ったか。使ったポケモンが場を離れていても数える。
+    fn used_name(&self, state: &GameState, player: PlayerId, name: &str) -> bool {
+        self.0.iter().any(|record| {
+            record.player == player
+                && state
+                    .card(record.card)
+                    .and_then(|instance| {
+                        state
+                            .catalog()
+                            .abilities(instance.id())
+                            .get(usize::from(record.ability.0))
+                    })
+                    .is_some_and(|ability| ability.name == name)
+        })
+    }
+}
+
+/// 場のポケモン `pokemon` の `index` 番目の特性が、宣言して使う特性か。
+pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityIndex) -> bool {
+    state.card(pokemon).is_some_and(|card| {
+        state
+            .catalog()
+            .abilities(card.id())
+            .get(usize::from(index.0))
+            .is_some_and(|ability| ability.declared.is_some())
+    })
+}
+
+/// 場のポケモン `pokemon` の `index` 番目の特性を使う。
+pub(crate) fn use_ability(
+    state: &mut GameState,
+    player: PlayerId,
+    pokemon: CardIdx,
+    index: AbilityIndex,
+) -> Result<(), InternalError> {
+    let id = state
+        .card(pokemon)
+        .ok_or(ZoneError::UnknownCard(pokemon))?
+        .id();
+    let usage = state
+        .catalog()
+        .abilities(id)
+        .get(usize::from(index.0))
+        .and_then(|ability| ability.activated.as_ref())
+        .map(|activated| activated.usage.clone())
+        .ok_or(InternalError::NoAbility(index))?;
+    let pokemon_id = state
+        .pokemon_id(pokemon)
+        .ok_or(ZoneError::NotInPlay(pokemon))?;
+    state.used_abilities_mut().0.push(AbilityUse {
+        player,
+        pokemon: pokemon_id,
+        card: pokemon,
+        ability: index,
+    });
+    if let Some(pokemon) = state.pokemon_ref(pokemon) {
+        state.emit(Event::AbilityUsed {
+            pokemon,
+            ability: index,
+        });
+    }
+    start(state, &usage, Origin::Ability(pokemon), player, None)
+}
