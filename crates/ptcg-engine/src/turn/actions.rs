@@ -160,9 +160,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             return Ok(());
         }
         Choice::EndTurn => {
-            // 番の終わりの効果は、「この番」の効果が消える前に行う（上級ガイド p.62）。
             state.push_frame(Frame::Turn(TurnFrame::End));
-            trigger::queue(state, TriggerTiming::EndOfTurn);
             return Ok(());
         }
         Choice::GoFirst

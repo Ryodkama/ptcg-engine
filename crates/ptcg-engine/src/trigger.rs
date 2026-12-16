@@ -126,6 +126,8 @@ impl GameState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Pending {
     origin: Origin,
+    /// 「このポケモン」。
+    holder: PokemonId,
     effect: Effect,
 }
 
@@ -142,6 +144,13 @@ enum Occasion {
 /// （上級ガイド p.62〜63）。照合したあとで特性がなくなっても、働くことになった効果は行う
 /// （ガイドに記述なし）。
 pub(crate) fn queue(state: &mut GameState, timing: TriggerTiming) {
+    if let Some(frame) = take_matches(state, timing) {
+        state.push_frame(Frame::Trigger(frame));
+    }
+}
+
+/// `timing` の出来事を照合し、働く効果があれば、それを順に行うフレームを返す。積むのは呼ぶ側。
+pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Option<TriggerFrame> {
     let occasions: Vec<Occasion> = match timing {
         TriggerTiming::EndOfTurn => vec![Occasion::EndOfTurn],
         TriggerTiming::OnDamaged
@@ -155,12 +164,10 @@ pub(crate) fn queue(state: &mut GameState, timing: TriggerTiming) {
             .collect(),
     };
     if occasions.is_empty() {
-        return;
+        return None;
     }
     let pending = collect(state, timing, &occasions);
-    if !pending.is_empty() {
-        state.push_frame(Frame::Trigger(TriggerFrame::new(timing, pending)));
-    }
+    (!pending.is_empty()).then(|| TriggerFrame::new(timing, pending))
 }
 
 /// `occasions` のそれぞれに働く効果を、機会の順、聞いているものの順に並べる。
@@ -177,6 +184,7 @@ fn collect(state: &GameState, timing: TriggerTiming, occasions: &[Occasion]) -> 
                 .filter(move |listener| listener.hears(occasion, turn))
                 .map(|listener| Pending {
                     origin: listener.origin,
+                    holder: listener.holder,
                     effect: listener.trigger.effect.clone(),
                 })
         })

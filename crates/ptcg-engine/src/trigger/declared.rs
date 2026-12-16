@@ -34,7 +34,7 @@ pub(crate) fn open_opportunities(state: &mut GameState, pokemon: CardIdx, when: 
     let Some(card) = state.card(pokemon) else {
         return;
     };
-    let opened: Vec<Opportunity> = (0_u8..)
+    let opened: Vec<Opportunity> = (0..=u8::MAX)
         .zip(state.catalog().abilities(card.id()))
         .filter(|(_, ability)| declared_when(ability) == Some(when))
         .map(|(index, _)| Opportunity {

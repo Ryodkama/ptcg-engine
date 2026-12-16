@@ -34,7 +34,7 @@ pub(crate) struct EffectFrame {
     pokemon: Option<PokemonId>,
     vars: Vars,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
-    /// 動かした、入れ替えた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
+    /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
@@ -117,6 +117,14 @@ impl EffectFrame {
             performed: 0,
             tasks: vec![Task::Run(effect)],
         })
+    }
+
+    /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
+    pub(crate) fn with_pokemon(self, pokemon: PokemonId) -> Self {
+        Self {
+            pokemon: Some(pokemon),
+            ..self
+        }
     }
 
     fn scope<'a>(&'a self, state: &'a GameState) -> Scope<'a> {
@@ -443,6 +451,7 @@ impl EffectFrame {
                 for card in self.target_cards(state, target) {
                     let kind = AppliedKind::Listener((*trigger).clone());
                     state.apply_effect(card, kind, duration, self.origin)?;
+                    self.mark_performed();
                 }
             }
             Effect::Custom(id) => self.tasks.push(Task::Custom {
@@ -758,15 +767,20 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
     Ok(true)
 }
 
-/// 山札、手札、トラッシュ、サイドにある基本エネルギー `card` を、場の `pokemon` につける。
+/// 山札、手札、トラッシュ、サイドにある基本エネルギー `card` を、持ち主の場の `pokemon` につける。
 /// つけられないときは何もせず `false` を返す。
 fn attach_energy(
     state: &mut GameState,
     card: CardIdx,
     pokemon: CardIdx,
 ) -> Result<bool, ZoneError> {
-    let energy = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
-    if !state.catalog().is_basic_energy(energy) {
+    let energy = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
+    let (id, owner) = (energy.id(), energy.owner());
+    // カードはいつも持ち主の領域に置くので、相手のポケモンにはつけない。
+    let same_owner = state
+        .find_pokemon(pokemon)
+        .is_some_and(|location| location.player == owner);
+    if !state.catalog().is_basic_energy(id) || !same_owner {
         return Ok(false);
     }
     let Some(Place::Pile(from)) = locate(state, card) else {

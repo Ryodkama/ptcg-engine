@@ -61,7 +61,7 @@ impl TriggerFrame {
             .position(|pending| pending.origin.card() == card)
             .ok_or(InternalError::UnexpectedChoice(Choice::Card(card)))?;
         let next = self.pending.remove(index);
-        let effect = EffectFrame::new(state, next.effect, next.origin)?;
+        let effect = EffectFrame::new(state, next.effect, next.origin)?.with_pokemon(next.holder);
         if !self.pending.is_empty() {
             state.push_frame(Frame::Trigger(self));
         }

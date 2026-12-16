@@ -8,7 +8,9 @@ use crate::applied::Duration;
 use crate::catalog::{CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, Stage};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind};
-use crate::effect::{Expr, PlayerSpec, Recipient, Target, Var};
+use crate::effect::{
+    Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, Target, Var,
+};
 use crate::event::{Event, EventRecording};
 use crate::ids::{AbilityIndex, CardId, CardIdx};
 use crate::knockout::KnockOutFrame;
@@ -77,7 +79,9 @@ fn cards() -> Arc<dyn CardCatalog> {
         )
         .add_pokemon(
             END_OF_OWN_TURN,
-            basic(100).trigger(TriggerWhen::EndOfTurn(Whose::Own), counters_on_opponent(1)),
+            basic(100)
+                .attack(&[], 10)
+                .trigger(TriggerWhen::EndOfTurn(Whose::Own), counters_on_opponent(1)),
         )
         .add_pokemon(
             BENCH_DECLARED,
@@ -569,4 +573,135 @@ fn attach_energy_skips_other_cards() {
     assert_main(&mut game);
     assert_eq!(game.active(YOU).energies().len(), 1);
     assert_eq!(placed(&mut game), [1]);
+}
+
+/// 番の終わりの効果は、ワザを使って番を終えたときも働く（上級ガイド p.62）。
+#[test]
+fn end_of_turn_triggers_also_after_an_attack() {
+    let mut game = scenario(
+        Side::new().active(END_OF_OWN_TURN),
+        Side::new().active(PLAIN).deck([PLAIN]),
+    )
+    .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+}
+
+/// 番の終わりの効果でバトル場が空いたら、次の番の前に新しいバトルポケモンを出させる。
+#[test]
+fn end_of_turn_triggers_that_empty_the_active_spot_fill_it() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).bench(PLAIN),
+        Side::new().active(PLAIN).deck([PLAIN]),
+    )
+    .build();
+    let mine = game.active(YOU).card();
+    game.resolve(Effect::Listen {
+        target: Target::This,
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Own),
+            effect: Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Active(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Hand,
+                },
+            ]),
+        }),
+        duration: Duration::ThisTurn,
+    });
+    assert_main(&mut game);
+    game.end_turn();
+    game.choose(mine);
+    assert_eq!(
+        game.waiting(),
+        (
+            YOU,
+            DecisionKind::NewActive {
+                reason: crate::decision::NewActiveReason::KnockedOut
+            }
+        )
+    );
+}
+
+/// 期限付きのリスナーの「このポケモン」は、かけた先のポケモン。
+#[test]
+fn a_listeners_this_pokemon_is_the_one_it_was_put_on() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).deck([PLAIN]),
+        Side::new().active(PLAIN).deck([PLAIN]),
+    )
+    .build();
+    game.resolve(Effect::Listen {
+        target: Target::Active(PlayerSpec::Opponent),
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Own),
+            effect: Effect::PlaceDamageCounters {
+                target: Target::This,
+                count: Expr::Const(1),
+            },
+        }),
+        duration: Duration::ThisTurn,
+    });
+    assert_main(&mut game);
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// 効果でつけるエネルギーは、持ち主の場のポケモンにだけつける。
+#[test]
+fn attach_energy_does_not_attach_to_the_opponents_pokemon() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).deck([ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    game.resolve(Effect::seq([
+        Effect::LookAtDeckTop {
+            player: PlayerSpec::You,
+            count: Expr::Const(1),
+            store: Var(0),
+        },
+        Effect::AttachEnergy {
+            cards: Var(0),
+            to: Target::Active(PlayerSpec::Opponent),
+        },
+    ]));
+    assert_main(&mut game);
+    assert!(game.active(OPPONENT).energies().is_empty());
+}
+
+/// リスナーをかけたら、「その後」の効果を行う（上級ガイド p.61）。
+#[test]
+fn listening_counts_as_performed_for_and_then() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).deck([PLAIN]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    game.resolve(
+        Effect::Listen {
+            target: Target::This,
+            trigger: Box::new(Trigger {
+                when: TriggerWhen::Damaged,
+                effect: counters_on_opponent(1),
+            }),
+            duration: Duration::OpponentsNextTurn,
+        }
+        .and_then(Effect::Draw {
+            player: PlayerSpec::You,
+            count: Expr::Const(1),
+        }),
+    );
+    assert_main(&mut game);
+    assert_eq!(game.ids(YOU, crate::zones::Zone::Hand), [PLAIN]);
 }
