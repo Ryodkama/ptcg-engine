@@ -59,6 +59,13 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
         knocked_out.extend(batch);
     }
     if knocked_out.is_empty() {
+        // 効果でバトルポケモンが場を離れたときも、勝敗を判定し、空いたバトル場を埋める。
+        if PlayerId::ALL
+            .into_iter()
+            .any(|player| state.zones(player).active().is_none())
+        {
+            state.push_frames(std::iter::once(Frame::KnockOut(KnockOutFrame::Judge)));
+        }
         return Ok(());
     }
     let turn = state.turn();

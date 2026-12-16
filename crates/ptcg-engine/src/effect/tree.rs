@@ -119,6 +119,8 @@ pub enum Effect {
         /// 山札の持ち主。
         player: PlayerSpec,
     },
+    /// 変数を空にする。前の結果が残らないようにする。
+    Clear(Var),
     /// `target` のポケモンそれぞれに、ダメカンを `count` 個のせる。ダメージではないので、
     /// 弱点・抵抗力などは計算しない（上級ガイド p.27）。
     PlaceDamageCounters {
@@ -391,6 +393,7 @@ impl Effect {
             | Effect::AndThen { .. }
             | Effect::Repeat { .. }
             | Effect::Custom(_)
+            | Effect::Clear(_)
             | Effect::FlipCoins { .. }
             | Effect::LookAtDeckTop { .. }
             | Effect::ChooseCards { .. }
@@ -465,13 +468,13 @@ impl Effect {
                 player: PlayerSpec::You,
             },
         ]);
-        only_with_bench_room(search, to)
+        only_with_bench_room(search, to, &[store])
     }
 
     /// 自分の山札を上から `count` 枚見て、その中から `filter` のカードを `selection` の数だけ選んで
     /// `to` へ動かし、残りを山札にもどして切る。もどすカードが無ければ切らない（上級ガイド p.70〜71）。
     /// ベンチに出すときは、空きが無ければ山札を見ずに終え、空きより多くは選ばせない（上級ガイド p.31）。
-    /// 見たカードは `looked` に、選んだカードは `chosen` に入れる。
+    /// 見たカードは `looked` に、選んだカードは `chosen` に入れる。2 つは別の変数にする。
     #[must_use]
     pub fn look_and_take(
         count: Expr,
@@ -481,6 +484,8 @@ impl Effect {
         looked: Var,
         chosen: Var,
     ) -> Effect {
+        // 同じ変数だと、見た枚数が選んだカードで上書きされ、山札を切るかを決められない。
+        debug_assert_ne!(looked, chosen, "見たカードと選んだカードは別の変数にする");
         let look = Effect::seq([
             Effect::LookAtDeckTop {
                 player: PlayerSpec::You,
@@ -502,7 +507,7 @@ impl Effect {
                 },
             ),
         ]);
-        only_with_bench_room(look, to)
+        only_with_bench_room(look, to, &[looked, chosen])
     }
 
     /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは
@@ -557,13 +562,16 @@ fn limit_to_bench_room(selection: Selection, to: Destination) -> Selection {
     }
 }
 
-/// ベンチに出すなら、空きが無いときは何もしない（上級ガイド p.31）。
-fn only_with_bench_room(effect: Effect, to: Destination) -> Effect {
+/// ベンチに出すなら、空きが無いときは `results` を空にするだけにする（上級ガイド p.31）。
+fn only_with_bench_room(effect: Effect, to: Destination, results: &[Var]) -> Effect {
     match to {
-        Destination::Bench => Effect::when(
-            Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Gt, Expr::Const(0)),
-            effect,
-        ),
+        Destination::Bench => Effect::If {
+            cond: Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Gt, Expr::Const(0)),
+            then: Box::new(effect),
+            otherwise: Some(Box::new(Effect::seq(
+                results.iter().copied().map(Effect::Clear),
+            ))),
+        },
         Destination::Hand
         | Destination::Discard
         | Destination::DeckTop

@@ -41,6 +41,10 @@ impl Vars {
         self.0.insert(var, value);
     }
 
+    pub(crate) fn clear(&mut self, var: Var) {
+        self.0.remove(&var);
+    }
+
     /// 変数に入れたカード。カードでないか、入れていなければ空。
     pub(crate) fn cards(&self, var: Var) -> &[CardIdx] {
         match self.0.get(&var) {

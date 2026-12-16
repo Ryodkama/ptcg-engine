@@ -173,6 +173,38 @@ fn benching_from_the_deck_chooses_at_most_the_room() {
     assert_eq!(shuffles(&mut game), 1);
 }
 
+/// ベンチが満員で山札を見なかったときは、前の探索で選んだカードを結果に残さない。
+#[test]
+fn a_skipped_search_leaves_no_earlier_result() {
+    let mut you = Side::new().active(MON).deck([OTHER, MON, FILLER]);
+    for _ in 0..4 {
+        you = you.bench(OTHER);
+    }
+    let search = || {
+        Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::Exactly(Expr::Const(1)),
+            Destination::Bench,
+            V0,
+        )
+    };
+    let mut game = resolving(
+        you,
+        Effect::seq([
+            search(),
+            search(),
+            Effect::when(
+                Cond::Compare(Expr::Count(V0), Cmp::Gt, Expr::Const(0)),
+                draw(1),
+            ),
+        ]),
+    );
+    let mon = card_in(&game, YOU, Zone::Deck, MON);
+    game.choose(mon);
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+}
+
 /// 上級ガイド p.70〜71：山札の上から見たカードを、もどすカードが 1 枚も無ければ山札を切らない。
 #[test]
 fn looking_at_the_top_shuffles_only_when_cards_go_back() {

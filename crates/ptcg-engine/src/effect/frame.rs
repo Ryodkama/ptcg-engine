@@ -405,6 +405,7 @@ impl EffectFrame {
                 let player = self.player(player);
                 state.shuffle_deck(player);
             }
+            Effect::Clear(var) => self.vars.clear(var),
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
                 for card in self.target_cards(state, target) {

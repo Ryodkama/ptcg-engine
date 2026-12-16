@@ -142,6 +142,52 @@ fn a_knocked_out_pokemon_may_stay_while_the_effect_waits() {
     assert_eq!(game.outcome(), Outcome::Win(YOU));
 }
 
+/// 相手のバトルポケモンを手札に戻す効果。
+fn return_opponent_active() -> Effect {
+    Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Active(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ])
+}
+
+/// 効果でバトルポケモンが場を離れたら、きぜつが無くても空いたバトル場を埋めさせる。
+#[test]
+fn an_active_leaving_by_an_effect_is_replaced() {
+    let mut game = Scenario::new(cards())
+        .you(Side::new().active(MON).prizes([OTHER]))
+        .opponent(Side::new().active(MON).bench(OTHER).prizes([OTHER]))
+        .build();
+    game.resolve(return_opponent_active());
+    let active = game.active(OPPONENT).card();
+    game.choose(active);
+    assert!(matches!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::NewActive { .. })
+    ));
+    let benched = game.bench(OPPONENT, 0).card();
+    game.choose(benched);
+    assert_resolved(&mut game);
+    assert_eq!(game.active(OPPONENT).card(), benched);
+}
+
+/// 効果で場のポケモンがいなくなれば、きぜつが無くても負ける（上級ガイド p.13）。
+#[test]
+fn no_pokemon_left_by_an_effect_loses() {
+    let mut game = resolving(Side::new().active(MON), return_opponent_active());
+    let active = game.active(OPPONENT).card();
+    game.choose(active);
+    assert_eq!(game.outcome(), Outcome::Win(YOU));
+}
+
 /// 試験用のカードのワザに効果を持たせ、その効果を解決できる。
 #[test]
 fn a_test_card_attack_can_carry_an_effect() {
