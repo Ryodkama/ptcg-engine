@@ -11,3 +11,7 @@ workspace = true
 ptcg-engine = { path = "../ptcg-engine" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+
+[dev-dependencies]
+ptcg-cards-macros = { path = "../ptcg-cards-macros" }
+ptcg-engine = { path = "../ptcg-engine", features = ["testing"] }

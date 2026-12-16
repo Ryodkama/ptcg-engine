@@ -10,12 +10,12 @@ use std::fmt;
 use ptcg_engine::CardId;
 
 use crate::input::{
-    CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, TextAttack, Texts,
-    TypeValue, record,
+    CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, TextAbility, TextAttack,
+    Texts, TypeValue, record,
 };
 use ptcg_cards::{
-    Attack, BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PrizeCount,
-    Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
+    PokemonAttack, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
 };
 
 /// 読める `evolutions.json` の版。
@@ -131,6 +131,10 @@ pub(crate) enum CardErrorKind {
     InvalidResistance(String),
     /// GX ワザなど、M1 で扱わない節のワザ
     UnsupportedAttackSection(String),
+    /// ポケパワーなど、特性でない節
+    UnsupportedAbilitySection(String),
+    /// 索引の詳細と効果文のデータで、特性の名前が違う
+    AbilitiesMismatch,
     UnknownCostIcon(String),
     /// コストの欄にアイコンが無い。エネルギーが要らないワザは void のアイコンを持つ
     EmptyCost,
@@ -180,6 +184,8 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::InvalidWeakness(v) => write!(f, "弱点の値が読めない {v:?}"),
             CardErrorKind::InvalidResistance(v) => write!(f, "抵抗力の値が読めない {v:?}"),
             CardErrorKind::UnsupportedAttackSection(s) => write!(f, "M1 で扱わないワザの節 {s:?}"),
+            CardErrorKind::UnsupportedAbilitySection(s) => write!(f, "特性でない節 {s:?}"),
+            CardErrorKind::AbilitiesMismatch => f.write_str("詳細と効果文のデータで特性が違う"),
             CardErrorKind::UnknownCostIcon(c) => write!(f, "分からないコストのアイコン {c:?}"),
             CardErrorKind::EmptyCost => f.write_str("コストのアイコンが無い"),
             CardErrorKind::InvalidDamage(d) => write!(f, "ダメージが読めない {d:?}"),
@@ -273,14 +279,14 @@ fn drop_unresolved_evolutions(report: &mut Report) {
             .iter()
             .filter_map(|c| match c {
                 CardData::Pokemon(p) => Some(p.name.clone()),
-                CardData::BasicEnergy(_) => None,
+                CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
             })
             .collect();
         let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut report.cards)
             .into_iter()
             .partition(|card| match card {
                 CardData::Pokemon(p) => p.evolves_from.as_ref().is_none_or(|n| names.contains(n)),
-                CardData::BasicEnergy(_) => true,
+                CardData::BasicEnergy(_) | CardData::Trainer(_) => true,
             });
         report.cards = kept;
         if dropped.is_empty() {
@@ -353,6 +359,7 @@ impl Sources<'_> {
             weakness: parse_weakness(&text)?,
             resistance: parse_resistance(&text)?,
             retreat: RetreatCost(text.retreat.ok_or(CardErrorKind::MissingRetreat)?),
+            abilities: parse_abilities(&detail, &text.abilities)?,
             attacks: parse_attacks(&detail, &text.attacks)?,
             evolves_from: self.evolves_from(&key, stage)?,
             prizes,
@@ -530,7 +537,10 @@ fn parse_resistance(text: &CardText) -> Result<Option<Resistance>, CardErrorKind
 }
 
 /// ワザは効果文のデータから作り、索引の詳細と名前・ダメージが合うことを確かめる。
-fn parse_attacks(detail: &Detail, attacks: &[TextAttack]) -> Result<Vec<Attack>, CardErrorKind> {
+fn parse_attacks(
+    detail: &Detail,
+    attacks: &[TextAttack],
+) -> Result<Vec<PokemonAttack>, CardErrorKind> {
     let same = detail.attacks().len() == attacks.len()
         && detail
             .attacks()
@@ -546,15 +556,43 @@ fn parse_attacks(detail: &Detail, attacks: &[TextAttack]) -> Result<Vec<Attack>,
     attacks.iter().map(parse_attack).collect()
 }
 
-fn parse_attack(attack: &TextAttack) -> Result<Attack, CardErrorKind> {
+fn parse_attack(attack: &TextAttack) -> Result<PokemonAttack, CardErrorKind> {
     if let Some(section) = &attack.section {
         return Err(CardErrorKind::UnsupportedAttackSection(section.clone()));
     }
-    Ok(Attack {
+    Ok(PokemonAttack {
         name: attack.name.clone(),
         cost: parse_cost(&attack.cost)?,
         damage: parse_damage(&attack.damage)?,
+        text: attack.text.clone(),
     })
+}
+
+/// 特性は効果文のデータから作り、索引の詳細と名前が合うことを確かめる。効果文は公式の表記のまま
+/// 持ち、効果の登録が読み込みのときに正規化して引く。
+fn parse_abilities(
+    detail: &Detail,
+    abilities: &[TextAbility],
+) -> Result<Vec<PokemonAbility>, CardErrorKind> {
+    let same = detail.ability_names().len() == abilities.len()
+        && detail
+            .ability_names()
+            .iter()
+            .zip(abilities)
+            .all(|(name, a)| *name == a.name);
+    if !same {
+        return Err(CardErrorKind::AbilitiesMismatch);
+    }
+    abilities
+        .iter()
+        .map(|a| match &a.section {
+            Some(section) => Err(CardErrorKind::UnsupportedAbilitySection(section.clone())),
+            None => Ok(PokemonAbility {
+                name: a.name.clone(),
+                text: a.text.clone(),
+            }),
+        })
+        .collect()
 }
 
 fn parse_cost(icons: &[String]) -> Result<Vec<EnergyType>, CardErrorKind> {
@@ -673,7 +711,7 @@ mod tests {
                     ],
                     "det": {
                         "1": ["fire", "たね", 70, 4, "", [], [["ひのこ", "30"]]],
-                        "2": ["fire", "1進化", 100, 5, "", [], [["かえん", "50＋"]]],
+                        "2": ["fire", "1進化", 100, 5, "", ["もえる"], [["かえん", "50＋"]]],
                     },
                 }),
                 texts: json!({"cards": {
@@ -687,7 +725,9 @@ mod tests {
                         "weakness": {"type": "water", "value": "＋20"},
                         "resistance": {"type": "grass", "value": "－30"},
                         "retreat": 2,
-                        "attacks": [{"name": "かえん", "text": "", "cost": ["fire", "none"], "damage": "50＋"}],
+                        "abilities": [{"name": "もえる", "text": "このポケモンは にげられない。"}],
+                        "attacks": [{"name": "かえん", "text": "コインを1回投げオモテなら、20ダメージ追加。",
+                                     "cost": ["fire", "none"], "damage": "50＋"}],
                     },
                 }}),
                 evolutions: json!({"v": 1, "cards": {
@@ -731,7 +771,7 @@ mod tests {
             .iter()
             .find_map(|c| match c {
                 CardData::Pokemon(p) if p.id == CardId(id) => Some(p),
-                CardData::Pokemon(_) | CardData::BasicEnergy(_) => None,
+                CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
             })
             .unwrap()
     }
@@ -754,13 +794,15 @@ mod tests {
                 }),
                 resistance: None,
                 retreat: RetreatCost(1),
-                attacks: vec![Attack {
+                abilities: Vec::new(),
+                attacks: vec![PokemonAttack {
                     name: "ひのこ".to_owned(),
                     cost: vec![EnergyType::Fire],
                     damage: Some(Damage {
                         base: 30,
                         mark: None,
                     }),
+                    text: String::new(),
                 }],
                 evolves_from: None,
                 prizes: PrizeCount(1),
@@ -800,21 +842,23 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 2, "cards": [
+            json!({"v": 3, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "stage": "basic", "hp": 70,
                     "type": "fire", "weakness": {"type": "water", "times": 2},
-                    "resistance": null, "retreat": 1,
+                    "resistance": null, "retreat": 1, "abilities": [],
                     "attacks": [{"name": "ひのこ", "cost": ["fire"],
-                                 "damage": {"base": 30, "mark": null}}],
+                                 "damage": {"base": 30, "mark": null}, "text": ""}],
                     "evolves_from": null, "prizes": 1,
                 },
                 {
                     "kind": "pokemon", "id": 2, "name": "リザード", "stage": "stage1", "hp": 100,
                     "type": "fire", "weakness": {"type": "water", "plus": 20},
                     "resistance": {"type": "grass", "minus": 30}, "retreat": 2,
+                    "abilities": [{"name": "もえる", "text": "このポケモンは にげられない。"}],
                     "attacks": [{"name": "かえん", "cost": ["fire", "colorless"],
-                                 "damage": {"base": 50, "mark": "plus"}}],
+                                 "damage": {"base": 50, "mark": "plus"},
+                                 "text": "コインを1回投げオモテなら、20ダメージ追加。"}],
                     "evolves_from": "ヒトカゲ", "prizes": 1,
                 },
             ]})
@@ -847,7 +891,7 @@ mod tests {
             .iter()
             .filter_map(|c| match c {
                 CardData::BasicEnergy(e) => Some((e.id, e.energy_type)),
-                CardData::Pokemon(_) => None,
+                CardData::Pokemon(_) | CardData::Trainer(_) => None,
             })
             .collect();
         assert_eq!(
@@ -1056,13 +1100,60 @@ mod tests {
     #[test]
     fn pokemon_without_attacks_or_abilities_is_error() {
         let mut f = Fixture::new();
+        f.index["det"]["2"][5] = json!([]);
         f.index["det"]["2"][6] = json!([]);
+        f.texts["cards"]["2"]["abilities"] = json!([]);
         f.texts["cards"]["2"]["attacks"] = json!([]);
         assert_eq!(f.error_of_card2(), CardErrorKind::NoAttacksOrAbilities);
 
         // 特性だけのポケモンは正しい
         f.index["det"]["2"][5] = json!(["もうか"]);
+        f.texts["cards"]["2"]["abilities"] = json!([{"name": "もうか", "text": "効果文。"}]);
         assert!(f.report().errors.is_empty());
+    }
+
+    #[test]
+    fn carries_effect_texts_of_attacks_and_abilities() {
+        let report = Fixture::new().report();
+        let lizard = pokemon(&report, 2);
+        assert_eq!(
+            lizard.abilities,
+            [PokemonAbility {
+                name: "もえる".to_owned(),
+                text: "このポケモンは にげられない。".to_owned(),
+            }]
+        );
+        assert_eq!(
+            lizard.attacks.first().map(|a| a.text.as_str()),
+            Some("コインを1回投げオモテなら、20ダメージ追加。")
+        );
+        assert!(pokemon(&report, 1).abilities.is_empty());
+    }
+
+    #[test]
+    fn abilities_disagreeing_with_detail_or_old_sections_are_errors() {
+        let mut f = Fixture::new();
+        f.index["det"]["2"][5] = json!(["もうか"]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::AbilitiesMismatch);
+
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["abilities"] = json!([]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::AbilitiesMismatch);
+
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["abilities"][0]["section"] = json!("ポケパワー");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnsupportedAbilitySection("ポケパワー".to_owned())
+        );
+
+        // 効果文の項目が無いものは形の誤り
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("text");
+        assert!(matches!(f.error_of_card2(), CardErrorKind::InvalidText(_)));
     }
 
     #[test]
@@ -1121,7 +1212,8 @@ mod tests {
         f.index["det"]["6"] = json!(["fighting", "1進化", 80, 0, "", [], [["ひっかく", "20"]]]);
         f.texts["cards"]["6"] = f.texts["cards"]["2"].clone();
         f.texts["cards"]["6"]["attacks"] =
-            json!([{"name": "ひっかく", "cost": ["fighting"], "damage": "20"}]);
+            json!([{"name": "ひっかく", "text": "", "cost": ["fighting"], "damage": "20"}]);
+        f.texts["cards"]["6"]["abilities"] = json!([]);
         f.evolutions["cards"]["6"] = json!({"from": ["化石"], "line": [["化石"], ["カブト"]]});
         // カブトを除くと、カブトから進化するカブトプスも解決できなくなる
         f.add_card(7, "カブトプス", "SV2a", "000007_P_L.jpg");

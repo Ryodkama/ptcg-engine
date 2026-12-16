@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::CardId;
 
-const SAMPLE_JSON: &str = r#"{"v": 2, "cards": [
+const SAMPLE_JSON: &str = r#"{"v": 3, "cards": [
   {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "stage": "basic", "hp": 70, "type": "fire",
    "weakness": {"type": "water", "times": 2}, "resistance": null, "retreat": 1,
    "attacks": [{"name": "ひっかく", "cost": ["colorless"], "damage": {"base": 10, "mark": null}},

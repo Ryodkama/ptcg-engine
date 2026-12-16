@@ -1,0 +1,491 @@
+//! 効果文を鍵にした効果の登録（docs/design-cards.md 4〜5 章）。
+//!
+//! 効果はカードごとではなく効果文ごとに 1 回だけ書き、同じ文を持つカードに当てる。
+//! ワザ（[`attack!`]）、特性（[`ability!`]）、トレーナーズ（[`trainer!`]）で鍵の空間を分ける。
+//! 数値やタイプだけが違う文は型（`{n}` など）で 1 回に書き、完全に一致する文の登録を型より
+//! 優先する。同じ文でもカードによって挙動が違うときは、カード ID を指定して上書きする。
+//!
+//! どのカードにどの登録を当てるかと、その検証は [`crate::CardDb`] の読み込みが行う。
+
+mod attack_text;
+mod text;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, Effect, Passive, UseEffect};
+
+pub use attack_text::{AttackText, AttackTextError};
+pub(crate) use attack_text::{also_damage, before_damage, bonus_damage, times_damage};
+use text::Template;
+pub(crate) use text::normalize;
+pub use text::{ParamError, Params, Placeholder, TemplateError};
+
+/// 鍵の空間。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TextKind {
+    /// ワザ
+    Attack,
+    /// 特性
+    Ability,
+    /// トレーナーズ
+    Trainer,
+}
+
+impl fmt::Display for TextKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TextKind::Attack => "ワザ",
+            TextKind::Ability => "特性",
+            TextKind::Trainer => "トレーナーズ",
+        })
+    }
+}
+
+/// トレーナーズの効果文から作った定義。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrainerText {
+    /// グッズとサポート：使うときの定義。
+    Use(UseEffect),
+    /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
+    Passives(Vec<Passive>),
+}
+
+impl From<UseEffect> for TrainerText {
+    fn from(usage: UseEffect) -> Self {
+        TrainerText::Use(usage)
+    }
+}
+
+impl From<Effect> for TrainerText {
+    fn from(effect: Effect) -> Self {
+        TrainerText::Use(UseEffect::new(effect))
+    }
+}
+
+impl From<Vec<Passive>> for TrainerText {
+    fn from(passives: Vec<Passive>) -> Self {
+        TrainerText::Passives(passives)
+    }
+}
+
+/// 場にあるかぎり働く効果だけを持つ特性。名前はカードのものを読み込みのときに入れる。
+#[must_use]
+pub(crate) fn passive(passive: Passive) -> Ability {
+    Ability {
+        passives: vec![passive],
+        ..Ability::default()
+    }
+}
+
+/// 効果文 1 つの登録。[`attack!`] などで書く。
+pub struct Entry<T> {
+    /// 書いたままの効果文。型なら `{n}` などを含む。
+    pub key: &'static str,
+    /// 型の値から定義を作る。
+    pub build: fn(&Params) -> Result<T, ParamError>,
+}
+
+impl<T> Clone for Entry<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Entry<T> {}
+
+impl<T> fmt::Debug for Entry<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry").field("key", &self.key).finish()
+    }
+}
+
+/// カード ID を指定した上書き。`index` はワザか特性の並び順で、トレーナーズは `()`。
+pub struct Override<K, T> {
+    /// 上書きするカード。
+    pub card: CardId,
+    /// カードの中の位置。
+    pub index: K,
+    /// 定義を作る。
+    pub build: fn() -> Result<T, ParamError>,
+}
+
+impl<K: Copy, T> Clone for Override<K, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: Copy, T> Copy for Override<K, T> {}
+
+impl<K: fmt::Debug, T> fmt::Debug for Override<K, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Override")
+            .field("card", &self.card)
+            .field("index", &self.index)
+            .finish()
+    }
+}
+
+/// ワザの上書き。
+pub type AttackOverride = Override<AttackIndex, AttackText>;
+/// 特性の上書き。
+pub type AbilityOverride = Override<AbilityIndex, Ability>;
+/// トレーナーズの上書き。
+pub type TrainerOverride = Override<(), TrainerText>;
+
+/// 登録の一覧。組み込みの一覧は [`crate::effects`] にある。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Registrations {
+    pub(crate) attacks: &'static [Entry<AttackText>],
+    pub(crate) abilities: &'static [Entry<Ability>],
+    pub(crate) trainers: &'static [Entry<TrainerText>],
+    pub(crate) attack_overrides: &'static [AttackOverride],
+    pub(crate) ability_overrides: &'static [AbilityOverride],
+    pub(crate) trainer_overrides: &'static [TrainerOverride],
+}
+
+/// 効果文を引ける形にした登録。
+#[derive(Debug)]
+pub(crate) struct Registry {
+    pub(crate) attacks: Space<AttackText>,
+    pub(crate) abilities: Space<Ability>,
+    pub(crate) trainers: Space<TrainerText>,
+    pub(crate) attack_overrides: BTreeMap<(CardId, AttackIndex), AttackOverride>,
+    pub(crate) ability_overrides: BTreeMap<(CardId, AbilityIndex), AbilityOverride>,
+    pub(crate) trainer_overrides: BTreeMap<CardId, TrainerOverride>,
+}
+
+impl Registry {
+    /// このクレートに書いた登録。
+    pub(crate) fn builtin() -> Result<Self, RegistryError> {
+        Self::new(crate::effects::REGISTRATIONS)
+    }
+
+    /// 鍵の重複、型の書き誤り、上書きの重複を確かめて作る。
+    pub(crate) fn new(r: Registrations) -> Result<Self, RegistryError> {
+        Ok(Self {
+            attacks: Space::new(TextKind::Attack, r.attacks)?,
+            abilities: Space::new(TextKind::Ability, r.abilities)?,
+            trainers: Space::new(TextKind::Trainer, r.trainers)?,
+            attack_overrides: overrides(r.attack_overrides, |o| (o.card, o.index))?,
+            ability_overrides: overrides(r.ability_overrides, |o| (o.card, o.index))?,
+            trainer_overrides: overrides(r.trainer_overrides, |o| o.card)?,
+        })
+    }
+
+    /// 上書きしたカード。
+    pub(crate) fn overridden_cards(&self) -> BTreeSet<CardId> {
+        let attacks = self.attack_overrides.keys().map(|(card, _)| *card);
+        let abilities = self.ability_overrides.keys().map(|(card, _)| *card);
+        let trainers = self.trainer_overrides.keys().copied();
+        attacks.chain(abilities).chain(trainers).collect()
+    }
+
+    /// すべての空間で、正規化した効果文 `text` に当てはまる登録の鍵。
+    #[cfg(test)]
+    pub(crate) fn resolve_any(
+        &self,
+        text: &str,
+    ) -> Result<Vec<(TextKind, &'static str)>, Ambiguous> {
+        let mut found = Vec::new();
+        for (kind, key) in [
+            (
+                TextKind::Attack,
+                self.attacks.resolve(text)?.map(|(e, _)| e.key),
+            ),
+            (
+                TextKind::Ability,
+                self.abilities.resolve(text)?.map(|(e, _)| e.key),
+            ),
+            (
+                TextKind::Trainer,
+                self.trainers.resolve(text)?.map(|(e, _)| e.key),
+            ),
+        ] {
+            if let Some(key) = key {
+                found.push((kind, key));
+            }
+        }
+        Ok(found)
+    }
+
+    /// すべての登録の空間と鍵。
+    pub(crate) fn keys(&self) -> impl Iterator<Item = (TextKind, &'static str)> + '_ {
+        let attacks = self.attacks.keys().map(|k| (TextKind::Attack, k));
+        let abilities = self.abilities.keys().map(|k| (TextKind::Ability, k));
+        let trainers = self.trainers.keys().map(|k| (TextKind::Trainer, k));
+        attacks.chain(abilities).chain(trainers)
+    }
+}
+
+fn overrides<K: Ord + Copy + fmt::Debug, I: Copy, T>(
+    list: &[Override<I, T>],
+    key: impl Fn(&Override<I, T>) -> K,
+) -> Result<BTreeMap<K, Override<I, T>>, RegistryError> {
+    let mut map = BTreeMap::new();
+    for o in list {
+        if map.insert(key(o), *o).is_some() {
+            return Err(RegistryError::DuplicateOverride(o.card));
+        }
+    }
+    Ok(map)
+}
+
+/// 1 つの鍵の空間。
+pub(crate) struct Space<T> {
+    exact: BTreeMap<String, Entry<T>>,
+    templates: Vec<(Template, Entry<T>)>,
+}
+
+impl<T> fmt::Debug for Space<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Space")
+            .field("exact", &self.exact.len())
+            .field("templates", &self.templates.len())
+            .finish()
+    }
+}
+
+/// 1 つの効果文が、完全一致の登録を除いて、複数の型に当てはまった。値は当てはまった型の鍵。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ambiguous(pub Vec<&'static str>);
+
+impl<T> Space<T> {
+    fn new(kind: TextKind, entries: &[Entry<T>]) -> Result<Self, RegistryError> {
+        let mut seen = BTreeSet::new();
+        let mut exact = BTreeMap::new();
+        let mut templates = Vec::new();
+        for entry in entries {
+            let key = normalize(entry.key);
+            if key.is_empty() {
+                return Err(RegistryError::EmptyKey(kind));
+            }
+            if !seen.insert(key.clone()) {
+                return Err(RegistryError::DuplicateKey {
+                    kind,
+                    key: entry.key,
+                });
+            }
+            match Template::parse(&key) {
+                Ok(Some(template)) => templates.push((template, *entry)),
+                Ok(None) => {
+                    exact.insert(key, *entry);
+                }
+                Err(error) => {
+                    return Err(RegistryError::InvalidTemplate {
+                        kind,
+                        key: entry.key,
+                        error,
+                    });
+                }
+            }
+        }
+        Ok(Self { exact, templates })
+    }
+
+    /// 正規化した効果文に当てはまる登録と、型の値。完全一致を型より優先する。
+    pub(crate) fn resolve(&self, text: &str) -> Result<Option<(Entry<T>, Params)>, Ambiguous> {
+        if let Some(entry) = self.exact.get(text) {
+            return Ok(Some((*entry, Params::default())));
+        }
+        let mut found: Vec<(Entry<T>, Params)> = self
+            .templates
+            .iter()
+            .filter_map(|(template, entry)| Some((*entry, template.matches(text)?)))
+            .collect();
+        match found.len() {
+            0 | 1 => Ok(found.pop()),
+            _ => Err(Ambiguous(found.iter().map(|(e, _)| e.key).collect())),
+        }
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let exact = self.exact.values().map(|e| e.key);
+        exact.chain(self.templates.iter().map(|(_, e)| e.key))
+    }
+}
+
+/// 登録の一覧の誤り。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistryError {
+    /// 同じ効果文を 2 回登録した。
+    DuplicateKey {
+        /// 鍵の空間。
+        kind: TextKind,
+        /// 2 回目の鍵。
+        key: &'static str,
+    },
+    /// 空白を除くと空になる鍵。
+    EmptyKey(TextKind),
+    /// 型の書き方が誤っている。
+    InvalidTemplate {
+        /// 鍵の空間。
+        kind: TextKind,
+        /// 鍵。
+        key: &'static str,
+        /// 誤り。
+        error: TemplateError,
+    },
+    /// 同じカードの同じ位置を 2 回上書きした。
+    DuplicateOverride(CardId),
+}
+
+impl fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RegistryError::DuplicateKey { kind, key } => {
+                write!(f, "{kind}の効果文 {key:?} を 2 回登録している")
+            }
+            RegistryError::EmptyKey(kind) => write!(f, "{kind}の効果文が空の登録がある"),
+            RegistryError::InvalidTemplate { kind, key, error } => {
+                write!(f, "{kind}の型 {key:?} が誤っている: {error}")
+            }
+            RegistryError::DuplicateOverride(card) => {
+                write!(f, "カード ID {} の同じ位置を 2 回上書きしている", card.0)
+            }
+        }
+    }
+}
+
+impl std::error::Error for RegistryError {}
+
+/// 読み込みは止めないが、知らせること。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistryWarning {
+    /// どのカードの効果文にも当てはまらない登録。文の書き写し間違いに気づける。
+    Unused {
+        /// 鍵の空間。
+        kind: TextKind,
+        /// 鍵。
+        key: &'static str,
+    },
+    /// 基本データに無いカードの上書き。
+    UnusedOverride(CardId),
+}
+
+impl fmt::Display for RegistryWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RegistryWarning::Unused { kind, key } => {
+                write!(f, "{kind}の登録 {key:?} に当てはまるカードが無い")
+            }
+            RegistryWarning::UnusedOverride(card) => {
+                write!(f, "上書きしたカード ID {} が基本データに無い", card.0)
+            }
+        }
+    }
+}
+
+/// ワザの効果文を登録する。`=>` の右は [`AttackText`] か [`Effect`] を返す式で、型の値を
+/// 使うときは `|p| 式` と書き、`p.n(0)?` のように引く。
+macro_rules! attack {
+    ($text:literal => |$p:ident| $body:expr) => {
+        $crate::registry::entry!($crate::registry::AttackText, $text, $p, $body)
+    };
+    ($text:literal => $body:expr) => {
+        $crate::registry::entry!($crate::registry::AttackText, $text, _p, $body)
+    };
+}
+
+/// 特性の効果文を登録する。`=>` の右は `Ability` を返す式。名前はカードのものが入る。
+macro_rules! ability {
+    ($text:literal => |$p:ident| $body:expr) => {
+        $crate::registry::entry!(::ptcg_engine::Ability, $text, $p, $body)
+    };
+    ($text:literal => $body:expr) => {
+        $crate::registry::entry!(::ptcg_engine::Ability, $text, _p, $body)
+    };
+}
+
+/// トレーナーズの効果文を登録する。`=>` の右は [`TrainerText`] にできる式
+/// （`UseEffect`、`Effect`、`Vec<Passive>`）。
+macro_rules! trainer {
+    ($text:literal => |$p:ident| $body:expr) => {
+        $crate::registry::entry!($crate::registry::TrainerText, $text, $p, $body)
+    };
+    ($text:literal => $body:expr) => {
+        $crate::registry::entry!($crate::registry::TrainerText, $text, _p, $body)
+    };
+}
+
+macro_rules! entry {
+    ($ty:ty, $text:literal, $p:ident, $body:expr) => {
+        $crate::registry::Entry::<$ty> {
+            key: $text,
+            build: {
+                fn build(
+                    $p: &$crate::registry::Params,
+                ) -> ::std::result::Result<$ty, $crate::registry::ParamError> {
+                    ::std::result::Result::Ok(::std::convert::Into::into($body))
+                }
+                build
+            },
+        }
+    };
+}
+
+/// カード ID とワザの並び順（0 から）を指定して、効果文の登録を上書きする。
+#[allow(unused_macros, reason = "上書きが要るカードはまだ無い。テストでは使う")]
+macro_rules! override_attack {
+    (card: $card:literal, attack: $index:literal => $body:expr) => {
+        $crate::registry::Override {
+            card: ::ptcg_engine::CardId($card),
+            index: ::ptcg_engine::AttackIndex($index),
+            build: {
+                fn build()
+                -> ::std::result::Result<$crate::registry::AttackText, $crate::registry::ParamError>
+                {
+                    ::std::result::Result::Ok(::std::convert::Into::into($body))
+                }
+                build
+            },
+        }
+    };
+}
+
+/// カード ID と特性の並び順（0 から）を指定して、効果文の登録を上書きする。
+#[allow(unused_macros, reason = "上書きが要るカードはまだ無い。テストでは使う")]
+macro_rules! override_ability {
+    (card: $card:literal, ability: $index:literal => $body:expr) => {
+        $crate::registry::Override {
+            card: ::ptcg_engine::CardId($card),
+            index: ::ptcg_engine::AbilityIndex($index),
+            build: {
+                fn build()
+                -> ::std::result::Result<::ptcg_engine::Ability, $crate::registry::ParamError>
+                {
+                    ::std::result::Result::Ok(::std::convert::Into::into($body))
+                }
+                build
+            },
+        }
+    };
+}
+
+/// カード ID を指定して、トレーナーズの効果文の登録を上書きする。
+#[allow(unused_macros, reason = "上書きが要るカードはまだ無い。テストでは使う")]
+macro_rules! override_trainer {
+    (card: $card:literal => $body:expr) => {
+        $crate::registry::Override {
+            card: ::ptcg_engine::CardId($card),
+            index: (),
+            build: {
+                fn build() -> ::std::result::Result<
+                    $crate::registry::TrainerText,
+                    $crate::registry::ParamError,
+                > {
+                    ::std::result::Result::Ok(::std::convert::Into::into($body))
+                }
+                build
+            },
+        }
+    };
+}
+
+pub(crate) use {ability, attack, entry, trainer};
+#[allow(
+    unused_imports,
+    reason = "上書きが要るカードはまだ無い。テストでは使う"
+)]
+pub(crate) use {override_ability, override_attack, override_trainer};

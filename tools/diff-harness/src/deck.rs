@@ -45,6 +45,7 @@ impl<'a> DeckPool<'a> {
         for card in db.cards().iter().filter(|c| allowed.contains(&c.id())) {
             match card {
                 CardData::Pokemon(pokemon) if has_times_attack(pokemon) => {}
+                CardData::Trainer(_) => {}
                 CardData::Pokemon(pokemon) => match db.evolves_from(pokemon.id) {
                     None => basics.push(pokemon),
                     Some(name) => evolutions.entry(name).or_default().push(pokemon),
