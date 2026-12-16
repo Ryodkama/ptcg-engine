@@ -209,7 +209,7 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 - ワザの登録は、部品（`also_damage`、`bonus_damage`、`times_damage`、`before_damage`、効果）の集まりを返し、読み込みのときにダメージの表記と合わせて `AttackDef` にします。表記の記号（＋、×、−）と素点の変え方の部品が合わないものはエラーにします。
 - 上書きは `override_attack!`、`override_ability!`、`override_trainer!` で、カード ID と並び順を指定します。
 - 効果文の無いワザは表記どおりに動きます。登録の無い効果文と、効果文の無い「×」のワザは「未対応」とし、`CardDb::check_deck` で受け付けません。未対応のワザは、エンジンにはダメージの表記だけのワザとして見せます。
-- `{condition}` の値は、#81 で engine に特殊状態の型が入るまで、`ptcg-cards` の型で持ちます。
+- `{condition}` の値は engine の `SpecialCondition` です。
 
 ## 5. 読み込みのときの検証
 

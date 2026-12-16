@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ptcg_engine::EnergyType;
+use ptcg_engine::{EnergyType, SpecialCondition};
 
 /// 効果文を鍵にする形。空白と改行を除くだけにする。公式の表記は統一されていて、
 /// それ以上の変換は誤った一致のもとになる。
@@ -44,23 +44,6 @@ impl fmt::Display for Placeholder {
             Placeholder::CardName => "{card_name}",
         })
     }
-}
-
-/// 特殊状態。`{condition}` の値。
-///
-/// 特殊状態にする命令は #81 で engine に入るので、そこで engine の型に置き換える。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpecialCondition {
-    /// ねむり
-    Asleep,
-    /// やけど
-    Burned,
-    /// こんらん
-    Confused,
-    /// マヒ
-    Paralyzed,
-    /// どく
-    Poisoned,
 }
 
 const TYPES: [(&str, EnergyType); 11] = [
