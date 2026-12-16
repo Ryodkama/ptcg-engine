@@ -237,7 +237,7 @@ impl GameState {
         }
     }
 
-    fn zones_mut(&mut self, player: PlayerId) -> &mut PlayerZones {
+    pub(crate) fn zones_mut(&mut self, player: PlayerId) -> &mut PlayerZones {
         match player {
             PlayerId::P0 => &mut self.players[0],
             PlayerId::P1 => &mut self.players[1],
@@ -349,8 +349,9 @@ impl GameState {
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカードが `card`）が受けていた効果をすべて解除する
-    /// （docs/design-effects.md 9.3）。特殊状態は、作る Issue でここに足す。
+    /// （docs/design-effects.md 9.3）。特殊状態も回復する（あそびかた「特殊状態」）。
     fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
+        self.clear_conditions(pokemon, card);
         if self.effects.remove_pokemon(pokemon)
             && let Some(card) = self.card_view(card)
         {
@@ -1322,7 +1323,7 @@ impl GameState {
         let resolving_effect = self.has_frame(|frame| {
             matches!(
                 frame,
-                Frame::Effect(_) | Frame::Attack(_) | Frame::Trigger(_)
+                Frame::Effect(_) | Frame::Attack(_) | Frame::Trigger(_) | Frame::Checkup(_)
             )
         });
         if self.cards.len() > MAX_CARDS {
@@ -1399,6 +1400,16 @@ impl GameState {
                 }
                 if pokemon.entered_turn() > self.turn.map(TurnInfo::number) {
                     violations.push(InvariantViolation::EnteredLater {
+                        pokemon: pokemon.card(),
+                    });
+                }
+                // 特殊状態になるのはバトルポケモンだけ（あそびかた「特殊状態」）。
+                let on_bench = zones
+                    .bench()
+                    .iter()
+                    .any(|bench| bench.card() == pokemon.card());
+                if on_bench && !pokemon.conditions().is_empty() {
+                    violations.push(InvariantViolation::ConditionOnBench {
                         pokemon: pokemon.card(),
                     });
                 }
@@ -1484,6 +1495,7 @@ impl GameState {
             Frame::Effect(effect) => !effect.is_consistent(self),
             Frame::Play(play) => !play.is_consistent(self),
             Frame::Trigger(trigger) => !trigger.is_consistent(self),
+            Frame::Checkup(checkup) => !checkup.is_consistent(self),
             Frame::Setup(_) => false,
             #[cfg(test)]
             Frame::Test(_) => false,
@@ -1830,6 +1842,11 @@ pub enum InvariantViolation {
     /// 場のポケモンを出した番が、今の番より後（準備の間は、番が記録されている）。
     EnteredLater {
         /// 場のポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
+    /// ベンチのポケモンが特殊状態になっている。
+    ConditionOnBench {
+        /// ベンチのポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
     /// カードが、持ち主でないプレイヤーの領域にある。

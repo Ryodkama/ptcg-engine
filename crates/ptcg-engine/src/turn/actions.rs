@@ -93,26 +93,26 @@ fn can_evolve(state: &GameState, turn: TurnInfo, card: CardIdx, pokemon: &FieldP
 }
 
 /// にげられるか（上級ガイド p.7〜8）。この番にまだにげておらず、ベンチにポケモンがいて、
-/// バトルポケモンに、にげるためのエネルギーの数以上のエネルギーが付いている。
+/// バトルポケモンがねむり・マヒでなく、にげるためのエネルギーの数以上のエネルギーが付いている。
 /// ベンチが満員でもにげられる。にげられない効果は、にげるためのエネルギーが
 /// なくなる効果より優先する（p.17）。
 fn can_retreat(state: &GameState, turn: TurnInfo, derived: &Derived) -> bool {
     let player = turn.player();
     let zones = state.zones(player);
-    let Some(active) = zones
-        .active()
-        .and_then(|active| derived.pokemon(active.card()))
-    else {
+    let Some(field) = zones.active() else {
         return false;
     };
+    let Some(active) = derived.pokemon(field.card()) else {
+        return false;
+    };
+    let by_rule = !field.conditions().restricts(PokemonAction::Retreat);
     let enough_energy = active
         .retreat_cost()
         .is_some_and(|cost| active.energy().total() >= u32::from(cost.0));
     !turn.has_used(OncePerTurn::Retreat)
         && !zones.bench().is_empty()
         && enough_energy
-        // 「できる」効果で越えられるルールの制限（特殊状態、#81）は、まだ無い。
-        && active.may(PokemonAction::Retreat, true)
+        && active.may(PokemonAction::Retreat, by_rule)
 }
 
 /// `player` のバトルポケモンの、継続効果を反映したにげるためのエネルギーの数。

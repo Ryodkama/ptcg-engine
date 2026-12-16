@@ -131,6 +131,7 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
         | DecisionKind::TriggerOrder { .. }
+        | DecisionKind::CheckupBefore
         | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }
 }
@@ -513,6 +514,9 @@ fn shape(event: Event) -> String {
         | Event::Healed { .. }
         | Event::EffectsCleared { .. }
         | Event::EffectCoinFlipped { .. }
+        | Event::ConditionApplied { .. }
+        | Event::ConditionRecovered { .. }
+        | Event::ConditionCoinFlipped { .. }
         | Event::KnockedOut { .. }
         | Event::TurnEnded { .. }
         | Event::TiebreakStarted { .. }

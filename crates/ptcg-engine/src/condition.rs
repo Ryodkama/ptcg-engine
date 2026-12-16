@@ -1,0 +1,253 @@
+//! 特殊状態（docs/design-effects.md 7.1、公式の遊びかたのページ）。
+//!
+//! 特殊状態は場のポケモン（[`FieldPokemon`](crate::FieldPokemon)）が持ち、場を離れれば一緒に消える。ここは、
+//! 特殊状態にする、回復する、ベンチにもどるか進化して回復する操作と、番の中の制限を持つ。
+//! ポケモンチェックでの処理は `checkup`、こんらんのコインは `attack` が持つ。
+
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::{CounterCondition, PokemonAction};
+use crate::event::{Event, PokemonRef};
+use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::state::{GameState, ZoneError};
+use crate::zones::Zone;
+
+/// 特殊状態の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SpecialCondition {
+    /// どく。
+    Poisoned,
+    /// やけど。
+    Burned,
+    /// ねむり。
+    Asleep,
+    /// マヒ。
+    Paralyzed,
+    /// こんらん。
+    Confused,
+}
+
+/// 場のポケモン 1 匹の特殊状態。どく・やけどはほかと重なり、ねむり・マヒ・こんらんは
+/// 新しく受けたほうになる（あそびかた「特殊状態」）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecialConditions {
+    poisoned: Option<Inflicted>,
+    burned: Option<Inflicted>,
+    exclusive: Option<Exclusive>,
+}
+
+/// どく・やけど 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Inflicted {
+    /// 特殊状態にした効果が決めた、ポケモンチェックでのせるダメカンの数（「〜個になる」）。
+    counters: Option<u8>,
+}
+
+/// ねむり・マヒ・こんらんのどれか 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Exclusive {
+    Asleep,
+    /// `since` の番に受けたマヒ。その番より後の持ち主の番を終えたら回復する。
+    Paralyzed {
+        since: NonZeroU32,
+    },
+    Confused,
+}
+
+impl SpecialConditions {
+    /// 特殊状態 `condition` になっているか。
+    #[must_use]
+    pub fn has(&self, condition: SpecialCondition) -> bool {
+        match condition {
+            SpecialCondition::Poisoned => self.poisoned.is_some(),
+            SpecialCondition::Burned => self.burned.is_some(),
+            SpecialCondition::Asleep => self.exclusive == Some(Exclusive::Asleep),
+            SpecialCondition::Paralyzed => {
+                matches!(self.exclusive, Some(Exclusive::Paralyzed { .. }))
+            }
+            SpecialCondition::Confused => self.exclusive == Some(Exclusive::Confused),
+        }
+    }
+
+    /// なっている特殊状態。ポケモンチェックで確かめる順。
+    pub fn iter(&self) -> impl Iterator<Item = SpecialCondition> + '_ {
+        const ALL: [SpecialCondition; 5] = [
+            SpecialCondition::Poisoned,
+            SpecialCondition::Burned,
+            SpecialCondition::Asleep,
+            SpecialCondition::Paralyzed,
+            SpecialCondition::Confused,
+        ];
+        ALL.into_iter().filter(|&condition| self.has(condition))
+    }
+
+    /// 特殊状態が 1 つも無いか。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// ルールで `action` ができないか。ねむりとマヒでは、ワザもにげるも使えない。
+    pub(crate) fn restricts(&self, action: PokemonAction) -> bool {
+        match action {
+            PokemonAction::Attack | PokemonAction::Retreat => matches!(
+                self.exclusive,
+                Some(Exclusive::Asleep | Exclusive::Paralyzed { .. })
+            ),
+        }
+    }
+
+    /// どく・やけどにした効果が決めた、のせるダメカンの数。
+    pub(crate) fn inflicted_counters(&self, condition: CounterCondition) -> Option<u8> {
+        let inflicted = match condition {
+            CounterCondition::Poisoned => self.poisoned,
+            CounterCondition::Burned => self.burned,
+        };
+        inflicted.and_then(|inflicted| inflicted.counters)
+    }
+
+    /// マヒを受けた番。マヒでなければ `None`。
+    pub(crate) fn paralyzed_since(&self) -> Option<NonZeroU32> {
+        match self.exclusive {
+            Some(Exclusive::Paralyzed { since }) => Some(since),
+            Some(Exclusive::Asleep | Exclusive::Confused) | None => None,
+        }
+    }
+
+    /// `turn` の番に `condition` を受ける。同じ種類を受け直したら、新しく受けたほうで上書きする
+    /// （上級ガイド p.58）。ねむり・マヒ・こんらんで置き換わったものを返す。
+    pub(crate) fn inflict(
+        &mut self,
+        condition: SpecialCondition,
+        counters: Option<u8>,
+        turn: NonZeroU32,
+    ) -> Option<SpecialCondition> {
+        let exclusive = match condition {
+            SpecialCondition::Poisoned => {
+                self.poisoned = Some(Inflicted { counters });
+                return None;
+            }
+            SpecialCondition::Burned => {
+                self.burned = Some(Inflicted { counters });
+                return None;
+            }
+            SpecialCondition::Asleep => Exclusive::Asleep,
+            SpecialCondition::Paralyzed => Exclusive::Paralyzed { since: turn },
+            SpecialCondition::Confused => Exclusive::Confused,
+        };
+        let replaced = self.exclusive.replace(exclusive).map(Exclusive::condition);
+        replaced.filter(|&old| old != condition)
+    }
+
+    /// `condition` から回復する。なっていなければ `false`。
+    fn remove(&mut self, condition: SpecialCondition) -> bool {
+        if !self.has(condition) {
+            return false;
+        }
+        match condition {
+            SpecialCondition::Poisoned => self.poisoned = None,
+            SpecialCondition::Burned => self.burned = None,
+            SpecialCondition::Asleep | SpecialCondition::Paralyzed | SpecialCondition::Confused => {
+                self.exclusive = None;
+            }
+        }
+        true
+    }
+}
+
+impl Exclusive {
+    fn condition(self) -> SpecialCondition {
+        match self {
+            Exclusive::Asleep => SpecialCondition::Asleep,
+            Exclusive::Paralyzed { .. } => SpecialCondition::Paralyzed,
+            Exclusive::Confused => SpecialCondition::Confused,
+        }
+    }
+}
+
+impl GameState {
+    /// 場のポケモン `pokemon`（いちばん上のカード）を `condition` にする。`counters` は、どく・
+    /// やけどでのせるダメカンの数を効果が決めるとき。特殊状態になるのはバトルポケモンだけなので、
+    /// ベンチのポケモンなら何もせず `false` を返す。
+    ///
+    /// # Errors
+    ///
+    /// - 番の進行の間でない：[`ZoneError::NoTurn`]
+    /// - `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    pub(crate) fn apply_condition(
+        &mut self,
+        pokemon: CardIdx,
+        condition: SpecialCondition,
+        counters: Option<u8>,
+    ) -> Result<bool, ZoneError> {
+        let turn = self.turn().ok_or(ZoneError::NoTurn)?.number_nonzero();
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        if location.zone != Zone::Active {
+            return Ok(false);
+        }
+        let replaced = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?
+            .conditions_mut()
+            .inflict(condition, counters, turn);
+        if let Some(target) = self.pokemon_ref(pokemon) {
+            if let Some(replaced) = replaced {
+                self.emit(Event::ConditionRecovered {
+                    pokemon: target,
+                    condition: replaced,
+                });
+            }
+            self.emit(Event::ConditionApplied {
+                pokemon: target,
+                condition,
+            });
+        }
+        Ok(true)
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）を `condition` から回復させる。
+    /// なっていなかったか、場にいなければ何もしない。
+    pub(crate) fn recover_condition(&mut self, pokemon: CardIdx, condition: SpecialCondition) {
+        let Some(location) = self.find_pokemon(pokemon) else {
+            return;
+        };
+        let removed = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .is_some_and(|target| target.conditions_mut().remove(condition));
+        if removed && let Some(pokemon) = self.pokemon_ref(pokemon) {
+            self.emit(Event::ConditionRecovered { pokemon, condition });
+        }
+    }
+
+    /// 番号が `pokemon` の場のポケモンの特殊状態をすべて回復させる。ベンチにもどったときと、
+    /// 進化したときに呼ぶ（あそびかた「特殊状態」）。`card` は出来事に出すカード。
+    pub(crate) fn clear_conditions(&mut self, pokemon: PokemonId, card: CardIdx) {
+        let Some((player, top)) = PlayerId::ALL.into_iter().find_map(|player| {
+            let found = self.zones(player).field().find(|p| p.id() == pokemon)?;
+            Some((player, found.card()))
+        }) else {
+            return;
+        };
+        let Some(target) = self.zones_mut(player).pokemon_mut(top) else {
+            return;
+        };
+        let cleared = std::mem::take(target.conditions_mut());
+        if let Some(card) = self.card_view(card) {
+            for condition in cleared.iter() {
+                self.emit(Event::ConditionRecovered {
+                    pokemon: PokemonRef::new(pokemon, card),
+                    condition,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

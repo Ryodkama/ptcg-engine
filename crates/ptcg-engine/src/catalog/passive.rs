@@ -177,6 +177,42 @@ pub enum ContinuousEffect {
     /// 層 4：プレイヤーが、手札からこの種類のトレーナーズを出して使えない。
     /// [`Recipients::Players`] と組み合わせる。
     CannotPlay(TrainerKind),
+    /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
+    ConditionCounters {
+        /// 数を変える特殊状態。
+        condition: CounterCondition,
+        /// 変え方。
+        change: CounterChange,
+    },
+}
+
+/// ポケモンチェックでダメカンをのせる特殊状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounterCondition {
+    /// どく。通常は 1 個。
+    Poisoned,
+    /// やけど。通常は 2 個。
+    Burned,
+}
+
+impl CounterCondition {
+    /// 数を変える効果が無いときに、のせるダメカンの数（あそびかた「特殊状態」）。
+    pub(crate) fn default_counters(self) -> u8 {
+        match self {
+            CounterCondition::Poisoned => 1,
+            CounterCondition::Burned => 2,
+        }
+    }
+}
+
+/// 特殊状態でのせるダメカンの数の変え方。「個になる」のうち最も大きい数を 1 回使ってから、
+/// 「個多くなる」を合計する（上級ガイド p.59〜60）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounterChange {
+    /// 「●個になる」。
+    Become(u8),
+    /// 「●個多くなる」。
+    More(u8),
 }
 
 /// 継続効果で、できる・できないが変わる行動。

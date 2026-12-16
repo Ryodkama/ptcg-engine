@@ -10,6 +10,7 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackFrame;
+use crate::checkup::CheckupFrame;
 use crate::config::GameConfig;
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
@@ -40,6 +41,8 @@ pub(crate) enum Frame {
     Play(PlayFrame),
     /// 同時に働く効果を 1 つずつ行う。
     Trigger(TriggerFrame),
+    /// 番の終わりとポケモンチェック。
+    Checkup(CheckupFrame),
     /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
     #[cfg(test)]
     Test(tests::TestFrame),
@@ -59,6 +62,7 @@ impl Frame {
             Frame::Effect(frame) => frame.decision(state),
             Frame::Play(frame) => frame.decision(state),
             Frame::Trigger(frame) => frame.decision(state),
+            Frame::Checkup(frame) => frame.decision(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.decision(state),
         }
@@ -74,6 +78,7 @@ impl Frame {
             Frame::Effect(frame) => frame.run(state),
             Frame::Play(frame) => frame.run(state),
             Frame::Trigger(frame) => frame.run(state),
+            Frame::Checkup(frame) => frame.run(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
         }
@@ -89,6 +94,7 @@ impl Frame {
             Frame::Effect(frame) => frame.answer(state, choice),
             Frame::Play(frame) => frame.answer(state, choice),
             Frame::Trigger(frame) => frame.answer(state, choice),
+            Frame::Checkup(frame) => frame.answer(state, choice),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),
         }

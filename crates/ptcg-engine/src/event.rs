@@ -12,6 +12,7 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
+use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
 use crate::ids::{AbilityIndex, AttackIndex, CardIdx, PlayerId, PokemonId};
@@ -207,6 +208,30 @@ pub enum Event {
         /// 出た面。
         face: CoinFace,
     },
+    /// バトルポケモンが特殊状態になった。
+    ConditionApplied {
+        /// 特殊状態になったポケモン。
+        pokemon: PokemonRef,
+        /// なった特殊状態。
+        condition: SpecialCondition,
+    },
+    /// 特殊状態から回復した。ねむり・マヒ・こんらんがほかのものに置き換わったときと、
+    /// ベンチにもどるか進化してすべて回復したときも出す。
+    ConditionRecovered {
+        /// 回復したポケモン。進化したときのカードは進化前のいちばん上のカード。
+        pokemon: PokemonRef,
+        /// 回復した特殊状態。
+        condition: SpecialCondition,
+    },
+    /// 特殊状態のためにコインを投げた（やけど・ねむりのポケモンチェック、こんらんのワザ）。
+    ConditionCoinFlipped {
+        /// 特殊状態のポケモン。
+        pokemon: PokemonRef,
+        /// コインを投げさせた特殊状態。
+        condition: SpecialCondition,
+        /// 出た面。
+        face: CoinFace,
+    },
     /// ポケモンがきぜつした。トラッシュへの移動は続く [`Event::CardMoved`] で出す。
     KnockedOut {
         /// きぜつしたポケモン。
@@ -295,6 +320,9 @@ impl Event {
             | Event::Healed { .. }
             | Event::EffectsCleared { .. }
             | Event::EffectCoinFlipped { .. }
+            | Event::ConditionApplied { .. }
+            | Event::ConditionRecovered { .. }
+            | Event::ConditionCoinFlipped { .. }
             | Event::KnockedOut { .. }
             | Event::TurnEnded { .. }
             | Event::TiebreakStarted { .. }

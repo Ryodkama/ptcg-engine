@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::applied::Origin;
 use crate::catalog::CardCatalog;
+use crate::condition::SpecialCondition;
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, Outcome, PendingDecision, StepResult};
@@ -111,8 +112,10 @@ impl Scenario {
         let mut state = GameState::with_decks(Arc::clone(&self.catalog), decks, self.seed)
             .expect("カードが多すぎる")
             .with_config(self.config);
+        // 特殊状態は前の番に受けたことにする。
+        let since = NonZeroU32::new(self.turn.get().saturating_sub(1)).unwrap_or(NonZeroU32::MIN);
         for (player, side) in PlayerId::ALL.into_iter().zip(&self.sides) {
-            side.place(&mut state, player);
+            side.place(&mut state, player, since);
         }
         // 盤面はルールを通さずに置いたので、置いたときの出来事は残さず、トリガーにも照合しない。
         state.take_events();
@@ -225,7 +228,7 @@ impl Side {
     }
 
     /// 山札の下にある置くカードを、[`Side::placed`] の順に置き場へ動かす。
-    fn place(&self, state: &mut GameState, player: PlayerId) {
+    fn place(&self, state: &mut GameState, player: PlayerId, since: NonZeroU32) {
         let deck = Location::new(player, Zone::Deck);
         let mut cards = state.zones(player).deck().to_vec().into_iter();
         let mut next = || cards.next().expect("置くカードは山札の下にある");
@@ -253,6 +256,15 @@ impl Side {
             state
                 .place_damage_counters(pokemon, spec.counters)
                 .expect("場にいる");
+            if zone == Zone::Active {
+                let target = state
+                    .zones_mut(player)
+                    .pokemon_mut(pokemon)
+                    .expect("場にいる");
+                for &condition in &spec.conditions {
+                    target.conditions_mut().inflict(condition, None, since);
+                }
+            }
         }
         for (zone, count) in [
             (Zone::Hand, self.hand.len()),
@@ -276,6 +288,7 @@ pub struct PokemonSpec {
     energies: Vec<CardId>,
     tools: Vec<CardId>,
     counters: DamageCounters,
+    conditions: Vec<SpecialCondition>,
 }
 
 /// `id` のポケモン。エネルギーもダメカンも無い。
@@ -285,6 +298,7 @@ pub fn pokemon(id: CardId) -> PokemonSpec {
         energies: Vec::new(),
         tools: Vec::new(),
         counters: DamageCounters(0),
+        conditions: Vec::new(),
     }
 }
 
@@ -317,6 +331,14 @@ impl PokemonSpec {
             counters: DamageCounters(count),
             ..self
         }
+    }
+
+    /// 受けている特殊状態。並びの順に受ける。前の番に受けたことにするので、マヒは
+    /// [`Scenario::turn`] の番が持ち主の番なら、その番のあとのポケモンチェックで回復する。
+    /// 特殊状態になるのはバトルポケモンだけなので、ベンチでは受けない。
+    pub fn condition(mut self, condition: SpecialCondition) -> Self {
+        self.conditions.push(condition);
+        self
     }
 
     fn cards(&self) -> impl Iterator<Item = CardId> + '_ {

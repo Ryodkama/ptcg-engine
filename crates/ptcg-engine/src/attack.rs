@@ -2,7 +2,7 @@
 //!
 //! 宣言できるワザの一覧と、宣言したあとの手順を処理のスタックの段階（[`AttackStage`]）として持つ。
 //! ワザの定義（[`AttackDef`]）は、ダメージと効果を分けて持ち、どちらも 1 つの効果を解決する
-//! フレームで、変数を引き継ぎながら行う。こんらん（段階 2b）は #81 で中身を足す。
+//! フレームで、変数を引き継ぎながら行う。
 
 use std::borrow::Cow;
 
@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{Origin, Phase};
 use crate::catalog::{Damage, DamageMark, PokemonAction};
-use crate::damage::DamageSpec;
+use crate::condition::SpecialCondition;
+use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, compute_derived};
 use crate::effect::{Advance, Effect, EffectFrame, field_pokemon};
@@ -116,15 +117,17 @@ fn attack_def(state: &GameState, card: CardIdx, attack: AttackIndex) -> Option<C
 
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並び。
 ///
-/// 先攻の最初の番は、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
+/// 先攻の最初の番と、ねむり・マヒのときは、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
 /// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.4、17）。
 /// 効果を最後まで解決できないワザも宣言できる（上級ガイド p.7、9〜11、docs/design.md 7 章）。
 pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
-    let by_rule = !turn.is_first_players_first_turn();
     let player = turn.player();
     let Some(active) = state.zones(player).active() else {
         return Vec::new();
     };
+    // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
+    let by_rule = !turn.is_first_players_first_turn()
+        && !active.conditions().restricts(PokemonAction::Attack);
     let card = active.card();
     let Some(stats) = state
         .card(card)
@@ -266,9 +269,12 @@ impl AttackFrame {
                     };
                 }
                 AttackStage::Confusion => {
-                    // こんらんのコイン（#81）を投げ終えたら、ワザを使ったことになる。
-                    self.ctx.used = true;
-                    self.enter_next_part(state)?;
+                    if self.fails_by_confusion(state)? {
+                        self.stage = AttackStage::KnockOut;
+                    } else {
+                        self.ctx.used = true;
+                        self.enter_next_part(state)?;
+                    }
                 }
                 AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => {
                     if self.ctx.resolver.advance(state)? == Advance::Waiting {
@@ -348,6 +354,31 @@ impl AttackFrame {
             }
         }
         false
+    }
+
+    /// 段階 2b。こんらんならコインを投げ、ウラならワザを使おうとしたポケモンにダメカンを 3 個のせ、
+    /// 失敗にする。ワザを使ったことにはならない（上級ガイド p.5）。
+    fn fails_by_confusion(&self, state: &mut GameState) -> Result<bool, InternalError> {
+        const CONFUSION_COUNTERS: DamageCounters = DamageCounters(3);
+        let Some(card) = field_pokemon(state, self.attacker)
+            .filter(|pokemon| pokemon.conditions().has(SpecialCondition::Confused))
+            .map(FieldPokemon::card)
+        else {
+            return Ok(false);
+        };
+        let face = state.rng_mut().flip_coin();
+        if let Some(pokemon) = state.pokemon_ref(card) {
+            state.emit(Event::ConditionCoinFlipped {
+                pokemon,
+                condition: SpecialCondition::Confused,
+                face,
+            });
+        }
+        if face == CoinFace::Heads {
+            return Ok(false);
+        }
+        state.put_damage_counters(card, CONFUSION_COUNTERS)?;
+        Ok(true)
     }
 
     /// 次の部分の段階に進む。行うことの無い部分は飛ばし、部分が残っていなければ段階 6 に進む。
