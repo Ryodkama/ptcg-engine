@@ -8,6 +8,7 @@ use crate::applied::Duration;
 use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind};
+use crate::event::Event;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::Zone;
 
@@ -411,6 +412,54 @@ fn abilities_negating_each_other_both_disappear() {
         assert!(!pokemon.abilities_active());
         assert_eq!(pokemon.max_hp(), Some(Hp(60)));
     }
+    let (mine, theirs) = (game.active(YOU).card(), game.active(OPPONENT).card());
+    assert_eq!(d.mutual_negation(), [(mine.min(theirs), mine.max(theirs))]);
+}
+
+#[test]
+fn mutual_negation_is_reported_once() {
+    // docs/design-effects.md 8.3：互いになくしあう扱いは規定に基づかないので、起きたら出来事に残す。
+    // 組ができたあとのきぜつの確認で 1 度だけ出し、続いている間は出さない。
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).hand([PLAIN, PLAIN]))
+        .opponent(Side::new().active(ABILITY_A))
+        .build();
+    let mut pair = [game.active(YOU).card(), game.active(OPPONENT).card()];
+    pair.sort();
+    let mut negated = Vec::new();
+    for _ in 0..2 {
+        let card = game.in_hand(YOU, PLAIN);
+        game.apply(Choice::PlayBasic { card });
+        let events = game.state_mut().take_events();
+        for event in events.events() {
+            if let Event::AbilitiesNegatedEachOther { pokemon } = event {
+                negated.push(pokemon.map(|p| p.card().idx()));
+            }
+        }
+    }
+    assert_eq!(negated, [pair]);
+}
+
+#[test]
+fn one_sided_negation_is_not_reported() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, negator())
+            .add_pokemon(ABILITY_B, with_ability([this(ContinuousEffect::MaxHp(10))]))
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).hand([PLAIN]))
+        .opponent(Side::new().active(ABILITY_B))
+        .build();
+    assert!(derived(&game).mutual_negation().is_empty());
+    let card = game.in_hand(YOU, PLAIN);
+    game.apply(Choice::PlayBasic { card });
+    let events = game.state_mut().take_events();
+    assert!(
+        !events
+            .events()
+            .any(|event| matches!(event, Event::AbilitiesNegatedEachOther { .. }))
+    );
 }
 
 #[test]

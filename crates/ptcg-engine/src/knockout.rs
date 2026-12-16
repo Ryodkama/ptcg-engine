@@ -84,6 +84,8 @@ fn begin(
     owed: Option<Owed>,
 ) -> Result<(), InternalError> {
     let turn = state.turn().ok_or(InternalError::NotInTurn)?;
+    // 継続効果の出どころが変わりうる区切りなので、特性どうしの無効化もここで見る。
+    state.report_mutual_negation();
     // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
     attachment::discard_unattachable_energy(state)?;
     let order = next_turn_order(state)?;
