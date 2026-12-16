@@ -55,7 +55,6 @@ pub(crate) enum KnockOutFrame {
 /// きぜつしたポケモン 1 匹。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnockedOut {
-    owner: PlayerId,
     pokemon: PokemonId,
     /// ワザのダメージを受けてきぜつしたなら、そのワザを使ったプレイヤー。
     attacker: Option<PlayerId>,
@@ -105,11 +104,7 @@ fn begin(
             owner,
             attacker,
         });
-        knocked_out.push(KnockedOut {
-            owner,
-            pokemon,
-            attacker,
-        });
+        knocked_out.push(KnockedOut { pokemon, attacker });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
         knocked_out,
@@ -178,7 +173,9 @@ fn trash(
         let Some(card) = field_card(state, ko.pokemon) else {
             continue;
         };
-        let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
+        // 持ち主は保存した値ではなくカードから引く。
+        let instance = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
+        let (id, owner) = (instance.id(), instance.owner());
         let printed = state
             .catalog()
             .pokemon(id)
@@ -187,10 +184,10 @@ fn trash(
             .0;
         let pokemon = derived.pokemon(card);
         // 4. とられる枚数を変える効果は、ここで決めた枚数をとるときに使う（上級ガイド p.12）。
-        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attacker, ko.owner));
-        owed.add(ko.owner.opponent(), prizes);
-        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attacker, ko.owner));
-        moves.push((ko.owner, card, to_hand));
+        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attacker, owner));
+        owed.add(owner.opponent(), prizes);
+        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attacker, owner));
+        moves.push((owner, card, to_hand));
     }
     for (owner, card, to_hand) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
