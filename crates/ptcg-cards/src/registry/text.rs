@@ -96,7 +96,7 @@ enum Value {
 
 /// 型に当てはまった値。種類ごとに、文に現れた順に番号で引く。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Params {
+pub(crate) struct Params {
     values: Vec<Value>,
 }
 
@@ -232,6 +232,8 @@ pub enum TemplateError {
     Unbalanced,
     /// 変数が並んでいて、境目が決まらない。
     AdjacentPlaceholders,
+    /// `{card_name}` が「」で囲まれていない。
+    BareCardName,
 }
 
 impl fmt::Display for TemplateError {
@@ -240,6 +242,7 @@ impl fmt::Display for TemplateError {
             TemplateError::UnknownPlaceholder(name) => write!(f, "分からない変数 {{{name}}}"),
             TemplateError::Unbalanced => f.write_str("{ と } が対応していない"),
             TemplateError::AdjacentPlaceholders => f.write_str("変数が続けて並んでいる"),
+            TemplateError::BareCardName => f.write_str("{card_name} が「」で囲まれていない"),
         }
     }
 }
@@ -262,6 +265,12 @@ impl Template {
             }
             let placeholder = Placeholder::from_name(name)
                 .ok_or_else(|| TemplateError::UnknownPlaceholder(name.to_owned()))?;
+            // カード名は「」の中だけにして、任意の文に当てはまらないようにする
+            if placeholder == Placeholder::CardName
+                && !(literal.ends_with('「') && after.starts_with('」'))
+            {
+                return Err(TemplateError::BareCardName);
+            }
             if literal.is_empty() && matches!(segments.last(), Some(Segment::Var(_))) {
                 return Err(TemplateError::AdjacentPlaceholders);
             }
@@ -461,6 +470,10 @@ mod tests {
         assert_eq!(
             Template::parse("{n}{type}"),
             Err(TemplateError::AdjacentPlaceholders)
+        );
+        assert_eq!(
+            Template::parse("{card_name}を手札に加える。"),
+            Err(TemplateError::BareCardName)
         );
     }
 }

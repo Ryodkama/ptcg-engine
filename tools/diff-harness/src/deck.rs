@@ -44,7 +44,8 @@ impl<'a> DeckPool<'a> {
         let mut energies: Vec<(EnergyType, CardId)> = Vec::new();
         for card in db.cards().iter().filter(|c| allowed.contains(&c.id())) {
             match card {
-                CardData::Pokemon(pokemon) if has_times_attack(pokemon) => {}
+                // 効果を書いたワザは C++ 版と効果まで比べることになるので、M1 の範囲に限る
+                CardData::Pokemon(pokemon) if has_times_attack(pokemon) || has_text(pokemon) => {}
                 CardData::Trainer(_) => {}
                 CardData::Pokemon(pokemon) => match db.evolves_from(pokemon.id) {
                     None => basics.push(pokemon),
@@ -154,6 +155,10 @@ impl<'a> DeckPool<'a> {
 fn pick<'a, T>(rng: &mut ChaCha8Rng, items: &'a [T]) -> Option<&'a T> {
     let len = u64::try_from(items.len()).ok().filter(|&len| len > 0)?;
     items.get(usize::try_from(rng.next_u64() % len).ok()?)
+}
+
+fn has_text(pokemon: &Pokemon) -> bool {
+    !pokemon.abilities.is_empty() || pokemon.attacks.iter().any(|a| !a.text.trim().is_empty())
 }
 
 fn has_times_attack(pokemon: &Pokemon) -> bool {

@@ -10,7 +10,7 @@ use ptcg_engine::{AttackDef, Damage, DamageMark, DamageSpec, Effect, Expr, Targe
 
 /// ワザの効果文 1 つから作った部品の集まり。[`AttackText::and`] でつなぐ。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AttackText {
+pub(crate) struct AttackText {
     before_damage: Vec<Effect>,
     modifiers: Vec<Modifier>,
     extra_damage: Vec<DamageSpec>,

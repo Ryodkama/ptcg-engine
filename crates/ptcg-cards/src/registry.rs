@@ -15,11 +15,13 @@ use std::fmt;
 
 use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, Effect, Passive, UseEffect};
 
-pub use attack_text::{AttackText, AttackTextError};
+pub(crate) use attack_text::AttackText;
+pub use attack_text::AttackTextError;
 pub(crate) use attack_text::{also_damage, before_damage, bonus_damage, times_damage};
+pub(crate) use text::Params;
 use text::Template;
 pub(crate) use text::normalize;
-pub use text::{ParamError, Params, Placeholder, TemplateError};
+pub use text::{ParamError, Placeholder, TemplateError};
 
 /// 鍵の空間。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,7 +46,7 @@ impl fmt::Display for TextKind {
 
 /// トレーナーズの効果文から作った定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TrainerText {
+pub(crate) enum TrainerText {
     /// グッズとサポート：使うときの定義。
     Use(UseEffect),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
@@ -79,7 +81,7 @@ pub(crate) fn passive(passive: Passive) -> Ability {
 }
 
 /// 効果文 1 つの登録。[`attack!`] などで書く。
-pub struct Entry<T> {
+pub(crate) struct Entry<T> {
     /// 書いたままの効果文。型なら `{n}` などを含む。
     pub key: &'static str,
     /// 型の値から定義を作る。
@@ -101,7 +103,7 @@ impl<T> fmt::Debug for Entry<T> {
 }
 
 /// カード ID を指定した上書き。`index` はワザか特性の並び順で、トレーナーズは `()`。
-pub struct Override<K, T> {
+pub(crate) struct Override<K, T> {
     /// 上書きするカード。
     pub card: CardId,
     /// カードの中の位置。
@@ -128,11 +130,11 @@ impl<K: fmt::Debug, T> fmt::Debug for Override<K, T> {
 }
 
 /// ワザの上書き。
-pub type AttackOverride = Override<AttackIndex, AttackText>;
+pub(crate) type AttackOverride = Override<AttackIndex, AttackText>;
 /// 特性の上書き。
-pub type AbilityOverride = Override<AbilityIndex, Ability>;
+pub(crate) type AbilityOverride = Override<AbilityIndex, Ability>;
 /// トレーナーズの上書き。
-pub type TrainerOverride = Override<(), TrainerText>;
+pub(crate) type TrainerOverride = Override<(), TrainerText>;
 
 /// 登録の一覧。組み込みの一覧は [`crate::effects`] にある。
 #[derive(Debug, Clone, Copy)]
@@ -249,7 +251,7 @@ impl<T> fmt::Debug for Space<T> {
 
 /// 1 つの効果文が、完全一致の登録を除いて、複数の型に当てはまった。値は当てはまった型の鍵。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ambiguous(pub Vec<&'static str>);
+pub(crate) struct Ambiguous(pub Vec<&'static str>);
 
 impl<T> Space<T> {
     fn new(kind: TextKind, entries: &[Entry<T>]) -> Result<Self, RegistryError> {
