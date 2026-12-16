@@ -24,6 +24,7 @@ mod turn;
 mod victory;
 mod zones;
 
+pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
     Ability, Attack, CardCatalog, CardKind, ContinuousEffect, Damage, DamageCondition, DamageMark,
@@ -31,7 +32,7 @@ pub use catalog::{
     Recipients, Resistance, RetreatCost, Stacking, Stage, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
-pub use damage::DamageCounters;
+pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,

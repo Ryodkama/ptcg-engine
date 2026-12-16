@@ -48,8 +48,7 @@ impl Frame {
         match self {
             Frame::Setup(frame) => frame.decision(state),
             Frame::Turn(frame) => frame.decision(state),
-            // M1 のワザは判断を出さない。効果の中の選択は M2 で足す。
-            Frame::Attack(_) => None,
+            Frame::Attack(frame) => frame.decision(state),
             Frame::KnockOut(frame) => frame.decision(state),
             Frame::Effect(frame) => frame.decision(state),
             #[cfg(test)]
@@ -75,7 +74,7 @@ impl Frame {
         match self {
             Frame::Setup(frame) => frame.answer(state, choice),
             Frame::Turn(frame) => frame.answer(state, choice),
-            Frame::Attack(_) => Err(InternalError::UnexpectedChoice(choice)),
+            Frame::Attack(frame) => frame.answer(state, choice),
             Frame::KnockOut(frame) => frame.answer(state, choice),
             Frame::Effect(frame) => frame.answer(state, choice),
             #[cfg(test)]

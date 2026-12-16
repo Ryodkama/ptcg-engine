@@ -1,0 +1,484 @@
+//! ワザの手順の段階（上級ガイド p.4〜5）と、ワザの定義のダメージ（p.5〜6、17〜23）のテスト。
+
+use super::*;
+use crate::applied::{AppliedKind, Duration};
+use crate::catalog::{ContinuousEffect, DamageCondition};
+use crate::damage::{DamageSpec, WeaknessRule};
+use crate::effect::{Cond, Expr, Flips, PlayerSpec, Target, Var};
+use crate::event::Event;
+use crate::rng::CoinFace::{Heads, Tails};
+
+/// ワザを使う炎のポケモン。ワザはテストごとに決める。
+const USER: CardId = CardId(1);
+/// 相手のバトルポケモン。テストごとに決める。
+const TARGET: CardId = CardId(2);
+/// ベンチの無色のポケモン。HP 100、弱点は炎 ×2。
+const BENCHED: CardId = CardId(3);
+/// 山札とサイドを埋める 1 進化ポケモン。
+const FILL: CardId = CardId(4);
+
+const V0: Var = Var(0);
+
+fn plain(hp: u16) -> TestPokemon {
+    TestPokemon::basic(COLORLESS, hp)
+}
+
+/// ワザを使うポケモンが `user`、相手のバトルポケモンが `target` で、両者のベンチに [`BENCHED`] が
+/// 1 匹いる場面。
+fn scenario_with(user: TestPokemon, target: TestPokemon) -> Scenario {
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, target)
+        .add_pokemon(BENCHED, plain(100).weak_to(FIRE, 2))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let side = |active| {
+        Side::new()
+            .active(active)
+            .bench(BENCHED)
+            .deck([FILL; 3])
+            .prizes([FILL; 2])
+    };
+    Scenario::new(cards).you(side(USER)).opponent(side(TARGET))
+}
+
+fn game_with(user: TestPokemon, target: TestPokemon) -> Game {
+    scenario_with(user, target).build()
+}
+
+/// HP 100 の炎のポケモン。弱点と抵抗力は無い。
+fn fire() -> TestPokemon {
+    TestPokemon::basic(FIRE, 100)
+}
+
+/// 場のポケモン `pokemon` に、場にいるかぎり `effect` をかける。出どころは相手のバトルポケモンのワザ。
+fn give(game: &mut Game, pokemon: CardIdx, effect: ContinuousEffect) {
+    let owner = game.state().card(pokemon).unwrap().owner();
+    let source = game.active(owner.opponent()).card();
+    game.state_mut()
+        .apply_effect(
+            pokemon,
+            AppliedKind::Continuous(effect),
+            Duration::WhileInPlay,
+            Origin::Attack(source),
+        )
+        .unwrap();
+}
+
+fn counters_on(target: Target, count: u16) -> Effect {
+    Effect::PlaceDamageCounters {
+        target,
+        count: Expr::Const(count),
+    }
+}
+
+fn opponent_bench() -> Target {
+    Target::Bench(PlayerSpec::Opponent)
+}
+
+fn opponent_active() -> Target {
+    Target::Active(PlayerSpec::Opponent)
+}
+
+/// ワザを使い、相手の番の行動を待つところまで進める。
+fn attack_and_pass(game: &mut Game, index: u8) {
+    game.use_attack(index);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+fn last_attack(game: &Game) -> Option<AttackIndex> {
+    game.state()
+        .history()
+        .last_attack(YOU)
+        .map(|used| used.attack)
+}
+
+#[test]
+fn stages_run_in_the_guide_order() {
+    // 上級ガイド p.4〜5：失敗のコイン、ダメージを与える前に、ダメージ、ダメージ以外の効果の順。
+    let user = fire()
+        .attack(&[], 30)
+        .before_damage(counters_on(opponent_bench(), 1))
+        .effect(counters_on(opponent_bench(), 2));
+    let mut game = scenario_with(user, plain(100)).coins([Heads]).build();
+    let attacker = game.active(YOU).card();
+    give(&mut game, attacker, ContinuousEffect::AttackNeedsHeads);
+    game.state_mut().take_events();
+    attack_and_pass(&mut game, 0);
+    let order: Vec<(&str, u16)> = game
+        .state_mut()
+        .take_events()
+        .events()
+        .filter_map(|event| {
+            if let Event::EffectCoinFlipped { .. } = event {
+                Some(("coin", 0))
+            } else if let Event::DamageCountersPlaced { counters, .. } = event {
+                Some(("counters", counters.0))
+            } else if let Event::Damaged { counters, .. } = event {
+                Some(("damage", counters.0))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [("coin", 0), ("counters", 1), ("damage", 3), ("counters", 2)]
+    );
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(3));
+}
+
+#[test]
+fn the_fail_coin_from_an_opponents_effect_on_tails_is_not_using_the_attack() {
+    // 上級ガイド p.4〜5、39：相手の効果による失敗のコインがウラなら、ワザを使ったことにならず番が終わる。
+    let user = fire()
+        .attack(&[], 30)
+        .before_damage(counters_on(opponent_bench(), 1));
+    for (face, counters, used) in [(Tails, 0, None), (Heads, 3, Some(AttackIndex(0)))] {
+        let mut game = scenario_with(user.clone(), plain(100))
+            .coins([face])
+            .build();
+        let attacker = game.active(YOU).card();
+        give(&mut game, attacker, ContinuousEffect::AttackNeedsHeads);
+        attack_and_pass(&mut game, 0);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+        assert_eq!(last_attack(&game), used, "{face:?}");
+        assert_eq!(game.coins_left(), 0);
+    }
+}
+
+#[test]
+fn an_attack_failing_by_its_own_condition_is_still_used() {
+    // 上級ガイド p.39：ワザ自身に書かれた条件で失敗したときは、ワザを使ったことになる。ダメージも
+    // 効果も行わず、与える側のダメージ追加の効果も加えない。
+    let fails_on_tails = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(Cond::Not(Box::new(Cond::heads(V0))), Effect::FailAttack),
+    ]);
+    let user = fire()
+        .attack(&[], 30)
+        .before_damage(fails_on_tails)
+        .effect(counters_on(opponent_bench(), 2));
+    for (face, damage, bench) in [(Tails, 0, 0), (Heads, 6, 2)] {
+        let mut game = scenario_with(user.clone(), plain(100))
+            .coins([face])
+            .build();
+        let attacker = game.active(YOU).card();
+        let bonus = ContinuousEffect::DamageDealt {
+            amount: 30,
+            when: DamageCondition::Always,
+        };
+        give(&mut game, attacker, bonus);
+        attack_and_pass(&mut game, 0);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(damage));
+        assert_eq!(
+            game.bench(OPPONENT, 0).damage_counters(),
+            DamageCounters(bench)
+        );
+        assert_eq!(last_attack(&game), Some(AttackIndex(0)), "{face:?}");
+    }
+}
+
+#[test]
+fn an_attack_without_using_it_leaves_no_record() {
+    // 宣言だけでは記録しない。番が終わってもワザを使っていなければ記録は無い。
+    let mut game = game_with(fire().attack(&[], 30), plain(100));
+    game.end_turn();
+    assert_eq!(last_attack(&game), None);
+    let mut game = game_with(fire().attack(&[], 30).attack(&[], 10), plain(100));
+    attack_and_pass(&mut game, 1);
+    let used = game.state().history().last_attack(YOU).unwrap();
+    assert_eq!(used.attack, AttackIndex(1));
+    assert_eq!(used.turn.get(), 2);
+}
+
+#[test]
+fn an_explicit_order_deals_the_damage_after_the_effect() {
+    // ガイドに記述なし（docs/design-effects.md 2.2）：効果のあとにダメージが書かれたワザは、効果文の順に
+    // 処理し、ダメージも通常の計算を通す。入れ替えで出てきた弱点 ×2 のポケモンに 20 × 2 = 40。
+    let explicit = fire()
+        .attack(&[], 20)
+        .effect(Effect::gust_opponent(V0))
+        .order(AttackOrder::Explicit(vec![
+            AttackPart::Effects,
+            AttackPart::Damage,
+        ]));
+    let standard = fire().attack(&[], 20).effect(Effect::gust_opponent(V0));
+    for (user, new_active, old_active) in [(explicit, 4, 0), (standard, 0, 2)] {
+        let mut game = game_with(user, plain(100));
+        game.use_attack(0);
+        let benched = game.bench(OPPONENT, 0).card();
+        let (player, kind) = game.waiting();
+        assert_eq!(player, YOU);
+        assert!(
+            matches!(kind, DecisionKind::EffectChoice { .. }),
+            "{kind:?}"
+        );
+        game.choose(benched);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(new_active));
+        assert_eq!(
+            game.bench(OPPONENT, 0).damage_counters(),
+            DamageCounters(old_active)
+        );
+    }
+}
+
+#[test]
+fn an_attack_whose_effect_cannot_resolve_can_still_be_used() {
+    // 上級ガイド p.7、9〜11（docs/design.md 7 章）：ワザは、効果を最後まで解決できなくても宣言できる。
+    // 相手のベンチが空なので入れ替えは起きず、番が終わる。
+    let user = fire()
+        .attack_without_damage(&[])
+        .effect(Effect::gust_opponent(V0));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(Side::new().active(USER).deck([FILL]).prizes([FILL]))
+        .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]))
+        .build();
+    assert_eq!(game.offered_attacks(), [0]);
+    let defender = game.active(OPPONENT).card();
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.active(OPPONENT).card(), defender);
+    assert_eq!(last_attack(&game), Some(AttackIndex(0)));
+}
+
+#[test]
+fn effects_forbidding_attacks_limit_what_can_be_declared() {
+    // 上級ガイド p.4：ワザが使えない効果を受けていれば宣言できない。
+    // p.33：「【ワザ名】が使えない」は、そのワザだけを禁じる。
+    let user = || fire().attack(&[], 30).attack(&[], 10);
+    let mut game = game_with(user(), plain(100));
+    let attacker = game.active(YOU).card();
+    give(
+        &mut game,
+        attacker,
+        ContinuousEffect::Cannot(PokemonAction::Attack),
+    );
+    assert_eq!(game.offered_attacks(), Vec::<u8>::new());
+
+    let mut game = game_with(user(), plain(100));
+    let attacker = game.active(YOU).card();
+    give(
+        &mut game,
+        attacker,
+        ContinuousEffect::CannotUseAttack(AttackIndex(0)),
+    );
+    assert_eq!(game.offered_attacks(), [1]);
+    let choice = use_attack(0);
+    assert_eq!(
+        game.state_mut().apply(choice),
+        Err(ChoiceError::NotOffered(choice))
+    );
+}
+
+/// オモテの数 × 20 の「×」のワザを持つポケモン。コインは 2 回投げる。
+fn times_attacker() -> TestPokemon {
+    let base = Expr::Mul(Box::new(Expr::Heads(V0)), Box::new(Expr::Const(20)));
+    fire()
+        .attack_marked(&[], 20, Some(DamageMark::Times))
+        .before_damage(Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(2)),
+            store: V0,
+        })
+        .damage([DamageSpec::new(opponent_active(), base)])
+}
+
+#[test]
+fn zero_times_damage_ends_before_the_attackers_bonus() {
+    // 上級ガイド p.5、18：「×」で素点が 0 になったら計算を終え、与える側の「+30」も加えない。
+    for (coins, counters) in [([Tails, Tails], 0), ([Heads, Tails], 5)] {
+        let mut game = scenario_with(times_attacker(), plain(100))
+            .coins(coins)
+            .build();
+        assert_eq!(game.offered_attacks(), [0]);
+        let attacker = game.active(YOU).card();
+        let bonus = ContinuousEffect::DamageDealt {
+            amount: 30,
+            when: DamageCondition::Always,
+        };
+        give(&mut game, attacker, bonus);
+        attack_and_pass(&mut game, 0);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+    }
+}
+
+#[test]
+fn bench_damage_skips_weakness_unless_told() {
+    // 上級ガイド p.20、22：ベンチへのダメージは、特別な指示がないかぎり弱点・抵抗力を計算しない。
+    let bench = |rule| DamageSpec::new(opponent_bench(), Expr::Const(20)).weakness(rule);
+    for (rule, counters) in [(WeaknessRule::ActiveOnly, 2), (WeaknessRule::Always, 4)] {
+        let user = fire()
+            .attack(&[], 10)
+            .damage([DamageSpec::to_opponent_active(10), bench(rule)]);
+        let mut game = game_with(user, plain(100));
+        attack_and_pass(&mut game, 0);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+        assert_eq!(
+            game.bench(OPPONENT, 0).damage_counters(),
+            DamageCounters(counters),
+            "{rule:?}"
+        );
+    }
+    // 「弱点・抵抗力を計算しない」なら、バトルポケモンにも計算しない。
+    let never = DamageSpec::to_opponent_active(20).weakness(WeaknessRule::Never);
+    let mut game = game_with(
+        fire().attack(&[], 20).damage([never]),
+        plain(100).weak_to(FIRE, 2),
+    );
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+}
+
+#[test]
+fn damage_to_itself_uses_weakness_and_unconditional_effects_only() {
+    // 上級ガイド p.22〜23：自分のポケモンへのダメージも、弱点・抵抗力と受ける側の効果を計算する。
+    // 「相手のポケモンから受ける」の条件の付いた軽減は働かない。20 × 2 − 10 = 30。
+    let user = fire()
+        .weak_to(FIRE, 2)
+        .attack(&[], 10)
+        .damage([DamageSpec::new(Target::This, Expr::Const(20))]);
+    let mut game = game_with(user, plain(100));
+    let attacker = game.active(YOU).card();
+    let reduction = |amount, when| ContinuousEffect::DamageTaken { amount, when };
+    give(
+        &mut game,
+        attacker,
+        reduction(-30, DamageCondition::OpponentsPokemon),
+    );
+    give(&mut game, attacker, reduction(-10, DamageCondition::Always));
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
+#[test]
+fn ignoring_effects_keeps_the_removed_weakness() {
+    // 上級ガイド p.20〜21、34：「かかっている効果を計算しない」は、受ける側の効果と「ワザのダメージを
+    // 受けない」を無視する。弱点をなくす効果は無視しないので、30 のまま。
+    for (ignores, counters) in [(true, 3), (false, 0)] {
+        let spec = DamageSpec::to_opponent_active(30);
+        let spec = if ignores {
+            spec.ignoring_effects()
+        } else {
+            spec
+        };
+        let user = fire().attack(&[], 30).damage([spec]);
+        let mut game = game_with(user, plain(100).weak_to(FIRE, 2));
+        let defender = game.active(OPPONENT).card();
+        for effect in [
+            ContinuousEffect::NoWeakness,
+            ContinuousEffect::DamageTaken {
+                amount: -20,
+                when: DamageCondition::Always,
+            },
+            ContinuousEffect::NoAttackDamage(DamageCondition::OpponentsPokemon),
+        ] {
+            give(&mut game, defender, effect);
+        }
+        attack_and_pass(&mut game, 0);
+        assert_eq!(
+            game.damage_counters(OPPONENT),
+            DamageCounters(counters),
+            "{ignores}"
+        );
+    }
+}
+
+#[test]
+fn modifiers_go_to_steps_by_who_has_them() {
+    // 上級ガイド p.19〜20：与える側の効果は手順 2、受ける側の効果は手順 5。
+    // (30 − 20) × 2 + 10 = 30。手順を加算か減算かで分けると (30 + 10) × 2 − 20 = 60 になる。
+    let user = fire().attack(&[], 30);
+    let mut game = game_with(user, plain(100).weak_to(FIRE, 2));
+    let attacker = game.active(YOU).card();
+    let defender = game.active(OPPONENT).card();
+    let dealt = ContinuousEffect::DamageDealt {
+        amount: -20,
+        when: DamageCondition::Always,
+    };
+    let taken = ContinuousEffect::DamageTaken {
+        amount: 10,
+        when: DamageCondition::Always,
+    };
+    give(&mut game, attacker, dealt);
+    give(&mut game, defender, taken);
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+#[test]
+fn only_ten_or_more_damage_counts_as_received() {
+    // 上級ガイド p.51：「ワザのダメージを受けた」は 10 以上のダメージを受けたとき。0 以下に
+    // なったポケモンは受けたことにならない。
+    let mut game = game_with(fire(), plain(100));
+    game.decision();
+    let attacker = game.active(YOU).card();
+    let defender = game.active(OPPONENT).card();
+    let benched = game.bench(OPPONENT, 0).id();
+    let reduction = ContinuousEffect::DamageTaken {
+        amount: -30,
+        when: DamageCondition::Always,
+    };
+    give(&mut game, defender, reduction);
+    let effect = Effect::seq([
+        Effect::Damage(DamageSpec::to_opponent_active(30)),
+        Effect::Damage(DamageSpec::new(opponent_bench(), Expr::Const(10))),
+    ]);
+    let state = game.state_mut();
+    let mut frame = EffectFrame::new(state, effect, Origin::Attack(attacker)).unwrap();
+    assert_eq!(frame.advance(state).unwrap(), Advance::Done);
+    assert_eq!(frame.damaged(), [benched]);
+}
+
+#[test]
+fn counters_from_an_attack_effect_ignore_weakness_and_knock_out_at_the_end() {
+    // 上級ガイド p.27〜28：ワザのダメカンをのせる効果は段階 5 で行い、弱点・抵抗力とダメージの修正を
+    // 使わない。残り HP 以上になれば、ワザの最後にきぜつする。
+    let user = fire()
+        .attack_without_damage(&[])
+        .effect(counters_on(opponent_active(), 7));
+    let mut game = game_with(user, plain(70).weak_to(FIRE, 2));
+    let defender = game.active(OPPONENT).card();
+    let reduction = ContinuousEffect::DamageTaken {
+        amount: -20,
+        when: DamageCondition::Always,
+    };
+    give(&mut game, defender, reduction);
+    game.use_attack(0);
+    let (player, kind) = game.waiting();
+    assert_eq!(player, YOU);
+    assert!(matches!(kind, DecisionKind::TakePrize { .. }), "{kind:?}");
+    assert!(game.ids(OPPONENT, Zone::Discard).contains(&TARGET));
+}
+
+#[test]
+fn an_attack_waiting_for_a_choice_survives_save_and_restore() {
+    // 判断待ちのどの時点でも、状態を保存して続きを行える（docs/design.md 3 章）。
+    let user = fire()
+        .attack(&[], 20)
+        .effect(Effect::gust_opponent(V0))
+        .order(AttackOrder::Explicit(vec![
+            AttackPart::Effects,
+            AttackPart::Damage,
+        ]));
+    let mut game = game_with(user, plain(100));
+    game.use_attack(0);
+    let benched = game.bench(OPPONENT, 0).card();
+    game.decision();
+    let value = serde_json::to_value(game.state()).unwrap();
+    let mut restored = GameState::restore(value, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+    restored.apply(Choice::Card(benched)).unwrap();
+    assert!(matches!(restored.step(), StepResult::Decision(_)));
+    let active = restored.zones(OPPONENT).active().unwrap();
+    assert_eq!(active.card(), benched);
+    assert_eq!(active.damage_counters(), DamageCounters(4));
+}

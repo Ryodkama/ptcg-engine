@@ -1,13 +1,18 @@
 //! ワザのダメージ計算（上級ガイド p.5〜6「ダメージ計算の手順」、docs/design-effects.md 3 章）と、
 //! ダメカン。
 //!
-//! M1 は効果を持たないので、手順 2（ダメージを与えるポケモンが受けている効果）、
-//! 手順 5（ダメージを受けるポケモンが受けている効果）、手順 6 の「ワザのダメージを受けない」は
-//! M2（#24）で、それぞれの位置に足す。
+//! ワザの定義のダメージの部分（[`DamageSpec`]）と、6 つの手順の計算を持つ。ダメカンをのせるのは
+//! 効果の木の [`Effect::Damage`](crate::Effect::Damage) の命令で、「ダメージを受けたとき」の
+//! トリガー（#82）は、計算の結果の `received` を使う。
 
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{EnergyType, Hp, Resistance, Weakness, WeaknessModifier};
+use crate::derived::{Derived, ModifierStep};
+use crate::effect::{Expr, PlayerSpec, Target};
+use crate::ids::CardIdx;
+use crate::state::{GameState, ZoneError};
+use crate::zones::Zone;
 
 /// ダメカン 1 個のダメージ（上級ガイド p.5）。
 const DAMAGE_PER_COUNTER: u32 = 10;
@@ -46,6 +51,85 @@ impl DamageCounters {
     }
 }
 
+/// ワザのダメージの与え方（docs/design-effects.md 2.2）。効果文の「＋」「×」「−」「ベンチにも」
+/// 「このポケモンにも」は効果ではなくダメージ計算の一部なので（上級ガイド p.17〜22）、ここに書く。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DamageSpec {
+    /// ダメージを受けるポケモン。2 匹以上なら、どれも同時に受ける。
+    pub target: Target,
+    /// 手順 1 の素点。「＋」「×」「−」を反映した式。
+    pub base: Expr,
+    /// 弱点と抵抗力を計算するか。
+    pub weakness: WeaknessRule,
+    /// 「ダメージを受けるポケモンにかかっている効果を計算しない」。手順 5 と、手順 6 の
+    /// 「ワザのダメージを受けない」を行わない。弱点・抵抗力をなくす効果は無視しない（上級ガイド p.20〜21）。
+    pub ignores_effects: bool,
+}
+
+/// 弱点と抵抗力（手順 3 と 4）を計算するか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WeaknessRule {
+    /// バトルポケモンにだけ計算する。ベンチポケモンには計算しない（上級ガイド p.22）。
+    ActiveOnly,
+    /// ベンチポケモンにも計算する（効果文の特別な指示）。
+    Always,
+    /// 計算しない（「弱点・抵抗力を計算しない」）。
+    Never,
+}
+
+impl DamageSpec {
+    /// `target` に、素点 `base` のダメージを与える。
+    #[must_use]
+    pub fn new(target: Target, base: Expr) -> Self {
+        Self {
+            target,
+            base,
+            weakness: WeaknessRule::ActiveOnly,
+            ignores_effects: false,
+        }
+    }
+
+    /// 相手のバトルポケモンに `base` のダメージを与える。ダメージの表記だけのワザの形。
+    #[must_use]
+    pub fn to_opponent_active(base: u16) -> Self {
+        Self::new(Target::Active(PlayerSpec::Opponent), Expr::Const(base))
+    }
+
+    /// 弱点と抵抗力の計算を変える。
+    #[must_use]
+    pub fn weakness(self, weakness: WeaknessRule) -> Self {
+        Self { weakness, ..self }
+    }
+
+    /// 「ダメージを受けるポケモンにかかっている効果を計算しない」にする。
+    #[must_use]
+    pub fn ignoring_effects(self) -> Self {
+        Self {
+            ignores_effects: true,
+            ..self
+        }
+    }
+}
+
+/// ダメージ計算の結果（docs/design-effects.md 3.1）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DamageResult {
+    /// のせるダメカン。
+    pub(crate) amount: DamageCounters,
+    /// 「ワザのダメージを受けた」か。10 以上のダメージを受けたときだけ真（上級ガイド p.51）。
+    pub(crate) received: bool,
+}
+
+impl DamageResult {
+    fn from_damage(damage: u32) -> Self {
+        let amount = DamageCounters::from_damage(damage);
+        Self {
+            amount,
+            received: amount.0 > 0,
+        }
+    }
+}
+
 /// ワザのダメージを受けるポケモンの、弱点と抵抗力。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Defender {
@@ -53,43 +137,133 @@ pub(crate) struct Defender {
     pub(crate) resistance: Option<Resistance>,
 }
 
-/// 素点 `base` のワザで、タイプが `attacker_types` のポケモンが `defender` にのせるダメカン。
-///
-/// `base` はダメージの表記の数で、`＋`、`－` の効果は M1 では反映しない（docs/design-decisions.md 2.10）。
-/// ダメージを与えるポケモンが 2 つのタイプを持つときは、どちらかが一致すれば弱点・抵抗力を
-/// 計算する（ガイドに記述なし。docs/design-effects.md 3.2）。
-pub(crate) fn attack_damage(
-    base: u16,
-    attacker_types: &[EnergyType],
-    defender: Defender,
-) -> DamageCounters {
-    let none = DamageCounters::default();
-    // 1. ワザのダメージ。0 なら与えない。
-    let mut damage = u32::from(base);
-    if damage == 0 {
+/// ダメージ計算の各手順に使う値。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Steps<'a> {
+    /// 1. 素点。
+    base: u32,
+    /// 2. ダメージを与えるポケモンが受けている効果の合計。
+    attacker_effects: i32,
+    /// 3〜4. ダメージを与えるポケモンのタイプと、受けるポケモンの弱点・抵抗力。計算しないなら `None`。
+    weakness: Option<(&'a [EnergyType], Defender)>,
+    /// 5. ダメージを受けるポケモンが受けている効果の合計。
+    defender_effects: i32,
+    /// 6. ワザのダメージを受けない。
+    blocked: bool,
+}
+
+/// ガイドの 6 つの手順で、最終的なダメージを求める。0 以下での打ち切りは手順 1、2、4、5 にあり、
+/// 打ち切ったら後の手順の加算も行わない（上級ガイド p.5〜6、18）。
+fn calculate(steps: Steps<'_>) -> DamageResult {
+    let none = DamageResult::default();
+    // 1. 素点。「×」「−」で 0 以下になっていれば終える。
+    let mut damage = i64::from(steps.base);
+    if damage <= 0 {
         return none;
     }
-    // 3. 弱点。ガイドはこの手順に 0 以下での打ち切りを書いていない。
-    if let Some(weakness) = defender.weakness
-        && attacker_types.contains(&weakness.energy_type)
-    {
-        damage = match weakness.modifier {
-            WeaknessModifier::Times(n) => damage.saturating_mul(u32::from(n)),
-            WeaknessModifier::Plus(n) => damage.saturating_add(u32::from(n)),
-        };
+    // 2. ダメージを与えるポケモンが受けている効果。
+    damage += i64::from(steps.attacker_effects);
+    if damage <= 0 {
+        return none;
     }
-    // 4. 抵抗力。0 以下になったら、ここで終える。
-    if let Some(resistance) = defender.resistance
-        && attacker_types.contains(&resistance.energy_type)
-    {
-        let minus = u32::from(resistance.minus);
-        if damage <= minus {
-            return none;
+    if let Some((types, defender)) = steps.weakness {
+        // 3. 弱点。ガイドはこの手順に 0 以下での打ち切りを書いていない。
+        if let Some(weakness) = defender.weakness
+            && types.contains(&weakness.energy_type)
+        {
+            damage = match weakness.modifier {
+                WeaknessModifier::Times(n) => damage.saturating_mul(i64::from(n)),
+                WeaknessModifier::Plus(n) => damage.saturating_add(i64::from(n)),
+            };
         }
-        damage -= minus;
+        // 4. 抵抗力。
+        if let Some(resistance) = defender.resistance
+            && types.contains(&resistance.energy_type)
+        {
+            damage -= i64::from(resistance.minus);
+            if damage <= 0 {
+                return none;
+            }
+        }
     }
-    // 6. 最終的なダメージをダメカンにする。
-    DamageCounters::from_damage(damage)
+    // 5. ダメージを受けるポケモンが受けている効果。
+    damage += i64::from(steps.defender_effects);
+    if damage <= 0 {
+        return none;
+    }
+    // 6. ワザのダメージを受けないなら 0。
+    if steps.blocked {
+        return none;
+    }
+    DamageResult::from_damage(u32::try_from(damage).unwrap_or(u32::MAX))
+}
+
+/// 場のポケモン `attacker` のワザで、素点 `base` のダメージを `spec` のとおりに `target` へ与えるときの
+/// 結果。状態は変えない。派生値 `derived` は、計算する時点の盤面のもの。
+///
+/// ダメージを与えるポケモンが 2 つのタイプを持つときは、どちらかが一致すれば弱点・抵抗力を
+/// 計算する（ガイドに記述なし。docs/design-effects.md 3.2）。
+///
+/// # Errors
+///
+/// `attacker` か `target` が場のポケモンでない：[`ZoneError::NotInPlay`]
+pub(crate) fn attack_damage(
+    state: &GameState,
+    derived: &Derived,
+    attacker: CardIdx,
+    target: CardIdx,
+    base: u32,
+    spec: &DamageSpec,
+) -> Result<DamageResult, ZoneError> {
+    let user = state
+        .find_pokemon(attacker)
+        .ok_or(ZoneError::NotInPlay(attacker))?
+        .player;
+    let at = state
+        .find_pokemon(target)
+        .ok_or(ZoneError::NotInPlay(target))?;
+    let attacker_values = derived
+        .pokemon(attacker)
+        .ok_or(ZoneError::NotInPlay(attacker))?;
+    let defender_values = derived
+        .pokemon(target)
+        .ok_or(ZoneError::NotInPlay(target))?;
+    let calculates_weakness = match spec.weakness {
+        WeaknessRule::ActiveOnly => at.zone == Zone::Active,
+        WeaknessRule::Always => true,
+        WeaknessRule::Never => false,
+    };
+    let weakness = calculates_weakness.then(|| {
+        let defender = Defender {
+            weakness: defender_values.weakness(),
+            resistance: defender_values.resistance(),
+        };
+        (attacker_values.types(), defender)
+    });
+    // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
+    // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
+    let total = |holder: CardIdx, step: ModifierStep| {
+        derived
+            .damage_modifiers()
+            .iter()
+            .filter(|m| m.holder == holder && m.step == step && m.when.holds(user, at.player))
+            .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
+    };
+    let (defender_effects, blocked) = if spec.ignores_effects {
+        (0, false)
+    } else {
+        (
+            total(target, ModifierStep::Defender),
+            defender_values.blocks_attack_damage(user, at.player),
+        )
+    };
+    Ok(calculate(Steps {
+        base,
+        attacker_effects: total(attacker, ModifierStep::Attacker),
+        weakness,
+        defender_effects,
+        blocked,
+    }))
 }
 
 #[cfg(test)]
@@ -123,48 +297,70 @@ mod tests {
         resistance: None,
     };
 
+    /// 素点 `base` で、タイプ `types` のポケモンが `target` に与えるときの手順。効果は無い。
+    fn steps(base: u32, types: &[EnergyType], target: Defender) -> Steps<'_> {
+        Steps {
+            base,
+            attacker_effects: 0,
+            weakness: Some((types, target)),
+            defender_effects: 0,
+            blocked: false,
+        }
+    }
+
+    /// 弱点・抵抗力だけを計算したときのダメカン。
+    fn counters(base: u32, types: &[EnergyType], target: Defender) -> DamageCounters {
+        calculate(steps(base, types, target)).amount
+    }
+
     #[test]
     fn printed_damage_becomes_counters_of_ten() {
         // 上級ガイド p.5〜6：素点がそのまま最終的なダメージになり、10 ダメージで 1 個のせる。
-        assert_eq!(attack_damage(30, &[FIRE], PLAIN), DamageCounters(3));
-        assert_eq!(attack_damage(10, &[FIRE], PLAIN), DamageCounters(1));
+        assert_eq!(counters(30, &[FIRE], PLAIN), DamageCounters(3));
+        assert_eq!(counters(10, &[FIRE], PLAIN), DamageCounters(1));
     }
 
     #[test]
     fn zero_damage_puts_no_counters() {
         // 上級ガイド p.5 の 1.：ダメージが 0 ならそこで終える。弱点があっても計算しない。
         let fire_weak = defender(weak(FIRE, WeaknessModifier::Plus(20)), None);
-        assert_eq!(attack_damage(0, &[FIRE], fire_weak), DamageCounters(0));
+        assert_eq!(counters(0, &[FIRE], fire_weak), DamageCounters(0));
     }
 
     #[test]
     fn weakness_uses_the_value_on_the_card() {
         // 上級ガイド p.6 の 3.：弱点の右の数字で計算する。
         let times2 = defender(weak(FIRE, WeaknessModifier::Times(2)), None);
-        assert_eq!(attack_damage(30, &[FIRE], times2), DamageCounters(6));
+        assert_eq!(counters(30, &[FIRE], times2), DamageCounters(6));
         let plus20 = defender(weak(FIRE, WeaknessModifier::Plus(20)), None);
-        assert_eq!(attack_damage(30, &[FIRE], plus20), DamageCounters(5));
+        assert_eq!(counters(30, &[FIRE], plus20), DamageCounters(5));
         // タイプが違えば計算しない。
-        assert_eq!(attack_damage(30, &[WATER], times2), DamageCounters(3));
+        assert_eq!(counters(30, &[WATER], times2), DamageCounters(3));
     }
 
     #[test]
     fn resistance_uses_the_value_on_the_card() {
         // 上級ガイド p.6 の 4.：抵抗力の右の数字で計算する。C++ 版は −30 に固定（design.md 7 章）。
         let minus20 = defender(None, resist(FIRE, 20));
-        assert_eq!(attack_damage(50, &[FIRE], minus20), DamageCounters(3));
+        assert_eq!(counters(50, &[FIRE], minus20), DamageCounters(3));
         let minus30 = defender(None, resist(FIRE, 30));
-        assert_eq!(attack_damage(50, &[FIRE], minus30), DamageCounters(2));
-        assert_eq!(attack_damage(50, &[WATER], minus30), DamageCounters(5));
+        assert_eq!(counters(50, &[FIRE], minus30), DamageCounters(2));
+        assert_eq!(counters(50, &[WATER], minus30), DamageCounters(5));
     }
 
     #[test]
     fn resistance_down_to_zero_or_below_ends_the_calculation() {
         // 上級ガイド p.6 の 4.：抵抗力で 0 またはマイナスになったら、そこで終える。
         let minus30 = defender(None, resist(FIRE, 30));
-        assert_eq!(attack_damage(30, &[FIRE], minus30), DamageCounters(0));
-        assert_eq!(attack_damage(20, &[FIRE], minus30), DamageCounters(0));
-        assert_eq!(attack_damage(40, &[FIRE], minus30), DamageCounters(1));
+        assert_eq!(counters(30, &[FIRE], minus30), DamageCounters(0));
+        assert_eq!(counters(20, &[FIRE], minus30), DamageCounters(0));
+        assert_eq!(counters(40, &[FIRE], minus30), DamageCounters(1));
+        // 打ち切ったら、手順 5 の加算も行わない。
+        let cut = Steps {
+            defender_effects: 50,
+            ..steps(30, &[FIRE], minus30)
+        };
+        assert_eq!(calculate(cut), DamageResult::default());
     }
 
     #[test]
@@ -172,30 +368,97 @@ mod tests {
         // 上級ガイド p.6：3. 弱点、4. 抵抗力の順。20 × 2 − 30 = 10。
         // 逆の順なら 20 − 30 で打ち切りになる。
         let both = defender(weak(FIRE, WeaknessModifier::Times(2)), resist(WATER, 30));
-        assert_eq!(attack_damage(20, &[FIRE, WATER], both), DamageCounters(1));
+        assert_eq!(counters(20, &[FIRE, WATER], both), DamageCounters(1));
     }
 
     #[test]
-    fn weakness_to_zero_is_not_cut_off_but_puts_no_counters() {
-        // 上級ガイド p.6 の 3.：弱点には打ち切りの記述が無い。0 のまま 6. に進み、ダメカンは 0 個。
+    fn weakness_to_zero_is_not_cut_off() {
+        // 上級ガイド p.6 の 3.：弱点には打ち切りの記述が無い。0 のまま手順 5 に進む。
         let times0 = defender(weak(FIRE, WeaknessModifier::Times(0)), None);
-        assert_eq!(attack_damage(30, &[FIRE], times0), DamageCounters(0));
+        assert_eq!(counters(30, &[FIRE], times0), DamageCounters(0));
+        let plus = Steps {
+            defender_effects: 20,
+            ..steps(30, &[FIRE], times0)
+        };
+        assert_eq!(calculate(plus).amount, DamageCounters(2));
     }
 
     #[test]
     fn either_of_two_types_matches_weakness_and_resistance() {
         // ガイドに記述なし（docs/design-effects.md 3.2）：2 つのタイプのどちらかが一致すれば計算する。
         let times2 = defender(weak(WATER, WeaknessModifier::Times(2)), None);
-        assert_eq!(attack_damage(30, &[FIRE, WATER], times2), DamageCounters(6));
+        assert_eq!(counters(30, &[FIRE, WATER], times2), DamageCounters(6));
         let minus30 = defender(None, resist(WATER, 30));
-        assert_eq!(
-            attack_damage(50, &[FIRE, WATER], minus30),
-            DamageCounters(2)
-        );
-        assert_eq!(
-            attack_damage(50, &[FIRE, GRASS], minus30),
-            DamageCounters(5)
-        );
+        assert_eq!(counters(50, &[FIRE, WATER], minus30), DamageCounters(2));
+        assert_eq!(counters(50, &[FIRE, GRASS], minus30), DamageCounters(5));
+    }
+
+    #[test]
+    fn the_six_steps_run_in_the_guide_order() {
+        // 上級ガイド p.5〜6：素点、与える側の効果、弱点、抵抗力、受ける側の効果、受けない効果の順。
+        // (30 + 20) × 2 − 30 − 20 = 50。与える側の効果を弱点のあとにすると 60、受ける側の効果を
+        // 弱点の前にすると 30 になる。
+        let target = defender(weak(FIRE, WeaknessModifier::Times(2)), resist(FIRE, 30));
+        let all = Steps {
+            attacker_effects: 20,
+            defender_effects: -20,
+            ..steps(30, &[FIRE], target)
+        };
+        assert_eq!(calculate(all).amount, DamageCounters(5));
+        // 6. 受けない効果は最後に 0 にする。
+        let blocked = Steps {
+            blocked: true,
+            ..all
+        };
+        assert_eq!(calculate(blocked), DamageResult::default());
+    }
+
+    #[test]
+    fn zero_base_ends_before_the_attackers_bonus() {
+        // 上級ガイド p.5、18：「×」「−」で素点が 0 以下になったら終え、与える側の「+30」も加えない。
+        let bonus = Steps {
+            attacker_effects: 30,
+            ..steps(0, &[FIRE], PLAIN)
+        };
+        assert_eq!(calculate(bonus), DamageResult::default());
+    }
+
+    #[test]
+    fn attacker_and_defender_effects_down_to_zero_end_the_calculation() {
+        // 上級ガイド p.5〜6 の 2. と 5.：0 以下になったら終える。打ち切ったら後の加算も行わない。
+        let attacker = Steps {
+            attacker_effects: -30,
+            defender_effects: 50,
+            ..steps(30, &[FIRE], PLAIN)
+        };
+        assert_eq!(calculate(attacker), DamageResult::default());
+        let defender = Steps {
+            defender_effects: -40,
+            ..steps(30, &[FIRE], PLAIN)
+        };
+        assert_eq!(calculate(defender), DamageResult::default());
+    }
+
+    #[test]
+    fn bench_damage_skips_weakness_and_resistance() {
+        // 上級ガイド p.22：ベンチへのダメージは弱点・抵抗力を計算しない。
+        let no_weakness = Steps {
+            weakness: None,
+            ..steps(30, &[FIRE], PLAIN)
+        };
+        assert_eq!(calculate(no_weakness).amount, DamageCounters(3));
+    }
+
+    #[test]
+    fn damage_is_received_only_when_ten_or_more() {
+        // 上級ガイド p.51：「ワザのダメージを受けたとき」は 10 以上のダメージを受けたとき。
+        assert!(calculate(steps(10, &[FIRE], PLAIN)).received);
+        assert!(!calculate(steps(5, &[FIRE], PLAIN)).received);
+        let reduced = Steps {
+            defender_effects: -30,
+            ..steps(30, &[FIRE], PLAIN)
+        };
+        assert!(!calculate(reduced).received);
     }
 
     #[test]
@@ -209,10 +472,7 @@ mod tests {
     #[test]
     fn huge_damage_saturates() {
         let times = defender(weak(FIRE, WeaknessModifier::Times(u16::MAX)), None);
-        assert_eq!(
-            attack_damage(u16::MAX, &[FIRE], times),
-            DamageCounters(u16::MAX)
-        );
+        assert_eq!(counters(u32::MAX, &[FIRE], times), DamageCounters(u16::MAX));
         assert_eq!(
             DamageCounters(u16::MAX).saturating_add(DamageCounters(1)),
             DamageCounters(u16::MAX)
