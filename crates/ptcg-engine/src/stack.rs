@@ -24,6 +24,11 @@ use crate::state::GameState;
 use crate::trigger::TriggerFrame;
 use crate::turn::TurnFrame;
 
+/// 1 回の `step` で、判断を挟まずに処理できるフレームの数。判断を挟まないトリガーの連鎖など、
+/// 終わらない処理を打ち切る（docs/design-runtime.md 3.2）。無作為な対戦では多くて十数回なので、
+/// 通常の対戦では届かない。
+const MAX_RUNS_WITHOUT_DECISION: u32 = 100_000;
+
 /// 処理のスタックの 1 段。上の段から順に処理する。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Frame {
@@ -158,7 +163,8 @@ impl GameState {
     /// 判断待ちのときに呼んでも、状態を変えずに同じ判断を返す。
     ///
     /// 答えた判断の数が設定の上限に達していれば、次の判断を返す代わりに
-    /// [`AbortReason::DecisionLimit`] で対戦を打ち切る。
+    /// [`AbortReason::DecisionLimit`] で対戦を打ち切る。判断を挟まずに処理が続き、決まった回数を
+    /// 超えそうなときは、[`AbortReason::SpinLimit`] で打ち切る。
     ///
     /// # Panics
     ///
@@ -174,6 +180,7 @@ impl GameState {
     }
 
     fn step_unchecked(&mut self) -> StepResult {
+        let mut runs: u32 = 0;
         loop {
             match &self.stack().progress {
                 Progress::Waiting(frame) => {
@@ -196,6 +203,13 @@ impl GameState {
                 self.stack_mut().progress = Progress::Waiting(frame);
                 return self.offer(decision);
             }
+            if runs >= MAX_RUNS_WITHOUT_DECISION {
+                // 打ち切ったときの状態を調べられるように、フレームはもどしておく。
+                self.push_frame(frame);
+                self.set_progress(Progress::Finished(Outcome::Aborted(AbortReason::SpinLimit)));
+                continue;
+            }
+            runs += 1;
             let progress = frame.run(self).unwrap_or_else(abort_internal);
             self.set_progress(progress);
         }
@@ -435,6 +449,8 @@ mod tests {
         PickToOpponentHand { player: PlayerId },
         /// アリーナにカードを足す（カードの総数を変える不具合を模す）。
         AddCard,
+        /// 判断を出さずに、あと `remaining` 回自分を積み直す。
+        Spin { remaining: u32 },
     }
 
     impl TestFrame {
@@ -454,7 +470,8 @@ mod tests {
                 TestFrame::Finish(_)
                 | TestFrame::MoveMissingCard
                 | TestFrame::MisplaceHandCard
-                | TestFrame::AddCard => None,
+                | TestFrame::AddCard
+                | TestFrame::Spin { .. } => None,
             }
         }
 
@@ -477,6 +494,12 @@ mod tests {
                 TestFrame::PickToOpponentHand { .. } => Ok(Progress::Running),
                 TestFrame::AddCard => {
                     state.add_card_to_deck(CardId(1), PlayerId::P0);
+                    Ok(Progress::Running)
+                }
+                TestFrame::Spin { remaining } => {
+                    if let Some(remaining) = remaining.checked_sub(1) {
+                        state.push_frame(Frame::Test(TestFrame::Spin { remaining }));
+                    }
                     Ok(Progress::Running)
                 }
             }
@@ -991,6 +1014,42 @@ mod tests {
         state.stack_mut().frames.pop();
         state.push_frame(Frame::Test(frame));
         state
+    }
+
+    #[test]
+    fn processing_without_a_decision_is_aborted_at_the_limit() {
+        // Finish の前に、Spin が remaining + 1 回処理される。
+        let ok = MAX_RUNS_WITHOUT_DECISION - 2;
+        let mut state = state_running(TestFrame::Spin { remaining: ok });
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Win(PlayerId::P0))
+        );
+        let mut state = state_running(TestFrame::Spin { remaining: ok + 1 });
+        let aborted = StepResult::Finished(Outcome::Aborted(AbortReason::SpinLimit));
+        assert_eq!(state.step(), aborted);
+        assert!(state.has_frame(
+            |frame| *frame == Frame::Test(TestFrame::Finish(Outcome::Win(PlayerId::P0)))
+        ));
+        assert_eq!(state.step(), aborted);
+    }
+
+    #[test]
+    fn the_limit_counts_only_within_one_step() {
+        // 判断を挟めば数え直すので、合わせて上限を超えても打ち切らない。
+        let mut state = waiting_state(0, 2);
+        state.push_frame(Frame::Test(TestFrame::Spin {
+            remaining: MAX_RUNS_WITHOUT_DECISION - 1,
+        }));
+        decision(&mut state);
+        state.apply(Choice::Done).unwrap();
+        state.push_frame(Frame::Test(TestFrame::Spin {
+            remaining: MAX_RUNS_WITHOUT_DECISION - 2,
+        }));
+        assert_eq!(
+            state.step(),
+            StepResult::Finished(Outcome::Win(PlayerId::P0))
+        );
     }
 
     #[cfg(debug_assertions)]

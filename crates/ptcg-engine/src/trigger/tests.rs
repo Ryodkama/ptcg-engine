@@ -7,7 +7,7 @@ use super::*;
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, Stage};
 use crate::damage::DamageCounters;
-use crate::decision::{Choice, DecisionKind, NewActiveReason, StepResult};
+use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
 use crate::effect::{
     Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, Target, Var,
 };
@@ -36,6 +36,9 @@ const BENCH_DECLARED: CardId = CardId(8);
 /// [`PLAIN`] から進化する 1 進化ポケモン。進化させたとき、1 回使える：
 /// 相手のバトルポケモンにダメカンを 2 個のせる。
 const EVOLVE_DECLARED: CardId = CardId(9);
+/// このポケモンにエネルギーをつけるたび、山札の上のエネルギーをつけてから山札の上にもどす。
+/// 判断を挟まずに、つけるたびの効果が終わらずに続く。
+const ATTACH_LOOP: CardId = CardId(10);
 const ENERGY: CardId = CardId(11);
 
 fn counters_on_opponent(count: u16) -> Effect {
@@ -93,6 +96,27 @@ fn cards() -> Arc<dyn CardCatalog> {
             basic(130)
                 .evolves_from(Stage::Stage1, PLAIN)
                 .declared(DeclaredWhen::Evolved, counters_on_opponent(2)),
+        )
+        .add_pokemon(
+            ATTACH_LOOP,
+            basic(100).trigger(
+                TriggerWhen::EnergyAttached(TriggerPokemon::This),
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: Expr::Const(1),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::DeckTop,
+                    },
+                ]),
+            ),
         )
         .add_energy(ENERGY, EnergyType::Fire)
         .build()
@@ -747,4 +771,29 @@ fn opportunities_for_other_abilities_are_not_offered() {
             .iter()
             .any(|choice| matches!(choice, Choice::UseAbility { .. }))
     );
+}
+
+/// 判断を挟まないトリガーの連鎖は終わらないので、上限で打ち切る（docs/design-runtime.md 3.2）。
+/// 連鎖そのものはルールで禁じられていない。
+#[test]
+fn an_endless_trigger_chain_without_decisions_is_aborted() {
+    let mut game = scenario(
+        Side::new()
+            .active(ATTACH_LOOP)
+            .hand([ENERGY])
+            .deck([ENERGY]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let active = game.active(YOU).card();
+    attach(&mut game, active);
+    assert_eq!(game.outcome(), Outcome::Aborted(AbortReason::SpinLimit));
+    // 打ち切るまでに、つけるたびの効果が何度も働いている。
+    let attached = game
+        .state_mut()
+        .take_events()
+        .events()
+        .filter(|event| matches!(event, Event::EnergyAttached { .. }))
+        .count();
+    assert!(attached > 1000, "{attached}");
 }
