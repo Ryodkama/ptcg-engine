@@ -79,6 +79,7 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
             | DecisionKind::TriggerOrder { .. }
+            | DecisionKind::CheckupBefore
             | DecisionKind::EffectChoice { .. } => choices[0],
         };
         state.apply(choice).unwrap();
@@ -277,6 +278,17 @@ fn turn_frame_without_turn_information_aborts_instead_of_panicking() {
 fn turn_number_overflow_aborts_instead_of_repeating_the_turn() {
     let decks = [vec![CardId(1); 3], vec![CardId(1); 3]];
     let mut state = GameState::with_decks(sample(), decks, [0; 32]).unwrap();
+    // ポケモンチェックの最後で、バトル場が空いていると勝敗を判定するので、両者のバトル場に置く。
+    for player in [P0, P0.opponent()] {
+        let card = state.zones(player).deck()[0];
+        state
+            .move_card(
+                card,
+                Location::new(player, Zone::Deck),
+                Location::new(player, Zone::Active),
+            )
+            .unwrap();
+    }
     state.set_turn(TurnInfo {
         number: NonZeroU32::MAX,
         ..TurnInfo::first_turn(P0)

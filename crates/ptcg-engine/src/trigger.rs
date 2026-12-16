@@ -144,6 +144,7 @@ struct Pending {
 enum Occasion {
     Event(TriggerEvent),
     EndOfTurn,
+    Checkup,
 }
 
 /// `timing` の出来事を照合し、働く効果があれば、順に行うフレームを積む。
@@ -161,15 +162,15 @@ pub(crate) fn queue(state: &mut GameState, timing: TriggerTiming) {
 pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Option<TriggerFrame> {
     let occasions: Vec<Occasion> = match timing {
         TriggerTiming::EndOfTurn => vec![Occasion::EndOfTurn],
-        TriggerTiming::OnDamaged
-        | TriggerTiming::OnKnockOut
-        | TriggerTiming::OnAttachEnergy
-        | TriggerTiming::Checkup => state
-            .triggers_mut()
-            .take(timing)
-            .into_iter()
-            .map(Occasion::Event)
-            .collect(),
+        TriggerTiming::Checkup => vec![Occasion::Checkup],
+        TriggerTiming::OnDamaged | TriggerTiming::OnKnockOut | TriggerTiming::OnAttachEnergy => {
+            state
+                .triggers_mut()
+                .take(timing)
+                .into_iter()
+                .map(Occasion::Event)
+                .collect()
+        }
     };
     if occasions.is_empty() {
         return None;
@@ -274,6 +275,7 @@ impl Listener<'_> {
             TriggerWhen::EndOfTurn(whose) => {
                 matches!(occasion, Occasion::EndOfTurn) && is_whose(whose, self.user, turn.player())
             }
+            TriggerWhen::Checkup => matches!(occasion, Occasion::Checkup),
             TriggerWhen::KnockedOut { pokemon: of, when } => {
                 let Occasion::Event(TriggerEvent::KnockedOut {
                     pokemon,

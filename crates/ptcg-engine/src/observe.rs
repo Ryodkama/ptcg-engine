@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
 use crate::ids::{CardId, CardIdx, PlayerId};
@@ -137,7 +138,7 @@ impl PlayerView {
     }
 }
 
-/// 場のポケモンの見え方。ダメカン、特殊状態は、それを持つ Issue で足す。
+/// 場のポケモンの見え方。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PokemonView {
     card: Option<CardView>,
@@ -146,6 +147,7 @@ pub struct PokemonView {
     tools: Vec<CardView>,
     damage_counters: DamageCounters,
     entered_turn: Option<u32>,
+    conditions: SpecialConditions,
 }
 
 impl PokemonView {
@@ -184,6 +186,12 @@ impl PokemonView {
     #[must_use]
     pub fn entered_turn(&self) -> Option<u32> {
         self.entered_turn
+    }
+
+    /// 特殊状態。両者に公開する。
+    #[must_use]
+    pub fn conditions(&self) -> SpecialConditions {
+        self.conditions
     }
 }
 
@@ -270,6 +278,7 @@ impl GameState {
             tools: known(pokemon.tools()),
             damage_counters: pokemon.damage_counters(),
             entered_turn: pokemon.entered_turn(),
+            conditions: *pokemon.conditions(),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。

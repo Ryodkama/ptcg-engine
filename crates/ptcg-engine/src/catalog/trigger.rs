@@ -27,6 +27,8 @@ pub enum TriggerWhen {
     EnergyAttached(TriggerPokemon),
     /// `Whose` の番の終わり（p.62）。
     EndOfTurn(Whose),
+    /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。
+    Checkup,
     /// ポケモンがきぜつしたとき。トラッシュする前に働く（きぜつの処理の手順 2、p.12、52）。
     KnockedOut {
         /// きぜつしたポケモン。
