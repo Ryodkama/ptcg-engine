@@ -61,6 +61,14 @@ pub enum Effect {
         /// 結果を入れる変数。
         store: Var,
     },
+    /// `pokemon` のポケモンそれぞれに、並びの順に 1 回ずつコインを投げ、オモテが出たポケモンを
+    /// `heads` に入れる。もう場にいないポケモンには投げない。
+    FlipCoinForEach {
+        /// 投げる対象のポケモン。投げる順に並べる。
+        pokemon: Var,
+        /// オモテが出たポケモンを入れる変数。
+        heads: Var,
+    },
     /// `player` の山札を上から `count` 枚見る。見るのは効果を使ったプレイヤーで、見たカードを
     /// 上から順に `store` に入れる。山札の並びは変えない。
     LookAtDeckTop {
@@ -428,6 +436,7 @@ impl Effect {
             | Effect::FailAttack
             | Effect::Clear(_)
             | Effect::FlipCoins { .. }
+            | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckTop { .. }
             | Effect::ChooseCards { .. }
             | Effect::ChoosePokemon { .. } => Recipient::Nobody,
@@ -543,6 +552,31 @@ impl Effect {
             ),
         ]);
         only_with_bench_room(look, to, &[looked, chosen])
+    }
+
+    /// `chooser` が `from` のポケモン全員の順番を決め、その順に 1 匹ずつコインを投げる。決めた順番は
+    /// `order` に、オモテが出たポケモンは `heads` に入れる。メガジガルデex「ムニキスゼロ」では、
+    /// ワザを使うプレイヤーが順番を決める（docs/design.md 7 章）。
+    #[must_use]
+    pub fn flip_coin_for_each(
+        chooser: PlayerSpec,
+        from: PokemonGroup,
+        order: Var,
+        heads: Var,
+    ) -> Effect {
+        Effect::seq([
+            Effect::ChoosePokemon {
+                chooser,
+                from,
+                filter: PokemonFilter::Any,
+                selection: Selection::All,
+                store: order,
+            },
+            Effect::FlipCoinForEach {
+                pokemon: order,
+                heads,
+            },
+        ])
     }
 
     /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは
