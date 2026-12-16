@@ -91,7 +91,7 @@ enum Choice {
 - カードは `CardIdx`（状態の中の 1 枚）で指します。選ぶプレイヤーに見えているカードだけが選択肢に出るので、見えないカードの添字は漏れません（7 章）。
 - サイドは裏向きなので、`CardIdx` ではなく位置（`PrizeSlot`）で選びます。`CardIdx` はデッキを組んだ順に振られるので、見えないカードを添字で指すと中身が推測できてしまいます。
 - `Attack` はワザの並び順で指します。`AttackId`（カードの ID と並び順から決まる。design.md 3 章）は M2 で効果と結ぶときに使います。
-- グッズ、サポート、スタジアム、特性は M2 で足します（`PlayTrainer { card }`、`UseAbility { pokemon, ability }` など）。
+- グッズ、サポート、スタジアムは `Play { card }`、どうぐは `AttachTool { tool, to }`、起動の特性は `UseAbility { pokemon, ability }`（特性の並び順）で選びます（#84、design-effects.md 2.4）。
 
 ### 2.3 不正な選択
 
@@ -220,6 +220,7 @@ struct FieldPokemon {
     card: CardIdx,                         // いちばん上のカード。選択肢や効果では、これでポケモンを指す
     evolved_from: SmallVec<[CardIdx; 2]>,  // 下に重なる進化前。下から順。#18 で重ねる
     energies: SmallVec<[CardIdx; 4]>,      // 付いているエネルギー。つけた順
+    tools: SmallVec<[CardIdx; 1]>,         // 付いているどうぐ。#84
     entered_turn: Option<NonZeroU32>,      // 場に出した番か、進化した番。準備で置いたなら None。#18
 }
 
@@ -227,17 +228,19 @@ struct PlayerZones {
     active: Option<FieldPokemon>,
     bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     // 山札、手札、トラッシュ、サイドは CardIdx の並び
+    stadium: Option<CardIdx>,              // 出したスタジアム。場に 1 枚だけ。#84
+    playing: SmallVec<[CardIdx; 1]>,       // 使っている途中のグッズ・サポート。#84
 }
 ```
 
-- ダメカン（`DamageCounters`）は #19 で足しました（2.10）。どうぐは M3 で、同じ構造体に足します。
+- ダメカン（`DamageCounters`）は #19 で足しました（2.10）。どうぐは #84 で足しました。
 - 付いているカードと下に重なるカードは、領域の並びには入れず、ポケモンの側だけに持ちます。「どのカードもちょうど 1 つの場所にある」の検査では、それらも数えます。
 - 場から動かす操作（`move_card`）は、ポケモンを付いているカードごと動かします。場へ動かすときはそのまま置き、ほかの領域へ動かすときは、上のカード、進化前（上から順）、エネルギーの順に、すべて同じ領域へ移します。きぜつ（#20）でトラッシュするときはこれを使います。付いているカードの行き先が分かれる効果（M2 以降）は、そのときに分けます。
 - 付いているカードだけを `move_card` で動かすことはできません。つけるのは `attach_energy`、トラッシュするのは `discard_energy` で行います。
-- 下に重なるカードと付いているカードは表向きでしか置かれないので、両者が知っています。観測の `PokemonView` に `evolved_from` と `energies` として出し、復元では両者が知っていることを確かめます。付いているカードが基本エネルギーでない保存データは、復元で拒みます（`InvariantViolation::AttachedNotEnergy`）。
+- 下に重なるカードと付いているカードは表向きでしか置かれないので、両者が知っています。観測の `PokemonView` に `evolved_from` と `energies` として出し、復元では両者が知っていることを確かめます。付いているエネルギーがエネルギーでない保存データと、付いているどうぐがどうぐでない保存データは、復元で拒みます（`InvariantViolation::AttachedNotEnergy`、`AttachedNotTool`）。
 - 入れ替え（`switch_active`）は、バトル場とベンチのポケモンをその場で交換します。ベンチの枠を使わないので、ベンチが満員でも入れ替えられます（上級ガイド p.7〜8）。`move_card` を 2 回呼ぶ形では、1 回目でベンチが満員のエラーになるためです。にげたポケモンは、入れ替えた相手がいたベンチの位置に入ります。ベンチの並びにルールは無いので、決まった位置にしておくだけです。
 
-番の中の行動は次のとおりです（#17、#18）。選択肢は、手札のカードの行動（`PlayBasic`、`Evolve`、`Attach`）を手札の順に並べ、そのあとに `Attack`（ワザの並び順。#19）、`Retreat`、`EndTurn` を置きます。公式ルールで決まらないので、C++ 版（`MainSelect`）の並びに合わせました。
+番の中の行動は次のとおりです（#17、#18）。選択肢は、手札のカードの行動（`PlayBasic`、`Evolve`、`Attach`、`Play`、`AttachTool`）を手札の順に並べ、そのあとに `UseAbility`（バトル場、ベンチの順。#84）、`Attack`（ワザの並び順。#19）、`Retreat`、`EndTurn` を置きます。公式ルールで決まらないので、C++ 版（`MainSelect`）の並びに合わせました。
 
 | 行動 | 選べるとき | 根拠 |
 | --- | --- | --- |
@@ -249,8 +252,9 @@ struct PlayerZones {
 | `EndTurn` | いつでも | |
 
 - にげるは、`Retreat` を選んだ時点で 1 回に数え、`RetreatEnergy { cost }`（ちょうど cost 個を 1 つずつ）、`NewActive { reason: Retreat }` の順に判断を出します。cost が 0 なら `RetreatEnergy` は出しません（3 章：選ぶ数の最大が 0 なので自動で終わる）。
-- にげる途中のフレーム（`RetreatEnergy { discarded }`、`RetreatSwitch`）は、トラッシュした数だけを持ちます。にげるプレイヤーは手番から、必要な数はバトルポケモンのにげるためのエネルギーの数から、毎回導きます（2.4 で判断を保存しないのと同じ考え）。保存データを書き換えても、コストより少なくにげたり、相手のエネルギーでにげたりできません。トラッシュした数がコストを超える保存データは、復元で拒みます（`InvariantViolation::InconsistentFrame`）。きぜつのあとの `KnockedOutNewActive { player }` は、手番でないプレイヤーも選ぶのでプレイヤーを持ちます。
+- にげる途中のフレーム（`RetreatEnergy { discarded, smallest }`、`RetreatSwitch`）は、トラッシュした個数と、そのうち最も少ない 1 枚の個数だけを持ちます。にげるプレイヤーは手番から、必要な数はバトルポケモンのにげるためのエネルギーの数から、毎回導きます（2.4 で判断を保存しないのと同じ考え）。保存データを書き換えても、コストより少なくにげたり、相手のエネルギーでにげたりできません。最も少ない 1 枚を除いてもコストに届く（払いすぎた）保存データは、復元で拒みます（`InvariantViolation::InconsistentFrame`）。きぜつのあとの `KnockedOutNewActive { player }` は、手番でないプレイヤーも選ぶのでプレイヤーを持ちます。
 - にげるためにトラッシュするエネルギーは、同じカードをまとめます。付いているエネルギーは付属物の無い 1 枚なので、5 章の考えでまとめます。
+- 1 枚で 2 個ぶんのエネルギーは 2 個と数えます（上級ガイド p.24、30）。選択肢には、選び終えたときにどの 1 枚を除いても足りなくなる選び方に入るカードだけを出します（#84）。
 - にげるためのエネルギーの数は、`CardCatalog::kind` が返す `CardKind::Pokemon { stage, retreat }` から引きます。型 `RetreatCost` は `ptcg-engine` に置き、`ptcg-cards` はそれを使って基本データを読みます（2.6）。M1 では基本エネルギー 1 枚を 1 個と数えます。
 - 1 つの番に 1 回の記録は番の情報（`TurnInfo`）に持ち、`TurnInfo::has_used(OncePerTurn)` で読みます。次の番へ進むときに消えます。番の情報と同じく両者に公開し、観測の `Observation::turn` に出ます（7.2 の「この番にしたこと」）。
 - 保存データを書き換えて、トラッシュするエネルギーが足りないまま `RetreatEnergy` に入ったときは、選び切れないので `AbortReason::NoChoices` で打ち切ります。
