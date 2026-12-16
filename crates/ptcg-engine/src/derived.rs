@@ -1,10 +1,10 @@
 //! 派生値（docs/design.md 5 章、docs/design-effects.md 8 章）。
 //!
 //! 最大 HP、弱点、抵抗力、にげるためのエネルギー、ワザに必要なエネルギー、できること・
-//! できないこと、ダメージの修正を、継続効果を反映して求める。状態は書き換えない。
+//! できないこと、ダメージの修正、特殊状態でのせるダメカンの数を、継続効果を反映して求める。状態は書き換えない。
 //! 継続効果の出どころは、場のポケモンの特性、付いているどうぐ、場のスタジアム、受けている効果。
 //!
-//! 層の順に求め、どの層も前の層の結果だけを使う。同じ層の中は合計と論理和だけなので、
+//! 層の順に求め、どの層も前の層の結果だけを使う。同じ層の中は合計、最大、論理和だけなので、
 //! 効果を適用する順番を決める必要がない（8.2）。
 
 mod energy;
@@ -13,10 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    ContinuousEffect, DamageCondition, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive,
-    PokemonAction, Position, Recipients, Resistance, RetreatCost, Stacking, TrainerKind, Weakness,
-    Whose,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, EnergyType, FieldFilter,
+    Hp, KnockOutCondition, Passive, PokemonAction, Position, Recipients, Resistance, RetreatCost,
+    Stacking, TrainerKind, Weakness, Whose,
 };
+use crate::damage::DamageCounters;
 use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
 use crate::state::GameState;
 use crate::zones::Zone;
@@ -105,6 +106,8 @@ pub(crate) struct PokemonDerived {
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
+    poison_counters: CounterChanges,
+    burn_counters: CounterChanges,
     replacements: Replacements,
     energy: EnergyUnits,
 }
@@ -117,6 +120,24 @@ struct Replacements {
     prizes: Vec<(i8, KnockOutCondition)>,
     no_prizes: Vec<KnockOutCondition>,
     retreat_energy_to_hand: bool,
+}
+
+/// 特殊状態 1 種類の、のせるダメカンの数を変える効果をまとめたもの（層 5）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CounterChanges {
+    /// 「個になる」のうち最も大きい数。
+    become_max: Option<u8>,
+    /// 「個多くなる」の合計。
+    more: u16,
+}
+
+impl CounterChanges {
+    fn add(&mut self, change: CounterChange) {
+        match change {
+            CounterChange::Become(n) => self.become_max = self.become_max.max(Some(n)),
+            CounterChange::More(n) => self.more = self.more.saturating_add(u16::from(n)),
+        }
+    }
 }
 
 impl PokemonDerived {
@@ -207,6 +228,23 @@ impl PokemonDerived {
         self.no_attack_effects
             .iter()
             .any(|when| when.holds(user, owner))
+    }
+
+    /// ポケモンチェックで `condition` でのせるダメカンの数。`inflicted` は、特殊状態にした効果が
+    /// 決めた数で、ほかの「個になる」と同じに扱う（p.59〜60）。
+    pub(crate) fn condition_counters(
+        &self,
+        condition: CounterCondition,
+        inflicted: Option<u8>,
+    ) -> DamageCounters {
+        let changes = match condition {
+            CounterCondition::Poisoned => self.poison_counters,
+            CounterCondition::Burned => self.burn_counters,
+        };
+        let base = inflicted
+            .max(changes.become_max)
+            .unwrap_or_else(|| condition.default_counters());
+        DamageCounters(u16::from(base).saturating_add(changes.more))
     }
 
     /// 付いているエネルギー。
@@ -625,6 +663,8 @@ struct Accumulated {
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
+    poison_counters: CounterChanges,
+    burn_counters: CounterChanges,
     replacements: Replacements,
 }
 
@@ -677,6 +717,10 @@ impl Accumulated {
             }
             // プレイヤーにかかる効果で、ポケモンは受けない。
             ContinuousEffect::CannotPlay(_) => {}
+            ContinuousEffect::ConditionCounters { condition, change } => match condition {
+                CounterCondition::Poisoned => self.poison_counters.add(change),
+                CounterCondition::Burned => self.burn_counters.add(change),
+            },
             ContinuousEffect::SurviveAttack { full_hp, when } => {
                 self.replacements.survive_attack.push((full_hp, when));
             }
@@ -738,6 +782,8 @@ impl Accumulated {
             attack_coins: self.attack_coins,
             no_attack_damage: self.no_attack_damage,
             no_attack_effects: self.no_attack_effects,
+            poison_counters: self.poison_counters,
+            burn_counters: self.burn_counters,
             replacements: self.replacements,
             energy: attached_energy(state, pokemon),
         }

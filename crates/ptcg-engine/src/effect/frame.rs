@@ -549,6 +549,20 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::ApplyCondition {
+                target,
+                condition,
+                counters,
+            } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    if state.apply_condition(card, condition, counters)? {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::Damage(spec) => self.damage(state, &spec)?,
             Effect::FailAttack => {
                 self.attack_failed = true;

@@ -5,6 +5,8 @@ mod attachment;
 mod attack;
 mod card;
 mod catalog;
+mod checkup;
+mod condition;
 mod config;
 mod damage;
 mod decision;
@@ -31,12 +33,13 @@ pub use applied::Duration;
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect, Damage,
-    DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyType, FieldFilter, Hp,
-    KnockOutCondition, Passive, PokemonAction, PokemonStats, Position, PrizeCount, Provides,
-    Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, ContinuousEffect,
+    CounterChange, CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen,
+    EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, PokemonStats, Position,
+    PrizeCount, Provides, Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind,
+    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
+pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{GameConfig, RuleSet};
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{

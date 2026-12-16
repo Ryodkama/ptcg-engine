@@ -338,6 +338,7 @@ impl Recorder {
             DecisionKind::MulliganExtraDraw { .. }
             | DecisionKind::EffectChoice { .. }
             | DecisionKind::TriggerOrder { .. }
+            | DecisionKind::CheckupBefore
             | DecisionKind::UseCost { .. } => {
                 return Err(unexpected());
             }

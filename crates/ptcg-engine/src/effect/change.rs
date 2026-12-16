@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
-use crate::zones::FieldPokemon;
+use crate::zones::{FieldPokemon, Zone};
 
 use super::eval::{Scope, Vars};
 use super::tree::{
@@ -197,6 +197,15 @@ impl Walker<'_> {
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } => self.any_target(*target, |_| true),
+            // 特殊状態になるのはバトルポケモンだけ。
+            Effect::ApplyCondition { target, .. } => {
+                let state = self.scope.state;
+                self.any_target(*target, |pokemon| {
+                    state
+                        .find_pokemon(pokemon.card())
+                        .is_some_and(|at| at.zone == Zone::Active)
+                })
+            }
             // ワザの効果でなければ、ダメージを与えず、失敗もしない。
             Effect::Damage(_) | Effect::FailAttack => false,
             Effect::Custom(_) => true,

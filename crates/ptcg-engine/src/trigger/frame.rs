@@ -54,7 +54,22 @@ impl TriggerFrame {
     }
 
     /// 出どころが `card` の最初の効果を始める。残りがあれば、その効果のあとにもどってくる。
-    fn start(mut self, state: &mut GameState, card: CardIdx) -> Result<(), InternalError> {
+    fn start(self, state: &mut GameState, card: CardIdx) -> Result<(), InternalError> {
+        let (effect, rest) = self.take(state, card)?;
+        if let Some(rest) = rest {
+            state.push_frame(Frame::Trigger(rest));
+        }
+        state.push_frame(Frame::Effect(effect));
+        Ok(())
+    }
+
+    /// 出どころが `card` の最初の効果を取り出し、それを行うフレームと、残りがあれば残りを返す。
+    /// 積むのは呼ぶ側。
+    pub(crate) fn take(
+        mut self,
+        state: &GameState,
+        card: CardIdx,
+    ) -> Result<(EffectFrame, Option<Self>), InternalError> {
         let index = self
             .pending
             .iter()
@@ -62,15 +77,11 @@ impl TriggerFrame {
             .ok_or(InternalError::UnexpectedChoice(Choice::Card(card)))?;
         let next = self.pending.remove(index);
         let effect = EffectFrame::new(state, next.effect, next.origin)?.with_pokemon(next.holder);
-        if !self.pending.is_empty() {
-            state.push_frame(Frame::Trigger(self));
-        }
-        state.push_frame(Frame::Effect(effect));
-        Ok(())
+        Ok((effect, (!self.pending.is_empty()).then_some(self)))
     }
 
     /// 出どころのカード。重ねずに、残りの並びの順。
-    fn sources(&self) -> Vec<CardIdx> {
+    pub(crate) fn sources(&self) -> Vec<CardIdx> {
         let mut sources = Vec::new();
         for pending in &self.pending {
             let card = pending.origin.card();

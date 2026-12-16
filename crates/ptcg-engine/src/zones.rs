@@ -12,6 +12,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use smallvec::SmallVec;
 
+use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 
@@ -112,6 +113,9 @@ pub struct FieldPokemon {
     /// その番には進化できない（あそびかた「ポケモンを進化させる」、上級ガイド p.8）。
     entered_turn: Option<NonZeroU32>,
     damage: DamageCounters,
+    /// 特殊状態。バトル場にいるときだけ持つ。
+    #[serde(default)]
+    conditions: SpecialConditions,
 }
 
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
@@ -130,6 +134,7 @@ impl FieldPokemon {
             tools: SmallVec::new(),
             entered_turn,
             damage: DamageCounters::default(),
+            conditions: SpecialConditions::default(),
         }
     }
 
@@ -167,6 +172,16 @@ impl FieldPokemon {
     #[must_use]
     pub fn damage_counters(&self) -> DamageCounters {
         self.damage
+    }
+
+    /// 特殊状態。
+    #[must_use]
+    pub fn conditions(&self) -> &SpecialConditions {
+        &self.conditions
+    }
+
+    pub(crate) fn conditions_mut(&mut self) -> &mut SpecialConditions {
+        &mut self.conditions
     }
 
     pub(crate) fn place_damage_counters(&mut self, counters: DamageCounters) {

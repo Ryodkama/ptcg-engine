@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{EnergyType, Trigger};
+use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
@@ -185,6 +186,17 @@ pub enum Effect {
         trigger: Box<Trigger>,
         /// 働く期間。
         duration: Duration,
+    },
+    /// `target` のバトルポケモンを特殊状態 `condition` にする。ベンチのポケモンはならない
+    /// （あそびかた「特殊状態」）。
+    ApplyCondition {
+        /// 特殊状態にするポケモン。
+        target: Target,
+        /// なる特殊状態。
+        condition: SpecialCondition,
+        /// どく・やけどでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
+        /// 8 個のせる」）の数。`None` なら通常の数。ほかの特殊状態では使わない。
+        counters: Option<u8>,
     },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
@@ -447,7 +459,8 @@ impl Effect {
             Effect::PlaceDamageCounters { target, .. }
             | Effect::Heal { target, .. }
             | Effect::AttachEnergy { to: target, .. }
-            | Effect::Listen { target, .. } => Recipient::Pokemon(*target),
+            | Effect::Listen { target, .. }
+            | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Damage(spec) => Recipient::Pokemon(spec.target),
             Effect::Switch {
                 player,
@@ -464,6 +477,16 @@ impl Effect {
     #[must_use]
     pub fn seq(effects: impl IntoIterator<Item = Effect>) -> Effect {
         Effect::Seq(effects.into_iter().collect())
+    }
+
+    /// `target` のバトルポケモンを、通常のダメカンの数の `condition` にする。
+    #[must_use]
+    pub fn apply_condition(target: Target, condition: SpecialCondition) -> Effect {
+        Effect::ApplyCondition {
+            target,
+            condition,
+            counters: None,
+        }
     }
 
     /// 「その後」。`self` で 1 つでも行えたときだけ `then` を行う。
