@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::catalog::{CardCatalog, Stage};
+use crate::catalog::{CardCatalog, EnergyType, Stage};
 use crate::damage::DamageCounters;
 use crate::decision::{AbortReason, ChoiceError, DecisionKind, Outcome, StepResult};
-use crate::ids::CardId;
+use crate::derived::{Cost, EnergyUnit, EnergyUnits, Provides};
+use crate::ids::{CardId, CardIdx};
 use crate::state::InvariantViolation;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::{Location, Zone};
@@ -80,6 +81,19 @@ fn use_attack(index: u8) -> Choice {
     Choice::Attack {
         attack: AttackIndex(index),
     }
+}
+
+/// 基本エネルギー `energies` が付いているポケモンが、`cost` を払えるか。
+fn pays_cost(cost: &[EnergyType], energies: &[EnergyType]) -> bool {
+    let units: EnergyUnits = (0..)
+        .zip(energies)
+        .map(|(i, &energy_type)| EnergyUnit {
+            card: CardIdx(i),
+            provides: Provides::Type(energy_type),
+            count: 1,
+        })
+        .collect();
+    units.pays(&Cost::printed(cost))
 }
 
 #[test]

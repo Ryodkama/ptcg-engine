@@ -79,8 +79,9 @@ fn end_turn(state: &mut GameState) {
 fn working(state: &GameState, pokemon: CardIdx, phase: Phase) -> Vec<u8> {
     state
         .effects_on(pokemon, phase)
-        .map(|(kind, _)| match kind {
-            AppliedKind::Test(n) => *n,
+        .filter_map(|(kind, _)| match kind {
+            AppliedKind::Test(n) => Some(*n),
+            AppliedKind::Continuous(_) => None,
         })
         .collect()
 }

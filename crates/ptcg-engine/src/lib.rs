@@ -7,6 +7,7 @@ mod catalog;
 mod config;
 mod damage;
 mod decision;
+mod derived;
 mod event;
 mod ids;
 mod knockout;
@@ -23,8 +24,9 @@ mod zones;
 
 pub use card::CardInstance;
 pub use catalog::{
-    Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, PokemonStats, PrizeCount,
-    Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    Ability, Attack, CardCatalog, CardKind, ContinuousEffect, Damage, DamageCondition, DamageMark,
+    EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats, Position, PrizeCount,
+    Recipients, Resistance, RetreatCost, Stacking, Stage, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
 pub use damage::DamageCounters;

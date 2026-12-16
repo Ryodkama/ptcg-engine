@@ -7,10 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Phase;
 use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
+use crate::derived::{PokemonDerived, compute_derived};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::stack::{Frame, Progress};
@@ -42,21 +44,19 @@ pub(crate) enum KnockOutFrame {
 /// きぜつしたポケモンを同時にトラッシュし、サイドをとる段と勝敗の判定の段を積む。
 pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     let order = next_turn_order(state)?;
-    let knocked_out = knocked_out(state, order)?;
+    let mut knocked_out = Vec::new();
+    // 最大 HP を増やす特性の持ち主がトラッシュされると、ほかのポケモンの残り HP がなくなることがある。
+    // それも続けてトラッシュし、サイドと勝敗はまとめて扱う（ガイドに記述なし）。
+    loop {
+        let batch = knocked_out_now(state, order)?;
+        if batch.is_empty() {
+            break;
+        }
+        trash(state, &batch)?;
+        knocked_out.extend(batch);
+    }
     if knocked_out.is_empty() {
         return Ok(());
-    }
-    // きぜつは同時なので、きぜつの出来事をすべて出してから、トラッシュへの移動を出す。
-    for &(_, card, _) in &knocked_out {
-        let location = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
-        if let Some(pokemon) = state.pokemon_ref(card) {
-            state.emit(Event::KnockedOut { pokemon, location });
-        }
-    }
-    // きぜつしたポケモンは同時にトラッシュする。M1 では効果が無いので、動かす順は結果に影響しない。
-    for &(owner, card, _) in &knocked_out {
-        let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
-        state.move_card(card, from, Location::new(owner, Zone::Discard))?;
     }
     // 同時にきぜつしたときは、次の番を行うプレイヤー、相手の順にとる
     // （docs/design-decisions.md 11.2 の 4.）。
@@ -82,6 +82,32 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     Ok(())
 }
 
+/// 残り HP がなくなった場のポケモンがいるか。
+pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> {
+    let order = next_turn_order(state)?;
+    Ok(!knocked_out_now(state, order)?.is_empty())
+}
+
+/// きぜつしたポケモンを同時にトラッシュする。
+fn trash(
+    state: &mut GameState,
+    knocked_out: &[(PlayerId, CardIdx, u8)],
+) -> Result<(), InternalError> {
+    // きぜつは同時なので、きぜつの出来事をすべて出してから、トラッシュへの移動を出す。
+    for &(_, card, _) in knocked_out {
+        let location = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        if let Some(pokemon) = state.pokemon_ref(card) {
+            state.emit(Event::KnockedOut { pokemon, location });
+        }
+    }
+    // きぜつしたときに働く効果（#83）が無いので、動かす順は結果に影響しない。
+    for &(owner, card, _) in knocked_out {
+        let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        state.move_card(card, from, Location::new(owner, Zone::Discard))?;
+    }
+    Ok(())
+}
+
 /// 次の番を行うプレイヤー、その相手の順。きぜつの処理は番の中か、番を終えたあとの
 /// ポケモンチェック（M2）で行うので、どちらも次の番は今の手番の相手。
 fn next_turn_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
@@ -95,25 +121,31 @@ fn next_turn_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
 
 /// 残り HP がなくなった場のポケモンの持ち主、いちばん上のカード、とられるサイドの枚数。
 /// `order` のプレイヤーの順に、バトル場、ベンチの順で並べる。
-fn knocked_out(
+fn knocked_out_now(
     state: &GameState,
     order: [PlayerId; 2],
 ) -> Result<Vec<(PlayerId, CardIdx, u8)>, InternalError> {
     let mut knocked_out = Vec::new();
+    // 最大 HP は継続効果を反映した値で比べる。効果で 0 になれば、ダメカンが無くてもきぜつする。
+    let derived = compute_derived(state, Phase::Turn);
     for player in order {
         for pokemon in state.zones(player).field() {
-            // 最大 HP は 1 以上なので、ダメカンの無いポケモンはきぜつしない。定義を引かずに済ませ、
-            // ワザの定義を持たない場面（進化だけのテストなど）でも確かめられるようにする。
-            if pokemon.damage_counters() == DamageCounters::default() {
-                continue;
-            }
             let card = pokemon.card();
+            let Some(max_hp) = derived.pokemon(card).and_then(PokemonDerived::max_hp) else {
+                // 定義が無ければ最大 HP が分からない。ダメカンが無ければきぜつしていないとみなし、
+                // ワザの定義を持たない場面（進化だけのテストなど）でも確かめられるようにする。
+                if pokemon.damage_counters() == DamageCounters::default() {
+                    continue;
+                }
+                let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
+                return Err(InternalError::NoPokemonStats(id));
+            };
             let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
             let stats = state
                 .catalog()
                 .pokemon(id)
                 .ok_or(InternalError::NoPokemonStats(id))?;
-            if pokemon.damage_counters().knocks_out(stats.hp) {
+            if pokemon.damage_counters().knocks_out(max_hp) {
                 knocked_out.push((player, card, stats.prizes.0));
             }
         }
@@ -155,9 +187,15 @@ impl KnockOutFrame {
                 // 上級ガイド p.12 の 4.：両者のバトルポケモンが同時にきぜつしたときは、
                 // 次の番を行うプレイヤーから出す。ベンチが空なら勝敗が決まっているので、ここには来ない。
                 let order = next_turn_order(state)?;
+                // 続けてきぜつしたときは、まだ選んでいない側の判断が残っているので、重ねて積まない。
+                let pending = |player: PlayerId| {
+                    state.has_frame(|frame| {
+                        *frame == Frame::Turn(TurnFrame::KnockedOutNewActive { player })
+                    })
+                };
                 let frames: Vec<Frame> = order
                     .into_iter()
-                    .filter(|&player| state.zones(player).active().is_none())
+                    .filter(|&player| state.zones(player).active().is_none() && !pending(player))
                     .map(|player| Frame::Turn(TurnFrame::KnockedOutNewActive { player }))
                     .collect();
                 state.push_frames(frames.into_iter());
