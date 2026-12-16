@@ -2,11 +2,22 @@
 
 mod data;
 mod db;
+mod effects;
+mod registry;
+#[cfg(test)]
+mod testing;
 
-pub use data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon};
-pub use db::{CardDb, CardDbError};
+pub use data::{
+    BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
+    Trainer,
+};
+pub use db::{CardDb, CardDbError, DeckError, DeckProblem, EffectError, EffectSlot};
+pub use registry::{
+    AttackTextError, ParamError, Placeholder, RegistryError, RegistryWarning, TemplateError,
+    TextKind,
+};
 // 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
 pub use ptcg_engine::{
     Attack, Damage, DamageMark, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage,
-    Weakness, WeaknessModifier,
+    TrainerKind, Weakness, WeaknessModifier,
 };

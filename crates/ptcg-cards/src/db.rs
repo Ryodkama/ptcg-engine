@@ -1,17 +1,26 @@
 //! カードのデータベース。基本データを読み込み、確かめてから ID で引けるようにする。
 //!
 //! 起動時に一度だけ作り、`Arc` で対戦や探索のスレッドに共有する（docs/design.md 3 章）。
-//! 効果の登録とその検証は M2 で足す。
+//! 効果文には効果の登録を当て、ワザ・特性・トレーナーズの定義も持つ（docs/design-cards.md 4〜5 章）。
+
+mod deck;
+mod effects;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    CardCatalog, CardId, CardKind, DefId, Hp, NameId, PokemonStats, PrizeCount, Stage,
+    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, DefId, Hp, NameId, Passive,
+    PokemonStats, PrizeCount, Stage, UseEffect,
 };
 use serde::Deserialize;
 
-use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon};
+use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
+use crate::registry::{Registry, RegistryError, RegistryWarning};
+use effects::CardEffects;
+
+pub use deck::{DeckError, DeckProblem};
+pub use effects::{EffectError, EffectSlot};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +29,10 @@ pub struct CardDb {
     cards: Vec<CardData>,
     /// `cards` と同じ並びの、名前の ID など。
     groups: Vec<Groups>,
+    /// `cards` と同じ並びの、効果の登録から作った定義。
+    effects: Vec<CardEffects>,
+    /// 読み込みは止めないが知らせること。
+    warnings: Vec<RegistryWarning>,
 }
 
 /// 1 枚のカードが属する、同じ名前と同じ定義のまとまり。
@@ -47,15 +60,24 @@ impl CardDb {
         Self::new(file)
     }
 
-    /// 基本データを確かめて作る（docs/design-cards.md 5 章）。
+    /// 基本データを確かめ、このクレートに書いた効果の登録を当てて作る（docs/design-cards.md 5 章）。
     ///
     /// # Errors
     ///
     /// 形の版が読めないもの、カード ID の重複、HP かとられるサイドの枚数が 0 のポケモン、
     /// 進化段階と進化元の食い違い、
     /// 進化元の名前のポケモンが無いとき、名前か定義の種類が `u32` に収まらないとき。
+    /// 効果の登録の誤り（鍵の重複、型の書き誤り、1 つの効果文が複数の型に当てはまる、
+    /// 登録とダメージの表記やトレーナーズの種類が合わない、上書きの位置が無い）。
     /// 見つけた最初の 1 つを返す。
     pub fn new(file: CardDataFile) -> Result<Self, CardDbError> {
+        Self::with_registry(file, &Registry::builtin().map_err(CardDbError::Registry)?)
+    }
+
+    pub(crate) fn with_registry(
+        file: CardDataFile,
+        registry: &Registry,
+    ) -> Result<Self, CardDbError> {
         if file.v != FORMAT_VERSION {
             return Err(CardDbError::UnsupportedVersion(file.v));
         }
@@ -65,8 +87,32 @@ impl CardDb {
             return Err(CardDbError::DuplicateCardId(id));
         }
         check_pokemon(&cards)?;
-        let groups = group(&cards)?;
-        Ok(Self { cards, groups })
+        let groups = group(&cards, &registry.overridden_cards())?;
+        let resolved = effects::resolve(&cards, registry)?;
+        Ok(Self {
+            cards,
+            groups,
+            effects: resolved.effects,
+            warnings: resolved.warnings,
+        })
+    }
+
+    /// 読み込みは止めなかったが知らせること（どのカードにも当てはまらない登録など）。
+    #[must_use]
+    pub fn warnings(&self) -> &[RegistryWarning] {
+        &self.warnings
+    }
+
+    /// ID のカードの、効果を書いていない効果文の位置。無いカードは `None`。
+    #[must_use]
+    pub fn missing_effects(&self, id: CardId) -> Option<&[EffectSlot]> {
+        Some(&self.card_effects(id)?.missing)
+    }
+
+    /// ID のカードの効果がすべて書いてあるか。無いカードは `false`。
+    #[must_use]
+    pub fn is_supported(&self, id: CardId) -> bool {
+        self.missing_effects(id).is_some_and(<[_]>::is_empty)
     }
 
     /// ID のカード。無ければ `None`。
@@ -122,10 +168,14 @@ impl CardDb {
         self.groups.get(self.index(id)?)
     }
 
+    fn card_effects(&self, id: CardId) -> Option<&CardEffects> {
+        self.effects.get(self.index(id)?)
+    }
+
     fn pokemon(&self, id: CardId) -> Option<&Pokemon> {
         match self.get(id)? {
             CardData::Pokemon(p) => Some(p),
-            CardData::BasicEnergy(_) => None,
+            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
         }
     }
 }
@@ -140,6 +190,7 @@ impl CardCatalog for CardDb {
             CardData::BasicEnergy(e) => CardKind::BasicEnergy {
                 energy_type: e.energy_type,
             },
+            CardData::Trainer(t) => CardKind::Trainer(t.trainer_kind),
         })
     }
 
@@ -158,13 +209,33 @@ impl CardCatalog for CardDb {
             pokemon_type: p.pokemon_type,
             weakness: p.weakness,
             resistance: p.resistance,
-            attacks: &p.attacks,
+            attacks: &self.card_effects(id)?.attacks,
             prizes: p.prizes,
         })
     }
 
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         CardDb::can_evolve_from(self, evolution, base)
+    }
+
+    fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
+        self.card_effects(id)?
+            .attack_defs
+            .get(usize::from(attack.0))?
+            .as_ref()
+    }
+
+    fn abilities(&self, id: CardId) -> &[Ability] {
+        self.card_effects(id).map_or(&[], |e| &e.abilities)
+    }
+
+    fn trainer_passives(&self, id: CardId) -> &[Passive] {
+        self.card_effects(id)
+            .map_or(&[], CardEffects::trainer_passives)
+    }
+
+    fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
+        self.card_effects(id)?.trainer_effect()
     }
 }
 
@@ -189,7 +260,7 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
         .iter()
         .filter_map(|card| match card {
             CardData::Pokemon(p) => Some(p),
-            CardData::BasicEnergy(_) => None,
+            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
         })
         .collect();
     let names: BTreeSet<&str> = pokemon.iter().map(|p| p.name.as_str()).collect();
@@ -221,7 +292,8 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
 
 /// 名前の ID、名前と効果が同じカードの ID、進化元の名前の ID を振る。`cards` は ID の昇順で、
 /// どの ID も、その値を持つ最初のカードが現れた順に 0 から振る。
-fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
+/// 効果を上書きしたカード（`overridden`）は、効果文が同じでも挙動が違うので、別の定義にする。
+fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups>, CardDbError> {
     let mut names: BTreeMap<&str, NameId> = BTreeMap::new();
     let mut card_names = Vec::with_capacity(cards.len());
     for card in cards {
@@ -234,7 +306,12 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
     let mut groups = Vec::with_capacity(cards.len());
     for (card, name) in cards.iter().zip(card_names) {
         let same_name = defs.entry(name).or_default();
-        let def = match same_name.iter().find(|(_, c)| same_effects(c, card)) {
+        let shares = |c: &CardData| {
+            same_effects(c, card)
+                && !overridden.contains(&c.id())
+                && !overridden.contains(&card.id())
+        };
+        let def = match same_name.iter().find(|(_, c)| shares(c)) {
             Some(&(def, _)) => def,
             None => {
                 let def = DefId(def_count);
@@ -254,7 +331,7 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
                     name: from.clone(),
                 }
             })?),
-            CardData::Pokemon(_) | CardData::BasicEnergy(_) => None,
+            CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
         };
         groups.push(Groups {
             name,
@@ -265,7 +342,8 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
     Ok(groups)
 }
 
-/// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ、基本エネルギーでは出すタイプ。
+/// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
+/// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
 ///
 /// HP などの数値は効果の実装に関わらないので比べない（docs/design-cards.md 3 章）。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
@@ -282,11 +360,12 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 weakness: _,
                 resistance: _,
                 retreat: _,
+                abilities,
                 attacks,
                 evolves_from: _,
                 prizes: _,
             } = a;
-            *attacks == b.attacks
+            *attacks == b.attacks && *abilities == b.abilities
         }
         (CardData::BasicEnergy(a), CardData::BasicEnergy(b)) => {
             let BasicEnergy {
@@ -296,8 +375,18 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
             } = a;
             *energy_type == b.energy_type
         }
-        (CardData::Pokemon(_), CardData::BasicEnergy(_))
-        | (CardData::BasicEnergy(_), CardData::Pokemon(_)) => false,
+        (CardData::Trainer(a), CardData::Trainer(b)) => {
+            let Trainer {
+                id: _,
+                name: _,
+                trainer_kind,
+                text,
+            } = a;
+            *trainer_kind == b.trainer_kind && *text == b.text
+        }
+        (CardData::Pokemon(_), CardData::BasicEnergy(_) | CardData::Trainer(_))
+        | (CardData::BasicEnergy(_), CardData::Pokemon(_) | CardData::Trainer(_))
+        | (CardData::Trainer(_), CardData::Pokemon(_) | CardData::BasicEnergy(_)) => false,
     }
 }
 
@@ -327,6 +416,21 @@ pub enum CardDbError {
     },
     /// 名前か定義の種類が多すぎて ID を振れない
     TooManyCards,
+    /// 効果の登録の一覧が誤っている
+    Registry(RegistryError),
+    /// カードの効果文に当てた登録から、定義を作れない
+    Effect {
+        /// カード
+        id: CardId,
+        /// カードの中の位置
+        slot: EffectSlot,
+        /// 理由
+        error: EffectError,
+    },
+    /// 上書きしたカードに、その位置のワザや特性が無いか、種類が違う
+    OverrideTarget(CardId),
+    /// ワザか特性が多すぎて、並び順を振れない
+    TooManyEffects(CardId),
 }
 
 impl fmt::Display for CardDbError {
@@ -351,6 +455,16 @@ impl fmt::Display for CardDbError {
                 write!(f, "カード ID {} の進化元 {name} のポケモンが無い", id.0)
             }
             CardDbError::TooManyCards => f.write_str("カードの名前か定義の種類が多すぎる"),
+            CardDbError::Registry(e) => write!(f, "効果の登録: {e}"),
+            CardDbError::Effect { id, slot, error } => {
+                write!(f, "カード ID {} の{slot}: {error}", id.0)
+            }
+            CardDbError::OverrideTarget(id) => {
+                write!(f, "カード ID {} の上書きの位置か種類が合わない", id.0)
+            }
+            CardDbError::TooManyEffects(id) => {
+                write!(f, "カード ID {} のワザか特性が多すぎる", id.0)
+            }
         }
     }
 }
@@ -359,6 +473,7 @@ impl std::error::Error for CardDbError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             CardDbError::Parse(e) => Some(e),
+            CardDbError::Registry(e) => Some(e),
             CardDbError::UnsupportedVersion(_)
             | CardDbError::DuplicateCardId(_)
             | CardDbError::ZeroHp(_)
@@ -366,7 +481,10 @@ impl std::error::Error for CardDbError {
             | CardDbError::BasicWithEvolvesFrom(_)
             | CardDbError::MissingEvolvesFrom(_)
             | CardDbError::UnresolvedEvolvesFrom { .. }
-            | CardDbError::TooManyCards => None,
+            | CardDbError::TooManyCards
+            | CardDbError::Effect { .. }
+            | CardDbError::OverrideTarget(_)
+            | CardDbError::TooManyEffects(_) => None,
         }
     }
 }
@@ -380,11 +498,13 @@ mod tests {
     use super::*;
     use ptcg_engine::{EnergyType, RetreatCost};
 
-    use ptcg_engine::{Attack, Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
+    use ptcg_engine::{Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
+
+    use crate::data::PokemonAttack;
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 2, "cards": [
+        json!({"v": 3, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "stage": "stage1", "hp": 90,
                 "type": "fire", "weakness": {"type": "water", "times": 2},
@@ -436,10 +556,11 @@ mod tests {
         assert_eq!(basic.retreat, RetreatCost(1));
         assert_eq!(
             basic.attacks,
-            [Attack {
+            [PokemonAttack {
                 name: "なきごえ".to_owned(),
                 cost: Vec::new(),
                 damage: None,
+                text: String::new(),
             }]
         );
         let Some(CardData::Pokemon(stage1)) = db.get(CardId(20)) else {
@@ -600,8 +721,8 @@ mod tests {
 
     #[test]
     fn unsupported_version_is_error_even_if_body_differs() {
-        let f = json!({"v": 3, "cards": "v3 の形"});
-        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(3))));
+        let f = json!({"v": 4, "cards": "v4 の形"});
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(4))));
     }
 
     #[test]

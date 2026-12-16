@@ -129,10 +129,15 @@ dependencies = [
 name = "ptcg-cards"
 version = "0.1.0"
 dependencies = [
+ "ptcg-cards-macros",
  "ptcg-engine",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "ptcg-cards-macros"
+version = "0.1.0"
 
 [[package]]
 name = "ptcg-cli"

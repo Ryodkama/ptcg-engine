@@ -71,6 +71,9 @@ fn random(args: &RandomArgs) -> Result<ExitCode> {
         }
         None => sample::card_db().context("架空のカードの定義が壊れている")?,
     };
+    for warning in db.warnings() {
+        eprintln!("警告: {warning}");
+    }
     let db = Arc::new(db);
     let pool = DeckPool::new(&db)?;
     let settings = Settings {
