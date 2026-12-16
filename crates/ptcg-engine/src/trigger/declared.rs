@@ -49,7 +49,8 @@ fn declared_when(ability: &Ability) -> Option<DeclaredWhen> {
     ability.declared.as_ref().map(|declared| declared.when)
 }
 
-/// `player` が今使える、宣言して使う特性。特性がなくなっているポケモンの特性は出さない。
+/// `player` が今使える、宣言して使う特性。特性がなくなっているポケモンの特性と、
+/// 宣言して使う特性でない番号（壊れた保存データ）は出さない。
 pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
     let opportunities = &state.triggers().opportunities;
     if opportunities.is_empty() {
@@ -64,13 +65,21 @@ pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choic
                 .field()
                 .find(|pokemon| pokemon.id() == opportunity.pokemon)?
                 .card();
-            derived
-                .pokemon(pokemon)
-                .is_some_and(PokemonDerived::abilities_active)
-                .then_some(Choice::UseAbility {
-                    pokemon,
-                    ability: opportunity.ability,
-                })
+            let declared = state.card(pokemon).is_some_and(|card| {
+                state
+                    .catalog()
+                    .abilities(card.id())
+                    .get(usize::from(opportunity.ability.0))
+                    .is_some_and(|ability| ability.declared.is_some())
+            });
+            (declared
+                && derived
+                    .pokemon(pokemon)
+                    .is_some_and(PokemonDerived::abilities_active))
+            .then_some(Choice::UseAbility {
+                pokemon,
+                ability: opportunity.ability,
+            })
         })
         .collect()
 }

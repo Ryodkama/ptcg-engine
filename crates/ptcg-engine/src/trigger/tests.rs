@@ -7,7 +7,7 @@ use super::*;
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, Stage};
 use crate::damage::DamageCounters;
-use crate::decision::{Choice, DecisionKind};
+use crate::decision::{Choice, DecisionKind, NewActiveReason, StepResult};
 use crate::effect::{
     Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, Target, Var,
 };
@@ -15,6 +15,7 @@ use crate::event::{Event, EventRecording};
 use crate::ids::{AbilityIndex, CardId, CardIdx};
 use crate::knockout::KnockOutFrame;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use crate::zones::Zone;
 
 /// 特性の無いたねポケモン。HP 100。
 const PLAIN: CardId = CardId(1);
@@ -625,7 +626,7 @@ fn end_of_turn_triggers_that_empty_the_active_spot_fill_it() {
         (
             YOU,
             DecisionKind::NewActive {
-                reason: crate::decision::NewActiveReason::KnockedOut
+                reason: NewActiveReason::KnockedOut
             }
         )
     );
@@ -703,5 +704,46 @@ fn listening_counts_as_performed_for_and_then() {
         }),
     );
     assert_main(&mut game);
-    assert_eq!(game.ids(YOU, crate::zones::Zone::Hand), [PLAIN]);
+    assert_eq!(game.ids(YOU, Zone::Hand), [PLAIN]);
+}
+
+/// 盤面の組み立てで付けたエネルギーは、「エネルギーをつけるたび」に照合しない。
+#[test]
+fn energy_placed_by_the_scenario_does_not_trigger() {
+    let mut game = scenario(
+        Side::new()
+            .active(pokemon(ON_ATTACH).energies([ENERGY]))
+            .hand([PLAIN]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let card = game.in_hand(YOU, PLAIN);
+    game.apply(Choice::PlayBasic { card });
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
+/// 保存データの機会が宣言して使う特性を指していなければ、一覧に出さない。
+#[test]
+fn opportunities_for_other_abilities_are_not_offered() {
+    let mut game = scenario(
+        Side::new().active(PLAIN).hand([BENCH_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let card = game.in_hand(YOU, BENCH_DECLARED);
+    game.apply(Choice::PlayBasic { card });
+    assert_eq!(declared_choices_offered(&mut game).len(), 1);
+    let mut saved = serde_json::to_value(game.state()).unwrap();
+    saved["triggers"]["opportunities"][0]["ability"] = serde_json::json!(1);
+    let mut restored = GameState::restore(saved, game.catalog()).unwrap();
+    let StepResult::Decision(decision) = restored.step() else {
+        panic!("判断待ちではない");
+    };
+    assert!(
+        !decision
+            .choices()
+            .iter()
+            .any(|choice| matches!(choice, Choice::UseAbility { .. }))
+    );
 }
