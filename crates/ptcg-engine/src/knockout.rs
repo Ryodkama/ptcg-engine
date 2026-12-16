@@ -66,8 +66,8 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     begin(state, &[], None)
 }
 
-/// ワザの最後のきぜつの確認。`damaged` は、このワザのダメージを受けたポケモン。
-/// そのうちきぜつしたものは、ワザのダメージを受けてきぜつしたとする。
+/// ワザの最後のきぜつの確認。`damaged` は、このワザのダメージをのせて残り HP がなくなった
+/// ポケモンで、ワザのダメージを受けてきぜつしたとする。
 pub(crate) fn check_after_attack(
     state: &mut GameState,
     damaged: &[PokemonId],
@@ -426,7 +426,18 @@ impl KnockOutFrame {
                 count,
                 taken,
             } => taken <= count && usize::from(count - taken) <= state.zones(player).prizes().len(),
-            KnockOutFrame::Trash { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
+            // 2. の効果で場を離れたポケモンは一覧に残るので、場にいるかは見ない。
+            KnockOutFrame::Trash {
+                ref knocked_out, ..
+            } => {
+                !knocked_out.is_empty()
+                    && knocked_out.iter().enumerate().all(|(i, ko)| {
+                        knocked_out
+                            .get(..i)
+                            .is_some_and(|before| before.iter().all(|b| b.pokemon != ko.pokemon))
+                    })
+            }
+            KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
     }
 }

@@ -13,7 +13,9 @@ use crate::decision::{Choice, DecisionKind, NewActiveReason};
 use crate::derived::compute_derived;
 use crate::effect::{Effect, Expr, PlayerSpec, Target};
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
-use crate::knockout::{attack_damage_counters, check_after_attack};
+use crate::knockout::{
+    KnockOutFrame, KnockedOut, Owed, attack_damage_counters, check_after_attack,
+};
 use crate::state::GameState;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::trigger::TriggerTiming;
@@ -43,6 +45,10 @@ const STURDY: CardId = CardId(10);
 const LIGHT_FOOTED: CardId = CardId(11);
 /// HP 60。ベンチに出したとき、1 回使える：相手のバトルポケモンにダメカンを 6 個のせる。
 const DECLARED: CardId = CardId(12);
+/// HP 200。ワザは 60 ダメージで、そのあと相手のバトルポケモンにダメカンを 1 個のせる。
+const FINISHER: CardId = CardId(13);
+/// [`STURDY`] の特性と [`TO_HAND`] の特性を持つ。
+const STURDY_TO_HAND: CardId = CardId(14);
 const ENERGY: CardId = CardId(21);
 
 fn counters_on_opponent(count: u16) -> Effect {
@@ -121,6 +127,18 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(
             DECLARED,
             basic(60).declared(DeclaredWhen::PlayedToBench, counters_on_opponent(6)),
+        )
+        .add_pokemon(FINISHER, basic(200).effect(counters_on_opponent(1)))
+        .add_pokemon(
+            STURDY_TO_HAND,
+            basic(60)
+                .ability([this(ContinuousEffect::SurviveAttack {
+                    full_hp: true,
+                    when: DamageCondition::OpponentsPokemon,
+                })])
+                .ability([this(ContinuousEffect::KnockedOutToHand(
+                    BY_OPPONENTS_ATTACK,
+                ))]),
         )
         .add_energy(ENERGY, EnergyType::Fire)
         .build()
@@ -449,4 +467,39 @@ fn attack_damage_knock_out_effects_work_through_the_attack_procedure() {
     assert_eq!(game.ids(OPPONENT, Zone::Hand), [TO_HAND]);
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [ENERGY]);
     take_prizes(&mut game, YOU, 1);
+}
+
+/// ワザのダメージでは残り HP が残り、同じワザの効果でのせたダメカンできぜつしたときは、
+/// ワザのダメージを受けてきぜつしたことにならない。
+#[test]
+fn a_knock_out_by_the_attacks_effect_after_surviving_the_damage_is_not_by_attack_damage() {
+    let mut game = game(
+        Side::new().active(FINISHER),
+        Side::new().active(STURDY_TO_HAND).bench(PLAIN),
+    );
+    attack(&mut game);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [STURDY_TO_HAND]);
+    assert!(game.ids(OPPONENT, Zone::Hand).is_empty());
+    take_prizes(&mut game, YOU, 1);
+}
+
+/// 保存した、トラッシュを待つ段の一覧に同じポケモンが 2 度あれば、復元を拒む。
+#[test]
+fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
+    let game = game(Side::new().active(ATTACKER), Side::new().active(PLAIN));
+    let pokemon = game
+        .state()
+        .pokemon_id(game.active(OPPONENT).card())
+        .unwrap();
+    let ko = KnockedOut {
+        pokemon,
+        attacker: None,
+    };
+    let frame = |knocked_out: Vec<KnockedOut>| KnockOutFrame::Trash {
+        knocked_out,
+        owed: Owed::default(),
+    };
+    assert!(frame(vec![ko]).is_consistent(game.state()));
+    assert!(!frame(vec![ko, ko]).is_consistent(game.state()));
+    assert!(!frame(Vec::new()).is_consistent(game.state()));
 }

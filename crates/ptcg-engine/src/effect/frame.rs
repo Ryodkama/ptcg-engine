@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::compute_derived;
+use crate::derived::{PokemonDerived, compute_derived};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -40,8 +40,9 @@ pub(crate) struct EffectFrame {
     performed: u32,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
-    /// ワザのダメージを受けたポケモン。きぜつの確認で、ワザのダメージによるきぜつかを決める。
-    damaged: Vec<PokemonId>,
+    /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
+    /// きぜつかを決める。
+    knocked_out_by_damage: Vec<PokemonId>,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
 }
@@ -131,7 +132,7 @@ impl EffectFrame {
             vars: Vars::default(),
             performed: 0,
             attack_failed: false,
-            damaged: Vec::new(),
+            knocked_out_by_damage: Vec::new(),
             tasks: vec![Task::Run(effect)],
         })
     }
@@ -157,9 +158,9 @@ impl EffectFrame {
         self.attack_failed
     }
 
-    /// ワザのダメージを受けたポケモン。
-    pub(crate) fn damaged(&self) -> &[PokemonId] {
-        &self.damaged
+    /// ワザのダメージをのせて残り HP がなくなったポケモン。
+    pub(crate) fn knocked_out_by_damage(&self) -> &[PokemonId] {
+        &self.knocked_out_by_damage
     }
 
     /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
@@ -611,8 +612,14 @@ impl EffectFrame {
                     pokemon,
                     received: result.received,
                 });
-                if result.received {
-                    self.damaged.push(pokemon);
+                // ダメージでは残り HP が残り、あとの効果できぜつしたときは、ワザのダメージによる
+                // きぜつではない。
+                let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
+                let lethal = field_pokemon(state, pokemon)
+                    .zip(max_hp)
+                    .is_some_and(|(on_field, hp)| on_field.damage_counters().knocks_out(hp));
+                if result.received && lethal && !self.knocked_out_by_damage.contains(&pokemon) {
+                    self.knocked_out_by_damage.push(pokemon);
                 }
             }
             if result.received {
