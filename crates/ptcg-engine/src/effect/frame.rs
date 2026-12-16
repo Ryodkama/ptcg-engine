@@ -22,7 +22,7 @@ use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{Scope, Value, Vars, field_pokemon};
 use super::tree::{
     CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, Recipient, Selection, Target, Var,
+    PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 
 /// 効果を解決するフレーム。効果の出どころと、効果の中の変数、これから行うことを持つ。
@@ -141,6 +141,11 @@ impl EffectFrame {
     /// 効果の出どころ。
     pub(crate) fn origin(&self) -> Origin {
         self.origin
+    }
+
+    /// 効果の出どころのポケモン（「このポケモン」）。
+    pub(crate) fn pokemon(&self) -> Option<PokemonId> {
+        self.pokemon
     }
 
     /// 「このワザは失敗」を行ったか。
@@ -483,9 +488,13 @@ impl EffectFrame {
                 }
             }
             // 効果を受けるポケモン（上級ガイド p.25〜26）が受けないなら、入れ替えない。
-            Effect::Switch { player, with, .. } => {
+            Effect::Switch {
+                player,
+                with,
+                receiver,
+            } => {
                 let player = self.player(player);
-                if shielded.is_empty() && self.switch(state, player, with)? {
+                if self.switch(state, player, with, receiver, &shielded)? {
                     self.mark_performed();
                 }
             }
@@ -777,11 +786,14 @@ impl EffectFrame {
     }
 
     /// `player` のバトルポケモンを、`with` の最初のポケモンと入れ替える。入れ替えたら `true`。
+    /// 効果を受けるポケモン（`receiver`）が `shielded` にあれば入れ替えない。
     fn switch(
         &self,
         state: &mut GameState,
         player: PlayerId,
         with: Var,
+        receiver: SwitchReceiver,
+        shielded: &[CardIdx],
     ) -> Result<bool, ZoneError> {
         let Some(&id) = self.vars.pokemon(with).first() else {
             return Ok(false);
@@ -790,10 +802,17 @@ impl EffectFrame {
         let Some(benched) = zones.bench().iter().find(|pokemon| pokemon.id() == id) else {
             return Ok(false);
         };
-        if zones.active().is_none() {
+        let Some(active) = zones.active() else {
+            return Ok(false);
+        };
+        let card = benched.card();
+        let receiving = match receiver {
+            SwitchReceiver::Active => active.card(),
+            SwitchReceiver::Benched => card,
+        };
+        if shielded.contains(&receiving) {
             return Ok(false);
         }
-        let card = benched.card();
         state.switch_active(player, card)?;
         Ok(true)
     }

@@ -548,9 +548,13 @@ fn a_saved_attack_frame_must_match_the_attacker_and_the_effect_source() {
     };
     let other_source = AttackFrame {
         ctx: attack_frame(game.state(), benched, 0).ctx,
+        ..frame.clone()
+    };
+    let other_attacker = AttackFrame {
+        attacker: game.bench(YOU, 0).id(),
         ..frame
     };
-    for frame in [other_card, other_source] {
+    for frame in [other_card, other_source, other_attacker] {
         assert_eq!(
             check(&mut game, frame),
             Err(vec![InvariantViolation::InconsistentFrame])
@@ -604,4 +608,16 @@ fn damage_after_an_effect_with_then_needs_the_effect_to_happen() {
         .build();
     attack_and_pass(&mut game, 0);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
+#[test]
+fn damage_dealt_before_a_failure_still_meets_on_damaged_effects() {
+    // 段階 5 で「このワザは失敗」になっても、段階 4 で受けたダメージの「受けたとき」は段階 6 で
+    // 照合する。照合しないと、出来事が次のワザまで残る（docs/design-effects.md 2.4）。
+    let strike_back = counters_on(opponent_active(), 1);
+    let target = plain(100).trigger(TriggerWhen::Damaged, strike_back);
+    let user = fire().attack(&[], 30).effect(Effect::FailAttack);
+    let mut game = game_with(user, target);
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
 }

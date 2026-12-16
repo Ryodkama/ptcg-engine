@@ -6,7 +6,7 @@ use crate::catalog::{ContinuousEffect, DamageCondition, Passive, Recipients};
 use crate::damage::DamageSpec;
 use crate::effect::{
     CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
-    Target, Var,
+    SwitchReceiver, Target, Var,
 };
 
 /// ワザを使う炎のポケモン。ワザはテストごとに決める。
@@ -253,4 +253,33 @@ fn protection_gained_later_keeps_effects_already_received() {
     let values = derived.pokemon(defender).unwrap();
     assert!(!values.may(PokemonAction::Retreat, true));
     assert!(values.blocks_attack_effects(YOU, OPPONENT));
+}
+
+#[test]
+fn only_the_pokemon_switched_in_decides_whether_switching_is_blocked() {
+    // 上級ガイド p.25〜26：選んだベンチポケモンが受ける入れ替えは、バトル場に出る 1 匹で判定する。
+    // ほかに選んだポケモンが効果を受けなくても、入れ替える。
+    let effect = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Bench(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(2)),
+            store: V0,
+        },
+        Effect::Switch {
+            player: PlayerSpec::Opponent,
+            with: V0,
+            receiver: SwitchReceiver::Benched,
+        },
+    ]);
+    let opponent = Side::new().active(TARGET).bench(BENCHED).bench(GUARDED);
+    let mut game = game_with(using(effect), opponent);
+    game.use_attack(0);
+    let benched = game.bench(OPPONENT, 0).card();
+    let guarded = game.bench(OPPONENT, 1).card();
+    game.choose(benched);
+    game.choose(guarded);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).card(), benched);
 }

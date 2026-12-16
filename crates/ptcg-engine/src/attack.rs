@@ -275,8 +275,9 @@ impl AttackFrame {
                         state.push_frame(Frame::Attack(self));
                         return Ok(Progress::Running);
                     }
+                    // 失敗しても、それまでに与えたダメージの「受けたとき」は段階 6 で照合する。
                     if self.ctx.resolver.attack_failed() {
-                        self.stage = AttackStage::KnockOut;
+                        self.stage = AttackStage::OnDamaged;
                     } else {
                         self.enter_next_part(state)?;
                     }
@@ -391,6 +392,7 @@ impl AttackFrame {
             && attacker_matches
             && attack_def(state, self.card, self.attack).is_some()
             && self.ctx.resolver.origin() == Origin::Attack(self.card)
+            && self.ctx.resolver.pokemon() == Some(self.attacker)
             && self.ctx.resolver.is_consistent(state)
     }
 }
