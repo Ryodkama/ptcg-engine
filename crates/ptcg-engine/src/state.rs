@@ -23,13 +23,15 @@ use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
 use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
+use crate::history::{Happening, History};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
 use crate::turn::TurnInfo;
 use crate::zones::{
-    FieldPokemon, Location, MAX_BENCH, PlayerZones, Removed, UncheckedPlayerZones, Zone,
+    DeckEnd, FieldPokemon, Location, MAX_BENCH, Pile, PlayerZones, Removed, UncheckedPlayerZones,
+    Zone,
 };
 
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
@@ -59,6 +61,8 @@ pub struct GameState {
     next_pokemon_id: PokemonId,
     /// 場のポケモンが受けている効果。
     effects: AppliedEffects,
+    /// 効果の条件に使う、これまでに起きたこと。
+    history: History,
     /// まだ取り出していない出来事。状態の外へ出す出力なので、保存しない。
     #[serde(skip)]
     events: EventQueue,
@@ -81,6 +85,9 @@ struct UncheckedGameState {
     turn: Option<TurnInfo>,
     next_pokemon_id: PokemonId,
     effects: AppliedEffects,
+    // 記録を持つ前に保存した状態も読めるようにする。
+    #[serde(default)]
+    history: History,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -135,6 +142,7 @@ impl GameState {
             turn,
             next_pokemon_id,
             effects,
+            history,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             catalog: Catalog::new(catalog),
@@ -146,6 +154,7 @@ impl GameState {
             turn,
             next_pokemon_id,
             effects,
+            history,
             events: EventQueue::default(),
         };
         state.check_invariants().map_err(|violations| {
@@ -178,6 +187,7 @@ impl GameState {
             turn: None,
             next_pokemon_id: PokemonId(0),
             effects: AppliedEffects::default(),
+            history: History::default(),
             events: EventQueue::default(),
         };
         let [deck0, deck1] = decks;
@@ -278,6 +288,14 @@ impl GameState {
         &mut self.effects
     }
 
+    pub(crate) fn history(&self) -> &History {
+        &self.history
+    }
+
+    pub(crate) fn history_mut(&mut self) -> &mut History {
+        &mut self.history
+    }
+
     /// 次に場に出るポケモンに振る番号。振れる番号が尽きていれば [`ZoneError::TooManyPokemon`]。
     /// 振ったら [`GameState::issue_pokemon_id`] で進める。
     fn unissued_pokemon_id(&self) -> Result<PokemonId, ZoneError> {
@@ -299,10 +317,16 @@ impl GameState {
         FieldPokemon::new(card, id, entered_turn)
     }
 
-    /// 場のポケモン `pokemon` が受けていた効果をすべて解除する（docs/design-effects.md 9.3）。
-    /// 特殊状態は、作る Issue でここに足す。
-    fn clear_effects(&mut self, pokemon: PokemonId) {
-        self.effects.remove_pokemon(pokemon);
+    /// 場のポケモン `pokemon`（いちばん上のカードが `card`）が受けていた効果をすべて解除する
+    /// （docs/design-effects.md 9.3）。特殊状態は、作る Issue でここに足す。
+    fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
+        if self.effects.remove_pokemon(pokemon)
+            && let Some(card) = self.card_view(card)
+        {
+            self.emit(Event::EffectsCleared {
+                pokemon: PokemonRef::new(pokemon, card),
+            });
+        }
     }
 
     /// アリーナにカードを足して、持ち主の山札の上に置く。ルールの処理には無い操作で、
@@ -329,6 +353,7 @@ impl GameState {
             // 番号は振り直さず、前の対戦のポケモンと取り違えないようにする。
             next_pokemon_id: _,
             effects,
+            history,
             // 取り出す前の出来事は残し、続けてタイブレークの出来事を出す。
             events: _,
         } = self;
@@ -336,6 +361,7 @@ impl GameState {
         *setup_reports = [SetupReport::default(); 2];
         *turn = None;
         *effects = AppliedEffects::default();
+        *history = History::default();
         let owners: Vec<PlayerId> = cards
             .iter_mut()
             .map(|card| {
@@ -380,7 +406,46 @@ impl GameState {
         from: Location,
         to: Location,
     ) -> Result<(), ZoneError> {
-        self.move_card_facing(card, from, to, Facing::Up)
+        self.move_card_facing(card, from, to, Facing::Up, DeckEnd::Top)
+    }
+
+    /// `card` を `from` から、持ち主の山札の `end` へ動かす。`from` が持ち主の山札なら、山札の中で
+    /// 置き直す。山札の中の位置は知識に記録しないので、置き直しでは知識は変わらない。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::move_card`] と同じ。
+    pub(crate) fn move_to_deck(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        end: DeckEnd,
+    ) -> Result<(), ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        let to = Location::new(owner, Zone::Deck);
+        if from != to {
+            return self.move_card_facing(card, from, to, Facing::Up, end);
+        }
+        let zones = self.zones_mut(owner);
+        if zones.remove(Zone::Deck, card).is_none() {
+            return Err(ZoneError::NotInLocation {
+                card,
+                location: from,
+            });
+        }
+        zones.insert_deck(card, end);
+        // 前からどのカードか知っている側にだけ見える。
+        let blind = PlayerId::ALL
+            .into_iter()
+            .filter(|&player| {
+                self.card(card)
+                    .is_some_and(|instance| !instance.is_known_by(player))
+            })
+            .collect();
+        self.emit_move(card, from, to, blind);
+        Ok(())
     }
 
     /// `card` を `from` から `to` へ裏向きで動かす。準備でポケモンを場に置くときに使い、
@@ -397,7 +462,9 @@ impl GameState {
         to: Location,
     ) -> Result<(), ZoneError> {
         match to.zone {
-            Zone::Active | Zone::Bench => self.move_card_facing(card, from, to, Facing::Down),
+            Zone::Active | Zone::Bench => {
+                self.move_card_facing(card, from, to, Facing::Down, DeckEnd::Top)
+            }
             Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => {
                 Err(ZoneError::FaceDownOutsideField(to))
             }
@@ -410,6 +477,7 @@ impl GameState {
         from: Location,
         to: Location,
         facing: Facing,
+        end: DeckEnd,
     ) -> Result<(), ZoneError> {
         if self.card(card).is_none() {
             return Err(ZoneError::UnknownCard(card));
@@ -453,14 +521,18 @@ impl GameState {
                 // 番号はもう使わない（上級ガイド p.8、24、docs/design-effects.md 9.3）。
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
                 if returns_to_bench || !is_field(to.zone) {
-                    self.clear_effects(pokemon.id());
+                    self.clear_effects(pokemon.id(), pokemon.card());
+                }
+                if from.zone == Zone::Bench && to.zone == Zone::Active {
+                    self.history
+                        .record(self.turn, pokemon.id(), Happening::MovedFromBench);
                 }
                 let to_zones = self.zones_mut(to.player);
                 if is_field(to.zone) {
                     to_zones.insert_pokemon(to.zone, pokemon);
                 } else {
                     for &(moved, _) in &moving {
-                        to_zones.insert(to.zone, moved);
+                        to_zones.insert_at(to.zone, moved, end);
                     }
                 }
             }
@@ -469,7 +541,7 @@ impl GameState {
                     let pokemon = self.issue_pokemon_id(moved, turn_number);
                     self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
                 } else {
-                    self.zones_mut(to.player).insert(to.zone, moved);
+                    self.zones_mut(to.player).insert_at(to.zone, moved, end);
                 }
             }
         }
@@ -555,6 +627,15 @@ impl GameState {
     ///
     /// `energy` が、どの場のポケモンにも付いていない：[`ZoneError::NotAttached`]
     pub(crate) fn discard_energy(&mut self, energy: CardIdx) -> Result<(), ZoneError> {
+        self.detach_energy(energy, Pile::Discard)
+    }
+
+    /// 場のポケモンに付いている `energy` を、持ち主の `pile` へ移す。
+    ///
+    /// # Errors
+    ///
+    /// `energy` が、どの場のポケモンにも付いていない：[`ZoneError::NotAttached`]
+    pub(crate) fn detach_energy(&mut self, energy: CardIdx, pile: Pile) -> Result<(), ZoneError> {
         let owner = self
             .card(energy)
             .ok_or(ZoneError::UnknownCard(energy))?
@@ -565,15 +646,27 @@ impl GameState {
         }) else {
             return Err(ZoneError::NotAttached(energy));
         };
-        let to = Location::new(owner, Zone::Discard);
+        let (zone, end) = match pile {
+            Pile::Hand => (Zone::Hand, DeckEnd::Top),
+            Pile::Discard => (Zone::Discard, DeckEnd::Top),
+            Pile::Deck(end) => (Zone::Deck, end),
+        };
+        let to = Location::new(owner, zone);
         let blind = self.blind_viewers(energy, from, to, Facing::Up);
         if let Some(pokemon) = self.zones_mut(from.player).pokemon_mut(holder) {
             pokemon.detach_energy(energy);
         }
-        self.zones_mut(owner).insert(Zone::Discard, energy);
+        self.zones_mut(owner).insert_at(zone, energy, end);
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
-        if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.pokemon_ref(holder)) {
-            self.emit(Event::EnergyDiscarded { energy, pokemon });
+        match pile {
+            Pile::Discard => {
+                if let (Some(energy), Some(pokemon)) =
+                    (self.card_view(energy), self.pokemon_ref(holder))
+                {
+                    self.emit(Event::EnergyDiscarded { energy, pokemon });
+                }
+            }
+            Pile::Hand | Pile::Deck(_) => self.emit_move(energy, from, to, blind),
         }
         Ok(())
     }
@@ -623,7 +716,7 @@ impl GameState {
             target.evolve(card, turn);
         }
         // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
-        self.clear_effects(id);
+        self.clear_effects(id, pokemon);
         self.update_knowledge(card, from, to, Facing::Up, &blind);
         if let (Some(card), Some(base)) = (self.card_view(card), self.card_view(pokemon)) {
             self.emit(Event::Evolved {
@@ -668,10 +761,19 @@ impl GameState {
             });
         }
         let benched = zones.active().map(FieldPokemon::card);
+        let promoted = zones
+            .find_pokemon(bench_card)
+            .map(|(_, pokemon)| pokemon.id());
         // 両方とも場に残り、表向きのまま位置が変わるだけなので、知識は変わらない。
         self.zones_mut(player).switch_active(bench_card);
         // ベンチにもどるポケモンだけが、受けていた効果を解除する（上級ガイド p.8、25〜26）。
-        self.clear_effects(active);
+        if let Some(benched) = benched {
+            self.clear_effects(active, benched);
+        }
+        if let Some(promoted) = promoted {
+            self.history
+                .record(self.turn, promoted, Happening::MovedFromBench);
+        }
         if let (Some(active), Some(benched)) = (
             self.pokemon_ref(bench_card),
             benched.and_then(|card| self.pokemon_ref(card)),
@@ -695,17 +797,7 @@ impl GameState {
         pokemon: CardIdx,
         counters: DamageCounters,
     ) -> Result<(), ZoneError> {
-        let location = self
-            .find_pokemon(pokemon)
-            .ok_or(ZoneError::NotInPlay(pokemon))?;
-        let target = self
-            .zones_mut(location.player)
-            .pokemon_mut(pokemon)
-            .ok_or(ZoneError::NotInPlay(pokemon))?;
-        let before = target.damage_counters();
-        target.place_damage_counters(counters);
-        // 上限で止まったときは、実際に増えた数を出す。
-        let placed = DamageCounters(target.damage_counters().0.saturating_sub(before.0));
+        let placed = self.add_damage_counters(pokemon, counters)?;
         if placed != DamageCounters::default()
             && let Some(pokemon) = self.pokemon_ref(pokemon)
         {
@@ -715,6 +807,82 @@ impl GameState {
             });
         }
         Ok(())
+    }
+
+    /// ワザのダメージではなく、効果で場のポケモン `pokemon`（いちばん上のカード）にダメカンを
+    /// `counters` 個のせる。弱点・抵抗力などは計算しない（上級ガイド p.27）。のせた数を返す。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    pub(crate) fn put_damage_counters(
+        &mut self,
+        pokemon: CardIdx,
+        counters: DamageCounters,
+    ) -> Result<DamageCounters, ZoneError> {
+        let placed = self.add_damage_counters(pokemon, counters)?;
+        if placed != DamageCounters::default()
+            && let Some(pokemon) = self.pokemon_ref(pokemon)
+        {
+            self.emit(Event::DamageCountersPlaced {
+                pokemon,
+                counters: placed,
+            });
+        }
+        Ok(placed)
+    }
+
+    /// ダメカンをのせ、実際に増えた数を返す。上限で止まったときは、のせる数より少ない。
+    fn add_damage_counters(
+        &mut self,
+        pokemon: CardIdx,
+        counters: DamageCounters,
+    ) -> Result<DamageCounters, ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let target = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let before = target.damage_counters();
+        target.place_damage_counters(counters);
+        Ok(DamageCounters(
+            target.damage_counters().0.saturating_sub(before.0),
+        ))
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）のダメカンを、多くても `counters` 個取り除く
+    /// （HP を回復する）。取り除いた数を返す。1 個以上取り除いたら、この番に回復したと記録する
+    /// （上級ガイド p.65、10 以上の回復）。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    pub(crate) fn heal(
+        &mut self,
+        pokemon: CardIdx,
+        counters: DamageCounters,
+    ) -> Result<DamageCounters, ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let target = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let removed = target.remove_damage_counters(counters);
+        let id = target.id();
+        if removed != DamageCounters::default() {
+            self.history.record(self.turn, id, Happening::Healed);
+            if let Some(pokemon) = self.pokemon_ref(pokemon) {
+                self.emit(Event::Healed {
+                    pokemon,
+                    counters: removed,
+                });
+            }
+        }
+        Ok(removed)
     }
 
     /// いちばん上のカードが `pokemon` の場のポケモンの場所。
@@ -1005,7 +1173,7 @@ impl GameState {
     ///   両者が知っている。
     /// - 場のポケモンのいちばん上のカードと下に重なるカードはポケモンで、付いているカードは
     ///   基本エネルギー。
-    /// - 判断待ちなら、残り HP がなくなったポケモンが場にいない。
+    /// - 効果の解決の途中でなく判断待ちなら、残り HP がなくなったポケモンが場にいない。
     /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
     /// - 場のポケモンの番号は互いに違い、どれも振り済み（次に振る番号より小さい）。
     /// - 受けている効果は、どれも場のポケモンのもので、期限が切れていない。準備の間は無い。
@@ -1019,14 +1187,16 @@ impl GameState {
     /// 破れている条件をすべて、見つけた順に返す。
     pub fn check_invariants(&self) -> Result<(), Vec<InvariantViolation>> {
         let mut violations = Vec::new();
+        let resolving_effect = self.has_frame(|frame| matches!(frame, Frame::Effect(_)));
         if self.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.cards.len(),
             });
         }
         // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
-        let derived =
-            (self.is_waiting() && !self.in_setup()).then(|| compute_derived(self, Phase::Turn));
+        // 効果の途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
+        let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
+            .then(|| compute_derived(self, Phase::Turn));
         // カードごとに、置かれている場所の数を数える。
         let mut counts = vec![0_u32; self.cards.len()];
         for player in PlayerId::ALL {
@@ -1157,6 +1327,7 @@ impl GameState {
             Frame::Turn(turn) => !turn.is_consistent(self),
             Frame::Attack(attack) => !attack.is_consistent(self),
             Frame::KnockOut(knockout) => !knockout.is_consistent(self),
+            Frame::Effect(effect) => !effect.is_consistent(self),
             Frame::Setup(_) => false,
             #[cfg(test)]
             Frame::Test(_) => false,

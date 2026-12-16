@@ -14,6 +14,7 @@ use crate::config::GameConfig;
 use crate::decision::{
     AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
 };
+use crate::effect::EffectFrame;
 use crate::event::Event;
 use crate::knockout::KnockOutFrame;
 use crate::setup::SetupFrame;
@@ -31,6 +32,8 @@ pub(crate) enum Frame {
     Attack(AttackFrame),
     /// きぜつの処理。
     KnockOut(KnockOutFrame),
+    /// 効果の解決。
+    Effect(EffectFrame),
     /// 仕組みを確かめるためのフレーム。ルールとは関係しない。
     #[cfg(test)]
     Test(tests::TestFrame),
@@ -48,6 +51,7 @@ impl Frame {
             // M1 のワザは判断を出さない。効果の中の選択は M2 で足す。
             Frame::Attack(_) => None,
             Frame::KnockOut(frame) => frame.decision(state),
+            Frame::Effect(frame) => frame.decision(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.decision(state),
         }
@@ -60,6 +64,7 @@ impl Frame {
             Frame::Turn(frame) => frame.run(state),
             Frame::Attack(frame) => frame.run(state),
             Frame::KnockOut(frame) => frame.run(state),
+            Frame::Effect(frame) => frame.run(state),
             #[cfg(test)]
             Frame::Test(frame) => frame.run(state),
         }
@@ -72,6 +77,7 @@ impl Frame {
             Frame::Turn(frame) => frame.answer(state, choice),
             Frame::Attack(_) => Err(InternalError::UnexpectedChoice(choice)),
             Frame::KnockOut(frame) => frame.answer(state, choice),
+            Frame::Effect(frame) => frame.answer(state, choice),
             #[cfg(test)]
             Frame::Test(frame) => frame.answer(state, choice),
         }
@@ -351,6 +357,23 @@ impl GameState {
         next.events_mut().prepend(earlier);
         *self = next;
         Ok(())
+    }
+
+    /// 判断待ちのフレームをスタックにもどし、その上に `frames` を、先頭のものから処理されるように
+    /// 積む。テストで、番の中の行動を待っている間に効果を割り込ませるのに使う。対戦が終わって
+    /// いれば何もしない。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn interrupt_with(&mut self, frames: impl DoubleEndedIterator<Item = Frame>) {
+        let stack = self.stack_mut();
+        match mem::replace(&mut stack.progress, Progress::Running) {
+            Progress::Waiting(waiting) => stack.frames.push(waiting),
+            Progress::Running => {}
+            finished @ Progress::Finished(_) => {
+                stack.progress = finished;
+                return;
+            }
+        }
+        stack.frames.extend(frames.rev());
     }
 
     /// スタックの上にフレームを積む。次の `step` で、最後に積んだものから処理する。

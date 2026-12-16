@@ -1,0 +1,603 @@
+//! 効果の木（docs/design.md 5 章、docs/design-cards.md 9.2 の候補 B）。
+//!
+//! 効果文の構造どおりに組み立てる値で、状態と同じく複製・保存できる。途中の結果（選んだカード、
+//! コインの結果）は変数（[`Var`]）に入れて、あとの命令が使う。
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::EnergyType;
+
+/// 効果の木。命令と、命令を組み合わせるもの。
+///
+/// 命令は、行える部分だけを行う（上級ガイド p.17）。対象や枚数が足りなければ、あるぶんだけ行う。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Effect {
+    /// 順に行う。
+    Seq(Vec<Effect>),
+    /// 条件を満たせば `then`、満たさなければ `otherwise` を行う。
+    If {
+        /// 条件。行う時点の盤面で判定する。
+        cond: Cond,
+        /// 満たしたときの効果。
+        then: Box<Effect>,
+        /// 満たさなかったときの効果。
+        otherwise: Option<Box<Effect>>,
+    },
+    /// `chooser` が `options` から 1 つを選んで行う。
+    ChooseOne {
+        /// 選ぶプレイヤー。
+        chooser: PlayerSpec,
+        /// 選べる効果。
+        options: Vec<Effect>,
+    },
+    /// 「のぞむなら」。`chooser` が行うと決めたときだけ `effect` を行う。
+    Optional {
+        /// 決めるプレイヤー。
+        chooser: PlayerSpec,
+        /// 行うかを決める効果。
+        effect: Box<Effect>,
+    },
+    /// 「その後」「その場合」。`first` で 1 つでも行えたときだけ `then` を行う（上級ガイド p.55、61）。
+    /// `then` を行えなくても、`first` で行ったことは残る。
+    AndThen {
+        /// 前の文の効果。
+        first: Box<Effect>,
+        /// 後の文の効果。
+        then: Box<Effect>,
+    },
+    /// `body` を `times` 回行う。回数は始める時点で決める。
+    Repeat {
+        /// 回数。
+        times: Expr,
+        /// 繰り返す効果。
+        body: Box<Effect>,
+    },
+    /// コインを投げ、結果を `store` に入れる。
+    FlipCoins {
+        /// 投げ方。
+        flips: Flips,
+        /// 結果を入れる変数。
+        store: Var,
+    },
+    /// `player` の山札を上から `count` 枚見る。見るのは効果を使ったプレイヤーで、見たカードを
+    /// 上から順に `store` に入れる。山札の並びは変えない。
+    LookAtDeckTop {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+        /// 見る枚数。山札が足りなければ、あるだけ見る。
+        count: Expr,
+        /// 見たカードを入れる変数。
+        store: Var,
+    },
+    /// `chooser` がカードを 1 枚ずつ選び、選んだ順に `store` に入れる。
+    ///
+    /// 見えないカード（山札、相手の手札）から選ぶときは、選ぶ前に `chooser` に見せる。
+    ChooseCards {
+        /// 選ぶプレイヤー。
+        chooser: PlayerSpec,
+        /// 選ぶ元。
+        from: CardSource,
+        /// 選べるカード。
+        filter: CardFilter,
+        /// 選ぶ数。
+        selection: Selection,
+        /// 選んだカードを入れる変数。
+        store: Var,
+    },
+    /// `chooser` が場のポケモンを 1 匹ずつ選び、選んだ順に `store` に入れる。
+    ChoosePokemon {
+        /// 選ぶプレイヤー。
+        chooser: PlayerSpec,
+        /// 選ぶ元。
+        from: PokemonGroup,
+        /// 選べるポケモン。
+        filter: PokemonFilter,
+        /// 選ぶ数。
+        selection: Selection,
+        /// 選んだポケモンを入れる変数。
+        store: Var,
+    },
+    /// `cards` のカードを、並びの順に 1 枚ずつ、それぞれの持ち主の `to` へ動かす。
+    /// 変数にポケモンを入れていれば、そのポケモンを動かす。
+    /// 場のポケモンのいちばん上のカードなら、付いているカードごと動かす。
+    /// 動かせないカード（もう `to` にある、ベンチに空きが無い、など）は飛ばす。
+    MoveCards {
+        /// 動かすカード。
+        cards: Var,
+        /// 動かす先。
+        to: Destination,
+    },
+    /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
+    Draw {
+        /// 引くプレイヤー。
+        player: PlayerSpec,
+        /// 引く枚数。
+        count: Expr,
+    },
+    /// `player` の山札を切る。
+    ShuffleDeck {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+    },
+    /// 変数を空にする。前の結果が残らないようにする。
+    Clear(Var),
+    /// `target` のポケモンそれぞれに、ダメカンを `count` 個のせる。ダメージではないので、
+    /// 弱点・抵抗力などは計算しない（上級ガイド p.27）。
+    PlaceDamageCounters {
+        /// のせる先。
+        target: Target,
+        /// のせる数。
+        count: Expr,
+    },
+    /// `target` のポケモンそれぞれの HP を `amount` 回復する。のっているダメカンより多くは取り除かない。
+    Heal {
+        /// 回復するポケモン。
+        target: Target,
+        /// 回復する量。10 につきダメカン 1 個を取り除く。
+        amount: Expr,
+    },
+    /// `player` のバトルポケモンを、`with` に入れたベンチポケモン（最初の 1 匹）と入れ替える。
+    /// にげるではないので、にげられないときでも行え、エネルギーをトラッシュしない（上級ガイド p.25、33）。
+    Switch {
+        /// 入れ替える場の持ち主。
+        player: PlayerSpec,
+        /// バトル場に出すベンチポケモン。
+        with: Var,
+        /// 効果を受けるポケモン（上級ガイド p.25〜26）。
+        receiver: SwitchReceiver,
+    },
+    /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
+    Custom(CustomId),
+}
+
+/// 効果で得たものを入れておく変数の番号。1 つの効果の解決の中だけで使う。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Var(pub u8);
+
+/// カード固有の処理の番号。番号の振り方はカードの定義が決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CustomId(pub u32);
+
+/// プレイヤーの指し方。効果を使ったプレイヤー（出どころのカードの持ち主）から見る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayerSpec {
+    /// 自分。
+    You,
+    /// 相手。
+    Opponent,
+}
+
+/// 効果の対象の場のポケモン。行う時点の盤面で決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    /// 効果の出どころのポケモン（「このポケモン」）。
+    This,
+    /// バトルポケモン。
+    Active(PlayerSpec),
+    /// ベンチポケモン全員。
+    Bench(PlayerSpec),
+    /// 変数に入れたポケモン。もう場にいないポケモンは除く。
+    Chosen(Var),
+}
+
+/// 選ぶ元の場のポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PokemonGroup {
+    /// バトルポケモン。
+    Active(PlayerSpec),
+    /// ベンチポケモン。
+    Bench(PlayerSpec),
+    /// 場のポケモン全員。
+    Field(PlayerSpec),
+}
+
+/// 選べる場のポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PokemonFilter {
+    /// どれでも。
+    Any,
+    /// ダメカンがのっているポケモン。
+    Damaged,
+}
+
+/// カードを選ぶ元。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardSource {
+    /// `player` の領域。
+    Zone {
+        /// 領域の持ち主。
+        player: PlayerSpec,
+        /// 領域。
+        zone: CardZone,
+    },
+    /// [`Effect::LookAtDeckTop`] で見たカードのうち、まだ山札にあるもの。
+    Looked(Var),
+    /// `target` のポケモンに付いているエネルギー。
+    Attached(Target),
+}
+
+/// カードを選ぶ領域。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardZone {
+    /// 山札。
+    Deck,
+    /// 手札。
+    Hand,
+    /// トラッシュ。
+    Discard,
+}
+
+/// 選べるカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardFilter {
+    /// どれでも（「好きなカード」）。
+    Any,
+    /// ポケモン。
+    Pokemon,
+    /// たねポケモン。
+    BasicPokemon,
+    /// 基本エネルギー。
+    BasicEnergy,
+    /// このタイプの基本エネルギー。
+    BasicEnergyOf(EnergyType),
+}
+
+/// 選ぶ数。
+///
+/// 対象が足りなければ、指定に一番近い数を選ぶ（上級ガイド p.17、40）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Selection {
+    /// ちょうどこの数。ただし、山札や自分の手札から条件つきで選ぶときは、ほかのプレイヤーが
+    /// 確かめられないので、少なくても 0 枚でもよい（上級ガイド p.16、68〜69）。
+    Exactly(Expr),
+    /// この数まで。0 でもよい（上級ガイド p.40〜41）。
+    UpTo(Expr),
+    /// 好きなだけ。0 でもよい。
+    AnyNumber,
+    /// すべてを、1 つずつ選んだ順に。並べる順番を決めるのに使う。
+    All,
+}
+
+/// 動かす先。どのカードも、そのカードの持ち主の領域へ動く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Destination {
+    /// 手札。
+    Hand,
+    /// トラッシュ。
+    Discard,
+    /// 山札の上。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん上になる。
+    DeckTop,
+    /// 山札の下。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん下になる。
+    DeckBottom,
+    /// ベンチ。たねポケモンだけを、空きがあるぶんだけ出す。
+    Bench,
+}
+
+/// コインの投げ方。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Flips {
+    /// この回数投げる。
+    Times(Expr),
+    /// ウラが出るまで投げる。
+    UntilTails,
+}
+
+/// 入れ替えで効果を受けるポケモン（上級ガイド p.25〜26）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwitchReceiver {
+    /// バトルポケモン（「バトルポケモンをベンチポケモンと入れ替える」）。
+    Active,
+    /// 選んだベンチポケモン（「ベンチポケモンを選び、バトルポケモンと入れ替える」）。
+    Benched,
+}
+
+/// 数の式。行う時点の盤面で求める。結果は 0 以上で、あふれるときは上限で止める。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Expr {
+    /// 定数。
+    Const(u16),
+    /// 変数に入れたコインの結果のうち、オモテの数。
+    Heads(Var),
+    /// 変数に入れたコインの結果のうち、ウラの数。
+    Tails(Var),
+    /// 変数に入れたものの数（カード、ポケモン、投げたコイン）。
+    Count(Var),
+    /// `player` の領域のカードの枚数。
+    CardsIn {
+        /// 領域の持ち主。
+        player: PlayerSpec,
+        /// 領域。
+        zone: CardZone,
+    },
+    /// 対象のポケモンの数。
+    PokemonCount(Target),
+    /// `player` のベンチの空き。
+    BenchRoom(PlayerSpec),
+    /// 対象のポケモンにのっているダメカンの合計。
+    DamageCounters(Target),
+    /// 対象のポケモンに付いているエネルギーの枚数の合計。
+    Energies(Target),
+    /// 和。
+    Add(Box<Expr>, Box<Expr>),
+    /// 差。0 より小さくはならない。
+    Sub(Box<Expr>, Box<Expr>),
+    /// 積。
+    Mul(Box<Expr>, Box<Expr>),
+    /// 小さいほう。
+    Min(Box<Expr>, Box<Expr>),
+}
+
+/// 比べ方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cmp {
+    /// 等しい。
+    Eq,
+    /// 等しくない。
+    Ne,
+    /// 小さい。
+    Lt,
+    /// 以下。
+    Le,
+    /// 大きい。
+    Gt,
+    /// 以上。
+    Ge,
+}
+
+/// 条件の式。行う時点の盤面で判定する。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cond {
+    /// すべて満たす。空なら満たす。
+    And(Vec<Cond>),
+    /// どれかを満たす。空なら満たさない。
+    Or(Vec<Cond>),
+    /// 満たさない。
+    Not(Box<Cond>),
+    /// 2 つの数を比べる。
+    Compare(Expr, Cmp, Expr),
+    /// 前の番に、`player` のポケモンがきぜつしていた（「前の相手の番に、自分のポケモンが
+    /// きぜつしていたなら」）。何匹きぜつしても 1 度だけ働く（上級ガイド p.55〜56）。
+    KnockedOutLastTurn(PlayerSpec),
+    /// この番に、対象のどれかが進化していた（上級ガイド p.64）。
+    Evolved(Target),
+    /// この番に、対象のどれかがベンチからバトル場に出ていた（上級ガイド p.63〜64）。
+    MovedFromBench(Target),
+    /// この番に、対象のどれかが HP を回復していた。10 以上の回復だけを数える（上級ガイド p.65）。
+    Healed(Target),
+}
+
+/// 効果を受ける側（docs/design-effects.md 4.1）。防ぐ効果は、受ける側について判定する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Recipient {
+    /// 受ける側がいない。コイン、見る、選ぶ、ほかの効果をまとめるもの。
+    Nobody,
+    /// 場のポケモンが受ける。
+    Pokemon(Target),
+    /// プレイヤーが受ける。ポケモンを守る効果では防げない（上級ガイド p.37）。
+    Player(PlayerSpec),
+    /// 動かすカードがあるところが受ける。場のポケモンかそれに付いているカードならそのポケモン、
+    /// 手札などのカードならその持ち主。
+    HoldersOf(Var),
+}
+
+impl Effect {
+    /// この命令の効果を受ける側。命令を組み合わせるものは、中の命令がそれぞれ受ける側を持つので
+    /// [`Recipient::Nobody`] を返す。
+    #[must_use]
+    pub fn recipient(&self) -> Recipient {
+        match self {
+            Effect::Seq(_)
+            | Effect::If { .. }
+            | Effect::ChooseOne { .. }
+            | Effect::Optional { .. }
+            | Effect::AndThen { .. }
+            | Effect::Repeat { .. }
+            | Effect::Custom(_)
+            | Effect::Clear(_)
+            | Effect::FlipCoins { .. }
+            | Effect::LookAtDeckTop { .. }
+            | Effect::ChooseCards { .. }
+            | Effect::ChoosePokemon { .. } => Recipient::Nobody,
+            Effect::MoveCards { cards, .. } => Recipient::HoldersOf(*cards),
+            Effect::Draw { player, .. } | Effect::ShuffleDeck { player } => {
+                Recipient::Player(*player)
+            }
+            Effect::PlaceDamageCounters { target, .. } | Effect::Heal { target, .. } => {
+                Recipient::Pokemon(*target)
+            }
+            Effect::Switch {
+                player,
+                with,
+                receiver,
+            } => match receiver {
+                SwitchReceiver::Active => Recipient::Pokemon(Target::Active(*player)),
+                SwitchReceiver::Benched => Recipient::Pokemon(Target::Chosen(*with)),
+            },
+        }
+    }
+
+    /// 順に行う。
+    #[must_use]
+    pub fn seq(effects: impl IntoIterator<Item = Effect>) -> Effect {
+        Effect::Seq(effects.into_iter().collect())
+    }
+
+    /// 「その後」。`self` で 1 つでも行えたときだけ `then` を行う。
+    #[must_use]
+    pub fn and_then(self, then: Effect) -> Effect {
+        Effect::AndThen {
+            first: Box::new(self),
+            then: Box::new(then),
+        }
+    }
+
+    /// 条件を満たしたときだけ `then` を行う。
+    #[must_use]
+    pub fn when(cond: Cond, then: Effect) -> Effect {
+        Effect::If {
+            cond,
+            then: Box::new(then),
+            otherwise: None,
+        }
+    }
+
+    /// 自分の山札から `filter` のカードを `selection` の数だけ選んで `to` へ動かし、山札を切る。
+    /// 何も選ばなくても、山札を見たので切る（上級ガイド p.16、61）。
+    /// ベンチに出すときは、空きが無ければ山札を見ずに終える（上級ガイド p.31）。
+    /// 選んだカードは `store` に入れる。
+    #[must_use]
+    pub fn search_deck(
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        store: Var,
+    ) -> Effect {
+        let search = Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                filter,
+                selection: limit_to_bench_room(selection, to),
+                store,
+            },
+            Effect::MoveCards { cards: store, to },
+            Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            },
+        ]);
+        only_with_bench_room(search, to, &[store])
+    }
+
+    /// 自分の山札を上から `count` 枚見て、その中から `filter` のカードを `selection` の数だけ選んで
+    /// `to` へ動かし、残りを山札にもどして切る。もどすカードが無ければ切らない（上級ガイド p.70〜71）。
+    /// ベンチに出すときは、空きが無ければ山札を見ずに終え、空きより多くは選ばせない（上級ガイド p.31）。
+    /// 見たカードは `looked` に、選んだカードは `chosen` に入れる。2 つは別の変数にする。
+    #[must_use]
+    pub fn look_and_take(
+        count: Expr,
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        looked: Var,
+        chosen: Var,
+    ) -> Effect {
+        // 同じ変数だと、見た枚数が選んだカードで上書きされ、山札を切るかを決められない。
+        debug_assert_ne!(looked, chosen, "見たカードと選んだカードは別の変数にする");
+        let look = Effect::seq([
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count,
+                store: looked,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Looked(looked),
+                filter,
+                selection: limit_to_bench_room(selection, to),
+                store: chosen,
+            },
+            Effect::MoveCards { cards: chosen, to },
+            Effect::when(
+                Cond::Compare(Expr::Count(looked), Cmp::Gt, Expr::Count(chosen)),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ),
+        ]);
+        only_with_bench_room(look, to, &[looked, chosen])
+    }
+
+    /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは
+    /// 選んだベンチポケモン（上級ガイド p.25〜26）。選んだポケモンは `store` に入れる。
+    #[must_use]
+    pub fn gust_opponent(store: Var) -> Effect {
+        Effect::seq([
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store,
+            },
+            Effect::Switch {
+                player: PlayerSpec::Opponent,
+                with: store,
+                receiver: SwitchReceiver::Benched,
+            },
+        ])
+    }
+
+    /// 相手のバトルポケモンを、相手が選んだベンチポケモンと入れ替える。効果を受けるのは
+    /// 相手のバトルポケモン（上級ガイド p.25〜26）。選んだポケモンは `store` に入れる。
+    #[must_use]
+    pub fn switch_opponent_active(store: Var) -> Effect {
+        Effect::seq([
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::Opponent,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store,
+            },
+            Effect::Switch {
+                player: PlayerSpec::Opponent,
+                with: store,
+                receiver: SwitchReceiver::Active,
+            },
+        ])
+    }
+}
+
+/// ベンチに出すなら、空きより多くは選ばせない。
+fn limit_to_bench_room(selection: Selection, to: Destination) -> Selection {
+    match to {
+        Destination::Bench => selection.at_most(Expr::BenchRoom(PlayerSpec::You)),
+        Destination::Hand
+        | Destination::Discard
+        | Destination::DeckTop
+        | Destination::DeckBottom => selection,
+    }
+}
+
+/// ベンチに出すなら、空きが無いときは `results` を空にするだけにする（上級ガイド p.31）。
+fn only_with_bench_room(effect: Effect, to: Destination, results: &[Var]) -> Effect {
+    match to {
+        Destination::Bench => Effect::If {
+            cond: Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Gt, Expr::Const(0)),
+            then: Box::new(effect),
+            otherwise: Some(Box::new(Effect::seq(
+                results.iter().copied().map(Effect::Clear),
+            ))),
+        },
+        Destination::Hand
+        | Destination::Discard
+        | Destination::DeckTop
+        | Destination::DeckBottom => effect,
+    }
+}
+
+impl Selection {
+    /// 多くても `limit` にした選ぶ数。
+    #[must_use]
+    pub fn at_most(self, limit: Expr) -> Selection {
+        let min = |count: Expr| Expr::Min(Box::new(count), Box::new(limit.clone()));
+        match self {
+            Selection::Exactly(count) => Selection::Exactly(min(count)),
+            Selection::UpTo(count) => Selection::UpTo(min(count)),
+            Selection::AnyNumber => Selection::UpTo(limit),
+            // 順番は決めず、上限までを選ぶ。
+            Selection::All => Selection::Exactly(limit),
+        }
+    }
+}
+
+impl Cond {
+    /// 変数に入れたコインの結果に、オモテが 1 つ以上ある。
+    #[must_use]
+    pub fn heads(coins: Var) -> Cond {
+        Cond::Compare(Expr::Heads(coins), Cmp::Ge, Expr::Const(1))
+    }
+}

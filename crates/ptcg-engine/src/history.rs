@@ -1,0 +1,137 @@
+//! 効果の条件に使う、これまでに起きたことの記録（上級ガイド p.55〜56、63〜65）。
+//!
+//! 「きぜつしていたなら」「ベンチから出ていたなら」「回復していたなら」は効果ではないので、
+//! ベンチにもどって受けていた効果がなくなっても判定できる。何回起きても 1 度だけ数える。
+//! 記録するのは条件の判定に要るものだけで、出来事の列（`event`）とは別に持つ。
+//! 出来事は作らない設定にできるが、条件の判定は設定にかかわらず同じにするため。
+//! 「進化していたなら」は、場のポケモンが持つ進化した番から求めるので、ここでは持たない。
+
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{PlayerId, PokemonId};
+use crate::turn::TurnInfo;
+
+/// 場のポケモンに、この番に起きたこと。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Happening {
+    /// ベンチからバトル場に出た（にげる、入れ替え、きぜつのあとに出す）。
+    MovedFromBench,
+    /// HP を回復した。ダメカンを 1 個（10）以上取り除いたときだけ（上級ガイド p.65）。
+    Healed,
+}
+
+/// 場のポケモン 1 匹に、ある番に起きたこと。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    turn: NonZeroU32,
+    pokemon: PokemonId,
+    happening: Happening,
+}
+
+/// これまでに起きたことの記録。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct History {
+    /// プレイヤー 0 と 1 のポケモンが、きぜつした番。新しいほうから 2 つ。今の番にきぜつしても、
+    /// 前の番のきぜつを判定できるように 2 つ持つ。
+    knocked_out: [[Option<NonZeroU32>; 2]; 2],
+    /// 今の番に起きたこと。前の番の記録は、次に記録するときに捨てる。
+    records: Vec<Record>,
+}
+
+impl History {
+    /// 今の番 `turn` に、`pokemon` に `happening` が起きたと記録する。準備の間は記録しない。
+    pub(crate) fn record(
+        &mut self,
+        turn: Option<TurnInfo>,
+        pokemon: PokemonId,
+        happening: Happening,
+    ) {
+        let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
+            return;
+        };
+        self.records.retain(|record| record.turn == turn);
+        let record = Record {
+            turn,
+            pokemon,
+            happening,
+        };
+        if !self.records.contains(&record) {
+            self.records.push(record);
+        }
+    }
+
+    /// 今の番 `turn` に、`player` のポケモンがきぜつしたと記録する。準備の間は記録しない。
+    pub(crate) fn record_knock_out(&mut self, turn: Option<TurnInfo>, player: PlayerId) {
+        let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
+            return;
+        };
+        let turns = self.knocked_out_mut(player);
+        if turns[0] != Some(turn) {
+            *turns = [Some(turn), turns[0]];
+        }
+    }
+
+    /// 今の番 `turn` に、`pokemon` に `happening` が起きたか。
+    pub(crate) fn happened(
+        &self,
+        turn: Option<TurnInfo>,
+        pokemon: PokemonId,
+        happening: Happening,
+    ) -> bool {
+        let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
+            return false;
+        };
+        self.records.contains(&Record {
+            turn,
+            pokemon,
+            happening,
+        })
+    }
+
+    /// 今の番 `turn` の 1 つ前の番に、`player` のポケモンがきぜつしたか。
+    /// 番の後のポケモンチェックできぜつしたときも、その番に数える。
+    pub(crate) fn knocked_out_last_turn(&self, turn: Option<TurnInfo>, player: PlayerId) -> bool {
+        let previous = turn.and_then(|turn| turn.number().checked_sub(1));
+        let turns = match player {
+            PlayerId::P0 => self.knocked_out[0],
+            PlayerId::P1 => self.knocked_out[1],
+        };
+        previous.is_some_and(|previous| {
+            turns
+                .iter()
+                .any(|turn| turn.map(NonZeroU32::get) == Some(previous))
+        })
+    }
+
+    fn knocked_out_mut(&mut self, player: PlayerId) -> &mut [Option<NonZeroU32>; 2] {
+        match player {
+            PlayerId::P0 => &mut self.knocked_out[0],
+            PlayerId::P1 => &mut self.knocked_out[1],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(number: u32) -> Option<TurnInfo> {
+        NonZeroU32::new(number).map(|number| TurnInfo::nth(number, PlayerId::P0))
+    }
+
+    #[test]
+    fn a_knock_out_this_turn_keeps_the_one_in_the_last_turn() {
+        // 前の番にきぜつし、今の番にもきぜつしても、前の番にきぜつしていたことは変わらない
+        // （上級ガイド p.55〜56）。
+        let mut history = History::default();
+        history.record_knock_out(turn(3), PlayerId::P0);
+        history.record_knock_out(turn(4), PlayerId::P0);
+        history.record_knock_out(turn(4), PlayerId::P0);
+        assert!(history.knocked_out_last_turn(turn(4), PlayerId::P0));
+        assert!(history.knocked_out_last_turn(turn(5), PlayerId::P0));
+        assert!(!history.knocked_out_last_turn(turn(6), PlayerId::P0));
+        assert!(!history.knocked_out_last_turn(turn(4), PlayerId::P1));
+    }
+}

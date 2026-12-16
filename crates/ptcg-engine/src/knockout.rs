@@ -37,6 +37,9 @@ pub(crate) enum KnockOutFrame {
     },
     /// 4. 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
     Judge,
+    /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
+    /// ワザやポケモンチェックのほかで、効果を解決したあとに積む。
+    Check,
 }
 
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
@@ -56,7 +59,18 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
         knocked_out.extend(batch);
     }
     if knocked_out.is_empty() {
+        // 効果でバトルポケモンが場を離れたときも、勝敗を判定し、空いたバトル場を埋める。
+        if PlayerId::ALL
+            .into_iter()
+            .any(|player| state.zones(player).active().is_none())
+        {
+            state.push_frames(std::iter::once(Frame::KnockOut(KnockOutFrame::Judge)));
+        }
         return Ok(());
+    }
+    let turn = state.turn();
+    for &(owner, _, _) in &knocked_out {
+        state.history_mut().record_knock_out(turn, owner);
     }
     // 同時にきぜつしたときは、次の番を行うプレイヤー、相手の順にとる
     // （docs/design-decisions.md 11.2 の 4.）。
@@ -165,7 +179,7 @@ impl KnockOutFrame {
                 let choices = picks.choices(prize_slots(state, player))?;
                 PendingDecision::new(player, DecisionKind::TakePrize { count }, choices, picks)
             }
-            KnockOutFrame::Judge => None,
+            KnockOutFrame::Judge | KnockOutFrame::Check => None,
         }
     }
 
@@ -200,6 +214,7 @@ impl KnockOutFrame {
                     .collect();
                 state.push_frames(frames.into_iter());
             }
+            KnockOutFrame::Check => check(state)?,
         }
         Ok(Progress::Running)
     }
@@ -244,7 +259,7 @@ impl KnockOutFrame {
                 count,
                 taken,
             } => taken <= count && usize::from(count - taken) <= state.zones(player).prizes().len(),
-            KnockOutFrame::Judge => true,
+            KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
     }
 }

@@ -156,7 +156,10 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         | Choice::Count(_)
         | Choice::Card(_)
         | Choice::PrizeSlot(_)
-        | Choice::Done => return Err(unexpected),
+        | Choice::Done
+        | Choice::Yes
+        | Choice::No
+        | Choice::Option(_) => return Err(unexpected),
     }
     // 進化で最大 HP が下がったり、継続効果の出どころや受ける位置が変わったりして、残り HP が
     // なくなることがある。ワザやポケモンチェック以外で残り HP がなくなったときも、すぐにきぜつの

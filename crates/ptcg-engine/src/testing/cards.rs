@@ -7,7 +7,8 @@ use crate::catalog::{
     Ability, Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, Passive,
     PokemonStats, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
 };
-use crate::ids::{CardId, DefId, NameId};
+use crate::effect::{CustomFn, CustomId, Effect};
+use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
 ///
@@ -15,6 +16,7 @@ use crate::ids::{CardId, DefId, NameId};
 #[derive(Debug, Default)]
 pub struct TestCatalog {
     cards: BTreeMap<CardId, TestCard>,
+    customs: BTreeMap<CustomId, CustomFn>,
 }
 
 #[derive(Debug)]
@@ -50,6 +52,20 @@ impl TestCatalog {
     #[must_use]
     pub fn add_energy(self, id: CardId, energy_type: EnergyType) -> Self {
         self.register(id, TestCard::Energy(energy_type))
+    }
+
+    /// カード固有の処理 `id` を登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_custom(mut self, id: CustomId, function: CustomFn) -> Self {
+        assert!(
+            self.customs.insert(id, function).is_none(),
+            "{id:?} を 2 度登録した"
+        );
+        self
     }
 
     /// `id` に、場にあるかぎり `passives` が働くどうぐかスタジアムを登録する。
@@ -140,6 +156,17 @@ impl CardCatalog for TestCatalog {
         };
         self.pokemon_def(base).is_some() && self.name_id(from) == self.name_id(base)
     }
+
+    fn attack_effect(&self, id: CardId, attack: AttackIndex) -> Option<&Effect> {
+        self.pokemon_def(id)?
+            .effects
+            .get(usize::from(attack.0))?
+            .as_ref()
+    }
+
+    fn custom_effect(&self, id: CustomId) -> Option<CustomFn> {
+        self.customs.get(&id).copied()
+    }
 }
 
 /// 試験用のポケモン。[`TestPokemon::basic`] から作り、変えたいところだけを変える。
@@ -154,6 +181,8 @@ pub struct TestPokemon {
     resistance: Option<Resistance>,
     retreat: RetreatCost,
     attacks: Vec<Attack>,
+    /// ワザごとの効果。並びは `attacks` と同じ。
+    effects: Vec<Option<Effect>>,
     abilities: Vec<Ability>,
     prizes: PrizeCount,
 }
@@ -173,6 +202,7 @@ impl TestPokemon {
             resistance: None,
             retreat: RetreatCost(1),
             attacks: Vec::new(),
+            effects: Vec::new(),
             abilities: Vec::new(),
             prizes: PrizeCount(1),
         }
@@ -261,6 +291,18 @@ impl TestPokemon {
         self.add_attack(cost, None)
     }
 
+    /// 最後に足したワザに、ダメージ以外の効果を持たせる。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn effect(mut self, effect: Effect) -> Self {
+        let last = self.effects.last_mut().expect("効果を持たせるワザが無い");
+        *last = Some(effect);
+        self
+    }
+
     /// 場にいるかぎり `passives` が働く特性を、特性の並びの最後に足す。
     #[must_use]
     pub fn ability(mut self, passives: impl IntoIterator<Item = Passive>) -> Self {
@@ -276,6 +318,7 @@ impl TestPokemon {
             cost: cost.to_vec(),
             damage,
         });
+        self.effects.push(None);
         self
     }
 }

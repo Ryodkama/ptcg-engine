@@ -120,7 +120,8 @@ pub(crate) enum Origin {
 }
 
 impl Origin {
-    fn card(self) -> CardIdx {
+    /// 効果を持つカード。
+    pub(crate) fn card(self) -> CardIdx {
         match self {
             Origin::Attack(card)
             | Origin::Ability(card)
@@ -155,9 +156,11 @@ pub(crate) struct AppliedEffect {
 pub(crate) struct AppliedEffects(Vec<AppliedEffect>);
 
 impl AppliedEffects {
-    /// `pokemon` が受けている効果をすべて消す。
-    pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) {
+    /// `pokemon` が受けている効果をすべて消す。1 つでも消したら `true`。
+    pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) -> bool {
+        let before = self.0.len();
         self.0.retain(|effect| effect.pokemon != pokemon);
+        self.0.len() != before
     }
 
     /// 番 `turn` の終わりで期限が切れる効果を消す。
@@ -233,7 +236,7 @@ impl GameState {
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の番号。
-    fn pokemon_id(&self, pokemon: CardIdx) -> Option<PokemonId> {
+    pub(crate) fn pokemon_id(&self, pokemon: CardIdx) -> Option<PokemonId> {
         let location = self.find_pokemon(pokemon)?;
         let (_, field) = self.zones(location.player).find_pokemon(pokemon)?;
         Some(field.id())

@@ -28,7 +28,8 @@ use crate::zones::Location;
 /// 付いているカードも 1 枚ずつ出す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Event {
-    /// コインを投げた。準備で、先攻・後攻を選ぶプレイヤーを決めるとき。
+    /// コインを投げた。準備で、先攻・後攻を選ぶプレイヤーを決めるとき。効果のコインは
+    /// [`Event::EffectCoinFlipped`]。
     CoinFlipped {
         /// 出た面。
         face: CoinFace,
@@ -154,6 +155,33 @@ pub enum Event {
         /// のせたダメカンの数。
         counters: DamageCounters,
     },
+    /// ワザのダメージではなく、効果でダメカンをのせた。0 個のときは出さない。
+    DamageCountersPlaced {
+        /// ダメカンをのせたポケモン。
+        pokemon: PokemonRef,
+        /// のせたダメカンの数。
+        counters: DamageCounters,
+    },
+    /// 効果で HP を回復した（ダメカンを取り除いた）。0 個のときは出さない。
+    Healed {
+        /// 回復したポケモン。
+        pokemon: PokemonRef,
+        /// 取り除いたダメカンの数。
+        counters: DamageCounters,
+    },
+    /// ポケモンが受けていた効果を、にげる・入れ替え・進化・場を離れることで解除した
+    /// （docs/design-effects.md 9.3）。受けていた効果が無ければ出さない。期限が切れて消えたときも出さない。
+    EffectsCleared {
+        /// 効果を受けていたポケモン。カードは解除したときのいちばん上のカード（進化では進化前）。
+        pokemon: PokemonRef,
+    },
+    /// 効果でコインを投げた。準備のコインは [`Event::CoinFlipped`]。
+    EffectCoinFlipped {
+        /// コインを投げさせた効果の出どころのカード。
+        source: CardView,
+        /// 出た面。
+        face: CoinFace,
+    },
     /// ポケモンがきぜつした。トラッシュへの移動は続く [`Event::CardMoved`] で出す。
     KnockedOut {
         /// きぜつしたポケモン。
@@ -235,6 +263,10 @@ impl Event {
             | Event::Retreat { .. }
             | Event::AttackUsed { .. }
             | Event::Damaged { .. }
+            | Event::DamageCountersPlaced { .. }
+            | Event::Healed { .. }
+            | Event::EffectsCleared { .. }
+            | Event::EffectCoinFlipped { .. }
             | Event::KnockedOut { .. }
             | Event::TurnEnded { .. }
             | Event::TiebreakStarted { .. }

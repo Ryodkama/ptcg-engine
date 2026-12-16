@@ -3,11 +3,14 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use crate::applied::Origin;
 use crate::catalog::CardCatalog;
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, Outcome, PendingDecision, StepResult};
+use crate::effect::{Effect, EffectFrame};
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
+use crate::knockout::KnockOutFrame;
 use crate::rng::CoinFace;
 use crate::stack::Frame;
 use crate::state::GameState;
@@ -509,6 +512,56 @@ impl Game {
         self.state
             .place_damage_counters(pokemon, DamageCounters(count))
             .expect("場にいるポケモン");
+    }
+
+    /// [`YOU`] のバトルポケモンが使うワザの効果として、`effect` を解決し始める。
+    /// 解決し終えるときぜつを確かめ、番の中の行動を待つところにもどる。ワザの手順は通さない。
+    ///
+    /// # Panics
+    ///
+    /// [`YOU`] のバトル場が空のとき。
+    pub fn resolve(&mut self, effect: Effect) {
+        let attacker = self.active(YOU).card();
+        let frame = EffectFrame::new(&self.state, effect, Origin::Attack(attacker))
+            .expect("バトルポケモンはアリーナにある");
+        self.state.interrupt_with(
+            [Frame::Effect(frame), Frame::KnockOut(KnockOutFrame::Check)].into_iter(),
+        );
+    }
+
+    /// [`YOU`] のバトルポケモンの `index` 番目のワザの効果を、[`Game::resolve`] で解決し始める。
+    ///
+    /// # Panics
+    ///
+    /// そのワザに効果が無いとき。
+    pub fn resolve_attack_effect(&mut self, index: u8) {
+        let id = self.id_of(self.active(YOU).card());
+        let effect = self
+            .catalog
+            .attack_effect(id, AttackIndex(index))
+            .cloned()
+            .unwrap_or_else(|| panic!("{id:?} の {index} 番目のワザに効果が無い"));
+        self.resolve(effect);
+    }
+
+    /// 「のぞむなら」の部分を行う。
+    pub fn yes(&mut self) {
+        self.apply(Choice::Yes);
+    }
+
+    /// 「のぞむなら」の部分を行わない。
+    pub fn no(&mut self) {
+        self.apply(Choice::No);
+    }
+
+    /// 効果の中から `index` 番目を選ぶ。
+    pub fn choose_option(&mut self, index: u8) {
+        self.apply(Choice::Option(index));
+    }
+
+    /// 1 つずつ選ぶ判断を終える。
+    pub fn done(&mut self) {
+        self.apply(Choice::Done);
     }
 
     /// 与えたコインの結果のうち、まだ使っていない数。

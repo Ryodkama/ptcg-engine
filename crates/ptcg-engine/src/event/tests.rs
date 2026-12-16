@@ -128,7 +128,8 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::NewActive { .. }
-        | DecisionKind::TakePrize { .. } => pending.choices()[0],
+        | DecisionKind::TakePrize { .. }
+        | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }
 }
 
@@ -503,6 +504,10 @@ fn shape(event: Event) -> String {
         | Event::Retreat { .. }
         | Event::AttackUsed { .. }
         | Event::Damaged { .. }
+        | Event::DamageCountersPlaced { .. }
+        | Event::Healed { .. }
+        | Event::EffectsCleared { .. }
+        | Event::EffectCoinFlipped { .. }
         | Event::KnockedOut { .. }
         | Event::TurnEnded { .. }
         | Event::TiebreakStarted { .. }

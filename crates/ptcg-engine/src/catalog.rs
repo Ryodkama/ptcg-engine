@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{CardId, DefId, NameId};
+use crate::effect::{CustomFn, CustomId, Effect};
+use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
 pub use passive::{
     Ability, ContinuousEffect, DamageCondition, FieldFilter, Passive, PokemonAction, Position,
@@ -41,6 +42,18 @@ pub trait CardCatalog: Send + Sync {
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
     /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
+
+    /// `id` のポケモンの `attack` 番目のワザの、ダメージ以外の効果。効果が無いか、
+    /// 知らない ID なら `None`。既定では、どのワザにも効果が無い。
+    fn attack_effect(&self, _id: CardId, _attack: AttackIndex) -> Option<&Effect> {
+        None
+    }
+
+    /// 効果の木の [`Effect::Custom`] が指す、カード固有の処理。知らない ID なら `None`。
+    /// 既定では、カード固有の処理を持たない。
+    fn custom_effect(&self, _id: CustomId) -> Option<CustomFn> {
+        None
+    }
 
     /// `id` のポケモンの特性。並びはカードの表記どおり。特性が無いか、知らない ID なら空。
     fn abilities(&self, _id: CardId) -> &[Ability] {
@@ -212,6 +225,11 @@ impl Catalog {
     /// `evolution` を `base` に重ねて進化できるか。
     pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_from(evolution, base)
+    }
+
+    /// カード固有の処理 `id`。
+    pub(crate) fn custom_effect(&self, id: CustomId) -> Option<CustomFn> {
+        self.0.custom_effect(id)
     }
 }
 
