@@ -127,6 +127,7 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::MulliganExtraDraw { .. }
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
+        | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
         | DecisionKind::TriggerOrder { .. }
@@ -499,6 +500,9 @@ fn shape(event: Event) -> String {
         | Event::HiddenCardRevealed { .. }
         | Event::TurnStarted { .. }
         | Event::EnergyAttached { .. }
+        | Event::EnergyMoved { .. }
+        | Event::ToolAttached { .. }
+        | Event::AbilityUsed { .. }
         | Event::EnergyDiscarded { .. }
         | Event::Evolved { .. }
         | Event::Switched { .. }

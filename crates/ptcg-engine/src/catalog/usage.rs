@@ -1,0 +1,80 @@
+//! トレーナーズと起動の特性を使うときの定義（docs/design-effects.md 2.1）。
+//!
+//! カードの定義が持つ形で、使えるかの判定と使う処理（`play`）がこの値を読む。
+
+use serde::{Deserialize, Serialize};
+
+use crate::effect::{CardFilter, Cond, Effect};
+
+/// トレーナーズや起動の特性を使うときの定義。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseEffect {
+    /// 使える条件。満たさなければ使えない（「●●なら使える」）。
+    pub condition: Cond,
+    /// 使うためにすること。払えなければ使えない（「手札を 2 枚トラッシュしなければ使えない」）。
+    pub cost: Option<UseCost>,
+    /// 効果。
+    pub effect: Effect,
+}
+
+impl UseEffect {
+    /// 条件もコストも無く、`effect` を行う定義。
+    #[must_use]
+    pub fn new(effect: Effect) -> Self {
+        Self {
+            condition: Cond::And(Vec::new()),
+            cost: None,
+            effect,
+        }
+    }
+
+    /// 使える条件を `condition` にする。
+    #[must_use]
+    pub fn when(self, condition: Cond) -> Self {
+        Self { condition, ..self }
+    }
+
+    /// 使うためのコストを `cost` にする。
+    #[must_use]
+    pub fn cost(self, cost: UseCost) -> Self {
+        Self {
+            cost: Some(cost),
+            ..self
+        }
+    }
+}
+
+/// 使うためにすること。効果の前に行い、すべて払えないなら使えない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UseCost {
+    /// 使う人の手札から、`filter` のカードを `count` 枚選んでトラッシュする。
+    /// 使っているトレーナーズ自身は数えない。
+    DiscardFromHand {
+        /// トラッシュできるカード。
+        filter: CardFilter,
+        /// 枚数。
+        count: u8,
+    },
+}
+
+/// 起動の特性。自分の番に、番の中の行動として使う。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activated {
+    /// 使える回数。
+    pub limit: AbilityLimit,
+    /// 使うときの定義。
+    pub usage: UseEffect,
+}
+
+/// 起動の特性を使える回数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AbilityLimit {
+    /// 何回でも使える。
+    Unlimited,
+    /// 「自分の番に 1 回使える」。1 匹ごとに数え、場を離れて出直したポケモンはまた使える
+    /// （上級ガイド p.56、60）。
+    OncePerTurn,
+    /// 「この番、すでに別の『●●』を使っていたなら、この特性は使えない」。同じ名前の特性は、
+    /// どのポケモンのものでも番に 1 回だけ。使ったポケモンが場を離れても数える（上級ガイド p.57〜58）。
+    OncePerTurnByName,
+}

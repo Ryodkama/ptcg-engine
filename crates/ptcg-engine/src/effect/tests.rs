@@ -94,6 +94,7 @@ fn prompt(game: &mut Game) -> EffectPrompt {
         | DecisionKind::SetupBench
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
+        | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
         | DecisionKind::TriggerOrder { .. }) => panic!("効果の中の判断ではない：{other:?}"),
@@ -108,7 +109,10 @@ fn card_in(game: &Game, player: PlayerId, zone: Zone, id: CardId) -> CardIdx {
         Zone::Hand => zones.hand(),
         Zone::Discard => zones.discard(),
         Zone::Prizes => zones.prizes(),
-        Zone::Active | Zone::Bench => panic!("場のポケモンは active と bench で見る"),
+        Zone::Playing => zones.playing(),
+        Zone::Stadium | Zone::Active | Zone::Bench => {
+            panic!("場のポケモンは active と bench で見る")
+        }
     };
     cards
         .iter()

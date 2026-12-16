@@ -1,5 +1,6 @@
 //! 番の中の行動：たねポケモンをベンチに出す、進化させる、エネルギーをつける、にげる
-//! （上級ガイド p.7〜11）、ワザを使う（宣言のあとの手順は `attack`）。
+//! （上級ガイド p.7〜11）、トレーナーズと特性を使う（使えるかと使ったあとの処理は `play`）、
+//! ワザを使う（宣言のあとの手順は `attack`）。
 //!
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
@@ -9,11 +10,12 @@ use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
-use crate::derived::{PokemonDerived, compute_derived};
+use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::knockout::{self, KnockOutFrame};
+use crate::play;
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::trigger::{self, TriggerTiming};
@@ -24,13 +26,14 @@ use super::{OncePerTurn, TurnFrame, TurnInfo};
 /// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
 ///
 /// 並びは、直前の行動で使えるようになった宣言して使う特性、手札のカードの行動（手札の順。
-/// たねポケモンを出す、進化させる、エネルギーをつける）、ワザ、にげる、番を終える。
-/// 公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
+/// たねポケモンを出す、進化させる、エネルギーをつける、トレーナーズを使う）、起動の特性、ワザ、
+/// にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
 pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
     let zones = state.zones(player);
     let can_play_basic = zones.bench_room() > 0;
     let can_attach = !turn.has_used(OncePerTurn::AttachEnergy);
+    let derived = compute_derived(state, Phase::Turn);
     let mut choices = trigger::declared_choices(state, player);
     for card in state.distinct_cards(zones.hand(), |_| true) {
         let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
@@ -50,15 +53,24 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 }),
         );
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
-        if kind.is_basic_energy() && can_attach {
-            choices.extend(zones.field().map(|pokemon| Choice::Attach {
-                energy: card,
-                to: pokemon.card(),
-            }));
+        if kind.is_energy() && can_attach {
+            choices.extend(
+                zones
+                    .field()
+                    .filter(|pokemon| play::can_attach(state, card, pokemon))
+                    .map(|pokemon| Choice::Attach {
+                        energy: card,
+                        to: pokemon.card(),
+                    }),
+            );
+        }
+        if let Some(trainer) = kind.trainer() {
+            choices.extend(play::hand_choices(state, turn, &derived, card, trainer));
         }
     }
+    choices.extend(play::ability_choices(state, turn, &derived));
     choices.extend(attack::attack_choices(state, turn));
-    if can_retreat(state, turn) {
+    if can_retreat(state, turn, &derived) {
         choices.push(Choice::Retreat);
     }
     choices.push(Choice::EndTurn);
@@ -84,10 +96,9 @@ fn can_evolve(state: &GameState, turn: TurnInfo, card: CardIdx, pokemon: &FieldP
 /// バトルポケモンに、にげるためのエネルギーの数以上のエネルギーが付いている。
 /// ベンチが満員でもにげられる。にげられない効果は、にげるためのエネルギーが
 /// なくなる効果より優先する（p.17）。
-fn can_retreat(state: &GameState, turn: TurnInfo) -> bool {
+fn can_retreat(state: &GameState, turn: TurnInfo, derived: &Derived) -> bool {
     let player = turn.player();
     let zones = state.zones(player);
-    let derived = compute_derived(state, Phase::Turn);
     let Some(active) = zones
         .active()
         .and_then(|active| derived.pokemon(active.card()))
@@ -105,10 +116,8 @@ fn can_retreat(state: &GameState, turn: TurnInfo) -> bool {
 }
 
 /// `player` のバトルポケモンの、継続効果を反映したにげるためのエネルギーの数。
-/// バトルポケモンがいなければ `None`。
-///
-/// トラッシュするエネルギーは 1 枚 1 個として選ばせる。付けられるのは基本エネルギーだけなので、
-/// 1 枚で複数個ぶんのエネルギー（p.24、30）は、特殊エネルギー（#84）と一緒に扱う。
+/// バトルポケモンがいなければ `None`。数は個数で、1 枚で複数個ぶんのエネルギーは個数で払う
+/// （p.24、30）。
 pub(super) fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
     let active = state.zones(player).active()?;
     compute_derived(state, Phase::Turn)
@@ -129,6 +138,8 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
             trigger::open_opportunities(state, card, DeclaredWhen::PlayedToBench);
         }
+        Choice::Play { card } => return play::play(state, player, card),
+        Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
         Choice::Evolve { card, target } => {
             state.evolve(card, hand, target)?;
             trigger::open_opportunities(state, card, DeclaredWhen::Evolved);
@@ -137,6 +148,10 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             state.attach_energy(energy, hand, to)?;
             state.mark_used(OncePerTurn::AttachEnergy)?;
             trigger::open_opportunities(state, to, DeclaredWhen::EnergyAttached);
+        }
+        // 起動の特性と宣言して使う特性は、カードの定義で分ける。
+        Choice::UseAbility { pokemon, ability } if !play::is_declared(state, pokemon, ability) => {
+            return play::use_ability(state, player, pokemon, ability);
         }
         Choice::UseAbility { pokemon, ability } => {
             state.push_frame(Frame::Turn(TurnFrame::Main));
@@ -148,7 +163,10 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             state.emit(Event::Retreat { player });
             // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
             let frames = [
-                TurnFrame::RetreatEnergy { discarded: 0 },
+                TurnFrame::RetreatEnergy {
+                    discarded: 0,
+                    smallest: 0,
+                },
                 TurnFrame::RetreatSwitch,
             ];
             state.push_frame(Frame::Turn(TurnFrame::Main));
@@ -182,14 +200,37 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     Ok(())
 }
 
-/// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、
-/// 同じカードはまとめる（付属物の無い 1 枚なので、docs/design-decisions.md 5 章の考えでまとめる）。
-pub(super) fn retreat_energy_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+/// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、同じカードは
+/// まとめる（付属物の無い 1 枚なので、docs/design-decisions.md 5 章の考えでまとめる）。
+///
+/// これまでに `discarded` 個（最も少ない 1 枚は `smallest` 個）をトラッシュしたあと、選び終えたときに
+/// どの 1 枚を除いても足りなくなる選び方に入るカードだけを出す。2 個ぶんのカード 1 枚で
+/// 残りの 1 個を払ってもよい（p.24、30）。
+pub(super) fn retreat_energy_choices(
+    state: &GameState,
+    player: PlayerId,
+    discarded: u8,
+    smallest: u8,
+) -> Vec<Choice> {
     let Some(active) = state.zones(player).active() else {
         return Vec::new();
     };
+    let Some(derived) = compute_derived(state, Phase::Turn)
+        .pokemon(active.card())
+        .cloned()
+    else {
+        return Vec::new();
+    };
+    let Some(cost) = derived.retreat_cost() else {
+        return Vec::new();
+    };
+    let smallest = (discarded > 0).then_some(u32::from(smallest));
+    let candidates =
+        derived
+            .energy()
+            .cover_candidates(u32::from(discarded), smallest, u32::from(cost.0));
     state
-        .distinct_cards(active.energies(), CardKind::is_basic_energy)
+        .distinct_cards(&candidates, CardKind::is_energy)
         .into_iter()
         .map(Choice::Card)
         .collect()
@@ -198,15 +239,26 @@ pub(super) fn retreat_energy_choices(state: &GameState, player: PlayerId) -> Vec
 pub(super) fn answer_retreat_energy(
     state: &mut GameState,
     discarded: u8,
+    smallest: u8,
     choice: Choice,
 ) -> Result<(), InternalError> {
     let Choice::Card(energy) = choice else {
         return Err(InternalError::UnexpectedChoice(choice));
     };
+    let units = state
+        .card(energy)
+        .and_then(|instance| state.catalog().kind(instance.id()))
+        .and_then(CardKind::energy)
+        .map_or(1, |(_, units)| units);
     state.discard_energy(energy)?;
-    // 判断はトラッシュした数がコストに届く前にだけ出すので、あふれない。
+    let smallest = if discarded == 0 {
+        units
+    } else {
+        smallest.min(units)
+    };
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
-        discarded: discarded.saturating_add(1),
+        discarded: discarded.saturating_add(units),
+        smallest,
     }));
     Ok(())
 }

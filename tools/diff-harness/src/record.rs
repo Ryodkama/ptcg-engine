@@ -333,10 +333,12 @@ impl Recorder {
                 }
                 taken.push(remaining.remove(slot));
             }
-            // M1 のカードには効果が無いので、効果の中の判断とトリガーの順番は来ない。
+            // M1 のカードには効果もトレーナーズも無いので、効果の中の判断、トリガーの順番、
+            // 使うためのコストは来ない。
             DecisionKind::MulliganExtraDraw { .. }
             | DecisionKind::EffectChoice { .. }
-            | DecisionKind::TriggerOrder { .. } => {
+            | DecisionKind::TriggerOrder { .. }
+            | DecisionKind::UseCost { .. } => {
                 return Err(unexpected());
             }
         }
@@ -407,7 +409,11 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         Choice::Attack { attack } => Action::Attack(attack),
         Choice::Retreat => Action::Retreat,
         Choice::EndTurn => Action::End,
-        Choice::GoFirst
+        // トレーナーズと特性は、差分テストの対象のデッキ（M1 の範囲）に無い。
+        Choice::Play { .. }
+        | Choice::AttachTool { .. }
+        | Choice::UseAbility { .. }
+        | Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
         | Choice::Card(_)
@@ -415,8 +421,7 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::Done
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_)
-        | Choice::UseAbility { .. } => return None,
+        | Choice::Option(_) => return None,
     })
 }
 

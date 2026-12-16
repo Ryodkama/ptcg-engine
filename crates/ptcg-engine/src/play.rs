@@ -1,0 +1,282 @@
+//! トレーナーズと起動の特性を使う（上級ガイド p.7、9〜11、56〜58、docs/design-effects.md 2.1）。
+//!
+//! 番の中の行動の一覧に出すかの判定（回数の制限、使える条件、コスト、使っても何も変わらない
+//! と分かっているか）と、使ったあとの処理（コストを払い、効果を解決し、使ったカードを
+//! トラッシュする）を持つ。手札のカードの種類ごとの処理は `trainer`、特性は `ability` が持つ。
+
+mod ability;
+mod trainer;
+
+use serde::{Deserialize, Serialize};
+
+use crate::applied::Origin;
+use crate::catalog::{UseCost, UseEffect};
+use crate::decision::{
+    AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
+};
+use crate::effect::{CardFilter, EffectFrame, holds_now, may_change};
+use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
+use crate::knockout::KnockOutFrame;
+use crate::stack::{Frame, Progress};
+use crate::state::GameState;
+use crate::zones::{Location, Zone};
+
+pub(crate) use ability::{ability_choices, is_declared, use_ability};
+pub(crate) use trainer::{attach_tool, can_attach, hand_choices, play};
+
+/// 使うときの処理の 1 段。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PlayFrame {
+    /// コストとして、`player` の手札から `filter` のカードを 1 枚ずつ選んでトラッシュする。
+    PayCost {
+        /// 使うトレーナーズか、特性を持つポケモンのカード。
+        source: CardIdx,
+        /// コストを払うプレイヤー。
+        player: PlayerId,
+        /// トラッシュできるカード。
+        filter: CardFilter,
+        /// トラッシュする枚数。
+        count: u8,
+        /// これまでにトラッシュした枚数。
+        paid: u8,
+    },
+    /// 効果を解決し終えたグッズかサポート `card` を、持ち主のトラッシュへ移す。
+    Discard {
+        /// 使ったカード。
+        card: CardIdx,
+    },
+}
+
+impl PlayFrame {
+    pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
+        match *self {
+            PlayFrame::PayCost {
+                source,
+                player,
+                filter,
+                count,
+                paid,
+            } => {
+                let picks = Picks::exactly(count).with_picked(paid)?;
+                let cards = cost_cards(state, player, filter, None);
+                let choices = picks.choices(
+                    state
+                        .distinct_cards(&cards, |_| true)
+                        .into_iter()
+                        .map(Choice::Card)
+                        .collect(),
+                )?;
+                PendingDecision::new(
+                    player,
+                    DecisionKind::UseCost { source, count },
+                    choices,
+                    picks,
+                )
+            }
+            PlayFrame::Discard { .. } => None,
+        }
+    }
+
+    pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
+        match self {
+            // 払える場合だけ使えるので、払い終えずに判断が終わったのは食い違い。
+            PlayFrame::PayCost { count, paid, .. } => {
+                if paid != count {
+                    return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
+                }
+            }
+            PlayFrame::Discard { card } => {
+                let owner = state
+                    .card(card)
+                    .ok_or(crate::state::ZoneError::UnknownCard(card))?
+                    .owner();
+                let playing = Location::new(owner, Zone::Playing);
+                // 効果でほかの領域へ動いていれば、そのままにする。
+                if state.zones(owner).contains(Zone::Playing, card) {
+                    state.move_card(card, playing, Location::new(owner, Zone::Discard))?;
+                }
+            }
+        }
+        Ok(Progress::Running)
+    }
+
+    pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+        let PlayFrame::PayCost {
+            source,
+            player,
+            filter,
+            count,
+            paid,
+        } = self
+        else {
+            return Err(InternalError::UnexpectedChoice(choice));
+        };
+        let Choice::Card(card) = choice else {
+            return Err(InternalError::UnexpectedChoice(choice));
+        };
+        state.move_card(
+            card,
+            Location::new(player, Zone::Hand),
+            Location::new(player, Zone::Discard),
+        )?;
+        // 判断は払い終える前にだけ出すので、あふれない。
+        state.push_frame(Frame::Play(PlayFrame::PayCost {
+            source,
+            player,
+            filter,
+            count,
+            paid: paid.saturating_add(1),
+        }));
+        Ok(())
+    }
+
+    /// 盤面と食い違っていないか。払った数がコストを超えていれば食い違い。
+    pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
+        match *self {
+            PlayFrame::PayCost {
+                source,
+                player,
+                filter,
+                count,
+                paid,
+            } => {
+                paid <= count
+                    && state.turn().is_some_and(|turn| turn.player() == player)
+                    && source_costs(state, player, source)
+                        .contains(&UseCost::DiscardFromHand { filter, count })
+            }
+            PlayFrame::Discard { card } => state.card(card).is_some(),
+        }
+    }
+}
+
+/// `player` が使っている出どころ `source` のコスト。使っているグッズ・サポートならそのコスト、
+/// 場のポケモンなら起動の特性のコスト。
+fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<UseCost> {
+    let zones = state.zones(player);
+    let Some(id) = state.card(source).map(|card| card.id()) else {
+        return Vec::new();
+    };
+    if zones.playing().contains(&source) {
+        return state
+            .catalog()
+            .trainer_effect(id)
+            .and_then(|usage| usage.cost)
+            .into_iter()
+            .collect();
+    }
+    if zones.field().any(|pokemon| pokemon.card() == source) {
+        return state
+            .catalog()
+            .abilities(id)
+            .iter()
+            .filter_map(|ability| ability.activated.as_ref()?.usage.cost)
+            .collect();
+    }
+    Vec::new()
+}
+
+/// 使う人と、効果の出どころ。
+#[derive(Debug, Clone, Copy)]
+struct User {
+    player: PlayerId,
+    /// 特性を持つポケモン。トレーナーズなら `None`。
+    pokemon: Option<PokemonId>,
+    /// 使っているトレーナーズ。使うときには手札を離れている。特性なら `None`。
+    playing: Option<CardIdx>,
+}
+
+/// `usage` を今使えるか。使える条件を満たし、コストを払え、使っても何も変わらないと
+/// 分かってはいない（上級ガイド p.7、9〜11）。
+fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
+    holds_now(state, &usage.condition, user.player, user.pokemon)
+        && usage.cost.is_none_or(|cost| can_pay(state, cost, user))
+        && may_change(
+            state,
+            &usage.effect,
+            user.player,
+            user.pokemon,
+            user.playing,
+            usage.cost.is_some(),
+        )
+}
+
+fn can_pay(state: &GameState, cost: UseCost, user: User) -> bool {
+    match cost {
+        UseCost::DiscardFromHand { filter, count } => {
+            cost_cards(state, user.player, filter, user.playing).len() >= usize::from(count)
+        }
+    }
+}
+
+/// `player` の手札のうち、コストとしてトラッシュできるカード。`playing` は除く。
+fn cost_cards(
+    state: &GameState,
+    player: PlayerId,
+    filter: CardFilter,
+    playing: Option<CardIdx>,
+) -> Vec<CardIdx> {
+    state
+        .zones(player)
+        .hand()
+        .iter()
+        .copied()
+        .filter(|&card| Some(card) != playing && crate::effect::matches_filter(state, card, filter))
+        .collect()
+}
+
+/// `usage` を使い始める。コストを払い、効果を解決し、`after` を行い、きぜつを確かめてから、
+/// 番の中の行動を選ぶところにもどる。
+fn start(
+    state: &mut GameState,
+    usage: &UseEffect,
+    origin: Origin,
+    player: PlayerId,
+    after: Option<PlayFrame>,
+) -> Result<(), InternalError> {
+    let effect = EffectFrame::new(state, usage.effect.clone(), origin)?;
+    let cost = usage.cost.map(|cost| match cost {
+        UseCost::DiscardFromHand { filter, count } => PlayFrame::PayCost {
+            source: origin.card(),
+            player,
+            filter,
+            count,
+            paid: 0,
+        },
+    });
+    let frames = cost
+        .map(Frame::Play)
+        .into_iter()
+        .chain([Frame::Effect(effect)])
+        .chain(after.map(Frame::Play))
+        .chain([
+            Frame::KnockOut(KnockOutFrame::Check),
+            Frame::Turn(crate::turn::TurnFrame::Main),
+        ]);
+    state.push_frames(frames.collect::<Vec<_>>().into_iter());
+    Ok(())
+}
+
+/// 今の番に使った起動の特性。番の始めに空にする。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct UsedAbilities(Vec<AbilityUse>);
+
+/// 使った特性 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct AbilityUse {
+    player: PlayerId,
+    pokemon: PokemonId,
+    /// 特性を持っていたカード。進化したポケモンの特性は、別の特性として数える。
+    card: CardIdx,
+    ability: AbilityIndex,
+}
+
+impl UsedAbilities {
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests;

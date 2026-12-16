@@ -6,15 +6,18 @@
 //!
 //! ワザの手順、トリガー、トレーナーズと特性は、[`EffectFrame::new`] で作ったフレームを
 //! 積んで効果を解決する。ワザの効果では、ワザの効果を受けないポケモンへの命令を行わない
-//! （docs/design-effects.md 4 章）。特殊状態（#81）は持たない。
+//! （docs/design-effects.md 4 章）。トレーナーズと特性を使えるか（使っても何も変わらないと
+//! 分かっているか）は [`may_change`] で判定する。特殊状態（#81）は持たない。
 
+mod change;
 mod custom;
 mod eval;
 mod frame;
 mod tree;
 
+pub(crate) use change::{holds_now, may_change};
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
-pub(crate) use eval::field_pokemon;
+pub(crate) use eval::{field_pokemon, matches_filter};
 pub(crate) use frame::{Advance, EffectFrame};
 pub use tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, Expr, Flips,

@@ -3,7 +3,7 @@
 //! 領域はカードの添字（[`CardIdx`]）だけを持つ。バトル場とベンチは、場のポケモン 1 匹ずつ
 //! （[`FieldPokemon`]）を持ち、その下に重なる進化前と付いているエネルギーもそこに持つ。
 //! カードを領域の間で動かす操作と、「どのカードもちょうど 1 つの場所にある」の検査は
-//! `state` が担当する。スタジアム、ロストゾーン、どうぐは、使う Issue で足す。
+//! `state` が担当する。ロストゾーンは、使う Issue で足す。
 
 use std::num::NonZeroU32;
 
@@ -36,17 +36,23 @@ pub enum Zone {
     Active,
     /// ベンチ。
     Bench,
+    /// スタジアム。場に 1 枚だけで、出したプレイヤーの領域に置く。
+    Stadium,
+    /// 使っている途中のグッズとサポート。効果を解決し終えたらトラッシュする。
+    Playing,
 }
 
 impl Zone {
     /// すべての領域の種類。
-    pub const ALL: [Zone; 6] = [
+    pub const ALL: [Zone; 8] = [
         Zone::Deck,
         Zone::Hand,
         Zone::Discard,
         Zone::Prizes,
         Zone::Active,
         Zone::Bench,
+        Zone::Stadium,
+        Zone::Playing,
     ];
 }
 
@@ -99,6 +105,9 @@ pub struct FieldPokemon {
     evolved_from: EvolvedFrom,
     /// つけた順。
     energies: AttachedEnergies,
+    /// 付いているポケモンのどうぐ。つけた順。
+    #[serde(default)]
+    tools: AttachedTools,
     /// 場に出した番か、進化した番。準備で置いたポケモンは `None`。
     /// その番には進化できない（あそびかた「ポケモンを進化させる」、上級ガイド p.8）。
     entered_turn: Option<NonZeroU32>,
@@ -108,6 +117,7 @@ pub struct FieldPokemon {
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
 type EvolvedFrom = SmallVec<[CardIdx; 2]>;
 type AttachedEnergies = SmallVec<[CardIdx; 4]>;
+type AttachedTools = SmallVec<[CardIdx; 1]>;
 
 impl FieldPokemon {
     /// `card` だけの、何も付いていないポケモン。`id` は新しく振った番号、`entered_turn` は場に出した番。
@@ -117,6 +127,7 @@ impl FieldPokemon {
             id,
             evolved_from: SmallVec::new(),
             energies: SmallVec::new(),
+            tools: SmallVec::new(),
             entered_turn,
             damage: DamageCounters::default(),
         }
@@ -144,6 +155,12 @@ impl FieldPokemon {
     #[must_use]
     pub fn energies(&self) -> &[CardIdx] {
         &self.energies
+    }
+
+    /// 付いているポケモンのどうぐ。並びはつけた順。
+    #[must_use]
+    pub fn tools(&self) -> &[CardIdx] {
+        &self.tools
     }
 
     /// のっているダメカン。
@@ -176,12 +193,17 @@ impl FieldPokemon {
         self.entered_turn = Some(turn);
     }
 
-    /// このポケモンのすべてのカード。上のカード、進化前（上から順）、エネルギーの順。
+    /// このポケモンのすべてのカード。上のカード、進化前（上から順）、エネルギー、どうぐの順。
     /// 場を離れるときは、この順に移る。
     pub(crate) fn cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
         std::iter::once(self.card)
             .chain(self.evolved_from.iter().rev().copied())
             .chain(self.energies.iter().copied())
+            .chain(self.tools.iter().copied())
+    }
+
+    pub(crate) fn attach_tool(&mut self, tool: CardIdx) {
+        self.tools.push(tool);
     }
 
     pub(crate) fn attach_energy(&mut self, energy: CardIdx) {
@@ -220,6 +242,7 @@ type DeckCards = SmallVec<[CardIdx; 64]>;
 type HandCards = SmallVec<[CardIdx; 16]>;
 type DiscardCards = SmallVec<[CardIdx; 32]>;
 type PrizeCards = SmallVec<[CardIdx; 8]>;
+type PlayingCards = SmallVec<[CardIdx; 1]>;
 
 /// 1 人のプレイヤーの領域。
 ///
@@ -241,6 +264,10 @@ pub struct PlayerZones {
     bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     /// 今のベンチの枠の数。`MAX_BENCH` 以下。
     bench_capacity: u8,
+    /// このプレイヤーが出したスタジアム。場のスタジアムは両者を合わせて 1 枚まで。
+    stadium: Option<CardIdx>,
+    /// 使っている途中のグッズとサポート。
+    playing: PlayingCards,
 }
 
 /// 復元の途中の形。`PlayerZones` と同じフィールドを持ち、条件を確かめる前の値を受け取る。
@@ -258,6 +285,11 @@ pub(crate) struct UncheckedPlayerZones {
     active: Option<FieldPokemon>,
     bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     bench_capacity: u8,
+    // スタジアムと使っている途中のカードを持つ前に保存した状態も読めるようにする。
+    #[serde(default)]
+    stadium: Option<CardIdx>,
+    #[serde(default)]
+    playing: PlayingCards,
 }
 
 impl UncheckedPlayerZones {
@@ -271,6 +303,8 @@ impl UncheckedPlayerZones {
             active,
             bench,
             bench_capacity,
+            stadium,
+            playing,
         } = self;
         PlayerZones {
             deck,
@@ -280,6 +314,8 @@ impl UncheckedPlayerZones {
             active,
             bench,
             bench_capacity,
+            stadium,
+            playing,
         }
     }
 }
@@ -336,6 +372,8 @@ impl Default for PlayerZones {
             active: None,
             bench: ArrayVec::new(),
             bench_capacity: DEFAULT_BENCH_CAPACITY,
+            stadium: None,
+            playing: SmallVec::new(),
         }
     }
 }
@@ -377,6 +415,18 @@ impl PlayerZones {
         &self.bench
     }
 
+    /// このプレイヤーが出した、場のスタジアム。
+    #[must_use]
+    pub fn stadium(&self) -> Option<CardIdx> {
+        self.stadium
+    }
+
+    /// 使っている途中のグッズとサポート。
+    #[must_use]
+    pub fn playing(&self) -> &[CardIdx] {
+        &self.playing
+    }
+
     /// 今のベンチの枠の数（通常は 5、スタジアムなどで変わる）。
     #[must_use]
     pub fn bench_capacity(&self) -> u8 {
@@ -405,6 +455,8 @@ impl PlayerZones {
             Zone::Prizes => (&self.prizes, &[]),
             Zone::Active => (&[], self.active.as_slice()),
             Zone::Bench => (&[], &self.bench),
+            Zone::Stadium => (self.stadium.as_slice(), &[]),
+            Zone::Playing => (&self.playing, &[]),
         };
         pile.iter()
             .copied()
@@ -420,6 +472,8 @@ impl PlayerZones {
             Zone::Prizes => self.prizes.contains(&card),
             Zone::Active => self.active.as_ref().is_some_and(|p| p.card == card),
             Zone::Bench => self.bench.iter().any(|p| p.card == card),
+            Zone::Stadium => self.stadium == Some(card),
+            Zone::Playing => self.playing.contains(&card),
         }
     }
 
@@ -458,7 +512,8 @@ impl PlayerZones {
     /// `zone` にもう 1 枚（場なら 1 匹）置けるか。
     pub(crate) fn has_room(&self, zone: Zone) -> bool {
         match zone {
-            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => true,
+            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Playing => true,
+            Zone::Stadium => self.stadium.is_none(),
             Zone::Active => self.active.is_none(),
             Zone::Bench => {
                 self.bench.len() < usize::from(self.bench_capacity) && !self.bench.is_full()
@@ -489,6 +544,16 @@ impl PlayerZones {
                 let position = index_of(&self.prizes, card)?;
                 self.prizes.remove(position);
             }
+            Zone::Stadium => {
+                if self.stadium != Some(card) {
+                    return None;
+                }
+                self.stadium = None;
+            }
+            Zone::Playing => {
+                let position = index_of(&self.playing, card)?;
+                self.playing.remove(position);
+            }
             Zone::Active => {
                 if self.active.as_ref()?.card != card {
                     return None;
@@ -511,6 +576,13 @@ impl PlayerZones {
             Zone::Hand => self.hand.push(card),
             Zone::Discard => self.discard.push(card),
             Zone::Prizes => self.prizes.push(card),
+            Zone::Playing => self.playing.push(card),
+            Zone::Stadium => {
+                if self.stadium.is_some() {
+                    return false;
+                }
+                self.stadium = Some(card);
+            }
             Zone::Active | Zone::Bench => return false,
         }
         true
@@ -523,9 +595,13 @@ impl PlayerZones {
                 self.insert_deck(card, end);
                 true
             }
-            Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Active | Zone::Bench => {
-                self.insert(zone, card)
-            }
+            Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Active
+            | Zone::Bench
+            | Zone::Stadium
+            | Zone::Playing => self.insert(zone, card),
         }
     }
 
@@ -549,7 +625,12 @@ impl PlayerZones {
                 true
             }
             Zone::Bench => self.bench.try_push(pokemon).is_ok(),
-            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes => false,
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Stadium
+            | Zone::Playing => false,
         }
     }
 

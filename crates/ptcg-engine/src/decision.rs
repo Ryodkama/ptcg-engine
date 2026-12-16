@@ -266,6 +266,13 @@ pub enum DecisionKind {
         /// とる枚数。
         count: u8,
     },
+    /// トレーナーズか特性を使うためにトラッシュするカードを、1 枚ずつ選ぶ。
+    UseCost {
+        /// 使うトレーナーズか、特性を持つポケモンのカード。
+        source: CardIdx,
+        /// トラッシュする枚数。
+        count: u8,
+    },
     /// 同じ時期に働く効果の残りから、次に行うものを出どころのカードの [`Choice::Card`] で選ぶ
     /// （docs/design-effects.md 6.1）。
     TriggerOrder {
@@ -340,6 +347,18 @@ pub enum Choice {
         /// つける先のポケモン。
         to: CardIdx,
     },
+    /// 手札のグッズかサポートを使うか、スタジアムを出す。
+    Play {
+        /// 使うカード。
+        card: CardIdx,
+    },
+    /// 手札のポケモンのどうぐをつける。
+    AttachTool {
+        /// つけるどうぐ。
+        tool: CardIdx,
+        /// つける先のポケモン。
+        to: CardIdx,
+    },
     /// にげる。このあとトラッシュするエネルギーと、新しいバトルポケモンの判断が続く。
     Retreat,
     /// ワザを使う。
@@ -347,7 +366,8 @@ pub enum Choice {
         /// バトルポケモンのワザの並び順。
         attack: AttackIndex,
     },
-    /// 宣言して使う「〜したとき、1 回使える」特性を使う（docs/design-effects.md 6.3）。
+    /// 場のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、
+    /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）がある。
     UseAbility {
         /// 特性を持つ場のポケモン。
         pokemon: CardIdx,
@@ -504,6 +524,10 @@ pub enum InternalError {
     NoAttack(AttackIndex),
     /// カードの定義に、効果の木が指すカード固有の処理が無かった。
     NoCustomEffect(CustomId),
+    /// カードの定義に、使うトレーナーズの効果が無かった。
+    NoTrainerEffect(CardId),
+    /// 特性を使うポケモンに、この並び順の起動の特性が無かった。
+    NoAbility(AbilityIndex),
 }
 
 impl From<ZoneError> for InternalError {
