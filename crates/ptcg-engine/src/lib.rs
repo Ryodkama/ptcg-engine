@@ -36,7 +36,7 @@ pub use catalog::{
     Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Trigger, TriggerPokemon,
     TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
-pub use config::GameConfig;
+pub use config::{GameConfig, RuleSet};
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,

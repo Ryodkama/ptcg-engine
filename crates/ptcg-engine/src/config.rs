@@ -13,6 +13,21 @@ pub struct GameConfig {
     /// 省略した設定も読めるよう、読み込みでも既定を使う。
     #[serde(default)]
     pub tiebreak: bool,
+    /// 従うルール（docs/design.md 7 章）。省略した設定も読めるよう、読み込みでも既定を使う。
+    #[serde(default)]
+    pub rules: RuleSet,
+}
+
+/// 従うルール。C++ 版と違う点を、どちらに合わせるか（docs/design.md 7 章）。
+///
+/// C++ 版の挙動に合わせる `CabtCompatible` は、差分テストを作る M4 で足す。選べても挙動が
+/// 公式のままの値を先に置くと、互換モードで動いていると取り違えるので、まだ置かない。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleSet {
+    /// 公式ルールどおりに動く。
+    #[default]
+    Official,
 }
 
 #[cfg(test)]
@@ -27,5 +42,8 @@ mod tests {
         assert!(!config.tiebreak);
         let config: GameConfig = serde_json::from_str(r#"{"tiebreak":true}"#).unwrap();
         assert!(config.tiebreak);
+        assert_eq!(config.rules, RuleSet::Official);
+        let config: GameConfig = serde_json::from_str(r#"{"rules":"official"}"#).unwrap();
+        assert_eq!(config.rules, RuleSet::Official);
     }
 }
