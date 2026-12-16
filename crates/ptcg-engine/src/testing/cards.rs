@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
-    Ability, Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, Passive,
-    PokemonStats, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    Ability, Attack, CardCatalog, CardKind, Damage, DamageMark, Declared, DeclaredWhen, EnergyType,
+    Hp, Passive, PokemonStats, PrizeCount, Resistance, RetreatCost, Stage, Trigger, TriggerWhen,
+    Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
@@ -350,6 +351,27 @@ impl TestPokemon {
     pub fn ability(mut self, passives: impl IntoIterator<Item = Passive>) -> Self {
         self.abilities.push(Ability {
             passives: passives.into_iter().collect(),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// `when` の出来事に合わせて `effect` が働く特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn trigger(mut self, when: TriggerWhen, effect: Effect) -> Self {
+        self.abilities.push(Ability {
+            triggers: vec![Trigger { when, effect }],
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// `when` の行動のあとに宣言して `effect` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn declared(mut self, when: DeclaredWhen, effect: Effect) -> Self {
+        self.abilities.push(Ability {
+            declared: Some(Declared { when, effect }),
+            ..Ability::default()
         });
         self
     }

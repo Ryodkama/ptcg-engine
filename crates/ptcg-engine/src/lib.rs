@@ -20,16 +20,19 @@ mod stack;
 mod state;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod trigger;
 mod turn;
 mod victory;
 mod zones;
 
+pub use applied::Duration;
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
     Ability, Attack, CardCatalog, CardKind, ContinuousEffect, Damage, DamageCondition, DamageMark,
-    EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats, Position, PrizeCount,
-    Recipients, Resistance, RetreatCost, Stacking, Stage, Weakness, WeaknessModifier, Whose,
+    Declared, DeclaredWhen, EnergyType, FieldFilter, Hp, Passive, PokemonAction, PokemonStats,
+    Position, PrizeCount, Recipients, Resistance, RetreatCost, Stacking, Stage, Trigger,
+    TriggerPokemon, TriggerWhen, Weakness, WeaknessModifier, Whose,
 };
 pub use config::GameConfig;
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
@@ -43,10 +46,11 @@ pub use effect::{
     Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
-pub use ids::{AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
+pub use ids::{AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
 pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};
 pub use state::{GameState, InvariantViolation, ZoneError};
+pub use trigger::TriggerTiming;
 pub use turn::{OncePerTurn, TurnInfo};
 pub use zones::{DEFAULT_BENCH_CAPACITY, FieldPokemon, Location, MAX_BENCH, PlayerZones, Zone};

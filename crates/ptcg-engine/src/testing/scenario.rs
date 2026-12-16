@@ -14,6 +14,7 @@ use crate::knockout::KnockOutFrame;
 use crate::rng::CoinFace;
 use crate::stack::Frame;
 use crate::state::GameState;
+use crate::trigger::Triggers;
 use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::{FieldPokemon, Location, Zone};
 
@@ -113,8 +114,9 @@ impl Scenario {
         for (player, side) in PlayerId::ALL.into_iter().zip(&self.sides) {
             side.place(&mut state, player);
         }
-        // 盤面はルールを通さずに置いたので、置いたときの出来事は残さない。
+        // 盤面はルールを通さずに置いたので、置いたときの出来事は残さず、トリガーにも照合しない。
         state.take_events();
+        *state.triggers_mut() = Triggers::default();
         let first = if self.turn.get() % 2 == 1 {
             YOU
         } else {

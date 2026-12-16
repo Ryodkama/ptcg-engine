@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration};
-use crate::catalog::{ContinuousEffect, DamageCondition};
+use crate::catalog::{ContinuousEffect, DamageCondition, TriggerWhen};
 use crate::damage::{DamageSpec, WeaknessRule};
 use crate::effect::{Cond, Expr, Flips, PlayerSpec, Target, Var};
 use crate::event::Event;
@@ -415,27 +415,40 @@ fn modifiers_go_to_steps_by_who_has_them() {
 }
 
 #[test]
-fn only_ten_or_more_damage_counts_as_received() {
-    // 上級ガイド p.51：「ワザのダメージを受けた」は 10 以上のダメージを受けたとき。0 以下に
-    // なったポケモンは受けたことにならない。
-    let mut game = game_with(fire(), plain(100));
-    game.decision();
-    let attacker = game.active(YOU).card();
-    let defender = game.active(OPPONENT).card();
-    let benched = game.bench(OPPONENT, 0).id();
-    let reduction = ContinuousEffect::DamageTaken {
-        amount: -30,
-        when: DamageCondition::Always,
-    };
-    give(&mut game, defender, reduction);
-    let effect = Effect::seq([
-        Effect::Damage(DamageSpec::to_opponent_active(30)),
-        Effect::Damage(DamageSpec::new(opponent_bench(), Expr::Const(10))),
-    ]);
-    let state = game.state_mut();
-    let mut frame = EffectFrame::new(state, effect, Origin::Attack(attacker)).unwrap();
-    assert_eq!(frame.advance(state).unwrap(), Advance::Done);
-    assert_eq!(frame.damaged(), [benched]);
+fn on_damaged_effects_work_only_when_ten_or_more_damage_is_received() {
+    // 上級ガイド p.5、51〜52：「ワザのダメージを受けたとき」の効果は段階 6 で、10 以上のダメージを
+    // 受けたときだけ働く。手順 5 で 0 になったポケモンは受けたことにならない。
+    let strike_back = counters_on(opponent_active(), 1);
+    let target = plain(100).trigger(TriggerWhen::Damaged, strike_back);
+    for (reduction, counters) in [(0, 1), (-30, 0)] {
+        let mut game = game_with(fire().attack(&[], 30), target.clone());
+        let defender = game.active(OPPONENT).card();
+        let reduce = ContinuousEffect::DamageTaken {
+            amount: reduction,
+            when: DamageCondition::Always,
+        };
+        give(&mut game, defender, reduce);
+        attack_and_pass(&mut game, 0);
+        assert_eq!(
+            game.damage_counters(YOU),
+            DamageCounters(counters),
+            "{reduction}"
+        );
+    }
+}
+
+#[test]
+fn on_damaged_effects_work_before_the_knock_out_check() {
+    // 上級ガイド p.5、51〜52：残り HP がなくなっていても、「ダメージを受けたとき」の効果を行ってから
+    // きぜつする。
+    let strike_back = counters_on(opponent_active(), 2);
+    let target = plain(30).trigger(TriggerWhen::Damaged, strike_back);
+    let mut game = game_with(fire().attack(&[], 30), target);
+    game.use_attack(0);
+    let (player, kind) = game.waiting();
+    assert_eq!(player, YOU);
+    assert!(matches!(kind, DecisionKind::TakePrize { .. }), "{kind:?}");
+    assert_eq!(game.damage_counters(YOU), DamageCounters(2));
 }
 
 #[test]

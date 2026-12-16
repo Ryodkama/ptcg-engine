@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{Origin, Phase};
+use crate::applied::{AppliedKind, Origin, Phase};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::compute_derived;
@@ -15,6 +15,7 @@ use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
+use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::custom::{CustomCtx, CustomStage, CustomStep};
@@ -34,12 +35,10 @@ pub(crate) struct EffectFrame {
     pokemon: Option<PokemonId>,
     vars: Vars,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
-    /// 動かした、入れ替えた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
+    /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
-    /// ワザのダメージを受けた（10 以上のダメージを受けた）ポケモン。受けた順。
-    damaged: Vec<PokemonId>,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
 }
@@ -129,7 +128,6 @@ impl EffectFrame {
             vars: Vars::default(),
             performed: 0,
             attack_failed: false,
-            damaged: Vec::new(),
             tasks: vec![Task::Run(effect)],
         })
     }
@@ -150,16 +148,12 @@ impl EffectFrame {
         self.attack_failed
     }
 
-    /// ワザのダメージを受けたポケモン。受けた順。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "「ダメージを受けたとき」のトリガー（#82）ができるまでは、テストからだけ使う"
-        )
-    )]
-    pub(crate) fn damaged(&self) -> &[PokemonId] {
-        &self.damaged
+    /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
+    pub(crate) fn with_pokemon(self, pokemon: PokemonId) -> Self {
+        Self {
+            pokemon: Some(pokemon),
+            ..self
+        }
     }
 
     fn scope<'a>(&'a self, state: &'a GameState) -> Scope<'a> {
@@ -181,8 +175,10 @@ impl EffectFrame {
 
     /// 選択を待つまで、または終わるまで行う。選択を待つときは、自分をスタックにもどす。
     pub(crate) fn run(mut self, state: &mut GameState) -> Result<Progress, InternalError> {
-        if self.advance(state)? == Advance::Waiting {
-            state.push_frame(Frame::Effect(self));
+        match self.advance(state)? {
+            Advance::Waiting => state.push_frame(Frame::Effect(self)),
+            // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
+            Advance::Done => trigger::queue(state, TriggerTiming::OnAttachEnergy),
         }
         Ok(Progress::Running)
     }
@@ -493,6 +489,33 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::AttachEnergy { cards, to } => {
+                let Some(&pokemon) = self.target_cards(state, to).first() else {
+                    return Ok(());
+                };
+                if shielded.contains(&pokemon) {
+                    return Ok(());
+                }
+                for card in self.vars.cards(cards).to_vec() {
+                    if attach_energy(state, card, pokemon)? {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::Listen {
+                target,
+                trigger,
+                duration,
+            } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let kind = AppliedKind::Listener((*trigger).clone());
+                    state.apply_effect(card, kind, duration, self.origin)?;
+                    self.mark_performed();
+                }
+            }
             Effect::Damage(spec) => self.damage(state, &spec)?,
             Effect::FailAttack => {
                 self.attack_failed = true;
@@ -560,13 +583,17 @@ impl EffectFrame {
             .iter()
             .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, spec))
             .collect::<Result<Vec<_>, _>>()?;
+        // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
         for (target, result) in targets.into_iter().zip(results) {
             state.place_damage_counters(target, result.amount)?;
+            if let Some(pokemon) = state.pokemon_id(target) {
+                state.push_trigger_event(TriggerEvent::Damaged {
+                    pokemon,
+                    received: result.received,
+                });
+            }
             if result.received {
                 self.mark_performed();
-                if let Some(id) = state.pokemon_id(target) {
-                    self.damaged.push(id);
-                }
             }
         }
         Ok(())
@@ -887,6 +914,29 @@ fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
         }
         zones.holder_of_energy(card).map(|(_, holder)| holder)
     })
+}
+
+/// 山札、手札、トラッシュ、サイドにある基本エネルギー `card` を、持ち主の場の `pokemon` につける。
+/// つけられないときは何もせず `false` を返す。
+fn attach_energy(
+    state: &mut GameState,
+    card: CardIdx,
+    pokemon: CardIdx,
+) -> Result<bool, ZoneError> {
+    let energy = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
+    let (id, owner) = (energy.id(), energy.owner());
+    // カードはいつも持ち主の領域に置くので、相手のポケモンにはつけない。
+    let same_owner = state
+        .find_pokemon(pokemon)
+        .is_some_and(|location| location.player == owner);
+    if !state.catalog().is_basic_energy(id) || !same_owner {
+        return Ok(false);
+    }
+    let Some(Place::Pile(from)) = locate(state, card) else {
+        return Ok(false);
+    };
+    state.attach_energy(card, from, pokemon)?;
+    Ok(true)
 }
 
 /// カードのある場所。

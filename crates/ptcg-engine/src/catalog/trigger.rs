@@ -1,0 +1,61 @@
+//! 「〜したとき」「〜するたび」に働く効果と、宣言して使う「〜したとき、1 回使える」特性の定義
+//! （docs/design-effects.md 6 章）。
+//!
+//! 照合と順番は `trigger` が持つ。ここはカードの定義が持つ形だけを決める。
+
+use serde::{Deserialize, Serialize};
+
+use super::Whose;
+use crate::effect::Effect;
+
+/// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    /// 働く出来事。
+    pub when: TriggerWhen,
+    /// 働いたときに行う効果。「このポケモン」は、特性ならその特性を持つポケモン。
+    pub effect: Effect,
+}
+
+/// 効果が働く出来事。「自分」「相手」は、効果の持ち主（特性を持つポケモンの持ち主か、
+/// リスナーをかけた効果を使ったプレイヤー）から見る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TriggerWhen {
+    /// このポケモンがワザのダメージを受けたとき。10 以上のダメージを受けたときだけ（上級ガイド p.51）。
+    Damaged,
+    /// ポケモンにエネルギーをつけるたび。効果でつけたときも働き、つけた枚数ぶん働く（p.29、54）。
+    EnergyAttached(TriggerPokemon),
+    /// `Whose` の番の終わり（p.62）。
+    EndOfTurn(Whose),
+}
+
+/// 出来事が起きたポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TriggerPokemon {
+    /// このポケモン。
+    This,
+    /// `Whose` の場のポケモンのどれか。
+    Field(Whose),
+}
+
+/// 宣言して使う「〜したとき、1 回使える」特性（p.53〜54）。
+///
+/// トリガーではなく、その行動の直後に使うかを選ぶ行動。ほかの行動を選ぶと使えなくなる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declared {
+    /// 使えるようになる行動。
+    pub when: DeclaredWhen,
+    /// 使ったときに行う効果。
+    pub effect: Effect,
+}
+
+/// 宣言して使う特性を使えるようになる、番の中の行動。どれも手札から行ったときだけ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeclaredWhen {
+    /// 手札から出して、このポケモンに進化させたとき。
+    Evolved,
+    /// 手札からベンチに出したとき。
+    PlayedToBench,
+    /// 手札からこのポケモンにエネルギーをつけたとき。
+    EnergyAttached,
+}

@@ -5,7 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::EnergyType;
+use crate::applied::Duration;
+use crate::catalog::{EnergyType, Trigger};
 use crate::damage::DamageSpec;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
@@ -153,6 +154,27 @@ pub enum Effect {
     /// 「このワザは失敗」。残りの効果を行わない。ワザ自身の条件による失敗なので、ワザを使ったことになり、
     /// ダメージを与える前なら、ダメージも与えない（上級ガイド p.39）。
     FailAttack,
+    /// `cards` の基本エネルギーを、並びの順に 1 枚ずつ、`to` の最初のポケモンにつける。
+    /// 山札、手札、トラッシュ、サイドにある、つける先のポケモンと持ち主が同じものだけをつけ、
+    /// ほかのカードは飛ばす。
+    /// 「エネルギーをつけるたび」の効果は、効果を解決し終えてから、つけた枚数ぶん働く（上級ガイド p.29、54）。
+    AttachEnergy {
+        /// つけるエネルギー。
+        cards: Var,
+        /// つける先。
+        to: Target,
+    },
+    /// `target` のポケモンそれぞれに、`duration` の間働くリスナー `trigger` をかける
+    /// （「次の相手の番、このポケモンがワザのダメージを受けたとき」など）。
+    /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
+    Listen {
+        /// かける先。リスナーの「このポケモン」になる。
+        target: Target,
+        /// 働く出来事と効果。効果の出どころは、この効果の出どころ。
+        trigger: Box<Trigger>,
+        /// 働く期間。
+        duration: Duration,
+    },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
 }
@@ -410,9 +432,10 @@ impl Effect {
             Effect::Draw { player, .. } | Effect::ShuffleDeck { player } => {
                 Recipient::Player(*player)
             }
-            Effect::PlaceDamageCounters { target, .. } | Effect::Heal { target, .. } => {
-                Recipient::Pokemon(*target)
-            }
+            Effect::PlaceDamageCounters { target, .. }
+            | Effect::Heal { target, .. }
+            | Effect::AttachEnergy { to: target, .. }
+            | Effect::Listen { target, .. } => Recipient::Pokemon(*target),
             Effect::Damage(spec) => Recipient::Pokemon(spec.target),
             Effect::Switch {
                 player,

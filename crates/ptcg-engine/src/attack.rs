@@ -2,8 +2,7 @@
 //!
 //! 宣言できるワザの一覧と、宣言したあとの手順を処理のスタックの段階（[`AttackStage`]）として持つ。
 //! ワザの定義（[`AttackDef`]）は、ダメージと効果を分けて持ち、どちらも 1 つの効果を解決する
-//! フレームで、変数を引き継ぎながら行う。こんらん（段階 2b）は #81、「ダメージを受けたとき」
-//! （段階 6）は #82 で中身を足す。
+//! フレームで、変数を引き継ぎながら行う。こんらん（段階 2b）は #81 で中身を足す。
 
 use std::borrow::Cow;
 
@@ -21,6 +20,7 @@ use crate::knockout;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
+use crate::trigger::{self, TriggerTiming};
 use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::FieldPokemon;
 
@@ -280,11 +280,18 @@ impl AttackFrame {
                     } else {
                         self.enter_next_part(state)?;
                     }
+                    // 部分の効果でつけたエネルギーの「エネルギーをつけるたび」は、次の部分の前に行う
+                    // （上級ガイド p.54）。
+                    state.push_frame(Frame::Attack(self));
+                    trigger::queue(state, TriggerTiming::OnAttachEnergy);
+                    return Ok(Progress::Running);
                 }
                 AttackStage::OnDamaged => {
-                    // 「ワザのダメージを受けたとき」の効果（#82）は、`resolver.damaged()` のポケモンについて
-                    // ここで積む。
+                    // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
                     self.stage = AttackStage::KnockOut;
+                    state.push_frame(Frame::Attack(self));
+                    trigger::queue(state, TriggerTiming::OnDamaged);
+                    return Ok(Progress::Running);
                 }
                 AttackStage::KnockOut => {
                     if self.ctx.used {
