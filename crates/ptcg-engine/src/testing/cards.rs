@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::catalog::{
-    Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, PokemonStats, PrizeCount,
-    Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    Ability, Attack, CardCatalog, CardKind, Damage, DamageMark, EnergyType, Hp, Passive,
+    PokemonStats, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
 };
 use crate::effect::{CustomFn, CustomId, Effect};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
@@ -23,6 +23,8 @@ pub struct TestCatalog {
 enum TestCard {
     Pokemon(TestPokemon),
     Energy(EnergyType),
+    /// どうぐかスタジアム。場にあるかぎり働く効果だけを持つ。
+    Trainer(Vec<Passive>),
 }
 
 impl TestCatalog {
@@ -66,6 +68,19 @@ impl TestCatalog {
         self
     }
 
+    /// `id` に、場にあるかぎり `passives` が働くどうぐかスタジアムを登録する。
+    ///
+    /// カードの種類（[`CardKind`]）はトレーナーズを使う Issue（#84）で足すので、まだ山札や場には置けない。
+    /// 継続効果の出どころとして、派生値のテストだけが使う。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_trainer(self, id: CardId, passives: impl IntoIterator<Item = Passive>) -> Self {
+        self.register(id, TestCard::Trainer(passives.into_iter().collect()))
+    }
+
     fn register(mut self, id: CardId, card: TestCard) -> Self {
         assert!(
             self.cards.insert(id, card).is_none(),
@@ -83,7 +98,7 @@ impl TestCatalog {
     fn pokemon_def(&self, id: CardId) -> Option<&TestPokemon> {
         match self.cards.get(&id)? {
             TestCard::Pokemon(pokemon) => Some(pokemon),
-            TestCard::Energy(_) => None,
+            TestCard::Energy(_) | TestCard::Trainer(_) => None,
         }
     }
 }
@@ -96,6 +111,7 @@ impl CardCatalog for TestCatalog {
                 retreat: pokemon.retreat,
             },
             &TestCard::Energy(energy_type) => CardKind::BasicEnergy { energy_type },
+            TestCard::Trainer(_) => return None,
         })
     }
 
@@ -120,6 +136,18 @@ impl CardCatalog for TestCatalog {
             attacks: &pokemon.attacks,
             prizes: pokemon.prizes,
         })
+    }
+
+    fn abilities(&self, id: CardId) -> &[Ability] {
+        self.pokemon_def(id)
+            .map_or(&[], |pokemon| pokemon.abilities.as_slice())
+    }
+
+    fn trainer_passives(&self, id: CardId) -> &[Passive] {
+        match self.cards.get(&id) {
+            Some(TestCard::Trainer(passives)) => passives,
+            Some(TestCard::Pokemon(_) | TestCard::Energy(_)) | None => &[],
+        }
     }
 
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
@@ -155,6 +183,7 @@ pub struct TestPokemon {
     attacks: Vec<Attack>,
     /// ワザごとの効果。並びは `attacks` と同じ。
     effects: Vec<Option<Effect>>,
+    abilities: Vec<Ability>,
     prizes: PrizeCount,
 }
 
@@ -174,6 +203,7 @@ impl TestPokemon {
             retreat: RetreatCost(1),
             attacks: Vec::new(),
             effects: Vec::new(),
+            abilities: Vec::new(),
             prizes: PrizeCount(1),
         }
     }
@@ -270,6 +300,15 @@ impl TestPokemon {
     pub fn effect(mut self, effect: Effect) -> Self {
         let last = self.effects.last_mut().expect("効果を持たせるワザが無い");
         *last = Some(effect);
+        self
+    }
+
+    /// 場にいるかぎり `passives` が働く特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn ability(mut self, passives: impl IntoIterator<Item = Passive>) -> Self {
+        self.abilities.push(Ability {
+            passives: passives.into_iter().collect(),
+        });
         self
     }
 

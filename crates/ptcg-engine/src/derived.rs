@@ -1,0 +1,636 @@
+//! 派生値（docs/design.md 5 章、docs/design-effects.md 8 章）。
+//!
+//! 最大 HP、弱点、抵抗力、にげるためのエネルギー、ワザに必要なエネルギー、できること・
+//! できないこと、ダメージの修正を、継続効果を反映して求める。状態は書き換えない。
+//!
+//! 層の順に求め、どの層も前の層の結果だけを使う。同じ層の中は合計と論理和だけなので、
+//! 効果を適用する順番を決める必要がない（8.2）。
+
+mod energy;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::applied::{AppliedKind, Origin, Phase};
+use crate::catalog::{
+    CardKind, ContinuousEffect, DamageCondition, EnergyType, FieldFilter, Hp, Passive,
+    PokemonAction, Position, Recipients, Resistance, RetreatCost, Stacking, Weakness, Whose,
+};
+use crate::ids::{CardId, CardIdx, DefId, PlayerId};
+use crate::state::GameState;
+use crate::zones::Zone;
+
+pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits, Provides};
+
+/// 継続効果の出どころ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// 場のポケモン `pokemon`（いちばん上のカード）の特性。
+    Ability { pokemon: CardIdx },
+    /// 場のポケモン `pokemon` に付いているどうぐ。
+    Tool { pokemon: CardIdx },
+    /// 場のスタジアム。
+    Stadium,
+    /// ポケモンが受けている効果（`AppliedEffects`）。
+    Applied(Origin),
+}
+
+/// どうぐとスタジアム。状態の置き場はトレーナーズを使う Issue（#84）で作るので、
+/// それまでは [`compute_with`] に渡して使う。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "どうぐとスタジアムの置き場（#84）ができるまでは、テストからだけ作る"
+    )
+)]
+pub(crate) enum InPlayTrainer {
+    /// 場のポケモン `pokemon` に付いている、`card` のどうぐ。
+    Tool { pokemon: CardIdx, card: CardId },
+    /// `owner` が出した、`card` のスタジアム。
+    Stadium { owner: PlayerId, card: CardId },
+}
+
+/// ワザのダメージの修正 1 つ（docs/design-effects.md 3.2）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DamageModifier {
+    /// 効果を受けているポケモン（いちばん上のカード）。
+    pub(crate) holder: CardIdx,
+    /// ダメージ計算のどの手順で使うか。
+    pub(crate) step: ModifierStep,
+    /// 増減する量。
+    pub(crate) amount: i32,
+    /// 働く条件。
+    pub(crate) when: DamageCondition,
+    /// 出どころ。
+    pub(crate) source: Source,
+}
+
+/// ダメージの修正を使う手順。加算か減算かではなく、どちらのポケモンが受けている効果かで決まる（p.19〜20）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModifierStep {
+    /// 手順 2。ダメージを与えるポケモンが受けている効果。
+    Attacker,
+    /// 手順 5。ダメージを受けるポケモンが受けている効果。
+    Defender,
+}
+
+/// ワザに必要なエネルギーの決まり方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CostBasis {
+    /// カードの表記どおり。増減の効果を受ける。
+    Printed,
+    /// 効果文の条件で決まる（「●●なら、▲▲エネルギー■■個で使える」）。増減の効果を受けない（p.68）。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "ワザの効果文（#80）ができるまでは、テストからだけ使う"
+        )
+    )]
+    Conditional,
+}
+
+/// 場のポケモン 1 匹の派生値。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PokemonDerived {
+    abilities_active: bool,
+    tools_negated: bool,
+    types: Vec<EnergyType>,
+    max_hp: Option<Hp>,
+    weakness: Option<Weakness>,
+    resistance: Option<Resistance>,
+    retreat_cost: Option<RetreatCost>,
+    attack_cost_change: i32,
+    no_attack_cost: bool,
+    cannot: BTreeSet<PokemonAction>,
+    can: BTreeSet<PokemonAction>,
+    energy: EnergyUnits,
+}
+
+impl PokemonDerived {
+    /// 特性を持ち、それがなくなっていないか。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "特性を使う Issue（#82、#84）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn abilities_active(&self) -> bool {
+        self.abilities_active
+    }
+
+    /// 付いているどうぐの効果がなくなっているか。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "どうぐの置き場（#84）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn tools_negated(&self) -> bool {
+        self.tools_negated
+    }
+
+    /// タイプ。カードのタイプが先。ワザとダメージ計算の定義が無ければ空。
+    pub(crate) fn types(&self) -> &[EnergyType] {
+        &self.types
+    }
+
+    /// 最大 HP。ワザとダメージ計算の定義が無ければ `None`。
+    pub(crate) fn max_hp(&self) -> Option<Hp> {
+        self.max_hp
+    }
+
+    /// 弱点。
+    pub(crate) fn weakness(&self) -> Option<Weakness> {
+        self.weakness
+    }
+
+    /// 抵抗力。
+    pub(crate) fn resistance(&self) -> Option<Resistance> {
+        self.resistance
+    }
+
+    /// にげるためのエネルギーの数。ポケモンでなければ `None`。
+    pub(crate) fn retreat_cost(&self) -> Option<RetreatCost> {
+        self.retreat_cost
+    }
+
+    /// 必要なエネルギーが `cost` のワザを使うのに要るエネルギー。
+    /// 「なくなる」は増減より優先する（p.45〜47）。
+    pub(crate) fn attack_cost(&self, cost: &[EnergyType], basis: CostBasis) -> Cost {
+        if self.no_attack_cost {
+            return Cost::default();
+        }
+        let mut cost = Cost::printed(cost);
+        match basis {
+            CostBasis::Printed => {
+                let colorless = i32::from(cost.colorless).saturating_add(self.attack_cost_change);
+                cost.colorless = u8::try_from(colorless.max(0)).unwrap_or(u8::MAX);
+            }
+            CostBasis::Conditional => {}
+        }
+        cost
+    }
+
+    /// `action` をできるか。`by_rule` はルール（特殊状態など）でできるか。
+    /// 「できない」効果が 1 つでもあればできない（p.17）。「できる」効果は、ルールでできないときに働く。
+    pub(crate) fn may(&self, action: PokemonAction, by_rule: bool) -> bool {
+        !self.cannot.contains(&action) && (by_rule || self.can.contains(&action))
+    }
+
+    /// 付いているエネルギー。
+    pub(crate) fn energy(&self) -> &EnergyUnits {
+        &self.energy
+    }
+}
+
+/// 派生値。[`compute_derived`] で求める。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Derived {
+    pokemon: BTreeMap<CardIdx, PokemonDerived>,
+    damage_modifiers: Vec<DamageModifier>,
+}
+
+impl Derived {
+    /// 場のポケモン `pokemon`（いちばん上のカード）の派生値。場にいなければ `None`。
+    pub(crate) fn pokemon(&self, pokemon: CardIdx) -> Option<&PokemonDerived> {
+        self.pokemon.get(&pokemon)
+    }
+
+    /// ダメージの修正の一覧。並びに意味は無く、同じ手順の修正は合計する（p.19〜20）。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "ダメージ計算の手順 2 と 5（#80）ができるまでは、テストからだけ使う"
+        )
+    )]
+    pub(crate) fn damage_modifiers(&self) -> &[DamageModifier] {
+        &self.damage_modifiers
+    }
+}
+
+/// 今の盤面の派生値。`phase` は、受けている効果のうち働くものを決める。
+pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
+    compute_with(state, phase, &[])
+}
+
+/// 場のどうぐとスタジアム `trainers` も出どころにして、派生値を求める。
+pub(crate) fn compute_with(state: &GameState, phase: Phase, trainers: &[InPlayTrainer]) -> Derived {
+    let field = field_pokemon(state);
+    let entries = entries(state, phase, &field, trainers);
+    let negation = Negation::resolve(&field, &entries);
+    let mut acc: BTreeMap<CardIdx, Accumulated> = BTreeMap::new();
+    let mut damage_modifiers = Vec::new();
+    let mut applied_once = BTreeSet::new();
+    for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
+        for recipient in recipients(entry, &field, |card| negation.ability_active(card)) {
+            // 「この特性の効果は重ならない」は、受けるポケモンごとに 1 つぶんだけ（p.58）。
+            if let Some(key) = entry.once
+                && !applied_once.insert((key, recipient))
+            {
+                continue;
+            }
+            let acc = acc.entry(recipient).or_default();
+            if let Some(modifier) = acc.add(entry, recipient) {
+                damage_modifiers.push(modifier);
+            }
+        }
+    }
+    let pokemon = field
+        .iter()
+        .map(|on_field| {
+            let acc = acc.remove(&on_field.card).unwrap_or_default();
+            let derived = acc.finish(state, on_field, &negation);
+            (on_field.card, derived)
+        })
+        .collect();
+    Derived {
+        pokemon,
+        damage_modifiers,
+    }
+}
+
+/// 場のポケモン 1 匹。
+#[derive(Debug, Clone, Copy)]
+struct OnField<'a> {
+    player: PlayerId,
+    card: CardIdx,
+    id: CardId,
+    zone: Zone,
+    has_ability: bool,
+    energies: &'a [CardIdx],
+}
+
+fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
+    let mut field = Vec::new();
+    for player in PlayerId::ALL {
+        let zones = state.zones(player);
+        let active = zones.active().map(|pokemon| (Zone::Active, pokemon));
+        let bench = zones.bench().iter().map(|pokemon| (Zone::Bench, pokemon));
+        for (zone, pokemon) in active.into_iter().chain(bench) {
+            let Some(instance) = state.card(pokemon.card()) else {
+                continue;
+            };
+            field.push(OnField {
+                player,
+                card: pokemon.card(),
+                id: instance.id(),
+                zone,
+                has_ability: !state.catalog().abilities(instance.id()).is_empty(),
+                energies: pokemon.energies(),
+            });
+        }
+    }
+    field
+}
+
+/// 「この特性の効果は重ならない」を見分ける鍵。同じカードの、何番目の特性の何番目の効果か。
+type OnceKey = (DefId, usize, usize);
+
+/// 働くかもしれない継続効果 1 つ。
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    source: Source,
+    owner: PlayerId,
+    /// 特性を持つか、どうぐが付いているポケモン。
+    anchor: Option<CardIdx>,
+    recipients: Recipients,
+    effect: ContinuousEffect,
+    once: Option<OnceKey>,
+}
+
+fn entries(
+    state: &GameState,
+    phase: Phase,
+    field: &[OnField<'_>],
+    trainers: &[InPlayTrainer],
+) -> Vec<Entry> {
+    let catalog = state.catalog();
+    let mut entries = Vec::new();
+    let mut push_passives = |source, owner, anchor, id: CardId, abilities: &[&[Passive]]| {
+        for (i, passives) in abilities.iter().enumerate() {
+            for (j, passive) in passives.iter().enumerate() {
+                let once = match passive.stacking {
+                    Stacking::Stacks => None,
+                    Stacking::Once => catalog.def_id(id).map(|def| (def, i, j)),
+                };
+                entries.push(Entry {
+                    source,
+                    owner,
+                    anchor,
+                    recipients: passive.recipients,
+                    effect: passive.effect,
+                    once,
+                });
+            }
+        }
+    };
+    for pokemon in field {
+        let abilities: Vec<&[Passive]> = catalog
+            .abilities(pokemon.id)
+            .iter()
+            .map(|ability| ability.passives.as_slice())
+            .collect();
+        let source = Source::Ability {
+            pokemon: pokemon.card,
+        };
+        push_passives(
+            source,
+            pokemon.player,
+            Some(pokemon.card),
+            pokemon.id,
+            &abilities,
+        );
+    }
+    for &trainer in trainers {
+        let (source, owner, anchor, id) = match trainer {
+            InPlayTrainer::Tool { pokemon, card } => {
+                let Some(on_field) = field.iter().find(|p| p.card == pokemon) else {
+                    continue;
+                };
+                (
+                    Source::Tool { pokemon },
+                    on_field.player,
+                    Some(pokemon),
+                    card,
+                )
+            }
+            InPlayTrainer::Stadium { owner, card } => (Source::Stadium, owner, None, card),
+        };
+        push_passives(source, owner, anchor, id, &[catalog.trainer_passives(id)]);
+    }
+    // 受けている効果は、受けているポケモンだけに働き、いつも重なる。
+    for pokemon in field {
+        for (kind, origin) in state.effects_on(pokemon.card, phase) {
+            let effect = match kind {
+                AppliedKind::Continuous(effect) => *effect,
+                #[cfg(test)]
+                AppliedKind::Test(_) => continue,
+            };
+            entries.push(Entry {
+                source: Source::Applied(origin),
+                owner: pokemon.player,
+                anchor: Some(pokemon.card),
+                recipients: Recipients::This,
+                effect,
+                once: None,
+            });
+        }
+    }
+    entries
+}
+
+/// `entry` を受けるポケモン。`ability_active` は「特性を持つポケモン」の判定に使う。
+fn recipients(
+    entry: &Entry,
+    field: &[OnField<'_>],
+    ability_active: impl Fn(CardIdx) -> bool,
+) -> Vec<CardIdx> {
+    match entry.recipients {
+        Recipients::This => entry.anchor.into_iter().collect(),
+        Recipients::Field(filter) => field
+            .iter()
+            .filter(|pokemon| matches(filter, entry, pokemon, &ability_active))
+            .map(|pokemon| pokemon.card)
+            .collect(),
+    }
+}
+
+fn matches(
+    filter: FieldFilter,
+    entry: &Entry,
+    pokemon: &OnField<'_>,
+    ability_active: &impl Fn(CardIdx) -> bool,
+) -> bool {
+    let whose = match filter.whose {
+        Whose::Own => pokemon.player == entry.owner,
+        Whose::Opponent => pokemon.player != entry.owner,
+        Whose::Both => true,
+    };
+    let position = match filter.position {
+        Position::Any => true,
+        Position::Active => pokemon.zone == Zone::Active,
+        Position::Bench => pokemon.zone == Zone::Bench,
+    };
+    whose
+        && position
+        && (!filter.with_ability || ability_active(pokemon.card))
+        && !(filter.exclude_this && entry.anchor == Some(pokemon.card))
+}
+
+/// 層 1：有効な特性とどうぐ（docs/design-effects.md 8.3）。
+#[derive(Debug, Default)]
+struct Negation {
+    /// 特性がなくなっているポケモン。
+    abilities: BTreeSet<CardIdx>,
+    /// どうぐの効果がなくなっているポケモン。
+    tools: BTreeSet<CardIdx>,
+    /// 特性を持つポケモン。
+    has_ability: BTreeSet<CardIdx>,
+}
+
+impl Negation {
+    /// 次の順に決める。どの段も、その段の効果を同時に適用する。
+    ///
+    /// 1. スタジアムと受けている効果による、どうぐの無効化。
+    /// 2. スタジアム、受けている効果、1 で残ったどうぐによる、特性の無効化。
+    /// 3. 2 で残った特性による、特性の無効化。互いになくしあう特性は、両方ともなくなる。
+    /// 4. 3 で残った特性と、1 で残ったどうぐによる、どうぐの無効化。
+    ///
+    /// ガイドに記述なし：4 でなくなったどうぐが 2 でなくした特性は、なくなったまま。
+    fn resolve(field: &[OnField<'_>], entries: &[Entry]) -> Self {
+        let has_ability: BTreeSet<CardIdx> = field
+            .iter()
+            .filter(|pokemon| pokemon.has_ability)
+            .map(|pokemon| pokemon.card)
+            .collect();
+        let printed = |card: CardIdx| has_ability.contains(&card);
+        let targets = |effect: ContinuousEffect,
+                       from: &dyn Fn(&Entry) -> bool,
+                       ability_active: &dyn Fn(CardIdx) -> bool| {
+            entries
+                .iter()
+                .filter(|entry| entry.effect == effect && from(entry))
+                .flat_map(|entry| recipients(entry, field, ability_active))
+                .collect::<BTreeSet<CardIdx>>()
+        };
+        let not_from_card =
+            |entry: &Entry| matches!(entry.source, Source::Stadium | Source::Applied(_));
+        // 1.
+        let mut tools = targets(ContinuousEffect::NegateTools, &not_from_card, &printed);
+        // 2.
+        let tool_active = |entry: &Entry| match entry.source {
+            Source::Tool { pokemon } => !tools.contains(&pokemon),
+            Source::Stadium | Source::Applied(_) => true,
+            Source::Ability { .. } => false,
+        };
+        let first = targets(ContinuousEffect::NegateAbilities, &tool_active, &printed);
+        // 3.
+        let survived = |card: CardIdx| printed(card) && !first.contains(&card);
+        let by_ability = |entry: &Entry| match entry.source {
+            Source::Ability { pokemon } => survived(pokemon),
+            Source::Tool { .. } | Source::Stadium | Source::Applied(_) => false,
+        };
+        let second = targets(ContinuousEffect::NegateAbilities, &by_ability, &survived);
+        let abilities: BTreeSet<CardIdx> = first.union(&second).copied().collect();
+        // 4.
+        let active = |card: CardIdx| printed(card) && !abilities.contains(&card);
+        let from_cards = |entry: &Entry| match entry.source {
+            Source::Ability { pokemon } => active(pokemon),
+            Source::Tool { pokemon } => !tools.contains(&pokemon),
+            Source::Stadium | Source::Applied(_) => false,
+        };
+        let later = targets(ContinuousEffect::NegateTools, &from_cards, &active);
+        tools.extend(later);
+        Self {
+            abilities,
+            tools,
+            has_ability,
+        }
+    }
+
+    fn ability_active(&self, card: CardIdx) -> bool {
+        self.has_ability.contains(&card) && !self.abilities.contains(&card)
+    }
+
+    fn is_active(&self, entry: &Entry) -> bool {
+        match entry.source {
+            Source::Ability { pokemon } => self.ability_active(pokemon),
+            Source::Tool { pokemon } => !self.tools.contains(&pokemon),
+            Source::Stadium | Source::Applied(_) => true,
+        }
+    }
+}
+
+/// 層 2〜5 の効果を、受けるポケモンごとに合計したもの。
+#[derive(Debug, Default)]
+struct Accumulated {
+    added_types: Vec<EnergyType>,
+    max_hp: i32,
+    no_weakness: bool,
+    no_resistance: bool,
+    attack_cost: i32,
+    no_attack_cost: bool,
+    retreat_cost: i32,
+    no_retreat_cost: bool,
+    cannot: BTreeSet<PokemonAction>,
+    can: BTreeSet<PokemonAction>,
+}
+
+impl Accumulated {
+    /// `entry` を足す。ダメージの修正なら、一覧に入れるものを返す。
+    fn add(&mut self, entry: &Entry, holder: CardIdx) -> Option<DamageModifier> {
+        let modifier = |step, amount: i16, when| DamageModifier {
+            holder,
+            step,
+            amount: i32::from(amount),
+            when,
+            source: entry.source,
+        };
+        match entry.effect {
+            // 層 1 は `Negation` で済ませた。
+            ContinuousEffect::NegateAbilities | ContinuousEffect::NegateTools => {}
+            ContinuousEffect::AddType(energy_type) => {
+                if !self.added_types.contains(&energy_type) {
+                    self.added_types.push(energy_type);
+                }
+            }
+            ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
+            ContinuousEffect::NoWeakness => self.no_weakness = true,
+            ContinuousEffect::NoResistance => self.no_resistance = true,
+            ContinuousEffect::AttackCost(n) => {
+                self.attack_cost = self.attack_cost.saturating_add(i32::from(n));
+            }
+            ContinuousEffect::NoAttackCost => self.no_attack_cost = true,
+            ContinuousEffect::RetreatCost(n) => {
+                self.retreat_cost = self.retreat_cost.saturating_add(i32::from(n));
+            }
+            ContinuousEffect::NoRetreatCost => self.no_retreat_cost = true,
+            ContinuousEffect::Cannot(action) => {
+                self.cannot.insert(action);
+            }
+            ContinuousEffect::Can(action) => {
+                self.can.insert(action);
+            }
+            ContinuousEffect::DamageDealt { amount, when } => {
+                return Some(modifier(ModifierStep::Attacker, amount, when));
+            }
+            ContinuousEffect::DamageTaken { amount, when } => {
+                return Some(modifier(ModifierStep::Defender, amount, when));
+            }
+        }
+        None
+    }
+
+    fn finish(
+        self,
+        state: &GameState,
+        pokemon: &OnField<'_>,
+        negation: &Negation,
+    ) -> PokemonDerived {
+        let catalog = state.catalog();
+        let stats = catalog.pokemon(pokemon.id);
+        let mut types: Vec<EnergyType> = stats.iter().map(|s| s.pokemon_type).collect();
+        for added in self.added_types {
+            if !types.contains(&added) {
+                types.push(added);
+            }
+        }
+        // 「多くなる」「少なくなる」は合計し、「なくなる」は優先する（p.45〜47）。
+        let max_hp = stats.map(|s| {
+            let hp = i32::from(s.hp.0).saturating_add(self.max_hp);
+            Hp(u16::try_from(hp.max(0)).unwrap_or(u16::MAX))
+        });
+        let weakness = stats.and_then(|s| s.weakness).filter(|_| !self.no_weakness);
+        let resistance = stats
+            .and_then(|s| s.resistance)
+            .filter(|_| !self.no_resistance);
+        let retreat_cost = catalog.retreat_cost(pokemon.id).map(|printed| {
+            if self.no_retreat_cost {
+                return RetreatCost(0);
+            }
+            let cost = i32::from(printed.0).saturating_add(self.retreat_cost);
+            RetreatCost(u8::try_from(cost.max(0)).unwrap_or(u8::MAX))
+        });
+        PokemonDerived {
+            abilities_active: negation.ability_active(pokemon.card),
+            tools_negated: negation.tools.contains(&pokemon.card),
+            types,
+            max_hp,
+            weakness,
+            resistance,
+            retreat_cost,
+            attack_cost_change: self.attack_cost,
+            no_attack_cost: self.no_attack_cost,
+            cannot: self.cannot,
+            can: self.can,
+            energy: attached_energy(state, pokemon),
+        }
+    }
+}
+
+/// 付いているエネルギー。基本エネルギーは、そのタイプの 1 個ぶん。
+fn attached_energy(state: &GameState, pokemon: &OnField<'_>) -> EnergyUnits {
+    pokemon
+        .energies
+        .iter()
+        .filter_map(|&card| {
+            let kind = state.catalog().kind(state.card(card)?.id())?;
+            match kind {
+                CardKind::BasicEnergy { energy_type } => Some(EnergyUnit {
+                    card,
+                    provides: Provides::Type(energy_type),
+                    count: 1,
+                }),
+                CardKind::Pokemon { .. } => None,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

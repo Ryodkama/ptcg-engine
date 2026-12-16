@@ -8,6 +8,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::ContinuousEffect;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
@@ -131,13 +132,13 @@ impl Origin {
 }
 
 /// 受けている効果の中身。効果を作る Issue（#78〜#84）で場合を足す。
-///
-/// 今は試験用の場合だけで、テストでないビルドでは値を作れない。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum AppliedKind {
     /// 試験用。数は効果を見分けるためだけに使う。
     #[cfg(test)]
     Test(u8),
+    /// 期間のあいだ働く継続効果。派生値（`derived`）に反映する。
+    Continuous(ContinuousEffect),
 }
 
 /// 場のポケモン 1 匹が受けている効果 1 つ。
@@ -220,13 +221,6 @@ impl GameState {
 
     /// 場のポケモン `pokemon`（いちばん上のカード）が、今の番の `phase` に受けて働いている効果。
     /// 受けた順。場にいないときと、番の進行の間でないときは空。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "効果を使う Issue（#78 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn effects_on(
         &self,
         pokemon: CardIdx,

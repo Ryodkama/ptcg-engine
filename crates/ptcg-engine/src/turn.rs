@@ -16,6 +16,7 @@ use crate::decision::{
 };
 use crate::event::Event;
 use crate::ids::PlayerId;
+use crate::knockout;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::victory::conclude;
@@ -189,6 +190,13 @@ impl TurnFrame {
         let turn = state.turn().ok_or(InternalError::NotInTurn)?;
         match self {
             TurnFrame::Draw => {
+                // 準備で裏向きに置いたポケモンは、公開してから継続効果が働くので、
+                // 最初の番の山札を引く前に残り HP を確かめ、きぜつの処理を終えてからもう一度ここに来る。
+                if knockout::any_knocked_out(state)? {
+                    state.push_frame(Frame::Turn(TurnFrame::Draw));
+                    knockout::check(state)?;
+                    return Ok(Progress::Running);
+                }
                 let player = turn.player();
                 // 山札切れは番の最初に引くときだけ判定する（上級ガイド p.13、docs/design-effects.md 7.3）。
                 let cannot_draw = state.zones(player).deck().is_empty().then_some(player);
@@ -216,6 +224,13 @@ impl TurnFrame {
                 // 期限が「この番」までの効果は、番の終わりで消え、ポケモンチェックでは働かない
                 // （上級ガイド p.51、62）。
                 state.effects_mut().end_turn(turn.number_nonzero());
+                // 最大 HP を増やす効果が切れて残り HP がなくなったら、次の番へ進む前にきぜつの処理をし、
+                // 終えてからもう一度ここに来る。ポケモンチェック（#81）ができたら、そちらで確かめる。
+                if knockout::any_knocked_out(state)? {
+                    state.push_frame(Frame::Turn(TurnFrame::End));
+                    knockout::check(state)?;
+                    return Ok(Progress::Running);
+                }
                 let next = turn.next().ok_or(InternalError::TurnOverflow)?;
                 state.emit(Event::TurnEnded {
                     player: turn.player(),

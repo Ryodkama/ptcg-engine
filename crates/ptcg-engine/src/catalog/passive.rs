@@ -1,0 +1,174 @@
+//! 場にあるかぎり働く効果（継続効果）の定義（docs/design-effects.md 8 章）。
+//!
+//! カードの定義が持つ形で、効果の木（#78）とカードの登録（#84 以降）がこの値を作る。
+//! 派生値の計算（`derived`）が、場にある出どころからこの値を集めて適用する。
+
+use serde::{Deserialize, Serialize};
+
+use super::EnergyType;
+
+/// ポケモンの特性 1 つ。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ability {
+    /// 特性を持つポケモンが場にいるかぎり働く効果。
+    pub passives: Vec<Passive>,
+}
+
+/// 出どころが場にあるかぎり働く効果 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Passive {
+    /// 効果を受けるポケモン。
+    pub recipients: Recipients,
+    /// 効果の中身。
+    pub effect: ContinuousEffect,
+    /// 同じ効果が重なるか。
+    pub stacking: Stacking,
+}
+
+impl Passive {
+    /// `recipients` が受ける、重なる効果。
+    #[must_use]
+    pub fn new(recipients: Recipients, effect: ContinuousEffect) -> Self {
+        Self {
+            recipients,
+            effect,
+            stacking: Stacking::Stacks,
+        }
+    }
+
+    /// 「この特性の効果は重ならない」にする。
+    #[must_use]
+    pub fn once(self) -> Self {
+        Self {
+            stacking: Stacking::Once,
+            ..self
+        }
+    }
+}
+
+/// 継続効果を受けるポケモン。「自分」「相手」は出どころの持ち主から見る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Recipients {
+    /// 特性を持つポケモンか、どうぐが付いているポケモン。スタジアムでは誰も受けない。
+    This,
+    /// 条件に合う場のポケモン。
+    Field(FieldFilter),
+}
+
+/// 場のポケモンの絞り込み。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldFilter {
+    /// どちらのプレイヤーのポケモンか。
+    pub whose: Whose,
+    /// バトル場かベンチか。
+    pub position: Position,
+    /// 「特性を持つポケモン」に限るか。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
+    pub with_ability: bool,
+    /// 出どころのポケモン自身を除くか。
+    pub exclude_this: bool,
+}
+
+impl FieldFilter {
+    /// `whose` の、`position` のポケモンすべて。
+    #[must_use]
+    pub fn new(whose: Whose, position: Position) -> Self {
+        Self {
+            whose,
+            position,
+            with_ability: false,
+            exclude_this: false,
+        }
+    }
+}
+
+/// どちらのプレイヤーのポケモンか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Whose {
+    /// 出どころの持ち主。
+    Own,
+    /// 出どころの持ち主の相手。
+    Opponent,
+    /// おたがい。
+    Both,
+}
+
+/// 場の位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Position {
+    /// バトル場とベンチ。
+    Any,
+    /// バトル場。
+    Active,
+    /// ベンチ。
+    Bench,
+}
+
+/// 同じ効果が重なるか（上級ガイド p.58）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stacking {
+    /// 出どころの数だけ重なる。
+    Stacks,
+    /// 「この特性の効果は重ならない」。同じカードの同じ効果は、場に何匹いても 1 つぶんだけ働く。
+    Once,
+}
+
+/// 継続効果の中身。層（docs/design-effects.md 8.2）ごとに並べる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContinuousEffect {
+    /// 層 1：特性がすべてなくなる。
+    NegateAbilities,
+    /// 層 1：付いているどうぐの効果がなくなる。
+    NegateTools,
+    /// 層 2：タイプに `EnergyType` を足す。
+    AddType(EnergyType),
+    /// 層 2：最大 HP を増減する。
+    MaxHp(i16),
+    /// 層 2：弱点がなくなる。
+    NoWeakness,
+    /// 層 2：抵抗力がなくなる。
+    NoResistance,
+    /// 層 3：ワザに必要な【無】エネルギーを増減する。
+    AttackCost(i8),
+    /// 層 3：ワザに必要なエネルギーがなくなる。
+    NoAttackCost,
+    /// 層 3：にげるためのエネルギーを増減する。
+    RetreatCost(i8),
+    /// 層 3：にげるためのエネルギーがなくなる。
+    NoRetreatCost,
+    /// 層 4：できなくなる。
+    Cannot(PokemonAction),
+    /// 層 4：ルールでできないときでもできる。「できない」効果には負ける（上級ガイド p.17）。
+    Can(PokemonAction),
+    /// 層 5：与えるワザのダメージを増減する（ダメージ計算の手順 2）。
+    DamageDealt {
+        /// 増減する量。
+        amount: i16,
+        /// 働く条件。
+        when: DamageCondition,
+    },
+    /// 層 5：受けるワザのダメージを増減する（ダメージ計算の手順 5）。
+    DamageTaken {
+        /// 増減する量。
+        amount: i16,
+        /// 働く条件。
+        when: DamageCondition,
+    },
+}
+
+/// 継続効果で、できる・できないが変わる行動。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PokemonAction {
+    /// ワザを使う。
+    Attack,
+    /// にげる。
+    Retreat,
+}
+
+/// ダメージの修正が働く条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DamageCondition {
+    /// いつも。
+    Always,
+    /// 相手のポケモンとの間のダメージだけ。自分のワザで自分のポケモンにダメージを与えるときは働かない（上級ガイド p.23）。
+    OpponentsPokemon,
+}

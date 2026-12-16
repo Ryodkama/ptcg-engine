@@ -17,10 +17,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use std::sync::Arc;
 
-use crate::applied::AppliedEffects;
+use crate::applied::{AppliedEffects, Phase};
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog};
 use crate::damage::DamageCounters;
+use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::history::{Happening, History};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
@@ -1192,6 +1193,10 @@ impl GameState {
                 len: self.cards.len(),
             });
         }
+        // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
+        // 効果の途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
+        let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
+            .then(|| compute_derived(self, Phase::Turn));
         // カードごとに、置かれている場所の数を数える。
         let mut counts = vec![0_u32; self.cards.len()];
         for player in PlayerId::ALL {
@@ -1247,8 +1252,10 @@ impl GameState {
                         });
                     }
                 }
-                // 効果の途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
-                if self.is_waiting() && !resolving_effect && self.is_knocked_out(pokemon) {
+                if derived
+                    .as_ref()
+                    .is_some_and(|derived| is_knocked_out(derived, pokemon))
+                {
                     violations.push(InvariantViolation::KnockedOutInPlay {
                         pokemon: pokemon.card(),
                     });
@@ -1431,18 +1438,15 @@ impl GameState {
             }
         }
     }
+}
 
-    /// 場のポケモンの残り HP がなくなっているか。定義にワザとダメージ計算の定義が無ければ
-    /// 判定できないので `false` を返し、きぜつの処理の打ち切りに任せる。
-    fn is_knocked_out(&self, pokemon: &FieldPokemon) -> bool {
-        // ダメカンが無ければ、最大 HP が 1 以上なのできぜつしていない。定義を引かずに済ませる。
-        if pokemon.damage_counters() == DamageCounters::default() {
-            return false;
-        }
-        self.card(pokemon.card())
-            .and_then(|instance| self.catalog.pokemon(instance.id()))
-            .is_some_and(|stats| pokemon.damage_counters().knocks_out(stats.hp))
-    }
+/// 場のポケモンの残り HP がなくなっているか。定義にワザとダメージ計算の定義が無ければ
+/// 判定できないので `false` を返し、きぜつの処理の打ち切りに任せる。
+fn is_knocked_out(derived: &Derived, pokemon: &FieldPokemon) -> bool {
+    derived
+        .pokemon(pokemon.card())
+        .and_then(PokemonDerived::max_hp)
+        .is_some_and(|hp| pokemon.damage_counters().knocks_out(hp))
 }
 
 /// `location` にあるカードを、必ず知っているプレイヤー（docs/design-decisions.md 7.1）。
