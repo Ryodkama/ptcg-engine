@@ -35,7 +35,7 @@ pub(crate) struct CoverageArgs {
     /// 使えるレギュレーション。
     #[arg(long, value_enum)]
     regulation: Option<RegulationArg>,
-    /// デッキのファイル。1 行に `<枚数> <カード ID>`。空の行と `#` で始まる行は読み飛ばす。
+    /// デッキのファイル。1 行に `<枚数> <カード ID>`。`#` から行の終わりまでは読み飛ばす。
     #[arg(long)]
     deck: Option<PathBuf>,
     /// 未対応の効果文を表示する件数。0 ならすべて。
@@ -198,9 +198,10 @@ impl PoolPattern {
 /// デッキのファイルのカード ID。枚数は範囲に関わらないので確かめるだけにする。
 fn parse_deck(text: &str) -> Result<BTreeSet<CardId>> {
     let mut ids = BTreeSet::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (number, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
             continue;
         }
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -282,7 +283,7 @@ fn write_coverage(
     }
     writeln!(out, "  使える  含む  種類        効果文")?;
     for missing in coverage.missing.iter().take(shown) {
-        let text = if missing.text.is_empty() {
+        let text = if missing.text.is_empty() && missing.kind == TextKind::Attack {
             "（効果文の無い「×」のワザ）".to_owned()
         } else {
             one_line(&missing.text)
@@ -480,7 +481,12 @@ fn write_effect(
             };
             ("効果".to_owned(), tree.filter(|_| has_tree(source)))
         }
-        (CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_), _) => {
+        (CardData::Pokemon(_), EffectSlot::Trainer)
+        | (
+            CardData::BasicEnergy(_),
+            EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
+        )
+        | (CardData::Trainer(_), EffectSlot::Attack(_) | EffectSlot::Ability(_)) => {
             bail!("カード ID {} に {slot} が無い", id.0)
         }
     };
@@ -604,7 +610,7 @@ mod tests {
 
     #[test]
     fn deck_file_lists_counts_and_ids() {
-        let ids = parse_deck("# コメント\n4 10\n\n  2   20  \n4 10\n").unwrap();
+        let ids = parse_deck("\u{feff}# コメント\n4 10\n\n  2   20  # 名前\n4 10\n").unwrap();
         assert_eq!(
             ids.into_iter().collect::<Vec<_>>(),
             [CardId(10), CardId(20)]

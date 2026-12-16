@@ -142,6 +142,13 @@ fn print_report(report: &Report) {
     for (count, cards) in &prizes {
         eprintln!("とられるサイド {count} 枚: {cards} 枚");
     }
+    // regulations.json には、同じカードの別の印刷が載っていないことがある
+    let no_regulation = report
+        .cards
+        .iter()
+        .filter(|c| c.regulations().is_empty())
+        .count();
+    eprintln!("どのレギュレーションにも無い: {no_regulation} 枚");
     for (reason, count) in &report.skipped {
         eprintln!("対象外: {reason} {count} 枚");
     }

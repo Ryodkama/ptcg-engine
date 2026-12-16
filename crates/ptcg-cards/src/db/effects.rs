@@ -103,6 +103,28 @@ impl EffectSource {
     }
 }
 
+impl CardData {
+    /// カードの中の位置の効果文。位置が無ければ `None`。
+    #[must_use]
+    pub fn effect_text(&self, slot: EffectSlot) -> Option<&str> {
+        match (self, slot) {
+            (CardData::Pokemon(p), EffectSlot::Attack(i)) => {
+                Some(&p.attacks.get(usize::from(i.0))?.text)
+            }
+            (CardData::Pokemon(p), EffectSlot::Ability(i)) => {
+                Some(&p.abilities.get(usize::from(i.0))?.text)
+            }
+            (CardData::Trainer(t), EffectSlot::Trainer) => Some(&t.text),
+            (CardData::Pokemon(_), EffectSlot::Trainer)
+            | (
+                CardData::BasicEnergy(_),
+                EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
+            )
+            | (CardData::Trainer(_), EffectSlot::Attack(_) | EffectSlot::Ability(_)) => None,
+        }
+    }
+}
+
 /// 登録から定義を作れなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectError {

@@ -10,8 +10,6 @@ use ptcg_engine::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::db::EffectSlot;
-
 /// ファイルの形の版。形を変えたら上げる。
 pub const FORMAT_VERSION: u32 = 4;
 
@@ -54,23 +52,6 @@ impl CardData {
             CardData::Pokemon(p) => &p.name,
             CardData::BasicEnergy(e) => &e.name,
             CardData::Trainer(t) => &t.name,
-        }
-    }
-
-    /// カードの中の位置の効果文。位置が無ければ `None`。
-    #[must_use]
-    pub fn effect_text(&self, slot: EffectSlot) -> Option<&str> {
-        match (self, slot) {
-            (CardData::Pokemon(p), EffectSlot::Attack(i)) => {
-                Some(&p.attacks.get(usize::from(i.0))?.text)
-            }
-            (CardData::Pokemon(p), EffectSlot::Ability(i)) => {
-                Some(&p.abilities.get(usize::from(i.0))?.text)
-            }
-            (CardData::Trainer(t), EffectSlot::Trainer) => Some(&t.text),
-            (CardData::Pokemon(_), EffectSlot::Trainer)
-            | (CardData::BasicEnergy(_), _)
-            | (CardData::Trainer(_), EffectSlot::Attack(_) | EffectSlot::Ability(_)) => None,
         }
     }
 
