@@ -108,6 +108,7 @@ fn prize_len(state: &GameState, player: PlayerId) -> usize {
 #[test]
 fn coin_decides_who_chooses_the_turn_order() {
     // 上級ガイド p.14 の 2.：じゃんけん（Rust 版ではコイン）に勝ったプレイヤーが選ぶ。
+    // docs/design.md 7 章「先攻・後攻」。
     let mut choosers = Vec::new();
     for n in 0..16 {
         let mut state = all_basic_game(n);
@@ -175,6 +176,7 @@ fn both_players_draw_seven_from_a_shuffled_deck() {
 #[test]
 fn setup_without_mulligan_follows_the_official_order() {
     // 上級ガイド p.14〜15 の 5.〜8.：バトル場 → ベンチ → サイド → オモテにする。
+    // docs/design.md 7 章「マリガンの手順」。
     let mut state = all_basic_game(0);
     let trace = play(&mut state, |_, d| simple(d));
     let chooser = trace[0].0;
@@ -335,6 +337,7 @@ fn bench_is_filled_one_at_a_time_up_to_the_free_slots() {
 fn one_players_mulligan_lets_the_opponent_draw_after_prizes() {
     // 上級ガイド p.15 の 5.a.〜d.、7.：自分だけ無いときは、相手が先にサイドを置くまで進める。
     // 相手は、引き直しの回数ぶんまで枚数を選んで引き、引いたたねポケモンをベンチに出せる。
+    // docs/design.md 7 章「マリガンの手順」：サイドはバトル場とベンチのあとに置く。
     let mut state = dealt(
         [copies(BASIC, 7), copies(ENERGY, 7)],
         [copies(BASIC, 13), copies(BASIC, 13)],

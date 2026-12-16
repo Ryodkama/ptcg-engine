@@ -168,6 +168,7 @@ fn assert_main(game: &mut Game) {
 
 /// 上級ガイド p.14、52、54、62（G45、R22）：順番を決める人は時期ごとに 1 人に決まっている。
 /// ダメージを受けたときとポケモンチェックは番のプレイヤーの相手、ほかは番のプレイヤー。
+/// docs/design.md 7 章「同時に起きたトリガーの順番を決める人」。
 #[test]
 fn the_orderer_is_fixed_for_each_timing() {
     for (number, current) in [(1, PlayerId::P0), (2, PlayerId::P1)] {

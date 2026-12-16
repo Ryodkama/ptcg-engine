@@ -179,7 +179,7 @@ fn an_attack_puts_damage_counters_and_ends_the_turn() {
 #[test]
 fn weakness_and_resistance_use_the_values_on_the_card() {
     // 上級ガイド p.6 の 3.〜4.：弱点は 30 × 2 = 60、抵抗力は 30 − 20 = 10。
-    // C++ 版は抵抗力を −30 に固定で、0 になる（design.md 7 章）。
+    // C++ 版は抵抗力を −30 に固定で、0 になる（design.md 7 章「抵抗力」）。
     for (defender, counters) in [(WEAK_TO_FIRE, 6), (RESISTS_FIRE, 1)] {
         let mut game = game(defender);
         game.use_attack(0);
