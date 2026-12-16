@@ -421,3 +421,32 @@ fn waiting_for_on_knock_out_effects_survives_save_and_restore() {
         DamageCounters(5)
     );
 }
+
+/// ワザの手順を通しても、きぜつするときの差し込み口が働く。残り HP 10 で残り、きぜつしない。
+#[test]
+fn survive_attack_works_through_the_attack_procedure() {
+    let mut game = game(
+        Side::new().active(ATTACKER),
+        Side::new().active(STURDY).bench(PLAIN),
+    );
+    attack(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+    assert!(game.ids(OPPONENT, Zone::Discard).is_empty());
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+/// ワザのダメージできぜつしたときは、「ワザのダメージを受けてきぜつしたとき」の効果が働く。
+#[test]
+fn attack_damage_knock_out_effects_work_through_the_attack_procedure() {
+    let mut game = game(
+        Side::new().active(ATTACKER),
+        Side::new()
+            .active(pokemon(TO_HAND).energies([ENERGY]))
+            .bench(ON_OWN_KO_BY_ATTACK),
+    );
+    attack(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+    assert_eq!(game.ids(OPPONENT, Zone::Hand), [TO_HAND]);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [ENERGY]);
+    take_prizes(&mut game, YOU, 1);
+}

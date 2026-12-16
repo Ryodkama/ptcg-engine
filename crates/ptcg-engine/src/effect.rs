@@ -5,7 +5,8 @@
 //! 複製・保存できる。カード固有の処理は [`Effect::Custom`] から `ptcg-cards` の関数を呼ぶ。
 //!
 //! ワザの手順、トリガー、トレーナーズと特性は、[`EffectFrame::new`] で作ったフレームを
-//! 積んで効果を解決する。ダメージ計算と防ぐ効果（#80）、特殊状態（#81）は持たない。
+//! 積んで効果を解決する。ワザの効果では、ワザの効果を受けないポケモンへの命令を行わない
+//! （docs/design-effects.md 4 章）。特殊状態（#81）は持たない。
 
 mod custom;
 mod eval;
@@ -13,7 +14,8 @@ mod frame;
 mod tree;
 
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
-pub(crate) use frame::EffectFrame;
+pub(crate) use eval::field_pokemon;
+pub(crate) use frame::{Advance, EffectFrame};
 pub use tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,

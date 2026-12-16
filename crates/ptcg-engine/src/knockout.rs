@@ -69,13 +69,6 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
 
 /// ワザの最後のきぜつの確認。`damaged` は、このワザのダメージを受けたポケモン。
 /// そのうちきぜつしたものは、ワザのダメージを受けてきぜつしたとする。
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ワザの手順（#80）がダメージを受けたポケモンを記録するまでは、テストからだけ使う"
-    )
-)]
 pub(crate) fn check_after_attack(
     state: &mut GameState,
     damaged: &[PokemonId],
@@ -224,13 +217,6 @@ fn trash(
 /// （docs/design-effects.md 5 章）。`derived` は、ダメカンをのせる前の派生値。
 ///
 /// 同じ効果が 2 つ以上働いても結果は同じなので、順番は決めない。
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ワザのダメージをのせる段（#80）から呼ぶまでは、テストからだけ使う"
-    )
-)]
 pub(crate) fn attack_damage_counters(
     state: &GameState,
     derived: &Derived,
