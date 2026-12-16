@@ -133,10 +133,47 @@ impl PlayFrame {
     /// 盤面と食い違っていないか。払った数がコストを超えていれば食い違い。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         match *self {
-            PlayFrame::PayCost { count, paid, .. } => paid <= count,
+            PlayFrame::PayCost {
+                source,
+                player,
+                filter,
+                count,
+                paid,
+            } => {
+                paid <= count
+                    && state.turn().is_some_and(|turn| turn.player() == player)
+                    && source_costs(state, player, source)
+                        .contains(&UseCost::DiscardFromHand { filter, count })
+            }
             PlayFrame::Discard { card } => state.card(card).is_some(),
         }
     }
+}
+
+/// `player` が使っている出どころ `source` のコスト。使っているグッズ・サポートならそのコスト、
+/// 場のポケモンなら起動の特性のコスト。
+fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<UseCost> {
+    let zones = state.zones(player);
+    let Some(id) = state.card(source).map(|card| card.id()) else {
+        return Vec::new();
+    };
+    if zones.playing().contains(&source) {
+        return state
+            .catalog()
+            .trainer_effect(id)
+            .and_then(|usage| usage.cost)
+            .into_iter()
+            .collect();
+    }
+    if zones.field().any(|pokemon| pokemon.card() == source) {
+        return state
+            .catalog()
+            .abilities(id)
+            .iter()
+            .filter_map(|ability| ability.activated.as_ref()?.usage.cost)
+            .collect();
+    }
+    Vec::new()
 }
 
 /// 使う人と、効果の出どころ。

@@ -658,3 +658,22 @@ fn healing_a_chosen_pokemon_needs_a_damaged_one() {
     );
     assert!(play_offered(&mut game, CHOSEN_HEAL_ITEM));
 }
+
+#[test]
+fn a_saved_cost_must_match_the_card_and_the_player() {
+    // 支払いの途中の保存データで、払うプレイヤーや枚数を書き換えても復元できない。
+    let mut game = game(Side::new().active(MON).hand([COST_ITEM, OTHER, ENERGY]));
+    game.play(COST_ITEM);
+    game.decision();
+    let value = serde_json::to_value(game.state()).unwrap();
+    assert!(GameState::restore(value.clone(), game.catalog()).is_ok());
+    for (key, tampered) in [
+        ("player", serde_json::json!("P1")),
+        ("count", serde_json::json!(1)),
+    ] {
+        let mut broken = value.clone();
+        broken["stack"]["progress"]["Waiting"]["Play"]["PayCost"][key] = tampered;
+        let error = GameState::restore(broken, game.catalog()).unwrap_err();
+        assert!(error.to_string().contains("InconsistentFrame"), "{error}");
+    }
+}

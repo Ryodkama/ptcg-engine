@@ -43,6 +43,7 @@ pub(crate) fn may_change(
         paying,
         filled: BTreeSet::new(),
         chosen: BTreeMap::new(),
+        owners: BTreeMap::new(),
     };
     walker.walk(effect)
 }
@@ -73,6 +74,8 @@ struct Walker<'a> {
     filled: BTreeSet<Var>,
     /// 選んだポケモンを入れる変数の、選べるポケモンのいちばん上のカード。
     chosen: BTreeMap<Var, Vec<CardIdx>>,
+    /// 選んだカードを入れる変数の、カードの持ち主。分かるものだけ持つ。
+    owners: BTreeMap<Var, PlayerId>,
 }
 
 impl Walker<'_> {
@@ -96,10 +99,16 @@ impl Walker<'_> {
             Effect::Optional { effect, .. } => self.branches(&[Some(effect), None]),
             // 前の文で何も行えなければ、後の文は行わない（p.61、66）。
             Effect::AndThen { first, .. } => self.walk(first),
-            Effect::Repeat { times, body } => self.count(times) != Some(0) && self.walk(body),
+            // 前の回で入れた変数を次の回が使うことがあるので、2 回以上なら 2 回たどる。
+            Effect::Repeat { times, body } => match self.count(times) {
+                Some(0) => false,
+                Some(1) => self.walk(body),
+                Some(_) | None => self.walk(body) || self.walk(body),
+            },
             Effect::FlipCoins { flips, store } => {
                 // コインを投げるだけでは何も変わらない。
                 self.chosen.remove(store);
+                self.owners.remove(store);
                 if !matches!(flips, Flips::Times(times) if self.count(times) == Some(0)) {
                     self.filled.insert(*store);
                 }
@@ -133,12 +142,18 @@ impl Walker<'_> {
                 if self.filled.contains(store) {
                     self.chosen.insert(*store, candidates);
                 }
+                self.owners.remove(store);
                 false
             }
             Effect::MoveCards { cards, to } => {
-                // ベンチに出すのは自分のカードとして、ベンチに空きが無ければ何も出せない（p.31）。
+                // カードは持ち主のベンチに出すので、持ち主のベンチに空きが無ければ何も出せない（p.31）。
+                // 持ち主が分からなければ、どちらかに空きがあれば出せるとする。
+                let full = |player: PlayerId| self.scope.state.zones(player).bench_room() == 0;
                 let no_room = *to == Destination::Bench
-                    && self.scope.state.zones(self.scope.owner).bench_room() == 0;
+                    && match self.owners.get(cards) {
+                        Some(&owner) => full(owner),
+                        None => PlayerId::ALL.into_iter().all(full),
+                    };
                 self.filled.contains(cards) && !no_room
             }
             Effect::Draw { player, count } => {
@@ -148,6 +163,7 @@ impl Walker<'_> {
             Effect::Clear(var) => {
                 self.filled.remove(var);
                 self.chosen.remove(var);
+                self.owners.remove(var);
                 false
             }
             Effect::PlaceDamageCounters { target, count } => {
@@ -176,16 +192,26 @@ impl Walker<'_> {
     fn branches(&mut self, paths: &[Option<&Effect>]) -> bool {
         let filled = std::mem::take(&mut self.filled);
         let chosen = std::mem::take(&mut self.chosen);
+        let owners = std::mem::take(&mut self.owners);
+        let mut merged_owners: Option<BTreeMap<Var, PlayerId>> = None;
         let mut merged_filled = BTreeSet::new();
         let mut merged_chosen: Option<BTreeMap<Var, Vec<CardIdx>>> = None;
         for path in paths {
             self.filled.clone_from(&filled);
             self.chosen.clone_from(&chosen);
+            self.owners.clone_from(&owners);
             if path.is_some_and(|effect| self.walk(effect)) {
                 return true;
             }
             merged_filled.extend(self.filled.iter().copied());
             // 道によって候補が違う変数は、候補を持たない（どのポケモンでもありうる）とする。
+            merged_owners = Some(match merged_owners {
+                None => self.owners.clone(),
+                Some(merged) => merged
+                    .into_iter()
+                    .filter(|(var, owner)| self.owners.get(var) == Some(owner))
+                    .collect(),
+            });
             merged_chosen = Some(match merged_chosen {
                 None => self.chosen.clone(),
                 Some(merged) => merged
@@ -196,6 +222,7 @@ impl Walker<'_> {
         }
         self.filled = merged_filled;
         self.chosen = merged_chosen.unwrap_or_default();
+        self.owners = merged_owners.unwrap_or_default();
         false
     }
 
@@ -208,6 +235,10 @@ impl Walker<'_> {
         store: Var,
     ) -> bool {
         self.chosen.remove(&store);
+        self.owners.remove(&store);
+        if let CardSource::Zone { player, .. } = from {
+            self.owners.insert(store, self.scope.player(player));
+        }
         let chooser = self.scope.player(chooser);
         let hidden_cards = match from {
             CardSource::Zone { player, zone } => {
