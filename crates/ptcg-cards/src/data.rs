@@ -10,8 +10,10 @@ use ptcg_engine::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::db::EffectSlot;
+
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,55 @@ impl CardData {
             CardData::Trainer(t) => &t.name,
         }
     }
+
+    /// カードの中の位置の効果文。位置が無ければ `None`。
+    #[must_use]
+    pub fn effect_text(&self, slot: EffectSlot) -> Option<&str> {
+        match (self, slot) {
+            (CardData::Pokemon(p), EffectSlot::Attack(i)) => {
+                Some(&p.attacks.get(usize::from(i.0))?.text)
+            }
+            (CardData::Pokemon(p), EffectSlot::Ability(i)) => {
+                Some(&p.abilities.get(usize::from(i.0))?.text)
+            }
+            (CardData::Trainer(t), EffectSlot::Trainer) => Some(&t.text),
+            (CardData::Pokemon(_), EffectSlot::Trainer)
+            | (CardData::BasicEnergy(_), _)
+            | (CardData::Trainer(_), EffectSlot::Attack(_) | EffectSlot::Ability(_)) => None,
+        }
+    }
+
+    /// エキスパンションの記号。
+    #[must_use]
+    pub fn expansion(&self) -> &str {
+        match self {
+            CardData::Pokemon(p) => &p.expansion,
+            CardData::BasicEnergy(e) => &e.expansion,
+            CardData::Trainer(t) => &t.expansion,
+        }
+    }
+
+    /// 使えるレギュレーション。
+    #[must_use]
+    pub fn regulations(&self) -> &[Regulation] {
+        match self {
+            CardData::Pokemon(p) => &p.regulations,
+            CardData::BasicEnergy(e) => &e.regulations,
+            CardData::Trainer(t) => &t.regulations,
+        }
+    }
+}
+
+/// 公式のレギュレーション。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Regulation {
+    /// スタンダード
+    Standard,
+    /// エクストラ
+    Extra,
+    /// 殿堂
+    HallOfFame,
 }
 
 /// ポケモン。
@@ -63,6 +114,10 @@ pub struct Pokemon {
     pub id: CardId,
     /// カードの表記の名前。空白の並びは半角 1 つにそろえてある。
     pub name: String,
+    /// エキスパンションの記号（`SV1S`、`M1L` など）。
+    pub expansion: String,
+    /// 使えるレギュレーション。昇順で重複は無い。
+    pub regulations: Vec<Regulation>,
     /// 進化段階。
     pub stage: Stage,
     /// 最大 HP。
@@ -129,6 +184,10 @@ pub struct BasicEnergy {
     pub id: CardId,
     /// カードの表記の名前。
     pub name: String,
+    /// エキスパンションの記号（`SV1S`、`M1L` など）。
+    pub expansion: String,
+    /// 使えるレギュレーション。昇順で重複は無い。
+    pub regulations: Vec<Regulation>,
     /// 出すエネルギーのタイプ。
     #[serde(rename = "type")]
     pub energy_type: EnergyType,
@@ -141,6 +200,10 @@ pub struct Trainer {
     pub id: CardId,
     /// カードの表記の名前。
     pub name: String,
+    /// エキスパンションの記号（`SV1S`、`M1L` など）。
+    pub expansion: String,
+    /// 使えるレギュレーション。昇順で重複は無い。
+    pub regulations: Vec<Regulation>,
     /// グッズ、サポート、スタジアム、ポケモンのどうぐ。
     #[serde(rename = "trainer")]
     pub trainer_kind: TrainerKind,

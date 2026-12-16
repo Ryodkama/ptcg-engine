@@ -30,6 +30,8 @@ pub(crate) struct CardEffects {
     pub(crate) trainer: Option<TrainerText>,
     /// 未対応の効果。
     pub(crate) missing: Vec<EffectSlot>,
+    /// 効果文ごとに当てた登録。ワザ、特性、トレーナーズの順。
+    pub(crate) sources: Vec<(EffectSlot, EffectSource)>,
 }
 
 impl CardEffects {
@@ -65,6 +67,38 @@ impl fmt::Display for EffectSlot {
             EffectSlot::Attack(i) => write!(f, "{} 番目のワザ", i.0),
             EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
             EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
+        }
+    }
+}
+
+/// 効果文に当てた登録。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectSource {
+    /// 効果文の無いワザ。ダメージの表記どおりに動く。
+    NoText,
+    /// 効果文と完全に一致する登録。値は登録の鍵。
+    Exact(&'static str),
+    /// 型の登録。
+    Template {
+        /// 登録の鍵。
+        key: &'static str,
+        /// 型の変数に当てはまった値。文に現れた順。
+        values: Vec<String>,
+    },
+    /// カード ID を指定した上書き。
+    Override,
+    /// 登録が無い（未対応）。効果文の無い「×」のワザも含む。
+    Missing,
+}
+
+impl EffectSource {
+    fn matched(key: &'static str, params: &Params) -> Self {
+        // 型の鍵は変数を 1 つ以上含み、当てはまれば値も 1 つ以上ある
+        let values = params.to_texts();
+        if values.is_empty() {
+            EffectSource::Exact(key)
+        } else {
+            EffectSource::Template { key, values }
         }
     }
 }
@@ -174,17 +208,23 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             slot,
             error,
         };
-        let text = match registry.attack_overrides.get(&(p.id, index)) {
-            Some(o) => Some((o.build)().map_err(|e| fail(e.into()))?),
-            None if normalize(&attack.text).is_empty() => None,
+        let (text, mut source) = match registry.attack_overrides.get(&(p.id, index)) {
+            Some(o) => (
+                Some((o.build)().map_err(|e| fail(e.into()))?),
+                EffectSource::Override,
+            ),
+            None if normalize(&attack.text).is_empty() => (None, EffectSource::NoText),
             None => match used
                 .find(TextKind::Attack, &registry.attacks, &attack.text)
                 .map_err(|e| fail(e.into()))?
             {
-                Some((entry, params)) => Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
+                Some((entry, params)) => (
+                    Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
+                    EffectSource::matched(entry.key, &params),
+                ),
                 None => {
                     effects.missing.push(slot);
-                    None
+                    (None, EffectSource::Missing)
                 }
             },
         };
@@ -198,8 +238,10 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             && !effects.missing.contains(&slot)
         {
             effects.missing.push(slot);
+            source = EffectSource::Missing;
         }
         effects.attack_defs.push(def);
+        effects.sources.push((slot, source));
     }
     for (i, ability) in p.abilities.iter().enumerate() {
         let index = AbilityIndex(u8::try_from(i).map_err(|_| CardDbError::TooManyEffects(p.id))?);
@@ -210,19 +252,26 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             error,
         };
         let built = match registry.ability_overrides.get(&(p.id, index)) {
-            Some(o) => Some((o.build)().map_err(|e| fail(e.into()))?),
+            Some(o) => Some((
+                (o.build)().map_err(|e| fail(e.into()))?,
+                EffectSource::Override,
+            )),
             None => match used
                 .find(TextKind::Ability, &registry.abilities, &ability.text)
                 .map_err(|e| fail(e.into()))?
             {
-                Some((entry, params)) => Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
+                Some((entry, params)) => Some((
+                    (entry.build)(&params).map_err(|e| fail(e.into()))?,
+                    EffectSource::matched(entry.key, &params),
+                )),
                 None => None,
             },
         };
-        let built = built.unwrap_or_else(|| {
+        let (built, source) = built.unwrap_or_else(|| {
             effects.missing.push(slot);
-            Ability::default()
+            (Ability::default(), EffectSource::Missing)
         });
+        effects.sources.push((slot, source));
         effects.abilities.push(Ability {
             name: ability.name.clone(),
             ..built
@@ -238,18 +287,25 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
         error,
     };
     let built = match registry.trainer_overrides.get(&t.id) {
-        Some(o) => Some((o.build)().map_err(|e| fail(e.into()))?),
+        Some(o) => Some((
+            (o.build)().map_err(|e| fail(e.into()))?,
+            EffectSource::Override,
+        )),
         None => match used
             .find(TextKind::Trainer, &registry.trainers, &t.text)
             .map_err(|e| fail(e.into()))?
         {
-            Some((entry, params)) => Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
+            Some((entry, params)) => Some((
+                (entry.build)(&params).map_err(|e| fail(e.into()))?,
+                EffectSource::matched(entry.key, &params),
+            )),
             None => None,
         },
     };
-    let Some(built) = built else {
+    let Some((built, source)) = built else {
         return Ok(CardEffects {
             missing: vec![EffectSlot::Trainer],
+            sources: vec![(EffectSlot::Trainer, EffectSource::Missing)],
             ..CardEffects::default()
         });
     };
@@ -264,6 +320,7 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
     }
     Ok(CardEffects {
         trainer: Some(built),
+        sources: vec![(EffectSlot::Trainer, source)],
         ..CardEffects::default()
     })
 }
@@ -589,6 +646,60 @@ mod tests {
         assert_eq!(self_damage(&db, 2), Some(this(50)));
         assert_eq!(db.name_id(CardId(1)), db.name_id(CardId(2)));
         assert_ne!(db.def_id(CardId(1)), db.def_id(CardId(2)));
+    }
+
+    #[test]
+    fn effect_sources_tell_which_registration_matched() {
+        const ATTACKS: &[Entry<AttackText>] = &[
+            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
+            attack! { "このポケモンにも10ダメージ。" => also_damage(Target::This, 99) },
+        ];
+        const OVERRIDES: &[AttackOverride] =
+            &[override_attack!(card: 2, attack: 0 => also_damage(Target::This, 50))];
+        let mut cards = attackers(&["このポケモンにも10ダメージ。", "未登録の文"]);
+        if let Some(CardData::Pokemon(p)) = cards.first_mut() {
+            p.attacks.push(attack_data(
+                Some((30, None)),
+                "このポケモンにも 20ダメージ。",
+            ));
+            p.attacks.push(attack_data(Some((30, None)), ""));
+            p.attacks
+                .push(attack_data(Some((30, Some(DamageMark::Times))), ""));
+            p.abilities.push(ability_data("未登録の特性"));
+        }
+        let db = load(
+            cards,
+            Registrations {
+                attack_overrides: OVERRIDES,
+                ..attacks_only(ATTACKS)
+            },
+        )
+        .unwrap();
+        let attack = |i| EffectSlot::Attack(AttackIndex(i));
+        assert_eq!(
+            db.effect_sources(CardId(1)).unwrap(),
+            [
+                (
+                    attack(0),
+                    EffectSource::Exact("このポケモンにも10ダメージ。")
+                ),
+                (
+                    attack(1),
+                    EffectSource::Template {
+                        key: "このポケモンにも{n}ダメージ。",
+                        values: vec!["20".to_owned()],
+                    }
+                ),
+                (attack(2), EffectSource::NoText),
+                (attack(3), EffectSource::Missing),
+                (EffectSlot::Ability(AbilityIndex(0)), EffectSource::Missing),
+            ]
+        );
+        assert_eq!(
+            db.effect_sources(CardId(2)).unwrap(),
+            [(attack(0), EffectSource::Override)]
+        );
+        assert_eq!(db.effect_sources(CardId(3)), None);
     }
 
     #[test]

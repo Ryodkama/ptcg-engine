@@ -10,12 +10,13 @@ use std::fmt;
 use ptcg_engine::CardId;
 
 use crate::input::{
-    CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, TextAbility, TextAttack,
-    Texts, TypeValue, record,
+    CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, Regulations, TextAbility,
+    TextAttack, Texts, TypeValue, record,
 };
 use ptcg_cards::{
     BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
-    PokemonAttack, PrizeCount, Resistance, RetreatCost, Stage, Weakness, WeaknessModifier,
+    PokemonAttack, PrizeCount, Regulation, Resistance, RetreatCost, Stage, Weakness,
+    WeaknessModifier,
 };
 
 /// 読める `evolutions.json` の版。
@@ -222,7 +223,7 @@ enum Outcome {
     Skipped(SkipReason),
 }
 
-/// 3 つの入力から基本データを作る。カードごとのエラーは `Report::errors` に集める。
+/// 4 つの入力から基本データを作る。カードごとのエラーは `Report::errors` に集める。
 ///
 /// # Errors
 ///
@@ -231,6 +232,7 @@ pub(crate) fn generate(
     index: &Index,
     texts: &Texts,
     evolutions: &Evolutions,
+    regulations: &Regulations,
 ) -> Result<Report, InputError> {
     if evolutions.v != EVOLUTIONS_VERSION {
         return Err(InputError::UnsupportedEvolutionsVersion(evolutions.v));
@@ -249,6 +251,7 @@ pub(crate) fn generate(
         index,
         texts: &texts.cards,
         evolutions: &evolutions.cards,
+        regulations: regulations_by_card(regulations),
     };
     let mut report = Report::default();
     for card in &index.cards {
@@ -309,6 +312,26 @@ struct Sources<'a> {
     index: &'a Index,
     texts: &'a Records,
     evolutions: &'a Records,
+    /// カード ID ごとの、使えるレギュレーション。昇順。
+    regulations: BTreeMap<u32, Vec<Regulation>>,
+}
+
+/// カード ID ごとの、使えるレギュレーション。
+fn regulations_by_card(regulations: &Regulations) -> BTreeMap<u32, Vec<Regulation>> {
+    let mut by_card: BTreeMap<u32, Vec<Regulation>> = BTreeMap::new();
+    for (regulation, ids) in [
+        (Regulation::Standard, &regulations.standard),
+        (Regulation::Extra, &regulations.extra),
+        (Regulation::HallOfFame, &regulations.hall),
+    ] {
+        for id in ids {
+            let list = by_card.entry(*id).or_default();
+            if !list.contains(&regulation) {
+                list.push(regulation);
+            }
+        }
+    }
+    by_card
 }
 
 impl Sources<'_> {
@@ -322,10 +345,19 @@ impl Sources<'_> {
         }
         let id = CardId(*raw_id);
         let key = raw_id.to_string();
+        let printing = Printing {
+            expansion: set.clone(),
+            regulations: self.regulations.get(raw_id).cloned().unwrap_or_default(),
+        };
         // 基本エネルギーの名前はタグや文字参照を含まないので、索引の名前のまま見分ける
         if file.contains("_E_") {
             return match basic_energy_type(raw_name)? {
-                Some(energy_type) => Ok(Outcome::Card(basic_energy(id, raw_name, energy_type)?)),
+                Some(energy_type) => Ok(Outcome::Card(basic_energy(
+                    id,
+                    raw_name,
+                    energy_type,
+                    printing,
+                )?)),
                 None => Ok(Outcome::Skipped(SkipReason::SpecialEnergy)),
             };
         }
@@ -338,7 +370,12 @@ impl Sources<'_> {
         // 一部の基本エネルギーは画像ファイル名が _P_ で、詳細が空になっている
         if detail.is_empty() {
             return match basic_energy_type(raw_name)? {
-                Some(energy_type) => Ok(Outcome::Card(basic_energy(id, raw_name, energy_type)?)),
+                Some(energy_type) => Ok(Outcome::Card(basic_energy(
+                    id,
+                    raw_name,
+                    energy_type,
+                    printing,
+                )?)),
                 None => Err(CardErrorKind::EmptyDetail),
             };
         }
@@ -353,6 +390,8 @@ impl Sources<'_> {
         let pokemon = Pokemon {
             id,
             name,
+            expansion: printing.expansion,
+            regulations: printing.regulations,
             stage,
             hp: parse_hp(detail.hp())?,
             pokemon_type: parse_type(detail.pokemon_type())?,
@@ -408,14 +447,23 @@ fn is_sv_or_mega(set: &str) -> bool {
     (set.starts_with("SV") || set.starts_with('M')) && !OLD_M_SETS.contains(&set)
 }
 
+/// カードの効果に関わらない、印刷ごとの項目。
+struct Printing {
+    expansion: String,
+    regulations: Vec<Regulation>,
+}
+
 fn basic_energy(
     id: CardId,
     raw_name: &str,
     energy_type: EnergyType,
+    printing: Printing,
 ) -> Result<CardData, CardErrorKind> {
     Ok(CardData::BasicEnergy(BasicEnergy {
         id,
         name: clean_name(raw_name)?,
+        expansion: printing.expansion,
+        regulations: printing.regulations,
         energy_type,
     }))
 }
@@ -699,6 +747,7 @@ mod tests {
         index: Value,
         texts: Value,
         evolutions: Value,
+        regulations: Value,
     }
 
     impl Fixture {
@@ -733,6 +782,12 @@ mod tests {
                 evolutions: json!({"v": 1, "cards": {
                     "2": {"from": ["ヒトカゲ"], "line": [["ヒトカゲ"], ["リザード"]]},
                 }}),
+                regulations: json!({
+                    "built": "2026-12-10",
+                    "standard": [2],
+                    "extra": [1, 2],
+                    "hall": [1, 2, 2],
+                }),
             }
         }
 
@@ -748,7 +803,9 @@ mod tests {
             let index: Index = serde_json::from_value(self.index.clone()).unwrap();
             let texts: Texts = serde_json::from_value(self.texts.clone()).unwrap();
             let evolutions: Evolutions = serde_json::from_value(self.evolutions.clone()).unwrap();
-            generate(&index, &texts, &evolutions)
+            let regulations: Regulations =
+                serde_json::from_value(self.regulations.clone()).unwrap();
+            generate(&index, &texts, &evolutions, &regulations)
         }
 
         fn report(&self) -> Report {
@@ -785,6 +842,8 @@ mod tests {
             Pokemon {
                 id: CardId(1),
                 name: "ヒトカゲ".to_owned(),
+                expansion: "SV1S".to_owned(),
+                regulations: vec![Regulation::Extra, Regulation::HallOfFame],
                 stage: Stage::Basic,
                 hp: Hp(70),
                 pokemon_type: EnergyType::Fire,
@@ -842,9 +901,10 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 3, "cards": [
+            json!({"v": 4, "cards": [
                 {
-                    "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "stage": "basic", "hp": 70,
+                    "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
+                    "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
                     "type": "fire", "weakness": {"type": "water", "times": 2},
                     "resistance": null, "retreat": 1, "abilities": [],
                     "attacks": [{"name": "ひのこ", "cost": ["fire"],
@@ -852,7 +912,9 @@ mod tests {
                     "evolves_from": null, "prizes": 1,
                 },
                 {
-                    "kind": "pokemon", "id": 2, "name": "リザード", "stage": "stage1", "hp": 100,
+                    "kind": "pokemon", "id": 2, "name": "リザード", "expansion": "M1L",
+                    "regulations": ["standard", "extra", "hall_of_fame"], "stage": "stage1",
+                    "hp": 100,
                     "type": "fire", "weakness": {"type": "water", "plus": 20},
                     "resistance": {"type": "grass", "minus": 30}, "retreat": 2,
                     "abilities": [{"name": "もえる", "text": "このポケモンは にげられない。"}],
@@ -890,15 +952,15 @@ mod tests {
             .cards
             .iter()
             .filter_map(|c| match c {
-                CardData::BasicEnergy(e) => Some((e.id, e.energy_type)),
+                CardData::BasicEnergy(e) => Some((e.id, e.energy_type, e.expansion.as_str())),
                 CardData::Pokemon(_) | CardData::Trainer(_) => None,
             })
             .collect();
         assert_eq!(
             energies,
             [
-                (CardId(3), EnergyType::Psychic),
-                (CardId(4), EnergyType::Metal)
+                (CardId(3), EnergyType::Psychic, "SVI"),
+                (CardId(4), EnergyType::Metal, "SVI")
             ]
         );
     }

@@ -13,7 +13,7 @@ use ptcg_engine::{
 
 use crate::data::{
     BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
-    Trainer,
+    Regulation, Trainer,
 };
 use crate::db::CardDb;
 use crate::registry::{Registry, TextKind, normalize};
@@ -108,6 +108,8 @@ pub(crate) fn basic(id: u32, name: &str, hp: u16) -> Pokemon {
     Pokemon {
         id: CardId(id),
         name: name.to_owned(),
+        expansion: "SV1S".to_owned(),
+        regulations: vec![Regulation::Standard],
         stage: Stage::Basic,
         hp: Hp(hp),
         pokemon_type: EnergyType::Fire,
@@ -144,6 +146,8 @@ pub(crate) fn energy(id: u32) -> CardData {
     CardData::BasicEnergy(BasicEnergy {
         id: CardId(id),
         name: "基本炎エネルギー".to_owned(),
+        expansion: "SV1S".to_owned(),
+        regulations: vec![Regulation::Standard],
         energy_type: EnergyType::Fire,
     })
 }
@@ -153,6 +157,8 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
     CardData::Trainer(Trainer {
         id: CardId(id),
         name: format!("トレーナーズ{id}"),
+        expansion: "SV1S".to_owned(),
+        regulations: vec![Regulation::Standard],
         trainer_kind: kind,
         text: text.to_owned(),
     })

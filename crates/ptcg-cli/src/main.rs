@@ -1,5 +1,6 @@
-//! 対戦の再生、ランダム対戦、性能の計測、デッキの検証を行うコマンド。
+//! 対戦の再生、ランダム対戦、性能の計測、デッキの検証、カードの登録の進み具合を見るコマンド。
 
+mod cards;
 mod deck;
 mod pick;
 mod random;
@@ -32,6 +33,9 @@ enum Command {
     ///
     /// 打ち切り（ルールの不具合）が 1 つでもあれば、失敗の終了コードで終わる。
     Random(RandomArgs),
+    /// カードの登録の進み具合と、1 枚の定義を見る。
+    #[command(subcommand)]
+    Cards(cards::CardsCommand),
 }
 
 #[derive(clap::Args)]
@@ -59,6 +63,10 @@ struct RandomArgs {
 fn main() -> Result<ExitCode> {
     match Cli::parse().command {
         Command::Random(args) => random(&args),
+        Command::Cards(command) => {
+            cards::run(&command)?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
@@ -205,7 +213,9 @@ mod tests {
     #[test]
     fn rerun_args_keep_the_given_options() {
         let parse = |argv: &[&str]| {
-            let Command::Random(args) = Cli::try_parse_from(argv).unwrap().command;
+            let Command::Random(args) = Cli::try_parse_from(argv).unwrap().command else {
+                panic!("random のはず");
+            };
             args
         };
         let args = parse(&["ptcg-cli", "random", "--seed", "3"]);
@@ -236,7 +246,9 @@ mod tests {
             "ptcg-cli", "random", "--games", "5", "--seed", "3", "--check",
         ])
         .unwrap();
-        let Command::Random(args) = cli.command;
+        let Command::Random(args) = cli.command else {
+            panic!("random のはず");
+        };
         assert_eq!((args.games, args.seed, args.start), (5, 3, 0));
         assert!(args.check);
         assert!(args.cards.is_none());
