@@ -1417,6 +1417,14 @@ impl GameState {
                         pokemon: pokemon.card(),
                     });
                 }
+                if pokemon.conditions().paralyzed_since().map(NonZeroU32::get)
+                    > self.turn.map(TurnInfo::number)
+                    || (self.turn.is_none() && !pokemon.conditions().is_empty())
+                {
+                    violations.push(InvariantViolation::ConditionLater {
+                        pokemon: pokemon.card(),
+                    });
+                }
                 for &card in pokemon.energies() {
                     if !self.has_kind(card, CardKind::is_energy) {
                         violations.push(InvariantViolation::AttachedNotEnergy {
@@ -1851,6 +1859,11 @@ pub enum InvariantViolation {
     /// ベンチのポケモンが特殊状態になっている。
     ConditionOnBench {
         /// ベンチのポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
+    /// 準備の間に特殊状態になっているか、マヒを受けた番が今の番より後。
+    ConditionLater {
+        /// 場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
     /// カードが、持ち主でないプレイヤーの領域にある。

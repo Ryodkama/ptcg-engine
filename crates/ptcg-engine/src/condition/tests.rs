@@ -291,3 +291,26 @@ fn moving_the_active_to_the_bench_recovers_from_all_conditions() {
         .unwrap();
     assert!(game.bench(YOU, 0).conditions().is_empty());
 }
+
+/// マヒを受けた番が今の番より後なら、不変条件の違反にする。
+#[test]
+fn paralysis_from_a_later_turn_violates_the_invariants() {
+    let mut game = game();
+    let active = game.active(OPPONENT).card();
+    let later = game
+        .state()
+        .turn()
+        .unwrap()
+        .number_nonzero()
+        .saturating_add(1);
+    game.state_mut()
+        .zones_mut(OPPONENT)
+        .pokemon_mut(active)
+        .unwrap()
+        .conditions_mut()
+        .inflict(Paralyzed, None, later);
+    let violations = game.state().check_invariants().unwrap_err();
+    assert!(
+        violations.contains(&crate::state::InvariantViolation::ConditionLater { pokemon: active })
+    );
+}
