@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Origin;
+use crate::applied::{AppliedKind, Origin};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::event::Event;
@@ -14,6 +14,7 @@ use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
+use crate::trigger::{self, TriggerTiming};
 use crate::zones::{DeckEnd, Location, Pile, Zone};
 
 use super::custom::{CustomCtx, CustomStage, CustomStep};
@@ -33,7 +34,7 @@ pub(crate) struct EffectFrame {
     pokemon: Option<PokemonId>,
     vars: Vars,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
-    /// 動かした、入れ替えた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
+    /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
@@ -94,13 +95,6 @@ impl EffectFrame {
     /// # Errors
     ///
     /// `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            dead_code,
-            reason = "ワザ（#80）、トリガー（#82）、トレーナーズと特性（#84）が使うまでは、テストからだけ作る"
-        )
-    )]
     pub(crate) fn new(
         state: &GameState,
         effect: Effect,
@@ -123,6 +117,14 @@ impl EffectFrame {
             performed: 0,
             tasks: vec![Task::Run(effect)],
         })
+    }
+
+    /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
+    pub(crate) fn with_pokemon(self, pokemon: PokemonId) -> Self {
+        Self {
+            pokemon: Some(pokemon),
+            ..self
+        }
     }
 
     fn scope<'a>(&'a self, state: &'a GameState) -> Scope<'a> {
@@ -172,6 +174,8 @@ impl EffectFrame {
                 Task::Custom { id, stage } => self.custom(state, id, stage)?,
             }
         }
+        // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
+        trigger::queue(state, TriggerTiming::OnAttachEnergy);
         Ok(Progress::Running)
     }
 
@@ -426,6 +430,27 @@ impl EffectFrame {
             Effect::Switch { player, with, .. } => {
                 let player = self.player(player);
                 if self.switch(state, player, with)? {
+                    self.mark_performed();
+                }
+            }
+            Effect::AttachEnergy { cards, to } => {
+                let Some(&pokemon) = self.target_cards(state, to).first() else {
+                    return Ok(());
+                };
+                for card in self.vars.cards(cards).to_vec() {
+                    if attach_energy(state, card, pokemon)? {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::Listen {
+                target,
+                trigger,
+                duration,
+            } => {
+                for card in self.target_cards(state, target) {
+                    let kind = AppliedKind::Listener((*trigger).clone());
+                    state.apply_effect(card, kind, duration, self.origin)?;
                     self.mark_performed();
                 }
             }
@@ -739,6 +764,29 @@ fn move_card(state: &mut GameState, card: CardIdx, to: Destination) -> Result<bo
             Destination::Bench => return Ok(false),
         },
     }
+    Ok(true)
+}
+
+/// 山札、手札、トラッシュ、サイドにある基本エネルギー `card` を、持ち主の場の `pokemon` につける。
+/// つけられないときは何もせず `false` を返す。
+fn attach_energy(
+    state: &mut GameState,
+    card: CardIdx,
+    pokemon: CardIdx,
+) -> Result<bool, ZoneError> {
+    let energy = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
+    let (id, owner) = (energy.id(), energy.owner());
+    // カードはいつも持ち主の領域に置くので、相手のポケモンにはつけない。
+    let same_owner = state
+        .find_pokemon(pokemon)
+        .is_some_and(|location| location.player == owner);
+    if !state.catalog().is_basic_energy(id) || !same_owner {
+        return Ok(false);
+    }
+    let Some(Place::Pile(from)) = locate(state, card) else {
+        return Ok(false);
+    };
+    state.attach_energy(card, from, pokemon)?;
     Ok(true)
 }
 

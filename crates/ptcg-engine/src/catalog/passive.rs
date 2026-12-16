@@ -6,12 +6,17 @@
 use serde::{Deserialize, Serialize};
 
 use super::EnergyType;
+use super::trigger::{Declared, Trigger};
 
 /// ポケモンの特性 1 つ。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ability {
     /// 特性を持つポケモンが場にいるかぎり働く効果。
     pub passives: Vec<Passive>,
+    /// 出来事に合わせて働く効果。
+    pub triggers: Vec<Trigger>,
+    /// 宣言して使う「〜したとき、1 回使える」効果。
+    pub declared: Option<Declared>,
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。

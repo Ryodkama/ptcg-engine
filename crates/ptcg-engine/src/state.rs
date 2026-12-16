@@ -28,6 +28,7 @@ use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
+use crate::trigger::{TriggerEvent, Triggers};
 use crate::turn::TurnInfo;
 use crate::zones::{
     DeckEnd, FieldPokemon, Location, MAX_BENCH, Pile, PlayerZones, Removed, UncheckedPlayerZones,
@@ -63,6 +64,8 @@ pub struct GameState {
     effects: AppliedEffects,
     /// 効果の条件に使う、これまでに起きたこと。
     history: History,
+    /// トリガーの照合を待つ出来事と、宣言して使う特性の機会。
+    triggers: Triggers,
     /// まだ取り出していない出来事。状態の外へ出す出力なので、保存しない。
     #[serde(skip)]
     events: EventQueue,
@@ -88,6 +91,8 @@ struct UncheckedGameState {
     // 記録を持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     history: History,
+    #[serde(default)]
+    triggers: Triggers,
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -143,6 +148,7 @@ impl GameState {
             next_pokemon_id,
             effects,
             history,
+            triggers,
         } = UncheckedGameState::deserialize(deserializer)?;
         let state = GameState {
             catalog: Catalog::new(catalog),
@@ -155,6 +161,7 @@ impl GameState {
             next_pokemon_id,
             effects,
             history,
+            triggers,
             events: EventQueue::default(),
         };
         state.check_invariants().map_err(|violations| {
@@ -188,6 +195,7 @@ impl GameState {
             next_pokemon_id: PokemonId(0),
             effects: AppliedEffects::default(),
             history: History::default(),
+            triggers: Triggers::default(),
             events: EventQueue::default(),
         };
         let [deck0, deck1] = decks;
@@ -296,6 +304,14 @@ impl GameState {
         &mut self.history
     }
 
+    pub(crate) fn triggers(&self) -> &Triggers {
+        &self.triggers
+    }
+
+    pub(crate) fn triggers_mut(&mut self) -> &mut Triggers {
+        &mut self.triggers
+    }
+
     /// 次に場に出るポケモンに振る番号。振れる番号が尽きていれば [`ZoneError::TooManyPokemon`]。
     /// 振ったら [`GameState::issue_pokemon_id`] で進める。
     fn unissued_pokemon_id(&self) -> Result<PokemonId, ZoneError> {
@@ -354,6 +370,7 @@ impl GameState {
             next_pokemon_id: _,
             effects,
             history,
+            triggers,
             // 取り出す前の出来事は残し、続けてタイブレークの出来事を出す。
             events: _,
         } = self;
@@ -362,6 +379,7 @@ impl GameState {
         *turn = None;
         *effects = AppliedEffects::default();
         *history = History::default();
+        *triggers = Triggers::default();
         let owners: Vec<PlayerId> = cards
             .iter_mut()
             .map(|card| {
@@ -611,6 +629,12 @@ impl GameState {
             target.attach_energy(energy);
         }
         self.update_knowledge(energy, from, to, Facing::Up, &blind);
+        if let Some(id) = self.pokemon_id(pokemon) {
+            self.push_trigger_event(TriggerEvent::EnergyAttached {
+                pokemon: id,
+                owner: to.player,
+            });
+        }
         if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.pokemon_ref(pokemon)) {
             self.emit(Event::EnergyAttached {
                 energy,
@@ -1187,7 +1211,8 @@ impl GameState {
     /// 破れている条件をすべて、見つけた順に返す。
     pub fn check_invariants(&self) -> Result<(), Vec<InvariantViolation>> {
         let mut violations = Vec::new();
-        let resolving_effect = self.has_frame(|frame| matches!(frame, Frame::Effect(_)));
+        let resolving_effect =
+            self.has_frame(|frame| matches!(frame, Frame::Effect(_) | Frame::Trigger(_)));
         if self.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.cards.len(),
@@ -1328,6 +1353,7 @@ impl GameState {
             Frame::Attack(attack) => !attack.is_consistent(self),
             Frame::KnockOut(knockout) => !knockout.is_consistent(self),
             Frame::Effect(effect) => !effect.is_consistent(self),
+            Frame::Trigger(trigger) => !trigger.is_consistent(self),
             Frame::Setup(_) => false,
             #[cfg(test)]
             Frame::Test(_) => false,

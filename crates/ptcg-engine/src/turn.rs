@@ -2,7 +2,7 @@
 //!
 //! 番の中の行動（たねポケモンを出す、進化させる、エネルギーをつける、にげる、ワザ）は `actions` が持つ。
 //! ワザを宣言したあとの手順は `attack` が持つ。
-//! 番の終わりの効果とポケモンチェック（M2）は持たない。
+//! 番の終わりの効果は、番を終える行動のあとに `trigger` で照合する。ポケモンチェック（#81）は持たない。
 
 mod actions;
 
@@ -16,9 +16,10 @@ use crate::decision::{
 };
 use crate::event::Event;
 use crate::ids::PlayerId;
-use crate::knockout;
+use crate::knockout::{self, KnockOutFrame};
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
+use crate::trigger::{self, TriggerTiming};
 use crate::victory::conclude;
 use crate::zones::{Location, Zone};
 
@@ -152,8 +153,10 @@ pub(crate) enum TurnFrame {
         /// 選ぶプレイヤー。
         player: PlayerId,
     },
-    /// 番を終え、相手の番へ進む。
+    /// 番を終える。番の終わりの効果を照合し、行ってから [`TurnFrame::Ended`] へ進む。
     End,
+    /// 番の終わりの効果を行ったあと。期限の切れた効果を消し、相手の番へ進む。
+    Ended,
 }
 
 impl TurnFrame {
@@ -182,7 +185,7 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 new_active(state, player, NewActiveReason::KnockedOut)
             }
-            TurnFrame::Draw | TurnFrame::End => None,
+            TurnFrame::Draw | TurnFrame::End | TurnFrame::Ended => None,
         }
     }
 
@@ -219,15 +222,25 @@ impl TurnFrame {
             TurnFrame::Main | TurnFrame::RetreatSwitch | TurnFrame::KnockedOutNewActive { .. } => {
                 return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
             }
-            // 番の終わりの効果とポケモンチェック（M2）は、次の番へ進める前にここへ入れる。
+            // 番を終える行動でも、ワザのあとでも、ここを 1 度だけ通る。番の終わりの効果は「この番」の
+            // 効果が消える前に行い（上級ガイド p.62）、効果できぜつしたり、バトル場が空いたりしたら、
+            // 次の番の前に処理する。
             TurnFrame::End => {
+                state.push_frame(Frame::Turn(TurnFrame::Ended));
+                if let Some(frame) = trigger::take_matches(state, TriggerTiming::EndOfTurn) {
+                    state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+                    state.push_frame(Frame::Trigger(frame));
+                }
+            }
+            // ポケモンチェック（#81）は、次の番へ進める前にここへ入れる。
+            TurnFrame::Ended => {
                 // 期限が「この番」までの効果は、番の終わりで消え、ポケモンチェックでは働かない
                 // （上級ガイド p.51、62）。
                 state.effects_mut().end_turn(turn.number_nonzero());
                 // 最大 HP を増やす効果が切れて残り HP がなくなったら、次の番へ進む前にきぜつの処理をし、
                 // 終えてからもう一度ここに来る。ポケモンチェック（#81）ができたら、そちらで確かめる。
                 if knockout::any_knocked_out(state)? {
-                    state.push_frame(Frame::Turn(TurnFrame::End));
+                    state.push_frame(Frame::Turn(TurnFrame::Ended));
                     knockout::check(state)?;
                     return Ok(Progress::Running);
                 }
@@ -254,7 +267,9 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 actions::answer_new_active(state, player, NewActiveReason::KnockedOut, choice)
             }
-            TurnFrame::Draw | TurnFrame::End => Err(InternalError::UnexpectedChoice(choice)),
+            TurnFrame::Draw | TurnFrame::End | TurnFrame::Ended => {
+                Err(InternalError::UnexpectedChoice(choice))
+            }
         }
     }
 }
@@ -286,7 +301,8 @@ impl TurnFrame {
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
-            | TurnFrame::End => true,
+            | TurnFrame::End
+            | TurnFrame::Ended => true,
         }
     }
 }

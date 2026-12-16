@@ -129,6 +129,7 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
+        | DecisionKind::TriggerOrder { .. }
         | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }
 }
