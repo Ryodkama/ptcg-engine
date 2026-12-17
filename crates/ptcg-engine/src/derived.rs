@@ -60,6 +60,8 @@ pub(crate) struct DamageModifier {
     pub(crate) amount: i32,
     /// 働く条件。
     pub(crate) when: DamageCondition,
+    /// 相手のバトルポケモンへのダメージだけに働くか。
+    pub(crate) active_only: bool,
     /// 出どころ。
     pub(crate) source: Source,
 }
@@ -766,6 +768,7 @@ impl Accumulated {
             step,
             amount: i32::from(amount),
             when,
+            active_only: false,
             source: entry.source,
         };
         match entry.effect {
@@ -800,6 +803,16 @@ impl Accumulated {
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
             ContinuousEffect::DamageDealt { amount, when } => {
                 return Some(modifier(ModifierStep::Attacker, amount, when));
+            }
+            ContinuousEffect::DamageToOpponentsActive(amount) => {
+                return Some(DamageModifier {
+                    active_only: true,
+                    ..modifier(
+                        ModifierStep::Attacker,
+                        amount,
+                        DamageCondition::OpponentsPokemon,
+                    )
+                });
             }
             ContinuousEffect::DamageTaken { amount, when } => {
                 return Some(modifier(ModifierStep::Defender, amount, when));

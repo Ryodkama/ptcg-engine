@@ -186,6 +186,9 @@ pub enum ContinuousEffect {
         /// 働く条件。
         when: DamageCondition,
     },
+    /// 層 5：与えるワザのダメージのうち、相手のバトルポケモンへのものを増減する（ダメージ計算の
+    /// 手順 2。「相手のバトルポケモンへのダメージは「+30」される」）。ベンチへのダメージには働かない。
+    DamageToOpponentsActive(i16),
     /// 層 5：受けるワザのダメージを増減する（ダメージ計算の手順 5）。
     DamageTaken {
         /// 増減する量。
@@ -313,32 +316,14 @@ pub enum DamageCondition {
     Always,
     /// 相手のポケモンとの間のワザだけ。自分のワザで自分のポケモンにダメージを与えるときは働かない（上級ガイド p.23）。
     OpponentsPokemon,
-    /// 相手のバトルポケモンへのワザだけ（「相手のバトルポケモンへのダメージは」）。ベンチへの
-    /// ダメージには働かない。与えるダメージの修正に使う。
-    OpponentsActive,
 }
 
 impl DamageCondition {
-    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。受けるポケモンの位置は
-    /// 見ないので、[`DamageCondition::OpponentsActive`] は相手のポケモンなら働く。位置を見るときは
-    /// [`DamageCondition::holds_at`] を使う。
+    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。
     pub(crate) fn holds(self, user: PlayerId, receiver: PlayerId) -> bool {
         match self {
             DamageCondition::Always => true,
-            DamageCondition::OpponentsPokemon | DamageCondition::OpponentsActive => {
-                user != receiver
-            }
-        }
-    }
-
-    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。`active` は、受けるポケモンが
-    /// バトル場にいるか。
-    pub(crate) fn holds_at(self, user: PlayerId, receiver: PlayerId, active: bool) -> bool {
-        match self {
-            DamageCondition::Always | DamageCondition::OpponentsPokemon => {
-                self.holds(user, receiver)
-            }
-            DamageCondition::OpponentsActive => user != receiver && active,
+            DamageCondition::OpponentsPokemon => user != receiver,
         }
     }
 }

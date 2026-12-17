@@ -248,7 +248,10 @@ pub(crate) fn attack_damage(
             .damage_modifiers()
             .iter()
             .filter(|m| {
-                m.holder == holder && m.step == step && m.when.holds_at(user, at.player, active)
+                m.holder == holder
+                    && m.step == step
+                    && m.when.holds(user, at.player)
+                    && (active || !m.active_only)
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };

@@ -194,8 +194,9 @@ mod tests {
                 .discard([FILL]),
         );
         game.end_turn();
-        game.choose(game.state().zones(YOU).discard()[0]);
+        game.done();
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Discard), [FILL]);
         game.end_turn();
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     }

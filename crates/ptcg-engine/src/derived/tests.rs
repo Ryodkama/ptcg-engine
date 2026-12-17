@@ -690,6 +690,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 step: ModifierStep::Attacker,
                 amount: -20,
                 when: DamageCondition::Always,
+                active_only: false,
                 source,
             },
             DamageModifier {
@@ -697,6 +698,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 step: ModifierStep::Defender,
                 amount: 30,
                 when: DamageCondition::OpponentsPokemon,
+                active_only: false,
                 source,
             },
         ]
@@ -761,10 +763,7 @@ fn damage_to_opponents_active_does_not_change_bench_damage() {
             TestPokemon::basic(FIRE, 60)
                 .attack(&[], 10)
                 .damage([DamageSpec::to_opponent_active(10), bench])
-                .ability([this(ContinuousEffect::DamageDealt {
-                    amount: 30,
-                    when: DamageCondition::OpponentsActive,
-                })]),
+                .ability([this(ContinuousEffect::DamageToOpponentsActive(30))]),
         )
     });
     let mut game = Scenario::new(catalog)
