@@ -203,6 +203,13 @@ pub enum Event {
         /// 取り除いたダメカンの数。
         counters: DamageCounters,
     },
+    /// 効果でダメカンを取り除いた。回復ではない（ダメカンをのせ替えるときなど）。0 個のときは出さない。
+    DamageCountersRemoved {
+        /// 取り除いたポケモン。
+        pokemon: PokemonRef,
+        /// 取り除いたダメカンの数。
+        counters: DamageCounters,
+    },
     /// ポケモンが受けていた効果を、にげる・入れ替え・進化・場を離れることで解除した
     /// （docs/design-effects.md 9.3）。受けていた効果が無ければ出さない。期限が切れて消えたときも出さない。
     EffectsCleared {
@@ -327,6 +334,7 @@ impl Event {
             | Event::Damaged { .. }
             | Event::DamageCountersPlaced { .. }
             | Event::Healed { .. }
+            | Event::DamageCountersRemoved { .. }
             | Event::EffectsCleared { .. }
             | Event::EffectCoinFlipped { .. }
             | Event::ConditionApplied { .. }

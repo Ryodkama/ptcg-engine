@@ -61,6 +61,43 @@ fn healing_removes_at_most_the_counters_on_the_pokemon() {
     assert_eq!(healed, [DamageCounters(2)]);
 }
 
+/// ダメカンを取り除く命令は、のっている数までを取り除き、取り除いた数を変数に入れる。回復では
+/// ないので、「回復していたなら」を満たさない。
+#[test]
+fn removing_counters_stores_the_count_and_is_not_healing() {
+    let effect = Effect::seq([
+        Effect::RemoveDamageCounters {
+            target: Target::This,
+            count: Expr::Const(5),
+            store: V0,
+        },
+        Effect::PlaceDamageCounters {
+            target: Target::Active(PlayerSpec::Opponent),
+            count: Expr::Count(V0),
+        },
+        Effect::when(
+            Cond::Healed(Target::This),
+            Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::Const(10),
+            },
+        ),
+    ]);
+    let mut game = resolving(Side::new().active(pokemon(MON).counters(2)), effect);
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+    let removed = events(&mut game, |event| {
+        assert!(!matches!(event, Event::Healed { .. }), "回復ではない");
+        if let Event::DamageCountersRemoved { counters, .. } = event {
+            Some(counters)
+        } else {
+            None
+        }
+    });
+    assert_eq!(removed, [DamageCounters(2)]);
+}
+
 /// コインは状態の乱数から投げ、結果を出来事に出す。オモテの数を式で使える。
 #[test]
 fn coin_flips_come_from_the_rng_and_are_reported() {

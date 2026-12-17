@@ -183,6 +183,17 @@ impl Walker<'_> {
             Effect::PlaceDamageCounters { target, count } => {
                 self.count(count) != Some(0) && self.any_target(*target, |_| true)
             }
+            Effect::RemoveDamageCounters {
+                target,
+                count,
+                store,
+            } => {
+                self.chosen.remove(store);
+                self.owners.remove(store);
+                self.filled.insert(*store);
+                self.count(count) != Some(0)
+                    && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0)
+            }
             // 回復は、ダメカンののっているポケモンがいるときだけ変わる（p.27）。
             Effect::Heal { target, amount } => {
                 self.count(amount).is_none_or(|amount| amount >= 10)

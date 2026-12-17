@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
 use super::{Activated, EnergyType, TrainerKind};
+use crate::condition::SpecialCondition;
 use crate::ids::{AttackIndex, PlayerId};
 
 /// ポケモンの特性 1 つ。
@@ -160,6 +161,11 @@ pub enum ContinuousEffect {
     NoAttackDamage(DamageCondition),
     /// 層 4：ワザの効果を受けない（ワザの手順の段階 3 と 5 の命令ごと、上級ガイド p.34〜35）。
     NoAttackEffects(DamageCondition),
+    /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
+    /// ほかのポケモンやプレイヤーへの部分は行う（上級ガイド p.65〜66）。
+    NoTrainerEffects(TrainerKind),
+    /// 層 4：特殊状態にならない。すでになっている特殊状態は回復しない。
+    NoCondition(ConditionImmunity),
     /// 層 5：与えるワザのダメージを増減する（ダメージ計算の手順 2）。
     DamageDealt {
         /// 増減する量。
@@ -206,6 +212,25 @@ pub enum ContinuousEffect {
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+}
+
+/// [`ContinuousEffect::NoCondition`] でならない特殊状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConditionImmunity {
+    /// すべての特殊状態（「特殊状態にならない」）。
+    All,
+    /// この特殊状態だけ（「マヒにならない」など）。
+    Only(SpecialCondition),
+}
+
+impl ConditionImmunity {
+    /// `condition` にならないか。
+    pub(crate) fn covers(self, condition: SpecialCondition) -> bool {
+        match self {
+            ConditionImmunity::All => true,
+            ConditionImmunity::Only(only) => only == condition,
+        }
+    }
 }
 
 /// きぜつしたときの効果が働く条件。

@@ -33,6 +33,10 @@ const LOCKER: CardId = CardId(6);
 const NEGATOR: CardId = CardId(7);
 /// 手札の基本エネルギーを 1 枚、バトルポケモンにつける特性を、何回でも使える。
 const ATTACHER: CardId = CardId(8);
+/// 相手が手札から出したグッズとサポートの効果を受けない特性を持つ。
+const GUARDED: CardId = CardId(9);
+/// 何回でも使える特性：手札を 1 枚トラッシュし、その後、山札を 2 枚引く。
+const AND_THEN_ABILITY: CardId = CardId(10);
 
 const ENERGY: CardId = CardId(11);
 /// 【無】2 個ぶんの特殊エネルギー。
@@ -64,6 +68,10 @@ const DISCARD_SUPPORTER: CardId = CardId(30);
 const CHOSEN_HEAL_ITEM: CardId = CardId(34);
 /// 自分の場のポケモン全員に 1 回ずつコインを投げ、オモテのポケモンを 30 回復するグッズ。
 const COIN_HEAL_ITEM: CardId = CardId(35);
+/// 相手と自分のバトルポケモンにダメカンを 1 個ずつのせ、山札を 1 枚引くグッズ。
+const PING_ITEM: CardId = CardId(36);
+/// 手札を 2 枚までトラッシュするグッズ。
+const UP_TO_ITEM: CardId = CardId(37);
 const STADIUM: CardId = CardId(31);
 const OTHER_STADIUM: CardId = CardId(32);
 const TOOL: CardId = CardId(33);
@@ -117,8 +125,53 @@ fn catalog() -> Arc<dyn CardCatalog> {
             to: Target::Active(PlayerSpec::You),
         },
     ]);
+    let guard = |kind| Passive::new(Recipients::This, ContinuousEffect::NoTrainerEffects(kind));
+    let discard_then_draw = || Effect::AndThen {
+        first: Box::new(Effect::Seq(vec![
+            choose(own(CardZone::Hand), CardFilter::Any),
+            move_to(Destination::Discard),
+        ])),
+        then: Box::new(draw(2)),
+    };
+    let counters_on = |player| Effect::PlaceDamageCounters {
+        target: Target::Active(player),
+        count: Expr::Const(1),
+    };
     TestCatalog::new()
         .add_pokemon(MON, basic(100))
+        .add_pokemon(
+            GUARDED,
+            basic(100).ability([guard(TrainerKind::Item), guard(TrainerKind::Supporter)]),
+        )
+        .add_pokemon(
+            AND_THEN_ABILITY,
+            basic(100).activated_ability(
+                "その後",
+                AbilityLimit::Unlimited,
+                UseEffect::new(discard_then_draw()),
+            ),
+        )
+        .add_item(
+            PING_ITEM,
+            UseEffect::new(Effect::seq([
+                counters_on(PlayerSpec::Opponent),
+                counters_on(PlayerSpec::You),
+                draw(1),
+            ])),
+        )
+        .add_item(
+            UP_TO_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: own(CardZone::Hand),
+                    filter: CardFilter::Any,
+                    selection: Selection::UpTo(Expr::Const(2)),
+                    store: V0,
+                },
+                move_to(Destination::Discard),
+            ])),
+        )
         .add_pokemon(OTHER, TestPokemon::basic(EnergyType::Water, 60))
         .add_pokemon(DRAWER, draw_ability("ドロー", AbilityLimit::OncePerTurn))
         .add_pokemon(
@@ -155,16 +208,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
                 move_to(Destination::Bench),
             ])),
         )
-        .add_item(
-            AND_THEN_ITEM,
-            UseEffect::new(Effect::AndThen {
-                first: Box::new(Effect::Seq(vec![
-                    choose(own(CardZone::Hand), CardFilter::Any),
-                    move_to(Destination::Discard),
-                ])),
-                then: Box::new(draw(2)),
-            }),
-        )
+        .add_item(AND_THEN_ITEM, UseEffect::new(discard_then_draw()))
         .add_item(
             COST_ITEM,
             UseEffect::new(draw(1)).cost(UseCost::DiscardFromHand {
@@ -708,4 +752,63 @@ fn a_saved_cost_must_match_the_card_and_the_player() {
         let error = GameState::restore(broken, game.catalog()).unwrap_err();
         assert!(error.to_string().contains("InconsistentFrame"), "{error}");
     }
+}
+
+#[test]
+fn and_then_needs_the_first_sentence_for_abilities_too() {
+    // 上級ガイド p.61、66：特性も、「その後」の前の文を行えなければ使えない。
+    let mut game = game(Side::new().active(AND_THEN_ABILITY));
+    assert!(!game.offers(ability(&game, None)));
+    let mut game = self::game(Side::new().active(AND_THEN_ABILITY).hand([OTHER]));
+    game.apply(ability(&game, None));
+    let other = game.in_hand(YOU, OTHER);
+    game.choose(other);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY, ENERGY]);
+}
+
+#[test]
+fn up_to_needs_something_to_choose_for_trainers() {
+    // 上級ガイド p.40〜41：「●●まで」のトレーナーズは、0 枚で何も変わらないなら使えない。
+    // 選べるカードがあれば使え、使ってから 0 枚を選べる。
+    let mut game = game(Side::new().active(MON).hand([UP_TO_ITEM]));
+    assert!(!play_offered(&mut game, UP_TO_ITEM));
+    let mut game = self::game(Side::new().active(MON).hand([UP_TO_ITEM, OTHER]));
+    game.play(UP_TO_ITEM);
+    game.done();
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+}
+
+#[test]
+fn a_pokemon_guarded_from_trainers_does_not_stop_the_card() {
+    // 上級ガイド p.65〜66：相手が手札から出したグッズ・サポートの効果を受けないポケモンがいても、
+    // そのカードは使え、ほかの部分は行う。
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([PING_ITEM])
+                .prizes([ENERGY])
+                .deck([ENERGY; 5]),
+        )
+        .opponent(
+            Side::new()
+                .active(GUARDED)
+                .prizes([ENERGY])
+                .deck([ENERGY; 5]),
+        )
+        .build();
+    assert!(play_offered(&mut game, PING_ITEM));
+    game.play(PING_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).damage_counters().0, 0);
+    assert_eq!(game.active(YOU).damage_counters().0, 1);
+    assert_eq!(hand_len(&game), 1);
+
+    // 自分のグッズの効果は受ける。
+    let mut game = self::game(Side::new().active(GUARDED).hand([PING_ITEM]));
+    game.play(PING_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).damage_counters().0, 1);
 }

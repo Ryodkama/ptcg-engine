@@ -236,7 +236,7 @@ fn damage_parts_still_hit_a_pokemon_guarded_from_effects() {
 
 #[test]
 fn protection_gained_later_keeps_effects_already_received() {
-    // 上級ガイド p.36：防ぐ効果を後から得ても、すでに受けている効果は残る。
+    // 上級ガイド p.36：防ぐ効果を後から得ても、すでに受けている効果と特殊状態は残る。
     let mut game = game_with(using(Effect::seq([])), Side::new().active(TARGET));
     let defender = game.active(OPPONENT).card();
     give(
@@ -244,6 +244,9 @@ fn protection_gained_later_keeps_effects_already_received() {
         defender,
         ContinuousEffect::Cannot(PokemonAction::Retreat),
     );
+    game.state_mut()
+        .apply_condition(defender, crate::SpecialCondition::Poisoned, None)
+        .unwrap();
     give(
         &mut game,
         defender,
@@ -253,6 +256,11 @@ fn protection_gained_later_keeps_effects_already_received() {
     let values = derived.pokemon(defender).unwrap();
     assert!(!values.may(PokemonAction::Retreat, true));
     assert!(values.blocks_attack_effects(YOU, OPPONENT));
+    assert!(
+        game.active(OPPONENT)
+            .conditions()
+            .has(crate::SpecialCondition::Poisoned)
+    );
 }
 
 #[test]
@@ -282,4 +290,44 @@ fn only_the_pokemon_switched_in_decides_whether_switching_is_blocked() {
     game.choose(guarded);
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.active(OPPONENT).card(), benched);
+}
+
+#[test]
+fn moving_counters_onto_a_guarded_pokemon_removes_them_but_places_none() {
+    // 上級ガイド p.28（G39、R12）：のせ替える先がワザの効果を受けないなら、元からは取り除き、
+    // 先にはのせない。取り除く命令は防がず、のせる命令だけを防ぐ（docs/design-effects.md 4.2）。
+    let effect = Effect::seq([
+        Effect::RemoveDamageCounters {
+            target: Target::Active(PlayerSpec::Opponent),
+            count: Expr::Const(2),
+            store: V0,
+        },
+        Effect::PlaceDamageCounters {
+            target: Target::Bench(PlayerSpec::Opponent),
+            count: Expr::Count(V0),
+        },
+    ]);
+    for (active, bench, placed) in [
+        (TARGET, GUARDED, 0),
+        (TARGET, BENCHED, 2),
+        (GUARDED, BENCHED, 2),
+    ] {
+        let mut game = game_with(
+            using(effect.clone()),
+            Side::new()
+                .active(crate::testing::pokemon(active).counters(3))
+                .bench(bench),
+        );
+        attack_and_pass(&mut game);
+        assert_eq!(
+            game.active(OPPONENT).damage_counters(),
+            DamageCounters(1),
+            "{active:?}"
+        );
+        assert_eq!(
+            game.bench(OPPONENT, 0).damage_counters(),
+            DamageCounters(placed),
+            "{bench:?}"
+        );
+    }
 }

@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
+use crate::catalog::{CardKind, TrainerKind};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{PokemonDerived, compute_derived};
@@ -495,6 +496,22 @@ impl EffectFrame {
                     }
                 }
             }
+            Effect::RemoveDamageCounters {
+                target,
+                count,
+                store,
+            } => {
+                let counters = counters(self.scope(state).eval(&count));
+                let mut removed = 0_u32;
+                for card in self.target_cards(state, target) {
+                    let taken = state.remove_damage_counters(card, counters)?;
+                    if taken != DamageCounters::default() {
+                        removed = removed.saturating_add(u32::from(taken.0));
+                        self.mark_performed();
+                    }
+                }
+                self.vars.set(store, Value::Counters(removed));
+            }
             Effect::Heal { target, amount } => {
                 let counters = counters(self.scope(state).eval(&amount) / 10);
                 for card in self.target_cards(state, target) {
@@ -549,8 +566,12 @@ impl EffectFrame {
                 condition,
                 counters,
             } => {
+                let derived = compute_derived(state, state.phase());
                 for card in self.target_cards(state, target) {
-                    if shielded.contains(&card) {
+                    let immune = derived
+                        .pokemon(card)
+                        .is_some_and(|values| values.immune_to(condition));
+                    if shielded.contains(&card) || immune {
                         continue;
                     }
                     if state.apply_condition(card, condition, counters)? {
@@ -571,14 +592,30 @@ impl EffectFrame {
         Ok(())
     }
 
-    /// `effect` を受けるポケモンのうち、ワザの効果を受けないもの（いちばん上のカード）。
-    /// 防ぐ効果は、効果を受ける瞬間に、受ける側について判定する（docs/design-effects.md 4 章、
-    /// 上級ガイド p.34〜36）。プレイヤーが受ける効果は防げない（p.37）。ワザのダメージは
-    /// ダメージ計算の手順 6 で判定するので、ここでは扱わない。
+    /// `effect` を受けるポケモンのうち、ワザの効果か、相手が手札から出したトレーナーズの効果を
+    /// 受けないもの（いちばん上のカード）。防ぐ効果は、効果を受ける瞬間に、受ける側について判定する
+    /// （docs/design-effects.md 4 章、上級ガイド p.34〜36、65〜66）。プレイヤーが受ける効果は
+    /// 防げない（p.37）。ワザのダメージはダメージ計算の手順 6 で判定するので、ここでは扱わない。
     fn shielded(&self, state: &GameState, effect: &Effect) -> Vec<CardIdx> {
-        if !matches!(self.origin, Origin::Attack(_)) || matches!(effect, Effect::Damage(_)) {
+        if matches!(effect, Effect::Damage(_)) {
             return Vec::new();
         }
+        let guard = match self.origin {
+            Origin::Attack(_) => Guard::Attack,
+            Origin::Trainer(card) => {
+                match state
+                    .card(card)
+                    .and_then(|card| state.catalog().kind(card.id()))
+                    .and_then(CardKind::trainer)
+                {
+                    Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => {
+                        Guard::Trainer(kind)
+                    }
+                    Some(TrainerKind::Stadium | TrainerKind::Tool) | None => return Vec::new(),
+                }
+            }
+            Origin::Ability(_) | Origin::Tool(_) => return Vec::new(),
+        };
         let receivers: Vec<CardIdx> = match effect.recipient() {
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
             Recipient::Pokemon(target) => self.target_cards(state, target),
@@ -600,7 +637,12 @@ impl EffectFrame {
                 let values = derived.pokemon(card);
                 owner
                     .zip(values)
-                    .is_some_and(|(owner, values)| values.blocks_attack_effects(self.owner, owner))
+                    .is_some_and(|(owner, values)| match guard {
+                        Guard::Attack => values.blocks_attack_effects(self.owner, owner),
+                        Guard::Trainer(kind) => {
+                            values.blocks_trainer_effects(kind, self.owner, owner)
+                        }
+                    })
             })
             .collect()
     }
@@ -1122,4 +1164,13 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
         }
         zones.holder_of_energy(card).map(|_| Place::Attached)
     })
+}
+
+/// 防ぐ効果のうち、効果の出どころで決まる種類。
+#[derive(Clone, Copy)]
+enum Guard {
+    /// ワザの効果を受けない。
+    Attack,
+    /// 相手が手札から出したこの種類のトレーナーズの効果を受けない。
+    Trainer(TrainerKind),
 }

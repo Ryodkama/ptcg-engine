@@ -1071,6 +1071,32 @@ impl GameState {
         Ok(removed)
     }
 
+    /// `pokemon` から、のっているダメカンを `counters` 個まで取り除く。回復ではないので、
+    /// 「回復していたなら」の記録はしない。取り除いた数を返す。
+    pub(crate) fn remove_damage_counters(
+        &mut self,
+        pokemon: CardIdx,
+        counters: DamageCounters,
+    ) -> Result<DamageCounters, ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let removed = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?
+            .remove_damage_counters(counters);
+        if removed != DamageCounters::default()
+            && let Some(pokemon) = self.pokemon_ref(pokemon)
+        {
+            self.emit(Event::DamageCountersRemoved {
+                pokemon,
+                counters: removed,
+            });
+        }
+        Ok(removed)
+    }
+
     /// いちばん上のカードが `pokemon` の場のポケモンの場所。
     pub(crate) fn find_pokemon(&self, pokemon: CardIdx) -> Option<Location> {
         PlayerId::ALL.into_iter().find_map(|player| {

@@ -22,6 +22,8 @@ pub(crate) enum Value {
     Cards(Vec<CardIdx>),
     /// 場のポケモン。並びは選んだ順。
     Pokemon(Vec<PokemonId>),
+    /// 取り除いたダメカンの数。
+    Counters(u32),
     /// コインの結果。
     Coins {
         /// オモテの数。
@@ -49,7 +51,7 @@ impl Vars {
     pub(crate) fn cards(&self, var: Var) -> &[CardIdx] {
         match self.0.get(&var) {
             Some(Value::Cards(cards)) => cards,
-            Some(Value::Pokemon(_) | Value::Coins { .. }) | None => &[],
+            Some(Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. }) | None => &[],
         }
     }
 
@@ -57,7 +59,7 @@ impl Vars {
     pub(crate) fn pokemon(&self, var: Var) -> &[PokemonId] {
         match self.0.get(&var) {
             Some(Value::Pokemon(pokemon)) => pokemon,
-            Some(Value::Cards(_) | Value::Coins { .. }) | None => &[],
+            Some(Value::Cards(_) | Value::Counters(_) | Value::Coins { .. }) | None => &[],
         }
     }
 
@@ -65,17 +67,18 @@ impl Vars {
     pub(crate) fn coins(&self, var: Var) -> (u32, u32) {
         match self.0.get(&var) {
             Some(&Value::Coins { heads, tails }) => (heads, tails),
-            Some(Value::Cards(_) | Value::Pokemon(_)) | None => (0, 0),
+            Some(Value::Cards(_) | Value::Pokemon(_) | Value::Counters(_)) | None => (0, 0),
         }
     }
 
-    /// 変数に入れたものの数。
+    /// 変数に入れたものの数。取り除いたダメカンなら、その数。
     fn count(&self, var: Var) -> u32 {
         let len = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
         match self.0.get(&var) {
             Some(Value::Cards(cards)) => len(cards.len()),
             Some(Value::Pokemon(pokemon)) => len(pokemon.len()),
             Some(&Value::Coins { heads, tails }) => heads.saturating_add(tails),
+            Some(&Value::Counters(counters)) => counters,
             None => 0,
         }
     }

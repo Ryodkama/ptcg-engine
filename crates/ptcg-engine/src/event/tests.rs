@@ -513,6 +513,7 @@ fn shape(event: Event) -> String {
         | Event::Damaged { .. }
         | Event::DamageCountersPlaced { .. }
         | Event::Healed { .. }
+        | Event::DamageCountersRemoved { .. }
         | Event::EffectsCleared { .. }
         | Event::EffectCoinFlipped { .. }
         | Event::ConditionApplied { .. }

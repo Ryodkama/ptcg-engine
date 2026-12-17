@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
-use crate::catalog::{CardCatalog, ContinuousEffect, DamageCondition, EnergyType, Stage};
+use crate::catalog::{
+    CardCatalog, ConditionImmunity, ContinuousEffect, DamageCondition, EnergyType, Stage,
+};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind};
 use crate::effect::{Effect, PlayerSpec, Target};
@@ -110,6 +112,32 @@ fn pokemon_protected_from_attack_effects_do_not_get_conditions() {
         .unwrap();
     inflict(&mut game, opponent_active(), Paralyzed);
     assert!(game.active(OPPONENT).conditions().is_empty());
+}
+
+/// 「特殊状態にならない」「マヒにならない」効果を受けているポケモンは、その特殊状態にならない。
+/// すでになっている特殊状態は回復しない（ガイドに記述なし。C++ 版も特殊状態にするときにだけ判定する）。
+#[test]
+fn pokemon_immune_to_conditions_do_not_get_them() {
+    let immune = |game: &mut Game, immunity| {
+        let target = game.active(OPPONENT).card();
+        game.state_mut()
+            .apply_effect(
+                target,
+                AppliedKind::Continuous(ContinuousEffect::NoCondition(immunity)),
+                Duration::WhileInPlay,
+                Origin::Ability(target),
+            )
+            .unwrap();
+    };
+    let mut game = game();
+    inflict(&mut game, opponent_active(), Poisoned);
+    immune(&mut game, ConditionImmunity::Only(Paralyzed));
+    inflict(&mut game, opponent_active(), Paralyzed);
+    inflict(&mut game, opponent_active(), Burned);
+    assert_eq!(conditions(&game, OPPONENT), [Poisoned, Burned]);
+    immune(&mut game, ConditionImmunity::All);
+    inflict(&mut game, opponent_active(), Asleep);
+    assert_eq!(conditions(&game, OPPONENT), [Poisoned, Burned]);
 }
 
 /// 上級ガイド p.4、7〜8：ねむり・マヒのポケモンは、ワザを宣言できず、にげられない。
