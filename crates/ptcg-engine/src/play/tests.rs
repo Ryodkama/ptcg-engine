@@ -77,6 +77,9 @@ const UP_TO_ITEM: CardId = CardId(37);
 const PARALYZE_ITEM: CardId = CardId(38);
 /// 自分のバトルポケモンのダメカンを 2 個、相手のバトルポケモンにのせ替えるグッズ。
 const MOVE_COUNTERS_ITEM: CardId = CardId(39);
+/// 3 回くり返す：V1 の数だけ引き、V0 の数だけコインを投げて V1 に入れ、コインを 1 回投げて V0 に入れる。
+/// 引けるのは 3 回目だけ。
+const LATE_DRAW_ITEM: CardId = CardId(15);
 /// マヒにならない特性を持つ。
 const UNPARALYZABLE: CardId = CardId(14);
 const STADIUM: CardId = CardId(31);
@@ -172,6 +175,26 @@ fn catalog() -> Arc<dyn CardCatalog> {
                 Recipients::This,
                 ContinuousEffect::NoCondition(ConditionImmunity::Only(SpecialCondition::Paralyzed)),
             )]),
+        )
+        .add_item(
+            LATE_DRAW_ITEM,
+            UseEffect::new(Effect::Repeat {
+                times: Expr::Const(3),
+                body: Box::new(Effect::seq([
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: Expr::Count(Var(1)),
+                    },
+                    Effect::FlipCoins {
+                        flips: crate::effect::Flips::Times(Expr::Count(V0)),
+                        store: Var(1),
+                    },
+                    Effect::FlipCoins {
+                        flips: crate::effect::Flips::Times(Expr::Const(1)),
+                        store: V0,
+                    },
+                ])),
+            }),
         )
         .add_item(
             PARALYZE_ITEM,
@@ -908,4 +931,11 @@ fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
         .opponent(Side::new().active(UNPARALYZABLE).prizes([ENERGY]))
         .build();
     assert!(!play_offered(&mut game, PARALYZE_ITEM));
+}
+
+#[test]
+fn a_repeat_that_changes_only_in_a_later_round_can_be_played() {
+    // 変わるかを、くり返しの 2 回ぶんだけで決めつけない。3 回目に山札を引ける。
+    let mut game = game(Side::new().active(MON).hand([LATE_DRAW_ITEM]));
+    assert!(play_offered(&mut game, LATE_DRAW_ITEM));
 }

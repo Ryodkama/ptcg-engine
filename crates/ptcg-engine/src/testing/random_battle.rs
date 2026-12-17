@@ -56,6 +56,11 @@ const KEEPER: CardId = CardId(8);
 const SPARK: CardId = CardId(9);
 
 const ENERGY: CardId = CardId(20);
+const WATER_ENERGY: CardId = CardId(22);
+const PSYCHIC_ENERGY: CardId = CardId(23);
+const LIGHTNING_ENERGY: CardId = CardId(24);
+/// デッキの残りを埋める基本エネルギー。どのポケモンのワザも使えるように、4 つのタイプを入れる。
+const ENERGIES: [CardId; 4] = [ENERGY, WATER_ENERGY, PSYCHIC_ENERGY, LIGHTNING_ENERGY];
 /// 【無】2 個ぶんの特殊エネルギー。
 const DOUBLE: CardId = CardId(21);
 
@@ -393,6 +398,9 @@ fn catalog() -> Arc<dyn CardCatalog> {
     let everyone = Recipients::Field(FieldFilter::new(Whose::Both, Position::Any));
     catalog
         .add_energy(ENERGY, EnergyType::Fire)
+        .add_energy(WATER_ENERGY, EnergyType::Water)
+        .add_energy(PSYCHIC_ENERGY, EnergyType::Psychic)
+        .add_energy(LIGHTNING_ENERGY, EnergyType::Lightning)
         .add_special_energy(DOUBLE, Provides::Type(EnergyType::Colorless), 2)
         .add_item(DRAW_ITEM, UseEffect::new(draw(2)))
         .add_item(
@@ -499,7 +507,8 @@ fn catalog() -> Arc<dyn CardCatalog> {
         .build()
 }
 
-/// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを基本エネルギーにする。
+/// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを 4 つのタイプの
+/// 基本エネルギーにする。
 fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
     let below = |rng: &mut ChaCha8Rng, n: usize| {
         usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
@@ -511,7 +520,10 @@ fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
             deck.push(card);
         }
     }
-    deck.resize(60, ENERGY);
+    let mut energies = ENERGIES.iter().cycle();
+    while deck.len() < 60 {
+        deck.extend(energies.next());
+    }
     deck
 }
 

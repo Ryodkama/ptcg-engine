@@ -43,6 +43,7 @@ pub(crate) fn may_change(
         playing,
         paying,
         filled: BTreeSet::new(),
+        emptied: BTreeSet::new(),
         chosen: BTreeMap::new(),
         owners: BTreeMap::new(),
     };
@@ -73,6 +74,8 @@ struct Walker<'a> {
     paying: bool,
     /// 中身があるかもしれない変数。
     filled: BTreeSet<Var>,
+    /// 何も入っていないと分かっている変数（取り除けなかったダメカンの数）。
+    emptied: BTreeSet<Var>,
     /// 選んだポケモンを入れる変数の、選べるポケモンのいちばん上のカード。
     chosen: BTreeMap<Var, Vec<CardIdx>>,
     /// 選んだカードを入れる変数の、カードの持ち主。分かるものだけ持つ。
@@ -104,12 +107,19 @@ impl Walker<'_> {
             Effect::Repeat { times, body } => match self.count(times) {
                 Some(0) => false,
                 Some(1) => self.walk(body),
-                Some(_) | None => self.walk(body) || self.walk(body),
+                // 2 回たどっても、3 回目以降に入るものがあるかもしれないので、空と決めない。
+                Some(_) | None => {
+                    self.emptied.clear();
+                    let changes = self.walk(body) || self.walk(body);
+                    self.emptied.clear();
+                    changes
+                }
             },
             Effect::FlipCoins { flips, store } => {
                 // コインを投げるだけでは何も変わらない。
                 self.chosen.remove(store);
                 self.owners.remove(store);
+                self.emptied.remove(store);
                 if !matches!(flips, Flips::Times(times) if self.count(times) == Some(0)) {
                     self.filled.insert(*store);
                 }
@@ -118,6 +128,7 @@ impl Walker<'_> {
             // オモテが出たポケモンは、投げる対象の候補のどれか。
             Effect::FlipCoinForEach { pokemon, heads } => {
                 self.owners.remove(heads);
+                self.emptied.remove(heads);
                 match self.chosen.get(pokemon).cloned() {
                     Some(candidates) => self.chosen.insert(*heads, candidates),
                     None => self.chosen.remove(heads),
@@ -130,7 +141,12 @@ impl Walker<'_> {
                 false
             }
             // 山札にカードがあれば、見ることで知識が変わる。
-            Effect::LookAtDeckTop { player, count, .. } => {
+            Effect::LookAtDeckTop {
+                player,
+                count,
+                store,
+            } => {
+                self.emptied.remove(store);
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
             Effect::ChooseCards {
@@ -177,6 +193,7 @@ impl Walker<'_> {
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
             Effect::Clear(var) => {
                 self.filled.remove(var);
+                self.emptied.remove(var);
                 self.chosen.remove(var);
                 self.owners.remove(var);
                 false
@@ -194,10 +211,11 @@ impl Walker<'_> {
                 // 取り除けないなら、取り除いた数は 0 と分かる。
                 let removes = self.count(count) != Some(0)
                     && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0);
+                self.filled.insert(*store);
                 if removes {
-                    self.filled.insert(*store);
+                    self.emptied.remove(store);
                 } else {
-                    self.filled.remove(store);
+                    self.emptied.insert(*store);
                 }
                 removes
             }
@@ -332,8 +350,10 @@ impl Walker<'_> {
         };
         if available == Some(0) || limit == Some(0) {
             self.filled.remove(&store);
+            self.emptied.remove(&store);
         } else {
             self.filled.insert(store);
+            self.emptied.remove(&store);
         }
     }
 
@@ -367,9 +387,9 @@ impl Walker<'_> {
 
     /// 式の値。変数を使う式と、使う前に中身が変わる領域の枚数を使う式は、分からないので `None`。
     fn count(&self, expr: &Expr) -> Option<u32> {
-        // 何も入っていない変数の数は 0。
+        // 何も入っていないと分かっている変数の数は 0。
         if let Expr::Count(var) = expr
-            && !self.filled.contains(var)
+            && self.emptied.contains(var)
         {
             return Some(0);
         }
