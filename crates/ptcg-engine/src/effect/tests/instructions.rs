@@ -237,12 +237,7 @@ fn energy_moves_from_any_own_pokemon_to_another() {
         .bench(OTHER);
     let mut game = resolving(
         you,
-        Effect::move_energy(
-            CardFilter::BasicEnergyOf(EnergyType::Fire),
-            Expr::Const(1),
-            V0,
-            V1,
-        ),
+        Effect::move_energy(CardFilter::BasicEnergyOf(EnergyType::Fire), V0, V1),
     );
     let fire = game.bench(YOU, 0).energies()[0];
     assert_eq!(effect_decision(&mut game).choices(), [Choice::Card(fire)]);
@@ -263,7 +258,7 @@ fn energy_moves_from_any_own_pokemon_to_another() {
 /// 場のポケモンが 1 匹だけなら、つけ替える先が無いので何も変わらない（上級ガイド p.7）。
 #[test]
 fn moving_energy_with_a_single_pokemon_changes_nothing() {
-    let effect = Effect::move_energy(CardFilter::BasicEnergy, Expr::Const(1), V0, V1);
+    let effect = Effect::move_energy(CardFilter::BasicEnergy, V0, V1);
     let game = scenario(Side::new().active(pokemon(MON).energies([FIRE_ENERGY]))).build();
     let state = game.state();
     assert!(!crate::effect::change::may_change(
@@ -283,6 +278,26 @@ fn moving_energy_with_a_single_pokemon_changes_nothing() {
         None,
         false
     ));
+}
+
+/// つけ替えられないときは、前の結果が残らないよう変数を空にする。
+#[test]
+fn moving_energy_without_another_pokemon_clears_its_vars() {
+    let mut game = resolving(
+        Side::new().active(MON).hand([FIRE_ENERGY]),
+        Effect::seq([
+            choose_from_hand(CardFilter::Any, Selection::Exactly(Expr::Const(1)), V0),
+            Effect::move_energy(CardFilter::BasicEnergy, V0, V1),
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]),
+    );
+    let fire = card_in(&game, YOU, Zone::Hand, FIRE_ENERGY);
+    game.choose(fire);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [FIRE_ENERGY]);
 }
 
 /// 「別のポケモン」は、前に選んだポケモンを除く。

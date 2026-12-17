@@ -24,17 +24,13 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
             },
         ))
     },
-    // メガフシギバナex「ソーラートランス」
+    // メガフシギバナex「ソーラートランス」。2 個以上を選ぶ文は、付いていたポケモンを除くとつけ替える
+    // 先が無くなることがあり、まだ書いていない。
     ability! {
-        "自分の番に何回でも使える。自分の場のポケモンについている「基本{type}エネルギー」を{n}個選び、自分の別のポケモンにつけ替える。"
+        "自分の番に何回でも使える。自分の場のポケモンについている「基本{type}エネルギー」を1個選び、自分の別のポケモンにつけ替える。"
         => |p| activated(
             AbilityLimit::Unlimited,
-            Effect::move_energy(
-                CardFilter::BasicEnergyOf(p.energy_type(0)?),
-                Expr::Const(p.n(0)?),
-                CARDS,
-                POKEMON,
-            ),
+            Effect::move_energy(CardFilter::BasicEnergyOf(p.energy_type(0)?), CARDS, POKEMON),
         )
     },
     // オーガポン みどりのめんex「みどりのまい」。「その後」は、つけられたときだけ引く（上級ガイド p.55、61）。
