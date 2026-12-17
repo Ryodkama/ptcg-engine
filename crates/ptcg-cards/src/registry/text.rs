@@ -111,10 +111,6 @@ impl Params {
     /// # Errors
     ///
     /// 型にその数の `{type}` が無いとき。
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "この変数を使う登録は M3 で書く")
-    )]
     pub fn energy_type(&self, index: usize) -> Result<EnergyType, ParamError> {
         self.find(Placeholder::Type, index, |v| match v {
             Value::Type(t) => Some(*t),

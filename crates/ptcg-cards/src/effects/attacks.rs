@@ -1,17 +1,20 @@
 //! ワザの効果文の登録。
 
 use ptcg_engine::{
+    CardFilter, CardSource, CardZone, ContinuousEffect, DamageCondition, Destination, Duration,
     Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 
 use crate::registry::{
-    AttackText, Entry, also_damage, attack, before_damage, bonus_damage, times_damage,
+    AttackText, Entry, also_damage, attack, before_damage, bonus_damage, effects, times_damage,
 };
 
 /// ダメージを決めるコインの結果を入れる変数。
 const COINS: Var = Var(0);
 /// ダメージを与えるポケモンを選んだ結果を入れる変数。
 const CHOSEN: Var = Var(1);
+/// トラッシュしたカードや、動かすカードを入れる変数。
+const CARDS: Var = Var(2);
 
 pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
     attack! {
@@ -41,6 +44,63 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
             count: Expr::Const(p.n(0)?),
         }
     },
+    // 2 つ目の {n} はダメージの表記の数と同じで、素点には表記を使う。
+    attack! {
+        "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。"
+        => |p| before_damage(Effect::discard_deck_top(
+            PlayerSpec::You,
+            Expr::Const(p.n(0)?),
+            CARDS,
+        ))
+        .and(times_damage(Expr::CountOf(
+            CARDS,
+            CardFilter::BasicEnergyOf(p.energy_type(0)?),
+        )))
+    },
+    // トラッシュは誰にも見えるので、「見せ」る命令は要らない。もどすエネルギーが無ければ、
+    // 「その後」の山札を切ることもしない（上級ガイド p.61）。
+    attack! {
+        "自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せ、その枚数×{n}ダメージ。\
+         その後、見せたエネルギーを山札にもどして切る。"
+        => |p| before_damage(Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::BasicEnergyOf(p.energy_type(0)?),
+            store: CARDS,
+        })
+        .and(times_damage(Expr::Count(CARDS)))
+        .and(effects(
+            Effect::MoveCards {
+                cards: CARDS,
+                to: Destination::DeckTop,
+            }
+            .and_then(Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            }),
+        ))
+    },
+    attack! {
+        "このポケモンについているエネルギーを{n}個選び、トラッシュする。"
+        => |p| Effect::discard_energy(
+            Target::This,
+            Selection::Exactly(Expr::Const(p.n(0)?)),
+            CARDS,
+        )
+    },
+    // 相手の番には相手のワザだけを受けるので、ダメージの出どころの条件は付けない。
+    attack! {
+        "次の相手の番、このポケモンが受けるワザのダメージは「-{n}」される。"
+        => |p| Effect::ApplyContinuous {
+            target: Target::This,
+            effect: ContinuousEffect::DamageTaken {
+                amount: -p.signed(0)?,
+                when: DamageCondition::Always,
+            },
+            duration: Duration::OpponentsNextTurn,
+        }
+    },
 ];
 
 fn flip_coins(count: Expr) -> Effect {
@@ -67,19 +127,21 @@ fn choose_opponent_bench(store: Var) -> Effect {
 #[cfg(test)]
 mod tests {
     use ptcg_cards_macros::effect_test;
+    use ptcg_engine::testing::pokemon;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU};
     use ptcg_engine::{
         CardId, CoinFace::Heads, CoinFace::Tails, DamageCounters, DamageMark, DecisionKind,
-        EnergyType, Weakness, WeaknessModifier, Zone,
+        EnergyType, Event, Weakness, WeaknessModifier, Zone,
     };
 
-    use crate::data::CardData;
+    use crate::data::{BasicEnergy, CardData, Regulation};
     use crate::testing::{attack, basic, db, energy};
 
     const USER: CardId = CardId(1);
     const TARGET: CardId = CardId(2);
     const BENCHED: CardId = CardId(3);
     const FILL: CardId = CardId(4);
+    const WATER: CardId = CardId(5);
 
     /// ワザを使う HP 100 のポケモンと、相手の HP 200 のバトルポケモン、炎 ×2 の弱点を持つ
     /// 相手のベンチポケモン。
@@ -167,5 +229,131 @@ mod tests {
         attack_and_pass(&mut game);
         assert_eq!(game.ids(YOU, Zone::Hand), [FILL; 2]);
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    }
+
+    /// ワザを使う HP 100 のポケモンと、ワザ 50 を持つ相手の HP 500 のバトルポケモン、
+    /// 基本水エネルギー（[`WATER`]）。山札とサイドは炎エネルギー（[`FILL`]）。
+    fn water_scenario(
+        text: &str,
+        damage: Option<(u16, Option<DamageMark>)>,
+        you: impl FnOnce(Side) -> Side,
+    ) -> Scenario {
+        let mut user = basic(USER.0, "つかうポケモン", 100);
+        user.attacks.push(attack(damage, text));
+        let mut target = basic(TARGET.0, "うけるポケモン", 500);
+        target.attacks.push(attack(Some((50, None)), ""));
+        let water = CardData::BasicEnergy(BasicEnergy {
+            id: WATER,
+            name: "基本水エネルギー".to_owned(),
+            expansion: "SV1S".to_owned(),
+            regulations: vec![Regulation::Standard],
+            energy_type: EnergyType::Water,
+        });
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(target),
+            energy(FILL.0),
+            water,
+        ]);
+        Scenario::new(cards)
+            .you(you(Side::new().active(USER).prizes([FILL; 2])))
+            .opponent(Side::new().active(TARGET).deck([FILL; 3]).prizes([FILL; 2]))
+    }
+
+    /// 山札を切った数。
+    fn shuffles(game: &mut Game) -> usize {
+        game.state_mut()
+            .take_events()
+            .events()
+            .filter(|event| matches!(event, Event::DeckShuffled { .. }))
+            .count()
+    }
+
+    #[effect_test(
+        "自分の山札を上から6枚トラッシュし、その中にある「基本水エネルギー」の枚数×100ダメージ。"
+    )]
+    fn discards_deck_top_and_counts_the_energy() {
+        let text = "自分の山札を上から6枚トラッシュし、その中にある「基本水エネルギー」の枚数×100ダメージ。";
+        let damage = Some((100, Some(DamageMark::Times)));
+        let deck = [WATER, FILL, WATER, WATER, FILL, FILL, WATER];
+        let mut game = water_scenario(text, damage, |side| side.deck(deck)).build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(30));
+        assert_eq!(game.ids(YOU, Zone::Deck), [WATER]);
+        assert_eq!(game.ids(YOU, Zone::Discard).len(), 6);
+
+        // 山札が 6 枚に足りなければ、あるだけトラッシュする（上級ガイド p.17）。
+        let mut game = water_scenario(text, damage, |side| side.deck([WATER, FILL])).build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(10));
+        assert_eq!(game.ids(YOU, Zone::Discard), [WATER, FILL]);
+    }
+
+    #[effect_test(
+        "自分のトラッシュにある「基本水エネルギー」をすべて相手に見せ、その枚数×20ダメージ。\
+         その後、見せたエネルギーを山札にもどして切る。"
+    )]
+    fn counts_discarded_energy_then_shuffles_it_back() {
+        let text = "自分のトラッシュにある「基本水エネルギー」をすべて相手に見せ、その枚数×20ダメージ。\
+                    その後、見せたエネルギーを山札にもどして切る。";
+        let damage = Some((20, Some(DamageMark::Times)));
+        let mut game = water_scenario(text, damage, |side| {
+            side.deck([FILL; 3]).discard([WATER, FILL, WATER])
+        })
+        .build();
+        game.state_mut().take_events();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(4));
+        assert_eq!(game.ids(YOU, Zone::Discard), [FILL]);
+        let mut deck = game.ids(YOU, Zone::Deck);
+        deck.sort();
+        assert_eq!(deck, [FILL, FILL, FILL, WATER, WATER]);
+        assert_eq!(shuffles(&mut game), 1);
+
+        // もどすエネルギーが無ければ、山札を切らない。
+        let mut game =
+            water_scenario(text, damage, |side| side.deck([FILL; 3]).discard([FILL])).build();
+        game.state_mut().take_events();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+        assert_eq!(shuffles(&mut game), 0);
+    }
+
+    #[effect_test("このポケモンについているエネルギーを2個選び、トラッシュする。")]
+    fn discards_chosen_energy_from_this_pokemon() {
+        let text = "このポケモンについているエネルギーを2個選び、トラッシュする。";
+        let mut game = water_scenario(text, Some((130, None)), |side| {
+            side.active(pokemon(USER).energies([WATER, WATER, FILL]))
+                .deck([FILL; 3])
+        })
+        .build();
+        game.use_attack(0);
+        // ダメージを与えてから選ぶ。
+        assert!(matches!(
+            game.waiting(),
+            (YOU, DecisionKind::EffectChoice { .. })
+        ));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(13));
+        let energies = game.active(YOU).energies().to_vec();
+        game.choose(energies[0]);
+        game.choose(energies[2]);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.active(YOU).energies(), [energies[1]]);
+        assert_eq!(game.ids(YOU, Zone::Discard), [WATER, FILL]);
+    }
+
+    #[effect_test("次の相手の番、このポケモンが受けるワザのダメージは「-30」される。")]
+    fn reduces_damage_during_the_next_opponent_turn() {
+        let text = "次の相手の番、このポケモンが受けるワザのダメージは「-30」される。";
+        let mut game = water_scenario(text, Some((10, None)), |side| side.deck([FILL; 3])).build();
+        attack_and_pass(&mut game);
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(YOU), DamageCounters(2));
+        // その次の相手の番には働かない。
+        game.end_turn();
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(YOU), DamageCounters(7));
     }
 }
