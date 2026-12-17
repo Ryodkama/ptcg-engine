@@ -118,6 +118,14 @@ pub enum Effect {
         /// 動かす先。
         to: Destination,
     },
+    /// [`Effect::MoveCards`] と同じく動かし、動かすカードを全員に見せる（「相手に見せて、手札に加える」）。
+    /// 見せたカードは、手札や山札に入っても全員が知っている（docs/design-decisions.md 7.1）。
+    MoveCardsRevealed {
+        /// 動かすカード。
+        cards: Var,
+        /// 動かす先。
+        to: Destination,
+    },
     /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
     Draw {
         /// 引くプレイヤー。
@@ -452,7 +460,9 @@ impl Effect {
             | Effect::LookAtDeckTop { .. }
             | Effect::ChooseCards { .. }
             | Effect::ChoosePokemon { .. } => Recipient::Nobody,
-            Effect::MoveCards { cards, .. } => Recipient::HoldersOf(*cards),
+            Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
+                Recipient::HoldersOf(*cards)
+            }
             Effect::Draw { player, .. } | Effect::ShuffleDeck { player } => {
                 Recipient::Player(*player)
             }
@@ -519,6 +529,33 @@ impl Effect {
         to: Destination,
         store: Var,
     ) -> Effect {
+        Self::search_deck_with(filter, selection, to, store, false)
+    }
+
+    /// [`Effect::search_deck`] と同じだが、選んだカードを相手に見せてから動かす
+    /// （「相手に見せて、手札に加える」）。
+    #[must_use]
+    pub fn search_deck_revealed(
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        store: Var,
+    ) -> Effect {
+        Self::search_deck_with(filter, selection, to, store, true)
+    }
+
+    fn search_deck_with(
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        store: Var,
+        reveal: bool,
+    ) -> Effect {
+        let movement = if reveal {
+            Effect::MoveCardsRevealed { cards: store, to }
+        } else {
+            Effect::MoveCards { cards: store, to }
+        };
         let search = Effect::seq([
             Effect::ChooseCards {
                 chooser: PlayerSpec::You,
@@ -530,7 +567,7 @@ impl Effect {
                 selection: limit_to_bench_room(selection, to),
                 store,
             },
-            Effect::MoveCards { cards: store, to },
+            movement,
             Effect::ShuffleDeck {
                 player: PlayerSpec::You,
             },
