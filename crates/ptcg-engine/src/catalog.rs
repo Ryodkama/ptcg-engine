@@ -27,7 +27,7 @@ pub use pokemon::{
     Resistance, Weakness, WeaknessModifier,
 };
 pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
-pub use usage::{AbilityLimit, Activated, UseCost, UseEffect};
+pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
 ///
