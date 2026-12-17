@@ -3,7 +3,7 @@
 //! 読み込みのときに 1 回だけ行い、ワザの定義、特性、トレーナーズの定義をカードごとに作っておく。
 //! 登録が無い効果文は「未対応」として覚え、デッキの検証で受け付けない。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
@@ -178,7 +178,7 @@ pub(crate) struct Resolved {
 
 /// `cards`（ID の昇順）の効果文に `registry` の登録を当てる。
 pub(crate) fn resolve(cards: &[CardData], registry: &Registry) -> Result<Resolved, CardDbError> {
-    let mut used = Used::default();
+    let mut used = Used::new(cards);
     let effects = cards
         .iter()
         .map(|card| match card {
@@ -191,23 +191,39 @@ pub(crate) fn resolve(cards: &[CardData], registry: &Registry) -> Result<Resolve
     Ok(Resolved { effects, warnings })
 }
 
-/// 使った登録。
-#[derive(Default)]
+/// 使った登録と、型の値をデータベースの中のものに直すための表。
 struct Used {
     keys: BTreeSet<(TextKind, &'static str)>,
+    /// 正規化した名前ごとの、その名前を持つ ID の最も小さいカード。
+    names: BTreeMap<String, CardId>,
 }
 
 impl Used {
-    /// `space` で `text` に当てはまる登録を引き、使ったことを覚える。
-    fn find<T>(
+    /// `cards` は ID の昇順。
+    fn new(cards: &[CardData]) -> Self {
+        let mut names = BTreeMap::new();
+        for card in cards {
+            names.entry(normalize(card.name())).or_insert(card.id());
+        }
+        Self {
+            keys: BTreeSet::new(),
+            names,
+        }
+    }
+
+    /// `space` で `text` に当てはまる登録を引き、使ったことを覚える。型の値には、効果文を持つ
+    /// カードのワザの名前 `attacks` を添える。
+    fn find<'a, T>(
         &mut self,
         kind: TextKind,
         space: &Space<T>,
         text: &str,
+        attacks: impl IntoIterator<Item = &'a str>,
     ) -> Result<Option<(Entry<T>, Params)>, Ambiguous> {
-        let found = space.resolve(&normalize(text))?;
-        if let Some((entry, _)) = &found {
+        let mut found = space.resolve(&normalize(text))?;
+        if let Some((entry, params)) = &mut found {
             self.keys.insert((kind, entry.key));
+            params.locate(|name| self.names.get(name).copied(), attacks);
         }
         Ok(found)
     }
@@ -237,7 +253,12 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             ),
             None if normalize(&attack.text).is_empty() => (None, EffectSource::NoText),
             None => match used
-                .find(TextKind::Attack, &registry.attacks, &attack.text)
+                .find(
+                    TextKind::Attack,
+                    &registry.attacks,
+                    &attack.text,
+                    attack_names(p),
+                )
                 .map_err(|e| fail(e.into()))?
             {
                 Some((entry, params)) => (
@@ -279,7 +300,12 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
                 EffectSource::Override,
             )),
             None => match used
-                .find(TextKind::Ability, &registry.abilities, &ability.text)
+                .find(
+                    TextKind::Ability,
+                    &registry.abilities,
+                    &ability.text,
+                    attack_names(p),
+                )
                 .map_err(|e| fail(e.into()))?
             {
                 Some((entry, params)) => Some((
@@ -302,6 +328,10 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
     Ok(effects)
 }
 
+fn attack_names(p: &Pokemon) -> impl Iterator<Item = &str> {
+    p.attacks.iter().map(|attack| attack.name.as_str())
+}
+
 fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffects, CardDbError> {
     let fail = |error| CardDbError::Effect {
         id: t.id,
@@ -314,7 +344,7 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
             EffectSource::Override,
         )),
         None => match used
-            .find(TextKind::Trainer, &registry.trainers, &t.text)
+            .find(TextKind::Trainer, &registry.trainers, &t.text, [])
             .map_err(|e| fail(e.into()))?
         {
             Some((entry, params)) => Some((
