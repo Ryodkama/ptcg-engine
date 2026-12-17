@@ -440,6 +440,14 @@ impl EffectFrame {
                 selection,
                 store,
             } => self.choose_cards(state, chooser, from, filter, &selection, store)?,
+            Effect::CollectCards {
+                from,
+                filter,
+                store,
+            } => {
+                let cards = self.scope(state).source_cards(from, filter);
+                self.vars.set(store, Value::Cards(cards));
+            }
             Effect::ChoosePokemon {
                 chooser,
                 from,
@@ -479,6 +487,24 @@ impl EffectFrame {
                     state.move_deck_top(player, hand)?;
                     self.mark_performed();
                 }
+            }
+            Effect::DiscardDeckTop {
+                player,
+                count,
+                store,
+            } => {
+                let player = self.player(player);
+                let count = self.scope(state).eval(&count);
+                let discard = Location::new(player, Zone::Discard);
+                let mut discarded = Vec::new();
+                for _ in 0..count {
+                    if state.zones(player).deck().is_empty() {
+                        break;
+                    }
+                    discarded.push(state.move_deck_top(player, discard)?);
+                    self.mark_performed();
+                }
+                self.vars.set(store, Value::Cards(discarded));
             }
             Effect::ShuffleDeck { player } => {
                 let player = self.player(player);
@@ -561,7 +587,7 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
-            Effect::Continuous {
+            Effect::ApplyContinuous {
                 target,
                 effect,
                 duration,
