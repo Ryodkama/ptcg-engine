@@ -9,6 +9,7 @@ use crate::applied::Duration;
 use crate::catalog::{ContinuousEffect, EnergyType, Trigger};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
+use crate::ids::CardId;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
 ///
@@ -301,6 +302,9 @@ pub enum PokemonFilter {
     Any,
     /// ダメカンがのっているポケモン。
     Damaged,
+    /// このカードと同じ名前のポケモン（「『●●』がいる」）。名前は場のポケモンのいちばん上の
+    /// カードで比べる。名前の ID はデータベースごとに違うので、カード ID で持つ。
+    SameName(CardId),
 }
 
 /// カードを選ぶ元。
@@ -317,6 +321,9 @@ pub enum CardSource {
     Looked(Var),
     /// `target` のポケモンに付いているエネルギー。
     Attached(Target),
+    /// 変数に入れたカードのうち、まだ場に出ていないもの。選んだカードを 1 枚ずつ
+    /// 動かすときに使う（「好きなようにつける」）。
+    Chosen(Var),
 }
 
 /// カードを選ぶ領域。
@@ -416,6 +423,13 @@ pub enum Expr {
     },
     /// 対象のポケモンの数。
     PokemonCount(Target),
+    /// 選ぶ元の場のポケモンのうち、`filter` を満たすものの数。
+    PokemonMatching {
+        /// 数える場のポケモン。
+        from: PokemonGroup,
+        /// 数えるポケモン。
+        filter: PokemonFilter,
+    },
     /// `player` のベンチの空き。
     BenchRoom(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
@@ -748,6 +762,40 @@ impl Effect {
             },
         ])
     }
+
+    /// `chosen` のエネルギーを 1 枚ずつ、`to` から選んだポケモンにつける（「好きなようにつける」）。
+    /// 1 枚ごとに、つけるカードを `card` に、つける先を `pokemon` に入れる。3 つは別の変数にする。
+    #[must_use]
+    pub fn attach_freely(chosen: Var, to: PokemonGroup, card: Var, pokemon: Var) -> Effect {
+        debug_assert!(
+            chosen != card && chosen != pokemon && card != pokemon,
+            "選んだカード、1 枚、つける先は別の変数にする"
+        );
+        let one = Selection::Exactly(Expr::Const(1));
+        Effect::Repeat {
+            times: Expr::Count(chosen),
+            body: Box::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Chosen(chosen),
+                    filter: CardFilter::Any,
+                    selection: one.clone(),
+                    store: card,
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: to,
+                    filter: PokemonFilter::Any,
+                    selection: one,
+                    store: pokemon,
+                },
+                Effect::AttachEnergy {
+                    cards: card,
+                    to: Target::Chosen(pokemon),
+                },
+            ])),
+        }
+    }
 }
 
 /// ベンチに出すなら、空きより多くは選ばせない。
@@ -798,5 +846,15 @@ impl Cond {
     #[must_use]
     pub fn heads(coins: Var) -> Cond {
         Cond::Compare(Expr::Heads(coins), Cmp::Ge, Expr::Const(1))
+    }
+
+    /// `from` に `filter` を満たすポケモンがいる。
+    #[must_use]
+    pub fn has_pokemon(from: PokemonGroup, filter: PokemonFilter) -> Cond {
+        Cond::Compare(
+            Expr::PokemonMatching { from, filter },
+            Cmp::Ge,
+            Expr::Const(1),
+        )
     }
 }

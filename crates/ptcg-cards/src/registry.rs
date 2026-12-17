@@ -17,7 +17,9 @@ use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, Effect, Passive, U
 
 pub(crate) use attack_text::AttackText;
 pub use attack_text::AttackTextError;
-pub(crate) use attack_text::{also_damage, before_damage, bonus_damage, effects, times_damage};
+pub(crate) use attack_text::{
+    also_damage, before_damage, bonus_damage, effects, times_damage, without_weakness,
+};
 pub(crate) use text::Params;
 use text::Template;
 pub(crate) use text::normalize;
