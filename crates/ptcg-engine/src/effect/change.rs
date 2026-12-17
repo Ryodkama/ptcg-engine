@@ -156,6 +156,15 @@ impl Walker<'_> {
                 selection,
                 store,
             } => self.choose_cards(*chooser, *from, *filter, selection, *store),
+            // 選ばず、見せもしないので、集めるだけでは何も変わらない。
+            Effect::CollectCards {
+                from,
+                filter,
+                store,
+            } => {
+                self.collect_cards(*from, *filter, *store);
+                false
+            }
             Effect::ChoosePokemon {
                 from,
                 filter,
@@ -189,6 +198,22 @@ impl Walker<'_> {
             }
             Effect::Draw { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
+            }
+            Effect::DiscardDeckTop {
+                player,
+                count,
+                store,
+            } => {
+                let discards = !self.deck(*player).is_empty() && self.count(count) != Some(0);
+                self.chosen.remove(store);
+                self.owners.insert(*store, self.scope.player(*player));
+                self.emptied.remove(store);
+                if discards {
+                    self.filled.insert(*store);
+                } else {
+                    self.filled.remove(store);
+                }
+                discards
             }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
             Effect::CollectPokemon { target, store } => {
@@ -250,8 +275,10 @@ impl Walker<'_> {
                 self.filled.contains(cards) && self.any_target(*to, |_| true)
             }
             // 効果をかけるので、かける先がいれば変わる。
-            Effect::Listen { target, .. } => self.any_target(*target, |_| true),
-            Effect::ContinuousOnPlayer { .. } => true,
+            Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
+                self.any_target(*target, |_| true)
+            }
+            Effect::ApplyContinuousToPlayer { .. } => true,
             // 特殊状態になるのはバトルポケモンだけで、ならない効果を受けていればならない。
             Effect::ApplyCondition {
                 target, condition, ..
@@ -352,7 +379,48 @@ impl Walker<'_> {
         if hidden_cards {
             return true;
         }
+        let available = self.available(from, filter);
+        self.fill(store, available, selection);
+        false
+    }
+
+    /// すべてを集めて `store` に入れる。
+    fn collect_cards(&mut self, from: CardSource, filter: CardFilter, store: Var) {
+        self.chosen.remove(&store);
+        self.owners.remove(&store);
+        if let CardSource::Zone { player, .. } = from {
+            self.owners.insert(store, self.scope.player(player));
+        }
+        // 見えない領域なら、合うカードがあるかを使う前に知ることはできない。空かどうかだけで決める。
         let available = match from {
+            CardSource::Zone { player, zone } if self.hidden_from_owner(player, zone) => {
+                let zones = self.scope.state.zones(self.scope.player(player));
+                let empty = match zone {
+                    CardZone::Deck => zones.deck().is_empty(),
+                    CardZone::Hand => zones.hand().is_empty(),
+                    CardZone::Discard => zones.discard().is_empty(),
+                };
+                if empty { Some(0) } else { None }
+            }
+            CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Attached(_) => {
+                self.available(from, filter)
+            }
+        };
+        self.fill(store, available, &Selection::AnyNumber);
+    }
+
+    /// `player` の `zone` が、効果を使うプレイヤーに見えない領域か。山札と相手の手札。
+    fn hidden_from_owner(&self, player: PlayerSpec, zone: CardZone) -> bool {
+        match zone {
+            CardZone::Deck => true,
+            CardZone::Hand => player == PlayerSpec::Opponent,
+            CardZone::Discard => false,
+        }
+    }
+
+    /// `from` の `filter` のカードの数。分からなければ `None`。
+    fn available(&self, from: CardSource, filter: CardFilter) -> Option<usize> {
+        match from {
             CardSource::Attached(Target::Chosen(var)) if self.filled.contains(&var) => None,
             // 使っているトレーナーズは下で除くので、コストで変わるときだけ分からないとする。
             CardSource::Zone { player, zone } if self.paying && self.shifts(player, zone) => None,
@@ -365,9 +433,7 @@ impl Walker<'_> {
                         .count(),
                 )
             }
-        };
-        self.fill(store, available, selection);
-        false
+        }
     }
 
     /// 選んだものを `store` に入れる選択の結果。`available` は選べる数で、分からなければ `None`。
@@ -447,7 +513,7 @@ impl Walker<'_> {
 
 fn expr_uses_vars(expr: &Expr) -> bool {
     match expr {
-        Expr::Heads(_) | Expr::Tails(_) | Expr::Count(_) => true,
+        Expr::Heads(_) | Expr::Tails(_) | Expr::Count(_) | Expr::CountOf(..) => true,
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
@@ -470,6 +536,7 @@ fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Expr::Heads(_)
         | Expr::Tails(_)
         | Expr::Count(_)
+        | Expr::CountOf(..)
         | Expr::PokemonCount(_)
         | Expr::BenchRoom(_)
         | Expr::DamageCounters(_)

@@ -1,7 +1,7 @@
 //! 公式データから基本データを作る。
 //!
 //! 対象は SV 期とメガ期のカードのうち、M1 で使う進化段階（たね、1 進化、2 進化）の
-//! ポケモンと基本エネルギー。対象外のカードは理由ごとに数え、対象のカードで項目が
+//! ポケモン、基本エネルギー、トレーナーズ。対象外のカードは理由ごとに数え、対象のカードで項目が
 //! 足りないか矛盾するものはエラーにする。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,7 @@ use crate::input::{
 use ptcg_cards::{
     BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
     PokemonAttack, PokemonTag, PokemonTags, PrizeCount, Regulation, Resistance, RetreatCost, Stage,
-    Weakness, WeaknessModifier,
+    Trainer, TrainerKind, Weakness, WeaknessModifier,
 };
 
 /// 読める `evolutions.json` の版。
@@ -36,6 +36,28 @@ const UNSUPPORTED_STAGES: [&str; 6] = [
     "BREAK進化",
 ];
 
+/// 索引の `tk` のうち、トレーナーズの種類のコード。
+const TRAINER_KIND_CODES: [(&str, TrainerKind); 4] = [
+    ("tr", TrainerKind::Item),
+    ("sp", TrainerKind::Supporter),
+    ("st", TrainerKind::Stadium),
+    ("tool", TrainerKind::Tool),
+];
+
+/// 索引の `tk` の、ACE SPEC のトレーナーズのコード。
+const ACE_SPEC_CODE: &str = "ace";
+
+/// ACE SPEC のカードに印刷された特別なルールの文。
+const ACE_SPEC_RULE: &str = "ACE SPECのカードは、デッキに1枚しか入れられない。";
+
+/// 種類ごとのルールの文が始まる言葉。効果文がこれで始まることは無い。
+const KIND_RULE_PREFIXES: [&str; 4] = [
+    "グッズは、",
+    "サポートは、",
+    "スタジアムは、",
+    "ポケモンのどうぐは、",
+];
+
 /// 生成の結果。
 #[derive(Debug, Default)]
 pub(crate) struct Report {
@@ -43,6 +65,8 @@ pub(crate) struct Report {
     pub(crate) cards: Vec<CardData>,
     pub(crate) skipped: BTreeMap<SkipReason, usize>,
     pub(crate) errors: Vec<CardError>,
+    /// 同じカードの別の刷りからレギュレーションを写した枚数。
+    pub(crate) inherited_regulations: usize,
 }
 
 /// 対象外として生成しなかった理由。
@@ -50,7 +74,8 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// SV 期とメガ期より前のカード
     OlderEra,
-    Trainer,
+    /// 化石、ワザマシンなど、ワザや特性を持つトレーナーズ
+    TrainerWithAttacksOrAbilities,
     SpecialEnergy,
     /// V 進化、レベルアップなど、M1 で扱わない進化段階
     UnsupportedStage,
@@ -60,7 +85,7 @@ impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             SkipReason::OlderEra => "SV 期とメガ期より前",
-            SkipReason::Trainer => "トレーナーズ",
+            SkipReason::TrainerWithAttacksOrAbilities => "ワザや特性を持つトレーナーズ",
             SkipReason::SpecialEnergy => "特殊エネルギー",
             SkipReason::UnsupportedStage => "M1 で扱わない進化段階",
         };
@@ -161,6 +186,20 @@ pub(crate) enum CardErrorKind {
     ConflictingPrizeRules(Vec<u8>),
     /// 特別なルールが無く、名前からはメガシンカ ex か、名前が「メガ」で始まるポケモン ex か決まらない
     AmbiguousPrizeCount,
+    /// 索引の `alt` の代表のカード ID の形が違う
+    InvalidAlt(String),
+    /// 索引の `tk` に、トレーナーズの種類が無い
+    MissingTrainerKind,
+    /// 索引の `tk` で、トレーナーズの種類が 2 つ以上ある
+    ConflictingTrainerKinds(Vec<TrainerKind>),
+    /// 種類ごとのルールの文に見えるが、そのカードの種類の文として知らない文
+    UnknownTrainerRule(String),
+    /// 索引の `tk` の ACE SPEC と、特別なルールの ACE SPEC の文が食い違う
+    AceSpecMismatch,
+    /// ルールの文を除くと、効果文が無い
+    MissingTrainerText,
+    /// ルールの文を除くと、効果文が 2 つ以上ある
+    MultipleTrainerTexts,
     /// テラスタル以外の、分からない注記
     UnknownNote(String),
 }
@@ -215,6 +254,19 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::AmbiguousPrizeCount => {
                 f.write_str("特別なルールが無く、名前からサイドの枚数が決まらない")
             }
+            CardErrorKind::InvalidAlt(e) => write!(f, "別の刷り（alt）の形が違う: {e}"),
+            CardErrorKind::MissingTrainerKind => f.write_str("索引にトレーナーズの種類が無い"),
+            CardErrorKind::ConflictingTrainerKinds(kinds) => {
+                write!(f, "トレーナーズの種類が 1 つに決まらない {kinds:?}")
+            }
+            CardErrorKind::UnknownTrainerRule(rule) => write!(f, "知らないルールの文 {rule:?}"),
+            CardErrorKind::AceSpecMismatch => {
+                f.write_str("索引と特別なルールで ACE SPEC かどうかが違う")
+            }
+            CardErrorKind::MissingTrainerText => f.write_str("トレーナーズの効果文が無い"),
+            CardErrorKind::MultipleTrainerTexts => {
+                f.write_str("トレーナーズの効果文が 2 つ以上ある")
+            }
             CardErrorKind::UnknownNote(note) => write!(f, "分からない注記 {note:?}"),
         }
     }
@@ -255,6 +307,7 @@ pub(crate) fn generate(
         texts: &texts.cards,
         evolutions: &evolutions.cards,
         regulations: regulations_by_card(regulations),
+        trainer_tags: trainer_tags_by_card(&index.tk),
     };
     let mut report = Report::default();
     for card in &index.cards {
@@ -269,6 +322,7 @@ pub(crate) fn generate(
         }
     }
     drop_unresolved_evolutions(&mut report);
+    report.inherited_regulations = inherit_regulations(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
@@ -311,12 +365,106 @@ fn drop_unresolved_evolutions(report: &mut Report) {
     }
 }
 
+/// どのレギュレーションにも無いカードに、同じエキスパンションでデータが同じカードの
+/// レギュレーションを写す。写した枚数を返す。
+///
+/// 公式の検索はイラストやレアリティだけが違う刷りを 1 枚にまとめるので、残りの刷りは
+/// `regulations.json` に載らない。写し元のレギュレーションが食い違うときは写さない。
+fn inherit_regulations(cards: &mut [CardData]) -> usize {
+    let plain: Vec<CardData> = cards.iter().map(without_printing_fields).collect();
+    let mut by_expansion: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, card) in cards.iter().enumerate() {
+        by_expansion.entry(card.expansion()).or_default().push(i);
+    }
+    let mut inherited = Vec::new();
+    for members in by_expansion.values() {
+        for &i in members {
+            if !regulations_of(cards, i).is_empty() {
+                continue;
+            }
+            let mut found: Vec<&[Regulation]> = Vec::new();
+            for &j in members {
+                let source = regulations_of(cards, j);
+                if !source.is_empty() && plain.get(j) == plain.get(i) && !found.contains(&source) {
+                    found.push(source);
+                }
+            }
+            if let [source] = found.as_slice() {
+                inherited.push((i, source.to_vec()));
+            }
+        }
+    }
+    let count = inherited.len();
+    for (i, regulations) in inherited {
+        if let Some(card) = cards.get_mut(i) {
+            *regulations_mut(card) = regulations;
+        }
+    }
+    count
+}
+
+fn regulations_of(cards: &[CardData], i: usize) -> &[Regulation] {
+    cards.get(i).map_or(&[], CardData::regulations)
+}
+
+fn regulations_mut(card: &mut CardData) -> &mut Vec<Regulation> {
+    match card {
+        CardData::Pokemon(p) => &mut p.regulations,
+        CardData::BasicEnergy(e) => &mut e.regulations,
+        CardData::Trainer(t) => &mut t.regulations,
+    }
+}
+
+/// 刷りごとの ID とレギュレーションを除いたデータ。
+fn without_printing_fields(card: &CardData) -> CardData {
+    let mut card = card.clone();
+    regulations_mut(&mut card).clear();
+    match &mut card {
+        CardData::Pokemon(p) => p.id = CardId(0),
+        CardData::BasicEnergy(e) => e.id = CardId(0),
+        CardData::Trainer(t) => t.id = CardId(0),
+    }
+    card
+}
+
 struct Sources<'a> {
     index: &'a Index,
     texts: &'a Records,
     evolutions: &'a Records,
     /// カード ID ごとの、使えるレギュレーション。昇順。
     regulations: BTreeMap<u32, Vec<Regulation>>,
+    trainer_tags: BTreeMap<u32, TrainerTags>,
+}
+
+/// 索引の `tk` から分かる、トレーナーズ 1 枚の種類。
+#[derive(Debug, Default)]
+struct TrainerTags {
+    /// 重複は無い。
+    kinds: Vec<TrainerKind>,
+    ace_spec: bool,
+}
+
+/// カード ID ごとの、トレーナーズの種類。特殊エネルギーのコードなど、ほかのコードは見ない。
+fn trainer_tags_by_card(tk: &BTreeMap<String, Vec<u32>>) -> BTreeMap<u32, TrainerTags> {
+    let mut by_card: BTreeMap<u32, TrainerTags> = BTreeMap::new();
+    for (code, ids) in tk {
+        let kind = TRAINER_KIND_CODES
+            .iter()
+            .find(|(c, _)| c == code)
+            .map(|&(_, kind)| kind);
+        if kind.is_none() && code != ACE_SPEC_CODE {
+            continue;
+        }
+        for id in ids {
+            let tags = by_card.entry(*id).or_default();
+            match kind {
+                Some(kind) if !tags.kinds.contains(&kind) => tags.kinds.push(kind),
+                Some(_) => {}
+                None => tags.ace_spec = true,
+            }
+        }
+    }
+    by_card
 }
 
 /// カード ID ごとの、使えるレギュレーション。
@@ -343,15 +491,15 @@ impl Sources<'_> {
         if !is_sv_or_mega(set) {
             return Ok(Outcome::Skipped(SkipReason::OlderEra));
         }
-        if file.contains("_T_") {
-            return Ok(Outcome::Skipped(SkipReason::Trainer));
-        }
         let id = CardId(*raw_id);
         let key = raw_id.to_string();
         let printing = Printing {
             expansion: set.clone(),
             regulations: self.regulations.get(raw_id).cloned().unwrap_or_default(),
         };
+        if file.contains("_T_") {
+            return self.trainer(id, &key, raw_name, printing);
+        }
         // 基本エネルギーの名前はタグや文字参照を含まないので、索引の名前のまま見分ける
         if file.contains("_E_") {
             return match basic_energy_type(raw_name)? {
@@ -411,6 +559,52 @@ impl Sources<'_> {
         Ok(Outcome::Card(CardData::Pokemon(pokemon)))
     }
 
+    /// トレーナーズ。種類は索引の `tk` から、効果文は効果文のデータから、種類ごとのルールの文を
+    /// 除いて作る。
+    fn trainer(
+        &self,
+        id: CardId,
+        key: &str,
+        raw_name: &str,
+        printing: Printing,
+    ) -> Result<Outcome, CardErrorKind> {
+        let text: CardText = record(self.texts, key)
+            .ok_or(CardErrorKind::MissingText)?
+            .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
+        // ポケモンとして場に出す化石や、ワザを使えるようにするワザマシンは、基本データの形で表せない
+        if !text.attacks.is_empty() || !text.abilities.is_empty() {
+            return Ok(Outcome::Skipped(SkipReason::TrainerWithAttacksOrAbilities));
+        }
+        // 別の刷りには tk が無いので、代表のカードの種類を使う
+        let tags = match self.trainer_tags.get(&id.0) {
+            Some(tags) => Some(tags),
+            None => match record::<u32>(&self.index.alt, key) {
+                Some(Ok(representative)) => self.trainer_tags.get(&representative),
+                Some(Err(e)) => return Err(CardErrorKind::InvalidAlt(e.to_string())),
+                None => None,
+            },
+        }
+        .ok_or(CardErrorKind::MissingTrainerKind)?;
+        let trainer_kind = match tags.kinds.as_slice() {
+            [] => return Err(CardErrorKind::MissingTrainerKind),
+            [kind] => *kind,
+            kinds => return Err(CardErrorKind::ConflictingTrainerKinds(kinds.to_vec())),
+        };
+        let (text, ace_rule) = trainer_text(trainer_kind, &text)?;
+        if ace_rule != tags.ace_spec {
+            return Err(CardErrorKind::AceSpecMismatch);
+        }
+        Ok(Outcome::Card(CardData::Trainer(Trainer {
+            id,
+            name: clean_name(raw_name)?,
+            expansion: printing.expansion,
+            regulations: printing.regulations,
+            trainer_kind,
+            ace_spec: tags.ace_spec,
+            text,
+        })))
+    }
+
     /// 進化元の名前。出力の名前と比べられるように、同じ規則で直す。
     fn evolves_from(&self, key: &str, stage: Stage) -> Result<Option<String>, CardErrorKind> {
         let evolution: Option<Evolution> = record(self.evolutions, key)
@@ -450,6 +644,57 @@ impl Sources<'_> {
 
 fn is_sv_or_mega(set: &str) -> bool {
     (set.starts_with("SV") || set.starts_with('M')) && !OLD_M_SETS.contains(&set)
+}
+
+/// 種類ごとのルールの文。公式データの文言のまま、知っているものを並べる。
+fn kind_rules(kind: TrainerKind) -> &'static [&'static str] {
+    match kind {
+        TrainerKind::Item => &["グッズは、自分の番に何枚でも使える。"],
+        TrainerKind::Supporter => &["サポートは、自分の番に1枚しか使えない。"],
+        TrainerKind::Stadium => &[
+            "スタジアムは、自分の番に1枚、バトル場の横に出せる。別のスタジアムが場に出たなら、このカードをトラッシュする。同じ名前のスタジアムは場に出せない。",
+            // 前の期のカードの再録（頂への雪道など）の言い回し
+            "スタジアムは、自分の番に1枚だけ、バトル場の横に出せる。別の名前のスタジアムが場に出たなら、このカードをトラッシュする。",
+        ],
+        TrainerKind::Tool => &[
+            "ポケモンのどうぐは、自分の番に何枚でも、自分のポケモンにつけられる。ポケモン1匹につき1枚だけつけられ、つけたままにする。",
+        ],
+    }
+}
+
+/// 効果文と、ACE SPEC の文があったか。
+///
+/// 公式データでは、種類のルールの文が `texts` の後か前にあるもの、2 回あるもの、`rules` に
+/// あるもの、無いものがある。どこにあっても除き、残りがちょうど 1 つの文であることを確かめる。
+/// ルールの文に見える知らない文と、`rules` の知らない文はエラーにする。効果を読み落とさないため。
+fn trainer_text(kind: TrainerKind, text: &CardText) -> Result<(String, bool), CardErrorKind> {
+    let own_rules = kind_rules(kind);
+    let mut ace_rule = false;
+    let mut effects = Vec::new();
+    let sentences = text
+        .rules
+        .iter()
+        .map(|s| (s, true))
+        .chain(text.texts.iter().map(|s| (s, false)));
+    for (sentence, in_rules) in sentences {
+        let trimmed = sentence.trim();
+        if trimmed.is_empty() || own_rules.contains(&trimmed) {
+            continue;
+        }
+        if trimmed == ACE_SPEC_RULE {
+            ace_rule = true;
+            continue;
+        }
+        if in_rules || KIND_RULE_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
+            return Err(CardErrorKind::UnknownTrainerRule(sentence.clone()));
+        }
+        effects.push(sentence);
+    }
+    match effects.as_slice() {
+        [] => Err(CardErrorKind::MissingTrainerText),
+        [effect] => Ok(((*effect).clone(), ace_rule)),
+        _ => Err(CardErrorKind::MultipleTrainerTexts),
+    }
 }
 
 /// カードの効果に関わらない、印刷ごとの項目。
@@ -848,6 +1093,18 @@ mod tests {
                 .push(json!([id, name, set, file]));
         }
 
+        /// 索引の `tk` の `codes` に入れて、トレーナーズを 1 枚足す。
+        fn add_trainer(&mut self, id: u32, name: &str, codes: &[&str], texts: Value) {
+            self.add_card(id, name, "SV1S", &format!("{id:06}_T_X.jpg"));
+            for code in codes {
+                let list = self.index["tk"][*code].take();
+                let mut list: Vec<Value> = serde_json::from_value(list).unwrap_or_default();
+                list.push(json!(id));
+                self.index["tk"][*code] = Value::Array(list);
+            }
+            self.texts["cards"][id.to_string()] = texts;
+        }
+
         fn try_report(&self) -> Result<Report, InputError> {
             let index: Index = serde_json::from_value(self.index.clone()).unwrap();
             let texts: Texts = serde_json::from_value(self.texts.clone()).unwrap();
@@ -951,7 +1208,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 5, "cards": [
+            json!({"v": 6, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -989,6 +1246,70 @@ mod tests {
         assert_eq!(db.cards(), file.cards.as_slice());
     }
 
+    /// ID 1 のヒトカゲと同じデータの刷りを、`set` のエキスパンションに足す。
+    fn add_copy_of_card1(f: &mut Fixture, id: u32, set: &str) {
+        f.add_card(id, "ヒトカゲ", set, "000001_P_A.jpg");
+        let key = id.to_string();
+        f.index["det"][&key] = f.index["det"]["1"].clone();
+        f.texts["cards"][&key] = f.texts["cards"]["1"].clone();
+    }
+
+    #[test]
+    fn hidden_printing_inherits_regulations_of_same_card() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        let report = f.report();
+        assert!(report.errors.is_empty());
+        assert_eq!(
+            pokemon(&report, 5).regulations,
+            [Regulation::Extra, Regulation::HallOfFame]
+        );
+        assert_eq!(report.inherited_regulations, 1);
+    }
+
+    #[test]
+    fn regulations_are_not_inherited_across_expansions_or_different_data() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV2a");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        f.index["det"]["6"][2] = json!(80);
+        let report = f.report();
+        assert!(report.errors.is_empty());
+        assert!(pokemon(&report, 5).regulations.is_empty());
+        assert!(pokemon(&report, 6).regulations.is_empty());
+        assert_eq!(report.inherited_regulations, 0);
+    }
+
+    #[test]
+    fn conflicting_sources_leave_regulations_empty() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        f.regulations["standard"] = json!([2, 6]);
+        f.regulations["extra"] = json!([1, 2, 6]);
+        let report = f.report();
+        assert!(pokemon(&report, 5).regulations.is_empty());
+        assert_eq!(report.inherited_regulations, 0);
+    }
+
+    #[test]
+    fn agreeing_sources_are_inherited_once() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        add_copy_of_card1(&mut f, 7, "SV1S");
+        f.regulations["extra"] = json!([1, 2, 6]);
+        f.regulations["hall"] = json!([1, 2, 6]);
+        let report = f.report();
+        for id in [5, 7] {
+            assert_eq!(
+                pokemon(&report, id).regulations,
+                [Regulation::Extra, Regulation::HallOfFame]
+            );
+        }
+        assert_eq!(report.inherited_regulations, 2);
+    }
+
     #[test]
     fn generates_basic_energy_from_either_file_kind() {
         let mut f = Fixture::new();
@@ -1020,7 +1341,13 @@ mod tests {
         let mut f = Fixture::new();
         f.add_card(10, "ヒトカゲ", "XY1", "000010_P_E.jpg");
         f.add_card(11, "ヒトカゲ", "MDB", "000011_P_F.jpg");
-        f.add_card(12, "モンスターボール", "SV1S", "000012_T_G.jpg");
+        f.add_trainer(
+            12,
+            "古びたこうらの化石",
+            &["tr"],
+            json!({"abilities": [{"name": "こうらのよろい", "text": "効果文。"}],
+                   "texts": ["効果文。", ITEM_RULE]}),
+        );
         f.add_card(13, "ジェットエネルギー", "SV2P", "000013_E_H.jpg");
         f.add_card(14, "リザードンVSTAR", "SVJL", "000014_P_I.jpg");
         f.index["det"]["14"] = json!(["fire", "V進化", 280, 6, "", [], []]);
@@ -1031,7 +1358,7 @@ mod tests {
             report.skipped,
             BTreeMap::from([
                 (SkipReason::OlderEra, 2),
-                (SkipReason::Trainer, 1),
+                (SkipReason::TrainerWithAttacksOrAbilities, 1),
                 (SkipReason::SpecialEnergy, 1),
                 (SkipReason::UnsupportedStage, 1),
             ])
@@ -1319,7 +1646,12 @@ mod tests {
     fn evolves_from_missing_in_output_is_error_and_cascades() {
         let mut f = Fixture::new();
         // 進化元が出力に無い：化石（トレーナーズ）から進化するカード
-        f.add_card(5, "化石", "SV2a", "000005_T_J.jpg");
+        f.add_trainer(
+            5,
+            "化石",
+            &["tr"],
+            json!({"texts": ["効果文。", ITEM_RULE]}),
+        );
         f.add_card(6, "カブト", "SV2a", "000006_P_K.jpg");
         f.index["det"]["6"] = json!(["fighting", "1進化", 80, 0, "", [], [["ひっかく", "20"]]]);
         f.texts["cards"]["6"] = f.texts["cards"]["2"].clone();
@@ -1350,7 +1682,7 @@ mod tests {
             ]
         );
         let ids: Vec<_> = report.cards.iter().map(CardData::id).collect();
-        assert_eq!(ids, [CardId(1), CardId(2)]);
+        assert_eq!(ids, [CardId(1), CardId(2), CardId(5)]);
     }
 
     #[test]
@@ -1416,10 +1748,13 @@ mod tests {
     #[test]
     fn skipped_card_name_is_not_cleaned() {
         let mut f = Fixture::new();
-        f.add_card(9, "<b>ボール</b>", "SV1S", "000009_T_N.jpg");
+        f.add_card(9, "<b>ボール</b>", "SV1S", "000009_E_N.jpg");
         let report = f.report();
         assert!(report.errors.is_empty());
-        assert_eq!(report.skipped, BTreeMap::from([(SkipReason::Trainer, 1)]));
+        assert_eq!(
+            report.skipped,
+            BTreeMap::from([(SkipReason::SpecialEnergy, 1)])
+        );
     }
 
     #[test]
@@ -1647,5 +1982,343 @@ mod tests {
             f.try_report().unwrap_err(),
             InputError::DuplicateCardId(CardId(1))
         );
+    }
+
+    const ITEM_RULE: &str = "グッズは、自分の番に何枚でも使える。";
+    const SUPPORTER_RULE: &str = "サポートは、自分の番に1枚しか使えない。";
+    const STADIUM_RULE: &str = "スタジアムは、自分の番に1枚、バトル場の横に出せる。別のスタジアムが場に出たなら、このカードをトラッシュする。同じ名前のスタジアムは場に出せない。";
+    const TOOL_RULE: &str = "ポケモンのどうぐは、自分の番に何枚でも、自分のポケモンにつけられる。ポケモン1匹につき1枚だけつけられ、つけたままにする。";
+
+    fn trainer(report: &Report, id: u32) -> &Trainer {
+        report
+            .cards
+            .iter()
+            .find_map(|c| match c {
+                CardData::Trainer(t) if t.id == CardId(id) => Some(t),
+                CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            })
+            .unwrap()
+    }
+
+    /// ID `id` のカードだけがエラーになり、その種類を返す。
+    fn only_error(f: &Fixture, id: u32) -> CardErrorKind {
+        let mut report = f.report();
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        let error = report.errors.pop().unwrap();
+        assert_eq!(error.id, CardId(id));
+        error.kind
+    }
+
+    #[test]
+    fn generates_trainers_of_each_kind_without_kind_rules() {
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "ボール",
+            &["tr"],
+            json!({"texts": ["山札を引く。", ITEM_RULE]}),
+        );
+        f.add_trainer(
+            41,
+            "博士",
+            &["sp"],
+            json!({"texts": ["手札を引く。", SUPPORTER_RULE]}),
+        );
+        f.add_trainer(
+            42,
+            "塔",
+            &["st"],
+            json!({"texts": ["特性はなくなる。", STADIUM_RULE]}),
+        );
+        f.add_trainer(
+            43,
+            "マント",
+            &["tool"],
+            json!({"texts": ["最大HPは「＋100」される。", TOOL_RULE]}),
+        );
+        f.regulations["standard"] = json!([2, 40]);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            *trainer(&report, 40),
+            Trainer {
+                id: CardId(40),
+                name: "ボール".to_owned(),
+                expansion: "SV1S".to_owned(),
+                regulations: vec![Regulation::Standard],
+                trainer_kind: TrainerKind::Item,
+                ace_spec: false,
+                text: "山札を引く。".to_owned(),
+            }
+        );
+        let kinds: Vec<_> = [41, 42, 43]
+            .into_iter()
+            .map(|id| {
+                let t = trainer(&report, id);
+                (t.trainer_kind, t.ace_spec, t.text.as_str())
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (TrainerKind::Supporter, false, "手札を引く。"),
+                (TrainerKind::Stadium, false, "特性はなくなる。"),
+                (TrainerKind::Tool, false, "最大HPは「＋100」される。"),
+            ]
+        );
+    }
+
+    #[test]
+    fn ace_spec_comes_from_index_and_rule() {
+        let ace = "ACE SPECのカードは、デッキに1枚しか入れられない。";
+        let mut f = Fixture::new();
+        // ACE SPEC のカードは、tk で ace と元の種類の両方に入る
+        f.add_trainer(
+            40,
+            "キャリー",
+            &["ace", "tr"],
+            json!({"rules": [ace], "texts": ["ベンチに出す。", ITEM_RULE]}),
+        );
+        f.add_trainer(
+            41,
+            "マント",
+            &["tool", "ace"],
+            json!({"rules": [ace], "texts": ["最大HPは「＋100」される。", TOOL_RULE]}),
+        );
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let t = trainer(&report, 40);
+        assert_eq!(
+            (t.trainer_kind, t.ace_spec, t.text.as_str()),
+            (TrainerKind::Item, true, "ベンチに出す。")
+        );
+        let t = trainer(&report, 41);
+        assert_eq!((t.trainer_kind, t.ace_spec), (TrainerKind::Tool, true));
+
+        // 索引と特別なルールが食い違うものはエラー
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "キャリー",
+            &["tr"],
+            json!({"rules": [ace], "texts": ["ベンチに出す。", ITEM_RULE]}),
+        );
+        assert_eq!(only_error(&f, 40), CardErrorKind::AceSpecMismatch);
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "キャリー",
+            &["ace", "tr"],
+            json!({"texts": ["ベンチに出す。", ITEM_RULE]}),
+        );
+        assert_eq!(only_error(&f, 40), CardErrorKind::AceSpecMismatch);
+    }
+
+    #[test]
+    fn alternate_printing_uses_kind_of_representative() {
+        let ace = "ACE SPECのカードは、デッキに1枚しか入れられない。";
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "マント",
+            &["ace", "tool"],
+            json!({"rules": [ace], "texts": ["効果文。", TOOL_RULE]}),
+        );
+        f.add_trainer(
+            41,
+            "マント",
+            &[],
+            json!({"rules": [ace], "texts": ["効果文。", TOOL_RULE]}),
+        );
+        f.index["alt"] = json!({"41": 40});
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let t = trainer(&report, 41);
+        assert_eq!((t.trainer_kind, t.ace_spec), (TrainerKind::Tool, true));
+
+        // 代表が無い別の刷りと、tk に無いカードはエラー
+        f.index["alt"] = json!({"41": 99});
+        assert_eq!(only_error(&f, 41), CardErrorKind::MissingTrainerKind);
+        f.index["alt"] = json!({});
+        assert_eq!(only_error(&f, 41), CardErrorKind::MissingTrainerKind);
+        // 形の違う代表は、そのカードだけのエラー
+        f.index["alt"] = json!({"41": null});
+        assert!(matches!(only_error(&f, 41), CardErrorKind::InvalidAlt(_)));
+    }
+
+    #[test]
+    fn kind_rule_may_come_first_twice_in_rules_or_not_at_all() {
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "先",
+            &["tool"],
+            json!({"texts": [TOOL_RULE, "効果文。"]}),
+        );
+        f.add_trainer(
+            41,
+            "二度",
+            &["sp"],
+            json!({"texts": ["効果文。", SUPPORTER_RULE, SUPPORTER_RULE]}),
+        );
+        f.add_trainer(
+            42,
+            "ルールの欄",
+            &["tool"],
+            json!({"rules": [TOOL_RULE], "texts": ["効果文。"]}),
+        );
+        f.add_trainer(43, "無し", &["sp"], json!({"texts": ["効果文。"]}));
+        // 前の期のカードの再録の、スタジアムの古い言い回し
+        f.add_trainer(
+            44,
+            "古い言い回し",
+            &["st"],
+            json!({"texts": ["効果文。", "スタジアムは、自分の番に1枚だけ、バトル場の横に出せる。別の名前のスタジアムが場に出たなら、このカードをトラッシュする。"]}),
+        );
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        for id in 40..=44 {
+            assert_eq!(trainer(&report, id).text, "効果文。", "{id}");
+        }
+    }
+
+    #[test]
+    fn effect_text_keeps_official_notation() {
+        let mut f = Fixture::new();
+        let effect = "このカードは、自分の手札を2枚トラッシュしなければ使えない。\n自分の山札からポケモンを1枚選び、手札に加える。";
+        f.add_trainer(40, "ボール", &["tr"], json!({"texts": [effect, ITEM_RULE]}));
+        assert_eq!(trainer(&f.report(), 40).text, effect);
+    }
+
+    #[test]
+    fn unknown_or_other_kind_rules_are_errors() {
+        // ポケモンのどうぐにグッズのルールの文がある（公式データのかるいし）
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "かるいし",
+            &["tool"],
+            json!({"texts": [TOOL_RULE, "効果文。", ITEM_RULE]}),
+        );
+        assert_eq!(
+            only_error(&f, 40),
+            CardErrorKind::UnknownTrainerRule(ITEM_RULE.to_owned())
+        );
+
+        // 知らない言い回しのルールの文
+        let mut f = Fixture::new();
+        let odd = "グッズは、自分の番に何枚でも使えます。";
+        f.add_trainer(40, "ボール", &["tr"], json!({"texts": ["効果文。", odd]}));
+        assert_eq!(
+            only_error(&f, 40),
+            CardErrorKind::UnknownTrainerRule(odd.to_owned())
+        );
+
+        // 2 枚を組み合わせて出すスタジアムなど、特別なルールの知らない文
+        let mut f = Fixture::new();
+        let combine = "このカードは1枚だけでは出せず、2種類を組み合わせて場に出す。";
+        f.add_trainer(
+            40,
+            "伝説",
+            &["st"],
+            json!({"rules": [combine, STADIUM_RULE], "texts": ["効果文。"]}),
+        );
+        assert_eq!(
+            only_error(&f, 40),
+            CardErrorKind::UnknownTrainerRule(combine.to_owned())
+        );
+    }
+
+    #[test]
+    fn trainer_kind_and_text_problems_are_errors() {
+        let mut f = Fixture::new();
+        f.add_trainer(40, "ボール", &["tr", "sp"], json!({"texts": ["効果文。"]}));
+        assert_eq!(
+            only_error(&f, 40),
+            CardErrorKind::ConflictingTrainerKinds(vec![TrainerKind::Supporter, TrainerKind::Item])
+        );
+
+        // ACE SPEC だけで元の種類が無い
+        let mut f = Fixture::new();
+        f.add_trainer(40, "ボール", &["ace"], json!({"texts": ["効果文。"]}));
+        assert_eq!(only_error(&f, 40), CardErrorKind::MissingTrainerKind);
+
+        for texts in [
+            json!([ITEM_RULE]),
+            json!(["", ITEM_RULE]),
+            json!([" \n", ITEM_RULE]),
+        ] {
+            let mut f = Fixture::new();
+            f.add_trainer(40, "ボール", &["tr"], json!({"texts": texts}));
+            assert_eq!(only_error(&f, 40), CardErrorKind::MissingTrainerText);
+        }
+
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "ボール",
+            &["tr"],
+            json!({"texts": ["効果文1。", "効果文2。"]}),
+        );
+        assert_eq!(only_error(&f, 40), CardErrorKind::MultipleTrainerTexts);
+
+        let mut f = Fixture::new();
+        f.add_trainer(40, "ボール", &["tr"], json!({"texts": ["効果文。"]}));
+        f.texts["cards"].as_object_mut().unwrap().remove("40");
+        assert_eq!(only_error(&f, 40), CardErrorKind::MissingText);
+
+        let mut f = Fixture::new();
+        f.add_trainer(40, "ボール", &["tr"], json!({"texts": "効果文。"}));
+        assert!(matches!(only_error(&f, 40), CardErrorKind::InvalidText(_)));
+    }
+
+    #[test]
+    fn trainers_with_attacks_or_abilities_are_skipped() {
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "ワザマシン",
+            &["tool"],
+            json!({"attacks": [{"name": "ワザ", "text": "", "cost": ["none"], "damage": "30"}],
+                   "texts": ["効果文。", TOOL_RULE]}),
+        );
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            report.skipped,
+            BTreeMap::from([(SkipReason::TrainerWithAttacksOrAbilities, 1)])
+        );
+    }
+
+    #[test]
+    fn generated_trainers_load_into_card_db() {
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "ボール",
+            &["ace", "tr"],
+            json!({"rules": ["ACE SPECのカードは、デッキに1枚しか入れられない。"],
+                   "texts": ["山札を引く。", ITEM_RULE]}),
+        );
+        f.add_trainer(
+            41,
+            "博士",
+            &["sp"],
+            json!({"texts": ["手札を引く。", SUPPORTER_RULE]}),
+        );
+        let report = f.report();
+        let file = ptcg_cards::CardDataFile {
+            v: ptcg_cards::FORMAT_VERSION,
+            cards: report.cards,
+        };
+        let json = serde_json::to_string(&file).unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value["cards"][2],
+            json!({"kind": "trainer", "id": 40, "name": "ボール", "expansion": "SV1S",
+                   "regulations": [], "trainer": "item", "ace_spec": true, "text": "山札を引く。"})
+        );
+        let db = ptcg_cards::CardDb::from_json(&json).unwrap();
+        assert_eq!(db.cards(), file.cards.as_slice());
     }
 }

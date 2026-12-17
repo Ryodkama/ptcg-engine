@@ -123,14 +123,16 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, RunError> {
 }
 
 fn print_report(report: &Report) {
-    let pokemon = report
-        .cards
-        .iter()
-        .filter(|c| matches!(c, CardData::Pokemon(_)))
-        .count();
-    let energy = report.cards.len() - pokemon;
+    let (mut pokemon, mut energy, mut trainers) = (0_usize, 0_usize, 0_usize);
+    for card in &report.cards {
+        match card {
+            CardData::Pokemon(_) => pokemon += 1,
+            CardData::BasicEnergy(_) => energy += 1,
+            CardData::Trainer(_) => trainers += 1,
+        }
+    }
     eprintln!(
-        "生成: {} 枚（ポケモン {pokemon}、基本エネルギー {energy}）",
+        "生成: {} 枚（ポケモン {pokemon}、基本エネルギー {energy}、トレーナーズ {trainers}）",
         report.cards.len()
     );
     let mut prizes = std::collections::BTreeMap::new();
@@ -153,7 +155,10 @@ fn print_report(report: &Report) {
     for (tag, cards) in &tags {
         eprintln!("タグ {tag:?}: {cards} 枚");
     }
-    // regulations.json には、同じカードの別の印刷が載っていないことがある
+    eprintln!(
+        "別の刷りからレギュレーションを写した: {} 枚",
+        report.inherited_regulations
+    );
     let no_regulation = report
         .cards
         .iter()

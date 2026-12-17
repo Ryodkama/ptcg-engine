@@ -418,6 +418,123 @@ fn moved_cards_go_to_their_owners_zones() {
     assert_eq!(game.state().check_invariants(), Ok(()));
 }
 
+/// 山札の上からトラッシュし、トラッシュしたカードのうち条件に合う枚数を数える。山札が足りなければ、
+/// あるだけトラッシュする（上級ガイド p.17）。
+#[test]
+fn discarded_deck_top_can_be_counted_by_filter() {
+    let count_water = |count| {
+        Effect::seq([
+            Effect::DiscardDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(count),
+                store: V0,
+            },
+            Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::CountOf(V0, CardFilter::BasicEnergyOf(EnergyType::Water)),
+            },
+        ])
+    };
+    let deck = [WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY, WATER_ENERGY];
+    let mut game = resolving(Side::new().active(MON).deck(deck), count_water(3));
+    assert_resolved(&mut game);
+    // 見ずにトラッシュするので、動かす前に見せる出来事は出さない。
+    let revealed = events(&mut game, |event| {
+        matches!(
+            event,
+            Event::CardRevealed { .. } | Event::HiddenCardRevealed { .. }
+        )
+        .then_some(())
+    });
+    assert!(revealed.is_empty());
+    assert_eq!(
+        game.ids(YOU, Zone::Discard),
+        [WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY]
+    );
+    assert_eq!(game.ids(YOU, Zone::Deck), [WATER_ENERGY]);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+
+    let mut game = resolving(Side::new().active(MON).deck(deck), count_water(6));
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Deck).is_empty());
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+/// 「〜をすべて」は選ばずに集め、そのまま山札にもどせる。
+#[test]
+fn collecting_takes_every_matching_card_without_a_choice() {
+    let you =
+        Side::new()
+            .active(MON)
+            .deck([OTHER])
+            .discard([WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY]);
+    let mut game = resolving(
+        you,
+        Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                store: V0,
+            },
+            Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::Count(V0),
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::DeckTop,
+            },
+        ]),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+    assert_eq!(game.ids(YOU, Zone::Discard), [FIRE_ENERGY]);
+    assert_eq!(
+        game.ids(YOU, Zone::Deck),
+        [WATER_ENERGY, WATER_ENERGY, OTHER]
+    );
+}
+
+/// 継続効果を期間つきでかける。受けた効果として記録し、派生値に反映する。
+#[test]
+fn continuous_effect_is_applied_for_the_duration() {
+    use crate::applied::Phase;
+    use crate::catalog::{ContinuousEffect, DamageCondition};
+
+    let effect = ContinuousEffect::DamageTaken {
+        amount: -30,
+        when: DamageCondition::Always,
+    };
+    let mut game = resolving(
+        Side::new().active(MON),
+        Effect::ApplyContinuous {
+            target: Target::This,
+            effect,
+            duration: Duration::ThisTurn,
+        },
+    );
+    assert_resolved(&mut game);
+    let active = game.active(YOU).card();
+    let applied: Vec<AppliedKind> = game
+        .state()
+        .effects_on(active, Phase::Turn)
+        .map(|(kind, _)| kind.clone())
+        .collect();
+    assert_eq!(applied, [AppliedKind::Continuous(effect)]);
+    assert_eq!(
+        Effect::ApplyContinuous {
+            target: Target::This,
+            effect,
+            duration: Duration::ThisTurn,
+        }
+        .recipient(),
+        Recipient::Pokemon(Target::This)
+    );
+}
+
 /// 上級ガイド p.37：プレイヤーが受ける効果は、決めた期間だけ働き、保存して復元しても残る。
 #[test]
 fn a_player_effect_works_only_during_its_duration() {
@@ -428,7 +545,7 @@ fn a_player_effect_works_only_during_its_duration() {
 
     let side = || Side::new().active(MON).deck([FILLER; 3]).prizes([OTHER]);
     let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
-    game.resolve(Effect::ContinuousOnPlayer {
+    game.resolve(Effect::ApplyContinuousToPlayer {
         player: PlayerSpec::Opponent,
         effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
         duration: Duration::OpponentsNextTurn,
