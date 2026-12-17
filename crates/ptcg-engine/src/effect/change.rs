@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::derived::compute_derived;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::zones::{FieldPokemon, Zone};
@@ -190,9 +191,15 @@ impl Walker<'_> {
             } => {
                 self.chosen.remove(store);
                 self.owners.remove(store);
-                self.filled.insert(*store);
-                self.count(count) != Some(0)
-                    && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0)
+                // 取り除けないなら、取り除いた数は 0 と分かる。
+                let removes = self.count(count) != Some(0)
+                    && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0);
+                if removes {
+                    self.filled.insert(*store);
+                } else {
+                    self.filled.remove(store);
+                }
+                removes
             }
             // 回復は、ダメカンののっているポケモンがいるときだけ変わる（p.27）。
             Effect::Heal { target, amount } => {
@@ -208,13 +215,20 @@ impl Walker<'_> {
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } => self.any_target(*target, |_| true),
-            // 特殊状態になるのはバトルポケモンだけ。
-            Effect::ApplyCondition { target, .. } => {
+            // 特殊状態になるのはバトルポケモンだけで、ならない効果を受けていればならない。
+            Effect::ApplyCondition {
+                target, condition, ..
+            } => {
                 let state = self.scope.state;
+                let derived = compute_derived(state, state.phase());
                 self.any_target(*target, |pokemon| {
+                    let card = pokemon.card();
                     state
-                        .find_pokemon(pokemon.card())
+                        .find_pokemon(card)
                         .is_some_and(|at| at.zone == Zone::Active)
+                        && !derived
+                            .pokemon(card)
+                            .is_some_and(|values| values.immune_to(*condition))
                 })
             }
             // ワザの効果でなければ、ダメージを与えず、失敗もしない。
@@ -353,6 +367,12 @@ impl Walker<'_> {
 
     /// 式の値。変数を使う式と、使う前に中身が変わる領域の枚数を使う式は、分からないので `None`。
     fn count(&self, expr: &Expr) -> Option<u32> {
+        // 何も入っていない変数の数は 0。
+        if let Expr::Count(var) = expr
+            && !self.filled.contains(var)
+        {
+            return Some(0);
+        }
         let shifts = |player, zone| self.shifts(player, zone);
         let known = !expr_uses_vars(expr) && !expr_reads(expr, &shifts);
         known.then(|| self.scope.eval(expr))

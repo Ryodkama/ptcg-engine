@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use crate::catalog::{
-    AbilityLimit, CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, Position,
-    Provides, Recipients, TrainerKind, UseCost, UseEffect, Whose,
+    AbilityLimit, CardCatalog, ConditionImmunity, ContinuousEffect, EnergyType, FieldFilter,
+    Passive, Position, Provides, Recipients, TrainerKind, UseCost, UseEffect, Whose,
 };
+use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind};
 use crate::effect::{
     CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
@@ -72,6 +73,12 @@ const COIN_HEAL_ITEM: CardId = CardId(35);
 const PING_ITEM: CardId = CardId(36);
 /// 手札を 2 枚までトラッシュするグッズ。
 const UP_TO_ITEM: CardId = CardId(37);
+/// 相手のバトルポケモンをマヒにするグッズ。
+const PARALYZE_ITEM: CardId = CardId(38);
+/// 自分のバトルポケモンのダメカンを 2 個、相手のバトルポケモンにのせ替えるグッズ。
+const MOVE_COUNTERS_ITEM: CardId = CardId(39);
+/// マヒにならない特性を持つ。
+const UNPARALYZABLE: CardId = CardId(14);
 const STADIUM: CardId = CardId(31);
 const OTHER_STADIUM: CardId = CardId(32);
 const TOOL: CardId = CardId(33);
@@ -157,6 +164,34 @@ fn catalog() -> Arc<dyn CardCatalog> {
                 counters_on(PlayerSpec::Opponent),
                 counters_on(PlayerSpec::You),
                 draw(1),
+            ])),
+        )
+        .add_pokemon(
+            UNPARALYZABLE,
+            basic(100).ability([Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoCondition(ConditionImmunity::Only(SpecialCondition::Paralyzed)),
+            )]),
+        )
+        .add_item(
+            PARALYZE_ITEM,
+            UseEffect::new(Effect::apply_condition(
+                Target::Active(PlayerSpec::Opponent),
+                SpecialCondition::Paralyzed,
+            )),
+        )
+        .add_item(
+            MOVE_COUNTERS_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::RemoveDamageCounters {
+                    target: Target::Active(PlayerSpec::You),
+                    count: Expr::Const(2),
+                    store: V0,
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::Count(V0),
+                },
             ])),
         )
         .add_item(
@@ -846,4 +881,31 @@ fn a_pokemon_guarded_from_trainers_does_not_stop_the_card() {
     game.play(PING_ITEM);
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.active(YOU).damage_counters().0, 1);
+}
+
+#[test]
+fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
+    // 上級ガイド p.7、9：のせ替えるダメカンが無いときと、相手がその特殊状態にならないときは、
+    // 使っても何も変わらないので使えない。
+    let mut game = game(Side::new().active(MON).hand([MOVE_COUNTERS_ITEM]));
+    assert!(!play_offered(&mut game, MOVE_COUNTERS_ITEM));
+    let mut game = self::game(
+        Side::new()
+            .active(pokemon(MON).counters(1))
+            .hand([MOVE_COUNTERS_ITEM]),
+    );
+    assert!(play_offered(&mut game, MOVE_COUNTERS_ITEM));
+
+    let mut game = self::game(Side::new().active(MON).hand([PARALYZE_ITEM]));
+    assert!(play_offered(&mut game, PARALYZE_ITEM));
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([PARALYZE_ITEM])
+                .prizes([ENERGY]),
+        )
+        .opponent(Side::new().active(UNPARALYZABLE).prizes([ENERGY]))
+        .build();
+    assert!(!play_offered(&mut game, PARALYZE_ITEM));
 }
