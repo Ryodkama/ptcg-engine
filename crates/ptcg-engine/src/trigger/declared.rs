@@ -9,7 +9,7 @@ use crate::applied::{Origin, Phase};
 use crate::catalog::{Ability, DeclaredWhen};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{PokemonDerived, compute_derived};
-use crate::effect::{EffectFrame, holds_now};
+use crate::effect::{EffectFrame, holds_now, may_change};
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
@@ -50,7 +50,7 @@ fn declared_when(ability: &Ability) -> Option<DeclaredWhen> {
 }
 
 /// `player` が今使える、宣言して使う特性。特性がなくなっているポケモンの特性、使える条件を
-/// 満たさない特性と、宣言して使う特性でない番号（壊れた保存データ）は出さない。
+/// 満たさないか使っても何も変わらないと分かっている特性と、宣言して使う特性でない番号（壊れた保存データ）は出さない。
 pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
     let opportunities = &state.triggers().opportunities;
     if opportunities.is_empty() {
@@ -72,12 +72,10 @@ pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choic
                     .get(usize::from(opportunity.ability.0))
                     .and_then(|ability| ability.declared.as_ref())
                     .is_some_and(|declared| {
-                        holds_now(
-                            state,
-                            &declared.condition,
-                            player,
-                            Some(opportunity.pokemon),
-                        )
+                        let pokemon = Some(opportunity.pokemon);
+                        // 起動の特性と同じく、何も変わらないと分かっているなら使えない。
+                        holds_now(state, &declared.condition, player, pokemon)
+                            && may_change(state, &declared.effect, player, pokemon, None, false)
                     })
             });
             (declared

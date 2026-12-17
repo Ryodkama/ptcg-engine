@@ -734,7 +734,7 @@ impl Effect {
     }
 
     /// `from` のポケモン 1 匹にのっているダメカンを `up_to` 個まで選び、`to` のポケモン 1 匹に
-    /// のせ替える。数は 1 から `up_to` までを自分が選ぶ。`vars` は、取り除くポケモン、取り除いた数、
+    /// のせ替える。数は 1 から、`up_to` とのっている数の小さいほうまでを自分が選ぶ。`vars` は、取り除くポケモン、取り除いた数、
     /// のせるポケモンを入れる変数。取り除けたぶんだけのせる（上級ガイド p.28）。
     #[must_use]
     pub fn move_damage_counters(
@@ -751,19 +751,30 @@ impl Effect {
             selection: Selection::Exactly(Expr::Const(1)),
             store,
         };
-        let amounts = (1..=up_to)
-            .map(|count| Effect::RemoveDamageCounters {
-                target: Target::Chosen(source),
-                count: Expr::Const(count),
-                store: removed,
-            })
-            .collect();
+        let remove = |count| Effect::RemoveDamageCounters {
+            target: Target::Chosen(source),
+            count: Expr::Const(count),
+            store: removed,
+        };
+        // のっている数より多い数は選ばせない。のっている数が多いほうから順に確かめる。
+        let mut amounts = remove(1);
+        for most in 2..=up_to {
+            amounts = Effect::If {
+                cond: Cond::Compare(
+                    Expr::DamageCounters(Target::Chosen(source)),
+                    Cmp::Ge,
+                    Expr::Const(most),
+                ),
+                then: Box::new(Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: (1..=most).map(remove).collect(),
+                }),
+                otherwise: Some(Box::new(amounts)),
+            };
+        }
         Effect::seq([
             choose(from, PokemonFilter::Damaged, source),
-            Effect::ChooseOne {
-                chooser: PlayerSpec::You,
-                options: amounts,
-            },
+            amounts,
             choose(to, PokemonFilter::Any, destination),
             Effect::PlaceDamageCounters {
                 target: Target::Chosen(destination),

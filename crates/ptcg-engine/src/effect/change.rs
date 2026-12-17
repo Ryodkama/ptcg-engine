@@ -217,15 +217,26 @@ impl Walker<'_> {
             }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
             Effect::CollectPokemon { target, store } => {
-                let candidates: Vec<CardIdx> = self
-                    .scope
-                    .targets(*target)
-                    .into_iter()
-                    .map(FieldPokemon::card)
-                    .collect();
+                // 選んだポケモンは、選ぶときの候補を引き継ぐ。
+                let candidates: Vec<CardIdx> = match target {
+                    Target::Chosen(var) if self.filled.contains(var) => {
+                        self.chosen.get(var).cloned().unwrap_or_default()
+                    }
+                    Target::Chosen(_) | Target::This | Target::Active(_) | Target::Bench(_) => self
+                        .scope
+                        .targets(*target)
+                        .into_iter()
+                        .map(FieldPokemon::card)
+                        .collect(),
+                };
+                let unknown = matches!(target, Target::Chosen(var)
+                    if self.filled.contains(var) && !self.chosen.contains_key(var));
                 self.owners.remove(store);
                 self.emptied.remove(store);
-                if candidates.is_empty() {
+                if unknown {
+                    self.filled.insert(*store);
+                    self.chosen.remove(store);
+                } else if candidates.is_empty() {
                     self.filled.remove(store);
                     self.chosen.remove(store);
                 } else {

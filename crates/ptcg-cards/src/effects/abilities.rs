@@ -213,7 +213,7 @@ mod tests {
             }),
             CardData::Pokemon(basic(BENCHED.0, "ベンチのポケモン", 100)),
         ]);
-        let game = |energy: CardId| {
+        let board = |energy: CardId| {
             Scenario::new(cards.clone())
                 .you(
                     Side::new()
@@ -225,11 +225,11 @@ mod tests {
                 .build()
         };
         // 悪エネルギーがついていなければ使えない。
-        let mut without = game(FILL);
+        let mut without = board(FILL);
         let user = without.active(YOU).card();
         assert!(!offers_ability(&mut without, user));
 
-        let mut game = game(DARK);
+        let mut game = board(DARK);
         let user = game.active(YOU).card();
         use_ability(&mut game, user);
         // ダメカンののっているポケモンから選ぶ。
@@ -248,6 +248,17 @@ mod tests {
         assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(2));
         assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(3));
         assert!(!offers_ability(&mut game, user));
+
+        // のっている数より多くは選ばせない。1 個なら数を選ばずにのせ替える。
+        let mut game = board(DARK);
+        let user = game.active(YOU).card();
+        use_ability(&mut game, user);
+        game.choose(user);
+        let target = game.active(OPPONENT).card();
+        game.choose(target);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
     }
 
     #[effect_test(
@@ -319,7 +330,7 @@ mod tests {
             trainer(SUPPORTER.0, TrainerKind::Supporter, "未登録のサポート。"),
             trainer(ITEM.0, TrainerKind::Item, "未登録のグッズ。"),
         ]);
-        let mut game = Scenario::new(cards)
+        let mut game = Scenario::new(cards.clone())
             .you(
                 Side::new()
                     .active(USER)
@@ -352,5 +363,14 @@ mod tests {
         let second = game.in_hand(YOU, NYARTH);
         game.apply(Choice::PlayBasic { card: second });
         assert!(!offers_ability(&mut game, second));
+
+        // 山札が無ければ、何も変わらないので使えない。
+        let mut game = Scenario::new(cards)
+            .you(Side::new().active(USER).hand([NYARTH]))
+            .opponent(Side::new().active(USER).deck([FILL; 3]))
+            .build();
+        let nyarth = game.in_hand(YOU, NYARTH);
+        game.apply(Choice::PlayBasic { card: nyarth });
+        assert!(!offers_ability(&mut game, nyarth));
     }
 }
