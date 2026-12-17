@@ -190,6 +190,23 @@ fn healing_nothing_is_not_healing() {
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 }
 
+/// 上級ガイド p.55〜56、63〜65（G85）：何回回復していても、「回復していたなら」は 1 度だけ働く。
+#[test]
+fn healing_twice_meets_the_condition_once() {
+    let heal = || Effect::Heal {
+        target: Target::This,
+        amount: Expr::Const(10),
+    };
+    let effect = Effect::seq([
+        heal(),
+        heal(),
+        Effect::when(Cond::Healed(Target::This), counters_on_opponent(1)),
+    ]);
+    let mut game = resolving(Side::new().active(pokemon(MON).counters(2)), effect);
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+}
+
 /// 上級ガイド p.63〜64：「ベンチから出ていたなら」と「進化していたなら」は、この番のことを判定する。
 #[test]
 fn moved_from_bench_and_evolved_this_turn() {

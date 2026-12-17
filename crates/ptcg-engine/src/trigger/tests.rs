@@ -40,6 +40,8 @@ const EVOLVE_DECLARED: CardId = CardId(9);
 /// 判断を挟まずに、つけるたびの効果が終わらずに続く。
 const ATTACH_LOOP: CardId = CardId(10);
 const ENERGY: CardId = CardId(11);
+/// 【無】2 個ぶんの特殊エネルギー。
+const DOUBLE: CardId = CardId(12);
 
 fn counters_on_opponent(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -119,6 +121,11 @@ fn cards() -> Arc<dyn CardCatalog> {
             ),
         )
         .add_energy(ENERGY, EnergyType::Fire)
+        .add_special_energy(
+            DOUBLE,
+            crate::catalog::Provides::Type(EnergyType::Colorless),
+            2,
+        )
         .build()
 }
 
@@ -222,6 +229,21 @@ fn attaching_energy_from_hand_triggers_the_ability() {
     .build();
     let active = game.active(YOU).card();
     attach(&mut game, active);
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+}
+
+/// 上級ガイド p.29、54（G49）：1 枚で複数個ぶんのエネルギーをつけても、働くのは 1 回。
+#[test]
+fn a_multi_unit_energy_triggers_once() {
+    let mut game = scenario(
+        Side::new().active(ON_ATTACH).hand([DOUBLE]),
+        Side::new().active(PLAIN),
+    )
+    .build();
+    let active = game.active(YOU).card();
+    let energy = game.in_hand(YOU, DOUBLE);
+    game.apply(Choice::Attach { energy, to: active });
     assert_main(&mut game);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
 }

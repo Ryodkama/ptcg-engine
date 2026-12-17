@@ -556,6 +556,41 @@ fn a_lock_on_the_player_stops_items() {
 }
 
 #[test]
+fn a_lock_on_the_player_stays_after_the_pokemon_is_switched() {
+    // docs/design-effects.md 9.3（G81）：場にいるかぎり働く効果は毎回求めるので、プレイヤーに
+    // かかる効果は、出どころのポケモンがバトル場からベンチに移っても消えない。
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([DRAW_ITEM])
+                .prizes([ENERGY])
+                .deck([ENERGY; 5]),
+        )
+        .opponent(Side::new().active(LOCKER).bench(OTHER).prizes([ENERGY]))
+        .build();
+    let benched = game.bench(OPPONENT, 0).card();
+    game.resolve(Effect::Seq(vec![
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Bench(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::Switch {
+            player: PlayerSpec::Opponent,
+            with: V0,
+            receiver: crate::effect::SwitchReceiver::Benched,
+        },
+    ]));
+    game.choose(benched);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).card(), benched);
+    assert!(!play_offered(&mut game, DRAW_ITEM));
+}
+
+#[test]
 fn an_ability_is_once_per_turn_for_each_pokemon() {
     // 上級ガイド p.56：「番に 1 回」の特性は、ポケモン 1 匹ごとに 1 回使える。
     let mut game = game(Side::new().active(DRAWER).bench(DRAWER));
