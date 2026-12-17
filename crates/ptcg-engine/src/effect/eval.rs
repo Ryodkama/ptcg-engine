@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::CardKind;
 use crate::history::Happening;
-use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::zones::FieldPokemon;
 
@@ -148,6 +148,7 @@ impl<'a> Scope<'a> {
                     !self.vars.pokemon(var).contains(&pokemon.id())
                         && !pokemon.cards().any(|card| cards.contains(&card))
                 }
+                PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
             })
             .collect()
     }
@@ -176,6 +177,13 @@ impl<'a> Scope<'a> {
                 .targets(target)
                 .into_iter()
                 .flat_map(|pokemon| pokemon.energies().iter().copied())
+                .collect(),
+            CardSource::Chosen(var) => self
+                .vars
+                .cards(var)
+                .iter()
+                .copied()
+                .filter(|&card| !on_field(state, card))
                 .collect(),
         };
         cards
@@ -219,6 +227,7 @@ impl<'a> Scope<'a> {
                 })
             }
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
+            &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
                 u32::from(self.state.zones(self.player(player)).bench_room())
             }
@@ -286,6 +295,26 @@ pub(crate) fn field_pokemon(state: &GameState, id: PokemonId) -> Option<&FieldPo
             .zones(player)
             .field()
             .find(|pokemon| pokemon.id() == id)
+    })
+}
+
+/// 場のポケモン `pokemon`（いちばん上のカード）が、カード `card` と同じ名前か。
+/// 名前の分からないカードは、どの名前とも同じとしない。
+fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bool {
+    let catalog = state.catalog();
+    let name = state
+        .card(pokemon)
+        .and_then(|instance| catalog.name_id(instance.id()));
+    name.is_some_and(|name| catalog.name_id(card) == Some(name))
+}
+
+/// `card` が場のポケモンか、それに付いているか重なっているカードか。
+fn on_field(state: &GameState, card: CardIdx) -> bool {
+    PlayerId::ALL.into_iter().any(|player| {
+        state
+            .zones(player)
+            .field()
+            .any(|pokemon| pokemon.cards().any(|held| held == card))
     })
 }
 
