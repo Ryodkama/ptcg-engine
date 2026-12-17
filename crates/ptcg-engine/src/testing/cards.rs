@@ -263,19 +263,27 @@ impl CardCatalog for TestCatalog {
 
     fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         let def = |id| self.pokemon_def(id);
-        let Some(stage2) = def(evolution).filter(|p| p.stage == Stage::Stage2) else {
-            return false;
-        };
-        // 進化元は、その名前のポケモンのカードで持っている。
-        let Some(basic) = stage2
-            .evolves_from
-            .and_then(def)
+        let Some(stage1_name) = def(evolution)
+            .filter(|p| p.stage == Stage::Stage2)
             .and_then(|p| p.evolves_from)
+            .and_then(|from| self.name_id(from))
         else {
             return false;
         };
-        def(base).is_some_and(|p| p.stage == Stage::Basic)
-            && self.name_id(basic) == self.name_id(base)
+        if !def(base).is_some_and(|p| p.stage == Stage::Basic) {
+            return false;
+        }
+        // 進化元の名前の 1 進化ポケモンのどれかが、`base` の名前から進化すればよい。
+        self.cards.iter().any(|(&id, card)| match card {
+            TestCard::Pokemon(p) => {
+                p.stage == Stage::Stage1
+                    && self.name_id(id) == Some(stage1_name)
+                    && p.evolves_from.and_then(|from| self.name_id(from)) == self.name_id(base)
+            }
+            TestCard::Energy(_) | TestCard::SpecialEnergy { .. } | TestCard::Trainer { .. } => {
+                false
+            }
+        })
     }
 
     fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {

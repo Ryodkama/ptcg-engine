@@ -53,15 +53,14 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
             ),
         ])
     },
-    // ミツルの思いやり。ダメカンののっていないポケモンも選べるが、回復しなければ「その後」は行わない
-    // （上級ガイド p.61）。
+    // ミツルの思いやり。回復するので、ダメカンののっていないポケモンは選べない（上級ガイド p.27）。
     trainer! {
         "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。"
         => Effect::seq([
             Effect::ChoosePokemon {
                 chooser: PlayerSpec::You,
                 from: PokemonGroup::Field(PlayerSpec::You),
-                filter: PokemonFilter::Tag(PokemonTag::MegaEx),
+                filter: PokemonFilter::DamagedWithTag(PokemonTag::MegaEx),
                 selection: Selection::Exactly(Expr::Const(1)),
                 store: CHOSEN,
             },
@@ -378,15 +377,12 @@ mod field_tests {
     #[effect_test(
         "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。"
     )]
-    fn kindness_keeps_energy_when_nothing_is_healed() {
+    fn kindness_cannot_choose_an_undamaged_mega_ex() {
         let mut game = kindness_game();
-        let undamaged = game.bench(YOU, 0).card();
+        let damaged = game.active(YOU).card();
         game.play(CARD);
-        game.choose(undamaged);
-        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
-        assert_eq!(game.bench(YOU, 0).energies().len(), 1);
-        assert_eq!(game.active(YOU).damage_counters().0, 12);
-        assert!(game.ids(YOU, Zone::Hand).is_empty());
+        // 無傷のメガシンカexと、ダメカンののったメガシンカexでないポケモンは選べない。
+        assert_eq!(choices(&mut game), [Choice::Card(damaged)]);
     }
 
     #[effect_test(

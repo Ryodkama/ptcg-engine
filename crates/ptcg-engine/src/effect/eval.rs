@@ -146,7 +146,9 @@ impl<'a> Scope<'a> {
                 PokemonFilter::Any => true,
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
-                PokemonFilter::Tag(tag) => has_tag(self.state, pokemon.card(), tag),
+                PokemonFilter::DamagedWithTag(tag) => {
+                    pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
+                }
                 PokemonFilter::SkipsStage1Into(var) => self
                     .vars
                     .cards(var)

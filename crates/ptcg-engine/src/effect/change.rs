@@ -516,10 +516,10 @@ fn expr_uses_vars(expr: &Expr) -> bool {
         Expr::PokemonCount(target) | Expr::DamageCounters(target) | Expr::Energies(target) => {
             matches!(target, Target::Chosen(_))
         }
-        Expr::Const(_)
-        | Expr::CardsIn { .. }
-        | Expr::BenchRoom(_)
-        | Expr::PokemonMatching { .. } => false,
+        Expr::PokemonMatching { filter, .. } => {
+            matches!(filter, PokemonFilter::SkipsStage1Into(_))
+        }
+        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) => false,
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
         }
