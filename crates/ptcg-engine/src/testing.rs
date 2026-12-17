@@ -11,6 +11,8 @@
 )]
 
 mod cards;
+#[cfg(test)]
+mod random_battle;
 mod scenario;
 
 pub use cards::{TestCatalog, TestPokemon};
