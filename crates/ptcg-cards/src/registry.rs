@@ -13,7 +13,9 @@ mod text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, Effect, Passive, UseEffect};
+use ptcg_engine::{
+    Ability, AbilityIndex, AbilityLimit, Activated, AttackIndex, CardId, Effect, Passive, UseEffect,
+};
 
 pub(crate) use attack_text::AttackText;
 pub use attack_text::AttackTextError;
@@ -76,6 +78,18 @@ impl From<Vec<Passive>> for TrainerText {
 pub(crate) fn passive(passive: Passive) -> Ability {
     Ability {
         passives: vec![passive],
+        ..Ability::default()
+    }
+}
+
+/// 自分の番に使う起動の特性だけを持つ特性。`limit` は「自分の番に1回使える」などの使える回数。
+#[must_use]
+pub(crate) fn activated(limit: AbilityLimit, effect: Effect) -> Ability {
+    Ability {
+        activated: Some(Activated {
+            limit,
+            usage: UseEffect::new(effect),
+        }),
         ..Ability::default()
     }
 }
