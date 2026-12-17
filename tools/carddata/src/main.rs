@@ -4,7 +4,7 @@
 //! carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]
 //! ```
 //!
-//! `pkhof-cards.json`、`card-texts.json`、`evolutions.json` を読み、基本データを
+//! `pkhof-cards.json`、`card-texts.json`、`evolutions.json`、`regulations.json` を読み、基本データを
 //! JSON で書く（既定は `data/cards.json`）。エラーになったカードがあれば、一覧を出して
 //! 何も書かずに失敗する。`--skip-invalid` を付けると、そのカードを除いて書く。
 
@@ -20,7 +20,7 @@ use ptcg_cards::{CardData, CardDataFile, FORMAT_VERSION};
 use serde::de::DeserializeOwned;
 
 use crate::generate::{InputError, Report, generate};
-use crate::input::{Evolutions, Index, Texts};
+use crate::input::{Evolutions, Index, Regulations, Texts};
 
 const USAGE: &str =
     "使い方: carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]";
@@ -76,8 +76,9 @@ fn run() -> Result<(), RunError> {
     let index: Index = read_json(&args.input_dir.join("pkhof-cards.json"))?;
     let texts: Texts = read_json(&args.input_dir.join("card-texts.json"))?;
     let evolutions: Evolutions = read_json(&args.input_dir.join("evolutions.json"))?;
+    let regulations: Regulations = read_json(&args.input_dir.join("regulations.json"))?;
 
-    let report = generate(&index, &texts, &evolutions).map_err(RunError::Input)?;
+    let report = generate(&index, &texts, &evolutions, &regulations).map_err(RunError::Input)?;
     print_report(&report);
     if !report.errors.is_empty() && !args.skip_invalid {
         return Err(RunError::InvalidCards(report.errors.len()));
@@ -141,6 +142,13 @@ fn print_report(report: &Report) {
     for (count, cards) in &prizes {
         eprintln!("とられるサイド {count} 枚: {cards} 枚");
     }
+    // regulations.json には、同じカードの別の印刷が載っていないことがある
+    let no_regulation = report
+        .cards
+        .iter()
+        .filter(|c| c.regulations().is_empty())
+        .count();
+    eprintln!("どのレギュレーションにも無い: {no_regulation} 枚");
     for (reason, count) in &report.skipped {
         eprintln!("対象外: {reason} {count} 枚");
     }

@@ -9,9 +9,12 @@ mod testing;
 
 pub use data::{
     BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
-    Trainer,
+    Regulation, Trainer,
 };
-pub use db::{CardDb, CardDbError, DeckError, DeckProblem, EffectError, EffectSlot};
+pub use db::{
+    CardDb, CardDbError, Coverage, DeckError, DeckProblem, EffectError, EffectSlot, EffectSource,
+    MissingText, ReplacementForm, TextCount,
+};
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, RegistryWarning, TemplateError,
     TextKind,

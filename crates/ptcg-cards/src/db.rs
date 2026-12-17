@@ -3,6 +3,7 @@
 //! 起動時に一度だけ作り、`Arc` で対戦や探索のスレッドに共有する（docs/design.md 3 章）。
 //! 効果文には効果の登録を当て、ワザ・特性・トレーナーズの定義も持つ（docs/design-cards.md 4〜5 章）。
 
+mod coverage;
 mod deck;
 mod effects;
 
@@ -19,8 +20,9 @@ use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, 
 use crate::registry::{Registry, RegistryError, RegistryWarning};
 use effects::CardEffects;
 
+pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
 pub use deck::{DeckError, DeckProblem};
-pub use effects::{EffectError, EffectSlot};
+pub use effects::{EffectError, EffectSlot, EffectSource};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +109,12 @@ impl CardDb {
     #[must_use]
     pub fn missing_effects(&self, id: CardId) -> Option<&[EffectSlot]> {
         Some(&self.card_effects(id)?.missing)
+    }
+
+    /// ID のカードの効果文ごとに当てた登録。ワザ、特性、トレーナーズの順。無いカードは `None`。
+    #[must_use]
+    pub fn effect_sources(&self, id: CardId) -> Option<&[(EffectSlot, EffectSource)]> {
+        Some(&self.card_effects(id)?.sources)
     }
 
     /// ID のカードの効果がすべて書いてあるか。無いカードは `false`。
@@ -345,7 +353,8 @@ fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
 /// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
 ///
-/// HP などの数値は効果の実装に関わらないので比べない（docs/design-cards.md 3 章）。
+/// HP などの数値と、エキスパンション、レギュレーションは効果の実装に関わらないので比べない
+/// （docs/design-cards.md 3 章）。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
 fn same_effects(a: &CardData, b: &CardData) -> bool {
@@ -354,6 +363,8 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
             let Pokemon {
                 id: _,
                 name: _,
+                expansion: _,
+                regulations: _,
                 stage: _,
                 hp: _,
                 pokemon_type: _,
@@ -371,6 +382,8 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
             let BasicEnergy {
                 id: _,
                 name: _,
+                expansion: _,
+                regulations: _,
                 energy_type,
             } = a;
             *energy_type == b.energy_type
@@ -379,6 +392,8 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
             let Trainer {
                 id: _,
                 name: _,
+                expansion: _,
+                regulations: _,
                 trainer_kind,
                 text,
             } = a;
@@ -500,13 +515,14 @@ mod tests {
 
     use ptcg_engine::{Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
 
-    use crate::data::PokemonAttack;
+    use crate::data::{PokemonAttack, Regulation};
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 3, "cards": [
+        json!({"v": 4, "cards": [
             {
-                "kind": "pokemon", "id": 20, "name": "アカラット", "stage": "stage1", "hp": 90,
+                "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
+                "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
                 "type": "fire", "weakness": {"type": "water", "times": 2},
                 "resistance": {"type": "grass", "minus": 30}, "retreat": 2,
                 "attacks": [{"name": "かみつく", "cost": ["fire", "colorless"],
@@ -514,13 +530,15 @@ mod tests {
                 "evolves_from": "アカネズミ", "prizes": 2,
             },
             {
-                "kind": "pokemon", "id": 10, "name": "アカネズミ", "stage": "basic", "hp": 60,
+                "kind": "pokemon", "id": 10, "name": "アカネズミ", "expansion": "SV1S",
+                "regulations": [], "stage": "basic", "hp": 60,
                 "type": "fire", "weakness": {"type": "water", "plus": 20},
                 "resistance": null, "retreat": 1,
                 "attacks": [{"name": "なきごえ", "cost": [], "damage": null}],
                 "evolves_from": null, "prizes": 1,
             },
-            {"kind": "basic_energy", "id": 30, "name": "基本炎エネルギー", "type": "fire"},
+            {"kind": "basic_energy", "id": 30, "name": "基本炎エネルギー", "expansion": "SV1S",
+             "regulations": ["standard"], "type": "fire"},
         ]})
     }
 
@@ -567,6 +585,11 @@ mod tests {
             panic!("ID 20 はポケモン");
         };
         assert_eq!(stage1.evolves_from.as_deref(), Some("アカネズミ"));
+        assert_eq!(stage1.expansion, "M1L");
+        assert_eq!(
+            stage1.regulations,
+            [Regulation::Standard, Regulation::Extra]
+        );
         assert_eq!(
             stage1.attacks.first().and_then(|a| a.damage),
             Some(Damage {
@@ -721,8 +744,8 @@ mod tests {
 
     #[test]
     fn unsupported_version_is_error_even_if_body_differs() {
-        let f = json!({"v": 4, "cards": "v4 の形"});
-        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(4))));
+        let f = json!({"v": 5, "cards": "v5 の形"});
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(5))));
     }
 
     #[test]

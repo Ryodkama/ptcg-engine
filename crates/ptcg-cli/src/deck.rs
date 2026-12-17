@@ -266,20 +266,20 @@ mod tests {
     #[test]
     fn same_name_cards_with_different_ids_are_limited_to_four() {
         let db = CardDb::from_json(
-            r#"{"v": 3, "cards": [
-              {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "stage": "basic", "hp": 70,
+            r#"{"v": 4, "cards": [
+              {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 1,
                "attacks": [{"name": "ひっかく", "cost": ["fire"], "damage": {"base": 10, "mark": null}}],
                "evolves_from": null, "prizes": 1},
-              {"kind": "pokemon", "id": 2, "name": "ヒノコグマ", "stage": "basic", "hp": 60,
+              {"kind": "pokemon", "id": 2, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 60,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 2,
                "attacks": [{"name": "たいあたり", "cost": ["fire"], "damage": {"base": 20, "mark": null}}],
                "evolves_from": null, "prizes": 1},
-              {"kind": "pokemon", "id": 3, "name": "ヒグマロン", "stage": "stage1", "hp": 100,
+              {"kind": "pokemon", "id": 3, "name": "ヒグマロン", "expansion": "SV1S", "regulations": [], "stage": "stage1", "hp": 100,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 2,
                "attacks": [{"name": "ひのこ", "cost": ["fire"], "damage": {"base": 30, "mark": null}}],
                "evolves_from": "ヒノコグマ", "prizes": 1},
-              {"kind": "basic_energy", "id": 101, "name": "基本炎エネルギー", "type": "fire"}
+              {"kind": "basic_energy", "id": 101, "name": "基本炎エネルギー", "expansion": "SV1S", "regulations": [], "type": "fire"}
             ]}"#,
         )
         .unwrap();

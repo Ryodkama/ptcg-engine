@@ -1,7 +1,7 @@
 //! ptcg-ai-toolkit の公式データの形。読むだけで、使わない項目は読み飛ばす。
 //!
 //! 形は ptcg-ai-toolkit の docs/DESIGN.md 3 章（`pkhof-cards.json`、`card-texts.json`、
-//! `evolutions.json`）。
+//! `evolutions.json`、`regulations.json`）。
 //!
 //! カード ID をキーにした記録は、ファイルを読むときは JSON の値のまま持ち、使うときに
 //! 1 件ずつ型にする。1 件の形の誤りを、ファイル全体ではなくそのカードのエラーにするため。
@@ -151,6 +151,15 @@ pub(crate) struct Evolution {
     pub(crate) from: Vec<String>,
     /// たねから順に、段ごとの名前。
     pub(crate) line: Vec<Vec<String>>,
+}
+
+/// レギュレーションごとの、使えるカードの ID（`regulations.json`）。
+#[derive(Debug, Deserialize)]
+pub(crate) struct Regulations {
+    pub(crate) standard: Vec<u32>,
+    pub(crate) extra: Vec<u32>,
+    /// 殿堂レギュレーション
+    pub(crate) hall: Vec<u32>,
 }
 
 /// キーがあれば、値が `null` でも `Some` にする。
