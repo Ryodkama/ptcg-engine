@@ -13,7 +13,9 @@ mod text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, Effect, Passive, UseEffect};
+use ptcg_engine::{
+    Ability, AbilityIndex, AttackIndex, CardId, Effect, Passive, Trigger, UseEffect,
+};
 
 pub(crate) use attack_text::AttackText;
 pub use attack_text::AttackTextError;
@@ -53,6 +55,8 @@ pub(crate) enum TrainerText {
     Use(UseEffect),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
+    /// ポケモンのどうぐ：付いているかぎり、出来事に合わせて働く効果（「自分の番の終わりに」）。
+    Triggers(Vec<Trigger>),
 }
 
 impl From<UseEffect> for TrainerText {
@@ -70,6 +74,12 @@ impl From<Effect> for TrainerText {
 impl From<Vec<Passive>> for TrainerText {
     fn from(passives: Vec<Passive>) -> Self {
         TrainerText::Passives(passives)
+    }
+}
+
+impl From<Trigger> for TrainerText {
+    fn from(trigger: Trigger) -> Self {
+        TrainerText::Triggers(vec![trigger])
     }
 }
 
