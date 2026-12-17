@@ -150,13 +150,6 @@ impl PokemonDerived {
     }
 
     /// 付いているどうぐの効果がなくなっているか。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "どうぐの効果を使う処理（M3）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn tools_negated(&self) -> bool {
         self.tools_negated
     }

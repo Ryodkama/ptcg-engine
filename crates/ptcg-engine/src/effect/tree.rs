@@ -483,6 +483,8 @@ pub enum Cond {
     MovedFromBench(Target),
     /// この番に、対象のどれかが HP を回復していた。10 以上の回復だけを数える（上級ガイド p.65）。
     Healed(Target),
+    /// 対象のどれかがバトル場にいる（「このカードをつけているポケモンがバトル場にいるなら」）。
+    IsActive(Target),
 }
 
 /// 効果を受ける側（docs/design-effects.md 4.1）。防ぐ効果は、受ける側について判定する。
