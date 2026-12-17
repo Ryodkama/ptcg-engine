@@ -198,6 +198,12 @@ impl<'a> Scope<'a> {
             &Expr::Heads(var) => self.vars.coins(var).0,
             &Expr::Tails(var) => self.vars.coins(var).1,
             &Expr::Count(var) => self.vars.count(var),
+            &Expr::CountOf(var, filter) => len(self
+                .vars
+                .cards(var)
+                .iter()
+                .filter(|&&card| matches_filter(self.state, card, filter))
+                .count()),
             &Expr::CardsIn { player, zone } => {
                 let zones = self.state.zones(self.player(player));
                 len(match zone {
