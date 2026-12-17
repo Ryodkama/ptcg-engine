@@ -30,6 +30,12 @@ pub(crate) struct Index {
     /// ポケモンの詳細（[`Detail`]）。
     #[serde(default)]
     pub(crate) det: Records,
+    /// 種類のコード（`tr` グッズ、`sp` サポートなど）→ カード ID。
+    #[serde(default)]
+    pub(crate) tk: BTreeMap<String, Vec<u32>>,
+    /// 検索に出てこない別の刷りのカード ID（文字列）→ 代表のカード ID。
+    #[serde(default)]
+    pub(crate) alt: BTreeMap<String, u32>,
 }
 
 /// 索引の 1 枚：`[カード ID, 名前, エキスパンション記号, 画像ファイル名]`。
@@ -106,6 +112,9 @@ pub(crate) struct CardText {
     /// 特別なルール（「ポケモンexがきぜつしたとき、相手はサイドを2枚とる。」など）。
     #[serde(default)]
     pub(crate) rules: Vec<String>,
+    /// トレーナーズの効果文と、種類ごとのルールの文。
+    #[serde(default)]
+    pub(crate) texts: Vec<String>,
 }
 
 /// 弱点・抵抗力：`{"type": タイプのコード, "value": "×2" など}`。
