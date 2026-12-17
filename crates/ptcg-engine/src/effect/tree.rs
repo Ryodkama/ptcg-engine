@@ -159,6 +159,13 @@ pub enum Effect {
         /// 山札の持ち主。
         player: PlayerSpec,
     },
+    /// `player` の手札をすべて、見せずに山札にもどして切る（「手札をすべて山札にもどして切る」）。
+    /// 山札が 1 枚以上になれば、手札が 0 枚でも行えたとする（公式 Q&A のリーリエの決心、ジャッジマン：
+    /// 手札がそのカードだけでも、山札があれば使えて引く）。
+    ShuffleHandIntoDeck {
+        /// 手札と山札の持ち主。
+        player: PlayerSpec,
+    },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
     /// `target` のポケモンそれぞれに、ダメカンを `count` 個のせる。ダメージではないので、
@@ -436,6 +443,8 @@ pub enum Expr {
     },
     /// `player` のベンチの空き。
     BenchRoom(PlayerSpec),
+    /// `player` のサイドの残り枚数。
+    PrizesRemaining(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
     DamageCounters(Target),
     /// 対象のポケモンに付いているエネルギーの枚数の合計。
@@ -531,7 +540,8 @@ impl Effect {
             }
             Effect::Draw { player, .. }
             | Effect::DiscardDeckTop { player, .. }
-            | Effect::ShuffleDeck { player } => {
+            | Effect::ShuffleDeck { player }
+            | Effect::ShuffleHandIntoDeck { player } => {
                 Recipient::Player(*player)
             }
             Effect::PlaceDamageCounters { target, .. }

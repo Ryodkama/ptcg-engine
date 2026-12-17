@@ -15,6 +15,17 @@ pub struct UseEffect {
     pub cost: Option<UseCost>,
     /// 効果。
     pub effect: Effect,
+    /// 先攻の最初の番に使えるか。サポートだけが読む。
+    pub first_turn: FirstTurn,
+}
+
+/// サポートを先攻の最初の番に使えるか（上級ガイド p.10）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FirstTurn {
+    /// ルールどおり使えない。
+    Forbidden,
+    /// 「このカードは、先攻プレイヤーの最初の番でも使える。」
+    Allowed,
 }
 
 impl UseEffect {
@@ -25,6 +36,7 @@ impl UseEffect {
             condition: Cond::And(Vec::new()),
             cost: None,
             effect,
+            first_turn: FirstTurn::Forbidden,
         }
     }
 
@@ -32,6 +44,15 @@ impl UseEffect {
     #[must_use]
     pub fn when(self, condition: Cond) -> Self {
         Self { condition, ..self }
+    }
+
+    /// 先攻の最初の番にも使えるようにする。
+    #[must_use]
+    pub fn usable_on_first_turn(self) -> Self {
+        Self {
+            first_turn: FirstTurn::Allowed,
+            ..self
+        }
     }
 
     /// 使うためのコストを `cost` にする。
