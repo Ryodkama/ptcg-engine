@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +191,8 @@ pub struct Trainer {
     /// グッズ、サポート、スタジアム、ポケモンのどうぐ。
     #[serde(rename = "trainer")]
     pub trainer_kind: TrainerKind,
+    /// ACE SPEC。デッキに 1 枚しか入れられない。
+    pub ace_spec: bool,
     /// 効果文。公式の表記のまま。種類ごとのルールの文（「グッズは、自分の番に何枚でも使える。」など）は含まない。
     pub text: String,
 }
