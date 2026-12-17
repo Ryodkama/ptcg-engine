@@ -118,6 +118,7 @@ enum AbortReason {
     NoChoices,                // 判断待ちのフレームが選択肢を作れない（ルールの処理の不具合）
     Internal(InternalError),  // ルールの処理の中で状態が食い違った（ルールの処理の不具合）
     DecisionLimit,            // 答えた判断の数が設定の上限に達した（#89、design-runtime.md 3.2）
+    SpinLimit,                // 1 回の step で、判断を挟まずに決まった回数を超えて処理が続いた（#104、design-runtime.md 3.2）
 }
 enum InternalError {
     Zone(ZoneError),          // あるはずのカードが無い、置く場所に空きが無い、など

@@ -154,6 +154,19 @@ impl Params {
         })
     }
 
+    /// 当てはまった値を、効果文の表記で文に現れた順に。
+    pub(crate) fn to_texts(&self) -> Vec<String> {
+        self.values
+            .iter()
+            .map(|value| match value {
+                Value::Number(n) => n.to_string(),
+                Value::Type(t) => name_of(&TYPES, t),
+                Value::Condition(c) => name_of(&CONDITIONS, c),
+                Value::CardName(name) => name.clone(),
+            })
+            .collect()
+    }
+
     fn find<'a, T>(
         &'a self,
         kind: Placeholder,
@@ -166,6 +179,14 @@ impl Params {
             .nth(index)
             .ok_or(ParamError::Missing { kind, index })
     }
+}
+
+/// 表の値の表記。表は型の変数が取りうる値をすべて持つ。
+fn name_of<T: PartialEq>(table: &[(&str, T)], value: &T) -> String {
+    table
+        .iter()
+        .find(|(_, v)| v == value)
+        .map_or_else(String::new, |(name, _)| (*name).to_owned())
 }
 
 /// 型の値を引けなかった理由。登録の書き誤りなので、読み込みのときのエラーにする。

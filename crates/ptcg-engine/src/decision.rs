@@ -504,6 +504,9 @@ pub enum AbortReason {
     /// 答えた判断の数が、設定の上限（[`GameConfig::max_decisions`](crate::GameConfig::max_decisions)）に達した。
     /// ルールの処理の不具合とは限らない。引き分けと分けて数える（docs/design-runtime.md 3.2）。
     DecisionLimit,
+    /// 1 回の `step` で、判断を挟まずに決まった回数を超えて処理が続いた。判断の無いトリガーの
+    /// 連鎖のように、終わらない処理を止める。ルールの処理の不具合とは限らない（docs/design-runtime.md 3.2）。
+    SpinLimit,
 }
 
 /// ルールの処理の中で見つけた、状態の食い違い。正しい処理では起きない。
