@@ -300,6 +300,47 @@ fn moving_energy_without_another_pokemon_clears_its_vars() {
     assert_eq!(game.ids(YOU, Zone::Hand), [FIRE_ENERGY]);
 }
 
+/// 選べるエネルギーが無ければ、つけ替える先を選ばせない。
+#[test]
+fn moving_energy_without_matching_energy_asks_nothing() {
+    let mut game = resolving(
+        Side::new()
+            .active(pokemon(MON).energies([WATER_ENERGY]))
+            .bench(OTHER),
+        Effect::move_energy(CardFilter::BasicEnergyOf(EnergyType::Fire), V0, V1),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 1);
+}
+
+/// 「別のポケモン」を数える式は、変数で変わるので、使えるかの判定では空の変数で決めない。
+#[test]
+fn counting_other_pokemon_depends_on_the_vars() {
+    let other = Expr::PokemonMatching {
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter: PokemonFilter::Other(V0),
+    };
+    let effect = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(Cond::Compare(other, Cmp::Eq, Expr::Const(0)), draw(1)),
+    ]);
+    let game = scenario(Side::new().active(MON).deck([OTHER])).build();
+    assert!(crate::effect::change::may_change(
+        game.state(),
+        &effect,
+        YOU,
+        None,
+        None,
+        false
+    ));
+}
+
 /// 「別のポケモン」は、前に選んだポケモンを除く。
 #[test]
 fn other_pokemon_excludes_the_chosen_one() {
