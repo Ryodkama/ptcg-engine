@@ -561,6 +561,20 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::Continuous {
+                target,
+                effect,
+                duration,
+            } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let kind = AppliedKind::Continuous(effect);
+                    state.apply_effect(card, kind, duration, self.origin)?;
+                    self.mark_performed();
+                }
+            }
             Effect::ApplyCondition {
                 target,
                 condition,
@@ -857,7 +871,8 @@ impl EffectFrame {
                 }
             }
             CardSource::Looked(_) => self.scope(state).source_cards(from, CardFilter::Any),
-            CardSource::Attached(_) => Vec::new(),
+            // 選んだときに見ている。
+            CardSource::Attached(_) | CardSource::Chosen(_) => Vec::new(),
         };
         cards
             .into_iter()
@@ -882,7 +897,7 @@ impl EffectFrame {
                 }
             }
             CardSource::Looked(_) => true,
-            CardSource::Attached(_) => false,
+            CardSource::Attached(_) | CardSource::Chosen(_) => false,
         }
     }
 
@@ -983,7 +998,9 @@ enum Strictness {
 /// （docs/design-decisions.md 5 章）。付いているエネルギーは場のポケモンのものなので、まとめない。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
     match from {
-        CardSource::Zone { .. } | CardSource::Looked(_) => state.distinct_cards(cards, |_| true),
+        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
+            state.distinct_cards(cards, |_| true)
+        }
         CardSource::Attached(_) => cards.to_vec(),
     }
 }
