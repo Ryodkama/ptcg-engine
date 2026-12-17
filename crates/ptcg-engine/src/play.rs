@@ -257,7 +257,7 @@ fn start(
     Ok(())
 }
 
-/// 今の番に使った起動の特性。番の始めに空にする。
+/// 今の番に使った特性。起動の特性と、宣言して使う特性を記録する。番の始めに空にする。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct UsedAbilities(Vec<AbilityUse>);
@@ -275,6 +275,23 @@ struct AbilityUse {
 impl UsedAbilities {
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+
+    /// `player` が、場のポケモン `pokemon`（いちばん上のカードが `card`）の `ability` 番目の特性を
+    /// 使ったと記録する。
+    pub(crate) fn record(
+        &mut self,
+        player: PlayerId,
+        pokemon: PokemonId,
+        card: CardIdx,
+        ability: AbilityIndex,
+    ) {
+        self.0.push(AbilityUse {
+            player,
+            pokemon,
+            card,
+            ability,
+        });
     }
 }
 

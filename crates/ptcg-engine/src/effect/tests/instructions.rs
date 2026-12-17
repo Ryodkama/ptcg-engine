@@ -417,3 +417,65 @@ fn moved_cards_go_to_their_owners_zones() {
     assert!(game.ids(YOU, Zone::Deck).is_empty());
     assert_eq!(game.state().check_invariants(), Ok(()));
 }
+
+/// 上級ガイド p.37：プレイヤーが受ける効果は、決めた期間だけ働き、保存して復元しても残る。
+#[test]
+fn a_player_effect_works_only_during_its_duration() {
+    use crate::applied::Phase;
+    use crate::catalog::{ContinuousEffect, TrainerKind};
+    use crate::derived::compute_derived;
+    use crate::state::GameState;
+
+    let side = || Side::new().active(MON).deck([FILLER; 3]).prizes([OTHER]);
+    let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
+    game.resolve(Effect::ContinuousOnPlayer {
+        player: PlayerSpec::Opponent,
+        effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+        duration: Duration::OpponentsNextTurn,
+    });
+    assert_resolved(&mut game);
+    let may_play = |game: &Game, player| {
+        compute_derived(game.state(), Phase::Turn).may_play(player, TrainerKind::Item)
+    };
+    // 次の相手の番からなので、この番はまだ働かない。
+    assert!(may_play(&game, OPPONENT));
+    let json = serde_json::to_string(game.state()).unwrap();
+    let restored =
+        GameState::restore(&mut serde_json::Deserializer::from_str(&json), cards()).unwrap();
+    assert_eq!(serde_json::to_string(&restored).unwrap(), json);
+
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert!(!may_play(&game, OPPONENT));
+    assert!(may_play(&game, YOU));
+    game.end_turn();
+    assert_resolved(&mut game);
+    assert!(may_play(&game, OPPONENT));
+    assert_eq!(game.state().player_effects().holders().count(), 0);
+}
+
+/// 「このポケモン」を選ばずに変数に入れ、付いているカードごと手札にもどす。
+#[test]
+fn collected_pokemon_moves_with_attached_cards() {
+    let effect = Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]);
+    let mut game = resolving(
+        Side::new()
+            .active(pokemon(MON).energies([FIRE_ENERGY]))
+            .bench(OTHER),
+        effect,
+    );
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [MON, FIRE_ENERGY]);
+    assert_eq!(game.id_of(game.active(YOU).card()), OTHER);
+}

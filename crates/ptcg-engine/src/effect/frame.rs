@@ -485,6 +485,15 @@ impl EffectFrame {
                 state.shuffle_deck(player);
             }
             Effect::Clear(var) => self.vars.clear(var),
+            Effect::CollectPokemon { target, store } => {
+                let pokemon = self
+                    .scope(state)
+                    .targets(target)
+                    .into_iter()
+                    .map(FieldPokemon::id)
+                    .collect();
+                self.vars.set(store, Value::Pokemon(pokemon));
+            }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
                 for card in self.target_cards(state, target) {
@@ -560,6 +569,15 @@ impl EffectFrame {
                     state.apply_effect(card, kind, duration, self.origin)?;
                     self.mark_performed();
                 }
+            }
+            Effect::ContinuousOnPlayer {
+                player,
+                effect,
+                duration,
+            } => {
+                let player = self.player(player);
+                state.apply_player_effect(player, effect, duration, self.origin)?;
+                self.mark_performed();
             }
             Effect::ApplyCondition {
                 target,

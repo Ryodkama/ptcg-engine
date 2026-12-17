@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use std::sync::Arc;
 
-use crate::applied::AppliedEffects;
+use crate::applied::{AppliedEffects, PlayerEffects};
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, TrainerKind};
 use crate::damage::DamageCounters;
@@ -64,6 +64,8 @@ pub struct GameState {
     next_pokemon_id: PokemonId,
     /// 場のポケモンが受けている効果。
     effects: AppliedEffects,
+    /// プレイヤーが受けている効果。
+    player_effects: PlayerEffects,
     /// 効果の条件に使う、これまでに起きたこと。
     history: History,
     /// 今の番に使った起動の特性。
@@ -92,6 +94,8 @@ struct UncheckedGameState {
     turn: Option<TurnInfo>,
     next_pokemon_id: PokemonId,
     effects: AppliedEffects,
+    #[serde(default)]
+    player_effects: PlayerEffects,
     // 記録を持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     history: History,
@@ -152,6 +156,7 @@ impl GameState {
             turn,
             next_pokemon_id,
             effects,
+            player_effects,
             history,
             used_abilities,
             triggers,
@@ -166,6 +171,7 @@ impl GameState {
             turn,
             next_pokemon_id,
             effects,
+            player_effects,
             history,
             used_abilities,
             triggers,
@@ -201,6 +207,7 @@ impl GameState {
             turn: None,
             next_pokemon_id: PokemonId(0),
             effects: AppliedEffects::default(),
+            player_effects: PlayerEffects::default(),
             history: History::default(),
             used_abilities: UsedAbilities::default(),
             triggers: Triggers::default(),
@@ -304,6 +311,20 @@ impl GameState {
         &mut self.effects
     }
 
+    pub(crate) fn player_effects(&self) -> &PlayerEffects {
+        &self.player_effects
+    }
+
+    pub(crate) fn player_effects_mut(&mut self) -> &mut PlayerEffects {
+        &mut self.player_effects
+    }
+
+    /// 番 `turn` の終わりで期限が切れる効果を、ポケモンとプレイヤーの両方から消す。
+    pub(crate) fn end_effects(&mut self, turn: NonZeroU32) {
+        self.effects.end_turn(turn);
+        self.player_effects.end_turn(turn);
+    }
+
     pub(crate) fn history(&self) -> &History {
         &self.history
     }
@@ -386,6 +407,7 @@ impl GameState {
             // 番号は振り直さず、前の対戦のポケモンと取り違えないようにする。
             next_pokemon_id: _,
             effects,
+            player_effects,
             history,
             used_abilities,
             triggers,
@@ -396,6 +418,7 @@ impl GameState {
         *setup_reports = [SetupReport::default(); 2];
         *turn = None;
         *effects = AppliedEffects::default();
+        *player_effects = PlayerEffects::default();
         *history = History::default();
         *used_abilities = UsedAbilities::default();
         *triggers = Triggers::default();
@@ -1741,6 +1764,15 @@ impl GameState {
                 violations.push(InvariantViolation::ExpiredEffect(pokemon));
             }
         }
+        for (player, last_turn) in self.player_effects.holders() {
+            let expired = match (turn, last_turn) {
+                (Some(turn), Some(last)) => last < turn,
+                (None, _) | (Some(_), None) => true,
+            };
+            if expired {
+                violations.push(InvariantViolation::ExpiredPlayerEffect(player));
+            }
+        }
     }
 }
 
@@ -2023,6 +2055,8 @@ pub enum InvariantViolation {
     EffectNotInPlay(PokemonId),
     /// 期限の切れた効果が残っているか、準備の間に効果がある。
     ExpiredEffect(PokemonId),
+    /// プレイヤーが受けている効果のうち、期限の切れたものが残っているか、準備の間にある。
+    ExpiredPlayerEffect(PlayerId),
 }
 
 #[cfg(test)]

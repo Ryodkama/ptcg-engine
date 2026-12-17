@@ -9,7 +9,7 @@ use crate::applied::{Origin, Phase};
 use crate::catalog::{Ability, DeclaredWhen};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{PokemonDerived, compute_derived};
-use crate::effect::EffectFrame;
+use crate::effect::{EffectFrame, holds_now};
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
@@ -49,8 +49,8 @@ fn declared_when(ability: &Ability) -> Option<DeclaredWhen> {
     ability.declared.as_ref().map(|declared| declared.when)
 }
 
-/// `player` が今使える、宣言して使う特性。特性がなくなっているポケモンの特性と、
-/// 宣言して使う特性でない番号（壊れた保存データ）は出さない。
+/// `player` が今使える、宣言して使う特性。特性がなくなっているポケモンの特性、使える条件を
+/// 満たさない特性と、宣言して使う特性でない番号（壊れた保存データ）は出さない。
 pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
     let opportunities = &state.triggers().opportunities;
     if opportunities.is_empty() {
@@ -70,7 +70,15 @@ pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choic
                     .catalog()
                     .abilities(card.id())
                     .get(usize::from(opportunity.ability.0))
-                    .is_some_and(|ability| ability.declared.is_some())
+                    .and_then(|ability| ability.declared.as_ref())
+                    .is_some_and(|declared| {
+                        holds_now(
+                            state,
+                            &declared.condition,
+                            player,
+                            Some(opportunity.pokemon),
+                        )
+                    })
             });
             (declared
                 && derived
@@ -110,6 +118,16 @@ pub(crate) fn use_declared(
             ability,
         }))?;
     let frame = EffectFrame::new(state, effect, Origin::Ability(pokemon))?;
+    // 「この番、●●を使っていたなら」の判定のため、起動の特性と同じく記録する。
+    let (Some(player), Some(id)) = (
+        state.find_pokemon(pokemon).map(|at| at.player),
+        state.pokemon_id(pokemon),
+    ) else {
+        return Err(ZoneError::NotInPlay(pokemon).into());
+    };
+    state
+        .used_abilities_mut()
+        .record(player, id, pokemon, ability);
     state.push_frame(Frame::Effect(frame));
     Ok(())
 }

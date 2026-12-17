@@ -165,7 +165,83 @@ impl AppliedEffects {
     }
 }
 
+/// プレイヤー 1 人が受けている継続効果 1 つ（「次の相手の番、相手は手札からグッズを出して使えない」）。
+/// ポケモンが受けている効果と違い、にげる・入れ替え・場を離れることでは消えない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PlayerEffect {
+    player: PlayerId,
+    effect: ContinuousEffect,
+    span: Span,
+    origin: Origin,
+}
+
+/// 両者が受けている継続効果。並びは受けた順。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct PlayerEffects(Vec<PlayerEffect>);
+
+impl PlayerEffects {
+    /// 番 `turn` の終わりで期限が切れる効果を消す。
+    pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
+        self.0
+            .retain(|effect| effect.span.last_turn().is_none_or(|last| last > turn));
+    }
+
+    /// 効果を受けているプレイヤーと、その効果が最後に働く番。受けた順。
+    pub(crate) fn holders(&self) -> impl Iterator<Item = (PlayerId, Option<NonZeroU32>)> + '_ {
+        self.0
+            .iter()
+            .map(|effect| (effect.player, effect.span.last_turn()))
+    }
+}
+
 impl GameState {
+    /// `player` に、`origin` からの継続効果 `effect` を `duration` の間かける。
+    ///
+    /// # Errors
+    ///
+    /// - 番の進行の間でない：[`ZoneError::NoTurn`]
+    /// - `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
+    pub(crate) fn apply_player_effect(
+        &mut self,
+        player: PlayerId,
+        effect: ContinuousEffect,
+        duration: Duration,
+        origin: Origin,
+    ) -> Result<(), ZoneError> {
+        let now = self.turn().ok_or(ZoneError::NoTurn)?;
+        let user = self
+            .card(origin.card())
+            .ok_or(ZoneError::UnknownCard(origin.card()))?
+            .owner();
+        // 場にいるかぎり働く効果は、プレイヤーには終わりが無いので受け付けない。
+        if let Some(span) = duration.span(now, user)
+            && span != Span::WhileInPlay
+        {
+            self.player_effects_mut().0.push(PlayerEffect {
+                player,
+                effect,
+                span,
+                origin,
+            });
+        }
+        Ok(())
+    }
+
+    /// `player` が、今の番の `phase` に受けて働いている継続効果。受けた順。番の進行の間でないときは空。
+    pub(crate) fn effects_on_player(
+        &self,
+        player: PlayerId,
+        phase: Phase,
+    ) -> impl Iterator<Item = (ContinuousEffect, Origin)> + '_ {
+        let turn = self.turn().map(TurnInfo::number_nonzero);
+        self.player_effects().0.iter().filter_map(move |effect| {
+            let in_effect = effect.player == player
+                && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase));
+            in_effect.then_some((effect.effect, effect.origin))
+        })
+    }
+
     /// 場のポケモン `pokemon`（いちばん上のカード）に、`origin` からの効果 `kind` を `duration` の間かける。
     ///
     /// # Errors

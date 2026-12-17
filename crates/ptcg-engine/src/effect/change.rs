@@ -191,6 +191,24 @@ impl Walker<'_> {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
+            Effect::CollectPokemon { target, store } => {
+                let candidates: Vec<CardIdx> = self
+                    .scope
+                    .targets(*target)
+                    .into_iter()
+                    .map(FieldPokemon::card)
+                    .collect();
+                self.owners.remove(store);
+                self.emptied.remove(store);
+                if candidates.is_empty() {
+                    self.filled.remove(store);
+                    self.chosen.remove(store);
+                } else {
+                    self.filled.insert(*store);
+                    self.chosen.insert(*store, candidates);
+                }
+                false
+            }
             Effect::Clear(var) => {
                 self.filled.remove(var);
                 self.emptied.remove(var);
@@ -233,6 +251,7 @@ impl Walker<'_> {
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } => self.any_target(*target, |_| true),
+            Effect::ContinuousOnPlayer { .. } => true,
             // 特殊状態になるのはバトルポケモンだけで、ならない効果を受けていればならない。
             Effect::ApplyCondition {
                 target, condition, ..
@@ -429,9 +448,10 @@ impl Walker<'_> {
 fn expr_uses_vars(expr: &Expr) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) | Expr::Count(_) => true,
-        Expr::PokemonCount(target) | Expr::DamageCounters(target) | Expr::Energies(target) => {
-            matches!(target, Target::Chosen(_))
-        }
+        Expr::PokemonCount(target)
+        | Expr::DamageCounters(target)
+        | Expr::Energies(target)
+        | Expr::EnergiesOf(target, _) => matches!(target, Target::Chosen(_)),
         Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) => false,
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
@@ -453,7 +473,8 @@ fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Expr::PokemonCount(_)
         | Expr::BenchRoom(_)
         | Expr::DamageCounters(_)
-        | Expr::Energies(_) => false,
+        | Expr::Energies(_)
+        | Expr::EnergiesOf(..) => false,
     }
 }
 
@@ -465,7 +486,8 @@ fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         Cond::KnockedOutLastTurn(_)
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
-        | Cond::Healed(_) => false,
+        | Cond::Healed(_)
+        | Cond::UsedAbilityNamed(..) => false,
     }
 }
 
@@ -474,7 +496,7 @@ fn cond_uses_vars(cond: &Cond) -> bool {
         Cond::And(conds) | Cond::Or(conds) => conds.iter().any(cond_uses_vars),
         Cond::Not(cond) => cond_uses_vars(cond),
         Cond::Compare(a, _, b) => expr_uses_vars(a) || expr_uses_vars(b),
-        Cond::KnockedOutLastTurn(_) => false,
+        Cond::KnockedOutLastTurn(_) | Cond::UsedAbilityNamed(..) => false,
         Cond::Evolved(target) | Cond::MovedFromBench(target) | Cond::Healed(target) => {
             matches!(target, Target::Chosen(_))
         }
