@@ -33,9 +33,9 @@ pub(crate) struct Index {
     /// 種類のコード（`tr` グッズ、`sp` サポートなど）→ カード ID。
     #[serde(default)]
     pub(crate) tk: BTreeMap<String, Vec<u32>>,
-    /// 検索に出てこない別の刷りのカード ID（文字列）→ 代表のカード ID。
+    /// 検索に出てこない別の刷りのカード ID（文字列）→ 代表のカード ID（`u32`）。
     #[serde(default)]
-    pub(crate) alt: BTreeMap<String, u32>,
+    pub(crate) alt: Records,
 }
 
 /// 索引の 1 枚：`[カード ID, 名前, エキスパンション記号, 画像ファイル名]`。

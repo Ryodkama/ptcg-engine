@@ -184,6 +184,8 @@ pub(crate) enum CardErrorKind {
     ConflictingPrizeRules(Vec<u8>),
     /// 特別なルールが無く、名前からはメガシンカ ex か、名前が「メガ」で始まるポケモン ex か決まらない
     AmbiguousPrizeCount,
+    /// 索引の `alt` の代表のカード ID の形が違う
+    InvalidAlt(String),
     /// 索引の `tk` に、トレーナーズの種類が無い
     MissingTrainerKind,
     /// 索引の `tk` で、トレーナーズの種類が 2 つ以上ある
@@ -248,6 +250,7 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::AmbiguousPrizeCount => {
                 f.write_str("特別なルールが無く、名前からサイドの枚数が決まらない")
             }
+            CardErrorKind::InvalidAlt(e) => write!(f, "別の刷り（alt）の形が違う: {e}"),
             CardErrorKind::MissingTrainerKind => f.write_str("索引にトレーナーズの種類が無い"),
             CardErrorKind::ConflictingTrainerKinds(kinds) => {
                 write!(f, "トレーナーズの種類が 1 つに決まらない {kinds:?}")
@@ -503,14 +506,15 @@ impl Sources<'_> {
             return Ok(Outcome::Skipped(SkipReason::TrainerWithAttacksOrAbilities));
         }
         // 別の刷りには tk が無いので、代表のカードの種類を使う
-        let tags = self
-            .trainer_tags
-            .get(&id.0)
-            .or_else(|| {
-                let representative = self.index.alt.get(key)?;
-                self.trainer_tags.get(representative)
-            })
-            .ok_or(CardErrorKind::MissingTrainerKind)?;
+        let tags = match self.trainer_tags.get(&id.0) {
+            Some(tags) => Some(tags),
+            None => match record::<u32>(&self.index.alt, key) {
+                Some(Ok(representative)) => self.trainer_tags.get(&representative),
+                Some(Err(e)) => return Err(CardErrorKind::InvalidAlt(e.to_string())),
+                None => None,
+            },
+        }
+        .ok_or(CardErrorKind::MissingTrainerKind)?;
         let trainer_kind = match tags.kinds.as_slice() {
             [] => return Err(CardErrorKind::MissingTrainerKind),
             [kind] => *kind,
@@ -1879,6 +1883,9 @@ mod tests {
         assert_eq!(only_error(&f, 41), CardErrorKind::MissingTrainerKind);
         f.index["alt"] = json!({});
         assert_eq!(only_error(&f, 41), CardErrorKind::MissingTrainerKind);
+        // 形の違う代表は、そのカードだけのエラー
+        f.index["alt"] = json!({"41": null});
+        assert!(matches!(only_error(&f, 41), CardErrorKind::InvalidAlt(_)));
     }
 
     #[test]
