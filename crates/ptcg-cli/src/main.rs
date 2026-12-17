@@ -100,13 +100,18 @@ fn main() -> Result<ExitCode> {
 
 fn check_decks(args: &DeckCheckArgs) -> Result<ExitCode> {
     let db = cards::load(&args.cards)?;
-    let files = args
-        .decks
-        .iter()
-        .map(|path| DeckFile::read(path))
-        .collect::<Result<Vec<_>>>()?;
     let mut out = io::stdout().lock();
-    let accepted = deck::write_checks(&mut out, &db, &files)?;
+    // 読めないファイルがあっても、残りのデッキの結果を出す
+    let mut accepted = true;
+    for path in &args.decks {
+        match DeckFile::read(path) {
+            Ok(file) => accepted &= deck::write_checks(&mut out, &db, &[file])?,
+            Err(error) => {
+                accepted = false;
+                writeln!(out, "{}：読めない（{error:#}）", path.display())?;
+            }
+        }
+    }
     Ok(if accepted {
         ExitCode::SUCCESS
     } else {
