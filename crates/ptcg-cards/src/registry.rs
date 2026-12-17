@@ -19,7 +19,7 @@ use ptcg_engine::{
 
 pub(crate) use attack_text::AttackText;
 pub use attack_text::AttackTextError;
-pub(crate) use attack_text::{also_damage, before_damage, bonus_damage, times_damage};
+pub(crate) use attack_text::{also_damage, before_damage, bonus_damage, effects, times_damage};
 pub(crate) use text::Params;
 use text::Template;
 pub(crate) use text::normalize;

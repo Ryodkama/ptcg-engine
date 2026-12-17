@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
-use crate::catalog::{EnergyType, Trigger};
+use crate::catalog::{ContinuousEffect, EnergyType, Trigger};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
 
@@ -95,6 +95,16 @@ pub enum Effect {
         /// 選んだカードを入れる変数。
         store: Var,
     },
+    /// `from` の `filter` のカードをすべて、選ばずに `store` に入れる（「〜をすべて」）。
+    /// 選ばないので、見えないカードを誰にも見せない。
+    CollectCards {
+        /// 集める元。
+        from: CardSource,
+        /// 集めるカード。
+        filter: CardFilter,
+        /// 集めたカードを入れる変数。
+        store: Var,
+    },
     /// `chooser` が場のポケモンを 1 匹ずつ選び、選んだ順に `store` に入れる。
     ChoosePokemon {
         /// 選ぶプレイヤー。
@@ -132,6 +142,16 @@ pub enum Effect {
         player: PlayerSpec,
         /// 引く枚数。
         count: Expr,
+    },
+    /// `player` の山札を上から `count` 枚トラッシュし、トラッシュしたカードを上から順に `store` に
+    /// 入れる（「山札を上から{n}枚トラッシュし」）。山札が足りなければ、あるだけトラッシュする。
+    DiscardDeckTop {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+        /// トラッシュする枚数。
+        count: Expr,
+        /// トラッシュしたカードを入れる変数。
+        store: Var,
     },
     /// `player` の山札を切る。
     ShuffleDeck {
@@ -204,6 +224,17 @@ pub enum Effect {
         target: Target,
         /// 働く出来事と効果。効果の出どころは、この効果の出どころ。
         trigger: Box<Trigger>,
+        /// 働く期間。
+        duration: Duration,
+    },
+    /// `target` のポケモンそれぞれに、`duration` の間働く継続効果 `effect` をかける
+    /// （「次の相手の番、このポケモンが受けるワザのダメージは「-30」される」など）。
+    /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
+    ApplyContinuous {
+        /// かける先。
+        target: Target,
+        /// かける継続効果。
+        effect: ContinuousEffect,
         /// 働く期間。
         duration: Duration,
     },
@@ -378,6 +409,8 @@ pub enum Expr {
     Tails(Var),
     /// 変数に入れたものの数（カード、ポケモン、投げたコイン）。
     Count(Var),
+    /// 変数に入れたカードのうち、`filter` のカードの枚数（「その中にある基本水エネルギーの枚数」）。
+    CountOf(Var, CardFilter),
     /// `player` の領域のカードの枚数。
     CardsIn {
         /// 領域の持ち主。
@@ -475,19 +508,23 @@ impl Effect {
             | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckTop { .. }
             | Effect::ChooseCards { .. }
+            | Effect::CollectCards { .. }
             | Effect::ChoosePokemon { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
                 Recipient::HoldersOf(*cards)
             }
-            Effect::Draw { player, .. } | Effect::ShuffleDeck { player } => {
+            Effect::Draw { player, .. }
+            | Effect::DiscardDeckTop { player, .. }
+            | Effect::ShuffleDeck { player } => {
                 Recipient::Player(*player)
             }
             Effect::PlaceDamageCounters { target, .. }
             | Effect::Heal { target, .. }
             | Effect::AttachEnergy { to: target, .. }
             | Effect::Listen { target, .. }
+            | Effect::ApplyContinuous { target, .. }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Damage(spec) => Recipient::Pokemon(spec.target),
             Effect::Switch {
@@ -687,6 +724,25 @@ impl Effect {
                 },
             ]),
         )
+    }
+
+    /// `target` のポケモンに付いているエネルギーを自分が `selection` の数だけ選び、トラッシュする。
+    /// 選んだカードは `store` に入れる。
+    #[must_use]
+    pub fn discard_energy(target: Target, selection: Selection, store: Var) -> Effect {
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Attached(target),
+                filter: CardFilter::Any,
+                selection,
+                store,
+            },
+            Effect::MoveCards {
+                cards: store,
+                to: Destination::Discard,
+            },
+        ])
     }
 
     /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは

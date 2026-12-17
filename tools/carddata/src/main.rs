@@ -153,7 +153,10 @@ fn print_report(report: &Report) {
     for (tag, cards) in &tags {
         eprintln!("タグ {tag:?}: {cards} 枚");
     }
-    // regulations.json には、同じカードの別の印刷が載っていないことがある
+    eprintln!(
+        "別の刷りからレギュレーションを写した: {} 枚",
+        report.inherited_regulations
+    );
     let no_regulation = report
         .cards
         .iter()
