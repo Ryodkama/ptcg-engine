@@ -12,7 +12,6 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Phase;
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
@@ -465,7 +464,7 @@ impl GameState {
             self.events_mut().mutual_negation.clear();
             return;
         }
-        let now = compute_derived(self, Phase::Turn)
+        let now = compute_derived(self, self.phase())
             .mutual_negation()
             .to_vec();
         for &(a, b) in &now {

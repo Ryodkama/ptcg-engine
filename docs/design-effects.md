@@ -289,6 +289,7 @@ enum ConditionStep { Poison, Burn, Sleep, Paralysis }
 - 番を終えると、`TurnFrame::End` がポケモンチェックのフレーム（`CheckupFrame`）を積みます。段階は `EndOfTurnEffects`、`Start`、`EffectsBefore`、`Conditions(ConditionStep)`、`EffectsAfter`、`KnockOut` です。`Start` は番の終わりの効果を行ったあとの段階で、期限が「この番」までの効果を消し（9.2）、ポケモンチェックで働く効果（`TriggerWhen::Checkup`）を照合します。番の終わりの効果できぜつしたら、ポケモンチェックの前にきぜつの処理をします。ポケモンチェックの中で残り HP がなくなっても、きぜつの確認は `KnockOut` の段階で 1 回だけです（p.12）。
 - ポケモンチェックで働く効果があれば、次の番を行うプレイヤーが `DecisionKind::CheckupBefore` で、特殊状態の確認の前に行うものを出どころのカードで 1 つずつ選びます。`Choice::Done` で確認に進み、残りは確認のあとに `DecisionKind::TriggerOrder` で順番を選んで行います。
 - 特殊状態でのせるダメカンの数を変える効果は、継続効果 `ContinuousEffect::ConditionCounters { condition, change }`（層 5）です。特殊状態にした効果が決めた数も「個になる」の 1 つとして、最も大きい数を使います。
+- 今の番の情報（`TurnInfo`）は、`Start` の段階から次の番を始めるまで、ポケモンチェックの中であることを持ちます（#91）。ポケモンチェックの中で解決する効果、トリガーの照合、きぜつの確認は、この時期（`Phase::Checkup`）で受けている効果を選びます。チェックの中でかけた「この番」の効果は、同じチェックの中では働きません。
 
 ### 7.2 きぜつの処理
 

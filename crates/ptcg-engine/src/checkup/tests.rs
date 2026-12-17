@@ -340,3 +340,49 @@ fn this_turn_effects_applied_during_the_checkup_expire_before_the_next_turn() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert!(game.state().check_invariants().is_ok());
 }
+
+/// ポケモンチェックの中で解決する効果は、ポケモンチェックの中で働く効果を使う。チェックの中で
+/// かけた「この番」のリスナーは、同じチェックの中でエネルギーをつけても働かない（上級ガイド p.51、62）。
+#[test]
+fn effects_resolved_in_the_checkup_see_the_checkup_phase() {
+    const ENERGY: CardId = CardId(11);
+    let listener = Effect::Listen {
+        target: Target::This,
+        trigger: Box::new(crate::catalog::Trigger {
+            when: TriggerWhen::EnergyAttached(crate::catalog::TriggerPokemon::This),
+            effect: Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::Const(1),
+            },
+        }),
+        duration: crate::applied::Duration::ThisTurn,
+    };
+    let attach_top = Effect::seq([
+        Effect::LookAtDeckTop {
+            player: PlayerSpec::You,
+            count: Expr::Const(1),
+            store: crate::effect::Var(0),
+        },
+        Effect::AttachEnergy {
+            cards: crate::effect::Var(0),
+            to: Target::This,
+        },
+    ]);
+    let catalog = TestCatalog::new()
+        .add_pokemon(
+            MON,
+            basic(100).trigger(TriggerWhen::Checkup, Effect::seq([listener, attach_top])),
+        )
+        .add_pokemon(FILL, basic(100).stage(Stage::Stage1))
+        .add_energy(ENERGY, EnergyType::Fire)
+        .build();
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(MON).deck([ENERGY; 2]).prizes([FILL]))
+        .opponent(Side::new().active(FILL).deck([FILL; 2]).prizes([FILL]))
+        .build();
+    game.end_turn();
+    game.done();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).energies().len(), 1);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}

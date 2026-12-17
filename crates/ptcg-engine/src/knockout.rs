@@ -9,7 +9,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Phase;
 use crate::attachment;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -172,7 +171,7 @@ fn trash(
     knocked_out: &[KnockedOut],
     owed: &mut Owed,
 ) -> Result<(), InternalError> {
-    let derived = compute_derived(state, Phase::Turn);
+    let derived = compute_derived(state, state.phase());
     let mut moves = Vec::with_capacity(knocked_out.len());
     for ko in knocked_out {
         let Some(card) = field_card(state, ko.pokemon) else {
@@ -311,7 +310,7 @@ fn knocked_out_now(
 ) -> Result<Vec<(PlayerId, CardIdx)>, InternalError> {
     let mut knocked_out = Vec::new();
     // 最大 HP は継続効果を反映した値で比べる。効果で 0 になれば、ダメカンが無くてもきぜつする。
-    let derived = compute_derived(state, Phase::Turn);
+    let derived = compute_derived(state, state.phase());
     for player in order {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();

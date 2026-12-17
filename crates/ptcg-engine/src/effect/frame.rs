@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{AppliedKind, Origin, Phase};
+use crate::applied::{AppliedKind, Origin};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{PokemonDerived, compute_derived};
@@ -592,7 +592,7 @@ impl EffectFrame {
         if receivers.is_empty() {
             return receivers;
         }
-        let derived = compute_derived(state, Phase::Turn);
+        let derived = compute_derived(state, state.phase());
         receivers
             .into_iter()
             .filter(|&card| {
@@ -619,7 +619,7 @@ impl EffectFrame {
         };
         let base = self.scope(state).eval(&spec.base);
         let targets = self.target_cards(state, spec.target);
-        let derived = compute_derived(state, Phase::Turn);
+        let derived = compute_derived(state, state.phase());
         // 同時に受けるので、すべて計算してからのせる。
         let results = targets
             .iter()
