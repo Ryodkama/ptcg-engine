@@ -219,6 +219,7 @@ impl CardCatalog for CardDb {
             resistance: p.resistance,
             attacks: &self.card_effects(id)?.attacks,
             prizes: p.prizes,
+            tags: p.tags,
         })
     }
 
@@ -353,8 +354,8 @@ fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
 /// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
 ///
-/// HP などの数値と、エキスパンション、レギュレーションは効果の実装に関わらないので比べない
-/// （docs/design-cards.md 3 章）。
+/// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に
+/// 関わらないので比べない（docs/design-cards.md 3 章）。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
 fn same_effects(a: &CardData, b: &CardData) -> bool {
@@ -375,6 +376,7 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 attacks,
                 evolves_from: _,
                 prizes: _,
+                tags: _,
             } = a;
             *attacks == b.attacks && *abilities == b.abilities
         }
@@ -520,7 +522,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 5, "cards": [
+        json!({"v": 6, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -745,8 +747,8 @@ mod tests {
 
     #[test]
     fn unsupported_version_is_error_even_if_body_differs() {
-        let f = json!({"v": 6, "cards": "v6 の形"});
-        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(6))));
+        let f = json!({"v": 7, "cards": "v7 の形"});
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(7))));
     }
 
     #[test]

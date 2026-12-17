@@ -115,6 +115,9 @@ pub(crate) struct CardText {
     /// トレーナーズの効果文と、種類ごとのルールの文。
     #[serde(default)]
     pub(crate) texts: Vec<String>,
+    /// 最初の見出しより前の注記（テラスタルの「ベンチにいるかぎり…」）。
+    #[serde(default)]
+    pub(crate) notes: Vec<String>,
 }
 
 /// 弱点・抵抗力：`{"type": タイプのコード, "value": "×2" など}`。

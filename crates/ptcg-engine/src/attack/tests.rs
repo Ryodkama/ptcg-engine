@@ -3,6 +3,7 @@
 
 mod prevention;
 mod procedure;
+mod terastal;
 
 use std::sync::Arc;
 
