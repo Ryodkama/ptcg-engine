@@ -88,7 +88,7 @@ pub(crate) struct Params {
 /// 効果文を持つカードの文脈。読み込みのときに [`Params::locate`] で入れる。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Context {
-    /// `{card_name}` ごとの、その名前を持つカード。データベースに無い名前は `None`。
+    /// `{card_name}` ごとの、その名前を持つカード。決まらない名前は `None`。
     named: Vec<Option<CardId>>,
     /// 効果文を持つカードのワザの名前。正規化して、並び順どおり。
     attacks: Vec<String>,
@@ -162,7 +162,7 @@ impl Params {
     ///
     /// # Errors
     ///
-    /// 型にその数の `{card_name}` が無いか、データベースにその名前のカードが無いとき。
+    /// 型にその数の `{card_name}` が無いか、その名前のカードが決まらないとき。
     pub fn card(&self, index: usize) -> Result<CardId, ParamError> {
         let name = self.card_name(index)?;
         self.card
@@ -257,7 +257,8 @@ pub enum ParamError {
     },
     /// 値が大きすぎる。
     OutOfRange(u16),
-    /// `{card_name}` の名前のカードがデータベースに無い。
+    /// `{card_name}` の名前のカードがデータベースに無いか、空白だけが違う別の名前のカードがあって
+    /// 決まらない。
     UnknownName(String),
     /// `{card_name}` の名前のワザが、効果文を持つポケモンに無い。
     UnknownAttack(String),
@@ -270,7 +271,7 @@ impl fmt::Display for ParamError {
                 write!(f, "型に {index} 番目の {kind} が無い")
             }
             ParamError::OutOfRange(n) => write!(f, "値 {n} が大きすぎる"),
-            ParamError::UnknownName(name) => write!(f, "「{name}」という名前のカードが無い"),
+            ParamError::UnknownName(name) => write!(f, "「{name}」という名前のカードが決まらない"),
             ParamError::UnknownAttack(name) => write!(f, "「{name}」という名前のワザが無い"),
         }
     }

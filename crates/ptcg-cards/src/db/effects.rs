@@ -192,18 +192,27 @@ pub(crate) fn resolve(cards: &[CardData], registry: &Registry) -> Result<Resolve
 }
 
 /// 使った登録と、型の値をデータベースの中のものに直すための表。
-struct Used {
+struct Used<'a> {
     keys: BTreeSet<(TextKind, &'static str)>,
-    /// 正規化した名前ごとの、その名前を持つ ID の最も小さいカード。
-    names: BTreeMap<String, CardId>,
+    /// 正規化した名前ごとの、その名前を持つ ID の最も小さいカード。空白だけが違う別の名前が
+    /// あれば、名前の ID が決まらないので `None`。
+    names: BTreeMap<String, Option<(CardId, &'a str)>>,
 }
 
-impl Used {
+impl<'a> Used<'a> {
     /// `cards` は ID の昇順。
-    fn new(cards: &[CardData]) -> Self {
-        let mut names = BTreeMap::new();
+    fn new(cards: &'a [CardData]) -> Self {
+        let mut names: BTreeMap<String, Option<(CardId, &str)>> = BTreeMap::new();
         for card in cards {
-            names.entry(normalize(card.name())).or_insert(card.id());
+            let name = card.name();
+            names
+                .entry(normalize(name))
+                .and_modify(|first| {
+                    if first.is_some_and(|(_, seen)| seen != name) {
+                        *first = None;
+                    }
+                })
+                .or_insert(Some((card.id(), name)));
         }
         Self {
             keys: BTreeSet::new(),
@@ -213,17 +222,20 @@ impl Used {
 
     /// `space` で `text` に当てはまる登録を引き、使ったことを覚える。型の値には、効果文を持つ
     /// カードのワザの名前 `attacks` を添える。
-    fn find<'a, T>(
+    fn find<'b, T>(
         &mut self,
         kind: TextKind,
         space: &Space<T>,
         text: &str,
-        attacks: impl IntoIterator<Item = &'a str>,
+        attacks: impl IntoIterator<Item = &'b str>,
     ) -> Result<Option<(Entry<T>, Params)>, Ambiguous> {
         let mut found = space.resolve(&normalize(text))?;
         if let Some((entry, params)) = &mut found {
             self.keys.insert((kind, entry.key));
-            params.locate(|name| self.names.get(name).copied(), attacks);
+            params.locate(
+                |name| self.names.get(name).copied().flatten().map(|(id, _)| id),
+                attacks,
+            );
         }
         Ok(found)
     }
@@ -486,6 +498,44 @@ mod tests {
 
     fn this(amount: u16) -> Vec<DamageSpec> {
         vec![DamageSpec::new(Target::This, Expr::Const(amount))]
+    }
+
+    #[test]
+    fn names_in_text_are_located_by_name_and_attack() {
+        const ATTACKS: &[Entry<AttackText>] =
+            &[attack! { "「{card_name}」と「{card_name}」。" => |p| {
+                p.card(0)?;
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: Expr::Const(u16::from(p.attack(1)?.0)),
+                }
+            } }];
+        let text = "「ポケモン2」と「ワザ」。";
+        let mut cards = attackers(&[text, ""]);
+        let db = load(cards.clone(), attacks_only(ATTACKS)).unwrap();
+        assert_eq!(
+            db.attack_def(CardId(1), AttackIndex(0)).unwrap().effects,
+            Some(Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(0),
+            })
+        );
+        let fails = |cards, error| {
+            assert!(matches!(
+                load(cards, attacks_only(ATTACKS)),
+                Err(CardDbError::Effect { error: e, .. }) if e == EffectError::Param(error)
+            ));
+        };
+        // 空白だけが違う別の名前があると、名前が決まらない。
+        let mut spaced = basic(3, "ポケモン 2", 100);
+        spaced.attacks.push(attack_data(None, ""));
+        cards.push(CardData::Pokemon(spaced));
+        fails(cards, ParamError::UnknownName("ポケモン2".to_owned()));
+        // そのポケモンに無いワザの名前。
+        fails(
+            attackers(&["「ポケモン1」と「べつのワザ」。"]),
+            ParamError::UnknownAttack("べつのワザ".to_owned()),
+        );
     }
 
     #[test]

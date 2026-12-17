@@ -59,7 +59,10 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
     // メガルカリオex「はどうづき」
     attack! {
         "自分のトラッシュから「基本{type}エネルギー」を{n}枚まで選び、ベンチポケモンに好きなようにつける。"
-        => |p| Effect::seq([
+        // つける先がいなければ、何も選ばない。
+        => |p| Effect::when(
+            Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+            Effect::seq([
             Effect::ChooseCards {
                 chooser: PlayerSpec::You,
                 from: CardSource::Zone {
@@ -71,7 +74,7 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
                 store: CARDS,
             },
             Effect::attach_freely(CARDS, PokemonGroup::Bench(PlayerSpec::You), ONE, CHOSEN),
-        ])
+        ]))
     },
     // ソルロック「コスモビーム」。失敗はダメージの前に決める（上級ガイド p.39）。
     attack! {
@@ -287,7 +290,7 @@ mod tests {
             energy(FILL.0),
             fighting_energy(FIGHTING.0),
         ]);
-        let mut game = Scenario::new(cards)
+        let mut game = Scenario::new(cards.clone())
             .you(
                 Side::new()
                     .active(USER)
@@ -324,6 +327,21 @@ mod tests {
         assert_eq!(game.bench(YOU, 0).energies().len(), 2);
         assert_eq!(game.bench(YOU, 1).energies().len(), 1);
         assert_eq!(game.ids(YOU, Zone::Discard), [FILL, FIGHTING]);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(13));
+
+        // ベンチが空なら、エネルギーを選ばずにダメージだけを与える。
+        let mut game = Scenario::new(cards)
+            .you(
+                Side::new()
+                    .active(USER)
+                    .deck([FILL; 3])
+                    .prizes([FILL; 2])
+                    .discard([FIGHTING; 3]),
+            )
+            .opponent(Side::new().active(TARGET).deck([FILL; 3]).prizes([FILL; 2]))
+            .build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Discard), [FIGHTING; 3]);
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(13));
     }
 
