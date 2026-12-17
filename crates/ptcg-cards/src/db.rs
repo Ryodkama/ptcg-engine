@@ -395,9 +395,10 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 expansion: _,
                 regulations: _,
                 trainer_kind,
+                ace_spec,
                 text,
             } = a;
-            *trainer_kind == b.trainer_kind && *text == b.text
+            *trainer_kind == b.trainer_kind && *ace_spec == b.ace_spec && *text == b.text
         }
         (CardData::Pokemon(_), CardData::BasicEnergy(_) | CardData::Trainer(_))
         | (CardData::BasicEnergy(_), CardData::Pokemon(_) | CardData::Trainer(_))
@@ -519,7 +520,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 4, "cards": [
+        json!({"v": 5, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -744,8 +745,8 @@ mod tests {
 
     #[test]
     fn unsupported_version_is_error_even_if_body_differs() {
-        let f = json!({"v": 5, "cards": "v5 の形"});
-        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(5))));
+        let f = json!({"v": 6, "cards": "v6 の形"});
+        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(6))));
     }
 
     #[test]
@@ -870,6 +871,23 @@ mod tests {
         let db = load(&f).unwrap();
         assert_eq!(db.name_id(CardId(30)), db.name_id(CardId(31)));
         assert_eq!(db.def_id(CardId(30)), db.def_id(CardId(31)));
+    }
+
+    #[test]
+    fn ace_spec_splits_def_id_of_trainers() {
+        let trainer = |id: u32, ace_spec: bool| {
+            json!({"kind": "trainer", "id": id, "name": "ボール", "expansion": "SV1S",
+                   "regulations": [], "trainer": "item", "ace_spec": ace_spec, "text": "効果文。"})
+        };
+        let mut f = file();
+        f["cards"].as_array_mut().unwrap().extend([
+            trainer(40, false),
+            trainer(41, false),
+            trainer(42, true),
+        ]);
+        let db = load(&f).unwrap();
+        assert_eq!(db.def_id(CardId(40)), db.def_id(CardId(41)));
+        assert_ne!(db.def_id(CardId(40)), db.def_id(CardId(42)));
     }
 
     #[test]

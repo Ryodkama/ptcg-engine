@@ -160,6 +160,7 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
         expansion: "SV1S".to_owned(),
         regulations: vec![Regulation::Standard],
         trainer_kind: kind,
+        ace_spec: false,
         text: text.to_owned(),
     })
 }
