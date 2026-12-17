@@ -218,6 +218,8 @@ impl TurnFrame {
             TurnFrame::Draw => {
                 // 準備で裏向きに置いたポケモンは、公開してから継続効果が働くので、
                 // 最初の番の山札を引く前に残り HP を確かめ、きぜつの処理を終えてからもう一度ここに来る。
+                // 準備で表にしたポケモンや、番の終わりに切れた効果でできた、特性どうしの無効化もここで出す。
+                state.report_mutual_negation();
                 if knockout::any_knocked_out(state)? {
                     state.push_frame(Frame::Turn(TurnFrame::Draw));
                     knockout::check(state)?;

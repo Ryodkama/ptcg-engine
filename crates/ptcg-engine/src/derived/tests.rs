@@ -7,7 +7,8 @@ use super::*;
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::DamageCounters;
-use crate::decision::{Choice, DecisionKind};
+use crate::decision::{Choice, DecisionKind, StepResult};
+use crate::event::Event;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::Zone;
 
@@ -411,6 +412,95 @@ fn abilities_negating_each_other_both_disappear() {
         assert!(!pokemon.abilities_active());
         assert_eq!(pokemon.max_hp(), Some(Hp(60)));
     }
+    let (mine, theirs) = (game.active(YOU).card(), game.active(OPPONENT).card());
+    assert_eq!(d.mutual_negation(), [(mine.min(theirs), mine.max(theirs))]);
+}
+
+#[test]
+fn mutual_negation_is_reported_once() {
+    // docs/design-effects.md 8.3：互いになくしあう扱いは規定に基づかないので、起きたら出来事に残す。
+    // 組ができたあとのきぜつの確認で 1 度だけ出し、続いている間は出さない。
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).hand([PLAIN, PLAIN]))
+        .opponent(Side::new().active(ABILITY_A).deck([PLAIN]))
+        .build();
+    let mut pair = [game.active(YOU).card(), game.active(OPPONENT).card()];
+    pair.sort();
+    let card = game.in_hand(YOU, PLAIN);
+    game.apply(Choice::PlayBasic { card });
+    game.waiting();
+    assert_eq!(negated(&mut game), [pair]);
+    // `apply_many` は複製の上で進めるが、同じ組を出し直さない。
+    let card = game.in_hand(YOU, PLAIN);
+    game.state_mut()
+        .apply_many(&[Choice::PlayBasic { card }])
+        .expect("選べる");
+    game.waiting();
+    assert!(negated(&mut game).is_empty());
+}
+
+#[test]
+fn mutual_negation_from_setup_is_reported_at_the_first_turn() {
+    // 準備で表にしたポケモンどうしの組は、きぜつの確認を待たず、最初の番の始めに出す。
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
+    let deck = vec![ABILITY_A; 20];
+    let mut state = GameState::new(catalog, [deck.clone(), deck], [3; 32]).unwrap();
+    loop {
+        let StepResult::Decision(pending) = state.step() else {
+            panic!("判断待ちではない");
+        };
+        let choice = if pending.kind() == DecisionKind::MainAction {
+            break;
+        } else if pending.kind() == DecisionKind::SetupBench {
+            Choice::Done
+        } else {
+            pending.choices()[0]
+        };
+        state.apply(choice).unwrap();
+    }
+    let events: Vec<Event> = state.take_events().events().collect();
+    let negated = events
+        .iter()
+        .filter(|event| matches!(event, Event::AbilitiesNegatedEachOther { .. }))
+        .count();
+    assert_eq!(negated, 1);
+}
+
+/// 取り出した出来事のうち、特性どうしが互いをなくしあった組。
+fn negated(game: &mut Game) -> Vec<[CardIdx; 2]> {
+    let events = game.state_mut().take_events();
+    events
+        .events()
+        .filter_map(|event| {
+            if let Event::AbilitiesNegatedEachOther { pokemon } = event {
+                Some(pokemon.map(|p| p.card().idx()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn one_sided_negation_is_not_reported() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, negator())
+            .add_pokemon(ABILITY_B, with_ability([this(ContinuousEffect::MaxHp(10))]))
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).hand([PLAIN]))
+        .opponent(Side::new().active(ABILITY_B))
+        .build();
+    assert!(derived(&game).mutual_negation().is_empty());
+    let card = game.in_hand(YOU, PLAIN);
+    game.apply(Choice::PlayBasic { card });
+    let events = game.state_mut().take_events();
+    assert!(
+        !events
+            .events()
+            .any(|event| matches!(event, Event::AbilitiesNegatedEachOther { .. }))
+    );
 }
 
 #[test]

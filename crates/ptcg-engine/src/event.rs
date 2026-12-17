@@ -12,9 +12,11 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Phase;
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
+use crate::derived::compute_derived;
 use crate::ids::{AbilityIndex, AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
@@ -136,6 +138,13 @@ pub enum Event {
         pokemon: PokemonRef,
         /// 特性の並び順。
         ability: AbilityIndex,
+    },
+    /// 特性をなくす特性どうしで、互いの特性をなくしあうようになった。ガイドに規定が無く、両方とも
+    /// なくなるとした扱い（docs/design-effects.md 8.3）が働いたことを示す。きぜつの確認のたびに
+    /// 盤面を見て、前に見たときに無かった組だけを出す。
+    AbilitiesNegatedEachOther {
+        /// なくしあう 2 匹。
+        pokemon: [PokemonRef; 2],
     },
     /// 場のポケモンに付いているエネルギーを、持ち主のトラッシュへ移した。
     EnergyDiscarded {
@@ -311,6 +320,7 @@ impl Event {
             | Event::EnergyMoved { .. }
             | Event::ToolAttached { .. }
             | Event::AbilityUsed { .. }
+            | Event::AbilitiesNegatedEachOther { .. }
             | Event::Evolved { .. }
             | Event::Switched { .. }
             | Event::Retreat { .. }
@@ -352,11 +362,14 @@ struct Entry {
 /// 状態の中の、まだ取り出していない出来事。
 ///
 /// 状態の外へ出すための出力で、状態の一部ではない。状態を複製しても複製せず（空になる）、
-/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定だけを複製する。
+/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定と、前に見た組だけを複製する。
 #[derive(Debug, Default)]
 pub(crate) struct EventQueue {
     recording: EventRecording,
     entries: Vec<Entry>,
+    /// 前に見たときに、互いの特性をなくしあっていた組。複製では引き継ぎ、`apply_many` の中の
+    /// 複製でも同じ組を出し直さない。保存はしないので、復元した状態では続いている組をもう 1 度出す。
+    mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Clone for EventQueue {
@@ -364,6 +377,7 @@ impl Clone for EventQueue {
         Self {
             recording: self.recording,
             entries: Vec::new(),
+            mutual_negation: self.mutual_negation.clone(),
         }
     }
 }
@@ -441,6 +455,28 @@ impl GameState {
             .1
             .id();
         Some(PokemonRef::new(id, self.card_view(card)?))
+    }
+
+    /// 特性どうしで互いの特性をなくしあう組のうち、前に見たときに無かったものを出来事に出す
+    /// （docs/design-effects.md 8.3）。派生値は状態を変えずに求めるので、出すのはここで行う。
+    /// 出来事を出さない設定では、派生値を求めない。
+    pub(crate) fn report_mutual_negation(&mut self) {
+        if self.events_mut().recording == EventRecording::Off {
+            self.events_mut().mutual_negation.clear();
+            return;
+        }
+        let now = compute_derived(self, Phase::Turn)
+            .mutual_negation()
+            .to_vec();
+        for &(a, b) in &now {
+            if self.events_mut().mutual_negation.contains(&(a, b)) {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (self.pokemon_ref(a), self.pokemon_ref(b)) {
+                self.emit(Event::AbilitiesNegatedEachOther { pokemon: [a, b] });
+            }
+        }
+        self.events_mut().mutual_negation = now;
     }
 
     /// まだ取り出していない出来事を、起きた順に取り出す。キューは空になる。

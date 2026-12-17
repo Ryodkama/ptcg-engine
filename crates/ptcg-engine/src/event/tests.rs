@@ -504,6 +504,7 @@ fn shape(event: Event) -> String {
         | Event::EnergyMoved { .. }
         | Event::ToolAttached { .. }
         | Event::AbilityUsed { .. }
+        | Event::AbilitiesNegatedEachOther { .. }
         | Event::EnergyDiscarded { .. }
         | Event::Evolved { .. }
         | Event::Switched { .. }

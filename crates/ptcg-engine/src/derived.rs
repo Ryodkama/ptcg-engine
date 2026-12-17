@@ -309,6 +309,8 @@ pub(crate) struct Derived {
     damage_modifiers: Vec<DamageModifier>,
     /// プレイヤー 0 と 1 が、手札から出して使えないトレーナーズ。
     cannot_play: [BTreeSet<TrainerKind>; 2],
+    /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
+    mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Derived {
@@ -330,13 +332,18 @@ impl Derived {
     pub(crate) fn damage_modifiers(&self) -> &[DamageModifier] {
         &self.damage_modifiers
     }
+
+    /// 特性どうしで互いの特性をなくしあう 2 匹（いちばん上のカード）。組の中は小さい順、組も小さい順。
+    pub(crate) fn mutual_negation(&self) -> &[(CardIdx, CardIdx)] {
+        &self.mutual_negation
+    }
 }
 
 /// 今の盤面の派生値。`phase` は、受けている効果のうち働くものを決める。
 pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let field = field_pokemon(state);
     let entries = entries(state, phase, &field);
-    let negation = Negation::resolve(&field, &entries);
+    let mut negation = Negation::resolve(&field, &entries);
     let mut acc: BTreeMap<CardIdx, Accumulated> = BTreeMap::new();
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
@@ -377,6 +384,7 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
         pokemon,
         damage_modifiers,
         cannot_play,
+        mutual_negation: std::mem::take(&mut negation.mutual),
     }
 }
 
@@ -571,6 +579,8 @@ struct Negation {
     tools: BTreeSet<CardIdx>,
     /// 特性を持つポケモン。
     has_ability: BTreeSet<CardIdx>,
+    /// 3. で互いの特性をなくしあう 2 匹。
+    mutual: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Negation {
@@ -615,7 +625,23 @@ impl Negation {
             Source::Ability { pokemon } => survived(pokemon),
             Source::Tool { .. } | Source::Stadium { .. } | Source::Applied(_) => false,
         };
-        let second = targets(ContinuousEffect::NegateAbilities, &by_ability, &survived);
+        // 3. の無効化を、なくす側となくされる側の組で持ち、互いになくしあう組を見つける。
+        let negates: BTreeSet<(CardIdx, CardIdx)> = entries
+            .iter()
+            .filter(|entry| entry.effect == ContinuousEffect::NegateAbilities && by_ability(entry))
+            .flat_map(|entry| {
+                let from = entry.source.card();
+                recipients(entry, field, survived)
+                    .into_iter()
+                    .map(move |to| (from, to))
+            })
+            .collect();
+        let second: BTreeSet<CardIdx> = negates.iter().map(|&(_, to)| to).collect();
+        let mutual = negates
+            .iter()
+            .filter(|&&(from, to)| from < to && negates.contains(&(to, from)))
+            .copied()
+            .collect();
         let abilities: BTreeSet<CardIdx> = first.union(&second).copied().collect();
         // 4.
         let active = |card: CardIdx| printed(card) && !abilities.contains(&card);
@@ -630,6 +656,7 @@ impl Negation {
             abilities,
             tools,
             has_ability,
+            mutual,
         }
     }
 
