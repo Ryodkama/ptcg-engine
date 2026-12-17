@@ -18,7 +18,7 @@ use crate::zones::{FieldPokemon, Zone};
 use super::eval::{Scope, Vars};
 use super::tree::{
     CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
-    Selection, Target, Var,
+    PokemonFilter, Selection, Target, Var,
 };
 
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
@@ -223,7 +223,11 @@ impl Walker<'_> {
                     Target::Chosen(var) if self.filled.contains(var) => {
                         self.chosen.get(var).cloned().unwrap_or_default()
                     }
-                    Target::Chosen(_) | Target::This | Target::Active(_) | Target::Bench(_) => self
+                    Target::Chosen(_)
+                    | Target::This
+                    | Target::Active(_)
+                    | Target::Bench(_)
+                    | Target::Field(_) => self
                         .scope
                         .targets(*target)
                         .into_iter()
@@ -488,7 +492,7 @@ impl Walker<'_> {
                         })
                     })
             }
-            Target::This | Target::Active(_) | Target::Bench(_) => {
+            Target::This | Target::Active(_) | Target::Bench(_) | Target::Field(_) => {
                 self.scope.targets(target).into_iter().any(pred)
             }
         }
@@ -537,10 +541,11 @@ fn expr_uses_vars(expr: &Expr) -> bool {
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _) => matches!(target, Target::Chosen(_)),
-        Expr::Const(_)
-        | Expr::CardsIn { .. }
-        | Expr::BenchRoom(_)
-        | Expr::PokemonMatching { .. } => false,
+        Expr::PokemonMatching { filter, .. } => match filter {
+            PokemonFilter::Other(_) => true,
+            PokemonFilter::Any | PokemonFilter::Damaged | PokemonFilter::SameName(_) => false,
+        },
+        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) => false,
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
         }

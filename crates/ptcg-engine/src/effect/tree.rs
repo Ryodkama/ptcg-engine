@@ -299,6 +299,8 @@ pub enum Target {
     Active(PlayerSpec),
     /// ベンチポケモン全員。
     Bench(PlayerSpec),
+    /// 場のポケモン全員。バトル場、ベンチの順。
+    Field(PlayerSpec),
     /// 変数に入れたポケモン。もう場にいないポケモンは除く。
     Chosen(Var),
 }
@@ -321,6 +323,8 @@ pub enum PokemonFilter {
     Any,
     /// ダメカンがのっているポケモン。
     Damaged,
+    /// 「別のポケモン」。変数に入れたポケモンと、変数に入れたカードが付いているポケモンを除く。
+    Other(Var),
     /// このカードと同じ名前のポケモン（「『●●』がいる」）。名前は場のポケモンのいちばん上の
     /// カードで比べる。名前の ID はデータベースごとに違うので、カード ID で持つ。
     SameName(CardId),
@@ -820,6 +824,53 @@ impl Effect {
                 heads,
             },
         ])
+    }
+
+    /// 自分の場のポケモンに付いている `filter` のエネルギーを 1 枚選び、自分の別のポケモン
+    /// 1 匹につけ替える。選んだエネルギーは `energy` に、つけ替える先は `to` に入れる。2 つは別の
+    /// 変数にする。場のポケモンが 1 匹だけか、選べるエネルギーが無ければ、つけ替える先を選ばせず、
+    /// 選ばなかった変数を空にする。2 枚以上を選ぶと、付いていたポケモンをすべて除いてつけ替える先が
+    /// 無くなることがあるので、1 枚ずつにする。
+    #[must_use]
+    pub fn move_energy(filter: CardFilter, energy: Var, to: Var) -> Effect {
+        // 同じ変数だと、つけ替える先を選んだときに選んだエネルギーが消える。
+        debug_assert_ne!(energy, to, "エネルギーとつけ替える先は別の変数にする");
+        let field = Target::Field(PlayerSpec::You);
+        let one = Selection::Exactly(Expr::Const(1));
+        let attach = Effect::seq([
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::You),
+                filter: PokemonFilter::Other(energy),
+                selection: one.clone(),
+                store: to,
+            },
+            Effect::AttachEnergy {
+                cards: energy,
+                to: Target::Chosen(to),
+            },
+        ]);
+        Effect::If {
+            cond: Cond::Compare(Expr::PokemonCount(field), Cmp::Ge, Expr::Const(2)),
+            then: Box::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(field),
+                    filter,
+                    selection: one,
+                    store: energy,
+                },
+                Effect::If {
+                    cond: Cond::Compare(Expr::Count(energy), Cmp::Ge, Expr::Const(1)),
+                    then: Box::new(attach),
+                    otherwise: Some(Box::new(Effect::Clear(to))),
+                },
+            ])),
+            otherwise: Some(Box::new(Effect::seq([
+                Effect::Clear(energy),
+                Effect::Clear(to),
+            ]))),
+        }
     }
 
     /// `target` のポケモンに付いているエネルギーを自分が `selection` の数だけ選び、トラッシュする。

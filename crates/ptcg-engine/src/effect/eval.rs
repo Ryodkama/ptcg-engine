@@ -117,6 +117,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .collect(),
             Target::Bench(player) => state.zones(self.player(player)).bench().iter().collect(),
+            Target::Field(player) => state.zones(self.player(player)).field().collect(),
             Target::Chosen(var) => self
                 .vars
                 .pokemon(var)
@@ -143,6 +144,11 @@ impl<'a> Scope<'a> {
             .filter(|pokemon| match filter {
                 PokemonFilter::Any => true,
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
+                PokemonFilter::Other(var) => {
+                    let cards = self.vars.cards(var);
+                    !self.vars.pokemon(var).contains(&pokemon.id())
+                        && !pokemon.cards().any(|card| cards.contains(&card))
+                }
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
             })
             .collect()

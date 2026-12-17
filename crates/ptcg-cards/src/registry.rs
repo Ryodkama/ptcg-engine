@@ -85,9 +85,21 @@ pub(crate) fn passive(passive: Passive) -> Ability {
     }
 }
 
-/// 起動の特性（「自分の番に1回使える」など）だけを持つ特性。
+/// 自分の番に使う起動の特性だけを持つ特性。`limit` は「自分の番に1回使える」などの使える回数。
 #[must_use]
-pub(crate) fn activated(limit: AbilityLimit, usage: UseEffect) -> Ability {
+pub(crate) fn activated(limit: AbilityLimit, effect: Effect) -> Ability {
+    Ability {
+        activated: Some(Activated {
+            limit,
+            usage: UseEffect::new(effect),
+        }),
+        ..Ability::default()
+    }
+}
+
+/// 使える条件などを持つ起動の特性だけを持つ特性。
+#[must_use]
+pub(crate) fn activated_when(limit: AbilityLimit, usage: UseEffect) -> Ability {
     Ability {
         activated: Some(Activated { limit, usage }),
         ..Ability::default()

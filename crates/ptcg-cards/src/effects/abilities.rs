@@ -1,13 +1,18 @@
 //! 特性の効果文の登録。
 
 use ptcg_engine::{
-    Ability, AbilityLimit, Activated, CardFilter, CardSource, Cmp, Cond, ContinuousEffect,
-    DamageCondition, Declared, DeclaredWhen, Destination, Effect, Expr, FieldFilter, Passive,
-    PlayerSpec, PokemonFilter, PokemonGroup, Position, Recipients, Selection, Target, TrainerKind,
-    UseCost, UseEffect, Var, Whose,
+    Ability, AbilityLimit, Activated, CardFilter, CardSource, CardZone, Cmp, Cond,
+    ContinuousEffect, DamageCondition, Declared, DeclaredWhen, Destination, Effect, Expr,
+    FieldFilter, Passive, PlayerSpec, PokemonFilter, PokemonGroup, Position, Recipients, Selection,
+    Target, TrainerKind, UseCost, UseEffect, Var, Whose,
 };
 
-use crate::registry::{Entry, ParamError, ability, activated, declared, passive};
+use crate::registry::{Entry, ParamError, ability, activated, activated_when, declared, passive};
+
+/// 選んだカードを入れる変数。
+const CARDS: Var = Var(0);
+/// 選んだポケモンを入れる変数。
+const POKEMON: Var = Var(1);
 
 pub(crate) const ABILITIES: &[Entry<Ability>] = &[
     // 「相手のポケモンから」の条件が無いので、自分のワザで受けるダメージにも働く（上級ガイド p.23）。
@@ -68,7 +73,7 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
         "自分の番に1回使える。自分の山札を上から2枚見て、どちらか1枚を選び、手札に加える。残りのカードは、山札の下にもどす。"
         => activated(
             AbilityLimit::OncePerTurn,
-            UseEffect::new(Effect::seq([
+            Effect::seq([
                 Effect::LookAtDeckTop {
                     player: PlayerSpec::You,
                     count: Expr::Const(2),
@@ -86,13 +91,13 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
                     to: Destination::Hand,
                 },
                 Effect::put_looked_on_bottom(Var(0), Var(2)),
-            ])),
+            ]),
         )
     },
     // マシマシラ「アドレナブレイン」。のせ替えるダメカンの数は、1 から {n} までを選ぶ。
     ability! {
         "このポケモンに{type}エネルギーがついているなら、自分の番に1回使える。自分の場のポケモン1匹にのっているダメカンを{n}個まで選び、相手の場のポケモン1匹にのせ替える。"
-        => |p| activated(
+        => |p| activated_when(
             AbilityLimit::OncePerTurn,
             UseEffect::new(Effect::move_damage_counters(
                 PokemonGroup::Field(PlayerSpec::You),
@@ -111,7 +116,7 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
     // 使える（上級ガイド p.57〜58）。1 匹ごとの「1回」もそれに含まれる。
     ability! {
         "前の相手の番に、自分のポケモンがきぜつしていたなら、自分の番に1回使える。自分の山札を3枚引く。この番、すでに別の「さかてにとる」を使っていたなら、この特性は使えない。"
-        => activated(
+        => activated_when(
             AbilityLimit::OncePerTurnByName,
             UseEffect::new(Effect::Draw {
                 player: PlayerSpec::You,
@@ -137,6 +142,42 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
                 PlayerSpec::You,
                 "おくのて".to_owned(),
             )))),
+        )
+    },
+    // メガフシギバナex「ソーラートランス」。2 個以上を選ぶ文は、付いていたポケモンを除くとつけ替える
+    // 先が無くなることがあり、まだ書いていない。
+    ability! {
+        "自分の番に何回でも使える。自分の場のポケモンについている「基本{type}エネルギー」を1個選び、自分の別のポケモンにつけ替える。"
+        => |p| activated(
+            AbilityLimit::Unlimited,
+            Effect::move_energy(CardFilter::BasicEnergyOf(p.energy_type(0)?), CARDS, POKEMON),
+        )
+    },
+    // オーガポン みどりのめんex「みどりのまい」。「その後」は、つけられたときだけ引く（上級ガイド p.55、61）。
+    ability! {
+        "自分の番に1回使える。自分の手札から「基本{type}エネルギー」を{n}枚選び、このポケモンにつける。その後、自分の山札を{n}枚引く。"
+        => |p| activated(
+            AbilityLimit::OncePerTurn,
+            Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergyOf(p.energy_type(0)?),
+                    selection: Selection::Exactly(Expr::Const(p.n(0)?)),
+                    store: CARDS,
+                },
+                Effect::AttachEnergy {
+                    cards: CARDS,
+                    to: Target::This,
+                },
+            ])
+            .and_then(Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(p.n(1)?),
+            }),
         )
     },
 ];
@@ -327,7 +368,7 @@ mod tests {
     }
 
     /// `pokemon` の最初の特性を使う。
-    fn use_ability(game: &mut Game, pokemon: CardIdx) {
+    fn apply_use_ability(game: &mut Game, pokemon: CardIdx) {
         game.apply(Choice::UseAbility {
             pokemon,
             ability: AbilityIndex(0),
@@ -364,7 +405,7 @@ mod tests {
             .opponent(Side::new().active(TARGET).deck([FILL; 3]))
             .build();
         let user = game.active(YOU).card();
-        use_ability(&mut game, user);
+        apply_use_ability(&mut game, user);
         // 見た 2 枚から、2 枚目を手札に加える。山札の並びは下から。
         let [.., second, top] = game.state().zones(YOU).deck()[..] else {
             unreachable!()
@@ -420,7 +461,7 @@ mod tests {
 
         let mut game = board(DARK);
         let user = game.active(YOU).card();
-        use_ability(&mut game, user);
+        apply_use_ability(&mut game, user);
         // ダメカンののっているポケモンから選ぶ。
         let benched = game.bench(YOU, 0).card();
         assert!(game.offers(Choice::Card(user)));
@@ -441,7 +482,7 @@ mod tests {
         // のっている数より多くは選ばせない。1 個なら数を選ばずにのせ替える。
         let mut game = board(DARK);
         let user = game.active(YOU).card();
-        use_ability(&mut game, user);
+        apply_use_ability(&mut game, user);
         game.choose(user);
         let target = game.active(OPPONENT).card();
         game.choose(target);
@@ -491,7 +532,7 @@ mod tests {
         game.choose(second);
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         let hand = game.ids(YOU, Zone::Hand).len();
-        use_ability(&mut game, first);
+        apply_use_ability(&mut game, first);
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         assert_eq!(game.ids(YOU, Zone::Hand).len(), hand + 3);
         // 別の「さかてにとる」も、この番は使えない。
@@ -530,7 +571,7 @@ mod tests {
             .build();
         let first = game.in_hand(YOU, NYARTH);
         game.apply(Choice::PlayBasic { card: first });
-        use_ability(&mut game, first);
+        apply_use_ability(&mut game, first);
         // サポートだけを選べる。
         let deck = game.state().zones(YOU).deck().to_vec();
         let item = deck
@@ -561,5 +602,149 @@ mod tests {
         let nyarth = game.in_hand(YOU, NYARTH);
         game.apply(Choice::PlayBasic { card: nyarth });
         assert!(!offers_ability(&mut game, nyarth));
+    }
+
+    const GRASS: CardId = CardId(4);
+
+    fn grass_energy() -> CardData {
+        CardData::BasicEnergy(BasicEnergy {
+            id: GRASS,
+            name: "基本草エネルギー".to_owned(),
+            expansion: "M1L".to_owned(),
+            regulations: vec![Regulation::Standard],
+            energy_type: EnergyType::Grass,
+        })
+    }
+
+    fn use_ability(pokemon: CardIdx) -> Choice {
+        Choice::UseAbility {
+            pokemon,
+            ability: AbilityIndex(0),
+        }
+    }
+
+    #[effect_test(
+        "自分の番に何回でも使える。自分の場のポケモンについている「基本草エネルギー」を1個選び、自分の別のポケモンにつけ替える。"
+    )]
+    fn moves_basic_grass_energy_to_another_pokemon_any_number_of_times() {
+        const TEXT: &str = "自分の番に何回でも使える。自分の場のポケモンについている「基本草エネルギー」を1個選び、自分の別のポケモンにつけ替える。";
+        let mut holder = basic(USER.0, "メガフシギバナex", 380);
+        holder.abilities.push(ability(TEXT));
+        let cards = db(vec![
+            CardData::Pokemon(holder),
+            CardData::Pokemon(basic(TARGET.0, "ほかのポケモン", 100)),
+            energy(FILL.0),
+            grass_energy(),
+        ]);
+        let build = |you: Side| {
+            Scenario::new(cards.clone())
+                .you(you.deck([FILL; 3]).prizes([FILL; 2]))
+                .opponent(Side::new().active(TARGET).deck([FILL; 3]).prizes([FILL; 2]))
+                .build()
+        };
+
+        let mut game = build(
+            Side::new()
+                .active(pokemon(USER).energies([GRASS, FILL]))
+                .bench(TARGET)
+                .bench(TARGET),
+        );
+        let (active, first, second) = (
+            game.active(YOU).card(),
+            game.bench(YOU, 0).card(),
+            game.bench(YOU, 1).card(),
+        );
+        let grass = game.active(YOU).energies()[0];
+        game.apply(use_ability(active));
+        // 選べるのは基本草エネルギーだけで、つけ替える先はついているポケモンの別のポケモン。
+        assert_eq!(game.decision().choices(), [Choice::Card(grass)]);
+        game.choose(grass);
+        assert_eq!(
+            game.decision().choices(),
+            [Choice::Card(first), Choice::Card(second)]
+        );
+        game.choose(first);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.bench(YOU, 0).energies(), [grass]);
+        assert_eq!(game.ids(YOU, Zone::Discard), []);
+        // 何回でも使え、ベンチポケモンについたエネルギーもつけ替えられる。
+        game.apply(use_ability(active));
+        game.choose(grass);
+        assert_eq!(
+            game.decision().choices(),
+            [Choice::Card(active), Choice::Card(second)]
+        );
+        game.choose(active);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.active(YOU).energies().len(), 2);
+        assert_eq!(game.bench(YOU, 0).energies(), []);
+
+        // 場のポケモンが 1 匹だけなら、つけ替える先が無いので使えない。
+        let mut game = build(Side::new().active(pokemon(USER).energies([GRASS])));
+        let active = game.active(YOU).card();
+        assert!(!game.offers(use_ability(active)));
+        // 基本草エネルギーがついていなければ使えない。
+        let mut game = build(
+            Side::new()
+                .active(pokemon(USER).energies([FILL]))
+                .bench(TARGET),
+        );
+        let active = game.active(YOU).card();
+        assert!(!game.offers(use_ability(active)));
+    }
+
+    #[effect_test(
+        "自分の番に1回使える。自分の手札から「基本草エネルギー」を1枚選び、このポケモンにつける。その後、自分の山札を1枚引く。"
+    )]
+    fn attaches_basic_grass_energy_from_hand_then_draws_once_per_turn() {
+        const TEXT: &str = "自分の番に1回使える。自分の手札から「基本草エネルギー」を1枚選び、このポケモンにつける。その後、自分の山札を1枚引く。";
+        let mut holder = basic(USER.0, "オーガポン みどりのめんex", 210);
+        holder.abilities.push(ability(TEXT));
+        let cards = db(vec![
+            CardData::Pokemon(holder),
+            CardData::Pokemon(basic(TARGET.0, "ほかのポケモン", 100)),
+            energy(FILL.0),
+            grass_energy(),
+        ]);
+        let build = |you: Side| {
+            Scenario::new(cards.clone())
+                .you(you.deck([FILL; 3]).prizes([FILL; 2]))
+                .opponent(Side::new().active(TARGET).deck([FILL; 3]).prizes([FILL; 2]))
+                .build()
+        };
+
+        // ベンチにいても使え、このポケモンにつける。
+        let mut game = build(
+            Side::new()
+                .active(TARGET)
+                .bench(USER)
+                .hand([GRASS, FILL, GRASS]),
+        );
+        let benched = game.bench(YOU, 0).card();
+        game.apply(use_ability(benched));
+        let grass = game.in_hand(YOU, GRASS);
+        let fire = game.in_hand(YOU, FILL);
+        assert!(!game.decision().choices().contains(&Choice::Card(fire)));
+        game.choose(grass);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.bench(YOU, 0).energies(), [grass]);
+        assert_eq!(game.ids(YOU, Zone::Hand), [FILL, GRASS, FILL]);
+        assert_eq!(game.ids(YOU, Zone::Deck).len(), 2);
+        // 1 匹ごとに、番に 1 回。
+        assert!(!game.offers(use_ability(benched)));
+
+        // 手札から条件つきで選ぶので、選ばなくてもよい。つけなければ引かない。
+        let mut game = build(Side::new().active(USER).hand([GRASS]));
+        let active = game.active(YOU).card();
+        game.apply(use_ability(active));
+        game.done();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [GRASS]);
+        assert_eq!(game.ids(YOU, Zone::Deck).len(), 3);
+
+        // 手札に基本草エネルギーが無ければ使えない。
+        let mut game = build(Side::new().active(USER).hand([FILL]));
+        let active = game.active(YOU).card();
+        assert!(!game.offers(use_ability(active)));
     }
 }
