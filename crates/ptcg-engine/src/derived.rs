@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
-    EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, Position, Recipients,
-    Resistance, RetreatCost, Stacking, TrainerKind, Weakness, Whose,
+    EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, PokemonTag, Position,
+    Recipients, Resistance, RetreatCost, Stacking, TrainerKind, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -811,6 +811,14 @@ impl Accumulated {
         let resistance = stats
             .and_then(|s| s.resistance)
             .filter(|_| !self.no_resistance);
+        let mut no_attack_damage = self.no_attack_damage;
+        // テラスタルの注記「このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。」。
+        // 特性ではないので、特性がなくなっても働く。自分のワザのダメージも受けない。
+        if pokemon.zone == Zone::Bench
+            && stats.is_some_and(|s| s.tags.contains(PokemonTag::Terastal))
+        {
+            no_attack_damage.push(DamageCondition::Always);
+        }
         let retreat_cost = catalog.retreat_cost(pokemon.id).map(|printed| {
             if self.no_retreat_cost {
                 return RetreatCost(0);
@@ -832,7 +840,7 @@ impl Accumulated {
             can: self.can,
             forbidden_attacks: self.forbidden_attacks,
             attack_coins: self.attack_coins,
-            no_attack_damage: self.no_attack_damage,
+            no_attack_damage,
             no_attack_effects: self.no_attack_effects,
             no_trainer_effects: self.no_trainer_effects,
             no_conditions: self.no_conditions,

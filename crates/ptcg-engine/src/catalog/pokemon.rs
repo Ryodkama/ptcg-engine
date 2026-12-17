@@ -1,5 +1,5 @@
 //! ポケモンの、ワザ、ダメージ計算、きぜつに使う定義（最大 HP、タイプ、弱点、抵抗力、ワザ、
-//! とられるサイドの枚数）。
+//! とられるサイドの枚数、タグ）。
 //!
 //! 形は基本データのファイルと同じで、`ptcg-cards` はこの型でファイルを読む（#15 の決まり）。
 
@@ -22,7 +22,130 @@ pub struct PokemonStats<'a> {
     pub attacks: &'a [Attack],
     /// きぜつしたときに相手がとるサイドの枚数。
     pub prizes: PrizeCount,
+    /// ポケモンex、テラスタルなどのタグ。
+    pub tags: PokemonTags,
 }
+
+/// ポケモンのタグ。カードの特別なルールと注記から決まる（docs/design-cards.md 3 章）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PokemonTag {
+    /// ポケモンex。メガシンカex も含む。
+    Ex,
+    /// メガシンカex。
+    MegaEx,
+    /// テラスタル。ベンチにいるかぎり、ワザのダメージを受けない。
+    Terastal,
+    /// ルールを持つポケモン。カードに「●●（の）ルール」と書かれている（上級ガイド p.49〜50）。
+    RuleBox,
+}
+
+impl PokemonTag {
+    const ALL: [Self; 4] = [Self::Ex, Self::MegaEx, Self::Terastal, Self::RuleBox];
+
+    fn bit(self) -> u8 {
+        match self {
+            Self::Ex => 1,
+            Self::MegaEx => 1 << 1,
+            Self::Terastal => 1 << 2,
+            Self::RuleBox => 1 << 3,
+        }
+    }
+}
+
+/// ポケモンのタグの集まり。ファイルでは [`PokemonTag`] の配列で、重複は無い。
+///
+/// メガシンカex はポケモンex で、ポケモンex はルールを持つ。この含みを満たさない組は作れない。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "Vec<PokemonTag>", try_from = "Vec<PokemonTag>")]
+pub struct PokemonTags(u8);
+
+impl PokemonTags {
+    /// `tags` からなる集まり。
+    ///
+    /// # Errors
+    ///
+    /// 同じタグが 2 つあるか、タグどうしの含みを満たさないとき。
+    pub fn new(tags: impl IntoIterator<Item = PokemonTag>) -> Result<Self, PokemonTagsError> {
+        let mut set = Self::default();
+        for tag in tags {
+            if set.contains(tag) {
+                return Err(PokemonTagsError::Duplicate(tag));
+            }
+            set.0 |= tag.bit();
+        }
+        let implies = [
+            (PokemonTag::MegaEx, PokemonTag::Ex),
+            (PokemonTag::Ex, PokemonTag::RuleBox),
+        ];
+        for (tag, implied) in implies {
+            if set.contains(tag) && !set.contains(implied) {
+                return Err(PokemonTagsError::Missing { tag, implied });
+            }
+        }
+        Ok(set)
+    }
+
+    /// `tag` を持つか。
+    #[must_use]
+    pub fn contains(self, tag: PokemonTag) -> bool {
+        self.0 & tag.bit() != 0
+    }
+
+    /// タグを 1 つも持たないか。
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// 持つタグ。並びは [`PokemonTag`] の定義の順。
+    pub fn iter(self) -> impl Iterator<Item = PokemonTag> {
+        PokemonTag::ALL
+            .into_iter()
+            .filter(move |&tag| self.contains(tag))
+    }
+}
+
+impl From<PokemonTags> for Vec<PokemonTag> {
+    fn from(tags: PokemonTags) -> Self {
+        tags.iter().collect()
+    }
+}
+
+impl TryFrom<Vec<PokemonTag>> for PokemonTags {
+    type Error = PokemonTagsError;
+
+    fn try_from(tags: Vec<PokemonTag>) -> Result<Self, Self::Error> {
+        Self::new(tags)
+    }
+}
+
+/// [`PokemonTags::new`] の誤り。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PokemonTagsError {
+    /// 同じタグが 2 つある。
+    Duplicate(PokemonTag),
+    /// `tag` を持つのに、それが含む `implied` を持たない。
+    Missing {
+        /// 持っているタグ。
+        tag: PokemonTag,
+        /// 足りないタグ。
+        implied: PokemonTag,
+    },
+}
+
+impl std::fmt::Display for PokemonTagsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Duplicate(tag) => write!(f, "タグ {tag:?} が 2 つある"),
+            Self::Missing { tag, implied } => {
+                write!(f, "タグ {tag:?} があるのに {implied:?} が無い")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PokemonTagsError {}
 
 /// 弱点。カードの表記は `×2` か `＋20`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,4 +239,45 @@ pub enum DamageMark {
     Times,
     /// －
     Minus,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_round_trip_in_definition_order() {
+        let tags: PokemonTags = serde_json::from_str(r#"["terastal", "rule_box", "ex"]"#).unwrap();
+        assert!(tags.contains(PokemonTag::Terastal));
+        assert!(!tags.contains(PokemonTag::MegaEx));
+        assert_eq!(
+            serde_json::to_string(&tags).unwrap(),
+            r#"["ex","terastal","rule_box"]"#
+        );
+        assert!(PokemonTags::default().is_empty());
+    }
+
+    #[test]
+    fn duplicate_or_missing_implied_tags_are_errors() {
+        use PokemonTag::{Ex, MegaEx, RuleBox};
+        assert_eq!(
+            PokemonTags::new([RuleBox, RuleBox]),
+            Err(PokemonTagsError::Duplicate(RuleBox))
+        );
+        assert_eq!(
+            PokemonTags::new([MegaEx, RuleBox]),
+            Err(PokemonTagsError::Missing {
+                tag: MegaEx,
+                implied: Ex
+            })
+        );
+        assert_eq!(
+            PokemonTags::new([Ex]),
+            Err(PokemonTagsError::Missing {
+                tag: Ex,
+                implied: RuleBox
+            })
+        );
+        assert!(serde_json::from_str::<PokemonTags>(r#"["ex"]"#).is_err());
+    }
 }

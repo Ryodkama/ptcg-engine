@@ -23,7 +23,8 @@ pub use passive::{
     FieldFilter, KnockOutCondition, Passive, PokemonAction, Position, Recipients, Stacking, Whose,
 };
 pub use pokemon::{
-    Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
+    Attack, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,
+    Resistance, Weakness, WeaknessModifier,
 };
 pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
 pub use usage::{AbilityLimit, Activated, UseCost, UseEffect};
