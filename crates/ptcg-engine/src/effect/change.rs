@@ -384,7 +384,7 @@ impl Walker<'_> {
                         })
                     })
             }
-            Target::This | Target::Active(_) | Target::Bench(_) => {
+            Target::This | Target::Active(_) | Target::Bench(_) | Target::Field(_) => {
                 self.scope.targets(target).into_iter().any(pred)
             }
         }

@@ -227,6 +227,100 @@ fn attached_energy_can_be_chosen_and_discarded() {
     assert_eq!(game.active(YOU).energies().len(), 1);
 }
 
+/// 「自分の場のポケモンについているエネルギーを選び、自分の別のポケモンにつけ替える」。
+/// エネルギーはバトル場とベンチのどちらからも選べ、つけ替える先からは付いていたポケモンを除く。
+#[test]
+fn energy_moves_from_any_own_pokemon_to_another() {
+    let you = Side::new()
+        .active(pokemon(MON).energies([WATER_ENERGY]))
+        .bench(pokemon(OTHER).energies([FIRE_ENERGY]))
+        .bench(OTHER);
+    let mut game = resolving(
+        you,
+        Effect::move_energy(
+            CardFilter::BasicEnergyOf(EnergyType::Fire),
+            Expr::Const(1),
+            V0,
+            V1,
+        ),
+    );
+    let fire = game.bench(YOU, 0).energies()[0];
+    assert_eq!(effect_decision(&mut game).choices(), [Choice::Card(fire)]);
+    game.choose(fire);
+    let (active, empty) = (game.active(YOU).card(), game.bench(YOU, 1).card());
+    assert_eq!(
+        effect_decision(&mut game).choices(),
+        [Choice::Card(active), Choice::Card(empty)]
+    );
+    game.choose(active);
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 2);
+    assert!(game.bench(YOU, 0).energies().is_empty());
+    // つけ替えたので、トラッシュには行かない。
+    assert!(game.ids(YOU, Zone::Discard).is_empty());
+}
+
+/// 場のポケモンが 1 匹だけなら、つけ替える先が無いので何も変わらない（上級ガイド p.7）。
+#[test]
+fn moving_energy_with_a_single_pokemon_changes_nothing() {
+    let effect = Effect::move_energy(CardFilter::BasicEnergy, Expr::Const(1), V0, V1);
+    let game = scenario(Side::new().active(pokemon(MON).energies([FIRE_ENERGY]))).build();
+    let state = game.state();
+    assert!(!crate::effect::change::may_change(
+        state, &effect, YOU, None, None, false
+    ));
+    let game = scenario(
+        Side::new()
+            .active(pokemon(MON).energies([FIRE_ENERGY]))
+            .bench(OTHER),
+    )
+    .build();
+    assert!(crate::effect::change::may_change(
+        game.state(),
+        &effect,
+        YOU,
+        None,
+        None,
+        false
+    ));
+}
+
+/// 「別のポケモン」は、前に選んだポケモンを除く。
+#[test]
+fn other_pokemon_excludes_the_chosen_one() {
+    let choose = |filter, store| Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store,
+    };
+    let mut game = resolving(
+        Side::new().active(MON).bench(OTHER).bench(OTHER),
+        Effect::seq([
+            choose(PokemonFilter::Any, V0),
+            choose(PokemonFilter::Other(V0), V1),
+            Effect::PlaceDamageCounters {
+                target: Target::Chosen(V1),
+                count: Expr::Const(1),
+            },
+        ]),
+    );
+    let (active, first, second) = (
+        game.active(YOU).card(),
+        game.bench(YOU, 0).card(),
+        game.bench(YOU, 1).card(),
+    );
+    game.choose(first);
+    assert_eq!(
+        effect_decision(&mut game).choices(),
+        [Choice::Card(active), Choice::Card(second)]
+    );
+    game.choose(second);
+    assert_resolved(&mut game);
+    assert_eq!(game.bench(YOU, 1).damage_counters(), DamageCounters(1));
+}
+
 /// 効果を受ける側（docs/design-effects.md 4.1、上級ガイド p.25〜26、37）。
 #[test]
 fn each_instruction_names_its_recipient() {

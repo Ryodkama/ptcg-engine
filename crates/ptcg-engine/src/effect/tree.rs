@@ -248,6 +248,8 @@ pub enum Target {
     Active(PlayerSpec),
     /// ベンチポケモン全員。
     Bench(PlayerSpec),
+    /// 場のポケモン全員。バトル場、ベンチの順。
+    Field(PlayerSpec),
     /// 変数に入れたポケモン。もう場にいないポケモンは除く。
     Chosen(Var),
 }
@@ -270,6 +272,8 @@ pub enum PokemonFilter {
     Any,
     /// ダメカンがのっているポケモン。
     Damaged,
+    /// 「別のポケモン」。変数に入れたポケモンと、変数に入れたカードが付いているポケモンを除く。
+    Other(Var),
 }
 
 /// カードを選ぶ元。
@@ -651,6 +655,38 @@ impl Effect {
                 heads,
             },
         ])
+    }
+
+    /// 自分の場のポケモンに付いている `filter` のエネルギーを `count` 枚選び、自分の別のポケモン
+    /// 1 匹につけ替える。選んだエネルギーは `energy` に、つけ替える先は `to` に入れる。
+    /// 場のポケモンが 1 匹だけなら、つけ替える先が無いので選ばせない。
+    #[must_use]
+    pub fn move_energy(filter: CardFilter, count: Expr, energy: Var, to: Var) -> Effect {
+        debug_assert_ne!(energy, to, "エネルギーとつけ替える先は別の変数にする");
+        let field = Target::Field(PlayerSpec::You);
+        Effect::when(
+            Cond::Compare(Expr::PokemonCount(field), Cmp::Ge, Expr::Const(2)),
+            Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(field),
+                    filter,
+                    selection: Selection::Exactly(count),
+                    store: energy,
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Other(energy),
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: to,
+                },
+                Effect::AttachEnergy {
+                    cards: energy,
+                    to: Target::Chosen(to),
+                },
+            ]),
+        )
     }
 
     /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは
