@@ -196,7 +196,8 @@ impl PlayerEffects {
 }
 
 impl GameState {
-    /// `player` に、`origin` からの継続効果 `effect` を `duration` の間かける。
+    /// `player` に、`origin` からの継続効果 `effect` を `duration` の間かける。かけたら `true`。
+    /// 場にいるかぎり働く期間と、働く番が来ない期間ではかけない。
     ///
     /// # Errors
     ///
@@ -208,24 +209,26 @@ impl GameState {
         effect: ContinuousEffect,
         duration: Duration,
         origin: Origin,
-    ) -> Result<(), ZoneError> {
+    ) -> Result<bool, ZoneError> {
         let now = self.turn().ok_or(ZoneError::NoTurn)?;
         let user = self
             .card(origin.card())
             .ok_or(ZoneError::UnknownCard(origin.card()))?
             .owner();
         // 場にいるかぎり働く効果は、プレイヤーには終わりが無いので受け付けない。
-        if let Some(span) = duration.span(now, user)
-            && span != Span::WhileInPlay
-        {
-            self.player_effects_mut().0.push(PlayerEffect {
-                player,
-                effect,
-                span,
-                origin,
-            });
-        }
-        Ok(())
+        let Some(span) = duration
+            .span(now, user)
+            .filter(|&span| span != Span::WhileInPlay)
+        else {
+            return Ok(false);
+        };
+        self.player_effects_mut().0.push(PlayerEffect {
+            player,
+            effect,
+            span,
+            origin,
+        });
+        Ok(true)
     }
 
     /// `player` が、今の番の `phase` に受けて働いている継続効果。受けた順。番の進行の間でないときは空。

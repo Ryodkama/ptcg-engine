@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::applied::Duration;
 use crate::derived::compute_derived;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -289,7 +290,8 @@ impl Walker<'_> {
             Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
                 self.any_target(*target, |_| true)
             }
-            Effect::ApplyContinuousToPlayer { .. } => true,
+            // プレイヤーには、場にいるかぎり働く期間ではかけない。
+            Effect::ApplyContinuousToPlayer { duration, .. } => *duration != Duration::WhileInPlay,
             // 特殊状態になるのはバトルポケモンだけで、ならない効果を受けていればならない。
             Effect::ApplyCondition {
                 target, condition, ..

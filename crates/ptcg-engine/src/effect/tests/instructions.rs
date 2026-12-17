@@ -596,3 +596,20 @@ fn collected_pokemon_moves_with_attached_cards() {
     assert_eq!(game.ids(YOU, Zone::Hand), [MON, FIRE_ENERGY]);
     assert_eq!(game.id_of(game.active(YOU).card()), OTHER);
 }
+
+/// プレイヤーには場にいるかぎり働く期間ではかけないので、かけなかったときは「その後」を行わない。
+#[test]
+fn a_player_effect_while_in_play_is_not_applied() {
+    use crate::catalog::{ContinuousEffect, TrainerKind};
+
+    let effect = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+        duration: Duration::WhileInPlay,
+    }
+    .and_then(draw(1));
+    let mut game = resolving(Side::new().active(MON).deck([OTHER]), effect);
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+    assert_eq!(game.state().player_effects().holders().count(), 0);
+}

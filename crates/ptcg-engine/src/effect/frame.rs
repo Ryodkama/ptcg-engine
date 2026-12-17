@@ -616,8 +616,9 @@ impl EffectFrame {
                 duration,
             } => {
                 let player = self.player(player);
-                state.apply_player_effect(player, effect, duration, self.origin)?;
-                self.mark_performed();
+                if state.apply_player_effect(player, effect, duration, self.origin)? {
+                    self.mark_performed();
+                }
             }
             Effect::ApplyCondition {
                 target,

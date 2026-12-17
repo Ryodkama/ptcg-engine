@@ -97,7 +97,7 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
             UseEffect::new(Effect::move_damage_counters(
                 PokemonGroup::Field(PlayerSpec::You),
                 PokemonGroup::Field(PlayerSpec::Opponent),
-                p.n(0)?,
+                small(p.n(0)?)?,
                 [Var(0), Var(1), Var(2)],
             ))
             .when(Cond::Compare(

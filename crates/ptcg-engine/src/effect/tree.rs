@@ -754,7 +754,7 @@ impl Effect {
     pub fn move_damage_counters(
         from: PokemonGroup,
         to: PokemonGroup,
-        up_to: u16,
+        up_to: u8,
         vars: [Var; 3],
     ) -> Effect {
         let [source, removed, destination] = vars;
@@ -765,9 +765,9 @@ impl Effect {
             selection: Selection::Exactly(Expr::Const(1)),
             store,
         };
-        let remove = |count| Effect::RemoveDamageCounters {
+        let remove = |count: u8| Effect::RemoveDamageCounters {
             target: Target::Chosen(source),
-            count: Expr::Const(count),
+            count: Expr::Const(count.into()),
             store: removed,
         };
         // のっている数より多い数は選ばせない。のっている数が多いほうから順に確かめる。
@@ -777,7 +777,7 @@ impl Effect {
                 cond: Cond::Compare(
                     Expr::DamageCounters(Target::Chosen(source)),
                     Cmp::Ge,
-                    Expr::Const(most),
+                    Expr::Const(most.into()),
                 ),
                 then: Box::new(Effect::ChooseOne {
                     chooser: PlayerSpec::You,
