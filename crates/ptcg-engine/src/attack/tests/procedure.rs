@@ -152,6 +152,43 @@ fn the_fail_coin_from_an_opponents_effect_on_tails_is_not_using_the_attack() {
 }
 
 #[test]
+fn the_fail_coin_comes_before_confusion_and_before_damage_comes_after_it() {
+    // 上級ガイド p.4〜5、39（G03）：相手の効果による失敗のコインを、こんらんのコインより先に投げる。
+    // ウラならこんらんのコインを投げずに番が終わる。p.5、55（G06）：「ダメージを与える前に」の
+    // 部分は、こんらんの判定のあとに行う。
+    let user = fire()
+        .attack(&[], 30)
+        .before_damage(counters_on(opponent_bench(), 1));
+    for (coins, own, bench, damage) in [
+        (&[Tails][..], 0, 0, 0),
+        (&[Heads, Tails][..], 3, 0, 0),
+        (&[Heads, Heads][..], 0, 1, 3),
+    ] {
+        let mut game = scenario_with(user.clone(), plain(100))
+            .coins(coins.iter().copied())
+            .build();
+        let attacker = game.active(YOU).card();
+        give(&mut game, attacker, ContinuousEffect::AttackNeedsHeads);
+        game.state_mut()
+            .apply_condition(attacker, crate::SpecialCondition::Confused, None)
+            .unwrap();
+        attack_and_pass(&mut game, 0);
+        assert_eq!(game.coins_left(), 0, "{coins:?}");
+        assert_eq!(game.damage_counters(YOU), DamageCounters(own), "{coins:?}");
+        assert_eq!(
+            game.bench(OPPONENT, 0).damage_counters(),
+            DamageCounters(bench),
+            "{coins:?}"
+        );
+        assert_eq!(
+            game.damage_counters(OPPONENT),
+            DamageCounters(damage),
+            "{coins:?}"
+        );
+    }
+}
+
+#[test]
 fn an_attack_failing_by_its_own_condition_is_still_used() {
     // 上級ガイド p.39：ワザ自身に書かれた条件で失敗したときは、ワザを使ったことになる。ダメージも
     // 効果も行わず、与える側のダメージ追加の効果も加えない。
@@ -501,6 +538,30 @@ fn modifiers_go_to_steps_by_who_has_them() {
     };
     give(&mut game, attacker, dealt);
     give(&mut game, defender, taken);
+    attack_and_pass(&mut game, 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+#[test]
+fn modifiers_in_the_same_step_are_added_up_first() {
+    // 上級ガイド p.19〜20（G25）：同じ手順の修正は合計してから使う。手順 2 と 5 のそれぞれで
+    // −20 と +30 を合計し、10 + 10 + 10 = 30。1 つずつ使うと、10 − 20 で 0 以下になり、そこで終える。
+    let mut game = game_with(fire().attack(&[], 10), plain(100));
+    let attacker = game.active(YOU).card();
+    let defender = game.active(OPPONENT).card();
+    for amount in [-20, 30] {
+        let when = DamageCondition::Always;
+        give(
+            &mut game,
+            attacker,
+            ContinuousEffect::DamageDealt { amount, when },
+        );
+        give(
+            &mut game,
+            defender,
+            ContinuousEffect::DamageTaken { amount, when },
+        );
+    }
     attack_and_pass(&mut game, 0);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
 }

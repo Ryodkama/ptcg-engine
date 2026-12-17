@@ -1,0 +1,629 @@
+//! 効果を持つ試験用のカードで無作為な対戦を回し、panic、不変条件の違反、打ち切りが無いかを確かめる
+//! （#91、M2 の完了確認）。
+//!
+//! カードは M2 の仕組み（トレーナーズ、特性、トリガー、特殊状態、選ぶ効果、きぜつの効果、継続効果）を
+//! 一通り使う。大量に回すときは、無視したテストを `cargo test --release -p ptcg-engine
+//! many_random_games -- --ignored` で動かす。対戦の数は環境変数 `PTCG_RANDOM_GAMES` で変えられる。
+
+use std::sync::Arc;
+
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::{Rng, SeedableRng};
+
+use crate::applied::Duration;
+use crate::catalog::{
+    AbilityLimit, CardCatalog, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter, KnockOutCondition,
+    Passive, PokemonAction, Position, Provides, Recipients, Stage, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+};
+use crate::condition::SpecialCondition;
+use crate::config::GameConfig;
+use crate::decision::{Outcome, StepResult};
+use crate::effect::{
+    CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
+    PokemonFilter, PokemonGroup, Selection, Target, Var,
+};
+use crate::ids::CardId;
+use crate::state::GameState;
+use crate::testing::{TestCatalog, TestPokemon};
+
+const V0: Var = Var(0);
+const V1: Var = Var(1);
+
+/// 炎のたねポケモン。コインでオモテならマヒ、2 つ目のワザはどく。
+const EMBER: CardId = CardId(1);
+/// [`EMBER`] から進化する。ワザのダメージを受けたとき、相手のバトルポケモンにダメカンを 1 個のせる。
+/// ワザは自分のエネルギーを 1 枚トラッシュする。
+const BLAZE: CardId = CardId(2);
+/// 番に 1 回、山札を 1 枚引く特性。ワザは相手のポケモンを 1 匹選んでダメカンを 2 個のせる。
+const SCOUT: CardId = CardId(3);
+/// 相手のワザの効果を受けず、マヒにならない。ワザはこんらんにし、相手が選んで入れ替えさせる。
+const WARD: CardId = CardId(4);
+/// きぜつしたとき、相手のバトルポケモンにダメカンを 2 個のせる。とられるサイドは 1 枚少ない。
+/// ワザはねむりにし、のぞむなら自分のダメカンを 3 個取り除く。
+const MARTYR: CardId = CardId(5);
+/// ポケモンチェックのたびに 10 回復し、自分の番の終わりに相手のバトルポケモンにダメカンを 1 個のせる。
+/// ベンチに出したとき 1 回、山札の基本エネルギーを 1 枚このポケモンにつけられる。
+const TENDER: CardId = CardId(6);
+/// 相手のグッズ・サポートの効果を受けない。ワザはやけどにし、次の相手の番にダメージを受けたら
+/// 相手にダメカンをのせるリスナーをかける。
+const GUARD: CardId = CardId(7);
+/// [`SCOUT`] から進化する。HP がまんたんならワザのダメージできぜつしない。ワザは 1 つを選ぶ。
+const KEEPER: CardId = CardId(8);
+/// このポケモンにエネルギーをつけるたび、相手のベンチに 1 匹ずつコインを投げ、オモテならダメカンを
+/// 1 個。ワザはベンチにもダメージ。
+const SPARK: CardId = CardId(9);
+
+const ENERGY: CardId = CardId(20);
+const WATER_ENERGY: CardId = CardId(22);
+const PSYCHIC_ENERGY: CardId = CardId(23);
+const LIGHTNING_ENERGY: CardId = CardId(24);
+/// デッキの残りを埋める基本エネルギー。どのポケモンのワザも使えるように、4 つのタイプを入れる。
+const ENERGIES: [CardId; 4] = [ENERGY, WATER_ENERGY, PSYCHIC_ENERGY, LIGHTNING_ENERGY];
+/// 【無】2 個ぶんの特殊エネルギー。
+const DOUBLE: CardId = CardId(21);
+
+/// 山札を 2 枚引く。
+const DRAW_ITEM: CardId = CardId(30);
+/// 自分の場のポケモンを 1 匹選び、30 回復する。
+const HEAL_ITEM: CardId = CardId(31);
+/// 山札のたねポケモンを 2 枚までベンチに出す。
+const NEST_ITEM: CardId = CardId(32);
+/// 相手のベンチポケモンを選び、バトルポケモンと入れ替える。
+const GUST_ITEM: CardId = CardId(33);
+/// 自分のポケモンのダメカンを 2 個、相手のバトルポケモンにのせ替える。
+const MOVE_ITEM: CardId = CardId(34);
+/// 手札を 1 枚トラッシュし、その後、山札を 3 枚引く。
+const RESEARCH: CardId = CardId(35);
+/// 自分のバトルポケモンをベンチポケモンと入れ替える。手札を 1 枚トラッシュしなければ使えない。
+const SWITCH_SUPPORTER: CardId = CardId(36);
+/// 山札の上から 4 枚を見て、基本エネルギーを 1 枚手札に加える。
+const LOOK_ITEM: CardId = CardId(37);
+/// 場のポケモン全員のにげるためのエネルギーが 1 個少なくなる。
+const STADIUM: CardId = CardId(40);
+/// 最大 HP が 30 多くなり、どくでのせるダメカンが 1 個多くなる。
+const TOOL: CardId = CardId(41);
+
+/// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
+const POOL: [CardId; 20] = [
+    EMBER,
+    BLAZE,
+    SCOUT,
+    WARD,
+    MARTYR,
+    TENDER,
+    GUARD,
+    KEEPER,
+    SPARK,
+    DOUBLE,
+    DRAW_ITEM,
+    HEAL_ITEM,
+    NEST_ITEM,
+    GUST_ITEM,
+    MOVE_ITEM,
+    RESEARCH,
+    SWITCH_SUPPORTER,
+    LOOK_ITEM,
+    STADIUM,
+    TOOL,
+];
+const BASICS: [CardId; 7] = [EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK];
+
+fn counters_on(target: Target, count: u16) -> Effect {
+    Effect::PlaceDamageCounters {
+        target,
+        count: Expr::Const(count),
+    }
+}
+
+fn opponent_active() -> Target {
+    Target::Active(PlayerSpec::Opponent)
+}
+
+fn own(zone: CardZone) -> CardSource {
+    CardSource::Zone {
+        player: PlayerSpec::You,
+        zone,
+    }
+}
+
+fn discard_from_hand() -> Effect {
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Hand),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ])
+}
+
+fn draw(count: u16) -> Effect {
+    Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(count),
+    }
+}
+
+fn pokemon() -> Vec<(CardId, TestPokemon)> {
+    use EnergyType::{Colorless, Fire, Lightning, Psychic, Water};
+    use SpecialCondition::{Asleep, Burned, Confused, Paralyzed, Poisoned};
+    let mon = |energy_type, hp| TestPokemon::basic(energy_type, hp).retreat(1);
+    let paralyze_on_heads = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(
+            Cond::heads(V0),
+            Effect::apply_condition(opponent_active(), Paralyzed),
+        ),
+    ]);
+    let strike_back = Trigger {
+        when: TriggerWhen::Damaged,
+        effect: counters_on(opponent_active(), 1),
+    };
+    vec![
+        (
+            EMBER,
+            mon(Fire, 70)
+                .weak_to(Water, 2)
+                .attack(&[Fire], 20)
+                .effect(paralyze_on_heads)
+                .attack(&[Fire, Colorless], 30)
+                .effect(Effect::apply_condition(opponent_active(), Poisoned)),
+        ),
+        (
+            BLAZE,
+            mon(Fire, 120)
+                .evolves_from(Stage::Stage1, EMBER)
+                .retreat(2)
+                .trigger(strike_back.when, strike_back.effect.clone())
+                .attack(&[Fire, Fire], 80)
+                .effect(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(Expr::Const(1)),
+                        store: V0,
+                    },
+                    Effect::MoveCards {
+                        cards: V0,
+                        to: Destination::Discard,
+                    },
+                ])),
+        ),
+        (
+            SCOUT,
+            mon(Colorless, 80)
+                .activated_ability("ドロー", AbilityLimit::OncePerTurn, UseEffect::new(draw(1)))
+                .attack(&[Colorless], 10)
+                .effect(Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(Expr::Const(1)),
+                        store: V0,
+                    },
+                    counters_on(Target::Chosen(V0), 2),
+                ])),
+        ),
+        (
+            WARD,
+            mon(Psychic, 60)
+                .resists(Fire, 30)
+                .ability([
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon),
+                    ),
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoCondition(ConditionImmunity::Only(Paralyzed)),
+                    ),
+                ])
+                .attack(&[Psychic], 10)
+                .effect(Effect::seq([
+                    Effect::apply_condition(opponent_active(), Confused),
+                    Effect::switch_opponent_active(V1),
+                ])),
+        ),
+        (
+            MARTYR,
+            mon(Water, 90)
+                .weak_to(Lightning, 2)
+                .ability([Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::PrizesTaken {
+                        amount: -1,
+                        when: KnockOutCondition::Any,
+                    },
+                )])
+                .trigger(
+                    TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::Any,
+                    },
+                    counters_on(opponent_active(), 2),
+                )
+                .attack(&[Water], 20)
+                .effect(Effect::seq([
+                    Effect::apply_condition(opponent_active(), Asleep),
+                    Effect::Optional {
+                        chooser: PlayerSpec::You,
+                        effect: Box::new(Effect::Heal {
+                            target: Target::This,
+                            amount: Expr::Const(30),
+                        }),
+                    },
+                ])),
+        ),
+        (
+            TENDER,
+            mon(Water, 70)
+                .trigger(
+                    TriggerWhen::Checkup,
+                    Effect::Heal {
+                        target: Target::This,
+                        amount: Expr::Const(10),
+                    },
+                )
+                .trigger(
+                    TriggerWhen::EndOfTurn(Whose::Own),
+                    counters_on(opponent_active(), 1),
+                )
+                .declared(
+                    DeclaredWhen::PlayedToBench,
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: own(CardZone::Deck),
+                            filter: CardFilter::BasicEnergy,
+                            selection: Selection::UpTo(Expr::Const(1)),
+                            store: V0,
+                        },
+                        Effect::AttachEnergy {
+                            cards: V0,
+                            to: Target::This,
+                        },
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                )
+                .attack(&[Colorless, Colorless], 40),
+        ),
+        (
+            GUARD,
+            mon(Fire, 100)
+                .ability([
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoTrainerEffects(TrainerKind::Item),
+                    ),
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                    ),
+                ])
+                .attack(&[Fire, Colorless], 30)
+                .effect(Effect::seq([
+                    Effect::apply_condition(opponent_active(), Burned),
+                    Effect::Listen {
+                        target: Target::This,
+                        trigger: Box::new(Trigger {
+                            when: TriggerWhen::Damaged,
+                            effect: counters_on(opponent_active(), 2),
+                        }),
+                        duration: Duration::OpponentsNextTurn,
+                    },
+                ])),
+        ),
+        (
+            KEEPER,
+            mon(Colorless, 110)
+                .evolves_from(Stage::Stage1, SCOUT)
+                .ability([Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::SurviveAttack {
+                        full_hp: true,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                )])
+                .attack(&[Colorless, Colorless], 50)
+                .effect(Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: vec![
+                        draw(2),
+                        Effect::search_deck(
+                            CardFilter::BasicPokemon,
+                            Selection::UpTo(Expr::Const(1)),
+                            Destination::Bench,
+                            V0,
+                        ),
+                        Effect::flip_coin_for_each(
+                            PlayerSpec::You,
+                            PokemonGroup::Bench(PlayerSpec::Opponent),
+                            V0,
+                            V1,
+                        )
+                        .and_then(counters_on(Target::Chosen(V1), 1)),
+                    ],
+                }),
+        ),
+        (
+            SPARK,
+            mon(Lightning, 60)
+                .trigger(
+                    TriggerWhen::EnergyAttached(TriggerPokemon::This),
+                    Effect::seq([
+                        Effect::flip_coin_for_each(
+                            PlayerSpec::You,
+                            PokemonGroup::Bench(PlayerSpec::Opponent),
+                            V0,
+                            V1,
+                        ),
+                        counters_on(Target::Chosen(V1), 1),
+                    ]),
+                )
+                .attack(&[Lightning], 10)
+                .damage([
+                    crate::damage::DamageSpec::new(opponent_active(), Expr::Const(10)),
+                    crate::damage::DamageSpec::new(
+                        Target::Bench(PlayerSpec::Opponent),
+                        Expr::Const(10),
+                    ),
+                ]),
+        ),
+    ]
+}
+
+fn catalog() -> Arc<dyn CardCatalog> {
+    let mut catalog = TestCatalog::new();
+    for (id, pokemon) in pokemon() {
+        catalog = catalog.add_pokemon(id, pokemon);
+    }
+    let cost_one = UseCost::DiscardFromHand {
+        filter: CardFilter::Any,
+        count: 1,
+    };
+    let everyone = Recipients::Field(FieldFilter::new(Whose::Both, Position::Any));
+    catalog
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_energy(WATER_ENERGY, EnergyType::Water)
+        .add_energy(PSYCHIC_ENERGY, EnergyType::Psychic)
+        .add_energy(LIGHTNING_ENERGY, EnergyType::Lightning)
+        .add_special_energy(DOUBLE, Provides::Type(EnergyType::Colorless), 2)
+        .add_item(DRAW_ITEM, UseEffect::new(draw(2)))
+        .add_item(
+            HEAL_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Damaged,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::Heal {
+                    target: Target::Chosen(V0),
+                    amount: Expr::Const(30),
+                },
+            ])),
+        )
+        .add_item(
+            NEST_ITEM,
+            UseEffect::new(Effect::search_deck(
+                CardFilter::BasicPokemon,
+                Selection::UpTo(Expr::Const(2)),
+                Destination::Bench,
+                V0,
+            )),
+        )
+        .add_item(GUST_ITEM, UseEffect::new(Effect::gust_opponent(V0)))
+        .add_item(
+            MOVE_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Damaged,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::RemoveDamageCounters {
+                    target: Target::Chosen(V0),
+                    count: Expr::Const(2),
+                    store: V1,
+                },
+                Effect::PlaceDamageCounters {
+                    target: opponent_active(),
+                    count: Expr::Count(V1),
+                },
+            ])),
+        )
+        .add_supporter(
+            RESEARCH,
+            UseEffect::new(discard_from_hand().and_then(draw(3))),
+        )
+        .add_supporter(
+            SWITCH_SUPPORTER,
+            UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::Switch {
+                    player: PlayerSpec::You,
+                    with: V0,
+                    receiver: crate::effect::SwitchReceiver::Benched,
+                },
+            ]))
+            .cost(cost_one),
+        )
+        .add_item(
+            LOOK_ITEM,
+            UseEffect::new(Effect::look_and_take(
+                Expr::Const(4),
+                CardFilter::BasicEnergy,
+                Selection::UpTo(Expr::Const(1)),
+                Destination::Hand,
+                V0,
+                V1,
+            )),
+        )
+        .add_stadium(
+            STADIUM,
+            [Passive::new(everyone, ContinuousEffect::RetreatCost(-1))],
+        )
+        .add_tool(
+            TOOL,
+            [
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(30)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::ConditionCounters {
+                        condition: CounterCondition::Poisoned,
+                        change: CounterChange::More(1),
+                    },
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+            ],
+        )
+        .build()
+}
+
+/// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを 4 つのタイプの
+/// 基本エネルギーにする。
+fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
+    let below = |rng: &mut ChaCha8Rng, n: usize| {
+        usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
+    };
+    let mut deck = vec![BASICS[below(rng, BASICS.len())]; 4];
+    while deck.len() < 36 {
+        let card = POOL[below(rng, POOL.len())];
+        if deck.iter().filter(|&&c| c == card).count() < 4 {
+            deck.push(card);
+        }
+    }
+    let mut energies = ENERGIES.iter().cycle();
+    while deck.len() < 60 {
+        deck.extend(energies.next());
+    }
+    deck
+}
+
+/// 1 対戦の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    Win(crate::ids::PlayerId),
+    Draw,
+}
+
+/// `index` 番の対戦を、無作為な選択で終わりまで進める。判断のたびに不変条件を確かめ、ときどき状態を
+/// 保存して読み込み直してから続ける。失敗なら理由を返す。
+fn play(catalog: &Arc<dyn CardCatalog>, seed: u64, index: u64) -> Result<(End, u32), String> {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed ^ index.rotate_left(17));
+    let decks = [deck(&mut rng), deck(&mut rng)];
+    let mut game_seed = [0; 32];
+    rng.fill_bytes(&mut game_seed);
+    let config = GameConfig {
+        max_decisions: Some(20_000),
+        ..GameConfig::default()
+    };
+    let mut state = GameState::new(Arc::clone(catalog), decks, game_seed)
+        .map_err(|e| format!("始められない {e:?}"))?
+        .with_config(config);
+    let mut decisions = 0_u32;
+    loop {
+        let result = state.step();
+        let decision = match result {
+            StepResult::Decision(decision) => decision,
+            StepResult::Finished(Outcome::Win(player)) => return Ok((End::Win(player), decisions)),
+            StepResult::Finished(Outcome::Draw) => return Ok((End::Draw, decisions)),
+            StepResult::Finished(Outcome::Aborted(reason)) => {
+                return Err(format!("打ち切り {reason:?}（判断 {decisions}）"));
+            }
+            StepResult::Chance(node) => return Err(format!("偶然の分岐 {node:?}")),
+        };
+        state
+            .check_invariants()
+            .map_err(|v| format!("不変条件の違反 {v:?}（判断 {decisions}）"))?;
+        if decisions.is_multiple_of(37) {
+            let saved = serde_json::to_value(&state).map_err(|e| format!("保存できない {e}"))?;
+            state = GameState::restore(saved, Arc::clone(catalog))
+                .map_err(|e| format!("読み込めない {e}（判断 {decisions}）"))?;
+        }
+        let choices = decision.choices();
+        let picked = usize::try_from(rng.next_u64() % u64::try_from(choices.len()).unwrap())
+            .map_err(|e| e.to_string())?;
+        let choice = *choices.get(picked).ok_or("選択肢が空")?;
+        state
+            .apply(choice)
+            .map_err(|e| format!("選択肢を拒まれた {e}（判断 {decisions}）"))?;
+        decisions = decisions.saturating_add(1);
+    }
+}
+
+/// `games` 回回し、勝ち・引き分けの数と、結果を混ぜた値（同じシードで同じになる）を返す。
+/// 失敗した対戦があれば、その番号と理由で panic する。
+fn run(seed: u64, games: u64) -> ([u64; 3], u64) {
+    let catalog = catalog();
+    let mut counts = [0_u64; 3];
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for index in 0..games {
+        let (end, decisions) = match play(&catalog, seed, index) {
+            Ok(result) => result,
+            Err(reason) => panic!("対戦 {index}：{reason}"),
+        };
+        let slot = match end {
+            End::Win(crate::ids::PlayerId::P0) => 0,
+            End::Win(crate::ids::PlayerId::P1) => 1,
+            End::Draw => 2,
+        };
+        counts[slot] += 1;
+        for value in [slot as u64, u64::from(decisions)] {
+            hash = (hash ^ value).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    (counts, hash)
+}
+
+#[test]
+fn random_games_with_effect_cards_finish_cleanly() {
+    let (counts, hash) = run(1, 20);
+    assert_eq!(counts.iter().sum::<u64>(), 20);
+    assert_eq!(run(1, 20), (counts, hash));
+}
+
+#[test]
+#[ignore = "大量に回すので、リリースビルドで明示して動かす"]
+#[allow(
+    clippy::print_stdout,
+    reason = "回した結果の数を、明示して動かした人に見せる"
+)]
+fn many_random_games_with_effect_cards() {
+    let games = std::env::var("PTCG_RANDOM_GAMES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(10_000);
+    let (counts, hash) = run(1, games);
+    println!(
+        "対戦 {games}：プレイヤー 0 の勝ち {}、プレイヤー 1 の勝ち {}、引き分け {}、ハッシュ {hash:016x}",
+        counts[0], counts[1], counts[2]
+    );
+}

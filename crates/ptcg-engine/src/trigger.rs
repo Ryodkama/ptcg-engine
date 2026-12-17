@@ -62,17 +62,6 @@ impl TriggerTiming {
             TriggerTiming::Checkup => current.opponent(),
         }
     }
-
-    /// 受けている効果のうち働くものを決める、番の中か後か。
-    fn phase(self) -> Phase {
-        match self {
-            TriggerTiming::Checkup => Phase::Checkup,
-            TriggerTiming::OnDamaged
-            | TriggerTiming::OnKnockOut
-            | TriggerTiming::OnAttachEnergy
-            | TriggerTiming::EndOfTurn => Phase::Turn,
-        }
-    }
 }
 
 /// 照合に使う出来事。出来事の列とは別に、状態の中のキューに出す。
@@ -175,16 +164,17 @@ pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Opti
     if occasions.is_empty() {
         return None;
     }
-    let pending = collect(state, timing, &occasions);
+    let pending = collect(state, &occasions);
     (!pending.is_empty()).then(|| TriggerFrame::new(timing, pending))
 }
 
 /// `occasions` のそれぞれに働く効果を、機会の順、聞いているものの順に並べる。
-fn collect(state: &GameState, timing: TriggerTiming, occasions: &[Occasion]) -> Vec<Pending> {
+/// 受けている効果は、番の中かポケモンチェックの中かで働くものを選ぶ。
+fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
     let Some(turn) = state.turn() else {
         return Vec::new();
     };
-    let listeners = listeners(state, turn, timing.phase());
+    let listeners = listeners(state, turn, state.phase());
     occasions
         .iter()
         .flat_map(|&occasion| {

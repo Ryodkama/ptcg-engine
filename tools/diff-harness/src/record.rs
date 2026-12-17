@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use ptcg_cards::CardDb;
 use ptcg_engine::{
-    CardId, CardIdx, Choice, DecisionKind, GameState, NewActiveReason, Outcome, PendingDecision,
-    PlayerId, StepResult,
+    CardId, CardIdx, Choice, DecisionKind, GameConfig, GameState, NewActiveReason, Outcome,
+    PendingDecision, PlayerId, StepResult,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
@@ -94,15 +94,20 @@ fn play(
     let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(seed, index, Purpose::Decks));
     let decks = [pool.build(&mut deck_rng), pool.build(&mut deck_rng)];
     let catalog: Arc<CardDb> = Arc::clone(db);
+    // 判断の数の上限はエンジンが数え、達したら `AbortReason::DecisionLimit` で打ち切る。
+    let config = GameConfig {
+        max_decisions: Some(max_decisions),
+        ..GameConfig::default()
+    };
     let mut state = GameState::new(
         catalog,
         decks.clone(),
         derive_seed(seed, index, Purpose::Game),
     )
-    .map_err(|e| Skip::Failed(format!("対戦を始められない {e}")))?;
+    .map_err(|e| Skip::Failed(format!("対戦を始められない {e}")))?
+    .with_config(config);
     let mut rng = ChaCha8Rng::from_seed(derive_seed(seed, index, Purpose::Choices));
     let mut recorder = Recorder::new(index, decks);
-    let mut answered = 0_u32;
     loop {
         let decision = match state.step() {
             StepResult::Decision(decision) => decision,
@@ -120,9 +125,6 @@ fn play(
         if mulliganed(&state) {
             return Err(Skip::Mulligan);
         }
-        if answered >= max_decisions {
-            return Err(Skip::Failed("判断の数が上限に達した".to_owned()));
-        }
         let choices = decision.choices();
         let len = u64::try_from(choices.len()).unwrap_or(u64::MAX);
         let picked = usize::try_from(rng.next_u64() % len).unwrap_or(0);
@@ -135,7 +137,6 @@ fn play(
         state
             .apply(choice)
             .map_err(|e| Skip::Failed(format!("選択肢を拒まれた {e}")))?;
-        answered = answered.saturating_add(1);
     }
 }
 
@@ -472,6 +473,20 @@ mod tests {
     #[test]
     fn same_seed_gives_same_record() {
         assert_eq!(record_sample(5, 10), record_sample(5, 10));
+    }
+
+    /// 判断の数の上限は、エンジンの設定で打ち切る。
+    #[test]
+    fn the_decision_limit_is_the_engines() {
+        let db = Arc::new(sample_db());
+        let allowed: BTreeSet<CardId> = all_ids(&db);
+        let pool = DeckPool::new(&db, &allowed).unwrap();
+        let limited: Vec<Recorded> = (0..10).map(|i| record(&db, &pool, 1, i, 3)).collect();
+        assert!(limited.iter().any(|r| matches!(
+            r,
+            Recorded::Skipped(_, Skip::Failed(reason)) if reason.contains("DecisionLimit")
+        )));
+        assert!(limited.iter().all(|r| !matches!(r, Recorded::Game(_))));
     }
 
     /// 記録は決まった順の行で始まり、切った直後の並びはデッキの並べ替えで、判断の数と

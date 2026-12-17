@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Phase;
 use crate::checkup::CheckupFrame;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
@@ -33,6 +34,9 @@ pub struct TurnInfo {
     number: NonZeroU32,
     first: PlayerId,
     used: UsedThisTurn,
+    /// 番の後のポケモンチェックに入ったか。番の終わりの効果は番の中に含める（p.62）。
+    #[serde(default)]
+    checkup: bool,
 }
 
 /// この番に使った、1 つの番に 1 回だけの行動。
@@ -66,6 +70,7 @@ impl TurnInfo {
             number: NonZeroU32::MIN,
             first,
             used: UsedThisTurn::default(),
+            checkup: false,
         }
     }
 
@@ -139,7 +144,22 @@ impl TurnInfo {
             number: self.number.checked_add(1)?,
             first: self.first,
             used: UsedThisTurn::default(),
+            checkup: false,
         })
+    }
+
+    /// 番の中か、その番の後のポケモンチェックか。受けている効果のうち働くものを決める。
+    pub(crate) fn phase(self) -> Phase {
+        if self.checkup {
+            Phase::Checkup
+        } else {
+            Phase::Turn
+        }
+    }
+
+    /// 番の終わりの効果を終え、ポケモンチェックに入る。
+    pub(crate) fn begin_checkup(&mut self) {
+        self.checkup = true;
     }
 }
 
@@ -346,6 +366,11 @@ impl GameState {
         turn.mark_used(action);
         self.set_turn(turn);
         Ok(())
+    }
+
+    /// 番の中か、番の後のポケモンチェックか。準備の間は番の中とする。
+    pub(crate) fn phase(&self) -> Phase {
+        self.turn().map_or(Phase::Turn, TurnInfo::phase)
     }
 }
 

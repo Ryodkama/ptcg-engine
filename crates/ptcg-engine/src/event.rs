@@ -12,7 +12,6 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Phase;
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
@@ -204,6 +203,13 @@ pub enum Event {
         /// 取り除いたダメカンの数。
         counters: DamageCounters,
     },
+    /// 効果でダメカンを取り除いた。回復ではない（ダメカンをのせ替えるときなど）。0 個のときは出さない。
+    DamageCountersRemoved {
+        /// 取り除いたポケモン。
+        pokemon: PokemonRef,
+        /// 取り除いたダメカンの数。
+        counters: DamageCounters,
+    },
     /// ポケモンが受けていた効果を、にげる・入れ替え・進化・場を離れることで解除した
     /// （docs/design-effects.md 9.3）。受けていた効果が無ければ出さない。期限が切れて消えたときも出さない。
     EffectsCleared {
@@ -328,6 +334,7 @@ impl Event {
             | Event::Damaged { .. }
             | Event::DamageCountersPlaced { .. }
             | Event::Healed { .. }
+            | Event::DamageCountersRemoved { .. }
             | Event::EffectsCleared { .. }
             | Event::EffectCoinFlipped { .. }
             | Event::ConditionApplied { .. }
@@ -465,7 +472,7 @@ impl GameState {
             self.events_mut().mutual_negation.clear();
             return;
         }
-        let now = compute_derived(self, Phase::Turn)
+        let now = compute_derived(self, self.phase())
             .mutual_negation()
             .to_vec();
         for &(a, b) in &now {

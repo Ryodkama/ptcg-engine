@@ -13,10 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, EnergyType, FieldFilter,
-    Hp, KnockOutCondition, Passive, PokemonAction, Position, Recipients, Resistance, RetreatCost,
-    Stacking, TrainerKind, Weakness, Whose,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, Position, Recipients,
+    Resistance, RetreatCost, Stacking, TrainerKind, Weakness, Whose,
 };
+use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
 use crate::state::GameState;
@@ -106,6 +107,8 @@ pub(crate) struct PokemonDerived {
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
+    no_trainer_effects: Vec<TrainerKind>,
+    no_conditions: Vec<ConditionImmunity>,
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
     replacements: Replacements,
@@ -228,6 +231,24 @@ impl PokemonDerived {
         self.no_attack_effects
             .iter()
             .any(|when| when.holds(user, owner))
+    }
+
+    /// `user` が手札から出して使った `kind` のトレーナーズの効果を、`owner` のこのポケモンが
+    /// 受けないか。相手のトレーナーズだけを防ぐ（上級ガイド p.65〜66）。
+    pub(crate) fn blocks_trainer_effects(
+        &self,
+        kind: TrainerKind,
+        user: PlayerId,
+        owner: PlayerId,
+    ) -> bool {
+        user != owner && self.no_trainer_effects.contains(&kind)
+    }
+
+    /// 特殊状態 `condition` にならないか。
+    pub(crate) fn immune_to(&self, condition: SpecialCondition) -> bool {
+        self.no_conditions
+            .iter()
+            .any(|immunity| immunity.covers(condition))
     }
 
     /// ポケモンチェックで `condition` でのせるダメカンの数。`inflicted` は、特殊状態にした効果が
@@ -690,6 +711,8 @@ struct Accumulated {
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
+    no_trainer_effects: Vec<TrainerKind>,
+    no_conditions: Vec<ConditionImmunity>,
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
     replacements: Replacements,
@@ -736,6 +759,8 @@ impl Accumulated {
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
             ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
+            ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
+            ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
             ContinuousEffect::DamageDealt { amount, when } => {
                 return Some(modifier(ModifierStep::Attacker, amount, when));
             }
@@ -809,6 +834,8 @@ impl Accumulated {
             attack_coins: self.attack_coins,
             no_attack_damage: self.no_attack_damage,
             no_attack_effects: self.no_attack_effects,
+            no_trainer_effects: self.no_trainer_effects,
+            no_conditions: self.no_conditions,
             poison_counters: self.poison_counters,
             burn_counters: self.burn_counters,
             replacements: self.replacements,

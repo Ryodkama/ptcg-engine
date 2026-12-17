@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use std::sync::Arc;
 
-use crate::applied::{AppliedEffects, Phase};
+use crate::applied::AppliedEffects;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, TrainerKind};
 use crate::damage::DamageCounters;
@@ -1071,6 +1071,32 @@ impl GameState {
         Ok(removed)
     }
 
+    /// `pokemon` から、のっているダメカンを `counters` 個まで取り除く。回復ではないので、
+    /// 「回復していたなら」の記録はしない。取り除いた数を返す。
+    pub(crate) fn remove_damage_counters(
+        &mut self,
+        pokemon: CardIdx,
+        counters: DamageCounters,
+    ) -> Result<DamageCounters, ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let removed = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?
+            .remove_damage_counters(counters);
+        if removed != DamageCounters::default()
+            && let Some(pokemon) = self.pokemon_ref(pokemon)
+        {
+            self.emit(Event::DamageCountersRemoved {
+                pokemon,
+                counters: removed,
+            });
+        }
+        Ok(removed)
+    }
+
     /// いちばん上のカードが `pokemon` の場のポケモンの場所。
     pub(crate) fn find_pokemon(&self, pokemon: CardIdx) -> Option<Location> {
         PlayerId::ALL.into_iter().find_map(|player| {
@@ -1429,7 +1455,7 @@ impl GameState {
         // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
         // 効果とワザの途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
         let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
-            .then(|| compute_derived(self, Phase::Turn));
+            .then(|| compute_derived(self, self.phase()));
         // カードごとに、置かれている場所の数を数える。
         let mut counts = vec![0_u32; self.cards.len()];
         for player in PlayerId::ALL {

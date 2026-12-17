@@ -84,7 +84,7 @@
 | 番号 | 内容 | ページ | 章 | Issue | 段階 | 元 |
 | --- | --- | --- | --- | --- | --- | --- |
 | G42 | 「きぜつせず、残り HP が 10 で残る」は、ワザのダメージでダメカンをのせる時点で判定する | なし | 5 | #83 | M2 | |
-| G43 | 同じ出来事に置き換える効果が 2 つ以上働くときは、効果を受けるポケモンの持ち主が順番を決める | なし | 5 | #83 | M2 | |
+| G43 | 同じ出来事に置き換える効果が 2 つ以上働くときは、効果を受けるポケモンの持ち主が順番を決める | なし | 5 | #83 | M3 | |
 | G44 | とられるサイドの枚数を変える効果は、きぜつの処理でサイドをとるときに使う | 12、43、49 | 5、7.2 | #83 | M2 | |
 
 ### トリガー
@@ -170,7 +170,103 @@
 
 - M2 の段階の項目は、受け持つ Issue が作る仕組みと、試験用のカード（#77）で確かめます。
 - M3 の段階の項目は、効果の種類が特定の実在のカード（写したワザを使う、退化させる、勝ちになる、など）にしか無いものです。受け持つ Issue は、そのテストが使う仕組み（ワザの段階、効果の解除、トリガーなど）を作り、テストは M3 でカードを書くときに足します。
-- 「M1 済み」の項目には M1 のテストがあります（`setup`、`turn`、`attack`、`knockout` のテスト）。#91 で、一覧の各項目にテストがあるかを確かめます。
+- 「M1 済み」の項目には M1 のテストがあります（`setup`、`turn`、`attack`、`knockout` のテスト）。#91 で、一覧の各項目にテストがあるかを確かめました（下の「テストの索引」）。
+- G43 は #91 で M3 に回しました。置き換える効果は 4 つの差し込み口で扱い（design-effects.md 5 章）、同じ差し込み口に 2 つ働いても結果が同じか（`SurviveAttack`）、別の差し込み口なので、順番を決める場面が今の仕組みでは起きません。起きる組み合わせのカードを書くときに、順番を決める判断とテストを足します。
+
+## テストの索引
+
+M1・M2 の段階の項目と、それを確かめるテスト（#91）。テストは `crates/ptcg-engine/src/` からのファイルと関数の名前で書きます。
+
+| 番号 | テスト |
+| --- | --- |
+| G01 | `attack/tests/procedure.rs` `effects_forbidding_attacks_limit_what_can_be_declared`、`condition/tests.rs` `asleep_or_paralyzed_pokemon_cannot_attack_or_retreat` |
+| G02 | `attack/tests/procedure.rs` `effects_forbidding_attacks_limit_what_can_be_declared` |
+| G03 | `attack/tests/procedure.rs` `the_fail_coin_from_an_opponents_effect_on_tails_is_not_using_the_attack`、`the_fail_coin_comes_before_confusion_and_before_damage_comes_after_it` |
+| G04 | `condition/tests.rs` `confusion_tails_puts_three_counters_and_ends_the_turn`、`confusion_heads_attacks_as_usual` |
+| G05 | `attack/tests/procedure.rs` `an_attack_failing_by_its_own_condition_is_still_used` |
+| G06 | `attack/tests/procedure.rs` `stages_run_in_the_guide_order`、`the_fail_coin_comes_before_confusion_and_before_damage_comes_after_it` |
+| G07 | `attack/tests/procedure.rs` `stages_run_in_the_guide_order` |
+| G08 | `attack/tests/procedure.rs` `an_explicit_order_deals_the_damage_after_the_effect` |
+| G09 | `effect/tests/instructions.rs` `draw_takes_what_the_deck_has_and_does_not_lose`、`attack/tests.rs` `a_missing_defender_takes_no_damage_and_the_empty_field_is_judged` |
+| G10 | `effect/tests/conditions.rs` `and_then_runs_only_after_something_was_done`、`and_then_keeps_the_first_part_when_the_second_cannot_be_done`、`attack/tests/procedure.rs` `damage_after_an_effect_with_then_needs_the_effect_to_happen` |
+| G11 | `play/tests.rs` `and_then_needs_the_first_sentence`、`and_then_needs_the_first_sentence_for_abilities_too` |
+| G12 | `play/tests.rs` `trainers_that_would_change_nothing_cannot_be_played`、`abilities_that_would_change_nothing_cannot_be_used`、`attack/tests/procedure.rs` `attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` |
+| G13 | `attack/tests/procedure.rs` `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` |
+| G14 | `effect/tests/conditions.rs` `if_you_do_needs_the_optional_part_done` |
+| G15 | `effect/tests/choices.rs` `exact_count_is_capped_by_what_is_there_and_cannot_be_cut_short` |
+| G16 | `effect/tests/choices.rs` `up_to_allows_choosing_none`、`play/tests.rs` `up_to_needs_something_to_choose_for_trainers` |
+| G17 | `effect/tests/choices.rs` `searching_the_deck_for_a_kind_may_find_nothing_but_any_card_must_be_taken` |
+| G18 | `effect/tests/choices.rs` `searching_shuffles_even_when_nothing_is_taken`、`looking_at_the_top_shuffles_only_when_cards_go_back` |
+| G19 | `effect/tests/choices.rs` `benching_from_the_deck_with_a_full_bench_does_not_look`、`looking_to_bench_with_a_full_bench_does_not_look`、`play/tests.rs` `a_full_bench_blocks_trainers_that_only_bench_pokemon` |
+| G21 | `damage.rs` `the_six_steps_run_in_the_guide_order` |
+| G22 | `damage.rs` `zero_base_ends_before_the_attackers_bonus`、`attack/tests/procedure.rs` `zero_times_damage_ends_before_the_attackers_bonus` |
+| G23 | `damage.rs` `attacker_and_defender_effects_down_to_zero_end_the_calculation`、`resistance_down_to_zero_or_below_ends_the_calculation`、`weakness_to_zero_is_not_cut_off` |
+| G24 | `damage.rs` `weakness_uses_the_value_on_the_card`、`resistance_uses_the_value_on_the_card`、`attack/tests.rs` `weakness_and_resistance_use_the_values_on_the_card` |
+| G25 | `attack/tests/procedure.rs` `modifiers_go_to_steps_by_who_has_them`、`modifiers_in_the_same_step_are_added_up_first`、`derived/tests.rs` `damage_modifiers_are_split_by_who_has_them` |
+| G26 | `attack/tests/prevention.rs` `damage_parts_still_hit_a_pokemon_guarded_from_effects` |
+| G27 | `damage.rs` `bench_damage_skips_weakness_and_resistance`、`attack/tests/procedure.rs` `bench_damage_skips_weakness_unless_told` |
+| G28 | `attack/tests/procedure.rs` `ignoring_effects_keeps_the_removed_weakness` |
+| G29 | `attack/tests/procedure.rs` `damage_to_itself_uses_weakness_and_unconditional_effects_only`、`attack/tests/prevention.rs` `protection_from_the_opponent_does_not_block_ones_own_attack` |
+| G30 | `damage.rs` `either_of_two_types_matches_weakness_and_resistance` |
+| G31 | `damage.rs` `damage_is_received_only_when_ten_or_more`、`attack/tests/procedure.rs` `on_damaged_effects_work_only_when_ten_or_more_damage_is_received`、`trigger/tests.rs` `on_damaged_needs_received_damage` |
+| G32 | `attack/tests/prevention.rs` `damage_parts_still_hit_a_pokemon_guarded_from_effects` |
+| G33 | `attack/tests/prevention.rs` `a_guarded_pokemon_can_be_chosen_but_takes_no_counters` |
+| G34 | `attack/tests/prevention.rs` `a_guarded_pokemon_keeps_its_energy_and_takes_no_counters`、`condition/tests.rs` `pokemon_protected_from_attack_effects_do_not_get_conditions` |
+| G35 | `attack/tests/prevention.rs` `switching_is_blocked_only_by_the_pokemon_receiving_it`、`only_the_pokemon_switched_in_decides_whether_switching_is_blocked` |
+| G36 | `attack/tests/prevention.rs` `effects_on_the_player_are_not_blocked_by_pokemon_protection`、`play/tests.rs` `a_lock_on_the_player_stops_items` |
+| G37 | `attack/tests/procedure.rs` `counters_from_an_attack_effect_ignore_weakness_and_knock_out_at_the_end`、`effect/tests/instructions.rs` `placing_counters_is_not_damage` |
+| G38 | `attack/tests/prevention.rs` `a_guarded_pokemon_can_be_chosen_but_takes_no_counters` |
+| G39 | `attack/tests/prevention.rs` `moving_counters_onto_a_guarded_pokemon_removes_them_but_places_none`、`effect/tests/instructions.rs` `removing_counters_stores_the_count_and_is_not_healing` |
+| G40 | `attack/tests/prevention.rs` `protection_gained_later_keeps_effects_already_received` |
+| G41 | `play/tests.rs` `a_pokemon_guarded_from_trainers_does_not_stop_the_card` |
+| G42 | `knockout/tests/effects.rs` `survive_attack_leaves_ten_hp_only_from_full_hp`、`survive_attack_works_through_the_attack_procedure` |
+| G44 | `knockout/tests/effects.rs` `prize_count_effects_change_the_prizes_taken`、`a_tool_changes_the_prizes_taken` |
+| G45 | `trigger/tests.rs` `the_orderer_is_fixed_for_each_timing`、`the_turn_player_orders_attach_triggers_one_at_a_time`、`the_damaged_side_orders_on_damaged_triggers`、`knockout/tests/effects.rs` `simultaneous_on_knock_out_effects_are_ordered_by_the_turn_player_before_trashing`、`checkup/tests.rs` `the_next_player_may_put_checkup_effects_before_the_conditions` |
+| G46 | `trigger/tests.rs` `the_orderer_is_fixed_for_each_timing`。今の時期は、どれもガイドに順番を決める人の記述がある。記述の無い時期を足すときに、`TriggerTiming::orderer` とテストを足す |
+| G47 | `trigger/tests.rs` `on_damaged_triggers_resolve_before_the_knock_out_check`、`attack/tests/procedure.rs` `on_damaged_effects_work_before_the_knock_out_check` |
+| G48 | `trigger/tests.rs` `abilities_negated_before_matching_do_not_trigger` |
+| G49 | `trigger/tests.rs` `attaching_energy_by_an_effect_triggers_once_per_card`、`a_multi_unit_energy_triggers_once` |
+| G50 | `trigger/tests.rs` `declared_ability_can_be_used_right_after_playing_to_bench`、`declared_ability_is_lost_after_another_action` |
+| G52 | `checkup/tests.rs` `end_of_turn_effects_come_before_the_checkup` |
+| G53 | `checkup/tests.rs` `checkup_goes_poison_burn_sleep_for_both_players_turn_player_first`、`the_next_player_may_put_checkup_effects_before_the_conditions` |
+| G54 | `checkup/tests.rs` `the_next_player_may_put_checkup_effects_before_the_conditions`、`checkup_effects_left_for_later_come_after_the_conditions` |
+| G55 | `checkup/tests.rs` `checkup_goes_poison_burn_sleep_for_both_players_turn_player_first` |
+| G56 | `condition/tests.rs` `poison_and_burn_stack_and_the_others_replace_each_other` |
+| G57 | `checkup/tests.rs` `paralysis_recovers_after_the_owner_spends_a_turn_paralyzed`、`paralysis_from_the_owners_own_turn_lasts_through_the_next_own_turn` |
+| G58 | `checkup/tests.rs` `poison_counters_use_the_largest_become_then_add_more`、`a_new_poison_overwrites_the_number_of_counters` |
+| G59 | `knockout/tests/effects.rs` `damage_counters_from_an_ability_knock_out_at_once`、`knockout/tests.rs` `evolving_into_lower_hp_knocks_out_before_the_next_action`、`checkup/tests.rs` `knock_outs_are_checked_at_the_end_of_the_checkup` |
+| G60 | `knockout/tests/effects.rs` `on_knock_out_effects_resolve_before_the_pokemon_is_discarded`、`simultaneous_on_knock_out_effects_are_ordered_by_the_turn_player_before_trashing` |
+| G61 | `knockout/tests.rs` `simultaneous_knock_outs_follow_the_next_turn_player_first` |
+| G62 | `knockout/tests.rs` `only_the_remaining_prizes_are_taken_and_taking_the_last_one_wins`、`event/tests.rs` `an_attack_that_knocks_out_is_followed_by_prizes_and_a_new_active` |
+| G63 | `victory.rs` `simultaneous_conditions_follow_the_table`、`every_combination_compares_the_number_of_conditions`、`knockout/tests.rs` `simultaneous_knock_outs_of_the_last_pokemon_are_judged_by_the_table`、`turn/tests.rs` `deck_out_together_with_the_opponents_empty_field_is_a_draw` |
+| G64 | `knockout/tests.rs` `knocking_out_the_last_pokemon_wins_after_taking_prizes`、`turn/tests.rs` `player_who_cannot_draw_at_turn_start_loses`、`empty_deck_loses_only_when_its_owner_must_draw` |
+| G65 | `knockout/tests.rs` `a_draw_ends_the_game_unless_tiebreak_is_enabled`、`in_a_tiebreak_taking_more_prizes_wins_at_once`、`a_draw_in_a_tiebreak_starts_another_tiebreak`、`victory.rs` `in_a_tiebreak_fewer_prizes_left_than_the_opponent_wins` |
+| G67 | `derived/tests.rs` `cannot_wins_over_no_retreat_cost`、`can_works_only_where_the_rule_forbids_and_loses_to_cannot` |
+| G68 | `derived/tests.rs` `increases_and_decreases_add_up`、`removal_wins_over_increases` |
+| G69 | `derived/tests.rs` `conditional_cost_ignores_increases_and_decreases` |
+| G70 | `derived/tests.rs` `negated_pokemon_does_not_count_as_having_an_ability` |
+| G71 | `derived/tests.rs` `non_stacking_ability_works_once_however_many_are_in_play` |
+| G72 | `derived/tests.rs` `max_hp_changes_only_pokemon_in_play` |
+| G73 | `derived/tests.rs` `abilities_negating_each_other_both_disappear`、`ability_negation_is_simultaneous_not_chained` |
+| G74 | `derived/tests.rs` `all_types_energy_counts_as_every_type` |
+| G75 | `derived/tests.rs` `multi_count_energy_counts_by_units`、`one_unit_may_be_paid_with_a_two_unit_card`、`play/tests.rs` `retreat_counts_energy_in_units` |
+| G78 | `applied/tests.rs` `this_turn_ends_with_the_turn_before_the_checkup`、`opponents_next_turn_works_only_in_that_turn`、`own_next_turn_works_only_in_that_turn`、`until_end_of_opponents_next_turn_includes_the_checkup_before_it`、`until_end_of_own_next_turn_includes_the_checkups_before_it`、`checkup/tests.rs` `effects_resolved_in_the_checkup_see_the_checkup_phase` |
+| G79 | `applied/tests.rs` `retreating_clears_the_effects_of_the_pokemon_going_to_the_bench`、`switching_clears_the_effects_of_the_pokemon_going_to_the_bench`、`evolving_keeps_the_pokemon_but_clears_its_effects`、`condition/tests.rs` `retreating_recovers_from_all_conditions`、`evolving_recovers_from_all_conditions` |
+| G80 | `applied/tests.rs` の G79 の 3 つ。かける効果の出どころをトレーナーズにしている |
+| G81 | `derived/tests.rs` `passive_effects_follow_the_position_not_the_pokemon`、`play/tests.rs` `a_lock_on_the_player_stays_after_the_pokemon_is_switched` |
+| G82 | `effect/tests/instructions.rs` `returning_a_pokemon_to_the_deck_takes_its_cards_and_clears_effects`、`applied/tests.rs` `leaving_play_clears_effects_and_coming_back_is_another_pokemon` |
+| G83 | `play/tests.rs` `an_ability_is_once_per_turn_for_each_pokemon`、`a_pokemon_that_returns_to_play_can_use_its_ability_again` |
+| G84 | `play/tests.rs` `same_name_abilities_are_once_per_turn_even_after_leaving_play` |
+| G85 | `effect/tests/conditions.rs` `healed_this_turn_survives_returning_to_the_bench`、`healing_nothing_is_not_healing`、`healing_twice_meets_the_condition_once`、`moved_from_bench_and_evolved_this_turn`、`knocked_out_during_the_last_turn` |
+| G89 | `turn/actions/tests.rs` `retreat_discards_the_energy_and_switches_with_a_bench_pokemon`、`retreat_is_not_offered_without_enough_energy_or_a_bench_pokemon`、`retreat_works_with_a_full_bench`、`condition/tests.rs` `asleep_or_paralyzed_pokemon_cannot_attack_or_retreat`、`derived/tests.rs` `cannot_wins_over_no_retreat_cost` |
+| G90 | `effect/tests/instructions.rs` `switching_needs_no_retreat_cost_and_clears_effects_of_the_benched` |
+| G91 | `turn/actions/tests/evolve.rs` `evolution_is_not_offered_on_either_players_first_turn`、`pokemon_put_into_play_this_turn_cannot_evolve`、`pokemon_evolved_this_turn_cannot_evolve_again` |
+| G93 | `play/tests.rs` `supporters_are_once_per_turn`、`stadiums_are_once_per_turn_and_not_with_the_same_name` |
+| G94 | `play/tests.rs` `attaching_by_an_effect_is_counted_apart_from_the_hand_attach` |
+| G95 | `play/tests.rs` `trainers_that_would_change_nothing_cannot_be_played`、`healing_a_chosen_pokemon_needs_a_damaged_one`、`healing_the_pokemon_that_get_heads_needs_a_damaged_one` |
+| G96 | `play/tests.rs` `special_energy_moved_where_it_cannot_be_attached_is_discarded` |
+| G97 | `effect/tests/instructions.rs` `moved_cards_go_to_their_owners_zones`、`attachment/tests.rs` `the_discarded_energy_is_the_card_itself_whoever_has_the_turn` |
+| G98 | `setup/tests.rs` `one_players_mulligan_lets_the_opponent_draw_after_prizes`、`simultaneous_mulligans_give_no_extra_draw`、`repeated_mulligans_raise_the_extra_draw_limit` |
 
 ## 確かめていないこと
 

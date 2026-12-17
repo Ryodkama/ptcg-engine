@@ -148,6 +148,18 @@ pub enum Effect {
         /// のせる数。
         count: Expr,
     },
+    /// `target` のポケモンそれぞれから、ダメカンを `count` 個まで取り除き、取り除いた数の合計を
+    /// `store` に入れる（[`Expr::Count`] で読む）。ダメカンをのせ替える効果の前半で、後半は
+    /// [`Effect::PlaceDamageCounters`]。受ける側を持たないので防ぐ効果では止まらず、のせる側だけが
+    /// 防がれる（上級ガイド p.28）。回復ではない。
+    RemoveDamageCounters {
+        /// 取り除くポケモン。
+        target: Target,
+        /// 1 匹から取り除く数の上限。
+        count: Expr,
+        /// 取り除いた数を入れる変数。
+        store: Var,
+    },
     /// `target` のポケモンそれぞれの HP を `amount` 回復する。のっているダメカンより多くは取り除かない。
     Heal {
         /// 回復するポケモン。
@@ -459,7 +471,9 @@ impl Effect {
             | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckTop { .. }
             | Effect::ChooseCards { .. }
-            | Effect::ChoosePokemon { .. } => Recipient::Nobody,
+            | Effect::ChoosePokemon { .. }
+            // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
+            | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
                 Recipient::HoldersOf(*cards)
             }
