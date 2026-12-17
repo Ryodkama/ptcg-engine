@@ -199,6 +199,22 @@ impl Walker<'_> {
             Effect::Draw { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
+            Effect::DiscardDeckTop {
+                player,
+                count,
+                store,
+            } => {
+                let discards = !self.deck(*player).is_empty() && self.count(count) != Some(0);
+                self.chosen.remove(store);
+                self.owners.insert(*store, self.scope.player(*player));
+                self.emptied.remove(store);
+                if discards {
+                    self.filled.insert(*store);
+                } else {
+                    self.filled.remove(store);
+                }
+                discards
+            }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
             Effect::Clear(var) => {
                 self.filled.remove(var);

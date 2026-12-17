@@ -143,6 +143,16 @@ pub enum Effect {
         /// 引く枚数。
         count: Expr,
     },
+    /// `player` の山札を上から `count` 枚トラッシュし、トラッシュしたカードを上から順に `store` に
+    /// 入れる（「山札を上から{n}枚トラッシュし」）。山札が足りなければ、あるだけトラッシュする。
+    DiscardDeckTop {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+        /// トラッシュする枚数。
+        count: Expr,
+        /// トラッシュしたカードを入れる変数。
+        store: Var,
+    },
     /// `player` の山札を切る。
     ShuffleDeck {
         /// 山札の持ち主。
@@ -501,7 +511,9 @@ impl Effect {
             Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
                 Recipient::HoldersOf(*cards)
             }
-            Effect::Draw { player, .. } | Effect::ShuffleDeck { player } => {
+            Effect::Draw { player, .. }
+            | Effect::DiscardDeckTop { player, .. }
+            | Effect::ShuffleDeck { player } => {
                 Recipient::Player(*player)
             }
             Effect::PlaceDamageCounters { target, .. }
@@ -674,24 +686,6 @@ impl Effect {
             Effect::FlipCoinForEach {
                 pokemon: order,
                 heads,
-            },
-        ])
-    }
-
-    /// `player` の山札を上から `count` 枚トラッシュし、トラッシュしたカードを `store` に入れる。
-    /// 山札が足りなければ、あるだけトラッシュする（上級ガイド p.17）。トラッシュは誰にも見えるので、
-    /// 動かす前に見ても知識は変わらない。
-    #[must_use]
-    pub fn discard_deck_top(player: PlayerSpec, count: Expr, store: Var) -> Effect {
-        Effect::seq([
-            Effect::LookAtDeckTop {
-                player,
-                count,
-                store,
-            },
-            Effect::MoveCards {
-                cards: store,
-                to: Destination::Discard,
             },
         ])
     }

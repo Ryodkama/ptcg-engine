@@ -221,7 +221,7 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 | `Effect::ApplyContinuous { target, effect, duration }` | 「次の相手の番、このポケモンが受けるワザのダメージは「-{n}」される。」のように、期間つきの継続効果をポケモンにかける。`Effect::Listen` の継続効果版で、受けた効果として記録し、にげる・入れ替え・進化で消える | #128 |
 | `Effect::CollectCards { from, filter, store }` | 「〜にある〇〇をすべて」。選ばずに集めて変数に入れる。選ばないので判断を出さず、見えないカードも誰にも見せない | #128 |
 | `Expr::CountOf(var, filter)` | 「その中にある〇〇の枚数」。変数のカードのうち、条件に合う枚数 | #128 |
-| `Effect::discard_deck_top(player, count, store)` | 「山札を上から{n}枚トラッシュし」。トラッシュしたカードを変数に入れ、あとの文が数える | #128 |
+| `Effect::DiscardDeckTop { player, count, store }` | 「山札を上から{n}枚トラッシュし」。トラッシュしたカードを変数に入れ、あとの文が数える | #128 |
 | `Effect::discard_energy(target, selection, store)` | 「〇〇についているエネルギーを{n}個選び、トラッシュする」 | #128 |
 | `effects(…)`（ワザの部品） | 段階 5 の効果を、ダメージの部品と `.and` でつなぐ | #128 |
 

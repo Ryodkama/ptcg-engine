@@ -424,7 +424,11 @@ fn moved_cards_go_to_their_owners_zones() {
 fn discarded_deck_top_can_be_counted_by_filter() {
     let count_water = |count| {
         Effect::seq([
-            Effect::discard_deck_top(PlayerSpec::You, Expr::Const(count), V0),
+            Effect::DiscardDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(count),
+                store: V0,
+            },
             Effect::PlaceDamageCounters {
                 target: Target::Active(PlayerSpec::Opponent),
                 count: Expr::CountOf(V0, CardFilter::BasicEnergyOf(EnergyType::Water)),
@@ -434,6 +438,15 @@ fn discarded_deck_top_can_be_counted_by_filter() {
     let deck = [WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY, WATER_ENERGY];
     let mut game = resolving(Side::new().active(MON).deck(deck), count_water(3));
     assert_resolved(&mut game);
+    // 見ずにトラッシュするので、動かす前に見せる出来事は出さない。
+    let revealed = events(&mut game, |event| {
+        matches!(
+            event,
+            Event::CardRevealed { .. } | Event::HiddenCardRevealed { .. }
+        )
+        .then_some(())
+    });
+    assert!(revealed.is_empty());
     assert_eq!(
         game.ids(YOU, Zone::Discard),
         [WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY]

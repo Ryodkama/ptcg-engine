@@ -47,11 +47,11 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
     // 2 つ目の {n} はダメージの表記の数と同じで、素点には表記を使う。
     attack! {
         "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。"
-        => |p| before_damage(Effect::discard_deck_top(
-            PlayerSpec::You,
-            Expr::Const(p.n(0)?),
-            CARDS,
-        ))
+        => |p| before_damage(Effect::DiscardDeckTop {
+            player: PlayerSpec::You,
+            count: Expr::Const(p.n(0)?),
+            store: CARDS,
+        })
         .and(times_damage(Expr::CountOf(
             CARDS,
             CardFilter::BasicEnergyOf(p.energy_type(0)?),
