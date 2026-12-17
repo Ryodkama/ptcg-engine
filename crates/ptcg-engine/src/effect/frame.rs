@@ -440,6 +440,14 @@ impl EffectFrame {
                 selection,
                 store,
             } => self.choose_cards(state, chooser, from, filter, &selection, store)?,
+            Effect::CollectCards {
+                from,
+                filter,
+                store,
+            } => {
+                let cards = self.scope(state).source_cards(from, filter);
+                self.vars.set(store, Value::Cards(cards));
+            }
             Effect::ChoosePokemon {
                 chooser,
                 from,
@@ -557,6 +565,20 @@ impl EffectFrame {
                         continue;
                     }
                     let kind = AppliedKind::Listener((*trigger).clone());
+                    state.apply_effect(card, kind, duration, self.origin)?;
+                    self.mark_performed();
+                }
+            }
+            Effect::ApplyContinuous {
+                target,
+                effect,
+                duration,
+            } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let kind = AppliedKind::Continuous(effect);
                     state.apply_effect(card, kind, duration, self.origin)?;
                     self.mark_performed();
                 }

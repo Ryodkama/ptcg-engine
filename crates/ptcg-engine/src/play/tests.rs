@@ -86,6 +86,8 @@ const CHOSEN_MOVE_ITEM: CardId = CardId(16);
 /// コインを 1 回投げるか、バトルポケモンのダメカンを 1 個取り除くかを選び、どちらも V0 に入れ、
 /// V0 の数だけ山札を引く。
 const EITHER_DRAW_ITEM: CardId = CardId(17);
+/// トラッシュの基本エネルギーをすべて山札にもどすグッズ。
+const RECYCLE_ITEM: CardId = CardId(40);
 /// マヒにならない特性を持つ。
 const UNPARALYZABLE: CardId = CardId(14);
 const STADIUM: CardId = CardId(31);
@@ -314,6 +316,17 @@ fn catalog() -> Arc<dyn CardCatalog> {
             UseEffect::new(Effect::Seq(vec![
                 choose(own(CardZone::Discard), CardFilter::BasicPokemon),
                 move_to(Destination::Bench),
+            ])),
+        )
+        .add_item(
+            RECYCLE_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                Effect::CollectCards {
+                    from: own(CardZone::Discard),
+                    filter: CardFilter::BasicEnergy,
+                    store: V0,
+                },
+                move_to(Destination::DeckTop),
             ])),
         )
         .add_item(AND_THEN_ITEM, UseEffect::new(discard_then_draw()))
@@ -987,6 +1000,27 @@ fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
         .opponent(Side::new().active(UNPARALYZABLE).prizes([ENERGY]))
         .build();
     assert!(!play_offered(&mut game, PARALYZE_ITEM));
+}
+
+#[test]
+fn collecting_nothing_cannot_be_played() {
+    // 上級ガイド p.7、9：集めるカードが無ければ、もどすものが無いので使えない。
+    let mut game = game(
+        Side::new()
+            .active(MON)
+            .hand([RECYCLE_ITEM])
+            .discard([OTHER]),
+    );
+    assert!(!play_offered(&mut game, RECYCLE_ITEM));
+    let mut game = self::game(
+        Side::new()
+            .active(MON)
+            .hand([RECYCLE_ITEM])
+            .discard([ENERGY]),
+    );
+    game.play(RECYCLE_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Discard), [RECYCLE_ITEM]);
 }
 
 #[test]
