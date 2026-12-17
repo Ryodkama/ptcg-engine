@@ -142,6 +142,17 @@ fn print_report(report: &Report) {
     for (count, cards) in &prizes {
         eprintln!("とられるサイド {count} 枚: {cards} 枚");
     }
+    let mut tags = std::collections::BTreeMap::new();
+    for card in &report.cards {
+        if let CardData::Pokemon(p) = card {
+            for tag in p.tags.iter() {
+                *tags.entry(tag).or_insert(0_usize) += 1;
+            }
+        }
+    }
+    for (tag, cards) in &tags {
+        eprintln!("タグ {tag:?}: {cards} 枚");
+    }
     // regulations.json には、同じカードの別の印刷が載っていないことがある
     let no_regulation = report
         .cards

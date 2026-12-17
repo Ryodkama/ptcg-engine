@@ -21,6 +21,6 @@ pub use registry::{
 };
 // 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
 pub use ptcg_engine::{
-    Attack, Damage, DamageMark, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage,
-    TrainerKind, Weakness, WeaknessModifier,
+    Attack, Damage, DamageMark, EnergyType, Hp, PokemonTag, PokemonTags, PrizeCount, Resistance,
+    RetreatCost, Stage, TrainerKind, Weakness, WeaknessModifier,
 };

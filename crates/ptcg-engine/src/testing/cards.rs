@@ -6,8 +6,9 @@ use std::sync::Arc;
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, Damage, DamageMark, Declared,
-    DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PrizeCount, Provides, Resistance,
-    RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect, Weakness, WeaknessModifier,
+    DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PokemonTag, PokemonTags, PrizeCount,
+    Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect,
+    Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
@@ -223,6 +224,7 @@ impl CardCatalog for TestCatalog {
             resistance: pokemon.resistance,
             attacks: &pokemon.attacks,
             prizes: pokemon.prizes,
+            tags: pokemon.tags,
         })
     }
 
@@ -287,6 +289,7 @@ pub struct TestPokemon {
     defs: Vec<Option<AttackDef>>,
     abilities: Vec<Ability>,
     prizes: PrizeCount,
+    tags: PokemonTags,
 }
 
 impl TestPokemon {
@@ -307,6 +310,7 @@ impl TestPokemon {
             defs: Vec::new(),
             abilities: Vec::new(),
             prizes: PrizeCount(1),
+            tags: PokemonTags::default(),
         }
     }
 
@@ -371,6 +375,19 @@ impl TestPokemon {
     pub fn prizes(self, count: u8) -> Self {
         Self {
             prizes: PrizeCount(count),
+            ..self
+        }
+    }
+
+    /// タグを `tags` にする。
+    ///
+    /// # Panics
+    ///
+    /// タグの組が正しくないとき（[`PokemonTags::new`]）。
+    #[must_use]
+    pub fn tags(self, tags: impl IntoIterator<Item = PokemonTag>) -> Self {
+        Self {
+            tags: PokemonTags::new(tags).expect("試験用のポケモンのタグの組"),
             ..self
         }
     }
