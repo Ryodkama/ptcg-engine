@@ -43,6 +43,8 @@ pub(crate) struct Report {
     pub(crate) cards: Vec<CardData>,
     pub(crate) skipped: BTreeMap<SkipReason, usize>,
     pub(crate) errors: Vec<CardError>,
+    /// 同じカードの別の刷りからレギュレーションを写した枚数。
+    pub(crate) inherited_regulations: usize,
 }
 
 /// 対象外として生成しなかった理由。
@@ -269,6 +271,7 @@ pub(crate) fn generate(
         }
     }
     drop_unresolved_evolutions(&mut report);
+    report.inherited_regulations = inherit_regulations(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
@@ -309,6 +312,68 @@ fn drop_unresolved_evolutions(report: &mut Report) {
             });
         }
     }
+}
+
+/// どのレギュレーションにも無いカードに、同じエキスパンションでデータが同じカードの
+/// レギュレーションを写す。写した枚数を返す。
+///
+/// 公式の検索はイラストやレアリティだけが違う刷りを 1 枚にまとめるので、残りの刷りは
+/// `regulations.json` に載らない。写し元のレギュレーションが食い違うときは写さない。
+fn inherit_regulations(cards: &mut [CardData]) -> usize {
+    let plain: Vec<CardData> = cards.iter().map(without_printing_fields).collect();
+    let mut by_expansion: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, card) in cards.iter().enumerate() {
+        by_expansion.entry(card.expansion()).or_default().push(i);
+    }
+    let mut inherited = Vec::new();
+    for members in by_expansion.values() {
+        for &i in members {
+            if !regulations_of(cards, i).is_empty() {
+                continue;
+            }
+            let mut found: Vec<&[Regulation]> = Vec::new();
+            for &j in members {
+                let source = regulations_of(cards, j);
+                if !source.is_empty() && plain.get(j) == plain.get(i) && !found.contains(&source) {
+                    found.push(source);
+                }
+            }
+            if let [source] = found.as_slice() {
+                inherited.push((i, source.to_vec()));
+            }
+        }
+    }
+    let count = inherited.len();
+    for (i, regulations) in inherited {
+        if let Some(card) = cards.get_mut(i) {
+            *regulations_mut(card) = regulations;
+        }
+    }
+    count
+}
+
+fn regulations_of(cards: &[CardData], i: usize) -> &[Regulation] {
+    cards.get(i).map_or(&[], CardData::regulations)
+}
+
+fn regulations_mut(card: &mut CardData) -> &mut Vec<Regulation> {
+    match card {
+        CardData::Pokemon(p) => &mut p.regulations,
+        CardData::BasicEnergy(e) => &mut e.regulations,
+        CardData::Trainer(t) => &mut t.regulations,
+    }
+}
+
+/// 刷りごとの ID とレギュレーションを除いたデータ。
+fn without_printing_fields(card: &CardData) -> CardData {
+    let mut card = card.clone();
+    regulations_mut(&mut card).clear();
+    match &mut card {
+        CardData::Pokemon(p) => p.id = CardId(0),
+        CardData::BasicEnergy(e) => e.id = CardId(0),
+        CardData::Trainer(t) => t.id = CardId(0),
+    }
+    card
 }
 
 struct Sources<'a> {
@@ -987,6 +1052,70 @@ mod tests {
         let json = serde_json::to_string(&file).unwrap();
         let db = ptcg_cards::CardDb::from_json(&json).unwrap();
         assert_eq!(db.cards(), file.cards.as_slice());
+    }
+
+    /// ID 1 のヒトカゲと同じデータの刷りを、`set` のエキスパンションに足す。
+    fn add_copy_of_card1(f: &mut Fixture, id: u32, set: &str) {
+        f.add_card(id, "ヒトカゲ", set, "000001_P_A.jpg");
+        let key = id.to_string();
+        f.index["det"][&key] = f.index["det"]["1"].clone();
+        f.texts["cards"][&key] = f.texts["cards"]["1"].clone();
+    }
+
+    #[test]
+    fn hidden_printing_inherits_regulations_of_same_card() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        let report = f.report();
+        assert!(report.errors.is_empty());
+        assert_eq!(
+            pokemon(&report, 5).regulations,
+            [Regulation::Extra, Regulation::HallOfFame]
+        );
+        assert_eq!(report.inherited_regulations, 1);
+    }
+
+    #[test]
+    fn regulations_are_not_inherited_across_expansions_or_different_data() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV2a");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        f.index["det"]["6"][2] = json!(80);
+        let report = f.report();
+        assert!(report.errors.is_empty());
+        assert!(pokemon(&report, 5).regulations.is_empty());
+        assert!(pokemon(&report, 6).regulations.is_empty());
+        assert_eq!(report.inherited_regulations, 0);
+    }
+
+    #[test]
+    fn conflicting_sources_leave_regulations_empty() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        f.regulations["standard"] = json!([2, 6]);
+        f.regulations["extra"] = json!([1, 2, 6]);
+        let report = f.report();
+        assert!(pokemon(&report, 5).regulations.is_empty());
+        assert_eq!(report.inherited_regulations, 0);
+    }
+
+    #[test]
+    fn agreeing_sources_are_inherited_once() {
+        let mut f = Fixture::new();
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        add_copy_of_card1(&mut f, 7, "SV1S");
+        f.regulations["extra"] = json!([1, 2, 6]);
+        f.regulations["hall"] = json!([1, 2, 6]);
+        let report = f.report();
+        for id in [5, 7] {
+            assert_eq!(
+                pokemon(&report, id).regulations,
+                [Regulation::Extra, Regulation::HallOfFame]
+            );
+        }
+        assert_eq!(report.inherited_regulations, 2);
     }
 
     #[test]
