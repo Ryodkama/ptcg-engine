@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use ptcg_engine::{AttackDef, Damage, DamageMark, DamageSpec, Effect, Expr, Target};
+use ptcg_engine::{AttackDef, Damage, DamageMark, DamageSpec, Effect, Expr, Target, WeaknessRule};
 
 /// ワザの効果文 1 つから作った部品の集まり。[`AttackText::and`] でつなぐ。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub(crate) struct AttackText {
     modifiers: Vec<Modifier>,
     extra_damage: Vec<DamageSpec>,
     effects: Vec<Effect>,
+    /// 相手のバトルポケモンへのダメージの、弱点・抵抗力の計算。`None` なら通常どおり。
+    weakness: Option<WeaknessRule>,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
@@ -44,6 +46,7 @@ impl AttackText {
         self.modifiers.extend(other.modifiers);
         self.extra_damage.extend(other.extra_damage);
         self.effects.extend(other.effects);
+        self.weakness = other.weakness.or(self.weakness);
         self
     }
 
@@ -76,11 +79,17 @@ impl AttackText {
             }
             (_, [_, _, ..]) => return Err(AttackTextError::TwoModifiers),
         };
-        let damage = main
-            .map(|base| DamageSpec::new(Target::Active(ptcg_engine::PlayerSpec::Opponent), base))
-            .into_iter()
-            .chain(self.extra_damage)
-            .collect();
+        let main = main.map(|base| {
+            let spec = DamageSpec::new(Target::Active(ptcg_engine::PlayerSpec::Opponent), base);
+            DamageSpec {
+                weakness: self.weakness.unwrap_or(spec.weakness),
+                ..spec
+            }
+        });
+        if main.is_none() && self.weakness.is_some() {
+            return Err(AttackTextError::NoDamage);
+        }
+        let damage = main.into_iter().chain(self.extra_damage).collect();
         Ok(AttackDef {
             before_damage: seq(self.before_damage),
             damage,
@@ -160,6 +169,16 @@ pub fn also_damage(target: Target, amount: u16) -> AttackText {
     }
 }
 
+/// 「このワザのダメージは弱点・抵抗力を計算しない。」。相手のバトルポケモンへのダメージに
+/// 弱点・抵抗力を計算しない（上級ガイド p.5〜6 の手順 3、4）。
+#[must_use]
+pub fn without_weakness() -> AttackText {
+    AttackText {
+        weakness: Some(WeaknessRule::Never),
+        ..AttackText::default()
+    }
+}
+
 /// 部品からワザの定義を組み立てられない理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttackTextError {
@@ -167,6 +186,8 @@ pub enum AttackTextError {
     MarkMismatch(Option<DamageMark>, Option<DamageMark>),
     /// 素点の変え方が 2 つある。
     TwoModifiers,
+    /// ダメージの計算を変える部品があるのに、ダメージの表記が無い。
+    NoDamage,
 }
 
 impl fmt::Display for AttackTextError {
@@ -179,6 +200,7 @@ impl fmt::Display for AttackTextError {
                 )
             }
             AttackTextError::TwoModifiers => f.write_str("素点の変え方が 2 つある"),
+            AttackTextError::NoDamage => f.write_str("ダメージの表記が無いのに計算を変えている"),
         }
     }
 }
@@ -195,6 +217,20 @@ mod tests {
 
     fn opponent_active(base: Expr) -> DamageSpec {
         DamageSpec::new(Target::Active(PlayerSpec::Opponent), base)
+    }
+
+    #[test]
+    fn without_weakness_applies_to_main_damage_only() {
+        let def = also_damage(Target::This, 10)
+            .and(without_weakness())
+            .into_def(damage(70, None))
+            .unwrap();
+        assert_eq!(def.damage[0].weakness, WeaknessRule::Never);
+        assert_eq!(def.damage[1].weakness, WeaknessRule::ActiveOnly);
+        assert_eq!(
+            without_weakness().into_def(None),
+            Err(AttackTextError::NoDamage)
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ptcg_engine::{EnergyType, SpecialCondition};
+use ptcg_engine::{AttackIndex, CardId, EnergyType, SpecialCondition};
 
 /// 効果文を鍵にする形。空白と改行を除くだけにする。公式の表記は統一されていて、
 /// それ以上の変換は誤った一致のもとになる。
@@ -81,6 +81,17 @@ enum Value {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Params {
     values: Vec<Value>,
+    /// 効果文を持つカード。`{card_name}` の名前を、データベースの中のカードやワザに直すのに使う。
+    card: Context,
+}
+
+/// 効果文を持つカードの文脈。読み込みのときに [`Params::locate`] で入れる。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Context {
+    /// `{card_name}` ごとの、その名前を持つカード。決まらない名前は `None`。
+    named: Vec<Option<CardId>>,
+    /// 効果文を持つカードのワザの名前。正規化して、並び順どおり。
+    attacks: Vec<String>,
 }
 
 impl Params {
@@ -139,15 +150,64 @@ impl Params {
     /// # Errors
     ///
     /// 型にその数の `{card_name}` が無いとき。
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "この変数を使う登録は M3 で書く")
-    )]
     pub fn card_name(&self, index: usize) -> Result<&str, ParamError> {
         self.find(Placeholder::CardName, index, |v| match v {
             Value::CardName(name) => Some(name.as_str()),
             Value::Number(_) | Value::Type(_) | Value::Condition(_) => None,
         })
+    }
+
+    /// `index` 番目の `{card_name}` の名前を持つカード（ID の最も小さいもの）。名前で比べる効果に使う
+    /// （[`ptcg_engine::PokemonFilter::SameName`]）。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{card_name}` が無いか、その名前のカードが決まらないとき。
+    pub fn card(&self, index: usize) -> Result<CardId, ParamError> {
+        let name = self.card_name(index)?;
+        self.card
+            .named
+            .get(index)
+            .copied()
+            .flatten()
+            .ok_or_else(|| ParamError::UnknownName(name.to_owned()))
+    }
+
+    /// `index` 番目の `{card_name}` を、効果文を持つポケモンのワザの名前として読み、その並び順。
+    ///
+    /// # Errors
+    ///
+    /// 型にその数の `{card_name}` が無いか、その名前のワザが無いとき。
+    pub fn attack(&self, index: usize) -> Result<AttackIndex, ParamError> {
+        let name = self.card_name(index)?;
+        self.card
+            .attacks
+            .iter()
+            .position(|attack| attack == name)
+            .and_then(|i| u8::try_from(i).ok())
+            .map(AttackIndex)
+            .ok_or_else(|| ParamError::UnknownAttack(name.to_owned()))
+    }
+
+    /// 効果文を持つカードの文脈を入れる。`card_of` は正規化した名前からその名前のカードを、
+    /// `attacks` はそのカードのワザの名前を並び順に返す。
+    pub(crate) fn locate<'a>(
+        &mut self,
+        card_of: impl Fn(&str) -> Option<CardId>,
+        attacks: impl IntoIterator<Item = &'a str>,
+    ) {
+        let named = self
+            .values
+            .iter()
+            .filter_map(|value| match value {
+                Value::CardName(name) => Some(card_of(name)),
+                Value::Number(_) | Value::Type(_) | Value::Condition(_) => None,
+            })
+            .collect();
+        self.card = Context {
+            named,
+            attacks: attacks.into_iter().map(normalize).collect(),
+        };
     }
 
     /// 当てはまった値を、効果文の表記で文に現れた順に。
@@ -197,6 +257,11 @@ pub enum ParamError {
     },
     /// 値が大きすぎる。
     OutOfRange(u16),
+    /// `{card_name}` の名前のカードがデータベースに無いか、空白だけが違う別の名前のカードがあって
+    /// 決まらない。
+    UnknownName(String),
+    /// `{card_name}` の名前のワザが、効果文を持つポケモンに無い。
+    UnknownAttack(String),
 }
 
 impl fmt::Display for ParamError {
@@ -206,6 +271,8 @@ impl fmt::Display for ParamError {
                 write!(f, "型に {index} 番目の {kind} が無い")
             }
             ParamError::OutOfRange(n) => write!(f, "値 {n} が大きすぎる"),
+            ParamError::UnknownName(name) => write!(f, "「{name}」という名前のカードが決まらない"),
+            ParamError::UnknownAttack(name) => write!(f, "「{name}」という名前のワザが無い"),
         }
     }
 }
@@ -292,7 +359,10 @@ impl Template {
     /// 正規化した効果文 `text` が型に当てはまれば、変数の値。
     pub(crate) fn matches(&self, text: &str) -> Option<Params> {
         let mut values = Vec::new();
-        match_segments(&self.segments, text, &mut values).then_some(Params { values })
+        match_segments(&self.segments, text, &mut values).then(|| Params {
+            values,
+            card: Context::default(),
+        })
     }
 }
 
@@ -437,6 +507,40 @@ mod tests {
         assert!(
             t.matches("自分の山札から「A」と「B」を1枚選び、手札に加える。")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn card_name_is_located_as_card_or_attack() {
+        let t = template("自分の場に「{card_name}」がいて、「{card_name}」が使えない。");
+        let mut p = t
+            .matches("自分の場に「ソルロック」がいて、「メガブレイブ」が使えない。")
+            .unwrap();
+        // 読み込みの前は、名前をカードやワザに直せない。
+        assert_eq!(
+            p.card(0),
+            Err(ParamError::UnknownName("ソルロック".to_owned()))
+        );
+        p.locate(
+            |name| (name == "ソルロック").then_some(CardId(7)),
+            ["はどうづき", "メガ ブレイブ"],
+        );
+        assert_eq!(p.card(0), Ok(CardId(7)));
+        assert_eq!(
+            p.card(1),
+            Err(ParamError::UnknownName("メガブレイブ".to_owned()))
+        );
+        assert_eq!(p.attack(1), Ok(AttackIndex(1)));
+        assert_eq!(
+            p.attack(0),
+            Err(ParamError::UnknownAttack("ソルロック".to_owned()))
+        );
+        assert_eq!(
+            p.attack(2),
+            Err(ParamError::Missing {
+                kind: Placeholder::CardName,
+                index: 2
+            })
         );
     }
 
