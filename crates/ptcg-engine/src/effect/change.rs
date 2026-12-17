@@ -356,8 +356,31 @@ impl Walker<'_> {
         if let CardSource::Zone { player, .. } = from {
             self.owners.insert(store, self.scope.player(player));
         }
-        let available = self.available(from, filter);
+        // 見えない領域なら、合うカードがあるかを使う前に知ることはできない。空かどうかだけで決める。
+        let available = match from {
+            CardSource::Zone { player, zone } if self.hidden_from_owner(player, zone) => {
+                let zones = self.scope.state.zones(self.scope.player(player));
+                let empty = match zone {
+                    CardZone::Deck => zones.deck().is_empty(),
+                    CardZone::Hand => zones.hand().is_empty(),
+                    CardZone::Discard => zones.discard().is_empty(),
+                };
+                if empty { Some(0) } else { None }
+            }
+            CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Attached(_) => {
+                self.available(from, filter)
+            }
+        };
         self.fill(store, available, &Selection::AnyNumber);
+    }
+
+    /// `player` の `zone` が、効果を使うプレイヤーに見えない領域か。山札と相手の手札。
+    fn hidden_from_owner(&self, player: PlayerSpec, zone: CardZone) -> bool {
+        match zone {
+            CardZone::Deck => true,
+            CardZone::Hand => player == PlayerSpec::Opponent,
+            CardZone::Discard => false,
+        }
     }
 
     /// `from` の `filter` のカードの数。分からなければ `None`。
