@@ -955,6 +955,25 @@ impl CardFilter {
         CardFilter::AnyOf(vec![self, other])
     }
 
+    /// どのカードも満たす条件か（「好きなカード」）。組み合わせも、形から分かるものは数える。
+    /// 条件の無い選び方は、ほかのプレイヤーが確かめられるので指定の数を選ぶ（上級ガイド p.16）。
+    #[must_use]
+    pub fn is_any(&self) -> bool {
+        match self {
+            CardFilter::Any => true,
+            CardFilter::AllOf(filters) => filters.iter().all(CardFilter::is_any),
+            CardFilter::AnyOf(filters) => filters.iter().any(CardFilter::is_any),
+            CardFilter::Pokemon
+            | CardFilter::BasicPokemon
+            | CardFilter::PokemonOfType(_)
+            | CardFilter::PokemonWithTag(_)
+            | CardFilter::BasicEnergy
+            | CardFilter::BasicEnergyOf(_)
+            | CardFilter::Trainer(_)
+            | CardFilter::Not(_) => false,
+        }
+    }
+
     /// `self` のうち、`other` を満たさないもの（「（〇〇をのぞく）」）。
     #[must_use]
     pub fn except(self, other: CardFilter) -> CardFilter {

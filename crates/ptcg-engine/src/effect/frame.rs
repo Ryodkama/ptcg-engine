@@ -868,12 +868,11 @@ impl EffectFrame {
             state.reveal(card, chooser_id)?;
         }
         let available = self.scope(state).source_cards(from, &filter).len();
-        let strictness =
-            if filter != CardFilter::Any && self.hidden_from_others(state, from, chooser_id) {
-                Strictness::MayChooseFewer
-            } else {
-                Strictness::Exact
-            };
+        let strictness = if !filter.is_any() && self.hidden_from_others(state, from, chooser_id) {
+            Strictness::MayChooseFewer
+        } else {
+            Strictness::Exact
+        };
         let picks = self.picks(state, selection, available, strictness);
         self.ask(
             chooser,
