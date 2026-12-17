@@ -358,6 +358,7 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let field = field_pokemon(state);
     let entries = entries(state, phase, &field);
     let mut negation = Negation::resolve(&field, &entries);
+    let mut types = layer_two_types(&field, &entries, &negation);
     let mut acc: BTreeMap<CardIdx, Accumulated> = BTreeMap::new();
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
@@ -373,7 +374,8 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
             }
             continue;
         }
-        for recipient in recipients(entry, &field, |card| negation.ability_active(card)) {
+        let ability_active = |card| negation.ability_active(card);
+        for recipient in recipients(entry, &field, ability_active, &types) {
             // 「この特性の効果は重ならない」は、受けるポケモンごとに 1 つぶんだけ（p.58）。
             if let Some(key) = entry.once
                 && !applied_once.insert((key, recipient))
@@ -390,7 +392,8 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
         .iter()
         .map(|on_field| {
             let acc = acc.remove(&on_field.card).unwrap_or_default();
-            let derived = acc.finish(state, on_field, &negation);
+            let types = types.remove(&on_field.card).unwrap_or_default();
+            let derived = acc.finish(state, on_field, types, &negation);
             (on_field.card, derived)
         })
         .collect();
@@ -411,6 +414,36 @@ fn whose_matches(whose: Whose, owner: PlayerId, player: PlayerId) -> bool {
     }
 }
 
+/// 場のポケモンのタイプ。カードのタイプが先。
+type Types = BTreeMap<CardIdx, Vec<EnergyType>>;
+
+/// カードのタイプ。層 1 の判定に使う。
+fn printed_types(field: &[OnField<'_>]) -> Types {
+    field
+        .iter()
+        .filter_map(|pokemon| Some((pokemon.card, vec![pokemon.pokemon_type?])))
+        .collect()
+}
+
+/// 層 2 のタイプ。タイプを足す効果を受けるポケモンは、カードのタイプで決める。
+fn layer_two_types(field: &[OnField<'_>], entries: &[Entry], negation: &Negation) -> Types {
+    let printed = printed_types(field);
+    let mut types = printed.clone();
+    for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
+        let ContinuousEffect::AddType(added) = entry.effect else {
+            continue;
+        };
+        let ability_active = |card| negation.ability_active(card);
+        for card in recipients(entry, field, ability_active, &printed) {
+            let list = types.entry(card).or_default();
+            if !list.contains(&added) {
+                list.push(added);
+            }
+        }
+    }
+    types
+}
+
 /// 場のポケモン 1 匹。
 #[derive(Debug, Clone, Copy)]
 struct OnField<'a> {
@@ -418,6 +451,8 @@ struct OnField<'a> {
     card: CardIdx,
     id: CardId,
     zone: Zone,
+    /// カードのタイプ。ワザとダメージ計算の定義が無ければ `None`。
+    pokemon_type: Option<EnergyType>,
     has_ability: bool,
     energies: &'a [CardIdx],
     tools: &'a [CardIdx],
@@ -438,6 +473,10 @@ fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
                 card: pokemon.card(),
                 id: instance.id(),
                 zone,
+                pokemon_type: state
+                    .catalog()
+                    .pokemon(instance.id())
+                    .map(|stats| stats.pokemon_type),
                 has_ability: !state.catalog().abilities(instance.id()).is_empty(),
                 energies: pokemon.energies(),
                 tools: pokemon.tools(),
@@ -549,18 +588,20 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
     entries
 }
 
-/// `entry` を受けるポケモン。`ability_active` は「特性を持つポケモン」の判定に使う。
+/// `entry` を受けるポケモン。`ability_active` は「特性を持つポケモン」の、`types` は
+/// 「●ポケモン」の判定に使う。
 fn recipients(
     entry: &Entry,
     field: &[OnField<'_>],
     ability_active: impl Fn(CardIdx) -> bool,
+    types: &Types,
 ) -> Vec<CardIdx> {
     match entry.recipients {
         Recipients::This => entry.anchor.into_iter().collect(),
         Recipients::Players(_) => Vec::new(),
         Recipients::Field(filter) => field
             .iter()
-            .filter(|pokemon| matches(filter, entry, pokemon, &ability_active))
+            .filter(|pokemon| matches(filter, entry, pokemon, &ability_active, types))
             .map(|pokemon| pokemon.card)
             .collect(),
     }
@@ -571,6 +612,7 @@ fn matches(
     entry: &Entry,
     pokemon: &OnField<'_>,
     ability_active: &impl Fn(CardIdx) -> bool,
+    types: &Types,
 ) -> bool {
     let whose = whose_matches(filter.whose, entry.owner, pokemon.player);
     let position = match filter.position {
@@ -582,6 +624,11 @@ fn matches(
         && position
         && (!filter.with_ability || ability_active(pokemon.card))
         && !(filter.exclude_this && entry.anchor == Some(pokemon.card))
+        && filter.pokemon_type.is_none_or(|wanted| {
+            types
+                .get(&pokemon.card)
+                .is_some_and(|types| types.contains(&wanted))
+        })
 }
 
 /// 層 1：有効な特性とどうぐ（docs/design-effects.md 8.3）。
@@ -607,6 +654,7 @@ impl Negation {
     ///
     /// ガイドに記述なし：4 でなくなったどうぐが 2 でなくした特性は、なくなったまま。
     fn resolve(field: &[OnField<'_>], entries: &[Entry]) -> Self {
+        let printed_types = printed_types(field);
         let has_ability: BTreeSet<CardIdx> = field
             .iter()
             .filter(|pokemon| pokemon.has_ability)
@@ -619,7 +667,7 @@ impl Negation {
             entries
                 .iter()
                 .filter(|entry| entry.effect == effect && from(entry))
-                .flat_map(|entry| recipients(entry, field, ability_active))
+                .flat_map(|entry| recipients(entry, field, ability_active, &printed_types))
                 .collect::<BTreeSet<CardIdx>>()
         };
         let not_from_card =
@@ -645,7 +693,7 @@ impl Negation {
             .filter(|entry| entry.effect == ContinuousEffect::NegateAbilities && by_ability(entry))
             .flat_map(|entry| {
                 let from = entry.source.card();
-                recipients(entry, field, survived)
+                recipients(entry, field, survived, &printed_types)
                     .into_iter()
                     .map(move |to| (from, to))
             })
@@ -690,7 +738,6 @@ impl Negation {
 /// 層 2〜5 の効果を、受けるポケモンごとに合計したもの。
 #[derive(Debug, Default)]
 struct Accumulated {
-    added_types: Vec<EnergyType>,
     max_hp: i32,
     no_weakness: bool,
     no_resistance: bool,
@@ -722,13 +769,10 @@ impl Accumulated {
             source: entry.source,
         };
         match entry.effect {
-            // 層 1 は `Negation` で済ませた。
-            ContinuousEffect::NegateAbilities | ContinuousEffect::NegateTools => {}
-            ContinuousEffect::AddType(energy_type) => {
-                if !self.added_types.contains(&energy_type) {
-                    self.added_types.push(energy_type);
-                }
-            }
+            // 層 1 は `Negation` で、層 2 のタイプは `layer_two_types` で済ませた。
+            ContinuousEffect::NegateAbilities
+            | ContinuousEffect::NegateTools
+            | ContinuousEffect::AddType(_) => {}
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
             ContinuousEffect::NoResistance => self.no_resistance = true,
@@ -785,16 +829,11 @@ impl Accumulated {
         self,
         state: &GameState,
         pokemon: &OnField<'_>,
+        types: Vec<EnergyType>,
         negation: &Negation,
     ) -> PokemonDerived {
         let catalog = state.catalog();
         let stats = catalog.pokemon(pokemon.id);
-        let mut types: Vec<EnergyType> = stats.iter().map(|s| s.pokemon_type).collect();
-        for added in self.added_types {
-            if !types.contains(&added) {
-                types.push(added);
-            }
-        }
         // 「多くなる」「少なくなる」は合計し、「なくなる」は優先する（p.45〜47）。
         let max_hp = stats.map(|s| {
             let hp = i32::from(s.hp.0).saturating_add(self.max_hp);

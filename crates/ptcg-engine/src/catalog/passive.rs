@@ -80,6 +80,9 @@ pub struct FieldFilter {
     pub with_ability: bool,
     /// 出どころのポケモン自身を除くか。
     pub exclude_this: bool,
+    /// 「闘ポケモン」のように、このタイプのポケモンに限るか。タイプは、タイプを足す効果を
+    /// 反映したもの（層 2）で比べる。
+    pub pokemon_type: Option<EnergyType>,
 }
 
 impl FieldFilter {
@@ -91,6 +94,16 @@ impl FieldFilter {
             position,
             with_ability: false,
             exclude_this: false,
+            pokemon_type: None,
+        }
+    }
+
+    /// `pokemon_type` のポケモンに限る。
+    #[must_use]
+    pub fn of_type(self, pokemon_type: EnergyType) -> Self {
+        Self {
+            pokemon_type: Some(pokemon_type),
+            ..self
         }
     }
 }
@@ -300,14 +313,32 @@ pub enum DamageCondition {
     Always,
     /// 相手のポケモンとの間のワザだけ。自分のワザで自分のポケモンにダメージを与えるときは働かない（上級ガイド p.23）。
     OpponentsPokemon,
+    /// 相手のバトルポケモンへのワザだけ（「相手のバトルポケモンへのダメージは」）。ベンチへの
+    /// ダメージには働かない。与えるダメージの修正に使う。
+    OpponentsActive,
 }
 
 impl DamageCondition {
-    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。
+    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。受けるポケモンの位置は
+    /// 見ないので、[`DamageCondition::OpponentsActive`] は相手のポケモンなら働く。位置を見るときは
+    /// [`DamageCondition::holds_at`] を使う。
     pub(crate) fn holds(self, user: PlayerId, receiver: PlayerId) -> bool {
         match self {
             DamageCondition::Always => true,
-            DamageCondition::OpponentsPokemon => user != receiver,
+            DamageCondition::OpponentsPokemon | DamageCondition::OpponentsActive => {
+                user != receiver
+            }
+        }
+    }
+
+    /// `user` のワザを、`receiver` のポケモンが受けるときに働くか。`active` は、受けるポケモンが
+    /// バトル場にいるか。
+    pub(crate) fn holds_at(self, user: PlayerId, receiver: PlayerId, active: bool) -> bool {
+        match self {
+            DamageCondition::Always | DamageCondition::OpponentsPokemon => {
+                self.holds(user, receiver)
+            }
+            DamageCondition::OpponentsActive => user != receiver && active,
         }
     }
 }

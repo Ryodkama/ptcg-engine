@@ -6,8 +6,9 @@ use std::sync::Arc;
 use super::*;
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, Passive, Provides};
-use crate::damage::DamageCounters;
+use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, StepResult};
+use crate::effect::{Expr, PlayerSpec, Target};
 use crate::event::Event;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::Zone;
@@ -716,6 +717,70 @@ fn added_type_keeps_the_printed_type_first() {
     let game = duel(catalog, ABILITY_A);
     let d = derived(&game);
     assert_eq!(of(&d, game.active(YOU).card()).types(), [FIRE, WATER]);
+}
+
+#[test]
+fn type_filter_uses_added_types() {
+    // 上級ガイド p.45〜48（docs/design-effects.md 8.2）：「水ポケモン」の判定は、タイプを足す効果
+    // （層 2）を反映したタイプで行う。
+    let own_water = Recipients::Field(FieldFilter::new(Whose::Own, Position::Any).of_type(WATER));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([Passive::new(own_water, ContinuousEffect::RetreatCost(1))]),
+        )
+        .add_pokemon(
+            ABILITY_B,
+            with_ability([this(ContinuousEffect::AddType(WATER))]),
+        )
+    });
+    let game = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(ABILITY_A)
+                .bench(ABILITY_B)
+                .bench(WATER_MON),
+        )
+        .opponent(Side::new().active(WATER_MON))
+        .build();
+    let d = derived(&game);
+    let retreat = |card| of(&d, card).retreat_cost();
+    assert_eq!(retreat(game.active(YOU).card()), Some(RetreatCost(2)));
+    assert_eq!(retreat(game.bench(YOU, 0).card()), Some(RetreatCost(3)));
+    assert_eq!(retreat(game.bench(YOU, 1).card()), Some(RetreatCost(2)));
+    assert_eq!(retreat(game.active(OPPONENT).card()), Some(RetreatCost(1)));
+}
+
+#[test]
+fn damage_to_opponents_active_does_not_change_bench_damage() {
+    // 「相手のバトルポケモンへのダメージは「+30」される」は、ベンチへのダメージには働かない。
+    let bench = DamageSpec::new(Target::Bench(PlayerSpec::Opponent), Expr::Const(10));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60)
+                .attack(&[], 10)
+                .damage([DamageSpec::to_opponent_active(10), bench])
+                .ability([this(ContinuousEffect::DamageDealt {
+                    amount: 30,
+                    when: DamageCondition::OpponentsActive,
+                })]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .opponent(
+            Side::new()
+                .active(WATER_MON)
+                .bench(WATER_MON)
+                .deck([PLAIN])
+                .prizes([PLAIN]),
+        )
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(4));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(1));
 }
 
 #[test]
