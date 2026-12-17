@@ -17,7 +17,7 @@ use crate::zones::{FieldPokemon, Zone};
 use super::eval::{Scope, Vars};
 use super::tree::{
     CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
-    Selection, Target, Var,
+    PokemonFilter, Selection, Target, Var,
 };
 
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
@@ -172,6 +172,15 @@ impl Walker<'_> {
                 store,
                 ..
             } => {
+                // 選んだカードで決まる条件は、選ぶカードが分からないので候補を決めない。
+                if let PokemonFilter::SkipsStage1Into(card) = filter
+                    && self.filled.contains(card)
+                {
+                    self.fill(*store, None, selection);
+                    self.chosen.remove(store);
+                    self.owners.remove(store);
+                    return false;
+                }
                 let candidates: Vec<CardIdx> = self
                     .scope
                     .pokemon_group(*from, *filter)
@@ -275,6 +284,9 @@ impl Walker<'_> {
                             .pokemon(card)
                             .is_some_and(|values| values.immune_to(*condition))
                 })
+            }
+            Effect::Evolve { card, pokemon } => {
+                self.filled.contains(card) && self.filled.contains(pokemon)
             }
             // ワザの効果でなければ、ダメージを与えず、失敗もしない。
             Effect::Damage(_) | Effect::FailAttack => false,
@@ -456,7 +468,7 @@ impl Walker<'_> {
                         })
                     })
             }
-            Target::This | Target::Active(_) | Target::Bench(_) => {
+            Target::This | Target::Active(_) | Target::Bench(_) | Target::Field(_) => {
                 self.scope.targets(target).into_iter().any(pred)
             }
         }

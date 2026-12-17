@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::CardKind;
+use crate::card::CardInstance;
+use crate::catalog::{CardKind, PokemonTag, Stage};
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
+use crate::turn::evolution_timing_allows;
 use crate::zones::FieldPokemon;
 
 use super::tree::{
@@ -116,6 +118,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .collect(),
             Target::Bench(player) => state.zones(self.player(player)).bench().iter().collect(),
+            Target::Field(player) => state.zones(self.player(player)).field().collect(),
             Target::Chosen(var) => self
                 .vars
                 .pokemon(var)
@@ -143,6 +146,12 @@ impl<'a> Scope<'a> {
                 PokemonFilter::Any => true,
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
+                PokemonFilter::Tag(tag) => has_tag(self.state, pokemon.card(), tag),
+                PokemonFilter::SkipsStage1Into(var) => self
+                    .vars
+                    .cards(var)
+                    .first()
+                    .is_some_and(|&card| may_skip_stage1(self.state, card, pokemon)),
             })
             .collect()
     }
@@ -302,6 +311,45 @@ fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bool {
     name.is_some_and(|name| catalog.name_id(card) == Some(name))
 }
 
+/// 場のポケモンのいちばん上のカード `pokemon` が、タグ `tag` を持つか。
+fn has_tag(state: &GameState, pokemon: CardIdx, tag: PokemonTag) -> bool {
+    state
+        .card(pokemon)
+        .and_then(|instance| state.catalog().pokemon(instance.id()))
+        .is_some_and(|stats| stats.tags.contains(tag))
+}
+
+/// 2 進化 `card` を、場のたねポケモン `pokemon` へ、今 1 進化をとばして進化させてよいか。
+/// 進化の時期の制限（上級ガイド p.8）を守る。
+pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
+    let timing = state
+        .turn()
+        .is_some_and(|turn| evolution_timing_allows(turn, pokemon));
+    timing && can_skip_stage1(state, card, pokemon.card())
+}
+
+/// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
+/// 時期の制限は見ない。
+pub(crate) fn can_skip_stage1(state: &GameState, card: CardIdx, base: CardIdx) -> bool {
+    let catalog = state.catalog();
+    let id = |card| state.card(card).map(CardInstance::id);
+    match (id(card), id(base)) {
+        (Some(evolution), Some(base)) => {
+            catalog.kind(evolution).is_some_and(|kind| {
+                matches!(
+                    kind,
+                    CardKind::Pokemon {
+                        stage: Stage::Stage2,
+                        ..
+                    }
+                )
+            }) && catalog.is_basic_pokemon(base)
+                && catalog.can_evolve_skipping_stage1(evolution, base)
+        }
+        (None, _) | (_, None) => false,
+    }
+}
+
 /// `card` が場のポケモンか、それに付いているか重なっているカードか。
 fn on_field(state: &GameState, card: CardIdx) -> bool {
     PlayerId::ALL.into_iter().any(|player| {
@@ -338,5 +386,11 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: CardFilte
                 false
             }
         },
+        CardFilter::SkipsStage1 => state.card(card).is_some_and(|instance| {
+            state
+                .zones(instance.owner())
+                .field()
+                .any(|pokemon| may_skip_stage1(state, card, pokemon))
+        }),
     }
 }

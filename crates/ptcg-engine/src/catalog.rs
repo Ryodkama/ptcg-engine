@@ -49,6 +49,13 @@ pub trait CardCatalog: Send + Sync {
     /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
 
+    /// 手札の 2 進化 `evolution` を、場のたねポケモン `base` に重ねて、1 進化をとばして進化
+    /// できるか。`evolution` の進化元の名前の 1 進化ポケモンのどれかが、`base` の名前から進化する
+    /// ときに `true`。進化の時期の制限は見ない。既定では、どれもできない。
+    fn can_evolve_skipping_stage1(&self, _evolution: CardId, _base: CardId) -> bool {
+        false
+    }
+
     /// `id` のポケモンの `attack` 番目のワザの、効果文を反映した定義（docs/design-effects.md 2.2）。
     /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
     /// ダメージの表記だけで決まる。
@@ -321,6 +328,11 @@ impl Catalog {
     /// `evolution` を `base` に重ねて進化できるか。
     pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_from(evolution, base)
+    }
+
+    /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。
+    pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
+        self.0.can_evolve_skipping_stage1(evolution, base)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。
