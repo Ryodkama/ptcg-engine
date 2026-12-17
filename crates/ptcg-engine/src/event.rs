@@ -362,13 +362,13 @@ struct Entry {
 /// 状態の中の、まだ取り出していない出来事。
 ///
 /// 状態の外へ出すための出力で、状態の一部ではない。状態を複製しても複製せず（空になる）、
-/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定だけを複製する。
+/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定と、前に見た組だけを複製する。
 #[derive(Debug, Default)]
 pub(crate) struct EventQueue {
     recording: EventRecording,
     entries: Vec<Entry>,
-    /// 前に見たときに、互いの特性をなくしあっていた組。出来事と同じく複製も保存もしないので、
-    /// 複製した状態と復元した状態では、続いている組をもう 1 度出す。
+    /// 前に見たときに、互いの特性をなくしあっていた組。複製では引き継ぎ、`apply_many` の中の
+    /// 複製でも同じ組を出し直さない。保存はしないので、復元した状態では続いている組をもう 1 度出す。
     mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
 
@@ -377,7 +377,7 @@ impl Clone for EventQueue {
         Self {
             recording: self.recording,
             entries: Vec::new(),
-            mutual_negation: Vec::new(),
+            mutual_negation: self.mutual_negation.clone(),
         }
     }
 }
