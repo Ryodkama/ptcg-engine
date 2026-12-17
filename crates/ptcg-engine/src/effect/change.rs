@@ -206,11 +206,11 @@ impl Walker<'_> {
                 count,
                 store,
             } => {
-                self.chosen.remove(store);
-                self.owners.remove(store);
-                // 取り除けないなら、取り除いた数は 0 と分かる。
+                // 取り除けないなら、取り除いた数は 0 と分かる。対象を決めてから結果を入れる。
                 let removes = self.count(count) != Some(0)
                     && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0);
+                self.chosen.remove(store);
+                self.owners.remove(store);
                 self.filled.insert(*store);
                 if removes {
                     self.emptied.remove(store);
@@ -261,6 +261,8 @@ impl Walker<'_> {
         let filled = std::mem::take(&mut self.filled);
         let chosen = std::mem::take(&mut self.chosen);
         let owners = std::mem::take(&mut self.owners);
+        let emptied = std::mem::take(&mut self.emptied);
+        let mut merged_emptied: Option<BTreeSet<Var>> = None;
         let mut merged_owners: Option<BTreeMap<Var, PlayerId>> = None;
         let mut merged_filled = BTreeSet::new();
         let mut merged_chosen: Option<BTreeMap<Var, Vec<CardIdx>>> = None;
@@ -268,10 +270,16 @@ impl Walker<'_> {
             self.filled.clone_from(&filled);
             self.chosen.clone_from(&chosen);
             self.owners.clone_from(&owners);
+            self.emptied.clone_from(&emptied);
             if path.is_some_and(|effect| self.walk(effect)) {
                 return true;
             }
             merged_filled.extend(self.filled.iter().copied());
+            // どの道でも空と分かる変数だけを、空とする。
+            merged_emptied = Some(match merged_emptied {
+                None => self.emptied.clone(),
+                Some(merged) => merged.intersection(&self.emptied).copied().collect(),
+            });
             // 道によって候補が違う変数は、候補を持たない（どのポケモンでもありうる）とする。
             merged_owners = Some(match merged_owners {
                 None => self.owners.clone(),
@@ -291,6 +299,7 @@ impl Walker<'_> {
         self.filled = merged_filled;
         self.chosen = merged_chosen.unwrap_or_default();
         self.owners = merged_owners.unwrap_or_default();
+        self.emptied = merged_emptied.unwrap_or_default();
         false
     }
 

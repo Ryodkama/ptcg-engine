@@ -80,6 +80,12 @@ const MOVE_COUNTERS_ITEM: CardId = CardId(39);
 /// 3 回くり返す：V1 の数だけ引き、V0 の数だけコインを投げて V1 に入れ、コインを 1 回投げて V0 に入れる。
 /// 引けるのは 3 回目だけ。
 const LATE_DRAW_ITEM: CardId = CardId(15);
+/// 自分のポケモンを 1 匹選び、そのダメカンを 1 個、相手のバトルポケモンにのせ替える。選んだ
+/// ポケモンと取り除いた数を同じ変数に入れる。
+const CHOSEN_MOVE_ITEM: CardId = CardId(16);
+/// コインを 1 回投げるか、バトルポケモンのダメカンを 1 個取り除くかを選び、どちらも V0 に入れ、
+/// V0 の数だけ山札を引く。
+const EITHER_DRAW_ITEM: CardId = CardId(17);
 /// マヒにならない特性を持つ。
 const UNPARALYZABLE: CardId = CardId(14);
 const STADIUM: CardId = CardId(31);
@@ -195,6 +201,50 @@ fn catalog() -> Arc<dyn CardCatalog> {
                     },
                 ])),
             }),
+        )
+        .add_item(
+            CHOSEN_MOVE_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::RemoveDamageCounters {
+                    target: Target::Chosen(V0),
+                    count: Expr::Const(1),
+                    store: V0,
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::Count(V0),
+                },
+            ])),
+        )
+        .add_item(
+            EITHER_DRAW_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: vec![
+                        Effect::FlipCoins {
+                            flips: crate::effect::Flips::Times(Expr::Const(1)),
+                            store: V0,
+                        },
+                        Effect::RemoveDamageCounters {
+                            target: Target::Active(PlayerSpec::You),
+                            count: Expr::Const(1),
+                            store: V0,
+                        },
+                    ],
+                },
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: Expr::Count(V0),
+                },
+            ])),
         )
         .add_item(
             PARALYZE_ITEM,
@@ -918,6 +968,12 @@ fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
             .hand([MOVE_COUNTERS_ITEM]),
     );
     assert!(play_offered(&mut game, MOVE_COUNTERS_ITEM));
+    // 対象を決めてから、取り除いた数を同じ変数に入れる。
+    let mut game = self::game(Side::new().active(MON).hand([CHOSEN_MOVE_ITEM]));
+    assert!(!play_offered(&mut game, CHOSEN_MOVE_ITEM));
+    // 取り除けない道があっても、ほかの道で引けるなら使える。
+    let mut game = self::game(Side::new().active(MON).hand([EITHER_DRAW_ITEM]));
+    assert!(play_offered(&mut game, EITHER_DRAW_ITEM));
 
     let mut game = self::game(Side::new().active(MON).hand([PARALYZE_ITEM]));
     assert!(play_offered(&mut game, PARALYZE_ITEM));
