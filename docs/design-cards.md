@@ -239,14 +239,20 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 | `Effect::DiscardDeckTop { player, count, store }` | 「山札を上から{n}枚トラッシュし」。トラッシュしたカードを変数に入れ、あとの文が数える | #128 |
 | `Effect::discard_energy(target, selection, store)` | 「〇〇についているエネルギーを{n}個選び、トラッシュする」 | #128 |
 | `effects(…)`（ワザの部品） | 段階 5 の効果を、ダメージの部品と `.and` でつなぐ | #128 |
+| `p.card(i)`（型の値） | 「自分のベンチに『{card_name}』がいないなら」。「」の名前を持つカード ID（ID の最も小さいもの）。読み込みのとき（`CardDb::new`）に名前を引き、無い名前と、空白だけが違う別の名前があって決まらない名前は、読み込みのエラーにする（進化元の名前と同じ扱い） | #126 |
+| `p.attack(i)`（型の値） | 「このポケモンは『{card_name}』が使えない」。「」の名前を、効果文を持つポケモン自身のワザの名前として読み、その並び順。無ければ読み込みのエラー | #126 |
+| `PokemonFilter::SameName(CardId)` | 「『{card_name}』がいる」。名前で場のポケモンを絞る。名前の ID（`NameId`）はデータベースごとに違って保存しないので、効果の木にはカード ID で持ち、比べるときに名前の ID に直す | #126 |
+| `Expr::PokemonMatching { from, filter }`、`Cond::has_pokemon(from, filter)` | 「〜がいる」「〜がいない」 | #126 |
+| `Effect::attach_freely(選んだカード, つける先の候補, 1 枚, つける先)`、`CardSource::Chosen(Var)` | 「〜を{n}枚まで選び、ベンチポケモンに好きなようにつける」。選んだカードを 1 枚ずつ、選んだポケモンにつける。`CardSource::Chosen` は、変数のカードのうちまだ場に出ていないもの | #126 |
+| `without_weakness()`（ワザの部品） | 「このワザのダメージは弱点・抵抗力を計算しない」。相手のバトルポケモンへのダメージを `WeaknessRule::Never` にする。ダメージの表記が無いワザに使うとエラー | #126 |
 | `Effect::ApplyContinuousToPlayer { player, effect, duration }` | 「次の相手の番、相手は手札からグッズを出して使えない。」。期間つきの継続効果をプレイヤーにかける。ポケモンではなくプレイヤーが受けるので、ポケモンを守る効果では防げず、入れ替えやきぜつでも消えない（上級ガイド p.37） | #125 |
 | `Effect::CollectPokemon { target, store }` | 「このポケモンと、ついているすべてのカードを、手札にもどす。」。対象のポケモンを選ばずに変数に入れ、`MoveCards` に渡す | #125 |
 | `Effect::distribute_damage_counters(from, count, store)` | 「ダメカン{n}個を、相手のベンチポケモンに好きなようにのせる。」。1 個ずつ、のせる先を選ぶ | #125 |
-| `Effect::move_damage_counters(from, to, up_to, vars)` | 「〜1匹にのっているダメカンを{n}個まで選び、〜1匹にのせ替える。」。数は 1 から {n} までを `ChooseOne` で選ぶ | #125 |
+| `Effect::move_damage_counters(from, to, up_to, vars)` | 「〜1匹にのっているダメカンを{n}個まで選び、〜1匹にのせ替える。」。数は 1 から、{n} とのっている数の小さいほうまでを `ChooseOne` で選ぶ | #125 |
 | `Effect::put_looked_on_bottom(looked, store)` | 「残りのカードは、山札の下にもどす。」。見たカードのうち山札に残るものを、順を選んで山札の下に置く | #125 |
 | `Expr::EnergiesOf(target, type)` | 「このポケモンに{type}エネルギーがついているなら」。そのタイプとして働くエネルギーの個数 | #125 |
 | `CardFilter::Trainer(kind)` | 「山札からサポートを1枚選び」 | #125 |
-| `Declared::new(when, effect).when(cond)`、`Cond::UsedAbilityNamed(player, 文字列)` | 「この番、名前に『おくのて』とつく特性を使っていたなら、この特性は使えない。」。宣言して使う特性にも使える条件を持たせる。宣言して使う特性を使ったことも、起動の特性と同じく記録する | #125 |
+| `Declared::new(when, effect).when(cond)`、`Cond::UsedAbilityNamed(player, 文字列)` | 「この番、名前に『おくのて』とつく特性を使っていたなら、この特性は使えない。」。宣言して使う特性にも使える条件を持たせる。宣言して使う特性を使ったことも、起動の特性と同じく記録し、使っても何も変わらないと分かっているときは出さない | #125 |
 | `activated(limit, usage)`、`declared(…)`（特性の部品） | 起動の特性と、宣言して使う特性だけを持つ特性 | #125 |
 
 - 「相手に見せ」は、見せる元がトラッシュなら誰にも見えているので、命令にしません。
@@ -255,6 +261,12 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 - 「前の相手の番に、自分のポケモンがきぜつしていたなら」は、M2 で作った `Cond::KnockedOutLastTurn` で書けました（#125）。
 - 「残りのカードは、山札の下にもどす」は、残りが 1 枚でも順を選ぶ判断を出します。1 つしか選べない判断も出すほかの命令と同じ扱いです（#125）。
 - 「エネルギーを{n}個」は、今は 1 枚を 1 個と数えます。1 枚で複数個ぶんのエネルギー（上級ガイド p.24、30、G75）を個数で数えて選ぶ形は、まだありません（#133）。
+- 「次の自分の番、このポケモンは『{card_name}』が使えない。」は、`Effect::ApplyContinuous` で `ContinuousEffect::CannotUseAttack(p.attack(0)?)` をかけます（#126）。
+- 「〜がいないなら、このワザは失敗」は、`before_damage(Effect::when(条件, Effect::FailAttack))` で書けます（上級ガイド p.39）。
+- 「好きなようにつける」で、つける先のベンチポケモンがいなければ、何も選びません（メガルカリオex「はどうづき」）。
+- 「別の『ルナサイクル』を使った番は使えない」は `AbilityLimit::OncePerTurnByName` で、同じ文の「1回使える」もそれに含まれます。2 つ目の「」は特性自身の名前で、型では `{card_name}` に当てはめるだけで使いません。
+- 宣言して使う特性（「手札から出して進化させたとき、1回使える」）と、`UseCost::DiscardFromHand` によるコストは、M2 の部品で書けました。
+- ルナトーン「しんげつ」（SV3。スタジアムの効果を受けない）は、継続効果に新しい種類が要り、対象のデッキのカードでもないので書いていません。
 
 ## 5. 読み込みのときの検証
 

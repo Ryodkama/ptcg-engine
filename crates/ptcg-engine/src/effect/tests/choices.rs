@@ -440,3 +440,74 @@ fn the_opponent_choosing_from_looked_cards_sees_them() {
     let top = card_in(&game, YOU, Zone::Deck, OTHER);
     assert!(game.state().card(top).unwrap().is_known_by(OPPONENT));
 }
+
+/// 「好きなようにつける」：選んだエネルギーを 1 枚ずつ、選んだポケモンにつける。
+#[test]
+fn chosen_energy_is_attached_one_by_one_as_chosen() {
+    let mut game = resolving(
+        Side::new()
+            .active(MON)
+            .bench(OTHER)
+            .discard([FIRE_ENERGY, FIRE_ENERGY]),
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::Any,
+                selection: Selection::Exactly(Expr::Const(2)),
+                store: V0,
+            },
+            Effect::attach_freely(V0, PokemonGroup::Field(PlayerSpec::You), V1, Var(2)),
+        ]),
+    );
+    for _ in 0..2 {
+        let Some(&Choice::Card(card)) = effect_decision(&mut game).choices().first() else {
+            panic!("カードを選ぶ判断ではない");
+        };
+        game.choose(card);
+    }
+    let (active, benched) = (game.active(YOU).card(), game.bench(YOU, 0).card());
+    for to in [active, benched] {
+        assert_eq!(prompt(&mut game), EffectPrompt::Cards);
+        let Some(&Choice::Card(energy)) = effect_decision(&mut game).choices().first() else {
+            panic!("カードを選ぶ判断ではない");
+        };
+        game.choose(energy);
+        assert_eq!(prompt(&mut game), EffectPrompt::Pokemon);
+        game.choose(to);
+    }
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 1);
+    assert_eq!(game.bench(YOU, 0).energies().len(), 1);
+}
+
+/// 選んだカードから選び直すとき、山札のカードは選ぶ側に見せ、条件つきなら 0 枚でもよい
+/// （上級ガイド p.16、68〜69）。
+#[test]
+fn choosing_again_from_chosen_deck_cards_shows_them_to_the_chooser() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FIRE_ENERGY]),
+        Effect::seq([
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(2),
+                store: V0,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::Opponent,
+                from: CardSource::Chosen(V0),
+                filter: CardFilter::BasicEnergy,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V1,
+            },
+        ]),
+    );
+    let decision = effect_decision(&mut game);
+    assert_eq!(decision.player(), OPPONENT);
+    assert_eq!(decision.picks().min(), 0);
+    let energy = card_in(&game, YOU, Zone::Deck, FIRE_ENERGY);
+    assert!(game.state().card(energy).unwrap().is_known_by(OPPONENT));
+}

@@ -881,11 +881,12 @@ impl EffectFrame {
             state.reveal(card, chooser_id)?;
         }
         let available = self.scope(state).source_cards(from, filter).len();
-        let strictness = if filter != CardFilter::Any && self.hidden_from_others(from, chooser_id) {
-            Strictness::MayChooseFewer
-        } else {
-            Strictness::Exact
-        };
+        let strictness =
+            if filter != CardFilter::Any && self.hidden_from_others(state, from, chooser_id) {
+                Strictness::MayChooseFewer
+            } else {
+                Strictness::Exact
+            };
         let picks = self.picks(state, selection, available, strictness);
         self.ask(
             chooser,
@@ -914,7 +915,9 @@ impl EffectFrame {
                     CardZone::Hand | CardZone::Discard => Vec::new(),
                 }
             }
-            CardSource::Looked(_) => self.scope(state).source_cards(from, CardFilter::Any),
+            CardSource::Looked(_) | CardSource::Chosen(_) => {
+                self.scope(state).source_cards(from, CardFilter::Any)
+            }
             CardSource::Attached(_) => Vec::new(),
         };
         cards
@@ -929,7 +932,7 @@ impl EffectFrame {
 
     /// `from` が、選ぶ側のほかには見えない領域か。山札（見たカードを含む）と、選ぶ側の手札
     /// （上級ガイド p.16、68〜69）。
-    fn hidden_from_others(&self, from: CardSource, chooser: PlayerId) -> bool {
+    fn hidden_from_others(&self, state: &GameState, from: CardSource, chooser: PlayerId) -> bool {
         match from {
             CardSource::Zone { player, zone } => {
                 let player = self.player(player);
@@ -941,6 +944,14 @@ impl EffectFrame {
             }
             CardSource::Looked(_) => true,
             CardSource::Attached(_) => false,
+            // 選んだカードのどれかが山札か選ぶ側の手札にあれば、ほかのプレイヤーには見えない。
+            CardSource::Chosen(var) => self.vars.cards(var).iter().any(|&card| {
+                state.card(card).is_some_and(|instance| {
+                    let zones = state.zones(instance.owner());
+                    zones.deck().contains(&card)
+                        || (instance.owner() == chooser && zones.hand().contains(&card))
+                })
+            }),
         }
     }
 
@@ -1041,7 +1052,9 @@ enum Strictness {
 /// （docs/design-decisions.md 5 章）。付いているエネルギーは場のポケモンのものなので、まとめない。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
     match from {
-        CardSource::Zone { .. } | CardSource::Looked(_) => state.distinct_cards(cards, |_| true),
+        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
+            state.distinct_cards(cards, |_| true)
+        }
         CardSource::Attached(_) => cards.to_vec(),
     }
 }

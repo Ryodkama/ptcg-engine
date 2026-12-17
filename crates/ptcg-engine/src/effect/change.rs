@@ -384,7 +384,7 @@ impl Walker<'_> {
                     CardZone::Discard => false,
                 }
             }
-            CardSource::Looked(_) | CardSource::Attached(_) => false,
+            CardSource::Looked(_) | CardSource::Attached(_) | CardSource::Chosen(_) => false,
         };
         // 見えないカードから選ぶなら、選ぶ前に見るので知識が変わる。
         if hidden_cards {
@@ -413,9 +413,10 @@ impl Walker<'_> {
                 };
                 if empty { Some(0) } else { None }
             }
-            CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Attached(_) => {
-                self.available(from, filter)
-            }
+            CardSource::Zone { .. }
+            | CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Chosen(_) => self.available(from, filter),
         };
         self.fill(store, available, &Selection::AnyNumber);
     }
@@ -432,7 +433,12 @@ impl Walker<'_> {
     /// `from` の `filter` のカードの数。分からなければ `None`。
     fn available(&self, from: CardSource, filter: CardFilter) -> Option<usize> {
         match from {
-            CardSource::Attached(Target::Chosen(var)) if self.filled.contains(&var) => None,
+            CardSource::Attached(Target::Chosen(var)) | CardSource::Chosen(var)
+                if self.filled.contains(&var) =>
+            {
+                None
+            }
+            CardSource::Chosen(_) => Some(0),
             // 使っているトレーナーズは下で除くので、コストで変わるときだけ分からないとする。
             CardSource::Zone { player, zone } if self.paying && self.shifts(player, zone) => None,
             CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Attached(_) => {
@@ -529,7 +535,10 @@ fn expr_uses_vars(expr: &Expr) -> bool {
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _) => matches!(target, Target::Chosen(_)),
-        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) => false,
+        Expr::Const(_)
+        | Expr::CardsIn { .. }
+        | Expr::BenchRoom(_)
+        | Expr::PokemonMatching { .. } => false,
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
         }
@@ -549,6 +558,7 @@ fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Expr::Count(_)
         | Expr::CountOf(..)
         | Expr::PokemonCount(_)
+        | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)
