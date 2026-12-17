@@ -604,7 +604,7 @@ fn trainer_text(kind: TrainerKind, text: &CardText) -> Result<(String, bool), Ca
         .chain(text.texts.iter().map(|s| (s, false)));
     for (sentence, in_rules) in sentences {
         let trimmed = sentence.trim();
-        if own_rules.contains(&trimmed) {
+        if trimmed.is_empty() || own_rules.contains(&trimmed) {
             continue;
         }
         if trimmed == ACE_SPEC_RULE {
@@ -1978,9 +1978,15 @@ mod tests {
         f.add_trainer(40, "ボール", &["ace"], json!({"texts": ["効果文。"]}));
         assert_eq!(only_error(&f, 40), CardErrorKind::MissingTrainerKind);
 
-        let mut f = Fixture::new();
-        f.add_trainer(40, "ボール", &["tr"], json!({"texts": [ITEM_RULE]}));
-        assert_eq!(only_error(&f, 40), CardErrorKind::MissingTrainerText);
+        for texts in [
+            json!([ITEM_RULE]),
+            json!(["", ITEM_RULE]),
+            json!([" \n", ITEM_RULE]),
+        ] {
+            let mut f = Fixture::new();
+            f.add_trainer(40, "ボール", &["tr"], json!({"texts": texts}));
+            assert_eq!(only_error(&f, 40), CardErrorKind::MissingTrainerText);
+        }
 
         let mut f = Fixture::new();
         f.add_trainer(
