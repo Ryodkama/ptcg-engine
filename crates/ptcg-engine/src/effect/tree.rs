@@ -963,14 +963,31 @@ impl CardFilter {
             CardFilter::Any => true,
             CardFilter::AllOf(filters) => filters.iter().all(CardFilter::is_any),
             CardFilter::AnyOf(filters) => filters.iter().any(CardFilter::is_any),
+            CardFilter::Not(filter) => filter.is_none(),
             CardFilter::Pokemon
             | CardFilter::BasicPokemon
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
-            | CardFilter::Trainer(_)
-            | CardFilter::Not(_) => false,
+            | CardFilter::Trainer(_) => false,
+        }
+    }
+
+    /// どのカードも満たさないと形から分かる条件か。
+    fn is_none(&self) -> bool {
+        match self {
+            CardFilter::AllOf(filters) => filters.iter().any(CardFilter::is_none),
+            CardFilter::AnyOf(filters) => filters.iter().all(CardFilter::is_none),
+            CardFilter::Not(filter) => filter.is_any(),
+            CardFilter::Any
+            | CardFilter::Pokemon
+            | CardFilter::BasicPokemon
+            | CardFilter::PokemonOfType(_)
+            | CardFilter::PokemonWithTag(_)
+            | CardFilter::BasicEnergy
+            | CardFilter::BasicEnergyOf(_)
+            | CardFilter::Trainer(_) => false,
         }
     }
 

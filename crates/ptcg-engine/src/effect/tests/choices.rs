@@ -89,6 +89,7 @@ fn searching_the_deck_for_a_kind_may_find_nothing_but_any_card_must_be_taken() {
         CardFilter::Any,
         CardFilter::Any.or(CardFilter::Pokemon),
         CardFilter::AllOf(Vec::new()),
+        CardFilter::Any.except(CardFilter::AnyOf(Vec::new())),
     ] {
         let mut game = resolving(Side::new().active(MON).deck(deck), search(any));
         let decision = effect_decision(&mut game);
