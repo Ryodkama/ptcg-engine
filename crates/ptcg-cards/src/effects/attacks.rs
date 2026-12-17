@@ -2,7 +2,8 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, ContinuousEffect, DamageCondition, Destination, Duration,
-    Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
+    Effect, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Selection, Target,
+    Var,
 };
 
 use crate::registry::{
@@ -119,6 +120,15 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
             duration: Duration::OpponentsNextTurn,
         }
     },
+    // 「このワザを受けたポケモン」は、ワザのダメージを与えた相手のバトルポケモン。
+    attack! {
+        "次の相手の番、このワザを受けたポケモンは、にげられない。"
+        => Effect::ApplyContinuous {
+            target: Target::Active(PlayerSpec::Opponent),
+            effect: ContinuousEffect::Cannot(PokemonAction::Retreat),
+            duration: Duration::OpponentsNextTurn,
+        }
+    },
 ];
 
 fn flip_coins(count: Expr) -> Effect {
@@ -147,7 +157,7 @@ mod tests {
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
-        CardId, CoinFace::Heads, CoinFace::Tails, DamageCounters, DamageMark, DecisionKind,
+        CardId, Choice, CoinFace::Heads, CoinFace::Tails, DamageCounters, DamageMark, DecisionKind,
         EnergyType, Event, PokemonTag, PokemonTags, Weakness, WeaknessModifier, Zone,
     };
 
@@ -437,5 +447,35 @@ mod tests {
         game.use_attack(0);
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         assert_eq!(game.damage_counters(YOU), DamageCounters(7));
+    }
+
+    #[effect_test("次の相手の番、このワザを受けたポケモンは、にげられない。")]
+    fn the_attacked_pokemon_cannot_retreat_during_the_next_opponent_turn() {
+        let text = "次の相手の番、このワザを受けたポケモンは、にげられない。";
+        let mut user = basic(USER.0, "つかうポケモン", 100);
+        user.attacks.push(attack(Some((10, None)), text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            energy(FILL.0),
+        ]);
+        let side = |s: Side| s.deck([FILL; 3]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(USER)))
+            .opponent(side(
+                Side::new()
+                    .active(pokemon(TARGET).energies([FILL; 2]))
+                    .bench(TARGET),
+            ))
+            .build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+        assert!(!game.offers(Choice::Retreat));
+        // その次の相手の番には、にげられる。
+        game.end_turn();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        game.end_turn();
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert!(game.offers(Choice::Retreat));
     }
 }
