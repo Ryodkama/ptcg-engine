@@ -5,13 +5,13 @@
 //! ルールが使う定義の型（弱点、抵抗力など）は `ptcg-engine` にあり、ここではそれを使う。
 
 use ptcg_engine::{
-    Attack, CardId, Damage, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage,
-    TrainerKind, Weakness,
+    Attack, CardId, Damage, EnergyType, Hp, PokemonTags, PrizeCount, Resistance, RetreatCost,
+    Stage, TrainerKind, Weakness,
 };
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +121,9 @@ pub struct Pokemon {
     pub evolves_from: Option<String>,
     /// きぜつしたときに相手がとるサイドの枚数。
     pub prizes: PrizeCount,
+    /// ポケモンex、テラスタルなどのタグ。
+    #[serde(default)]
+    pub tags: PokemonTags,
 }
 
 /// ポケモンのワザ。

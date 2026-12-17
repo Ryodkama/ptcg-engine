@@ -106,6 +106,9 @@ pub(crate) struct CardText {
     /// 特別なルール（「ポケモンexがきぜつしたとき、相手はサイドを2枚とる。」など）。
     #[serde(default)]
     pub(crate) rules: Vec<String>,
+    /// 最初の見出しより前の注記（テラスタルの「ベンチにいるかぎり…」）。
+    #[serde(default)]
+    pub(crate) notes: Vec<String>,
 }
 
 /// 弱点・抵抗力：`{"type": タイプのコード, "value": "×2" など}`。

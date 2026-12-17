@@ -15,8 +15,8 @@ use crate::input::{
 };
 use ptcg_cards::{
     BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
-    PokemonAttack, PrizeCount, Regulation, Resistance, RetreatCost, Stage, Weakness,
-    WeaknessModifier,
+    PokemonAttack, PokemonTag, PokemonTags, PrizeCount, Regulation, Resistance, RetreatCost, Stage,
+    Weakness, WeaknessModifier,
 };
 
 /// 読める `evolutions.json` の版。
@@ -163,6 +163,8 @@ pub(crate) enum CardErrorKind {
     ConflictingPrizeRules(Vec<u8>),
     /// 特別なルールが無く、名前からはメガシンカ ex か、名前が「メガ」で始まるポケモン ex か決まらない
     AmbiguousPrizeCount,
+    /// テラスタル以外の、分からない注記
+    UnknownNote(String),
 }
 
 impl fmt::Display for CardErrorKind {
@@ -215,6 +217,7 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::AmbiguousPrizeCount => {
                 f.write_str("特別なルールが無く、名前からサイドの枚数が決まらない")
             }
+            CardErrorKind::UnknownNote(note) => write!(f, "分からない注記 {note:?}"),
         }
     }
 }
@@ -452,6 +455,7 @@ impl Sources<'_> {
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
         let name = clean_name(raw_name)?;
         let prizes = prize_count(&name, &text.rules)?;
+        let tags = pokemon_tags(&name, &text.rules, &text.notes)?;
         let pokemon = Pokemon {
             id,
             name,
@@ -467,6 +471,7 @@ impl Sources<'_> {
             attacks: parse_attacks(&detail, &text.attacks)?,
             evolves_from: self.evolves_from(&key, stage)?,
             prizes,
+            tags,
         };
         Ok(Outcome::Card(CardData::Pokemon(pokemon)))
     }
@@ -773,6 +778,50 @@ fn prize_count(name: &str, rules: &[String]) -> Result<PrizeCount, CardErrorKind
     Ok(PrizeCount(2))
 }
 
+/// テラスタルのポケモンの注記。公式データでは、ほぼ注記にあり、特別なルールにある印刷もある。
+const TERASTAL_NOTE: &str = "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。";
+
+/// タグ。特別なルールと注記から決める。
+///
+/// - ポケモンex、メガシンカex：特別なルールの「ポケモンexが」「メガシンカexが」きぜつしたときの文。
+///   名前ではなく文で決めるのは、メガヤンマex のように「メガ」で始まってもメガシンカex でない
+///   カードがあるため。メガシンカex はポケモンex でもある（上級ガイドに記述なし。C++ 版と同じ）。
+/// - ルールを持つポケモン：カードに「●●（の）ルール」と書かれたもの（上級ガイド p.49〜50）。
+///   公式データでは特別なルールの節にあたる。テラスタルの注記はルールではない。
+/// - テラスタル：[`TERASTAL_NOTE`] を持つ。
+///
+/// 特別なルールが欠けた ex は、[`prize_count`] と同じく名前でポケモンex にする。
+/// テラスタル以外の注記は、効果を読み落とさないようにエラーにする。
+fn pokemon_tags(
+    name: &str,
+    rules: &[String],
+    notes: &[String],
+) -> Result<PokemonTags, CardErrorKind> {
+    if let Some(note) = notes.iter().find(|note| *note != TERASTAL_NOTE) {
+        return Err(CardErrorKind::UnknownNote(note.clone()));
+    }
+    let terastal = notes.iter().chain(rules).any(|text| text == TERASTAL_NOTE);
+    let rules: Vec<&String> = rules.iter().filter(|r| *r != TERASTAL_NOTE).collect();
+    let mega = rules
+        .iter()
+        .any(|r| r.starts_with("メガシンカexがきぜつしたとき"));
+    let ex = mega
+        || rules
+            .iter()
+            .any(|r| r.starts_with("ポケモンexがきぜつしたとき"))
+        || (rules.is_empty() && name.ends_with("ex"));
+    let rule_box = ex || !rules.is_empty();
+    let tags = [
+        (ex, PokemonTag::Ex),
+        (mega, PokemonTag::MegaEx),
+        (terastal, PokemonTag::Terastal),
+        (rule_box, PokemonTag::RuleBox),
+    ];
+    // ex ならルールを持ち、メガシンカex なら ex なので、組は必ず正しい
+    PokemonTags::new(tags.into_iter().filter(|(has, _)| *has).map(|(_, tag)| tag))
+        .map_err(|e| CardErrorKind::InvalidText(e.to_string()))
+}
+
 /// 「〜がきぜつしたとき、相手（プレイヤー）はサイドをN枚とる（とります）。」の N。
 /// サイドの枚数の文でなければ `None`。
 fn prize_rule(rule: &str) -> Result<Option<u8>, CardErrorKind> {
@@ -930,6 +979,7 @@ mod tests {
                 }],
                 evolves_from: None,
                 prizes: PrizeCount(1),
+                tags: PokemonTags::default(),
             }
         );
     }
@@ -966,7 +1016,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 4, "cards": [
+            json!({"v": 5, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -974,7 +1024,7 @@ mod tests {
                     "resistance": null, "retreat": 1, "abilities": [],
                     "attacks": [{"name": "ひのこ", "cost": ["fire"],
                                  "damage": {"base": 30, "mark": null}, "text": ""}],
-                    "evolves_from": null, "prizes": 1,
+                    "evolves_from": null, "prizes": 1, "tags": [],
                 },
                 {
                     "kind": "pokemon", "id": 2, "name": "リザード", "expansion": "M1L",
@@ -986,7 +1036,7 @@ mod tests {
                     "attacks": [{"name": "かえん", "cost": ["fire", "colorless"],
                                  "damage": {"base": 50, "mark": "plus"},
                                  "text": "コインを1回投げオモテなら、20ダメージ追加。"}],
-                    "evolves_from": "ヒトカゲ", "prizes": 1,
+                    "evolves_from": "ヒトカゲ", "prizes": 1, "tags": [],
                 },
             ]})
         );
@@ -1615,6 +1665,85 @@ mod tests {
             prize_count("メガリザードンXex", &both),
             Err(CardErrorKind::ConflictingPrizeRules(vec![2, 3]))
         );
+    }
+
+    fn tags(name: &str, rules: &[&str], notes: &[&str]) -> Result<Vec<PokemonTag>, CardErrorKind> {
+        let owned = |texts: &[&str]| texts.iter().map(|&t| t.to_owned()).collect::<Vec<_>>();
+        pokemon_tags(name, &owned(rules), &owned(notes)).map(|t| t.iter().collect())
+    }
+
+    #[test]
+    fn tags_come_from_the_special_rules_and_notes() {
+        use PokemonTag::{Ex, MegaEx, RuleBox, Terastal};
+        let ex = "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。";
+        let mega = "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。";
+        assert_eq!(tags("ヒトカゲ", &[], &[]), Ok(vec![]));
+        assert_eq!(tags("リザードンex", &[ex], &[]), Ok(vec![Ex, RuleBox]));
+        // メガシンカex はポケモンex でもある
+        assert_eq!(
+            tags("メガルカリオex", &[mega], &[]),
+            Ok(vec![Ex, MegaEx, RuleBox])
+        );
+        // 「メガ」で始まってもメガシンカex でないカード
+        assert_eq!(tags("メガヤンマex", &[ex], &[]), Ok(vec![Ex, RuleBox]));
+        assert_eq!(tags("メガニウム", &[], &[]), Ok(vec![]));
+        // テラスタルは注記から。特別なルールの節に入った印刷もある。
+        assert_eq!(
+            tags("ドラパルトex", &[ex], &[TERASTAL_NOTE]),
+            Ok(vec![Ex, Terastal, RuleBox])
+        );
+        assert_eq!(
+            tags("ストリンダーex", &[TERASTAL_NOTE, ex], &[]),
+            Ok(vec![Ex, Terastal, RuleBox])
+        );
+        // ex 以外のルールを持つポケモン（上級ガイド p.49：サイドの枚数の記載が無いルールもある）
+        assert_eq!(
+            tags(
+                "かがやくゲッコウガ",
+                &["かがやくポケモンは、デッキに1枚しか入れられない。"],
+                &[]
+            ),
+            Ok(vec![RuleBox])
+        );
+        assert_eq!(
+            tags(
+                "ピカチュウV",
+                &["ポケモンVがきぜつしたとき、相手はサイドを2枚とる。"],
+                &[]
+            ),
+            Ok(vec![RuleBox])
+        );
+        // 特別なルールが欠けた ex は、名前でポケモンex にする
+        assert_eq!(tags("Nのゾロアークex", &[], &[]), Ok(vec![Ex, RuleBox]));
+        assert_eq!(
+            tags("ヒトカゲ", &[], &["このポケモンは、にげられない。"]),
+            Err(CardErrorKind::UnknownNote(
+                "このポケモンは、にげられない。".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn generated_pokemon_has_tags() {
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["rules"] =
+            json!(["メガシンカexがきぜつしたとき、相手はサイドを3枚とる。"]);
+        f.texts["cards"]["2"]["notes"] = json!([TERASTAL_NOTE]);
+        let report = f.report();
+        assert!(pokemon(&report, 1).tags.is_empty());
+        let expected = [
+            PokemonTag::Ex,
+            PokemonTag::MegaEx,
+            PokemonTag::Terastal,
+            PokemonTag::RuleBox,
+        ];
+        assert_eq!(
+            pokemon(&report, 2).tags.iter().collect::<Vec<_>>(),
+            expected
+        );
+
+        f.texts["cards"]["2"]["notes"] = json!(["ふしぎな注記"]);
+        assert!(matches!(f.error_of_card2(), CardErrorKind::UnknownNote(_)));
     }
 
     #[test]
