@@ -60,4 +60,6 @@ pub use setup::{NewGameError, SetupReport};
 pub use state::{GameState, InvariantViolation, ZoneError};
 pub use trigger::TriggerTiming;
 pub use turn::{OncePerTurn, TurnInfo};
-pub use zones::{DEFAULT_BENCH_CAPACITY, FieldPokemon, Location, MAX_BENCH, PlayerZones, Zone};
+pub use zones::{
+    DEFAULT_BENCH_CAPACITY, DeckEnd, FieldPokemon, Location, MAX_BENCH, PlayerZones, Zone,
+};

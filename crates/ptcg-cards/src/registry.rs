@@ -49,21 +49,21 @@ impl fmt::Display for TextKind {
 /// トレーナーズの効果文から作った定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrainerText {
-    /// グッズとサポート：使うときの定義。
-    Use(UseEffect),
+    /// グッズとサポート：使うときの定義。大きいので箱に入れる。
+    Use(Box<UseEffect>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
 }
 
 impl From<UseEffect> for TrainerText {
     fn from(usage: UseEffect) -> Self {
-        TrainerText::Use(usage)
+        TrainerText::Use(Box::new(usage))
     }
 }
 
 impl From<Effect> for TrainerText {
     fn from(effect: Effect) -> Self {
-        TrainerText::Use(UseEffect::new(effect))
+        TrainerText::Use(Box::new(UseEffect::new(effect)))
     }
 }
 

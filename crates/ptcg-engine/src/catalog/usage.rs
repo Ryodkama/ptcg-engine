@@ -45,7 +45,7 @@ impl UseEffect {
 }
 
 /// 使うためにすること。効果の前に行い、すべて払えないなら使えない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UseCost {
     /// 使う人の手札から、`filter` のカードを `count` 枚選んでトラッシュする。
     /// 使っているトレーナーズ自身は数えない。
@@ -55,6 +55,17 @@ pub enum UseCost {
         /// 枚数。
         count: u8,
     },
+}
+
+impl UseCost {
+    /// 「このカードは、自分の手札を{n}枚トラッシュしなければ使えない」。どのカードでもよい。
+    #[must_use]
+    pub fn discard_from_hand(count: u8) -> Self {
+        UseCost::DiscardFromHand {
+            filter: CardFilter::Any,
+            count,
+        }
+    }
 }
 
 /// 起動の特性。自分の番に、番の中の行動として使う。
