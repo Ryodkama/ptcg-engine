@@ -225,6 +225,9 @@ impl<'a> Scope<'a> {
             &Expr::BenchRoom(player) => {
                 u32::from(self.state.zones(self.player(player)).bench_room())
             }
+            &Expr::PrizesRemaining(player) => {
+                len(self.state.zones(self.player(player)).prizes().len())
+            }
             &Expr::DamageCounters(target) => total(
                 self.targets(target)
                     .iter()
