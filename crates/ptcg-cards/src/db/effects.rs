@@ -912,9 +912,17 @@ mod tests {
         // 未対応の特性も、並び順を保つため名前だけを持つ
         assert_eq!(db.abilities(CardId(4)).len(), 1);
 
-        assert_eq!(db.check_deck(&[CardId(1), CardId(6), CardId(1)]), Ok(()));
+        let deck = |cards: &[(u32, usize)]| {
+            let mut deck: Vec<CardId> = cards
+                .iter()
+                .flat_map(|&(id, n)| std::iter::repeat_n(CardId(id), n))
+                .collect();
+            deck.resize(60, CardId(6));
+            deck
+        };
+        assert_eq!(db.check_deck(&deck(&[(1, 4)])), Ok(()));
         assert_eq!(
-            db.check_deck(&[CardId(6), CardId(5), CardId(99), CardId(1), CardId(5)]),
+            db.check_deck(&deck(&[(5, 1), (99, 1), (1, 4), (5, 1)])),
             Err(DeckError(vec![
                 DeckProblem::Unsupported {
                     id: CardId(5),
