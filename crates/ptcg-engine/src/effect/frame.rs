@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
+use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
@@ -18,6 +19,7 @@ use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
+use crate::turn::TurnInfo;
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::custom::{CustomCtx, CustomStage, CustomStep};
@@ -301,15 +303,18 @@ impl EffectFrame {
     }
 
     /// 盤面と食い違っていないか。出どころのカードがアリーナにあり、持ち主が効果を使ったプレイヤー。
-    /// 場のスタジアムの効果は、持ち主でないプレイヤーも使う。
+    /// 場のスタジアムの効果は、持ち主でなくても手番のプレイヤーが使う。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         let card = self.origin.card();
         let stadium = PlayerId::ALL
             .into_iter()
             .any(|player| state.zones(player).stadium() == Some(card));
-        state
-            .card(card)
-            .is_some_and(|instance| stadium || instance.owner() == self.owner)
+        let user = if stadium {
+            state.turn().map(TurnInfo::player)
+        } else {
+            state.card(card).map(CardInstance::owner)
+        };
+        state.card(card).is_some() && user == Some(self.owner)
     }
 
     /// 待っている選択の判断。

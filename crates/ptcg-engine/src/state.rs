@@ -1601,6 +1601,12 @@ impl GameState {
         if stadiums > 1 {
             violations.push(InvariantViolation::TwoStadiums);
         }
+        // 効果を使ったスタジアムは、そのあと場を離れていてもよい。
+        if let Some(card) = self.turn().and_then(TurnInfo::stadium_effect_used)
+            && !self.has_kind(card, |kind| kind.trainer() == Some(TrainerKind::Stadium))
+        {
+            violations.push(InvariantViolation::NotStadium(card));
+        }
         self.check_pokemon_ids(&mut violations);
         for (i, &count) in counts.iter().enumerate() {
             // CardIdx で指せない添字のカードは、上で TooManyCards として報告した。
@@ -2005,7 +2011,7 @@ pub enum InvariantViolation {
         /// 付いている場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
-    /// スタジアムの置き場に、スタジアムでないカードがある。
+    /// スタジアムの置き場か、この番に効果を使ったスタジアムの記録に、スタジアムでないカードがある。
     NotStadium(CardIdx),
     /// 場にスタジアムが 2 枚以上ある。
     TwoStadiums,

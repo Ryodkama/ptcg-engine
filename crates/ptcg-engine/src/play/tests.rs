@@ -1152,3 +1152,16 @@ fn stadium_effect_is_used_by_the_turn_player_once_per_stadium_name() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert!(game.offers(Choice::UseStadium));
 }
+
+#[test]
+fn recorded_stadium_effect_must_be_a_stadium() {
+    let mut game = stadium_effect_game();
+    let active = game.active(YOU).card();
+    game.state_mut().mark_stadium_effect_used(active).unwrap();
+    assert!(
+        game.state()
+            .check_invariants()
+            .unwrap_err()
+            .contains(&crate::state::InvariantViolation::NotStadium(active))
+    );
+}
