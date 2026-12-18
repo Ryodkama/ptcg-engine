@@ -131,7 +131,7 @@ pub enum Event {
         /// つけた先のポケモン。
         pokemon: PokemonRef,
     },
-    /// 起動の特性を使った。
+    /// 起動の特性か、宣言して使う特性（「〜したとき、1 回使える」）を使った。
     AbilityUsed {
         /// 特性を持つポケモン。
         pokemon: PokemonRef,
