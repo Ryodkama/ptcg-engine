@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Phase;
 use crate::attachment;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -100,7 +101,10 @@ fn begin(
         if let Some(pokemon) = state.pokemon_ref(card) {
             state.emit(Event::KnockedOut { pokemon, location });
         }
-        state.history_mut().record_knock_out(Some(turn), owner);
+        // ポケモンチェックはどちらの番にも含まないので、「前の番にきぜつしていた」に数えない（#142）。
+        if turn.phase() == Phase::Turn {
+            state.history_mut().record_knock_out(Some(turn), owner);
+        }
         // ワザを使うのは番のプレイヤー。
         let attacker = damaged.contains(&pokemon).then_some(turn.player());
         state.push_trigger_event(TriggerEvent::KnockedOut {

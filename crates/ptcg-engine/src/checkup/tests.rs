@@ -386,3 +386,29 @@ fn effects_resolved_in_the_checkup_see_the_checkup_phase() {
     assert_eq!(game.active(YOU).energies().len(), 1);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 }
+
+/// 番の終わりの効果でのきぜつは、その番に数える。ポケモンチェックでのきぜつは、ポケモンチェックが
+/// 番に含まれないので数えない（上級ガイド p.51、62〜63、#142）。
+#[test]
+fn only_knock_outs_before_the_checkup_count_for_the_turn() {
+    let knocked_out_last_turn = |end_of_turn: bool| {
+        let you = if end_of_turn { END_OF_TURN } else { MON };
+        let frail = pokemon(FRAIL).counters(1).condition(Poisoned);
+        let mut game = scenario(
+            Side::new().active(you),
+            Side::new().active(frail).bench(MON),
+        )
+        .build();
+        game.end_turn();
+        game.take_prize(0);
+        let benched = game.bench(OPPONENT, 0).card();
+        game.choose(benched);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let state = game.state();
+        state
+            .history()
+            .knocked_out_last_turn(state.turn(), OPPONENT)
+    };
+    assert!(knocked_out_last_turn(true));
+    assert!(!knocked_out_last_turn(false));
+}
