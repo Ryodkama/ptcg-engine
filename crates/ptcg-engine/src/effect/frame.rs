@@ -311,7 +311,7 @@ impl EffectFrame {
                 ..
             } => {
                 let remaining: Vec<CardIdx> = scope
-                    .source_cards(*from, filter)
+                    .source_cards_after(*from, filter, picked)
                     .into_iter()
                     .filter(|card| !picked.contains(card))
                     .collect();

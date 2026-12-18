@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, PokemonTag, Stage};
+use crate::catalog::{CardKind, EnergyType, PokemonTag, Stage};
 use crate::derived::compute_derived;
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
@@ -166,6 +166,17 @@ impl<'a> Scope<'a> {
 
     /// 選ぶ元のカードのうち、`filter` を満たすもの。同じカードもまとめない。
     pub(crate) fn source_cards(&self, from: CardSource, filter: &CardFilter) -> Vec<CardIdx> {
+        self.source_cards_after(from, filter, &[])
+    }
+
+    /// [`Scope::source_cards`] と同じだが、同じ選択で `picked` を選んだあとに選べるもの。
+    /// `picked` 自身も、条件を満たせば含む。
+    pub(crate) fn source_cards_after(
+        &self,
+        from: CardSource,
+        filter: &CardFilter,
+        picked: &[CardIdx],
+    ) -> Vec<CardIdx> {
         let state = self.state;
         let cards: Vec<CardIdx> = match from {
             CardSource::Zone { player, zone } => {
@@ -199,7 +210,7 @@ impl<'a> Scope<'a> {
         };
         cards
             .into_iter()
-            .filter(|&card| matches_filter(state, card, filter))
+            .filter(|&card| matches_after(state, card, filter, picked))
             .collect()
     }
 
@@ -404,8 +415,18 @@ fn in_deck(state: &GameState, card: CardIdx) -> bool {
         .is_some_and(|instance| state.zones(instance.owner()).deck().contains(&card))
 }
 
-/// `card` が `filter` を満たすか。
+/// `card` が `filter` を満たすか。選んでいる途中でないときに使う。
 pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilter) -> bool {
+    matches_after(state, card, filter, &[])
+}
+
+/// `card` が、同じ選択で `picked` を選んだあとに `filter` を満たすか。
+fn matches_after(
+    state: &GameState,
+    card: CardIdx,
+    filter: &CardFilter,
+    picked: &[CardIdx],
+) -> bool {
     let Some(id) = state.card(card).map(|instance| instance.id()) else {
         return false;
     };
@@ -430,19 +451,44 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilt
                 false
             }
         },
+        CardFilter::PokemonOfStage(wanted) => {
+            matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
+        }
+        CardFilter::HpAtMost(most) => catalog
+            .pokemon(id)
+            .is_some_and(|stats| stats.hp.0 <= most.0),
         CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
+        CardFilter::AnyTrainer => kind.trainer().is_some(),
+        CardFilter::DifferentTypeFromPicked => card_type(state, id).is_none_or(|wanted| {
+            picked.iter().all(|&other| {
+                state
+                    .card(other)
+                    .and_then(|other| card_type(state, other.id()))
+                    != Some(wanted)
+            })
+        }),
         CardFilter::AllOf(filters) => filters
             .iter()
-            .all(|filter| matches_filter(state, card, filter)),
+            .all(|filter| matches_after(state, card, filter, picked)),
         CardFilter::AnyOf(filters) => filters
             .iter()
-            .any(|filter| matches_filter(state, card, filter)),
-        CardFilter::Not(filter) => !matches_filter(state, card, filter),
+            .any(|filter| matches_after(state, card, filter, picked)),
+        CardFilter::Not(filter) => !matches_after(state, card, filter, picked),
         CardFilter::SkipsStage1 => state.card(card).is_some_and(|instance| {
             state
                 .zones(instance.owner())
                 .field()
                 .any(|pokemon| may_skip_stage1(state, card, pokemon))
         }),
+    }
+}
+
+/// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。
+fn card_type(state: &GameState, id: CardId) -> Option<EnergyType> {
+    let catalog = state.catalog();
+    match catalog.kind(id)? {
+        CardKind::Pokemon { .. } => catalog.pokemon(id).map(|stats| stats.pokemon_type),
+        CardKind::BasicEnergy { energy_type } => Some(energy_type),
+        CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => None,
     }
 }
