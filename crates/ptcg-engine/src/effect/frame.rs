@@ -510,6 +510,17 @@ impl EffectFrame {
                 let player = self.player(player);
                 state.shuffle_deck(player);
             }
+            Effect::ShuffleHandIntoDeck { player } => {
+                let player = self.player(player);
+                let hand = Location::new(player, Zone::Hand);
+                for card in state.zones(player).hand().to_vec() {
+                    state.move_to_deck(card, hand, DeckEnd::Top)?;
+                }
+                state.shuffle_deck(player);
+                if !state.zones(player).deck().is_empty() {
+                    self.mark_performed();
+                }
+            }
             Effect::Clear(var) => self.vars.clear(var),
             Effect::CollectPokemon { target, store } => {
                 let pokemon = self
