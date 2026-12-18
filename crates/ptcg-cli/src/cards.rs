@@ -13,6 +13,8 @@ use ptcg_cards::{
 };
 use ptcg_engine::{AbilityIndex, CardCatalog, CardId};
 
+use crate::deck::DeckFile;
+
 /// `cards` の下のコマンド。
 #[derive(Subcommand)]
 pub(crate) enum CardsCommand {
@@ -101,7 +103,8 @@ fn write(command: &CardsCommand) -> Result<()> {
     Ok(())
 }
 
-fn load(path: &Path) -> Result<CardDb> {
+/// carddata が書いた基本データを読む。
+pub(crate) fn load(path: &Path) -> Result<CardDb> {
     let json =
         std::fs::read_to_string(path).with_context(|| format!("{} を読めない", path.display()))?;
     CardDb::from_json(&json).with_context(|| format!("{} を読めない", path.display()))
@@ -134,9 +137,7 @@ impl Scope {
         }
         let deck = match &args.deck {
             Some(path) => {
-                let text = std::fs::read_to_string(path)
-                    .with_context(|| format!("{} を読めない", path.display()))?;
-                let ids = parse_deck(&text).with_context(|| format!("{}", path.display()))?;
+                let ids: BTreeSet<CardId> = DeckFile::read(path)?.cards.into_iter().collect();
                 let unknown: Vec<String> = ids
                     .iter()
                     .filter(|id| db.get(**id).is_none())
@@ -193,36 +194,6 @@ impl PoolPattern {
             None => expansion == self.0,
         }
     }
-}
-
-/// デッキのファイルのカード ID。枚数は範囲に関わらないので確かめるだけにする。
-fn parse_deck(text: &str) -> Result<BTreeSet<CardId>> {
-    let mut ids = BTreeSet::new();
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    for (number, line) in text.lines().enumerate() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let [count, id] = fields.as_slice() else {
-            bail!("{} 行目が `<枚数> <カード ID>` の形でない", number + 1);
-        };
-        let count: u32 = count
-            .parse()
-            .with_context(|| format!("{} 行目の枚数が読めない", number + 1))?;
-        if count == 0 {
-            bail!("{} 行目の枚数が 0", number + 1);
-        }
-        let id: u32 = id
-            .parse()
-            .with_context(|| format!("{} 行目のカード ID が読めない", number + 1))?;
-        ids.insert(CardId(id));
-    }
-    if ids.is_empty() {
-        bail!("デッキにカードが無い");
-    }
-    Ok(ids)
 }
 
 fn write_coverage(
@@ -607,19 +578,6 @@ fn damage_text(damage: Damage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn deck_file_lists_counts_and_ids() {
-        let ids = parse_deck("\u{feff}# コメント\n4 10\n\n  2   20  # 名前\n4 10\n").unwrap();
-        assert_eq!(
-            ids.into_iter().collect::<Vec<_>>(),
-            [CardId(10), CardId(20)]
-        );
-        assert!(parse_deck("10\n").is_err());
-        assert!(parse_deck("0 10\n").is_err());
-        assert!(parse_deck("4 ピカチュウ\n").is_err());
-        assert!(parse_deck("# 空\n").is_err());
-    }
 
     #[test]
     fn pool_matches_exactly_or_by_prefix_ignoring_case() {
