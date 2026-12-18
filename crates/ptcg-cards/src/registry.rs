@@ -52,9 +52,11 @@ impl fmt::Display for TextKind {
 /// トレーナーズの効果文から作った定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrainerText {
-    /// グッズとサポート：使うときの定義。スタジアム：おたがいのプレイヤーが自分の番ごとに 1 回
-    /// 使える効果（「自分の番ごとに1回、〜してよい」）。大きいので箱に入れる。
+    /// グッズとサポート：使うときの定義。大きいので箱に入れる。
     Use(Box<UseEffect>),
+    /// スタジアム：おたがいのプレイヤーが自分の番ごとに 1 回使える効果（「自分の番ごとに1回、
+    /// 〜してよい」）。手札から使う効果と取り違えないよう、[`stadium_use`] で作る。
+    StadiumUse(Box<UseEffect>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
     /// ポケモンのどうぐ：付いているかぎり、出来事に合わせて働く効果（「自分の番の終わりに」）。
@@ -83,6 +85,12 @@ impl From<Trigger> for TrainerText {
     fn from(trigger: Trigger) -> Self {
         TrainerText::Triggers(vec![trigger])
     }
+}
+
+/// スタジアムの「おたがいのプレイヤーは、自分の番ごとに1回、〜してよい」。
+#[must_use]
+pub(crate) fn stadium_use(usage: UseEffect) -> TrainerText {
+    TrainerText::StadiumUse(Box::new(usage))
 }
 
 /// 場にあるかぎり働く効果だけを持つ特性。名前はカードのものを読み込みのときに入れる。

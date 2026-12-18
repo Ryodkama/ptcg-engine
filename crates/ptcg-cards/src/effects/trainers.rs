@@ -7,7 +7,7 @@ use ptcg_engine::{
     Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
-use crate::registry::{Entry, TrainerText, trainer};
+use crate::registry::{Entry, TrainerText, stadium_use, trainer};
 
 /// コインの結果を入れる変数。
 const COINS: Var = Var(1);
@@ -332,7 +332,7 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
     // なみのりビーチ。使うプレイヤーから見て「自分」と読む。
     trainer! {
         "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の水ポケモンを、ベンチの水ポケモンと入れ替えてよい。"
-        => UseEffect::new(Effect::seq([
+        => stadium_use(UseEffect::new(Effect::seq([
             Effect::ChoosePokemon {
                 chooser: PlayerSpec::You,
                 from: PokemonGroup::Bench(PlayerSpec::You),
@@ -349,7 +349,7 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
         .when(Cond::has_pokemon(
             PokemonGroup::Active(PlayerSpec::You),
             PokemonFilter::OfType(EnergyType::Water),
-        ))
+        )))
     },
 ];
 

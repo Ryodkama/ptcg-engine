@@ -87,18 +87,23 @@ fn allowed_on_first_turn(state: &GameState, card: CardIdx) -> bool {
 
 /// 場に、`card` と同じ名前のスタジアムがあるか（上級ガイド p.10）。
 fn same_name_in_play(state: &GameState, card: CardIdx) -> bool {
+    PlayerId::ALL
+        .into_iter()
+        .filter_map(|player| state.zones(player).stadium())
+        .any(|stadium| same_name(state, stadium, card))
+}
+
+/// `a` と `b` が同じ名前のカードか。名前が分からなければ同じとみなす。
+fn same_name(state: &GameState, a: CardIdx, b: CardIdx) -> bool {
     let name = |card: CardIdx| {
         state
             .card(card)
             .and_then(|instance| state.catalog().name_id(instance.id()))
     };
-    let Some(own) = name(card) else {
-        return true;
-    };
-    PlayerId::ALL
-        .into_iter()
-        .filter_map(|player| state.zones(player).stadium())
-        .any(|stadium| name(stadium) == Some(own))
+    match (name(a), name(b)) {
+        (Some(a), Some(b)) => a == b,
+        (None, _) | (_, None) => true,
+    }
 }
 
 /// どうぐかエネルギー `card` を、カードの定義の上で `pokemon` につけられるか。
@@ -173,12 +178,16 @@ fn stadium_effect(state: &GameState) -> Option<(CardIdx, &crate::catalog::UseEff
 }
 
 /// 手番のプレイヤーが、場のスタジアムの効果を使えるか。どちらが出したスタジアムでも、
-/// おたがいのプレイヤーが自分の番に 1 回使える。
+/// おたがいのプレイヤーが自分の番に 1 回使える。回数は効果文ごとなので、この番に使ったのが
+/// 別の名前のスタジアムなら使える。
 pub(crate) fn stadium_choice(state: &GameState, turn: TurnInfo) -> Option<Choice> {
-    if turn.has_used(OncePerTurn::UseStadium) {
+    let (card, usage) = stadium_effect(state)?;
+    if turn
+        .stadium_effect_used()
+        .is_some_and(|used| same_name(state, used, card))
+    {
         return None;
     }
-    let (_, usage) = stadium_effect(state)?;
     let user = User {
         player: turn.player(),
         pokemon: None,
@@ -192,7 +201,7 @@ pub(crate) fn use_stadium(state: &mut GameState, player: PlayerId) -> Result<(),
     let (card, usage) = stadium_effect(state)
         .map(|(card, usage)| (card, usage.clone()))
         .ok_or(InternalError::UnexpectedChoice(Choice::UseStadium))?;
-    state.mark_used(OncePerTurn::UseStadium)?;
+    state.mark_stadium_effect_used(card)?;
     state.emit(Event::StadiumUsed { player });
     start(state, &usage, Origin::Trainer(card), player, None)
 }

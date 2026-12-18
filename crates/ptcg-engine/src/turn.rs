@@ -20,7 +20,7 @@ use crate::decision::{
     Picks,
 };
 use crate::event::Event;
-use crate::ids::PlayerId;
+use crate::ids::{CardIdx, PlayerId};
 use crate::knockout;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
@@ -50,8 +50,9 @@ struct UsedThisTurn {
     supporter: bool,
     #[serde(default)]
     stadium: bool,
+    /// 「自分の番ごとに1回」の効果を使ったスタジアム。同じ名前のスタジアムの効果は、この番はもう使えない。
     #[serde(default)]
-    stadium_effect: bool,
+    stadium_effect: Option<CardIdx>,
 }
 
 /// 1 つの番に 1 回だけできる行動（上級ガイド p.7〜11）。
@@ -65,8 +66,6 @@ pub enum OncePerTurn {
     PlaySupporter,
     /// 手札からスタジアムを出す。
     PlayStadium,
-    /// 場のスタジアムの「自分の番ごとに1回」の効果を使う。
-    UseStadium,
 }
 
 impl TurnInfo {
@@ -130,7 +129,6 @@ impl TurnInfo {
             OncePerTurn::Retreat => self.used.retreat,
             OncePerTurn::PlaySupporter => self.used.supporter,
             OncePerTurn::PlayStadium => self.used.stadium,
-            OncePerTurn::UseStadium => self.used.stadium_effect,
         }
     }
 
@@ -141,9 +139,13 @@ impl TurnInfo {
             OncePerTurn::Retreat => &mut self.used.retreat,
             OncePerTurn::PlaySupporter => &mut self.used.supporter,
             OncePerTurn::PlayStadium => &mut self.used.stadium,
-            OncePerTurn::UseStadium => &mut self.used.stadium_effect,
         };
         *flag = true;
+    }
+
+    /// この番に「自分の番ごとに1回」の効果を使ったスタジアム。
+    pub(crate) fn stadium_effect_used(self) -> Option<CardIdx> {
+        self.used.stadium_effect
     }
 
     /// 次の番。この番にしたことは引き継がない。番の数があふれるなら `None`。
@@ -366,6 +368,14 @@ impl GameState {
             player: turn.player(),
         });
         self.push_frame(Frame::Turn(TurnFrame::Draw));
+    }
+
+    /// 今の番に、スタジアム `card` の「自分の番ごとに1回」の効果を使ったことを記録する。
+    pub(crate) fn mark_stadium_effect_used(&mut self, card: CardIdx) -> Result<(), InternalError> {
+        let mut turn = self.turn().ok_or(InternalError::NotInTurn)?;
+        turn.used.stadium_effect = Some(card);
+        self.set_turn(turn);
+        Ok(())
     }
 
     /// 今の番に `action` を使ったことを記録する。
