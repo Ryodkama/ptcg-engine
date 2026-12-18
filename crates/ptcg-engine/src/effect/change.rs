@@ -221,6 +221,10 @@ impl Walker<'_> {
                 discards
             }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
+            // 山札が 1 枚以上になれば行えたとするので、手札か山札があれば変わる。
+            Effect::ShuffleHandIntoDeck { player } => {
+                !self.deck(*player).is_empty() || self.hand_left(*player)
+            }
             Effect::Clear(var) => {
                 self.filled.remove(var);
                 self.emptied.remove(var);
@@ -467,6 +471,16 @@ impl Walker<'_> {
         }
     }
 
+    /// 効果を行うときに、`player` の手札が残っているかもしれないか。使っているトレーナーズは除く。
+    /// コストで減るときは分からないので、残るとする。
+    fn hand_left(&self, player: PlayerSpec) -> bool {
+        if self.paying && self.shifts(player, CardZone::Hand) {
+            return true;
+        }
+        let hand = self.scope.state.zones(self.scope.player(player)).hand();
+        hand.iter().any(|&card| Some(card) != self.playing)
+    }
+
     fn deck(&self, player: PlayerSpec) -> &[CardIdx] {
         self.scope.state.zones(self.scope.player(player)).deck()
     }
@@ -513,7 +527,9 @@ fn expr_uses_vars(expr: &Expr) -> bool {
             PokemonFilter::Other(_) => true,
             PokemonFilter::Any | PokemonFilter::Damaged | PokemonFilter::SameName(_) => false,
         },
-        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) => false,
+        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
+            false
+        }
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
         }
@@ -535,6 +551,7 @@ fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
+        | Expr::PrizesRemaining(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_) => false,
     }

@@ -1,7 +1,7 @@
 //! 手札のトレーナーズを使う：グッズ、サポート、スタジアム、ポケモンのどうぐ（上級ガイド p.10〜11）。
 
 use crate::applied::Origin;
-use crate::catalog::{CardKind, TrainerKind};
+use crate::catalog::{CardKind, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::ids::{CardIdx, PlayerId};
@@ -31,9 +31,10 @@ pub(crate) fn hand_choices(
     }
     let playable = match kind {
         TrainerKind::Item => effect_usable(state, player, card),
-        // サポートは番に 1 枚で、先攻の最初の番は使えない（上級ガイド p.10）。
+        // サポートは番に 1 枚で、先攻の最初の番は、使えると書かれたカードのほかは使えない
+        // （上級ガイド p.10）。
         TrainerKind::Supporter => {
-            !turn.is_first_players_first_turn()
+            (!turn.is_first_players_first_turn() || allowed_on_first_turn(state, card))
                 && !turn.has_used(OncePerTurn::PlaySupporter)
                 && effect_usable(state, player, card)
         }
@@ -73,6 +74,14 @@ fn effect_usable(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
         playing: Some(card),
     };
     usable(state, usage, user)
+}
+
+/// `card` に「先攻プレイヤーの最初の番でも使える」と書かれているか。
+fn allowed_on_first_turn(state: &GameState, card: CardIdx) -> bool {
+    state
+        .card(card)
+        .and_then(|instance| state.catalog().trainer_effect(instance.id()))
+        .is_some_and(|usage| usage.first_turn == FirstTurn::Allowed)
 }
 
 /// 場に、`card` と同じ名前のスタジアムがあるか（上級ガイド p.10）。

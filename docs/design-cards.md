@@ -249,6 +249,9 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 | `PokemonFilter::Other(var)` | 「別のポケモン」。変数に入れたポケモンと、変数に入れたカードが付いているポケモンを除く | #127 |
 | `Effect::move_energy(filter, energy, to)` | 「自分の場のポケモンについている〇〇エネルギーを1個選び、自分の別のポケモンにつけ替える」。場のポケモンが 1 匹だけなら、つけ替える先が無いので何もしない（使えるかの判定で使えないとする）。2 個以上を選ぶ文は、付いていたポケモンをすべて除くとつけ替える先が無くなることがあるので、まだ扱わない | #127 |
 | `activated(limit, effect)`（特性の部品） | 「自分の番に1回使える」「自分の番に何回でも使える」の起動の特性。`limit` が使える回数 | #127 |
+| `Effect::ShuffleHandIntoDeck { player }` | 「手札をすべて山札にもどして切る」。手札を見せずに山札にもどして切る。山札が 1 枚以上になれば、手札が 0 枚でも「その後」の前の文を行えたとする（公式 Q&A のリーリエの決心、ジャッジマン） | #121 |
+| `Expr::PrizesRemaining(player)` | 「自分のサイドの残り枚数が{n}枚なら」 | #121 |
+| `UseEffect::usable_on_first_turn()`（`FirstTurn::Allowed`） | 「このカードは、先攻プレイヤーの最初の番でも使える。」サポートの先攻の最初の番の制限（上級ガイド p.10）を外す | #121 |
 | `CardFilter::PokemonOfType`、`PokemonWithTag`、`Trainer`、`AllOf`、`AnyOf`、`Not` と、`.and`、`.or`、`.except` | 「草ポケモン」「『メガシンカex』」「サポート」と、その組み合わせ（「闘タイプのたねポケモンまたは『基本闘エネルギー』」「ポケモン（『ルールを持つポケモン』をのぞく）」「草ポケモンと『基本草エネルギー』を合計」）。言い回しの単位ごとの条件を組み合わせる。組み合わせを持つので、`CardFilter` と `UseCost` は `Copy` でなくなった | #119 |
 | `Effect::search_deck_revealed(filter, selection, to, store)` | 「自分の山札から〇〇を{n}枚選び、相手に見せて、手札に加える。そして山札を切る」（M2 の部品） | #119 |
 | `Effect::look_and_take_revealed(end, count, filter, selection, to, 見たカード, 選んだカード)`、`Effect::LookAtDeckBottom`、`DeckEnd` | 「自分の山札を上（下）から{n}枚見て、その中から〇〇を{n}枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る」 | #119 |
@@ -271,6 +274,9 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 - 「このワザを受けたポケモン」は、ワザのダメージを与えた相手のバトルポケモン（`Target::Active(PlayerSpec::Opponent)`）にします。
 - 「その後、自分の山札を{n}枚引く」（オーガポン みどりのめんex「みどりのまい」）は、手札から条件つきで選ぶので 0 枚でもよく（上級ガイド p.16、68〜69）、つけなかったときは `and_then` で引きません。
 - 「おたがいのバトルポケモンについているエネルギーの数」は `Expr::Energies` の和で、今は枚数で数えます。
+- 「手札をすべてトラッシュし」は、`Effect::CollectCards` で手札を集めて `Effect::MoveCards` でトラッシュします。使っているトレーナーズは手札を離れているので含みません。
+- 「前の相手の番に、自分のポケモンがきぜつしていなければ使えない」は、M2 の `Cond::KnockedOutLastTurn` を使える条件（`UseEffect::when`）にします。
+- 「おたがいのプレイヤーは、それぞれ」は、自分、相手の順に行います。
 
 ## 5. 読み込みのときの検証
 
