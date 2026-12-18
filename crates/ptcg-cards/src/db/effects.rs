@@ -38,7 +38,7 @@ pub(crate) struct CardEffects {
 impl CardEffects {
     pub(crate) fn trainer_effect(&self) -> Option<&UseEffect> {
         match self.trainer.as_ref()? {
-            TrainerText::Use(usage) => Some(usage),
+            TrainerText::Use(usage) | TrainerText::StadiumUse(usage) => Some(usage),
             TrainerText::Passives(_) | TrainerText::Triggers(_) => None,
         }
     }
@@ -46,14 +46,16 @@ impl CardEffects {
     pub(crate) fn trainer_passives(&self) -> &[Passive] {
         match &self.trainer {
             Some(TrainerText::Passives(passives)) => passives,
-            Some(TrainerText::Use(_) | TrainerText::Triggers(_)) | None => &[],
+            Some(TrainerText::Use(_) | TrainerText::StadiumUse(_) | TrainerText::Triggers(_))
+            | None => &[],
         }
     }
 
     pub(crate) fn tool_triggers(&self) -> &[Trigger] {
         match &self.trainer {
             Some(TrainerText::Triggers(triggers)) => triggers,
-            Some(TrainerText::Use(_) | TrainerText::Passives(_)) | None => &[],
+            Some(TrainerText::Use(_) | TrainerText::StadiumUse(_) | TrainerText::Passives(_))
+            | None => &[],
         }
     }
 }
@@ -383,9 +385,14 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
     };
     let fits = match (&built, t.trainer_kind) {
         (TrainerText::Use(_), TrainerKind::Item | TrainerKind::Supporter)
+        | (TrainerText::StadiumUse(_), TrainerKind::Stadium)
         | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool)
         | (TrainerText::Triggers(_), TrainerKind::Tool) => true,
         (TrainerText::Use(_), TrainerKind::Stadium | TrainerKind::Tool)
+        | (
+            TrainerText::StadiumUse(_),
+            TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Tool,
+        )
         | (TrainerText::Passives(_), TrainerKind::Item | TrainerKind::Supporter)
         // 出来事を聞くのは場のポケモンなので、スタジアムには持たせない。
         | (
@@ -925,6 +932,36 @@ mod tests {
         assert!(db.trainer_effect(CardId(3)).is_none());
         assert_eq!(db.trainer_passives(CardId(3)).len(), 1);
         assert!(db.is_supported(CardId(1)) && db.is_supported(CardId(2)));
+    }
+
+    #[test]
+    fn stadium_use_must_be_registered_for_a_stadium() {
+        const TRAINERS: &[Entry<TrainerText>] = &[trainer! {
+            "自分の山札を2枚引く。" => crate::registry::stadium_use(UseEffect::new(Effect::seq([])))
+        }];
+        let error = load(
+            vec![crate::testing::trainer(
+                1,
+                TrainerKind::Item,
+                "自分の山札を2枚引く。",
+            )],
+            Registrations {
+                trainers: TRAINERS,
+                ..attacks_only(NO_ATTACKS)
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                CardDbError::Effect {
+                    slot: EffectSlot::Trainer,
+                    error: EffectError::TrainerKind(TrainerKind::Item),
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

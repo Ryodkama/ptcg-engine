@@ -1103,3 +1103,65 @@ fn a_repeat_that_changes_only_in_a_later_round_can_be_played() {
     let mut game = game(Side::new().active(MON).hand([LATE_DRAW_ITEM]));
     assert!(play_offered(&mut game, LATE_DRAW_ITEM));
 }
+
+/// 場のスタジアムの「自分の番ごとに1回」の効果（#124）。2 枚は名前の違うスタジアムで、どちらも
+/// 使ったプレイヤーが山札を 1 枚引く。
+fn stadium_effect_game() -> Game {
+    const STADIUM_A: CardId = CardId(90);
+    const STADIUM_B: CardId = CardId(91);
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_stadium_effect(STADIUM_A, UseEffect::new(draw(1)))
+        .add_stadium_effect(STADIUM_B, UseEffect::new(draw(1)))
+        .build();
+    Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([STADIUM_B])
+                .deck([ENERGY; 5])
+                .prizes([ENERGY; 2]),
+        )
+        .opponent(
+            Side::new()
+                .active(MON)
+                .stadium(STADIUM_A)
+                .deck([ENERGY; 5])
+                .prizes([ENERGY; 2]),
+        )
+        .build()
+}
+
+#[test]
+fn stadium_effect_is_used_by_the_turn_player_once_per_stadium_name() {
+    let mut game = stadium_effect_game();
+    // 相手が出したスタジアムでも使え、「自分」は使うプレイヤー。
+    game.apply(Choice::UseStadium);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand).len(), 2);
+    assert_eq!(game.ids(OPPONENT, Zone::Hand).len(), 0);
+    assert!(!game.offers(Choice::UseStadium));
+    // 回数は効果文ごとなので、名前の違うスタジアムに替えれば、その効果も使える。
+    game.play(CardId(91));
+    assert!(game.offers(Choice::UseStadium));
+    game.apply(Choice::UseStadium);
+    assert!(!game.offers(Choice::UseStadium));
+    // 相手も、自分の番に使える。
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert!(game.offers(Choice::UseStadium));
+}
+
+#[test]
+fn recorded_stadium_effect_must_be_a_stadium() {
+    let mut game = stadium_effect_game();
+    let active = game.active(YOU).card();
+    game.state_mut().mark_stadium_effect_used(active).unwrap();
+    assert!(
+        game.state()
+            .check_invariants()
+            .unwrap_err()
+            .contains(&crate::state::InvariantViolation::NotStadium(active))
+    );
+}

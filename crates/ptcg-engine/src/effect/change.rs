@@ -577,7 +577,8 @@ fn expr_uses_vars(expr: &Expr) -> bool {
             PokemonFilter::Any
             | PokemonFilter::Damaged
             | PokemonFilter::SameName(_)
-            | PokemonFilter::DamagedWithTag(_) => false,
+            | PokemonFilter::DamagedWithTag(_)
+            | PokemonFilter::OfType(_) => false,
         },
         Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
             false

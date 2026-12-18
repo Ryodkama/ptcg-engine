@@ -183,6 +183,7 @@ impl CheckupFrame {
             | Choice::Retreat
             | Choice::Attack { .. }
             | Choice::UseAbility { .. }
+            | Choice::UseStadium
             | Choice::EndTurn
             | Choice::Yes
             | Choice::No

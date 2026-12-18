@@ -509,6 +509,7 @@ fn shape(event: Event) -> String {
         | Event::EnergyDiscarded { .. }
         | Event::Evolved { .. }
         | Event::Switched { .. }
+        | Event::StadiumUsed { .. }
         | Event::Retreat { .. }
         | Event::AttackUsed { .. }
         | Event::Damaged { .. }

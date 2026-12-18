@@ -46,7 +46,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         choices.extend(
             zones
                 .field()
-                .filter(|pokemon| can_evolve(state, turn, card, pokemon))
+                .filter(|pokemon| can_evolve(state, turn, &derived, card, pokemon))
                 .map(|pokemon| Choice::Evolve {
                     card,
                     target: pokemon.card(),
@@ -69,6 +69,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         }
     }
     choices.extend(play::ability_choices(state, turn, &derived));
+    choices.extend(play::stadium_choice(state, turn));
     choices.extend(attack::attack_choices(state, turn));
     if can_retreat(state, turn, &derived) {
         choices.push(Choice::Retreat);
@@ -79,23 +80,37 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
 
 /// 手札の `card` で、場の `pokemon` を進化させられるか（上級ガイド p.8、あそびかた
 /// 「ポケモンを進化させる」）。おたがいの最初の番は進化できず、場に出したか進化したその番の
-/// ポケモンも進化できない。
-fn can_evolve(state: &GameState, turn: TurnInfo, card: CardIdx, pokemon: &FieldPokemon) -> bool {
-    if !evolution_timing_allows(turn, pokemon) {
-        return false;
-    }
+/// ポケモンも、そうできる効果を受けていなければ進化できない。
+fn can_evolve(
+    state: &GameState,
+    turn: TurnInfo,
+    derived: &Derived,
+    card: CardIdx,
+    pokemon: &FieldPokemon,
+) -> bool {
     let id = |card| state.card(card).map(CardInstance::id);
-    match (id(card), id(pokemon.card())) {
-        (Some(evolution), Some(base)) => state.catalog().can_evolve_from(evolution, base),
-        (None, _) | (_, None) => false,
-    }
+    let (Some(evolution), Some(base)) = (id(card), id(pokemon.card())) else {
+        return false;
+    };
+    let timing = evolution_timing_allows(turn, pokemon)
+        || (is_past_first_turns(turn)
+            && state.catalog().pokemon(evolution).is_some_and(|stats| {
+                derived
+                    .pokemon(pokemon.card())
+                    .is_some_and(|d| d.may_evolve_on_entered_turn(stats.pokemon_type))
+            }));
+    timing && state.catalog().can_evolve_from(evolution, base)
+}
+
+/// おたがいの最初の番を過ぎたか。番の数が 1 と 2 は、先攻と後攻の最初の番。
+fn is_past_first_turns(turn: TurnInfo) -> bool {
+    turn.number() > 2
 }
 
 /// 進化の時期の制限（上級ガイド p.8）で、今の番に `pokemon` を進化させてよいか。おたがいの最初の
 /// 番ではなく、`pokemon` がこの番に場に出たのでも進化したのでもない。
 pub(crate) fn evolution_timing_allows(turn: TurnInfo, pokemon: &FieldPokemon) -> bool {
-    // 番の数が 1 と 2 は、先攻と後攻の最初の番。
-    turn.number() > 2 && pokemon.entered_turn().is_none_or(|t| t < turn.number())
+    is_past_first_turns(turn) && pokemon.entered_turn().is_none_or(|t| t < turn.number())
 }
 
 /// にげられるか（上級ガイド p.7〜8）。この番にまだにげておらず、ベンチにポケモンがいて、
@@ -164,6 +179,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
             return trigger::use_declared(state, pokemon, ability);
         }
+        Choice::UseStadium => return play::use_stadium(state, player),
         Choice::Retreat => {
             state.mark_used(OncePerTurn::Retreat)?;
             state.emit(Event::Retreat { player });

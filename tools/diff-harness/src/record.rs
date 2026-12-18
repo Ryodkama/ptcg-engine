@@ -415,6 +415,7 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         Choice::Play { .. }
         | Choice::AttachTool { .. }
         | Choice::UseAbility { .. }
+        | Choice::UseStadium
         | Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
