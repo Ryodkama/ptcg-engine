@@ -84,10 +84,18 @@ fn searching_the_deck_for_a_kind_may_find_nothing_but_any_card_must_be_taken() {
     assert_eq!(prompt(&mut game), EffectPrompt::Cards);
     assert!(decision.offers(Choice::Done));
 
-    let mut game = resolving(Side::new().active(MON).deck(deck), search(CardFilter::Any));
-    let decision = effect_decision(&mut game);
-    assert!(!decision.offers(Choice::Done));
-    assert_eq!(decision.choices().len(), 3);
+    // 組み合わせでも、どのカードも満たすなら「好きなカード」と同じ。
+    for any in [
+        CardFilter::Any,
+        CardFilter::Any.or(CardFilter::Pokemon),
+        CardFilter::AllOf(Vec::new()),
+        CardFilter::Any.except(CardFilter::AnyOf(Vec::new())),
+    ] {
+        let mut game = resolving(Side::new().active(MON).deck(deck), search(any));
+        let decision = effect_decision(&mut game);
+        assert!(!decision.offers(Choice::Done));
+        assert_eq!(decision.choices().len(), 3);
+    }
 }
 
 /// 上級ガイド p.16、61：山札を見たら、何も選ばなくても山札を切る。選ぶ側は山札を見る。

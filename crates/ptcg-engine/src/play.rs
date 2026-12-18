@@ -55,7 +55,7 @@ impl PlayFrame {
             PlayFrame::PayCost {
                 source,
                 player,
-                filter,
+                ref filter,
                 count,
                 paid,
             } => {
@@ -138,14 +138,16 @@ impl PlayFrame {
             PlayFrame::PayCost {
                 source,
                 player,
-                filter,
+                ref filter,
                 count,
                 paid,
             } => {
                 paid <= count
                     && state.turn().is_some_and(|turn| turn.player() == player)
-                    && source_costs(state, player, source)
-                        .contains(&UseCost::DiscardFromHand { filter, count })
+                    && source_costs(state, player, source).contains(&UseCost::DiscardFromHand {
+                        filter: filter.clone(),
+                        count,
+                    })
             }
             PlayFrame::Discard { card } => state.card(card).is_some(),
         }
@@ -166,7 +168,7 @@ fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<Use
         return state
             .catalog()
             .trainer_effect(id)
-            .and_then(|usage| usage.cost)
+            .and_then(|usage| usage.cost.clone())
             .into_iter()
             .collect();
     }
@@ -175,7 +177,7 @@ fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<Use
             .catalog()
             .abilities(id)
             .iter()
-            .filter_map(|ability| ability.activated.as_ref()?.usage.cost)
+            .filter_map(|ability| ability.activated.as_ref()?.usage.cost.clone())
             .collect();
     }
     Vec::new()
@@ -195,7 +197,10 @@ struct User {
 /// 分かってはいない（上級ガイド p.7、9〜11）。
 fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
     holds_now(state, &usage.condition, user.player, user.pokemon)
-        && usage.cost.is_none_or(|cost| can_pay(state, cost, user))
+        && usage
+            .cost
+            .as_ref()
+            .is_none_or(|cost| can_pay(state, cost, user))
         && may_change(
             state,
             &usage.effect,
@@ -206,10 +211,10 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
         )
 }
 
-fn can_pay(state: &GameState, cost: UseCost, user: User) -> bool {
+fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
     match cost {
         UseCost::DiscardFromHand { filter, count } => {
-            cost_cards(state, user.player, filter, user.playing).len() >= usize::from(count)
+            cost_cards(state, user.player, filter, user.playing).len() >= usize::from(*count)
         }
     }
 }
@@ -218,7 +223,7 @@ fn can_pay(state: &GameState, cost: UseCost, user: User) -> bool {
 fn cost_cards(
     state: &GameState,
     player: PlayerId,
-    filter: CardFilter,
+    filter: &CardFilter,
     playing: Option<CardIdx>,
 ) -> Vec<CardIdx> {
     state
@@ -241,7 +246,7 @@ fn start(
 ) -> Result<(), InternalError> {
     // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
     let effect = EffectFrame::new(state, usage.effect.clone(), origin)?.used_by(player);
-    let cost = usage.cost.map(|cost| match cost {
+    let cost = usage.cost.clone().map(|cost| match cost {
         UseCost::DiscardFromHand { filter, count } => PlayFrame::PayCost {
             source: origin.card(),
             player,

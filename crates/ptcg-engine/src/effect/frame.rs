@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
-use crate::catalog::{CardKind, DeclaredWhen, TrainerKind};
+use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{PokemonDerived, compute_derived};
@@ -325,7 +325,7 @@ impl EffectFrame {
                 ..
             } => {
                 let remaining: Vec<CardIdx> = scope
-                    .source_cards(*from, *filter)
+                    .source_cards(*from, filter)
                     .into_iter()
                     .filter(|card| !picked.contains(card))
                     .collect();
@@ -446,7 +446,12 @@ impl EffectFrame {
                 player,
                 count,
                 store,
-            } => self.look_at_deck_top(state, player, &count, store)?,
+            } => self.look_at_deck(state, player, DeckEnd::Top, &count, store)?,
+            Effect::LookAtDeckBottom {
+                player,
+                count,
+                store,
+            } => self.look_at_deck(state, player, DeckEnd::Bottom, &count, store)?,
             Effect::ChooseCards {
                 chooser,
                 from,
@@ -459,7 +464,7 @@ impl EffectFrame {
                 filter,
                 store,
             } => {
-                let cards = self.scope(state).source_cards(from, filter);
+                let cards = self.scope(state).source_cards(from, &filter);
                 self.vars.set(store, Value::Cards(cards));
             }
             Effect::ChoosePokemon {
@@ -637,11 +642,13 @@ impl EffectFrame {
             }
             Effect::ApplyContinuousToPlayer {
                 player,
+                recipients,
                 effect,
                 duration,
             } => {
                 let player = self.player(player);
-                if state.apply_player_effect(player, effect, duration, self.origin)? {
+                let passive = Passive::new(recipients, effect);
+                if state.apply_player_effect(player, passive, duration, self.origin)? {
                     self.mark_performed();
                 }
             }
@@ -909,24 +916,24 @@ impl EffectFrame {
         self.vars.set(heads, Value::Pokemon(landed));
     }
 
-    fn look_at_deck_top(
+    /// `player` の山札の `end` から `count` 枚を見て、`end` に近い順に `store` に入れる。
+    fn look_at_deck(
         &mut self,
         state: &mut GameState,
         player: PlayerSpec,
+        end: DeckEnd,
         count: &Expr,
         store: Var,
     ) -> Result<(), InternalError> {
         let scope = self.scope(state);
         let player = scope.player(player);
         let count = usize::try_from(scope.eval(count)).unwrap_or(usize::MAX);
-        let looked: Vec<CardIdx> = state
-            .zones(player)
-            .deck()
-            .iter()
-            .rev()
-            .take(count)
-            .copied()
-            .collect();
+        let deck = state.zones(player).deck();
+        // 山札の並びは、最後がいちばん上。
+        let looked: Vec<CardIdx> = match end {
+            DeckEnd::Top => deck.iter().rev().take(count).copied().collect(),
+            DeckEnd::Bottom => deck.iter().take(count).copied().collect(),
+        };
         for &card in &looked {
             state.reveal(card, self.owner)?;
         }
@@ -948,13 +955,12 @@ impl EffectFrame {
         for card in self.unseen_cards(state, from, chooser_id) {
             state.reveal(card, chooser_id)?;
         }
-        let available = self.scope(state).source_cards(from, filter).len();
-        let strictness =
-            if filter != CardFilter::Any && self.hidden_from_others(state, from, chooser_id) {
-                Strictness::MayChooseFewer
-            } else {
-                Strictness::Exact
-            };
+        let available = self.scope(state).source_cards(from, &filter).len();
+        let strictness = if !filter.is_any() && self.hidden_from_others(state, from, chooser_id) {
+            Strictness::MayChooseFewer
+        } else {
+            Strictness::Exact
+        };
         let picks = self.picks(state, selection, available, strictness);
         self.ask(
             chooser,
@@ -984,7 +990,7 @@ impl EffectFrame {
                 }
             }
             CardSource::Looked(_) | CardSource::Chosen(_) => {
-                self.scope(state).source_cards(from, CardFilter::Any)
+                self.scope(state).source_cards(from, &CardFilter::Any)
             }
             CardSource::Attached(_) => Vec::new(),
         };

@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, TrainerKind, UseEffect,
+    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, TrainerKind, Trigger,
+    UseEffect,
 };
 
 use super::CardDbError;
@@ -38,14 +39,21 @@ impl CardEffects {
     pub(crate) fn trainer_effect(&self) -> Option<&UseEffect> {
         match self.trainer.as_ref()? {
             TrainerText::Use(usage) => Some(usage),
-            TrainerText::Passives(_) => None,
+            TrainerText::Passives(_) | TrainerText::Triggers(_) => None,
         }
     }
 
     pub(crate) fn trainer_passives(&self) -> &[Passive] {
         match &self.trainer {
             Some(TrainerText::Passives(passives)) => passives,
-            Some(TrainerText::Use(_)) | None => &[],
+            Some(TrainerText::Use(_) | TrainerText::Triggers(_)) | None => &[],
+        }
+    }
+
+    pub(crate) fn tool_triggers(&self) -> &[Trigger] {
+        match &self.trainer {
+            Some(TrainerText::Triggers(triggers)) => triggers,
+            Some(TrainerText::Use(_) | TrainerText::Passives(_)) | None => &[],
         }
     }
 }
@@ -378,9 +386,15 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
             TrainerText::Use(_),
             TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Stadium,
         )
-        | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool) => true,
+        | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool)
+        | (TrainerText::Triggers(_), TrainerKind::Tool) => true,
         (TrainerText::Use(_), TrainerKind::Tool)
-        | (TrainerText::Passives(_), TrainerKind::Item | TrainerKind::Supporter) => false,
+        | (TrainerText::Passives(_), TrainerKind::Item | TrainerKind::Supporter)
+        // 出来事を聞くのは場のポケモンなので、スタジアムには持たせない。
+        | (
+            TrainerText::Triggers(_),
+            TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Stadium,
+        ) => false,
     };
     if !fits {
         return Err(fail(EffectError::TrainerKind(t.trainer_kind)));

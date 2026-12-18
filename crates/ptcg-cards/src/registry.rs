@@ -15,7 +15,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AbilityIndex, AbilityLimit, Activated, AttackIndex, CardId, Declared, Effect, Passive,
-    UseEffect,
+    Trigger, UseEffect,
 };
 
 pub(crate) use attack_text::AttackText;
@@ -53,27 +53,35 @@ impl fmt::Display for TextKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrainerText {
     /// グッズとサポート：使うときの定義。スタジアム：おたがいのプレイヤーが自分の番ごとに 1 回
-    /// 使える効果（「自分の番ごとに1回、〜してよい」）。
-    Use(UseEffect),
+    /// 使える効果（「自分の番ごとに1回、〜してよい」）。大きいので箱に入れる。
+    Use(Box<UseEffect>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
+    /// ポケモンのどうぐ：付いているかぎり、出来事に合わせて働く効果（「自分の番の終わりに」）。
+    Triggers(Vec<Trigger>),
 }
 
 impl From<UseEffect> for TrainerText {
     fn from(usage: UseEffect) -> Self {
-        TrainerText::Use(usage)
+        TrainerText::Use(Box::new(usage))
     }
 }
 
 impl From<Effect> for TrainerText {
     fn from(effect: Effect) -> Self {
-        TrainerText::Use(UseEffect::new(effect))
+        TrainerText::Use(Box::new(UseEffect::new(effect)))
     }
 }
 
 impl From<Vec<Passive>> for TrainerText {
     fn from(passives: Vec<Passive>) -> Self {
         TrainerText::Passives(passives)
+    }
+}
+
+impl From<Trigger> for TrainerText {
+    fn from(trigger: Trigger) -> Self {
+        TrainerText::Triggers(vec![trigger])
     }
 }
 

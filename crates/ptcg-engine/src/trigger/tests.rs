@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use super::*;
 use crate::applied::Duration;
-use crate::catalog::UseEffect;
-use crate::catalog::{CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, Stage};
+use crate::catalog::{
+    CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter, Passive, Position,
+    Recipients, Stage, UseEffect,
+};
 use crate::damage::DamageCounters;
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
 use crate::effect::{
@@ -44,6 +46,10 @@ const ATTACH_LOOP: CardId = CardId(10);
 const ENERGY: CardId = CardId(11);
 /// 【無】2 個ぶんの特殊エネルギー。
 const DOUBLE: CardId = CardId(12);
+/// どうぐ：自分の番の終わりに、このカードをつけているポケモンにダメカンを 1 個のせる。
+const END_TOOL: CardId = CardId(16);
+/// スタジアム：おたがいの場のポケモンのどうぐの効果がなくなる。
+const NO_TOOLS: CardId = CardId(17);
 /// [`EVOLVE_DECLARED`] から進化する 2 進化ポケモン。進化させたとき、1 回使える：
 /// 相手のバトルポケモンにダメカンを 3 個のせる。
 const STAGE2_DECLARED: CardId = CardId(13);
@@ -128,6 +134,21 @@ fn cards() -> Arc<dyn CardCatalog> {
                     },
                 ]),
             ),
+        )
+        .add_tool_trigger(
+            END_TOOL,
+            TriggerWhen::EndOfTurn(Whose::Own),
+            Effect::PlaceDamageCounters {
+                target: Target::This,
+                count: Expr::Const(1),
+            },
+        )
+        .add_stadium(
+            NO_TOOLS,
+            [Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::NegateTools,
+            )],
         )
         .add_pokemon(
             STAGE2_DECLARED,
@@ -493,6 +514,59 @@ fn end_of_turn_triggers_include_listeners_for_this_turn() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(placed(&mut game), [1, 2]);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// どうぐの「自分の番の終わりに」は、どうぐが付いているポケモンを「このポケモン」として働く。
+/// 同じポケモンの特性とは出どころのカードが違うので、番のプレイヤーが順番を選ぶ（上級ガイド p.62）。
+#[test]
+fn tool_triggers_act_on_the_pokemon_they_are_attached_to() {
+    let mut game = scenario(
+        Side::new()
+            .active(pokemon(END_OF_OWN_TURN).tools([END_TOOL]))
+            .bench(pokemon(PLAIN).tools([END_TOOL]))
+            .deck([PLAIN]),
+        Side::new().active(PLAIN).deck([PLAIN]),
+    )
+    .build();
+    let tool = game.active(YOU).tools()[0];
+    game.end_turn();
+    let decision = game.decision();
+    assert_eq!(decision.player(), YOU);
+    assert_eq!(
+        decision.kind(),
+        DecisionKind::TriggerOrder {
+            timing: TriggerTiming::EndOfTurn
+        }
+    );
+    assert_eq!(decision.choices().len(), 3);
+    game.choose(tool);
+    assert_eq!(game.decision().choices().len(), 2);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+    let ability = game.active(YOU).card();
+    game.choose(ability);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+    assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(1));
+    // 相手の番の終わりには働かない。
+    game.end_turn();
+    assert_main(&mut game);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+}
+
+/// どうぐの効果がなくなっていれば、どうぐの「番の終わりに」も働かない（上級ガイド p.47）。
+#[test]
+fn negated_tools_do_not_trigger() {
+    let mut game = scenario(
+        Side::new()
+            .active(pokemon(PLAIN).tools([END_TOOL]))
+            .stadium(NO_TOOLS)
+            .deck([PLAIN]),
+        Side::new().active(PLAIN).deck([PLAIN]),
+    )
+    .build();
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.damage_counters(YOU), DamageCounters(0));
 }
 

@@ -37,6 +37,8 @@ enum TestCard {
         kind: TrainerKind,
         /// どうぐとスタジアムが、場にあるかぎり働く効果。
         passives: Vec<Passive>,
+        /// どうぐが、付いているかぎり出来事に合わせて働く効果。
+        triggers: Vec<Trigger>,
         /// グッズとサポートを使うときの定義。
         usage: Option<UseEffect>,
     },
@@ -123,6 +125,22 @@ impl TestCatalog {
         self.add_lasting(id, TrainerKind::Tool, passives)
     }
 
+    /// `id` に、付いているかぎり `when` に `effect` を行うどうぐを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_tool_trigger(self, id: CardId, when: TriggerWhen, effect: Effect) -> Self {
+        let card = TestCard::Trainer {
+            kind: TrainerKind::Tool,
+            passives: Vec::new(),
+            triggers: vec![Trigger { when, effect }],
+            usage: None,
+        };
+        self.register(id, card)
+    }
+
     /// `id` に、場にあるかぎり `passives` が働くスタジアムを登録する。
     ///
     /// # Panics
@@ -148,6 +166,7 @@ impl TestCatalog {
         let card = TestCard::Trainer {
             kind,
             passives: Vec::new(),
+            triggers: Vec::new(),
             usage: Some(usage),
         };
         self.register(id, card)
@@ -162,6 +181,7 @@ impl TestCatalog {
         let card = TestCard::Trainer {
             kind,
             passives: passives.into_iter().collect(),
+            triggers: Vec::new(),
             usage: None,
         };
         self.register(id, card)
@@ -236,6 +256,14 @@ impl CardCatalog for TestCatalog {
     fn trainer_passives(&self, id: CardId) -> &[Passive] {
         match self.cards.get(&id) {
             Some(TestCard::Trainer { passives, .. }) => passives,
+            Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. })
+            | None => &[],
+        }
+    }
+
+    fn tool_triggers(&self, id: CardId) -> &[Trigger] {
+        match self.cards.get(&id) {
+            Some(TestCard::Trainer { triggers, .. }) => triggers,
             Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. })
             | None => &[],
         }

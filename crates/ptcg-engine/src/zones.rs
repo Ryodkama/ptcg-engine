@@ -76,7 +76,7 @@ impl Location {
 
 /// 山札の上か下か。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum DeckEnd {
+pub enum DeckEnd {
     /// 上。
     Top,
     /// 下。
