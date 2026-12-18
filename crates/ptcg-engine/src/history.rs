@@ -105,7 +105,7 @@ impl History {
     }
 
     /// 今の番 `turn` の 1 つ前の番に、`player` のポケモンがきぜつしたか。
-    /// 番の後のポケモンチェックできぜつしたときも、その番に数える。
+    /// 番の後のポケモンチェックできぜつしたときは、記録しないので数えない。
     pub(crate) fn knocked_out_last_turn(&self, turn: Option<TurnInfo>, player: PlayerId) -> bool {
         let previous = turn.and_then(|turn| turn.number().checked_sub(1));
         let turns = match player {
