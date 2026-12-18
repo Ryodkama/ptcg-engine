@@ -201,7 +201,8 @@ struct Listener<'a> {
 }
 
 /// 今聞いているもの。番のプレイヤー、相手の順に、バトル場、ベンチの順で、特性（表記の順）、
-/// 受けたリスナー（受けた順）と並べる。並びは順番を選ぶ判断の選択肢の並びにだけ使う。
+/// 付いているどうぐ（つけた順）、受けたリスナー（受けた順）と並べる。並びは順番を選ぶ判断の
+/// 選択肢の並びにだけ使う。
 fn listeners(state: &GameState, turn: TurnInfo, phase: Phase) -> Vec<Listener<'_>> {
     let derived = compute_derived(state, phase);
     let mut listeners = Vec::new();
@@ -209,15 +210,28 @@ fn listeners(state: &GameState, turn: TurnInfo, phase: Phase) -> Vec<Listener<'_
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();
             let holder = pokemon.id();
-            let abilities_active = derived
-                .pokemon(card)
-                .is_some_and(PokemonDerived::abilities_active);
+            let values = derived.pokemon(card);
+            let abilities_active = values.is_some_and(PokemonDerived::abilities_active);
             if abilities_active && let Some(instance) = state.card(card) {
                 for ability in state.catalog().abilities(instance.id()) {
                     listeners.extend(ability.triggers.iter().map(|trigger| Listener {
                         holder,
                         user: player,
                         origin: Origin::Ability(card),
+                        trigger,
+                    }));
+                }
+            }
+            if !values.is_some_and(PokemonDerived::tools_negated) {
+                for &tool in pokemon.tools() {
+                    let Some(instance) = state.card(tool) else {
+                        continue;
+                    };
+                    let triggers = state.catalog().tool_triggers(instance.id());
+                    listeners.extend(triggers.iter().map(|trigger| Listener {
+                        holder,
+                        user: player,
+                        origin: Origin::Tool(tool),
                         trigger,
                     }));
                 }

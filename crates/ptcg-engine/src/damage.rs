@@ -242,11 +242,17 @@ pub(crate) fn attack_damage(
     });
     // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
+    let active = at.zone == Zone::Active;
     let total = |holder: CardIdx, step: ModifierStep| {
         derived
             .damage_modifiers()
             .iter()
-            .filter(|m| m.holder == holder && m.step == step && m.when.holds(user, at.player))
+            .filter(|m| {
+                m.holder == holder
+                    && m.step == step
+                    && m.when.holds(user, at.player)
+                    && (active || !m.active_only)
+            })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
     let (defender_effects, blocked) = if spec.ignores_effects {

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
+use crate::catalog::{Recipients, Whose};
 use crate::damage::DamageCounters;
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::testing::{OPPONENT, pokemon};
@@ -697,6 +698,7 @@ fn a_player_effect_works_only_during_its_duration() {
     let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
     game.resolve(Effect::ApplyContinuousToPlayer {
         player: PlayerSpec::Opponent,
+        recipients: Recipients::Players(Whose::Own),
         effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
         duration: Duration::OpponentsNextTurn,
     });
@@ -754,6 +756,7 @@ fn a_player_effect_while_in_play_is_not_applied() {
 
     let effect = Effect::ApplyContinuousToPlayer {
         player: PlayerSpec::Opponent,
+        recipients: Recipients::Players(Whose::Own),
         effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
         duration: Duration::WhileInPlay,
     }

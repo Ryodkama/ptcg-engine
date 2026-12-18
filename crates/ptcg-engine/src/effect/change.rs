@@ -619,6 +619,7 @@ fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
+        | Cond::IsActive(_)
         | Cond::UsedAbilityNamed(..) => false,
     }
 }
@@ -629,7 +630,10 @@ fn cond_uses_vars(cond: &Cond) -> bool {
         Cond::Not(cond) => cond_uses_vars(cond),
         Cond::Compare(a, _, b) => expr_uses_vars(a) || expr_uses_vars(b),
         Cond::KnockedOutLastTurn(_) | Cond::UsedAbilityNamed(..) => false,
-        Cond::Evolved(target) | Cond::MovedFromBench(target) | Cond::Healed(target) => {
+        Cond::Evolved(target)
+        | Cond::MovedFromBench(target)
+        | Cond::Healed(target)
+        | Cond::IsActive(target) => {
             matches!(target, Target::Chosen(_))
         }
     }

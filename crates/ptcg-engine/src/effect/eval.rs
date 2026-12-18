@@ -11,7 +11,7 @@ use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::turn::evolution_timing_allows;
-use crate::zones::FieldPokemon;
+use crate::zones::{FieldPokemon, Zone};
 
 use super::tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
@@ -312,6 +312,11 @@ impl<'a> Scope<'a> {
             }),
             &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
             &Cond::Healed(target) => any_happened(target, Happening::Healed),
+            &Cond::IsActive(target) => self.targets(target).iter().any(|pokemon| {
+                self.state
+                    .find_pokemon(pokemon.card())
+                    .is_some_and(|at| at.zone == Zone::Active)
+            }),
             Cond::UsedAbilityNamed(player, part) => {
                 self.state
                     .used_abilities()
