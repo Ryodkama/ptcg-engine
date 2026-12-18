@@ -167,7 +167,7 @@ fn healed_this_turn_survives_returning_to_the_bench() {
             target: Target::This,
             amount: Expr::Const(10),
         },
-        Effect::switch_own_active(),
+        Effect::switch_own_active(V1),
         Effect::when(healed, counters_on_opponent(1)),
     ]));
     let benched = game.bench(YOU, 0).card();
@@ -225,7 +225,7 @@ fn moved_from_bench_and_evolved_this_turn() {
 
     // ベンチのポケモンを出し、それを進化させる。
     let benched = game.bench(YOU, 0).card();
-    game.resolve(Effect::switch_own_active());
+    game.resolve(Effect::switch_own_active(V1));
     game.choose(benched);
     assert_resolved(&mut game);
     let evolved = game.in_hand(YOU, EVOLVED);
@@ -318,24 +318,4 @@ fn knocked_out_during_the_last_turn() {
     game.resolve(effect);
     assert_resolved(&mut game);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
-}
-
-impl Effect {
-    /// 自分のベンチポケモンを 1 匹選び、バトルポケモンと入れ替える。
-    fn switch_own_active() -> Effect {
-        Effect::seq([
-            Effect::ChoosePokemon {
-                chooser: PlayerSpec::You,
-                from: PokemonGroup::Bench(PlayerSpec::You),
-                filter: PokemonFilter::Any,
-                selection: Selection::Exactly(Expr::Const(1)),
-                store: V1,
-            },
-            Effect::Switch {
-                player: PlayerSpec::You,
-                with: V1,
-                receiver: SwitchReceiver::Benched,
-            },
-        ])
-    }
 }

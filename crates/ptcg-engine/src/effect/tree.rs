@@ -287,6 +287,16 @@ pub enum Effect {
         /// 8 個のせる」）の数。`None` なら通常の数。ほかの特殊状態では使わない。
         counters: Option<u8>,
     },
+    /// 手札の `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
+    /// できるか、1 進化をとばして進化できるときだけ行う。手札から出して進化させたことになり
+    /// （上級ガイド p.53）、「進化させたとき」の特性を使える。進化の時期の制限は、効果文に
+    /// 書かれていれば選ぶ元の条件で表す（上級ガイド p.31）。
+    Evolve {
+        /// 進化先のカード。効果を使ったプレイヤーの手札にあるもの。
+        card: Var,
+        /// 進化させる、効果を使ったプレイヤーの場のポケモン。
+        pokemon: Var,
+    },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
 }
@@ -346,6 +356,13 @@ pub enum PokemonFilter {
     /// このカードと同じ名前のポケモン（「『●●』がいる」）。名前は場のポケモンのいちばん上の
     /// カードで比べる。名前の ID はデータベースごとに違うので、カード ID で持つ。
     SameName(CardId),
+    /// ダメカンがのっている、このタグを持つポケモン（「自分の『メガシンカex』1匹のHPを回復する」）。
+    /// 回復する効果では、ダメカンののっていないポケモンを選べない（上級ガイド p.27）。
+    /// タグはいちばん上のカードで判定する。
+    DamagedWithTag(PokemonTag),
+    /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
+    /// この番に場に出たポケモンは除く（「ふしぎなアメ」の括弧書き）。
+    SkipsStage1Into(Var),
 }
 
 /// カードを選ぶ元。
@@ -406,6 +423,9 @@ pub enum CardFilter {
     AnyOf(Vec<CardFilter>),
     /// 満たさない。
     Not(Box<CardFilter>),
+    /// 持ち主の場のたねポケモンのどれかへ、1 進化をとばして進化できる 2 進化ポケモン。
+    /// 進化させるたねポケモンの条件は [`PokemonFilter::SkipsStage1Into`] と同じ。
+    SkipsStage1,
 }
 
 /// 選ぶ数。
@@ -602,6 +622,7 @@ impl Effect {
             | Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
+            Effect::Evolve { pokemon, .. } => Recipient::Pokemon(Target::Chosen(*pokemon)),
             Effect::Damage(spec) => Recipient::Pokemon(spec.target),
             Effect::Switch {
                 player,
@@ -1001,6 +1022,26 @@ impl Effect {
         ])
     }
 
+    /// 自分のバトルポケモンを、自分が選んだベンチポケモンと入れ替える。効果を受けるのは
+    /// 自分のバトルポケモン（上級ガイド p.25〜26）。選んだポケモンは `store` に入れる。
+    #[must_use]
+    pub fn switch_own_active(store: Var) -> Effect {
+        Effect::seq([
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::You),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store,
+            },
+            Effect::Switch {
+                player: PlayerSpec::You,
+                with: store,
+                receiver: SwitchReceiver::Active,
+            },
+        ])
+    }
+
     /// 相手のベンチポケモンを 1 匹選び、相手のバトルポケモンと入れ替える。効果を受けるのは
     /// 選んだベンチポケモン（上級ガイド p.25〜26）。選んだポケモンは `store` に入れる。
     #[must_use]
@@ -1147,7 +1188,8 @@ impl CardFilter {
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
-            | CardFilter::Trainer(_) => false,
+            | CardFilter::Trainer(_)
+            | CardFilter::SkipsStage1 => false,
         }
     }
 
@@ -1164,7 +1206,8 @@ impl CardFilter {
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
-            | CardFilter::Trainer(_) => false,
+            | CardFilter::Trainer(_)
+            | CardFilter::SkipsStage1 => false,
         }
     }
 
