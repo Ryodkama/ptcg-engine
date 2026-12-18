@@ -118,6 +118,10 @@ pub(crate) enum SetupFrame {
         player: PlayerId,
         /// 相手だけで引き直した回数。
         mulligans: u16,
+        /// このあと両者がベンチに出すので、引いた分だけをベンチに出す手順は無い（互換モード）。
+        /// 準備の途中で設定が変わっても、積んだ手順と食い違わないよう、積むときに決める。
+        #[serde(default)]
+        benches_follow: bool,
     },
     /// 両者の場のポケモンを表にする。
     Reveal {
@@ -147,7 +151,9 @@ impl SetupFrame {
                 let choices = picks.choices(basic_choices(state, player))?;
                 PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
             }
-            SetupFrame::ExtraDraw { player, mulligans } => {
+            SetupFrame::ExtraDraw {
+                player, mulligans, ..
+            } => {
                 let max = extra_draw_max(state, player, mulligans);
                 PendingDecision::new(
                     player,
@@ -264,14 +270,17 @@ impl SetupFrame {
                     picks: picks.after_pick(),
                 }));
             }
-            SetupFrame::ExtraDraw { player, .. } => {
+            SetupFrame::ExtraDraw {
+                player,
+                benches_follow,
+                ..
+            } => {
                 let Choice::Count(count) = choice else {
                     return Err(unexpected);
                 };
                 draw(state, player, usize::from(count))?;
                 // 引いたたねポケモンは、ベンチに出せる（上級ガイド p.15 の 7.）。
-                // 互換モードでは、このあと両者のベンチを出すので、ここでは出さない。
-                if count > 0 && !cabt_procedure(state) {
+                if count > 0 && !benches_follow {
                     state.push_frame(Frame::Setup(bench_setup(state, player)));
                 }
             }
@@ -377,13 +386,15 @@ fn mulligan(
         }));
         return Ok(());
     }
+    let cabt = cabt_procedure(state);
     let extra_draw = SetupFrame::ExtraDraw {
         player: player.opponent(),
         mulligans,
+        benches_follow: cabt,
     };
     let mut frames = place_before_prizes(state, player);
     frames.extend([SetupFrame::Prizes { player }, extra_draw]);
-    if cabt_procedure(state) {
+    if cabt {
         frames.extend([
             bench_setup(state, first),
             bench_setup(state, first.opponent()),

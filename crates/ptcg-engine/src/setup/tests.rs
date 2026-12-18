@@ -890,3 +890,31 @@ fn compat_repeated_mulligans_raise_the_extra_draw_limit() {
         ]
     );
 }
+
+#[test]
+fn extra_draw_keeps_the_procedure_chosen_when_it_was_set() {
+    // 追加で引く判断を待つ間に設定を公式へ変えても、積んだ互換モードの手順のまま進む。
+    let mut state = cabt(dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    ));
+    for _ in 0..2 {
+        let pending = decision(&mut state);
+        state.apply(pending.choices()[0]).unwrap();
+    }
+    assert_eq!(
+        decision(&mut state).kind(),
+        DecisionKind::MulliganExtraDraw { max: 1 }
+    );
+    let mut state = state.with_config(GameConfig::default());
+    state.apply(Choice::Count(1)).unwrap();
+    let trace = play(&mut state, |_, d| simple(d));
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+}
