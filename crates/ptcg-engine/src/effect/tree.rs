@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
-use crate::catalog::{ContinuousEffect, EnergyType, PokemonTag, Recipients, TrainerKind, Trigger};
+use crate::catalog::{
+    ContinuousEffect, EnergyType, Hp, PokemonTag, Recipients, Stage, TrainerKind, Trigger,
+};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
 use crate::ids::CardId;
@@ -147,6 +149,12 @@ pub enum Effect {
         cards: Var,
         /// 動かす先。
         to: Destination,
+    },
+    /// `cards` のカードを、動かさずに全員に見せる（「相手に見せて、どちらか1枚を手札に加え」で、
+    /// 動かす前に選んだカードをすべて見せる）。
+    Reveal {
+        /// 見せるカード。
+        cards: Var,
     },
     /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
     Draw {
@@ -414,6 +422,10 @@ pub enum CardFilter {
     Pokemon,
     /// たねポケモン。
     BasicPokemon,
+    /// この進化段階のポケモン（「1進化ポケモン」）。
+    PokemonOfStage(Stage),
+    /// 最大 HP がこの値以下のポケモン（「HPが「70」以下のたねポケモン」）。カードに書かれた HP で比べる。
+    HpAtMost(Hp),
     /// このタイプのポケモン（「草ポケモン」「闘タイプのたねポケモン」のタイプ）。
     PokemonOfType(EnergyType),
     /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
@@ -424,6 +436,12 @@ pub enum CardFilter {
     BasicEnergyOf(EnergyType),
     /// この種類のトレーナーズ（「サポート」「グッズ」）。
     Trainer(TrainerKind),
+    /// トレーナーズ（「トレーナーズを1枚選び」）。
+    AnyTrainer,
+    /// 同じ選択ですでに選んだカードのどれとも、タイプが違うカード（「それぞれちがうタイプの
+    /// 基本エネルギー」）。タイプはポケモンのタイプか、基本エネルギーのタイプ。タイプの無いカードは
+    /// どのカードとも違うとする。選んでいる途中でなければ、どのカードも満たす。
+    DifferentTypeFromPicked,
     /// すべてを満たす。
     AllOf(Vec<CardFilter>),
     /// どれかを満たす（「ポケモンまたは基本エネルギー」）。
@@ -614,6 +632,7 @@ impl Effect {
             | Effect::LookAtDeckBottom { .. }
             | Effect::ChooseCards { .. }
             | Effect::CollectCards { .. }
+            | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
@@ -734,6 +753,35 @@ impl Effect {
             },
         ]);
         only_with_bench_room(search, to, &[store])
+    }
+
+    /// 自分の山札から、`kinds` の条件のカードを 1 枚ずつ選び、相手に見せて、手札に加える。そして
+    /// 山札を切る（「「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び」）。条件ごとに
+    /// 選び、選んだカードを組の変数に入れる。山札に無い種類は選ばない（上級ガイド p.16）。
+    /// 条件は重ならないものにする。
+    #[must_use]
+    pub fn search_deck_one_of_each_revealed(kinds: Vec<(CardFilter, Var)>) -> Effect {
+        let stores: Vec<Var> = kinds.iter().map(|&(_, store)| store).collect();
+        let choose = kinds
+            .into_iter()
+            .map(|(filter, store)| Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                filter,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store,
+            });
+        let movement = stores.into_iter().map(|cards| Effect::MoveCardsRevealed {
+            cards,
+            to: Destination::Hand,
+        });
+        let shuffle = Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        };
+        Effect::seq(choose.chain(movement).chain([shuffle]))
     }
 
     /// 自分の `from` から `filter` のカードを `selection` の数だけ選び、`to` へ動かす（「自分のトラッシュ
@@ -1193,11 +1241,15 @@ impl CardFilter {
             CardFilter::Not(filter) => filter.is_none(),
             CardFilter::Pokemon
             | CardFilter::BasicPokemon
+            | CardFilter::PokemonOfStage(_)
+            | CardFilter::HpAtMost(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::Trainer(_)
+            | CardFilter::AnyTrainer
+            | CardFilter::DifferentTypeFromPicked
             | CardFilter::SkipsStage1 => false,
         }
     }
@@ -1211,11 +1263,15 @@ impl CardFilter {
             CardFilter::Any
             | CardFilter::Pokemon
             | CardFilter::BasicPokemon
+            | CardFilter::PokemonOfStage(_)
+            | CardFilter::HpAtMost(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::Trainer(_)
+            | CardFilter::AnyTrainer
+            | CardFilter::DifferentTypeFromPicked
             | CardFilter::SkipsStage1 => false,
         }
     }
