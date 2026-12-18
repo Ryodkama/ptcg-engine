@@ -146,6 +146,11 @@ impl Walker<'_> {
                 player,
                 count,
                 store,
+            }
+            | Effect::LookAtDeckBottom {
+                player,
+                count,
+                store,
             } => {
                 self.emptied.remove(store);
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
@@ -156,14 +161,14 @@ impl Walker<'_> {
                 filter,
                 selection,
                 store,
-            } => self.choose_cards(*chooser, *from, *filter, selection, *store),
+            } => self.choose_cards(*chooser, *from, filter, selection, *store),
             // 選ばず、見せもしないので、集めるだけでは何も変わらない。
             Effect::CollectCards {
                 from,
                 filter,
                 store,
             } => {
-                self.collect_cards(*from, *filter, *store);
+                self.collect_cards(*from, filter, *store);
                 false
             }
             Effect::ChoosePokemon {
@@ -386,7 +391,7 @@ impl Walker<'_> {
         &mut self,
         chooser: PlayerSpec,
         from: CardSource,
-        filter: CardFilter,
+        filter: &CardFilter,
         selection: &Selection,
         store: Var,
     ) -> bool {
@@ -418,7 +423,7 @@ impl Walker<'_> {
     }
 
     /// すべてを集めて `store` に入れる。
-    fn collect_cards(&mut self, from: CardSource, filter: CardFilter, store: Var) {
+    fn collect_cards(&mut self, from: CardSource, filter: &CardFilter, store: Var) {
         self.chosen.remove(&store);
         self.owners.remove(&store);
         if let CardSource::Zone { player, .. } = from {
@@ -453,7 +458,7 @@ impl Walker<'_> {
     }
 
     /// `from` の `filter` のカードの数。分からなければ `None`。
-    fn available(&self, from: CardSource, filter: CardFilter) -> Option<usize> {
+    fn available(&self, from: CardSource, filter: &CardFilter) -> Option<usize> {
         match from {
             CardSource::Attached(Target::Chosen(var)) | CardSource::Chosen(var)
                 if self.filled.contains(&var) =>

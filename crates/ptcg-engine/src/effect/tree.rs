@@ -10,6 +10,7 @@ use crate::catalog::{ContinuousEffect, EnergyType, PokemonTag, Recipients, Train
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
 use crate::ids::CardId;
+use crate::zones::DeckEnd;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
 ///
@@ -74,6 +75,16 @@ pub enum Effect {
     /// `player` の山札を上から `count` 枚見る。見るのは効果を使ったプレイヤーで、見たカードを
     /// 上から順に `store` に入れる。山札の並びは変えない。
     LookAtDeckTop {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+        /// 見る枚数。山札が足りなければ、あるだけ見る。
+        count: Expr,
+        /// 見たカードを入れる変数。
+        store: Var,
+    },
+    /// [`Effect::LookAtDeckTop`] と同じく、`player` の山札を下から `count` 枚見る。見たカードを
+    /// 下から順に `store` に入れる。
+    LookAtDeckBottom {
         /// 山札の持ち主。
         player: PlayerSpec,
         /// 見る枚数。山札が足りなければ、あるだけ見る。
@@ -369,7 +380,7 @@ pub enum CardSource {
         /// 領域。
         zone: CardZone,
     },
-    /// [`Effect::LookAtDeckTop`] で見たカードのうち、まだ山札にあるもの。
+    /// [`Effect::LookAtDeckTop`] か [`Effect::LookAtDeckBottom`] で見たカードのうち、まだ山札にあるもの。
     Looked(Var),
     /// `target` のポケモンに付いているエネルギー。
     Attached(Target),
@@ -390,7 +401,10 @@ pub enum CardZone {
 }
 
 /// 選べるカード。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// 効果文の言い回しの単位（「草ポケモン」「メガシンカex」「サポート」）を、[`CardFilter::and`]、
+/// [`CardFilter::or`]、[`CardFilter::except`] で組み合わせる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CardFilter {
     /// どれでも（「好きなカード」）。
     Any,
@@ -398,12 +412,22 @@ pub enum CardFilter {
     Pokemon,
     /// たねポケモン。
     BasicPokemon,
+    /// このタイプのポケモン（「草ポケモン」「闘タイプのたねポケモン」のタイプ）。
+    PokemonOfType(EnergyType),
+    /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
+    PokemonWithTag(PokemonTag),
     /// 基本エネルギー。
     BasicEnergy,
     /// このタイプの基本エネルギー。
     BasicEnergyOf(EnergyType),
     /// この種類のトレーナーズ（「サポート」「グッズ」）。
     Trainer(TrainerKind),
+    /// すべてを満たす。
+    AllOf(Vec<CardFilter>),
+    /// どれかを満たす（「ポケモンまたは基本エネルギー」）。
+    AnyOf(Vec<CardFilter>),
+    /// 満たさない。
+    Not(Box<CardFilter>),
     /// 持ち主の場のたねポケモンのどれかへ、1 進化をとばして進化できる 2 進化ポケモン。
     /// 進化させるたねポケモンの条件は [`PokemonFilter::SkipsStage1Into`] と同じ。
     SkipsStage1,
@@ -585,6 +609,7 @@ impl Effect {
             | Effect::FlipCoins { .. }
             | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckTop { .. }
+            | Effect::LookAtDeckBottom { .. }
             | Effect::ChooseCards { .. }
             | Effect::CollectCards { .. }
             | Effect::ChoosePokemon { .. }
@@ -709,6 +734,33 @@ impl Effect {
         only_with_bench_room(search, to, &[store])
     }
 
+    /// 自分の `from` から `filter` のカードを `selection` の数だけ選び、`to` へ動かす（「自分のトラッシュ
+    /// から〜を1枚選び、手札に加える」）。選んだカードは `store` に入れる。山札から選ぶときは、切る
+    /// [`Effect::search_deck`] を使う。トラッシュは誰にも見えているので、「相手に見せて」は命令にしない。
+    #[must_use]
+    pub fn take_cards(
+        from: CardZone,
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        store: Var,
+    ) -> Effect {
+        let take = Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: from,
+                },
+                filter,
+                selection: limit_to_bench_room(selection, to),
+                store,
+            },
+            Effect::MoveCards { cards: store, to },
+        ]);
+        only_with_bench_room(take, to, &[store])
+    }
+
     /// 自分の山札を上から `count` 枚見て、その中から `filter` のカードを `selection` の数だけ選んで
     /// `to` へ動かし、残りを山札にもどして切る。もどすカードが無ければ切らない（上級ガイド p.70〜71）。
     /// ベンチに出すときは、空きが無ければ山札を見ずに終え、空きより多くは選ばせない（上級ガイド p.31）。
@@ -722,27 +774,74 @@ impl Effect {
         looked: Var,
         chosen: Var,
     ) -> Effect {
+        Self::look_and_take_with(
+            DeckEnd::Top,
+            count,
+            filter,
+            selection,
+            to,
+            [looked, chosen],
+            false,
+        )
+    }
+
+    /// [`Effect::look_and_take`] と同じだが、山札の `end` から見て、選んだカードを相手に見せてから
+    /// 動かす（「山札を下から7枚見て、その中から〜を1枚選び、相手に見せて、手札に加える」）。
+    #[must_use]
+    pub fn look_and_take_revealed(
+        end: DeckEnd,
+        count: Expr,
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        looked: Var,
+        chosen: Var,
+    ) -> Effect {
+        Self::look_and_take_with(end, count, filter, selection, to, [looked, chosen], true)
+    }
+
+    fn look_and_take_with(
+        end: DeckEnd,
+        count: Expr,
+        filter: CardFilter,
+        selection: Selection,
+        to: Destination,
+        [looked, chosen]: [Var; 2],
+        reveal: bool,
+    ) -> Effect {
         // 同じ変数だと、見た枚数が選んだカードで上書きされ、山札を切るかを決められない。
         debug_assert_ne!(looked, chosen, "見たカードと選んだカードは別の変数にする");
-        let look = Effect::seq([
-            Effect::LookAtDeckTop {
-                player: PlayerSpec::You,
+        let player = PlayerSpec::You;
+        let look = match end {
+            DeckEnd::Top => Effect::LookAtDeckTop {
+                player,
                 count,
                 store: looked,
             },
+            DeckEnd::Bottom => Effect::LookAtDeckBottom {
+                player,
+                count,
+                store: looked,
+            },
+        };
+        let movement = if reveal {
+            Effect::MoveCardsRevealed { cards: chosen, to }
+        } else {
+            Effect::MoveCards { cards: chosen, to }
+        };
+        let look = Effect::seq([
+            look,
             Effect::ChooseCards {
-                chooser: PlayerSpec::You,
+                chooser: player,
                 from: CardSource::Looked(looked),
                 filter,
                 selection: limit_to_bench_room(selection, to),
                 store: chosen,
             },
-            Effect::MoveCards { cards: chosen, to },
+            movement,
             Effect::when(
                 Cond::Compare(Expr::Count(looked), Cmp::Gt, Expr::Count(chosen)),
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::You,
-                },
+                Effect::ShuffleDeck { player },
             ),
         ]);
         only_with_bench_room(look, to, &[looked, chosen])
@@ -1065,6 +1164,64 @@ impl Selection {
             // 順番は決めず、上限までを選ぶ。
             Selection::All => Selection::Exactly(limit),
         }
+    }
+}
+
+impl CardFilter {
+    /// `self` と `other` の両方を満たす（「闘タイプのたねポケモン」）。
+    #[must_use]
+    pub fn and(self, other: CardFilter) -> CardFilter {
+        CardFilter::AllOf(vec![self, other])
+    }
+
+    /// `self` か `other` を満たす（「〇〇または△△」「〇〇と△△を合計{n}枚」）。
+    #[must_use]
+    pub fn or(self, other: CardFilter) -> CardFilter {
+        CardFilter::AnyOf(vec![self, other])
+    }
+
+    /// どのカードも満たす条件か（「好きなカード」）。組み合わせも、形から分かるものは数える。
+    /// 条件の無い選び方は、ほかのプレイヤーが確かめられるので指定の数を選ぶ（上級ガイド p.16）。
+    #[must_use]
+    pub fn is_any(&self) -> bool {
+        match self {
+            CardFilter::Any => true,
+            CardFilter::AllOf(filters) => filters.iter().all(CardFilter::is_any),
+            CardFilter::AnyOf(filters) => filters.iter().any(CardFilter::is_any),
+            CardFilter::Not(filter) => filter.is_none(),
+            CardFilter::Pokemon
+            | CardFilter::BasicPokemon
+            | CardFilter::PokemonOfType(_)
+            | CardFilter::PokemonWithTag(_)
+            | CardFilter::BasicEnergy
+            | CardFilter::BasicEnergyOf(_)
+            | CardFilter::Trainer(_)
+            | CardFilter::SkipsStage1 => false,
+        }
+    }
+
+    /// どのカードも満たさないと形から分かる条件か。
+    fn is_none(&self) -> bool {
+        match self {
+            CardFilter::AllOf(filters) => filters.iter().any(CardFilter::is_none),
+            CardFilter::AnyOf(filters) => filters.iter().all(CardFilter::is_none),
+            CardFilter::Not(filter) => filter.is_any(),
+            CardFilter::Any
+            | CardFilter::Pokemon
+            | CardFilter::BasicPokemon
+            | CardFilter::PokemonOfType(_)
+            | CardFilter::PokemonWithTag(_)
+            | CardFilter::BasicEnergy
+            | CardFilter::BasicEnergyOf(_)
+            | CardFilter::Trainer(_)
+            | CardFilter::SkipsStage1 => false,
+        }
+    }
+
+    /// `self` のうち、`other` を満たさないもの（「（〇〇をのぞく）」）。
+    #[must_use]
+    pub fn except(self, other: CardFilter) -> CardFilter {
+        self.and(CardFilter::Not(Box::new(other)))
     }
 }
 

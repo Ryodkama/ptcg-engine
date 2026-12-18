@@ -766,3 +766,79 @@ fn a_player_effect_while_in_play_is_not_applied() {
     assert!(game.ids(YOU, Zone::Hand).is_empty());
     assert_eq!(game.state().player_effects().holders().count(), 0);
 }
+
+/// 山札の下から見たカードを、下から順に入れる。見たカードは自分だけが知る。
+#[test]
+fn looking_at_the_deck_bottom_takes_cards_from_the_bottom() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FIRE_ENERGY, FILLER]),
+        Effect::seq([
+            Effect::LookAtDeckBottom {
+                player: PlayerSpec::You,
+                count: Expr::Const(2),
+                store: V0,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Looked(V0),
+                filter: CardFilter::Any,
+                selection: Selection::All,
+                store: V1,
+            },
+        ]),
+    );
+    let bottom = card_in(&game, YOU, Zone::Deck, FILLER);
+    let second = card_in(&game, YOU, Zone::Deck, FIRE_ENERGY);
+    let top = card_in(&game, YOU, Zone::Deck, OTHER);
+    let decision = effect_decision(&mut game);
+    let choices = decision.choices();
+    assert_eq!(choices.len(), 2);
+    assert!(choices.contains(&Choice::Card(bottom)) && choices.contains(&Choice::Card(second)));
+    let state = game.state();
+    assert!(state.card(bottom).unwrap().is_known_by(YOU));
+    assert!(!state.card(bottom).unwrap().is_known_by(OPPONENT));
+    assert!(!state.card(top).unwrap().is_known_by(YOU));
+}
+
+/// 選べるカードの条件を、または・かつ・のぞくで組み合わせる。
+#[test]
+fn card_filters_combine() {
+    let collect = |filter| {
+        Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter,
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Hand,
+            },
+        ])
+    };
+    let discard = [MON, OTHER, FILLER, FIRE_ENERGY, WATER_ENERGY];
+    let fire_or_water_energy = CardFilter::PokemonOfType(EnergyType::Fire)
+        .or(CardFilter::BasicEnergyOf(EnergyType::Water));
+    let mut game = resolving(
+        Side::new().active(MON).discard(discard),
+        collect(fire_or_water_energy),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [MON, WATER_ENERGY]);
+
+    let not_water = CardFilter::Pokemon.except(CardFilter::PokemonOfType(EnergyType::Water));
+    let mut game = resolving(Side::new().active(MON).discard(discard), collect(not_water));
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [MON, FILLER]);
+
+    let basic_water = CardFilter::BasicPokemon.and(CardFilter::PokemonOfType(EnergyType::Water));
+    let mut game = resolving(
+        Side::new().active(MON).discard(discard),
+        collect(basic_water),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+}

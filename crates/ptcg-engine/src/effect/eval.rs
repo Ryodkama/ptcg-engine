@@ -165,7 +165,7 @@ impl<'a> Scope<'a> {
     }
 
     /// 選ぶ元のカードのうち、`filter` を満たすもの。同じカードもまとめない。
-    pub(crate) fn source_cards(&self, from: CardSource, filter: CardFilter) -> Vec<CardIdx> {
+    pub(crate) fn source_cards(&self, from: CardSource, filter: &CardFilter) -> Vec<CardIdx> {
         let state = self.state;
         let cards: Vec<CardIdx> = match from {
             CardSource::Zone { player, zone } => {
@@ -223,9 +223,9 @@ impl<'a> Scope<'a> {
             &Expr::Heads(var) => self.vars.coins(var).0,
             &Expr::Tails(var) => self.vars.coins(var).1,
             &Expr::Count(var) => self.vars.count(var),
-            &Expr::CountOf(var, filter) => len(self
+            Expr::CountOf(var, filter) => len(self
                 .vars
-                .cards(var)
+                .cards(*var)
                 .iter()
                 .filter(|&&card| matches_filter(self.state, card, filter))
                 .count()),
@@ -405,25 +405,39 @@ fn in_deck(state: &GameState, card: CardIdx) -> bool {
 }
 
 /// `card` が `filter` を満たすか。
-pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: CardFilter) -> bool {
-    let Some(kind) = state
-        .card(card)
-        .and_then(|instance| state.catalog().kind(instance.id()))
-    else {
+pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilter) -> bool {
+    let Some(id) = state.card(card).map(|instance| instance.id()) else {
+        return false;
+    };
+    let catalog = state.catalog();
+    let Some(kind) = catalog.kind(id) else {
         return false;
     };
     match filter {
         CardFilter::Any => true,
         CardFilter::Pokemon => kind.is_pokemon(),
         CardFilter::BasicPokemon => kind.is_basic_pokemon(),
+        CardFilter::PokemonOfType(wanted) => catalog
+            .pokemon(id)
+            .is_some_and(|stats| stats.pokemon_type == *wanted),
+        CardFilter::PokemonWithTag(tag) => catalog
+            .pokemon(id)
+            .is_some_and(|stats| stats.tags.contains(*tag)),
         CardFilter::BasicEnergy => kind.is_basic_energy(),
         CardFilter::BasicEnergyOf(wanted) => match kind {
-            CardKind::BasicEnergy { energy_type } => energy_type == wanted,
+            CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
             CardKind::Pokemon { .. } | CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => {
                 false
             }
         },
-        CardFilter::Trainer(wanted) => kind.trainer() == Some(wanted),
+        CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
+        CardFilter::AllOf(filters) => filters
+            .iter()
+            .all(|filter| matches_filter(state, card, filter)),
+        CardFilter::AnyOf(filters) => filters
+            .iter()
+            .any(|filter| matches_filter(state, card, filter)),
+        CardFilter::Not(filter) => !matches_filter(state, card, filter),
         CardFilter::SkipsStage1 => state.card(card).is_some_and(|instance| {
             state
                 .zones(instance.owner())
