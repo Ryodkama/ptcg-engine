@@ -2,9 +2,9 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DeckEnd, Destination, Duration,
-    Effect, EnergyType, Expr, FieldFilter, Flips, Passive, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTag, Position, Recipients, Selection, Target, TrainerKind, Trigger, TriggerWhen,
-    UseCost, UseEffect, Var, Whose,
+    Effect, EnergyType, Expr, FieldFilter, Flips, Hp, Passive, PlayerSpec, PokemonFilter,
+    PokemonGroup, PokemonTag, Position, Recipients, Selection, Stage, Target, TrainerKind, Trigger,
+    TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
 use crate::registry::{Entry, TrainerText, trainer};
@@ -18,6 +18,12 @@ const CARDS: Var = Var(3);
 
 /// 山札の上か下から見たカードを入れる変数。
 const LOOKED: Var = Var(1);
+
+/// 種類ごとに 1 枚ずつ選ぶときに、選んだカードを入れる変数。種類の順に使う。
+const EACH: [Var; 4] = [Var(4), Var(5), Var(6), Var(7)];
+
+/// 山札から選んだエネルギーを入れる変数。
+const ENERGIES: Var = Var(1);
 
 /// 1 枚。
 fn one() -> Selection {
@@ -165,6 +171,115 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
             Selection::UpTo(Expr::Const(2)),
         )
     },
+    // なかよしポフィン
+    trainer! {
+        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。"
+        => Effect::search_deck(
+            CardFilter::BasicPokemon.and(CardFilter::HpAtMost(Hp(70))),
+            Selection::UpTo(Expr::Const(2)),
+            Destination::Bench,
+            Var(0),
+        )
+    },
+    // プレシャスキャリー
+    trainer! {
+        "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。"
+        => Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::AnyNumber,
+            Destination::Bench,
+            Var(0),
+        )
+    },
+    // ヒカリ
+    trainer! {
+        "自分の山札から「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び、相手に見せて、\
+         手札に加える。そして山札を切る。"
+        => one_of_each_to_hand([
+            CardFilter::BasicPokemon,
+            CardFilter::PokemonOfStage(Stage::Stage1),
+            CardFilter::PokemonOfStage(Stage::Stage2),
+        ])
+    },
+    // シークレットボックス
+    trainer! {
+        "このカードは、自分の手札を3枚トラッシュしなければ使えない。\
+         自分の山札から「グッズ」「ポケモンのどうぐ」「サポート」「スタジアム」を1枚ずつ選び、\
+         相手に見せて、手札に加える。そして山札を切る。"
+        => UseEffect::new(one_of_each_to_hand([
+            CardFilter::Trainer(TrainerKind::Item),
+            CardFilter::Trainer(TrainerKind::Tool),
+            CardFilter::Trainer(TrainerKind::Supporter),
+            CardFilter::Trainer(TrainerKind::Stadium),
+        ]))
+        .cost(UseCost::discard_from_hand(3))
+    },
+    // ロケット団のラムダ
+    trainer! {
+        "自分の山札からトレーナーズを1枚選び、相手に見せて、手札に加える。そして山札を切る。"
+        => search_to_hand(CardFilter::AnyTrainer, one())
+    },
+    // アカマツ。1 枚だけ選んだら、それを手札に加える。
+    trainer! {
+        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、\
+         どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。"
+        => Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                filter: CardFilter::BasicEnergy.and(CardFilter::DifferentTypeFromPicked),
+                selection: Selection::UpTo(Expr::Const(2)),
+                store: ENERGIES,
+            },
+            // 選んだカードは、動かすまで山札にある。
+            Effect::If {
+                cond: Cond::Compare(Expr::Count(ENERGIES), Cmp::Ge, Expr::Const(2)),
+                then: Box::new(Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Looked(ENERGIES),
+                    filter: CardFilter::Any,
+                    selection: one(),
+                    store: CARDS,
+                }),
+                otherwise: Some(Box::new(Effect::CollectCards {
+                    from: CardSource::Looked(ENERGIES),
+                    filter: CardFilter::Any,
+                    store: CARDS,
+                })),
+            },
+            Effect::MoveCardsRevealed {
+                cards: CARDS,
+                to: Destination::Hand,
+            },
+            Effect::CollectCards {
+                from: CardSource::Looked(ENERGIES),
+                filter: CardFilter::Any,
+                store: CARDS,
+            },
+            Effect::when(
+                Cond::Compare(Expr::Count(CARDS), Cmp::Ge, Expr::Const(1)),
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: one(),
+                        store: CHOSEN,
+                    },
+                    Effect::AttachEnergy {
+                        cards: CARDS,
+                        to: Target::Chosen(CHOSEN),
+                    },
+                ]),
+            ),
+            Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            },
+        ])
+    },
     // 夜のタンカ
     trainer! {
         "自分のトラッシュからポケモンまたは基本エネルギーを1枚選び、相手に見せて、手札に加える。"
@@ -306,6 +421,12 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
         ])
     },
 ];
+
+/// 自分の山札から `kinds` の種類を 1 枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。
+fn one_of_each_to_hand<const N: usize>(kinds: [CardFilter; N]) -> Effect {
+    const { assert!(N <= EACH.len(), "変数が足りない") };
+    Effect::search_deck_one_of_each_revealed(kinds.into_iter().zip(EACH).collect())
+}
 
 /// `player` が山札を `count` 枚引く。
 fn draw(player: PlayerSpec, count: u16) -> Effect {
@@ -858,7 +979,7 @@ mod search_tests {
         CardData::Pokemon(card)
     }
 
-    fn basic_energy(id: CardId, energy_type: EnergyType, name: &str) -> CardData {
+    pub(super) fn basic_energy(id: CardId, energy_type: EnergyType, name: &str) -> CardData {
         CardData::BasicEnergy(BasicEnergy {
             id,
             name: name.to_owned(),
@@ -910,7 +1031,7 @@ mod search_tests {
     }
 
     /// 今の判断で選べるカードの ID。
-    fn offered(game: &mut Game) -> Vec<CardId> {
+    pub(super) fn offered(game: &mut Game) -> Vec<CardId> {
         let mut ids: Vec<CardId> = game
             .decision()
             .choices()
@@ -928,7 +1049,7 @@ mod search_tests {
     }
 
     /// 選べるカードのうち、ID が `id` の最初の 1 枚。
-    fn offered_card(game: &mut Game, id: CardId) -> CardIdx {
+    pub(super) fn offered_card(game: &mut Game, id: CardId) -> CardIdx {
         game.decision()
             .choices()
             .iter()
@@ -948,7 +1069,7 @@ mod search_tests {
     }
 
     /// 山札を切った数。
-    fn shuffles(game: &mut Game) -> usize {
+    pub(super) fn shuffles(game: &mut Game) -> usize {
         game.state_mut()
             .take_events()
             .events()
@@ -957,7 +1078,7 @@ mod search_tests {
     }
 
     /// `id` の手札のカードを、相手が知っているか。
-    fn opponent_knows(game: &Game, id: CardId) -> bool {
+    pub(super) fn opponent_knows(game: &Game, id: CardId) -> bool {
         let card = game.in_hand(YOU, id);
         game.state().card(card).unwrap().is_known_by(OPPONENT)
     }
@@ -1154,6 +1275,433 @@ mod search_tests {
 
         // トラッシュは見えるので、合うカードが無ければ使えない。
         let mut game = setup(text, &[], &[FILL], &[SUPPORTER]);
+        assert!(!can_play(&mut game));
+    }
+}
+
+/// ベンチに出すグッズと、種類ごとに選ぶトレーナーズのテスト（#120）。
+#[cfg(test)]
+mod bench_and_kinds_tests {
+    use std::sync::Arc;
+
+    use ptcg_cards_macros::effect_test;
+    use ptcg_engine::testing::{Game, Scenario, Side, YOU};
+    use ptcg_engine::{CardId, Choice, DecisionKind, EnergyType, Stage, TrainerKind, Zone};
+
+    use super::search_tests::{basic_energy, offered, offered_card, opponent_knows, shuffles};
+    use crate::data::{CardData, Pokemon};
+    use crate::db::CardDb;
+    use crate::testing::{basic, db, energy, trainer};
+
+    const ACTIVE: CardId = CardId(1);
+    /// HP 70 のたねポケモン。
+    const HP70: CardId = CardId(2);
+    /// HP 60 のたねポケモン。
+    const HP60: CardId = CardId(3);
+    /// HP 80 のたねポケモン。
+    const HP80: CardId = CardId(4);
+    /// HP 70 の 1 進化ポケモン。
+    const STAGE1: CardId = CardId(5);
+    const STAGE2: CardId = CardId(6);
+    /// 基本炎エネルギー。
+    const FIRE: CardId = CardId(7);
+    const WATER: CardId = CardId(8);
+    const ITEM: CardId = CardId(9);
+    const TOOL: CardId = CardId(10);
+    const SUPPORTER: CardId = CardId(11);
+    const STADIUM: CardId = CardId(12);
+    const CARD: CardId = CardId(20);
+
+    const POFFIN: &str = "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。";
+    const CARRY: &str =
+        "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。";
+    const DAWN: &str = "自分の山札から「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び、\
+                        相手に見せて、手札に加える。そして山札を切る。";
+    const SECRET_BOX: &str = "このカードは、自分の手札を3枚トラッシュしなければ使えない。\
+                              自分の山札から「グッズ」「ポケモンのどうぐ」「サポート」「スタジアム」を\
+                              1枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。";
+    const LAMBDA: &str =
+        "自分の山札からトレーナーズを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    const CARMINE: &str = "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、\
+                           どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。\
+                           そして山札を切る。";
+
+    /// 効果文 `text` の `kind` のトレーナーズ [`CARD`] と、条件の違うカードを集めたデータベース。
+    fn cards(kind: TrainerKind, text: &str) -> Arc<CardDb> {
+        let stage1 = Pokemon {
+            stage: Stage::Stage1,
+            evolves_from: Some("HP70".to_owned()),
+            ..basic(STAGE1.0, "1進化", 70)
+        };
+        let stage2 = Pokemon {
+            stage: Stage::Stage2,
+            evolves_from: Some("1進化".to_owned()),
+            ..basic(STAGE2.0, "2進化", 150)
+        };
+        db(vec![
+            CardData::Pokemon(basic(ACTIVE.0, "バトル", 100)),
+            CardData::Pokemon(basic(HP70.0, "HP70", 70)),
+            CardData::Pokemon(basic(HP60.0, "HP60", 60)),
+            CardData::Pokemon(basic(HP80.0, "HP80", 80)),
+            CardData::Pokemon(stage1),
+            CardData::Pokemon(stage2),
+            energy(FIRE.0),
+            basic_energy(WATER, EnergyType::Water, "基本水エネルギー"),
+            trainer(ITEM.0, TrainerKind::Item, "グッズの効果文"),
+            trainer(TOOL.0, TrainerKind::Tool, "どうぐの効果文"),
+            trainer(SUPPORTER.0, TrainerKind::Supporter, "サポートの効果文"),
+            trainer(STADIUM.0, TrainerKind::Stadium, "スタジアムの効果文"),
+            trainer(CARD.0, kind, text),
+        ])
+    }
+
+    /// 手札に [`CARD`] と `hand`、ベンチに `bench`、山札に `deck`（最初が上）を置いた対戦。
+    fn setup(
+        kind: TrainerKind,
+        text: &str,
+        hand: &[CardId],
+        bench: usize,
+        deck: &[CardId],
+    ) -> Game {
+        let mut you = Side::new()
+            .active(ACTIVE)
+            .hand([CARD].into_iter().chain(hand.iter().copied()))
+            .deck(deck.iter().copied());
+        for _ in 0..bench {
+            you = you.bench(ACTIVE);
+        }
+        let mut game = Scenario::new(cards(kind, text))
+            .you(you)
+            .opponent(Side::new().active(ACTIVE).deck([FIRE; 3]))
+            .build();
+        game.state_mut().take_events();
+        game
+    }
+
+    fn can_play(game: &mut Game) -> bool {
+        let card = game.in_hand(YOU, CARD);
+        game.offers(Choice::Play { card })
+    }
+
+    fn take(game: &mut Game, id: CardId) {
+        let card = offered_card(game, id);
+        game.choose(card);
+    }
+
+    fn sorted(mut ids: Vec<CardId>) -> Vec<CardId> {
+        ids.sort();
+        ids
+    }
+
+    /// ベンチのポケモンの ID。
+    fn bench_ids(game: &Game) -> Vec<CardId> {
+        let bench = game.state().zones(YOU).bench();
+        sorted(
+            bench
+                .iter()
+                .map(|pokemon| game.id_of(pokemon.card()))
+                .collect(),
+        )
+    }
+
+    #[effect_test(
+        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。"
+    )]
+    fn poffin_benches_up_to_two_basic_pokemon_with_hp_70_or_less() {
+        let deck = [HP80, HP70, STAGE1, HP60, FIRE];
+        let mut game = setup(TrainerKind::Item, POFFIN, &[], 0, &deck);
+        game.play(CARD);
+        // HP 80 のたねポケモンと、HP 70 の 1 進化ポケモンは選べない。
+        assert_eq!(offered(&mut game), [HP70, HP60]);
+        take(&mut game, HP70);
+        take(&mut game, HP60);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(bench_ids(&game), [HP70, HP60]);
+        assert_eq!(sorted(game.ids(YOU, Zone::Deck)), [HP80, STAGE1, FIRE]);
+        assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+        assert_eq!(shuffles(&mut game), 1);
+
+        // 2 枚までなので、1 枚で終えてもよい。
+        let mut game = setup(TrainerKind::Item, POFFIN, &[], 0, &deck);
+        game.play(CARD);
+        take(&mut game, HP60);
+        game.done();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(bench_ids(&game), [HP60]);
+    }
+
+    #[effect_test(
+        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。"
+    )]
+    fn poffin_benches_only_as_many_as_there_is_room_for() {
+        // ベンチの空きが 1 なら、1 枚しか選べない。
+        let mut game = setup(TrainerKind::Item, POFFIN, &[], 4, &[HP70, HP60]);
+        game.play(CARD);
+        take(&mut game, HP70);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.state().zones(YOU).bench().len(), 5);
+        assert_eq!(game.ids(YOU, Zone::Deck), [HP60]);
+        // 空きが無ければ使えない（上級ガイド p.31）。
+        let mut game = setup(TrainerKind::Item, POFFIN, &[], 5, &[HP70]);
+        assert!(!can_play(&mut game));
+    }
+
+    /// 合うポケモンが山札に無くても、山札の中身は見えないので使え、山札を切って終わる。
+    #[effect_test(
+        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。"
+    )]
+    fn poffin_is_playable_without_a_match_in_the_deck() {
+        let mut game = setup(TrainerKind::Item, POFFIN, &[], 0, &[HP80, FIRE]);
+        assert!(can_play(&mut game));
+        game.play(CARD);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert!(game.state().zones(YOU).bench().is_empty());
+        assert_eq!(shuffles(&mut game), 1);
+    }
+
+    #[effect_test("自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。")]
+    fn precious_carry_benches_any_number_of_basic_pokemon() {
+        let deck = [HP80, STAGE1, HP70, FIRE, HP60];
+        let mut game = setup(TrainerKind::Item, CARRY, &[], 0, &deck);
+        game.play(CARD);
+        assert_eq!(offered(&mut game), [HP70, HP60, HP80]);
+        for id in [HP80, HP70, HP60] {
+            take(&mut game, id);
+        }
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(bench_ids(&game), [HP70, HP60, HP80]);
+        assert_eq!(sorted(game.ids(YOU, Zone::Deck)), [STAGE1, FIRE]);
+        assert_eq!(shuffles(&mut game), 1);
+
+        // 好きなだけなので、途中で終えてもよい。
+        let mut game = setup(TrainerKind::Item, CARRY, &[], 0, &deck);
+        game.play(CARD);
+        take(&mut game, HP80);
+        game.done();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(bench_ids(&game), [HP80]);
+    }
+
+    #[effect_test("自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。")]
+    fn precious_carry_fills_only_the_bench_room() {
+        let mut game = setup(TrainerKind::Item, CARRY, &[], 3, &[HP70, HP60, HP80]);
+        game.play(CARD);
+        take(&mut game, HP70);
+        take(&mut game, HP80);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.state().zones(YOU).bench().len(), 5);
+        assert_eq!(game.ids(YOU, Zone::Deck), [HP60]);
+        let mut game = setup(TrainerKind::Item, CARRY, &[], 5, &[HP70]);
+        assert!(!can_play(&mut game));
+    }
+
+    #[effect_test(
+        "自分の山札から「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び、\
+         相手に見せて、手札に加える。そして山札を切る。"
+    )]
+    fn dawn_takes_one_pokemon_of_each_stage() {
+        let deck = [STAGE2, HP70, FIRE, STAGE1, HP80];
+        let mut game = setup(TrainerKind::Supporter, DAWN, &[], 0, &deck);
+        game.play(CARD);
+        assert_eq!(offered(&mut game), [HP70, HP80]);
+        take(&mut game, HP80);
+        assert_eq!(offered(&mut game), [STAGE1]);
+        take(&mut game, STAGE1);
+        assert_eq!(offered(&mut game), [STAGE2]);
+        take(&mut game, STAGE2);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(sorted(game.ids(YOU, Zone::Hand)), [HP80, STAGE1, STAGE2]);
+        for id in [HP80, STAGE1, STAGE2] {
+            assert!(opponent_knows(&game, id));
+        }
+        assert_eq!(sorted(game.ids(YOU, Zone::Deck)), [HP70, FIRE]);
+        assert_eq!(shuffles(&mut game), 1);
+    }
+
+    #[effect_test(
+        "自分の山札から「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び、\
+         相手に見せて、手札に加える。そして山札を切る。"
+    )]
+    fn dawn_skips_the_stages_missing_from_the_deck() {
+        // たねポケモンと 2 進化ポケモンが無い。
+        let mut game = setup(TrainerKind::Supporter, DAWN, &[], 0, &[FIRE, STAGE1]);
+        game.play(CARD);
+        assert_eq!(offered(&mut game), [STAGE1]);
+        // 山札から条件つきで選ぶので、選ばなくてもよい（上級ガイド p.16）。
+        assert!(game.offers(Choice::Done));
+        take(&mut game, STAGE1);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [STAGE1]);
+
+        // ポケモンが 1 枚も無くても、山札の中身は見えないので使える。
+        let mut game = setup(TrainerKind::Supporter, DAWN, &[], 0, &[FIRE]);
+        assert!(can_play(&mut game));
+        game.play(CARD);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert!(game.ids(YOU, Zone::Hand).is_empty());
+        assert_eq!(shuffles(&mut game), 1);
+    }
+
+    #[effect_test(
+        "このカードは、自分の手札を3枚トラッシュしなければ使えない。\
+         自分の山札から「グッズ」「ポケモンのどうぐ」「サポート」「スタジアム」を1枚ずつ選び、\
+         相手に見せて、手札に加える。そして山札を切る。"
+    )]
+    fn secret_box_discards_three_then_takes_one_trainer_of_each_kind() {
+        let deck = [STADIUM, HP70, SUPPORTER, ITEM, TOOL, ITEM];
+        let mut game = setup(
+            TrainerKind::Item,
+            SECRET_BOX,
+            &[FIRE, FIRE, WATER],
+            0,
+            &deck,
+        );
+        game.play(CARD);
+        assert!(matches!(
+            game.waiting(),
+            (YOU, DecisionKind::UseCost { .. })
+        ));
+        for id in [FIRE, FIRE, WATER] {
+            let card = game.in_hand(YOU, id);
+            game.choose(card);
+        }
+        for id in [ITEM, TOOL, SUPPORTER, STADIUM] {
+            assert_eq!(offered(&mut game), [id]);
+            take(&mut game, id);
+        }
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(
+            sorted(game.ids(YOU, Zone::Hand)),
+            [ITEM, TOOL, SUPPORTER, STADIUM]
+        );
+        for id in [ITEM, TOOL, SUPPORTER, STADIUM] {
+            assert!(opponent_knows(&game, id));
+        }
+        assert_eq!(sorted(game.ids(YOU, Zone::Deck)), [HP70, ITEM]);
+        assert_eq!(
+            sorted(game.ids(YOU, Zone::Discard)),
+            [FIRE, FIRE, WATER, CARD]
+        );
+        assert_eq!(shuffles(&mut game), 1);
+    }
+
+    #[effect_test(
+        "このカードは、自分の手札を3枚トラッシュしなければ使えない。\
+         自分の山札から「グッズ」「ポケモンのどうぐ」「サポート」「スタジアム」を1枚ずつ選び、\
+         相手に見せて、手札に加える。そして山札を切る。"
+    )]
+    fn secret_box_skips_missing_kinds_and_needs_three_cards_to_discard() {
+        let mut game = setup(
+            TrainerKind::Item,
+            SECRET_BOX,
+            &[FIRE; 3],
+            0,
+            &[SUPPORTER, FIRE],
+        );
+        game.play(CARD);
+        for _ in 0..3 {
+            let card = game.in_hand(YOU, FIRE);
+            game.choose(card);
+        }
+        // グッズ、どうぐ、スタジアムは山札に無いので、サポートだけを選ぶ。
+        assert_eq!(offered(&mut game), [SUPPORTER]);
+        take(&mut game, SUPPORTER);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [SUPPORTER]);
+
+        // 手札がほかに 2 枚では払えない。
+        let mut game = setup(TrainerKind::Item, SECRET_BOX, &[FIRE; 2], 0, &[SUPPORTER]);
+        assert!(!can_play(&mut game));
+    }
+
+    #[effect_test(
+        "自分の山札からトレーナーズを1枚選び、相手に見せて、手札に加える。そして山札を切る。"
+    )]
+    fn lambda_takes_any_trainer() {
+        let deck = [HP70, FIRE, ITEM, SUPPORTER, TOOL, STADIUM];
+        let mut game = setup(TrainerKind::Supporter, LAMBDA, &[], 0, &deck);
+        game.play(CARD);
+        assert_eq!(offered(&mut game), [ITEM, TOOL, SUPPORTER, STADIUM]);
+        take(&mut game, STADIUM);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [STADIUM]);
+        assert!(opponent_knows(&game, STADIUM));
+        assert_eq!(shuffles(&mut game), 1);
+    }
+
+    #[effect_test(
+        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、\
+         どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。"
+    )]
+    fn carmine_puts_one_energy_in_hand_and_attaches_the_other() {
+        let mut game = setup(
+            TrainerKind::Supporter,
+            CARMINE,
+            &[],
+            1,
+            &[FIRE, HP70, WATER, FIRE],
+        );
+        game.play(CARD);
+        assert_eq!(offered(&mut game), [FIRE, WATER]);
+        take(&mut game, FIRE);
+        // 炎を選んだので、ほかの炎は選べない。
+        assert_eq!(offered(&mut game), [WATER]);
+        take(&mut game, WATER);
+        // 手札に加えるほうを選ぶ。
+        assert_eq!(offered(&mut game), [FIRE, WATER]);
+        take(&mut game, WATER);
+        // つけるポケモンを選ぶ。
+        let benched = game.bench(YOU, 0).card();
+        game.choose(benched);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [WATER]);
+        assert!(opponent_knows(&game, WATER));
+        let attached = game.bench(YOU, 0).energies();
+        assert_eq!(attached.len(), 1);
+        assert_eq!(game.id_of(attached[0]), FIRE);
+        assert!(game.active(YOU).energies().is_empty());
+        assert_eq!(sorted(game.ids(YOU, Zone::Deck)), [HP70, FIRE]);
+        assert_eq!(shuffles(&mut game), 1);
+    }
+
+    #[effect_test(
+        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、\
+         どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。"
+    )]
+    fn carmine_with_one_type_puts_the_energy_in_hand() {
+        // 山札の基本エネルギーが 1 つのタイプだけなら、1 枚しか選べず、それを手札に加える。
+        let mut game = setup(TrainerKind::Supporter, CARMINE, &[], 0, &[FIRE, FIRE, HP70]);
+        game.play(CARD);
+        assert_eq!(offered(&mut game), [FIRE]);
+        take(&mut game, FIRE);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [FIRE]);
+        assert!(opponent_knows(&game, FIRE));
+        assert!(game.active(YOU).energies().is_empty());
+
+        // 2 つのタイプがあっても、1 枚で終えてよい。
+        let mut game = setup(TrainerKind::Supporter, CARMINE, &[], 0, &[FIRE, WATER]);
+        game.play(CARD);
+        take(&mut game, WATER);
+        game.done();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [WATER]);
+        assert!(game.active(YOU).energies().is_empty());
+    }
+
+    #[effect_test(
+        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、\
+         どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。"
+    )]
+    fn carmine_is_playable_without_basic_energy_in_the_deck() {
+        let mut game = setup(TrainerKind::Supporter, CARMINE, &[], 0, &[HP70, ITEM]);
+        assert!(can_play(&mut game));
+        game.play(CARD);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert!(game.ids(YOU, Zone::Hand).is_empty());
+        assert_eq!(shuffles(&mut game), 1);
+        // 山札が無ければ、何も変わらないので使えない。
+        let mut game = setup(TrainerKind::Supporter, CARMINE, &[], 0, &[]);
         assert!(!can_play(&mut game));
     }
 }
