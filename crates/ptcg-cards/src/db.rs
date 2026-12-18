@@ -12,7 +12,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, DefId, Hp, NameId, Passive,
-    PokemonStats, PrizeCount, Stage, UseEffect,
+    PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -267,6 +267,11 @@ impl CardCatalog for CardDb {
     fn trainer_passives(&self, id: CardId) -> &[Passive] {
         self.card_effects(id)
             .map_or(&[], CardEffects::trainer_passives)
+    }
+
+    fn tool_triggers(&self, id: CardId) -> &[Trigger] {
+        self.card_effects(id)
+            .map_or(&[], CardEffects::tool_triggers)
     }
 
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {

@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
-use crate::catalog::{CardKind, DeclaredWhen, TrainerKind};
+use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{PokemonDerived, compute_derived};
@@ -623,11 +623,13 @@ impl EffectFrame {
             }
             Effect::ApplyContinuousToPlayer {
                 player,
+                recipients,
                 effect,
                 duration,
             } => {
                 let player = self.player(player);
-                if state.apply_player_effect(player, effect, duration, self.origin)? {
+                let passive = Passive::new(recipients, effect);
+                if state.apply_player_effect(player, passive, duration, self.origin)? {
                     self.mark_performed();
                 }
             }

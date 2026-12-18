@@ -80,6 +80,9 @@ pub struct FieldFilter {
     pub with_ability: bool,
     /// 出どころのポケモン自身を除くか。
     pub exclude_this: bool,
+    /// 「闘ポケモン」のように、このタイプのポケモンに限るか。タイプは、タイプを足す効果を
+    /// 反映したもの（層 2）で比べる。
+    pub pokemon_type: Option<EnergyType>,
 }
 
 impl FieldFilter {
@@ -91,6 +94,16 @@ impl FieldFilter {
             position,
             with_ability: false,
             exclude_this: false,
+            pokemon_type: None,
+        }
+    }
+
+    /// `pokemon_type` のポケモンに限る。
+    #[must_use]
+    pub fn of_type(self, pokemon_type: EnergyType) -> Self {
+        Self {
+            pokemon_type: Some(pokemon_type),
+            ..self
         }
     }
 }
@@ -173,6 +186,9 @@ pub enum ContinuousEffect {
         /// 働く条件。
         when: DamageCondition,
     },
+    /// 層 5：与えるワザのダメージのうち、相手のバトルポケモンへのものを増減する（ダメージ計算の
+    /// 手順 2。「相手のバトルポケモンへのダメージは「+30」される」）。ベンチへのダメージには働かない。
+    DamageToOpponentsActive(i16),
     /// 層 5：受けるワザのダメージを増減する（ダメージ計算の手順 5）。
     DamageTaken {
         /// 増減する量。

@@ -79,6 +79,12 @@ pub trait CardCatalog: Send + Sync {
         &[]
     }
 
+    /// `id` のどうぐが、付いているかぎり出来事に合わせて働く効果。「このポケモン」は、どうぐが
+    /// 付いているポケモン。無いか、知らない ID なら空。
+    fn tool_triggers(&self, _id: CardId) -> &[Trigger] {
+        &[]
+    }
+
     /// `id` のグッズかサポートを使うときの定義。無いか、知らない ID なら `None` で、そのカードは使えない。
     fn trainer_effect(&self, _id: CardId) -> Option<&UseEffect> {
         None
@@ -308,6 +314,11 @@ impl Catalog {
     /// `id` のどうぐかスタジアムの、場にあるかぎり働く効果。
     pub(crate) fn trainer_passives(&self, id: CardId) -> &[Passive] {
         self.0.trainer_passives(id)
+    }
+
+    /// `id` のどうぐの、出来事に合わせて働く効果。
+    pub(crate) fn tool_triggers(&self, id: CardId) -> &[Trigger] {
+        self.0.tool_triggers(id)
     }
 
     /// `id` の名前の ID。

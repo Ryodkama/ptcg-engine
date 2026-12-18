@@ -3,7 +3,7 @@
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cond, ContinuousEffect, DamageCondition, Destination,
     Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    Selection, Target, TrainerKind, Var,
+    Recipients, Selection, Target, TrainerKind, Var, Whose,
 };
 
 use crate::registry::{
@@ -202,6 +202,7 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
         "次の相手の番、相手は手札からグッズを出して使えない。"
         => Effect::ApplyContinuousToPlayer {
             player: PlayerSpec::Opponent,
+            recipients: Recipients::Players(Whose::Own),
             effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
             duration: Duration::OpponentsNextTurn,
         }
