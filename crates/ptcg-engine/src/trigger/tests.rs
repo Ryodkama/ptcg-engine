@@ -57,6 +57,8 @@ const STAGE2_DECLARED: CardId = CardId(13);
 const SKIP_EVOLVE: CardId = CardId(14);
 /// [`SKIP_EVOLVE`] と同じだが、選んだカードの進化元が場にいるときだけ進化させる。
 const SKIP_EVOLVE_IF: CardId = CardId(15);
+/// 手札のポケモンを選び、場のポケモンを選んでのせて進化させるグッズ。時期の制限を書いていない。
+const EVOLVE_ANY: CardId = CardId(18);
 
 fn counters_on_opponent(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -157,6 +159,32 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .declared(DeclaredWhen::Evolved, counters_on_opponent(3)),
         )
         .add_item(SKIP_EVOLVE, UseEffect::new(skip_evolve(None)))
+        .add_item(
+            EVOLVE_ANY,
+            UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: Var(0),
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: Var(1),
+                },
+                Effect::Evolve {
+                    card: Var(0),
+                    pokemon: Var(1),
+                },
+            ])),
+        )
         .add_item(
             SKIP_EVOLVE_IF,
             UseEffect::new(skip_evolve(Some(Cond::has_pokemon(
@@ -718,6 +746,81 @@ fn declared_ability_is_offered_after_evolving_by_effect_from_hand() {
     });
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+/// 宣言して使う特性も、起動の特性と同じく使ったことを出来事で知らせる。
+#[test]
+fn using_a_declared_ability_is_reported_as_an_event() {
+    let mut game = scenario(
+        Side::new()
+            .active(PLAIN)
+            .hand([SKIP_EVOLVE, STAGE2_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .turn(4)
+    .build();
+    let card = game.in_hand(YOU, STAGE2_DECLARED);
+    game.play(SKIP_EVOLVE);
+    game.choose(card);
+    game.choose(game.active(YOU).card());
+    game.state_mut().take_events();
+    game.apply(Choice::UseAbility {
+        pokemon: card,
+        ability: AbilityIndex(0),
+    });
+    let pokemon = game.state().pokemon_ref(card).unwrap();
+    let used: Vec<Event> = game
+        .state_mut()
+        .take_events()
+        .events()
+        .filter(|event| matches!(event, Event::AbilityUsed { .. }))
+        .collect();
+    assert_eq!(
+        used,
+        [Event::AbilityUsed {
+            pokemon,
+            ability: AbilityIndex(0),
+        }]
+    );
+}
+
+/// 時期の制限が書かれていない「のせて進化させる」効果は、おたがいの最初の番や、出したばかりの
+/// ポケモンにも使える（上級ガイド p.31）。
+#[test]
+fn evolving_by_an_effect_without_a_restriction_works_on_new_pokemon() {
+    for turn in [1, 2] {
+        let mut game = scenario(
+            Side::new()
+                .active(PLAIN)
+                .hand([EVOLVE_ANY, EVOLVE_DECLARED]),
+            Side::new().active(PLAIN),
+        )
+        .turn(turn)
+        .build();
+        let card = game.in_hand(YOU, EVOLVE_DECLARED);
+        let target = game.active(YOU).card();
+        game.play(EVOLVE_ANY);
+        game.choose(card);
+        game.choose(target);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.active(YOU).card(), card, "{turn} 番");
+    }
+    let mut game = scenario(
+        Side::new()
+            .active(PLAIN)
+            .hand([PLAIN, EVOLVE_ANY, EVOLVE_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .turn(4)
+    .build();
+    let benched = game.in_hand(YOU, PLAIN);
+    game.apply(Choice::PlayBasic { card: benched });
+    let card = game.in_hand(YOU, EVOLVE_DECLARED);
+    game.play(EVOLVE_ANY);
+    game.choose(card);
+    game.choose(benched);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.bench(YOU, 0).card(), card);
 }
 
 /// 選んだカードで決まる条件は、使う前には分からないので、使えるほうに倒す。
