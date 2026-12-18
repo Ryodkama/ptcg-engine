@@ -12,8 +12,8 @@ pub use data::{
     Regulation, Trainer,
 };
 pub use db::{
-    CardDb, CardDbError, Coverage, DeckError, DeckProblem, EffectError, EffectSlot, EffectSource,
-    MissingText, ReplacementForm, TextCount,
+    CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
+    EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, RegistryWarning, TemplateError,

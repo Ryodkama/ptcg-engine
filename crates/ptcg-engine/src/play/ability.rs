@@ -10,7 +10,7 @@ use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
-use super::{AbilityUse, UsedAbilities, User, start, usable};
+use super::{UsedAbilities, User, start, usable};
 
 /// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。
 pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Derived) -> Vec<Choice> {
@@ -72,13 +72,18 @@ fn within_limit(
                 && record.ability == index
         }),
         // 同じ名前の特性は、どのポケモンのものでも番に 1 回（p.57〜58）。
-        AbilityLimit::OncePerTurnByName => !used.used_name(state, player, name),
+        AbilityLimit::OncePerTurnByName => !used.used_name(state, player, |used| used == name),
     }
 }
 
 impl UsedAbilities {
-    /// この番に、`player` が名前 `name` の特性を使ったか。使ったポケモンが場を離れていても数える。
-    fn used_name(&self, state: &GameState, player: PlayerId, name: &str) -> bool {
+    /// この番に、`player` が名前が `name` を満たす特性を使ったか。使ったポケモンが場を離れていても数える。
+    pub(crate) fn used_name(
+        &self,
+        state: &GameState,
+        player: PlayerId,
+        name: impl Fn(&str) -> bool,
+    ) -> bool {
         self.0.iter().any(|record| {
             record.player == player
                 && state
@@ -89,7 +94,7 @@ impl UsedAbilities {
                             .abilities(instance.id())
                             .get(usize::from(record.ability.0))
                     })
-                    .is_some_and(|ability| ability.name == name)
+                    .is_some_and(|ability| name(&ability.name))
         })
     }
 }
@@ -126,12 +131,9 @@ pub(crate) fn use_ability(
     let pokemon_id = state
         .pokemon_id(pokemon)
         .ok_or(ZoneError::NotInPlay(pokemon))?;
-    state.used_abilities_mut().0.push(AbilityUse {
-        player,
-        pokemon: pokemon_id,
-        card: pokemon,
-        ability: index,
-    });
+    state
+        .used_abilities_mut()
+        .record(player, pokemon_id, pokemon, index);
     if let Some(pokemon) = state.pokemon_ref(pokemon) {
         state.emit(Event::AbilityUsed {
             pokemon,

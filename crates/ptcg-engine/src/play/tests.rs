@@ -96,6 +96,8 @@ const STADIUM: CardId = CardId(31);
 const OTHER_STADIUM: CardId = CardId(32);
 const TOOL: CardId = CardId(33);
 
+/// 自分のベンチポケモンを 1 匹選び、選ばずに集め直して手札にもどすグッズ。
+const BENCH_TO_HAND_ITEM: CardId = CardId(42);
 const V0: Var = Var(0);
 
 fn draw(count: u16) -> Effect {
@@ -343,6 +345,26 @@ fn catalog() -> Arc<dyn CardCatalog> {
                     store: V0,
                 },
                 move_to(Destination::Discard),
+            ])),
+        )
+        .add_item(
+            BENCH_TO_HAND_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::CollectPokemon {
+                    target: Target::Chosen(V0),
+                    store: Var(1),
+                },
+                Effect::MoveCards {
+                    cards: Var(1),
+                    to: Destination::Hand,
+                },
             ])),
         )
         .add_item(AND_THEN_ITEM, UseEffect::new(discard_then_draw()))
@@ -1016,6 +1038,20 @@ fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
         .opponent(Side::new().active(UNPARALYZABLE).prizes([ENERGY]))
         .build();
     assert!(!play_offered(&mut game, PARALYZE_ITEM));
+}
+
+#[test]
+fn collected_chosen_pokemon_keeps_the_candidates() {
+    // 選んだポケモンを集め直して動かすときも、選べるポケモンがいれば使える。
+    let mut game = game(Side::new().active(MON).hand([BENCH_TO_HAND_ITEM]));
+    assert!(!play_offered(&mut game, BENCH_TO_HAND_ITEM));
+    let mut game = self::game(
+        Side::new()
+            .active(MON)
+            .bench(OTHER)
+            .hand([BENCH_TO_HAND_ITEM]),
+    );
+    assert!(play_offered(&mut game, BENCH_TO_HAND_ITEM));
 }
 
 #[test]

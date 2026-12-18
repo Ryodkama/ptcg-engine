@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{KnockOutCondition, Whose};
-use crate::effect::Effect;
+use crate::effect::{Cond, Effect};
 
 /// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,8 +54,34 @@ pub enum TriggerPokemon {
 pub struct Declared {
     /// 使えるようになる行動。
     pub when: DeclaredWhen,
+    /// 使える条件。満たさなければ使えない（「この番、名前に『おくのて』とつく特性を使っていたなら、
+    /// この特性は使えない」）。前の版の保存データには無いので、無ければいつも使える。
+    #[serde(default = "always")]
+    pub condition: Cond,
     /// 使ったときに行う効果。
     pub effect: Effect,
+}
+
+impl Declared {
+    /// `when` の行動のあと、いつも使える特性。
+    #[must_use]
+    pub fn new(when: DeclaredWhen, effect: Effect) -> Self {
+        Self {
+            when,
+            condition: always(),
+            effect,
+        }
+    }
+
+    /// 使える条件を `condition` にする。
+    #[must_use]
+    pub fn when(self, condition: Cond) -> Self {
+        Self { condition, ..self }
+    }
+}
+
+fn always() -> Cond {
+    Cond::And(Vec::new())
 }
 
 /// 宣言して使う特性を使えるようになる、番の中の行動。どれも手札から行ったときだけ。

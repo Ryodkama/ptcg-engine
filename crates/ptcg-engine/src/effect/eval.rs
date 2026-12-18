@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::CardKind;
+use crate::derived::compute_derived;
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -246,6 +247,20 @@ impl<'a> Scope<'a> {
                     .map(|pokemon| len(pokemon.energies().len()))
                     .collect(),
             ),
+            &Expr::EnergiesOf(target, energy_type) => {
+                let targets = self.targets(target);
+                if targets.is_empty() {
+                    return 0;
+                }
+                let derived = compute_derived(self.state, self.state.phase());
+                total(
+                    targets
+                        .iter()
+                        .filter_map(|pokemon| derived.pokemon(pokemon.card()))
+                        .map(|values| values.energy().count_of(energy_type))
+                        .collect(),
+                )
+            }
             Expr::Add(a, b) => self.eval(a).saturating_add(self.eval(b)),
             Expr::Sub(a, b) => self.eval(a).saturating_sub(self.eval(b)),
             Expr::Mul(a, b) => self.eval(a).saturating_mul(self.eval(b)),
@@ -287,6 +302,13 @@ impl<'a> Scope<'a> {
             }),
             &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
             &Cond::Healed(target) => any_happened(target, Happening::Healed),
+            Cond::UsedAbilityNamed(player, part) => {
+                self.state
+                    .used_abilities()
+                    .used_name(self.state, self.player(*player), |name| {
+                        name.contains(part.as_str())
+                    })
+            }
         }
     }
 }
@@ -347,5 +369,6 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: CardFilte
                 false
             }
         },
+        CardFilter::Trainer(wanted) => kind.trainer() == Some(wanted),
     }
 }

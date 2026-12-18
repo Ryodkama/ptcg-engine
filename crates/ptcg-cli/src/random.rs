@@ -16,7 +16,7 @@ use ptcg_engine::{
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
-use crate::deck::DeckPool;
+use crate::deck::Decks;
 use crate::pick::pick;
 
 /// リリースビルドでも不変条件を確かめるか。デバッグビルドでは engine が毎回確かめる。
@@ -193,20 +193,20 @@ fn derive_seed(seed: u64, index: u64, purpose: Purpose) -> [u8; 32] {
 }
 
 /// `settings` のとおりに対戦を回す。
-pub(crate) fn run(db: &Arc<CardDb>, pool: &DeckPool<'_>, settings: Settings) -> Summary {
+pub(crate) fn run(db: &Arc<CardDb>, decks: &Decks<'_>, settings: Settings) -> Summary {
     let mut summary = Summary::default();
     let end = settings.start.saturating_add(settings.games);
     for index in settings.start..end {
-        summary.add(play(db, pool, settings, index));
+        summary.add(play(db, decks, settings, index));
     }
     summary
 }
 
 /// 1 対戦を回す。panic も結果として返し、どの対戦で起きたかを報告できるようにする。
-fn play(db: &Arc<CardDb>, pool: &DeckPool<'_>, settings: Settings, index: u64) -> GameRecord {
+fn play(db: &Arc<CardDb>, decks: &Decks<'_>, settings: Settings, index: u64) -> GameRecord {
     let mut progress = Progress::default();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        play_to_end(db, pool, settings, index, &mut progress)
+        play_to_end(db, decks, settings, index, &mut progress)
     }));
     let end = result.unwrap_or_else(|payload| {
         let message = payload
@@ -233,13 +233,13 @@ struct Progress {
 
 fn play_to_end(
     db: &Arc<CardDb>,
-    pool: &DeckPool<'_>,
+    decks: &Decks<'_>,
     settings: Settings,
     index: u64,
     progress: &mut Progress,
 ) -> GameEnd {
     let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
-    let decks = [pool.build(&mut deck_rng), pool.build(&mut deck_rng)];
+    let decks = [decks.build(&mut deck_rng), decks.build(&mut deck_rng)];
     let catalog: Arc<CardDb> = Arc::clone(db);
     let game_seed = derive_seed(settings.seed, index, Purpose::Game);
     let config = GameConfig {
@@ -292,6 +292,8 @@ fn check(state: &GameState, check: Check) -> Option<Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deck::DeckPool;
+    use crate::deck::tests::sample_deck;
     use crate::sample;
 
     fn settings(seed: u64, games: u64) -> Settings {
@@ -306,8 +308,8 @@ mod tests {
 
     fn run_sample(settings: Settings) -> Summary {
         let db = Arc::new(sample::card_db().unwrap());
-        let pool = DeckPool::new(&db).unwrap();
-        run(&db, &pool, settings)
+        let decks = Decks::Random(DeckPool::new(&db).unwrap());
+        run(&db, &decks, settings)
     }
 
     /// デバッグビルドでは engine が step と apply のたびに不変条件を確かめ、破れば panic する。
@@ -318,6 +320,21 @@ mod tests {
         assert!(summary.failures.is_empty(), "{:?}", summary.failures);
         assert!(summary.wins[0] > 0 && summary.wins[1] > 0);
         assert!(summary.turns > 0);
+    }
+
+    #[test]
+    fn games_with_deck_files_finish_without_failure() {
+        let db = Arc::new(sample::card_db().unwrap());
+        let files = vec![
+            sample_deck("fire.txt", &[(1, 4), (3, 3), (4, 2), (101, 51)]),
+            sample_deck("water.txt", &[(5, 4), (6, 4), (7, 4), (102, 48)]),
+        ];
+        for file in &files {
+            assert_eq!(db.check_deck(&file.cards), Ok(()));
+        }
+        let summary = run(&db, &Decks::Files(files), settings(5, 100));
+        assert_eq!(summary.games(), 100);
+        assert!(summary.failures.is_empty(), "{:?}", summary.failures);
     }
 
     #[test]
@@ -332,13 +349,13 @@ mod tests {
     #[test]
     fn a_game_can_be_rerun_alone_by_its_index() {
         let db = Arc::new(sample::card_db().unwrap());
-        let pool = DeckPool::new(&db).unwrap();
+        let decks = Decks::Random(DeckPool::new(&db).unwrap());
         let all: Vec<GameRecord> = (0..5)
-            .map(|i| play(&db, &pool, settings(9, 5), i))
+            .map(|i| play(&db, &decks, settings(9, 5), i))
             .collect();
         let alone = run(
             &db,
-            &pool,
+            &decks,
             Settings {
                 start: 3,
                 games: 1,
