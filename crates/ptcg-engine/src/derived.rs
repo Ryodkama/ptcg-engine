@@ -589,13 +589,13 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
     }
     // プレイヤーが受けている効果は、受けているプレイヤーだけに働き、いつも重なる。
     for player in PlayerId::ALL {
-        for (effect, origin) in state.effects_on_player(player, phase) {
+        for (passive, origin) in state.effects_on_player(player, phase) {
             entries.push(Entry {
                 source: Source::Applied(origin),
                 owner: player,
                 anchor: None,
-                recipients: Recipients::Players(Whose::Own),
-                effect,
+                recipients: passive.recipients,
+                effect: passive.effect,
                 once: None,
             });
         }

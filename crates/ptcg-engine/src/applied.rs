@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{ContinuousEffect, Trigger};
+use crate::catalog::{ContinuousEffect, Passive, Trigger};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
@@ -170,7 +170,8 @@ impl AppliedEffects {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PlayerEffect {
     player: PlayerId,
-    effect: ContinuousEffect,
+    /// 受けるものと効果。「自分」は `player`。
+    effect: Passive,
     span: Span,
     origin: Origin,
 }
@@ -196,7 +197,8 @@ impl PlayerEffects {
 }
 
 impl GameState {
-    /// `player` に、`origin` からの継続効果 `effect` を `duration` の間かける。かけたら `true`。
+    /// `player` に、`origin` からの継続効果 `effect` を `duration` の間かける。`effect` の「自分」は
+    /// `player`。かけたら `true`。
     /// 場にいるかぎり働く期間と、働く番が来ない期間ではかけない。
     ///
     /// # Errors
@@ -206,7 +208,7 @@ impl GameState {
     pub(crate) fn apply_player_effect(
         &mut self,
         player: PlayerId,
-        effect: ContinuousEffect,
+        effect: Passive,
         duration: Duration,
         origin: Origin,
     ) -> Result<bool, ZoneError> {
@@ -236,12 +238,12 @@ impl GameState {
         &self,
         player: PlayerId,
         phase: Phase,
-    ) -> impl Iterator<Item = (ContinuousEffect, Origin)> + '_ {
+    ) -> impl Iterator<Item = (&Passive, Origin)> + '_ {
         let turn = self.turn().map(TurnInfo::number_nonzero);
         self.player_effects().0.iter().filter_map(move |effect| {
             let in_effect = effect.player == player
                 && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase));
-            in_effect.then_some((effect.effect, effect.origin))
+            in_effect.then_some((&effect.effect, effect.origin))
         })
     }
 

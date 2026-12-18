@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
-use crate::catalog::{ContinuousEffect, EnergyType, TrainerKind, Trigger};
+use crate::catalog::{ContinuousEffect, EnergyType, Recipients, TrainerKind, Trigger};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
 use crate::ids::CardId;
@@ -255,12 +255,17 @@ pub enum Effect {
         duration: Duration,
     },
     /// `player` に、`duration` の間働く継続効果 `effect` をかける（「次の相手の番、相手は手札から
-    /// グッズを出して使えない」）。ポケモンではなくプレイヤーが受けるので、ポケモンを守る効果では
-    /// 防げず、にげる・入れ替えでも消えない（上級ガイド p.37）。
+    /// グッズを出して使えない」「この番、自分の闘ポケモンが使うワザの〜」）。ポケモンではなく
+    /// プレイヤーが受けるので、ポケモンを守る効果では防げず、にげる・入れ替えでも消えない
+    /// （上級ガイド p.37）。
     ApplyContinuousToPlayer {
         /// かける先。
         player: PlayerSpec,
-        /// 働く効果。[`ContinuousEffect::CannotPlay`] のように、プレイヤーにかかる効果だけが働く。
+        /// 効果を受けるもの。「自分」は `player`。[`ContinuousEffect::CannotPlay`] は
+        /// [`Recipients::Players`] で、ポケモンにかかる効果は [`Recipients::Field`] で受ける。
+        /// その時々の場のポケモンが受けるので、あとから場に出たポケモンも受ける。
+        recipients: Recipients,
+        /// 働く効果。
         effect: ContinuousEffect,
         /// 働く期間。
         duration: Duration,

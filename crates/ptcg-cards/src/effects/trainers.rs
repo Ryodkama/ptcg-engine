@@ -1,9 +1,9 @@
 //! トレーナーズの効果文の登録。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, Destination, Effect, Expr,
-    Passive, PlayerSpec, Recipients, Selection, Target, Trigger, TriggerWhen, UseEffect, Var,
-    Whose,
+    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
+    Expr, FieldFilter, Passive, PlayerSpec, Position, Recipients, Selection, Target, Trigger,
+    TriggerWhen, UseEffect, Var, Whose,
 };
 
 use crate::registry::{Entry, TrainerText, trainer};
@@ -74,6 +74,18 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
         ]))
         .usable_on_first_turn()
     },
+    // パワープロテイン。プレイヤーが受ける効果なので、使ったあとにバトル場に出た闘ポケモンも受ける。
+    trainer! {
+        "この番、自分の{type}ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。"
+        => |p| Effect::ApplyContinuousToPlayer {
+            player: PlayerSpec::You,
+            recipients: Recipients::Field(
+                FieldFilter::new(Whose::Own, Position::Any).of_type(p.energy_type(0)?),
+            ),
+            effect: ContinuousEffect::DamageToOpponentsActive(p.signed(0)?),
+            duration: Duration::ThisTurn,
+        }
+    },
     // ヒーローマント
     trainer! {
         "このカードをつけているポケモンの最大HPは「＋{n}」される。"
@@ -134,7 +146,8 @@ mod tests {
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
-        CardId, Choice, DamageCounters, DecisionKind, EffectPrompt, PlayerId, TrainerKind, Zone,
+        CardId, Choice, DamageCounters, DecisionKind, EffectPrompt, EnergyType, PlayerId,
+        TrainerKind, Zone,
     };
 
     use crate::CardDb;
@@ -429,6 +442,87 @@ mod tests {
         play(&mut game, CARMINE);
         assert_eq!(game.ids(YOU, Zone::Hand), [FILL; 2]);
         assert_eq!(count(&game, YOU, Zone::Deck), 0);
+    }
+
+    const PROTEIN: CardId = CardId(7);
+    const FIGHTER: CardId = CardId(8);
+    const PROTEIN_TEXT: &str =
+        "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。";
+
+    /// 自分のバトルポケモンが `active`、ベンチが `bench` で、手札にパワープロテインがある番。
+    /// [`FIGHTER`] は闘、[`ACTIVE`] は炎のポケモンで、どちらもワザは 10 ダメージ。
+    fn protein_game(active: CardId, bench: CardId) -> Game {
+        let mut fighter = basic(FIGHTER.0, "闘のポケモン", 100);
+        fighter.pokemon_type = EnergyType::Fighting;
+        fighter.attacks.push(attack(Some((10, None)), ""));
+        let mut fire = basic(ACTIVE.0, "炎のポケモン", 100);
+        fire.attacks.push(attack(Some((10, None)), ""));
+        let cards = db(vec![
+            CardData::Pokemon(fighter),
+            CardData::Pokemon(fire),
+            trainer(PROTEIN.0, TrainerKind::Item, PROTEIN_TEXT),
+            energy(FILL.0),
+        ]);
+        Scenario::new(cards)
+            .you(
+                Side::new()
+                    .active(pokemon(active).energies([FILL]))
+                    .bench(bench)
+                    .hand([PROTEIN])
+                    .deck([FILL; 3])
+                    .prizes([FILL]),
+            )
+            .opponent(
+                Side::new()
+                    .active(ACTIVE)
+                    .bench(ACTIVE)
+                    .deck([FILL; 3])
+                    .prizes([FILL]),
+            )
+            .build()
+    }
+
+    #[effect_test(
+        "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。"
+    )]
+    fn protein_adds_damage_to_fighting_attacks() {
+        let mut game = protein_game(FIGHTER, ACTIVE);
+        game.play(PROTEIN);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(4));
+        // 次の番には働かない。
+        game.use_attack(0);
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+    }
+
+    #[effect_test(
+        "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。"
+    )]
+    fn protein_works_for_fighting_pokemon_that_come_in_later() {
+        // 炎のポケモンのワザには働かない。
+        let mut game = protein_game(ACTIVE, FIGHTER);
+        game.play(PROTEIN);
+        let mut fire_only = protein_game(ACTIVE, FIGHTER);
+        fire_only.play(PROTEIN);
+        fire_only.use_attack(0);
+        assert_eq!(fire_only.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(fire_only.damage_counters(OPPONENT), DamageCounters(1));
+        // 使ったあとににげて出た闘ポケモンも受ける。
+        game.apply(Choice::Retreat);
+        if let (YOU, DecisionKind::RetreatEnergy { .. }) = game.waiting() {
+            let energy = game.active(YOU).energies()[0];
+            game.choose(energy);
+        }
+        let fighter = game.bench(YOU, 0).card();
+        game.choose(fighter);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(4));
     }
 
     #[effect_test("このカードをつけているポケモンの最大HPは「＋100」される。")]
