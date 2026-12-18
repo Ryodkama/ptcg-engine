@@ -918,3 +918,31 @@ fn extra_draw_keeps_the_procedure_chosen_when_it_was_set() {
         ]
     );
 }
+
+#[test]
+fn mulligan_keeps_the_procedure_chosen_when_it_started() {
+    // 準備のできた側がバトル場に出す前に設定を公式へ変えても、引き直しは互換モードの手順のまま進む。
+    let mut state = cabt(dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    ));
+    assert_eq!(decision(&mut state).kind(), DecisionKind::SetupActive);
+    let mut state = state.with_config(GameConfig::default());
+    let trace = play(&mut state, |_, d| {
+        if let DecisionKind::MulliganExtraDraw { .. } = d.kind() {
+            return Choice::Count(0);
+        }
+        simple(d)
+    });
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::SetupActive),
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::MulliganExtraDraw { max: 1 }),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+}

@@ -94,6 +94,10 @@ pub(crate) enum SetupFrame {
         before: u16,
         /// 先攻のプレイヤー。
         first: PlayerId,
+        /// C++ 版の手順で進めるか。準備の途中で設定が変わっても、積んだ手順と食い違わないよう、
+        /// 引き直しを始めるときに決める。
+        #[serde(default)]
+        cabt: bool,
     },
     /// バトル場に裏向きで出すたねポケモンを選ぶ。
     Active {
@@ -198,7 +202,8 @@ impl SetupFrame {
                 player,
                 before,
                 first,
-            } => mulligan(state, player, before, first)?,
+                cabt,
+            } => mulligan(state, player, before, first, cabt)?,
             SetupFrame::Prizes { player } => {
                 for _ in 0..PRIZE_COUNT {
                     state.move_deck_top(player, Location::new(player, Zone::Prizes))?;
@@ -349,12 +354,14 @@ fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalEr
             } else {
                 (first, second)
             };
+            let cabt = cabt_procedure(state);
             let mulligan = SetupFrame::Mulligan {
                 player: lacking,
                 before: 0,
                 first,
+                cabt,
             };
-            let frames = place_before_prizes(state, ready)
+            let frames = place_before_prizes(state, ready, cabt)
                 .into_iter()
                 .chain([SetupFrame::Prizes { player: ready }, mulligan]);
             state.push_frames(frames.map(Frame::Setup));
@@ -369,6 +376,7 @@ fn mulligan(
     player: PlayerId,
     before: u16,
     first: PlayerId,
+    cabt: bool,
 ) -> Result<(), InternalError> {
     ensure_basic_owned(state, player)?;
     count_mulligan(state, player);
@@ -383,16 +391,16 @@ fn mulligan(
             player,
             before: mulligans,
             first,
+            cabt,
         }));
         return Ok(());
     }
-    let cabt = cabt_procedure(state);
     let extra_draw = SetupFrame::ExtraDraw {
         player: player.opponent(),
         mulligans,
         benches_follow: cabt,
     };
-    let mut frames = place_before_prizes(state, player);
+    let mut frames = place_before_prizes(state, player, cabt);
     frames.extend([SetupFrame::Prizes { player }, extra_draw]);
     if cabt {
         frames.extend([
@@ -405,7 +413,8 @@ fn mulligan(
     Ok(())
 }
 
-/// 準備の手順を C++ 版に合わせるか。準備でルールによって分かれるのは、これを見る所だけ。
+/// 準備の手順を C++ 版に合わせるか。準備で設定のルールを見るのは、ここだけ。
+/// 引き直しのように手順を先に積むときは、積むときに見た結果をフレームに持たせる。
 ///
 /// C++ 版は、常にプレイヤー 0 が先攻・後攻を選ぶ。両者ともバトル場に出したらサイドを置き、
 /// 引き直しが終わって相手が追加で引く枚数を選んでから、先攻、後攻の順にベンチに出す。
@@ -418,9 +427,9 @@ fn cabt_procedure(state: &GameState) -> bool {
 
 /// `player` がサイドを置く前に、場に出す手順。公式ではバトル場とベンチ（上級ガイド p.15 の 5.〜7.）、
 /// 互換モードではバトル場だけ。
-fn place_before_prizes(state: &GameState, player: PlayerId) -> Vec<SetupFrame> {
+fn place_before_prizes(state: &GameState, player: PlayerId, cabt: bool) -> Vec<SetupFrame> {
     let active = SetupFrame::Active { player };
-    if cabt_procedure(state) {
+    if cabt {
         vec![active]
     } else {
         vec![active, bench_setup(state, player)]
