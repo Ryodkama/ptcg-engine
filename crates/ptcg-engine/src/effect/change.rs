@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::applied::Duration;
 use crate::derived::compute_derived;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -17,7 +18,7 @@ use crate::zones::{FieldPokemon, Zone};
 use super::eval::{Scope, Vars};
 use super::tree::{
     CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
-    Selection, Target, Var,
+    PokemonFilter, Selection, Target, Var,
 };
 
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
@@ -216,6 +217,43 @@ impl Walker<'_> {
                 discards
             }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
+            Effect::CollectPokemon { target, store } => {
+                // 選んだポケモンは、選ぶときの候補を引き継ぐ。
+                let candidates: Vec<CardIdx> = match target {
+                    Target::Chosen(var) if self.filled.contains(var) => {
+                        self.chosen.get(var).cloned().unwrap_or_default()
+                    }
+                    Target::Chosen(_)
+                    | Target::This
+                    | Target::Active(_)
+                    | Target::Bench(_)
+                    | Target::Field(_) => self
+                        .scope
+                        .targets(*target)
+                        .into_iter()
+                        .map(FieldPokemon::card)
+                        .collect(),
+                };
+                let unknown = matches!(target, Target::Chosen(var)
+                    if self.filled.contains(var) && !self.chosen.contains_key(var));
+                self.owners.remove(store);
+                self.emptied.remove(store);
+                if unknown {
+                    self.filled.insert(*store);
+                    self.chosen.remove(store);
+                } else if candidates.is_empty() {
+                    self.filled.remove(store);
+                    self.chosen.remove(store);
+                } else {
+                    self.filled.insert(*store);
+                    self.chosen.insert(*store, candidates);
+                }
+                false
+            }
+            // 山札が 1 枚以上になれば行えたとするので、手札か山札があれば変わる。
+            Effect::ShuffleHandIntoDeck { player } => {
+                !self.deck(*player).is_empty() || self.hand_left(*player)
+            }
             Effect::Clear(var) => {
                 self.filled.remove(var);
                 self.emptied.remove(var);
@@ -260,6 +298,8 @@ impl Walker<'_> {
             Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
                 self.any_target(*target, |_| true)
             }
+            // プレイヤーには、場にいるかぎり働く期間ではかけない。
+            Effect::ApplyContinuousToPlayer { duration, .. } => *duration != Duration::WhileInPlay,
             // 特殊状態になるのはバトルポケモンだけで、ならない効果を受けていればならない。
             Effect::ApplyCondition {
                 target, condition, ..
@@ -456,10 +496,20 @@ impl Walker<'_> {
                         })
                     })
             }
-            Target::This | Target::Active(_) | Target::Bench(_) => {
+            Target::This | Target::Active(_) | Target::Bench(_) | Target::Field(_) => {
                 self.scope.targets(target).into_iter().any(pred)
             }
         }
+    }
+
+    /// 効果を行うときに、`player` の手札が残っているかもしれないか。使っているトレーナーズは除く。
+    /// コストで減るときは分からないので、残るとする。
+    fn hand_left(&self, player: PlayerSpec) -> bool {
+        if self.paying && self.shifts(player, CardZone::Hand) {
+            return true;
+        }
+        let hand = self.scope.state.zones(self.scope.player(player)).hand();
+        hand.iter().any(|&card| Some(card) != self.playing)
     }
 
     fn deck(&self, player: PlayerSpec) -> &[CardIdx] {
@@ -501,13 +551,17 @@ impl Walker<'_> {
 fn expr_uses_vars(expr: &Expr) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) | Expr::Count(_) | Expr::CountOf(..) => true,
-        Expr::PokemonCount(target) | Expr::DamageCounters(target) | Expr::Energies(target) => {
-            matches!(target, Target::Chosen(_))
+        Expr::PokemonCount(target)
+        | Expr::DamageCounters(target)
+        | Expr::Energies(target)
+        | Expr::EnergiesOf(target, _) => matches!(target, Target::Chosen(_)),
+        Expr::PokemonMatching { filter, .. } => match filter {
+            PokemonFilter::Other(_) => true,
+            PokemonFilter::Any | PokemonFilter::Damaged | PokemonFilter::SameName(_) => false,
+        },
+        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
+            false
         }
-        Expr::Const(_)
-        | Expr::CardsIn { .. }
-        | Expr::BenchRoom(_)
-        | Expr::PokemonMatching { .. } => false,
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_uses_vars(a) || expr_uses_vars(b)
         }
@@ -529,8 +583,10 @@ fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
+        | Expr::PrizesRemaining(_)
         | Expr::DamageCounters(_)
-        | Expr::Energies(_) => false,
+        | Expr::Energies(_)
+        | Expr::EnergiesOf(..) => false,
     }
 }
 
@@ -543,7 +599,8 @@ fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
-        | Cond::IsActive(_) => false,
+        | Cond::IsActive(_)
+        | Cond::UsedAbilityNamed(..) => false,
     }
 }
 
@@ -552,7 +609,7 @@ fn cond_uses_vars(cond: &Cond) -> bool {
         Cond::And(conds) | Cond::Or(conds) => conds.iter().any(cond_uses_vars),
         Cond::Not(cond) => cond_uses_vars(cond),
         Cond::Compare(a, _, b) => expr_uses_vars(a) || expr_uses_vars(b),
-        Cond::KnockedOutLastTurn(_) => false,
+        Cond::KnockedOutLastTurn(_) | Cond::UsedAbilityNamed(..) => false,
         Cond::Evolved(target)
         | Cond::MovedFromBench(target)
         | Cond::Healed(target)

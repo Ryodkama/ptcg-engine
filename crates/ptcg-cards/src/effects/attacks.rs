@@ -2,7 +2,8 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cond, ContinuousEffect, DamageCondition, Destination,
-    Duration, Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
+    Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    Selection, Target, TrainerKind, Var,
 };
 
 use crate::registry::{
@@ -39,6 +40,24 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
         "コインを{n}回投げ、オモテの数×{n}ダメージ。"
         => |p| before_damage(flip_coins(Expr::Const(p.n(0)?)))
             .and(times_damage(Expr::Heads(COINS)))
+    },
+    attack! {
+        "このポケモンのHPを「{n}」回復する。"
+        => |p| Effect::Heal {
+            target: Target::This,
+            amount: Expr::Const(p.n(0)?),
+        }
+    },
+    // 今は枚数で数える。1 枚で複数個ぶんのエネルギーの数え方は #133 と合わせて決める。
+    attack! {
+        "おたがいのバトルポケモンについているエネルギーの数×{n}ダメージ追加。"
+        => |p| bonus_damage(times(
+            Expr::Add(
+                Box::new(Expr::Energies(Target::Active(PlayerSpec::You))),
+                Box::new(Expr::Energies(Target::Active(PlayerSpec::Opponent))),
+            ),
+            p.n(0)?,
+        ))
     },
     attack! {
         "自分の山札を{n}枚引く。"
@@ -155,7 +174,75 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
             CARDS,
         )
     },
+    attack! {
+        "相手のバトルポケモンを{condition}にする。"
+        => |p| Effect::apply_condition(Target::Active(PlayerSpec::Opponent), p.condition(0)?)
+    },
+    // ドラパルトex「ファントムダイブ」
+    attack! {
+        "ダメカン{n}個を、相手のベンチポケモンに好きなようにのせる。"
+        => |p| Effect::distribute_damage_counters(
+            PokemonGroup::Bench(PlayerSpec::Opponent),
+            Expr::Const(p.n(0)?),
+            CHOSEN,
+        )
+    },
+    // キチキギスex「クルーエルアロー」。ダメージの表記が無く、効果文のダメージだけを与える。
+    // ［］の無い印刷もある。
+    attack! {
+        "相手のポケモン1匹に、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
+        => |p| damage_one_opponent_pokemon(p.n(0)?)
+    },
+    attack! {
+        "相手のポケモン1匹に、{n}ダメージ。ベンチは弱点・抵抗力を計算しない。"
+        => |p| damage_one_opponent_pokemon(p.n(0)?)
+    },
+    // スボミー「むずむずかふん」。プレイヤーが受ける効果なので、スボミーが場を離れても続く。
+    attack! {
+        "次の相手の番、相手は手札からグッズを出して使えない。"
+        => Effect::ApplyContinuousToPlayer {
+            player: PlayerSpec::Opponent,
+            effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+            duration: Duration::OpponentsNextTurn,
+        }
+    },
+    // ニャースex「しっぽをまく」
+    attack! {
+        "このポケモンと、ついているすべてのカードを、手札にもどす。"
+        => Effect::seq([
+            Effect::CollectPokemon {
+                target: Target::This,
+                store: CHOSEN,
+            },
+            Effect::MoveCards {
+                cards: CHOSEN,
+                to: Destination::Hand,
+            },
+        ])
+    },
+    // 「このワザを受けたポケモン」は、ワザのダメージを与えた相手のバトルポケモン。
+    attack! {
+        "次の相手の番、このワザを受けたポケモンは、にげられない。"
+        => Effect::ApplyContinuous {
+            target: Target::Active(PlayerSpec::Opponent),
+            effect: ContinuousEffect::Cannot(PokemonAction::Retreat),
+            duration: Duration::OpponentsNextTurn,
+        }
+    },
 ];
+
+/// 相手のポケモンを 1 匹選び、`amount` のダメージを与える。弱点・抵抗力はバトルポケモンにだけ
+/// 計算する（上級ガイド p.22〜23）。
+fn damage_one_opponent_pokemon(amount: u16) -> AttackText {
+    before_damage(Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::Opponent),
+        filter: PokemonFilter::Any,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: CHOSEN,
+    })
+    .and(also_damage(Target::Chosen(CHOSEN), amount))
+}
 
 fn flip_coins(count: Expr) -> Effect {
     Effect::FlipCoins {
@@ -181,15 +268,15 @@ fn choose_opponent_bench(store: Var) -> Effect {
 #[cfg(test)]
 mod tests {
     use ptcg_cards_macros::effect_test;
-    use ptcg_engine::testing::pokemon;
-    use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU};
+    use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
         CardId, Choice, CoinFace::Heads, CoinFace::Tails, DamageCounters, DamageMark, DecisionKind,
-        EnergyType, Event, Weakness, WeaknessModifier, Zone,
+        EnergyType, Event, NewActiveReason, Outcome, PokemonTag, PokemonTags, SpecialCondition,
+        TrainerKind, Weakness, WeaknessModifier, Zone,
     };
 
     use crate::data::{BasicEnergy, CardData, PokemonAttack, Regulation};
-    use crate::testing::{attack, basic, db, energy};
+    use crate::testing::{attack, basic, db, energy, trainer};
 
     const USER: CardId = CardId(1);
     const TARGET: CardId = CardId(2);
@@ -275,6 +362,71 @@ mod tests {
         let mut game = scenario(text, damage).coins([Tails; 3]).build();
         attack_and_pass(&mut game);
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    }
+
+    #[effect_test("このポケモンのHPを「20」回復する。")]
+    fn heals_this_pokemon() {
+        let mut game = scenario("このポケモンのHPを「20」回復する。", Some((30, None))).build();
+        let user = game.active(YOU).card();
+        game.place_damage_counters(user, 5);
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    }
+
+    #[effect_test("おたがいのバトルポケモンについているエネルギーの数×30ダメージ追加。")]
+    fn adds_damage_for_energies_on_both_active_pokemon() {
+        let text = "おたがいのバトルポケモンについているエネルギーの数×30ダメージ追加。";
+        let mut user = basic(USER.0, "つかうポケモン", 100);
+        user.attacks
+            .push(attack(Some((30, Some(DamageMark::Plus))), text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 300)),
+            CardData::Pokemon(basic(BENCHED.0, "ベンチのポケモン", 100)),
+            energy(FILL.0),
+        ]);
+        let side = |s: Side| s.deck([FILL; 3]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(pokemon(USER).energies([FILL; 2]))))
+            .opponent(side(
+                Side::new()
+                    .active(pokemon(TARGET).energies([FILL]))
+                    .bench(pokemon(BENCHED).energies([FILL; 3])),
+            ))
+            .build();
+        attack_and_pass(&mut game);
+        // ベンチポケモンのエネルギーは数えない。30 + 3 × 30。
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(12));
+    }
+
+    /// オーガポン みどりのめんex などのテラスタルは、ベンチにいるかぎりワザのダメージを受けない。
+    #[test]
+    fn benched_terastal_pokemon_takes_no_attack_damage() {
+        let text =
+            "相手のベンチポケモン1匹にも、20ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+        let mut user = basic(USER.0, "つかうポケモン", 100);
+        user.attacks.push(attack(Some((30, None)), text));
+        let mut terastal = basic(BENCHED.0, "テラスタルのポケモン", 210);
+        terastal.tags =
+            PokemonTags::new([PokemonTag::Ex, PokemonTag::Terastal, PokemonTag::RuleBox]).unwrap();
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            CardData::Pokemon(terastal),
+            energy(FILL.0),
+        ]);
+        let side = |active| Side::new().active(active).deck([FILL; 3]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards)
+            .you(side(USER))
+            .opponent(side(TARGET).bench(BENCHED))
+            .build();
+        game.use_attack(0);
+        let benched = game.bench(OPPONENT, 0).card();
+        game.choose(benched);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+        assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(0));
     }
 
     #[effect_test("自分の山札を2枚引く。")]
@@ -409,6 +561,36 @@ mod tests {
         game.use_attack(0);
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         assert_eq!(game.damage_counters(YOU), DamageCounters(7));
+    }
+
+    #[effect_test("次の相手の番、このワザを受けたポケモンは、にげられない。")]
+    fn the_attacked_pokemon_cannot_retreat_during_the_next_opponent_turn() {
+        let text = "次の相手の番、このワザを受けたポケモンは、にげられない。";
+        let mut user = basic(USER.0, "つかうポケモン", 100);
+        user.attacks.push(attack(Some((10, None)), text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            energy(FILL.0),
+        ]);
+        let side = |s: Side| s.deck([FILL; 3]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(USER)))
+            .opponent(side(
+                Side::new()
+                    .active(pokemon(TARGET).energies([FILL; 2]))
+                    .bench(TARGET),
+            ))
+            .build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+        assert!(!game.offers(Choice::Retreat));
+        // その次の相手の番には、にげられる。
+        game.end_turn();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        game.end_turn();
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert!(game.offers(Choice::Retreat));
     }
 
     /// 名前を付けたワザ。
@@ -590,5 +772,217 @@ mod tests {
         assert_eq!(game.id_of(game.bench(YOU, 0).card()), BENCHED);
         assert_eq!(game.id_of(game.bench(YOU, 1).card()), BENCHED);
         assert_eq!(game.ids(YOU, Zone::Deck).len(), 2);
+    }
+
+    #[effect_test("相手のバトルポケモンをこんらんにする。")]
+    fn confuses_the_opponents_active() {
+        let mut game = scenario("相手のバトルポケモンをこんらんにする。", Some((60, None))).build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(6));
+        assert!(
+            game.active(OPPONENT)
+                .conditions()
+                .has(SpecialCondition::Confused)
+        );
+    }
+
+    /// 相手のベンチにいるテラスタルのポケモン ex。HP 320。
+    fn terastal(id: CardId) -> CardData {
+        let mut pokemon = basic(id.0, "テラスタルのポケモン", 320);
+        pokemon.tags =
+            PokemonTags::new([PokemonTag::Ex, PokemonTag::Terastal, PokemonTag::RuleBox]).unwrap();
+        CardData::Pokemon(pokemon)
+    }
+
+    #[effect_test("ダメカン6個を、相手のベンチポケモンに好きなようにのせる。")]
+    fn places_damage_counters_on_the_bench_as_you_like() {
+        const TERASTAL: CardId = CardId(5);
+        let text = "ダメカン6個を、相手のベンチポケモンに好きなようにのせる。";
+        let mut user = basic(USER.0, "ドラパルトex", 320);
+        user.attacks.push(attack(Some((50, None)), text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            CardData::Pokemon(basic(BENCHED.0, "ベンチのポケモン", 100)),
+            energy(FILL.0),
+            terastal(TERASTAL),
+        ]);
+        let side = |s: Side| s.deck([FILL; 3]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards.clone())
+            .you(side(Side::new().active(USER)))
+            .opponent(side(
+                Side::new().active(TARGET).bench(BENCHED).bench(TERASTAL),
+            ))
+            .build();
+        game.use_attack(0);
+        let benched = game.bench(OPPONENT, 0).card();
+        let terastal = game.bench(OPPONENT, 1).card();
+        // バトルポケモンにはのせられない。
+        assert!(!game.offers(Choice::Card(game.active(OPPONENT).card())));
+        for pokemon in [benched, benched, benched, benched, terastal, terastal] {
+            game.choose(pokemon);
+        }
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+        assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(4));
+        // ダメカンをのせるのはダメージではないので、ベンチのテラスタルにものる。
+        assert_eq!(game.bench(OPPONENT, 1).damage_counters(), DamageCounters(2));
+
+        // 相手のベンチが空なら、のせずに終える。
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(USER)))
+            .opponent(side(Side::new().active(TARGET)))
+            .build();
+        attack_and_pass(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+    }
+
+    /// 「相手のポケモン1匹に、{n}ダメージ。」のワザで、相手のバトルポケモン（弱点 炎 ×2）、
+    /// ベンチポケモン（弱点 炎 ×2）、ベンチのテラスタルのポケモンを順にねらう。
+    fn damages_a_chosen_opponents_pokemon(text: &str) {
+        const TERASTAL: CardId = CardId(5);
+        let weak = |id: CardId, name: &str| {
+            let mut pokemon = basic(id.0, name, 200);
+            pokemon.weakness = Some(Weakness {
+                energy_type: EnergyType::Fire,
+                modifier: WeaknessModifier::Times(2),
+            });
+            CardData::Pokemon(pokemon)
+        };
+        let mut user = basic(USER.0, "キチキギスex", 210);
+        user.attacks.push(attack(None, text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            weak(TARGET, "うけるポケモン"),
+            weak(BENCHED, "ベンチのポケモン"),
+            energy(FILL.0),
+            terastal(TERASTAL),
+        ]);
+        let side = |s: Side| s.deck([FILL; 3]).prizes([FILL; 2]);
+        let game = || {
+            Scenario::new(cards.clone())
+                .you(side(Side::new().active(USER)))
+                .opponent(side(
+                    Side::new().active(TARGET).bench(BENCHED).bench(TERASTAL),
+                ))
+                .build()
+        };
+        let expected = [
+            (None, DamageCounters(6)),
+            (Some(0), DamageCounters(3)),
+            (Some(1), DamageCounters(0)),
+        ];
+        for (bench, counters) in expected {
+            let mut game = game();
+            game.use_attack(0);
+            let target = match bench {
+                None => game.active(OPPONENT).card(),
+                Some(index) => game.bench(OPPONENT, index).card(),
+            };
+            game.choose(target);
+            assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+            let damage = match bench {
+                None => game.damage_counters(OPPONENT),
+                Some(index) => game.bench(OPPONENT, index).damage_counters(),
+            };
+            // バトルポケモンは弱点を計算し、ベンチは計算しない（上級ガイド p.22）。
+            // ベンチのテラスタルはワザのダメージを受けない。
+            assert_eq!(damage, counters, "ベンチ {bench:?}");
+        }
+    }
+
+    #[effect_test("相手のポケモン1匹に、30ダメージ。［ベンチは弱点・抵抗力を計算しない。］")]
+    fn damages_a_chosen_opponents_pokemon_bracketed() {
+        damages_a_chosen_opponents_pokemon(
+            "相手のポケモン1匹に、30ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+        );
+    }
+
+    #[effect_test("相手のポケモン1匹に、30ダメージ。ベンチは弱点・抵抗力を計算しない。")]
+    fn damages_a_chosen_opponents_pokemon_unbracketed() {
+        damages_a_chosen_opponents_pokemon(
+            "相手のポケモン1匹に、30ダメージ。ベンチは弱点・抵抗力を計算しない。",
+        );
+    }
+
+    #[effect_test("次の相手の番、相手は手札からグッズを出して使えない。")]
+    fn opponent_cannot_play_items_during_their_next_turn() {
+        const ITEM: CardId = CardId(5);
+        const BASIC: CardId = CardId(6);
+        let text = "次の相手の番、相手は手札からグッズを出して使えない。";
+        let mut user = basic(USER.0, "スボミー", 30);
+        user.attacks.push(attack(Some((10, None)), text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            CardData::Pokemon(basic(BASIC.0, "山札のポケモン", 60)),
+            energy(FILL.0),
+            trainer(
+                ITEM.0,
+                TrainerKind::Item,
+                "自分の山札からたねポケモンを1枚選び、ベンチに出す。そして山札を切る。",
+            ),
+        ]);
+        let side = |s: Side| s.deck([BASIC, FILL, FILL, FILL]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(USER).bench(TARGET)))
+            .opponent(side(Side::new().active(TARGET).hand([ITEM])))
+            .build();
+        game.use_attack(0);
+        let item = game.in_hand(OPPONENT, ITEM);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert!(!game.offers(Choice::Play { card: item }));
+        game.end_turn();
+        // 働くのは次の相手の番だけ。
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        game.end_turn();
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert!(game.offers(Choice::Play { card: item }));
+    }
+
+    #[effect_test("このポケモンと、ついているすべてのカードを、手札にもどす。")]
+    fn returns_this_pokemon_and_attached_cards_to_hand() {
+        let text = "このポケモンと、ついているすべてのカードを、手札にもどす。";
+        let mut user = basic(USER.0, "ニャースex", 170);
+        user.attacks.push(attack(Some((60, None)), text));
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            energy(FILL.0),
+        ]);
+        let side = |s: Side| s.deck([FILL; 3]).prizes([FILL; 2]);
+        let mut game = Scenario::new(cards.clone())
+            .you(side(
+                Side::new()
+                    .active(pokemon(USER).energies([FILL, FILL]))
+                    .bench(TARGET),
+            ))
+            .opponent(side(Side::new().active(TARGET)))
+            .build();
+        game.use_attack(0);
+        // バトル場が空いたので、ベンチから出す。
+        assert_eq!(
+            game.waiting(),
+            (
+                YOU,
+                DecisionKind::NewActive {
+                    reason: NewActiveReason::KnockedOut
+                }
+            )
+        );
+        let benched = game.bench(YOU, 0).card();
+        game.choose(benched);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(6));
+        assert_eq!(game.ids(YOU, Zone::Hand), [USER, FILL, FILL]);
+        assert_eq!(game.ids(YOU, Zone::Discard), []);
+
+        // ベンチにポケモンがいなければ、場にポケモンがいなくなって負ける（上級ガイド p.13）。
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(USER)))
+            .opponent(side(Side::new().active(TARGET)))
+            .build();
+        game.use_attack(0);
+        assert_eq!(game.outcome(), Outcome::Win(OPPONENT));
     }
 }

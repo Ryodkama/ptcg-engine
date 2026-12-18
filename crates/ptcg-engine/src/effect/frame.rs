@@ -510,7 +510,27 @@ impl EffectFrame {
                 let player = self.player(player);
                 state.shuffle_deck(player);
             }
+            Effect::ShuffleHandIntoDeck { player } => {
+                let player = self.player(player);
+                let hand = Location::new(player, Zone::Hand);
+                for card in state.zones(player).hand().to_vec() {
+                    state.move_to_deck(card, hand, DeckEnd::Top)?;
+                }
+                state.shuffle_deck(player);
+                if !state.zones(player).deck().is_empty() {
+                    self.mark_performed();
+                }
+            }
             Effect::Clear(var) => self.vars.clear(var),
+            Effect::CollectPokemon { target, store } => {
+                let pokemon = self
+                    .scope(state)
+                    .targets(target)
+                    .into_iter()
+                    .map(FieldPokemon::id)
+                    .collect();
+                self.vars.set(store, Value::Pokemon(pokemon));
+            }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
                 for card in self.target_cards(state, target) {
@@ -598,6 +618,16 @@ impl EffectFrame {
                     }
                     let kind = AppliedKind::Continuous(effect);
                     state.apply_effect(card, kind, duration, self.origin)?;
+                    self.mark_performed();
+                }
+            }
+            Effect::ApplyContinuousToPlayer {
+                player,
+                effect,
+                duration,
+            } => {
+                let player = self.player(player);
+                if state.apply_player_effect(player, effect, duration, self.origin)? {
                     self.mark_performed();
                 }
             }

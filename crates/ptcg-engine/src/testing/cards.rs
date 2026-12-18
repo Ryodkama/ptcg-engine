@@ -529,7 +529,7 @@ impl TestPokemon {
     #[must_use]
     pub fn declared(mut self, when: DeclaredWhen, effect: Effect) -> Self {
         self.abilities.push(Ability {
-            declared: Some(Declared { when, effect }),
+            declared: Some(Declared::new(when, effect)),
             ..Ability::default()
         });
         self

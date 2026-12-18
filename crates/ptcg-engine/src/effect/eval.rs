@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::CardKind;
+use crate::derived::compute_derived;
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -116,6 +117,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .collect(),
             Target::Bench(player) => state.zones(self.player(player)).bench().iter().collect(),
+            Target::Field(player) => state.zones(self.player(player)).field().collect(),
             Target::Chosen(var) => self
                 .vars
                 .pokemon(var)
@@ -142,6 +144,11 @@ impl<'a> Scope<'a> {
             .filter(|pokemon| match filter {
                 PokemonFilter::Any => true,
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
+                PokemonFilter::Other(var) => {
+                    let cards = self.vars.cards(var);
+                    !self.vars.pokemon(var).contains(&pokemon.id())
+                        && !pokemon.cards().any(|card| cards.contains(&card))
+                }
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
             })
             .collect()
@@ -225,6 +232,9 @@ impl<'a> Scope<'a> {
             &Expr::BenchRoom(player) => {
                 u32::from(self.state.zones(self.player(player)).bench_room())
             }
+            &Expr::PrizesRemaining(player) => {
+                len(self.state.zones(self.player(player)).prizes().len())
+            }
             &Expr::DamageCounters(target) => total(
                 self.targets(target)
                     .iter()
@@ -237,6 +247,20 @@ impl<'a> Scope<'a> {
                     .map(|pokemon| len(pokemon.energies().len()))
                     .collect(),
             ),
+            &Expr::EnergiesOf(target, energy_type) => {
+                let targets = self.targets(target);
+                if targets.is_empty() {
+                    return 0;
+                }
+                let derived = compute_derived(self.state, self.state.phase());
+                total(
+                    targets
+                        .iter()
+                        .filter_map(|pokemon| derived.pokemon(pokemon.card()))
+                        .map(|values| values.energy().count_of(energy_type))
+                        .collect(),
+                )
+            }
             Expr::Add(a, b) => self.eval(a).saturating_add(self.eval(b)),
             Expr::Sub(a, b) => self.eval(a).saturating_sub(self.eval(b)),
             Expr::Mul(a, b) => self.eval(a).saturating_mul(self.eval(b)),
@@ -283,6 +307,13 @@ impl<'a> Scope<'a> {
                     .find_pokemon(pokemon.card())
                     .is_some_and(|at| at.zone == Zone::Active)
             }),
+            Cond::UsedAbilityNamed(player, part) => {
+                self.state
+                    .used_abilities()
+                    .used_name(self.state, self.player(*player), |name| {
+                        name.contains(part.as_str())
+                    })
+            }
         }
     }
 }
@@ -343,5 +374,6 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: CardFilte
                 false
             }
         },
+        CardFilter::Trainer(wanted) => kind.trainer() == Some(wanted),
     }
 }

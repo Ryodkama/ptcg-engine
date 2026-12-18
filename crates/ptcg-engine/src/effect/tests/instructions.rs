@@ -227,6 +227,156 @@ fn attached_energy_can_be_chosen_and_discarded() {
     assert_eq!(game.active(YOU).energies().len(), 1);
 }
 
+/// 「自分の場のポケモンについているエネルギーを選び、自分の別のポケモンにつけ替える」。
+/// エネルギーはバトル場とベンチのどちらからも選べ、つけ替える先からは付いていたポケモンを除く。
+#[test]
+fn energy_moves_from_any_own_pokemon_to_another() {
+    let you = Side::new()
+        .active(pokemon(MON).energies([WATER_ENERGY]))
+        .bench(pokemon(OTHER).energies([FIRE_ENERGY]))
+        .bench(OTHER);
+    let mut game = resolving(
+        you,
+        Effect::move_energy(CardFilter::BasicEnergyOf(EnergyType::Fire), V0, V1),
+    );
+    let fire = game.bench(YOU, 0).energies()[0];
+    assert_eq!(effect_decision(&mut game).choices(), [Choice::Card(fire)]);
+    game.choose(fire);
+    let (active, empty) = (game.active(YOU).card(), game.bench(YOU, 1).card());
+    assert_eq!(
+        effect_decision(&mut game).choices(),
+        [Choice::Card(active), Choice::Card(empty)]
+    );
+    game.choose(active);
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 2);
+    assert!(game.bench(YOU, 0).energies().is_empty());
+    // つけ替えたので、トラッシュには行かない。
+    assert!(game.ids(YOU, Zone::Discard).is_empty());
+}
+
+/// 場のポケモンが 1 匹だけなら、つけ替える先が無いので何も変わらない（上級ガイド p.7）。
+#[test]
+fn moving_energy_with_a_single_pokemon_changes_nothing() {
+    let effect = Effect::move_energy(CardFilter::BasicEnergy, V0, V1);
+    let game = scenario(Side::new().active(pokemon(MON).energies([FIRE_ENERGY]))).build();
+    let state = game.state();
+    assert!(!crate::effect::change::may_change(
+        state, &effect, YOU, None, None, false
+    ));
+    let game = scenario(
+        Side::new()
+            .active(pokemon(MON).energies([FIRE_ENERGY]))
+            .bench(OTHER),
+    )
+    .build();
+    assert!(crate::effect::change::may_change(
+        game.state(),
+        &effect,
+        YOU,
+        None,
+        None,
+        false
+    ));
+}
+
+/// つけ替えられないときは、前の結果が残らないよう変数を空にする。
+#[test]
+fn moving_energy_without_another_pokemon_clears_its_vars() {
+    let mut game = resolving(
+        Side::new().active(MON).hand([FIRE_ENERGY]),
+        Effect::seq([
+            choose_from_hand(CardFilter::Any, Selection::Exactly(Expr::Const(1)), V0),
+            Effect::move_energy(CardFilter::BasicEnergy, V0, V1),
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]),
+    );
+    let fire = card_in(&game, YOU, Zone::Hand, FIRE_ENERGY);
+    game.choose(fire);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [FIRE_ENERGY]);
+}
+
+/// 選べるエネルギーが無ければ、つけ替える先を選ばせない。
+#[test]
+fn moving_energy_without_matching_energy_asks_nothing() {
+    let mut game = resolving(
+        Side::new()
+            .active(pokemon(MON).energies([WATER_ENERGY]))
+            .bench(OTHER),
+        Effect::move_energy(CardFilter::BasicEnergyOf(EnergyType::Fire), V0, V1),
+    );
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).energies().len(), 1);
+}
+
+/// 「別のポケモン」を数える式は、変数で変わるので、使えるかの判定では空の変数で決めない。
+#[test]
+fn counting_other_pokemon_depends_on_the_vars() {
+    let other = Expr::PokemonMatching {
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter: PokemonFilter::Other(V0),
+    };
+    let effect = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(Cond::Compare(other, Cmp::Eq, Expr::Const(0)), draw(1)),
+    ]);
+    let game = scenario(Side::new().active(MON).deck([OTHER])).build();
+    assert!(crate::effect::change::may_change(
+        game.state(),
+        &effect,
+        YOU,
+        None,
+        None,
+        false
+    ));
+}
+
+/// 「別のポケモン」は、前に選んだポケモンを除く。
+#[test]
+fn other_pokemon_excludes_the_chosen_one() {
+    let choose = |filter, store| Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store,
+    };
+    let mut game = resolving(
+        Side::new().active(MON).bench(OTHER).bench(OTHER),
+        Effect::seq([
+            choose(PokemonFilter::Any, V0),
+            choose(PokemonFilter::Other(V0), V1),
+            Effect::PlaceDamageCounters {
+                target: Target::Chosen(V1),
+                count: Expr::Const(1),
+            },
+        ]),
+    );
+    let (active, first, second) = (
+        game.active(YOU).card(),
+        game.bench(YOU, 0).card(),
+        game.bench(YOU, 1).card(),
+    );
+    game.choose(first);
+    assert_eq!(
+        effect_decision(&mut game).choices(),
+        [Choice::Card(active), Choice::Card(second)]
+    );
+    game.choose(second);
+    assert_resolved(&mut game);
+    assert_eq!(game.bench(YOU, 1).damage_counters(), DamageCounters(1));
+}
+
 /// 効果を受ける側（docs/design-effects.md 4.1、上級ガイド p.25〜26、37）。
 #[test]
 fn each_instruction_names_its_recipient() {
@@ -533,4 +683,83 @@ fn continuous_effect_is_applied_for_the_duration() {
         .recipient(),
         Recipient::Pokemon(Target::This)
     );
+}
+
+/// 上級ガイド p.37：プレイヤーが受ける効果は、決めた期間だけ働き、保存して復元しても残る。
+#[test]
+fn a_player_effect_works_only_during_its_duration() {
+    use crate::applied::Phase;
+    use crate::catalog::{ContinuousEffect, TrainerKind};
+    use crate::derived::compute_derived;
+    use crate::state::GameState;
+
+    let side = || Side::new().active(MON).deck([FILLER; 3]).prizes([OTHER]);
+    let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
+    game.resolve(Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+        duration: Duration::OpponentsNextTurn,
+    });
+    assert_resolved(&mut game);
+    let may_play = |game: &Game, player| {
+        compute_derived(game.state(), Phase::Turn).may_play(player, TrainerKind::Item)
+    };
+    // 次の相手の番からなので、この番はまだ働かない。
+    assert!(may_play(&game, OPPONENT));
+    let json = serde_json::to_string(game.state()).unwrap();
+    let restored =
+        GameState::restore(&mut serde_json::Deserializer::from_str(&json), cards()).unwrap();
+    assert_eq!(serde_json::to_string(&restored).unwrap(), json);
+
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert!(!may_play(&game, OPPONENT));
+    assert!(may_play(&game, YOU));
+    game.end_turn();
+    assert_resolved(&mut game);
+    assert!(may_play(&game, OPPONENT));
+    assert_eq!(game.state().player_effects().holders().count(), 0);
+}
+
+/// 「このポケモン」を選ばずに変数に入れ、付いているカードごと手札にもどす。
+#[test]
+fn collected_pokemon_moves_with_attached_cards() {
+    let effect = Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]);
+    let mut game = resolving(
+        Side::new()
+            .active(pokemon(MON).energies([FIRE_ENERGY]))
+            .bench(OTHER),
+        effect,
+    );
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [MON, FIRE_ENERGY]);
+    assert_eq!(game.id_of(game.active(YOU).card()), OTHER);
+}
+
+/// プレイヤーには場にいるかぎり働く期間ではかけないので、かけなかったときは「その後」を行わない。
+#[test]
+fn a_player_effect_while_in_play_is_not_applied() {
+    use crate::catalog::{ContinuousEffect, TrainerKind};
+
+    let effect = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+        duration: Duration::WhileInPlay,
+    }
+    .and_then(draw(1));
+    let mut game = resolving(Side::new().active(MON).deck([OTHER]), effect);
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+    assert_eq!(game.state().player_effects().holders().count(), 0);
 }
