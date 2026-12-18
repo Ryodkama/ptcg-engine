@@ -10,6 +10,7 @@ use crate::catalog::{Ability, DeclaredWhen};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{PokemonDerived, compute_derived};
 use crate::effect::{EffectFrame, holds_now, may_change};
+use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
@@ -126,6 +127,10 @@ pub(crate) fn use_declared(
     state
         .used_abilities_mut()
         .record(player, id, pokemon, ability);
+    // 宣言して使うので、起動の特性と同じく使ったことを両者に知らせる。
+    if let Some(pokemon) = state.pokemon_ref(pokemon) {
+        state.emit(Event::AbilityUsed { pokemon, ability });
+    }
     state.push_frame(Frame::Effect(frame));
     Ok(())
 }
