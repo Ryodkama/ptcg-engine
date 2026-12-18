@@ -15,7 +15,7 @@ use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
     EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, PokemonTag, Position,
-    Recipients, Resistance, RetreatCost, Stacking, TrainerKind, Weakness, Whose,
+    Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -104,6 +104,7 @@ pub(crate) struct PokemonDerived {
     cannot: BTreeSet<PokemonAction>,
     can: BTreeSet<PokemonAction>,
     forbidden_attacks: BTreeSet<AttackIndex>,
+    evolve_on_entered_turn: Vec<EnergyType>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
@@ -212,6 +213,11 @@ impl PokemonDerived {
     /// `attack` 番目のワザを使えるか。「【ワザ名】が使えない」はそのワザだけを禁じる（p.33）。
     pub(crate) fn may_use_attack(&self, attack: AttackIndex) -> bool {
         !self.forbidden_attacks.contains(&attack)
+    }
+
+    /// 場に出したか進化したその番でも、タイプが `into` のポケモンに進化できるか。
+    pub(crate) fn may_evolve_on_entered_turn(&self, into: EnergyType) -> bool {
+        self.evolve_on_entered_turn.contains(&into)
     }
 
     /// 「ワザを使うとき、コインを投げ、ウラなら失敗」の効果の出どころ。効果ごとに 1 回投げる。
@@ -425,6 +431,10 @@ struct OnField<'a> {
     card: CardIdx,
     id: CardId,
     zone: Zone,
+    /// カードのタイプ。ワザとダメージ計算の定義が無ければ `None`。
+    pokemon_type: Option<EnergyType>,
+    /// 進化段階。ポケモンでなければ `None`。
+    stage: Option<Stage>,
     has_ability: bool,
     energies: &'a [CardIdx],
     tools: &'a [CardIdx],
@@ -445,6 +455,11 @@ fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
                 card: pokemon.card(),
                 id: instance.id(),
                 zone,
+                pokemon_type: state
+                    .catalog()
+                    .pokemon(instance.id())
+                    .map(|stats| stats.pokemon_type),
+                stage: state.catalog().stage(instance.id()),
                 has_ability: !state.catalog().abilities(instance.id()).is_empty(),
                 energies: pokemon.energies(),
                 tools: pokemon.tools(),
@@ -602,6 +617,11 @@ fn matches(
         && position
         && (!filter.with_ability || ability_active(pokemon.card))
         && !(filter.exclude_this && entry.anchor == Some(pokemon.card))
+        // 特性をなくす効果（層 1）はタイプを足す効果より前なので、カードのタイプで比べる。
+        && filter
+            .pokemon_type
+            .is_none_or(|wanted| pokemon.pokemon_type == Some(wanted))
+        && filter.stage.is_none_or(|wanted| pokemon.stage == Some(wanted))
 }
 
 /// 層 1：有効な特性とどうぐ（docs/design-effects.md 8.3）。
@@ -721,6 +741,7 @@ struct Accumulated {
     cannot: BTreeSet<PokemonAction>,
     can: BTreeSet<PokemonAction>,
     forbidden_attacks: BTreeSet<AttackIndex>,
+    evolve_on_entered_turn: Vec<EnergyType>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_effects: Vec<DamageCondition>,
@@ -768,6 +789,11 @@ impl Accumulated {
             }
             ContinuousEffect::CannotUseAttack(attack) => {
                 self.forbidden_attacks.insert(attack);
+            }
+            ContinuousEffect::EvolveOnEnteredTurn(into) => {
+                if !self.evolve_on_entered_turn.contains(&into) {
+                    self.evolve_on_entered_turn.push(into);
+                }
             }
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
@@ -852,6 +878,7 @@ impl Accumulated {
             cannot: self.cannot,
             can: self.can,
             forbidden_attacks: self.forbidden_attacks,
+            evolve_on_entered_turn: self.evolve_on_entered_turn,
             attack_coins: self.attack_coins,
             no_attack_damage,
             no_attack_effects: self.no_attack_effects,

@@ -142,6 +142,15 @@ impl EffectFrame {
         })
     }
 
+    /// 効果を使う人を `player` にする。「自分」はこのプレイヤーを指す。ふつうは出どころのカードの
+    /// 持ち主で、場のスタジアムの効果だけは、使う手番のプレイヤー。
+    pub(crate) fn used_by(self, player: PlayerId) -> Self {
+        Self {
+            owner: player,
+            ..self
+        }
+    }
+
     /// 続けて `effect` を解決する。変数と、それまでの結果は引き継ぐ。ワザの手順が、段階ごとの
     /// 効果を 1 つのフレームで解決するのに使う。
     pub(crate) fn start(&mut self, effect: Effect) {
@@ -292,10 +301,15 @@ impl EffectFrame {
     }
 
     /// 盤面と食い違っていないか。出どころのカードがアリーナにあり、持ち主が効果を使ったプレイヤー。
+    /// 場のスタジアムの効果は、持ち主でないプレイヤーも使う。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
+        let card = self.origin.card();
+        let stadium = PlayerId::ALL
+            .into_iter()
+            .any(|player| state.zones(player).stadium() == Some(card));
         state
-            .card(self.origin.card())
-            .is_some_and(|card| card.owner() == self.owner)
+            .card(card)
+            .is_some_and(|instance| stadium || instance.owner() == self.owner)
     }
 
     /// 待っている選択の判断。

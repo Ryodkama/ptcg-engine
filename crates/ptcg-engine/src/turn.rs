@@ -50,6 +50,8 @@ struct UsedThisTurn {
     supporter: bool,
     #[serde(default)]
     stadium: bool,
+    #[serde(default)]
+    stadium_effect: bool,
 }
 
 /// 1 つの番に 1 回だけできる行動（上級ガイド p.7〜11）。
@@ -63,6 +65,8 @@ pub enum OncePerTurn {
     PlaySupporter,
     /// 手札からスタジアムを出す。
     PlayStadium,
+    /// 場のスタジアムの「自分の番ごとに1回」の効果を使う。
+    UseStadium,
 }
 
 impl TurnInfo {
@@ -126,6 +130,7 @@ impl TurnInfo {
             OncePerTurn::Retreat => self.used.retreat,
             OncePerTurn::PlaySupporter => self.used.supporter,
             OncePerTurn::PlayStadium => self.used.stadium,
+            OncePerTurn::UseStadium => self.used.stadium_effect,
         }
     }
 
@@ -136,6 +141,7 @@ impl TurnInfo {
             OncePerTurn::Retreat => &mut self.used.retreat,
             OncePerTurn::PlaySupporter => &mut self.used.supporter,
             OncePerTurn::PlayStadium => &mut self.used.stadium,
+            OncePerTurn::UseStadium => &mut self.used.stadium_effect,
         };
         *flag = true;
     }

@@ -141,6 +141,9 @@ impl<'a> Scope<'a> {
             PokemonGroup::Bench(player) => zones(player).bench().iter().collect(),
             PokemonGroup::Field(player) => zones(player).field().collect(),
         };
+        // 派生値は重いので、タイプで絞るときだけ求める。
+        let derived = matches!(filter, PokemonFilter::OfType(_))
+            .then(|| compute_derived(self.state, self.state.phase()));
         pokemon
             .into_iter()
             .filter(|pokemon| match filter {
@@ -152,6 +155,10 @@ impl<'a> Scope<'a> {
                         && !pokemon.cards().any(|card| cards.contains(&card))
                 }
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
+                PokemonFilter::OfType(wanted) => derived
+                    .as_ref()
+                    .and_then(|derived| derived.pokemon(pokemon.card()))
+                    .is_some_and(|values| values.types().contains(&wanted)),
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
                 }

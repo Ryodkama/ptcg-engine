@@ -4,6 +4,7 @@ use crate::applied::Origin;
 use crate::catalog::{CardKind, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
+use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::Frame;
@@ -160,6 +161,40 @@ pub(crate) fn play(
             Err(InternalError::UnexpectedChoice(Choice::Play { card }))
         }
     }
+}
+
+/// 場のスタジアムと、その「自分の番ごとに1回」使える効果。スタジアムが無いか、効果が無ければ `None`。
+fn stadium_effect(state: &GameState) -> Option<(CardIdx, &crate::catalog::UseEffect)> {
+    let card = PlayerId::ALL
+        .into_iter()
+        .find_map(|player| state.zones(player).stadium())?;
+    let id = state.card(card)?.id();
+    Some((card, state.catalog().trainer_effect(id)?))
+}
+
+/// 手番のプレイヤーが、場のスタジアムの効果を使えるか。どちらが出したスタジアムでも、
+/// おたがいのプレイヤーが自分の番に 1 回使える。
+pub(crate) fn stadium_choice(state: &GameState, turn: TurnInfo) -> Option<Choice> {
+    if turn.has_used(OncePerTurn::UseStadium) {
+        return None;
+    }
+    let (_, usage) = stadium_effect(state)?;
+    let user = User {
+        player: turn.player(),
+        pokemon: None,
+        playing: None,
+    };
+    usable(state, usage, user).then_some(Choice::UseStadium)
+}
+
+/// `player` が場のスタジアムの効果を使う。スタジアムは場に残る。
+pub(crate) fn use_stadium(state: &mut GameState, player: PlayerId) -> Result<(), InternalError> {
+    let (card, usage) = stadium_effect(state)
+        .map(|(card, usage)| (card, usage.clone()))
+        .ok_or(InternalError::UnexpectedChoice(Choice::UseStadium))?;
+    state.mark_used(OncePerTurn::UseStadium)?;
+    state.emit(Event::StadiumUsed { player });
+    start(state, &usage, Origin::Trainer(card), player, None)
 }
 
 /// 手札のどうぐ `tool` を、場のポケモン `pokemon` につける。

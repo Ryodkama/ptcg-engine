@@ -22,7 +22,9 @@ use crate::state::GameState;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{ability_choices, is_declared, use_ability};
-pub(crate) use trainer::{attach_tool, can_attach, hand_choices, play};
+pub(crate) use trainer::{
+    attach_tool, can_attach, hand_choices, play, stadium_choice, use_stadium,
+};
 
 /// 使うときの処理の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,14 +152,17 @@ impl PlayFrame {
     }
 }
 
-/// `player` が使っている出どころ `source` のコスト。使っているグッズ・サポートならそのコスト、
-/// 場のポケモンなら起動の特性のコスト。
+/// `player` が使っている出どころ `source` のコスト。使っているグッズ・サポートか場のスタジアムなら
+/// そのコスト、場のポケモンなら起動の特性のコスト。
 fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<UseCost> {
     let zones = state.zones(player);
     let Some(id) = state.card(source).map(|card| card.id()) else {
         return Vec::new();
     };
-    if zones.playing().contains(&source) {
+    let is_stadium = PlayerId::ALL
+        .into_iter()
+        .any(|owner| state.zones(owner).stadium() == Some(source));
+    if zones.playing().contains(&source) || is_stadium {
         return state
             .catalog()
             .trainer_effect(id)
@@ -234,7 +239,8 @@ fn start(
     player: PlayerId,
     after: Option<PlayFrame>,
 ) -> Result<(), InternalError> {
-    let effect = EffectFrame::new(state, usage.effect.clone(), origin)?;
+    // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
+    let effect = EffectFrame::new(state, usage.effect.clone(), origin)?.used_by(player);
     let cost = usage.cost.map(|cost| match cost {
         UseCost::DiscardFromHand { filter, count } => PlayFrame::PayCost {
             source: origin.card(),
