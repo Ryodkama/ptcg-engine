@@ -179,6 +179,14 @@ pub enum Effect {
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
+    /// 対象のポケモンを、選ばずに `store` に入れる（「このポケモンと、ついているすべてのカードを」）。
+    /// 場のポケモンを動かす命令に渡すのに使う。
+    CollectPokemon {
+        /// 入れるポケモン。
+        target: Target,
+        /// 入れる変数。
+        store: Var,
+    },
     /// `target` のポケモンそれぞれに、ダメカンを `count` 個のせる。ダメージではないので、
     /// 弱点・抵抗力などは計算しない（上級ガイド p.27）。
     PlaceDamageCounters {
@@ -253,6 +261,17 @@ pub enum Effect {
         /// かける先。
         target: Target,
         /// かける継続効果。
+        effect: ContinuousEffect,
+        /// 働く期間。
+        duration: Duration,
+    },
+    /// `player` に、`duration` の間働く継続効果 `effect` をかける（「次の相手の番、相手は手札から
+    /// グッズを出して使えない」）。ポケモンではなくプレイヤーが受けるので、ポケモンを守る効果では
+    /// 防げず、にげる・入れ替えでも消えない（上級ガイド p.37）。
+    ApplyContinuousToPlayer {
+        /// かける先。
+        player: PlayerSpec,
+        /// 働く効果。[`ContinuousEffect::CannotPlay`] のように、プレイヤーにかかる効果だけが働く。
         effect: ContinuousEffect,
         /// 働く期間。
         duration: Duration,
@@ -475,6 +494,9 @@ pub enum Expr {
     DamageCounters(Target),
     /// 対象のポケモンに付いているエネルギーの枚数の合計。
     Energies(Target),
+    /// 対象のポケモンに付いている、このタイプとして働くエネルギーの個数の合計（「悪エネルギーが
+    /// ついているなら」）。すべてのタイプとして働くものも数える（上級ガイド p.43）。
+    EnergiesOf(Target, EnergyType),
     /// 和。
     Add(Box<Expr>, Box<Expr>),
     /// 差。0 より小さくはならない。
@@ -522,6 +544,9 @@ pub enum Cond {
     MovedFromBench(Target),
     /// この番に、対象のどれかが HP を回復していた。10 以上の回復だけを数える（上級ガイド p.65）。
     Healed(Target),
+    /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
+    /// つく特性を使っていたなら」）。宣言して使う特性も数え、使ったポケモンが場を離れても数える。
+    UsedAbilityNamed(PlayerSpec, String),
 }
 
 /// 効果を受ける側（docs/design-effects.md 4.1）。防ぐ効果は、受ける側について判定する。
@@ -553,6 +578,7 @@ impl Effect {
             | Effect::Custom(_)
             | Effect::FailAttack
             | Effect::Clear(_)
+            | Effect::CollectPokemon { .. }
             | Effect::FlipCoins { .. }
             | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckTop { .. }
@@ -568,9 +594,8 @@ impl Effect {
             Effect::Draw { player, .. }
             | Effect::DiscardDeckTop { player, .. }
             | Effect::ShuffleDeck { player }
-            | Effect::ShuffleHandIntoDeck { player } => {
-                Recipient::Player(*player)
-            }
+            | Effect::ShuffleHandIntoDeck { player }
+            | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::PlaceDamageCounters { target, .. }
             | Effect::Heal { target, .. }
             | Effect::AttachEnergy { to: target, .. }
@@ -792,6 +817,97 @@ impl Effect {
             ),
         ]);
         only_with_bench_room(look, to, &[looked, chosen])
+    }
+
+    /// [`Effect::LookAtDeckTop`] で `looked` に入れたカードのうち、まだ山札にあるものを、自分が決めた
+    /// 順に山札の下にもどす（「残りのカードは、山札の下にもどす」）。もどしたカードは `store` に入れる。
+    #[must_use]
+    pub fn put_looked_on_bottom(looked: Var, store: Var) -> Effect {
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Looked(looked),
+                filter: CardFilter::Any,
+                selection: Selection::All,
+                store,
+            },
+            Effect::MoveCards {
+                cards: store,
+                to: Destination::DeckBottom,
+            },
+        ])
+    }
+
+    /// ダメカンを `count` 個、`from` のポケモンに好きなようにのせる（「ダメカン6個を、相手のベンチ
+    /// ポケモンに好きなようにのせる」）。1 個ずつ、のせる先を自分が選ぶ。選んだポケモンは `store` に入れる。
+    #[must_use]
+    pub fn distribute_damage_counters(from: PokemonGroup, count: Expr, store: Var) -> Effect {
+        Effect::Repeat {
+            times: count,
+            body: Box::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from,
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store,
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Chosen(store),
+                    count: Expr::Const(1),
+                },
+            ])),
+        }
+    }
+
+    /// `from` のポケモン 1 匹にのっているダメカンを `up_to` 個まで選び、`to` のポケモン 1 匹に
+    /// のせ替える。数は 1 から、`up_to` とのっている数の小さいほうまでを自分が選ぶ。`vars` は、取り除くポケモン、取り除いた数、
+    /// のせるポケモンを入れる変数。取り除けたぶんだけのせる（上級ガイド p.28）。
+    #[must_use]
+    pub fn move_damage_counters(
+        from: PokemonGroup,
+        to: PokemonGroup,
+        up_to: u8,
+        vars: [Var; 3],
+    ) -> Effect {
+        let [source, removed, destination] = vars;
+        let choose = |from, filter, store| Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from,
+            filter,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store,
+        };
+        let remove = |count: u8| Effect::RemoveDamageCounters {
+            target: Target::Chosen(source),
+            count: Expr::Const(count.into()),
+            store: removed,
+        };
+        // のっている数より多い数は選ばせない。のっている数が多いほうから順に確かめる。
+        let mut amounts = remove(1);
+        for most in 2..=up_to {
+            amounts = Effect::If {
+                cond: Cond::Compare(
+                    Expr::DamageCounters(Target::Chosen(source)),
+                    Cmp::Ge,
+                    Expr::Const(most.into()),
+                ),
+                then: Box::new(Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: (1..=most).map(remove).collect(),
+                }),
+                otherwise: Some(Box::new(amounts)),
+            };
+        }
+        Effect::seq([
+            choose(from, PokemonFilter::Damaged, source),
+            amounts,
+            choose(to, PokemonFilter::Any, destination),
+            Effect::PlaceDamageCounters {
+                target: Target::Chosen(destination),
+                count: Expr::Count(removed),
+            },
+        ])
     }
 
     /// `chooser` が `from` のポケモン全員の順番を決め、その順に 1 匹ずつコインを投げる。決めた順番は

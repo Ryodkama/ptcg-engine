@@ -134,10 +134,6 @@ impl Params {
     /// # Errors
     ///
     /// 型にその数の `{condition}` が無いとき。
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "この変数を使う登録は M3 で書く")
-    )]
     pub fn condition(&self, index: usize) -> Result<SpecialCondition, ParamError> {
         self.find(Placeholder::Condition, index, |v| match v {
             Value::Condition(c) => Some(*c),

@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, AbilityLimit, Activated, AttackIndex, CardId, Effect, Passive, UseEffect,
+    Ability, AbilityIndex, AbilityLimit, Activated, AttackIndex, CardId, Declared, Effect, Passive,
+    UseEffect,
 };
 
 pub(crate) use attack_text::AttackText;
@@ -92,6 +93,24 @@ pub(crate) fn activated(limit: AbilityLimit, effect: Effect) -> Ability {
             limit,
             usage: UseEffect::new(effect),
         }),
+        ..Ability::default()
+    }
+}
+
+/// 使える条件などを持つ起動の特性だけを持つ特性。
+#[must_use]
+pub(crate) fn activated_when(limit: AbilityLimit, usage: UseEffect) -> Ability {
+    Ability {
+        activated: Some(Activated { limit, usage }),
+        ..Ability::default()
+    }
+}
+
+/// 宣言して使う特性（「〜したとき、1回使える」）だけを持つ特性。
+#[must_use]
+pub(crate) fn declared(declared: Declared) -> Ability {
+    Ability {
+        declared: Some(declared),
         ..Ability::default()
     }
 }
