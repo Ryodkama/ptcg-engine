@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
-use crate::catalog::{CardKind, TrainerKind};
+use crate::catalog::{CardKind, DeclaredWhen, TrainerKind};
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{PokemonDerived, compute_derived};
@@ -21,7 +21,7 @@ use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::custom::{CustomCtx, CustomStage, CustomStep};
-use super::eval::{Scope, Value, Vars, field_pokemon};
+use super::eval::{Scope, Value, Vars, can_skip_stage1, field_pokemon};
 use super::tree::{
     CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
@@ -649,6 +649,18 @@ impl EffectFrame {
                     }
                 }
             }
+            Effect::Evolve { card, pokemon } => {
+                let Some(&card) = self.vars.cards(card).first() else {
+                    return Ok(());
+                };
+                let Some(&target) = self.target_cards(state, Target::Chosen(pokemon)).first()
+                else {
+                    return Ok(());
+                };
+                if !shielded.contains(&target) && self.evolve(state, card, target)? {
+                    self.mark_performed();
+                }
+            }
             Effect::Damage(spec) => self.damage(state, &spec)?,
             Effect::FailAttack => {
                 self.attack_failed = true;
@@ -715,6 +727,36 @@ impl EffectFrame {
                     })
             })
             .collect()
+    }
+
+    /// 効果を使ったプレイヤーの手札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
+    /// 進化させたら `true`。手札から出して進化させたので、「進化させたとき」の特性を使える
+    /// （上級ガイド p.53）。
+    fn evolve(
+        &self,
+        state: &mut GameState,
+        card: CardIdx,
+        target: CardIdx,
+    ) -> Result<bool, InternalError> {
+        let owner = self.owner;
+        let in_hand = state.zones(owner).contains(Zone::Hand, card);
+        let own = state
+            .find_pokemon(target)
+            .is_some_and(|at| at.player == owner);
+        let id = |card| state.card(card).map(|instance| instance.id());
+        let evolves = match (id(card), id(target)) {
+            (Some(evolution), Some(base)) => {
+                state.catalog().can_evolve_from(evolution, base)
+                    || can_skip_stage1(state, card, target)
+            }
+            (None, _) | (_, None) => false,
+        };
+        if !(in_hand && own && evolves) {
+            return Ok(false);
+        }
+        state.evolve(card, Location::new(owner, Zone::Hand), target)?;
+        trigger::open_opportunities(state, card, DeclaredWhen::Evolved);
+        Ok(true)
     }
 
     /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが場にいなければ与えない。

@@ -7,6 +7,8 @@
 
 mod actions;
 
+pub(crate) use actions::evolution_timing_allows;
+
 use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
