@@ -252,12 +252,24 @@ override_attack!(card: 46514, attack: 1 => /* ... */);
 | `Effect::ShuffleHandIntoDeck { player }` | 「手札をすべて山札にもどして切る」。手札を見せずに山札にもどして切る。山札が 1 枚以上になれば、手札が 0 枚でも「その後」の前の文を行えたとする（公式 Q&A のリーリエの決心、ジャッジマン） | #121 |
 | `Expr::PrizesRemaining(player)` | 「自分のサイドの残り枚数が{n}枚なら」 | #121 |
 | `UseEffect::usable_on_first_turn()`（`FirstTurn::Allowed`） | 「このカードは、先攻プレイヤーの最初の番でも使える。」サポートの先攻の最初の番の制限（上級ガイド p.10）を外す | #121 |
+| `Effect::ApplyContinuousToPlayer { player, effect, duration }` | 「次の相手の番、相手は手札からグッズを出して使えない。」。期間つきの継続効果をプレイヤーにかける。ポケモンではなくプレイヤーが受けるので、ポケモンを守る効果では防げず、入れ替えやきぜつでも消えない（上級ガイド p.37） | #125 |
+| `Effect::CollectPokemon { target, store }` | 「このポケモンと、ついているすべてのカードを、手札にもどす。」。対象のポケモンを選ばずに変数に入れ、`MoveCards` に渡す | #125 |
+| `Effect::distribute_damage_counters(from, count, store)` | 「ダメカン{n}個を、相手のベンチポケモンに好きなようにのせる。」。1 個ずつ、のせる先を選ぶ | #125 |
+| `Effect::move_damage_counters(from, to, up_to, vars)` | 「〜1匹にのっているダメカンを{n}個まで選び、〜1匹にのせ替える。」。数は 1 から、{n} とのっている数の小さいほうまでを `ChooseOne` で選ぶ | #125 |
+| `Effect::put_looked_on_bottom(looked, store)` | 「残りのカードは、山札の下にもどす。」。見たカードのうち山札に残るものを、順を選んで山札の下に置く | #125 |
+| `Expr::EnergiesOf(target, type)` | 「このポケモンに{type}エネルギーがついているなら」。そのタイプとして働くエネルギーの個数 | #125 |
+| `CardFilter::Trainer(kind)` | 「山札からサポートを1枚選び」 | #125 |
+| `Declared::new(when, effect).when(cond)`、`Cond::UsedAbilityNamed(player, 文字列)` | 「この番、名前に『おくのて』とつく特性を使っていたなら、この特性は使えない。」。宣言して使う特性にも使える条件を持たせる。宣言して使う特性を使ったことも、起動の特性と同じく記録し、使っても何も変わらないと分かっているときは出さない | #125 |
+| `activated_when(limit, usage)`、`declared(…)`（特性の部品） | 使える条件を持つ起動の特性と、宣言して使う特性だけを持つ特性 | #125 |
 | `Effect::switch_own_active(store)` | 「自分のバトルポケモンをベンチポケモンと入れ替える」。効果を受けるのはバトルポケモン。「相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える」は M2 の `Effect::gust_opponent` | #122 |
 | `PokemonFilter::DamagedWithTag(PokemonTag)` | 「自分の『メガシンカex』1匹のHPを、すべて回復する」。タグで絞り、回復する効果なのでダメカンののっていないポケモンは選ばせない（上級ガイド p.27、G95） | #122 |
 | `Effect::Evolve { card, pokemon }`、`CardFilter::SkipsStage1`、`PokemonFilter::SkipsStage1Into(Var)` | 「手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる」。手札のカード、場のたねポケモンの順に選んでのせる。手札から出して進化させたことになり、「進化させたとき」の特性を使える（上級ガイド p.53）。1 進化をとばせるかは、カードの定義の `CardCatalog::can_evolve_skipping_stage1` が、進化元の名前の 1 進化ポケモンを通して決める | #122 |
 
 - 「相手に見せ」は、見せる元がトラッシュなら誰にも見えているので、命令にしません。
 - ダメージを決める文（「山札を上から{n}枚トラッシュし、その中にある〜の枚数×{n}ダメージ」）は、トラッシュする命令を `before_damage` に、数える式を `times_damage` に分けます。「その後、〜もどして切る」のように、ダメージのあとに書かれた効果は `effects` に入れ、「その後」は `and_then` で表します。
+- キチキギスex「クルーエルアロー」はダメージの表記が無いワザで、「相手のポケモン1匹に、{n}ダメージ。」を、選ぶ命令（`before_damage`）と選んだポケモンへの `also_damage` で書きます。弱点・抵抗力はバトル場のポケモンにだけ計算されます。［］の無い印刷もあるので、2 つの文で登録します（#125）。
+- 「前の相手の番に、自分のポケモンがきぜつしていたなら」は、M2 で作った `Cond::KnockedOutLastTurn` で書けました（#125）。
+- 「残りのカードは、山札の下にもどす」は、残りが 1 枚でも順を選ぶ判断を出します。1 つしか選べない判断も出すほかの命令と同じ扱いです（#125）。
 - 「エネルギーを{n}個」は、今は 1 枚を 1 個と数えます。1 枚で複数個ぶんのエネルギー（上級ガイド p.24、30、G75）を個数で数えて選ぶ形は、まだありません（#133）。
 - 「次の自分の番、このポケモンは『{card_name}』が使えない。」は、`Effect::ApplyContinuous` で `ContinuousEffect::CannotUseAttack(p.attack(0)?)` をかけます（#126）。
 - 「〜がいないなら、このワザは失敗」は、`before_damage(Effect::when(条件, Effect::FailAttack))` で書けます（上級ガイド p.39）。

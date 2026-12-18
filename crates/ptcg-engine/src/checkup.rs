@@ -110,7 +110,7 @@ impl CheckupFrame {
                 CheckupStage::Start => {
                     // 期限が「この番」までの効果は、番の終わりで消え、ポケモンチェックでは働かない
                     // （上級ガイド p.51、62）。
-                    state.effects_mut().end_turn(turn.number_nonzero());
+                    state.end_effects(turn.number_nonzero());
                     // ここから先で解決する効果は、ポケモンチェックの中で働く効果を使う。
                     let mut checkup = turn;
                     checkup.begin_checkup();

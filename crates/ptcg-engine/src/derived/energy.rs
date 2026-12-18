@@ -4,13 +4,6 @@ use crate::catalog::{EnergyType, Provides};
 use crate::ids::CardIdx;
 
 /// エネルギー 1 枚が働くタイプ `provides` が、`energy_type` を含むか。
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "エネルギーを数える効果（#78 以降）ができるまでは、テストからだけ使う"
-    )
-)]
 fn includes(provides: Provides, energy_type: EnergyType) -> bool {
     match provides {
         Provides::Type(own) => own == energy_type,
@@ -44,13 +37,6 @@ impl EnergyUnits {
     }
 
     /// `energy_type` として働くエネルギーの個数。すべてのタイプとして働くものも数える（p.43）。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "エネルギーを数える効果（#78 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn count_of(&self, energy_type: EnergyType) -> u32 {
         self.0
             .iter()
