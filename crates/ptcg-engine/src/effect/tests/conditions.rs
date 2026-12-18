@@ -1,6 +1,7 @@
 //! 「その後」、「のぞむなら」と「その場合」、条件のテスト。根拠は上級ガイド p.55〜56、61、63〜65。
 
 use super::*;
+use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::testing::{OPPONENT, pokemon};
@@ -235,6 +236,46 @@ fn moved_from_bench_and_evolved_this_turn() {
     game.resolve(effect);
     assert_resolved(&mut game);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+/// ポケモンチェックは番に含まないので、そこでのきぜつは「前の相手の番に、自分のポケモンがきぜつしていたなら」に数えない（#142）。
+#[test]
+fn a_knock_out_in_the_checkup_is_not_in_the_last_turn() {
+    // どくで、番 2 の後のポケモンチェックでダメカンが 9 個、番 3（相手の番）の後のポケモンチェックで 10 個になり、きぜつする。
+    let mut game = Scenario::new(cards())
+        .you(
+            Side::new()
+                .active(
+                    pokemon(MON)
+                        .counters(8)
+                        .condition(SpecialCondition::Poisoned),
+                )
+                .bench(OTHER)
+                .prizes([OTHER, OTHER])
+                .deck([FILLER, FILLER]),
+        )
+        .opponent(
+            Side::new()
+                .active(MON)
+                .prizes([OTHER, OTHER])
+                .deck([FILLER, FILLER]),
+        )
+        .build();
+    let effect = Effect::when(
+        Cond::KnockedOutLastTurn(PlayerSpec::You),
+        counters_on_opponent(1),
+    );
+    game.end_turn();
+    game.end_turn();
+    game.take_prize(0);
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    // 番 4（自分の番）。
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Discard), [MON]);
+    game.resolve(effect);
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 }
 
 /// 上級ガイド p.55〜56：「前の相手の番に、自分のポケモンがきぜつしていたなら」。
