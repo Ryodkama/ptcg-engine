@@ -257,15 +257,28 @@ fn write_pairings(out: &mut impl Write, decks: &[PathBuf], summary: &Summary) ->
     if decks.len() < 2 {
         return Ok(());
     }
-    let name = |index: usize| {
-        decks
-            .get(index)
-            .and_then(|path| path.file_name())
-            .map_or_else(
-                || "?".to_owned(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-    };
+    // ファイル名が重なるときは、区別できるように渡したパスのまま出す。
+    let names: Vec<String> = decks
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .collect::<Option<_>>()
+        .filter(|names: &Vec<String>| {
+            names
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == names.len()
+        })
+        .unwrap_or_else(|| {
+            decks
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect()
+        });
+    let name = |index: usize| names.get(index).map_or("?", String::as_str).to_owned();
     for (&(first, second), pairing) in &summary.pairings {
         let (games, draws, failures) = (pairing.games, pairing.draws, pairing.failures);
         if first == second {
@@ -347,6 +360,15 @@ mod tests {
         let mut out = Vec::new();
         write_pairings(&mut out, &decks[..1], &summary).unwrap();
         assert!(out.is_empty());
+        // ファイル名が重なれば、渡したパスで区別する。
+        let same_names = [PathBuf::from("old/a.txt"), PathBuf::from("new/a.txt")];
+        let mut out = Vec::new();
+        write_pairings(&mut out, &same_names, &summary).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "  old/a.txt どうし：2 対戦、引き分け 0、打ち切り 0\n  \
+             old/a.txt 対 new/a.txt：5 対戦、勝ち 3 対 1、引き分け 1、打ち切り 0\n"
+        );
     }
 
     #[test]
