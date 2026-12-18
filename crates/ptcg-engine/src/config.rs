@@ -19,15 +19,17 @@ pub struct GameConfig {
 }
 
 /// 従うルール。C++ 版と違う点を、どちらに合わせるか（docs/design.md 7 章）。
-///
-/// C++ 版の挙動に合わせる `CabtCompatible` は、差分テストを作る M4 で足す。選べても挙動が
-/// 公式のままの値を先に置くと、互換モードで動いていると取り違えるので、まだ置かない。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleSet {
     /// 公式ルールどおりに動く。
     #[default]
     Official,
+    /// C++ 版の挙動に合わせる。差分テストで C++ 版と比べるときに使う。
+    ///
+    /// 今は対戦の準備（先攻・後攻を選ぶ人と、引き直しの手順）だけを合わせる。
+    /// 対戦の中の違いは、まだ公式ルールのまま。
+    CabtCompatible,
 }
 
 #[cfg(test)]
@@ -45,5 +47,7 @@ mod tests {
         assert_eq!(config.rules, RuleSet::Official);
         let config: GameConfig = serde_json::from_str(r#"{"rules":"official"}"#).unwrap();
         assert_eq!(config.rules, RuleSet::Official);
+        let config: GameConfig = serde_json::from_str(r#"{"rules":"cabt_compatible"}"#).unwrap();
+        assert_eq!(config.rules, RuleSet::CabtCompatible);
     }
 }

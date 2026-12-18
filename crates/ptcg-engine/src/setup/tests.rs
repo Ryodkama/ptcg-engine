@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
+use crate::config::GameConfig;
 use crate::decision::StepResult;
 use crate::observe::{CardView, PokemonView};
 use crate::rng::GameRng;
@@ -701,4 +702,191 @@ fn bench_choices_follow_a_bench_capacity_reduced_while_waiting() {
     // 満杯（枠 1）になる保存データは、出せる判断が無いので復元で拒む。
     let error = with_capacity(1).unwrap_err();
     assert!(error.to_string().contains("NoDecision"), "{error}");
+}
+
+/// C++ 版の手順に合わせる設定（docs/design.md 7 章「C++ 版との互換モード」）。
+fn cabt(state: GameState) -> GameState {
+    state.with_config(GameConfig {
+        rules: RuleSet::CabtCompatible,
+        ..GameConfig::default()
+    })
+}
+
+/// 判断のときの、両者のサイドとベンチの数。
+fn placed(state: &GameState) -> [(usize, usize); 2] {
+    PlayerId::ALL.map(|player| (prize_len(state, player), state.zones(player).bench().len()))
+}
+
+#[test]
+fn player_zero_chooses_the_turn_order_in_compat_mode() {
+    // C++ 版は、常にプレイヤー 0 が選び、コインを投げない。公式は `coin_decides_who_chooses_the_turn_order`。
+    for n in 0..16 {
+        let mut state = cabt(all_basic_game(n));
+        let pending = decision(&mut state);
+        assert_eq!(
+            (pending.player(), pending.kind()),
+            (P0, DecisionKind::ChooseTurnOrder)
+        );
+        let events: Vec<Event> = state.take_events().events().collect();
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::CoinFlipped { .. }))
+        );
+        // 後攻を選べば、プレイヤー 1 が先攻になる。
+        state.apply(Choice::GoSecond).unwrap();
+        assert_eq!(decision(&mut state).player(), P1);
+    }
+}
+
+#[test]
+fn compat_setup_without_mulligan_sets_prizes_before_bench() {
+    // C++ 版は、両者がバトル場に出したらサイドを置き、そのあとでベンチに出す。
+    // 公式は `setup_without_mulligan_follows_the_official_order`。
+    let mut state = cabt(all_basic_game(0));
+    let mut snapshots = Vec::new();
+    let trace = play(&mut state, |state, d| {
+        snapshots.push(placed(state));
+        if d.kind() == DecisionKind::SetupBench && d.picks().picked() == 0 {
+            return d.choices()[0];
+        }
+        simple(d)
+    });
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::ChooseTurnOrder),
+            (P0, DecisionKind::SetupActive),
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::SetupBench),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+    // 先攻がベンチに出すときには、両者ともサイドを置き終えている。
+    assert_eq!(snapshots[3], [(6, 0), (6, 0)]);
+    for player in PlayerId::ALL {
+        let drawn = usize::from(player == P0);
+        let zones = state.zones(player);
+        assert_eq!((zones.prizes().len(), zones.bench().len()), (6, 1));
+        assert_eq!(zones.hand().len(), 5 + drawn);
+        assert_eq!(zones.deck().len(), 7 - drawn);
+    }
+    assert_eq!(state.check_invariants(), Ok(()));
+}
+
+#[test]
+fn compat_mulligan_lets_the_opponent_draw_before_both_benches() {
+    // C++ 版は、引き直しが終わってサイドを置いたあと、相手が追加で引く枚数を選び、
+    // それから先攻、後攻の順にベンチに出す。追加で引いた分だけのベンチは無い。
+    // 公式は `one_players_mulligan_lets_the_opponent_draw_after_prizes`。
+    let mut state = cabt(dealt(
+        [copies(BASIC, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    ));
+    let mut snapshots = Vec::new();
+    let trace = play(&mut state, |state, d| {
+        snapshots.push((placed(state), hand_len(state, P0)));
+        if let DecisionKind::MulliganExtraDraw { .. } = d.kind() {
+            assert_eq!(d.choices(), [Choice::Count(0), Choice::Count(1)]);
+            return Choice::Count(1);
+        }
+        if d.kind() == DecisionKind::SetupBench && d.player() == P0 && d.picks().picked() == 0 {
+            return d.choices()[0];
+        }
+        simple(d)
+    });
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::SetupActive),
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::MulliganExtraDraw { max: 1 }),
+            (P0, DecisionKind::SetupBench),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+    // プレイヤー 1 がバトル場に出すときには、プレイヤー 0 はサイドを置き、ベンチには出していない。
+    assert_eq!(snapshots[1].0, [(6, 0), (0, 0)]);
+    // 追加で引くのは、両者がサイドを置いたあとで、ベンチに出す前。
+    assert_eq!(snapshots[2], ([(6, 0), (6, 0)], 6));
+    // 1 枚引いて 7 枚になってから、ベンチに出す。
+    assert_eq!(snapshots[3].1, 7);
+    assert_eq!(state.zones(P0).bench().len(), 1);
+    // 1 匹出して 6 枚。先攻なので、最初の番にもう 1 枚引いている。
+    assert_eq!(hand_len(&state, P0), 7);
+    assert_eq!(state.check_invariants(), Ok(()));
+}
+
+#[test]
+fn compat_mulligan_of_the_first_player_keeps_the_bench_order() {
+    // 先攻が引き直しても、ベンチは先攻、後攻の順に出す。
+    let mut state = cabt(dealt(
+        [copies(ENERGY, 7), copies(BASIC, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    ));
+    let trace = play(&mut state, |_, d| simple(d));
+    assert_eq!(
+        trace,
+        [
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::SetupActive),
+            (P1, DecisionKind::MulliganExtraDraw { max: 1 }),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+}
+
+#[test]
+fn compat_simultaneous_mulligans_give_no_extra_draw() {
+    // おたがいに無いときの配り直しは、C++ 版も引き直しの回数に数えない。
+    let mut state = cabt(dealt(
+        [copies(ENERGY, 7), copies(ENERGY, 7)],
+        [copies(BASIC, 13), copies(BASIC, 13)],
+        0,
+    ));
+    let trace = play(&mut state, |_, d| simple(d));
+    assert_eq!(
+        trace,
+        [
+            (P0, DecisionKind::SetupActive),
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::SetupBench),
+            (P1, DecisionKind::SetupBench),
+        ]
+    );
+}
+
+#[test]
+fn compat_repeated_mulligans_raise_the_extra_draw_limit() {
+    // C++ 版も、相手だけで引き直した回数まで選べる。
+    let found = (0..64).find_map(|n| {
+        let mut state = cabt(dealt(
+            [copies(BASIC, 7), copies(ENERGY, 7)],
+            [
+                copies(BASIC, 13),
+                [copies(ENERGY, 12), vec![BASIC]].concat(),
+            ],
+            n,
+        ));
+        let trace = play(&mut state, |_, d| simple(d));
+        trace
+            .contains(&(P0, DecisionKind::MulliganExtraDraw { max: 2 }))
+            .then_some(trace)
+    });
+    let trace = found.expect("2 回引き直すシードが無い");
+    // プレイヤー 1 の手札のたねポケモンはバトル場に出した 1 枚だけなので、ベンチの判断は来ない。
+    assert_eq!(
+        trace[trace.len() - 3..],
+        [
+            (P1, DecisionKind::SetupActive),
+            (P0, DecisionKind::MulliganExtraDraw { max: 2 }),
+            (P0, DecisionKind::SetupBench),
+        ]
+    );
 }
