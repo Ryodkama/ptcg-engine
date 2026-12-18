@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, EnergyType, TrainerKind};
+use super::{Activated, EnergyType, Stage, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::ids::{AttackIndex, PlayerId};
 
@@ -81,8 +81,10 @@ pub struct FieldFilter {
     /// 出どころのポケモン自身を除くか。
     pub exclude_this: bool,
     /// 「闘ポケモン」のように、このタイプのポケモンに限るか。タイプは、タイプを足す効果を
-    /// 反映したもの（層 2）で比べる。
+    /// 反映したもの（層 2）で比べる。特性をなくす効果（層 1）では、カードのタイプで比べる。
     pub pokemon_type: Option<EnergyType>,
+    /// 「2進化ポケモン」のように、この進化段階のポケモンに限るか。いちばん上のカードで比べる。
+    pub stage: Option<Stage>,
 }
 
 impl FieldFilter {
@@ -95,6 +97,7 @@ impl FieldFilter {
             with_ability: false,
             exclude_this: false,
             pokemon_type: None,
+            stage: None,
         }
     }
 
@@ -103,6 +106,15 @@ impl FieldFilter {
     pub fn of_type(self, pokemon_type: EnergyType) -> Self {
         Self {
             pokemon_type: Some(pokemon_type),
+            ..self
+        }
+    }
+
+    /// `stage` のポケモンに限る。
+    #[must_use]
+    pub fn of_stage(self, stage: Stage) -> Self {
+        Self {
+            stage: Some(stage),
             ..self
         }
     }
@@ -166,6 +178,10 @@ pub enum ContinuousEffect {
     Cannot(PokemonAction),
     /// 層 4：ルールでできないときでもできる。「できない」効果には負ける（上級ガイド p.17）。
     Can(PokemonAction),
+    /// 層 4：場に出したか進化したその番でも、このタイプのポケモンに進化できる（「出したばかりの番
+    /// でも草ポケモンに進化できる」）。進化先のタイプはカードのタイプで比べる。おたがいの最初の番の
+    /// 制限は外さない（上級ガイド p.8）。
+    EvolveOnEnteredTurn(EnergyType),
     /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
     CannotUseAttack(AttackIndex),
     /// 層 4：ワザを使うとき、コインを 1 回投げ、ウラならそのワザは失敗（上級ガイド p.4〜5）。

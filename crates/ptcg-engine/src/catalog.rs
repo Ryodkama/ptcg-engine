@@ -86,6 +86,7 @@ pub trait CardCatalog: Send + Sync {
     }
 
     /// `id` のグッズかサポートを使うときの定義。無いか、知らない ID なら `None` で、そのカードは使えない。
+    /// スタジアムなら、場にあるあいだ、おたがいのプレイヤーが自分の番ごとに 1 回使える効果。
     fn trainer_effect(&self, _id: CardId) -> Option<&UseEffect> {
         None
     }
@@ -286,6 +287,16 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon)
     }
 
+    /// `id` のポケモンの進化段階。ポケモンでなければ `None`。
+    pub(crate) fn stage(&self, id: CardId) -> Option<Stage> {
+        match self.kind(id)? {
+            CardKind::Pokemon { stage, .. } => Some(stage),
+            CardKind::BasicEnergy { .. }
+            | CardKind::SpecialEnergy { .. }
+            | CardKind::Trainer(_) => None,
+        }
+    }
+
     /// `id` のポケモンの、にげるためのエネルギーの数。ポケモンでなければ `None`。
     pub(crate) fn retreat_cost(&self, id: CardId) -> Option<RetreatCost> {
         match self.kind(id)? {
@@ -326,7 +337,7 @@ impl Catalog {
         self.0.name_id(id)
     }
 
-    /// `id` のグッズかサポートを使うときの定義。
+    /// `id` のグッズかサポートを使うときの定義。スタジアムなら、番ごとに 1 回使える効果。
     pub(crate) fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         self.0.trainer_effect(id)
     }

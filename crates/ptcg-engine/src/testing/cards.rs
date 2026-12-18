@@ -115,6 +115,16 @@ impl TestCatalog {
         self.add_usable(id, TrainerKind::Supporter, usage)
     }
 
+    /// `id` に、おたがいのプレイヤーが自分の番ごとに 1 回 `usage` を使えるスタジアムを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_stadium_effect(self, id: CardId, usage: UseEffect) -> Self {
+        self.add_usable(id, TrainerKind::Stadium, usage)
+    }
+
     /// `id` に、場にあるかぎり `passives` が働くポケモンのどうぐを登録する。
     ///
     /// # Panics

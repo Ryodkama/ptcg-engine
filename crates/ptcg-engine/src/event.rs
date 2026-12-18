@@ -170,6 +170,11 @@ pub enum Event {
         /// ベンチに移ったポケモン。
         benched: PokemonRef,
     },
+    /// 場のスタジアムの、番ごとに 1 回使える効果を使った。
+    StadiumUsed {
+        /// 使ったプレイヤー。
+        player: PlayerId,
+    },
     /// にげることを選んだ。続いて、エネルギーのトラッシュと入れ替えを出す。
     Retreat {
         /// にげるプレイヤー。
@@ -329,6 +334,7 @@ impl Event {
             | Event::AbilitiesNegatedEachOther { .. }
             | Event::Evolved { .. }
             | Event::Switched { .. }
+            | Event::StadiumUsed { .. }
             | Event::Retreat { .. }
             | Event::AttackUsed { .. }
             | Event::Damaged { .. }

@@ -3,11 +3,11 @@
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DeckEnd, Destination, Duration,
     Effect, EnergyType, Expr, FieldFilter, Flips, Hp, Passive, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTag, Position, Recipients, Selection, Stage, Target, TrainerKind, Trigger,
-    TriggerWhen, UseCost, UseEffect, Var, Whose,
+    PokemonGroup, PokemonTag, Position, Recipients, Selection, Stage, SwitchReceiver, Target,
+    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
-use crate::registry::{Entry, TrainerText, trainer};
+use crate::registry::{Entry, TrainerText, stadium_use, trainer};
 
 /// コインの結果を入れる変数。
 const COINS: Var = Var(1);
@@ -420,6 +420,52 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
                 pokemon: CHOSEN,
             },
         ])
+    },
+    // ロケット団の監視塔。特性をなくす効果（層 1）なので、カードのタイプで比べる。
+    trainer! {
+        "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。"
+        => vec![Passive::new(
+            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Colorless)),
+            ContinuousEffect::NegateAbilities,
+        )]
+    },
+    // グラビティーマウンテン
+    trainer! {
+        "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。"
+        => vec![Passive::new(
+            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Stage2)),
+            ContinuousEffect::MaxHp(-30),
+        )]
+    },
+    // 活力の森。最初の自分の番に進化できない決まりは、エンジンの進化の時期の制限のまま残る。
+    trainer! {
+        "おたがいの草ポケモン全員は、出したばかりの番（最初の自分の番をのぞく）でも草ポケモンに進化できる。"
+        => vec![Passive::new(
+            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Grass)),
+            ContinuousEffect::EvolveOnEnteredTurn(EnergyType::Grass),
+        )]
+    },
+    // なみのりビーチ。使うプレイヤーから見て「自分」と読む。
+    trainer! {
+        "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の水ポケモンを、ベンチの水ポケモンと入れ替えてよい。"
+        => stadium_use(UseEffect::new(Effect::seq([
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::You),
+                filter: PokemonFilter::OfType(EnergyType::Water),
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: CHOSEN,
+            },
+            Effect::Switch {
+                player: PlayerSpec::You,
+                with: CHOSEN,
+                receiver: SwitchReceiver::Active,
+            },
+        ]))
+        .when(Cond::has_pokemon(
+            PokemonGroup::Active(PlayerSpec::You),
+            PokemonFilter::OfType(EnergyType::Water),
+        )))
     },
 ];
 
@@ -2029,3 +2075,6 @@ mod field_tests {
         assert!(!playable(&mut game));
     }
 }
+
+#[cfg(test)]
+mod stadiums;
