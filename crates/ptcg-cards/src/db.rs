@@ -33,6 +33,8 @@ pub struct CardDb {
     groups: Vec<Groups>,
     /// `cards` と同じ並びの、効果の登録から作った定義。
     effects: Vec<CardEffects>,
+    /// 1 進化ポケモンの名前ごとの、進化元の名前。1 進化をとばす進化に使う。
+    stage1_bases: BTreeMap<NameId, BTreeSet<NameId>>,
     /// 読み込みは止めないが知らせること。
     warnings: Vec<RegistryWarning>,
 }
@@ -91,10 +93,12 @@ impl CardDb {
         check_pokemon(&cards)?;
         let groups = group(&cards, &registry.overridden_cards())?;
         let resolved = effects::resolve(&cards, registry)?;
+        let stage1_bases = stage1_bases(&cards, &groups);
         Ok(Self {
             cards,
             groups,
             effects: resolved.effects,
+            stage1_bases,
             warnings: resolved.warnings,
         })
     }
@@ -168,6 +172,24 @@ impl CardDb {
         }
     }
 
+    /// 2 進化 `evolution` を、たねポケモン `base` に重ねて、1 進化をとばして進化できるか。
+    /// `evolution` の進化元の名前の 1 進化ポケモンのどれかが、`base` の名前から進化すれば
+    /// できる。どちらかが、その進化段階のポケモンでなければ `false`。
+    #[must_use]
+    pub fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
+        let stage = |id| self.pokemon(id).map(|p| p.stage);
+        if stage(evolution) != Some(Stage::Stage2) || stage(base) != Some(Stage::Basic) {
+            return false;
+        }
+        match (self.evolves_from(evolution), self.name_id(base)) {
+            (Some(stage1), Some(name)) => self
+                .stage1_bases
+                .get(&stage1)
+                .is_some_and(|bases| bases.contains(&name)),
+            _ => false,
+        }
+    }
+
     fn index(&self, id: CardId) -> Option<usize> {
         self.cards.binary_search_by_key(&id, CardData::id).ok()
     }
@@ -225,6 +247,10 @@ impl CardCatalog for CardDb {
 
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         CardDb::can_evolve_from(self, evolution, base)
+    }
+
+    fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
+        CardDb::can_evolve_skipping_stage1(self, evolution, base)
     }
 
     fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
@@ -354,6 +380,19 @@ fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups
         });
     }
     Ok(groups)
+}
+
+/// 1 進化ポケモンの名前ごとの、進化元の名前。`groups` は `cards` と同じ並び。
+fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTreeSet<NameId>> {
+    let mut bases: BTreeMap<NameId, BTreeSet<NameId>> = BTreeMap::new();
+    for (card, group) in cards.iter().zip(groups) {
+        if let (CardData::Pokemon(p), Some(from)) = (card, group.evolves_from)
+            && p.stage == Stage::Stage1
+        {
+            bases.entry(group.name).or_default().insert(from);
+        }
+    }
+    bases
 }
 
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、

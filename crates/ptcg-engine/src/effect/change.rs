@@ -173,6 +173,15 @@ impl Walker<'_> {
                 store,
                 ..
             } => {
+                // 選んだカードで決まる条件は、選ぶカードが分からないので候補を決めない。
+                if let PokemonFilter::SkipsStage1Into(card) = filter
+                    && self.filled.contains(card)
+                {
+                    self.fill(*store, None, selection);
+                    self.chosen.remove(store);
+                    self.owners.remove(store);
+                    return false;
+                }
                 let candidates: Vec<CardIdx> = self
                     .scope
                     .pokemon_group(*from, *filter)
@@ -315,6 +324,9 @@ impl Walker<'_> {
                             .pokemon(card)
                             .is_some_and(|values| values.immune_to(*condition))
                 })
+            }
+            Effect::Evolve { card, pokemon } => {
+                self.filled.contains(card) && self.filled.contains(pokemon)
             }
             // ワザの効果でなければ、ダメージを与えず、失敗もしない。
             Effect::Damage(_) | Effect::FailAttack => false,
@@ -556,8 +568,11 @@ fn expr_uses_vars(expr: &Expr) -> bool {
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _) => matches!(target, Target::Chosen(_)),
         Expr::PokemonMatching { filter, .. } => match filter {
-            PokemonFilter::Other(_) => true,
-            PokemonFilter::Any | PokemonFilter::Damaged | PokemonFilter::SameName(_) => false,
+            PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => true,
+            PokemonFilter::Any
+            | PokemonFilter::Damaged
+            | PokemonFilter::SameName(_)
+            | PokemonFilter::DamagedWithTag(_) => false,
         },
         Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
             false

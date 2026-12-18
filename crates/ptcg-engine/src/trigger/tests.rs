@@ -7,12 +7,13 @@ use super::*;
 use crate::applied::Duration;
 use crate::catalog::{
     CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter, Passive, Position,
-    Recipients, Stage,
+    Recipients, Stage, UseEffect,
 };
 use crate::damage::DamageCounters;
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
 use crate::effect::{
-    Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, Target, Var,
+    CardFilter, CardSource, CardZone, Cond, Destination, Expr, PlayerSpec, PokemonFilter,
+    PokemonGroup, Recipient, Selection, Target, Var,
 };
 use crate::event::{Event, EventRecording};
 use crate::ids::{AbilityIndex, CardId, CardIdx};
@@ -46,9 +47,16 @@ const ENERGY: CardId = CardId(11);
 /// 【無】2 個ぶんの特殊エネルギー。
 const DOUBLE: CardId = CardId(12);
 /// どうぐ：自分の番の終わりに、このカードをつけているポケモンにダメカンを 1 個のせる。
-const END_TOOL: CardId = CardId(13);
+const END_TOOL: CardId = CardId(16);
 /// スタジアム：おたがいの場のポケモンのどうぐの効果がなくなる。
-const NO_TOOLS: CardId = CardId(14);
+const NO_TOOLS: CardId = CardId(17);
+/// [`EVOLVE_DECLARED`] から進化する 2 進化ポケモン。進化させたとき、1 回使える：
+/// 相手のバトルポケモンにダメカンを 3 個のせる。
+const STAGE2_DECLARED: CardId = CardId(13);
+/// 手札の 2 進化ポケモンを、場のたねポケモンにのせて 1 進化をとばして進化させるグッズ。
+const SKIP_EVOLVE: CardId = CardId(14);
+/// [`SKIP_EVOLVE`] と同じだが、選んだカードの進化元が場にいるときだけ進化させる。
+const SKIP_EVOLVE_IF: CardId = CardId(15);
 
 fn counters_on_opponent(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -142,6 +150,20 @@ fn cards() -> Arc<dyn CardCatalog> {
                 ContinuousEffect::NegateTools,
             )],
         )
+        .add_pokemon(
+            STAGE2_DECLARED,
+            basic(160)
+                .evolves_from(Stage::Stage2, EVOLVE_DECLARED)
+                .declared(DeclaredWhen::Evolved, counters_on_opponent(3)),
+        )
+        .add_item(SKIP_EVOLVE, UseEffect::new(skip_evolve(None)))
+        .add_item(
+            SKIP_EVOLVE_IF,
+            UseEffect::new(skip_evolve(Some(Cond::has_pokemon(
+                PokemonGroup::Field(PlayerSpec::You),
+                PokemonFilter::SkipsStage1Into(Var(0)),
+            )))),
+        )
         .add_energy(ENERGY, EnergyType::Fire)
         .add_special_energy(
             DOUBLE,
@@ -149,6 +171,40 @@ fn cards() -> Arc<dyn CardCatalog> {
             2,
         )
         .build()
+}
+
+/// 手札の 2 進化ポケモンを選び、場のたねポケモンを選んで、1 進化をとばして進化させる。
+/// `cond` があれば、手札のカードを選んだあと、満たすときだけポケモンを選ぶ。
+fn skip_evolve(cond: Option<Cond>) -> Effect {
+    let evolve = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::SkipsStage1Into(Var(0)),
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: Var(1),
+        },
+        Effect::Evolve {
+            card: Var(0),
+            pokemon: Var(1),
+        },
+    ]);
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::SkipsStage1,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: Var(0),
+        },
+        match cond {
+            Some(cond) => Effect::when(cond, evolve),
+            None => evolve,
+        },
+    ])
 }
 
 fn scenario(you: Side, opponent: Side) -> Scenario {
@@ -628,6 +684,59 @@ fn declared_ability_is_lost_after_another_action() {
     attach(&mut game, active);
     assert!(declared_choices_offered(&mut game).is_empty());
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+}
+
+/// 効果で手札からのせて進化させたときも、手札から出して進化させたことになり、「進化させたとき」の
+/// 特性を使える（上級ガイド p.53）。
+#[test]
+fn declared_ability_is_offered_after_evolving_by_effect_from_hand() {
+    let mut game = scenario(
+        Side::new()
+            .active(PLAIN)
+            .hand([SKIP_EVOLVE, STAGE2_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .turn(4)
+    .build();
+    let card = game.in_hand(YOU, STAGE2_DECLARED);
+    let target = game.active(YOU).card();
+    game.play(SKIP_EVOLVE);
+    game.choose(card);
+    game.choose(target);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).card(), card);
+    assert_eq!(
+        declared_choices_offered(&mut game),
+        [Choice::UseAbility {
+            pokemon: card,
+            ability: AbilityIndex(0),
+        }]
+    );
+    game.apply(Choice::UseAbility {
+        pokemon: card,
+        ability: AbilityIndex(0),
+    });
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+/// 選んだカードで決まる条件は、使う前には分からないので、使えるほうに倒す。
+#[test]
+fn condition_on_the_chosen_evolution_does_not_block_playing() {
+    let mut game = scenario(
+        Side::new()
+            .active(PLAIN)
+            .hand([SKIP_EVOLVE_IF, STAGE2_DECLARED]),
+        Side::new().active(PLAIN),
+    )
+    .turn(4)
+    .build();
+    let card = game.in_hand(YOU, STAGE2_DECLARED);
+    game.play(SKIP_EVOLVE_IF);
+    game.choose(card);
+    game.choose(game.active(YOU).card());
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).card(), card);
 }
 
 /// 特性がなくなっているポケモンは、宣言して使う特性を使えない（上級ガイド p.47）。
