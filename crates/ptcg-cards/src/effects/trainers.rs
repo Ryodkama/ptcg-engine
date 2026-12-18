@@ -234,6 +234,7 @@ pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
                 selection: Selection::UpTo(Expr::Const(2)),
                 store: ENERGIES,
             },
+            Effect::Reveal { cards: ENERGIES },
             // 選んだカードは、動かすまで山札にある。
             Effect::If {
                 cond: Cond::Compare(Expr::Count(ENERGIES), Cmp::Ge, Expr::Const(2)),
@@ -1285,7 +1286,7 @@ mod bench_and_kinds_tests {
     use std::sync::Arc;
 
     use ptcg_cards_macros::effect_test;
-    use ptcg_engine::testing::{Game, Scenario, Side, YOU};
+    use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU};
     use ptcg_engine::{CardId, Choice, DecisionKind, EnergyType, Stage, TrainerKind, Zone};
 
     use super::search_tests::{basic_energy, offered, offered_card, opponent_knows, shuffles};
@@ -1647,8 +1648,12 @@ mod bench_and_kinds_tests {
         // 炎を選んだので、ほかの炎は選べない。
         assert_eq!(offered(&mut game), [WATER]);
         take(&mut game, WATER);
-        // 手札に加えるほうを選ぶ。
+        // 手札に加えるほうを選ぶ前に、選んだ 2 枚を相手に見せる。
         assert_eq!(offered(&mut game), [FIRE, WATER]);
+        for id in [FIRE, WATER] {
+            let card = offered_card(&mut game, id);
+            assert!(game.state().card(card).unwrap().is_known_by(OPPONENT));
+        }
         take(&mut game, WATER);
         // つけるポケモンを選ぶ。
         let benched = game.bench(YOU, 0).card();

@@ -211,6 +211,8 @@ impl Walker<'_> {
                     };
                 self.filled.contains(cards) && !no_room
             }
+            // 見せれば、知識が変わる。
+            Effect::Reveal { cards } => self.filled.contains(cards),
             Effect::Draw { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }

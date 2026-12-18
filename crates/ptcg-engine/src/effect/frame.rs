@@ -480,6 +480,19 @@ impl EffectFrame {
             Effect::MoveCardsRevealed { cards, to } => {
                 self.move_cards(state, cards, to, true, &shielded)?;
             }
+            // 見せるだけなので、行えた命令には数えない。
+            Effect::Reveal { cards } => {
+                for card in self.vars.cards(cards).to_vec() {
+                    for viewer in PlayerId::ALL {
+                        if state
+                            .card(card)
+                            .is_some_and(|instance| !instance.is_known_by(viewer))
+                        {
+                            state.reveal(card, viewer)?;
+                        }
+                    }
+                }
+            }
             Effect::Draw { player, count } => {
                 let player = self.player(player);
                 let count = self.scope(state).eval(&count);

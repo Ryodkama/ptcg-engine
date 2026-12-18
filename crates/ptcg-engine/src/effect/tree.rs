@@ -150,6 +150,12 @@ pub enum Effect {
         /// 動かす先。
         to: Destination,
     },
+    /// `cards` のカードを、動かさずに全員に見せる（「相手に見せて、どちらか1枚を手札に加え」で、
+    /// 動かす前に選んだカードをすべて見せる）。
+    Reveal {
+        /// 見せるカード。
+        cards: Var,
+    },
     /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
     Draw {
         /// 引くプレイヤー。
@@ -624,6 +630,7 @@ impl Effect {
             | Effect::LookAtDeckBottom { .. }
             | Effect::ChooseCards { .. }
             | Effect::CollectCards { .. }
+            | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
