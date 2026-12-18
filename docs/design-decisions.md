@@ -91,7 +91,7 @@ enum Choice {
 - カードは `CardIdx`（状態の中の 1 枚）で指します。選ぶプレイヤーに見えているカードだけが選択肢に出るので、見えないカードの添字は漏れません（7 章）。
 - サイドは裏向きなので、`CardIdx` ではなく位置（`PrizeSlot`）で選びます。`CardIdx` はデッキを組んだ順に振られるので、見えないカードを添字で指すと中身が推測できてしまいます。
 - `Attack` はワザの並び順で指します。`AttackId`（カードの ID と並び順から決まる。design.md 3 章）は M2 で効果と結ぶときに使います。
-- グッズ、サポート、スタジアムは `Play { card }`、どうぐは `AttachTool { tool, to }`、起動の特性は `UseAbility { pokemon, ability }`（特性の並び順）で選びます（#84、design-effects.md 2.4）。
+- グッズ、サポート、スタジアムは `Play { card }`、どうぐは `AttachTool { tool, to }`、起動の特性は `UseAbility { pokemon, ability }`（特性の並び順）で選びます（#84、design-effects.md 2.4）。場のスタジアムの「自分の番ごとに1回」の効果は `UseStadium` で選びます。場のスタジアムは 1 枚だけなので、カードを持ちません（#124）。
 
 ### 2.3 不正な選択
 

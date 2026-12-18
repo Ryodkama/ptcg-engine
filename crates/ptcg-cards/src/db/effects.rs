@@ -374,9 +374,12 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
         });
     };
     let fits = match (&built, t.trainer_kind) {
-        (TrainerText::Use(_), TrainerKind::Item | TrainerKind::Supporter)
+        (
+            TrainerText::Use(_),
+            TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Stadium,
+        )
         | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool) => true,
-        (TrainerText::Use(_), TrainerKind::Stadium | TrainerKind::Tool)
+        (TrainerText::Use(_), TrainerKind::Tool)
         | (TrainerText::Passives(_), TrainerKind::Item | TrainerKind::Supporter) => false,
     };
     if !fits {
@@ -920,7 +923,7 @@ mod tests {
         let error = load(
             vec![crate::testing::trainer(
                 1,
-                TrainerKind::Stadium,
+                TrainerKind::Tool,
                 "自分の山札を2枚引く。",
             )],
             Registrations {
@@ -934,7 +937,7 @@ mod tests {
                 error,
                 CardDbError::Effect {
                     slot: EffectSlot::Trainer,
-                    error: EffectError::TrainerKind(TrainerKind::Stadium),
+                    error: EffectError::TrainerKind(TrainerKind::Tool),
                     ..
                 }
             ),

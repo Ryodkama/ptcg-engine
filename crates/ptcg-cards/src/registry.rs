@@ -52,7 +52,8 @@ impl fmt::Display for TextKind {
 /// トレーナーズの効果文から作った定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrainerText {
-    /// グッズとサポート：使うときの定義。
+    /// グッズとサポート：使うときの定義。スタジアム：おたがいのプレイヤーが自分の番ごとに 1 回
+    /// 使える効果（「自分の番ごとに1回、〜してよい」）。
     Use(UseEffect),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
