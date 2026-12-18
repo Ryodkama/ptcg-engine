@@ -145,6 +145,11 @@ impl<'a> Scope<'a> {
             .filter(|pokemon| match filter {
                 PokemonFilter::Any => true,
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
+                PokemonFilter::Other(var) => {
+                    let cards = self.vars.cards(var);
+                    !self.vars.pokemon(var).contains(&pokemon.id())
+                        && !pokemon.cards().any(|card| cards.contains(&card))
+                }
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
@@ -235,6 +240,9 @@ impl<'a> Scope<'a> {
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
                 u32::from(self.state.zones(self.player(player)).bench_room())
+            }
+            &Expr::PrizesRemaining(player) => {
+                len(self.state.zones(self.player(player)).prizes().len())
             }
             &Expr::DamageCounters(target) => total(
                 self.targets(target)

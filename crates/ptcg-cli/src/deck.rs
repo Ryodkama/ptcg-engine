@@ -1,28 +1,144 @@
-//! ランダム対戦のデッキを、カードのデータベースから乱数で組む。
+//! 対戦のデッキ。デッキのファイルを読むか、カードのデータベースから乱数で組む。
 //!
-//! 効果を書いていないカード（`CardDb::is_supported` が偽）は使わない。トレーナーズはまだ入れない。
-//! たねから進化の系統を 2〜4 つ選び、ワザのコストのタイプの基本エネルギーで 60 枚にする。
+//! 乱数で組むときは、効果を書いていないカード（`CardDb::is_supported` が偽）は使わない。
+//! トレーナーズはまだ入れない。たねから進化の系統を 2〜4 つ選び、ワザのコストのタイプの
+//! 基本エネルギーで 60 枚にする。
 
 use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
-use ptcg_cards::{CardData, CardDb, EnergyType, Pokemon, Stage};
+use anyhow::{Context, Result, bail};
+use ptcg_cards::{
+    CardData, CardDb, DECK_SIZE, DeckProblem, EnergyType, MAX_COPIES_PER_NAME, Pokemon, Stage,
+};
 use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 
 use crate::pick::pick;
 
-/// デッキの枚数。
-pub(crate) const DECK_SIZE: usize = 60;
 /// 系統ごとに入れる枚数。上の段ほど少なくし、進化先だけが手札に余りにくくする。
 const BASIC_COPIES: usize = 4;
 const STAGE1_COPIES: usize = 3;
 const STAGE2_COPIES: usize = 2;
-/// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く。docs/design.md 3 章）。
-/// 名前は [`NameId`] で比べるので、別のエキスパンションの同じ名前のカードも合わせて数える。
-const MAX_COPIES_PER_NAME: usize = 4;
 const MIN_LINES: usize = 2;
 const MAX_LINES: usize = 4;
+
+/// 対戦ごとのデッキの決め方。
+pub(crate) enum Decks<'a> {
+    /// データベースから乱数で組む。
+    Random(DeckPool<'a>),
+    /// 検証を通したデッキのファイルから、プレイヤーごとに無作為に選ぶ。同じデッキどうしにもなる。
+    Files(Vec<DeckFile>),
+}
+
+impl Decks<'_> {
+    /// 1 人分のデッキ。同じ乱数の状態からは同じデッキになる。
+    pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
+        match self {
+            Decks::Random(pool) => pool.build(rng),
+            Decks::Files(files) => pick(rng, files)
+                .map(|file| file.cards.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// 読んだデッキのファイル。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeckFile {
+    /// 読んだファイル。
+    pub(crate) path: PathBuf,
+    /// デッキのカード。ファイルに書いた順で、枚数の分だけ並べる。
+    pub(crate) cards: Vec<CardId>,
+}
+
+impl DeckFile {
+    /// `path` のデッキのファイルを読む。1 行に `<枚数> <カード ID>`。`#` から行の終わりまでは読み飛ばす。
+    ///
+    /// # Errors
+    ///
+    /// 読めないか、形が違うとき。デッキの決まりはここでは確かめない（`CardDb::check_deck`）。
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("{} を読めない", path.display()))?;
+        let cards = parse_deck(&text).with_context(|| format!("{}", path.display()))?;
+        Ok(Self {
+            path: path.to_owned(),
+            cards,
+        })
+    }
+}
+
+/// デッキのファイルの中身。1 行の枚数は、デッキの枚数までにする。
+fn parse_deck(text: &str) -> Result<Vec<CardId>> {
+    let mut cards = Vec::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for (number, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [count, id] = fields.as_slice() else {
+            bail!("{} 行目が `<枚数> <カード ID>` の形でない", number + 1);
+        };
+        let count: usize = count
+            .parse()
+            .with_context(|| format!("{} 行目の枚数が読めない", number + 1))?;
+        if count == 0 || count > DECK_SIZE {
+            bail!("{} 行目の枚数が 1〜{DECK_SIZE} でない", number + 1);
+        }
+        let id: u32 = id
+            .parse()
+            .with_context(|| format!("{} 行目のカード ID が読めない", number + 1))?;
+        cards.extend(std::iter::repeat_n(CardId(id), count));
+    }
+    if cards.is_empty() {
+        bail!("デッキにカードが無い");
+    }
+    Ok(cards)
+}
+
+/// デッキごとに検証の結果を書く。すべて受け付けたら `true`。
+///
+/// # Errors
+///
+/// 書けないとき。
+pub(crate) fn write_checks(
+    out: &mut impl Write,
+    db: &CardDb,
+    files: &[DeckFile],
+) -> io::Result<bool> {
+    let mut accepted = true;
+    for file in files {
+        let Err(error) = db.check_deck(&file.cards) else {
+            writeln!(out, "{}：受け付ける", file.path.display())?;
+            continue;
+        };
+        accepted = false;
+        writeln!(out, "{}：受け付けない", file.path.display())?;
+        for problem in &error.0 {
+            writeln!(out, "  {}", describe(db, problem))?;
+        }
+    }
+    Ok(accepted)
+}
+
+/// 問題の説明。カードごとの問題には名前を添える。
+fn describe(db: &CardDb, problem: &DeckProblem) -> String {
+    match problem {
+        DeckProblem::Unsupported { id, .. } => match db.get(*id) {
+            Some(card) => format!("{problem}：{}", card.name()),
+            None => problem.to_string(),
+        },
+        DeckProblem::WrongSize(_)
+        | DeckProblem::NoBasicPokemon
+        | DeckProblem::TooManyAceSpecs(_)
+        | DeckProblem::TooManyCopies { .. }
+        | DeckProblem::UnknownCard(_) => problem.to_string(),
+    }
+}
 
 /// デッキに使えるカード。データベースから一度だけ作り、対戦ごとに [`DeckPool::build`] で組む。
 pub(crate) struct DeckPool<'a> {
@@ -177,13 +293,77 @@ impl<'a> DeckPool<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use rand_chacha::rand_core::SeedableRng;
 
     use super::*;
     use crate::sample;
+
+    #[test]
+    fn deck_file_lists_counts_and_ids() {
+        let cards = parse_deck("\u{feff}# コメント\n4 10\n\n  2   20  # 名前\n1 10\n").unwrap();
+        let ids = |list: &[u32]| list.iter().map(|&id| CardId(id)).collect::<Vec<_>>();
+        assert_eq!(cards, ids(&[10, 10, 10, 10, 20, 20, 10]));
+        assert!(parse_deck("10\n").is_err());
+        assert!(parse_deck("0 10\n").is_err());
+        assert!(parse_deck("61 10\n").is_err());
+        assert!(parse_deck("4 ピカチュウ\n").is_err());
+        assert!(parse_deck("# 空\n").is_err());
+    }
+
+    /// 架空のカードで組んだ、検証を通るデッキ。
+    pub(crate) fn sample_deck(name: &str, cards: &[(u32, usize)]) -> DeckFile {
+        DeckFile {
+            path: PathBuf::from(name),
+            cards: cards
+                .iter()
+                .flat_map(|&(id, n)| std::iter::repeat_n(CardId(id), n))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn check_report_lists_problems_with_card_names() {
+        let db = sample::card_db().unwrap();
+        let fire = sample_deck("fire.txt", &[(1, 4), (3, 3), (4, 2), (101, 51)]);
+        let mut out = Vec::new();
+        assert!(write_checks(&mut out, &db, std::slice::from_ref(&fire)).unwrap());
+        assert_eq!(String::from_utf8(out).unwrap(), "fire.txt：受け付ける\n");
+        // 2 つの ID のヒノコグマを合わせて 5 枚、「×」のワザのレンダコは未対応
+        let bad = sample_deck("bad.txt", &[(1, 4), (2, 1), (10, 4), (101, 51)]);
+        let mut out = Vec::new();
+        assert!(!write_checks(&mut out, &db, &[fire, bad]).unwrap());
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "fire.txt：受け付ける\n\
+             bad.txt：受け付けない\n  \
+             「ヒノコグマ」が 5 枚（4 枚まで）\n  \
+             カード ID 10 は未対応（0 番目のワザ）：レンダコ\n"
+        );
+    }
+
+    #[test]
+    fn decks_from_files_are_picked_per_player() {
+        let a = DeckFile {
+            path: PathBuf::from("a.txt"),
+            cards: vec![CardId(1); DECK_SIZE],
+        };
+        let b = DeckFile {
+            path: PathBuf::from("b.txt"),
+            cards: vec![CardId(2); DECK_SIZE],
+        };
+        let decks = Decks::Files(vec![a.clone(), b.clone()]);
+        let mut seen = BTreeMap::new();
+        for seed in 0..20 {
+            let deck = decks.build(&mut rng(seed));
+            assert!(deck == a.cards || deck == b.cards);
+            *seen.entry(deck[0]).or_insert(0) += 1;
+            assert_eq!(deck, decks.build(&mut rng(seed)));
+        }
+        assert_eq!(seen.len(), 2, "{seen:?}");
+    }
 
     fn rng(seed: u8) -> ChaCha8Rng {
         ChaCha8Rng::from_seed([seed; 32])

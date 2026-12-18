@@ -21,7 +21,7 @@ use crate::registry::{Registry, RegistryError, RegistryWarning};
 use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
-pub use deck::{DeckError, DeckProblem};
+pub use deck::{DECK_SIZE, DeckError, DeckProblem, MAX_ACE_SPECS, MAX_COPIES_PER_NAME};
 pub use effects::{EffectError, EffectSlot, EffectSource};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。

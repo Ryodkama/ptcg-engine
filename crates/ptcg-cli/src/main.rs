@@ -12,11 +12,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use ptcg_cards::CardDb;
 
-use crate::deck::DeckPool;
+use crate::deck::{DeckFile, DeckPool, Decks};
 use crate::random::{Check, Settings, Summary};
 
 /// ポケモンカードゲームのシミュレータのコマンド。
@@ -36,6 +36,28 @@ enum Command {
     /// カードの登録の進み具合と、1 枚の定義を見る。
     #[command(subcommand)]
     Cards(cards::CardsCommand),
+    /// デッキのファイルを扱う。
+    #[command(subcommand)]
+    Deck(DeckCommand),
+}
+
+#[derive(Subcommand)]
+enum DeckCommand {
+    /// デッキが対戦に使えるかを確かめる（60 枚、たねポケモン、同じ名前は 4 枚まで、
+    /// ACE SPEC は 1 枚まで、効果を書いていないカードを含まない）。
+    ///
+    /// 受け付けないデッキが 1 つでもあれば、失敗の終了コードで終わる。
+    Check(DeckCheckArgs),
+}
+
+#[derive(clap::Args)]
+struct DeckCheckArgs {
+    /// carddata が書いた基本データ。
+    #[arg(long, default_value = "data/cards.json")]
+    cards: PathBuf,
+    /// デッキのファイル。1 行に `<枚数> <カード ID>`。`#` から行の終わりまでは読み飛ばす。
+    #[arg(required = true)]
+    decks: Vec<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -52,6 +74,11 @@ struct RandomArgs {
     /// carddata が書いた基本データ（例：data/cards.json）。省くと架空のカードで回す。
     #[arg(long)]
     cards: Option<PathBuf>,
+    /// デッキのファイル。繰り返して 2 つ以上を渡すと、対戦ごとにプレイヤーそれぞれのデッキを
+    /// 無作為に選ぶ。省くとカードのデータベースから乱数で組む。どれか 1 つでも検証を通らなければ、
+    /// 対戦を始めずに止まる。
+    #[arg(long = "deck")]
+    decks: Vec<PathBuf>,
     /// リリースビルドでも、`step` のたびに不変条件を確かめる（デバッグビルドでは常に確かめる）。
     #[arg(long)]
     check: bool,
@@ -67,23 +94,61 @@ fn main() -> Result<ExitCode> {
             cards::run(&command)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Deck(DeckCommand::Check(args)) => check_decks(&args),
     }
+}
+
+fn check_decks(args: &DeckCheckArgs) -> Result<ExitCode> {
+    let db = cards::load(&args.cards)?;
+    let mut out = io::stdout().lock();
+    // 読めないファイルがあっても、残りのデッキの結果を出す
+    let mut accepted = true;
+    for path in &args.decks {
+        match DeckFile::read(path) {
+            Ok(file) => accepted &= deck::write_checks(&mut out, &db, &[file])?,
+            Err(error) => {
+                accepted = false;
+                writeln!(out, "{}：読めない（{error:#}）", path.display())?;
+            }
+        }
+    }
+    Ok(if accepted {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// `--deck` のファイルを読んで確かめる。1 つでも受け付けなければ、理由を書いてエラーにする。
+fn checked_decks(db: &CardDb, paths: &[PathBuf]) -> Result<Vec<DeckFile>> {
+    let files = paths
+        .iter()
+        .map(|path| DeckFile::read(path))
+        .collect::<Result<Vec<_>>>()?;
+    let mut report = Vec::new();
+    if !deck::write_checks(&mut report, db, &files)? {
+        bail!(
+            "検証を通らないデッキがある\n{}",
+            String::from_utf8_lossy(&report).trim_end()
+        );
+    }
+    Ok(files)
 }
 
 fn random(args: &RandomArgs) -> Result<ExitCode> {
     let db = match &args.cards {
-        Some(path) => {
-            let json = std::fs::read_to_string(path)
-                .with_context(|| format!("{} を読めない", path.display()))?;
-            CardDb::from_json(&json).with_context(|| format!("{} を読めない", path.display()))?
-        }
+        Some(path) => cards::load(path)?,
         None => sample::card_db().context("架空のカードの定義が壊れている")?,
     };
     for warning in db.warnings() {
         eprintln!("警告: {warning}");
     }
     let db = Arc::new(db);
-    let pool = DeckPool::new(&db)?;
+    let decks = if args.decks.is_empty() {
+        Decks::Random(DeckPool::new(&db)?)
+    } else {
+        Decks::Files(checked_decks(&db, &args.decks)?)
+    };
     let settings = Settings {
         seed: args.seed,
         start: args.start,
@@ -96,7 +161,7 @@ fn random(args: &RandomArgs) -> Result<ExitCode> {
         },
     };
     let started = Instant::now();
-    let summary = random::run(&db, &pool, settings);
+    let summary = random::run(&db, &decks, settings);
     let elapsed = started.elapsed();
     report(&mut io::stdout().lock(), args, &summary, elapsed)?;
     Ok(if summary.failures.is_empty() {
@@ -117,6 +182,12 @@ fn report(
         .cards
         .as_ref()
         .map_or_else(|| "架空のカード".to_owned(), |p| p.display().to_string());
+    let decks = if args.decks.is_empty() {
+        "乱数で組んだデッキ".to_owned()
+    } else {
+        let paths: Vec<String> = args.decks.iter().map(|p| p.display().to_string()).collect();
+        format!("デッキ {}", paths.join(", "))
+    };
     let build = if cfg!(debug_assertions) {
         "デバッグ"
     } else {
@@ -129,7 +200,7 @@ fn report(
     };
     writeln!(
         out,
-        "{games} 対戦（シード {}、{} 番から、{cards}、{build}ビルド、不変条件の確認 {check}）",
+        "{games} 対戦（シード {}、{} 番から、{cards}、{decks}、{build}ビルド、不変条件の確認 {check}）",
         args.seed, args.start
     )?;
     writeln!(
@@ -185,6 +256,9 @@ fn rerun_args(args: &RandomArgs, index: u64) -> String {
     if let Some(path) = &args.cards {
         rerun.push_str(&format!(" --cards {}", path.display()));
     }
+    for path in &args.decks {
+        rerun.push_str(&format!(" --deck {}", path.display()));
+    }
     if args.check {
         rerun.push_str(" --check");
     }
@@ -233,10 +307,15 @@ mod tests {
             "--check",
             "--max-decisions",
             "50",
+            "--deck",
+            "a.txt",
+            "--deck",
+            "b.txt",
         ]);
         assert_eq!(
             rerun_args(&args, 7),
-            "--seed 3 --start 7 --games 1 --max-decisions 50 --cards data/cards.json --check"
+            "--seed 3 --start 7 --games 1 --max-decisions 50 --cards data/cards.json \
+             --deck a.txt --deck b.txt --check"
         );
     }
 
