@@ -4,6 +4,7 @@
 //! 各対戦のシードは全体のシードと対戦の番号から決まるので、同じ引数なら同じ結果になり、
 //! 失敗した対戦は `--start 番号 --games 1` で 1 つだけ再現できる。
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
@@ -55,6 +56,8 @@ pub(crate) struct GameRecord {
     pub(crate) turns: u32,
     /// 答えた判断の数。
     pub(crate) decisions: u32,
+    /// デッキのファイルから選んだときの、P0 と P1 のデッキの番号。
+    pub(crate) decks: Option<[usize; 2]>,
 }
 
 /// 対戦の終わり方。
@@ -110,6 +113,40 @@ pub(crate) struct Summary {
     pub(crate) decisions: u64,
     /// 全対戦の結果から求めた値。OS や版をまたいで結果が同じかを、一目で比べるため。
     pub(crate) digest: u64,
+    /// デッキの組み合わせごとの結果。鍵は番号の小さいデッキが先。
+    pub(crate) pairings: BTreeMap<(usize, usize), Pairing>,
+}
+
+/// デッキの組み合わせ 1 つの結果。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Pairing {
+    /// 対戦の数。
+    pub(crate) games: u64,
+    /// 鍵の先のデッキと後のデッキの勝ちの数。同じデッキどうしでは先にだけ数える。
+    pub(crate) wins: [u64; 2],
+    /// 引き分けの数。
+    pub(crate) draws: u64,
+    /// 失敗した対戦の数。
+    pub(crate) failures: u64,
+}
+
+impl Pairing {
+    fn add(&mut self, key: (usize, usize), [p0, p1]: [usize; 2], end: &GameEnd) {
+        self.games = self.games.saturating_add(1);
+        let counter = match end {
+            GameEnd::Win(player) => {
+                let deck = match player {
+                    PlayerId::P0 => p0,
+                    PlayerId::P1 => p1,
+                };
+                let [first, second] = &mut self.wins;
+                if deck == key.0 { first } else { second }
+            }
+            GameEnd::Draw => &mut self.draws,
+            GameEnd::Failed(_) => &mut self.failures,
+        };
+        *counter = counter.saturating_add(1);
+    }
 }
 
 impl Summary {
@@ -126,6 +163,13 @@ impl Summary {
         self.turns = self.turns.saturating_add(u64::from(record.turns));
         self.decisions = self.decisions.saturating_add(u64::from(record.decisions));
         self.digest = fnv1a(self.digest, &record.digest_bytes());
+        if let Some(decks) = record.decks {
+            let key = (decks[0].min(decks[1]), decks[0].max(decks[1]));
+            self.pairings
+                .entry(key)
+                .or_default()
+                .add(key, decks, &record.end);
+        }
         match record.end {
             GameEnd::Win(PlayerId::P0) => self.wins[0] = self.wins[0].saturating_add(1),
             GameEnd::Win(PlayerId::P1) => self.wins[1] = self.wins[1].saturating_add(1),
@@ -221,6 +265,7 @@ fn play(db: &Arc<CardDb>, decks: &Decks<'_>, settings: Settings, index: u64) -> 
         end,
         turns: progress.turns,
         decisions: progress.decisions,
+        decks: progress.decks,
     }
 }
 
@@ -229,6 +274,7 @@ fn play(db: &Arc<CardDb>, decks: &Decks<'_>, settings: Settings, index: u64) -> 
 struct Progress {
     turns: u32,
     decisions: u32,
+    decks: Option<[usize; 2]>,
 }
 
 fn play_to_end(
@@ -239,7 +285,10 @@ fn play_to_end(
     progress: &mut Progress,
 ) -> GameEnd {
     let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
-    let decks = [decks.build(&mut deck_rng), decks.build(&mut deck_rng)];
+    let (p0, p0_cards) = decks.build(&mut deck_rng);
+    let (p1, p1_cards) = decks.build(&mut deck_rng);
+    progress.decks = p0.zip(p1).map(|(p0, p1)| [p0, p1]);
+    let decks = [p0_cards, p1_cards];
     let catalog: Arc<CardDb> = Arc::clone(db);
     let game_seed = derive_seed(settings.seed, index, Purpose::Game);
     let config = GameConfig {
@@ -335,6 +384,52 @@ mod tests {
         let summary = run(&db, &Decks::Files(files), settings(5, 100));
         assert_eq!(summary.games(), 100);
         assert!(summary.failures.is_empty(), "{:?}", summary.failures);
+        // 2 つのファイルから、同じデッキどうしを含む 3 つの組み合わせができる。
+        let keys: Vec<_> = summary.pairings.keys().copied().collect();
+        assert_eq!(keys, [(0, 0), (0, 1), (1, 1)]);
+        let games: u64 = summary.pairings.values().map(|pairing| pairing.games).sum();
+        assert_eq!(games, 100);
+        for pairing in summary.pairings.values() {
+            let wins = pairing.wins[0] + pairing.wins[1];
+            assert_eq!(wins + pairing.draws + pairing.failures, pairing.games);
+        }
+    }
+
+    #[test]
+    fn pairings_count_wins_by_deck_not_by_player() {
+        let mut summary = Summary::default();
+        let games = [
+            ([1, 0], GameEnd::Win(PlayerId::P0)),
+            ([0, 1], GameEnd::Win(PlayerId::P0)),
+            ([0, 1], GameEnd::Draw),
+            ([2, 2], GameEnd::Win(PlayerId::P1)),
+            ([2, 2], GameEnd::Failed(Failure::Panic(String::new()))),
+        ];
+        for (index, (decks, end)) in (0..).zip(games) {
+            summary.add(GameRecord {
+                index,
+                end,
+                turns: 1,
+                decisions: 1,
+                decks: Some(decks),
+            });
+        }
+        let one_against_zero = Pairing {
+            games: 3,
+            wins: [1, 1],
+            draws: 1,
+            failures: 0,
+        };
+        let mirror = Pairing {
+            games: 2,
+            wins: [1, 0],
+            draws: 0,
+            failures: 1,
+        };
+        assert_eq!(
+            summary.pairings,
+            BTreeMap::from([((0, 1), one_against_zero), ((2, 2), mirror)])
+        );
     }
 
     #[test]
@@ -400,6 +495,7 @@ mod tests {
                 end,
                 turns: 10,
                 decisions: 20,
+                decks: None,
             });
         }
         assert_eq!(summary.games(), 4);

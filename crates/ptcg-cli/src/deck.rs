@@ -15,7 +15,7 @@ use ptcg_cards::{
 use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 
-use crate::pick::pick;
+use crate::pick::{pick, pick_index};
 
 /// 系統ごとに入れる枚数。上の段ほど少なくし、進化先だけが手札に余りにくくする。
 const BASIC_COPIES: usize = 4;
@@ -33,13 +33,18 @@ pub(crate) enum Decks<'a> {
 }
 
 impl Decks<'_> {
-    /// 1 人分のデッキ。同じ乱数の状態からは同じデッキになる。
-    pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
+    /// 1 人分のデッキと、ファイルから選んだならその番号。同じ乱数の状態からは同じデッキになる。
+    pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> (Option<usize>, Vec<CardId>) {
         match self {
-            Decks::Random(pool) => pool.build(rng),
-            Decks::Files(files) => pick(rng, files)
-                .map(|file| file.cards.clone())
-                .unwrap_or_default(),
+            Decks::Random(pool) => (None, pool.build(rng)),
+            Decks::Files(files) => {
+                let index = pick_index(rng, files.len());
+                let cards = index
+                    .and_then(|index| files.get(index))
+                    .map(|file| file.cards.clone())
+                    .unwrap_or_default();
+                (index, cards)
+            }
         }
     }
 }
@@ -357,10 +362,11 @@ pub(crate) mod tests {
         let decks = Decks::Files(vec![a.clone(), b.clone()]);
         let mut seen = BTreeMap::new();
         for seed in 0..20 {
-            let deck = decks.build(&mut rng(seed));
-            assert!(deck == a.cards || deck == b.cards);
+            let (index, deck) = decks.build(&mut rng(seed));
+            let expected = [&a.cards, &b.cards][index.unwrap()];
+            assert_eq!(&deck, expected);
             *seen.entry(deck[0]).or_insert(0) += 1;
-            assert_eq!(deck, decks.build(&mut rng(seed)));
+            assert_eq!((index, deck), decks.build(&mut rng(seed)));
         }
         assert_eq!(seen.len(), 2, "{seen:?}");
     }

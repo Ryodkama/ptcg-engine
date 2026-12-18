@@ -218,17 +218,22 @@ fn report(
         hundredths(summary.decisions, games)
     )?;
     let millis = elapsed.as_millis();
-    let per_second = u128::from(games)
-        .saturating_mul(1000)
-        .checked_div(millis)
-        .map_or_else(|| "-".to_owned(), |n| n.to_string());
+    let per_second = |count: u64| {
+        u128::from(count)
+            .saturating_mul(1000)
+            .checked_div(millis)
+            .map_or_else(|| "-".to_owned(), |n| n.to_string())
+    };
     writeln!(
         out,
-        "所要時間 {}.{:03} 秒（{per_second} 対戦/秒）",
+        "所要時間 {}.{:03} 秒（{} 対戦/秒、{} 判断/秒）",
         elapsed.as_secs(),
-        elapsed.subsec_millis()
+        elapsed.subsec_millis(),
+        per_second(games),
+        per_second(summary.decisions)
     )?;
     writeln!(out, "結果の要約 {:016x}", summary.digest)?;
+    write_pairings(out, &args.decks, summary)?;
     for record in &summary.failures {
         let failure = match &record.end {
             random::GameEnd::Failed(failure) => failure.to_string(),
@@ -243,6 +248,42 @@ fn report(
             record.turns,
             record.decisions
         )?;
+    }
+    Ok(())
+}
+
+/// デッキの組み合わせごとの結果。デッキのファイルが 1 つのときは、全体と同じなので出さない。
+fn write_pairings(out: &mut impl Write, decks: &[PathBuf], summary: &Summary) -> io::Result<()> {
+    if decks.len() < 2 {
+        return Ok(());
+    }
+    let name = |index: usize| {
+        decks
+            .get(index)
+            .and_then(|path| path.file_name())
+            .map_or_else(
+                || "?".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+    };
+    for (&(first, second), pairing) in &summary.pairings {
+        let (games, draws, failures) = (pairing.games, pairing.draws, pairing.failures);
+        if first == second {
+            writeln!(
+                out,
+                "  {} どうし：{games} 対戦、引き分け {draws}、打ち切り {failures}",
+                name(first)
+            )?;
+        } else {
+            writeln!(
+                out,
+                "  {} 対 {}：{games} 対戦、勝ち {} 対 {}、引き分け {draws}、打ち切り {failures}",
+                name(first),
+                name(second),
+                pairing.wins[0],
+                pairing.wins[1]
+            )?;
+        }
     }
     Ok(())
 }
@@ -282,6 +323,30 @@ mod tests {
         assert_eq!(hundredths(2345, 100), "23.45");
         assert_eq!(hundredths(7, 3), "2.33");
         assert_eq!(hundredths(1, 0), "-");
+    }
+
+    #[test]
+    fn pairings_are_written_with_file_names() {
+        let mut summary = Summary::default();
+        let pairing = |games, wins, draws, failures| random::Pairing {
+            games,
+            wins,
+            draws,
+            failures,
+        };
+        summary.pairings.insert((0, 0), pairing(2, [2, 0], 0, 0));
+        summary.pairings.insert((0, 1), pairing(5, [3, 1], 1, 0));
+        let decks = [PathBuf::from("decks/a.txt"), PathBuf::from("decks/b.txt")];
+        let mut out = Vec::new();
+        write_pairings(&mut out, &decks, &summary).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "  a.txt どうし：2 対戦、引き分け 0、打ち切り 0\n  \
+             a.txt 対 b.txt：5 対戦、勝ち 3 対 1、引き分け 1、打ち切り 0\n"
+        );
+        let mut out = Vec::new();
+        write_pairings(&mut out, &decks[..1], &summary).unwrap();
+        assert!(out.is_empty());
     }
 
     #[test]

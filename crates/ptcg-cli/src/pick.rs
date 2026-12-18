@@ -8,9 +8,13 @@ use rand_chacha::rand_core::Rng;
 /// 余りを取るだけなので小さい添字がわずかに出やすいが、並びは数千程度で 2^64 に比べて
 /// 小さく、偏りは無視できる。結果はどの環境でも同じになる。
 pub(crate) fn pick<'a, T>(rng: &mut ChaCha8Rng, items: &'a [T]) -> Option<&'a T> {
-    let len = u64::try_from(items.len()).ok().filter(|&len| len > 0)?;
-    let index = usize::try_from(rng.next_u64() % len).ok()?;
-    items.get(index)
+    items.get(pick_index(rng, items.len())?)
+}
+
+/// `0..len` から 1 つを選ぶ。`len` が 0 なら `None`。乱数の使い方は [`pick`] と同じ。
+pub(crate) fn pick_index(rng: &mut ChaCha8Rng, len: usize) -> Option<usize> {
+    let len = u64::try_from(len).ok().filter(|&len| len > 0)?;
+    usize::try_from(rng.next_u64() % len).ok()
 }
 
 #[cfg(test)]
