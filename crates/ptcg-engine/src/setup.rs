@@ -3,6 +3,10 @@
 //! 先攻・後攻を決め、手札を配り、たねポケモンが無ければ引き直し、ポケモンを裏向きで出し、
 //! サイドを置き、相手の引き直しの回数ぶん追加で引き、表にする。
 //! 番の進行は持たず、最後に先攻の最初の番を始める。
+//!
+//! `RuleSet::CabtCompatible` では、先攻・後攻を選ぶ人と引き直しの手順を C++ 版に合わせる
+//! （docs/design.md 7 章「C++ 版との互換モード」）。ルールの違いによる分岐は `cabt_procedure` を
+//! 見る所だけに置く。
 
 use std::fmt;
 use std::sync::Arc;
@@ -10,6 +14,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{CardCatalog, CardKind};
+use crate::config::RuleSet;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
@@ -64,7 +69,7 @@ impl SetupReport {
 /// 準備の処理の 1 段。並びは、準備で起きる順。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum SetupFrame {
-    /// コインを投げ、先攻・後攻を選ぶプレイヤーを決める。
+    /// コインを投げ、先攻・後攻を選ぶプレイヤーを決める。互換モードでは投げず、プレイヤー 0 が選ぶ。
     Start,
     /// `chooser` が先攻か後攻かを選ぶ。
     ChooseTurnOrder {
@@ -89,6 +94,10 @@ pub(crate) enum SetupFrame {
         before: u16,
         /// 先攻のプレイヤー。
         first: PlayerId,
+        /// C++ 版の手順で進めるか。準備の途中で設定が変わっても、積んだ手順と食い違わないよう、
+        /// 引き直しを始めるときに決める。
+        #[serde(default)]
+        cabt: bool,
     },
     /// バトル場に裏向きで出すたねポケモンを選ぶ。
     Active {
@@ -113,6 +122,10 @@ pub(crate) enum SetupFrame {
         player: PlayerId,
         /// 相手だけで引き直した回数。
         mulligans: u16,
+        /// このあと両者がベンチに出すので、引いた分だけをベンチに出す手順は無い（互換モード）。
+        /// 準備の途中で設定が変わっても、積んだ手順と食い違わないよう、積むときに決める。
+        #[serde(default)]
+        benches_follow: bool,
     },
     /// 両者の場のポケモンを表にする。
     Reveal {
@@ -142,7 +155,9 @@ impl SetupFrame {
                 let choices = picks.choices(basic_choices(state, player))?;
                 PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
             }
-            SetupFrame::ExtraDraw { player, mulligans } => {
+            SetupFrame::ExtraDraw {
+                player, mulligans, ..
+            } => {
                 let max = extra_draw_max(state, player, mulligans);
                 PendingDecision::new(
                     player,
@@ -163,11 +178,15 @@ impl SetupFrame {
     pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self {
             SetupFrame::Start => {
-                let face = state.rng_mut().flip_coin();
-                state.emit(Event::CoinFlipped { face });
-                let chooser = match face {
-                    CoinFace::Heads => PlayerId::P0,
-                    CoinFace::Tails => PlayerId::P1,
+                let chooser = if cabt_procedure(state) {
+                    PlayerId::P0
+                } else {
+                    let face = state.rng_mut().flip_coin();
+                    state.emit(Event::CoinFlipped { face });
+                    match face {
+                        CoinFace::Heads => PlayerId::P0,
+                        CoinFace::Tails => PlayerId::P1,
+                    }
                 };
                 state.push_frame(Frame::Setup(SetupFrame::ChooseTurnOrder { chooser }));
             }
@@ -183,7 +202,8 @@ impl SetupFrame {
                 player,
                 before,
                 first,
-            } => mulligan(state, player, before, first)?,
+                cabt,
+            } => mulligan(state, player, before, first, cabt)?,
             SetupFrame::Prizes { player } => {
                 for _ in 0..PRIZE_COUNT {
                     state.move_deck_top(player, Location::new(player, Zone::Prizes))?;
@@ -255,13 +275,17 @@ impl SetupFrame {
                     picks: picks.after_pick(),
                 }));
             }
-            SetupFrame::ExtraDraw { player, .. } => {
+            SetupFrame::ExtraDraw {
+                player,
+                benches_follow,
+                ..
+            } => {
                 let Choice::Count(count) = choice else {
                     return Err(unexpected);
                 };
                 draw(state, player, usize::from(count))?;
                 // 引いたたねポケモンは、ベンチに出せる（上級ガイド p.15 の 7.）。
-                if count > 0 {
+                if count > 0 && !benches_follow {
                     state.push_frame(Frame::Setup(bench_setup(state, player)));
                 }
             }
@@ -298,16 +322,19 @@ fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalEr
     announce_basic(state, second, has_second);
     match (has_first, has_second) {
         (true, true) => {
-            let frames = [
-                SetupFrame::Active { player: first },
-                SetupFrame::Active { player: second },
-                bench_setup(state, first),
-                bench_setup(state, second),
-                SetupFrame::Prizes { player: first },
-                SetupFrame::Prizes { player: second },
-                SetupFrame::Reveal { first },
-            ];
-            state.push_frames(frames.into_iter().map(Frame::Setup));
+            let active = [first, second].map(|player| SetupFrame::Active { player });
+            let bench = [bench_setup(state, first), bench_setup(state, second)];
+            let prizes = [first, second].map(|player| SetupFrame::Prizes { player });
+            let placing = if cabt_procedure(state) {
+                [active, prizes, bench]
+            } else {
+                [active, bench, prizes]
+            };
+            let frames = placing
+                .into_iter()
+                .flatten()
+                .chain([SetupFrame::Reveal { first }]);
+            state.push_frames(frames.map(Frame::Setup));
         }
         // おたがいに無いときは、手札を見せ合って山札にもどし、配り直す。引き直しの回数に数えない。
         (false, false) => {
@@ -327,17 +354,17 @@ fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalEr
             } else {
                 (first, second)
             };
-            let frames = [
-                SetupFrame::Active { player: ready },
-                bench_setup(state, ready),
-                SetupFrame::Prizes { player: ready },
-                SetupFrame::Mulligan {
-                    player: lacking,
-                    before: 0,
-                    first,
-                },
-            ];
-            state.push_frames(frames.into_iter().map(Frame::Setup));
+            let cabt = cabt_procedure(state);
+            let mulligan = SetupFrame::Mulligan {
+                player: lacking,
+                before: 0,
+                first,
+                cabt,
+            };
+            let frames = place_before_prizes(state, ready, cabt)
+                .into_iter()
+                .chain([SetupFrame::Prizes { player: ready }, mulligan]);
+            state.push_frames(frames.map(Frame::Setup));
         }
     }
     Ok(())
@@ -349,6 +376,7 @@ fn mulligan(
     player: PlayerId,
     before: u16,
     first: PlayerId,
+    cabt: bool,
 ) -> Result<(), InternalError> {
     ensure_basic_owned(state, player)?;
     count_mulligan(state, player);
@@ -363,21 +391,49 @@ fn mulligan(
             player,
             before: mulligans,
             first,
+            cabt,
         }));
         return Ok(());
     }
-    let frames = [
-        SetupFrame::Active { player },
-        bench_setup(state, player),
-        SetupFrame::Prizes { player },
-        SetupFrame::ExtraDraw {
-            player: player.opponent(),
-            mulligans,
-        },
-        SetupFrame::Reveal { first },
-    ];
+    let extra_draw = SetupFrame::ExtraDraw {
+        player: player.opponent(),
+        mulligans,
+        benches_follow: cabt,
+    };
+    let mut frames = place_before_prizes(state, player, cabt);
+    frames.extend([SetupFrame::Prizes { player }, extra_draw]);
+    if cabt {
+        frames.extend([
+            bench_setup(state, first),
+            bench_setup(state, first.opponent()),
+        ]);
+    }
+    frames.push(SetupFrame::Reveal { first });
     state.push_frames(frames.into_iter().map(Frame::Setup));
     Ok(())
+}
+
+/// 準備の手順を C++ 版に合わせるか。準備で設定のルールを見るのは、ここだけ。
+/// 引き直しのように手順を先に積むときは、積むときに見た結果をフレームに持たせる。
+///
+/// C++ 版は、常にプレイヤー 0 が先攻・後攻を選ぶ。両者ともバトル場に出したらサイドを置き、
+/// 引き直しが終わって相手が追加で引く枚数を選んでから、先攻、後攻の順にベンチに出す。
+fn cabt_procedure(state: &GameState) -> bool {
+    match state.config().rules {
+        RuleSet::Official => false,
+        RuleSet::CabtCompatible => true,
+    }
+}
+
+/// `player` がサイドを置く前に、場に出す手順。公式ではバトル場とベンチ（上級ガイド p.15 の 5.〜7.）、
+/// 互換モードではバトル場だけ。
+fn place_before_prizes(state: &GameState, player: PlayerId, cabt: bool) -> Vec<SetupFrame> {
+    let active = SetupFrame::Active { player };
+    if cabt {
+        vec![active]
+    } else {
+        vec![active, bench_setup(state, player)]
+    }
 }
 
 /// 引き直しても、たねポケモンが来ることはあるか。手札と山札に 1 枚も無ければ、引き直しが終わらない。
