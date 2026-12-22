@@ -1,4 +1,4 @@
-//! C++ 版との差分テスト（#66）。Rust 版で無作為な対戦を回して記録し、手元の C++ 版の
+//! C++ 版との差分テスト（#66、#153）。Rust 版で無作為な対戦を回して記録し、手元の C++ 版の
 //! ドライバーで同じ対戦を進め、判断ごとの選択肢と盤面、結果を比べる。
 //!
 //! C++ 版のコード、ドライバー、カード ID の対応表はリポジトリに入れない。使い方とやり取りの形は
@@ -12,7 +12,7 @@ mod snapshot;
 #[cfg(test)]
 mod testing;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read as _, Write};
@@ -23,11 +23,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use ptcg_cards::CardDb;
-use ptcg_engine::CardId;
+use ptcg_engine::{CardId, RuleSet};
+use serde::Deserialize as _;
+use serde::de::value::{Error as ValueError, StrDeserializer};
 
 use crate::compare::{Divergence, compare, nth_decision, prefix, split_games};
-use crate::deck::DeckPool;
-use crate::record::{GameRecord, Recorded, Skip, record};
+use crate::deck::{DeckPool, Decks, read_deck};
+use crate::record::{GameRecord, Recorded, Settings, Skip, record};
 
 /// C++ 版との差分テスト。
 #[derive(Parser)]
@@ -68,6 +70,13 @@ struct GameArgs {
     /// ここにある公式のカードだけでデッキを組む。
     #[arg(long)]
     map: PathBuf,
+    /// デッキのファイル（`<枚数> <カード ID>` の行）。対戦ごとに、プレイヤーごとに無作為に選ぶ。
+    /// 無ければ、効果の無いカードで乱数で組む。
+    #[arg(long, num_args = 1..)]
+    decks: Vec<PathBuf>,
+    /// 従うルール。engine の `RuleSet` の名前（`official` など）。
+    #[arg(long, default_value = "official", value_parser = parse_rules)]
+    rules: RuleSet,
     /// 全体のシード。
     #[arg(long, default_value_t = 0)]
     seed: u64,
@@ -106,10 +115,29 @@ fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
         CardDb::from_json(&json).with_context(|| format!("{} を読めない", args.cards.display()))?,
     );
     let allowed = read_map(&args.map)?;
-    let pool = DeckPool::new(&db, &allowed)?;
+    let decks = if args.decks.is_empty() {
+        Decks::Random(DeckPool::new(&db, &allowed)?)
+    } else {
+        Decks::Files(
+            args.decks
+                .iter()
+                .map(|path| read_deck(&db, &allowed, path))
+                .collect::<Result<_>>()?,
+        )
+    };
+    let settings = Settings {
+        seed: args.seed,
+        max_decisions: args.max_decisions,
+        rules: args.rules,
+    };
     Ok((args.start..end)
-        .map(|index| record(&db, &pool, args.seed, index, args.max_decisions))
+        .map(|index| record(&db, &decks, settings, index))
         .collect())
+}
+
+/// `RuleSet` を、engine が保存に使う名前で読む。値が増えても、ここを直さずに選べる。
+fn parse_rules(name: &str) -> Result<RuleSet, String> {
+    RuleSet::deserialize(StrDeserializer::<ValueError>::new(name)).map_err(|e| e.to_string())
 }
 
 /// 対応表の公式のカード ID。
@@ -279,19 +307,28 @@ fn counts(
             .count()
     };
     let mulligans = skipped(|s| matches!(s, Skip::Mulligan));
+    let unmapped = skipped(|s| matches!(s, Skip::Unmapped(_)));
     let failed = skipped(|s| matches!(s, Skip::Failed(_)));
     let mut text = format!(
-        "{} 対戦（シード {}、{} 番から）：比べた {compared}、一致 {}、ずれ {}、引き直しで除いた {mulligans}、Rust 版で失敗 {failed}",
+        "{} 対戦（シード {}、{} 番から）：比べた {compared}、一致 {}、ずれ {}、引き直しで除いた {mulligans}、読み替えない判断で除いた {unmapped}、Rust 版で失敗 {failed}",
         recorded.len(),
         args.seed,
         args.start,
         compared - divergences.len(),
         divergences.len(),
     );
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for record in recorded {
-        if let Recorded::Skipped(index, Skip::Failed(reason)) = record {
-            let _ = write!(text, "\nRust 版で失敗：{index} 番：{reason}");
+        match record {
+            Recorded::Skipped(index, Skip::Failed(reason)) => {
+                let _ = write!(text, "\nRust 版で失敗：{index} 番：{reason}");
+            }
+            Recorded::Skipped(_, Skip::Unmapped(kind)) => *kinds.entry(kind).or_default() += 1,
+            Recorded::Skipped(_, Skip::Mulligan) | Recorded::Game(_) => {}
         }
+    }
+    for (kind, count) in kinds {
+        let _ = write!(text, "\n読み替えない判断：{kind}：{count} 対戦");
     }
     text
 }
@@ -406,7 +443,38 @@ mod tests {
             panic!("run ではない");
         };
         assert_eq!((games.games, games.seed), (5, 0));
+        assert_eq!(games.rules, RuleSet::Official);
+        assert!(games.decks.is_empty());
         assert_eq!(driver, PathBuf::from("d"));
         assert!(out.is_none());
+    }
+
+    #[test]
+    fn cli_reads_deck_files_and_rule_names() {
+        let cli = Cli::try_parse_from([
+            "diff-harness",
+            "gen",
+            "--cards",
+            "c.json",
+            "--map",
+            "m.tsv",
+            "--decks",
+            "a.txt",
+            "b.txt",
+            "--rules",
+            "official",
+            "--out",
+            "o",
+        ])
+        .unwrap();
+        let Mode::Gen { games, .. } = cli.command else {
+            panic!("gen ではない");
+        };
+        assert_eq!(
+            games.decks,
+            [PathBuf::from("a.txt"), PathBuf::from("b.txt")]
+        );
+        assert_eq!(games.rules, RuleSet::Official);
+        assert!(parse_rules("無い").is_err());
     }
 }

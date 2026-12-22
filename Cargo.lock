@@ -80,6 +80,7 @@ dependencies = [
  "ptcg-cards",
  "ptcg-engine",
  "rand_chacha",
+ "serde",
 ]
 
 [[package]]

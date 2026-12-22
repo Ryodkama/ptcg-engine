@@ -20,3 +20,5 @@ clap = { version = "4.6.10", default-features = false, features = [
 ptcg-cards = { path = "../../crates/ptcg-cards" }
 ptcg-engine = { path = "../../crates/ptcg-engine" }
 rand_chacha = "0.10.0"
+# RuleSet を engine の保存の名前で読み、値が増えても CLI を直さずに選べるようにする。
+serde = "1.0.230"
