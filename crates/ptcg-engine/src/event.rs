@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
-use crate::derived::compute_derived;
 use crate::ids::{AbilityIndex, AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
@@ -478,9 +477,7 @@ impl GameState {
             self.events_mut().mutual_negation.clear();
             return;
         }
-        let now = compute_derived(self, self.phase())
-            .mutual_negation()
-            .to_vec();
+        let now = self.derived().mutual_negation().to_vec();
         for &(a, b) in &now {
             if self.events_mut().mutual_negation.contains(&(a, b)) {
                 continue;

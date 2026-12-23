@@ -9,11 +9,9 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::Phase;
 use crate::catalog::CounterCondition;
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
-use crate::derived::compute_derived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::knockout::{self, KnockOutFrame};
@@ -263,8 +261,7 @@ fn place_counters(
         .find_pokemon(card)
         .and_then(|at| state.zones(at.player).active())
         .and_then(|active| active.conditions().inflicted_counters(condition));
-    let derived = compute_derived(state, Phase::Checkup);
-    let Some(values) = derived.pokemon(card) else {
+    let Some(values) = state.derived().pokemon(card) else {
         return Ok(());
     };
     let counters = values.condition_counters(condition, inflicted);

@@ -208,6 +208,7 @@ dependencies = [
  "ptcg-cards",
  "ptcg-engine",
  "rand_chacha",
+ "serde_json",
 ]
 
 [[package]]
