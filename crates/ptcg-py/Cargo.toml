@@ -1,0 +1,19 @@
+[package]
+name = "ptcg-py"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ptcg-cards = { path = "../ptcg-cards" }
+ptcg-engine = { path = "../ptcg-engine" }
+rand_chacha = "0.10.0"
+rayon = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

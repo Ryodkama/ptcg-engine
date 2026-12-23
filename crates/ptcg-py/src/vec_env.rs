@@ -1,0 +1,382 @@
+//! たくさんの対戦を並列に進める。
+//!
+//! `n` 個の対戦の `i` 番目は、対戦の番号 `i`、`i + n`、`i + 2n`、… を順に行う。番号からシードと
+//! デッキが決まり、対戦どうしは何も共有しないので、結果はスレッドの数によらない。
+
+use ptcg_engine::CardId;
+use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+
+use crate::error::GameError;
+use crate::game::{Cards, End, Game, GameSettings};
+use crate::seed::{Matchup, RandomChooser};
+
+/// 並列の環境の作り方。
+#[derive(Debug, Clone)]
+pub struct VecEnvSettings {
+    /// 同時に進める対戦の数。
+    pub num_envs: usize,
+    /// 全体のシード。
+    pub seed: u64,
+    /// スレッドの数。`None` なら CPU の数。
+    pub num_threads: Option<usize>,
+    /// 対戦の設定。
+    pub game: GameSettings,
+}
+
+/// 並列の環境。
+pub struct VecEnv {
+    starter: Starter,
+    slots: Vec<Slot>,
+    /// 1 スレッドのときは作らず、呼んだスレッドで進める。
+    pool: Option<ThreadPool>,
+}
+
+/// 進めている対戦 1 つ。
+#[derive(Debug)]
+pub struct Slot {
+    game: Game,
+    game_index: u64,
+    decks: [usize; 2],
+    chooser: RandomChooser,
+}
+
+impl Slot {
+    /// 今の対戦。
+    #[must_use]
+    pub fn game(&self) -> &Game {
+        &self.game
+    }
+
+    /// 対戦の番号。
+    #[must_use]
+    pub fn game_index(&self) -> u64 {
+        self.game_index
+    }
+
+    /// プレイヤー 0 と 1 のデッキの番号。
+    #[must_use]
+    pub fn decks(&self) -> [usize; 2] {
+        self.decks
+    }
+}
+
+/// 終わった対戦。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedGame {
+    /// 何番目の対戦の枠か。
+    pub env: usize,
+    /// 対戦の番号。
+    pub game_index: u64,
+    /// プレイヤー 0 と 1 のデッキの番号。
+    pub decks: [usize; 2],
+    /// 終わり方。
+    pub end: End,
+    /// 終わったときの番の数。
+    pub turns: u32,
+    /// 答えた判断の数。
+    pub decisions: u32,
+}
+
+impl VecEnv {
+    /// デッキを確かめ、すべての対戦を最初の判断まで進める。
+    ///
+    /// # Errors
+    ///
+    /// 対戦かデッキかスレッドの数が 0 のとき、デッキが検証を通らないとき、スレッドを作れないとき、
+    /// 対戦を始められないとき。
+    pub fn new(
+        cards: Cards,
+        decks: Vec<Vec<CardId>>,
+        settings: &VecEnvSettings,
+    ) -> Result<Self, GameError> {
+        if settings.num_envs == 0 {
+            return Err(GameError::Settings("num_envs は 1 以上にする"));
+        }
+        if settings.num_threads == Some(0) {
+            return Err(GameError::Settings("num_threads は 1 以上にする"));
+        }
+        if decks.is_empty() {
+            return Err(GameError::Settings("デッキを 1 つ以上渡す"));
+        }
+        for (index, deck) in decks.iter().enumerate() {
+            cards.check_deck(&format!("{index} 番目のデッキ"), deck)?;
+        }
+        let pool = match settings.num_threads {
+            Some(1) => None,
+            threads => Some(
+                ThreadPoolBuilder::new()
+                    .num_threads(threads.unwrap_or(0))
+                    .thread_name(|index| format!("ptcg-{index}"))
+                    .build()
+                    .map_err(|error| GameError::Threads(error.to_string()))?,
+            ),
+        };
+        let starter = Starter {
+            cards,
+            decks,
+            seed: settings.seed,
+            game: settings.game,
+        };
+        let slots = starter.start_all(settings.num_envs, pool.as_ref())?;
+        Ok(Self {
+            starter,
+            slots,
+            pool,
+        })
+    }
+
+    /// すべての対戦を、`seed` の最初の番号から始め直す。
+    ///
+    /// # Errors
+    ///
+    /// 対戦を始められないとき。前の対戦が残る。
+    pub fn reset(&mut self, seed: u64) -> Result<(), GameError> {
+        let before = std::mem::replace(&mut self.starter.seed, seed);
+        match self.starter.start_all(self.slots.len(), self.pool.as_ref()) {
+            Ok(slots) => {
+                self.slots = slots;
+                Ok(())
+            }
+            Err(error) => {
+                self.starter.seed = before;
+                Err(error)
+            }
+        }
+    }
+
+    /// 対戦ごとに 1 つの行動を行い、次の判断まで進める。終わった対戦は、次の番号で始め直す。
+    ///
+    /// 終わった対戦を、枠の順に返す。
+    ///
+    /// # Errors
+    ///
+    /// 行動の数が違うとき、選べない番号があるとき（どちらも、どの対戦も進めない）。
+    /// 次の対戦を始められないとき。このときほかの対戦は進んでいるので、`reset` で始め直す。
+    pub fn step(&mut self, actions: &[i64]) -> Result<Vec<FinishedGame>, GameError> {
+        self.check_actions(actions)?;
+        let starter = &self.starter;
+        let stride = as_index(self.slots.len());
+        let step = |(env, (slot, &action)): (usize, (&mut Slot, &i64))| {
+            slot.step(action, starter, stride, env)
+        };
+        let finished: Result<Vec<Option<FinishedGame>>, GameError> = match &self.pool {
+            None => self
+                .slots
+                .iter_mut()
+                .zip(actions)
+                .enumerate()
+                .map(step)
+                .collect(),
+            Some(pool) => {
+                let slots = &mut self.slots;
+                pool.install(|| {
+                    slots
+                        .par_iter_mut()
+                        .zip(actions)
+                        .enumerate()
+                        .map(step)
+                        .collect()
+                })
+            }
+        };
+        Ok(finished?.into_iter().flatten().collect())
+    }
+
+    fn check_actions(&self, actions: &[i64]) -> Result<(), GameError> {
+        if actions.len() != self.slots.len() {
+            return Err(GameError::WrongActionCount {
+                actions: actions.len(),
+                games: self.slots.len(),
+            });
+        }
+        for (index, (slot, &action)) in self.slots.iter().zip(actions).enumerate() {
+            let len = slot.game.num_actions();
+            if usize::try_from(action).is_ok_and(|action| action < len) {
+                continue;
+            }
+            return Err(GameError::InvalidAction {
+                slot: Some(index),
+                action,
+                len,
+            });
+        }
+        Ok(())
+    }
+
+    /// 対戦ごとに、選べる行動から無作為に 1 つを選ぶ。呼ぶたびに対戦ごとの乱数が進む。
+    pub fn random_actions(&mut self) -> Vec<i64> {
+        self.slots
+            .iter_mut()
+            .map(|slot| {
+                let action = slot.chooser.choose(slot.game.num_actions());
+                action.and_then(|a| i64::try_from(a).ok()).unwrap_or(0)
+            })
+            .collect()
+    }
+
+    /// 進めている対戦。
+    #[must_use]
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+}
+
+/// 新しい対戦を作るのに要るもの。
+struct Starter {
+    cards: Cards,
+    decks: Vec<Vec<CardId>>,
+    seed: u64,
+    game: GameSettings,
+}
+
+impl Starter {
+    fn start_all(&self, count: usize, pool: Option<&ThreadPool>) -> Result<Vec<Slot>, GameError> {
+        let start = |env| self.start(as_index(env));
+        match pool {
+            None => (0..count).map(start).collect(),
+            Some(pool) => pool.install(|| (0..count).into_par_iter().map(start).collect()),
+        }
+    }
+
+    fn start(&self, game_index: u64) -> Result<Slot, GameError> {
+        let no_deck = || GameError::Settings("デッキを 1 つ以上渡す");
+        let matchup = Matchup::new(self.seed, game_index, self.decks.len()).ok_or_else(no_deck)?;
+        let deck = |index: usize| self.decks.get(index).cloned().ok_or_else(no_deck);
+        let [p0, p1] = matchup.decks;
+        let game = Game::start(&self.cards, [deck(p0)?, deck(p1)?], matchup.seed, self.game)?;
+        // 判断が 1 つも無いまま終わる対戦は、始め直しても終わらない。
+        if let Some(end) = game.end() {
+            return Err(GameError::Engine(format!(
+                "{game_index} 番の対戦が判断の前に終わった: {end:?}"
+            )));
+        }
+        Ok(Slot {
+            game,
+            game_index,
+            decks: matchup.decks,
+            chooser: RandomChooser::new(self.seed, game_index),
+        })
+    }
+}
+
+impl Slot {
+    /// 確かめ終えた `action` を行う。終わったら、`stride` 先の番号の対戦に入れ替える。
+    fn step(
+        &mut self,
+        action: i64,
+        starter: &Starter,
+        stride: u64,
+        env: usize,
+    ) -> Result<Option<FinishedGame>, GameError> {
+        match self.game.step(action) {
+            // engine の不具合も、終わり方の 1 つとして返す。
+            Ok(()) | Err(GameError::Engine(_)) => {}
+            Err(error) => return Err(error),
+        }
+        let Some(end) = self.game.end() else {
+            return Ok(None);
+        };
+        let finished = FinishedGame {
+            env,
+            game_index: self.game_index,
+            decks: self.decks,
+            end,
+            turns: self.game.turn(),
+            decisions: self.game.decisions(),
+        };
+        *self = starter.start(self.game_index.wrapping_add(stride))?;
+        Ok(Some(finished))
+    }
+}
+
+fn as_index(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use ptcg_engine::GameConfig;
+
+    use super::*;
+    use crate::testing;
+
+    fn new_env(num_envs: usize, threads: usize, max_decisions: u32) -> VecEnv {
+        let settings = VecEnvSettings {
+            num_envs,
+            seed: 7,
+            num_threads: Some(threads),
+            game: GameSettings::new(GameConfig {
+                max_decisions: Some(max_decisions),
+                ..GameConfig::default()
+            })
+            .unwrap(),
+        };
+        VecEnv::new(testing::cards(), testing::decks().into(), &settings).unwrap()
+    }
+
+    fn run(env: &mut VecEnv, steps: usize) -> Vec<FinishedGame> {
+        let mut finished = Vec::new();
+        for _ in 0..steps {
+            let actions = env.random_actions();
+            finished.extend(env.step(&actions).unwrap());
+        }
+        finished
+    }
+
+    #[test]
+    fn results_do_not_depend_on_the_thread_count() {
+        let expected = run(&mut new_env(6, 1, 10_000), 400);
+        assert!(expected.len() > 6, "始め直した対戦が終わっていない");
+        for threads in [2, 5] {
+            assert_eq!(run(&mut new_env(6, threads, 10_000), 400), expected);
+        }
+    }
+
+    /// 対戦の結果は番号だけで決まり、同時に進める数にもよらない。
+    #[test]
+    fn a_game_depends_only_on_its_index() {
+        let sorted = |mut games: Vec<FinishedGame>| {
+            games.iter_mut().for_each(|game| game.env = 0);
+            games.sort_by_key(|game| game.game_index);
+            games.truncate(4);
+            games
+        };
+        let one_by_one = sorted(run(&mut new_env(1, 1, 60), 240));
+        let together = sorted(run(&mut new_env(2, 1, 60), 120));
+        let indices: Vec<u64> = one_by_one.iter().map(|game| game.game_index).collect();
+        assert_eq!(indices, [0, 1, 2, 3]);
+        assert_eq!(one_by_one, together);
+    }
+
+    #[test]
+    fn a_bad_action_steps_no_game() {
+        let mut env = new_env(3, 2, 10_000);
+        let saves = |env: &VecEnv| -> Vec<_> {
+            env.slots()
+                .iter()
+                .map(|s| s.game().save().unwrap())
+                .collect()
+        };
+        let before = saves(&env);
+        assert!(matches!(
+            env.step(&[0, 0, 99]),
+            Err(GameError::InvalidAction { slot: Some(2), .. })
+        ));
+        assert!(matches!(
+            env.step(&[0, 0]),
+            Err(GameError::WrongActionCount { .. })
+        ));
+        assert_eq!(saves(&env), before);
+    }
+
+    #[test]
+    fn reset_repeats_the_same_games() {
+        let mut env = new_env(3, 1, 50);
+        let first = run(&mut env, 120);
+        env.reset(7).unwrap();
+        assert_eq!(run(&mut env, 120), first);
+        env.reset(8).unwrap();
+        assert_ne!(run(&mut env, 120), first);
+    }
+}
