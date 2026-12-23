@@ -55,13 +55,18 @@ impl CardDb {
     ///
     /// JSON の形が違うときと、[`CardDb::new`] と同じとき。
     pub fn from_json(json: &str) -> Result<Self, CardDbError> {
-        // 版が違えば本体の形も違いうるので、本体を解釈する前に版だけを見る
-        let version: Version = serde_json::from_str(json).map_err(CardDbError::Parse)?;
-        if version.v != FORMAT_VERSION {
-            return Err(CardDbError::UnsupportedVersion(version.v));
-        }
-        let file: CardDataFile = serde_json::from_str(json).map_err(CardDbError::Parse)?;
-        Self::new(file)
+        Self::new(parse(json)?)
+    }
+
+    /// [`CardDb::from_json`] と同じで、自動で組み立てた登録を使わない。登録を生成し直すツールが、
+    /// 古い生成物に左右されずに、手で書いた登録の無い効果文を調べるのに使う。
+    ///
+    /// # Errors
+    ///
+    /// [`CardDb::from_json`] と同じとき。
+    pub fn from_json_hand_written(json: &str) -> Result<Self, CardDbError> {
+        let registry = Registry::hand_written().map_err(CardDbError::Registry)?;
+        Self::with_registry(parse(json)?, &registry)
     }
 
     /// 基本データを確かめ、このクレートに書いた効果の登録を当てて作る（docs/design-cards.md 5 章）。
@@ -283,6 +288,16 @@ impl CardCatalog for CardDb {
 #[derive(Deserialize)]
 struct Version {
     v: u32,
+}
+
+/// carddata が書いた JSON を読む。
+fn parse(json: &str) -> Result<CardDataFile, CardDbError> {
+    // 版が違えば本体の形も違いうるので、本体を解釈する前に版だけを見る
+    let version: Version = serde_json::from_str(json).map_err(CardDbError::Parse)?;
+    if version.v != FORMAT_VERSION {
+        return Err(CardDbError::UnsupportedVersion(version.v));
+    }
+    serde_json::from_str(json).map_err(CardDbError::Parse)
 }
 
 /// `cards` は ID の昇順。

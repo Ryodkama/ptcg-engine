@@ -14,8 +14,8 @@ use ptcg_engine::{
 use super::CardDbError;
 use crate::data::{CardData, Pokemon, Trainer};
 use crate::registry::{
-    Ambiguous, AttackTextError, Entry, ParamError, Params, Registry, RegistryWarning, Space,
-    TextKind, TrainerText, normalize,
+    Ambiguous, AttackText, AttackTextError, Entry, Origin, ParamError, Params, Registry,
+    RegistryWarning, Space, TextKind, TrainerText, normalize,
 };
 
 /// 1 枚のカードの、登録から作った定義。
@@ -95,6 +95,13 @@ pub enum EffectSource {
         /// 型の変数に当てはまった値。文に現れた順。
         values: Vec<String>,
     },
+    /// 自動で組み立てた登録（docs/design-cards.md 10 章）。手で書いた登録が無いときだけ当てる。
+    Generated {
+        /// 登録の鍵。
+        key: &'static str,
+        /// 型の変数に当てはまった値。文に現れた順。型でなければ空。
+        values: Vec<String>,
+    },
     /// カード ID を指定した上書き。
     Override,
     /// 登録が無い（未対応）。効果文の無い「×」のワザも含む。
@@ -102,6 +109,16 @@ pub enum EffectSource {
 }
 
 impl EffectSource {
+    fn attack(origin: Origin, key: &'static str, params: &Params) -> Self {
+        match origin {
+            Origin::HandWritten => Self::matched(key, params),
+            Origin::Generated => EffectSource::Generated {
+                key,
+                values: params.to_texts(),
+            },
+        }
+    }
+
     fn matched(key: &'static str, params: &Params) -> Self {
         // 型の鍵は変数を 1 つ以上含み、当てはまれば値も 1 つ以上ある
         let values = params.to_texts();
@@ -242,12 +259,31 @@ impl<'a> Used<'a> {
         let mut found = space.resolve(&normalize(text))?;
         if let Some((entry, params)) = &mut found {
             self.keys.insert((kind, entry.key));
-            params.locate(
-                |name| self.names.get(name).copied().flatten().map(|(id, _)| id),
-                attacks,
-            );
+            self.locate(params, attacks);
         }
         Ok(found)
+    }
+
+    /// ワザの効果文に当てはまる登録を、出どころと合わせて引く。ほかは [`Used::find`] と同じ。
+    fn find_attack<'b>(
+        &mut self,
+        registry: &Registry,
+        text: &str,
+        attacks: impl IntoIterator<Item = &'b str>,
+    ) -> Result<Option<(Origin, Entry<AttackText>, Params)>, Ambiguous> {
+        let mut found = registry.resolve_attack(&normalize(text))?;
+        if let Some((_, entry, params)) = &mut found {
+            self.keys.insert((TextKind::Attack, entry.key));
+            self.locate(params, attacks);
+        }
+        Ok(found)
+    }
+
+    fn locate<'b>(&self, params: &mut Params, attacks: impl IntoIterator<Item = &'b str>) {
+        params.locate(
+            |name| self.names.get(name).copied().flatten().map(|(id, _)| id),
+            attacks,
+        );
     }
 }
 
@@ -275,17 +311,12 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             ),
             None if normalize(&attack.text).is_empty() => (None, EffectSource::NoText),
             None => match used
-                .find(
-                    TextKind::Attack,
-                    &registry.attacks,
-                    &attack.text,
-                    attack_names(p),
-                )
+                .find_attack(registry, &attack.text, attack_names(p))
                 .map_err(|e| fail(e.into()))?
             {
-                Some((entry, params)) => (
+                Some((origin, entry, params)) => (
                     Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
-                    EffectSource::matched(entry.key, &params),
+                    EffectSource::attack(origin, entry.key, &params),
                 ),
                 None => {
                     effects.missing.push(slot);
@@ -483,6 +514,7 @@ mod tests {
             attacks,
             abilities: NO_ABILITIES,
             trainers: NO_TRAINERS,
+            generated_attacks: &[],
             attack_overrides: &[],
             ability_overrides: &[],
             trainer_overrides: &[],
@@ -576,6 +608,59 @@ mod tests {
         assert_eq!(self_damage(&db, 1), Some(this(99)));
         assert_eq!(self_damage(&db, 2), Some(this(20)));
         assert!(db.warnings().is_empty());
+    }
+
+    #[test]
+    fn hand_written_registrations_win_over_generated_ones() {
+        const HAND: &[Entry<AttackText>] = &[
+            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
+        ];
+        const GENERATED: &[Entry<AttackText>] = &[
+            attack! { "このポケモンにも10ダメージ。" => also_damage(Target::This, 99) },
+            attack! { "「{card_name}」にも20ダメージ。" => also_damage(Target::This, 20) },
+        ];
+        let registrations = Registrations {
+            generated_attacks: &[GENERATED],
+            ..attacks_only(HAND)
+        };
+        let texts = ["このポケモンにも10ダメージ。", "「A」にも20ダメージ。"];
+        let db = load(attackers(&texts), registrations).unwrap();
+        assert_eq!(self_damage(&db, 1), Some(this(10)));
+        assert_eq!(self_damage(&db, 2), Some(this(20)));
+        let source = |id| &db.effect_sources(CardId(id)).unwrap()[0].1;
+        assert!(matches!(source(1), EffectSource::Template { .. }));
+        assert_eq!(
+            source(2),
+            &EffectSource::Generated {
+                key: "「{card_name}」にも20ダメージ。",
+                values: vec!["A".to_owned()],
+            }
+        );
+        // 使われない生成した登録は、書き写し間違いではないので警告にしない
+        assert!(db.warnings().is_empty());
+    }
+
+    #[test]
+    fn generated_registration_with_a_hand_written_key_is_error() {
+        const HAND: &[Entry<AttackText>] =
+            &[attack! { "自分の山札を1枚引く。" => also_damage(Target::This, 10) }];
+        const GENERATED: &[Entry<AttackText>] =
+            &[attack! { "自分の山札を1枚 引く。" => also_damage(Target::This, 10) }];
+        let generated = |generated_attacks, hand| {
+            Registry::new(Registrations {
+                generated_attacks,
+                ..attacks_only(hand)
+            })
+        };
+        assert_eq!(
+            generated(&[GENERATED], HAND).unwrap_err(),
+            RegistryError::GeneratedDuplicate("自分の山札を1枚 引く。")
+        );
+        // 別のファイルどうしでも、同じ効果文は 1 回だけ
+        assert!(matches!(
+            generated(&[GENERATED, GENERATED], NO_ATTACKS),
+            Err(RegistryError::DuplicateKey { .. })
+        ));
     }
 
     #[test]

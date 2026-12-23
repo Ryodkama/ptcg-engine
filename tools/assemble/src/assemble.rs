@@ -78,6 +78,8 @@ pub struct PhraseUse {
     pub key: &'static str,
     /// 当てはまった値。`{n}` などの値、組み立てだけが使う変数の言い回しの順。
     pub values: Vec<String>,
+    /// そのうち `{card_name}` の値。
+    pub card_names: Vec<String>,
 }
 
 /// 効果文の 1 つの単位（文か注記）をどう読んだか。
@@ -91,6 +93,26 @@ pub struct Step {
     pub phrase: Option<PhraseUse>,
 }
 
+impl Step {
+    /// `{card_name}` に当てはまった名前。文に現れた順。
+    pub(crate) fn card_names(&self) -> impl Iterator<Item = &str> {
+        // 条件は句の前に書かれる
+        let conditions = self.rules.iter().filter_map(|rule| match rule {
+            Rule::If(phrase) => Some(phrase),
+            Rule::Then
+            | Rule::Wish
+            | Rule::BeforeDamage
+            | Rule::Coin(_)
+            | Rule::SameCoin(_)
+            | Rule::Shuffle
+            | Rule::Note(_) => None,
+        });
+        conditions
+            .chain(&self.phrase)
+            .flat_map(|phrase| phrase.card_names.iter().map(String::as_str))
+    }
+}
+
 /// 組み立てた効果。ダメージの表記と合わせて [`Assembly::into_def`] でワザの定義にする。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assembly {
@@ -102,6 +124,12 @@ pub struct Assembly {
 }
 
 impl Assembly {
+    /// ダメージの表記と合わせる前の、ワザの部品。
+    #[must_use]
+    pub fn parts(&self) -> &AttackText {
+        &self.parts
+    }
+
     /// ダメージの表記 `printed` と合わせて、ワザの定義にする。
     ///
     /// # Errors
@@ -374,7 +402,15 @@ impl Assembler {
 fn use_of<T>(key: &'static str, matched: &Matched<T>) -> PhraseUse {
     let mut values = matched.bound.params.to_texts();
     values.extend(matched.labels.iter().cloned());
-    PhraseUse { key, values }
+    let card_names = (0..)
+        .map_while(|i| matched.bound.params.card_name(i).ok())
+        .map(str::to_owned)
+        .collect();
+    PhraseUse {
+        key,
+        values,
+        card_names,
+    }
 }
 
 fn rule(text: &str, reason: &'static str) -> Rejection {

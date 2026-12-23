@@ -1,0 +1,153 @@
+//! 基本データのワザを、効果文と文脈にして並べる。
+
+use std::collections::BTreeMap;
+
+use ptcg_cards::parts::normalize;
+use ptcg_cards::{CardData, CardDb, Damage, EffectSlot, EffectSource};
+use ptcg_engine::{AttackIndex, CardId};
+
+use crate::{Assembler, Assembly, CardContext, Rejection};
+
+/// 効果文のあるワザ 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttackCase {
+    /// ワザを持つカード。
+    pub card: CardId,
+    /// ワザの並び順。
+    pub index: AttackIndex,
+    /// 正規化した効果文。
+    pub text: String,
+    /// ダメージの表記。
+    pub printed: Option<Damage>,
+    /// そのポケモンのワザの名前。並び順どおり。
+    pub attacks: Vec<String>,
+    /// 手で書いた登録が当たっていれば、その鍵。カード ID の上書きなら空。
+    pub hand_written: Option<&'static str>,
+}
+
+/// 基本データのワザと、名前からカードを引く表。
+#[derive(Debug)]
+pub struct AttackCases {
+    /// 効果文のあるワザ。カード ID、並び順の順。
+    pub cases: Vec<AttackCase>,
+    pub(crate) names: BTreeMap<String, Option<CardId>>,
+}
+
+impl AttackCases {
+    /// `db` の効果文のあるワザ。`db` は手で書いた登録だけを当てたもの
+    /// （[`CardDb::from_json_hand_written`]）を渡す。
+    #[must_use]
+    pub fn new(db: &CardDb) -> Self {
+        let mut cases = Vec::new();
+        for card in db.cards() {
+            let CardData::Pokemon(pokemon) = card else {
+                continue;
+            };
+            let attacks: Vec<String> = pokemon.attacks.iter().map(|a| a.name.clone()).collect();
+            for (index, attack) in (0..=u8::MAX).map(AttackIndex).zip(&pokemon.attacks) {
+                let text = normalize(&attack.text);
+                if text.is_empty() {
+                    continue;
+                }
+                cases.push(AttackCase {
+                    card: pokemon.id,
+                    index,
+                    text,
+                    printed: attack.damage,
+                    attacks: attacks.clone(),
+                    hand_written: hand_written(db, pokemon.id, index),
+                });
+            }
+        }
+        Self {
+            cases,
+            names: names(db.cards()),
+        }
+    }
+
+    /// `case` の効果文を組み立てる。
+    ///
+    /// # Errors
+    ///
+    /// [`Assembler::attack`] と同じとき。
+    pub fn assemble(
+        &self,
+        assembler: &Assembler,
+        case: &AttackCase,
+    ) -> Result<Assembly, Rejection> {
+        let context = CardContext {
+            card_of: &|name| self.names.get(name).copied().flatten(),
+            attacks: &case.attacks,
+        };
+        assembler.attack(&case.text, context)
+    }
+}
+
+/// 正規化した名前から、その名前を持つカード（ID の最も小さいもの）。空白だけが違う別の名前が
+/// あって決まらない名前は `None`（手で書く登録の読み込みと同じ扱い）。
+fn names(cards: &[CardData]) -> BTreeMap<String, Option<CardId>> {
+    let mut seen: BTreeMap<String, (String, Option<CardId>)> = BTreeMap::new();
+    for card in cards {
+        let key = normalize(card.name());
+        match seen.get_mut(&key) {
+            None => {
+                seen.insert(key, (card.name().to_owned(), Some(card.id())));
+            }
+            Some((name, id)) => {
+                if name != card.name() {
+                    *id = None;
+                } else if let Some(existing) = id {
+                    *existing = CardId(existing.0.min(card.id().0));
+                }
+            }
+        }
+    }
+    seen.into_iter().map(|(k, (_, id))| (k, id)).collect()
+}
+
+fn hand_written(db: &CardDb, card: CardId, index: AttackIndex) -> Option<&'static str> {
+    let slot = EffectSlot::Attack(index);
+    let (_, source) = db.effect_sources(card)?.iter().find(|(s, _)| *s == slot)?;
+    match source {
+        EffectSource::Exact(key) | EffectSource::Template { key, .. } => Some(key),
+        EffectSource::Override => Some(""),
+        EffectSource::NoText | EffectSource::Missing | EffectSource::Generated { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attacks_with_text_are_listed_with_their_hand_written_registration() {
+        let json = r#"{"v":@V@,"cards":[{
+            "kind":"pokemon","id":1,"name":"A","expansion":"SV1S","regulations":[],
+            "stage":"basic","hp":60,"type":"fire","weakness":null,"resistance":null,"retreat":1,
+            "evolves_from":null,"prizes":1,"attacks":[
+                {"name":"ジャブ","cost":[],"damage":{"base":10}},
+                {"name":"ドロー","cost":[],"damage":null,"text":"自分の山札を 2枚引く。"},
+                {"name":"マヒ","cost":[],"damage":null,
+                 "text":"コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。"}
+            ]}]}"#
+            .replace("@V@", &ptcg_cards::FORMAT_VERSION.to_string());
+        let attacks = AttackCases::new(&CardDb::from_json_hand_written(&json).unwrap());
+        let listed: Vec<_> = attacks
+            .cases
+            .iter()
+            .map(|c| (c.index.0, c.text.as_str(), c.hand_written))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (1, "自分の山札を2枚引く。", Some("自分の山札を{n}枚引く。")),
+                (
+                    2,
+                    "コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。",
+                    None
+                ),
+            ]
+        );
+        assert_eq!(attacks.cases[0].attacks, ["ジャブ", "ドロー", "マヒ"]);
+    }
+}
