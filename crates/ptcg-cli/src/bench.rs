@@ -140,7 +140,10 @@ fn collect(db: &Arc<CardDb>, decks: &Decks<'_>, plan: Plan) -> Result<Vec<Sample
 /// 状態 1 つに 1 回行う操作の時間。
 fn operations(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()> {
     let count = u64::try_from(samples.len())?;
-    let mut row = |label: &str, operation: &mut dyn FnMut(&mut Sample)| -> io::Result<()> {
+    let mut row = |label: &str,
+                   prepare: fn(GameState) -> GameState,
+                   operation: &mut dyn FnMut(&mut Sample)|
+     -> io::Result<()> {
         // 前の計測が状態に残したものの影響を受けないよう、毎回、元の状態の複製から始める。
         let mut fresh = Vec::new();
         let nanos = Spread::measure_with_setup(
@@ -149,7 +152,7 @@ fn operations(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()
             |fresh| {
                 fresh.clear();
                 fresh.extend(samples.iter().map(|sample| Sample {
-                    state: sample.state.clone(),
+                    state: prepare(sample.state.clone()),
                     ..*sample
                 }));
             },
@@ -157,10 +160,10 @@ fn operations(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()
         );
         writeln!(out, "{label}：{} ns", nanos.per_item(count))
     };
-    row("状態の複製", &mut |sample| {
+    row("状態の複製", as_is, &mut |sample| {
         black_box(sample.state.clone());
     })?;
-    row("複製と 1 回の apply", &mut |sample| {
+    row("複製と 1 回の apply", as_is, &mut |sample| {
         let mut next = sample.state.clone();
         black_box(next.apply(sample.choice)).ok();
         black_box(next);
@@ -175,7 +178,7 @@ fn operations(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()
             EventRecording::Off,
         ),
     ] {
-        row(label, &mut |sample| {
+        row(label, as_is, &mut |sample| {
             let mut next = sample.state.clone();
             next.set_event_recording(events);
             black_box(next.apply(sample.choice)).ok();
@@ -184,16 +187,31 @@ fn operations(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()
         })?;
     }
     // 判断待ちの状態の step は、状態を変えずに選択肢の一覧だけを作る。
-    row("選べる行動の一覧", &mut |sample| {
+    row("選べる行動の一覧", forget_decision, &mut |sample| {
         black_box(sample.state.step());
     })?;
-    row("観測の作成", &mut |sample| {
+    row("観測の作成", as_is, &mut |sample| {
         black_box(sample.state.observe(sample.player));
     })?;
-    row("観測の作成と JSON への変換", &mut |sample| {
-        black_box(serde_json::to_vec(&sample.state.observe(sample.player))).ok();
-    })?;
+    row(
+        "観測の作成と JSON への変換",
+        as_is,
+        &mut |sample| {
+            black_box(serde_json::to_vec(&sample.state.observe(sample.player))).ok();
+        },
+    )?;
     Ok(())
+}
+
+/// 状態をそのまま測る。最後に出した判断と派生値は、対戦や探索の途中と同じく覚えている。
+fn as_is(state: GameState) -> GameState {
+    state
+}
+
+/// 覚えている判断を忘れさせる。設定は判断に関わるので、入れ直すと忘れる。派生値は残る。
+fn forget_decision(state: GameState) -> GameState {
+    let config = state.config();
+    state.with_config(config)
 }
 
 /// 状態と観測の大きさ。
