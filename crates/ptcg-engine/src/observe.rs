@@ -6,8 +6,7 @@
 
 use serde::Serialize;
 
-use crate::applied::{AppliedKind, EffectPeriod};
-use crate::card::CardInstance;
+use crate::applied::{AppliedKind, EffectPeriod, Origin};
 use crate::catalog::{ContinuousEffect, Passive, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
@@ -218,8 +217,21 @@ impl PokemonView {
 pub struct PokemonEffectView {
     effect: PokemonEffect,
     period: EffectPeriod,
-    source: Option<CardId>,
+    source: Option<EffectSource>,
     user: Option<PlayerId>,
+}
+
+/// 受けている効果を出したカード。種類で、防ぐ効果（「ワザの効果を受けない」）が働くかが変わる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum EffectSource {
+    /// ワザ。使ったポケモンのカード。
+    Attack(CardId),
+    /// 特性。持つポケモンのカード。
+    Ability(CardId),
+    /// トレーナーズ。
+    Trainer(CardId),
+    /// ポケモンのどうぐ。
+    Tool(CardId),
 }
 
 /// 場のポケモンが受けている効果の中身。
@@ -245,13 +257,13 @@ impl PokemonEffectView {
     }
 
     /// 効果を出したカード。使ったときに両者が見ている。今どこにあるかは見えないことがあるので、
-    /// 添字は出さない。
+    /// 添字は出さない。対戦の中では `None` にならない。
     #[must_use]
-    pub fn source(&self) -> Option<CardId> {
+    pub fn source(&self) -> Option<EffectSource> {
         self.source
     }
 
-    /// 効果を使ったプレイヤー。
+    /// 効果を使ったプレイヤー。リスナーの「自分」。対戦の中では `None` にならない。
     #[must_use]
     pub fn user(&self) -> Option<PlayerId> {
         self.user
@@ -263,7 +275,7 @@ impl PokemonEffectView {
 pub struct PlayerEffectView {
     effect: Passive,
     period: EffectPeriod,
-    source: Option<CardId>,
+    source: Option<EffectSource>,
 }
 
 impl PlayerEffectView {
@@ -281,7 +293,7 @@ impl PlayerEffectView {
 
     /// 効果を出したカード。[`PokemonEffectView::source`] と同じく、添字は出さない。
     #[must_use]
-    pub fn source(&self) -> Option<CardId> {
+    pub fn source(&self) -> Option<EffectSource> {
         self.source
     }
 }
@@ -397,10 +409,20 @@ impl GameState {
                 .map(|(effect, period, source)| PlayerEffectView {
                     effect: effect.clone(),
                     period,
-                    source: self.card(source).map(CardInstance::id),
+                    source: self.effect_source(source),
                 })
                 .collect(),
         }
+    }
+
+    fn effect_source(&self, origin: Origin) -> Option<EffectSource> {
+        let card = self.card(origin.card())?.id();
+        Some(match origin {
+            Origin::Attack(_) => EffectSource::Attack(card),
+            Origin::Ability(_) => EffectSource::Ability(card),
+            Origin::Trainer(_) => EffectSource::Trainer(card),
+            Origin::Tool(_) => EffectSource::Tool(card),
+        })
     }
 
     fn pokemon_effect_views(&self, pokemon: &FieldPokemon) -> Vec<PokemonEffectView> {
@@ -415,7 +437,7 @@ impl GameState {
             views.push(PokemonEffectView {
                 effect,
                 period: recorded.period,
-                source: self.card(recorded.source).map(CardInstance::id),
+                source: self.effect_source(recorded.origin),
                 user: recorded.user,
             });
         }
@@ -898,9 +920,9 @@ mod tests {
         use crate::effect::{Effect, PlayerSpec, Target};
         use crate::testing::{OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU};
 
-        const MON: CardId = CardId(1);
-        const ITEM: CardId = CardId(2);
-        const ENERGY: CardId = CardId(3);
+        const MON: CardId = CardId(100_001);
+        const ITEM: CardId = CardId(100_002);
+        const ENERGY: CardId = CardId(100_003);
         let cannot_retreat = ContinuousEffect::Cannot(PokemonAction::Retreat);
         let cannot_play = ContinuousEffect::CannotPlay(TrainerKind::Item);
         let trigger = Trigger {
@@ -919,6 +941,11 @@ mod tests {
                 trigger: Box::new(trigger.clone()),
                 duration: Duration::UntilEndOfOwnNextTurn,
             },
+            Effect::ApplyContinuous {
+                target: Target::Bench(PlayerSpec::Opponent),
+                effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OpponentsNextTurn,
+            },
             Effect::ApplyContinuousToPlayer {
                 player: PlayerSpec::Opponent,
                 recipients: Recipients::Players(Whose::Own),
@@ -934,14 +961,23 @@ mod tests {
         let side = || Side::new().active(MON).deck([ENERGY; 5]).prizes([ENERGY]);
         let mut game = Scenario::new(cards)
             .you(side().hand([ITEM]))
-            .opponent(side())
+            .opponent(side().bench(MON))
             .build();
         // 相手のバトルポケモンが受けている効果と、相手が受けている効果。両者の観測で同じ。
         let seen = |game: &mut crate::testing::Game| {
             let _ = game.waiting();
             let [mine, theirs] = [YOU, OPPONENT].map(|me| {
                 let view = game.state().observe(me);
+                let own = view.player(YOU);
+                assert!(own.active().unwrap().effects().is_empty());
+                assert!(own.effects().is_empty());
                 let player = view.player(OPPONENT);
+                let benched = player.bench()[0].effects().iter();
+                let benched: Vec<_> = benched.map(|e| e.effect().clone()).collect();
+                let cannot_attack = ContinuousEffect::Cannot(PokemonAction::Attack);
+                let expected = !player.effects().is_empty();
+                let expected = expected.then_some(PokemonEffect::Continuous(cannot_attack));
+                assert_eq!(benched, Vec::from_iter(expected));
                 let pokemon = player.active().unwrap().effects().to_vec();
                 (pokemon, player.effects().to_vec())
             });
@@ -955,7 +991,7 @@ mod tests {
         let on_pokemon = |effect, period| PokemonEffectView {
             effect,
             period,
-            source: Some(ITEM),
+            source: Some(EffectSource::Trainer(ITEM)),
             user: Some(YOU),
         };
         let retreat = on_pokemon(
@@ -969,12 +1005,15 @@ mod tests {
         let on_player = PlayerEffectView {
             effect: Passive::new(Recipients::Players(Whose::Own), cannot_play),
             period: EffectPeriod::DuringTurn(turn + 1),
-            source: Some(ITEM),
+            source: Some(EffectSource::Trainer(ITEM)),
         };
         let all = (vec![retreat, listener.clone()], vec![on_player]);
         assert_eq!(seen(&mut game), all);
         // 出どころのカードは山札などへ動くことがあるので、どのカードかを追える添字は出さない。
-        assert!(!serde_json::to_string(&all).unwrap().contains("idx"));
+        assert_eq!(
+            serde_json::to_value(&all.1).unwrap()[0]["source"],
+            serde_json::json!({ "Trainer": ITEM.0 })
+        );
         game.end_turn();
         assert_eq!(seen(&mut game), all);
         game.end_turn();

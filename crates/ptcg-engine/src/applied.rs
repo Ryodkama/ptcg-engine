@@ -88,7 +88,7 @@ impl From<Span> for EffectPeriod {
 pub(crate) struct Recorded<'a> {
     pub(crate) kind: &'a AppliedKind,
     pub(crate) period: EffectPeriod,
-    pub(crate) source: CardIdx,
+    pub(crate) origin: Origin,
     pub(crate) user: Option<PlayerId>,
 }
 
@@ -362,20 +362,20 @@ impl GameState {
             .map(|effect| Recorded {
                 kind: &effect.kind,
                 period: effect.span.into(),
-                source: effect.origin.card(),
+                origin: effect.origin,
                 user: self.user_of(effect),
             })
     }
 
-    /// `player` が受けている効果と、期間、出どころのカード。受けた順。
+    /// `player` が受けている効果と、期間、出どころ。受けた順。
     pub(crate) fn recorded_player_effects(
         &self,
         player: PlayerId,
-    ) -> impl Iterator<Item = (&Passive, EffectPeriod, CardIdx)> + '_ {
+    ) -> impl Iterator<Item = (&Passive, EffectPeriod, Origin)> + '_ {
         let effects = self.player_effects().0.iter();
         effects
             .filter(move |effect| effect.player == player)
-            .map(|effect| (&effect.effect, effect.span.into(), effect.origin.card()))
+            .map(|effect| (&effect.effect, effect.span.into(), effect.origin))
     }
 
     /// `effect` を使ったプレイヤー。記録に無ければ、出どころのカードの持ち主。
