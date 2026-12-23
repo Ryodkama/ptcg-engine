@@ -2611,6 +2611,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 自分の山札から{cards}を{n}枚選び、ベンチに出す。（値 1、草タイプのたねポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から草タイプのたねポケモンを1枚選び、ベンチに出す。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::search_deck(
+                CardFilter::AllOf(vec![
+                    CardFilter::BasicPokemon,
+                    CardFilter::PokemonOfType(EnergyType::Grass),
+                ]),
+                Selection::Exactly(n(1)),
+                Destination::Bench,
+                Var(0),
+            )))
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚まで選び、ベンチに出す。（値 3、超タイプのたねポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から超タイプのたねポケモンを3枚まで選び、ベンチに出す。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::search_deck(
+                CardFilter::AllOf(vec![
+                    CardFilter::BasicPokemon,
+                    CardFilter::PokemonOfType(EnergyType::Psychic),
+                ]),
+                Selection::UpTo(n(3)),
+                Destination::Bench,
+                Var(0),
+            )))
+        },
+    },
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 2、雷ポケモン）
     // 規則 そして山札を切る。
     Entry {

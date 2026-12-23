@@ -12,6 +12,8 @@ mod field;
 mod next_turn;
 mod status;
 mod trainers;
+#[cfg(test)]
+mod usage_tests;
 
 use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
 

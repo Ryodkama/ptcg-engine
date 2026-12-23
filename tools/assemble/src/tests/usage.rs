@@ -1,6 +1,6 @@
 //! 特性とトレーナーズの、句の型とつなぎの規則のテスト（#158）。
 
-use ptcg_cards::parts::TrainerText;
+use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
 use ptcg_engine::{
     Ability, AbilityLimit, Activated, AttackerKind, ConditionImmunity, CounterChange,
     CounterCondition, DeclaredWhen, EnergyFilter, FieldFilter, Hp, KnockOutCondition, Passive,
@@ -12,7 +12,9 @@ use super::phrases::{
     attach_chosen, cards, collect, energy, exactly, flip, move_to, mul, special_energy, up_to, zone,
 };
 use super::*;
-use crate::usage::UsageAssembly;
+use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
+use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
+use crate::usage::{ABILITY_FRAMES, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
 
 /// 名前で指すカード。
 const FLAMIGO: CardId = CardId(70);
@@ -1708,4 +1710,180 @@ fn choosing_up_to_from_visible_zones_must_come_first() {
     // 「その後、」の文は、前の文で 1 枚も動かさなければ行わないので、組み立てられる
     let then = "自分のトラッシュからポケモンを5枚まで選び、相手に見せて、山札にもどして切る。その後、山札を3枚引く。";
     assert!(try_trainer(TrainerKind::Supporter, then).is_ok());
+}
+
+// --- 生成した登録 ---
+
+/// 生成した登録の鍵を、名前を入れた効果文にする。「別の「●●」」は特性自身の名前。
+fn text_of(key: &str) -> String {
+    let mut names = ["カラミンゴ", "ルナトーン"].into_iter();
+    let mut text = normalize(key).replace("別の「{card_name}」", &format!("別の「{NAME}」"));
+    while text.contains("{card_name}") {
+        text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
+    }
+    text
+}
+
+/// 登録の鍵 `key` の、`text` での型の値。
+fn params_of(key: &str, text: &str) -> Params {
+    let mut params = match Template::parse(&normalize(key)).unwrap() {
+        Some(template) => template.matches(text).unwrap(),
+        None => Params::default(),
+    };
+    params.locate(card_of, []);
+    params
+}
+
+/// トレーナーズの種類は登録に無いので、組み立てられる種類で読む。
+fn trainer_of_any_kind(text: &str) -> UsageAssembly<TrainerText> {
+    let kinds = [
+        TrainerKind::Supporter,
+        TrainerKind::Stadium,
+        TrainerKind::Tool,
+    ];
+    let found = kinds
+        .into_iter()
+        .find_map(|kind| try_trainer(kind, text).ok());
+    found.unwrap_or_else(|| panic!("組み立てられない：{text}"))
+}
+
+/// コミットした登録が、今の句の型で組み立てた結果と同じこと。
+#[test]
+fn committed_usage_registrations_match_the_phrases() {
+    let mut count = 0;
+    for registered in generated_abilities() {
+        count += 1;
+        let text = text_of(registered.key());
+        let built = registered
+            .build(&params_of(registered.key(), &text))
+            .unwrap();
+        assert_eq!(built, ability(&text), "{text}: generate で生成し直す");
+    }
+    for registered in generated_trainers() {
+        count += 1;
+        let text = text_of(registered.key());
+        let built = registered
+            .build(&params_of(registered.key(), &text))
+            .unwrap();
+        let expected = trainer_of_any_kind(&text).definition;
+        assert_eq!(built, expected, "{text}: generate で生成し直す");
+    }
+    assert!(count > 0);
+}
+
+/// 手で書いた登録があるので生成しない効果文。句の型は使う。
+const HAND_WRITTEN: &[(Option<TrainerKind>, &str)] = &[
+    (None, "このポケモンが受けるワザのダメージは「-30」される。"),
+    (
+        None,
+        "前の相手の番に、自分のポケモンがきぜつしていたなら、自分の番に1回使える。自分の山札を3枚引く。",
+    ),
+    (
+        None,
+        "自分の番に1回使える。自分の山札を上から2枚見て、どちらか1枚を選び、手札に加える。残りのカードは、山札の下にもどす。",
+    ),
+    (
+        None,
+        "自分の場に「カラミンゴ」がいるなら、自分の番に1回使える。自分の山札を1枚引く。",
+    ),
+    (
+        None,
+        "自分の番に1回使える。自分の山札から「カラミンゴ」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Stadium),
+        "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "このカードは、先攻プレイヤーの最初の番でも使える。自分の手札をすべてトラッシュし、山札を5枚引く。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分の山札を1枚引く。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、それぞれ山札を4枚引く。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "自分の手札をすべて山札にもどして切る。その後、山札を6枚引く。自分のサイドの残り枚数が6枚なら、引く枚数は8枚になる。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札を上から7枚見て、その中から草ポケモンと「基本草エネルギー」を合計2枚まで選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札を下から7枚見て、その中からポケモンを1枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。",
+    ),
+];
+
+/// 特性とトレーナーズの句の型、条件、始めの文の型のすべてが、実際の効果文で使われていて、部品を
+/// コードにできること。
+#[test]
+fn every_usage_phrase_is_used_and_can_be_written_as_code() {
+    let mut used = BTreeSet::new();
+    let mut read = |steps: &[Step]| {
+        for step in steps {
+            used.extend(step.phrase.iter().map(|p| p.key));
+            for rule in &step.rules {
+                if let Rule::If(phrase) | Rule::Frame(phrase) = rule {
+                    used.insert(phrase.key);
+                }
+            }
+        }
+    };
+    let names: Vec<String> = ["カラミンゴ", "ルナトーン"].map(str::to_owned).to_vec();
+    let named = [Some(FLAMIGO), Some(LUNATONE)];
+    let abilities = generated_abilities().map(|r| (None, text_of(r.key())));
+    let trainers = generated_trainers().map(|r| (Some(TrainerKind::Item), text_of(r.key())));
+    let hand_written = HAND_WRITTEN.iter().map(|&(k, text)| (k, text.to_owned()));
+    for (kind, text) in abilities.chain(trainers).chain(hand_written) {
+        let mut writer = Writer::new(&names, &named, &[]);
+        let code = if kind.is_none() {
+            let assembly = try_ability(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            read(&assembly.steps);
+            writer.ability(&assembly.definition)
+        } else {
+            let assembly = trainer_of_any_kind(&text);
+            read(&assembly.steps);
+            writer.trainer(&assembly.definition)
+        };
+        code.unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+    let phrases = [usage::PHRASES, NAMED, AGAINST_ATTACKER, ON_HOLDER];
+    let passives = [PASSIVES, TOOL_PASSIVES];
+    let frames = [ABILITY_FRAMES, TRAINER_FRAMES, STADIUM_COSTS];
+    let unused: Vec<&str> = phrases
+        .iter()
+        .flat_map(|table| table.iter().map(|p| p.key))
+        .chain(
+            passives
+                .iter()
+                .flat_map(|table| table.iter().map(|p| p.key)),
+        )
+        .chain(frames.iter().flat_map(|table| table.iter().map(|f| f.key)))
+        .chain(usage::CONDITIONS.iter().map(|c| c.key))
+        .chain(WHILES.iter().map(|w| w.key))
+        .filter(|key| !used.contains(key))
+        .collect();
+    assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");
 }
