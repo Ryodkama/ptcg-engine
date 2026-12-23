@@ -304,6 +304,7 @@ impl<'a> Writer<'a> {
             | Effect::Damage(_)
             | Effect::Listen { .. }
             | Effect::Evolve { .. }
+            | Effect::OrderForCoins { .. }
             | Effect::Custom(_) => return Err(unsupported(effect)),
         })
     }
