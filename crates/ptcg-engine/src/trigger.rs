@@ -14,7 +14,7 @@ mod frame;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{AppliedKind, Origin, Phase};
+use crate::applied::{Origin, Phase};
 use crate::catalog::{Trigger, TriggerPokemon, TriggerWhen, Whose};
 use crate::config::RuleSet;
 use crate::derived::{PokemonDerived, compute_derived};
@@ -151,6 +151,9 @@ struct Pending {
     /// 「このポケモン」。
     holder: PokemonId,
     effect: Effect,
+    /// 効果を使ったプレイヤー。前の版の保存データには無く、そのときは `origin` のカードの持ち主とする。
+    #[serde(default)]
+    user: Option<PlayerId>,
 }
 
 /// 効果が働く機会。照合のキューの出来事か、時期そのもの。
@@ -210,6 +213,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
                     origin: listener.origin,
                     holder: listener.holder,
                     effect: listener.trigger.effect.clone(),
+                    user: Some(listener.user),
                 })
         })
         .collect()
@@ -219,7 +223,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
 struct Listener<'a> {
     /// 「このポケモン」。
     holder: PokemonId,
-    /// 効果の持ち主。「自分」「相手」をこのプレイヤーから見る。
+    /// 効果を使ったプレイヤー。「自分」「相手」をこのプレイヤーから見る。
     user: PlayerId,
     origin: Origin,
     trigger: &'a Trigger,
@@ -261,23 +265,16 @@ fn listeners(state: &GameState, turn: TurnInfo, phase: Phase) -> Vec<Listener<'_
                     }));
                 }
             }
-            for (kind, origin) in state.effects_on(card, phase) {
-                let trigger = match kind {
-                    AppliedKind::Listener(trigger) => trigger,
-                    AppliedKind::Continuous(_) => continue,
-                    #[cfg(test)]
-                    AppliedKind::Test(_) => continue,
-                };
-                let Some(user) = state.card(origin.card()).map(|card| card.owner()) else {
-                    continue;
-                };
-                listeners.push(Listener {
-                    holder,
-                    user,
-                    origin,
-                    trigger,
-                });
-            }
+            listeners.extend(
+                state
+                    .listeners_on(card, phase)
+                    .map(|(trigger, origin, user)| Listener {
+                        holder,
+                        user,
+                        origin,
+                        trigger,
+                    }),
+            );
         }
     }
     listeners

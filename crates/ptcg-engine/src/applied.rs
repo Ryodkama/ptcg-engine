@@ -92,7 +92,7 @@ pub(crate) enum Phase {
 }
 
 /// 効果の出どころ。解除には使わず、防ぐ効果の判定（docs/design-effects.md 4 章）とログに使う。
-/// 持つカードの持ち主を、効果を使ったプレイヤーとする。
+/// 効果を使ったプレイヤーは、カードの持ち主とは限らない（相手が出したスタジアムの効果）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Origin {
     /// ワザ。ワザを使ったポケモンのいちばん上のカード。
@@ -136,6 +136,9 @@ pub(crate) struct AppliedEffect {
     kind: AppliedKind,
     span: Span,
     origin: Origin,
+    /// 効果を使ったプレイヤー。前の版の保存データには無く、そのときは `origin` のカードの持ち主とする。
+    #[serde(default)]
+    user: Option<PlayerId>,
 }
 
 /// 両者の場のポケモンが受けている効果。並びは受けた順。
@@ -197,7 +200,7 @@ impl PlayerEffects {
 }
 
 impl GameState {
-    /// `player` に、`origin` からの継続効果 `effect` を `duration` の間かける。`effect` の「自分」は
+    /// `player` に、`user` が使った `origin` からの継続効果 `effect` を `duration` の間かける。`effect` の「自分」は
     /// `player`。かけたら `true`。
     /// 場にいるかぎり働く期間と、働く番が来ない期間ではかけない。
     ///
@@ -211,12 +214,11 @@ impl GameState {
         effect: Passive,
         duration: Duration,
         origin: Origin,
+        user: PlayerId,
     ) -> Result<bool, ZoneError> {
         let now = self.turn().ok_or(ZoneError::NoTurn)?;
-        let user = self
-            .card(origin.card())
-            .ok_or(ZoneError::UnknownCard(origin.card()))?
-            .owner();
+        self.card(origin.card())
+            .ok_or(ZoneError::UnknownCard(origin.card()))?;
         // 場にいるかぎり働く効果は、プレイヤーには終わりが無いので受け付けない。
         let Some(span) = duration
             .span(now, user)
@@ -247,7 +249,8 @@ impl GameState {
         })
     }
 
-    /// 場のポケモン `pokemon`（いちばん上のカード）に、`origin` からの効果 `kind` を `duration` の間かける。
+    /// 場のポケモン `pokemon`（いちばん上のカード）に、`user` が使った `origin` からの効果 `kind` を `duration` の
+    /// 間かける。
     ///
     /// # Errors
     ///
@@ -260,12 +263,11 @@ impl GameState {
         kind: AppliedKind,
         duration: Duration,
         origin: Origin,
+        user: PlayerId,
     ) -> Result<(), ZoneError> {
         let now = self.turn().ok_or(ZoneError::NoTurn)?;
-        let user = self
-            .card(origin.card())
-            .ok_or(ZoneError::UnknownCard(origin.card()))?
-            .owner();
+        self.card(origin.card())
+            .ok_or(ZoneError::UnknownCard(origin.card()))?;
         let id = self
             .pokemon_id(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
@@ -276,9 +278,24 @@ impl GameState {
                 kind,
                 span,
                 origin,
+                user: Some(user),
             });
         }
         Ok(())
+    }
+
+    /// [`GameState::apply_effect`] と同じ。`origin` のカードの持ち主が使う。
+    #[cfg(test)]
+    pub(crate) fn apply_owners_effect(
+        &mut self,
+        pokemon: CardIdx,
+        kind: AppliedKind,
+        duration: Duration,
+        origin: Origin,
+    ) -> Result<(), ZoneError> {
+        let card = origin.card();
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        self.apply_effect(pokemon, kind, duration, origin, owner)
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）が、今の番の `phase` に受けて働いている効果。
@@ -288,12 +305,36 @@ impl GameState {
         pokemon: CardIdx,
         phase: Phase,
     ) -> impl Iterator<Item = (&AppliedKind, Origin)> + '_ {
+        self.active_effects(pokemon, phase)
+            .map(|effect| (&effect.kind, effect.origin))
+    }
+
+    fn active_effects(
+        &self,
+        pokemon: CardIdx,
+        phase: Phase,
+    ) -> impl Iterator<Item = &AppliedEffect> + '_ {
         let target = self.pokemon_id(pokemon);
         let turn = self.turn().map(TurnInfo::number_nonzero);
-        self.effects().0.iter().filter_map(move |effect| {
-            let in_effect = Some(effect.pokemon) == target
-                && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase));
-            in_effect.then_some((&effect.kind, effect.origin))
+        self.effects().0.iter().filter(move |effect| {
+            Some(effect.pokemon) == target
+                && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase))
+        })
+    }
+
+    /// `pokemon` が受けて働いているリスナーと、効果を使ったプレイヤー。並びは [`GameState::effects_on`]
+    /// と同じ。
+    pub(crate) fn listeners_on(
+        &self,
+        pokemon: CardIdx,
+        phase: Phase,
+    ) -> impl Iterator<Item = (&Trigger, Origin, PlayerId)> + '_ {
+        self.active_effects(pokemon, phase).filter_map(|effect| {
+            let AppliedKind::Listener(trigger) = &effect.kind else {
+                return None;
+            };
+            let owner = || Some(self.card(effect.origin.card())?.owner());
+            Some((trigger, effect.origin, effect.user.or_else(owner)?))
         })
     }
 

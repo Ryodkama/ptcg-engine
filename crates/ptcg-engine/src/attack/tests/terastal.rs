@@ -104,7 +104,7 @@ fn the_protection_is_not_an_ability() {
     let benched = game.bench(OPPONENT, 0).card();
     let source = game.active(YOU).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             benched,
             AppliedKind::Continuous(ContinuousEffect::NegateAbilities),
             Duration::WhileInPlay,

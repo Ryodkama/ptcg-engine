@@ -77,6 +77,10 @@ impl TriggerFrame {
             .ok_or(InternalError::UnexpectedChoice(Choice::Card(card)))?;
         let next = self.pending.remove(index);
         let effect = EffectFrame::new(state, next.effect, next.origin)?.with_pokemon(next.holder);
+        let effect = match next.user {
+            Some(user) => effect.used_by(user),
+            None => effect,
+        };
         Ok((effect, (!self.pending.is_empty()).then_some(self)))
     }
 

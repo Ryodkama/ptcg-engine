@@ -2,9 +2,11 @@
 //! と docs/design-effects.md 9 章。カードは架空のもの。
 
 use super::*;
+use crate::catalog::TriggerWhen;
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, StepResult};
+use crate::effect::Effect;
 use crate::ids::CardId;
 use crate::zones::{Location, Zone};
 
@@ -104,7 +106,7 @@ fn check_duration(duration: Duration, pattern: Pattern, last_turn: Option<u32>) 
         ..
     } = board();
     state
-        .apply_effect(
+        .apply_owners_effect(
             opponent,
             AppliedKind::Test(1),
             duration,
@@ -196,7 +198,7 @@ fn own_and_opponent_are_seen_from_the_user_of_the_effect() {
     end_turn(&mut state);
     for (n, duration) in [(1, Duration::OwnNextTurn), (2, Duration::OpponentsNextTurn)] {
         state
-            .apply_effect(
+            .apply_owners_effect(
                 active,
                 AppliedKind::Test(n),
                 duration,
@@ -220,7 +222,7 @@ fn affect_all(board: &mut Board) {
     for (n, pokemon) in [(1, board.active), (2, board.bench), (3, board.opponent)] {
         board
             .state
-            .apply_effect(pokemon, AppliedKind::Test(n), Duration::WhileInPlay, origin)
+            .apply_owners_effect(pokemon, AppliedKind::Test(n), Duration::WhileInPlay, origin)
             .unwrap();
     }
 }
@@ -382,7 +384,7 @@ fn applying_needs_a_turn_a_known_origin_and_a_pokemon_in_play() {
     } = board();
     let before = state.clone();
     let apply = |state: &mut GameState, pokemon, origin| {
-        state.apply_effect(pokemon, AppliedKind::Test(1), Duration::ThisTurn, origin)
+        state.apply_owners_effect(pokemon, AppliedKind::Test(1), Duration::ThisTurn, origin)
     };
     assert_eq!(
         apply(&mut state, stage1, Origin::Attack(active)),
@@ -411,6 +413,36 @@ fn effects_are_saved_and_restored() {
     let restored =
         GameState::restore(&mut serde_json::Deserializer::from_str(&json), sample()).unwrap();
     assert_eq!(restored, state);
+}
+
+/// 使った人を記録する前の保存データでは、出どころのカードの持ち主を使った人とする。
+#[test]
+fn effects_saved_without_a_user_belong_to_the_card_owner() {
+    let Board {
+        mut state, active, ..
+    } = board();
+    let trigger = Trigger {
+        when: TriggerWhen::Damaged,
+        effect: Effect::seq([]),
+    };
+    let listener = AppliedKind::Listener(trigger);
+    let origin = Origin::Ability(active);
+    state
+        .apply_owners_effect(active, listener, Duration::ThisTurn, origin)
+        .unwrap();
+    let user = |state: &GameState| {
+        let mut listeners = state.listeners_on(active, Phase::Turn);
+        listeners.next().map(|(_, _, user)| user)
+    };
+    assert_eq!(user(&state), Some(PlayerId::P0));
+    let mut value = serde_json::to_value(&state).unwrap();
+    value["effects"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("user")
+        .unwrap();
+    let restored = GameState::restore(value, sample()).unwrap();
+    assert_eq!(user(&restored), Some(PlayerId::P0));
 }
 
 /// 保存した値を書き換えて復元したときの、不変条件の違反。
@@ -495,7 +527,7 @@ fn a_next_turn_beyond_the_last_turn_never_comes() {
     ];
     for (n, duration) in durations {
         state
-            .apply_effect(other, AppliedKind::Test(n), duration, Origin::Attack(own))
+            .apply_owners_effect(other, AppliedKind::Test(n), duration, Origin::Attack(own))
             .unwrap();
     }
     assert_eq!(recorded(&state), 2);

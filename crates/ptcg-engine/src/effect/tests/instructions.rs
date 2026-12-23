@@ -161,7 +161,7 @@ fn switching_needs_no_retreat_cost_and_clears_effects_of_the_benched() {
     let mut game = scenario(you).build();
     let active = game.active(YOU).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             active,
             AppliedKind::Test(1),
             Duration::WhileInPlay,
@@ -444,7 +444,7 @@ fn returning_a_pokemon_to_the_deck_takes_its_cards_and_clears_effects() {
     let benched = game.bench(YOU, 0).card();
     let active = game.active(YOU).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             benched,
             AppliedKind::Test(1),
             Duration::WhileInPlay,
