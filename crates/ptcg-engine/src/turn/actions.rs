@@ -192,6 +192,9 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
                 TurnFrame::RetreatSwitch,
             ];
             state.push_frame(Frame::Turn(TurnFrame::Main));
+            // エネルギーをトラッシュして最大 HP が下がることがある。入れ替えまで行ってから確かめる
+            // （ガイドに記述なし）。
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
             state.push_frames(frames.into_iter().map(Frame::Turn));
             return Ok(());
         }

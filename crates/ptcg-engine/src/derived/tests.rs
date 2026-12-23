@@ -1217,6 +1217,39 @@ fn retreating_can_turn_on_the_ability_that_removes_the_cost() {
     assert_eq!(game.ids(YOU, Zone::Discard).len(), 2);
 }
 
+/// 「水エネルギーがついているなら、最大HPは「＋50」」のポケモンが、水エネルギーをトラッシュしてにげる。
+/// 残り HP がなくなれば、入れ替えたあとにきぜつする（上級ガイド p.12）。
+#[test]
+fn retreating_can_knock_out_by_losing_max_hp() {
+    let watery = own_any().with_energy(EnergyFilter::AtLeast {
+        energy_type: WATER,
+        count: 1,
+    });
+    let bonus = this(ContinuousEffect::MaxHp(50)).only_while(PassiveCondition::Holder(watery));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60).retreat(1).ability([bonus]),
+        )
+    });
+    let active = pokemon(ABILITY_A).energies([WATER_ENERGY]).counters(6);
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(active).bench(PLAIN).prizes([PLAIN; 2]))
+        .opponent(Side::new().active(PLAIN).prizes([PLAIN; 2]))
+        .build();
+    game.apply(Choice::Retreat);
+    let energy = game.active(YOU).energies()[0];
+    game.choose(energy);
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+    assert_eq!(game.active(YOU).card(), benched);
+    assert!(game.state().zones(YOU).bench().is_empty());
+}
+
 /// 「自分のベンチポケモン（「ルールを持つポケモン」をのぞく）全員は」「おたがいの場の「ルールを
 /// 持つポケモン」の」。
 #[test]

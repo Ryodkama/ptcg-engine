@@ -31,7 +31,7 @@ use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
 use crate::trigger::{TriggerEvent, Triggers};
-use crate::turn::TurnInfo;
+use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::{
     DeckEnd, FieldPokemon, Location, MAX_BENCH, Pile, PlayerZones, Removed, UncheckedPlayerZones,
     Zone,
@@ -1515,7 +1515,11 @@ impl GameState {
         let resolving_effect = self.has_frame(|frame| {
             matches!(
                 frame,
-                Frame::Effect(_) | Frame::Attack(_) | Frame::Trigger(_) | Frame::Checkup(_)
+                Frame::Effect(_)
+                    | Frame::Attack(_)
+                    | Frame::Trigger(_)
+                    | Frame::Checkup(_)
+                    | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
             )
         });
         if self.cards.len() > MAX_CARDS {
@@ -1524,7 +1528,7 @@ impl GameState {
             });
         }
         // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
-        // 効果とワザの途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
+        // 効果とワザ、にげる途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
         let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
             .then(|| compute_derived(self, self.phase()));
         // カードごとに、置かれている場所の数を数える。
