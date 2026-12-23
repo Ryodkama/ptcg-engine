@@ -14,7 +14,7 @@ use super::phrases::{
 use super::*;
 use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
 use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
-use crate::usage::{ABILITY_FRAMES, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
+use crate::usage::{ABILITY_FRAMES, ENDINGS, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
 
 /// 組み立てる特性の名前。
 const NAME: &str = "テスト";
@@ -1861,6 +1861,9 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(frames.iter().flat_map(|table| table.iter().map(|f| f.key)))
         .chain(usage::CONDITIONS.iter().map(|c| c.key))
         .chain(WHILES.iter().map(|w| w.key))
+        .chain(ENDINGS.iter().map(|f| f.key))
+        .chain(whole::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();
     assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");

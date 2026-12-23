@@ -598,7 +598,7 @@ mod tests {
             build: |_, _| Ok(AttackText::default()),
         }];
         let mut assembler = Assembler::new().unwrap();
-        assembler.wholes = Matcher::new(DRAW).unwrap();
+        assembler.whole_attacks = Matcher::new(DRAW).unwrap();
         let text = "自分の山札を2枚引く。";
         let error = try_generated(
             &[&[("ワザ", Some(30), text)], &[("ワザ", Some(30), PARALYZE)]],
@@ -629,7 +629,7 @@ mod tests {
             build: |_, _| Ok(ptcg_cards::parts::without_weakness()),
         }];
         let mut assembler = Assembler::new().unwrap();
-        assembler.wholes = Matcher::new(LOOK).unwrap();
+        assembler.whole_attacks = Matcher::new(LOOK).unwrap();
         let attack = |text| ("ワザ", Some(30), text);
         let cards: &[&[_]] = &[&[
             attack("知らない文を2回。"),

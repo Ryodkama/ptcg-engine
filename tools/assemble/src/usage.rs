@@ -3,6 +3,8 @@
 //! 特性の種類（起動、宣言して使う、出来事に合わせて働く、継続）と、トレーナーズの使う条件とコストを
 //! 効果文から決め、残りの文をワザと同じ句の型とつなぎの規則で読む。
 
+use std::collections::BTreeSet;
+
 use ptcg_cards::TemplateError;
 use ptcg_cards::parts::{
     TrainerText, activated_when, declared, normalize, passives, stadium_use, triggered,
@@ -15,7 +17,7 @@ use ptcg_engine::{
 };
 
 use crate::assemble::{State, Words, find, rule, unsupported, use_of};
-use crate::matcher::Matcher;
+use crate::matcher::{Matched, Matcher};
 use crate::phrase::passive::{
     KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, WHILES, While,
 };
@@ -23,7 +25,7 @@ use crate::phrase::{
     AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, usage,
 };
 use crate::sentence::{Unit, split};
-use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step};
+use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
 
 /// 組み立てた特性かトレーナーズの定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,11 +40,12 @@ pub struct UsageAssembly<T> {
 #[derive(Debug)]
 pub(crate) struct UsageTables {
     phrases: Matcher<Phrase>,
-    named: Matcher<Phrase>,
+    named: Named,
     against_attacker: Matcher<Phrase>,
     on_holder: Matcher<Phrase>,
     conditions: Matcher<Condition>,
     ability_frames: Matcher<Frame>,
+    endings: Matcher<Frame>,
     trainer_frames: Matcher<Frame>,
     stadium_costs: Matcher<Frame>,
     passives: Matcher<PassivePhrase>,
@@ -54,17 +57,52 @@ impl UsageTables {
     pub(crate) fn new() -> Result<Self, (&'static str, TemplateError)> {
         Ok(Self {
             phrases: Matcher::of_tables(&[PHRASES, usage::PHRASES])?,
-            named: Matcher::new(usage::NAMED)?,
+            named: Named::new()?,
             against_attacker: Matcher::new(usage::AGAINST_ATTACKER)?,
             on_holder: Matcher::new(usage::ON_HOLDER)?,
             conditions: Matcher::of_tables(&[CONDITIONS, usage::CONDITIONS])?,
             ability_frames: Matcher::new(ABILITY_FRAMES)?,
+            endings: Matcher::new(ENDINGS)?,
             trainer_frames: Matcher::new(TRAINER_FRAMES)?,
             stadium_costs: Matcher::new(STADIUM_COSTS)?,
             passives: Matcher::new(PASSIVES)?,
             tool_passives: Matcher::new(TOOL_PASSIVES)?,
             whiles: Matcher::new(WHILES)?,
         })
+    }
+}
+
+/// 「」の名前のカードを選ぶ句の型（[`usage::NAMED`]）。
+#[derive(Debug)]
+pub(crate) struct Named {
+    phrases: Matcher<Phrase>,
+    /// 「」に書かれる、カードの種類の言葉（「基本草エネルギー」など）。カードの名前としては読まない。
+    kinds: BTreeSet<String>,
+}
+
+impl Named {
+    fn new() -> Result<Self, (&'static str, TemplateError)> {
+        let quoted = |label: &str| Some(label.strip_prefix('「')?.strip_suffix('」')?.to_owned());
+        let kinds = slot::cards()
+            .into_iter()
+            .filter_map(|(label, _)| quoted(&label));
+        Ok(Self {
+            phrases: Matcher::new(usage::NAMED)?,
+            kinds: kinds.collect(),
+        })
+    }
+
+    pub(crate) fn find(
+        &self,
+        sentence: &str,
+        clause: &str,
+        card: CardContext<'_>,
+    ) -> Result<Option<Matched<Phrase>>, Rejection> {
+        let found = find(&self.phrases, sentence, clause, card)?;
+        Ok(found.filter(|matched| {
+            let name = matched.bound.params.card_name(0);
+            !name.is_ok_and(|name| self.kinds.contains(name))
+        }))
     }
 }
 
@@ -95,23 +133,30 @@ enum Part {
     Cost(UseCost),
     /// 先攻の最初の番にも使えるサポート。
     FirstTurn,
+    /// 同じ名前の特性は番に 1 回だけ（上級ガイド p.57〜58）。値は「」の名前で、この特性の名前。
+    OncePerTurnByName(String),
 }
 
 const YOU: PlayerSpec = PlayerSpec::You;
 
-/// 「この番、すでに別の「●●」を使っていたなら、この特性は使えない。」。「」はこの特性の名前
-/// （上級ガイド p.57〜58）。
-const BY_NAME: [(&str, &str, &str); 2] = [
-    (
-        "この番、すでに別の「{card_name}」を使っていたなら、この特性は使えない。",
-        "この番、すでに別の「",
-        "」を使っていたなら、この特性は使えない。",
-    ),
-    (
-        "この特性は別の「{card_name}」を使った番は使えない。",
-        "この特性は別の「",
-        "」を使った番は使えない。",
-    ),
+/// 特性の終わりの文。
+pub(crate) const ENDINGS: &[Frame] = &[
+    Frame {
+        key: "この番、すでに別の「{card_name}」を使っていたなら、この特性は使えない。",
+        build: |p| {
+            Ok(vec![Part::OncePerTurnByName(
+                p.params.card_name(0)?.to_owned(),
+            )])
+        },
+    },
+    Frame {
+        key: "この特性は別の「{card_name}」を使った番は使えない。",
+        build: |p| {
+            Ok(vec![Part::OncePerTurnByName(
+                p.params.card_name(0)?.to_owned(),
+            )])
+        },
+    },
 ];
 
 fn discard(p: &Bound, any: bool) -> Result<Part, BuildError> {
@@ -317,13 +362,15 @@ const TOOL_OCCASIONS: [Occasion; 3] = [
 ];
 
 /// 使う条件などを集めたもの。
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Usage {
     limit: Option<AbilityLimit>,
     declared: Option<DeclaredWhen>,
     conditions: Vec<Cond>,
     cost: Option<UseCost>,
     first_turn: bool,
+    /// 終わりの文の「」に書かれた、この特性の名前。
+    named: Option<String>,
 }
 
 impl Usage {
@@ -339,6 +386,7 @@ impl Usage {
                     }
                 }
                 Part::FirstTurn => self.first_turn = true,
+                Part::OncePerTurnByName(name) => self.named = Some(name),
             }
         }
         Ok(())
@@ -387,12 +435,68 @@ fn fixed(key: &'static str) -> Rule {
     })
 }
 
+impl<T> UsageAssembly<T> {
+    /// 効果文の全体の型で読んだ定義。
+    fn whole(step: Step, definition: T) -> Self {
+        Self {
+            steps: vec![step],
+            definition,
+        }
+    }
+
+    fn describe(&self) -> String {
+        let steps: Vec<String> = self.steps.iter().map(Step::describe).collect();
+        steps.join(" ")
+    }
+}
+
+/// 場にあるかぎり働く効果の、1 つの読み方。
+type PassiveReading = Result<(Vec<Step>, Vec<Passive>), Rejection>;
+
+/// 効果文 `text` の、すべての読み方のうち、読めたただ 1 つ。どれでも読めなければ、最初の読み方の理由。
+fn only_reading<T>(
+    text: &str,
+    readings: Vec<Result<UsageAssembly<T>, Rejection>>,
+) -> Result<UsageAssembly<T>, Rejection> {
+    let mut read = Vec::new();
+    let mut reason = None;
+    for reading in readings {
+        match reading {
+            Ok(assembly) => read.push(assembly),
+            Err(rejection) if rejection.is_double_definition() => return Err(rejection),
+            Err(rejection) => reason = reason.or(Some(rejection)),
+        }
+    }
+    if read.len() > 1 {
+        return Err(Rejection::ReadTwice {
+            text: text.to_owned(),
+            readings: read.iter().map(UsageAssembly::describe).collect(),
+        });
+    }
+    read.pop()
+        .ok_or_else(|| reason.unwrap_or_else(|| Rejection::NoPhrase(text.to_owned())))
+}
+
+/// 使う条件などを決める文 `sentence` に当てはまった、ただ 1 つの型。
+fn only_frame<T>(
+    sentence: &str,
+    mut frames: Vec<(T, Step)>,
+) -> Result<Option<(T, Step)>, Rejection> {
+    if frames.len() > 1 {
+        return Err(Rejection::ReadTwice {
+            text: sentence.to_owned(),
+            readings: frames.iter().map(|(_, step)| step.describe()).collect(),
+        });
+    }
+    Ok(frames.pop())
+}
+
 impl Assembler {
     /// 特性の効果文を組み立てる。`name` はその特性の名前。
     ///
     /// # Errors
     ///
-    /// 効果文のどこかが、句の型とつなぎの規則に完全には当てはまらないとき。
+    /// [`Assembler::attack`] と同じとき。
     pub fn ability(
         &self,
         text: &str,
@@ -400,32 +504,54 @@ impl Assembler {
         card: CardContext<'_>,
     ) -> Result<UsageAssembly<Ability>, Rejection> {
         let text = normalize(text);
-        let units = split(&text).ok_or(Rejection::Malformed)?;
+        whole::read(
+            &self.whole_abilities,
+            &text,
+            card,
+            UsageAssembly::whole,
+            || self.ability_by_sentence(&text, name, card),
+        )
+    }
+
+    fn ability_by_sentence(
+        &self,
+        text: &str,
+        name: &str,
+        card: CardContext<'_>,
+    ) -> Result<UsageAssembly<Ability>, Rejection> {
+        let units = split(text).ok_or(Rejection::Malformed)?;
         let Some((Unit::Sentence(first), rest)) = units.split_first() else {
             return Err(Rejection::Malformed);
         };
-        if let Some((usage, step)) = self.ability_frame(first, card)? {
-            return self.used_ability(usage, step, rest, name, card);
+        let mut readings = Vec::new();
+        match self.ability_frame(first, card) {
+            Ok(Some((usage, step))) => {
+                readings.push(self.used_ability(&usage, &step, rest, name, card));
+            }
+            Ok(None) => {}
+            Err(rejection) => readings.push(Err(rejection)),
         }
-        if let Some((occasion, tail)) = occasion(&ABILITY_OCCASIONS, first) {
-            let (steps, trigger) = self.trigger(occasion, tail, rest, &[], card)?;
-            return Ok(UsageAssembly {
+        for (occasion, tail) in occasions(&ABILITY_OCCASIONS, first) {
+            let read = self.trigger(occasion, tail, rest, &[], card);
+            readings.push(read.map(|(steps, trigger)| UsageAssembly {
                 steps,
                 definition: triggered(trigger),
-            });
+            }));
         }
-        let (steps, list) = self.passives(&[&self.usage.passives], first, rest, card)?;
-        Ok(UsageAssembly {
-            steps,
-            definition: passives(list),
-        })
+        for read in self.passives(&self.usage.passives, first, rest, card) {
+            readings.push(read.map(|(steps, list)| UsageAssembly {
+                steps,
+                definition: passives(list),
+            }));
+        }
+        only_reading(text, readings)
     }
 
     /// トレーナーズの効果文を組み立てる。
     ///
     /// # Errors
     ///
-    /// 効果文のどこかが、句の型とつなぎの規則に完全には当てはまらないとき。
+    /// [`Assembler::attack`] と同じとき。
     pub fn trainer(
         &self,
         text: &str,
@@ -433,51 +559,77 @@ impl Assembler {
         card: CardContext<'_>,
     ) -> Result<UsageAssembly<TrainerText>, Rejection> {
         let text = normalize(text);
-        let units = split(&text).ok_or(Rejection::Malformed)?;
+        whole::read(
+            &self.whole_trainers,
+            &text,
+            card,
+            UsageAssembly::whole,
+            || self.trainer_by_sentence(&text, kind, card),
+        )
+    }
+
+    fn trainer_by_sentence(
+        &self,
+        text: &str,
+        kind: TrainerKind,
+        card: CardContext<'_>,
+    ) -> Result<UsageAssembly<TrainerText>, Rejection> {
+        let units = split(text).ok_or(Rejection::Malformed)?;
         // 「このポケモン」は、特性かワザを持つポケモンだけを指す
         if text.contains("このポケモン") {
-            return Err(rule(&text, "トレーナーズに「このポケモン」がある"));
+            return Err(rule(text, "トレーナーズに「このポケモン」がある"));
         }
         let Some((Unit::Sentence(first), rest)) = units.split_first() else {
             return Err(Rejection::Malformed);
         };
+        let mut readings = Vec::new();
         match kind {
-            TrainerKind::Item | TrainerKind::Supporter => self.played(&units, kind, card),
-            TrainerKind::Stadium => match first.strip_prefix(STADIUM_USE) {
-                Some(tail) => self.used_stadium(tail, rest, card),
-                None => {
-                    let tables = &[&self.usage.passives];
-                    let (steps, list) = self.passives(tables, first, rest, card)?;
-                    if !list.iter().all(for_both_players) {
-                        return Err(rule(first, "スタジアムの「自分」「相手」は扱わない"));
-                    }
-                    Ok(UsageAssembly {
+            TrainerKind::Item | TrainerKind::Supporter => {
+                readings = self.played(&units, kind, card);
+            }
+            TrainerKind::Stadium => {
+                if let Some(tail) = first.strip_prefix(STADIUM_USE) {
+                    readings.extend(self.used_stadium(tail, rest, card));
+                }
+                for read in self.passives(&self.usage.passives, first, rest, card) {
+                    readings.push(read.and_then(|(steps, list)| {
+                        if !list.iter().all(for_both_players) {
+                            return Err(rule(first, "スタジアムの「自分」「相手」は扱わない"));
+                        }
+                        Ok(UsageAssembly {
+                            steps,
+                            definition: TrainerText::Passives(list),
+                        })
+                    }));
+                }
+            }
+            TrainerKind::Tool => {
+                for (occasion, tail) in occasions(&TOOL_OCCASIONS, first) {
+                    let on_holder = [&self.usage.on_holder];
+                    let read = self.trigger(occasion, tail, rest, &on_holder, card);
+                    readings.push(read.and_then(|(steps, trigger)| {
+                        // どうぐの効果では、エンジンは最初の選択でも 0 を選ばせる（#164）
+                        if !visible_choices(std::slice::from_ref(&trigger.effect)).is_empty() {
+                            return Err(rule(
+                                first,
+                                "「●●まで」で 1 つ以上を選ばせられない（#164）",
+                            ));
+                        }
+                        Ok(UsageAssembly {
+                            steps,
+                            definition: TrainerText::Triggers(vec![trigger]),
+                        })
+                    }));
+                }
+                for read in self.passives(&self.usage.tool_passives, first, rest, card) {
+                    readings.push(read.map(|(steps, list)| UsageAssembly {
                         steps,
                         definition: TrainerText::Passives(list),
-                    })
+                    }));
                 }
-            },
-            TrainerKind::Tool => {
-                if let Some((occasion, tail)) = occasion(&TOOL_OCCASIONS, first) {
-                    let on_holder = [&self.usage.on_holder];
-                    let (steps, trigger) = self.trigger(occasion, tail, rest, &on_holder, card)?;
-                    // どうぐの効果では、エンジンは最初の選択でも 0 を選ばせる（#164）
-                    if !visible_choices(std::slice::from_ref(&trigger.effect)).is_empty() {
-                        return Err(rule(first, "「●●まで」で 1 つ以上を選ばせられない（#164）"));
-                    }
-                    return Ok(UsageAssembly {
-                        steps,
-                        definition: TrainerText::Triggers(vec![trigger]),
-                    });
-                }
-                let tables = &[&self.usage.tool_passives];
-                let (steps, list) = self.passives(tables, first, rest, card)?;
-                Ok(UsageAssembly {
-                    steps,
-                    definition: TrainerText::Passives(list),
-                })
             }
         }
+        only_reading(text, readings)
     }
 
     /// 特性の始めの文が使える回数などを決めるなら、それと読み方。
@@ -486,14 +638,11 @@ impl Assembler {
         sentence: &str,
         card: CardContext<'_>,
     ) -> Result<Option<(Usage, Step)>, Rejection> {
-        let mut usage = Usage::default();
         let frames = &self.usage.ability_frames;
+        let mut found = Vec::new();
         if let Some(matched) = find(frames, sentence, sentence, card)? {
-            let parts = (matched.phrase.build)(&matched.bound)
-                .map_err(|error| unsupported(sentence, &error))?;
-            usage.add(sentence, parts)?;
-            let used = use_of(matched.phrase.key, &matched);
-            return Ok(Some((usage, framed(sentence, vec![Rule::Frame(used)]))));
+            let used = Rule::Frame(use_of(matched.phrase.key, &matched));
+            found.push((matched, None, vec![used]));
         }
         for (before, after) in CONDITIONED_FRAMES {
             let head = sentence
@@ -506,55 +655,79 @@ impl Assembler {
             let Some(matched) = find(frames, sentence, &whole, card)? else {
                 continue;
             };
-            let (cond, used) = self
-                .usage_words(&[])
-                .condition(sentence, head, card)?
-                .ok_or_else(|| Rejection::NoPhrase(format!("{head}なら、")))?;
+            match self.usage_words(&[]).condition(sentence, head, card)? {
+                Some((cond, used)) => {
+                    let rules = vec![fixed(matched.phrase.key), Rule::If(used)];
+                    found.push((matched, Some(cond), rules));
+                }
+                None if found.is_empty() => {
+                    return Err(Rejection::NoPhrase(format!("{head}なら、")));
+                }
+                None => {}
+            }
+        }
+        let frames = found.into_iter().map(|(matched, cond, rules)| {
             let parts = (matched.phrase.build)(&matched.bound)
                 .map_err(|error| unsupported(sentence, &error))?;
+            let mut usage = Usage::default();
             usage.add(sentence, parts)?;
-            usage.conditions.push(cond);
-            let rules = vec![fixed(matched.phrase.key), Rule::If(used)];
-            return Ok(Some((usage, framed(sentence, rules))));
-        }
-        Ok(None)
+            usage.conditions.extend(cond);
+            Ok((usage, framed(sentence, rules)))
+        });
+        only_frame(sentence, frames.collect::<Result<_, _>>()?)
     }
 
     /// 起動の特性と、宣言して使う特性。
     fn used_ability(
         &self,
-        mut usage: Usage,
-        frame: Step,
+        usage: &Usage,
+        frame: &Step,
         rest: &[Unit<'_>],
         name: &str,
         card: CardContext<'_>,
     ) -> Result<UsageAssembly<Ability>, Rejection> {
-        let mut body = rest;
-        let mut last = None;
-        if let Some((Unit::Sentence(sentence), before)) = rest.split_last()
-            && let Some((key, named)) = by_name(sentence)
+        let mut readings = Vec::new();
+        if let Some((Unit::Sentence(sentence), body)) = rest.split_last()
+            && let Some(matched) = find(&self.usage.endings, sentence, sentence, card)?
         {
-            if named != normalize(name) {
-                return Err(rule(sentence, "「」がこの特性の名前ではない"));
+            let mut usage = usage.clone();
+            let parts = (matched.phrase.build)(&matched.bound)
+                .map_err(|error| unsupported(sentence, &error))?;
+            usage.add(sentence, parts)?;
+            if let Some(named) = usage.named.take() {
+                if named != normalize(name) {
+                    return Err(rule(sentence, "「」がこの特性の名前ではない"));
+                }
+                if usage.limit != Some(AbilityLimit::OncePerTurn) {
+                    return Err(rule(sentence, "番に 1 回使う特性ではない"));
+                }
+                // 1 匹ごとの「1回」もそれに含まれる。
+                usage.limit = Some(AbilityLimit::OncePerTurnByName);
             }
-            if usage.limit != Some(AbilityLimit::OncePerTurn) {
-                return Err(rule(sentence, "番に 1 回使う特性ではない"));
-            }
-            // 同じ名前の特性は番に 1 回だけなので、1 匹ごとの「1回」もそれに含まれる。
-            usage.limit = Some(AbilityLimit::OncePerTurnByName);
-            body = before;
-            last = Some(framed(
-                sentence,
-                vec![Rule::Frame(PhraseUse {
-                    scope: Scope::Clause,
-                    key,
-                    values: vec![named.to_owned()],
-                    card_names: vec![named.to_owned()],
-                })],
-            ));
+            let used = Rule::Frame(use_of(matched.phrase.key, &matched));
+            let last = framed(sentence, vec![used]);
+            readings.push(self.ability_effect(usage, frame, body, Some(last), card));
         }
+        readings.push(self.ability_effect(usage.clone(), frame, rest, None, card));
+        // 読み方が分かれるのは終わりの文
+        let ending = match rest.last() {
+            Some(Unit::Sentence(sentence)) => sentence,
+            Some(Unit::Note(_)) | None => frame.text.as_str(),
+        };
+        only_reading(ending, readings)
+    }
+
+    /// `usage` で使い、`body` の効果を行う特性。`last` は終わりの文。
+    fn ability_effect(
+        &self,
+        mut usage: Usage,
+        frame: &Step,
+        body: &[Unit<'_>],
+        last: Option<Step>,
+        card: CardContext<'_>,
+    ) -> Result<UsageAssembly<Ability>, Rejection> {
         let (mut steps, effect) = self.effect(body, &[], card)?;
-        steps.insert(0, frame);
+        steps.insert(0, frame.clone());
         steps.extend(last);
         let definition = match (usage.limit, usage.declared) {
             (Some(limit), None) => activated_when(limit, usage.into_use(effect)),
@@ -572,31 +745,57 @@ impl Assembler {
         Ok(UsageAssembly { steps, definition })
     }
 
-    /// グッズとサポート。
+    /// グッズとサポート。始めの文を、条件やコストとして読む数を変えた読み方。多く読むものから並べる。
     fn played(
         &self,
         units: &[Unit<'_>],
         kind: TrainerKind,
         card: CardContext<'_>,
-    ) -> Result<UsageAssembly<TrainerText>, Rejection> {
+    ) -> Vec<Result<UsageAssembly<TrainerText>, Rejection>> {
         let mut usage = Usage::default();
         let mut frames = Vec::new();
+        let mut readings = Vec::new();
         let mut body = units;
-        while let Some((Unit::Sentence(sentence), rest)) = body.split_first() {
-            let Some((parts, applied)) = self.trainer_frame(sentence, card)? else {
+        loop {
+            readings.push(self.play(usage.clone(), &frames, body, kind, card));
+            let Some((Unit::Sentence(sentence), rest)) = body.split_first() else {
                 break;
             };
-            usage.add(sentence, parts)?;
-            frames.push(framed(sentence, vec![applied]));
-            body = rest;
+            let added = self.trainer_frame(sentence, card).and_then(|frame| {
+                let Some((parts, step)) = frame else {
+                    return Ok(false);
+                };
+                usage.add(sentence, parts)?;
+                frames.push(step);
+                Ok(true)
+            });
+            match added {
+                Ok(true) => body = rest,
+                Ok(false) => break,
+                Err(rejection) => {
+                    readings.push(Err(rejection));
+                    break;
+                }
+            }
         }
+        readings.reverse();
+        readings
+    }
+
+    fn play(
+        &self,
+        usage: Usage,
+        frames: &[Step],
+        body: &[Unit<'_>],
+        kind: TrainerKind,
+        card: CardContext<'_>,
+    ) -> Result<UsageAssembly<TrainerText>, Rejection> {
         if usage.first_turn && kind != TrainerKind::Supporter {
             return Err(rule("", "先攻の最初の番に使えないのはサポートだけ"));
         }
         let (steps, effect) = self.effect(body, &[], card)?;
-        frames.extend(steps);
         Ok(UsageAssembly {
-            steps: frames,
+            steps: frames.iter().cloned().chain(steps).collect(),
             definition: usage.into_use(effect).into(),
         })
     }
@@ -606,51 +805,69 @@ impl Assembler {
         &self,
         sentence: &str,
         card: CardContext<'_>,
-    ) -> Result<Option<(Vec<Part>, Rule)>, Rejection> {
+    ) -> Result<Option<(Vec<Part>, Step)>, Rejection> {
+        let mut found = Vec::new();
         if let Some(matched) = find(&self.usage.trainer_frames, sentence, sentence, card)? {
             let parts = (matched.phrase.build)(&matched.bound)
                 .map_err(|error| unsupported(sentence, &error))?;
-            let used = use_of(matched.phrase.key, &matched);
-            return Ok(Some((parts, Rule::Frame(used))));
+            let used = Rule::Frame(use_of(matched.phrase.key, &matched));
+            found.push((parts, framed(sentence, vec![used])));
         }
         let (before, after) = ONLY_WHEN;
         let head = sentence
             .strip_prefix(before)
             .and_then(|tail| tail.strip_suffix(after));
-        let Some(head) = head else {
-            return Ok(None);
-        };
-        // 「3枚以下のとき」「どくのとき」と「多いとき」「いるとき」
-        let head = head.strip_suffix('の').unwrap_or(head);
-        let (cond, used) = self
-            .usage_words(&[])
-            .condition(sentence, head, card)?
-            .ok_or_else(|| Rejection::NoPhrase(sentence.to_owned()))?;
-        Ok(Some((vec![Part::When(cond)], Rule::If(used))))
+        if let Some(head) = head {
+            // 「3枚以下のとき」「どくのとき」と「多いとき」「いるとき」
+            for head in [Some(head), head.strip_suffix('の')].into_iter().flatten() {
+                let read = self.usage_words(&[]).condition(sentence, head, card)?;
+                if let Some((cond, used)) = read {
+                    let step = framed(sentence, vec![Rule::If(used)]);
+                    found.push((vec![Part::When(cond)], step));
+                }
+            }
+            if found.is_empty() {
+                return Err(Rejection::NoPhrase(sentence.to_owned()));
+            }
+        }
+        only_frame(sentence, found)
     }
 
     /// スタジアムの「おたがいのプレイヤーは、自分の番ごとに1回、〜してよい」。`tail` は「1回、」の
-    /// あと。
+    /// あと。始めをコストとして読む読み方と、読まない読み方を返す。
     fn used_stadium(
         &self,
         tail: &str,
         rest: &[Unit<'_>],
         card: CardContext<'_>,
-    ) -> Result<UsageAssembly<TrainerText>, Rejection> {
-        let mut usage = Usage::default();
-        let mut steps = vec![framed(STADIUM_USE, vec![fixed(STADIUM_USE)])];
-        let mut clause = tail;
-        if let Some((head, after)) = tail.split_once("なら、") {
-            let cost = format!("{head}なら、");
-            let matched = find(&self.usage.stadium_costs, tail, &cost, card)?
-                .ok_or_else(|| Rejection::NoPhrase(cost.clone()))?;
-            let parts = (matched.phrase.build)(&matched.bound)
-                .map_err(|error| unsupported(tail, &error))?;
-            usage.add(tail, parts)?;
-            let used = use_of(matched.phrase.key, &matched);
-            steps.push(framed(&cost, vec![Rule::Frame(used)]));
-            clause = after;
+    ) -> Vec<Result<UsageAssembly<TrainerText>, Rejection>> {
+        let mut readings = Vec::new();
+        for (at, word) in tail.match_indices("なら、") {
+            let (cost, clause) = tail.split_at(at.saturating_add(word.len()));
+            let read = find(&self.usage.stadium_costs, tail, cost, card).and_then(|matched| {
+                let matched = matched.ok_or_else(|| Rejection::NoPhrase(cost.to_owned()))?;
+                let parts = (matched.phrase.build)(&matched.bound)
+                    .map_err(|error| unsupported(tail, &error))?;
+                let mut usage = Usage::default();
+                usage.add(tail, parts)?;
+                let used = Rule::Frame(use_of(matched.phrase.key, &matched));
+                self.stadium_effect(usage, Some(framed(cost, vec![used])), clause, rest, card)
+            });
+            readings.push(read);
         }
+        readings.push(self.stadium_effect(Usage::default(), None, tail, rest, card));
+        readings
+    }
+
+    /// `usage` で使うスタジアムの効果。`clause` は「〜してよい。」の文。
+    fn stadium_effect(
+        &self,
+        usage: Usage,
+        cost: Option<Step>,
+        clause: &str,
+        rest: &[Unit<'_>],
+        card: CardContext<'_>,
+    ) -> Result<UsageAssembly<TrainerText>, Rejection> {
         let done = MAY_DO.iter().find_map(|(may, does)| {
             let head = clause.strip_suffix(may)?;
             Some(format!("{head}{does}"))
@@ -663,6 +880,8 @@ impl Assembler {
             clause.clone_into(&mut step.text);
             step.rules.insert(0, Rule::MayDo);
         }
+        let mut steps = vec![framed(STADIUM_USE, vec![fixed(STADIUM_USE)])];
+        steps.extend(cost);
         steps.extend(read);
         Ok(UsageAssembly {
             steps,
@@ -702,37 +921,55 @@ impl Assembler {
         Ok((steps, Trigger { when, effect }))
     }
 
-    /// 場にあるかぎり働く効果。1 つの文と、その注記だけを読む。
+    /// 場にあるかぎり働く効果。1 つの文と、その注記だけを読む。文の始めを、働く場所か条件として読む
+    /// 読み方と、読まない読み方を返す。
     fn passives(
         &self,
-        tables: &[&Matcher<PassivePhrase>],
+        table: &Matcher<PassivePhrase>,
         first: &str,
         rest: &[Unit<'_>],
         card: CardContext<'_>,
-    ) -> Result<(Vec<Step>, Vec<Passive>), Rejection> {
-        let mut rules = Vec::new();
-        let mut condition = PassiveCondition::Always;
-        let mut clause = first;
-        let place = PLACES
-            .iter()
-            .find_map(|&(text, build)| Some((text, build, first.strip_prefix(text)?)));
-        if let Some((text, build, tail)) = place {
-            rules.push(fixed(text));
-            condition = build();
-            clause = tail;
-        } else if let Some((head, tail)) = first.split_once("なら、") {
-            let matched = find(&self.usage.whiles, first, head, card)?
-                .ok_or_else(|| Rejection::NoPhrase(format!("{head}なら、")))?;
-            condition = (matched.phrase.build)(&matched.bound)
-                .map_err(|error| unsupported(first, &error))?;
-            rules.push(Rule::If(use_of(matched.phrase.key, &matched)));
-            clause = tail;
+    ) -> Vec<PassiveReading> {
+        let mut readings = Vec::new();
+        for (text, build) in PLACES {
+            if let Some(clause) = first.strip_prefix(text) {
+                let place = Some((fixed(text), build()));
+                readings.push(self.passive(table, first, place, clause, rest, card));
+            }
         }
-        let mut found = None;
-        for table in tables {
-            found = found.or(find(table, first, clause, card)?);
+        for (at, word) in first.match_indices("なら、") {
+            let (head, tail) = first.split_at(at);
+            let clause = tail.strip_prefix(word).unwrap_or(tail);
+            let read = find(&self.usage.whiles, first, head, card).and_then(|matched| {
+                let matched =
+                    matched.ok_or_else(|| Rejection::NoPhrase(format!("{head}{word}")))?;
+                let condition = (matched.phrase.build)(&matched.bound)
+                    .map_err(|error| unsupported(first, &error))?;
+                let used = Rule::If(use_of(matched.phrase.key, &matched));
+                self.passive(table, first, Some((used, condition)), clause, rest, card)
+            });
+            readings.push(read);
         }
-        let matched = found.ok_or_else(|| Rejection::NoPhrase(clause.to_owned()))?;
+        readings.push(self.passive(table, first, None, first, rest, card));
+        readings
+    }
+
+    /// 働く条件が `place` の、`clause` の効果。
+    fn passive(
+        &self,
+        table: &Matcher<PassivePhrase>,
+        first: &str,
+        place: Option<(Rule, PassiveCondition)>,
+        clause: &str,
+        rest: &[Unit<'_>],
+        card: CardContext<'_>,
+    ) -> PassiveReading {
+        let (rules, condition) = match place {
+            Some((rule, condition)) => (vec![rule], condition),
+            None => (Vec::new(), PassiveCondition::Always),
+        };
+        let matched = find(table, first, clause, card)?
+            .ok_or_else(|| Rejection::NoPhrase(clause.to_owned()))?;
         let mut passives =
             (matched.phrase.build)(&matched.bound).map_err(|error| unsupported(first, &error))?;
         if condition != PassiveCondition::Always {
@@ -783,7 +1020,7 @@ impl Assembler {
     fn usage_words<'a>(&'a self, phrases: &'a [&'a Matcher<Phrase>]) -> Words<'a> {
         Words {
             phrases,
-            fallback: Some(&self.usage.named),
+            named: Some(&self.usage.named),
             conditions: &self.usage.conditions,
             leads: self.leads(),
             after_then: &[AFTER_THEN, usage::AFTER_THEN],
@@ -793,18 +1030,13 @@ impl Assembler {
 }
 
 /// `sentence` の始めの出来事と、残り。
-fn occasion<'a>(occasions: &'a [Occasion], sentence: &'a str) -> Option<(&'a Occasion, &'a str)> {
+fn occasions<'a>(
+    occasions: &'a [Occasion],
+    sentence: &'a str,
+) -> impl Iterator<Item = (&'a Occasion, &'a str)> {
     occasions
         .iter()
-        .find_map(|occasion| Some((occasion, sentence.strip_prefix(occasion.text)?)))
-}
-
-/// 「別の「●●」を使った番は使えない」の型の鍵と、「」の名前。
-fn by_name(sentence: &str) -> Option<(&'static str, &str)> {
-    BY_NAME.into_iter().find_map(|(key, before, after)| {
-        let name = sentence.strip_prefix(before)?.strip_suffix(after)?;
-        Some((key, name))
-    })
+        .filter_map(|occasion| Some((occasion, sentence.strip_prefix(occasion.text)?)))
 }
 
 /// 「おたがいの」ポケモンが受けるか。
@@ -937,5 +1169,225 @@ fn is_visible(from: CardSource) -> bool {
         CardSource::Zone { zone, .. } => zone == CardZone::Discard,
         CardSource::Looked(_) | CardSource::Chosen(_) => false,
         CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => true,
+    }
+}
+
+/// 同じ効果文を 2 通りに読める型を足すと、どちらかを黙って選ばずにエラーにすること。
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::phrase::{Follow, Piece};
+    use crate::whole::Whole;
+
+    const FLAMIGO: ptcg_engine::CardId = ptcg_engine::CardId(70);
+
+    const CONTEXT: CardContext<'static> = CardContext {
+        card_of: &|name| (name == "カラミンゴ").then_some(FLAMIGO),
+        attacks: &[],
+    };
+
+    const fn phrase(key: &'static str, follow: Follow) -> Phrase {
+        Phrase {
+            key,
+            build: |_, _| Ok(Piece::Effect(Effect::FailAttack)),
+            follow,
+        }
+    }
+
+    const fn passive(key: &'static str) -> PassivePhrase {
+        PassivePhrase {
+            key,
+            build: |_| {
+                let everyone = Recipients::Players(Whose::Both);
+                Ok(vec![Passive::new(everyone, ContinuousEffect::NoWeakness)])
+            },
+        }
+    }
+
+    /// 1 つの表に型を足した [`Assembler`]。
+    fn with(add: impl FnOnce(&mut UsageTables)) -> Assembler {
+        let mut assembler = Assembler::new().unwrap();
+        add(&mut assembler.usage);
+        assembler
+    }
+
+    fn with_phrases(more: &'static [Phrase]) -> Assembler {
+        with(|tables| {
+            tables.phrases = Matcher::of_tables(&[PHRASES, usage::PHRASES, more]).unwrap();
+        })
+    }
+
+    /// `kind` のトレーナーズか、`None` なら特性の `text` を読んだ理由。読めれば `None`。
+    fn read(assembler: &Assembler, kind: Option<TrainerKind>, text: &str) -> Option<Rejection> {
+        match kind {
+            None => assembler.ability(text, "テスト", CONTEXT).err(),
+            Some(kind) => assembler.trainer(text, kind, CONTEXT).err(),
+        }
+    }
+
+    /// `text` は足す前には読め、足したあとは定義が 2 つになる。
+    fn assert_defined_twice(assembler: &Assembler, kind: Option<TrainerKind>, text: &str) {
+        assert_eq!(read(&Assembler::new().unwrap(), kind, text), None, "{text}");
+        let error = read(assembler, kind, text).unwrap_or_else(|| panic!("読めた：{text}"));
+        assert!(error.is_double_definition(), "{text}: {error:?}");
+        // 重なっている文を示す
+        let (Rejection::Ambiguous { text: shown, .. }
+        | Rejection::ReadTwice { text: shown, .. }
+        | Rejection::DefinedTwice { text: shown, .. }) = &error
+        else {
+            panic!("{error:?}");
+        };
+        assert!(text.contains(shown.as_str()), "{error}");
+    }
+
+    #[test]
+    fn a_phrase_that_an_ability_frame_can_also_read_is_an_error() {
+        const FRAME: &[Frame] = &[Frame {
+            key: "このポケモンに{type}エネルギーがついているなら、自分の番に1回使える。",
+            build: |_| Ok(vec![Part::Limit(AbilityLimit::OncePerTurn)]),
+        }];
+        let frames = with(|tables| {
+            tables.ability_frames = Matcher::of_tables(&[ABILITY_FRAMES, FRAME]).unwrap();
+        });
+        assert_defined_twice(
+            &frames,
+            None,
+            "このポケモンに炎エネルギーがついているなら、自分の番に1回使える。自分の山札を1枚引く。",
+        );
+
+        const ENDING: &[Phrase] = &[phrase(
+            "この特性は別の「{card_name}」を使った番は使えない。",
+            Follow::Nothing,
+        )];
+        assert_defined_twice(
+            &with_phrases(ENDING),
+            None,
+            "自分の番に1回使える。自分の山札を1枚引く。この特性は別の「テスト」を使った番は使えない。",
+        );
+    }
+
+    #[test]
+    fn a_passive_that_the_start_of_a_text_can_also_read_is_an_error() {
+        const MORE: &[PassivePhrase] = &[
+            passive(
+                "このポケモンがいるかぎり、ポケモンチェックのたび、相手のバトルポケモンにダメカンを{n}個のせる。",
+            ),
+            passive("このポケモンがバトル場にいるかぎり、相手は手札からグッズを出して使えない。"),
+            passive(
+                "このポケモンに{type}エネルギーがついているなら、このポケモンの最大HPは「＋{n}」される。",
+            ),
+            passive("おたがいのプレイヤーは、自分の番ごとに1回、自分の山札を{n}枚引いてよい。"),
+        ];
+        let assembler = with(|tables| {
+            tables.passives = Matcher::of_tables(&[PASSIVES, MORE]).unwrap();
+        });
+        for (kind, text) in [
+            (
+                None,
+                "このポケモンがいるかぎり、ポケモンチェックのたび、相手のバトルポケモンにダメカンを1個のせる。",
+            ),
+            (
+                None,
+                "このポケモンがバトル場にいるかぎり、相手は手札からグッズを出して使えない。",
+            ),
+            (
+                None,
+                "このポケモンに炎エネルギーがついているなら、このポケモンの最大HPは「＋50」される。",
+            ),
+            (
+                Some(TrainerKind::Stadium),
+                "おたがいのプレイヤーは、自分の番ごとに1回、自分の山札を1枚引いてよい。",
+            ),
+        ] {
+            assert_defined_twice(&assembler, kind, text);
+        }
+
+        const TOOL: &[PassivePhrase] = &[passive(
+            "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、自分の山札を{n}枚引く。",
+        )];
+        let assembler = with(|tables| {
+            tables.tool_passives = Matcher::of_tables(&[TOOL_PASSIVES, TOOL]).unwrap();
+        });
+        assert_defined_twice(
+            &assembler,
+            Some(TrainerKind::Tool),
+            "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、自分の山札を1枚引く。",
+        );
+    }
+
+    #[test]
+    fn a_phrase_that_a_trainer_frame_can_also_read_is_an_error() {
+        const MORE: &[Phrase] = &[
+            phrase(
+                "このカードは、自分の手札を{n}枚トラッシュしなければ使えない。",
+                Follow::Nothing,
+            ),
+            phrase(
+                "自分の手札を{n}枚トラッシュするなら、自分の山札を{n}枚引く。",
+                Follow::Nothing,
+            ),
+        ];
+        let phrases = with_phrases(MORE);
+        assert_defined_twice(
+            &phrases,
+            Some(TrainerKind::Item),
+            "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分の山札を1枚引く。",
+        );
+        assert_defined_twice(
+            &phrases,
+            Some(TrainerKind::Stadium),
+            "おたがいのプレイヤーは、自分の番ごとに1回、自分の手札を1枚トラッシュするなら、自分の山札を1枚引いてよい。",
+        );
+
+        const FRAME: &[Frame] = &[Frame {
+            key: "このカードは、相手のサイドの残り枚数が{n}枚以下のときにしか使えない。",
+            build: |_| Ok(vec![Part::FirstTurn]),
+        }];
+        let frames = with(|tables| {
+            tables.trainer_frames = Matcher::of_tables(&[TRAINER_FRAMES, FRAME]).unwrap();
+        });
+        assert_defined_twice(
+            &frames,
+            Some(TrainerKind::Supporter),
+            "このカードは、相手のサイドの残り枚数が2枚以下のときにしか使えない。自分の山札を1枚引く。",
+        );
+    }
+
+    /// 名前のカードを選ぶ型とほかの句の型も、優先順位を付けずに比べる。種類の言葉は名前と読まない。
+    #[test]
+    fn a_named_card_is_read_by_one_phrase_only() {
+        const MORE: &[Phrase] = &[phrase(
+            "自分の山札から「カラミンゴ」を{n}枚選び、相手に見せて、手札に加える。",
+            Follow::Shuffle,
+        )];
+        let named = "自分の番に1回使える。自分の山札から「カラミンゴ」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+        assert_defined_twice(&with_phrases(MORE), None, named);
+        let kind = named.replace("カラミンゴ", "基本草エネルギー");
+        let assembly = Assembler::new()
+            .unwrap()
+            .ability(&kind, "テスト", CONTEXT)
+            .unwrap();
+        let phrase = assembly.steps[1].phrase.as_ref().unwrap();
+        assert_eq!(phrase.values, ["1", "「基本草エネルギー」"]);
+    }
+
+    #[test]
+    fn a_whole_text_that_sentences_can_also_read_is_an_error() {
+        const ABILITY: &[Whole<Ability>] = &[Whole {
+            key: "このポケモンは特殊状態にならない。",
+            build: |_, _| Ok(Ability::default()),
+        }];
+        const TRAINER: &[Whole<TrainerText>] = &[Whole {
+            key: "自分の山札を{n}枚引く。",
+            build: |_, _| Ok(TrainerText::Passives(Vec::new())),
+        }];
+        let assembler = Assembler {
+            whole_abilities: Matcher::new(ABILITY).unwrap(),
+            whole_trainers: Matcher::new(TRAINER).unwrap(),
+            ..with(|_| {})
+        };
+        assert_defined_twice(&assembler, None, "このポケモンは特殊状態にならない。");
+        let supporter = Some(TrainerKind::Supporter);
+        assert_defined_twice(&assembler, supporter, "自分の山札を2枚引く。");
     }
 }

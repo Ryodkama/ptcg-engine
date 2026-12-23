@@ -7,15 +7,18 @@
 
 use std::fmt;
 
-use ptcg_cards::parts::{AttackText, before_damage, effects, times_damage};
-use ptcg_engine::{CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec};
+use ptcg_cards::parts::{AttackText, TrainerText, before_damage, effects, times_damage};
+use ptcg_engine::{
+    Ability, CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec,
+};
 
 use crate::assemble::{find, unsupported, use_of};
 use crate::matcher::Matcher;
 use crate::phrase::{Bound, BuildError, Keyed, Vars};
 use crate::{CardContext, PhraseUse, Rejection, Scope, Step};
 
-/// 効果文の全体の型。`T` は、ワザなら [`AttackText`]。
+/// 効果文の全体の型。`T` は、ワザなら [`AttackText`]、特性なら [`Ability`]、トレーナーズなら
+/// [`TrainerText`]。
 pub(crate) struct Whole<T> {
     /// 型。変数は句の型と同じ。
     pub(crate) key: &'static str,
@@ -65,6 +68,12 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
 ];
+
+/// 特性の効果文の全体の型。
+pub(crate) const ABILITIES: &[Whole<Ability>] = &[];
+
+/// トレーナーズの効果文の全体の型。
+pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[];
 
 /// 正規化した効果文 `text` を、全体の型の表 `table` か、文ごとの組み立て `by_sentence` で読む。
 /// `make` は、全体の型の読み方と定義から結果を作る。
@@ -135,7 +144,7 @@ mod tests {
 
     fn read(text: &str) -> Result<crate::Assembly, Rejection> {
         let mut assembler = Assembler::new().unwrap();
-        assembler.wholes = Matcher::new(TABLE).unwrap();
+        assembler.whole_attacks = Matcher::new(TABLE).unwrap();
         let context = CardContext {
             card_of: &|_| None,
             attacks: &[],
