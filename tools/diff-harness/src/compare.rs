@@ -81,8 +81,13 @@ pub(crate) fn is_decision(event: &Event) -> bool {
         | Event::DiscardEnergy(..)
         | Event::Switch(..)
         | Event::Promote(..)
-        | Event::Prizes(..) => true,
-        Event::Game(_) | Event::Deck(..) | Event::Shuffle(..) | Event::End => false,
+        | Event::Prizes(..)
+        | Event::Pick(..)
+        | Event::YesNo(..)
+        | Event::Order(..) => true,
+        Event::Game(_) | Event::Deck(..) | Event::Shuffle(..) | Event::Coin(_) | Event::End => {
+            false
+        }
     }
 }
 

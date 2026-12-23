@@ -33,6 +33,14 @@ const SAMPLE_JSON: &str = r#"{"v": 6, "cards": [
    "weakness": null, "resistance": null, "retreat": 1,
    "attacks": [{"name": "れんぞくパンチ", "cost": ["psychic"], "damage": {"base": 20, "mark": "times"}}],
    "evolves_from": null, "prizes": 1},
+  {"kind": "trainer", "id": 201, "name": "ハイパーボール", "expansion": "SV1S", "regulations": [], "trainer": "item", "ace_spec": false,
+   "text": "このカードは、自分の手札を2枚トラッシュしなければ使えない。\n自分の山札からポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。"},
+  {"kind": "trainer", "id": 202, "name": "ジャッジマン", "expansion": "SV1S", "regulations": [], "trainer": "supporter", "ace_spec": false,
+   "text": "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、それぞれ山札を4枚引く。"},
+  {"kind": "trainer", "id": 203, "name": "クラッシュハンマー", "expansion": "SV1S", "regulations": [], "trainer": "item", "ace_spec": false,
+   "text": "コインを1回投げオモテなら、相手の場のポケモンについているエネルギーを1個選び、トラッシュする。"},
+  {"kind": "trainer", "id": 204, "name": "ポケモンいれかえ", "expansion": "SV1S", "regulations": [], "trainer": "item", "ace_spec": false,
+   "text": "自分のバトルポケモンをベンチポケモンと入れ替える。"},
   {"kind": "basic_energy", "id": 101, "name": "基本炎エネルギー", "expansion": "SV1S", "regulations": [], "type": "fire"},
   {"kind": "basic_energy", "id": 102, "name": "基本水エネルギー", "expansion": "SV1S", "regulations": [], "type": "water"}
 ]}"#;
@@ -40,6 +48,25 @@ const SAMPLE_JSON: &str = r#"{"v": 6, "cards": [
 /// 架空のカードのデータベース。
 pub(crate) fn sample_db() -> CardDb {
     CardDb::from_json(SAMPLE_JSON).unwrap()
+}
+
+/// 架空のカードのうち、効果を書いたトレーナーズを入れたデッキ。
+pub(crate) fn trainer_deck() -> Vec<CardId> {
+    [
+        (1, 4),
+        (3, 3),
+        (5, 4),
+        (7, 4),
+        (201, 4),
+        (202, 4),
+        (203, 4),
+        (204, 4),
+        (101, 15),
+        (102, 14),
+    ]
+    .into_iter()
+    .flat_map(|(id, count)| std::iter::repeat_n(CardId(id), count))
+    .collect()
 }
 
 /// `db` のすべてのカード ID。
