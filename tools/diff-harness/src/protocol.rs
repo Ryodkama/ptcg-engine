@@ -109,6 +109,12 @@ pub(crate) enum Event {
     Option(PlayerId, u8),
     /// 次に投げるコインの結果。判断ではなく、C++ 版はコインを投げるたびに順に使う。
     Coin(CoinFace),
+    /// 手札から、選ばせずに山札かトラッシュへ動いたカード。判断ではなく、C++ 版が乱数で選ぶ
+    /// （「オモテを見ないで選び」）ときに、同じカードにするのに使う。
+    LeftHand(PlayerId, Vec<CardId>),
+    /// 山札にもどして切らなかったときの、もどした直後の並び。下から上の順。判断ではなく、C++ 版が
+    /// 乱数で並べて山札の下にもどすときに、同じ並びにするのに使う。
+    PutBack(PlayerId, Vec<CardId>),
     /// 対戦の終わり。
     End,
 }
@@ -145,6 +151,8 @@ impl fmt::Display for Event {
             Event::DrawCount(player, count) => write!(f, "draw_count {} {count}", p(*player)),
             Event::Option(player, index) => write!(f, "option {} {index}", p(*player)),
             Event::Coin(face) => write!(f, "coin {}", coin(*face)),
+            Event::LeftHand(player, ids) => write!(f, "left_hand {} {}", p(*player), spaced(ids)),
+            Event::PutBack(player, ids) => write!(f, "put_back {} {}", p(*player), spaced(ids)),
             Event::End => write!(f, "end"),
         }
     }
@@ -257,6 +265,14 @@ mod tests {
             (Event::DrawCount(PlayerId::P1, 2), "draw_count 1 2"),
             (Event::Option(PlayerId::P0, 1), "option 0 1"),
             (Event::Coin(CoinFace::Heads), "coin h"),
+            (
+                Event::LeftHand(PlayerId::P1, vec![CardId(4)]),
+                "left_hand 1 4",
+            ),
+            (
+                Event::PutBack(PlayerId::P0, vec![CardId(4), CardId(2)]),
+                "put_back 0 4 2",
+            ),
             (Event::End, "end"),
         ];
         for (event, line) in cases {

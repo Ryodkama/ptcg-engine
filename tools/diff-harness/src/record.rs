@@ -266,6 +266,16 @@ impl Recorder {
             orders.push(shuffled_orders(player, deck, after, &events)?.into_iter());
             *deck = after.to_vec();
         }
+        for player in PlayerId::ALL {
+            let left = left_hand(player, &events);
+            if !left.is_empty() {
+                self.events.push(Event::LeftHand(player, ids(state, &left)));
+            }
+            let after = state.zones(player).deck();
+            if let Some(order) = put_back_order(player, after, &events) {
+                self.events.push(Event::PutBack(player, ids(state, &order)));
+            }
+        }
         for event in &events {
             if let EngineEvent::DeckShuffled { player } = *event {
                 let order = orders
@@ -583,6 +593,45 @@ fn shuffled_orders(
         orders.push(order);
     }
     Ok(orders)
+}
+
+/// `player` の手札から山札かトラッシュへ動いたカード。動いた順。
+fn left_hand(player: PlayerId, events: &[EngineEvent]) -> Vec<CardIdx> {
+    let hand = Location::new(player, Zone::Hand);
+    let away = [Zone::Deck, Zone::Discard].map(|zone| Location::new(player, zone));
+    events
+        .iter()
+        .filter_map(deck_move)
+        .filter(|(_, from, to)| *from == hand && to.is_some_and(|to| away.contains(&to)))
+        .map(|(card, _, _)| card)
+        .collect()
+}
+
+/// 山札にもどしたあと切らなかったときの、最後にもどした直後の並び（下から上）。もどしていないか、
+/// あとで切ったなら `None`。もどしたあとに山札から出たカードは、[`shuffled_orders`] と同じく上から
+/// 出たとみなす。
+fn put_back_order(
+    player: PlayerId,
+    after: &[CardIdx],
+    events: &[EngineEvent],
+) -> Option<Vec<CardIdx>> {
+    let deck = Location::new(player, Zone::Deck);
+    let mut order = after.to_vec();
+    for event in events.iter().rev() {
+        if matches!(event, EngineEvent::DeckShuffled { player: p } if *p == player) {
+            return None;
+        }
+        let Some((card, from, to)) = deck_move(event) else {
+            continue;
+        };
+        if to == Some(deck) {
+            return Some(order);
+        }
+        if from == deck {
+            order.push(card);
+        }
+    }
+    None
 }
 
 /// カードを領域の間で動かす出来事の、カードと移動元と、分かれば移動先（場のポケモンに付けたものは
@@ -1043,6 +1092,15 @@ mod tests {
         ];
         let orders = shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events).unwrap();
         assert_eq!(orders, [idx(&[a, b, c]), idx(&[a, b])]);
+        // 切らずにもどしたあとの並びも、引いたカードを上に置いて組み立てる。
+        let events = [
+            moved(d, Zone::Hand, Zone::Deck),
+            moved(c, Zone::Deck, Zone::Hand),
+        ];
+        let order = put_back_order(PlayerId::P0, &idx(&[d, a, b]), &events);
+        assert_eq!(order, Some(idx(&[d, a, b, c])));
+        assert_eq!(left_hand(PlayerId::P0, &events), idx(&[d]));
+        assert_eq!(put_back_order(PlayerId::P0, &idx(&[a]), &events[1..]), None);
         // 出来事で追えない山札は記録にしない。
         assert!(shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events[..2]).is_err());
     }
