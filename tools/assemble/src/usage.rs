@@ -765,7 +765,7 @@ impl Assembler {
         Ok((steps, passives))
     }
 
-    /// 残りの文を効果にする。`more` は、特性とトレーナーズの句の型より先に当てはめる表。
+    /// 残りの文を効果にする。`more` は、特性とトレーナーズの句の型に加えて当てはめる表。
     fn effect(
         &self,
         units: &[Unit<'_>],
@@ -773,7 +773,7 @@ impl Assembler {
         card: CardContext<'_>,
     ) -> Result<(Vec<Step>, Effect), Rejection> {
         let mut phrases = more.to_vec();
-        phrases.extend([&self.usage.phrases, &self.usage.named]);
+        phrases.push(&self.usage.phrases);
         let mut state = State::of_usage();
         self.usage_words(&phrases).units(&mut state, units, card)?;
         state.finish_usage()
@@ -783,6 +783,7 @@ impl Assembler {
     fn usage_words<'a>(&'a self, phrases: &'a [&'a Matcher<Phrase>]) -> Words<'a> {
         Words {
             phrases,
+            fallback: Some(&self.usage.named),
             conditions: &self.usage.conditions,
             leads: self.leads(),
             after_then: &[AFTER_THEN, usage::AFTER_THEN],

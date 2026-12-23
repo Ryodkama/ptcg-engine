@@ -276,6 +276,7 @@ impl fmt::Debug for Phrase {
 }
 
 /// 「〜し、」の「〜」の型。後の句の前に行う効果を作る。
+#[derive(Clone)]
 pub(crate) struct Lead {
     /// 型。「し、」までを含む。
     pub(crate) key: &'static str,
@@ -290,6 +291,7 @@ impl fmt::Debug for Lead {
 }
 
 /// 条件の句の型（「〜なら、」の「〜」）。
+#[derive(Clone)]
 pub(crate) struct Condition {
     /// 型。
     pub(crate) key: &'static str,

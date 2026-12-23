@@ -47,8 +47,10 @@ pub struct Assembler {
 /// 文を読むのに使う表。ワザと、特性・トレーナーズで違う。
 #[derive(Clone, Copy)]
 pub(crate) struct Words<'a> {
-    /// 句の型。前の表に当てはまるものが無いときだけ、後の表を使う。
+    /// 句の型。
     pub(crate) phrases: &'a [&'a Matcher<Phrase>],
+    /// `phrases` のどれにも当てはまらない句だけに使う句の型。
+    pub(crate) fallback: Option<&'a Matcher<Phrase>>,
     pub(crate) conditions: &'a Matcher<Condition>,
     pub(crate) leads: &'a Matcher<Lead>,
     /// [`AFTER_THEN`] と同じ形の表。
@@ -212,6 +214,13 @@ pub enum Rejection {
         /// 当てはまった型の鍵。
         keys: Vec<&'static str>,
     },
+    /// この文が、つなぎの規則と句の型の 2 つ以上の組み合わせで読める。
+    ReadTwice {
+        /// 文。
+        text: String,
+        /// それぞれの読み方。
+        readings: Vec<String>,
+    },
     /// 効果文が、全体の型と、文ごとの組み立ての両方で読める。
     DefinedTwice {
         /// 効果文。
@@ -242,7 +251,9 @@ impl Rejection {
     #[must_use]
     pub fn is_double_definition(&self) -> bool {
         match self {
-            Rejection::Ambiguous { .. } | Rejection::DefinedTwice { .. } => true,
+            Rejection::Ambiguous { .. }
+            | Rejection::ReadTwice { .. }
+            | Rejection::DefinedTwice { .. } => true,
             Rejection::Malformed
             | Rejection::NoPhrase(_)
             | Rejection::Unsupported { .. }
@@ -260,6 +271,11 @@ impl fmt::Display for Rejection {
             Rejection::Ambiguous { text, keys } => {
                 write!(f, "2 つ以上の型に当てはまる：{text}（{}）", keys.join("、"))
             }
+            Rejection::ReadTwice { text, readings } => write!(
+                f,
+                "2 つ以上の読み方がある：{text}（{}）",
+                readings.join("／")
+            ),
             Rejection::DefinedTwice { text, whole } => write!(
                 f,
                 "全体の型と、文ごとの組み立ての両方で読める。どちらかを消す：{text}（全体の型 {whole}）"
@@ -327,6 +343,7 @@ impl Assembler {
         let units = split(text).ok_or(Rejection::Malformed)?;
         let words = Words {
             phrases: &[&self.phrases],
+            fallback: None,
             conditions: &self.conditions,
             leads: &self.leads,
             after_then: &[AFTER_THEN],
@@ -381,16 +398,22 @@ impl Words<'_> {
                     ));
                 }
                 state.follow = Follow::Nothing;
-                state.steps.push(Step {
+                let step = Step {
                     text: sentence.to_owned(),
                     rules: vec![Rule::Shuffle],
                     phrase: None,
-                });
+                };
+                self.only_a_rule(&step, card)?;
+                state.steps.push(step);
                 return Ok(());
             }
             // ［］の無い印刷も同じ注記として読む
             Follow::Note(note) | Follow::RequiredNote(note) if sentence == note => {
-                return state.note(note, false);
+                state.note(note, false)?;
+                return match state.steps.last() {
+                    Some(step) => self.only_a_rule(step, card),
+                    None => Ok(()),
+                };
             }
             Follow::RequiredNote(_) => {
                 return Err(rule(sentence, "なければならない注記が無い"));
@@ -403,17 +426,12 @@ impl Words<'_> {
                 "山札を見ていないのに「そして山札を切る。」がある",
             ));
         }
-        let (mut prefixes, clause) = self.prefixes(sentence, card)?;
-        let matched = match self.phrase(sentence, clause, card) {
-            Err(Rejection::NoPhrase(whole)) => {
-                let Some((lead, tail)) = self.lead(state, sentence, clause)? else {
-                    return Err(Rejection::NoPhrase(whole));
-                };
-                prefixes.push(lead);
-                self.phrase(sentence, tail, card)?
-            }
-            other => other?,
-        };
+        let (split, matched) = self.reading(state, sentence, card)?;
+        let prefixes = split
+            .heads
+            .into_iter()
+            .map(|head| head.build(sentence, &mut state.vars))
+            .collect::<Result<Vec<_>, _>>()?;
         let before = |table: AfterTable| {
             let found = table.iter().find(|(key, _)| *key == matched.phrase.key);
             found.map(|(_, before)| *before)
@@ -480,48 +498,99 @@ impl Words<'_> {
         Ok(())
     }
 
-    /// 文の始めのつなぎの規則と、残りの句。
-    fn prefixes<'s>(
+    /// 文のただ 1 つの読み方。2 つ以上あれば、どれかの型がほかの定義と重なっている。
+    fn reading<'s>(
+        self,
+        state: &mut State,
+        sentence: &'s str,
+        card: CardContext<'_>,
+    ) -> Result<(Split<'s>, Matched<Phrase>), Rejection> {
+        let splits = self.splits(sentence, card)?;
+        let mut readings = Vec::new();
+        for split in &splits {
+            if let Some(matched) = self.phrase(sentence, split.clause, card)? {
+                readings.push((split.clone(), matched));
+            }
+        }
+        if readings.len() > 1 {
+            return Err(Rejection::ReadTwice {
+                text: sentence.to_owned(),
+                readings: readings
+                    .iter()
+                    .map(|(split, matched)| split.describe(sentence, matched))
+                    .collect(),
+            });
+        }
+        readings
+            .pop()
+            .ok_or_else(|| missing(state, sentence, splits))
+    }
+
+    /// 規則だけで読んだ文 `step` が、句の型では読めないことを確かめる。
+    fn only_a_rule(self, step: &Step, card: CardContext<'_>) -> Result<(), Rejection> {
+        let mut readings = vec![step.describe()];
+        for split in self.splits(&step.text, card)? {
+            if let Some(matched) = self.phrase(&step.text, split.clause, card)? {
+                readings.push(split.describe(&step.text, &matched));
+            }
+        }
+        if readings.len() == 1 {
+            return Ok(());
+        }
+        Err(Rejection::ReadTwice {
+            text: step.text.clone(),
+            readings,
+        })
+    }
+
+    /// 文の始めのつなぎの規則と残りの句への、すべての分け方。規則を 1 つも読まない分け方から始める。
+    fn splits<'s>(
         self,
         sentence: &'s str,
         card: CardContext<'_>,
-    ) -> Result<(Vec<Prefix>, &'s str), Rejection> {
-        let mut prefixes = Vec::new();
-        let mut rest = sentence;
-        for (word, prefix) in [
-            ("その後、", Prefix::Then),
-            ("その場合、", Prefix::IfDone),
-            ("のぞむなら、", Prefix::Wish),
-            ("ダメージを与える前に、", Prefix::BeforeDamage),
-        ] {
-            if let Some(tail) = rest.strip_prefix(word) {
-                prefixes.push(prefix);
-                rest = tail;
+    ) -> Result<Vec<Split<'s>>, Rejection> {
+        let mut splits = vec![Split {
+            heads: Vec::new(),
+            clause: sentence,
+            next: 0,
+        }];
+        let mut read = 0;
+        while let Some(split) = splits.get(read).cloned() {
+            read += 1;
+            for (order, (word, prefix)) in (0..).zip(WORDS) {
+                if order >= split.next
+                    && let Some(tail) = split.clause.strip_prefix(word)
+                {
+                    splits.push(split.then(Head::Word(prefix), tail, order + 1));
+                }
+            }
+            if split.next < AFTER_CONDITION {
+                for (word, prefix) in COINS {
+                    if let Some(tail) = split.clause.strip_prefix(word) {
+                        splits.push(split.then(Head::Word(prefix), tail, AFTER_CONDITION));
+                    }
+                }
+                if let Some((prefix, tail)) = all_coins(split.clause) {
+                    splits.push(split.then(Head::Word(prefix), tail, AFTER_CONDITION));
+                }
+                for (at, word) in split.clause.match_indices(IF) {
+                    let (head, tail) = split.clause.split_at(at);
+                    if let Some(matched) = find(self.conditions, sentence, head, card)? {
+                        let tail = tail.strip_prefix(word).unwrap_or(tail);
+                        splits.push(split.then(Head::If(matched), tail, AFTER_CONDITION));
+                    }
+                }
+            }
+            if split.next < AFTER_LEAD {
+                for (at, word) in split.clause.match_indices(LEAD_END) {
+                    let (head, tail) = split.clause.split_at(at.saturating_add(word.len()));
+                    if let Some(matched) = find(self.leads, sentence, head, card)? {
+                        splits.push(split.then(Head::Lead(matched), tail, AFTER_LEAD));
+                    }
+                }
             }
         }
-        for (word, prefix) in [
-            ("コインを1回投げオモテなら、", Prefix::Coin(Face::Heads)),
-            ("コインを1回投げウラなら、", Prefix::Coin(Face::Tails)),
-            ("オモテなら、", Prefix::SameCoin(Face::Heads)),
-            ("ウラなら、", Prefix::SameCoin(Face::Tails)),
-        ] {
-            if let Some(tail) = rest.strip_prefix(word) {
-                prefixes.push(prefix);
-                return Ok((prefixes, tail));
-            }
-        }
-        if let Some((prefix, tail)) = all_coins(rest) {
-            prefixes.push(prefix);
-            return Ok((prefixes, tail));
-        }
-        if let Some((head, tail)) = rest.split_once("なら、") {
-            let (cond, used) = self
-                .condition(sentence, head, card)?
-                .ok_or_else(|| Rejection::NoPhrase(format!("{head}なら、")))?;
-            prefixes.push(Prefix::If(cond, used));
-            return Ok((prefixes, tail));
-        }
-        Ok((prefixes, rest))
+        Ok(splits)
     }
 
     /// 「〜なら、」の「〜」に当てはまる条件。
@@ -539,45 +608,131 @@ impl Words<'_> {
         Ok(Some((cond, use_of(matched.phrase.key, &matched))))
     }
 
-    /// 句の始めの「〜し、」と、残りの句。当てはまる型が無ければ `None`。
-    fn lead<'s>(
-        self,
-        state: &mut State,
-        sentence: &str,
-        clause: &'s str,
-    ) -> Result<Option<(Prefix, &'s str)>, Rejection> {
-        let Some(at) = clause.find(LEAD_END) else {
-            return Ok(None);
-        };
-        let (head, tail) = clause.split_at(at.saturating_add(LEAD_END.len()));
-        match self.leads.find(head) {
-            Ok(Some(matched)) => {
-                let effect = (matched.phrase.build)(&matched.bound, &mut state.vars)
-                    .map_err(|error| unsupported(sentence, &error))?;
-                let lead = Prefix::Lead(effect, use_of(matched.phrase.key, &matched));
-                Ok(Some((lead, tail)))
-            }
-            Ok(None) => Ok(None),
-            Err(keys) => Err(Rejection::Ambiguous {
-                text: sentence.to_owned(),
-                keys,
-            }),
-        }
-    }
-
     /// 規則を除いた句に当てはまる句の型。
     fn phrase(
         self,
         sentence: &str,
         clause: &str,
         card: CardContext<'_>,
-    ) -> Result<Matched<Phrase>, Rejection> {
+    ) -> Result<Option<Matched<Phrase>>, Rejection> {
+        let mut found = Vec::new();
         for phrases in self.phrases {
-            if let Some(matched) = find(phrases, sentence, clause, card)? {
-                return Ok(matched);
+            found.extend(find(phrases, sentence, clause, card)?);
+        }
+        match (found.len(), self.fallback) {
+            (0, Some(fallback)) => find(fallback, sentence, clause, card),
+            (0 | 1, _) => Ok(found.pop()),
+            _ => Err(Rejection::Ambiguous {
+                text: sentence.to_owned(),
+                keys: found.iter().map(|matched| matched.phrase.key).collect(),
+            }),
+        }
+    }
+}
+
+/// 条件の終わり。
+const IF: &str = "なら、";
+
+/// 効果文に書かれる順の、文の始めの言葉。
+const WORDS: [(&str, Prefix); 4] = [
+    ("その後、", Prefix::Then),
+    ("その場合、", Prefix::IfDone),
+    ("のぞむなら、", Prefix::Wish),
+    ("ダメージを与える前に、", Prefix::BeforeDamage),
+];
+
+/// 1 回投げるコインの面を条件にする言葉。[`WORDS`] のあとに、「〜なら、」と合わせて 1 つだけ書かれる。
+const COINS: [(&str, Prefix); 4] = [
+    ("コインを1回投げオモテなら、", Prefix::Coin(Face::Heads)),
+    ("コインを1回投げウラなら、", Prefix::Coin(Face::Tails)),
+    ("オモテなら、", Prefix::SameCoin(Face::Heads)),
+    ("ウラなら、", Prefix::SameCoin(Face::Tails)),
+];
+
+/// 条件を読んだあとの [`Split::next`]。「〜し、」だけが続く。
+const AFTER_CONDITION: usize = WORDS.len() + 1;
+/// 「〜し、」を読んだあとの [`Split::next`]。
+const AFTER_LEAD: usize = AFTER_CONDITION + 1;
+
+/// 文の始めのつなぎの規則と、残りの句への分け方。
+#[derive(Debug, Clone)]
+struct Split<'s> {
+    heads: Vec<Head>,
+    clause: &'s str,
+    /// 次に読める規則の順番。
+    next: usize,
+}
+
+impl<'s> Split<'s> {
+    /// さらに `head` を読んだ分け方。
+    fn then(&self, head: Head, clause: &'s str, next: usize) -> Self {
+        let mut heads = self.heads.clone();
+        heads.push(head);
+        Self {
+            heads,
+            clause,
+            next,
+        }
+    }
+
+    fn describe(&self, sentence: &str, matched: &Matched<Phrase>) -> String {
+        let step = Step {
+            text: sentence.to_owned(),
+            rules: self.heads.iter().map(Head::rule).collect(),
+            phrase: Some(use_of(matched.phrase.key, matched)),
+        };
+        step.describe()
+    }
+}
+
+/// 照合しただけで、まだ部品を作っていないつなぎの規則。
+#[derive(Debug, Clone)]
+enum Head {
+    /// 値を作らなくてよい規則。
+    Word(Prefix),
+    If(Matched<Condition>),
+    Lead(Matched<Lead>),
+}
+
+impl Head {
+    fn rule(&self) -> Rule {
+        match self {
+            Head::Word(prefix) => prefix.rule(),
+            Head::If(matched) => Rule::If(use_of(matched.phrase.key, matched)),
+            Head::Lead(matched) => Rule::Lead(use_of(matched.phrase.key, matched)),
+        }
+    }
+
+    fn build(self, sentence: &str, vars: &mut Vars) -> Result<Prefix, Rejection> {
+        let fail = |error| unsupported(sentence, &error);
+        match self {
+            Head::Word(prefix) => Ok(prefix),
+            Head::If(matched) => {
+                let cond = (matched.phrase.build)(&matched.bound).map_err(fail)?;
+                Ok(Prefix::If(cond, use_of(matched.phrase.key, &matched)))
+            }
+            Head::Lead(matched) => {
+                let effect = (matched.phrase.build)(&matched.bound, vars).map_err(fail)?;
+                Ok(Prefix::Lead(effect, use_of(matched.phrase.key, &matched)))
             }
         }
-        Err(Rejection::NoPhrase(clause.to_owned()))
+    }
+}
+
+/// どの分け方でも読めない文の、足りない型。規則を最も多く読めた分け方で決める。
+fn missing(state: &mut State, sentence: &str, splits: Vec<Split<'_>>) -> Rejection {
+    let Some(longest) = splits.into_iter().min_by_key(|split| split.clause.len()) else {
+        return Rejection::NoPhrase(sentence.to_owned());
+    };
+    for head in longest.heads {
+        if let Err(rejection) = head.build(sentence, &mut state.vars) {
+            return rejection;
+        }
+    }
+    let condition = longest.clause.split_once(IF);
+    match condition.filter(|_| longest.next < AFTER_CONDITION) {
+        Some((head, _)) => Rejection::NoPhrase(format!("{head}{IF}")),
+        None => Rejection::NoPhrase(longest.clause.to_owned()),
     }
 }
 
@@ -657,6 +812,22 @@ enum Prefix {
     AllCoins(u16, Face),
     Lead(Effect, PhraseUse),
     If(Cond, PhraseUse),
+}
+
+impl Prefix {
+    fn rule(&self) -> Rule {
+        match self {
+            Prefix::Then => Rule::Then,
+            Prefix::IfDone => Rule::IfDone,
+            Prefix::Wish => Rule::Wish,
+            Prefix::BeforeDamage => Rule::BeforeDamage,
+            Prefix::Coin(face) => Rule::Coin(*face),
+            Prefix::SameCoin(face) => Rule::SameCoin(*face),
+            Prefix::AllCoins(count, face) => Rule::AllCoins(*count, *face),
+            Prefix::Lead(_, phrase) => Rule::Lead(phrase.clone()),
+            Prefix::If(_, phrase) => Rule::If(phrase.clone()),
+        }
+    }
 }
 
 /// 投げたコイン。
@@ -880,17 +1051,7 @@ impl State {
             }
         }
         for prefix in prefixes {
-            rules.push(match prefix {
-                Prefix::Then => Rule::Then,
-                Prefix::IfDone => Rule::IfDone,
-                Prefix::Wish => Rule::Wish,
-                Prefix::BeforeDamage => Rule::BeforeDamage,
-                Prefix::Coin(face) => Rule::Coin(*face),
-                Prefix::SameCoin(face) => Rule::SameCoin(*face),
-                Prefix::AllCoins(count, face) => Rule::AllCoins(*count, *face),
-                Prefix::Lead(_, phrase) => Rule::Lead(phrase.clone()),
-                Prefix::If(_, phrase) => Rule::If(phrase.clone()),
-            });
+            rules.push(prefix.rule());
         }
         let coin = prefixes.iter().any(|p| {
             matches!(
@@ -1357,5 +1518,134 @@ fn effect_of(
             ),
         )
         | (None, None) => Err(rule(text, reason)),
+    }
+}
+
+/// 同じ文を 2 通りに読める型を足すと、どちらかを黙って選ばずにエラーにすること。
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTEXT: CardContext<'static> = CardContext {
+        card_of: &|_| None,
+        attacks: &[],
+    };
+
+    const fn duplicate(key: &'static str) -> Phrase {
+        Phrase {
+            key,
+            build: |_, _| Ok(Piece::Fail),
+            follow: Follow::Nothing,
+        }
+    }
+
+    const PHRASE: &[Phrase] = &[
+        duplicate(
+            "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチポケモン1匹にも、{n}ダメージ。",
+        ),
+        duplicate("コインを1回投げオモテなら、{n}ダメージ追加。"),
+        duplicate("コインを2回投げ、すべてオモテなら、{n}ダメージ追加。"),
+        duplicate("相手のバトルポケモンが特殊状態なら、{n}ダメージ追加。"),
+        duplicate("のぞむなら、自分の山札を{n}枚引く。"),
+        duplicate("オモテなら、自分の山札を{n}枚引く。"),
+        duplicate("その後、山札を{n}枚引く。"),
+        duplicate("そして山札を切る。"),
+        duplicate("ベンチは弱点・抵抗力を計算しない。"),
+    ];
+
+    const fn duplicate_condition(key: &'static str) -> Condition {
+        Condition {
+            key,
+            build: |_| Ok(Cond::And(Vec::new())),
+        }
+    }
+
+    const CONDITION: &[Condition] = &[
+        duplicate_condition("コインを1回投げオモテ"),
+        duplicate_condition("のぞむ"),
+    ];
+
+    fn with_phrases(more: &'static [Phrase]) -> Assembler {
+        Assembler {
+            phrases: Matcher::of_tables(&[PHRASES, more]).unwrap(),
+            ..Assembler::new().unwrap()
+        }
+    }
+
+    /// `text` は足す前には読め、足したあとは 2 通りに読める。
+    fn assert_read_twice(assembler: &Assembler, text: &str) {
+        let plain = Assembler::new().unwrap().attack(text, CONTEXT);
+        assert!(plain.is_ok(), "{text}: {plain:?}");
+        let error = assembler.attack(text, CONTEXT).unwrap_err();
+        assert!(
+            matches!(&error, Rejection::ReadTwice { readings, .. } if readings.len() == 2),
+            "{text}: {error:?}"
+        );
+        assert!(error.is_double_definition());
+    }
+
+    #[test]
+    fn a_phrase_that_rules_can_also_read_is_an_error() {
+        let assembler = with_phrases(PHRASE);
+        for text in [
+            "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチポケモン1匹にも、90ダメージ。",
+            "コインを1回投げオモテなら、30ダメージ追加。",
+            "コインを2回投げ、すべてオモテなら、30ダメージ追加。",
+            "相手のバトルポケモンが特殊状態なら、30ダメージ追加。",
+            "のぞむなら、自分の山札を2枚引く。",
+            "コインを1回投げウラなら、このワザは失敗。オモテなら、自分の山札を2枚引く。",
+            "自分の手札をすべて山札にもどして切る。その後、山札を3枚引く。",
+            "自分の山札からグッズを1枚選び、手札に加える。そして山札を切る。",
+            "相手のポケモン1匹に、30ダメージ。ベンチは弱点・抵抗力を計算しない。",
+        ] {
+            assert_read_twice(&assembler, text);
+        }
+    }
+
+    #[test]
+    fn a_condition_that_a_rule_can_also_read_is_an_error() {
+        let assembler = Assembler {
+            conditions: Matcher::of_tables(&[CONDITIONS, CONDITION]).unwrap(),
+            ..Assembler::new().unwrap()
+        };
+        assert_read_twice(&assembler, "コインを1回投げオモテなら、30ダメージ追加。");
+        assert_read_twice(&assembler, "のぞむなら、自分の山札を2枚引く。");
+    }
+
+    #[test]
+    fn both_readings_are_shown() {
+        let error = with_phrases(PHRASE)
+            .attack("のぞむなら、自分の山札を2枚引く。", CONTEXT)
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "2 つ以上の読み方がある：のぞむなら、自分の山札を2枚引く。\
+             （句 のぞむなら、自分の山札を{n}枚引く。（値 2）／\
+             規則 のぞむなら、 ＋ 句 自分の山札を{n}枚引く。（値 2））"
+        );
+    }
+
+    /// 予備の表のほかは、表どうしでも同じ文を 2 回書けない。
+    #[test]
+    fn tables_do_not_hide_each_other() {
+        const DRAW: &[Phrase] = &[duplicate("自分の山札を{n}枚引く。")];
+        let assembler = Assembler::new().unwrap();
+        let more = Matcher::new(DRAW).unwrap();
+        let read = |phrases: &[&Matcher<Phrase>], fallback| {
+            let words = Words {
+                phrases,
+                fallback,
+                conditions: &assembler.conditions,
+                leads: &assembler.leads,
+                after_then: &[],
+                after: &[],
+            };
+            words.phrase("", "自分の山札を2枚引く。", CONTEXT)
+        };
+        assert!(matches!(
+            read(&[&more, &assembler.phrases], None),
+            Err(Rejection::Ambiguous { .. })
+        ));
+        assert!(read(&[&assembler.phrases], Some(&more)).unwrap().is_some());
     }
 }

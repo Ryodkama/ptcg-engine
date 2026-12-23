@@ -308,6 +308,7 @@ fn reason(rejection: &Rejection) -> &'static str {
         Rejection::Malformed => "文に分けられない",
         Rejection::NoPhrase(_) => "句の型が無い",
         Rejection::Ambiguous { .. } => "2 つ以上の型に当てはまる",
+        Rejection::ReadTwice { .. } => "2 つ以上の読み方がある",
         Rejection::DefinedTwice { .. } => "全体の型と、文ごとの組み立ての両方で読める",
         Rejection::Unsupported { .. } => "値か言い回しの組み合わせを扱えない",
         Rejection::Rule { .. } => "つなぎの規則に合わない",
