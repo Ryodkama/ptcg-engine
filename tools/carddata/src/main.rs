@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ptcg_cards::{CardData, CardDataFile, FORMAT_VERSION};
+use ptcg_cards::{CardData, CardDataFile, FORMAT_VERSION, OWNERS, owner_id, owner_of};
 use serde::de::DeserializeOwned;
 
 use crate::generate::{InputError, Report, generate};
@@ -154,6 +154,15 @@ fn print_report(report: &Report) {
     }
     for (tag, cards) in &tags {
         eprintln!("タグ {tag:?}: {cards} 枚");
+    }
+    for owner in OWNERS {
+        let id = owner_id(owner);
+        let owned = |card: &&CardData| match card {
+            CardData::Pokemon(p) => owner_of(&p.name) == id,
+            CardData::BasicEnergy(_) | CardData::Trainer(_) => false,
+        };
+        let cards = report.cards.iter().filter(owned).count();
+        eprintln!("{owner}のポケモン: {cards} 枚");
     }
     eprintln!(
         "別の刷りからレギュレーションを写した: {} 枚",
