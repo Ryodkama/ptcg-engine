@@ -2,9 +2,11 @@
 //! と docs/design-effects.md 9 章。カードは架空のもの。
 
 use super::*;
+use crate::catalog::TriggerWhen;
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, StepResult};
+use crate::effect::Effect;
 use crate::ids::CardId;
 use crate::zones::{Location, Zone};
 
@@ -411,6 +413,36 @@ fn effects_are_saved_and_restored() {
     let restored =
         GameState::restore(&mut serde_json::Deserializer::from_str(&json), sample()).unwrap();
     assert_eq!(restored, state);
+}
+
+/// 使った人を記録する前の保存データでは、出どころのカードの持ち主を使った人とする。
+#[test]
+fn effects_saved_without_a_user_belong_to_the_card_owner() {
+    let Board {
+        mut state, active, ..
+    } = board();
+    let trigger = Trigger {
+        when: TriggerWhen::Damaged,
+        effect: Effect::seq([]),
+    };
+    let listener = AppliedKind::Listener(trigger);
+    let origin = Origin::Ability(active);
+    state
+        .apply_owners_effect(active, listener, Duration::ThisTurn, origin)
+        .unwrap();
+    let user = |state: &GameState| {
+        let mut listeners = state.listeners_on(active, Phase::Turn);
+        listeners.next().map(|(_, _, user)| user)
+    };
+    assert_eq!(user(&state), Some(PlayerId::P0));
+    let mut value = serde_json::to_value(&state).unwrap();
+    value["effects"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("user")
+        .unwrap();
+    let restored = GameState::restore(value, sample()).unwrap();
+    assert_eq!(user(&restored), Some(PlayerId::P0));
 }
 
 /// 保存した値を書き換えて復元したときの、不変条件の違反。

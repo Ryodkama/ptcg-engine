@@ -7,7 +7,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
-use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -21,7 +20,6 @@ use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
-use crate::turn::TurnInfo;
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::change::may_change;
@@ -36,7 +34,7 @@ use super::tree::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct EffectFrame {
     origin: Origin,
-    /// 効果を使ったプレイヤー。出どころのカードの持ち主。
+    /// 効果を使ったプレイヤー。スタジアムの効果のほかは、出どころのカードの持ち主。
     owner: PlayerId,
     /// 効果の出どころのポケモン。
     pokemon: Option<PokemonId>,
@@ -148,7 +146,7 @@ impl EffectFrame {
     }
 
     /// 効果を使う人を `player` にする。「自分」はこのプレイヤーを指す。ふつうは出どころのカードの
-    /// 持ち主で、場のスタジアムの効果だけは、使う手番のプレイヤー。
+    /// 持ち主で、スタジアムの効果と、それがかけたリスナーの効果だけは、スタジアムを使ったプレイヤー。
     pub(crate) fn used_by(self, player: PlayerId) -> Self {
         Self {
             owner: player,
@@ -307,18 +305,13 @@ impl EffectFrame {
     }
 
     /// 盤面と食い違っていないか。出どころのカードがアリーナにあり、持ち主が効果を使ったプレイヤー。
-    /// 場のスタジアムの効果は、持ち主でなくても手番のプレイヤーが使う。
+    /// スタジアムの効果は、どちらのプレイヤーも使える。かけたリスナーが働くときには、もう場に無いことも
+    /// ある。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
-        let card = self.origin.card();
-        let stadium = PlayerId::ALL
-            .into_iter()
-            .any(|player| state.zones(player).stadium() == Some(card));
-        let user = if stadium {
-            state.turn().map(TurnInfo::player)
-        } else {
-            state.card(card).map(CardInstance::owner)
-        };
-        state.card(card).is_some() && user == Some(self.owner)
+        state.card(self.origin.card()).is_some_and(|card| {
+            let stadium = CardKind::Trainer(TrainerKind::Stadium);
+            card.owner() == self.owner || state.catalog().kind(card.id()) == Some(stadium)
+        })
     }
 
     /// 待っている選択の判断。

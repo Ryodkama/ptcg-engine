@@ -1332,6 +1332,67 @@ fn a_stadium_effect_counts_turns_from_its_user() {
     assert!(!game.offers(Choice::Retreat));
 }
 
+/// スタジアムの効果がかけたリスナーは、スタジアムが替わったあとや、相手の番に働いても、使った人が選ぶ。
+#[test]
+fn a_listener_from_a_stadium_asks_its_user() {
+    const STADIUM: CardId = CardId(90);
+    const OTHER_STADIUM: CardId = CardId(91);
+    let start = |whose, duration| {
+        let usage = UseEffect::new(Effect::Listen {
+            target: Target::Active(PlayerSpec::You),
+            trigger: Box::new(Trigger {
+                when: TriggerWhen::EndOfTurn(whose),
+                effect: Effect::Optional {
+                    chooser: PlayerSpec::You,
+                    effect: Box::new(draw(1)),
+                },
+            }),
+            duration,
+        });
+        let catalog = TestCatalog::new()
+            .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+            .add_energy(ENERGY, EnergyType::Fire)
+            .add_stadium_effect(STADIUM, usage)
+            .add_stadium(OTHER_STADIUM, [])
+            .build();
+        let side = || {
+            Side::new()
+                .active(MON)
+                .deck([ENERGY; 5])
+                .prizes([ENERGY; 2])
+        };
+        let mut game = Scenario::new(catalog)
+            .you(side().hand([OTHER_STADIUM]))
+            .opponent(side().stadium(STADIUM))
+            .build();
+        game.apply(Choice::UseStadium);
+        game
+    };
+    let answer = |game: &mut Game| {
+        let decision = game.decision();
+        assert_eq!(decision.player(), YOU);
+        game.state().check_invariants().unwrap();
+        let hand = game.ids(YOU, Zone::Hand).len();
+        game.yes();
+        let _ = game.waiting();
+        hand
+    };
+
+    let mut game = start(Whose::Own, Duration::ThisTurn);
+    game.play(OTHER_STADIUM);
+    game.end_turn();
+    let hand = answer(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand).len(), hand + 1);
+
+    let mut game = start(Whose::Opponent, Duration::OpponentsNextTurn);
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    game.end_turn();
+    // 相手の番の終わりに 1 枚、続く自分の番の始めに 1 枚。
+    let hand = answer(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand).len(), hand + 2);
+}
+
 #[test]
 fn recorded_stadium_effect_must_be_a_stadium() {
     let mut game = stadium_effect_game();
