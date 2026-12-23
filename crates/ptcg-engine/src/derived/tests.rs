@@ -1314,6 +1314,32 @@ fn attacks_can_ignore_effects_on_the_opponents_active() {
     assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(2));
 }
 
+/// 計算しないのは相手のバトルポケモンにかかっている効果だけで、自分のバトルポケモンにかかっている
+/// 効果は計算する。
+#[test]
+fn ignoring_the_opponents_active_keeps_effects_on_the_own_active() {
+    let tough = this(ContinuousEffect::DamageTaken {
+        amount: -10,
+        when: DamageCondition::Always,
+    });
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60)
+                .attack(&[], 30)
+                .damage([DamageSpec::new(Target::This, Expr::Const(30))])
+                .ability([this(ContinuousEffect::IgnoresOpponentsActiveEffects), tough]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .opponent(Side::new().active(PLAIN).deck([PLAIN]).prizes([PLAIN]))
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(2));
+}
+
 /// 「自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら」。同じ枚数では働かない。
 #[test]
 fn a_passive_can_depend_on_the_prizes_remaining() {

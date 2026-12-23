@@ -882,6 +882,22 @@ fn hidden_cards_go_to_the_bottom_of_the_deck() {
     }
 }
 
+/// 切ってからもどすので、どのカードがどこへ行ったかは、もどしたプレイヤーの出来事にも出さない。
+#[test]
+fn hidden_cards_move_face_down_for_both_players() {
+    let side = Side::new().active(MON).hand([FIRE_ENERGY, OTHER]);
+    let mut game = resolving(side, hand_to_bottom(PlayerSpec::You));
+    assert_resolved(&mut game);
+    let log = game.state_mut().take_events();
+    for viewer in [YOU, OPPONENT] {
+        let seen = log.view(viewer);
+        let count = |pred: fn(&Event) -> bool| seen.iter().filter(|event| pred(event)).count();
+        let hidden = count(|event| matches!(event, Event::HiddenCardMoved { .. }));
+        let shown = count(|event| matches!(event, Event::CardMoved { .. }));
+        assert_eq!((hidden, shown), (2, 0), "{viewer:?}");
+    }
+}
+
 /// 切ってからもどすので、順はシードで変わる。
 #[test]
 fn the_order_of_hidden_cards_is_random() {
