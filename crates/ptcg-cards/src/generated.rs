@@ -6,6 +6,8 @@
 
 mod abilities;
 #[cfg(test)]
+mod ability_tests;
+#[cfg(test)]
 mod attack_tests;
 mod cards;
 mod damage;
@@ -13,6 +15,8 @@ mod energy;
 mod field;
 mod next_turn;
 mod status;
+#[cfg(test)]
+mod trainer_tests;
 mod trainers;
 #[cfg(test)]
 mod usage_tests;

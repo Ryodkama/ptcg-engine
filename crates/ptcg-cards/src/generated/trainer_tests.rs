@@ -1,7 +1,6 @@
 //! トレーナーズの効果文が、対戦で働くことのテスト。
 
-#[cfg(test)]
-mod tests {
+mod hand_and_deck_tests {
     use std::sync::Arc;
 
     use ptcg_cards_macros::effect_test;
@@ -488,7 +487,6 @@ mod tests {
 }
 
 /// 山札やトラッシュから選んで手札に加えるグッズのテスト。
-#[cfg(test)]
 mod search_tests {
     use std::sync::Arc;
 
@@ -832,7 +830,6 @@ mod search_tests {
 }
 
 /// ベンチに出すグッズと、種類ごとに選ぶトレーナーズのテスト（#120）。
-#[cfg(test)]
 mod bench_and_kinds_tests {
     use std::sync::Arc;
 
@@ -1263,7 +1260,6 @@ mod bench_and_kinds_tests {
 }
 
 /// 入れ替え、エネルギーのトラッシュ、回復、ふしぎなアメのテスト（#122）。
-#[cfg(test)]
 mod field_tests {
     use std::sync::Arc;
 
@@ -1582,5 +1578,4 @@ mod field_tests {
     }
 }
 
-#[cfg(test)]
 mod stadiums;
