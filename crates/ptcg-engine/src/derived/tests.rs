@@ -299,6 +299,25 @@ fn derived_values_are_remembered_until_the_board_changes() {
 }
 
 #[test]
+fn derived_values_follow_effects_on_a_player() {
+    let game = duel(catalog_with(|catalog| catalog), PLAIN);
+    let mut state = game.state().clone();
+    let active = state.zones(YOU).active().unwrap().card();
+    let max_hp = |state: &GameState| of(state.derived(), active).max_hp().unwrap();
+    let printed = max_hp(&state);
+
+    let effect = Passive::new(own(Position::Any), ContinuousEffect::MaxHp(20));
+    let applied =
+        state.apply_player_effect(YOU, effect, Duration::ThisTurn, Origin::Attack(active), YOU);
+    assert_eq!(applied, Ok(true));
+    assert_eq!(max_hp(&state), Hp(printed.0 + 20));
+
+    let turn = state.turn().unwrap().number_nonzero();
+    state.end_effects(turn);
+    assert_eq!(max_hp(&state), printed);
+}
+
+#[test]
 fn max_hp_changes_only_pokemon_in_play() {
     // 上級ガイド p.48：最大 HP を変える効果は、場のポケモンにだけ働く。
     let catalog = catalog_with(|c| {
