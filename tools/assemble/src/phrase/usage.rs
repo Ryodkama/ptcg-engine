@@ -9,7 +9,7 @@ use ptcg_engine::{
 use super::{
     Bound, BuildError, Condition, Follow, Phrase, Piece, Vars, at_least_one, attach_chosen_among,
     attach_to_one_of, choose_pokemon, condition, discard_all, effect, energy_filter, exactly, hand,
-    hand_of, look_at_hand, move_chosen, mul, not, on_who, only_one, up_to,
+    hand_of, look_at_hand, move_chosen, mul, not, on_who, only_one, shuffle_if_any, up_to,
 };
 use crate::slot::SlotValue;
 
@@ -277,10 +277,7 @@ fn recycle(filter: CardFilter, count: u16, vars: &mut Vars) -> Result<Piece, Bui
             cards: store,
             to: Destination::DeckTop,
         },
-        Effect::when(
-            at_least_one(Expr::Count(store)),
-            Effect::ShuffleDeck { player: YOU },
-        ),
+        shuffle_if_any(YOU, store),
     ]))
 }
 

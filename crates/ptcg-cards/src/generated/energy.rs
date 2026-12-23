@@ -500,22 +500,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(
                 optional(Effect::seq([
-                    Effect::seq([
-                        Effect::ChooseCards {
-                            chooser: PlayerSpec::You,
-                            from: CardSource::Attached(Target::This),
-                            filter: CardFilter::Any,
-                            selection: Selection::Exactly(n(3)),
-                            store: Var(0),
-                        },
-                        Effect::MoveCards {
-                            cards: Var(0),
-                            to: Destination::DeckTop,
-                        },
-                    ]),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(3)),
+                        store: Var(0),
                     },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::DeckTop,
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ),
                 ]))
                 .and_then(Effect::seq([
                     Effect::ChoosePokemon {

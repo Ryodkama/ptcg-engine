@@ -213,9 +213,12 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         cards: Var(1),
                         to: Destination::DeckTop,
                     },
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::Opponent,
-                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::Opponent,
+                        },
+                    ),
                 ]),
             ])))
         },
@@ -497,9 +500,12 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     cards: Var(0),
                     to: Destination::DeckTop,
                 },
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::Opponent,
-                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::Opponent,
+                    },
+                ),
             ])))
         },
     },
@@ -562,9 +568,12 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     cards: Var(0),
                     to: Destination::DeckTop,
                 },
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::Opponent,
-                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::Opponent,
+                    },
+                ),
             ])))
         },
     },

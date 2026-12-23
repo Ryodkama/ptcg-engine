@@ -350,6 +350,14 @@ pub(super) fn move_to(store: u8, to: Destination) -> Effect {
     }
 }
 
+/// もどすカードがあれば山札を切る（上級ガイド p.71）。
+pub(super) fn shuffle_if_any(player: PlayerSpec, store: u8) -> Effect {
+    Effect::when(
+        Cond::Compare(Expr::Count(Var(store)), Cmp::Ge, c(1)),
+        Effect::ShuffleDeck { player },
+    )
+}
+
 pub(super) fn exactly(n: u16) -> Selection {
     Selection::Exactly(c(n))
 }
@@ -1018,7 +1026,7 @@ fn hands_can_be_looked_at_and_discarded() {
                 pick,
                 Effect::Reveal { cards: Var(0) },
                 move_to(0, Destination::DeckTop),
-                Effect::ShuffleDeck { player: OPP },
+                shuffle_if_any(OPP, 0),
             ]),
         ),
     ]);
@@ -1055,7 +1063,7 @@ fn heads_decide_how_much_is_done() {
                     pick(),
                     Effect::Reveal { cards: Var(1) },
                     move_to(1, Destination::DeckTop),
-                    Effect::ShuffleDeck { player: OPP },
+                    shuffle_if_any(OPP, 1),
                 ]),
             ]),
         ),
@@ -1159,11 +1167,9 @@ fn tools_stadiums_and_energies_leave_the_field() {
         (
             "このポケモンについているエネルギーを2個選び、山札にもどして切る。",
             Effect::seq([
-                Effect::seq([
-                    cards(this, CardFilter::Any, exactly(2), 0),
-                    move_to(0, Destination::DeckTop),
-                ]),
-                Effect::ShuffleDeck { player: YOU },
+                cards(this, CardFilter::Any, exactly(2), 0),
+                move_to(0, Destination::DeckTop),
+                shuffle_if_any(YOU, 0),
             ]),
         ),
         (

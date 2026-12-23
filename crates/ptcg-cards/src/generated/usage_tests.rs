@@ -4,7 +4,7 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, Choice, DamageCounters, DecisionKind, EnergyType, PlayerId,
+    AbilityIndex, CardId, Choice, DamageCounters, DecisionKind, EnergyType, Event, PlayerId,
     SpecialCondition, Stage, TrainerKind, Zone,
 };
 
@@ -62,6 +62,13 @@ fn with_trainer(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Gam
     evolved.stage = Stage::Stage1;
     evolved.evolves_from = Some("ふつうのポケモン".to_owned());
     scenario(evolved, trainer(CARD.0, kind, text), you, opponent).build()
+}
+
+/// 効果文 `text` のワザを持つ [`HOLDER`] の場面。
+fn with_attack(text: &str, you: Side, opponent: Side) -> Scenario {
+    let mut holder = basic(HOLDER.0, "ワザのポケモン", 100);
+    holder.attacks.push(attack(None, text));
+    scenario(holder, unused(), you, opponent)
 }
 
 fn plain() -> Side {
@@ -452,6 +459,47 @@ fn an_item_giving_conditions_needs_a_new_one() {
         let you = plain().hand([CARD]);
         let mut game = with_trainer(TrainerKind::Item, text, you, opponent);
         assert_eq!(can_play(&mut game), usable, "{conditions:?}");
+    }
+}
+
+/// 山札を切った数。
+fn shuffles(game: &mut Game) -> usize {
+    let log = game.state_mut().take_events();
+    log.events()
+        .filter(|event| matches!(event, Event::DeckShuffled { .. }))
+        .count()
+}
+
+/// もどすカードが 1 枚も無ければ、山札を切らずにワザを終える（上級ガイド p.71「ねこばば」の FAQ）。
+#[effect_test(
+    "相手の手札からオモテを見ないで1枚選び、そのカードのオモテを見て、相手の山札にもどして切る。"
+)]
+fn the_deck_is_not_shuffled_without_a_card_to_return() {
+    let text = "相手の手札からオモテを見ないで1枚選び、そのカードのオモテを見て、相手の山札にもどして切る。";
+    for (hand, shuffled) in [(vec![SUPPORTER], 1), (Vec::new(), 0)] {
+        let you = plain().active(HOLDER);
+        let mut game = with_attack(text, you, plain().hand(hand)).build();
+        game.use_attack(0);
+        let _ = game.waiting();
+        assert_eq!(shuffles(&mut game), shuffled);
+    }
+}
+
+#[effect_test(
+    "のぞむなら、このポケモンについているエネルギーを3個選び、山札にもどして切る。その場合、相手のベンチポケモン1匹にも、120ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
+)]
+fn the_deck_is_not_shuffled_without_an_energy_to_return() {
+    let text = "のぞむなら、このポケモンについているエネルギーを3個選び、山札にもどして切る。その場合、相手のベンチポケモン1匹にも、120ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    // 3 個に足りなければ、あるだけもどす（公式 Q&A の「げきりゅうポンプ」）。
+    for (energies, shuffled) in [(vec![FIRE], 1), (Vec::new(), 0)] {
+        let you = plain().active(pokemon(HOLDER).energies(energies));
+        let mut game = with_attack(text, you, plain()).build();
+        game.use_attack(0);
+        while game.waiting().0 == YOU {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert_eq!(shuffles(&mut game), shuffled);
     }
 }
 
