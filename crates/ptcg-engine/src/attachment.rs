@@ -10,8 +10,7 @@ use crate::zones::Pile;
 
 /// 場のポケモンに付いているエネルギーのうち、そのポケモンにつけられないものを、エネルギーの持ち主の
 /// トラッシュへ移す。番のプレイヤーかどうかに関わらず、カードの参照で指す（docs/design.md 7 章）。
-/// 1 枚でも移したら `true`。
-pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<bool, ZoneError> {
+pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), ZoneError> {
     let catalog = state.catalog();
     let mut discard: Vec<CardIdx> = Vec::new();
     for player in PlayerId::ALL {
@@ -26,10 +25,10 @@ pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<bool,
             }));
         }
     }
-    for &energy in &discard {
+    for energy in discard {
         state.detach_energy(energy, Pile::Discard)?;
     }
-    Ok(!discard.is_empty())
+    Ok(())
 }
 
 #[cfg(test)]

@@ -8,13 +8,13 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{Origin, Phase};
+use crate::applied::Origin;
 use crate::catalog::{Damage, DamageMark, PokemonAction};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
-use crate::derived::{CostBasis, Derived, compute_derived};
+use crate::derived::{CostBasis, Derived};
 use crate::effect::{Advance, Effect, EffectFrame, cabt_attack_may_change, field_pokemon};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
@@ -389,8 +389,8 @@ impl AttackFrame {
         let Some(card) = field_pokemon(state, self.attacker).map(FieldPokemon::card) else {
             return false;
         };
-        let derived = compute_derived(state, Phase::Turn);
-        let sources = derived
+        let sources = state
+            .derived()
             .pokemon(card)
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();

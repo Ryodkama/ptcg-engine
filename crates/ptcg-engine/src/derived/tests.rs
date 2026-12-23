@@ -274,6 +274,31 @@ fn attacks_and_knock_outs_use_derived_weakness_and_max_hp() {
 }
 
 #[test]
+fn derived_values_are_remembered_until_the_board_changes() {
+    let game = duel(catalog_with(|catalog| catalog), PLAIN);
+    let mut state = game.state().clone();
+    let before = Arc::clone(state.derived());
+    assert!(Arc::ptr_eq(&before, state.clone().derived()));
+    // 乱数は盤面ではないので、求め直さない。
+    state.rng_mut().flip_coin();
+    assert!(Arc::ptr_eq(&before, state.derived()));
+
+    let active = state.zones(YOU).active().unwrap().card();
+    state
+        .put_damage_counters(active, DamageCounters(1))
+        .unwrap();
+    assert!(!Arc::ptr_eq(&before, state.derived()));
+    assert_eq!(**state.derived(), compute_derived(&state, Phase::Turn));
+
+    // ポケモンチェックでは、働く効果が変わる。
+    let before = Arc::clone(state.derived());
+    let mut turn = state.turn().unwrap();
+    turn.begin_checkup();
+    state.set_turn(turn);
+    assert!(!Arc::ptr_eq(&before, state.derived()));
+}
+
+#[test]
 fn max_hp_changes_only_pokemon_in_play() {
     // 上級ガイド p.48：最大 HP を変える効果は、場のポケモンにだけ働く。
     let catalog = catalog_with(|c| {

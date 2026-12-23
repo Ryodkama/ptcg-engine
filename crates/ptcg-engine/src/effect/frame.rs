@@ -4,6 +4,8 @@
 //! 判断は保存せず、`step` と `apply` のたびに、待っている選択と盤面から作り直す
 //! （docs/design-decisions.md 2.4）。
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
@@ -12,7 +14,7 @@ use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::{PokemonDerived, compute_derived};
+use crate::derived::PokemonDerived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -697,7 +699,7 @@ impl EffectFrame {
                 condition,
                 counters,
             } => {
-                let derived = compute_derived(state, state.phase());
+                let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
                     let immune = derived
                         .pokemon(card)
@@ -788,7 +790,7 @@ impl EffectFrame {
         if receivers.is_empty() {
             return receivers;
         }
-        let derived = compute_derived(state, state.phase());
+        let derived = state.derived();
         receivers
             .into_iter()
             .filter(|&card| {
@@ -850,7 +852,7 @@ impl EffectFrame {
         };
         let base = self.scope(state).eval(&spec.base);
         let targets = self.target_cards(state, spec.target);
-        let derived = compute_derived(state, state.phase());
+        let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
         let results = targets
             .iter()
