@@ -1,5 +1,6 @@
 //! 句の型ごと、つなぎの規則ごとのテスト（docs/design-cards.md 10.4）。効果文ごとには書かない。
 
+mod groups;
 mod phrases;
 mod usage;
 
@@ -16,6 +17,7 @@ use ptcg_engine::{
 };
 
 use crate::code::Writer;
+use crate::phrase::usage::ATTACK_NAMED;
 use crate::phrase::{CONDITIONS, LEADS, PHRASES, indicator};
 use crate::whole;
 use crate::{Assembler, Assembly, CardContext, Rejection, Rule, Scope, Step};
@@ -488,6 +490,7 @@ fn every_phrase_type_has_an_example() {
         .chain(CONDITIONS.iter().map(|c| c.key))
         .chain(LEADS.iter().map(|l| l.key))
         .chain(whole::ATTACKS.iter().map(|w| w.key))
+        .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
         assert!(used.contains(key), "例の無い型：{key}");
     }

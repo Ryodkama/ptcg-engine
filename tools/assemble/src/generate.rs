@@ -317,6 +317,14 @@ fn merge<'a>(
             *entry = Err(format!("組み立てられないカードがある（{reason}）"));
         }
     }
+    // 「」がカードの名前の効果文と、種類の言葉の効果文が、名前を除いて同じことがある
+    let texts: Vec<String> = entries.keys().cloned().collect();
+    for (key, entry) in &mut entries {
+        let other = texts.iter().find(|text| *text != key && covers(key, text));
+        if let Some(text) = other.filter(|_| entry.is_ok()) {
+            *entry = Err(format!("ほかの登録の効果文にも当てはまる（{text}）"));
+        }
+    }
     entries
 }
 
@@ -735,9 +743,23 @@ mod tests {
     /// 型が当てはまる効果文の「」がカードの名前でなければ、登録があると読み込みのエラーになる。
     #[test]
     fn a_named_key_is_skipped_when_it_covers_a_group_of_cards() {
-        let group = TAKE.replace("カラミンゴ", "シロナのポケモン");
+        let group = TAKE.replace("カラミンゴ", "マグマ団のポケモン");
         let generated = generated_abilities(&[("A", TAKE), ("B", &group)]);
         assert_eq!(generated.entries, 0);
+        assert!(generated.skipped[0].0.contains("{card_name}"));
+    }
+
+    /// 種類の言葉の効果文を別の登録にするので、名前の型と両方が当てはまると、読み込みのエラーになる。
+    #[test]
+    fn a_named_key_is_skipped_when_it_covers_another_registration() {
+        let group = TAKE.replace("カラミンゴ", "シロナのポケモン");
+        let generated = generated_abilities(&[("A", TAKE), ("B", &group)]);
+        assert_eq!(generated.entries, 1);
+        let file = &generated.files[&Module::Abilities];
+        assert!(
+            file.contains("シロナのポケモン") && !file.contains("{card_name}"),
+            "{file}"
+        );
         assert!(generated.skipped[0].0.contains("{card_name}"));
     }
 

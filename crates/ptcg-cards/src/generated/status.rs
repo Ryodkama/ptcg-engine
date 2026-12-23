@@ -4,11 +4,11 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
-    EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients,
-    Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
+    EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTag,
+    Recipients, Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
 };
 
-use super::{continuous, n, optional, sub};
+use super::{continuous, n, optional, owned_by, sub};
 use crate::registry::{AttackText, Entry, effects};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -1092,6 +1092,77 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ContinuousEffect::Cannot(PokemonAction::Attack),
                     Duration::OwnNextTurn,
                 ),
+            ])))
+        },
+    },
+    // 句 自分のベンチの{kind}を{n}匹選び、選んだポケモンにのっているダメカンをすべて、相手のバトルポケモンにのせ替える。（値 1、「ロケット団のポケモン」）
+    Entry {
+        key: "自分のベンチの「ロケット団のポケモン」を1匹選び、\
+              選んだポケモンにのっているダメカンをすべて、\
+              相手のバトルポケモンにのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::WithTag(owned_by("ロケット団")?),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::RemoveDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: Expr::DamageCounters(Target::Chosen(Var(0))),
+                    store: Var(1),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::Count(Var(1)),
+                },
+            ])))
+        },
+    },
+    // 句 自分のベンチの{kind}{n}匹のHPを「{n}」回復する。（値 1、100、「古代」のポケモン）
+    Entry {
+        key: "自分のベンチの「古代」のポケモン1匹のHPを「100」回復する。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::DamagedWithTag(PokemonTag::Ancient),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Chosen(Var(0)),
+                    amount: n(100),
+                },
+            ])))
+        },
+    },
+    // 句 自分のベンチの{kind}を{n}匹選び、選んだポケモンにのっているダメカンをすべて、相手のバトルポケモンにのせ替える。（値 1、「古代」のポケモン）
+    Entry {
+        key: "自分のベンチの「古代」のポケモンを1匹選び、\
+              選んだポケモンにのっているダメカンをすべて、\
+              相手のバトルポケモンにのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::WithTag(PokemonTag::Ancient),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::RemoveDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: Expr::DamageCounters(Target::Chosen(Var(0))),
+                    store: Var(1),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::Count(Var(1)),
+                },
             ])))
         },
     },
