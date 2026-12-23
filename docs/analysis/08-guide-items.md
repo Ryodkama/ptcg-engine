@@ -44,7 +44,7 @@
 | G15 | 指定の数は任意に減らせない。対象が足りなければ、指定に一番近い数を選ぶ | 17、40 | 2.1 | #78 | M2 | |
 | G16 | 「好きなだけ」「●●まで」は、ワザなら 0 枚を選べる。トレーナーズと特性では、0 枚で何も変わらないなら使えない | 40〜41 | 2.1 | #78 | M2 | |
 | G17 | 山札や自分の手札、サイドから選ぶときは、指定より少なくても 0 枚でもよい。「好きなカード」は指定の枚数を選ぶ | 16、68〜69 | 2.1 | #78 | M2 | |
-| G18 | 山札を見たら、何も選ばなくても山札を切る。もどすカードが 1 枚も無いときは切らない | 16、61、70〜71 | 2.1 | #78 | M2 | R18 |
+| G18 | 山札を見たら、何も選ばなくても山札を切る。もどすカードが 1 枚も無いときは切らない（公式 Q&A のマサキの転送を優先し、切ることにした。#170） | 16、61、70〜71 | 2.1 | #78 | M2 | R18 |
 | G19 | ベンチに空きが無いとき、ベンチに出すワザは山札を見ずに終える。ベンチに出すトレーナーズと特性は使えない | 31 | 2.1 | #78 | M2 | |
 | G20 | 「このワザとして使う」では、名前は元のワザのまま。写したワザの必要なエネルギーが無くても行え、従えない部分は飛ばす | 36〜37 | 2.1 | #80 | M5 | R16 |
 
@@ -198,7 +198,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G15 | `effect/tests/choices.rs` `exact_count_is_capped_by_what_is_there_and_cannot_be_cut_short` |
 | G16 | `effect/tests/choices.rs` `up_to_allows_choosing_none`、`play/tests.rs` `up_to_needs_something_to_choose_for_trainers` |
 | G17 | `effect/tests/choices.rs` `searching_the_deck_for_a_kind_may_find_nothing_but_any_card_must_be_taken` |
-| G18 | `effect/tests/choices.rs` `searching_shuffles_even_when_nothing_is_taken`、`looking_at_the_top_shuffles_only_when_cards_go_back` |
+| G18 | `effect/tests/choices.rs` `searching_shuffles_even_when_nothing_is_taken`、`looking_at_the_top_shuffles_even_when_no_card_goes_back` |
 | G19 | `effect/tests/choices.rs` `benching_from_the_deck_with_a_full_bench_does_not_look`、`looking_to_bench_with_a_full_bench_does_not_look`、`play/tests.rs` `a_full_bench_blocks_trainers_that_only_bench_pokemon` |
 | G21 | `damage.rs` `the_six_steps_run_in_the_guide_order` |
 | G22 | `damage.rs` `zero_base_ends_before_the_attackers_bonus`、`attack/tests/procedure.rs` `zero_times_damage_ends_before_the_attackers_bonus` |
