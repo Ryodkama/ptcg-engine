@@ -174,6 +174,7 @@ fn increases_and_decreases_add_up() {
     let a = of(&d, game.active(YOU).card());
     assert_eq!(a.retreat_cost(), Some(RetreatCost(3)));
     assert_eq!(a.max_hp(), Some(Hp(80)));
+    assert_eq!(game.state().max_hp(game.active(YOU).card()), Some(Hp(80)));
     let cost = a.attack_cost(&[FIRE, COLORLESS], CostBasis::Printed);
     assert_eq!(cost.typed, [FIRE]);
     assert_eq!(cost.colorless, 2);

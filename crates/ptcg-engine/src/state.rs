@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use crate::applied::{AppliedEffects, PlayerEffects};
 use crate::card::CardInstance;
-use crate::catalog::{CardCatalog, CardKind, Catalog, TrainerKind};
+use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
 use crate::damage::DamageCounters;
 use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
@@ -276,6 +276,13 @@ impl GameState {
     #[must_use]
     pub fn turn(&self) -> Option<TurnInfo> {
         self.turn
+    }
+
+    /// 場のポケモン（いちばん上のカードが `card`）の、継続効果を反映した最大 HP。場にいないか、
+    /// 定義に HP が無ければ `None`。
+    #[must_use]
+    pub fn max_hp(&self, card: CardIdx) -> Option<Hp> {
+        compute_derived(self, self.phase()).pokemon(card)?.max_hp()
     }
 
     pub(crate) fn set_turn(&mut self, turn: TurnInfo) {

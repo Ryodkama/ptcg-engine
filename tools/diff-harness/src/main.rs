@@ -27,7 +27,7 @@ use ptcg_engine::{CardId, RuleSet};
 use serde::Deserialize as _;
 use serde::de::value::{Error as ValueError, StrDeserializer};
 
-use crate::compare::{Divergence, compare, nth_decision, prefix, split_games};
+use crate::compare::{Divergence, compare, known_differences, nth_decision, prefix, split_games};
 use crate::deck::{DeckPool, Decks, read_deck};
 use crate::record::{GameRecord, Recorded, Settings, Skip, record};
 
@@ -231,6 +231,12 @@ fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
     }
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", counts(args, &recorded, &divergences))?;
+    for (kind, (games, times)) in known_differences(&output) {
+        writeln!(
+            stdout,
+            "読み替えた既知の違い：{kind}：{games} 対戦、{times} 回"
+        )?;
+    }
     for (game, divergence) in &divergences {
         write!(stdout, "{}", describe(args, game, divergence))?;
     }
