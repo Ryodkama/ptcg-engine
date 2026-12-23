@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use ptcg_engine::{AttackIndex, CardId, PlayerId};
+use ptcg_engine::{AttackIndex, CardId, CoinFace, PlayerId};
 
 /// 場のポケモンの位置。両者でベンチの並びの扱い（入れ替えはその場、取り除くと詰める）が同じなので、
 /// 位置で同じポケモンを指せる。
@@ -37,6 +37,12 @@ pub(crate) enum Action {
     Evolve(CardId, Pos),
     /// 手札のエネルギーをつける。
     Attach(CardId, Pos),
+    /// 手札のポケモンのどうぐをつける。
+    Tool(CardId, Pos),
+    /// 自分の場のポケモンの特性を使う。
+    Ability(Pos),
+    /// 場のスタジアムの効果を使う。
+    Stadium,
     /// バトルポケモンの何番目のワザを使う。
     Attack(AttackIndex),
     /// にげる。
@@ -51,6 +57,9 @@ impl fmt::Display for Action {
             Action::Play(id) => write!(f, "play:{}", id.0),
             Action::Evolve(id, pos) => write!(f, "evolve:{}:{pos}", id.0),
             Action::Attach(id, pos) => write!(f, "attach:{}:{pos}", id.0),
+            Action::Tool(id, pos) => write!(f, "tool:{}:{pos}", id.0),
+            Action::Ability(pos) => write!(f, "ability:{pos}"),
+            Action::Stadium => write!(f, "stadium"),
             Action::Attack(index) => write!(f, "attack:{}", index.0),
             Action::Retreat => write!(f, "retreat"),
             Action::End => write!(f, "end"),
@@ -60,8 +69,9 @@ impl fmt::Display for Action {
 
 /// 対戦の記録の 1 行。Rust 版が書き、ドライバーが読んで C++ 版で同じ対戦を進める。
 ///
-/// 判断の行（`First` 以降）は 1 つが 1 つの判断。準備のベンチとサイドは、Rust 版では 1 枚ずつ、
-/// C++ 版ではまとめて選ぶので、まとめて 1 つにする。
+/// 判断の行（[`crate::compare::is_decision`]）は 1 つが 1 つの判断。準備のベンチ、サイド、効果の中と
+/// コストで選ぶカードは、Rust 版では 1 つずつ、C++ 版ではまとめて選ぶので、まとめて 1 つにする。
+/// 山札の並びとコインは判断ではなく、C++ 版が山札を切るたび・コインを投げるたびに、順に使う。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Event {
     /// 対戦の始まり。対戦の番号。
@@ -86,6 +96,15 @@ pub(crate) enum Event {
     Promote(PlayerId, Pos),
     /// とるサイドの位置。判断の始めのサイドの並びで数える。
     Prizes(PlayerId, Vec<usize>),
+    /// 効果の中か、使うためのコストで選ぶカードとポケモン。選んだ順に並べ、空もある。
+    /// カードの書き方は README の「選ぶカードの書き方」。
+    Pick(PlayerId, Vec<String>),
+    /// 「のぞむなら」の部分を行うか。
+    YesNo(PlayerId, bool),
+    /// 同じ時期に働く効果を行う順の、出どころのカード。最後の 1 つは書かない。
+    Order(PlayerId, Vec<CardId>),
+    /// 次に投げるコインの結果。判断ではなく、C++ 版はコインを投げるたびに順に使う。
+    Coin(CoinFace),
     /// 対戦の終わり。
     End,
 }
@@ -109,6 +128,17 @@ impl fmt::Display for Event {
                 let slots: Vec<String> = slots.iter().map(ToString::to_string).collect();
                 write!(f, "prizes {} {}", p(*player), slots.join(" "))
             }
+            Event::Pick(player, tokens) => write!(f, "pick {} {}", p(*player), tokens.join(" ")),
+            Event::YesNo(player, yes) => {
+                write!(
+                    f,
+                    "yesno {} {}",
+                    p(*player),
+                    if *yes { "yes" } else { "no" }
+                )
+            }
+            Event::Order(player, ids) => write!(f, "order {} {}", p(*player), spaced(ids)),
+            Event::Coin(face) => write!(f, "coin {}", coin(*face)),
             Event::End => write!(f, "end"),
         }
     }
@@ -126,6 +156,14 @@ pub(crate) fn p(player: PlayerId) -> u8 {
     match player {
         PlayerId::P0 => 0,
         PlayerId::P1 => 1,
+    }
+}
+
+/// コインの面。オモテは `h`、ウラは `t`。
+pub(crate) fn coin(face: CoinFace) -> &'static str {
+    match face {
+        CoinFace::Heads => "h",
+        CoinFace::Tails => "t",
     }
 }
 
@@ -191,6 +229,26 @@ mod tests {
             ),
             (Event::Prizes(PlayerId::P1, vec![4, 0]), "prizes 1 4 0"),
             (Event::Promote(PlayerId::P0, Pos::Bench(0)), "promote 0 b0"),
+            (
+                Event::Main(PlayerId::P0, Action::Tool(CardId(8), Pos::Bench(1))),
+                "main 0 tool:8:b1",
+            ),
+            (
+                Event::Main(PlayerId::P1, Action::Ability(Pos::Active)),
+                "main 1 ability:a",
+            ),
+            (Event::Main(PlayerId::P0, Action::Stadium), "main 0 stadium"),
+            (
+                Event::Pick(PlayerId::P1, vec!["deck:5".into(), "ob0".into()]),
+                "pick 1 deck:5 ob0",
+            ),
+            (Event::Pick(PlayerId::P0, Vec::new()), "pick 0"),
+            (Event::YesNo(PlayerId::P0, false), "yesno 0 no"),
+            (
+                Event::Order(PlayerId::P1, vec![CardId(3), CardId(9)]),
+                "order 1 3 9",
+            ),
+            (Event::Coin(CoinFace::Heads), "coin h"),
             (Event::End, "end"),
         ];
         for (event, line) in cases {
