@@ -200,8 +200,8 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | 先攻・後攻 | じゃんけん（コイン）で勝った側が選ぶ | 常にプレイヤー 0 が選ぶ | シード付きのコイン投げで選ぶ側を決める |
 | 効果を最後まで解決できないワザ | 宣言でき、解決できない効果は起きないまま番が終わる | 最初から選べない（主催者が発表） | エネルギー、特殊状態、使用の制限だけで宣言できるかを判定し、効果の成否は解決のときに判定する |
 | メガジガルデex「ムニキスゼロ」 | ワザを使うプレイヤーがダメージを与える順番を選ぶ | 左から右へ自動でコインを投げる（主催者が発表） | 順番を選ぶ判断を出す |
-| 同時のきぜつのサイド | 次に番をむかえるプレイヤー、相手の順に選び、両者が同時に取る | 選んで取る、を 1 人ずつ順に行う（主催者が発表） | 次に番をむかえるプレイヤーが選んで取り、そのあと相手が選んで取る（design-decisions.md 11.2 の 4.。取ったサイドは相手に見えないので、同時に取るのと結果は同じ） |
-| 同時に起きたトリガーの順番を決める人 | 時期ごとに 1 人に決まっている（上級ガイド p.14、52、54、62） | 一覧の最後のトリガーの種類だけで決める（決める人はおおむね一致） | 時期ごとにガイドの表のとおりに決める |
+| 同時のきぜつのサイド | 次に番をむかえるプレイヤー、相手の順に選び、両者が同時に取る | 選んで取る、を 1 人ずつ順に行う（主催者が発表）。どちらの番でも後攻、先攻の順で、きぜつしたポケモン 1 匹ごとに選ぶ | 次に番をむかえるプレイヤーが選んで取り、そのあと相手が選んで取る（design-decisions.md 11.2 の 4.。取ったサイドは相手に見えないので、同時に取るのと結果は同じ） |
+| 同時に起きたトリガーの順番を決める人 | 時期ごとに 1 人に決まっている（上級ガイド p.14、52、54、62） | 一覧の最後のトリガーの種類と、番の中かどうかで決める。番の中はガイドの表と一致し、ポケモンチェックの間は時期によらず次の番のプレイヤー | 時期ごとにガイドの表のとおりに決める |
 | ロケット団のエネルギーの自動トラッシュ | 付いているポケモンの持ち主のカードを捨てる | 手番のプレイヤーのカードを捨てる不具合 | カードの参照と持ち主で指定する |
 | マリガンの手順 | バトル場 → ベンチ → サイド → オモテにする。相手は、引き直しの回数ぶんまで追加で引き、引いた分をベンチに出せる | バトル場 → サイド → 相手が追加で引く枚数を選ぶ → 先攻、後攻の順にベンチ → オモテにする | 公式の手順とログの順にする |
 | 抵抗力 | カードに書かれた値 | −30 を固定で計算 | データの値で計算する |
@@ -215,13 +215,13 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | 項目 | テスト | 互換モードのテスト |
 | --- | --- | --- |
 | 先攻・後攻 | `setup/tests.rs` の `coin_decides_who_chooses_the_turn_order` | `setup/tests.rs` の `player_zero_chooses_the_turn_order_in_compat_mode` |
-| 効果を最後まで解決できないワザ | `attack/tests/procedure.rs` の `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` | （#152） |
-| メガジガルデex「ムニキスゼロ」 | `attack/tests/procedure.rs` の `the_attacker_chooses_the_order_of_coins_for_each_pokemon`。効果の木の命令 `Effect::flip_coin_for_each` で、順番を選ぶ判断（`EffectPrompt::Order`）を出してから 1 匹ずつコインを投げる | （#152） |
-| 同時のきぜつのサイド | `knockout/tests.rs` の `simultaneous_knock_outs_follow_the_next_turn_player_first` | （#152） |
-| 同時に起きたトリガーの順番を決める人 | `trigger/tests.rs` の `the_orderer_is_fixed_for_each_timing` | （#152） |
+| 効果を最後まで解決できないワザ | `attack/tests/procedure.rs` の `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` | `attack/tests/procedure.rs` の `attacks_whose_effect_cannot_resolve_are_not_offered_in_compat_mode`、`damage_attacks_need_the_cards_their_effect_takes_first_in_compat_mode` |
+| メガジガルデex「ムニキスゼロ」 | `attack/tests/procedure.rs` の `the_attacker_chooses_the_order_of_coins_for_each_pokemon`。効果の木の命令 `Effect::flip_coin_for_each` で、順番を選ぶ判断（`EffectPrompt::Order`）を出してから 1 匹ずつコインを投げる | `attack/tests/procedure.rs` の `coins_for_each_pokemon_go_from_left_to_right_in_compat_mode` |
+| 同時のきぜつのサイド | `knockout/tests.rs` の `simultaneous_knock_outs_follow_the_next_turn_player_first` | `knockout/tests.rs` の `simultaneous_knock_outs_let_the_second_player_take_prizes_first_in_compat_mode` |
+| 同時に起きたトリガーの順番を決める人 | `trigger/tests.rs` の `the_orderer_is_fixed_for_each_timing` | `trigger/tests.rs` の `the_orderer_during_checkup_is_the_next_player_in_compat_mode` |
 | ロケット団のエネルギーの自動トラッシュ | `attachment/tests.rs`。付いている先につけられないエネルギーを、きぜつを確かめる時点で、エネルギーの持ち主のトラッシュへ移す | 再現しない |
 | マリガンの手順 | `setup/tests.rs` の `setup_without_mulligan_follows_the_official_order`、`one_players_mulligan_lets_the_opponent_draw_after_prizes` | `setup/tests.rs` の `compat_setup_without_mulligan_sets_prizes_before_bench`、`compat_mulligan_lets_the_opponent_draw_before_both_benches` |
-| 抵抗力 | `damage.rs` の `resistance_uses_the_value_on_the_card`、`attack/tests.rs` の `weakness_and_resistance_use_the_values_on_the_card` | （#152） |
+| 抵抗力 | `damage.rs` の `resistance_uses_the_value_on_the_card`、`attack/tests.rs` の `weakness_and_resistance_use_the_values_on_the_card` | `attack/tests.rs` の `resistance_is_fixed_at_minus_30_in_compat_mode` |
 
 公式の上級プレイヤー用のルールガイド（Ver.3.4）を読んで、上の表を確かめました（analysis/05-advanced-guide.md）。最初の版の表にあった次の 2 行は、ガイドを読んだ結果、誤りと分かったので改めました。
 
@@ -239,7 +239,28 @@ C++ 版との差分テスト（9 章）では、上の違いのせいで結果�
 
 ルールの分岐は `RuleSet` を見る数か所にまとめ、効果の実装の中には持ち込みません。
 
-`RuleSet::CabtCompatible` は、差分テストを作る M4 で足しました。準備の 2 項目（先攻・後攻、マリガンの手順）は #151 で C++ 版の挙動にし、分岐は `setup.rs` の 1 か所で `RuleSet` を見ます。対戦の中の項目は #152 で切り替えるまで、互換モードでも公式ルールのままです。
+`RuleSet::CabtCompatible` は、差分テストを作る M4 で足しました。準備の 2 項目（先攻・後攻、マリガンの手順）は #151 で C++ 版の挙動にし、分岐は `setup.rs` の 1 か所で `RuleSet` を見ます。対戦の中の項目は #152 で足しました。`RuleSet` を見るのは、項目ごとに次の関数だけです。
+
+| 項目 | `RuleSet` を見る関数 |
+| --- | --- |
+| 効果を最後まで解決できないワザ | `attack::rule_allows` |
+| ムニキスゼロ | `EffectFrame::order_for_coins` |
+| 同時のきぜつのサイド | `knockout::prize_order` |
+| 同時に起きたトリガー | `trigger::orderer`（決める人）、`trigger::rule_allows`（働くか） |
+| 抵抗力 | `damage::resistance_for` |
+| 手札をすべて山札にもどして切る | `effect/frame.rs` の `ShuffleHandIntoDeck` |
+
+C++ 版は、ワザやトリガーの効果の先頭に「対象のカードがある」などの条件を、カードごとに手で書いています。Rust 版の効果の木はこの条件を持たないので、互換モードでは、先頭の命令から条件を組み立てます（`effect/leading.rs`）。先頭が山札を引く命令なら山札、カードを選ぶ命令なら選べるカードがあるかを見ます。カードごとの条件を近似したものなので、C++ 版と合わないカードがありえます。分かっているのは、メガルカリオex「はどうづき」です。ベンチにポケモンがいないとき、C++ 版は選べ、互換モードでは選べません。
+
+M3 のカードを書いたときに見つけた違いの扱いは、次のとおりです。C++ 版のコードで確かめました。
+
+| 項目 | 公式ルール（Rust 版の既定） | C++ 版 | 扱い |
+| --- | --- | --- | --- |
+| リーリエの決心の手札がそのカードだけ | 使えて、山札を引く（公式 Q&A） | 使えるが、引かない（山札を切ることを「その後」の前の文に数えない） | 互換モードで合わせる。ジャッジマン、アンフェアスタンプも同じ |
+| 力の砂時計の「バトル場にいるなら」 | 効果を行うときに確かめる | 働く前に確かめる | 互換モードで合わせる |
+| アカマツ、ヒカリ、シークレットボックスの選ぶ順番 | 効果文の順 | 1 枚ずつ選んで動かす | 結果は同じ。差分テストで読み替える |
+| ふしぎなアメの選び方 | 手札のカード、ポケモンの順に 2 回で選ぶ | 組を 1 回で選ぶ | 結果は同じ。差分テストで読み替える |
+| ルールを持つポケモン | かがやくポケモンや V なども含む（上級ガイド p.49〜50） | ex とメガシンカ ex だけ | 既知の違い。M3 のデッキには影響しない |
 
 ## 8. 決定性、並列、性能
 
