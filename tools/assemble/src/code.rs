@@ -5,13 +5,14 @@
 //! 同じ値を作ることを等しさで確かめる。整形は rustfmt に任せる。
 
 use std::collections::BTreeSet;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use ptcg_cards::parts::{AttackText, TextPart, normalize};
 use ptcg_engine::{
-    AttackIndex, CardFilter, CardSource, CardZone, Cond, ContinuousEffect, DamageSpec, Destination,
-    Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Recipients, Selection, Target,
-    Var, WeaknessRule,
+    AttackIndex, AttackerKind, CardFilter, CardSource, CardZone, Cond, ConditionImmunity,
+    ContinuousEffect, DamageSpec, Destination, Effect, EnergyFilter, Expr, FieldFilter, Flips,
+    KnockOutCondition, PlayerSpec, PokemonFilter, PokemonGroup, Recipients, Selection, TagFilter,
+    Target, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -302,7 +303,7 @@ impl<'a> Writer<'a> {
             } => format!(
                 "Effect::ApplyContinuousToPlayer {{ player: {}, recipients: {}, effect: {}, duration: {} }}",
                 self.name("PlayerSpec", player),
-                self.recipients(*recipients)?,
+                self.recipients(*recipients),
                 self.continuous(*effect)?,
                 self.name("Duration", duration)
             ),
@@ -549,9 +550,54 @@ impl<'a> Writer<'a> {
             ),
             ContinuousEffect::NoAttackDamageFrom(kind) => format!(
                 "ContinuousEffect::NoAttackDamageFrom({})",
-                self.name("AttackerKind", &kind)
+                self.attacker_kind(kind)
+            ),
+            ContinuousEffect::NoAttackDamageFromOpponents(kind) => format!(
+                "ContinuousEffect::NoAttackDamageFromOpponents({})",
+                self.attacker_kind(kind)
+            ),
+            ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => format!(
+                "ContinuousEffect::DamageToOpponentsActiveWithTag {{ amount: {amount}, tag: {} }}",
+                self.name("PokemonTag", &tag)
             ),
             ContinuousEffect::NoWeakness => "ContinuousEffect::NoWeakness".to_owned(),
+            ContinuousEffect::NegateAbilities => "ContinuousEffect::NegateAbilities".to_owned(),
+            ContinuousEffect::NegateTools => "ContinuousEffect::NegateTools".to_owned(),
+            ContinuousEffect::NoRetreatCost => "ContinuousEffect::NoRetreatCost".to_owned(),
+            ContinuousEffect::AddType(energy) => format!(
+                "ContinuousEffect::AddType({})",
+                self.name("EnergyType", &energy)
+            ),
+            ContinuousEffect::MaxHp(more) => format!("ContinuousEffect::MaxHp({more})"),
+            ContinuousEffect::RetreatCost(more) => format!("ContinuousEffect::RetreatCost({more})"),
+            ContinuousEffect::NoTrainerEffects(kind) => format!(
+                "ContinuousEffect::NoTrainerEffects({})",
+                self.name("TrainerKind", &kind)
+            ),
+            ContinuousEffect::NoCondition(immunity) => {
+                self.engine("ConditionImmunity");
+                let immunity = match immunity {
+                    ConditionImmunity::All => "ConditionImmunity::All".to_owned(),
+                    ConditionImmunity::Only(condition) => format!(
+                        "ConditionImmunity::Only({})",
+                        self.name("SpecialCondition", &condition)
+                    ),
+                };
+                format!("ContinuousEffect::NoCondition({immunity})")
+            }
+            ContinuousEffect::ConditionCounters { condition, change } => format!(
+                "ContinuousEffect::ConditionCounters {{ condition: {}, change: {} }}",
+                self.name("CounterCondition", &condition),
+                self.name("CounterChange", &change)
+            ),
+            ContinuousEffect::SurviveAttack { full_hp, when } => format!(
+                "ContinuousEffect::SurviveAttack {{ full_hp: {full_hp}, when: {} }}",
+                self.name("DamageCondition", &when)
+            ),
+            ContinuousEffect::PrizesTaken { amount, when } => format!(
+                "ContinuousEffect::PrizesTaken {{ amount: {amount}, when: {} }}",
+                self.knock_out_condition(when)
+            ),
             ContinuousEffect::AttackNeedsHeads => "ContinuousEffect::AttackNeedsHeads".to_owned(),
             ContinuousEffect::AttackCost(more) => format!("ContinuousEffect::AttackCost({more})"),
             ContinuousEffect::DamageToOpponentsActive(more) => {
@@ -573,37 +619,105 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::CannotPlay({})",
                 self.name("TrainerKind", &kind)
             ),
-            ContinuousEffect::NegateAbilities
-            | ContinuousEffect::NegateTools
-            | ContinuousEffect::AddType(_)
-            | ContinuousEffect::MaxHp(_)
-            | ContinuousEffect::NoResistance
+            ContinuousEffect::NoResistance
             | ContinuousEffect::NoAttackCost
-            | ContinuousEffect::RetreatCost(_)
-            | ContinuousEffect::NoRetreatCost
             | ContinuousEffect::Can(_)
             | ContinuousEffect::EvolveOnEnteredTurn(_)
-            | ContinuousEffect::NoTrainerEffects(_)
-            | ContinuousEffect::NoCondition(_)
-            | ContinuousEffect::ConditionCounters { .. }
-            | ContinuousEffect::SurviveAttack { .. }
             | ContinuousEffect::KnockedOutToHand(_)
-            | ContinuousEffect::PrizesTaken { .. }
             | ContinuousEffect::NoPrizesTaken(_)
             | ContinuousEffect::RetreatEnergyToHand => return Err(unsupported(&effect)),
         })
     }
 
-    fn recipients(&mut self, recipients: Recipients) -> Code {
+    fn attacker_kind(&mut self, kind: AttackerKind) -> String {
+        self.engine("AttackerKind");
+        match kind {
+            AttackerKind::Basic
+            | AttackerKind::BasicExceptColorless
+            | AttackerKind::Evolved
+            | AttackerKind::WithAbility => self.name("AttackerKind", &kind),
+            AttackerKind::OfType(energy) => {
+                format!("AttackerKind::OfType({})", self.name("EnergyType", &energy))
+            }
+            AttackerKind::WithTag(tag) => {
+                format!("AttackerKind::WithTag({})", self.name("PokemonTag", &tag))
+            }
+        }
+    }
+
+    fn knock_out_condition(&mut self, when: KnockOutCondition) -> String {
+        self.engine("KnockOutCondition");
+        match when {
+            KnockOutCondition::Any => "KnockOutCondition::Any".to_owned(),
+            KnockOutCondition::AttackDamage(when) => format!(
+                "KnockOutCondition::AttackDamage({})",
+                self.name("DamageCondition", &when)
+            ),
+        }
+    }
+
+    fn recipients(&mut self, recipients: Recipients) -> String {
         self.engine("Recipients");
         match recipients {
-            Recipients::This => Ok("Recipients::This".to_owned()),
-            Recipients::Players(whose) => Ok(format!(
-                "Recipients::Players({})",
-                self.name("Whose", &whose)
-            )),
-            Recipients::Field(_) => Err(unsupported(&recipients)),
+            Recipients::This => "Recipients::This".to_owned(),
+            Recipients::Players(whose) => {
+                format!("Recipients::Players({})", self.name("Whose", &whose))
+            }
+            Recipients::Field(filter) => {
+                format!("Recipients::Field({})", self.field_filter(filter))
+            }
         }
+    }
+
+    fn field_filter(&mut self, filter: FieldFilter) -> String {
+        let FieldFilter {
+            whose,
+            position,
+            with_ability,
+            exclude_this,
+            pokemon_type,
+            stage,
+            tag,
+            energy,
+        } = filter;
+        let mut code = format!(
+            "{}::new({}, {})",
+            self.engine("FieldFilter"),
+            self.name("Whose", &whose),
+            self.name("Position", &position)
+        );
+        if let Some(energy) = pokemon_type {
+            let _ = write!(code, ".of_type({})", self.name("EnergyType", &energy));
+        }
+        if let Some(stage) = stage {
+            let _ = write!(code, ".of_stage({})", self.name("Stage", &stage));
+        }
+        if let Some(tag) = tag {
+            self.engine("TagFilter");
+            let tag = match tag {
+                TagFilter::With(tag) => format!("With({})", self.name("PokemonTag", &tag)),
+                TagFilter::Without(tag) => format!("Without({})", self.name("PokemonTag", &tag)),
+            };
+            let _ = write!(code, ".tagged(TagFilter::{tag})");
+        }
+        if let Some(energy) = energy {
+            self.engine("EnergyFilter");
+            let energy = match energy {
+                EnergyFilter::Attached | EnergyFilter::NotAttached => format!("{energy:?}"),
+                EnergyFilter::AtLeast { energy_type, count } => format!(
+                    "AtLeast {{ energy_type: {}, count: {count} }}",
+                    self.name("EnergyType", &energy_type)
+                ),
+            };
+            let _ = write!(code, ".with_energy(EnergyFilter::{energy})");
+        }
+        // 作る関数の無い条件は、値のまま書く。
+        if with_ability || exclude_this {
+            code = format!(
+                "FieldFilter {{ with_ability: {with_ability}, exclude_this: {exclude_this}, ..{code} }}"
+            );
+        }
+        code
     }
 
     fn selection(&mut self, selection: &Selection) -> Code {

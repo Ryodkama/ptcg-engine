@@ -7,7 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{EnergyType, Hp, Resistance, Weakness, WeaknessModifier};
+use crate::catalog::{
+    AttackerTraits, EnergyType, Hp, PokemonTags, Resistance, Weakness, WeaknessModifier,
+};
 use crate::config::RuleSet;
 use crate::derived::{Derived, ModifierStep};
 use crate::effect::{Expr, PlayerSpec, Target};
@@ -255,6 +257,7 @@ pub(crate) fn attack_damage(
     // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
     let active = at.zone == Zone::Active;
+    let receiver_tags = pokemon_tags(state, target);
     let total = |holder: CardIdx, step: ModifierStep| {
         derived
             .damage_modifiers()
@@ -264,20 +267,25 @@ pub(crate) fn attack_damage(
                     && m.step == step
                     && m.when.holds(user, at.player)
                     && (active || !m.active_only)
+                    && m.receiver_tag.is_none_or(|tag| receiver_tags.contains(tag))
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
     let (defender_effects, blocked) = if spec.ignores_effects {
         (0, false)
     } else {
-        let attacker_stage = state
-            .card(attacker)
-            .and_then(|card| state.catalog().stage(card.id()));
+        let traits = AttackerTraits {
+            stage: state
+                .card(attacker)
+                .and_then(|card| state.catalog().stage(card.id())),
+            types: attacker_values.types(),
+            tags: pokemon_tags(state, attacker),
+            has_ability: attacker_values.abilities_active(),
+        };
         (
             total(target, ModifierStep::Defender),
             defender_values.blocks_attack_damage(user, at.player)
-                || defender_values
-                    .blocks_attack_damage_from(attacker_stage, attacker_values.types()),
+                || defender_values.blocks_attack_damage_from(traits, user, at.player),
         )
     };
     Ok(calculate(Steps {
@@ -287,6 +295,15 @@ pub(crate) fn attack_damage(
         defender_effects,
         blocked,
     }))
+}
+
+/// 場のポケモンのいちばん上のカード `pokemon` のタグ。
+fn pokemon_tags(state: &GameState, pokemon: CardIdx) -> PokemonTags {
+    state
+        .card(pokemon)
+        .and_then(|card| state.catalog().pokemon(card.id()))
+        .map(|stats| stats.tags)
+        .unwrap_or_default()
 }
 
 /// 計算に使う抵抗力。互換モードでは、C++ 版と同じく値を −30 に固定する（docs/design.md 7 章「抵抗力」）。

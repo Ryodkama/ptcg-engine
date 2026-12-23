@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration};
-use crate::catalog::{AttackerKind, ContinuousEffect, DamageCondition, Passive, Recipients};
+use crate::catalog::{
+    AttackerKind, ContinuousEffect, DamageCondition, Passive, PokemonTag, Recipients,
+};
 use crate::damage::DamageSpec;
 use crate::effect::{
     CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
@@ -376,6 +378,60 @@ fn damage_can_be_blocked_by_the_kind_of_attacker() {
             );
         }
     }
+}
+
+/// 「相手の「ポケモンex」から」「相手の炎ポケモンから」「相手の特性を持つポケモンから」。特性が
+/// なくなっているポケモンは「特性を持つポケモン」ではない（上級ガイド p.47）。
+#[test]
+fn damage_can_be_blocked_by_the_tag_type_or_ability_of_attacker() {
+    let harmless = Passive::new(Recipients::This, ContinuousEffect::NoWeakness);
+    let fire = || TestPokemon::basic(FIRE, 100).attack(&[], 30);
+    let ex = || fire().tags([PokemonTag::RuleBox, PokemonTag::Ex]);
+    let with_ability = || fire().ability([harmless.clone()]);
+    let water = || TestPokemon::basic(EnergyType::Water, 100).attack(&[], 30);
+    let is_ex = AttackerKind::WithTag(PokemonTag::Ex);
+    let is_fire = AttackerKind::OfType(FIRE);
+    for (user, negated, kind, blocked) in [
+        (ex(), false, is_ex, true),
+        (fire(), false, is_ex, false),
+        (fire(), false, is_fire, true),
+        (water(), false, is_fire, false),
+        (with_ability(), false, AttackerKind::WithAbility, true),
+        (with_ability(), true, AttackerKind::WithAbility, false),
+        (fire(), false, AttackerKind::WithAbility, false),
+    ] {
+        let mut game = game_with(user, Side::new().active(TARGET));
+        let (attacker, defender) = (game.active(YOU).card(), game.active(OPPONENT).card());
+        let block = ContinuousEffect::NoAttackDamageFromOpponents(kind);
+        give(&mut game, defender, block);
+        if negated {
+            give(&mut game, attacker, ContinuousEffect::NegateAbilities);
+        }
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let expected = DamageCounters(if blocked { 0 } else { 3 });
+        assert_eq!(
+            game.damage_counters(OPPONENT),
+            expected,
+            "{kind:?} {negated}"
+        );
+    }
+}
+
+/// 「相手の」ポケモンだけを防ぐので、自分のワザで自分のポケモンに与えるダメージは受ける
+/// （上級ガイド p.23）。
+#[test]
+fn blocking_opponents_attackers_does_not_block_ones_own_attack() {
+    let user = TestPokemon::basic(FIRE, 100)
+        .attack(&[], 30)
+        .damage([DamageSpec::new(Target::This, Expr::Const(30))]);
+    let mut game = game_with(user, Side::new().active(TARGET));
+    let attacker = game.active(YOU).card();
+    let block = ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfType(FIRE));
+    give(&mut game, attacker, block);
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(3));
 }
 
 /// 「かかっている効果を計算しない」ワザは、種類で防ぐ効果も無視する（上級ガイド p.20〜21）。

@@ -13,10 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction,
-    PokemonTag, Position, Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind,
-    Weakness, Whose,
+    AttackerKind, AttackerTraits, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EnergyFilter, EnergyType, FieldFilter, Hp,
+    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonTag, PokemonTags, Position,
+    Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -63,6 +63,8 @@ pub(crate) struct DamageModifier {
     pub(crate) when: DamageCondition,
     /// 相手のバトルポケモンへのダメージだけに働くか。
     pub(crate) active_only: bool,
+    /// このタグを持つポケモンへのダメージだけに働くか。
+    pub(crate) receiver_tag: Option<PokemonTag>,
     /// 出どころ。
     pub(crate) source: Source,
 }
@@ -110,7 +112,7 @@ pub(crate) struct PokemonDerived {
     evolve_on_entered_turn: Vec<EnergyType>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
-    no_attack_damage_from: Vec<AttackerKind>,
+    no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
     no_attack_effects: Vec<DamageCondition>,
     no_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
@@ -229,17 +231,16 @@ impl PokemonDerived {
             .any(|when| when.holds(user, owner))
     }
 
-    /// 進化段階が `stage`、タイプが `types` のポケモンから、ワザのダメージを受けないか。
+    /// `user` の `attacker` のポケモンから、`owner` のこのポケモンがワザのダメージを受けないか。
     pub(crate) fn blocks_attack_damage_from(
         &self,
-        stage: Option<Stage>,
-        types: &[EnergyType],
+        attacker: AttackerTraits<'_>,
+        user: PlayerId,
+        owner: PlayerId,
     ) -> bool {
-        stage.is_some_and(|stage| {
-            self.no_attack_damage_from
-                .iter()
-                .any(|kind| kind.matches(stage, types))
-        })
+        self.no_attack_damage_from
+            .iter()
+            .any(|&(kind, when)| when.holds(user, owner) && kind.matches(attacker))
     }
 
     /// `user` のワザの効果を、`owner` のこのポケモンが受けないか。
@@ -380,16 +381,20 @@ impl Derived {
 pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let field = field_pokemon(state);
     let entries = entries(state, phase, &field);
-    let mut negation = Negation::resolve(&field, &entries);
-    let mut types = layer_two_types(&field, &entries, &negation);
+    let mut negation = Negation::resolve(state, &field, &entries);
+    let mut types = layer_two_types(state, &field, &entries, &negation);
     let mut acc: BTreeMap<CardIdx, Accumulated> = BTreeMap::new();
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
     let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
+        let ability_active = |card| negation.ability_active(card);
         if let (Recipients::Players(whose), ContinuousEffect::CannotPlay(kind)) =
             (entry.recipients, entry.effect)
         {
+            if !holds(state, entry, &field, &ability_active, Some(&types)) {
+                continue;
+            }
             for (player, set) in PlayerId::ALL.into_iter().zip(&mut cannot_play) {
                 if whose_matches(whose, entry.owner, player) {
                     set.insert(kind);
@@ -397,8 +402,7 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
             }
             continue;
         }
-        let ability_active = |card| negation.ability_active(card);
-        for recipient in recipients(entry, &field, ability_active, Some(&types)) {
+        for recipient in recipients(state, entry, &field, ability_active, Some(&types)) {
             // 「この特性の効果は重ならない」は、受けるポケモンごとに 1 つぶんだけ（p.58）。
             if let Some(key) = entry.once
                 && !applied_once.insert((key, recipient))
@@ -441,7 +445,12 @@ fn whose_matches(whose: Whose, owner: PlayerId, player: PlayerId) -> bool {
 type Types = BTreeMap<CardIdx, Vec<EnergyType>>;
 
 /// 層 2 のタイプ。タイプを足す効果を受けるポケモンは、カードのタイプで決める。
-fn layer_two_types(field: &[OnField<'_>], entries: &[Entry], negation: &Negation) -> Types {
+fn layer_two_types(
+    state: &GameState,
+    field: &[OnField<'_>],
+    entries: &[Entry],
+    negation: &Negation,
+) -> Types {
     let mut types: Types = field
         .iter()
         .filter_map(|pokemon| Some((pokemon.card, vec![pokemon.pokemon_type?])))
@@ -451,7 +460,7 @@ fn layer_two_types(field: &[OnField<'_>], entries: &[Entry], negation: &Negation
             continue;
         };
         let ability_active = |card| negation.ability_active(card);
-        for card in recipients(entry, field, ability_active, None) {
+        for card in recipients(state, entry, field, ability_active, None) {
             let list = types.entry(card).or_default();
             if !list.contains(&added) {
                 list.push(added);
@@ -473,6 +482,7 @@ struct OnField<'a> {
     /// 進化段階。ポケモンでなければ `None`。
     stage: Option<Stage>,
     has_ability: bool,
+    tags: PokemonTags,
     energies: &'a [CardIdx],
     tools: &'a [CardIdx],
 }
@@ -487,15 +497,14 @@ fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
             let Some(instance) = state.card(pokemon.card()) else {
                 continue;
             };
+            let stats = state.catalog().pokemon(instance.id());
             field.push(OnField {
                 player,
                 card: pokemon.card(),
                 id: instance.id(),
                 zone,
-                pokemon_type: state
-                    .catalog()
-                    .pokemon(instance.id())
-                    .map(|stats| stats.pokemon_type),
+                pokemon_type: stats.map(|stats| stats.pokemon_type),
+                tags: stats.map(|stats| stats.tags).unwrap_or_default(),
                 stage: state.catalog().stage(instance.id()),
                 has_ability: !state.catalog().abilities(instance.id()).is_empty(),
                 energies: pokemon.energies(),
@@ -519,6 +528,7 @@ struct Entry {
     recipients: Recipients,
     effect: ContinuousEffect,
     once: Option<OnceKey>,
+    condition: PassiveCondition,
 }
 
 fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry> {
@@ -538,6 +548,7 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
                     recipients: passive.recipients,
                     effect: passive.effect,
                     once,
+                    condition: passive.condition,
                 });
             }
         }
@@ -602,6 +613,7 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
                 recipients: Recipients::This,
                 effect,
                 once: None,
+                condition: PassiveCondition::Always,
             });
         }
     }
@@ -615,32 +627,59 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
                 recipients: passive.recipients,
                 effect: passive.effect,
                 once: None,
+                condition: passive.condition,
             });
         }
     }
     entries
 }
 
+/// `entry` の働く条件を、今の盤面で満たすか。`ability_active` と `types` は [`recipients`] と同じ。
+fn holds(
+    state: &GameState,
+    entry: &Entry,
+    field: &[OnField<'_>],
+    ability_active: &impl Fn(CardIdx) -> bool,
+    types: Option<&Types>,
+) -> bool {
+    match entry.condition {
+        PassiveCondition::Always => true,
+        PassiveCondition::Holder(filter) => field
+            .iter()
+            .find(|pokemon| entry.anchor == Some(pokemon.card))
+            .is_some_and(|holder| matches(state, filter, entry, holder, ability_active, types)),
+        PassiveCondition::MorePrizesRemaining => {
+            let prizes = |player| state.zones(player).prizes().len();
+            prizes(entry.owner) > prizes(entry.owner.opponent())
+        }
+    }
+}
+
 /// `entry` を受けるポケモン。`ability_active` は「特性を持つポケモン」の、`types` は
 /// 「●ポケモン」の判定に使う。`types` が `None` なら、カードのタイプで判定する。
 fn recipients(
+    state: &GameState,
     entry: &Entry,
     field: &[OnField<'_>],
     ability_active: impl Fn(CardIdx) -> bool,
     types: Option<&Types>,
 ) -> Vec<CardIdx> {
+    if !holds(state, entry, field, &ability_active, types) {
+        return Vec::new();
+    }
     match entry.recipients {
         Recipients::This => entry.anchor.into_iter().collect(),
         Recipients::Players(_) => Vec::new(),
         Recipients::Field(filter) => field
             .iter()
-            .filter(|pokemon| matches(filter, entry, pokemon, &ability_active, types))
+            .filter(|pokemon| matches(state, filter, entry, pokemon, &ability_active, types))
             .map(|pokemon| pokemon.card)
             .collect(),
     }
 }
 
 fn matches(
+    state: &GameState,
     filter: FieldFilter,
     entry: &Entry,
     pokemon: &OnField<'_>,
@@ -667,6 +706,17 @@ fn matches(
         && filter
             .stage
             .is_none_or(|wanted| pokemon.stage == Some(wanted))
+        && filter.tag.is_none_or(|tag| match tag {
+            TagFilter::With(tag) => pokemon.tags.contains(tag),
+            TagFilter::Without(tag) => !pokemon.tags.contains(tag),
+        })
+        && filter.energy.is_none_or(|energy| match energy {
+            EnergyFilter::Attached => !pokemon.energies.is_empty(),
+            EnergyFilter::NotAttached => pokemon.energies.is_empty(),
+            EnergyFilter::AtLeast { energy_type, count } => {
+                attached_energy(state, pokemon).count_of(energy_type) >= u32::from(count)
+            }
+        })
 }
 
 /// 層 1：有効な特性とどうぐ（docs/design-effects.md 8.3）。
@@ -691,7 +741,7 @@ impl Negation {
     /// 4. 3 で残った特性と、1 で残ったどうぐによる、どうぐの無効化。
     ///
     /// ガイドに記述なし：4 でなくなったどうぐが 2 でなくした特性は、なくなったまま。
-    fn resolve(field: &[OnField<'_>], entries: &[Entry]) -> Self {
+    fn resolve(state: &GameState, field: &[OnField<'_>], entries: &[Entry]) -> Self {
         let has_ability: BTreeSet<CardIdx> = field
             .iter()
             .filter(|pokemon| pokemon.has_ability)
@@ -704,7 +754,7 @@ impl Negation {
             entries
                 .iter()
                 .filter(|entry| entry.effect == effect && from(entry))
-                .flat_map(|entry| recipients(entry, field, ability_active, None))
+                .flat_map(|entry| recipients(state, entry, field, ability_active, None))
                 .collect::<BTreeSet<CardIdx>>()
         };
         let not_from_card =
@@ -730,7 +780,7 @@ impl Negation {
             .filter(|entry| entry.effect == ContinuousEffect::NegateAbilities && by_ability(entry))
             .flat_map(|entry| {
                 let from = entry.source.card();
-                recipients(entry, field, survived, None)
+                recipients(state, entry, field, survived, None)
                     .into_iter()
                     .map(move |to| (from, to))
             })
@@ -788,7 +838,7 @@ struct Accumulated {
     evolve_on_entered_turn: Vec<EnergyType>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
-    no_attack_damage_from: Vec<AttackerKind>,
+    no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
     no_attack_effects: Vec<DamageCondition>,
     no_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
@@ -806,6 +856,7 @@ impl Accumulated {
             amount: i32::from(amount),
             when,
             active_only: false,
+            receiver_tag: None,
             source: entry.source,
         };
         match entry.effect {
@@ -840,7 +891,14 @@ impl Accumulated {
             }
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
-            ContinuousEffect::NoAttackDamageFrom(kind) => self.no_attack_damage_from.push(kind),
+            ContinuousEffect::NoAttackDamageFrom(kind) => {
+                self.no_attack_damage_from
+                    .push((kind, DamageCondition::Always));
+            }
+            ContinuousEffect::NoAttackDamageFromOpponents(kind) => {
+                self.no_attack_damage_from
+                    .push((kind, DamageCondition::OpponentsPokemon));
+            }
             ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
             ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
@@ -850,6 +908,17 @@ impl Accumulated {
             ContinuousEffect::DamageToOpponentsActive(amount) => {
                 return Some(DamageModifier {
                     active_only: true,
+                    ..modifier(
+                        ModifierStep::Attacker,
+                        amount,
+                        DamageCondition::OpponentsPokemon,
+                    )
+                });
+            }
+            ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => {
+                return Some(DamageModifier {
+                    active_only: true,
+                    receiver_tag: Some(tag),
                     ..modifier(
                         ModifierStep::Attacker,
                         amount,
