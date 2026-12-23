@@ -32,6 +32,7 @@ jobs:
           echo "$have"
           [[ "$have" == "cargo $want "* ]]
       - run: mise run check
+      - run: mise run py:test
 
   commits:
     name: commit messages
