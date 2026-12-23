@@ -14,7 +14,6 @@ use assemble::{
     UsageHolder,
 };
 use ptcg_cards::CardDb;
-use ptcg_engine::CardCatalog;
 
 #[derive(clap::Args)]
 pub(crate) struct CoverageArgs {
@@ -88,7 +87,7 @@ struct Tally {
 /// 効果文 1 つを組み立てた結果。
 struct Case<'a> {
     text: &'a str,
-    /// 手で書いた登録の鍵。
+    /// 手で書いた登録の鍵。ワザには無い。
     hand_written: Option<&'static str>,
     result: Result<Vec<Step>, Rejection>,
     /// 手で書いた登録と同じ定義か。
@@ -153,13 +152,11 @@ fn attacks(db: &CardDb, assembler: &Assembler) -> Tally {
         let result = attacks
             .assemble(assembler, case)
             .and_then(|a| Ok((a.steps.clone(), a.into_def(case.printed)?)));
-        let registered = db.attack_def(case.card, case.index).map(numbered);
-        let same = matches!(&result, Ok((_, def)) if registered == Some(numbered(def)));
         tally.add(Case {
             text: &case.text,
-            hand_written: case.hand_written,
+            hand_written: None,
             result: result.map(|(steps, _)| steps),
-            same,
+            same: false,
         });
     }
     tally
@@ -245,12 +242,15 @@ fn report(args: &CoverageArgs, kind: Kind, tally: &Tally) -> Result<()> {
         percent(assembled, cases),
         percent(texts_assembled, texts.len()),
     )?;
-    writeln!(
-        out,
-        "手で書いた登録と合わせて：{either} 件（{}）、異なる文 {texts_either}（{}）",
-        percent(either, cases),
-        percent(texts_either, texts.len()),
-    )?;
+    // ワザには手で書いた登録が無い
+    if !hand_written.is_empty() {
+        writeln!(
+            out,
+            "手で書いた登録と合わせて：{either} 件（{}）、異なる文 {texts_either}（{}）",
+            percent(either, cases),
+            percent(texts_either, texts.len()),
+        )?;
+    }
 
     writeln!(out, "\n組み立てなかった理由（件数）")?;
     for (reason, count) in reasons {
@@ -264,10 +264,12 @@ fn report(args: &CoverageArgs, kind: Kind, tally: &Tally) -> Result<()> {
         writeln!(out, "  {count:>6}  {key}")?;
     }
 
-    writeln!(
-        out,
-        "\n手で書いた登録と、組み立てた定義の比較（件数：同じ、違う、組み立てられない。変数の番号の違いは除く）"
-    )?;
+    if !hand_written.is_empty() {
+        writeln!(
+            out,
+            "\n手で書いた登録と、組み立てた定義の比較（件数：同じ、違う、組み立てられない。変数の番号の違いは除く）"
+        )?;
+    }
     for (key, count) in hand_written {
         writeln!(
             out,

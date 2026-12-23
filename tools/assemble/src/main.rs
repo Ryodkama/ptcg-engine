@@ -28,7 +28,8 @@ enum Commands {
     Coverage(coverage::CoverageArgs),
     /// 組み立てた効果を、ptcg-cards の登録のファイルに書き出す。
     ///
-    /// 手で書いた登録のある効果文は書き出さない。
+    /// 特性とトレーナーズのうち、手で書いた登録のある効果文は書き出さない。定義が 2 か所にある
+    /// 効果文があれば失敗する。
     Generate(GenerateArgs),
     /// 効果文 1 つを組み立て、文ごとの句の型とつなぎの規則、できた部品を表示する。
     Explain(ExplainArgs),

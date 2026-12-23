@@ -212,30 +212,31 @@ fn replacements(
 
 #[cfg(test)]
 mod tests {
-    use ptcg_engine::{Ability, Target, TrainerKind};
+    use ptcg_engine::{Effect, Target, TrainerKind};
 
     use super::*;
     use crate::data::{CardDataFile, FORMAT_VERSION};
     use crate::registry::{
-        AttackText, Entry, Registrations, Registry, TrainerText, also_damage, attack,
+        AttackText, Entry, Registrations, Registry, TrainerText, also_damage,
+        trainer as trainer_text,
     };
     use crate::testing::{ability, attack as attack_data, basic, energy, trainer};
 
-    const ATTACKS: &[Entry<AttackText>] =
-        &[attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) }];
+    const ATTACKS: &[Entry<AttackText>] = &[Entry {
+        key: "このポケモンにも10ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 10)),
+    }];
 
-    const GENERATED: &[Entry<AttackText>] =
-        &[attack! { "自動で10ダメージ。" => also_damage(Target::This, 10) }];
+    const TRAINERS: &[Entry<TrainerText>] =
+        &[trainer_text! { "手で書いた登録。" => Effect::seq([]) }];
 
     fn db(cards: Vec<CardData>) -> CardDb {
         let registry = Registry::new(Registrations {
-            attacks: ATTACKS,
-            abilities: &[] as &[Entry<Ability>],
-            trainers: &[] as &[Entry<TrainerText>],
-            generated_attacks: &[GENERATED],
+            attacks: &[ATTACKS],
+            abilities: &[],
+            trainers: TRAINERS,
             generated_abilities: &[],
             generated_trainers: &[],
-            attack_overrides: &[],
             ability_overrides: &[],
             trainer_overrides: &[],
         })
@@ -299,7 +300,7 @@ mod tests {
                     TextCount {
                         total: 3,
                         implemented: 1,
-                        generated: 0,
+                        generated: 1,
                     }
                 ),
                 (
@@ -324,17 +325,25 @@ mod tests {
 
     #[test]
     fn generated_texts_are_counted_apart() {
-        let db = db(vec![pokemon(
-            1,
-            &["このポケモンにも10ダメージ。", "自動で10ダメージ。", "A"],
-            &[],
-        )]);
+        let db = db(vec![
+            pokemon(1, &["このポケモンにも10ダメージ。", "A"], &[]),
+            trainer(2, TrainerKind::Item, "手で書いた登録。"),
+        ]);
+        let texts = db.coverage(|_| true).texts;
         assert_eq!(
-            db.coverage(|_| true).texts[0].1,
+            texts[0].1,
             TextCount {
-                total: 3,
-                implemented: 2,
+                total: 2,
+                implemented: 1,
                 generated: 1,
+            }
+        );
+        assert_eq!(
+            texts[2].1,
+            TextCount {
+                total: 1,
+                implemented: 1,
+                generated: 0,
             }
         );
     }

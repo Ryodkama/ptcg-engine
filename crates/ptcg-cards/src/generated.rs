@@ -1,8 +1,8 @@
 //! 効果文から自動で組み立てた効果の登録（docs/design-cards.md 10 章）。
 //!
 //! `generated/` のファイルは `tools/assemble` の `generate` が書くので、手で直さない。誤りは
-//! `tools/assemble` の句の型で直して生成し直すか、[`crate::effects`] に手で書いた登録で置き換える。
-//! ここには、生成したコードが使う短い書き方だけを手で書く。
+//! `tools/assemble` の型で直して生成し直す。特性とトレーナーズは、[`crate::effects`] に手で書いた
+//! 登録でも置き換えられる。ここには、生成したコードが使う短い書き方だけを手で書く。
 
 mod abilities;
 #[cfg(test)]
@@ -120,9 +120,7 @@ mod tests {
         EnergyType, SpecialCondition, TrainerKind, Weakness, WeaknessModifier, Zone,
     };
 
-    use super::*;
     use crate::data::CardData;
-    use crate::registry::{Registry, normalize};
     use crate::testing::{attack, basic, db, energy, trainer};
 
     const USER: CardId = CardId(1);
@@ -388,20 +386,6 @@ mod tests {
                     .conditions()
                     .has(SpecialCondition::Paralyzed),
                 paralyzed
-            );
-        }
-    }
-
-    /// 手で書いた型が当てはまる効果文は、生成しない。残っていれば生成し直していない。
-    #[test]
-    fn no_generated_text_has_a_hand_written_registration() {
-        let registry = Registry::hand_written().unwrap();
-        for attack in generated_attacks() {
-            let text = normalize(&attack.key().replace("{card_name}", "ワザ"));
-            assert!(
-                registry.attacks.resolve(&text).unwrap().is_none(),
-                "手で書いた登録が当てはまる: {}",
-                attack.key()
             );
         }
     }

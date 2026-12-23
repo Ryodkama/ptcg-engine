@@ -487,7 +487,6 @@ mod tests {
                         text: text.to_owned(),
                         printed: base.map(|base| Damage { base, mark: None }),
                         attacks: names.clone(),
-                        hand_written: None,
                     })
             })
             .filter(|case| !case.text.is_empty())
