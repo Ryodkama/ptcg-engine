@@ -23,6 +23,7 @@ use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::turn::TurnInfo;
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
+use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{Scope, Value, Vars, can_skip_stage1, field_pokemon};
 use super::tree::{
@@ -1027,6 +1028,12 @@ impl EffectFrame {
             Strictness::Exact
         };
         let picks = self.picks(state, selection, available, strictness);
+        let picks = if picks.min() == 0 && self.choosing_none_is_futile(state, chooser, from, store)
+        {
+            Picks::new(1, picks.max()).unwrap_or(picks)
+        } else {
+            picks
+        };
         self.ask(
             chooser,
             AskKind::Cards {
@@ -1039,6 +1046,50 @@ impl EffectFrame {
             },
         );
         Ok(())
+    }
+
+    /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。
+    /// 何も変わらない使い方はできないので、このときは 1 枚以上を選ぶ（上級ガイド p.40〜41、公式 Q&A の
+    /// カメックス「みずびたし」）。ワザは 0 枚を選べる。先に何かを行ったあとの選択も、0 枚でよい（p.68）。
+    fn choosing_none_is_futile(
+        &self,
+        state: &GameState,
+        chooser: PlayerSpec,
+        from: CardSource,
+        store: Var,
+    ) -> bool {
+        match self.origin {
+            Origin::Trainer(_) | Origin::Ability(_) => {}
+            Origin::Attack(_) | Origin::Tool(_) => return false,
+        }
+        if self.performed > 0 || self.vars != Vars::default() {
+            return false;
+        }
+        let none = Effect::ChooseCards {
+            chooser,
+            from,
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(0)),
+            store,
+        };
+        let mut rest = vec![none];
+        for task in self.tasks.iter().rev() {
+            match task {
+                Task::Run(effect) => rest.push(effect.clone()),
+                Task::Repeat { body, .. } => rest.push(body.clone()),
+                // 前の文を何も行わないので、後の文も行わない。
+                Task::AndThen { .. } => {}
+                Task::Ask(_) | Task::Custom { .. } => return false,
+            }
+        }
+        !may_change(
+            state,
+            &Effect::Seq(rest),
+            self.owner,
+            self.pokemon,
+            None,
+            false,
+        )
     }
 
     /// `from` のうち、選ぶ側 `chooser` がまだ知らないカード。山札（見たカードを含む）と、

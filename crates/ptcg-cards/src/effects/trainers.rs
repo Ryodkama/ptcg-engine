@@ -2022,8 +2022,9 @@ mod field_tests {
         let basic = game.bench(YOU, 0).card();
         let stage2 = game.in_hand(YOU, STAGE2);
         game.play(CARD);
-        // 1 進化のカードは選べない。
-        assert_eq!(choices(&mut game), [Choice::Card(stage2), Choice::Done]);
+        // 1 進化のカードは選べない。選ばなければ何も変わらないので、選ばないことはできない
+        // （上級ガイド p.40〜41）。
+        assert_eq!(choices(&mut game), [Choice::Card(stage2)]);
         game.choose(stage2);
         assert_eq!(choices(&mut game), [Choice::Card(basic)]);
         game.choose(basic);

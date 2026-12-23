@@ -154,6 +154,7 @@ pub(crate) const ABILITIES: &[Entry<Ability>] = &[
         )
     },
     // オーガポン みどりのめんex「みどりのまい」。「その後」は、つけられたときだけ引く（上級ガイド p.55、61）。
+    // つけなければ何も変わらないので、手札からは必ず選ぶ（p.40〜41）。
     ability! {
         "自分の番に1回使える。自分の手札から「基本{type}エネルギー」を{n}枚選び、このポケモンにつける。その後、自分の山札を{n}枚引く。"
         => |p| activated(
@@ -733,14 +734,11 @@ mod tests {
         // 1 匹ごとに、番に 1 回。
         assert!(!game.offers(use_ability(benched)));
 
-        // 手札から条件つきで選ぶので、選ばなくてもよい。つけなければ引かない。
+        // つけなければ何も変わらないので、選ばないことはできない（上級ガイド p.40〜41）。
         let mut game = build(Side::new().active(USER).hand([GRASS]));
         let active = game.active(YOU).card();
         game.apply(use_ability(active));
-        game.done();
-        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
-        assert_eq!(game.ids(YOU, Zone::Hand), [GRASS]);
-        assert_eq!(game.ids(YOU, Zone::Deck).len(), 3);
+        assert!(!game.offers(Choice::Done));
 
         // 手札に基本草エネルギーが無ければ使えない。
         let mut game = build(Side::new().active(USER).hand([FILL]));
