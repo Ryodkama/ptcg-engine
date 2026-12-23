@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
-use assemble::{Assembler, AttackCases, CardContext, UsageCases, generate};
+use assemble::{Assembler, AttackCases, CardContext, Generated, UsageCases, generate};
 use clap::{Parser, Subcommand};
 use ptcg_cards::parts::normalize;
 use ptcg_cards::{CardData, CardDb, TrainerKind};
@@ -28,7 +28,7 @@ enum Commands {
     Coverage(coverage::CoverageArgs),
     /// 組み立てた効果を、ptcg-cards の登録のファイルに書き出す。
     ///
-    /// 手で書いた登録のある効果文は書き出さない。
+    /// 定義が 2 か所にある効果文があれば失敗する。
     Generate(GenerateArgs),
     /// 効果文 1 つを組み立て、文ごとの句の型とつなぎの規則、できた部品を表示する。
     Explain(ExplainArgs),
@@ -95,22 +95,22 @@ fn main() -> Result<()> {
     }
 }
 
-/// 基本データに、手で書いた登録だけを当てる。前に生成した登録が今の基本データや手で書いた登録と
-/// 合わなくても、生成し直せるようにするため。
+/// 基本データを読む。前に生成した登録が今の基本データと合わなくても生成し直せるよう、登録は当てない。
 fn load(path: &Path) -> Result<CardDb> {
     let json =
         fs::read_to_string(path).with_context(|| format!("{} を読めない", path.display()))?;
-    CardDb::from_json_hand_written(&json).context("基本データを読めない")
+    CardDb::from_json_without_effects(&json).context("基本データを読めない")
 }
 
 fn write_generated(args: &GenerateArgs, assembler: &Assembler) -> Result<()> {
     let db = load(&args.cards)?;
-    let generated = generate(&AttackCases::new(&db), &UsageCases::new(&db), assembler);
+    let generated = generate(&AttackCases::new(&db), &UsageCases::new(&db), assembler)?;
     // 途中で失敗して一部だけ書き換わらないよう、すべて整形してから書く
-    let files = generated
-        .files
-        .iter()
-        .map(|(module, source)| Ok((args.out.join(module.file_name()), rustfmt(source)?)))
+    let modules = generated.files.iter();
+    let files = modules
+        .map(|(module, source)| (module.file_name(), source))
+        .chain([(Generated::WHOLES_FILE, &generated.wholes)])
+        .map(|(name, source)| Ok((args.out.join(name), rustfmt(source)?)))
         .collect::<Result<Vec<_>>>()?;
     let mut out = io::stdout().lock();
     for (path, source) in files {

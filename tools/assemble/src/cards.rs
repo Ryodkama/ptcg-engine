@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use ptcg_cards::parts::{TrainerText, normalize};
-use ptcg_cards::{CardData, CardDb, Damage, EffectSlot, EffectSource};
-use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardCatalog, CardId, TrainerKind};
+use ptcg_cards::{CardData, CardDb, Damage, EffectSlot};
+use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, TrainerKind};
 
 use crate::{Assembler, Assembly, CardContext, Rejection, Step, UsageAssembly};
 
@@ -21,8 +21,6 @@ pub struct AttackCase {
     pub printed: Option<Damage>,
     /// そのポケモンのワザの名前。並び順どおり。
     pub attacks: Vec<String>,
-    /// 手で書いた登録が当たっていれば、その鍵。カード ID の上書きなら空。
-    pub hand_written: Option<&'static str>,
 }
 
 /// 基本データのワザと、名前からカードを引く表。
@@ -34,8 +32,7 @@ pub struct AttackCases {
 }
 
 impl AttackCases {
-    /// `db` の効果文のあるワザ。`db` は手で書いた登録だけを当てたもの
-    /// （[`CardDb::from_json_hand_written`]）を渡す。
+    /// `db` の効果文のあるワザ。
     #[must_use]
     pub fn new(db: &CardDb) -> Self {
         let mut cases = Vec::new();
@@ -55,7 +52,6 @@ impl AttackCases {
                     text,
                     printed: attack.damage,
                     attacks: attacks.clone(),
-                    hand_written: hand_written(db, pokemon.id, EffectSlot::Attack(index)),
                 });
             }
         }
@@ -76,15 +72,20 @@ impl AttackCases {
         case: &AttackCase,
     ) -> Result<Assembly, Rejection> {
         let context = CardContext {
-            card_of: &|name| self.names.get(name).copied().flatten(),
+            card_of: &|name| self.card(name),
             attacks: &case.attacks,
         };
         assembler.attack(&case.text, context)
     }
+
+    /// 正規化した名前 `name` を持つカード。
+    pub(crate) fn card(&self, name: &str) -> Option<CardId> {
+        self.names.get(name).copied().flatten()
+    }
 }
 
 /// 正規化した名前から、その名前を持つカード（ID の最も小さいもの）。空白だけが違う別の名前が
-/// あって決まらない名前は `None`（手で書く登録の読み込みと同じ扱い）。
+/// あって決まらない名前は `None`（登録の読み込みと同じ扱い）。
 fn names(cards: &[CardData]) -> BTreeMap<String, Option<CardId>> {
     let mut seen: BTreeMap<String, (String, Option<CardId>)> = BTreeMap::new();
     for card in cards {
@@ -116,8 +117,6 @@ pub struct UsageCase {
     pub text: String,
     /// 効果文を持つもの。
     pub holder: UsageHolder,
-    /// 手で書いた登録が当たっていれば、その鍵。カード ID の上書きなら空。
-    pub hand_written: Option<&'static str>,
 }
 
 /// 特性かトレーナーズ。
@@ -152,7 +151,7 @@ pub struct UsageCases {
 }
 
 impl UsageCases {
-    /// `db` の特性とトレーナーズ。`db` は手で書いた登録だけを当てたものを渡す。
+    /// `db` の特性とトレーナーズ。
     #[must_use]
     pub fn new(db: &CardDb) -> Self {
         let mut cases = Vec::new();
@@ -172,7 +171,6 @@ impl UsageCases {
                                 name: ability.name.clone(),
                                 attacks: attacks.clone(),
                             },
-                            hand_written: hand_written(db, pokemon.id, slot),
                         });
                     }
                 }
@@ -181,7 +179,6 @@ impl UsageCases {
                     slot: EffectSlot::Trainer,
                     text: normalize(&trainer.text),
                     holder: UsageHolder::Trainer(trainer.trainer_kind),
-                    hand_written: hand_written(db, trainer.id, EffectSlot::Trainer),
                 }),
                 CardData::BasicEnergy(_) => {}
             }
@@ -221,34 +218,9 @@ impl UsageCases {
         }
     }
 
-    /// `case` に手で書いた登録から作った定義。特性の名前は空にする。
-    #[must_use]
-    pub fn registered(db: &CardDb, case: &UsageCase) -> Option<UsageDef> {
-        match case.slot {
-            EffectSlot::Ability(index) => {
-                let ability = db.abilities(case.card).get(usize::from(index.0))?;
-                Some(UsageDef::Ability(Box::new(Ability {
-                    name: String::new(),
-                    ..ability.clone()
-                })))
-            }
-            EffectSlot::Trainer => Some(UsageDef::Trainer(db.trainer_text(case.card)?.clone())),
-            EffectSlot::Attack(_) => None,
-        }
-    }
-
     /// 正規化した名前 `name` を持つカード。
     pub(crate) fn card(&self, name: &str) -> Option<CardId> {
         self.names.get(name).copied().flatten()
-    }
-}
-
-fn hand_written(db: &CardDb, card: CardId, slot: EffectSlot) -> Option<&'static str> {
-    let (_, source) = db.effect_sources(card)?.iter().find(|(s, _)| *s == slot)?;
-    match source {
-        EffectSource::Exact(key) | EffectSource::Template { key, .. } => Some(key),
-        EffectSource::Override => Some(""),
-        EffectSource::NoText | EffectSource::Missing | EffectSource::Generated { .. } => None,
     }
 }
 
@@ -257,7 +229,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn attacks_with_text_are_listed_with_their_hand_written_registration() {
+    fn attacks_with_text_are_listed() {
         let json = r#"{"v":@V@,"cards":[{
             "kind":"pokemon","id":1,"name":"A","expansion":"SV1S","regulations":[],
             "stage":"basic","hp":60,"type":"fire","weakness":null,"resistance":null,"retreat":1,
@@ -268,20 +240,19 @@ mod tests {
                  "text":"コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。"}
             ]}]}"#
             .replace("@V@", &ptcg_cards::FORMAT_VERSION.to_string());
-        let attacks = AttackCases::new(&CardDb::from_json_hand_written(&json).unwrap());
+        let attacks = AttackCases::new(&CardDb::from_json_without_effects(&json).unwrap());
         let listed: Vec<_> = attacks
             .cases
             .iter()
-            .map(|c| (c.index.0, c.text.as_str(), c.hand_written))
+            .map(|c| (c.index.0, c.text.as_str()))
             .collect();
         assert_eq!(
             listed,
             [
-                (1, "自分の山札を2枚引く。", Some("自分の山札を{n}枚引く。")),
+                (1, "自分の山札を2枚引く。"),
                 (
                     2,
                     "コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。",
-                    None
                 ),
             ]
         );

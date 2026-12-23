@@ -382,6 +382,16 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         key: "{field}の特性は、すべてなくなる。",
         build: |p| field(p, ContinuousEffect::NegateAbilities),
     },
+    // 最初の自分の番に進化できない決まりは、エンジンの進化の時期の制限のまま残る。
+    PassivePhrase {
+        key: "{field}は、出したばかりの番（最初の自分の番をのぞく）でも{type}ポケモンに進化できる。",
+        build: |p| {
+            field(
+                p,
+                ContinuousEffect::EvolveOnEnteredTurn(p.params.energy_type(0)?),
+            )
+        },
+    },
     PassivePhrase {
         key: "{field}についている「ポケモンのどうぐ」の効果は、すべてなくなる。",
         build: |p| field(p, ContinuousEffect::NegateTools),

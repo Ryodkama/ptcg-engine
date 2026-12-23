@@ -1,7 +1,7 @@
 //! 句の型：効果文の 1 文（または「〜なら、」のあとの 1 句）と、効果の木の部品の対応
 //! （docs/design-cards.md 10.3）。
 //!
-//! 型の書き方は手で書く登録（`attack!`）と同じで、`{n}` などの値は [`Params`] から引く。
+//! 型の書き方は登録の鍵と同じで、`{n}` などの値は [`Params`] から引く。
 //! 組み立てだけが使う `{who}`、`{cards}`、`{count}` などは [`crate::slot`] の表の言い回しに展開する。
 
 use std::fmt;
@@ -276,6 +276,7 @@ impl fmt::Debug for Phrase {
 }
 
 /// 「〜し、」の「〜」の型。後の句の前に行う効果を作る。
+#[derive(Clone)]
 pub(crate) struct Lead {
     /// 型。「し、」までを含む。
     pub(crate) key: &'static str,
@@ -290,6 +291,7 @@ impl fmt::Debug for Lead {
 }
 
 /// 条件の句の型（「〜なら、」の「〜」）。
+#[derive(Clone)]
 pub(crate) struct Condition {
     /// 型。
     pub(crate) key: &'static str,
@@ -1174,6 +1176,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let store = v.fresh()?;
             let look = look_at_hand(store);
             times(Some(look), Expr::CountOf(store, p.cards(0)?), p.n(0)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            let discard = Effect::DiscardDeckTop {
+                player: YOU,
+                count: Expr::Const(p.n(0)?),
+                store,
+            };
+            let energy = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
+            times(Some(discard), Expr::CountOf(store, energy), p.n(1)?)
         },
         follow: Follow::Nothing,
     },
@@ -2281,6 +2297,15 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     Condition {
         key: "自分のベンチに{kind}がいる",
         build: |p| Ok(has_kind(PokemonGroup::Bench(YOU), p.kind(0)?)),
+    },
+    Condition {
+        key: "自分のベンチに「{card_name}」がいない",
+        build: |p| {
+            Ok(not(Cond::has_pokemon(
+                PokemonGroup::Bench(YOU),
+                PokemonFilter::SameName(p.params.card(0)?),
+            )))
+        },
     },
     Condition {
         key: "{who}に「ポケモンのどうぐ」がついている",

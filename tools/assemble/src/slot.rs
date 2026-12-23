@@ -1,7 +1,7 @@
 //! 組み立てだけが使う型の変数（`{who}`、`{cards}`、`{count}` など）と、その決まった言い回し
 //! （docs/design-cards.md 10.3、10.4）。
 //!
-//! `{n}`、`{type}`、`{condition}`、`{card_name}` は手で書く登録と同じ照合
+//! `{n}`、`{type}`、`{condition}`、`{card_name}` は登録の鍵と同じ照合
 //! （[`ptcg_cards::parts::Template`]）で読む。ここの変数は、句の型を言い回しごとの型に展開して
 //! から同じ照合にかけるので、表に無い言い回しには当てはまらない。
 
@@ -97,7 +97,7 @@ impl Who {
     }
 }
 
-/// `{type}` の表記。手で書く登録の型と同じ。
+/// `{type}` の表記。登録の鍵の型と同じ。
 pub(crate) const TYPES: [(&str, EnergyType); 11] = [
     ("草", EnergyType::Grass),
     ("炎", EnergyType::Fire),

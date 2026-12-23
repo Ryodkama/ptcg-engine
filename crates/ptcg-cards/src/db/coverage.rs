@@ -32,8 +32,6 @@ pub struct TextCount {
     pub total: usize,
     /// 範囲のどのカードでも登録が当たっている文。
     pub implemented: usize,
-    /// そのうち、自動で組み立てた登録が当たっている文。残りは手で書いた登録。
-    pub generated: usize,
 }
 
 /// 登録の無い効果文。
@@ -89,7 +87,6 @@ impl fmt::Display for ReplacementForm {
 struct TextState {
     text: String,
     missing: bool,
-    generated: bool,
     cards: usize,
     unlocks: usize,
 }
@@ -109,11 +106,7 @@ impl CardDb {
                 let key = (kind_of(*slot), normalize(text));
                 let is_missing = match source {
                     EffectSource::Missing => true,
-                    EffectSource::NoText
-                    | EffectSource::Exact(_)
-                    | EffectSource::Template { .. }
-                    | EffectSource::Generated { .. }
-                    | EffectSource::Override => false,
+                    EffectSource::NoText | EffectSource::Generated { .. } => false,
                 };
                 if key.1.is_empty() && !is_missing {
                     continue;
@@ -121,11 +114,9 @@ impl CardDb {
                 let state = texts.entry(key.clone()).or_insert_with(|| TextState {
                     text: text.to_owned(),
                     missing: false,
-                    generated: false,
                     cards: 0,
                     unlocks: 0,
                 });
-                state.generated |= matches!(source, EffectSource::Generated { .. });
                 if is_missing {
                     state.missing = true;
                     missing.insert(key);
@@ -170,7 +161,6 @@ fn count_texts(texts: &BTreeMap<(TextKind, String), TextState>) -> Vec<(TextKind
                 if *k == kind && !key.is_empty() {
                     count.total += 1;
                     count.implemented += usize::from(!state.missing);
-                    count.generated += usize::from(!state.missing && state.generated);
                 }
             }
             (kind, count)
@@ -212,32 +202,24 @@ fn replacements(
 
 #[cfg(test)]
 mod tests {
-    use ptcg_engine::{Ability, Target, TrainerKind};
+    use ptcg_engine::{Target, TrainerKind};
 
     use super::*;
     use crate::data::{CardDataFile, FORMAT_VERSION};
-    use crate::registry::{
-        AttackText, Entry, Registrations, Registry, TrainerText, also_damage, attack,
-    };
+    use crate::generated::GeneratedEntries;
+    use crate::registry::{AttackText, Entry, Registrations, Registry, also_damage};
     use crate::testing::{ability, attack as attack_data, basic, energy, trainer};
 
-    const ATTACKS: &[Entry<AttackText>] =
-        &[attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) }];
-
-    const GENERATED: &[Entry<AttackText>] =
-        &[attack! { "自動で10ダメージ。" => also_damage(Target::This, 10) }];
+    const ATTACKS: &[Entry<AttackText>] = &[Entry {
+        key: "このポケモンにも10ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 10)),
+    }];
 
     fn db(cards: Vec<CardData>) -> CardDb {
-        let registry = Registry::new(Registrations {
-            attacks: ATTACKS,
-            abilities: &[] as &[Entry<Ability>],
-            trainers: &[] as &[Entry<TrainerText>],
-            generated_attacks: &[GENERATED],
-            generated_abilities: &[],
-            generated_trainers: &[],
-            attack_overrides: &[],
-            ability_overrides: &[],
-            trainer_overrides: &[],
+        let registry = Registry::new(&Registrations {
+            attacks: GeneratedEntries::of_test(&[ATTACKS]),
+            abilities: GeneratedEntries::NONE,
+            trainers: GeneratedEntries::NONE,
         })
         .unwrap();
         CardDb::with_registry(
@@ -299,7 +281,6 @@ mod tests {
                     TextCount {
                         total: 3,
                         implemented: 1,
-                        generated: 0,
                     }
                 ),
                 (
@@ -307,7 +288,6 @@ mod tests {
                     TextCount {
                         total: 1,
                         implemented: 0,
-                        generated: 0,
                     }
                 ),
                 (
@@ -315,27 +295,9 @@ mod tests {
                     TextCount {
                         total: 1,
                         implemented: 0,
-                        generated: 0,
                     }
                 ),
             ]
-        );
-    }
-
-    #[test]
-    fn generated_texts_are_counted_apart() {
-        let db = db(vec![pokemon(
-            1,
-            &["このポケモンにも10ダメージ。", "自動で10ダメージ。", "A"],
-            &[],
-        )]);
-        assert_eq!(
-            db.coverage(|_| true).texts[0].1,
-            TextCount {
-                total: 3,
-                implemented: 2,
-                generated: 1,
-            }
         );
     }
 

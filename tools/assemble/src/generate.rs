@@ -5,7 +5,7 @@
 //! 整形（rustfmt）とファイルへの書き出しはコマンドが行う。
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use ptcg_cards::parts::Template;
 use ptcg_engine::CardId;
@@ -13,7 +13,7 @@ use ptcg_engine::CardId;
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
 use crate::code::{CodeError, Uses, Writer};
 use crate::describe::describe;
-use crate::{Assembler, Rejection, Step};
+use crate::{Assembler, Rejection, Scope, Step};
 
 /// 生成するファイル。最初の句の型で分ける。効果文が増えても、ほかの効果文のファイルは変わらない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,6 +91,20 @@ impl Module {
         }
     }
 
+    /// 鍵の空間（`ptcg_cards::TextKind`）の名前。
+    fn text_kind(self) -> &'static str {
+        match self {
+            Module::Cards
+            | Module::Damage
+            | Module::Energy
+            | Module::Field
+            | Module::NextTurn
+            | Module::Status => "Attack",
+            Module::Abilities => "Ability",
+            Module::Trainers => "Trainer",
+        }
+    }
+
     /// ワザの登録を入れるファイル。
     fn of_attack(steps: &[Step]) -> Self {
         let key = steps
@@ -135,16 +149,41 @@ enum Home {
 pub struct Generated {
     /// ファイルの中身。整形はしていない。
     pub files: BTreeMap<Module, String>,
+    /// 効果文の全体の型の一覧（[`Generated::WHOLES_FILE`]）の中身。整形はしていない。
+    pub wholes: String,
     /// 登録の数。
     pub entries: usize,
     /// 組み立てられるカードがあるのに生成しなかった効果文と、理由。
     pub skipped: Vec<(String, String)>,
 }
 
+impl Generated {
+    /// 効果文の全体の型の一覧のファイルの名前。型ごとのテストがあることを `ptcg-cards` が確かめるのに使う。
+    pub const WHOLES_FILE: &str = "wholes.rs";
+}
+
+/// 定義が 2 か所にある効果文と、理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoubleDefinitions(pub BTreeMap<String, Rejection>);
+
+impl fmt::Display for DoubleDefinitions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("定義が 2 か所にある効果文がある")?;
+        for reason in self.0.values() {
+            write!(f, "\n  {reason}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for DoubleDefinitions {}
+
 /// 1 つの登録。鍵は [`generate`] の表が持つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     module: Module,
+    /// 効果文の全体の型で組み立てたなら、その鍵。
+    whole: Option<&'static str>,
     /// 文ごとの、句の型と規則。
     comments: Vec<String>,
     /// 部品を作る式。
@@ -159,26 +198,30 @@ struct Read<'a> {
     result: Result<(String, Result<Entry, String>), Rejection>,
 }
 
-/// 手で書いた登録の無い効果文のうち、組み立てられるものの登録を作る。
+/// 組み立てられる効果文の登録を作る。
 ///
 /// 登録は効果文だけで引かれるので、同じ鍵に当てはまるすべてのカードで組み立てられ、同じコードに
 /// なるときだけ作る。1 つでも違えば、読み込みのときのエラーか、誤った効果になる。
-#[must_use]
-pub fn generate(attacks: &AttackCases, usages: &UsageCases, assembler: &Assembler) -> Generated {
-    let attacks = attacks
-        .cases
-        .iter()
-        .filter(|case| case.hand_written.is_none())
-        .map(|case| Read {
-            text: &case.text,
-            result: attacks.assemble(assembler, case).and_then(|assembly| {
-                assembly.clone().into_def(case.printed)?;
-                let module = Module::of_attack(&assembly.steps);
-                Ok(read(module, &assembly.steps, &[], &case.attacks, |w| {
-                    w.attack_text(assembly.parts())
-                }))
-            }),
-        });
+///
+/// # Errors
+///
+/// 定義が 2 か所にある効果文があるとき。
+pub fn generate(
+    attacks: &AttackCases,
+    usages: &UsageCases,
+    assembler: &Assembler,
+) -> Result<Generated, DoubleDefinitions> {
+    let attacks = attacks.cases.iter().map(|case| Read {
+        text: &case.text,
+        result: attacks.assemble(assembler, case).and_then(|assembly| {
+            assembly.clone().into_def(case.printed)?;
+            let module = Module::of_attack(&assembly.steps);
+            let card_of = |name: &str| attacks.card(name);
+            Ok(read(module, &assembly.steps, card_of, &case.attacks, |w| {
+                w.attack_text(assembly.parts())
+            }))
+        }),
+    });
     let usage = |kind: Module| {
         usages.cases.iter().filter_map(move |case| {
             let attacks: &[String] = match (&case.holder, kind) {
@@ -186,13 +229,9 @@ pub fn generate(attacks: &AttackCases, usages: &UsageCases, assembler: &Assemble
                 (UsageHolder::Trainer(_), Module::Trainers) => &[],
                 (UsageHolder::Ability { .. } | UsageHolder::Trainer(_), _) => return None,
             };
-            if case.hand_written.is_some() {
-                return None;
-            }
             let assembled = usages.assemble(assembler, case).map(|(steps, def)| {
-                let cards = |names: &[String]| names.iter().map(|n| usages.card(n)).collect();
-                let cards: Vec<_> = key(&steps).map_or_else(|_| Vec::new(), |(_, n)| cards(&n));
-                read(kind, &steps, &cards, attacks, |w| match &def {
+                let card_of = |name: &str| usages.card(name);
+                read(kind, &steps, card_of, attacks, |w| match &def {
                     UsageDef::Ability(ability) => w.ability(ability),
                     UsageDef::Trainer(text) => w.trainer(text),
                 })
@@ -204,11 +243,15 @@ pub fn generate(attacks: &AttackCases, usages: &UsageCases, assembler: &Assemble
         })
     };
     // 鍵の空間ごとに分けてまとめる
+    let mut twice = BTreeMap::new();
     let entries = [
-        merge(attacks),
-        merge(usage(Module::Abilities)),
-        merge(usage(Module::Trainers)),
+        merge(attacks, &mut twice),
+        merge(usage(Module::Abilities), &mut twice),
+        merge(usage(Module::Trainers), &mut twice),
     ];
+    if !twice.is_empty() {
+        return Err(DoubleDefinitions(twice));
+    }
 
     let mut skipped = Vec::new();
     let mut by_module: BTreeMap<Module, Vec<(String, Entry)>> = BTreeMap::new();
@@ -225,6 +268,7 @@ pub fn generate(attacks: &AttackCases, usages: &UsageCases, assembler: &Assemble
             Err(reason) => skipped.push((key, reason)),
         }
     }
+    let wholes = wholes_file(&by_module);
     let files = Module::ALL
         .into_iter()
         .map(|module| {
@@ -232,21 +276,29 @@ pub fn generate(attacks: &AttackCases, usages: &UsageCases, assembler: &Assemble
             (module, file(module, &entries))
         })
         .collect();
-    Generated {
+    Ok(Generated {
         files,
+        wholes,
         entries: count,
         skipped,
-    }
+    })
 }
 
-/// 同じ鍵の登録を 1 つにまとめる。
-fn merge<'a>(reads: impl Iterator<Item = Read<'a>>) -> BTreeMap<String, Result<Entry, String>> {
+/// 同じ鍵の登録を 1 つにまとめる。定義が 2 か所にある効果文は `twice` に入れる。
+fn merge<'a>(
+    reads: impl Iterator<Item = Read<'a>>,
+    twice: &mut BTreeMap<String, Rejection>,
+) -> BTreeMap<String, Result<Entry, String>> {
     let mut entries: BTreeMap<String, Result<Entry, String>> = BTreeMap::new();
     let mut rejected: BTreeMap<&str, String> = BTreeMap::new();
     for Read { text, result } in reads {
         let (key, entry) = match result {
             Ok(read) => read,
             Err(rejection) => {
+                if rejection.is_double_definition() {
+                    twice.insert(text.to_owned(), rejection);
+                    continue;
+                }
                 rejected.insert(text, rejection.to_string());
                 continue;
             }
@@ -296,12 +348,12 @@ fn covers(key: &str, text: &str) -> bool {
     }
 }
 
-/// 読み方 `steps` から、登録の鍵と登録を作る。`cards` は鍵の名前のそれぞれを持つカード、`write` は
-/// 部品を作る式を書く。
+/// 読み方 `steps` から、登録の鍵と登録を作る。`card_of` は名前を持つカードを引き、`write` は部品を
+/// 作る式を書く。
 fn read(
     module: Module,
     steps: &[Step],
-    cards: &[Option<CardId>],
+    card_of: impl Fn(&str) -> Option<CardId>,
     attacks: &[String],
     write: impl FnOnce(&mut Writer<'_>) -> Result<String, CodeError>,
 ) -> (String, Result<Entry, String>) {
@@ -312,16 +364,57 @@ fn read(
             return (text, Err(reason));
         }
     };
-    let mut writer = Writer::new(&names, cards, attacks);
+    let cards: Vec<_> = names.iter().map(|name| card_of(name)).collect();
+    let mut writer = Writer::new(&names, &cards, attacks);
     let entry = write(&mut writer)
         .map_err(|error| error.to_string())
         .map(|code| Entry {
             module,
+            whole: whole_key(steps),
             comments: steps.iter().map(|s| describe(s, &names)).collect(),
             code,
             uses: writer.into_uses(),
         });
     (key, entry)
+}
+
+/// 効果文の全体の型で組み立てたなら、その鍵。
+fn whole_key(steps: &[Step]) -> Option<&'static str> {
+    let mut phrases = steps.iter().filter_map(|step| step.phrase.as_ref());
+    let whole = phrases.find(|phrase| phrase.scope == Scope::Whole)?;
+    Some(whole.key)
+}
+
+/// 使った効果文の全体の型と、その型で組み立てた登録の鍵の一覧。
+fn wholes_file(by_module: &BTreeMap<Module, Vec<(String, Entry)>>) -> String {
+    let mut wholes: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    for (module, entries) in by_module {
+        for (key, entry) in entries {
+            if let Some(whole) = entry.whole {
+                wholes
+                    .entry((module.text_kind(), whole))
+                    .or_default()
+                    .push(key);
+            }
+        }
+    }
+    let mut out = String::from(
+        "//! 効果文の全体の型と、その型で組み立てた登録の鍵。型ごとにテストがあることを確かめるのに使う。\n//!\n\
+         //! @generated `tools/assemble` の `generate` が書く。手で直さない。\n\n\
+         use crate::registry::TextKind;\n\n\
+         pub(super) const WHOLES: &[(TextKind, &str, &[&str])] = &[\n",
+    );
+    for ((kind, whole), keys) in &wholes {
+        let keys: Vec<String> = keys.iter().map(|key| literal(key)).collect();
+        let _ = writeln!(
+            out,
+            "(TextKind::{kind}, {}, &[{}]),",
+            literal(whole),
+            keys.join(", ")
+        );
+    }
+    out.push_str("];\n");
+    out
 }
 
 fn file(module: Module, entries: &[(String, Entry)]) -> String {
@@ -368,7 +461,7 @@ fn file(module: Module, entries: &[(String, Entry)]) -> String {
         for comment in &entry.comments {
             let _ = writeln!(out, "// {comment}");
         }
-        let params = if ["p.attack(", "p.card("]
+        let params = if ["p.attack(", "p.card(", "p.card_name("]
             .iter()
             .any(|p| entry.code.contains(p))
         {
@@ -421,17 +514,27 @@ fn literal(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ptcg_cards::parts::AttackText;
     use ptcg_cards::{Damage, EffectSlot};
     use ptcg_engine::{AbilityIndex, AttackIndex};
 
     use super::*;
     use crate::cards::{AttackCase, UsageCase};
+    use crate::matcher::Matcher;
+    use crate::whole::Whole;
 
     /// ワザの名前、ダメージの表記、効果文。
     type Attack<'a> = (&'a str, Option<u16>, &'a str);
 
     /// カードごとのワザから生成する。
     fn generated(cards: &[&[Attack<'_>]]) -> Generated {
+        try_generated(cards, &Assembler::new().unwrap()).unwrap()
+    }
+
+    fn try_generated(
+        cards: &[&[Attack<'_>]],
+        assembler: &Assembler,
+    ) -> Result<Generated, DoubleDefinitions> {
         let cases = (1..)
             .map(CardId)
             .zip(cards)
@@ -446,7 +549,6 @@ mod tests {
                         text: text.to_owned(),
                         printed: base.map(|base| Damage { base, mark: None }),
                         attacks: names.clone(),
-                        hand_written: None,
                     })
             })
             .filter(|case| !case.text.is_empty())
@@ -459,7 +561,7 @@ mod tests {
             cases: Vec::new(),
             names: BTreeMap::new(),
         };
-        generate(&attacks, &usages, &Assembler::new().unwrap())
+        generate(&attacks, &usages, assembler)
     }
 
     const PARALYZE: &str = "コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。";
@@ -485,12 +587,62 @@ mod tests {
         assert!(file.contains("use super::{n};"), "{file}");
     }
 
+    /// 全体の型でも文ごとにも読める効果文は、どちらかを消すまで生成しない。
+    #[test]
+    fn a_text_defined_twice_is_an_error() {
+        const DRAW: &[Whole<AttackText>] = &[Whole {
+            key: "自分の山札を{n}枚引く。",
+            build: |_, _| Ok(AttackText::default()),
+        }];
+        let mut assembler = Assembler::new().unwrap();
+        assembler.whole_attacks = Matcher::new(DRAW).unwrap();
+        let text = "自分の山札を2枚引く。";
+        let error = try_generated(
+            &[&[("ワザ", Some(30), text)], &[("ワザ", Some(30), PARALYZE)]],
+            &assembler,
+        )
+        .unwrap_err();
+        assert_eq!(error.0.keys().collect::<Vec<_>>(), [text]);
+        let message = error.to_string();
+        assert!(
+            message.contains(text) && message.contains(DRAW[0].key),
+            "{message}"
+        );
+    }
+
     #[test]
     fn unassembled_texts_are_not_generated() {
         let generated = generated(&[&[("ワザ", None, "知らない文。")]]);
         assert_eq!(generated.entries, 0);
         assert!(generated.skipped.is_empty());
         assert_eq!(generated.files.len(), Module::ALL.len());
+    }
+
+    /// 数だけが違う効果文も、1 つの全体の型にまとめて書く。
+    #[test]
+    fn whole_texts_are_listed_with_their_keys() {
+        const LOOK: &[Whole<AttackText>] = &[Whole {
+            key: "知らない文を{n}回。",
+            build: |_, _| Ok(ptcg_cards::parts::without_weakness()),
+        }];
+        let mut assembler = Assembler::new().unwrap();
+        assembler.whole_attacks = Matcher::new(LOOK).unwrap();
+        let attack = |text| ("ワザ", Some(30), text);
+        let cards: &[&[_]] = &[&[
+            attack("知らない文を2回。"),
+            attack(PARALYZE),
+            attack("知らない文を1回。"),
+        ]];
+        let generated = try_generated(cards, &assembler).unwrap();
+        assert_eq!(generated.entries, 3);
+        assert!(
+            generated.wholes.contains(
+                "&[\n(TextKind::Attack, \"知らない文を{n}回。\", \
+                 &[\"知らない文を1回。\", \"知らない文を2回。\"]),\n];"
+            ),
+            "{}",
+            generated.wholes
+        );
     }
 
     /// ワザの並び順はカードごとに違うので、名前を型にして読み込みのときに引く。
@@ -546,7 +698,6 @@ mod tests {
                     name: name.to_owned(),
                     attacks: Vec::new(),
                 },
-                hand_written: None,
             })
             .collect();
         let names = [("カラミンゴ", 70), ("ルナトーン", 71)];
@@ -560,7 +711,7 @@ mod tests {
             cases: Vec::new(),
             names: BTreeMap::new(),
         };
-        generate(&attacks, &usages, &Assembler::new().unwrap())
+        generate(&attacks, &usages, &Assembler::new().unwrap()).unwrap()
     }
 
     const TAKE: &str = "自分の番に1回使える。自分のトラッシュから「カラミンゴ」を2枚まで選び、相手に見せて、手札に加える。";

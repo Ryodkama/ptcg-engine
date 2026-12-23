@@ -1,9 +1,9 @@
 //! テストの道具：効果文の登録のテスト（`#[effect_test]`）の確かめと、架空のカード
 //! （docs/design-cards.md 6 章）。
 //!
-//! 手で書いた登録にはテストが 1 つ以上要る。テストの無い登録があると、ここのテストが失敗する。
-//! 自動で組み立てた登録（[`crate::generated`]）は、効果文ごとではなく句の型ごとのテストで
-//! 確かめるので（10.4）、ここでは求めない。
+//! 登録（[`crate::generated`]）は、効果文ごとではなく句の型ごとのテスト（`tools/assemble`）で確かめる
+//! （10.4）。ただし、効果文の全体の型は 1 つの文のために書くので、型ごとに対戦のテストが 1 つ以上要る。
+//! 無ければ、ここのテストが失敗する。
 //! テストの一覧は、このクレートのソースの `#[effect_test("…")]` の行から読む。
 
 use std::path::Path;
@@ -19,29 +19,19 @@ use crate::data::{
     Regulation, Trainer,
 };
 use crate::db::CardDb;
+use crate::generated::generated_wholes;
 use crate::registry::{Registry, TextKind, normalize};
 
-/// `#[effect_test]` の効果文が、登録の鍵そのものか、1 つ以上の登録にあいまいでなく当てはまること。
+/// `#[effect_test]` の効果文が、1 つ以上の登録にあいまいでなく当てはまること。
 pub(crate) fn assert_registered(text: &str) {
     let registry = Registry::builtin().unwrap();
     let tested = tested_keys(&registry, text);
-    assert!(
-        !tested.is_empty(),
-        "効果文 {text:?} に当てはまる登録が無いか、あいまい"
-    );
+    assert!(!tested.is_empty(), "{}", unregistered(text));
 }
 
 /// `text` のテストが確かめる登録。
 fn tested_keys(registry: &Registry, text: &str) -> Vec<(TextKind, &'static str)> {
-    let text = normalize(text);
-    let keys: Vec<_> = registry
-        .keys()
-        .filter(|(_, key)| normalize(key) == text)
-        .collect();
-    if !keys.is_empty() {
-        return keys;
-    }
-    registry.resolve_any(&text).unwrap_or_default()
+    registry.resolve_any(&normalize(text)).unwrap_or_default()
 }
 
 /// ソースの `#[effect_test("…")]` の効果文。
@@ -169,33 +159,73 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
     })
 }
 
-/// `cards` に、このクレートの登録を当てたデータベース。
+/// 効果を試さないカードの効果文。登録は無い。
+pub(crate) const NOT_TESTED: &str = "（試さない効果文）";
+
+/// `cards` に、このクレートの登録を当てたデータベース。登録の無い効果文があれば失敗する
+/// （[`NOT_TESTED`] のほか）。未対応の効果は何もしないので、気づかずに何も確かめないテストになるため。
 pub(crate) fn db(cards: Vec<CardData>) -> Arc<CardDb> {
-    Arc::new(
-        CardDb::new(CardDataFile {
-            v: FORMAT_VERSION,
-            cards,
-        })
-        .unwrap(),
+    let db = CardDb::new(CardDataFile {
+        v: FORMAT_VERSION,
+        cards,
+    })
+    .unwrap();
+    for card in db.cards() {
+        for slot in db.missing_effects(card.id()).unwrap() {
+            let text = card.effect_text(*slot).unwrap();
+            let expected = text.is_empty() || text == NOT_TESTED;
+            assert!(expected, "{}", unregistered(text));
+        }
+    }
+    Arc::new(db)
+}
+
+/// 登録の無い効果文のテストを直す手がかり。
+fn unregistered(text: &str) -> String {
+    format!(
+        "効果文 {text:?} に当てはまる登録が無いか、あいまい。登録は基本データにある文だけなので、\
+         架空のカードにも、基本データにある数やタイプの文を使う"
     )
 }
 
-#[test]
-fn every_registration_has_an_effect_test() {
-    let registry = Registry::builtin().unwrap();
-    let texts = effect_test_texts();
-    let tested: Vec<_> = texts
+/// `#[effect_test]` のある登録。
+fn all_tested_keys(registry: &Registry) -> Vec<(TextKind, &'static str)> {
+    effect_test_texts()
         .iter()
-        .flat_map(|text| tested_keys(&registry, text))
-        .collect();
-    let untested: Vec<_> = registry
-        .keys()
-        .filter(|key| !tested.contains(key))
-        .collect();
+        .flat_map(|text| tested_keys(registry, text))
+        .collect()
+}
+
+/// `wholes` のうち、どの登録にもテストの無い、効果文の全体の型。
+fn untested_wholes<'a>(
+    wholes: &[(TextKind, &'a str, &[&str])],
+    tested: &[(TextKind, &str)],
+) -> Vec<&'a str> {
+    wholes
+        .iter()
+        .filter(|(kind, _, keys)| !keys.iter().any(|key| tested.contains(&(*kind, *key))))
+        .map(|(_, whole, _)| *whole)
+        .collect()
+}
+
+#[test]
+fn every_whole_text_type_has_an_effect_test() {
+    let tested = all_tested_keys(&Registry::builtin().unwrap());
+    let untested = untested_wholes(generated_wholes(), &tested);
     assert!(
         untested.is_empty(),
-        "#[effect_test] の無い登録がある: {untested:?}"
+        "#[effect_test] の無い、効果文の全体の型がある: {untested:?}"
     );
+}
+
+#[test]
+fn a_whole_text_type_needs_a_test_of_one_of_its_texts() {
+    const TABLE: &[(TextKind, &str, &[&str])] = &[
+        (TextKind::Attack, "{n}回。", &["1回。", "2回。"]),
+        (TextKind::Ability, "{n}枚。", &["1枚。"]),
+    ];
+    let tested = [(TextKind::Attack, "2回。"), (TextKind::Attack, "1枚。")];
+    assert_eq!(untested_wholes(TABLE, &tested), ["{n}枚。"]);
 }
 
 #[test]

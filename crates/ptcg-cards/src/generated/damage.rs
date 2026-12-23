@@ -29,6 +29,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 句 {count}×{n}ダメージ追加。（値 30、おたがいのバトルポケモンについているエネルギーの数）
+    Entry {
+        key: "おたがいのバトルポケモンについているエネルギーの数×30ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                add(
+                    Expr::Energies(Target::Active(PlayerSpec::You)),
+                    Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                ),
+                n(30),
+            )))
+        },
+    },
     // 句 {count}ぶんコインを投げ、オモテの数×{n}ダメージ。（値 60、おたがいのバトルポケモンについているエネルギーの数）
     Entry {
         key: "おたがいのバトルポケモンについているエネルギーの数ぶんコインを投げ、\
@@ -1064,6 +1077,41 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "このポケモンにのっているダメカンの数×70ダメージ追加。",
         build: |_| Ok(bonus_damage(mul(Expr::DamageCounters(Target::This), n(70)))),
     },
+    // 句 このポケモンにも{n}ダメージ。（値 10）
+    Entry {
+        key: "このポケモンにも10ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 10)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 20）
+    Entry {
+        key: "このポケモンにも20ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 20)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 30）
+    Entry {
+        key: "このポケモンにも30ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 30)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 40）
+    Entry {
+        key: "このポケモンにも40ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 40)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 50）
+    Entry {
+        key: "このポケモンにも50ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 50)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 60）
+    Entry {
+        key: "このポケモンにも60ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 60)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 70）
+    Entry {
+        key: "このポケモンにも70ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 70)),
+    },
     // 句 このポケモンにも{n}ダメージ。（値 70）
     // 句 相手のバトルポケモンを{condition}と{condition}にする。（値 どく、マヒ）
     Entry {
@@ -1080,6 +1128,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ),
             ]))))
         },
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 80）
+    Entry {
+        key: "このポケモンにも80ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 80)),
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 90）
+    Entry {
+        key: "このポケモンにも90ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 90)),
     },
     // 句 このポケモンにも{n}ダメージ。（値 90）
     // 句 {who}を{condition}にする。（値 やけど、相手のバトルポケモン）
@@ -1831,6 +1889,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))))
         },
     },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "コインを1回投げオモテなら、100ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(100)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 10）
+    Entry {
+        key: "コインを1回投げオモテなら、10ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(10)))))
+        },
+    },
     // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 140）
     // 規則 （同じコインの）ウラなら、 ＋ 句 次の自分の番、このポケモンはワザが使えない。
     Entry {
@@ -1852,6 +1932,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))))
         },
     },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 150）
+    Entry {
+        key: "コインを1回投げオモテなら、150ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(150)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 20）
+    Entry {
+        key: "コインを1回投げオモテなら、20ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(20)))))
+        },
+    },
     // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 20）
     // 規則 （同じコインの）ウラなら、 ＋ 句 このポケモンにも{n}ダメージ。（値 20）
     Entry {
@@ -1867,6 +1969,83 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::This,
                 mul(Expr::Tails(Var(0)), n(20)),
             )))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 30）
+    Entry {
+        key: "コインを1回投げオモテなら、30ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(30)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 40）
+    Entry {
+        key: "コインを1回投げオモテなら、40ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(40)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 50）
+    Entry {
+        key: "コインを1回投げオモテなら、50ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(50)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 60）
+    Entry {
+        key: "コインを1回投げオモテなら、60ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(60)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 70）
+    Entry {
+        key: "コインを1回投げオモテなら、70ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(70)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 80）
+    Entry {
+        key: "コインを1回投げオモテなら、80ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(80)))))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "コインを1回投げオモテなら、90ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(1)),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(90)))))
         },
     },
     // 規則 コインを1回投げオモテなら、 ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、10）
@@ -1949,6 +2128,50 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))))
         },
     },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、100）
+    Entry {
+        key: "コインを2回投げ、オモテの数×100ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 100)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、10）
+    Entry {
+        key: "コインを2回投げ、オモテの数×10ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 10)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、20）
+    Entry {
+        key: "コインを2回投げ、オモテの数×20ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 20)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、30）
+    Entry {
+        key: "コインを2回投げ、オモテの数×30ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 30)))
+        },
+    },
     // 句 コインを{n}回投げ、オモテの数×{n}ダメージ追加。（値 2、30）
     Entry {
         key: "コインを2回投げ、オモテの数×30ダメージ追加。",
@@ -1960,6 +2183,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(bonus_damage(mul(Expr::Heads(Var(0)), n(30)))))
         },
     },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、40）
+    Entry {
+        key: "コインを2回投げ、オモテの数×40ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 40)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、50）
+    Entry {
+        key: "コインを2回投げ、オモテの数×50ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 50)))
+        },
+    },
     // 句 コインを{n}回投げ、オモテの数×{n}ダメージ追加。（値 2、50）
     Entry {
         key: "コインを2回投げ、オモテの数×50ダメージ追加。",
@@ -1969,6 +2214,226 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(bonus_damage(mul(Expr::Heads(Var(0)), n(50)))))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、70）
+    Entry {
+        key: "コインを2回投げ、オモテの数×70ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 70)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、80）
+    Entry {
+        key: "コインを2回投げ、オモテの数×80ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 80)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 2、90）
+    Entry {
+        key: "コインを2回投げ、オモテの数×90ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(2)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 90)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、100）
+    Entry {
+        key: "コインを3回投げ、オモテの数×100ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 100)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、10）
+    Entry {
+        key: "コインを3回投げ、オモテの数×10ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 10)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、120）
+    Entry {
+        key: "コインを3回投げ、オモテの数×120ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 120)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、150）
+    Entry {
+        key: "コインを3回投げ、オモテの数×150ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 150)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、20）
+    Entry {
+        key: "コインを3回投げ、オモテの数×20ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 20)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、30）
+    Entry {
+        key: "コインを3回投げ、オモテの数×30ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 30)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、40）
+    Entry {
+        key: "コインを3回投げ、オモテの数×40ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 40)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、50）
+    Entry {
+        key: "コインを3回投げ、オモテの数×50ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 50)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、60）
+    Entry {
+        key: "コインを3回投げ、オモテの数×60ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 60)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、70）
+    Entry {
+        key: "コインを3回投げ、オモテの数×70ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 70)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 3、80）
+    Entry {
+        key: "コインを3回投げ、オモテの数×80ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(3)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 80)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 4、100）
+    Entry {
+        key: "コインを4回投げ、オモテの数×100ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(4)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 100)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 4、10）
+    Entry {
+        key: "コインを4回投げ、オモテの数×10ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(4)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 10)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 4、30）
+    Entry {
+        key: "コインを4回投げ、オモテの数×30ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(4)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 30)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 4、70）
+    Entry {
+        key: "コインを4回投げ、オモテの数×70ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(4)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 70)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 4、80）
+    Entry {
+        key: "コインを4回投げ、オモテの数×80ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(4)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 80)))
+        },
+    },
+    // 句 コインを{n}回投げ、オモテの数×{n}ダメージ。（値 5、30）
+    Entry {
+        key: "コインを5回投げ、オモテの数×30ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(n(5)),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Heads(Var(0)), 30)))
         },
     },
     // 句 ダメカンがのっている相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、120）
@@ -3416,6 +3881,102 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(unprinted()))
         },
     },
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、10）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン1匹にも、10ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 10)))
+        },
+    },
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、120）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン1匹にも、120ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 120)))
+        },
+    },
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、20）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン1匹にも、20ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 20)))
+        },
+    },
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、30）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン1匹にも、30ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 30)))
+        },
+    },
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、50）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン1匹にも、50ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 50)))
+        },
+    },
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、60）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン1匹にも、60ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 60)))
+        },
+    },
     // 句 相手のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。（値 2、130）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
@@ -3541,6 +4102,140 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、100）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、100ダメージ。ベンチは弱点・抵抗力を計算しない。",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 100))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、100）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、100ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 100))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、10）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、10ダメージ。ベンチは弱点・抵抗力を計算しない。",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 10))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、10）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、10ダメージ。［ベンチは弱点・抵抗力を計算しない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 10))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、180）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、180ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 180))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、20）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、20ダメージ。［ベンチは弱点・抵抗力を計算しない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 20))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、30）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、30ダメージ。［ベンチは弱点・抵抗力を計算しない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 30))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、40）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、40ダメージ。［ベンチは弱点・抵抗力を計算しない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 40))
+            .and(unprinted()))
+        },
+    },
     // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、50）
     // 句 このワザのダメージは、弱点・抵抗力と、ダメージを受けるポケモンにかかっている効果を計算しない。
     Entry {
@@ -3559,6 +4254,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(unprinted())
             .and(without_weakness())
             .and(ignoring_effects()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、50）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、50ダメージ。［ベンチは弱点・抵抗力を計算しない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted()))
+        },
+    },
+    // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、60）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のポケモン1匹に、60ダメージ。［ベンチは弱点・抵抗力を計算しない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 60))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、70）
@@ -4082,6 +4811,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せ、その枚数×{n}ダメージ。その後、見せたエネルギーを山札にもどして切る。（値 水、20）
+    Entry {
+        key: "自分のトラッシュにある「基本水エネルギー」をすべて相手に見せ、\
+              その枚数×20ダメージ。その後、見せたエネルギーを山札にもどして切る。",
+        build: |_| {
+            Ok(before_damage(Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Count(Var(0)), 20))
+            .and(effects(
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                }),
+            )))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 20、自分のトラッシュにあるエネルギーの枚数）
     Entry {
         key: "自分のトラッシュにあるエネルギーの枚数×20ダメージ追加。",
@@ -4147,6 +4901,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 n(10),
             )))
+        },
+    },
+    // 規則 〜なら、：自分のベンチに「{card_name}」がいない ＋ 句 このワザは失敗。
+    // 句 このワザのダメージは弱点・抵抗力を計算しない。
+    Entry {
+        key: "自分のベンチに「{card_name}」がいないなら、このワザは失敗。\
+              このワザのダメージは弱点・抵抗力を計算しない。",
+        build: |p| {
+            Ok(before_damage(Effect::when(
+                Cond::Not(Box::new(Cond::has_pokemon(
+                    PokemonGroup::Bench(PlayerSpec::You),
+                    PokemonFilter::SameName(p.card(0)?),
+                ))),
+                Effect::FailAttack,
+            ))
+            .and(without_weakness()))
         },
     },
     // 規則 〜なら、：自分のベンチに{kind}がいる（値 鋼ポケモン） ＋ 句 {n}ダメージ追加。（値 80）
@@ -4664,6 +5434,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                 ),
                 n(40),
+            )))
+        },
+    },
+    // 句 自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。（値 6、水、100）
+    Entry {
+        key: "自分の山札を上から6枚トラッシュし、\
+              その中にある「基本水エネルギー」の枚数×100ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::DiscardDeckTop {
+                player: PlayerSpec::You,
+                count: n(6),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::CountOf(Var(0), CardFilter::BasicEnergyOf(EnergyType::Water)),
+                100,
+            )))
+        },
+    },
+    // 句 自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。（値 6、水、60）
+    Entry {
+        key: "自分の山札を上から6枚トラッシュし、\
+              その中にある「基本水エネルギー」の枚数×60ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::DiscardDeckTop {
+                player: PlayerSpec::You,
+                count: n(6),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::CountOf(Var(0), CardFilter::BasicEnergyOf(EnergyType::Water)),
+                60,
             )))
         },
     },

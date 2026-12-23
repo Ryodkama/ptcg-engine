@@ -3,25 +3,30 @@
 mod phrases;
 mod usage;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use ptcg_cards::parts::{Params, Template, generated_attacks, normalize};
+use ptcg_cards::TextKind;
+use ptcg_cards::parts::{Params, Template, generated_attacks, generated_wholes, normalize};
 use ptcg_engine::{
     AttackDef, AttackIndex, CardFilter, CardId, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
-    Damage, DamageCondition, DamageMark, DamageSpec, Destination, Duration, Effect, EnergyType,
-    Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients, Selection,
-    SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule, Whose,
+    CustomId, Damage, DamageCondition, DamageMark, DamageSpec, Destination, Duration, Effect,
+    EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients,
+    Selection, SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule, Whose,
 };
 
 use crate::code::Writer;
 use crate::phrase::{CONDITIONS, LEADS, PHRASES, indicator};
-use crate::{Assembler, Assembly, CardContext, Rejection, Rule, Step};
+use crate::whole;
+use crate::{Assembler, Assembly, CardContext, Rejection, Rule, Scope, Step};
 use ptcg_cards::AttackTextError;
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPP: PlayerSpec = PlayerSpec::Opponent;
 const ATTACKS: [&str; 2] = ["ジャブ", "かそくづき"];
+/// 名前で指すカード。
+const FLAMIGO: CardId = CardId(70);
+const LUNATONE: CardId = CardId(71);
 
 /// 句の型の表の展開は重いので、1 回だけ行って使い回す。
 fn assembler() -> &'static Assembler {
@@ -29,8 +34,12 @@ fn assembler() -> &'static Assembler {
     &ASSEMBLER
 }
 
-fn no_card(_: &str) -> Option<CardId> {
-    None
+fn card_of(name: &str) -> Option<CardId> {
+    match name {
+        "カラミンゴ" => Some(FLAMIGO),
+        "ルナトーン" => Some(LUNATONE),
+        _ => None,
+    }
 }
 
 fn attack_names() -> Vec<String> {
@@ -39,7 +48,7 @@ fn attack_names() -> Vec<String> {
 
 fn context(attacks: &[String]) -> CardContext<'_> {
     CardContext {
-        card_of: &no_card,
+        card_of: &card_of,
         attacks,
     }
 }
@@ -128,7 +137,7 @@ fn is_rule(r: &Rejection) -> bool {
     matches!(r, Rejection::Rule { .. })
 }
 
-/// 句の型と条件の句の型の、すべてを使う効果文とダメージの表記。
+/// 句の型、条件の句の型、効果文の全体の型の、すべてを使う効果文とダメージの表記。
 const EXAMPLES: &[(&str, Option<Damage>)] = &[
     (
         "このポケモンにも10ダメージ。",
@@ -478,8 +487,9 @@ fn every_phrase_type_has_an_example() {
         .map(|p| p.key)
         .chain(CONDITIONS.iter().map(|c| c.key))
         .chain(LEADS.iter().map(|l| l.key))
+        .chain(whole::ATTACKS.iter().map(|w| w.key))
     {
-        assert!(used.contains(key), "例の無い句の型：{key}");
+        assert!(used.contains(key), "例の無い型：{key}");
     }
 }
 
@@ -1680,27 +1690,73 @@ fn stage_3_parts_written_after_an_effect_are_not_assembled() {
 fn committed_registrations_match_the_phrases() {
     let assembler = assembler();
     let attacks = attack_names();
+    let any_card = |_: &str| Some(FLAMIGO);
     let mut count = 0;
+    let mut wholes = Vec::new();
     for registered in generated_attacks() {
         count += 1;
         let key = registered.key();
-        // 名前は、2 つ目のワザの名前にして、並び順が名前から引かれることも確かめる
+        // 名前は、2 つ目のワザの名前にして、並び順が名前から引かれることも確かめる。カードの名前と
+        // しても引けるようにする
         let text = normalize(&key.replace("{card_name}", ATTACKS[1]));
+        let card = CardContext {
+            card_of: &any_card,
+            attacks: &attacks,
+        };
         let expected = assembler
-            .attack(&text, context(&attacks))
+            .attack(&text, card)
             .unwrap_or_else(|e| panic!("{key}: {e}"));
         let mut params = match Template::parse(&normalize(key)).unwrap() {
             Some(template) => template.matches(&text).unwrap(),
             None => Params::default(),
         };
-        params.locate(no_card, ATTACKS);
+        params.locate(any_card, ATTACKS);
         assert_eq!(
             &registered.build(&params).unwrap(),
             expected.parts(),
-            "{key}: 句の型と生成した登録が違う。generate で生成し直す"
+            "{key}: 型と生成した登録が違う。generate で生成し直す"
         );
+        wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
     assert!(count > 0);
+    let types = whole::ATTACKS.iter().map(|whole| whole.key);
+    assert_wholes_are_listed(TextKind::Attack, types, &wholes);
+}
+
+/// 効果文の全体の型で読んだなら、その鍵。
+fn whole_of(steps: &[Step]) -> Option<&'static str> {
+    let mut phrases = steps.iter().filter_map(|step| step.phrase.as_ref());
+    let whole = phrases.find(|phrase| phrase.scope == Scope::Whole)?;
+    Some(whole.key)
+}
+
+/// `generated/wholes.rs` の一覧が、`kind` の全体の型 `types` と、それで読んだ登録の鍵 `used` に合うこと。
+/// `ptcg-cards` は、一覧で型ごとの対戦のテストの有無を確かめる。
+fn assert_wholes_are_listed(
+    kind: TextKind,
+    types: impl Iterator<Item = &'static str>,
+    used: &[(&'static str, &'static str)],
+) {
+    let mut wholes: BTreeMap<&str, BTreeSet<&str>> =
+        types.map(|whole| (whole, BTreeSet::new())).collect();
+    for (whole, key) in used {
+        wholes.entry(whole).or_default().insert(key);
+    }
+    for (whole, keys) in &wholes {
+        assert!(
+            !keys.is_empty(),
+            "登録の無い全体の型。文が基本データに無いか、generate で生成し直していない：{whole}"
+        );
+    }
+    let listed: BTreeMap<&str, BTreeSet<&str>> = generated_wholes()
+        .iter()
+        .filter(|(listed, _, _)| *listed == kind)
+        .map(|(_, whole, keys)| (*whole, keys.iter().copied().collect()))
+        .collect();
+    assert_eq!(
+        listed, wholes,
+        "generated/wholes.rs が今の全体の型と違う。generate で生成し直す"
+    );
 }
 
 /// すべての句の型の部品を、コードにできること。
@@ -1714,8 +1770,55 @@ fn every_phrase_can_be_written_as_code() {
             .iter()
             .flat_map(|step| step.card_names().map(str::to_owned))
             .collect();
-        Writer::new(&names, &[], &attacks)
+        let cards: Vec<_> = names.iter().map(|name| card_of(name)).collect();
+        Writer::new(&names, &cards, &attacks)
             .attack_text(assembly.parts())
             .unwrap_or_else(|e| panic!("{text}: {e}"));
     }
+}
+
+/// 効果文の全体の型は、文ごとには読めない。
+#[test]
+fn shown_energy_is_counted_then_shuffled_back() {
+    let text = "自分のトラッシュにある「基本水エネルギー」をすべて相手に見せ、その枚数×20ダメージ。その後、見せたエネルギーを山札にもどして切る。";
+    let assembly = try_assemble(text).unwrap();
+    assert_eq!(
+        assembly.steps[0].phrase.as_ref().unwrap().scope,
+        Scope::Whole
+    );
+    assert_eq!(
+        assembly.into_def(times(20)).unwrap(),
+        AttackDef {
+            before_damage: Some(Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: YOU,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                store: Var(0),
+            }),
+            damage: vec![opp_active(Expr::Mul(b(c(20)), b(Expr::Count(Var(0)))))],
+            effects: Some(
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck { player: YOU })
+            ),
+            ..AttackDef::default()
+        }
+    );
+}
+
+/// 効果の木で表せない処理は、番号で指す。
+#[test]
+fn custom_effects_are_written_by_id() {
+    let mut writer = Writer::new(&[], &[], &[]);
+    assert_eq!(
+        writer
+            .attack_text(&Effect::Custom(CustomId(7)).into())
+            .unwrap(),
+        "effects(Effect::Custom(CustomId(7)))"
+    );
+    assert!(writer.into_uses().engine.contains("CustomId"));
 }

@@ -4,14 +4,15 @@
 //! 多い順に並べる。
 
 use std::collections::BTreeMap;
-use std::fmt::{self, Write as _};
 use std::io::{self, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
-use assemble::{Assembler, AttackCases, Rejection, Rule, Step, UsageCase, UsageCases, UsageHolder};
+use assemble::{
+    Assembler, AttackCases, PhraseUse, Rejection, Rule, Scope, Step, UsageCase, UsageCases,
+    UsageHolder,
+};
 use ptcg_cards::CardDb;
-use ptcg_engine::CardCatalog;
 
 #[derive(clap::Args)]
 pub(crate) struct CoverageArgs {
@@ -59,16 +60,6 @@ struct TextStat {
     cases: usize,
     /// そのうち組み立てられた数。
     assembled: usize,
-    /// そのうち組み立てられたか、手で書いた登録が当たっている数。
-    either: usize,
-}
-
-/// 手で書いた登録 1 つの、当たっている効果文で組み立てた定義との比較。
-#[derive(Debug, Default)]
-struct HandWritten {
-    same: usize,
-    different: usize,
-    rejected: usize,
 }
 
 /// 1 つの種類の数え。
@@ -79,17 +70,12 @@ struct Tally {
     reasons: BTreeMap<&'static str, usize>,
     phrases: BTreeMap<String, usize>,
     others: BTreeMap<String, String>,
-    hand_written: BTreeMap<&'static str, HandWritten>,
 }
 
 /// 効果文 1 つを組み立てた結果。
 struct Case<'a> {
     text: &'a str,
-    /// 手で書いた登録の鍵。
-    hand_written: Option<&'static str>,
     result: Result<Vec<Step>, Rejection>,
-    /// 手で書いた登録と同じ定義か。
-    same: bool,
 }
 
 impl Tally {
@@ -97,20 +83,11 @@ impl Tally {
         let stat = self.texts.entry(case.text.to_owned()).or_default();
         stat.cases += 1;
         stat.assembled += usize::from(case.result.is_ok());
-        stat.either += usize::from(case.result.is_ok() || case.hand_written.is_some());
-        if let Some(key) = case.hand_written {
-            let count = self.hand_written.entry(key).or_default();
-            match &case.result {
-                Ok(_) if case.same => count.same += 1,
-                Ok(_) => count.different += 1,
-                Err(_) => count.rejected += 1,
-            }
-        }
         match case.result {
             Ok(steps) => {
                 for step in steps {
                     if let Some(phrase) = step.phrase {
-                        *self.phrases.entry(phrase.key.to_owned()).or_default() += 1;
+                        *self.phrases.entry(phrase_name(&phrase)).or_default() += 1;
                     }
                     for rule in &step.rules {
                         *self.phrases.entry(rule_name(rule)).or_default() += 1;
@@ -130,7 +107,6 @@ impl Tally {
     }
 }
 
-/// `db` は手で書いた登録だけを当てたもの。
 pub(crate) fn run(args: &CoverageArgs, db: &CardDb, assembler: &Assembler) -> Result<()> {
     let kinds = args.kind.map_or(Kind::ALL.to_vec(), |kind| vec![kind]);
     for kind in kinds {
@@ -150,13 +126,9 @@ fn attacks(db: &CardDb, assembler: &Assembler) -> Tally {
         let result = attacks
             .assemble(assembler, case)
             .and_then(|a| Ok((a.steps.clone(), a.into_def(case.printed)?)));
-        let registered = db.attack_def(case.card, case.index).map(numbered);
-        let same = matches!(&result, Ok((_, def)) if registered == Some(numbered(def)));
         tally.add(Case {
             text: &case.text,
-            hand_written: case.hand_written,
             result: result.map(|(steps, _)| steps),
-            same,
         });
     }
     tally
@@ -172,34 +144,19 @@ fn usages(kind: Kind, db: &CardDb, assembler: &Assembler) -> Tally {
     };
     for case in usages.cases.iter().filter(of_kind) {
         let result = usages.assemble(assembler, case);
-        let registered = UsageCases::registered(db, case).as_ref().map(numbered);
-        let same = matches!(&result, Ok((_, def)) if registered == Some(numbered(def)));
         tally.add(Case {
             text: &case.text,
-            hand_written: case.hand_written,
             result: result.map(|(steps, _)| steps),
-            same,
         });
     }
     tally
 }
 
-/// 変数の番号を、現れた順に振り直した表記。番号だけが違う定義は同じ効果になる。
-fn numbered(def: &impl fmt::Debug) -> String {
-    const OPEN: &str = "Var(";
-    let debug = format!("{def:?}");
-    let mut parts = debug.split(OPEN);
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    let mut seen = Vec::new();
-    for part in parts {
-        let (var, rest) = part.split_once(')').unwrap_or((part, ""));
-        let index = seen.iter().position(|v| *v == var).unwrap_or_else(|| {
-            seen.push(var);
-            seen.len() - 1
-        });
-        let _ = write!(out, "{OPEN}{index}){rest}");
+fn phrase_name(phrase: &PhraseUse) -> String {
+    match phrase.scope {
+        Scope::Clause => phrase.key.to_owned(),
+        Scope::Whole => format!("（全体）{}", phrase.key),
     }
-    out
 }
 
 fn rule_name(rule: &Rule) -> String {
@@ -213,14 +170,11 @@ fn report(args: &CoverageArgs, kind: Kind, tally: &Tally) -> Result<()> {
         reasons,
         phrases,
         others,
-        hand_written,
     } = tally;
     let cases: usize = texts.values().map(|s| s.cases).sum();
     let assembled: usize = texts.values().map(|s| s.assembled).sum();
-    let either: usize = texts.values().map(|s| s.either).sum();
     // 異なる文は、その文を持つもののすべてで組み立てられたときに数える
     let texts_assembled = texts.values().filter(|s| s.assembled == s.cases).count();
-    let texts_either = texts.values().filter(|s| s.either == s.cases).count();
 
     let mut out = io::stdout().lock();
     writeln!(
@@ -235,12 +189,6 @@ fn report(args: &CoverageArgs, kind: Kind, tally: &Tally) -> Result<()> {
         percent(assembled, cases),
         percent(texts_assembled, texts.len()),
     )?;
-    writeln!(
-        out,
-        "手で書いた登録と合わせて：{either} 件（{}）、異なる文 {texts_either}（{}）",
-        percent(either, cases),
-        percent(texts_either, texts.len()),
-    )?;
 
     writeln!(out, "\n組み立てなかった理由（件数）")?;
     for (reason, count) in reasons {
@@ -252,18 +200,6 @@ fn report(args: &CoverageArgs, kind: Kind, tally: &Tally) -> Result<()> {
     used.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     for (key, count) in used {
         writeln!(out, "  {count:>6}  {key}")?;
-    }
-
-    writeln!(
-        out,
-        "\n手で書いた登録と、組み立てた定義の比較（件数：同じ、違う、組み立てられない。変数の番号の違いは除く）"
-    )?;
-    for (key, count) in hand_written {
-        writeln!(
-            out,
-            "  {:>4} {:>4} {:>4}  {key}",
-            count.same, count.different, count.rejected
-        )?;
     }
 
     let mut missing: Vec<(&String, &usize)> = missing.iter().collect();
@@ -295,7 +231,9 @@ fn reason(rejection: &Rejection) -> &'static str {
     match rejection {
         Rejection::Malformed => "文に分けられない",
         Rejection::NoPhrase(_) => "句の型が無い",
-        Rejection::Ambiguous { .. } => "2 つ以上の句の型に当てはまる",
+        Rejection::Ambiguous { .. } => "2 つ以上の型に当てはまる",
+        Rejection::ReadTwice { .. } => "2 つ以上の読み方がある",
+        Rejection::DefinedTwice { .. } => "全体の型と、文ごとの組み立ての両方で読める",
         Rejection::Unsupported { .. } => "値か言い回しの組み合わせを扱えない",
         Rejection::Rule { .. } => "つなぎの規則に合わない",
         Rejection::Damage(_) => "ダメージの表記と合わない",
@@ -327,24 +265,4 @@ fn percent(part: usize, total: usize) -> String {
         .checked_div(total)
         .unwrap_or_default();
     format!("{}.{}%", per_mille / 10, per_mille % 10)
-}
-
-#[cfg(test)]
-mod tests {
-    use ptcg_engine::{AttackDef, Effect, Var};
-
-    use super::*;
-
-    fn moves(vars: &[u8]) -> String {
-        numbered(&AttackDef {
-            effects: Some(Effect::seq(vars.iter().map(|&v| Effect::Clear(Var(v))))),
-            ..AttackDef::default()
-        })
-    }
-
-    #[test]
-    fn definitions_are_compared_without_variable_numbers() {
-        assert_eq!(moves(&[5, 2, 5]), moves(&[0, 1, 0]));
-        assert_ne!(moves(&[5, 2, 5]), moves(&[0, 1, 1]));
-    }
 }
