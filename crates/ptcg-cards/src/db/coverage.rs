@@ -216,6 +216,7 @@ mod tests {
 
     use super::*;
     use crate::data::{CardDataFile, FORMAT_VERSION};
+    use crate::generated::GeneratedAttacks;
     use crate::registry::{
         AttackText, Entry, Registrations, Registry, TrainerText, also_damage,
         trainer as trainer_text,
@@ -232,7 +233,7 @@ mod tests {
 
     fn db(cards: Vec<CardData>) -> CardDb {
         let registry = Registry::new(Registrations {
-            attacks: &[ATTACKS],
+            attacks: GeneratedAttacks::of_test(&[ATTACKS]),
             abilities: &[],
             trainers: TRAINERS,
             generated_abilities: &[],

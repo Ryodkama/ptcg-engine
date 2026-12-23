@@ -21,6 +21,8 @@ use ptcg_engine::{
     UseEffect,
 };
 
+use crate::generated::GeneratedAttacks;
+
 pub use attack_text::{
     AttackText, AttackTextError, TextPart, also_damage, also_damage_by, before_damage,
     bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage, times_damage,
@@ -204,8 +206,8 @@ pub(crate) type TrainerOverride = Override<(), TrainerText>;
 /// 登録の一覧。組み込みの一覧は [`crate::effects`] にある。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Registrations {
-    /// 自動で組み立てたワザの登録（[`crate::generated`]）。ファイルごとの一覧。
-    pub(crate) attacks: &'static [&'static [Entry<AttackText>]],
+    /// 自動で組み立てたワザの登録。ほかの登録は入れられない。
+    pub(crate) attacks: GeneratedAttacks,
     pub(crate) abilities: &'static [Entry<Ability>],
     pub(crate) trainers: &'static [Entry<TrainerText>],
     /// 自動で組み立てた特性の登録。
@@ -240,7 +242,7 @@ impl Registry {
     /// このクレートに手で書いた登録だけ。
     pub(crate) fn hand_written() -> Result<Self, RegistryError> {
         Self::new(Registrations {
-            attacks: &[],
+            attacks: GeneratedAttacks::NONE,
             generated_abilities: &[],
             generated_trainers: &[],
             ..crate::effects::REGISTRATIONS
@@ -250,7 +252,7 @@ impl Registry {
     /// 鍵の重複、型の書き誤り、上書きの重複を確かめて作る。手で書いた登録と自動で組み立てた登録の
     /// 鍵が同じときも重複とする。ワザでは、型の鍵がほかの鍵の文に当てはまるときも重複とする。
     pub(crate) fn new(r: Registrations) -> Result<Self, RegistryError> {
-        let attacks = Space::new(TextKind::Attack, r.attacks.iter().copied().flatten())?;
+        let attacks = Space::new(TextKind::Attack, r.attacks.entries())?;
         if let Some((key, template)) = attacks.first_covered_key() {
             return Err(RegistryError::DefinedTwice {
                 kind: TextKind::Attack,
@@ -480,7 +482,7 @@ impl<T> Space<T> {
         })
     }
 
-    fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
         let exact = self.exact.values().map(|e| e.key);
         exact.chain(self.templates.iter().map(|(_, e)| e.key))
     }

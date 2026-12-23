@@ -25,15 +25,38 @@ use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec,
 
 use crate::registry::{AttackText, Entry, ParamError, Params, TrainerText};
 
-/// 自動で組み立てたワザの登録。ファイルごと。
-pub(crate) const ATTACKS: &[&[Entry<AttackText>]] = &[
+/// 自動で組み立てたワザの登録の一覧。ファイルごと。
+///
+/// 中身を非公開にし、ほかの場所で書いた登録から作れないようにする。ワザの効果文の定義を
+/// `tools/assemble` だけにするため。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GeneratedAttacks(&'static [&'static [Entry<AttackText>]]);
+
+impl GeneratedAttacks {
+    /// 登録なし。
+    pub(crate) const NONE: Self = Self(&[]);
+
+    /// 仕組みのテストのための一覧。
+    #[cfg(test)]
+    pub(crate) const fn of_test(files: &'static [&'static [Entry<AttackText>]]) -> Self {
+        Self(files)
+    }
+
+    /// すべての登録。
+    pub(crate) fn entries(self) -> impl Iterator<Item = &'static Entry<AttackText>> {
+        self.0.iter().copied().flatten()
+    }
+}
+
+/// このクレートのワザの登録のすべて。
+pub(crate) const ATTACKS: GeneratedAttacks = GeneratedAttacks(&[
     cards::ATTACKS,
     damage::ATTACKS,
     energy::ATTACKS,
     field::ATTACKS,
     next_turn::ATTACKS,
     status::ATTACKS,
-];
+]);
 
 /// 自動で組み立てた特性の登録。
 pub(crate) const ABILITIES: &[Entry<Ability>] = abilities::ABILITIES;
@@ -65,7 +88,7 @@ impl<T> Generated<T> {
 
 /// 自動で組み立てたワザの登録のすべて。
 pub fn generated_attacks() -> impl Iterator<Item = Generated<AttackText>> {
-    ATTACKS.iter().copied().flatten().map(Generated)
+    ATTACKS.entries().map(Generated)
 }
 
 /// 自動で組み立てた特性の登録のすべて。
@@ -117,6 +140,8 @@ fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> E
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
@@ -124,7 +149,9 @@ mod tests {
         EnergyType, SpecialCondition, TrainerKind, Weakness, WeaknessModifier, Zone,
     };
 
+    use super::generated_attacks;
     use crate::data::CardData;
+    use crate::registry::Registry;
     use crate::testing::{attack, basic, db, energy, trainer};
 
     const USER: CardId = CardId(1);
@@ -162,6 +189,16 @@ mod tests {
 
     fn assert_attack_done(game: &mut Game) {
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    }
+
+    /// `tools/assemble` のテストは [`generated_attacks`] だけを今の型と比べるので、対戦で使う登録が
+    /// それと同じでなければならない。
+    #[test]
+    fn the_registry_has_no_other_attacks() {
+        let registry = Registry::builtin().unwrap();
+        let registered: BTreeSet<&str> = registry.attacks.keys().collect();
+        let generated: BTreeSet<&str> = generated_attacks().map(|attack| attack.key()).collect();
+        assert_eq!(registered, generated);
     }
 
     /// 表記のダメージ、トラッシュ、ベンチへのダメージの順に行う。ベンチには弱点を計算しない。

@@ -474,6 +474,7 @@ mod tests {
     use super::*;
     use crate::data::{CardDataFile, FORMAT_VERSION};
     use crate::db::{CardDb, DeckError, DeckProblem};
+    use crate::generated::GeneratedAttacks;
     use crate::registry::{
         AbilityOverride, AttackText, Entry, Registrations, RegistryError, TemplateError,
         TrainerOverride, ability, also_damage, override_ability, override_trainer, passive,
@@ -482,7 +483,7 @@ mod tests {
     use crate::testing::{ability as ability_data, attack as attack_data, basic, energy};
 
     const NOTHING: Registrations = Registrations {
-        attacks: &[],
+        attacks: GeneratedAttacks::NONE,
         abilities: &[],
         trainers: &[],
         generated_abilities: &[],
@@ -492,7 +493,10 @@ mod tests {
     };
 
     const fn attacks_only(attacks: &'static [&'static [Entry<AttackText>]]) -> Registrations {
-        Registrations { attacks, ..NOTHING }
+        Registrations {
+            attacks: GeneratedAttacks::of_test(attacks),
+            ..NOTHING
+        }
     }
 
     /// 手で書いた特性の登録だけ。
@@ -940,7 +944,7 @@ mod tests {
         let db = load(
             cards,
             Registrations {
-                attacks: &[&[SELF_DAMAGE]],
+                attacks: GeneratedAttacks::of_test(&[&[SELF_DAMAGE]]),
                 ability_overrides: OVERRIDES,
                 ..abilities_only(ABILITIES)
             },
