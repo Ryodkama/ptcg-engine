@@ -10,13 +10,15 @@ use ptcg_engine::{AttackDef, Damage, DamageMark, DamageSpec, Effect, Expr, Targe
 
 /// ワザの効果文 1 つから作った部品の集まり。[`AttackText::and`] でつなぐ。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct AttackText {
+pub struct AttackText {
     before_damage: Vec<Effect>,
     modifiers: Vec<Modifier>,
     extra_damage: Vec<DamageSpec>,
     effects: Vec<Effect>,
     /// 相手のバトルポケモンへのダメージの、弱点・抵抗力の計算。`None` なら通常どおり。
     weakness: Option<WeaknessRule>,
+    /// 相手のバトルポケモンへのダメージで、そのポケモンにかかっている効果を計算しない。
+    ignores_effects: bool,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
@@ -24,7 +26,6 @@ pub(crate) struct AttackText {
 enum Modifier {
     Plus(Expr),
     Times(Expr),
-    #[cfg_attr(not(test), expect(dead_code, reason = "「−」のワザの登録は M3 で書く"))]
     Minus(Expr),
 }
 
@@ -47,6 +48,7 @@ impl AttackText {
         self.extra_damage.extend(other.extra_damage);
         self.effects.extend(other.effects);
         self.weakness = other.weakness.or(self.weakness);
+        self.ignores_effects |= other.ignores_effects;
         self
     }
 
@@ -55,7 +57,7 @@ impl AttackText {
     /// # Errors
     ///
     /// 表記の記号と、素点の変え方の部品が合わないとき。
-    pub(crate) fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, AttackTextError> {
+    pub fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, AttackTextError> {
         let main = match (printed, self.modifiers.as_slice()) {
             (None, []) => None,
             (None, [modifier]) => {
@@ -83,10 +85,11 @@ impl AttackText {
             let spec = DamageSpec::new(Target::Active(ptcg_engine::PlayerSpec::Opponent), base);
             DamageSpec {
                 weakness: self.weakness.unwrap_or(spec.weakness),
+                ignores_effects: self.ignores_effects,
                 ..spec
             }
         });
-        if main.is_none() && self.weakness.is_some() {
+        if main.is_none() && (self.weakness.is_some() || self.ignores_effects) {
             return Err(AttackTextError::NoDamage);
         }
         let damage = main.into_iter().chain(self.extra_damage).collect();
@@ -145,7 +148,6 @@ pub fn times_damage(count: Expr) -> AttackText {
 }
 
 /// 「{n}ダメージ小さくなる」。表記「−」の素点から引く。
-#[cfg_attr(not(test), expect(dead_code, reason = "「−」のワザの登録は M3 で書く"))]
 #[must_use]
 pub fn minus_damage(amount: Expr) -> AttackText {
     modifier(Modifier::Minus(amount))
@@ -175,6 +177,17 @@ pub fn also_damage(target: Target, amount: u16) -> AttackText {
 pub fn without_weakness() -> AttackText {
     AttackText {
         weakness: Some(WeaknessRule::Never),
+        ..AttackText::default()
+    }
+}
+
+/// 「このワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。」。相手の
+/// バトルポケモンへのダメージで、手順 5 と手順 6 の「ワザのダメージを受けない」を行わない
+/// （上級ガイド p.20〜21）。
+#[must_use]
+pub fn ignoring_effects() -> AttackText {
+    AttackText {
+        ignores_effects: true,
         ..AttackText::default()
     }
 }
@@ -229,6 +242,20 @@ mod tests {
         assert_eq!(def.damage[1].weakness, WeaknessRule::ActiveOnly);
         assert_eq!(
             without_weakness().into_def(None),
+            Err(AttackTextError::NoDamage)
+        );
+    }
+
+    #[test]
+    fn ignoring_effects_applies_to_main_damage_only() {
+        let def = also_damage(Target::This, 10)
+            .and(ignoring_effects())
+            .into_def(damage(70, None))
+            .unwrap();
+        assert!(def.damage[0].ignores_effects);
+        assert!(!def.damage[1].ignores_effects);
+        assert_eq!(
+            ignoring_effects().into_def(None),
             Err(AttackTextError::NoDamage)
         );
     }

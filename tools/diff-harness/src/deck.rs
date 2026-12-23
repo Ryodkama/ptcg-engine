@@ -1,12 +1,13 @@
-//! 比べる対戦のデッキを、両方の版にあるカードだけで乱数で組む。
+//! 比べる対戦のデッキ。デッキのファイルから選ぶか、両方の版にあるカードだけで乱数で組む。
 //!
-//! 組み方は `ptcg-cli random` と同じ考え：たねから進化の系統を 2〜4 つ選び、
+//! 乱数での組み方は `ptcg-cli random` と同じ考え：たねから進化の系統を 2〜4 つ選び、
 //! ワザのコストのタイプの基本エネルギーで 60 枚にする。同じ名前は 4 枚まで。
 //! `ptcg-cli` はライブラリではないので、ここに小さく書き直している。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use ptcg_cards::{CardData, CardDb, DamageMark, EnergyType, Pokemon, Stage};
 use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
@@ -20,6 +21,65 @@ const COPIES: [usize; 3] = [4, 3, 2];
 const MAX_COPIES_PER_NAME: usize = 4;
 const MIN_LINES: u64 = 2;
 const MAX_LINES: u64 = 4;
+
+/// 対戦ごとのデッキの決め方。
+pub(crate) enum Decks<'a> {
+    /// 効果の無いカード（M1 の範囲）で乱数で組む。
+    Random(DeckPool<'a>),
+    /// デッキのファイルから、プレイヤーごとに無作為に選ぶ。同じデッキどうしにもなる。
+    Files(Vec<Vec<CardId>>),
+}
+
+impl Decks<'_> {
+    /// 1 人分のデッキ。同じ乱数の状態からは同じデッキになる。
+    pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
+        match self {
+            Decks::Random(pool) => pool.build(rng),
+            Decks::Files(files) => pick(rng, files).cloned().unwrap_or_default(),
+        }
+    }
+}
+
+/// デッキのファイルを読む。1 行に `<枚数> <カード ID>`（`ptcg-cli` と同じ形）。`#` から行の終わりまでは
+/// 読み飛ばす。デッキの決まりに合い、`allowed` にあるカードだけのものに限る。
+///
+/// # Errors
+///
+/// 読めないか、形が違うか、決まりに合わないか、`allowed` に無いカードがあるとき。
+pub(crate) fn read_deck(
+    db: &CardDb,
+    allowed: &BTreeSet<CardId>,
+    path: &Path,
+) -> Result<Vec<CardId>> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("{} を読めない", path.display()))?;
+    let mut cards = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let parsed = match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [count, id] => count.parse::<usize>().ok().zip(id.parse::<u32>().ok()),
+            _ => None,
+        };
+        let Some((count, id)) = parsed.filter(|&(count, _)| count <= DECK_SIZE) else {
+            bail!(
+                "{} の {} 行目が `<枚数> <カード ID>` の形でない",
+                path.display(),
+                number + 1
+            );
+        };
+        cards.extend(std::iter::repeat_n(CardId(id), count));
+    }
+    if let Err(error) = db.check_deck(&cards) {
+        bail!("{} はデッキの決まりに合わない：{error}", path.display());
+    }
+    if let Some(id) = cards.iter().find(|id| !allowed.contains(id)) {
+        bail!("{} の {} が対応表に無い", path.display(), id.0);
+    }
+    Ok(cards)
+}
 
 /// デッキに使えるカード。
 pub(crate) struct DeckPool<'a> {
@@ -197,6 +257,33 @@ mod tests {
             }
             assert!(names.values().all(|&n| n <= MAX_COPIES_PER_NAME));
         }
+    }
+
+    #[test]
+    fn deck_files_are_checked_against_the_rules_and_the_map() {
+        let db = sample_db();
+        let dir = std::env::temp_dir().join(format!("diff-harness-deck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("deck.txt");
+        std::fs::write(&path, "# コメント\n4 1\n4 5\n52 101 # 炎\n").unwrap();
+        let deck = read_deck(&db, &all_ids(&db), &path).unwrap();
+        assert_eq!(deck.len(), DECK_SIZE);
+        assert_eq!(
+            deck[..5],
+            [CardId(1); 4]
+                .into_iter()
+                .chain([CardId(5)])
+                .collect::<Vec<_>>()
+        );
+        let mut allowed = all_ids(&db);
+        allowed.remove(&CardId(5));
+        let error = read_deck(&db, &allowed, &path).unwrap_err().to_string();
+        assert!(error.contains("対応表"), "{error}");
+        std::fs::write(&path, "5 1\n55 101\n").unwrap();
+        assert!(read_deck(&db, &all_ids(&db), &path).is_err());
+        std::fs::write(&path, "4 x\n").unwrap();
+        assert!(read_deck(&db, &all_ids(&db), &path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

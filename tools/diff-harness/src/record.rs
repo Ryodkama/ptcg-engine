@@ -1,21 +1,22 @@
 //! Rust 版で無作為な対戦を回し、C++ 版に与える記録と、両者が書くはずの観測の行を作る。
 //!
-//! 山札の並びは、切った直後の並びを記録して C++ 版に与える。Rust 版の engine は、切ってから
-//! 7 枚引くまでを 1 つの `step` で行うので、最初の判断で `山札 + 手札を引いた逆順` から
-//! 切った直後の並びを組み立てる。引き直しがあると途中の並びが見えないので、引き直しの
-//! 起きた対戦は比べない（#66 で決めたこと）。
+//! 山札の並びとコインは、Rust 版で起きたものを記録して C++ 版に与える。Rust 版の engine は、
+//! 山札を切ってから引くまでを 1 つの `step` で行うので、切った直後の並びは出来事の列から
+//! 組み立てる（[`shuffled_orders`]）。引き直しの手順は C++ 版と違うので、引き直しの起きた対戦は
+//! 比べない（#66 で決めたこと）。
 
 use std::sync::Arc;
 
 use ptcg_cards::CardDb;
 use ptcg_engine::{
-    CardId, CardIdx, Choice, DecisionKind, GameConfig, GameState, NewActiveReason, Outcome,
-    PendingDecision, PlayerId, StepResult,
+    CardId, CardIdx, Choice, DecisionKind, EffectPrompt, Event as EngineEvent, EventLog,
+    GameConfig, GameState, Location, NewActiveReason, Outcome, PendingDecision, PlayerId, RuleSet,
+    StepResult, Zone,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 
-use crate::deck::DeckPool;
+use crate::deck::Decks;
 use crate::protocol::{Action, Event, Pos, option_set, p};
 use crate::snapshot::{ids, snapshot};
 
@@ -35,6 +36,8 @@ pub(crate) struct GameRecord {
 pub(crate) enum Skip {
     /// どちらかが引き直した。
     Mulligan,
+    /// C++ 版の選択に読み替えない判断が来た（README の既知の違い）。判断の種類。
+    Unmapped(String),
     /// Rust 版の対戦が正しく終わらなかったか、記録にできなかった。`ptcg-cli random` で調べる。
     Failed(String),
 }
@@ -70,15 +73,25 @@ fn derive_seed(seed: u64, index: u64, purpose: Purpose) -> [u8; 32] {
     bytes
 }
 
+/// 対戦の回し方。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Settings {
+    /// 全体のシード。
+    pub(crate) seed: u64,
+    /// 1 対戦の判断の数の上限。
+    pub(crate) max_decisions: u32,
+    /// 従うルール。
+    pub(crate) rules: RuleSet,
+}
+
 /// `index` 番の対戦を回して記録する。同じ引数なら同じ結果になる。
 pub(crate) fn record(
     db: &Arc<CardDb>,
-    pool: &DeckPool<'_>,
-    seed: u64,
+    decks: &Decks<'_>,
+    settings: Settings,
     index: u64,
-    max_decisions: u32,
 ) -> Recorded {
-    match play(db, pool, seed, index, max_decisions) {
+    match play(db, decks, settings, index) {
         Ok(game) => Recorded::Game(game),
         Err(skip) => Recorded::Skipped(index, skip),
     }
@@ -86,17 +99,18 @@ pub(crate) fn record(
 
 fn play(
     db: &Arc<CardDb>,
-    pool: &DeckPool<'_>,
-    seed: u64,
+    decks: &Decks<'_>,
+    settings: Settings,
     index: u64,
-    max_decisions: u32,
 ) -> Result<GameRecord, Skip> {
+    let seed = settings.seed;
     let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(seed, index, Purpose::Decks));
-    let decks = [pool.build(&mut deck_rng), pool.build(&mut deck_rng)];
+    let decks = [decks.build(&mut deck_rng), decks.build(&mut deck_rng)];
     let catalog: Arc<CardDb> = Arc::clone(db);
     // 判断の数の上限はエンジンが数え、達したら `AbortReason::DecisionLimit` で打ち切る。
     let config = GameConfig {
-        max_decisions: Some(max_decisions),
+        max_decisions: Some(settings.max_decisions),
+        rules: settings.rules,
         ..GameConfig::default()
     };
     let mut state = GameState::new(
@@ -107,9 +121,15 @@ fn play(
     .map_err(|e| Skip::Failed(format!("対戦を始められない {e}")))?
     .with_config(config);
     let mut rng = ChaCha8Rng::from_seed(derive_seed(seed, index, Purpose::Choices));
-    let mut recorder = Recorder::new(index, decks);
+    let mut recorder = Recorder::new(index, decks, &state);
     loop {
-        let decision = match state.step() {
+        let result = state.step();
+        if mulliganed(&state) {
+            return Err(Skip::Mulligan);
+        }
+        let log = state.take_events();
+        recorder.chance(&state, &log).map_err(Skip::Failed)?;
+        let decision = match result {
             StepResult::Decision(decision) => decision,
             StepResult::Finished(Outcome::Win(winner)) => {
                 return Ok(recorder.finish(&state, &format!("p{}", p(winner))));
@@ -122,18 +142,13 @@ fn play(
                 return Err(Skip::Failed(format!("偶然の分岐が来た {node:?}")));
             }
         };
-        if mulliganed(&state) {
-            return Err(Skip::Mulligan);
-        }
         let choices = decision.choices();
         let len = u64::try_from(choices.len()).unwrap_or(u64::MAX);
         let picked = usize::try_from(rng.next_u64() % len).unwrap_or(0);
         let Some(&choice) = choices.get(picked) else {
             return Err(Skip::Failed("選択肢が空".to_owned()));
         };
-        recorder
-            .decide(&state, &decision, choice)
-            .map_err(Skip::Failed)?;
+        recorder.decide(&state, &decision, choice)?;
         state
             .apply(choice)
             .map_err(|e| Skip::Failed(format!("選択肢を拒まれた {e}")))?;
@@ -148,7 +163,7 @@ fn mulliganed(state: &GameState) -> bool {
     })
 }
 
-/// まとめて 1 つにする、1 枚ずつの判断の途中。
+/// まとめて 1 つにする、1 つずつの判断の途中。
 enum Group {
     /// 準備でベンチに出すたねポケモン。
     Bench {
@@ -161,6 +176,11 @@ enum Group {
         remaining: Vec<usize>,
         taken: Vec<usize>,
     },
+    /// 効果の中か、使うためのコストで選ぶカード。
+    Pick {
+        player: PlayerId,
+        tokens: Vec<String>,
+    },
 }
 
 struct Recorder {
@@ -170,11 +190,14 @@ struct Recorder {
     /// これまでの判断の数（まとめた判断は 1 つ）。観測の行の番号。
     decisions: u32,
     group: Option<Group>,
-    dealt: bool,
+    /// 順番を決めている途中の効果の順番：記録の行の位置と、まだ選んでいない出どころのカード。
+    pending_order: Option<(usize, Vec<Choice>)>,
+    /// 前に出来事を見たときの、両者の山札。
+    decks: [Vec<CardIdx>; 2],
 }
 
 impl Recorder {
-    fn new(index: u64, decks: [Vec<CardId>; 2]) -> Self {
+    fn new(index: u64, decks: [Vec<CardId>; 2], state: &GameState) -> Self {
         let mut events = vec![Event::Game(index)];
         for (player, deck) in PlayerId::ALL.into_iter().zip(decks) {
             events.push(Event::Deck(player, deck));
@@ -185,7 +208,8 @@ impl Recorder {
             expected: vec![format!("game {index}")],
             decisions: 0,
             group: None,
-            dealt: false,
+            pending_order: None,
+            decks: PlayerId::ALL.map(|player| state.zones(player).deck().to_vec()),
         }
     }
 
@@ -202,7 +226,8 @@ impl Recorder {
     }
 
     /// 新しい判断の観測の行を書く。盤面は準備が終わってからだけ比べる（準備の途中は、
-    /// サイドを置く時点などが両者で違うため）。
+    /// サイドを置く時点などが両者で違うため）。効果の中の判断でも比べない（選んだカードを
+    /// 動かす時点や、見ているカードの置き場所が両者で違うため）。
     fn observe(&mut self, line: String, state: Option<&GameState>) {
         self.decisions = self.decisions.saturating_add(1);
         let n = self.decisions;
@@ -218,23 +243,53 @@ impl Recorder {
             Some(Group::Prizes { player, taken, .. }) => {
                 self.events.push(Event::Prizes(player, taken));
             }
+            Some(Group::Pick { player, tokens }) => self.events.push(Event::Pick(player, tokens)),
             None => {}
         }
     }
 
-    /// `decision` に `choice` で答えることを記録する。訳せないときは理由を返す。
+    /// 前に見たときからの出来事のうち、C++ 版に与える偶然（切った直後の山札の並びとコイン）を
+    /// 記録する。準備のコインは C++ 版が投げない（先攻はプレイヤー 0 が選ぶ）ので記録しない。
+    fn chance(&mut self, state: &GameState, log: &EventLog) -> Result<(), String> {
+        let events: Vec<EngineEvent> = log.events().collect();
+        let mut orders = Vec::new();
+        for (player, deck) in PlayerId::ALL.into_iter().zip(&mut self.decks) {
+            let after = state.zones(player).deck();
+            orders.push(shuffled_orders(player, deck, after, &events)?.into_iter());
+            *deck = after.to_vec();
+        }
+        for event in &events {
+            if let EngineEvent::DeckShuffled { player } = *event {
+                let order = orders
+                    .get_mut(usize::from(p(player)))
+                    .and_then(Iterator::next)
+                    .ok_or("切った並びが足りない")?;
+                // C++ 版は空の山札を切らない。
+                if !order.is_empty() {
+                    self.events.push(Event::Shuffle(player, ids(state, &order)));
+                }
+            } else if let EngineEvent::EffectCoinFlipped { face, .. }
+            | EngineEvent::ConditionCoinFlipped { face, .. } = *event
+            {
+                self.events.push(Event::Coin(face));
+            }
+        }
+        Ok(())
+    }
+
+    /// `decision` に `choice` で答えることを記録する。
     fn decide(
         &mut self,
         state: &GameState,
         decision: &PendingDecision,
         choice: Choice,
-    ) -> Result<(), String> {
+    ) -> Result<(), Skip> {
         let player = decision.player();
         let continues = decision.picks().picked() > 0;
         if !continues {
             self.close_group();
         }
-        let unexpected = || format!("{:?} に {choice:?} は訳せない", decision.kind());
+        let unexpected = || Skip::Failed(format!("{:?} に {choice:?} は訳せない", decision.kind()));
         match decision.kind() {
             DecisionKind::ChooseTurnOrder => {
                 let first = if choice == Choice::GoFirst {
@@ -248,9 +303,6 @@ impl Recorder {
                 self.events.push(Event::First(first));
             }
             DecisionKind::SetupActive => {
-                if !self.dealt {
-                    self.record_shuffles(state);
-                }
                 self.observe(card_options(state, "active", decision), None);
                 let card = card_of(state, choice).ok_or_else(unexpected)?;
                 self.events.push(Event::Active(player, card));
@@ -334,30 +386,246 @@ impl Recorder {
                 }
                 taken.push(remaining.remove(slot));
             }
-            // M1 のカードには効果もトレーナーズも無いので、効果の中の判断、トリガーの順番、
-            // 使うためのコストは来ない。
-            DecisionKind::MulliganExtraDraw { .. }
-            | DecisionKind::EffectChoice { .. }
-            | DecisionKind::TriggerOrder { .. }
-            | DecisionKind::CheckupBefore
-            | DecisionKind::UseCost { .. } => {
-                return Err(unexpected());
+            // 1 つずつ選ぶカードとポケモンは、選び終えたところでまとめる。並べる判断は選んだ順に並べる。
+            DecisionKind::UseCost { .. }
+            | DecisionKind::EffectChoice {
+                prompt: EffectPrompt::Cards | EffectPrompt::Pokemon | EffectPrompt::Order,
+                ..
+            } => {
+                if !continues {
+                    let options = decision
+                        .choices()
+                        .iter()
+                        .filter(|&&c| c != Choice::Done)
+                        .map(|&c| pick_token(state, player, c))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(unexpected)?;
+                    let picks = decision.picks();
+                    self.observe(
+                        format!(
+                            "pick {} {}/{} {}",
+                            p(player),
+                            picks.min(),
+                            picks.max(),
+                            option_set(options)
+                        ),
+                        None,
+                    );
+                    self.group = Some(Group::Pick {
+                        player,
+                        tokens: Vec::new(),
+                    });
+                }
+                if choice == Choice::Done {
+                    self.close_group();
+                } else {
+                    let token = pick_token(state, player, choice).ok_or_else(unexpected)?;
+                    let Some(Group::Pick { tokens, .. }) = &mut self.group else {
+                        return Err(unexpected());
+                    };
+                    tokens.push(token);
+                }
+            }
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::YesNo,
+                ..
+            } => {
+                self.observe(format!("yesno {}", p(player)), None);
+                let yes = if choice == Choice::Yes {
+                    true
+                } else if choice == Choice::No {
+                    false
+                } else {
+                    return Err(unexpected());
+                };
+                self.events.push(Event::YesNo(player, yes));
+            }
+            DecisionKind::TriggerOrder { .. } => self.order(state, decision, choice)?,
+            // C++ 版の選択に読み替えていない（README の既知の違い）。引き直しは対戦ごと除くので来ない。
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::Option { .. },
+                ..
+            } => return Err(Skip::Unmapped("効果の中から 1 つを選ぶ".to_owned())),
+            DecisionKind::CheckupBefore => {
+                return Err(Skip::Unmapped(
+                    "ポケモンチェックで特殊状態の前に行う効果".to_owned(),
+                ));
+            }
+            DecisionKind::MulliganExtraDraw { .. } => {
+                return Err(Skip::Unmapped("引き直しで追加で引く枚数".to_owned()));
             }
         }
         Ok(())
     }
+}
 
-    /// 両者の、切った直後の山札の並び。7 枚を引いた直後に呼ぶ。
-    fn record_shuffles(&mut self, state: &GameState) {
-        for player in PlayerId::ALL {
-            let zones = state.zones(player);
-            let mut order = ids(state, zones.deck());
-            // 山札の上（末尾）から引いた順に手札の末尾に入るので、逆順にすると山札にもどる。
-            order.extend(ids(state, zones.hand()).into_iter().rev());
-            self.events.push(Event::Shuffle(player, order));
+impl Recorder {
+    /// 同じ時期に働く効果の順番。Rust 版は 1 つ行うたびに次を選び、C++ 版は始めにすべての順番を
+    /// 選ぶので、最初の判断の位置に、選んだ順の出どころを 1 行にまとめる。最後の 1 つは選ばない。
+    /// 選択肢が残りに含まれる間は、同じ順番の続きとみなす（途中で出どころが場を離れることがある）。
+    fn order(
+        &mut self,
+        state: &GameState,
+        decision: &PendingDecision,
+        choice: Choice,
+    ) -> Result<(), Skip> {
+        let unexpected = || Skip::Failed(format!("{:?} に {choice:?} は訳せない", decision.kind()));
+        let player = decision.player();
+        let continues = self
+            .pending_order
+            .as_ref()
+            .is_some_and(|(_, rest)| decision.choices().iter().all(|c| rest.contains(c)));
+        if !continues {
+            let options = decision
+                .choices()
+                .iter()
+                .map(|&c| card_of(state, c).map(|id| id.0.to_string()))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(unexpected)?;
+            self.observe(
+                format!("order {} {}", p(player), option_set(options)),
+                Some(state),
+            );
+            self.pending_order = Some((self.events.len(), decision.choices().to_vec()));
+            self.events.push(Event::Order(player, Vec::new()));
         }
-        self.dealt = true;
+        let card = card_of(state, choice).ok_or_else(unexpected)?;
+        let Some((at, rest)) = &mut self.pending_order else {
+            return Err(unexpected());
+        };
+        rest.retain(|&c| c != choice);
+        let Some(Event::Order(_, cards)) = self.events.get_mut(*at) else {
+            return Err(unexpected());
+        };
+        cards.push(card);
+        if rest.len() < 2 {
+            self.pending_order = None;
+        }
+        Ok(())
     }
+}
+
+/// 山札を切った出来事ごとの、切った直後の並び（下から上）。
+///
+/// `before` は前に見たときの山札、`after` は今の山札、`events` はその間の出来事。山札から出たカードと
+/// 山札に入ったカードを追い、切った直後の並びを、次に切るまで（最後なら今）の並びから逆にたどって
+/// 組み立てる。山札から出たカードは上から出たとみなす。引いたカードの並びは正しく、選んで出した
+/// カードは C++ 版もカードで選ぶので、置いた位置は結果に影響しない。山札の中から選んで出すのは選ぶ
+/// 判断のあとなので、切ってから次の判断までに山札から出るのは、引くなど上から出すものだけ。
+fn shuffled_orders(
+    player: PlayerId,
+    before: &[CardIdx],
+    after: &[CardIdx],
+    events: &[EngineEvent],
+) -> Result<Vec<Vec<CardIdx>>, String> {
+    let deck = Location::new(player, Zone::Deck);
+    // 前から追い、切る直前の山札（並びは問わない）を集める。最後に今の山札を足す。
+    let mut current = before.to_vec();
+    let mut ends: Vec<(usize, Vec<CardIdx>)> = Vec::new();
+    for (i, event) in events.iter().enumerate() {
+        if matches!(event, EngineEvent::DeckShuffled { player: p } if *p == player) {
+            ends.push((i, current.clone()));
+            continue;
+        }
+        let Some((card, from, to)) = deck_move(event) else {
+            continue;
+        };
+        if from == deck {
+            remove(&mut current, card)?;
+        }
+        if to == Some(deck) {
+            current.push(card);
+        }
+    }
+    if !same_cards(&current, after) {
+        return Err("出来事から追った山札が今の山札と合わない".to_owned());
+    }
+    let mut orders = Vec::with_capacity(ends.len());
+    for (k, &(start, ref shuffled)) in ends.iter().enumerate() {
+        let (stop, mut order) = match ends.get(k + 1) {
+            Some((stop, next)) => (*stop, next.clone()),
+            None => (events.len(), after.to_vec()),
+        };
+        for event in events.get(start + 1..stop).unwrap_or_default().iter().rev() {
+            let Some((card, from, to)) = deck_move(event) else {
+                continue;
+            };
+            if to == Some(deck) {
+                remove(&mut order, card)?;
+            }
+            if from == deck {
+                order.push(card);
+            }
+        }
+        if !same_cards(&order, shuffled) {
+            return Err("切った直後の山札を組み立てられない".to_owned());
+        }
+        orders.push(order);
+    }
+    Ok(orders)
+}
+
+/// カードを領域の間で動かす出来事の、カードと移動元と、分かれば移動先（場のポケモンに付けたものは
+/// `None`）。出来事が増えたときに見落とさないよう、すべてを並べる。
+fn deck_move(event: &EngineEvent) -> Option<(CardIdx, Location, Option<Location>)> {
+    match *event {
+        EngineEvent::CardMoved { card, from, to } => Some((card.idx(), from, Some(to))),
+        EngineEvent::EnergyAttached {
+            energy: card, from, ..
+        }
+        | EngineEvent::ToolAttached {
+            tool: card, from, ..
+        }
+        | EngineEvent::Evolved { card, from, .. } => Some((card.idx(), from, None)),
+        // 見えないカードの移動はプレイヤーごとの列にだけ出て、`events()` には出ない。
+        EngineEvent::HiddenCardMoved { .. }
+        | EngineEvent::CoinFlipped { .. }
+        | EngineEvent::TurnOrderChosen { .. }
+        | EngineEvent::BasicPokemonAnnounced { .. }
+        | EngineEvent::Mulligan { .. }
+        | EngineEvent::DeckShuffled { .. }
+        | EngineEvent::CardRevealed { .. }
+        | EngineEvent::HiddenCardRevealed { .. }
+        | EngineEvent::TurnedFaceUp { .. }
+        | EngineEvent::TurnStarted { .. }
+        | EngineEvent::EnergyMoved { .. }
+        | EngineEvent::AbilityUsed { .. }
+        | EngineEvent::AbilitiesNegatedEachOther { .. }
+        | EngineEvent::EnergyDiscarded { .. }
+        | EngineEvent::Switched { .. }
+        | EngineEvent::StadiumUsed { .. }
+        | EngineEvent::Retreat { .. }
+        | EngineEvent::AttackUsed { .. }
+        | EngineEvent::Damaged { .. }
+        | EngineEvent::DamageCountersPlaced { .. }
+        | EngineEvent::Healed { .. }
+        | EngineEvent::DamageCountersRemoved { .. }
+        | EngineEvent::EffectsCleared { .. }
+        | EngineEvent::EffectCoinFlipped { .. }
+        | EngineEvent::ConditionApplied { .. }
+        | EngineEvent::ConditionRecovered { .. }
+        | EngineEvent::ConditionCoinFlipped { .. }
+        | EngineEvent::KnockedOut { .. }
+        | EngineEvent::TurnEnded { .. }
+        | EngineEvent::TiebreakStarted { .. }
+        | EngineEvent::GameEnded { .. } => None,
+    }
+}
+
+fn remove(cards: &mut Vec<CardIdx>, card: CardIdx) -> Result<(), String> {
+    let at = cards
+        .iter()
+        .position(|&c| c == card)
+        .ok_or("山札に無いカードが山札から動いた")?;
+    cards.remove(at);
+    Ok(())
+}
+
+fn same_cards(a: &[CardIdx], b: &[CardIdx]) -> bool {
+    let (mut a, mut b) = (a.to_vec(), b.to_vec());
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
 }
 
 /// 1 枚のカードを選ぶ判断の選択肢。`Done` は比べない（C++ 版は選ぶ数で表す）。
@@ -375,6 +643,58 @@ fn card_of(state: &GameState, choice: Choice) -> Option<CardId> {
         return None;
     };
     ids(state, &[card]).first().copied()
+}
+
+fn pick_token(state: &GameState, chooser: PlayerId, choice: Choice) -> Option<String> {
+    let Choice::Card(card) = choice else {
+        return None;
+    };
+    card_token(state, chooser, card)
+}
+
+/// 効果の中とコストで選ぶカードを、選ぶプレイヤーから見た場所で書く（README の「選ぶカードの
+/// 書き方」）。相手のものには `o` を前に付ける。場のポケモンは位置、付いているカードは
+/// `<種類>:<位置>:<ID>`、ほかは `<領域>:<ID>`。
+fn card_token(state: &GameState, chooser: PlayerId, card: CardIdx) -> Option<String> {
+    let id = ids(state, &[card]).first()?.0;
+    for owner in PlayerId::ALL {
+        let o = if owner == chooser { "" } else { "o" };
+        let zones = state.zones(owner);
+        let piles = [
+            ("deck", zones.deck()),
+            ("hand", zones.hand()),
+            ("discard", zones.discard()),
+            ("prize", zones.prizes()),
+            ("playing", zones.playing()),
+        ];
+        if let Some((name, _)) = piles.iter().find(|(_, cards)| cards.contains(&card)) {
+            return Some(format!("{o}{name}:{id}"));
+        }
+        if zones.stadium() == Some(card) {
+            return Some(format!("stadium:{id}"));
+        }
+        let field = zones.active().map(|a| (Pos::Active, a)).into_iter().chain(
+            zones
+                .bench()
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (Pos::Bench(i), b)),
+        );
+        for (pos, pokemon) in field {
+            if pokemon.card() == card {
+                return Some(format!("{o}{pos}"));
+            }
+            let attached = [
+                ("energy", pokemon.energies()),
+                ("tool", pokemon.tools()),
+                ("evolved", pokemon.evolved_from()),
+            ];
+            if let Some((name, _)) = attached.iter().find(|(_, cards)| cards.contains(&card)) {
+                return Some(format!("{o}{name}:{pos}:{id}"));
+            }
+        }
+    }
+    None
 }
 
 fn bench_pos(state: &GameState, player: PlayerId, choice: Choice) -> Option<Pos> {
@@ -403,20 +723,19 @@ fn pos_of(state: &GameState, player: PlayerId, card: CardIdx) -> Option<Pos> {
 fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action> {
     let id = |card| ids(state, &[card]).first().copied();
     Some(match choice {
-        Choice::PlayBasic { card } => Action::Play(id(card)?),
+        // たねポケモンもトレーナーズも、C++ 版は手札のカードを出す同じ選択肢にする。
+        Choice::PlayBasic { card } | Choice::Play { card } => Action::Play(id(card)?),
         Choice::Evolve { card, target } => {
             Action::Evolve(id(card)?, pos_of(state, player, target)?)
         }
         Choice::Attach { energy, to } => Action::Attach(id(energy)?, pos_of(state, player, to)?),
+        Choice::AttachTool { tool, to } => Action::Tool(id(tool)?, pos_of(state, player, to)?),
+        Choice::UseAbility { pokemon, .. } => Action::Ability(pos_of(state, player, pokemon)?),
+        Choice::UseStadium => Action::Stadium,
         Choice::Attack { attack } => Action::Attack(attack),
         Choice::Retreat => Action::Retreat,
         Choice::EndTurn => Action::End,
-        // トレーナーズと特性は、差分テストの対象のデッキ（M1 の範囲）に無い。
-        Choice::Play { .. }
-        | Choice::AttachTool { .. }
-        | Choice::UseAbility { .. }
-        | Choice::UseStadium
-        | Choice::GoFirst
+        Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
         | Choice::Card(_)
@@ -433,15 +752,33 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::testing::{all_ids, sample_db};
+    use crate::deck::DeckPool;
+    use crate::testing::{all_ids, sample_db, trainer_deck};
+
+    fn settings(seed: u64, max_decisions: u32) -> Settings {
+        Settings {
+            seed,
+            max_decisions,
+            rules: RuleSet::Official,
+        }
+    }
+
+    fn record_with(decks: &Decks<'_>, db: &Arc<CardDb>, seed: u64, games: u64) -> Vec<Recorded> {
+        (0..games)
+            .map(|i| record(db, decks, settings(seed, 10_000), i))
+            .collect()
+    }
 
     fn record_sample(seed: u64, games: u64) -> Vec<Recorded> {
         let db = Arc::new(sample_db());
         let allowed: BTreeSet<CardId> = all_ids(&db);
-        let pool = DeckPool::new(&db, &allowed).unwrap();
-        (0..games)
-            .map(|i| record(&db, &pool, seed, i, 10_000))
-            .collect()
+        let decks = Decks::Random(DeckPool::new(&db, &allowed).unwrap());
+        record_with(&decks, &db, seed, games)
+    }
+
+    fn record_trainers(seed: u64, games: u64) -> Vec<Recorded> {
+        let db = Arc::new(sample_db());
+        record_with(&Decks::Files(vec![trainer_deck()]), &db, seed, games)
     }
 
     fn games(recorded: &[Recorded]) -> Vec<&GameRecord> {
@@ -454,15 +791,19 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn games_are_recorded_or_skipped_for_mulligans_only() {
-        let recorded = record_sample(1, 100);
+    fn no_failures(recorded: &[Recorded]) {
         assert!(
             recorded
                 .iter()
                 .all(|r| !matches!(r, Recorded::Skipped(_, Skip::Failed(_)))),
             "{recorded:?}"
         );
+    }
+
+    #[test]
+    fn games_are_recorded_or_skipped_for_mulligans_only() {
+        let recorded = record_sample(1, 100);
+        no_failures(&recorded);
         assert!(games(&recorded).len() > 30);
         assert!(
             recorded
@@ -474,6 +815,7 @@ mod tests {
     #[test]
     fn same_seed_gives_same_record() {
         assert_eq!(record_sample(5, 10), record_sample(5, 10));
+        assert_eq!(record_trainers(5, 10), record_trainers(5, 10));
     }
 
     /// 判断の数の上限は、エンジンの設定で打ち切る。
@@ -481,8 +823,10 @@ mod tests {
     fn the_decision_limit_is_the_engines() {
         let db = Arc::new(sample_db());
         let allowed: BTreeSet<CardId> = all_ids(&db);
-        let pool = DeckPool::new(&db, &allowed).unwrap();
-        let limited: Vec<Recorded> = (0..10).map(|i| record(&db, &pool, 1, i, 3)).collect();
+        let decks = Decks::Random(DeckPool::new(&db, &allowed).unwrap());
+        let limited: Vec<Recorded> = (0..10)
+            .map(|i| record(&db, &decks, settings(1, 3), i))
+            .collect();
         assert!(limited.iter().any(|r| matches!(
             r,
             Recorded::Skipped(_, Skip::Failed(reason)) if reason.contains("DecisionLimit")
@@ -490,33 +834,52 @@ mod tests {
         assert!(limited.iter().all(|r| !matches!(r, Recorded::Game(_))));
     }
 
-    /// 記録は決まった順の行で始まり、切った直後の並びはデッキの並べ替えで、判断の数と
+    /// 記録は決まった順の行で始まり、切った直後の並びはそのときの山札の並べ替えで、判断の数と
     /// 観測の番号が合う。
     #[test]
     fn records_are_well_formed() {
-        let recorded = record_sample(2, 60);
+        let mut recorded = record_sample(2, 60);
+        recorded.extend(record_trainers(2, 60));
         for game in games(&recorded) {
             let [
                 Event::Game(index),
                 Event::Deck(PlayerId::P0, deck0),
                 Event::Deck(PlayerId::P1, deck1),
-                Event::First(_),
-                Event::Shuffle(PlayerId::P0, order0),
-                Event::Shuffle(PlayerId::P1, order1),
                 ..,
             ] = game.events.as_slice()
             else {
                 panic!("{:?}", game.events);
             };
             assert_eq!(*index, game.index);
+            // 準備で両者が 1 回ずつ切る。先攻・後攻を決めたあと、バトル場に出す前。
+            let mut shuffles: Vec<(PlayerId, &Vec<CardId>)> = game
+                .events
+                .iter()
+                .take_while(|e| !matches!(e, Event::Active(..)))
+                .filter_map(|e| {
+                    if let Event::Shuffle(player, order) = e {
+                        Some((*player, order))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            shuffles.sort_by_key(|&(player, _)| p(player));
+            let [(PlayerId::P0, order0), (PlayerId::P1, order1)] = shuffles.as_slice() else {
+                panic!("{:?}", game.events);
+            };
             for (deck, order) in [(deck0, order0), (deck1, order1)] {
-                let (mut deck, mut order) = (deck.clone(), order.clone());
+                let (mut deck, mut order) = (deck.clone(), (*order).clone());
                 deck.sort_unstable();
                 order.sort_unstable();
                 assert_eq!(deck, order);
             }
             assert_eq!(game.events.last(), Some(&Event::End));
-            let decisions = game.events.len() - 6;
+            let decisions = game
+                .events
+                .iter()
+                .filter(|e| crate::compare::is_decision(e))
+                .count();
             let last_observed = game
                 .expected
                 .iter()
@@ -550,5 +913,99 @@ mod tests {
                 .count();
         }
         assert!(attached > 0);
+    }
+
+    /// トレーナーズのあるデッキでは、効果の中とコストで選ぶカード、効果のコイン、番の中で
+    /// 山札を切った並びを記録する。
+    #[test]
+    fn trainer_games_record_picks_coins_and_shuffles() {
+        let recorded = record_trainers(4, 60);
+        no_failures(&recorded);
+        let games = games(&recorded);
+        assert!(games.len() > 20);
+        let events = || games.iter().flat_map(|g| &g.events);
+        let lines = || games.iter().flat_map(|g| &g.expected);
+        assert!(events().any(|e| matches!(e, Event::Coin(_))));
+        assert!(events().any(|e| matches!(e, Event::Main(_, Action::Play(CardId(202))))));
+        // ハイパーボールのコストは手札、探すのは山札のカード。
+        assert!(events().any(
+            |e| matches!(e, Event::Pick(_, tokens) if tokens.iter().any(|t| t.starts_with("hand:")))
+        ));
+        assert!(events().any(
+            |e| matches!(e, Event::Pick(_, tokens) if tokens.iter().any(|t| t.starts_with("deck:")))
+        ));
+        assert!(lines().any(|l| l.contains(" pick ")));
+        // 準備の 2 回のほかにも切る。
+        let shuffles = events().filter(|e| matches!(e, Event::Shuffle(..))).count();
+        assert!(shuffles > 2 * games.len(), "{shuffles}");
+    }
+
+    /// テスト用の、本物のカードの見え方。準備で引いたカードの出来事から取る。
+    fn views() -> Vec<ptcg_engine::CardView> {
+        let db: Arc<CardDb> = Arc::new(sample_db());
+        let mut state = GameState::new(db, [trainer_deck(), trainer_deck()], [7; 32]).unwrap();
+        let StepResult::Decision(decision) = state.step() else {
+            panic!("先攻・後攻を選ばない");
+        };
+        state.apply(decision.choices()[0]).unwrap();
+        let _ = state.step();
+        state
+            .take_events()
+            .events()
+            .filter_map(|e| {
+                if let EngineEvent::CardMoved { card, .. } = e {
+                    Some(card)
+                } else {
+                    None
+                }
+            })
+            .take(5)
+            .collect()
+    }
+
+    fn moved(card: ptcg_engine::CardView, from: Zone, to: Zone) -> EngineEvent {
+        EngineEvent::CardMoved {
+            card,
+            from: Location::new(PlayerId::P0, from),
+            to: Location::new(PlayerId::P0, to),
+        }
+    }
+
+    /// 手札を山札にもどして切り、上から引いた並びを、今の山札から逆にたどって組み立てる。
+    #[test]
+    fn shuffled_order_puts_drawn_cards_back_on_top() {
+        let [a, b, c, d, e] = views()[..] else {
+            panic!("カードが足りない");
+        };
+        let idx =
+            |cards: &[ptcg_engine::CardView]| cards.iter().map(|c| c.idx()).collect::<Vec<_>>();
+        let shuffle = EngineEvent::DeckShuffled {
+            player: PlayerId::P0,
+        };
+        let events = [
+            moved(d, Zone::Hand, Zone::Deck),
+            moved(e, Zone::Hand, Zone::Deck),
+            shuffle,
+            moved(e, Zone::Deck, Zone::Hand),
+            moved(a, Zone::Deck, Zone::Hand),
+            // 相手の山札の出来事は見ない。
+            EngineEvent::DeckShuffled {
+                player: PlayerId::P1,
+            },
+        ];
+        let orders =
+            shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[d, b, c]), &events).unwrap();
+        assert_eq!(orders, [idx(&[d, b, c, a, e])]);
+        // 1 つの step で 2 回切ると、前のほうは次に切るまでに引いたカードだけを上に置く。
+        let events = [
+            shuffle,
+            moved(c, Zone::Deck, Zone::Hand),
+            shuffle,
+            moved(b, Zone::Deck, Zone::Discard),
+        ];
+        let orders = shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events).unwrap();
+        assert_eq!(orders, [idx(&[a, b, c]), idx(&[a, b])]);
+        // 出来事で追えない山札は記録にしない。
+        assert!(shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events[..2]).is_err());
     }
 }

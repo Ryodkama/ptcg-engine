@@ -1,7 +1,8 @@
 //! 判断のときの盤面を、C++ 版のドライバーと同じ文字列にする（README の「観測の行」）。
 //!
 //! 比べるのは、番の数と手番、各プレイヤーの山札の並び、手札、トラッシュ、サイドの並び、
-//! 場のポケモン（カード、進化前のカード、エネルギー、ダメカン）。並びに意味の無い領域は並べ替える。
+//! 場のポケモン（カード、進化前のカード、エネルギー、どうぐ、ダメカン）、場のスタジアム。
+//! 並びに意味の無い領域は並べ替える。
 
 use ptcg_engine::{CardId, CardIdx, FieldPokemon, GameState, PlayerId};
 
@@ -16,7 +17,14 @@ pub(crate) fn snapshot(state: &GameState) -> String {
         .into_iter()
         .map(|player| player_block(state, player))
         .collect();
-    format!("t={turn} p={player} {}", players.join(" "))
+    let stadium = PlayerId::ALL
+        .into_iter()
+        .find_map(|player| state.zones(player).stadium())
+        .map_or_else(|| "-".to_owned(), |card| id_list(&ids(state, &[card])));
+    format!(
+        "t={turn} p={player} stadium={stadium} {}",
+        players.join(" ")
+    )
 }
 
 fn player_block(state: &GameState, player: PlayerId) -> String {
@@ -40,14 +48,15 @@ fn player_block(state: &GameState, player: PlayerId) -> String {
     )
 }
 
-/// `<カード>/<進化前>/<エネルギー>/<ダメカン>`。進化前とエネルギーは並べ替える。
+/// `<カード>/<進化前>/<エネルギー>/<どうぐ>/<ダメカン>`。進化前、エネルギー、どうぐは並べ替える。
 fn pokemon_text(state: &GameState, pokemon: &FieldPokemon) -> String {
     let card = ids(state, &[pokemon.card()]);
     format!(
-        "{}/{}/{}/{}",
+        "{}/{}/{}/{}/{}",
         id_list(&card),
         sorted_id_list(&ids(state, pokemon.evolved_from())),
         sorted_id_list(&ids(state, pokemon.energies())),
+        sorted_id_list(&ids(state, pokemon.tools())),
         pokemon.damage_counters().0,
     )
 }
