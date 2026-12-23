@@ -1178,6 +1178,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
+        key: "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            let discard = Effect::DiscardDeckTop {
+                player: YOU,
+                count: Expr::Const(p.n(0)?),
+                store,
+            };
+            let energy = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
+            times(Some(discard), Expr::CountOf(store, energy), p.n(1)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
         key: "{count}×{n}ダメージぶん、このワザのダメージは小さくなる。",
         build: |p, _| {
             let less = minus_damage(mul(p.count(0)?.expr(&p.params)?, p.n(0)?));
@@ -2281,6 +2295,15 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     Condition {
         key: "自分のベンチに{kind}がいる",
         build: |p| Ok(has_kind(PokemonGroup::Bench(YOU), p.kind(0)?)),
+    },
+    Condition {
+        key: "自分のベンチに「{card_name}」がいない",
+        build: |p| {
+            Ok(not(Cond::has_pokemon(
+                PokemonGroup::Bench(YOU),
+                PokemonFilter::SameName(p.params.card(0)?),
+            )))
+        },
     },
     Condition {
         key: "{who}に「ポケモンのどうぐ」がついている",

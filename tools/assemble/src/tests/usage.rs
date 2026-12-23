@@ -16,21 +16,10 @@ use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
 use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
 use crate::usage::{ABILITY_FRAMES, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
 
-/// 名前で指すカード。
-const FLAMIGO: CardId = CardId(70);
-const LUNATONE: CardId = CardId(71);
 /// 組み立てる特性の名前。
 const NAME: &str = "テスト";
 
 const FROM_OPPONENT: DamageCondition = DamageCondition::OpponentsPokemon;
-
-fn card_of(name: &str) -> Option<CardId> {
-    match name {
-        "カラミンゴ" => Some(FLAMIGO),
-        "ルナトーン" => Some(LUNATONE),
-        _ => None,
-    }
-}
 
 const CONTEXT: CardContext<'static> = CardContext {
     card_of: &card_of,

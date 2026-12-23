@@ -7,7 +7,8 @@
 
 use std::fmt;
 
-use ptcg_cards::parts::AttackText;
+use ptcg_cards::parts::{AttackText, before_damage, effects, times_damage};
+use ptcg_engine::{CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec};
 
 use crate::assemble::{find, unsupported, use_of};
 use crate::matcher::Matcher;
@@ -35,7 +36,35 @@ impl<T> Keyed for Whole<T> {
 }
 
 /// ワザの効果文の全体の型。型ごとに、`ptcg-cards` に `#[effect_test]` のテストが要る。
-pub(crate) const ATTACKS: &[Whole<AttackText>] = &[];
+pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    // 「見せたエネルギー」は、ダメージを決めるために見せたカードを指す。トラッシュは誰にも見えるので、
+    // 「見せ」る命令は要らない。もどすエネルギーが無ければ、山札も切らない（上級ガイド p.61）。
+    Whole {
+        key: "自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せ、その枚数×{n}ダメージ。\
+              その後、見せたエネルギーを山札にもどして切る。",
+        build: |p, v| {
+            let shown = v.fresh()?;
+            let collect = Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::BasicEnergyOf(p.params.energy_type(0)?),
+                store: shown,
+            };
+            let put_back = Effect::MoveCards {
+                cards: shown,
+                to: Destination::DeckTop,
+            }
+            .and_then(Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            });
+            Ok(before_damage(collect)
+                .and(times_damage(Expr::Count(shown), p.n(0)?))
+                .and(effects(put_back)))
+        },
+    },
+];
 
 /// 正規化した効果文 `text` を、全体の型の表 `table` か、文ごとの組み立て `by_sentence` で読む。
 /// `make` は、全体の型の読み方と定義から結果を作る。
@@ -75,8 +104,7 @@ pub(crate) fn read<T: 'static, A>(
 
 #[cfg(test)]
 mod tests {
-    use ptcg_cards::parts::times_damage;
-    use ptcg_engine::{Expr, Var};
+    use ptcg_engine::Var;
 
     use super::*;
     use crate::Assembler;
