@@ -13,12 +13,14 @@ mod change;
 mod custom;
 mod eval;
 mod frame;
+mod leading;
 mod tree;
 
 pub(crate) use change::{holds_now, may_change};
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{field_pokemon, matches_filter};
 pub(crate) use frame::{Advance, EffectFrame};
+pub(crate) use leading::{LeadingIf, leading_sources_exist};
 pub use tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,

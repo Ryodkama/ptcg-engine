@@ -11,12 +11,15 @@ use serde::{Deserialize, Serialize};
 use crate::applied::{Origin, Phase};
 use crate::catalog::{Damage, DamageMark, PokemonAction};
 use crate::condition::SpecialCondition;
+use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, compute_derived};
-use crate::effect::{Advance, Effect, EffectFrame, field_pokemon};
+use crate::effect::{
+    Advance, Effect, EffectFrame, LeadingIf, field_pokemon, leading_sources_exist, may_change,
+};
 use crate::event::Event;
-use crate::ids::{AttackIndex, CardIdx, PokemonId};
+use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
@@ -120,6 +123,7 @@ fn attack_def(state: &GameState, card: CardIdx, attack: AttackIndex) -> Option<C
 /// 先攻の最初の番と、ねむり・マヒのときは、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
 /// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.4、17）。
 /// 効果を最後まで解決できないワザも宣言できる（上級ガイド p.7、9〜11、docs/design.md 7 章）。
+/// 互換モードでは、C++ 版が選ばせないワザを除く（[`cabt_allows`]）。
 pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
     let Some(active) = state.zones(player).active() else {
@@ -151,10 +155,48 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             let cost = derived.attack_cost(&attack.cost, CostBasis::Printed);
             derived.may_use_attack(index)
                 && derived.energy().pays(&cost)
-                && attack_def(state, card, index).is_some()
+                && attack_def(state, card, index)
+                    .is_some_and(|def| rule_allows(state, player, card, &def))
         })
         .map(|(attack, _)| Choice::Attack { attack })
         .collect()
+}
+
+/// 設定のルールで、宣言できる条件を満たしたワザ `def` を選ばせるか。
+fn rule_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackDef) -> bool {
+    match state.config().rules {
+        RuleSet::Official => true,
+        RuleSet::CabtCompatible => cabt_allows(state, player, card, def),
+    }
+}
+
+/// C++ 版がワザを選ばせるか（docs/design.md 7 章「効果を最後まで解決できないワザ」）。
+///
+/// C++ 版は、ダメージ以外の効果の並びの先頭に、対象のカードがある（山札、トラッシュのカードなど）
+/// という条件を持つワザを、条件を満たさなければ選ばせない。ダメージを与える前の効果もあるワザは
+/// 確かめない。Rust 版の効果の木には条件が無いので、次のどちらかなら選ばせない。
+/// - ダメージの無いワザで、効果を行っても何も変わらないと分かっている（[`may_change`]）。
+/// - ダメージを与える前の効果が無く、ダメージ以外の効果の先頭の命令が取るカードが無い。
+fn cabt_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackDef) -> bool {
+    let pokemon = state.pokemon_id(card);
+    if def.damage.is_empty() {
+        let effects: Vec<Effect> = [&def.before_damage, &def.effects]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        if !effects.is_empty()
+            && !may_change(state, &Effect::seq(effects), player, pokemon, None, false)
+        {
+            return false;
+        }
+    }
+    match (&def.before_damage, &def.effects) {
+        (None, Some(effects)) => {
+            leading_sources_exist(state, effects, player, pokemon, LeadingIf::Skip)
+        }
+        (Some(_), _) | (None, None) => true,
+    }
 }
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。

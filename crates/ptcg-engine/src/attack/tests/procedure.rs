@@ -337,6 +337,106 @@ fn attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used() {
 }
 
 #[test]
+fn attacks_whose_effect_cannot_resolve_are_not_offered_in_compat_mode() {
+    // docs/design.md 7 章「効果を最後まで解決できないワザ」：C++ 版は、ダメージの無いワザの効果を
+    // 行えないとき（ベンチに空きが無い、山札が無い、相手のベンチが無い）、そのワザを選ばせない。
+    let user = fire()
+        .attack_without_damage(&[])
+        .effect(Effect::search_deck(
+            CardFilter::BasicPokemon,
+            Selection::UpTo(Expr::Const(1)),
+            Destination::Bench,
+            V0,
+        ))
+        .attack_without_damage(&[])
+        .effect(Effect::Draw {
+            player: PlayerSpec::You,
+            count: Expr::Const(2),
+        })
+        .attack_without_damage(&[])
+        .effect(Effect::gust_opponent(V0));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(BENCHED, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let game = |bench: usize, deck: Vec<CardId>, opponent_bench: bool, compat: bool| {
+        let mut you = Side::new().active(USER).deck(deck).prizes([FILL]);
+        for _ in 0..bench {
+            you = you.bench(BENCHED);
+        }
+        let mut opponent = Side::new().active(TARGET).deck([FILL]).prizes([FILL]);
+        if opponent_bench {
+            opponent = opponent.bench(BENCHED);
+        }
+        let scenario = Scenario::new(Arc::clone(&cards))
+            .you(you)
+            .opponent(opponent);
+        if compat {
+            scenario.cabt_compatible().build()
+        } else {
+            scenario.build()
+        }
+    };
+    let cases: [(usize, Vec<CardId>, bool, Vec<u8>); 4] = [
+        (5, vec![], false, vec![]),
+        (4, vec![BENCHED], true, vec![0, 1, 2]),
+        // 山札があっても、ベンチに空きが無ければベンチに出すワザは選べない。
+        (5, vec![BENCHED], false, vec![1]),
+        // 山札に、選べるたねポケモンが無くても、山札を見るので選べる。
+        (4, vec![FILL], true, vec![0, 1, 2]),
+    ];
+    for (bench, deck, opponent_bench, offered) in cases {
+        let mut official = game(bench, deck.clone(), opponent_bench, false);
+        assert_eq!(official.offered_attacks(), [0, 1, 2]);
+        let mut compat = game(bench, deck, opponent_bench, true);
+        assert_eq!(
+            compat.offered_attacks(),
+            offered,
+            "{bench} {opponent_bench}"
+        );
+    }
+}
+
+#[test]
+fn damage_attacks_need_the_cards_their_effect_takes_first_in_compat_mode() {
+    // docs/design.md 7 章「効果を最後まで解決できないワザ」：C++ 版は、ダメージのあるワザでも、効果の
+    // 先頭の命令が取るカード（山札を引くなら山札）が無ければ選ばせない。ダメージを与える前の効果も
+    // あるワザと、カードを取らない効果（ダメカンをのせる）のワザは選ばせる。
+    let draw = || Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(2),
+    };
+    let user = fire()
+        .attack(&[], 30)
+        .effect(draw())
+        .attack(&[], 30)
+        .effect(counters_on(opponent_bench(), 1))
+        .attack(&[], 30)
+        .before_damage(Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: V0,
+        })
+        .effect(draw());
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let scenario = || {
+        Scenario::new(Arc::clone(&cards))
+            .you(Side::new().active(USER).prizes([FILL]))
+            .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]))
+    };
+    assert_eq!(scenario().build().offered_attacks(), [0, 1, 2]);
+    assert_eq!(
+        scenario().cabt_compatible().build().offered_attacks(),
+        [1, 2]
+    );
+}
+
+#[test]
 fn the_attacker_chooses_the_order_of_coins_for_each_pokemon() {
     // docs/design.md 7 章、メガジガルデex「ムニキスゼロ」：「相手のポケモン全員に対して、それぞれ
     // 1回ずつコインを投げ、オモテが出たポケモン全員に、それぞれ150ダメージ。」ワザを使うプレイヤーが
@@ -372,6 +472,30 @@ fn the_attacker_chooses_the_order_of_coins_for_each_pokemon() {
     // ベンチから投げるので、ウラはベンチ、オモテはバトルポケモンになる。
     game.choose(benched);
     game.choose(active);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(15));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(0));
+    assert_eq!(game.coins_left(), 0);
+}
+
+#[test]
+fn coins_for_each_pokemon_go_from_left_to_right_in_compat_mode() {
+    // docs/design.md 7 章「メガジガルデex『ムニキスゼロ』」：C++ 版は順番を選ばせず、バトルポケモン、
+    // ベンチの順に投げる。最初のオモテはバトルポケモン、次のウラはベンチ。
+    let user = fire()
+        .attack(&[], 150)
+        .before_damage(Effect::flip_coin_for_each(
+            PlayerSpec::You,
+            PokemonGroup::Field(PlayerSpec::Opponent),
+            V0,
+            V1,
+        ))
+        .damage([DamageSpec::new(Target::Chosen(V1), Expr::Const(150))]);
+    let mut game = scenario_with(user, plain(200))
+        .coins([Heads, Tails])
+        .cabt_compatible()
+        .build();
+    game.use_attack(0);
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(15));
     assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(0));

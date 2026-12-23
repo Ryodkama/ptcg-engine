@@ -592,6 +592,10 @@ mod tests {
 
     /// サイドが `prizes` 枚、手札が `hand`、山札が `deck` 枚の自分の番。
     fn lillie_game(prizes: usize, hand: &[CardId], deck: usize) -> Game {
+        lillie_scenario(prizes, hand, deck).build()
+    }
+
+    fn lillie_scenario(prizes: usize, hand: &[CardId], deck: usize) -> Scenario {
         Scenario::new(hand_refresh_cards())
             .you(
                 Side::new()
@@ -601,7 +605,6 @@ mod tests {
                     .prizes(vec![FILL; prizes]),
             )
             .opponent(Side::new().active(ACTIVE).deck([FILL; 3]))
-            .build()
     }
 
     #[effect_test(
@@ -651,6 +654,25 @@ mod tests {
         let mut game = lillie_game(5, &[LILLIE, BASIC], 0);
         play(&mut game, LILLIE);
         assert_eq!(count(&game, YOU, Zone::Hand), 1);
+    }
+
+    /// 互換モード（docs/design.md 7 章）：C++ 版は山札を切ることを「その後」の前の文を行えたことに
+    /// 数えない。手札がこのカードだけなら、使えるが引かない。ほかの手札があれば公式と同じく引く。
+    #[effect_test(
+        "自分の手札をすべて山札にもどして切る。その後、山札を6枚引く。自分のサイドの残り枚数が6枚なら、引く枚数は8枚になる。"
+    )]
+    fn lillie_alone_in_hand_draws_nothing_in_compat_mode() {
+        let mut game = lillie_scenario(5, &[LILLIE], 3).cabt_compatible().build();
+        play(&mut game, LILLIE);
+        assert_eq!(count(&game, YOU, Zone::Hand), 0);
+        assert_eq!(count(&game, YOU, Zone::Deck), 3);
+        assert_eq!(game.ids(YOU, Zone::Discard), [LILLIE]);
+
+        let mut game = lillie_scenario(5, &[LILLIE, BASIC], 3)
+            .cabt_compatible()
+            .build();
+        play(&mut game, LILLIE);
+        assert_eq!(count(&game, YOU, Zone::Hand), 4);
     }
 
     fn judge_game(opponent_hand: usize, opponent_deck: usize) -> Game {
@@ -912,6 +934,10 @@ mod tests {
     const HOURGLASS_TEXT: &str = "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、自分のトラッシュから基本エネルギーを1枚選び、そのポケモンにつけてよい。";
 
     fn hourglass_game(you: Side) -> Game {
+        hourglass_scenario(you).build()
+    }
+
+    fn hourglass_scenario(you: Side) -> Scenario {
         let cards = db(vec![
             CardData::Pokemon(basic(ACTIVE.0, "ポケモン", 100)),
             trainer(HOURGLASS.0, TrainerKind::Tool, HOURGLASS_TEXT),
@@ -921,7 +947,52 @@ mod tests {
         Scenario::new(cards)
             .you(you.deck([FILL; 3]).prizes([FILL]))
             .opponent(Side::new().active(ACTIVE).deck([FILL; 3]).prizes([FILL]))
-            .build()
+    }
+
+    /// バトル場とベンチの両方に力の砂時計がある場面。公式では「なら」を行うときに確かめるので、
+    /// 両方が働き、順番を選ぶ。互換モード（docs/design.md 7 章）では C++ 版と同じく働く前に確かめ、
+    /// バトル場のものだけが働く。トラッシュに基本エネルギーが無ければ、互換モードではどちらも働かない。
+    #[effect_test(
+        "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、自分のトラッシュから基本エネルギーを1枚選び、そのポケモンにつけてよい。"
+    )]
+    fn compat_mode_checks_the_condition_before_triggering() {
+        let side = |discard: Vec<CardId>| {
+            Side::new()
+                .active(pokemon(ACTIVE).tools([HOURGLASS]))
+                .bench(pokemon(ACTIVE).tools([HOURGLASS]))
+                .discard(discard)
+        };
+        let mut official = hourglass_game(side(vec![FILL]));
+        official.end_turn();
+        assert!(matches!(
+            official.waiting(),
+            (YOU, DecisionKind::TriggerOrder { .. })
+        ));
+
+        let mut compat = hourglass_scenario(side(vec![FILL]))
+            .cabt_compatible()
+            .build();
+        compat.end_turn();
+        assert!(matches!(
+            compat.waiting(),
+            (
+                YOU,
+                DecisionKind::EffectChoice {
+                    prompt: EffectPrompt::Cards,
+                    ..
+                }
+            )
+        ));
+        let energy_card = compat.state().zones(YOU).discard()[0];
+        compat.choose(energy_card);
+        assert_eq!(compat.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(compat.active(YOU).energies(), [energy_card]);
+
+        let mut compat = hourglass_scenario(side(vec![NEST_BALL]))
+            .cabt_compatible()
+            .build();
+        compat.end_turn();
+        assert_eq!(compat.waiting(), (OPPONENT, DecisionKind::MainAction));
     }
 
     #[effect_test(
