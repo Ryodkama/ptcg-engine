@@ -1,0 +1,313 @@
+//! 対応表のカードのうち、使えるもの全部から組むデッキ（#177）。
+//!
+//! 狙うポケモンを一様に選び、その進化前をたねまでそろえる。進化の系統がそろわない（進化前が
+//! 対応表に無いか、未対応の）ポケモンは、デッキに入れず一覧で知らせる。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Result, bail};
+use ptcg_cards::{CardData, CardDb, EnergyType, Pokemon, Stage, Trainer};
+use ptcg_engine::{CardId, NameId};
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::Rng;
+
+use crate::deck::{DECK_SIZE, MAX_COPIES_PER_NAME, energy_ids, pick};
+
+/// 狙うポケモンの数。
+const MIN_TARGETS: u64 = 2;
+const MAX_TARGETS: u64 = 3;
+/// 系統のポケモンを、1 種類につき入れる枚数。たねは多めにして、準備と進化をしやすくする。
+const BASIC_COPIES: usize = 4;
+const EVOLUTION_COPIES: usize = 3;
+/// トレーナーズを、1 種類につき入れる枚数。
+const TRAINER_COPIES: usize = 3;
+/// デッキに入れる基本エネルギーの枚数。残りはトレーナーズで埋める。
+const ENERGIES: usize = 19;
+
+/// デッキに使えるカード。
+pub(crate) struct CardPool<'a> {
+    db: &'a CardDb,
+    /// 系統がそろうポケモン。カード ID の昇順。
+    pokemon: Vec<&'a Pokemon>,
+    /// `pokemon` を名前で引く表。進化前を選ぶのに使う。
+    by_name: BTreeMap<NameId, Vec<&'a Pokemon>>,
+    trainers: Vec<&'a Trainer>,
+    /// タイプごとの基本エネルギー。タイプごとに 1 つ。
+    energies: Vec<(EnergyType, CardId)>,
+    /// 使えるが、系統がそろわないポケモン。
+    without_line: Vec<&'a Pokemon>,
+}
+
+impl<'a> CardPool<'a> {
+    /// `db` のうち `allowed` にあり、効果がすべて書いてあるカードを集める。
+    ///
+    /// # Errors
+    ///
+    /// 使えるたねポケモン、トレーナーズ、基本エネルギーのどれかが無いとき。
+    pub(crate) fn new(db: &'a CardDb, allowed: &BTreeSet<CardId>) -> Result<Self> {
+        let mut candidates: Vec<&Pokemon> = Vec::new();
+        let mut trainers = Vec::new();
+        let mut energies: Vec<(EnergyType, CardId)> = Vec::new();
+        let usable = |card: &&CardData| allowed.contains(&card.id()) && db.is_supported(card.id());
+        for card in db.cards().iter().filter(usable) {
+            match card {
+                CardData::Pokemon(pokemon) => candidates.push(pokemon),
+                CardData::Trainer(trainer) => trainers.push(trainer),
+                CardData::BasicEnergy(energy) => {
+                    if !energies.iter().any(|(t, _)| *t == energy.energy_type) {
+                        energies.push((energy.energy_type, energy.id));
+                    }
+                }
+            }
+        }
+        let mut by_name: BTreeMap<NameId, Vec<&Pokemon>> = BTreeMap::new();
+        let mut without_line = Vec::new();
+        // 進化前が先に決まるように、進化段階の順に見る。
+        for stage in [Stage::Basic, Stage::Stage1, Stage::Stage2] {
+            for &pokemon in candidates.iter().filter(|p| p.stage == stage) {
+                let has_line = match db.evolves_from(pokemon.id) {
+                    None => stage == Stage::Basic,
+                    Some(from) => by_name.contains_key(&from),
+                };
+                match db.name_id(pokemon.id) {
+                    Some(name) if has_line => by_name.entry(name).or_default().push(pokemon),
+                    Some(_) | None => without_line.push(pokemon),
+                }
+            }
+        }
+        let mut pokemon: Vec<&Pokemon> = by_name.values().flatten().copied().collect();
+        pokemon.sort_by_key(|p| p.id);
+        if pokemon.is_empty() || trainers.is_empty() || energies.is_empty() {
+            bail!("使えるポケモン、トレーナーズ、基本エネルギーのどれかが無い");
+        }
+        Ok(Self {
+            db,
+            pokemon,
+            by_name,
+            trainers,
+            energies,
+            without_line,
+        })
+    }
+
+    /// デッキに入りうるカード。
+    pub(crate) fn cards(&self) -> impl Iterator<Item = CardId> {
+        let pokemon = self.pokemon.iter().map(|p| p.id);
+        let trainers = self.trainers.iter().map(|t| t.id);
+        pokemon
+            .chain(trainers)
+            .chain(self.energies.iter().map(|&(_, id)| id))
+    }
+
+    /// 使えるが、進化の系統がそろわないのでデッキに入れないポケモン。
+    pub(crate) fn without_line(&self) -> &[&'a Pokemon] {
+        &self.without_line
+    }
+
+    /// 60 枚のデッキを組む。同じ乱数の状態からは同じデッキになる。
+    pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
+        let mut deck = DeckBuilder {
+            db: self.db,
+            cards: Vec::with_capacity(DECK_SIZE),
+            copies: BTreeMap::new(),
+        };
+        let mut chosen: Vec<&Pokemon> = Vec::new();
+        let targets = MIN_TARGETS + rng.next_u64() % (MAX_TARGETS - MIN_TARGETS + 1);
+        for _ in 0..targets {
+            let Some(&target) = pick(rng, &self.pokemon) else {
+                break;
+            };
+            for pokemon in self.line(rng, target) {
+                let copies = if pokemon.stage == Stage::Basic {
+                    BASIC_COPIES
+                } else {
+                    EVOLUTION_COPIES
+                };
+                deck.add(pokemon.id, copies);
+                chosen.push(pokemon);
+            }
+        }
+        self.add_trainers(rng, &mut deck);
+        let mut cards = deck.cards;
+        let mut energies = energy_ids(rng, &self.energies, &chosen);
+        for id in self.energies_in_texts(&chosen) {
+            if !energies.contains(&id) {
+                energies.push(id);
+            }
+        }
+        let missing = DECK_SIZE.saturating_sub(cards.len());
+        cards.extend(energies.iter().cycle().take(missing));
+        cards
+    }
+
+    /// `pokemon` の特性とワザの効果文に出てくる基本エネルギー。コストに無いタイプを条件にする効果
+    /// （「悪エネルギーがついているなら」）を働かせるために入れる。
+    fn energies_in_texts(&self, pokemon: &[&Pokemon]) -> Vec<CardId> {
+        let texts = || {
+            pokemon.iter().flat_map(|p| {
+                let abilities = p.abilities.iter().map(|a| a.text.as_str());
+                abilities.chain(p.attacks.iter().map(|a| a.text.as_str()))
+            })
+        };
+        let mut ids = Vec::new();
+        for card in self.db.cards() {
+            let CardData::BasicEnergy(energy) = card else {
+                continue;
+            };
+            // 「基本炎エネルギー」の「炎エネルギー」
+            let name = energy.name.strip_prefix("基本").unwrap_or(&energy.name);
+            if self.energies.iter().any(|&(_, id)| id == energy.id)
+                && texts().any(|text| text.contains(name))
+            {
+                ids.push(energy.id);
+            }
+        }
+        ids
+    }
+
+    /// たねから `target` までの系統。進化前は、同じ名前の使えるカードから 1 つずつ選ぶ。
+    fn line(&self, rng: &mut ChaCha8Rng, target: &'a Pokemon) -> Vec<&'a Pokemon> {
+        let mut line = vec![target];
+        let mut top = target;
+        while let Some(&base) = self
+            .db
+            .evolves_from(top.id)
+            .and_then(|from| self.by_name.get(&from))
+            .and_then(|bases| pick(rng, bases))
+        {
+            line.push(base);
+            top = base;
+        }
+        line.reverse();
+        line
+    }
+
+    /// エネルギーの分を残して、無作為な順のトレーナーズで埋める。ACE SPEC は 1 枚まで。
+    fn add_trainers(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>) {
+        let mut rest = self.trainers.clone();
+        let mut has_ace = false;
+        while deck.cards.len() < DECK_SIZE - ENERGIES && !rest.is_empty() {
+            let at = usize::try_from(rng.next_u64() % u64::try_from(rest.len()).unwrap_or(1));
+            let trainer = rest.swap_remove(at.unwrap_or(0));
+            let room = (DECK_SIZE - ENERGIES).saturating_sub(deck.cards.len());
+            if !trainer.ace_spec {
+                deck.add(trainer.id, TRAINER_COPIES.min(room));
+            } else if !has_ace {
+                has_ace = true;
+                deck.add(trainer.id, 1);
+            }
+        }
+    }
+}
+
+/// 組んでいる途中のデッキ。
+struct DeckBuilder<'a> {
+    db: &'a CardDb,
+    cards: Vec<CardId>,
+    /// 名前ごとの枚数。
+    copies: BTreeMap<NameId, usize>,
+}
+
+impl DeckBuilder<'_> {
+    /// `card` を、同じ名前の上限を超えない範囲で `count` 枚まで足す。
+    fn add(&mut self, card: CardId, count: usize) {
+        let Some(name) = self.db.name_id(card) else {
+            return;
+        };
+        let copies = self.copies.entry(name).or_default();
+        let count = count.min(MAX_COPIES_PER_NAME.saturating_sub(*copies));
+        *copies += count;
+        self.cards.extend(std::iter::repeat_n(card, count));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rand_chacha::rand_core::SeedableRng;
+
+    use super::*;
+    use crate::testing::{all_ids, sample_db};
+
+    fn deck(pool: &CardPool<'_>, seed: u8) -> Vec<CardId> {
+        pool.build(&mut ChaCha8Rng::from_seed([seed; 32]))
+    }
+
+    /// どのデッキも決まりに合い、入ったポケモンの進化前がそろい、使えるカードがすべて出てくる。
+    #[test]
+    fn decks_are_legal_with_complete_lines_and_cover_every_card() {
+        let db = sample_db();
+        let pool = CardPool::new(&db, &all_ids(&db)).unwrap();
+        let mut seen = BTreeSet::new();
+        for seed in 0..100 {
+            let deck = deck(&pool, seed);
+            db.check_deck(&deck).unwrap();
+            for &id in &deck {
+                assert!(
+                    db.evolves_from(id).is_none()
+                        || deck.iter().any(|&base| db.can_evolve_from(id, base)),
+                    "{id:?} の進化前が無い"
+                );
+            }
+            seen.extend(deck);
+        }
+        assert_eq!(seen, pool.cards().collect());
+        assert!(pool.without_line().is_empty());
+    }
+
+    /// ワザのコストのタイプのエネルギーを入れる。
+    #[test]
+    fn energies_match_the_attack_costs() {
+        let db = sample_db();
+        let water = [
+            CardId(5),
+            CardId(101),
+            CardId(102),
+            CardId(201),
+            CardId(202),
+        ];
+        let pool = CardPool::new(&db, &water.into()).unwrap();
+        let deck = deck(&pool, 1);
+        assert!(deck.contains(&CardId(102)));
+        assert!(!deck.contains(&CardId(101)));
+    }
+
+    /// 効果文にだけ出てくるタイプのエネルギーも入れる。
+    #[test]
+    fn energies_named_in_the_texts_are_added() {
+        let db = sample_db();
+        let allowed = [11, 101, 102, 201].map(CardId);
+        let pool = CardPool::new(&db, &allowed.into()).unwrap();
+        let deck = deck(&pool, 1);
+        assert!(deck.contains(&CardId(101)), "コストの炎");
+        assert!(deck.contains(&CardId(102)), "効果文の水");
+    }
+
+    /// 進化前が対応表に無いポケモンと、その進化先は、デッキに入れずに知らせる。
+    #[test]
+    fn pokemon_without_a_complete_line_are_reported() {
+        let db = sample_db();
+        let mut allowed = all_ids(&db);
+        allowed.remove(&CardId(3));
+        let pool = CardPool::new(&db, &allowed).unwrap();
+        let missing: Vec<CardId> = pool.without_line().iter().map(|p| p.id).collect();
+        assert_eq!(missing, [CardId(4)]);
+        assert!((0..50).all(|seed| !deck(&pool, seed).contains(&CardId(4))));
+    }
+
+    /// 効果を書いていないカードは使わない。
+    #[test]
+    fn unsupported_cards_are_left_out() {
+        let db = sample_db();
+        assert!(!db.is_supported(CardId(10)));
+        let pool = CardPool::new(&db, &all_ids(&db)).unwrap();
+        assert!(pool.cards().all(|id| id != CardId(10)));
+        assert!(pool.without_line().iter().all(|p| p.id != CardId(10)));
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_deck() {
+        let db = sample_db();
+        let pool = CardPool::new(&db, &all_ids(&db)).unwrap();
+        assert_eq!(deck(&pool, 3), deck(&pool, 3));
+    }
+}

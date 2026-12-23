@@ -2,11 +2,14 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration};
-use crate::catalog::{ContinuousEffect, DamageCondition, TriggerWhen};
+use crate::catalog::{
+    ContinuousEffect, DamageCondition, KnockOutCondition, TriggerPokemon, TriggerWhen,
+};
 use crate::damage::{DamageSpec, WeaknessRule};
 use crate::decision::{EffectPrompt, NewActiveReason};
 use crate::effect::{
-    CardFilter, Cond, Destination, Expr, Flips, PlayerSpec, PokemonGroup, Selection, Target, Var,
+    CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Expr, Flips, PlayerSpec,
+    PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::event::Event;
 use crate::rng::CoinFace::{Heads, Tails};
@@ -417,6 +420,102 @@ fn damage_attacks_are_offered_even_if_the_effect_cannot_resolve_in_compat_mode()
         .cabt_compatible()
         .build();
     assert_eq!(game.offered_attacks(), [0]);
+}
+
+#[test]
+fn attacks_without_printed_damage_follow_the_written_conditions_in_compat_mode() {
+    // C++ 版は、ダメージの無いワザに、選ぶ元（相手の手札、ベンチなど）があることだけを条件に書く。
+    let coin_discard = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(
+            Cond::Compare(Expr::Heads(V0), Cmp::Ge, Expr::Const(1)),
+            Effect::discard_energy(
+                Target::Active(PlayerSpec::Opponent),
+                Selection::Exactly(Expr::Const(1)),
+                V1,
+            ),
+        ),
+    ]);
+    let choose_bench = |player| Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Bench(player),
+        filter: PokemonFilter::Any,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: V1,
+    };
+    let user = fire()
+        // 0：このポケモンを回復する。ダメカンが無くても選べる。
+        .attack_without_damage(&[])
+        .effect(Effect::Heal {
+            target: Target::This,
+            amount: Expr::Const(20),
+        })
+        // 1：コインの結果で決まる効果。相手にエネルギーが無くても選べる。
+        .attack_without_damage(&[])
+        .effect(coin_discard)
+        // 2：相手の手札からオモテを見ないで選び、相手の山札にもどして切る。
+        .attack_without_damage(&[])
+        .effect(Effect::seq([
+            Effect::PickUnseen {
+                player: PlayerSpec::Opponent,
+                count: Expr::Const(1),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::DeckTop,
+            },
+            Effect::ShuffleDeck {
+                player: PlayerSpec::Opponent,
+            },
+        ]))
+        // 3：相手のベンチポケモン 1 匹にダメージ。
+        .attack_without_damage(&[])
+        .before_damage(choose_bench(PlayerSpec::Opponent))
+        .damage([DamageSpec::new(Target::Chosen(V1), Expr::Const(50))])
+        // 4：山札からエネルギーを選び、ベンチポケモンにつける。
+        .attack_without_damage(&[])
+        .effect(Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                filter: CardFilter::BasicEnergy,
+                selection: Selection::UpTo(Expr::Const(2)),
+                store: V0,
+            },
+            choose_bench(PlayerSpec::You),
+            Effect::AttachEnergy {
+                cards: V0,
+                to: Target::Chosen(V1),
+            },
+        ]));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(BENCHED, plain(100))
+        .build();
+    let scenario = |full: bool| {
+        let mut you = Side::new().active(USER).deck([BENCHED; 3]);
+        let mut opponent = Side::new().active(TARGET).deck([BENCHED; 3]);
+        if full {
+            you = you.bench(BENCHED);
+            opponent = opponent.bench(BENCHED).hand([BENCHED]);
+        }
+        Scenario::new(Arc::clone(&cards))
+            .you(you.prizes([BENCHED]))
+            .opponent(opponent.prizes([BENCHED]))
+    };
+    assert_eq!(scenario(false).build().offered_attacks(), [0, 1, 2, 3, 4]);
+    let mut empty = scenario(false).cabt_compatible().build();
+    assert_eq!(empty.offered_attacks(), [0, 1]);
+    let mut full = scenario(true).cabt_compatible().build();
+    assert_eq!(full.offered_attacks(), [0, 1, 2, 3, 4]);
 }
 
 #[test]
@@ -990,6 +1089,38 @@ fn a_spot_emptied_by_the_effect_is_filled_before_knock_outs() {
     assert_eq!(game.waiting(), (OPPONENT, new_active));
     game.choose(bench(&game, OPPONENT));
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+/// 自分のバトル場が空いて次のバトルポケモンを出しても、相手のポケモンはワザのダメージを受けて
+/// きぜつしたので、そのときの効果が働く。
+#[test]
+fn knock_outs_by_the_attack_are_known_after_filling_an_emptied_spot() {
+    let user = fire().attack(&[], 100).effect(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]));
+    let when = TriggerWhen::KnockedOut {
+        pokemon: TriggerPokemon::This,
+        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+    };
+    let draw = Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+    };
+    let mut game = game_with(user, plain(100).trigger(when, draw));
+    let hand = |game: &Game| game.ids(OPPONENT, Zone::Hand).len();
+    let before = hand(&game);
+    game.use_attack(0);
+    let _ = game.waiting();
+    game.choose(game.bench(YOU, 0).card());
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    assert_eq!(hand(&game), before + 1);
 }
 
 /// ベンチが空なら次のバトルポケモンを出せないので、きぜつの処理のあとで勝敗を判定する。

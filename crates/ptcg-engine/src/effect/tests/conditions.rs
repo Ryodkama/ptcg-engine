@@ -209,25 +209,39 @@ fn healing_twice_meets_the_condition_once() {
 }
 
 /// 上級ガイド p.63〜64：「ベンチから出ていたなら」と「進化していたなら」は、この番のことを判定する。
+/// 進化する前のことは、進化したポケモンには数えない（公式 Q&A のれんげきウーラオスVMAX「しっぷうづき」と、
+/// 回復した番に進化したラランテスex「はつらつカッター」）。
 #[test]
 fn moved_from_bench_and_evolved_this_turn() {
-    let you = Side::new().active(MON).bench(MON).hand([EVOLVED]);
+    let you = Side::new()
+        .active(MON)
+        .bench(pokemon(MON).counters(1))
+        .hand([EVOLVED]);
     // 自分の最初の番は進化できないので、2 回目の番にする。
     let mut game = scenario(you).turn(4).build();
     let effect = Effect::seq([
         Effect::when(Cond::MovedFromBench(Target::This), counters_on_opponent(1)),
+        Effect::when(Cond::Healed(Target::This), counters_on_opponent(4)),
         Effect::when(Cond::Evolved(Target::This), counters_on_opponent(2)),
     ]);
-    // まだどちらも起きていない。
+    // まだどれも起きていない。
     game.resolve(effect.clone());
     assert_resolved(&mut game);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 
-    // ベンチのポケモンを出し、それを進化させる。
+    // ベンチのポケモンを出して回復し、それを進化させる。
     let benched = game.bench(YOU, 0).card();
     game.resolve(Effect::switch_own_active(V1));
     game.choose(benched);
     assert_resolved(&mut game);
+    game.resolve(Effect::Heal {
+        target: Target::This,
+        amount: Expr::Const(10),
+    });
+    assert_resolved(&mut game);
+    game.resolve(effect.clone());
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
     let evolved = game.in_hand(YOU, EVOLVED);
     game.apply(Choice::Evolve {
         card: evolved,
@@ -235,7 +249,7 @@ fn moved_from_bench_and_evolved_this_turn() {
     });
     game.resolve(effect);
     assert_resolved(&mut game);
-    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(7));
 }
 
 /// ポケモンチェックは番に含まないので、そこでのきぜつは「前の相手の番に、自分のポケモンがきぜつしていたなら」に数えない（#142）。

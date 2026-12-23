@@ -13,12 +13,14 @@ use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 
+use crate::pool::CardPool;
+
 /// デッキの枚数。
 pub(crate) const DECK_SIZE: usize = 60;
 /// 系統の段ごとに入れる枚数。
 const COPIES: [usize; 3] = [4, 3, 2];
 /// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く）。名前は [`NameId`] で比べる。
-const MAX_COPIES_PER_NAME: usize = 4;
+pub(crate) const MAX_COPIES_PER_NAME: usize = 4;
 const MIN_LINES: u64 = 2;
 const MAX_LINES: u64 = 4;
 
@@ -26,6 +28,8 @@ const MAX_LINES: u64 = 4;
 pub(crate) enum Decks<'a> {
     /// 効果の無いカード（M1 の範囲）で乱数で組む。
     Random(DeckPool<'a>),
+    /// 使えるカード全部から組む（[`CardPool`]）。
+    Pool(CardPool<'a>),
     /// デッキのファイルから、プレイヤーごとに無作為に選ぶ。同じデッキどうしにもなる。
     Files(Vec<Vec<CardId>>),
 }
@@ -35,6 +39,7 @@ impl Decks<'_> {
     pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
         match self {
             Decks::Random(pool) => pool.build(rng),
+            Decks::Pool(pool) => pool.build(rng),
             Decks::Files(files) => pick(rng, files).cloned().unwrap_or_default(),
         }
     }
@@ -156,7 +161,7 @@ impl<'a> DeckPool<'a> {
                 chosen.push(pokemon);
             }
         }
-        let energies = self.energy_ids(rng, &chosen);
+        let energies = energy_ids(rng, &self.energies, &chosen);
         let mut fill = energies.iter().cycle();
         while deck.len() < DECK_SIZE {
             let Some(&id) = fill.next() else {
@@ -189,30 +194,34 @@ impl<'a> DeckPool<'a> {
         }
         line
     }
-
-    /// 入れる基本エネルギー。ワザのコストのタイプ（【無】を除く）、無ければポケモンのタイプ、
-    /// それも無ければ無作為に 1 つ。
-    fn energy_ids(&self, rng: &mut ChaCha8Rng, pokemon: &[&Pokemon]) -> Vec<CardId> {
-        let costs = pokemon
-            .iter()
-            .flat_map(|p| p.attacks.iter().flat_map(|a| a.cost.iter().copied()));
-        let mut ids = Vec::new();
-        for t in costs.chain(pokemon.iter().map(|p| p.pokemon_type)) {
-            if let Some(&(_, id)) = self.energies.iter().find(|(e, _)| *e == t)
-                && !ids.contains(&id)
-            {
-                ids.push(id);
-            }
-        }
-        if ids.is_empty() {
-            let all: Vec<CardId> = self.energies.iter().map(|&(_, id)| id).collect();
-            ids.extend(pick(rng, &all));
-        }
-        ids
-    }
 }
 
-fn pick<'a, T>(rng: &mut ChaCha8Rng, items: &'a [T]) -> Option<&'a T> {
+/// 入れる基本エネルギー。ワザのコストのタイプ（【無】を除く）、無ければポケモンのタイプ、
+/// それも無ければ無作為に 1 つ。
+pub(crate) fn energy_ids(
+    rng: &mut ChaCha8Rng,
+    energies: &[(EnergyType, CardId)],
+    pokemon: &[&Pokemon],
+) -> Vec<CardId> {
+    let costs = pokemon
+        .iter()
+        .flat_map(|p| p.attacks.iter().flat_map(|a| a.cost.iter().copied()));
+    let mut ids = Vec::new();
+    for t in costs.chain(pokemon.iter().map(|p| p.pokemon_type)) {
+        if let Some(&(_, id)) = energies.iter().find(|(e, _)| *e == t)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        let all: Vec<CardId> = energies.iter().map(|&(_, id)| id).collect();
+        ids.extend(pick(rng, &all));
+    }
+    ids
+}
+
+pub(crate) fn pick<'a, T>(rng: &mut ChaCha8Rng, items: &'a [T]) -> Option<&'a T> {
     let len = u64::try_from(items.len()).ok().filter(|&len| len > 0)?;
     items.get(usize::try_from(rng.next_u64() % len).ok()?)
 }

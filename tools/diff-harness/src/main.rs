@@ -6,11 +6,13 @@
 
 mod compare;
 mod deck;
+mod pool;
 mod protocol;
 mod record;
 mod snapshot;
 #[cfg(test)]
 mod testing;
+mod usage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -22,14 +24,19 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use ptcg_cards::CardDb;
+use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{CardId, RuleSet};
 use serde::Deserialize as _;
 use serde::de::value::{Error as ValueError, StrDeserializer};
 
-use crate::compare::{Divergence, compare, known_differences, nth_decision, prefix, split_games};
+use crate::compare::{
+    Divergence, compare, known_differences, nth_decision, prefix, split_games, stopped, stops,
+};
 use crate::deck::{DeckPool, Decks, read_deck};
+use crate::pool::CardPool;
+use crate::protocol::joined;
 use crate::record::{GameRecord, Recorded, Settings, Skip, record};
+use crate::usage::Use;
 
 /// C++ 版との差分テスト。
 #[derive(Parser)]
@@ -72,8 +79,11 @@ struct GameArgs {
     map: PathBuf,
     /// デッキのファイル（`<枚数> <カード ID>` の行）。対戦ごとに、プレイヤーごとに無作為に選ぶ。
     /// 無ければ、効果の無いカードで乱数で組む。
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 1.., conflicts_with = "pool")]
     decks: Vec<PathBuf>,
+    /// 対応表のカードのうち、使えるもの全部から乱数で組む。
+    #[arg(long)]
+    pool: bool,
     /// 従うルール。engine の `RuleSet` の名前（`official` など）。
     #[arg(long, default_value = "official", value_parser = parse_rules)]
     rules: RuleSet,
@@ -94,18 +104,21 @@ struct GameArgs {
 fn main() -> Result<ExitCode> {
     match Cli::parse().command {
         Mode::Gen { games, out } => {
-            let recorded = record_all(&games)?;
+            let (recorded, pool) = record_all(&games)?;
             fs::create_dir_all(&out).with_context(|| format!("{} を作れない", out.display()))?;
             write_records(&out, &recorded)?;
             let mut stdout = io::stdout().lock();
             writeln!(stdout, "{}", counts(&games, &recorded, &[]))?;
+            if let Some(pool) = &pool {
+                write!(stdout, "{}", pool.summary())?;
+            }
             Ok(exit_code(rust_failed(&recorded)))
         }
         Mode::Run { games, driver, out } => run(&games, &driver, out.as_deref()),
     }
 }
 
-fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
+fn record_all(args: &GameArgs) -> Result<(Vec<Recorded>, Option<PoolReport>)> {
     let Some(end) = args.start.checked_add(args.games) else {
         bail!("対戦の番号が u64 の範囲を超える");
     };
@@ -115,7 +128,9 @@ fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
         CardDb::from_json(&json).with_context(|| format!("{} を読めない", args.cards.display()))?,
     );
     let allowed = read_map(&args.map)?;
-    let decks = if args.decks.is_empty() {
+    let decks = if args.pool {
+        Decks::Pool(CardPool::new(&db, &allowed)?)
+    } else if args.decks.is_empty() {
         Decks::Random(DeckPool::new(&db, &allowed)?)
     } else {
         Decks::Files(
@@ -130,9 +145,72 @@ fn record_all(args: &GameArgs) -> Result<Vec<Recorded>> {
         max_decisions: args.max_decisions,
         rules: args.rules,
     };
-    Ok((args.start..end)
+    let report = match &decks {
+        Decks::Pool(pool) => Some(PoolReport::new(&db, pool)),
+        Decks::Random(_) | Decks::Files(_) => None,
+    };
+    let recorded = (args.start..end)
         .map(|index| record(&db, &decks, settings, index))
-        .collect())
+        .collect();
+    Ok((recorded, report))
+}
+
+/// 使えるカード全部から組んだときに、結果と一緒に知らせること。
+#[derive(Debug)]
+struct PoolReport {
+    /// デッキに入りうるカードの数。
+    cards: usize,
+    /// 使えるが、進化の系統がそろわないのでデッキに入らないカード。
+    without_line: Vec<String>,
+    /// 比べたい使い方と、そのカードの名前。
+    wanted: BTreeMap<Use, String>,
+}
+
+impl PoolReport {
+    fn new(db: &CardDb, pool: &CardPool<'_>) -> Self {
+        let name = |id| db.get(id).map_or("", CardData::name).to_owned();
+        let wanted = pool
+            .cards()
+            .flat_map(|id| usage::wanted(db, id).into_iter().map(move |u| (u, id)))
+            .map(|(u, id)| (u, name(id)))
+            .collect();
+        Self {
+            cards: pool.cards().count(),
+            without_line: pool
+                .without_line()
+                .iter()
+                .map(|p| format!("{} {}", p.id.0, p.name))
+                .collect(),
+            wanted,
+        }
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "デッキに入りうるカード {} 枚、使えるが進化の系統がそろわないカード {} 枚：{}\n",
+            self.cards,
+            self.without_line.len(),
+            joined(&self.without_line, "、"),
+        )
+    }
+
+    /// 一致した対戦で使われた回数。1 行に `<カード ID> <使い方> <対戦の数> <名前>`。
+    fn usage(&self, matched: &[&GameRecord]) -> (String, Vec<String>) {
+        let counts = usage::count(
+            self.wanted.keys().copied(),
+            matched.iter().map(|game| &game.uses),
+        );
+        let mut text = String::new();
+        let mut unused = Vec::new();
+        for (used, count) in counts {
+            let name = self.wanted.get(&used).map_or("", String::as_str);
+            let _ = writeln!(text, "{used} {count} {name}");
+            if count == 0 {
+                unused.push(format!("{used} {name}"));
+            }
+        }
+        (text, unused)
+    }
 }
 
 /// `RuleSet` を、engine が保存に使う名前で読む。値が増えても、ここを直さずに選べる。
@@ -191,7 +269,7 @@ fn write(path: &Path, text: &str) -> Result<()> {
 }
 
 fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
-    let recorded = record_all(args)?;
+    let (recorded, pool) = record_all(args)?;
     // ドライバーが途中で落ちても調べられるように、記録を先に書き、出力は落ちても残す。
     if let Some(out) = out {
         fs::create_dir_all(out).with_context(|| format!("{} を作れない", out.display()))?;
@@ -237,8 +315,28 @@ fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
             "読み替えた既知の違い：{kind}：{games} 対戦、{times} 回"
         )?;
     }
+    for (reason, (games, _)) in stops(&output) {
+        writeln!(stdout, "途中まで比べた対戦：{reason}：{games} 対戦")?;
+    }
     for (game, divergence) in &divergences {
         write!(stdout, "{}", describe(args, game, divergence))?;
+    }
+    if let Some(pool) = &pool {
+        let matched: Vec<&GameRecord> = games(&recorded)
+            .filter(|game| divergences.iter().all(|(g, _)| g.index != game.index))
+            .filter(|game| !actual.get(&game.index).is_some_and(|lines| stopped(lines)))
+            .collect();
+        let (text, unused) = pool.usage(&matched);
+        if let Some(out) = out {
+            write(&out.join("usage.txt"), &text)?;
+        }
+        write!(stdout, "{}", pool.summary())?;
+        writeln!(
+            stdout,
+            "一致した対戦で一度も使われなかったもの {} 件：{}",
+            unused.len(),
+            joined(&unused, "、")
+        )?;
     }
     if !extra.is_empty() {
         writeln!(stdout, "渡していない対戦の行がある：{extra:?}")?;

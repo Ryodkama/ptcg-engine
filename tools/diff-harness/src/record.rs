@@ -5,6 +5,7 @@
 //! 組み立てる（[`shuffled_orders`]）。公式ルールの引き直しの手順は C++ 版と違うので、引き直しの
 //! 起きた対戦は、手順を C++ 版に合わせる互換モードでだけ比べる。
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ptcg_cards::CardDb;
@@ -19,6 +20,7 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 use crate::deck::Decks;
 use crate::protocol::{Action, Event, Pos, option_set, p};
 use crate::snapshot::{ids, snapshot};
+use crate::usage::{self, Use};
 
 /// 1 対戦の記録。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,8 @@ pub(crate) struct GameRecord {
     pub(crate) events: Vec<Event>,
     /// C++ 版のドライバーが書くはずの観測の行。最初は `game <番号>`。
     pub(crate) expected: Vec<String>,
+    /// この対戦で使われたもの。
+    pub(crate) uses: BTreeSet<Use>,
 }
 
 /// 比べなかった理由。
@@ -191,6 +195,9 @@ struct Recorder {
     /// これまでの判断の数（まとめた判断は 1 つ）。観測の行の番号。
     decisions: u32,
     group: Option<Group>,
+    /// まとめている判断のあとに書く、手札と山札の手がかり。
+    hints: Vec<Event>,
+    uses: BTreeSet<Use>,
     /// 順番を決めている途中の効果の順番：記録の行の位置と、まだ選んでいない出どころのカード。
     pending_order: Option<(usize, Vec<Choice>)>,
     /// 前に出来事を見たときの、両者の山札。
@@ -209,6 +216,8 @@ impl Recorder {
             expected: vec![format!("game {index}")],
             decisions: 0,
             group: None,
+            hints: Vec::new(),
+            uses: BTreeSet::new(),
             pending_order: None,
             decks: PlayerId::ALL.map(|player| state.zones(player).deck().to_vec()),
         }
@@ -223,6 +232,7 @@ impl Recorder {
             index: self.index,
             events: self.events,
             expected: self.expected,
+            uses: self.uses,
         }
     }
 
@@ -247,6 +257,7 @@ impl Recorder {
             Some(Group::Pick { player, tokens }) => self.events.push(Event::Pick(player, tokens)),
             None => {}
         }
+        self.events.append(&mut self.hints);
     }
 
     /// 前に見たときからの出来事のうち、C++ 版に与える偶然（切った直後の山札の並びとコイン）を
@@ -258,6 +269,19 @@ impl Recorder {
             let after = state.zones(player).deck();
             orders.push(shuffled_orders(player, deck, after, &events)?.into_iter());
             *deck = after.to_vec();
+        }
+        for player in PlayerId::ALL {
+            let left = left_hand(player, &events);
+            if !left.is_empty() {
+                self.hints.push(Event::LeftHand(player, ids(state, &left)));
+            }
+            let after = state.zones(player).deck();
+            if let Some(order) = put_back_order(player, after, &events) {
+                self.hints.push(Event::PutBack(player, ids(state, &order)));
+            }
+        }
+        if self.group.is_none() {
+            self.events.append(&mut self.hints);
         }
         for event in &events {
             if let EngineEvent::DeckShuffled { player } = *event {
@@ -338,6 +362,7 @@ impl Recorder {
                 );
                 let action = action(state, player, choice).ok_or_else(unexpected)?;
                 self.events.push(Event::Main(player, action));
+                usage::collect(state, player, choice, &mut self.uses);
             }
             DecisionKind::RetreatEnergy { .. } => {
                 self.observe(card_options(state, "discard_energy", decision), Some(state));
@@ -577,6 +602,45 @@ fn shuffled_orders(
     Ok(orders)
 }
 
+/// `player` の手札から山札かトラッシュへ動いたカード。動いた順。
+fn left_hand(player: PlayerId, events: &[EngineEvent]) -> Vec<CardIdx> {
+    let hand = Location::new(player, Zone::Hand);
+    let away = [Zone::Deck, Zone::Discard].map(|zone| Location::new(player, zone));
+    events
+        .iter()
+        .filter_map(deck_move)
+        .filter(|(_, from, to)| *from == hand && to.is_some_and(|to| away.contains(&to)))
+        .map(|(card, _, _)| card)
+        .collect()
+}
+
+/// 山札にもどしたあと切らなかったときの、最後にもどした直後の並び（下から上）。もどしていないか、
+/// あとで切ったなら `None`。もどしたあとに山札から出たカードは、[`shuffled_orders`] と同じく上から
+/// 出たとみなす。
+fn put_back_order(
+    player: PlayerId,
+    after: &[CardIdx],
+    events: &[EngineEvent],
+) -> Option<Vec<CardIdx>> {
+    let deck = Location::new(player, Zone::Deck);
+    let mut order = after.to_vec();
+    for event in events.iter().rev() {
+        if matches!(event, EngineEvent::DeckShuffled { player: p } if *p == player) {
+            return None;
+        }
+        let Some((card, from, to)) = deck_move(event) else {
+            continue;
+        };
+        if to == Some(deck) {
+            return Some(order);
+        }
+        if from == deck {
+            order.push(card);
+        }
+    }
+    None
+}
+
 /// カードを領域の間で動かす出来事の、カードと移動元と、分かれば移動先（場のポケモンに付けたものは
 /// `None`）。出来事が増えたときに見落とさないよう、すべてを並べる。
 fn deck_move(event: &EngineEvent) -> Option<(CardIdx, Location, Option<Location>)> {
@@ -761,8 +825,6 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
     use crate::deck::DeckPool;
     use crate::testing::{all_ids, sample_db, trainer_deck};
@@ -1037,6 +1099,15 @@ mod tests {
         ];
         let orders = shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events).unwrap();
         assert_eq!(orders, [idx(&[a, b, c]), idx(&[a, b])]);
+        // 切らずにもどしたあとの並びも、引いたカードを上に置いて組み立てる。
+        let events = [
+            moved(d, Zone::Hand, Zone::Deck),
+            moved(c, Zone::Deck, Zone::Hand),
+        ];
+        let order = put_back_order(PlayerId::P0, &idx(&[d, a, b]), &events);
+        assert_eq!(order, Some(idx(&[d, a, b, c])));
+        assert_eq!(left_hand(PlayerId::P0, &events), idx(&[d]));
+        assert_eq!(put_back_order(PlayerId::P0, &idx(&[a]), &events[1..]), None);
         // 出来事で追えない山札は記録にしない。
         assert!(shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events[..2]).is_err());
     }

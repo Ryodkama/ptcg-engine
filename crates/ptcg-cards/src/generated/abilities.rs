@@ -3181,9 +3181,12 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             cards: Var(1),
                             to: Destination::DeckTop,
                         },
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::Opponent,
-                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::Opponent,
+                            },
+                        ),
                     ]),
                 ]),
             )))

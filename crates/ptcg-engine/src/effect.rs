@@ -15,7 +15,7 @@ mod eval;
 mod frame;
 mod tree;
 
-pub(crate) use change::{holds_now, may_change};
+pub(crate) use change::{cabt_attack_may_change, holds_now, may_change};
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{field_pokemon, matches_filter};
 pub(crate) use frame::{Advance, EffectFrame};

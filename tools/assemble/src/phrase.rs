@@ -794,7 +794,8 @@ fn discard_unseen(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
 }
 
 /// 相手の手札から、オモテを見ないで `count` 枚を選び、オモテを見て、相手の山札にもどして切る。
-/// 選んだプレイヤーも手札の持ち主もオモテを見るので、全員に見せる。
+/// 選んだプレイヤーも手札の持ち主もオモテを見るので、全員に見せる。もどすカードが無ければ切らない
+/// （上級ガイド p.71、「ねこばば」の FAQ）。
 fn return_unseen(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
     let store = vars.fresh()?;
     Ok(Effect::seq([
@@ -808,7 +809,7 @@ fn return_unseen(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
             cards: store,
             to: Destination::DeckTop,
         },
-        Effect::ShuffleDeck { player: OPPONENT },
+        shuffle_if_any(OPPONENT, store),
     ]))
 }
 
@@ -847,6 +848,16 @@ pub(crate) fn lasting(
     duration: Duration,
 ) -> Result<Piece, BuildError> {
     effect(continuous(target, e, duration))
+}
+
+/// 「選び、山札にもどして切る」。選んだ `returned` が空なら、`player` の山札を切らない（上級ガイド p.71）。
+/// 見た山札の「残りのカードは山札にもどして切る。」は別で、もどすカードが無くても切る（公式 Q&A の
+/// マサキの転送、docs/design-effects.md 2.3）。
+pub(crate) fn shuffle_if_any(player: PlayerSpec, returned: Var) -> Effect {
+    Effect::when(
+        at_least_one(Expr::Count(returned)),
+        Effect::ShuffleDeck { player },
+    )
 }
 
 /// 山札を見てから選ぶ句の部品。山札から選ぶので、そのあとに山札を切る。
@@ -2040,16 +2051,21 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "このポケモンについているエネルギーを{n}個選び、山札にもどして切る。",
         build: |p, v| {
-            let this = CardSource::Attached(Target::This);
-            let selection = exactly(p.n(0)?);
-            let to_deck = Destination::DeckTop;
-            effect(shuffled(move_chosen(
-                this,
-                CardFilter::Any,
-                selection,
-                to_deck,
-                v,
-            )?))
+            let store = v.fresh()?;
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: exactly(p.n(0)?),
+                    store,
+                },
+                Effect::MoveCards {
+                    cards: store,
+                    to: Destination::DeckTop,
+                },
+                shuffle_if_any(YOU, store),
+            ]))
         },
         follow: Follow::Nothing,
     },
