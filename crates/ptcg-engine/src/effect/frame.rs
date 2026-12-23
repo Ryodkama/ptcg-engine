@@ -1071,7 +1071,7 @@ impl EffectFrame {
         };
         let picks = self.picks(state, selection, available, strictness);
         let picks = if picks.min() == 0
-            && (must_take_any(from, &filter, selection)
+            && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
                 || self.choosing_none_is_futile(state, chooser, from, store))
         {
             Picks::new(1, picks.max()).unwrap_or(picks)
@@ -1090,6 +1090,18 @@ impl EffectFrame {
             },
         );
         Ok(())
+    }
+
+    /// [`must_take_any`] のとき 1 枚以上を選ばせるか。C++ 版は、ワザの効果では 0 枚を選べる
+    /// （docs/design.md 7 章「好きなカードを『●●枚まで』」）。
+    fn any_card_rule_applies(&self, state: &GameState) -> bool {
+        match state.config().rules {
+            RuleSet::Official => true,
+            RuleSet::CabtCompatible => match self.origin {
+                Origin::Attack(_) => false,
+                Origin::Trainer(_) | Origin::Ability(_) | Origin::Tool(_) => true,
+            },
+        }
     }
 
     /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。
