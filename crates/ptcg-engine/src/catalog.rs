@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
-use crate::ids::{AttackIndex, CardId, DefId, NameId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId};
 
 pub(crate) use passive::AttackerTraits;
 pub use passive::{
@@ -51,6 +51,12 @@ pub trait CardCatalog: Send + Sync {
     /// タグだけを見る。
     fn label(&self, id: CardId) -> Option<CardLabel> {
         self.pokemon(id)?.tags.label()
+    }
+
+    /// `id` のカードの名前に、言葉 `part` がつくか（「名前に「●●」とつく」）。知らない ID なら `false`。
+    /// 既定では、どのカードにもつかない。
+    fn name_contains(&self, _id: CardId, _part: NamePartId) -> bool {
+        false
     }
 
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
@@ -333,6 +339,11 @@ impl Catalog {
     /// `id` のカードの「古代」「未来」の区分。
     pub(crate) fn label(&self, id: CardId) -> Option<CardLabel> {
         self.0.label(id)
+    }
+
+    /// `id` のカードの名前に、言葉 `part` がつくか。
+    pub(crate) fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
+        self.0.name_contains(id, part)
     }
 
     /// `id` の定義の ID。

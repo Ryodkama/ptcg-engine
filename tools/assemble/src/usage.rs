@@ -1157,6 +1157,7 @@ impl Choices {
             | Effect::Clear(_)
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
+            | Effect::CollectPokemonMatching { .. }
             | Effect::PlaceDamageCounters { .. }
             | Effect::RemoveDamageCounters { .. }
             | Effect::Heal { .. }
@@ -1164,6 +1165,7 @@ impl Choices {
             | Effect::Damage(_)
             | Effect::FailAttack
             | Effect::AttachEnergy { .. }
+            | Effect::AttachEnergyToEach { .. }
             | Effect::Listen { .. }
             | Effect::ApplyContinuous { .. }
             | Effect::ApplyContinuousToPlayer { .. }

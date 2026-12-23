@@ -12,7 +12,7 @@ use crate::catalog::{
 };
 use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
-use crate::ids::{AttackIndex, CardId, DefId, NameId, OwnerId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, OwnerId};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
 ///
@@ -25,6 +25,8 @@ pub struct TestCatalog {
     attachable: BTreeMap<CardId, Vec<CardId>>,
     /// 「古代」「未来」のトレーナーズ。
     labels: BTreeMap<CardId, CardLabel>,
+    /// 名前につく言葉。
+    name_parts: Vec<(CardId, NamePartId)>,
 }
 
 #[derive(Debug)]
@@ -163,6 +165,13 @@ impl TestCatalog {
         self.add_lasting(id, TrainerKind::Stadium, passives)
     }
 
+    /// `card` の名前に、言葉 `part` がつくようにする。
+    #[must_use]
+    pub fn name_part(mut self, card: CardId, part: NamePartId) -> Self {
+        self.name_parts.push((card, part));
+        self
+    }
+
     /// トレーナーズ `card` に「古代」「未来」の区分を付ける。
     #[must_use]
     pub fn label(mut self, card: CardId, label: CardLabel) -> Self {
@@ -265,6 +274,10 @@ impl CardCatalog for TestCatalog {
             prizes: pokemon.prizes,
             tags: pokemon.tags,
         })
+    }
+
+    fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
+        self.name_parts.contains(&(id, part))
     }
 
     fn label(&self, id: CardId) -> Option<CardLabel> {

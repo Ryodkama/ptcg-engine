@@ -12,11 +12,12 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardLabel, DefId, Hp, NameId,
-    OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
+    NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
 use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
+use crate::name_part;
 use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError};
 use effects::CardEffects;
@@ -251,6 +252,11 @@ impl CardCatalog for CardDb {
             prizes: p.prizes,
             tags: p.tags.owned_by(self.groups.get(index)?.owner),
         })
+    }
+
+    fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
+        self.get(id)
+            .is_some_and(|card| name_part::name_contains(card.name(), part))
     }
 
     fn label(&self, id: CardId) -> Option<CardLabel> {

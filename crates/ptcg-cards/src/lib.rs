@@ -3,6 +3,7 @@
 mod data;
 mod db;
 mod generated;
+mod name_part;
 mod owner;
 mod registry;
 #[cfg(test)]
@@ -16,6 +17,7 @@ pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
     EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
+pub use name_part::{NAME_PARTS, name_contains, name_part_id};
 pub use owner::{OWNERS, owner_id, owner_of};
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, TemplateError, TextKind,

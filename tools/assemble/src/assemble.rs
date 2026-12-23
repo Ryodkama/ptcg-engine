@@ -1452,6 +1452,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         }
         Effect::Switch { .. }
         | Effect::CollectPokemon { .. }
+        | Effect::CollectPokemonMatching { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }
         | Effect::FlipCoinForEach { .. }
@@ -1477,6 +1478,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Damage(_)
         | Effect::FailAttack
         | Effect::AttachEnergy { .. }
+        | Effect::AttachEnergyToEach { .. }
         | Effect::Listen { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::ApplyContinuousToPlayer { .. }
