@@ -2,7 +2,6 @@
 
 mod data;
 mod db;
-mod effects;
 mod generated;
 mod registry;
 #[cfg(test)]
@@ -17,14 +16,13 @@ pub use db::{
     EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
 pub use registry::{
-    AttackTextError, ParamError, Placeholder, RegistryError, RegistryWarning, TemplateError,
-    TextKind,
+    AttackTextError, ParamError, Placeholder, RegistryError, TemplateError, TextKind,
 };
 
 /// 効果文からの組み立て（docs/design-cards.md 10 章）が使う、登録の部品。
 ///
 /// 効果文を句に分けて句の型に当てはめる解析は、カードを取り込むときのツール（`tools/assemble`）
-/// にあり、このクレートには含めない（10.5）。ここには、手で書く登録と同じ型の照合
+/// にあり、このクレートには含めない（10.5）。ここには、登録の鍵と同じ型の照合
 /// （[`parts::Template`]）と、ワザ、特性、トレーナーズの部品だけを置く。
 pub mod parts {
     pub use crate::generated::{

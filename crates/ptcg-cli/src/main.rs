@@ -140,9 +140,6 @@ fn random(args: &RandomArgs) -> Result<ExitCode> {
         Some(path) => cards::load(path)?,
         None => sample::card_db().context("架空のカードの定義が壊れている")?,
     };
-    for warning in db.warnings() {
-        eprintln!("警告: {warning}");
-    }
     let db = Arc::new(db);
     let decks = if args.decks.is_empty() {
         Decks::Random(DeckPool::new(&db)?)

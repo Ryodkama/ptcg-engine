@@ -17,7 +17,7 @@ use ptcg_engine::{
 use serde::Deserialize;
 
 use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
-use crate::registry::{Registry, RegistryError, RegistryWarning};
+use crate::registry::{Registry, RegistryError};
 use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
@@ -35,8 +35,6 @@ pub struct CardDb {
     effects: Vec<CardEffects>,
     /// 1 進化ポケモンの名前ごとの、進化元の名前。1 進化をとばす進化に使う。
     stage1_bases: BTreeMap<NameId, BTreeSet<NameId>>,
-    /// 読み込みは止めないが知らせること。
-    warnings: Vec<RegistryWarning>,
 }
 
 /// 1 枚のカードが属する、同じ名前と同じ定義のまとまり。
@@ -58,14 +56,14 @@ impl CardDb {
         Self::new(parse(json)?)
     }
 
-    /// [`CardDb::from_json`] と同じで、自動で組み立てた登録を使わない。登録を生成し直すツールが、
-    /// 古い生成物に左右されずに、手で書いた登録の無い効果文を調べるのに使う。
+    /// [`CardDb::from_json`] と同じで、効果の登録を当てない。登録を生成し直すツールが、古い登録に
+    /// 左右されずに基本データを読むのに使う。
     ///
     /// # Errors
     ///
     /// [`CardDb::from_json`] と同じとき。
-    pub fn from_json_hand_written(json: &str) -> Result<Self, CardDbError> {
-        let registry = Registry::hand_written().map_err(CardDbError::Registry)?;
+    pub fn from_json_without_effects(json: &str) -> Result<Self, CardDbError> {
+        let registry = Registry::empty().map_err(CardDbError::Registry)?;
         Self::with_registry(parse(json)?, &registry)
     }
 
@@ -76,8 +74,8 @@ impl CardDb {
     /// 形の版が読めないもの、カード ID の重複、HP かとられるサイドの枚数が 0 のポケモン、
     /// 進化段階と進化元の食い違い、
     /// 進化元の名前のポケモンが無いとき、名前か定義の種類が `u32` に収まらないとき。
-    /// 効果の登録の誤り（鍵の重複、型の書き誤り、1 つの効果文が複数の型に当てはまる、
-    /// 登録とダメージの表記やトレーナーズの種類が合わない、上書きの位置が無い）。
+    /// 効果の登録の誤り（鍵の重複、型の書き誤り、1 つの効果文が複数の登録に当てはまる、
+    /// 登録とダメージの表記やトレーナーズの種類が合わない）。
     /// 見つけた最初の 1 つを返す。
     pub fn new(file: CardDataFile) -> Result<Self, CardDbError> {
         Self::with_registry(file, &Registry::builtin().map_err(CardDbError::Registry)?)
@@ -96,22 +94,15 @@ impl CardDb {
             return Err(CardDbError::DuplicateCardId(id));
         }
         check_pokemon(&cards)?;
-        let groups = group(&cards, &registry.overridden_cards())?;
-        let resolved = effects::resolve(&cards, registry)?;
+        let groups = group(&cards)?;
+        let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
         Ok(Self {
             cards,
             groups,
-            effects: resolved.effects,
+            effects,
             stage1_bases,
-            warnings: resolved.warnings,
         })
-    }
-
-    /// 読み込みは止めなかったが知らせること（どのカードにも当てはまらない登録など）。
-    #[must_use]
-    pub fn warnings(&self) -> &[RegistryWarning] {
-        &self.warnings
     }
 
     /// ID のカードの、効果を書いていない効果文の位置。無いカードは `None`。
@@ -353,8 +344,7 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
 
 /// 名前の ID、名前と効果が同じカードの ID、進化元の名前の ID を振る。`cards` は ID の昇順で、
 /// どの ID も、その値を持つ最初のカードが現れた順に 0 から振る。
-/// 効果を上書きしたカード（`overridden`）は、効果文が同じでも挙動が違うので、別の定義にする。
-fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups>, CardDbError> {
+fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
     let mut names: BTreeMap<&str, NameId> = BTreeMap::new();
     let mut card_names = Vec::with_capacity(cards.len());
     for card in cards {
@@ -367,12 +357,7 @@ fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups
     let mut groups = Vec::with_capacity(cards.len());
     for (card, name) in cards.iter().zip(card_names) {
         let same_name = defs.entry(name).or_default();
-        let shares = |c: &CardData| {
-            same_effects(c, card)
-                && !overridden.contains(&c.id())
-                && !overridden.contains(&card.id())
-        };
-        let def = match same_name.iter().find(|(_, c)| shares(c)) {
+        let def = match same_name.iter().find(|(_, c)| same_effects(c, card)) {
             Some(&(def, _)) => def,
             None => {
                 let def = DefId(def_count);
@@ -510,8 +495,6 @@ pub enum CardDbError {
         /// 理由
         error: EffectError,
     },
-    /// 上書きしたカードに、その位置のワザや特性が無いか、種類が違う
-    OverrideTarget(CardId),
     /// ワザか特性が多すぎて、並び順を振れない
     TooManyEffects(CardId),
 }
@@ -542,9 +525,6 @@ impl fmt::Display for CardDbError {
             CardDbError::Effect { id, slot, error } => {
                 write!(f, "カード ID {} の{slot}: {error}", id.0)
             }
-            CardDbError::OverrideTarget(id) => {
-                write!(f, "カード ID {} の上書きの位置か種類が合わない", id.0)
-            }
             CardDbError::TooManyEffects(id) => {
                 write!(f, "カード ID {} のワザか特性が多すぎる", id.0)
             }
@@ -566,7 +546,6 @@ impl std::error::Error for CardDbError {
             | CardDbError::UnresolvedEvolvesFrom { .. }
             | CardDbError::TooManyCards
             | CardDbError::Effect { .. }
-            | CardDbError::OverrideTarget(_)
             | CardDbError::TooManyEffects(_) => None,
         }
     }

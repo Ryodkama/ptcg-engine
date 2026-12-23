@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use ptcg_cards::parts::{TrainerText, normalize};
-use ptcg_cards::{CardData, CardDb, Damage, EffectSlot, EffectSource};
-use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardCatalog, CardId, TrainerKind};
+use ptcg_cards::{CardData, CardDb, Damage, EffectSlot};
+use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, TrainerKind};
 
 use crate::{Assembler, Assembly, CardContext, Rejection, Step, UsageAssembly};
 
@@ -85,7 +85,7 @@ impl AttackCases {
 }
 
 /// 正規化した名前から、その名前を持つカード（ID の最も小さいもの）。空白だけが違う別の名前が
-/// あって決まらない名前は `None`（手で書く登録の読み込みと同じ扱い）。
+/// あって決まらない名前は `None`（登録の読み込みと同じ扱い）。
 fn names(cards: &[CardData]) -> BTreeMap<String, Option<CardId>> {
     let mut seen: BTreeMap<String, (String, Option<CardId>)> = BTreeMap::new();
     for card in cards {
@@ -117,8 +117,6 @@ pub struct UsageCase {
     pub text: String,
     /// 効果文を持つもの。
     pub holder: UsageHolder,
-    /// 手で書いた登録が当たっていれば、その鍵。カード ID の上書きなら空。
-    pub hand_written: Option<&'static str>,
 }
 
 /// 特性かトレーナーズ。
@@ -153,8 +151,7 @@ pub struct UsageCases {
 }
 
 impl UsageCases {
-    /// `db` の特性とトレーナーズ。`db` は手で書いた登録だけを当てたもの
-    /// （[`CardDb::from_json_hand_written`]）を渡す。
+    /// `db` の特性とトレーナーズ。
     #[must_use]
     pub fn new(db: &CardDb) -> Self {
         let mut cases = Vec::new();
@@ -174,7 +171,6 @@ impl UsageCases {
                                 name: ability.name.clone(),
                                 attacks: attacks.clone(),
                             },
-                            hand_written: hand_written(db, pokemon.id, slot),
                         });
                     }
                 }
@@ -183,7 +179,6 @@ impl UsageCases {
                     slot: EffectSlot::Trainer,
                     text: normalize(&trainer.text),
                     holder: UsageHolder::Trainer(trainer.trainer_kind),
-                    hand_written: hand_written(db, trainer.id, EffectSlot::Trainer),
                 }),
                 CardData::BasicEnergy(_) => {}
             }
@@ -223,34 +218,9 @@ impl UsageCases {
         }
     }
 
-    /// `case` に手で書いた登録から作った定義。特性の名前は空にする。
-    #[must_use]
-    pub fn registered(db: &CardDb, case: &UsageCase) -> Option<UsageDef> {
-        match case.slot {
-            EffectSlot::Ability(index) => {
-                let ability = db.abilities(case.card).get(usize::from(index.0))?;
-                Some(UsageDef::Ability(Box::new(Ability {
-                    name: String::new(),
-                    ..ability.clone()
-                })))
-            }
-            EffectSlot::Trainer => Some(UsageDef::Trainer(db.trainer_text(case.card)?.clone())),
-            EffectSlot::Attack(_) => None,
-        }
-    }
-
     /// 正規化した名前 `name` を持つカード。
     pub(crate) fn card(&self, name: &str) -> Option<CardId> {
         self.names.get(name).copied().flatten()
-    }
-}
-
-fn hand_written(db: &CardDb, card: CardId, slot: EffectSlot) -> Option<&'static str> {
-    let (_, source) = db.effect_sources(card)?.iter().find(|(s, _)| *s == slot)?;
-    match source {
-        EffectSource::Exact(key) | EffectSource::Template { key, .. } => Some(key),
-        EffectSource::Override => Some(""),
-        EffectSource::NoText | EffectSource::Missing | EffectSource::Generated { .. } => None,
     }
 }
 
@@ -270,7 +240,7 @@ mod tests {
                  "text":"コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。"}
             ]}]}"#
             .replace("@V@", &ptcg_cards::FORMAT_VERSION.to_string());
-        let attacks = AttackCases::new(&CardDb::from_json_hand_written(&json).unwrap());
+        let attacks = AttackCases::new(&CardDb::from_json_without_effects(&json).unwrap());
         let listed: Vec<_> = attacks
             .cases
             .iter()

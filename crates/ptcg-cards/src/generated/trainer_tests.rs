@@ -1,502 +1,6 @@
-//! トレーナーズの効果文の登録。
+//! トレーナーズの効果文が、対戦で働くことのテスト。
 
-use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DeckEnd, Destination, Duration,
-    Effect, EnergyType, Expr, FieldFilter, Flips, Hp, Passive, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTag, Position, Recipients, Selection, Stage, SwitchReceiver, Target,
-    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
-};
-
-use crate::registry::{Entry, TrainerText, stadium_use, trainer};
-
-/// コインの結果を入れる変数。
-const COINS: Var = Var(1);
-/// 選んだポケモンを入れる変数。
-const CHOSEN: Var = Var(2);
-/// 選んだカードや、動かすカードを入れる変数。
-const CARDS: Var = Var(3);
-
-/// 山札の上か下から見たカードを入れる変数。
-const LOOKED: Var = Var(1);
-
-/// 種類ごとに 1 枚ずつ選ぶときに、選んだカードを入れる変数。種類の順に使う。
-const EACH: [Var; 4] = [Var(4), Var(5), Var(6), Var(7)];
-
-/// 山札から選んだエネルギーを入れる変数。
-const ENERGIES: Var = Var(1);
-
-/// 1 枚。
-fn one() -> Selection {
-    Selection::Exactly(Expr::Const(1))
-}
-
-/// 自分の山札から `filter` のカードを `selection` の数だけ選び、相手に見せて、手札に加える。そして山札を切る。
-fn search_to_hand(filter: CardFilter, selection: Selection) -> Effect {
-    Effect::search_deck_revealed(filter, selection, Destination::Hand, Var(0))
-}
-
-/// 自分の山札の `end` から `count` 枚見て、その中から `filter` のカードを `selection` の数だけ選び、
-/// 相手に見せて、手札に加える。残りのカードは山札にもどして切る。
-fn look_to_hand(end: DeckEnd, count: u16, filter: CardFilter, selection: Selection) -> Effect {
-    Effect::look_and_take_revealed(
-        end,
-        Expr::Const(count),
-        filter,
-        selection,
-        Destination::Hand,
-        LOOKED,
-        Var(0),
-    )
-}
-
-pub(crate) const TRAINERS: &[Entry<TrainerText>] = &[
-    // ネストボール
-    trainer! {
-        "自分の山札からたねポケモンを1枚選び、ベンチに出す。そして山札を切る。"
-        => Effect::search_deck(
-            CardFilter::BasicPokemon,
-            Selection::Exactly(Expr::Const(1)),
-            Destination::Bench,
-            Var(0),
-        )
-    },
-    // リーリエの決心
-    trainer! {
-        "自分の手札をすべて山札にもどして切る。その後、山札を6枚引く。\
-         自分のサイドの残り枚数が6枚なら、引く枚数は8枚になる。"
-        => Effect::ShuffleHandIntoDeck { player: PlayerSpec::You }.and_then(Effect::If {
-            cond: Cond::Compare(
-                Expr::PrizesRemaining(PlayerSpec::You),
-                Cmp::Eq,
-                Expr::Const(6),
-            ),
-            then: Box::new(draw(PlayerSpec::You, 8)),
-            otherwise: Some(Box::new(draw(PlayerSpec::You, 6))),
-        })
-    },
-    // ジャッジマン
-    trainer! {
-        "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。\
-         その後、それぞれ山札を4枚引く。"
-        => shuffle_both_hands_into_decks().and_then(Effect::seq([
-            draw(PlayerSpec::You, 4),
-            draw(PlayerSpec::Opponent, 4),
-        ]))
-    },
-    // アンフェアスタンプ
-    trainer! {
-        "このカードは、前の相手の番に、自分のポケモンがきぜつしていなければ使えない。\
-         おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。\
-         その後、自分は5枚、相手は2枚、山札を引く。"
-        => UseEffect::new(shuffle_both_hands_into_decks().and_then(Effect::seq([
-            draw(PlayerSpec::You, 5),
-            draw(PlayerSpec::Opponent, 2),
-        ])))
-        .when(Cond::KnockedOutLastTurn(PlayerSpec::You))
-    },
-    // ゼイユ
-    trainer! {
-        "このカードは、先攻プレイヤーの最初の番でも使える。\
-         自分の手札をすべてトラッシュし、山札を5枚引く。"
-        => UseEffect::new(Effect::seq([
-            Effect::CollectCards {
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Hand,
-                },
-                filter: CardFilter::Any,
-                store: Var(0),
-            },
-            Effect::MoveCards {
-                cards: Var(0),
-                to: Destination::Discard,
-            },
-            draw(PlayerSpec::You, 5),
-        ]))
-        .usable_on_first_turn()
-    },
-    // ハイパーボール
-    trainer! {
-        "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
-         自分の山札からポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。"
-        => UseEffect::new(search_to_hand(CardFilter::Pokemon, one()))
-            .cost(UseCost::discard_from_hand(2))
-    },
-    // ポケパッド
-    trainer! {
-        "自分の山札からポケモン（「ルールを持つポケモン」をのぞく）を1枚選び、相手に見せて、手札に加える。\
-         そして山札を切る。"
-        => search_to_hand(
-            CardFilter::Pokemon.except(CardFilter::PokemonWithTag(PokemonTag::RuleBox)),
-            one(),
-        )
-    },
-    // ファイトゴング
-    trainer! {
-        "自分の山札から闘タイプのたねポケモンまたは「基本闘エネルギー」を1枚選び、相手に見せて、\
-         手札に加える。そして山札を切る。"
-        => search_to_hand(
-            CardFilter::BasicPokemon
-                .and(CardFilter::PokemonOfType(EnergyType::Fighting))
-                .or(CardFilter::BasicEnergyOf(EnergyType::Fighting)),
-            one(),
-        )
-    },
-    // メガシグナル
-    trainer! {
-        "自分の山札から「メガシンカex」を1枚選び、相手に見せて、手札に加える。そして山札を切る。"
-        => search_to_hand(CardFilter::PokemonWithTag(PokemonTag::MegaEx), one())
-    },
-    // ダークボール
-    trainer! {
-        "自分の山札を下から7枚見て、その中からポケモンを1枚選び、相手に見せて、手札に加える。\
-         残りのカードは山札にもどして切る。"
-        => look_to_hand(DeckEnd::Bottom, 7, CardFilter::Pokemon, one())
-    },
-    // ポケギア3.0
-    trainer! {
-        "自分の山札を上から7枚見て、その中からサポートを1枚選び、相手に見せて、手札に加える。\
-         残りのカードは山札にもどして切る。"
-        => look_to_hand(DeckEnd::Top, 7, CardFilter::Trainer(TrainerKind::Supporter), one())
-    },
-    // むしとりセット
-    trainer! {
-        "自分の山札を上から7枚見て、その中から草ポケモンと「基本草エネルギー」を合計2枚まで選び、\
-         相手に見せて、手札に加える。残りのカードは山札にもどして切る。"
-        => look_to_hand(
-            DeckEnd::Top,
-            7,
-            CardFilter::PokemonOfType(EnergyType::Grass)
-                .or(CardFilter::BasicEnergyOf(EnergyType::Grass)),
-            Selection::UpTo(Expr::Const(2)),
-        )
-    },
-    // なかよしポフィン
-    trainer! {
-        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。"
-        => Effect::search_deck(
-            CardFilter::BasicPokemon.and(CardFilter::HpAtMost(Hp(70))),
-            Selection::UpTo(Expr::Const(2)),
-            Destination::Bench,
-            Var(0),
-        )
-    },
-    // プレシャスキャリー
-    trainer! {
-        "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。"
-        => Effect::search_deck(
-            CardFilter::BasicPokemon,
-            Selection::AnyNumber,
-            Destination::Bench,
-            Var(0),
-        )
-    },
-    // ヒカリ
-    trainer! {
-        "自分の山札から「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び、相手に見せて、\
-         手札に加える。そして山札を切る。"
-        => one_of_each_to_hand([
-            CardFilter::BasicPokemon,
-            CardFilter::PokemonOfStage(Stage::Stage1),
-            CardFilter::PokemonOfStage(Stage::Stage2),
-        ])
-    },
-    // シークレットボックス
-    trainer! {
-        "このカードは、自分の手札を3枚トラッシュしなければ使えない。\
-         自分の山札から「グッズ」「ポケモンのどうぐ」「サポート」「スタジアム」を1枚ずつ選び、\
-         相手に見せて、手札に加える。そして山札を切る。"
-        => UseEffect::new(one_of_each_to_hand([
-            CardFilter::Trainer(TrainerKind::Item),
-            CardFilter::Trainer(TrainerKind::Tool),
-            CardFilter::Trainer(TrainerKind::Supporter),
-            CardFilter::Trainer(TrainerKind::Stadium),
-        ]))
-        .cost(UseCost::discard_from_hand(3))
-    },
-    // ロケット団のラムダ
-    trainer! {
-        "自分の山札からトレーナーズを1枚選び、相手に見せて、手札に加える。そして山札を切る。"
-        => search_to_hand(CardFilter::AnyTrainer, one())
-    },
-    // アカマツ。1 枚だけ選んだら、それを手札に加える。
-    trainer! {
-        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、\
-         どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。"
-        => Effect::seq([
-            Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Deck,
-                },
-                filter: CardFilter::BasicEnergy.and(CardFilter::DifferentTypeFromPicked),
-                selection: Selection::UpTo(Expr::Const(2)),
-                store: ENERGIES,
-            },
-            Effect::Reveal { cards: ENERGIES },
-            // 選んだカードは、動かすまで山札にある。
-            Effect::If {
-                cond: Cond::Compare(Expr::Count(ENERGIES), Cmp::Ge, Expr::Const(2)),
-                then: Box::new(Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Looked(ENERGIES),
-                    filter: CardFilter::Any,
-                    selection: one(),
-                    store: CARDS,
-                }),
-                otherwise: Some(Box::new(Effect::CollectCards {
-                    from: CardSource::Looked(ENERGIES),
-                    filter: CardFilter::Any,
-                    store: CARDS,
-                })),
-            },
-            Effect::MoveCardsRevealed {
-                cards: CARDS,
-                to: Destination::Hand,
-            },
-            Effect::CollectCards {
-                from: CardSource::Looked(ENERGIES),
-                filter: CardFilter::Any,
-                store: CARDS,
-            },
-            Effect::when(
-                Cond::Compare(Expr::Count(CARDS), Cmp::Ge, Expr::Const(1)),
-                Effect::seq([
-                    Effect::ChoosePokemon {
-                        chooser: PlayerSpec::You,
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::Any,
-                        selection: one(),
-                        store: CHOSEN,
-                    },
-                    Effect::AttachEnergy {
-                        cards: CARDS,
-                        to: Target::Chosen(CHOSEN),
-                    },
-                ]),
-            ),
-            Effect::ShuffleDeck {
-                player: PlayerSpec::You,
-            },
-        ])
-    },
-    // 夜のタンカ
-    trainer! {
-        "自分のトラッシュからポケモンまたは基本エネルギーを1枚選び、相手に見せて、手札に加える。"
-        => Effect::take_cards(
-            CardZone::Discard,
-            CardFilter::Pokemon.or(CardFilter::BasicEnergy),
-            one(),
-            Destination::Hand,
-            Var(0),
-        )
-    },
-    // パワープロテイン。プレイヤーが受ける効果なので、使ったあとにバトル場に出た闘ポケモンも受ける。
-    trainer! {
-        "この番、自分の{type}ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。"
-        => |p| Effect::ApplyContinuousToPlayer {
-            player: PlayerSpec::You,
-            recipients: Recipients::Field(
-                FieldFilter::new(Whose::Own, Position::Any).of_type(p.energy_type(0)?),
-            ),
-            effect: ContinuousEffect::DamageToOpponentsActive(p.signed(0)?),
-            duration: Duration::ThisTurn,
-        }
-    },
-    // ヒーローマント
-    trainer! {
-        "このカードをつけているポケモンの最大HPは「＋{n}」される。"
-        => |p| vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(p.signed(0)?))]
-    },
-    // 力の砂時計。「バトル場にいるなら」は、番の終わりに効果を行うときに確かめる。
-    trainer! {
-        "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、自分のトラッシュから基本エネルギーを1枚選び、そのポケモンにつけてよい。"
-        => Trigger {
-            when: TriggerWhen::EndOfTurn(Whose::Own),
-            effect: Effect::when(
-                Cond::IsActive(Target::This),
-                Effect::seq([
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Zone {
-                            player: PlayerSpec::You,
-                            zone: CardZone::Discard,
-                        },
-                        filter: CardFilter::BasicEnergy,
-                        selection: Selection::UpTo(Expr::Const(1)),
-                        store: Var(0),
-                    },
-                    Effect::AttachEnergy {
-                        cards: Var(0),
-                        to: Target::This,
-                    },
-                ]),
-            ),
-        }
-    },
-    // ボスの指令
-    trainer! {
-        "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。"
-        => Effect::gust_opponent(CHOSEN)
-    },
-    // ポケモンいれかえ
-    trainer! {
-        "自分のバトルポケモンをベンチポケモンと入れ替える。"
-        => Effect::switch_own_active(CHOSEN)
-    },
-    // クラッシュハンマー。「1個」は 1 枚と数える（docs/design-cards.md 4 章）。
-    trainer! {
-        "コインを1回投げオモテなら、相手の場のポケモンについているエネルギーを1個選び、トラッシュする。"
-        => Effect::seq([
-            Effect::FlipCoins {
-                flips: Flips::Times(Expr::Const(1)),
-                store: COINS,
-            },
-            Effect::when(
-                Cond::heads(COINS),
-                Effect::discard_energy(
-                    Target::Field(PlayerSpec::Opponent),
-                    Selection::Exactly(Expr::Const(1)),
-                    CARDS,
-                ),
-            ),
-        ])
-    },
-    // ミツルの思いやり。回復するので、ダメカンののっていないポケモンは選べない（上級ガイド p.27）。
-    trainer! {
-        "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。"
-        => Effect::seq([
-            Effect::ChoosePokemon {
-                chooser: PlayerSpec::You,
-                from: PokemonGroup::Field(PlayerSpec::You),
-                filter: PokemonFilter::DamagedWithTag(PokemonTag::MegaEx),
-                selection: Selection::Exactly(Expr::Const(1)),
-                store: CHOSEN,
-            },
-            Effect::Heal {
-                target: Target::Chosen(CHOSEN),
-                amount: Expr::Mul(
-                    Box::new(Expr::DamageCounters(Target::Chosen(CHOSEN))),
-                    Box::new(Expr::Const(10)),
-                ),
-            }
-            .and_then(Effect::seq([
-                Effect::CollectCards {
-                    from: CardSource::Attached(Target::Chosen(CHOSEN)),
-                    filter: CardFilter::Any,
-                    store: CARDS,
-                },
-                Effect::MoveCards {
-                    cards: CARDS,
-                    to: Destination::Hand,
-                },
-            ])),
-        ])
-    },
-    // ふしぎなアメ。括弧書きの制限は、選ぶ元の条件が持つ。
-    trainer! {
-        "自分の手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる。（最初の自分の番や、出したばかりのポケモンには使えない。）"
-        => Effect::seq([
-            Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Hand,
-                },
-                filter: CardFilter::SkipsStage1,
-                selection: Selection::Exactly(Expr::Const(1)),
-                store: CARDS,
-            },
-            Effect::ChoosePokemon {
-                chooser: PlayerSpec::You,
-                from: PokemonGroup::Field(PlayerSpec::You),
-                filter: PokemonFilter::SkipsStage1Into(CARDS),
-                selection: Selection::Exactly(Expr::Const(1)),
-                store: CHOSEN,
-            },
-            Effect::Evolve {
-                card: CARDS,
-                pokemon: CHOSEN,
-            },
-        ])
-    },
-    // ロケット団の監視塔。特性をなくす効果（層 1）なので、カードのタイプで比べる。
-    trainer! {
-        "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。"
-        => vec![Passive::new(
-            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Colorless)),
-            ContinuousEffect::NegateAbilities,
-        )]
-    },
-    // グラビティーマウンテン
-    trainer! {
-        "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。"
-        => vec![Passive::new(
-            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Stage2)),
-            ContinuousEffect::MaxHp(-30),
-        )]
-    },
-    // 活力の森。最初の自分の番に進化できない決まりは、エンジンの進化の時期の制限のまま残る。
-    trainer! {
-        "おたがいの草ポケモン全員は、出したばかりの番（最初の自分の番をのぞく）でも草ポケモンに進化できる。"
-        => vec![Passive::new(
-            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Grass)),
-            ContinuousEffect::EvolveOnEnteredTurn(EnergyType::Grass),
-        )]
-    },
-    // なみのりビーチ。使うプレイヤーから見て「自分」と読む。
-    trainer! {
-        "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の水ポケモンを、ベンチの水ポケモンと入れ替えてよい。"
-        => stadium_use(UseEffect::new(Effect::seq([
-            Effect::ChoosePokemon {
-                chooser: PlayerSpec::You,
-                from: PokemonGroup::Bench(PlayerSpec::You),
-                filter: PokemonFilter::OfType(EnergyType::Water),
-                selection: Selection::Exactly(Expr::Const(1)),
-                store: CHOSEN,
-            },
-            Effect::Switch {
-                player: PlayerSpec::You,
-                with: CHOSEN,
-                receiver: SwitchReceiver::Active,
-            },
-        ]))
-        .when(Cond::has_pokemon(
-            PokemonGroup::Active(PlayerSpec::You),
-            PokemonFilter::OfType(EnergyType::Water),
-        )))
-    },
-];
-
-/// 自分の山札から `kinds` の種類を 1 枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。
-fn one_of_each_to_hand<const N: usize>(kinds: [CardFilter; N]) -> Effect {
-    const { assert!(N <= EACH.len(), "変数が足りない") };
-    Effect::search_deck_one_of_each_revealed(kinds.into_iter().zip(EACH).collect())
-}
-
-/// `player` が山札を `count` 枚引く。
-fn draw(player: PlayerSpec, count: u16) -> Effect {
-    Effect::Draw {
-        player,
-        count: Expr::Const(count),
-    }
-}
-
-/// 「おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る」。
-fn shuffle_both_hands_into_decks() -> Effect {
-    Effect::seq([
-        Effect::ShuffleHandIntoDeck {
-            player: PlayerSpec::You,
-        },
-        Effect::ShuffleHandIntoDeck {
-            player: PlayerSpec::Opponent,
-        },
-    ])
-}
-
-#[cfg(test)]
-mod tests {
+mod hand_and_deck_tests {
     use std::sync::Arc;
 
     use ptcg_cards_macros::effect_test;
@@ -983,7 +487,6 @@ mod tests {
 }
 
 /// 山札やトラッシュから選んで手札に加えるグッズのテスト。
-#[cfg(test)]
 mod search_tests {
     use std::sync::Arc;
 
@@ -996,7 +499,7 @@ mod search_tests {
 
     use crate::data::{BasicEnergy, CardData, Regulation};
     use crate::db::CardDb;
-    use crate::testing::{basic, db, energy, trainer};
+    use crate::testing::{NOT_TESTED, basic, db, energy, trainer};
 
     const ACTIVE: CardId = CardId(1);
     /// ルールを持たない炎のたねポケモン。
@@ -1056,7 +559,7 @@ mod search_tests {
             basic_energy(FIGHTING_ENERGY, EnergyType::Fighting, "基本闘エネルギー"),
             pokemon(GRASS, EnergyType::Grass, &[]),
             basic_energy(GRASS_ENERGY, EnergyType::Grass, "基本草エネルギー"),
-            trainer(SUPPORTER.0, TrainerKind::Supporter, "サポートの効果文"),
+            trainer(SUPPORTER.0, TrainerKind::Supporter, NOT_TESTED),
             energy(FILL.0),
             trainer(ITEM.0, TrainerKind::Item, text),
         ])
@@ -1327,7 +830,6 @@ mod search_tests {
 }
 
 /// ベンチに出すグッズと、種類ごとに選ぶトレーナーズのテスト（#120）。
-#[cfg(test)]
 mod bench_and_kinds_tests {
     use std::sync::Arc;
 
@@ -1338,7 +840,7 @@ mod bench_and_kinds_tests {
     use super::search_tests::{basic_energy, offered, offered_card, opponent_knows, shuffles};
     use crate::data::{CardData, Pokemon};
     use crate::db::CardDb;
-    use crate::testing::{basic, db, energy, trainer};
+    use crate::testing::{NOT_TESTED, basic, db, energy, trainer};
 
     const ACTIVE: CardId = CardId(1);
     /// HP 70 のたねポケモン。
@@ -1394,10 +896,10 @@ mod bench_and_kinds_tests {
             CardData::Pokemon(stage2),
             energy(FIRE.0),
             basic_energy(WATER, EnergyType::Water, "基本水エネルギー"),
-            trainer(ITEM.0, TrainerKind::Item, "グッズの効果文"),
-            trainer(TOOL.0, TrainerKind::Tool, "どうぐの効果文"),
-            trainer(SUPPORTER.0, TrainerKind::Supporter, "サポートの効果文"),
-            trainer(STADIUM.0, TrainerKind::Stadium, "スタジアムの効果文"),
+            trainer(ITEM.0, TrainerKind::Item, NOT_TESTED),
+            trainer(TOOL.0, TrainerKind::Tool, NOT_TESTED),
+            trainer(SUPPORTER.0, TrainerKind::Supporter, NOT_TESTED),
+            trainer(STADIUM.0, TrainerKind::Stadium, NOT_TESTED),
             trainer(CARD.0, kind, text),
         ])
     }
@@ -1758,7 +1260,6 @@ mod bench_and_kinds_tests {
 }
 
 /// 入れ替え、エネルギーのトラッシュ、回復、ふしぎなアメのテスト（#122）。
-#[cfg(test)]
 mod field_tests {
     use std::sync::Arc;
 
@@ -2077,5 +1578,4 @@ mod field_tests {
     }
 }
 
-#[cfg(test)]
 mod stadiums;

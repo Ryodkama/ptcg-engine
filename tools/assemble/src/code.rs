@@ -495,6 +495,11 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.expr(amount)?
             ),
+            Effect::Evolve { card, pokemon } => format!(
+                "Effect::Evolve {{ card: {}, pokemon: {} }}",
+                self.var(*card),
+                self.var(*pokemon)
+            ),
             Effect::FailAttack => "Effect::FailAttack".to_owned(),
             // 関数は対戦中に動くので `ptcg-cards` にあり、番号で指す。
             Effect::Custom(CustomId(id)) => {
@@ -558,7 +563,6 @@ impl<'a> Writer<'a> {
             | Effect::RemoveDamageCounters { .. }
             | Effect::Damage(_)
             | Effect::Listen { .. }
-            | Effect::Evolve { .. }
             | Effect::OrderForCoins { .. } => return Err(unsupported(effect)),
         })
     }
@@ -663,6 +667,17 @@ impl<'a> Writer<'a> {
                 self.card_filter(filter)?,
                 self.var(*energy),
                 self.var(*to)
+            ),
+            Call::MoveDamageCounters {
+                from,
+                to,
+                up_to,
+                vars,
+            } => format!(
+                "Effect::move_damage_counters({}, {}, {up_to}, [{}])",
+                self.group(*from),
+                self.group(*to),
+                vars.map(|var| self.var(var)).join(", ")
             ),
             Call::LookAndTake {
                 end,
@@ -800,7 +815,15 @@ impl<'a> Writer<'a> {
                 format!("Cond::FirstTurnOf({})", self.name("PlayerSpec", player))
             }
             Cond::IsActive(target) => format!("Cond::IsActive({})", self.target(*target)),
-            Cond::Evolved(_) | Cond::UsedAbilityNamed(..) => return Err(unsupported(cond)),
+            Cond::UsedAbilityNamed(player, name) => {
+                let position = self.names.iter().position(|n| n == name);
+                let position = position.ok_or(CodeError::UnnamedCard)?;
+                format!(
+                    "Cond::UsedAbilityNamed({}, p.card_name({position})?.to_owned())",
+                    self.name("PlayerSpec", player)
+                )
+            }
+            Cond::Evolved(_) => return Err(unsupported(cond)),
         })
     }
 
@@ -848,6 +871,10 @@ impl<'a> Writer<'a> {
             ContinuousEffect::NoRetreatCost => "ContinuousEffect::NoRetreatCost".to_owned(),
             ContinuousEffect::AddType(energy) => format!(
                 "ContinuousEffect::AddType({})",
+                self.name("EnergyType", &energy)
+            ),
+            ContinuousEffect::EvolveOnEnteredTurn(energy) => format!(
+                "ContinuousEffect::EvolveOnEnteredTurn({})",
                 self.name("EnergyType", &energy)
             ),
             ContinuousEffect::MaxHp(more) => format!("ContinuousEffect::MaxHp({more})"),
@@ -904,7 +931,6 @@ impl<'a> Writer<'a> {
             ContinuousEffect::NoResistance
             | ContinuousEffect::NoAttackCost
             | ContinuousEffect::Can(_)
-            | ContinuousEffect::EvolveOnEnteredTurn(_)
             | ContinuousEffect::KnockedOutToHand(_)
             | ContinuousEffect::NoPrizesTaken(_)
             | ContinuousEffect::RetreatEnergyToHand => return Err(unsupported(&effect)),
@@ -1092,9 +1118,11 @@ impl<'a> Writer<'a> {
             PokemonFilter::SameName(card) => {
                 Ok(format!("PokemonFilter::SameName({})", self.card(card)?))
             }
-            PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => {
-                Err(unsupported(&filter))
-            }
+            PokemonFilter::SkipsStage1Into(card) => Ok(format!(
+                "PokemonFilter::SkipsStage1Into({})",
+                self.var(card)
+            )),
+            PokemonFilter::Other(_) => Err(unsupported(&filter)),
         }
     }
 
@@ -1213,6 +1241,13 @@ enum Call {
         filter: CardFilter,
         energy: Var,
         to: Var,
+    },
+    MoveDamageCounters {
+        from: PokemonGroup,
+        to: PokemonGroup,
+        up_to: u8,
+        /// 取り除くポケモン、取り除いた数、のせるポケモン。
+        vars: [Var; 3],
     },
     /// 山札の `end` から見て選び、相手に見せて、手札に加える。
     LookAndTake {
@@ -1376,6 +1411,40 @@ impl Call {
                     | CardSource::Chosen(_) => Vec::new(),
                 }
             }
+            [
+                Effect::ChoosePokemon {
+                    from,
+                    store: source,
+                    ..
+                },
+                Effect::If {
+                    then,
+                    otherwise: Some(_),
+                    ..
+                },
+                Effect::ChoosePokemon {
+                    from: to,
+                    store: destination,
+                    ..
+                },
+                Effect::PlaceDamageCounters {
+                    count: Expr::Count(removed),
+                    ..
+                },
+            ] => {
+                let Effect::ChooseOne { options, .. } = then.as_ref() else {
+                    return Vec::new();
+                };
+                let Ok(up_to) = u8::try_from(options.len()) else {
+                    return Vec::new();
+                };
+                vec![Call::MoveDamageCounters {
+                    from: *from,
+                    to: *to,
+                    up_to,
+                    vars: [*source, *removed, *destination],
+                }]
+            }
             [Effect::ChoosePokemon { store, .. }, Effect::Switch { .. }] => SWITCHES
                 .map(|(name, _)| Call::Switch {
                     name,
@@ -1430,6 +1499,12 @@ impl Call {
             } => Effect::attach_freely_among(chosen, to, filter, card, pokemon),
             Call::OneOfEach { kinds } => Effect::search_deck_one_of_each_revealed(kinds),
             Call::MoveEnergy { filter, energy, to } => Effect::move_energy(filter, energy, to),
+            Call::MoveDamageCounters {
+                from,
+                to,
+                up_to,
+                vars,
+            } => Effect::move_damage_counters(from, to, up_to, vars),
             Call::LookAndTake {
                 end,
                 count,

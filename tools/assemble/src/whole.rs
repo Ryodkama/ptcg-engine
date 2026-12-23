@@ -7,15 +7,21 @@
 
 use std::fmt;
 
-use ptcg_cards::parts::{AttackText, before_damage, effects, times_damage};
-use ptcg_engine::{CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec};
+use ptcg_cards::parts::{
+    AttackText, TrainerText, before_damage, effects, stadium_use, times_damage,
+};
+use ptcg_engine::{
+    Ability, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, PlayerSpec,
+    PokemonFilter, PokemonGroup, SwitchReceiver, Target, Trigger, TriggerWhen, UseEffect, Whose,
+};
 
 use crate::assemble::{find, unsupported, use_of};
 use crate::matcher::Matcher;
-use crate::phrase::{Bound, BuildError, Keyed, Vars};
+use crate::phrase::{Bound, BuildError, Keyed, Vars, choose_pokemon, up_to};
 use crate::{CardContext, PhraseUse, Rejection, Scope, Step};
 
-/// 効果文の全体の型。`T` は、ワザなら [`AttackText`]。
+/// 効果文の全体の型。`T` は、ワザなら [`AttackText`]、特性なら [`Ability`]、トレーナーズなら
+/// [`TrainerText`]。
 pub(crate) struct Whole<T> {
     /// 型。変数は句の型と同じ。
     pub(crate) key: &'static str,
@@ -62,6 +68,68 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(before_damage(collect)
                 .and(times_damage(Expr::Count(shown), p.n(0)?))
                 .and(effects(put_back)))
+        },
+    },
+];
+
+/// 特性の効果文の全体の型。
+pub(crate) const ABILITIES: &[Whole<Ability>] = &[];
+
+/// トレーナーズの効果文の全体の型。
+pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
+    // 「入れ替えてよい」は、バトル場にこのタイプのポケモンがいることも使える条件にする。
+    Whole {
+        key: "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の{type}ポケモンを、\
+              ベンチの{type}ポケモンと入れ替えてよい。",
+        build: |p, v| {
+            let chosen = v.fresh()?;
+            let switch = Effect::seq([
+                choose_pokemon(
+                    PokemonGroup::Bench(PlayerSpec::You),
+                    PokemonFilter::OfType(p.params.energy_type(1)?),
+                    1,
+                    chosen,
+                ),
+                Effect::Switch {
+                    player: PlayerSpec::You,
+                    with: chosen,
+                    receiver: SwitchReceiver::Active,
+                },
+            ]);
+            let active = PokemonFilter::OfType(p.params.energy_type(0)?);
+            Ok(stadium_use(UseEffect::new(switch).when(Cond::has_pokemon(
+                PokemonGroup::Active(PlayerSpec::You),
+                active,
+            ))))
+        },
+    },
+    // 「つけてよい」は、エネルギーを 1 枚も選ばないことで、つけないことを選べる。「バトル場にいるなら」は、
+    // 番の終わりに効果を行うときに確かめる。
+    Whole {
+        key: "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、\
+              自分のトラッシュから基本エネルギーを1枚選び、そのポケモンにつけてよい。",
+        build: |_, v| {
+            let energy = v.fresh()?;
+            let attach = Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::BasicEnergy,
+                    selection: up_to(1),
+                    store: energy,
+                },
+                Effect::AttachEnergy {
+                    cards: energy,
+                    to: Target::This,
+                },
+            ]);
+            Ok(TrainerText::from(Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Own),
+                effect: Effect::when(Cond::IsActive(Target::This), attach),
+            }))
         },
     },
 ];
@@ -135,7 +203,7 @@ mod tests {
 
     fn read(text: &str) -> Result<crate::Assembly, Rejection> {
         let mut assembler = Assembler::new().unwrap();
-        assembler.wholes = Matcher::new(TABLE).unwrap();
+        assembler.whole_attacks = Matcher::new(TABLE).unwrap();
         let context = CardContext {
             card_of: &|_| None,
             attacks: &[],

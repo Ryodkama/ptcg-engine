@@ -5,12 +5,12 @@
 use std::fmt;
 
 use ptcg_cards::parts::{
-    AttackText, TextPart, also_damage_by, before_damage, bonus_damage, effects, normalize,
-    unprinted,
+    AttackText, TextPart, TrainerText, also_damage_by, before_damage, bonus_damage, effects,
+    normalize, unprinted,
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
-    AttackDef, CardId, Cmp, Cond, Damage, DamageSpec, Effect, Expr, Flips, PlayerSpec,
+    Ability, AttackDef, CardId, Cmp, Cond, Damage, DamageSpec, Effect, Expr, Flips, PlayerSpec,
     SpecialCondition, Target, Var,
 };
 
@@ -21,7 +21,7 @@ use crate::phrase::{
     Phrase, Piece, Vars, indicator,
 };
 use crate::sentence::{Unit, split};
-use crate::usage::{UsageTables, may_wrongly_choose_none};
+use crate::usage::{Named, UsageTables, may_wrongly_choose_none};
 use crate::whole::{self, Whole};
 
 /// 「そして山札を切る。」
@@ -37,10 +37,12 @@ const COUNTERS: &str = "ダメカン";
 #[derive(Debug)]
 pub struct Assembler {
     /// 効果文の全体の型。
-    pub(crate) wholes: Matcher<Whole<AttackText>>,
-    phrases: Matcher<Phrase>,
-    conditions: Matcher<Condition>,
-    leads: Matcher<Lead>,
+    pub(crate) whole_attacks: Matcher<Whole<AttackText>>,
+    pub(crate) whole_abilities: Matcher<Whole<Ability>>,
+    pub(crate) whole_trainers: Matcher<Whole<TrainerText>>,
+    pub(crate) phrases: Matcher<Phrase>,
+    pub(crate) conditions: Matcher<Condition>,
+    pub(crate) leads: Matcher<Lead>,
     pub(crate) usage: UsageTables,
 }
 
@@ -49,8 +51,8 @@ pub struct Assembler {
 pub(crate) struct Words<'a> {
     /// 句の型。
     pub(crate) phrases: &'a [&'a Matcher<Phrase>],
-    /// `phrases` のどれにも当てはまらない句だけに使う句の型。
-    pub(crate) fallback: Option<&'a Matcher<Phrase>>,
+    /// 「」の名前のカードを選ぶ句の型。
+    pub(crate) named: Option<&'a Named>,
     pub(crate) conditions: &'a Matcher<Condition>,
     pub(crate) leads: &'a Matcher<Lead>,
     /// [`AFTER_THEN`] と同じ形の表。
@@ -313,7 +315,9 @@ impl Assembler {
     pub fn new() -> Result<Self, TableError> {
         let table_error = |(key, error)| TableError { key, error };
         Ok(Self {
-            wholes: Matcher::new(whole::ATTACKS).map_err(table_error)?,
+            whole_attacks: Matcher::new(whole::ATTACKS).map_err(table_error)?,
+            whole_abilities: Matcher::new(whole::ABILITIES).map_err(table_error)?,
+            whole_trainers: Matcher::new(whole::TRAINERS).map_err(table_error)?,
             phrases: Matcher::new(PHRASES).map_err(table_error)?,
             conditions: Matcher::new(CONDITIONS).map_err(table_error)?,
             leads: Matcher::new(LEADS).map_err(table_error)?,
@@ -333,7 +337,7 @@ impl Assembler {
             steps: vec![step],
             parts,
         };
-        whole::read(&self.wholes, &text, card, make, || {
+        whole::read(&self.whole_attacks, &text, card, make, || {
             self.attack_by_sentence(&text, card)
         })
     }
@@ -343,7 +347,7 @@ impl Assembler {
         let units = split(text).ok_or(Rejection::Malformed)?;
         let words = Words {
             phrases: &[&self.phrases],
-            fallback: None,
+            named: None,
             conditions: &self.conditions,
             leads: &self.leads,
             after_then: &[AFTER_THEN],
@@ -619,9 +623,11 @@ impl Words<'_> {
         for phrases in self.phrases {
             found.extend(find(phrases, sentence, clause, card)?);
         }
-        match (found.len(), self.fallback) {
-            (0, Some(fallback)) => find(fallback, sentence, clause, card),
-            (0 | 1, _) => Ok(found.pop()),
+        if let Some(named) = self.named {
+            found.extend(named.find(sentence, clause, card)?);
+        }
+        match found.len() {
+            0 | 1 => Ok(found.pop()),
             _ => Err(Rejection::Ambiguous {
                 text: sentence.to_owned(),
                 keys: found.iter().map(|matched| matched.phrase.key).collect(),
@@ -1635,7 +1641,7 @@ mod tests {
         let text = "のぞむなら、自分の山札を2枚引く。";
         for (more, ambiguous) in [(PHRASE, false), (DRAW, true)] {
             let assembler = Assembler {
-                wholes: Matcher::new(WHOLES).unwrap(),
+                whole_attacks: Matcher::new(WHOLES).unwrap(),
                 ..with_phrases(more)
             };
             let error = assembler.attack(text, CONTEXT).unwrap_err();
@@ -1652,27 +1658,23 @@ mod tests {
         }
     }
 
-    /// 予備の表のほかは、表どうしでも同じ文を 2 回書けない。
+    /// 表どうしでも同じ文を 2 回書けない。
     #[test]
     fn tables_do_not_hide_each_other() {
         const DRAW: &[Phrase] = &[duplicate("自分の山札を{n}枚引く。")];
         let assembler = Assembler::new().unwrap();
         let more = Matcher::new(DRAW).unwrap();
-        let read = |phrases: &[&Matcher<Phrase>], fallback| {
-            let words = Words {
-                phrases,
-                fallback,
-                conditions: &assembler.conditions,
-                leads: &assembler.leads,
-                after_then: &[],
-                after: &[],
-            };
-            words.phrase("", "自分の山札を2枚引く。", CONTEXT)
+        let words = Words {
+            phrases: &[&more, &assembler.phrases],
+            named: None,
+            conditions: &assembler.conditions,
+            leads: &assembler.leads,
+            after_then: &[],
+            after: &[],
         };
         assert!(matches!(
-            read(&[&more, &assembler.phrases], None),
+            words.phrase("", "自分の山札を2枚引く。", CONTEXT),
             Err(Rejection::Ambiguous { .. })
         ));
-        assert!(read(&[&assembler.phrases], Some(&more)).unwrap().is_some());
     }
 }
