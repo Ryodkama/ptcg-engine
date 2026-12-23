@@ -167,6 +167,66 @@ mod tests {
         }
     }
 
+    /// 公式 Q&A：3 個に足りなくても、もどせるだけもどせばベンチにダメージを与える。1 個ももどせなければ
+    /// 与えない（上級ガイド p.55）。
+    #[effect_test(
+        "のぞむなら、このポケモンについているエネルギーを3個選び、山札にもどして切る。その場合、相手のベンチポケモン1匹にも、120ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
+    )]
+    fn returning_fewer_energies_still_damages_the_bench() {
+        let text = "のぞむなら、このポケモンについているエネルギーを3個選び、山札にもどして切る。その場合、相手のベンチポケモン1匹にも、120ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+        for (energies, benched) in [(3, 12), (2, 12), (0, 0)] {
+            let mut game = game(Some((100, None)), text, |you, opponent| {
+                (
+                    you.active(pokemon(USER).energies(vec![FIRE; energies]))
+                        .prizes([FIRE; 2]),
+                    opponent.active(TARGET).bench(BENCHED).prizes([FIRE; 2]),
+                )
+            })
+            .build();
+            game.use_attack(0);
+            game.yes();
+            for card in game.active(YOU).energies().to_vec() {
+                game.choose(card);
+            }
+            if benched > 0 {
+                let target = game.bench(OPPONENT, 0).card();
+                game.choose(target);
+            }
+            assert_attack_done(&mut game);
+            assert!(game.active(YOU).energies().is_empty());
+            assert_eq!(game.damage_counters(OPPONENT), DamageCounters(10));
+            assert_eq!(
+                game.bench(OPPONENT, 0).damage_counters(),
+                DamageCounters(benched),
+                "エネルギー {energies} 個"
+            );
+        }
+    }
+
+    /// 公式 Q&A：トラッシュする雷エネルギーが無くても、マヒにする。
+    #[effect_test(
+        "のぞむなら、このポケモンについている雷エネルギーを2個トラッシュし、相手のバトルポケモンをマヒにする。"
+    )]
+    fn paralyzes_without_energy_to_discard() {
+        let text = "のぞむなら、このポケモンについている雷エネルギーを2個トラッシュし、相手のバトルポケモンをマヒにする。";
+        let mut game = game(Some((50, None)), text, |you, opponent| {
+            (
+                you.active(pokemon(USER).energies([FIRE])).prizes([FIRE; 2]),
+                opponent.active(TARGET).prizes([FIRE; 2]),
+            )
+        })
+        .build();
+        game.use_attack(0);
+        game.yes();
+        assert_attack_done(&mut game);
+        assert_eq!(game.active(YOU).energies().len(), 1);
+        assert!(
+            game.active(OPPONENT)
+                .conditions()
+                .has(SpecialCondition::Paralyzed)
+        );
+    }
+
     /// 入れ替えたときだけ、新しいバトルポケモンに、弱点を計算したダメージを与える（上級ガイド p.61）。
     #[effect_test(
         "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンに30ダメージ。"

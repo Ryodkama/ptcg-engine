@@ -348,6 +348,18 @@ fn special_condition_is_a_condition() {
     ] {
         assert_eq!(holds(you(), opponent(), cond.clone()), expected, "{cond:?}");
     }
+    for condition in [
+        SpecialCondition::Asleep,
+        SpecialCondition::Burned,
+        SpecialCondition::Confused,
+        SpecialCondition::Paralyzed,
+    ] {
+        let opponent = Side::new().active(pokemon(MON).condition(condition));
+        assert!(
+            holds(you(), opponent, is(Target::Active(OPP), None)),
+            "{condition:?}"
+        );
+    }
 }
 
 /// 「ポケモンex」「1進化ポケモン」「たねポケモン」は、いちばん上のカードで決める。
@@ -379,4 +391,35 @@ fn tag_and_stage_filters_look_at_the_top_card() {
             );
         }
     }
+}
+
+/// 上級ガイド p.7：状況が何も変わらないトレーナーズと特性は使えない。
+#[test]
+fn new_instructions_change_nothing_without_a_target() {
+    let changes = |you: Side, opponent: Side, effect: &Effect| {
+        let game = Scenario::new(cards())
+            .you(you.prizes([OTHER]))
+            .opponent(opponent.prizes([OTHER]))
+            .build();
+        crate::effect::change::may_change(game.state(), effect, YOU, None, None, false)
+    };
+    let mon = || Side::new().active(MON);
+
+    let discard_unseen = Effect::seq([
+        Effect::PickUnseen {
+            player: OPP,
+            count: Expr::Const(1),
+            store: V0,
+        },
+        discard(V0),
+    ]);
+    assert!(changes(mon(), mon().hand([OTHER]), &discard_unseen));
+    assert!(!changes(mon(), mon(), &discard_unseen));
+
+    let recover = Effect::RecoverConditions {
+        target: Target::Active(PlayerSpec::You),
+    };
+    let asleep = Side::new().active(pokemon(MON).condition(SpecialCondition::Asleep));
+    assert!(changes(asleep, mon(), &recover));
+    assert!(!changes(mon(), mon(), &recover));
 }
