@@ -15,6 +15,8 @@ pub(crate) const REGISTRATIONS: Registrations = Registrations {
     abilities: abilities::ABILITIES,
     trainers: trainers::TRAINERS,
     generated_attacks: crate::generated::ATTACKS,
+    generated_abilities: crate::generated::ABILITIES,
+    generated_trainers: crate::generated::TRAINERS,
     attack_overrides: &[],
     ability_overrides: &[],
     trainer_overrides: &[],

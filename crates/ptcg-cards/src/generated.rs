@@ -4,16 +4,18 @@
 //! `tools/assemble` の句の型で直して生成し直すか、[`crate::effects`] に手で書いた登録で置き換える。
 //! ここには、生成したコードが使う短い書き方だけを手で書く。
 
+mod abilities;
 mod cards;
 mod damage;
 mod energy;
 mod field;
 mod next_turn;
 mod status;
+mod trainers;
 
-use ptcg_engine::{ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
+use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
 
-use crate::registry::{AttackText, Entry, ParamError, Params};
+use crate::registry::{AttackText, Entry, ParamError, Params, TrainerText};
 
 /// 自動で組み立てたワザの登録。ファイルごと。
 pub(crate) const ATTACKS: &[&[Entry<AttackText>]] = &[
@@ -25,15 +27,21 @@ pub(crate) const ATTACKS: &[&[Entry<AttackText>]] = &[
     status::ATTACKS,
 ];
 
-/// 自動で組み立てたワザの登録 1 つ。今の句の型で組み立てた結果と同じかを、`tools/assemble` の
-/// テストが確かめるのに使う。
-#[derive(Debug, Clone, Copy)]
-pub struct GeneratedAttack(&'static Entry<AttackText>);
+/// 自動で組み立てた特性の登録。
+pub(crate) const ABILITIES: &[Entry<Ability>] = abilities::ABILITIES;
 
-impl GeneratedAttack {
+/// 自動で組み立てたトレーナーズの登録。
+pub(crate) const TRAINERS: &[Entry<TrainerText>] = trainers::TRAINERS;
+
+/// 自動で組み立てた登録 1 つ。今の句の型で組み立てた結果と同じかを、`tools/assemble` のテストが
+/// 確かめるのに使う。
+#[derive(Debug)]
+pub struct Generated<T: 'static>(&'static Entry<T>);
+
+impl<T> Generated<T> {
     /// 登録の鍵。効果文か、`{card_name}` を含む型。
     #[must_use]
-    pub fn key(self) -> &'static str {
+    pub fn key(&self) -> &'static str {
         self.0.key
     }
 
@@ -42,14 +50,24 @@ impl GeneratedAttack {
     /// # Errors
     ///
     /// 型の値を引けないとき。
-    pub fn build(self, params: &Params) -> Result<AttackText, ParamError> {
+    pub fn build(&self, params: &Params) -> Result<T, ParamError> {
         (self.0.build)(params)
     }
 }
 
 /// 自動で組み立てたワザの登録のすべて。
-pub fn generated_attacks() -> impl Iterator<Item = GeneratedAttack> {
-    ATTACKS.iter().copied().flatten().map(GeneratedAttack)
+pub fn generated_attacks() -> impl Iterator<Item = Generated<AttackText>> {
+    ATTACKS.iter().copied().flatten().map(Generated)
+}
+
+/// 自動で組み立てた特性の登録のすべて。
+pub fn generated_abilities() -> impl Iterator<Item = Generated<Ability>> {
+    ABILITIES.iter().map(Generated)
+}
+
+/// 自動で組み立てたトレーナーズの登録のすべて。
+pub fn generated_trainers() -> impl Iterator<Item = Generated<TrainerText>> {
+    TRAINERS.iter().map(Generated)
 }
 
 const fn n(value: u16) -> Expr {

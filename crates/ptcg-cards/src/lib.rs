@@ -25,13 +25,16 @@ pub use registry::{
 ///
 /// 効果文を句に分けて句の型に当てはめる解析は、カードを取り込むときのツール（`tools/assemble`）
 /// にあり、このクレートには含めない（10.5）。ここには、手で書く登録と同じ型の照合
-/// （[`parts::Template`]）と、ワザの部品（[`parts::AttackText`]）だけを置く。
+/// （[`parts::Template`]）と、ワザ、特性、トレーナーズの部品だけを置く。
 pub mod parts {
-    pub use crate::generated::{GeneratedAttack, generated_attacks};
+    pub use crate::generated::{
+        Generated, generated_abilities, generated_attacks, generated_trainers,
+    };
     pub use crate::registry::{
-        AttackText, Params, Template, TextPart, also_damage, also_damage_by, before_damage,
-        bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage, normalize,
-        times_damage, without_weakness,
+        AttackText, Params, Template, TextPart, TrainerText, activated_when, also_damage,
+        also_damage_by, before_damage, bonus_damage, damage_weakness, declared, effects,
+        ignoring_effects, minus_damage, normalize, passives, stadium_use, times_damage, triggered,
+        without_weakness,
     };
 }
 
