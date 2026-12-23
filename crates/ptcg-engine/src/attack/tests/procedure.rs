@@ -400,40 +400,23 @@ fn attacks_whose_effect_cannot_resolve_are_not_offered_in_compat_mode() {
 }
 
 #[test]
-fn damage_attacks_need_the_cards_their_effect_takes_first_in_compat_mode() {
-    // docs/design.md 7 章「効果を最後まで解決できないワザ」：C++ 版は、ダメージのあるワザでも、効果の
-    // 先頭の命令が取るカード（山札を引くなら山札）が無ければ選ばせない。ダメージを与える前の効果も
-    // あるワザと、カードを取らない効果（ダメカンをのせる）のワザは選ばせる。
-    let draw = || Effect::Draw {
+fn damage_attacks_are_offered_even_if_the_effect_cannot_resolve_in_compat_mode() {
+    // C++ 版は、数字のダメージが書かれたワザの効果の条件は確かめない。
+    let user = fire().attack(&[], 30).effect(Effect::Draw {
         player: PlayerSpec::You,
         count: Expr::Const(2),
-    };
-    let user = fire()
-        .attack(&[], 30)
-        .effect(draw())
-        .attack(&[], 30)
-        .effect(counters_on(opponent_bench(), 1))
-        .attack(&[], 30)
-        .before_damage(Effect::FlipCoins {
-            flips: Flips::Times(Expr::Const(1)),
-            store: V0,
-        })
-        .effect(draw());
+    });
     let cards = TestCatalog::new()
         .add_pokemon(USER, user)
         .add_pokemon(TARGET, plain(100))
         .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
         .build();
-    let scenario = || {
-        Scenario::new(Arc::clone(&cards))
-            .you(Side::new().active(USER).prizes([FILL]))
-            .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]))
-    };
-    assert_eq!(scenario().build().offered_attacks(), [0, 1, 2]);
-    assert_eq!(
-        scenario().cabt_compatible().build().offered_attacks(),
-        [1, 2]
-    );
+    let mut game = Scenario::new(cards)
+        .you(Side::new().active(USER).prizes([FILL]))
+        .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]))
+        .cabt_compatible()
+        .build();
+    assert_eq!(game.offered_attacks(), [0]);
 }
 
 #[test]

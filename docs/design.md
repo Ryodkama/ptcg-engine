@@ -215,7 +215,7 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | 項目 | テスト | 互換モードのテスト |
 | --- | --- | --- |
 | 先攻・後攻 | `setup/tests.rs` の `coin_decides_who_chooses_the_turn_order` | `setup/tests.rs` の `player_zero_chooses_the_turn_order_in_compat_mode` |
-| 効果を最後まで解決できないワザ | `attack/tests/procedure.rs` の `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` | `attack/tests/procedure.rs` の `attacks_whose_effect_cannot_resolve_are_not_offered_in_compat_mode`、`damage_attacks_need_the_cards_their_effect_takes_first_in_compat_mode` |
+| 効果を最後まで解決できないワザ | `attack/tests/procedure.rs` の `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` | `attack/tests/procedure.rs` の `attacks_whose_effect_cannot_resolve_are_not_offered_in_compat_mode`、`damage_attacks_are_offered_even_if_the_effect_cannot_resolve_in_compat_mode` |
 | メガジガルデex「ムニキスゼロ」 | `attack/tests/procedure.rs` の `the_attacker_chooses_the_order_of_coins_for_each_pokemon`。効果の木の命令 `Effect::flip_coin_for_each` で、順番を選ぶ判断（`EffectPrompt::Order`）を出してから 1 匹ずつコインを投げる | `attack/tests/procedure.rs` の `coins_for_each_pokemon_go_from_left_to_right_in_compat_mode` |
 | 同時のきぜつのサイド | `knockout/tests.rs` の `simultaneous_knock_outs_follow_the_next_turn_player_first` | `knockout/tests.rs` の `simultaneous_knock_outs_let_the_second_player_take_prizes_first_in_compat_mode` |
 | 同時に起きたトリガーの順番を決める人 | `trigger/tests.rs` の `the_orderer_is_fixed_for_each_timing` | `trigger/tests.rs` の `the_orderer_during_checkup_is_the_next_player_in_compat_mode` |
@@ -246,21 +246,25 @@ C++ 版との差分テスト（9 章）では、上の違いのせいで結果�
 | 効果を最後まで解決できないワザ | `attack::rule_allows` |
 | ムニキスゼロ | `EffectFrame::order_for_coins` |
 | 同時のきぜつのサイド | `knockout::prize_order` |
-| 同時に起きたトリガー | `trigger::orderer`（決める人）、`trigger::rule_allows`（働くか） |
+| 同時に起きたトリガーの順番を決める人 | `trigger::orderer` |
 | 抵抗力 | `damage::resistance_for` |
-| 手札をすべて山札にもどして切る | `effect/frame.rs` の `ShuffleHandIntoDeck` |
 
-C++ 版は、ワザやトリガーの効果の先頭に「対象のカードがある」などの条件を、カードごとに手で書いています。Rust 版の効果の木はこの条件を持たないので、互換モードでは、先頭の命令から条件を組み立てます（`effect/leading.rs`）。先頭が山札を引く命令なら山札、カードを選ぶ命令なら選べるカードがあるかを見ます。カードごとの条件を近似したものなので、C++ 版と合わないカードがありえます。分かっているのは、メガルカリオex「はどうづき」です。ベンチにポケモンがいないとき、C++ 版は選べ、互換モードでは選べません。
+C++ 版は、数字のダメージが書かれていないワザ（「×」を含む）だけ、カードごとに手で書いた条件（山札がある、ベンチに空きがあるなど）を確かめ、満たさなければ選ばせません。Rust 版の効果の木はこの条件を持たないので、互換モードでは、ダメージを与えないワザの効果が何も変えないときに選ばせない、と近似します。C++ 版が条件を書いていないワザ（HP が減っていないときの回復など）では合いません。M3 のデッキのワザでは、違いは見つかっていません。
 
 M3 のカードを書いたときに見つけた違いの扱いは、次のとおりです。C++ 版のコードで確かめました。
 
 | 項目 | 公式ルール（Rust 版の既定） | C++ 版 | 扱い |
 | --- | --- | --- | --- |
-| リーリエの決心の手札がそのカードだけ | 使えて、山札を引く（公式 Q&A） | 使えるが、引かない（山札を切ることを「その後」の前の文に数えない） | 互換モードで合わせる。ジャッジマン、アンフェアスタンプも同じ |
-| 力の砂時計の「バトル場にいるなら」 | 効果を行うときに確かめる | 働く前に確かめる | 互換モードで合わせる |
 | アカマツ、ヒカリ、シークレットボックスの選ぶ順番 | 効果文の順 | 1 枚ずつ選んで動かす | 結果は同じ。差分テストで読み替える |
 | ふしぎなアメの選び方 | 手札のカード、ポケモンの順に 2 回で選ぶ | 組を 1 回で選ぶ | 結果は同じ。差分テストで読み替える |
 | ルールを持つポケモン | かがやくポケモンや V なども含む（上級ガイド p.49〜50） | ex とメガシンカ ex だけ | 既知の違い。M3 のデッキには影響しない |
+
+次は、カードを書いたときに違いとしていましたが、C++ 版のコードを読み直すと同じでした。
+
+- 手札がそのカードだけのリーリエの決心とゼイユ：使えて、山札を引く。
+- 力の砂時計の「バトル場にいるなら」：働く順番を選んだあと、効果を行う直前に確かめる。
+- ポケモンチェックでのきぜつ：「前の相手の番にきぜつしていた」に数えない。
+- プレシャスキャリーの上限：C++ 版の 99 枚も、ベンチの空きで抑えられる。
 
 ## 8. 決定性、並列、性能
 

@@ -15,9 +15,7 @@ use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, compute_derived};
-use crate::effect::{
-    Advance, Effect, EffectFrame, LeadingIf, field_pokemon, leading_sources_exist, may_change,
-};
+use crate::effect::{Advance, Effect, EffectFrame, field_pokemon, may_change};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -172,31 +170,20 @@ fn rule_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackD
 
 /// C++ 版がワザを選ばせるか（docs/design.md 7 章「効果を最後まで解決できないワザ」）。
 ///
-/// C++ 版は、ダメージ以外の効果の並びの先頭に、対象のカードがある（山札、トラッシュのカードなど）
-/// という条件を持つワザを、条件を満たさなければ選ばせない。ダメージを与える前の効果もあるワザは
-/// 確かめない。Rust 版の効果の木には条件が無いので、次のどちらかなら選ばせない。
-/// - ダメージの無いワザで、効果を行っても何も変わらないと分かっている（[`may_change`]）。
-/// - ダメージを与える前の効果が無く、ダメージ以外の効果の先頭の命令が取るカードが無い。
+/// C++ 版は、数字のダメージが書かれていないワザだけ、カードごとに手で書いた条件（山札がある、
+/// ベンチに空きがあるなど）を確かめる。効果の木にはその条件が無いので、ダメージを与えないワザの
+/// 効果が何も変えないと分かっているとき（[`may_change`]）に選ばせない、と近似する。
 fn cabt_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackDef) -> bool {
+    if !def.damage.is_empty() {
+        return true;
+    }
+    let effects: Vec<Effect> = [&def.before_damage, &def.effects]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
     let pokemon = state.pokemon_id(card);
-    if def.damage.is_empty() {
-        let effects: Vec<Effect> = [&def.before_damage, &def.effects]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect();
-        if !effects.is_empty()
-            && !may_change(state, &Effect::seq(effects), player, pokemon, None, false)
-        {
-            return false;
-        }
-    }
-    match (&def.before_damage, &def.effects) {
-        (None, Some(effects)) => {
-            leading_sources_exist(state, effects, player, pokemon, LeadingIf::Skip)
-        }
-        (Some(_), _) | (None, None) => true,
-    }
+    effects.is_empty() || may_change(state, &Effect::seq(effects), player, pokemon, None, false)
 }
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。

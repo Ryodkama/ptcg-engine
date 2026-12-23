@@ -556,18 +556,11 @@ impl EffectFrame {
             Effect::ShuffleHandIntoDeck { player } => {
                 let player = self.player(player);
                 let hand = Location::new(player, Zone::Hand);
-                let cards = state.zones(player).hand().to_vec();
-                for &card in &cards {
+                for card in state.zones(player).hand().to_vec() {
                     state.move_to_deck(card, hand, DeckEnd::Top)?;
                 }
                 state.shuffle_deck(player);
-                // 公式 Q&A では、山札が 1 枚以上になれば行えたとする。互換モードでは C++ 版と同じく、
-                // 山札を切ることは数えず、手札をもどしたときだけ行えたとする（docs/design.md 7 章）。
-                let performed = match state.config().rules {
-                    RuleSet::Official => !state.zones(player).deck().is_empty(),
-                    RuleSet::CabtCompatible => !cards.is_empty(),
-                };
-                if performed {
+                if !state.zones(player).deck().is_empty() {
                     self.mark_performed();
                 }
             }

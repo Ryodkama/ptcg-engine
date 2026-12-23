@@ -18,7 +18,7 @@ use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{Trigger, TriggerPokemon, TriggerWhen, Whose};
 use crate::config::RuleSet;
 use crate::derived::{PokemonDerived, compute_derived};
-use crate::effect::{Effect, LeadingIf, leading_sources_exist};
+use crate::effect::Effect;
 use crate::ids::{PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::GameState;
@@ -200,7 +200,6 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
             listeners
                 .iter()
                 .filter(move |listener| listener.hears(occasion, turn))
-                .filter(|listener| rule_allows(state, listener))
                 .map(|listener| Pending {
                     origin: listener.origin,
                     holder: listener.holder,
@@ -208,24 +207,6 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
                 })
         })
         .collect()
-}
-
-/// 照合した効果を、設定のルールで働かせるか。
-///
-/// 互換モードでは、C++ 版と同じく、照合する時点で効果の先頭の条件（「〜なら」と、選ぶカードが
-/// あるか）を確かめ、満たさないものは働かせない（docs/design.md 7 章「C++ 版との互換モード」）。
-/// 公式では、条件は効果を行うときに確かめる。
-fn rule_allows(state: &GameState, listener: &Listener<'_>) -> bool {
-    match state.config().rules {
-        RuleSet::Official => true,
-        RuleSet::CabtCompatible => leading_sources_exist(
-            state,
-            &listener.trigger.effect,
-            listener.user,
-            Some(listener.holder),
-            LeadingIf::Check,
-        ),
-    }
 }
 
 /// 出来事を聞いているもの。特性か、場のポケモンにかけた期限付きのリスナー。
