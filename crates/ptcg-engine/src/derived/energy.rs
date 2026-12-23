@@ -1,5 +1,7 @@
 //! 付いているエネルギーの数え方と、ワザに必要なエネルギー（docs/design-effects.md 8.2 の層 3）。
 
+use smallvec::SmallVec;
+
 use crate::catalog::{EnergyType, Provides};
 use crate::ids::CardIdx;
 
@@ -14,7 +16,7 @@ pub(crate) struct EnergyUnit {
 
 /// ポケモンに付いているエネルギー。並びはつけた順。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct EnergyUnits(Vec<EnergyUnit>);
+pub(crate) struct EnergyUnits(SmallVec<[EnergyUnit; 4]>);
 
 impl FromIterator<EnergyUnit> for EnergyUnits {
     fn from_iter<I: IntoIterator<Item = EnergyUnit>>(iter: I) -> Self {

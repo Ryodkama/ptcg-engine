@@ -7,6 +7,8 @@
 //! 置き換える効果のうち、きぜつしてトラッシュするとき、とられるサイドの枚数、ワザのダメージで
 //! きぜつするときの 3 つの差し込み口もここに置く。
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
@@ -16,7 +18,7 @@ use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::derived::{Derived, PokemonDerived, compute_derived};
+use crate::derived::{Derived, PokemonDerived};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::stack::{Frame, Progress};
@@ -190,7 +192,7 @@ fn trash(
     knocked_out: &[KnockedOut],
     owed: &mut Owed,
 ) -> Result<(), InternalError> {
-    let derived = compute_derived(state, state.phase());
+    let derived = Arc::clone(state.derived());
     let mut moves = Vec::with_capacity(knocked_out.len());
     for ko in knocked_out {
         let Some(card) = field_card(state, ko.pokemon) else {
@@ -347,8 +349,8 @@ fn knocked_out_now(
     order: [PlayerId; 2],
 ) -> Result<Vec<(PlayerId, CardIdx)>, InternalError> {
     let mut knocked_out = Vec::new();
+    let derived = state.derived();
     // 最大 HP は継続効果を反映した値で比べる。効果で 0 になれば、ダメカンが無くてもきぜつする。
-    let derived = compute_derived(state, state.phase());
     for player in order {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();

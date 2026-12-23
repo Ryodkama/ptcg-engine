@@ -5,12 +5,11 @@
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
-use crate::applied::Phase;
 use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
-use crate::derived::{Derived, PokemonDerived, compute_derived};
+use crate::derived::{Derived, PokemonDerived};
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
@@ -33,8 +32,8 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let zones = state.zones(player);
     let can_play_basic = zones.bench_room() > 0;
     let can_attach = !turn.has_used(OncePerTurn::AttachEnergy);
-    let derived = compute_derived(state, Phase::Turn);
-    let mut choices = trigger::declared_choices(state, player);
+    let derived = state.derived();
+    let mut choices = trigger::declared_choices(state, player, derived);
     for card in state.distinct_cards(zones.hand(), |_| true) {
         let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
             continue;
@@ -46,7 +45,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         choices.extend(
             zones
                 .field()
-                .filter(|pokemon| can_evolve(state, turn, &derived, card, pokemon))
+                .filter(|pokemon| can_evolve(state, turn, derived, card, pokemon))
                 .map(|pokemon| Choice::Evolve {
                     card,
                     target: pokemon.card(),
@@ -65,13 +64,13 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             );
         }
         if let Some(trainer) = kind.trainer() {
-            choices.extend(play::hand_choices(state, turn, &derived, card, trainer));
+            choices.extend(play::hand_choices(state, turn, derived, card, trainer));
         }
     }
-    choices.extend(play::ability_choices(state, turn, &derived));
+    choices.extend(play::ability_choices(state, turn, derived));
     choices.extend(play::stadium_choice(state, turn));
-    choices.extend(attack::attack_choices(state, turn));
-    if can_retreat(state, turn, &derived) {
+    choices.extend(attack::attack_choices(state, turn, derived));
+    if can_retreat(state, turn, derived) {
         choices.push(Choice::Retreat);
     }
     choices.push(Choice::EndTurn);
@@ -141,7 +140,8 @@ fn can_retreat(state: &GameState, turn: TurnInfo, derived: &Derived) -> bool {
 /// （p.24、30）。
 pub(super) fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
     let active = state.zones(player).active()?;
-    compute_derived(state, Phase::Turn)
+    state
+        .derived()
         .pokemon(active.card())
         .and_then(PokemonDerived::retreat_cost)
         .map(|cost| cost.0)
@@ -237,10 +237,7 @@ pub(super) fn retreat_energy_choices(
     let Some(active) = state.zones(player).active() else {
         return Vec::new();
     };
-    let Some(derived) = compute_derived(state, Phase::Turn)
-        .pokemon(active.card())
-        .cloned()
-    else {
+    let Some(derived) = state.derived().pokemon(active.card()) else {
         return Vec::new();
     };
     let Some(cost) = derived.retreat_cost() else {
@@ -261,7 +258,8 @@ pub(super) fn retreat_energy_choices(
 /// にげるためのエネルギーを置く領域。置き換える効果を受けていれば手札（docs/design-effects.md 5 章）。
 fn retreat_energy_pile(state: &GameState, player: PlayerId) -> Pile {
     let to_hand = state.zones(player).active().is_some_and(|active| {
-        compute_derived(state, Phase::Turn)
+        state
+            .derived()
             .pokemon(active.card())
             .is_some_and(PokemonDerived::retreat_energy_to_hand)
     });

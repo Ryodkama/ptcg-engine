@@ -1,5 +1,6 @@
 //! 対戦の再生、ランダム対戦、性能の計測、デッキの検証、カードの登録の進み具合を見るコマンド。
 
+mod bench;
 mod cards;
 mod deck;
 mod pick;
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use ptcg_cards::CardDb;
+use ptcg_engine::EventRecording;
 
 use crate::deck::{DeckFile, DeckPool, Decks};
 use crate::random::{Check, Settings, Summary};
@@ -33,6 +35,9 @@ enum Command {
     ///
     /// 打ち切り（ルールの不具合）が 1 つでもあれば、失敗の終了コードで終わる。
     Random(RandomArgs),
+    /// 対戦の速さと、状態の複製、選択肢の作成、観測などの 1 回の時間を測る
+    /// （docs/design-runtime.md 4.1）。リリースビルドで使う。
+    Bench(BenchArgs),
     /// カードの登録の進み具合と、1 枚の定義を見る。
     #[command(subcommand)]
     Cards(cards::CardsCommand),
@@ -87,9 +92,35 @@ struct RandomArgs {
     max_decisions: u32,
 }
 
+#[derive(clap::Args)]
+struct BenchArgs {
+    /// carddata が書いた基本データ（例：data/cards.json）。省くと架空のカードで測る。
+    #[arg(long)]
+    cards: Option<PathBuf>,
+    /// デッキのファイル。`random` と同じ。
+    #[arg(long = "deck")]
+    decks: Vec<PathBuf>,
+    /// 全体のシード。
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+    /// 1 回の計測で回す対戦の数。
+    #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u64).range(1..))]
+    games: u64,
+    /// 複製や観測などの時間を測るのに使う状態の数。対戦の途中の判断待ちから集める。
+    #[arg(long, default_value_t = 2000, value_parser = clap::value_parser!(u32).range(1..))]
+    states: u32,
+    /// 計測を繰り返す回数。中央値と、最小〜最大を出す。
+    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..))]
+    repeat: u32,
+    /// 計測の前に、結果を捨てて回す回数。
+    #[arg(long, default_value_t = 1)]
+    warmup: u32,
+}
+
 fn main() -> Result<ExitCode> {
     match Cli::parse().command {
         Command::Random(args) => random(&args),
+        Command::Bench(args) => run_bench(&args),
         Command::Cards(command) => {
             cards::run(&command)?;
             Ok(ExitCode::SUCCESS)
@@ -135,17 +166,44 @@ fn checked_decks(db: &CardDb, paths: &[PathBuf]) -> Result<Vec<DeckFile>> {
     Ok(files)
 }
 
-fn random(args: &RandomArgs) -> Result<ExitCode> {
-    let db = match &args.cards {
+/// カードのデータベースを読む。`path` が無ければ架空のカード。
+fn load_db(path: Option<&PathBuf>) -> Result<Arc<CardDb>> {
+    let db = match path {
         Some(path) => cards::load(path)?,
         None => sample::card_db().context("架空のカードの定義が壊れている")?,
     };
-    let db = Arc::new(db);
-    let decks = if args.decks.is_empty() {
-        Decks::Random(DeckPool::new(&db)?)
+    Ok(Arc::new(db))
+}
+
+/// `--deck` のファイル。無ければ、データベースから乱数で組む。
+fn load_decks<'a>(db: &'a CardDb, paths: &[PathBuf]) -> Result<Decks<'a>> {
+    Ok(if paths.is_empty() {
+        Decks::Random(DeckPool::new(db)?)
     } else {
-        Decks::Files(checked_decks(&db, &args.decks)?)
+        Decks::Files(checked_decks(db, paths)?)
+    })
+}
+
+fn run_bench(args: &BenchArgs) -> Result<ExitCode> {
+    let db = load_db(args.cards.as_ref())?;
+    let decks = load_decks(&db, &args.decks)?;
+    if cfg!(debug_assertions) {
+        eprintln!("警告: デバッグビルドの値は、速さの目安にならない");
+    }
+    let plan = bench::Plan {
+        seed: args.seed,
+        games: args.games,
+        states: args.states,
+        repeat: args.repeat,
+        warmup: args.warmup,
     };
+    bench::run(&mut io::stdout().lock(), &db, &decks, plan)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn random(args: &RandomArgs) -> Result<ExitCode> {
+    let db = load_db(args.cards.as_ref())?;
+    let decks = load_decks(&db, &args.decks)?;
     let settings = Settings {
         seed: args.seed,
         start: args.start,
@@ -156,6 +214,7 @@ fn random(args: &RandomArgs) -> Result<ExitCode> {
         } else {
             Check::Engine
         },
+        events: EventRecording::On,
     };
     let started = Instant::now();
     let summary = random::run(&db, &decks, settings);
