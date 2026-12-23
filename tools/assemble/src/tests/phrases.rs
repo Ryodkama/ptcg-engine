@@ -1529,13 +1529,23 @@ fn the_receiver_must_be_the_active_that_took_the_damage() {
         "相手のベンチポケモン1匹にも、30ダメージ。",
         "相手のバトルポケモンをベンチポケモンと入れ替える。［バトル場に出すポケモンは相手が選ぶ。］",
         "のぞむなら、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。",
+        "このポケモンについているエネルギーを2個トラッシュし、相手のポケモン1匹に、30ダメージ。",
+        "このポケモンについているエネルギーを2個トラッシュし、相手のベンチポケモン1匹にも、30ダメージ。",
     ] {
-        let text = format!("{before}{cannot_retreat}");
-        let rejection = rejected_with(&text, None);
-        assert!(
-            matches!(rejection, Rejection::Rule { .. }),
-            "{text}：{rejection}"
-        );
+        for text in [
+            format!("{before}{cannot_retreat}"),
+            // 前に書かれていても同じ。入れ替えるのがあとなら、ワザを受けたポケモンにかかる。
+            format!("{cannot_retreat}{before}"),
+        ] {
+            if text.starts_with(cannot_retreat) && before.contains("入れ替える") {
+                continue;
+            }
+            let rejection = rejected_with(&text, None);
+            assert!(
+                matches!(rejection, Rejection::Rule { .. }),
+                "{text}：{rejection}"
+            );
+        }
     }
     // 自分のポケモンだけが動くか、ダメージを受けるなら、対象は変わらない。
     for before in [
@@ -1552,11 +1562,14 @@ fn the_receiver_must_be_the_active_that_took_the_damage() {
 #[test]
 fn conditions_on_damage_counters_only_change_the_damage() {
     let condition = "相手のバトルポケモンにダメカンがのっているなら、";
-    let rejection = rejected_with(
-        &format!("{condition}相手のバトルポケモンをマヒにする。"),
-        PLAIN,
-    );
-    assert!(matches!(rejection, Rejection::Rule { .. }), "{rejection}");
+    for rest in [
+        "相手のバトルポケモンをマヒにする。",
+        "このポケモンにも30ダメージ。",
+        "相手のベンチポケモン全員にも、それぞれ30ダメージ。",
+    ] {
+        let rejection = rejected_with(&format!("{condition}{rest}"), PLAIN);
+        assert!(matches!(rejection, Rejection::Rule { .. }), "{rejection}");
+    }
     def(&format!("{condition}30ダメージ追加。"), plus(10));
     def(&format!("{condition}このワザは失敗。"), PLAIN);
 }

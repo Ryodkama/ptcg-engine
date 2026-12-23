@@ -410,11 +410,15 @@ impl Words<'_> {
         } else {
             piece
         };
-        if matched.phrase.key.contains(RECEIVER) && !state.hits_only_the_active() {
-            return Err(rule(
-                sentence,
-                "ワザを受けたポケモンが、相手のバトルポケモンとは限らない",
-            ));
+        if matched.phrase.key.contains(RECEIVER) {
+            // 「このワザを受けたポケモン」の句は、今の相手のバトルポケモンを対象にする
+            if state.effects.iter().any(may_move_opponents_active) {
+                return Err(rule(
+                    sentence,
+                    "ワザを受けたポケモンが、もうバトル場にいない",
+                ));
+            }
+            state.receiver = Some(sentence.to_owned());
         }
         let mut rules = Vec::new();
         state.apply(sentence, &prefixes, piece, &mut rules)?;
@@ -627,6 +631,8 @@ pub(crate) struct State {
     /// 最後の効果が「のぞむなら、」で、「その場合、」をつなげられるか。
     wished: bool,
     coin: Option<Coin>,
+    /// 「このワザを受けたポケモン」の句がある文。
+    receiver: Option<String>,
     vars: Vars,
     follow: Follow,
     pub(crate) steps: Vec<Step>,
@@ -641,6 +647,7 @@ impl Default for State {
             then_ok: false,
             wished: false,
             coin: None,
+            receiver: None,
             vars: Vars::default(),
             follow: Follow::Nothing,
             steps: Vec::new(),
@@ -767,9 +774,11 @@ impl State {
                 }
                 Prefix::If(cond, phrase) => {
                     let p = piece.take().ok_or_else(|| rule(text, "条件が 2 つある"))?;
-                    // 段階 5 の効果の条件に、ワザのダメージを含めるかは、ガイドにも公式 Q&A にも無い
-                    if self.attack && phrase.key.contains(COUNTERS) && matches!(p, Piece::Effect(_))
-                    {
+                    // 段階 5 の効果の条件に、ワザのダメージを含めるかは、ガイドにも公式 Q&A にも無い。
+                    // 「このポケモンにも」などの量は、相手のバトルポケモンへのダメージのあとに求める。
+                    let after_damage =
+                        matches!(p, Piece::Effect(_) | Piece::Hit(Hit { choose: None, .. }));
+                    if self.attack && phrase.key.contains(COUNTERS) && after_damage {
                         return Err(rule(text, "ダメカンの条件をいつ判定するかが決まらない"));
                     }
                     let amount = indicator(cond);
@@ -1043,14 +1052,17 @@ impl State {
         }
     }
 
-    /// ワザのダメージを受けるのが相手のバトルポケモンだけで、今もバトル場にいるか。「このワザを受けた
-    /// ポケモン」の句は、相手のバトルポケモンを対象にする。
-    fn hits_only_the_active(&self) -> bool {
-        let elsewhere = self.parts.parts().iter().any(|part| {
+    /// このポケモンと相手のバトルポケモンのほかに、ワザのダメージを受けるポケモンがいるか。
+    fn hits_others(&self) -> bool {
+        self.parts.parts().iter().any(|part| {
             matches!(part, TextPart::Unprinted)
                 || matches!(part, TextPart::AlsoDamage(spec) if spec.target != Target::This)
-        });
-        !elsewhere && !self.effects.iter().any(may_move_opponents_active)
+        }) || self.effects.iter().any(|effect| {
+            any_instruction(
+                effect,
+                &|e| matches!(e, Effect::Damage(spec) if spec.target != Target::This),
+            )
+        })
     }
 
     /// `text_only` なら、ダメージの表記の無いワザだけの文とする。
@@ -1163,6 +1175,12 @@ impl State {
             }
             Follow::Note(_) | Follow::Nothing => {}
         }
+        if let Some(sentence) = self.receiver.as_deref().filter(|_| self.hits_others()) {
+            return Err(rule(
+                sentence,
+                "ワザを受けたポケモンが、相手のバトルポケモンとは限らない",
+            ));
+        }
         let mut effects_seq = self.effects;
         let stage5 = match effects_seq.len() {
             0 => None,
@@ -1182,26 +1200,43 @@ impl State {
 
 /// 相手のバトルポケモンを、ほかのポケモンに替えるかもしれない効果か。
 fn may_move_opponents_active(effect: &Effect) -> bool {
+    any_instruction(effect, &|e| {
+        matches!(
+            e,
+            Effect::Switch {
+                player: PlayerSpec::Opponent,
+                ..
+            } | Effect::Custom(_)
+        ) || matches!(e, Effect::CollectPokemon { target, .. } if *target != Target::This)
+    })
+}
+
+/// 効果の木の中の命令のどれかが `pred` を満たすか。
+fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
+    let any = |effects: &[Effect]| effects.iter().any(|e| any_instruction(e, pred));
     match effect {
         Effect::Seq(effects)
         | Effect::ChooseOne {
             options: effects, ..
-        } => effects.iter().any(may_move_opponents_active),
+        } => any(effects),
         Effect::If {
             then, otherwise, ..
         } => {
-            may_move_opponents_active(then)
-                || otherwise.as_deref().is_some_and(may_move_opponents_active)
+            any_instruction(then, pred)
+                || otherwise
+                    .as_deref()
+                    .is_some_and(|effect| any_instruction(effect, pred))
         }
-        Effect::Optional { effect, .. } => may_move_opponents_active(effect),
         Effect::AndThen { first, then } => {
-            may_move_opponents_active(first) || may_move_opponents_active(then)
+            any_instruction(first, pred) || any_instruction(then, pred)
         }
-        Effect::Repeat { body, .. } => may_move_opponents_active(body),
-        Effect::Switch { player, .. } => *player == PlayerSpec::Opponent,
-        Effect::CollectPokemon { target, .. } => *target != Target::This,
-        Effect::Custom(_) => true,
-        Effect::FlipCoins { .. }
+        Effect::Optional { effect: body, .. } | Effect::Repeat { body, .. } => {
+            any_instruction(body, pred)
+        }
+        Effect::Switch { .. }
+        | Effect::CollectPokemon { .. }
+        | Effect::Custom(_)
+        | Effect::FlipCoins { .. }
         | Effect::FlipCoinForEach { .. }
         | Effect::LookAtDeckTop { .. }
         | Effect::LookAtDeckBottom { .. }
@@ -1230,7 +1265,7 @@ fn may_move_opponents_active(effect: &Effect) -> bool {
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }
-        | Effect::Evolve { .. } => false,
+        | Effect::Evolve { .. } => pred(effect),
     }
 }
 
