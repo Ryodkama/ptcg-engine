@@ -67,7 +67,7 @@ impl PokemonTag {
     ];
 
     /// 印刷された区分なら、[`PokemonTags`] の中の位置。
-    fn bit(self) -> Option<u8> {
+    fn bit(self) -> Option<u32> {
         match self {
             Self::Ex => Some(1),
             Self::MegaEx => Some(1 << 1),
@@ -112,7 +112,7 @@ impl CardLabel {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "Vec<PokemonTag>", try_from = "Vec<PokemonTag>")]
 pub struct PokemonTags {
-    printed: u8,
+    printed: u32,
     owner: Option<OwnerId>,
 }
 
