@@ -974,6 +974,7 @@ impl GameState {
         }
         // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
         self.clear_effects(id, pokemon);
+        self.history.forget(id);
         self.update_knowledge(card, from, to, Facing::Up, &blind);
         if let (Some(card), Some(base)) = (self.card_view(card), self.card_view(pokemon)) {
             self.emit(Event::Evolved {
