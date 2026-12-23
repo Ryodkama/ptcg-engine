@@ -1638,3 +1638,65 @@ fn a_condition_the_target_already_has_is_not_a_change() {
         assert_eq!(play_offered(&mut game, DRAW_ITEM), usable, "{conditions:?}");
     }
 }
+
+/// 条件が分からなければ使えるほうに倒し、分かれば「または」「かつ」もそのとおりに判定する。
+#[test]
+fn combined_conditions_are_judged_after_paying_the_cost() {
+    let energies = |zone, least| {
+        let count = cards_matching(zone, CardFilter::BasicEnergy);
+        Cond::Compare(count, Cmp::Ge, Expr::Const(least))
+    };
+    let (hand, discard) = (CardZone::Hand, CardZone::Discard);
+    let no = || energies(CardZone::Deck, 99);
+    let yes = || energies(CardZone::Deck, 1);
+    // 手札がエネルギー 1 枚とほか 1 枚なら、何を払うかで変わる。
+    let unknown = || energies(hand, 1);
+    for (index, (cond, usable)) in [
+        (Cond::Or(vec![no(), yes()]), true),
+        (Cond::Or(vec![no(), no()]), false),
+        (Cond::Or(vec![no(), unknown()]), true),
+        (Cond::And(vec![yes(), no()]), false),
+        (Cond::And(vec![unknown(), no()]), false),
+        (Cond::And(vec![yes(), unknown()]), true),
+        // 分からない条件を否定しても、分からないまま。
+        (Cond::Not(Box::new(unknown())), true),
+        (Cond::Not(Box::new(Cond::And(vec![yes(), unknown()]))), true),
+        (Cond::Not(Box::new(energies(discard, 9))), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let usage = UseEffect::new(Effect::when(cond, draw(1))).cost(UseCost::DiscardFromHand {
+            filter: CardFilter::Any,
+            count: 1,
+        });
+        assert_eq!(
+            self::usable(usage, &[ENERGY, OTHER], &[]),
+            usable,
+            "{index}"
+        );
+    }
+}
+
+/// コストを払うのは自分なので、相手の手札の枚数は変わらない。
+#[test]
+fn a_cost_does_not_change_the_opponents_hand() {
+    let one = Cond::Compare(
+        Expr::CardsIn {
+            player: PlayerSpec::Opponent,
+            zone: CardZone::Hand,
+        },
+        Cmp::Ge,
+        Expr::Const(1),
+    );
+    let usage = UseEffect::new(Effect::when(one, draw(1))).cost(UseCost::DiscardFromHand {
+        filter: CardFilter::Any,
+        count: 1,
+    });
+    let you = Side::new().hand([DRAW_ITEM, OTHER]);
+    let opponent = Side::new().active(MON).hand([ENERGY]);
+    assert!(play_offered(
+        &mut game_with(usage, you, opponent),
+        DRAW_ITEM
+    ));
+}
