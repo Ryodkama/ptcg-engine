@@ -12,7 +12,7 @@ use crate::catalog::{
 };
 use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
-use crate::ids::{AttackIndex, CardId, DefId, NameId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId, OwnerId};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
 ///
@@ -438,6 +438,15 @@ impl TestPokemon {
     pub fn prizes(self, count: u8) -> Self {
         Self {
             prizes: PrizeCount(count),
+            ..self
+        }
+    }
+
+    /// 持ち主を `owner` にする。[`TestPokemon::tags`] の後に呼ぶ。
+    #[must_use]
+    pub fn owned_by(self, owner: OwnerId) -> Self {
+        Self {
+            tags: self.tags.owned_by(Some(owner)),
             ..self
         }
     }

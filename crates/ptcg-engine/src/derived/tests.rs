@@ -10,6 +10,7 @@ use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, StepResult};
 use crate::effect::{Expr, PlayerSpec, Target};
 use crate::event::Event;
+use crate::ids::OwnerId;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::Zone;
 
@@ -1274,6 +1275,41 @@ fn recipients_can_be_limited_by_tag() {
         let free = |card| of(&d, card).retreat_cost() == Some(RetreatCost(0));
         assert_eq!(free(game.active(YOU).card()), on_rule_box);
         assert_eq!(free(game.bench(YOU, 0).card()), !on_rule_box);
+    }
+}
+
+/// 「おたがいの場の「Nのポケモン」全員のにげるためのエネルギーは、すべてなくなる。」のように、
+/// 持ち主と「未来」で受けるポケモンを限る。
+#[test]
+fn recipients_can_be_limited_by_owner_and_label() {
+    let owned = PokemonTag::OwnedBy(OwnerId(1));
+    for (filter, on_own, on_plain) in [
+        (TagFilter::With(owned), true, false),
+        (TagFilter::Without(owned), false, true),
+        (
+            TagFilter::With(PokemonTag::OwnedBy(OwnerId(2))),
+            false,
+            false,
+        ),
+        (TagFilter::With(PokemonTag::Future), true, false),
+        (TagFilter::With(PokemonTag::Ancient), false, false),
+    ] {
+        let catalog = catalog_with(|c| {
+            c.add_pokemon(
+                ABILITY_A,
+                with_ability([Passive::new(
+                    Recipients::Field(own_any().tagged(filter)),
+                    ContinuousEffect::NoRetreatCost,
+                )])
+                .tags([PokemonTag::Future])
+                .owned_by(OwnerId(1)),
+            )
+        });
+        let game = duel(catalog, ABILITY_A);
+        let d = derived(&game);
+        let free = |card| of(&d, card).retreat_cost() == Some(RetreatCost(0));
+        assert_eq!(free(game.active(YOU).card()), on_own, "{filter:?}");
+        assert_eq!(free(game.bench(YOU, 0).card()), on_plain, "{filter:?}");
     }
 }
 

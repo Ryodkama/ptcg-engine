@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{EnergyType, Hp, PrizeCount};
+use crate::ids::OwnerId;
 
 /// ポケモンの、ワザ、ダメージ計算、きぜつに使う定義。[`super::CardCatalog::pokemon`] が返す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,11 +23,14 @@ pub struct PokemonStats<'a> {
     pub attacks: &'a [Attack],
     /// きぜつしたときに相手がとるサイドの枚数。
     pub prizes: PrizeCount,
-    /// ポケモンex、テラスタルなどのタグ。
+    /// ポケモンex、テラスタル、持ち主などのタグ。
     pub tags: PokemonTags,
 }
 
-/// ポケモンのタグ。カードの特別なルールと注記から決まる（docs/design-cards.md 3 章）。
+/// ポケモンのタグ（docs/design-cards.md 3 章）。
+///
+/// カードに印刷された区分のほかに、効果文が 1 つのまとまりとして指す [`PokemonTag::ExOrV`] と
+/// [`PokemonTag::OwnedBy`] がある。この 2 つは基本データのファイルには書かない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PokemonTag {
@@ -38,45 +42,75 @@ pub enum PokemonTag {
     Terastal,
     /// ルールを持つポケモン。カードに「●●（の）ルール」と書かれている（上級ガイド p.49〜50）。
     RuleBox,
+    /// ポケモンV。ポケモンVMAX、VSTAR、V-UNION も含む。
+    V,
+    /// 「古代」のポケモン。
+    Ancient,
+    /// 「未来」のポケモン。
+    Future,
+    /// 「ポケモンex・V」。[`PokemonTag::Ex`] か [`PokemonTag::V`] を持つ。
+    ExOrV,
+    /// 「ロケット団のポケモン」のような、この持ち主のポケモン。
+    OwnedBy(OwnerId),
 }
 
 impl PokemonTag {
-    const ALL: [Self; 4] = [Self::Ex, Self::MegaEx, Self::Terastal, Self::RuleBox];
+    /// カードに印刷された区分。
+    const PRINTED: [Self; 7] = [
+        Self::Ex,
+        Self::MegaEx,
+        Self::Terastal,
+        Self::RuleBox,
+        Self::V,
+        Self::Ancient,
+        Self::Future,
+    ];
 
-    fn bit(self) -> u8 {
+    /// 印刷された区分なら、[`PokemonTags`] の中の位置。
+    fn bit(self) -> Option<u8> {
         match self {
-            Self::Ex => 1,
-            Self::MegaEx => 1 << 1,
-            Self::Terastal => 1 << 2,
-            Self::RuleBox => 1 << 3,
+            Self::Ex => Some(1),
+            Self::MegaEx => Some(1 << 1),
+            Self::Terastal => Some(1 << 2),
+            Self::RuleBox => Some(1 << 3),
+            Self::V => Some(1 << 4),
+            Self::Ancient => Some(1 << 5),
+            Self::Future => Some(1 << 6),
+            Self::ExOrV | Self::OwnedBy(_) => None,
         }
     }
 }
 
-/// ポケモンのタグの集まり。ファイルでは [`PokemonTag`] の配列で、重複は無い。
+/// ポケモンのタグの集まり。ファイルでは、印刷された区分の [`PokemonTag`] の配列で、重複は無い。
 ///
-/// メガシンカex はポケモンex で、ポケモンex はルールを持つ。この含みを満たさない組は作れない。
+/// メガシンカex はポケモンex で、ポケモンex とポケモンV はルールを持つ。この含みを満たさない組は
+/// 作れない。持ち主はファイルに書かず、読み込む側が [`PokemonTags::owned_by`] で足す。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "Vec<PokemonTag>", try_from = "Vec<PokemonTag>")]
-pub struct PokemonTags(u8);
+pub struct PokemonTags {
+    printed: u8,
+    owner: Option<OwnerId>,
+}
 
 impl PokemonTags {
-    /// `tags` からなる集まり。
+    /// 印刷された区分 `tags` からなる、持ち主の無い集まり。
     ///
     /// # Errors
     ///
-    /// 同じタグが 2 つあるか、タグどうしの含みを満たさないとき。
+    /// 同じタグが 2 つあるか、タグどうしの含みを満たさないか、印刷された区分でないタグがあるとき。
     pub fn new(tags: impl IntoIterator<Item = PokemonTag>) -> Result<Self, PokemonTagsError> {
         let mut set = Self::default();
         for tag in tags {
-            if set.contains(tag) {
+            let bit = tag.bit().ok_or(PokemonTagsError::NotPrinted(tag))?;
+            if set.printed & bit != 0 {
                 return Err(PokemonTagsError::Duplicate(tag));
             }
-            set.0 |= tag.bit();
+            set.printed |= bit;
         }
         let implies = [
             (PokemonTag::MegaEx, PokemonTag::Ex),
             (PokemonTag::Ex, PokemonTag::RuleBox),
+            (PokemonTag::V, PokemonTag::RuleBox),
         ];
         for (tag, implied) in implies {
             if set.contains(tag) && !set.contains(implied) {
@@ -86,21 +120,37 @@ impl PokemonTags {
         Ok(set)
     }
 
+    /// 持ち主を `owner` にする。
+    #[must_use]
+    pub fn owned_by(self, owner: Option<OwnerId>) -> Self {
+        Self { owner, ..self }
+    }
+
     /// `tag` を持つか。
     #[must_use]
     pub fn contains(self, tag: PokemonTag) -> bool {
-        self.0 & tag.bit() != 0
+        match tag {
+            PokemonTag::Ex
+            | PokemonTag::MegaEx
+            | PokemonTag::Terastal
+            | PokemonTag::RuleBox
+            | PokemonTag::V
+            | PokemonTag::Ancient
+            | PokemonTag::Future => tag.bit().is_some_and(|bit| self.printed & bit != 0),
+            PokemonTag::ExOrV => self.contains(PokemonTag::Ex) || self.contains(PokemonTag::V),
+            PokemonTag::OwnedBy(owner) => self.owner == Some(owner),
+        }
     }
 
     /// タグを 1 つも持たないか。
     #[must_use]
     pub fn is_empty(self) -> bool {
-        self.0 == 0
+        self == Self::default()
     }
 
-    /// 持つタグ。並びは [`PokemonTag`] の定義の順。
+    /// 持つタグのうち、印刷された区分。並びは [`PokemonTag`] の定義の順。
     pub fn iter(self) -> impl Iterator<Item = PokemonTag> {
-        PokemonTag::ALL
+        PokemonTag::PRINTED
             .into_iter()
             .filter(move |&tag| self.contains(tag))
     }
@@ -125,6 +175,8 @@ impl TryFrom<Vec<PokemonTag>> for PokemonTags {
 pub enum PokemonTagsError {
     /// 同じタグが 2 つある。
     Duplicate(PokemonTag),
+    /// 印刷された区分ではない。
+    NotPrinted(PokemonTag),
     /// `tag` を持つのに、それが含む `implied` を持たない。
     Missing {
         /// 持っているタグ。
@@ -138,6 +190,7 @@ impl std::fmt::Display for PokemonTagsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Duplicate(tag) => write!(f, "タグ {tag:?} が 2 つある"),
+            Self::NotPrinted(tag) => write!(f, "タグ {tag:?} は印刷された区分ではない"),
             Self::Missing { tag, implied } => {
                 write!(f, "タグ {tag:?} があるのに {implied:?} が無い")
             }
@@ -278,6 +331,43 @@ mod tests {
                 implied: RuleBox
             })
         );
+        assert_eq!(
+            PokemonTags::new([PokemonTag::V]),
+            Err(PokemonTagsError::Missing {
+                tag: PokemonTag::V,
+                implied: RuleBox
+            })
+        );
         assert!(serde_json::from_str::<PokemonTags>(r#"["ex"]"#).is_err());
+    }
+
+    /// 「ポケモンex・V」は、どちらかであれば満たす。ほかのルールを持つポケモンは含まない。
+    #[test]
+    fn ex_or_v_contains_either() {
+        use PokemonTag::{Ex, ExOrV, RuleBox, V};
+        let tags = |tags: &[PokemonTag]| PokemonTags::new(tags.iter().copied()).unwrap();
+        assert!(tags(&[Ex, RuleBox]).contains(ExOrV));
+        assert!(tags(&[V, RuleBox]).contains(ExOrV));
+        assert!(!tags(&[RuleBox]).contains(ExOrV));
+        assert!(!tags(&[Ex, RuleBox]).contains(V));
+    }
+
+    #[test]
+    fn owner_is_compared_by_id_and_kept_out_of_the_file() {
+        const ROCKET: OwnerId = OwnerId(0);
+        let tags = PokemonTags::new([PokemonTag::Ancient])
+            .unwrap()
+            .owned_by(Some(ROCKET));
+        assert!(tags.contains(PokemonTag::OwnedBy(ROCKET)));
+        assert!(!tags.contains(PokemonTag::OwnedBy(OwnerId(1))));
+        assert!(!PokemonTags::default().contains(PokemonTag::OwnedBy(ROCKET)));
+        assert!(!PokemonTags::default().owned_by(Some(ROCKET)).is_empty());
+        assert_eq!(serde_json::to_string(&tags).unwrap(), r#"["ancient"]"#);
+        for tag in [PokemonTag::ExOrV, PokemonTag::OwnedBy(ROCKET)] {
+            assert_eq!(
+                PokemonTags::new([tag]),
+                Err(PokemonTagsError::NotPrinted(tag))
+            );
+        }
     }
 }

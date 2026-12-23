@@ -5,6 +5,7 @@ use super::*;
 use crate::catalog::{ContinuousEffect, PokemonTag, Provides};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
+use crate::ids::OwnerId;
 use crate::testing::{OPPONENT, pokemon};
 
 const TOOL: CardId = CardId(21);
@@ -390,6 +391,64 @@ fn tag_and_stage_filters_look_at_the_top_card() {
                 "{active:?}"
             );
         }
+    }
+}
+
+/// 「ロケット団のポケモン」「「古代」のポケモン」を、山札、手札、トラッシュ、場のどこでも同じ区分で
+/// 絞り込む。
+#[test]
+fn owner_and_label_filters_work_in_every_zone() {
+    const ROCKET_MON: CardId = CardId(25);
+    const ANCIENT_MON: CardId = CardId(26);
+    const ROCKET: OwnerId = OwnerId(0);
+    let count = |count: Expr| {
+        let mon = || TestPokemon::basic(EnergyType::Water, 200);
+        let ancient = mon().tags([PokemonTag::Ancient]).owned_by(OwnerId(1));
+        let cards = catalog()
+            .add_pokemon(ROCKET_MON, mon().owned_by(ROCKET))
+            .add_pokemon(ANCIENT_MON, ancient)
+            .build();
+        let all = [ROCKET_MON, ANCIENT_MON, OTHER, WATER_ENERGY];
+        let you = Side::new()
+            .active(ROCKET_MON)
+            .bench(ANCIENT_MON)
+            .bench(OTHER)
+            .deck(all)
+            .hand(all)
+            .discard(all);
+        let mut game = Scenario::new(cards)
+            .you(you.prizes([OTHER]))
+            .opponent(Side::new().active(MON).prizes([OTHER]))
+            .build();
+        game.resolve(Effect::PlaceDamageCounters {
+            target: Target::Active(OPP),
+            count,
+        });
+        assert_resolved(&mut game);
+        game.damage_counters(OPPONENT).0
+    };
+    for (tag, expected) in [
+        (PokemonTag::OwnedBy(ROCKET), 1),
+        (PokemonTag::OwnedBy(OwnerId(1)), 1),
+        (PokemonTag::OwnedBy(OwnerId(2)), 0),
+        (PokemonTag::Ancient, 1),
+        (PokemonTag::Future, 0),
+    ] {
+        for zone in [CardZone::Deck, CardZone::Hand, CardZone::Discard] {
+            let cards = Expr::CardsMatching {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone,
+                },
+                filter: CardFilter::PokemonWithTag(tag),
+            };
+            assert_eq!(count(cards), expected, "{tag:?} {zone:?}");
+        }
+        let field = Expr::PokemonMatching {
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::WithTag(tag),
+        };
+        assert_eq!(count(field), expected, "{tag:?}");
     }
 }
 

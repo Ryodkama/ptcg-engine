@@ -54,7 +54,9 @@ pub use effect::{
     Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
-pub use ids::{AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
+pub use ids::{
+    AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, OwnerId, PlayerId, PokemonId,
+};
 pub use observe::{
     CardView, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView, PokemonEffect,
     PokemonEffectView, PokemonView,

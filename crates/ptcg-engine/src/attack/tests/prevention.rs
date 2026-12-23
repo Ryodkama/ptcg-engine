@@ -10,6 +10,7 @@ use crate::effect::{
     CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
     SwitchReceiver, Target, Var,
 };
+use crate::ids::OwnerId;
 
 /// ワザを使う炎のポケモン。ワザはテストごとに決める。
 const USER: CardId = CardId(1);
@@ -415,6 +416,41 @@ fn damage_can_be_blocked_by_the_tag_type_or_ability_of_attacker() {
             expected,
             "{kind:?} {negated}"
         );
+    }
+}
+
+/// 「相手の「ポケモンex・V」から」「「古代」のポケモンから」「「ロケット団のポケモン」から」。
+#[test]
+fn damage_can_be_blocked_by_the_group_of_attacker() {
+    const ROCKET: OwnerId = OwnerId(0);
+    let fire = || TestPokemon::basic(FIRE, 100).attack(&[], 30);
+    let ex = || fire().tags([PokemonTag::RuleBox, PokemonTag::Ex]);
+    let v = || fire().tags([PokemonTag::RuleBox, PokemonTag::V]);
+    let other_rule = || fire().tags([PokemonTag::RuleBox]);
+    let ancient = || fire().tags([PokemonTag::Ancient]);
+    let future = || fire().tags([PokemonTag::Future]);
+    let owned = |owner| fire().owned_by(owner);
+    for (user, tag, blocked) in [
+        (ex(), PokemonTag::ExOrV, true),
+        (v(), PokemonTag::ExOrV, true),
+        (other_rule(), PokemonTag::ExOrV, false),
+        (v(), PokemonTag::V, true),
+        (ex(), PokemonTag::V, false),
+        (ancient(), PokemonTag::Ancient, true),
+        (future(), PokemonTag::Ancient, false),
+        (owned(ROCKET), PokemonTag::OwnedBy(ROCKET), true),
+        (owned(OwnerId(1)), PokemonTag::OwnedBy(ROCKET), false),
+        (fire(), PokemonTag::OwnedBy(ROCKET), false),
+    ] {
+        let mut game = game_with(user, Side::new().active(TARGET));
+        let defender = game.active(OPPONENT).card();
+        let kind = AttackerKind::WithTag(tag);
+        let block = ContinuousEffect::NoAttackDamageFromOpponents(kind);
+        give(&mut game, defender, block);
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let expected = DamageCounters(if blocked { 0 } else { 3 });
+        assert_eq!(game.damage_counters(OPPONENT), expected, "{tag:?}");
     }
 }
 
