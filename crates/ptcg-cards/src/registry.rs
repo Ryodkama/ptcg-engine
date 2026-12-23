@@ -97,6 +97,7 @@ pub fn stadium_use(usage: UseEffect) -> TrainerText {
 
 /// 場にあるかぎり働く効果だけを持つ特性。名前はカードのものを読み込みのときに入れる。
 #[must_use]
+#[cfg(test)]
 pub(crate) fn passive(passive: Passive) -> Ability {
     passives(vec![passive])
 }
@@ -120,18 +121,6 @@ pub fn triggered(trigger: Trigger) -> Ability {
 }
 
 /// 自分の番に使う起動の特性だけを持つ特性。`limit` は「自分の番に1回使える」などの使える回数。
-#[must_use]
-pub(crate) fn activated(limit: AbilityLimit, effect: Effect) -> Ability {
-    Ability {
-        activated: Some(Activated {
-            limit,
-            usage: UseEffect::new(effect),
-        }),
-        ..Ability::default()
-    }
-}
-
-/// 使える条件などを持つ起動の特性だけを持つ特性。
 #[must_use]
 pub fn activated_when(limit: AbilityLimit, usage: UseEffect) -> Ability {
     Ability {
@@ -590,6 +579,7 @@ impl fmt::Display for RegistryWarning {
 }
 
 /// 特性の効果文を登録する。`=>` の右は `Ability` を返す式。名前はカードのものが入る。
+#[cfg(test)]
 macro_rules! ability {
     ($text:literal => |$p:ident| $body:expr) => {
         $crate::registry::entry!(::ptcg_engine::Ability, $text, $p, $body)
@@ -601,6 +591,7 @@ macro_rules! ability {
 
 /// トレーナーズの効果文を登録する。`=>` の右は [`TrainerText`] にできる式
 /// （`UseEffect`、`Effect`、`Vec<Passive>`）。
+#[cfg(test)]
 macro_rules! trainer {
     ($text:literal => |$p:ident| $body:expr) => {
         $crate::registry::entry!($crate::registry::TrainerText, $text, $p, $body)
@@ -610,6 +601,7 @@ macro_rules! trainer {
     };
 }
 
+#[cfg(test)]
 macro_rules! entry {
     ($ty:ty, $text:literal, $p:ident, $body:expr) => {
         $crate::registry::Entry::<$ty> {
@@ -665,6 +657,7 @@ macro_rules! override_trainer {
     };
 }
 
+#[cfg(test)]
 pub(crate) use {ability, entry, trainer};
 #[allow(
     unused_imports,
