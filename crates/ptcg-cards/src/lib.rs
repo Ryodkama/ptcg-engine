@@ -27,7 +27,7 @@ pub use registry::{
 /// （[`parts::Template`]）と、ワザの部品（[`parts::AttackText`]）だけを置く。
 pub mod parts {
     pub use crate::registry::{
-        AttackText, Params, Template, also_damage, before_damage, bonus_damage, effects,
+        AttackText, Params, Template, TextPart, also_damage, before_damage, bonus_damage, effects,
         ignoring_effects, minus_damage, normalize, times_damage, without_weakness,
     };
 }

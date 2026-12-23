@@ -19,7 +19,7 @@ use ptcg_engine::{
 };
 
 pub use attack_text::{
-    AttackText, AttackTextError, also_damage, before_damage, bonus_damage, effects,
+    AttackText, AttackTextError, TextPart, also_damage, before_damage, bonus_damage, effects,
     ignoring_effects, minus_damage, times_damage, without_weakness,
 };
 pub use text::{ParamError, Params, Placeholder, Template, TemplateError, normalize};
@@ -190,6 +190,8 @@ pub(crate) struct Registrations {
     pub(crate) attacks: &'static [Entry<AttackText>],
     pub(crate) abilities: &'static [Entry<Ability>],
     pub(crate) trainers: &'static [Entry<TrainerText>],
+    /// 自動で組み立てたワザの登録。ファイルごとの一覧。
+    pub(crate) generated_attacks: &'static [&'static [Entry<AttackText>]],
     pub(crate) attack_overrides: &'static [AttackOverride],
     pub(crate) ability_overrides: &'static [AbilityOverride],
     pub(crate) trainer_overrides: &'static [TrainerOverride],
@@ -201,23 +203,43 @@ pub(crate) struct Registry {
     pub(crate) attacks: Space<AttackText>,
     pub(crate) abilities: Space<Ability>,
     pub(crate) trainers: Space<TrainerText>,
+    /// 自動で組み立てたワザの登録。手で書いた登録が当てはまらない効果文にだけ使う。
+    pub(crate) generated_attacks: Space<AttackText>,
     pub(crate) attack_overrides: BTreeMap<(CardId, AttackIndex), AttackOverride>,
     pub(crate) ability_overrides: BTreeMap<(CardId, AbilityIndex), AbilityOverride>,
     pub(crate) trainer_overrides: BTreeMap<CardId, TrainerOverride>,
 }
 
 impl Registry {
-    /// このクレートに書いた登録。
+    /// このクレートの登録。
     pub(crate) fn builtin() -> Result<Self, RegistryError> {
         Self::new(crate::effects::REGISTRATIONS)
     }
 
-    /// 鍵の重複、型の書き誤り、上書きの重複を確かめて作る。
+    /// このクレートに手で書いた登録だけ。
+    pub(crate) fn hand_written() -> Result<Self, RegistryError> {
+        Self::new(Registrations {
+            generated_attacks: &[],
+            ..crate::effects::REGISTRATIONS
+        })
+    }
+
+    /// 鍵の重複、型の書き誤り、上書きの重複を確かめて作る。手で書いた登録と自動で組み立てた登録の
+    /// 鍵が同じときも重複とする。
     pub(crate) fn new(r: Registrations) -> Result<Self, RegistryError> {
+        let attacks = Space::new(TextKind::Attack, r.attacks.iter())?;
+        let generated_attacks = Space::new(
+            TextKind::Attack,
+            r.generated_attacks.iter().copied().flatten(),
+        )?;
+        if let Some(key) = generated_attacks.first_shared_key(&attacks) {
+            return Err(RegistryError::GeneratedDuplicate(key));
+        }
         Ok(Self {
-            attacks: Space::new(TextKind::Attack, r.attacks)?,
-            abilities: Space::new(TextKind::Ability, r.abilities)?,
-            trainers: Space::new(TextKind::Trainer, r.trainers)?,
+            attacks,
+            generated_attacks,
+            abilities: Space::new(TextKind::Ability, r.abilities.iter())?,
+            trainers: Space::new(TextKind::Trainer, r.trainers.iter())?,
             attack_overrides: overrides(r.attack_overrides, |o| (o.card, o.index))?,
             ability_overrides: overrides(r.ability_overrides, |o| (o.card, o.index))?,
             trainer_overrides: overrides(r.trainer_overrides, |o| o.card)?,
@@ -232,6 +254,19 @@ impl Registry {
         attacks.chain(abilities).chain(trainers).collect()
     }
 
+    /// 正規化したワザの効果文 `text` に当てはまる登録と、型の値。手で書いた登録を、自動で
+    /// 組み立てた登録より優先する。
+    pub(crate) fn resolve_attack(
+        &self,
+        text: &str,
+    ) -> Result<Option<(Origin, Entry<AttackText>, Params)>, Ambiguous> {
+        if let Some((entry, params)) = self.attacks.resolve(text)? {
+            return Ok(Some((Origin::HandWritten, entry, params)));
+        }
+        let found = self.generated_attacks.resolve(text)?;
+        Ok(found.map(|(entry, params)| (Origin::Generated, entry, params)))
+    }
+
     /// すべての空間で、正規化した効果文 `text` に当てはまる登録の鍵。
     #[cfg(test)]
     pub(crate) fn resolve_any(
@@ -242,7 +277,7 @@ impl Registry {
         for (kind, key) in [
             (
                 TextKind::Attack,
-                self.attacks.resolve(text)?.map(|(e, _)| e.key),
+                self.resolve_attack(text)?.map(|(_, e, _)| e.key),
             ),
             (
                 TextKind::Ability,
@@ -260,7 +295,7 @@ impl Registry {
         Ok(found)
     }
 
-    /// すべての登録の空間と鍵。
+    /// 手で書いたすべての登録の空間と鍵。
     pub(crate) fn keys(&self) -> impl Iterator<Item = (TextKind, &'static str)> + '_ {
         let attacks = self.attacks.keys().map(|k| (TextKind::Attack, k));
         let abilities = self.abilities.keys().map(|k| (TextKind::Ability, k));
@@ -280,6 +315,15 @@ fn overrides<K: Ord + Copy + fmt::Debug, I: Copy, T>(
         }
     }
     Ok(map)
+}
+
+/// ワザの登録の出どころ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// 手で書いた。
+    HandWritten,
+    /// 自動で組み立てた。
+    Generated,
 }
 
 /// 1 つの鍵の空間。
@@ -302,7 +346,13 @@ impl<T> fmt::Debug for Space<T> {
 pub(crate) struct Ambiguous(pub Vec<&'static str>);
 
 impl<T> Space<T> {
-    fn new(kind: TextKind, entries: &[Entry<T>]) -> Result<Self, RegistryError> {
+    fn new<'a>(
+        kind: TextKind,
+        entries: impl IntoIterator<Item = &'a Entry<T>>,
+    ) -> Result<Self, RegistryError>
+    where
+        T: 'a,
+    {
         let mut seen = BTreeSet::new();
         let mut exact = BTreeMap::new();
         let mut templates = Vec::new();
@@ -350,6 +400,12 @@ impl<T> Space<T> {
         }
     }
 
+    /// 正規化すると `other` の鍵と同じになる、最初の鍵。
+    fn first_shared_key(&self, other: &Self) -> Option<&'static str> {
+        let theirs: BTreeSet<String> = other.keys().map(normalize).collect();
+        self.keys().find(|key| theirs.contains(&normalize(key)))
+    }
+
     fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
         let exact = self.exact.values().map(|e| e.key);
         exact.chain(self.templates.iter().map(|(_, e)| e.key))
@@ -366,6 +422,8 @@ pub enum RegistryError {
         /// 2 回目の鍵。
         key: &'static str,
     },
+    /// 手で書いた登録と同じ効果文を、自動で組み立てた登録が持つ。値は自動で組み立てた登録の鍵。
+    GeneratedDuplicate(&'static str),
     /// 空白を除くと空になる鍵。
     EmptyKey(TextKind),
     /// 型の書き方が誤っている。
@@ -387,6 +445,11 @@ impl fmt::Display for RegistryError {
             RegistryError::DuplicateKey { kind, key } => {
                 write!(f, "{kind}の効果文 {key:?} を 2 回登録している")
             }
+            RegistryError::GeneratedDuplicate(key) => write!(
+                f,
+                "ワザの効果文 {key:?} を、手で書いた登録と自動で組み立てた登録の両方が持つ。\
+                 tools/assemble の generate で生成し直す"
+            ),
             RegistryError::EmptyKey(kind) => write!(f, "{kind}の効果文が空の登録がある"),
             RegistryError::InvalidTemplate { kind, key, error } => {
                 write!(f, "{kind}の型 {key:?} が誤っている: {error}")

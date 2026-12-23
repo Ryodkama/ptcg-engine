@@ -39,7 +39,48 @@ impl Modifier {
     }
 }
 
+/// ワザの効果文の部品 1 つ。作る関数と 1 対 1 に対応する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextPart<'a> {
+    /// [`before_damage`]
+    BeforeDamage(&'a Effect),
+    /// [`bonus_damage`]
+    Bonus(&'a Expr),
+    /// [`times_damage`]
+    Times(&'a Expr),
+    /// [`minus_damage`]
+    Minus(&'a Expr),
+    /// [`also_damage`]
+    AlsoDamage(&'a DamageSpec),
+    /// 相手のバトルポケモンへのダメージの弱点・抵抗力の計算（[`without_weakness`]）。
+    Weakness(WeaknessRule),
+    /// [`ignoring_effects`]
+    IgnoringEffects,
+    /// [`effects`]
+    Effects(&'a Effect),
+}
+
 impl AttackText {
+    /// 部品の一覧。この順に [`AttackText::and`] でつなぐと、同じ値になる。
+    #[must_use]
+    pub fn parts(&self) -> Vec<TextPart<'_>> {
+        let before = self.before_damage.iter().map(TextPart::BeforeDamage);
+        let modifiers = self.modifiers.iter().map(|modifier| match modifier {
+            Modifier::Plus(e) => TextPart::Bonus(e),
+            Modifier::Times(e) => TextPart::Times(e),
+            Modifier::Minus(e) => TextPart::Minus(e),
+        });
+        let extra = self.extra_damage.iter().map(TextPart::AlsoDamage);
+        let ignoring = self.ignores_effects.then_some(TextPart::IgnoringEffects);
+        before
+            .chain(modifiers)
+            .chain(extra)
+            .chain(self.weakness.map(TextPart::Weakness))
+            .chain(ignoring)
+            .chain(self.effects.iter().map(TextPart::Effects))
+            .collect()
+    }
+
     /// `other` の部品を後ろにつなぐ。効果は文の順に並ぶ。
     #[must_use]
     pub fn and(mut self, other: AttackText) -> AttackText {

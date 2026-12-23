@@ -9,11 +9,12 @@ mod trainers;
 
 use crate::registry::Registrations;
 
-/// このクレートに書いた登録。
+/// このクレートに手で書いた登録と、自動で組み立てた登録。
 pub(crate) const REGISTRATIONS: Registrations = Registrations {
     attacks: attacks::ATTACKS,
     abilities: abilities::ABILITIES,
     trainers: trainers::TRAINERS,
+    generated_attacks: &[],
     attack_overrides: &[],
     ability_overrides: &[],
     trainer_overrides: &[],

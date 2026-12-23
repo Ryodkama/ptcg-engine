@@ -9,6 +9,7 @@ use ptcg_engine::{
     SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule, Whose,
 };
 
+use crate::code::Writer;
 use crate::phrase::{CONDITIONS, PHRASES, indicator};
 use crate::{Assembler, Assembly, CardContext, Rejection, Rule};
 
@@ -20,13 +21,20 @@ fn no_card(_: &str) -> Option<CardId> {
     None
 }
 
-fn try_assemble(text: &str) -> Result<Assembly, Rejection> {
-    let attacks: Vec<String> = ATTACKS.iter().map(|&a| a.to_owned()).collect();
-    let context = CardContext {
+fn attack_names() -> Vec<String> {
+    ATTACKS.iter().map(|&a| a.to_owned()).collect()
+}
+
+fn context(attacks: &[String]) -> CardContext<'_> {
+    CardContext {
         card_of: &no_card,
-        attacks: &attacks,
-    };
-    Assembler::new().unwrap().attack(text, context)
+        attacks,
+    }
+}
+
+fn try_assemble(text: &str) -> Result<Assembly, Rejection> {
+    let attacks = attack_names();
+    Assembler::new().unwrap().attack(text, context(&attacks))
 }
 
 fn try_def(text: &str, printed: Option<Damage>) -> Result<AttackDef, Rejection> {
@@ -1648,4 +1656,21 @@ fn stage_3_parts_written_after_an_effect_are_not_assembled() {
         "相手のバトルポケモンをマヒにする。このポケモンにダメカンがのっているなら、30ダメージ追加。",
         plus(10)
     )));
+}
+
+/// すべての句の型の部品を、コードにできること。
+#[test]
+fn every_phrase_can_be_written_as_code() {
+    let attacks = attack_names();
+    for (text, _) in EXAMPLES {
+        let assembly = try_assemble(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        let names: Vec<String> = assembly
+            .steps
+            .iter()
+            .flat_map(|step| step.card_names().map(str::to_owned))
+            .collect();
+        Writer::new(&names, &attacks)
+            .attack_text(assembly.parts())
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
 }

@@ -6,9 +6,13 @@
 //!
 //! 組み立てはカードを取り込むときに行い、対戦に使うライブラリとバイナリには含めない（10.5）。
 //! 型の照合（`{n}` など）とワザの部品は、手で書く登録と同じもの（[`ptcg_cards::parts`]）を使う。
-//! 組み立てた効果を Rust のファイルに書き出すのは #156。
+//! 組み立てた効果は [`generate`] が登録のファイルにし、`ptcg-cards` にコミットする。
 
 mod assemble;
+mod cards;
+mod code;
+mod describe;
+mod generate;
 mod matcher;
 mod phrase;
 mod sentence;
@@ -19,4 +23,6 @@ mod tests;
 pub use assemble::{
     Assembler, Assembly, CardContext, Face, PhraseUse, Rejection, Rule, Step, TableError,
 };
+pub use cards::{AttackCase, AttackCases};
+pub use generate::{Generated, Module, generate};
 pub use phrase::BuildError;
