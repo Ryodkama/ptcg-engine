@@ -20,7 +20,10 @@ pub(crate) fn describe(step: &Step, hidden: &[String]) -> String {
 fn rule_text(rule: &Rule, hidden: &[String]) -> String {
     match rule {
         Rule::If(phrase) => format!("〜なら、：{}", phrase_text(phrase, hidden)),
+        Rule::Lead(phrase) => phrase_text(phrase, hidden),
+        Rule::AllCoins(count, _) => format!("{}（値 {count}）", rule.name()),
         Rule::Then
+        | Rule::IfDone
         | Rule::Wish
         | Rule::BeforeDamage
         | Rule::Coin(_)
@@ -50,10 +53,15 @@ impl Rule {
     pub fn name(&self) -> String {
         match self {
             Rule::Then => "その後、".to_owned(),
+            Rule::IfDone => "その場合、".to_owned(),
             Rule::Wish => "のぞむなら、".to_owned(),
             Rule::BeforeDamage => "ダメージを与える前に、".to_owned(),
             Rule::Coin(face) => format!("コインを1回投げ{}なら、", face_name(*face)),
             Rule::SameCoin(face) => format!("（同じコインの）{}なら、", face_name(*face)),
+            Rule::AllCoins(_, face) => {
+                format!("コインを{{n}}回投げ、すべて{}なら、", face_name(*face))
+            }
+            Rule::Lead(phrase) => phrase.key.to_owned(),
             Rule::If(phrase) => format!("{}なら、", phrase.key),
             Rule::Shuffle => "そして山札を切る。".to_owned(),
             Rule::Note(note) => format!("注記 {note}"),

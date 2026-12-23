@@ -2,22 +2,23 @@
 //! （docs/design-cards.md 10.3）。
 //!
 //! 型の書き方は手で書く登録（`attack!`）と同じで、`{n}` などの値は [`Params`] から引く。
-//! 組み立てだけが使う `{who}`、`{cards}`、`{count}` は [`crate::slot`] の表の言い回しに展開する。
+//! 組み立てだけが使う `{who}`、`{cards}`、`{count}` などは [`crate::slot`] の表の言い回しに展開する。
 
 use std::fmt;
 
 use ptcg_cards::ParamError;
 use ptcg_cards::parts::{
-    AttackText, Params, also_damage, before_damage, bonus_damage, ignoring_effects, times_damage,
-    without_weakness,
+    AttackText, Params, bonus_damage, damage_weakness, ignoring_effects, minus_damage,
+    times_damage, without_weakness,
 };
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition, Destination,
-    Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    Recipients, Selection, Target, TrainerKind, Var, Whose,
+    AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
+    DamageSpec, Destination, Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction,
+    PokemonFilter, PokemonGroup, Recipients, Selection, SpecialCondition, Target, TrainerKind, Var,
+    WeaknessRule, Whose,
 };
 
-use crate::slot::{Count, SlotValue, Who};
+use crate::slot::{Coins, Count, Held, SlotValue, Who, any_energy, has_kind, special_energy};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -27,23 +28,45 @@ const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 pub(crate) enum Piece {
     /// 段階 5 の効果。「その後」や「オモテなら」で組み合わせられる。
     Effect(Effect),
-    /// ダメージの量を決める部品（「このポケモンにも」「×」「ダメージ追加」）。
+    /// 段階 5 の効果のうち、ダメージを与えるもの（「新しく出てきたポケモンに{n}ダメージ」）。
+    /// [`Hit::without_printed`] と同じく、ダメージの表記の無いワザにだけ使える。
+    EffectWithDamage(Effect),
+    /// 相手のバトルポケモンへのダメージの量を決める部品（「×」「ダメージ追加」「小さくなる」）。
     /// `times_unit` は「×{n}ダメージ」の `{n}` で、ダメージの表記の数と同じでなければならない。
     Damage {
+        /// 量を決めるために、ダメージの前に行うこと（コインを投げる、カードをトラッシュする）。
+        first: Option<Effect>,
         /// 部品。
         parts: AttackText,
         /// 「×{n}ダメージ」の `{n}`。
         times_unit: Option<u16>,
-        /// 相手のバトルポケモンにもダメージを与えうる句（「相手のポケモン1匹に、{n}ダメージ」）。
-        /// 表記のダメージと二重にならないよう、ダメージの表記の無いワザにだけ使える。
-        without_printed: bool,
+        /// `first` で 1 枚も選ばないことができ、「のぞむなら、」を付けても同じ意味になるか。
+        may_choose_none: bool,
     },
+    /// ポケモンにダメージを与える句（「このポケモンにも」「相手のポケモン1匹に」）。
+    Hit(Hit),
     /// ダメージの計算のしかたを変える部品（「弱点・抵抗力を計算しない」）。
     DamageRule(AttackText),
     /// 「{n}ダメージ追加」の量。条件（「〜なら、」「オモテなら、」）と組み合わせてだけ使う。
     Bonus(Expr),
     /// 「このワザは失敗」。条件と組み合わせてだけ使う。
     Fail,
+    /// 「このどくでのせるダメカンの数は{n}個になる」。前の文の、どくにする効果を変える。
+    PoisonCounters(u8),
+}
+
+/// ポケモンに与えるダメージ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hit {
+    /// ダメージを与えるポケモンを選ぶ効果。
+    pub(crate) choose: Option<Effect>,
+    /// ダメージを与えるポケモン。
+    pub(crate) target: Target,
+    /// 1 匹に与える量。
+    pub(crate) amount: Expr,
+    /// 相手のバトルポケモンにもダメージを与えうる句（「相手のポケモン1匹に、{n}ダメージ」）。
+    /// 表記のダメージと二重にならないよう、ダメージの表記の無いワザにだけ使える。
+    pub(crate) without_printed: bool,
 }
 
 /// 句の型から部品を作れなかった理由。
@@ -111,30 +134,60 @@ impl Bound {
 
     /// `index` 番目の組み立てだけが使う変数を、`{who}` として引く。
     fn who(&self, index: usize) -> Result<Who, BuildError> {
-        match self.slot(index)? {
-            SlotValue::Who(who) => Ok(*who),
-            SlotValue::Cards(_) | SlotValue::Count(_) => {
-                Err(BuildError::Unsupported("{who} ではない変数を引いた"))
-            }
-        }
+        let SlotValue::Who(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{who} ではない変数を引いた"));
+        };
+        Ok(*value)
     }
 
+    /// `{cards}`、`{energy}`、`{energy_kind}`。
     fn cards(&self, index: usize) -> Result<CardFilter, BuildError> {
-        match self.slot(index)? {
-            SlotValue::Cards(filter) => Ok(filter.clone()),
-            SlotValue::Who(_) | SlotValue::Count(_) => {
-                Err(BuildError::Unsupported("{cards} ではない変数を引いた"))
-            }
-        }
+        let SlotValue::Cards(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{cards} ではない変数を引いた"));
+        };
+        Ok(value.clone())
     }
 
-    fn count(&self, index: usize) -> Result<Count, BuildError> {
-        match self.slot(index)? {
-            SlotValue::Count(count) => Ok(*count),
-            SlotValue::Who(_) | SlotValue::Cards(_) => {
-                Err(BuildError::Unsupported("{count} ではない変数を引いた"))
-            }
-        }
+    fn count(&self, index: usize) -> Result<&Count, BuildError> {
+        let SlotValue::Count(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{count} ではない変数を引いた"));
+        };
+        Ok(value)
+    }
+
+    fn held(&self, index: usize) -> Result<Held, BuildError> {
+        let SlotValue::Held(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{held} ではない変数を引いた"));
+        };
+        Ok(value.clone())
+    }
+
+    fn kind(&self, index: usize) -> Result<&[PokemonFilter], BuildError> {
+        let SlotValue::Kind(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{kind} ではない変数を引いた"));
+        };
+        Ok(value)
+    }
+
+    fn coins(&self, index: usize) -> Result<Coins, BuildError> {
+        let SlotValue::Coins(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{coins} ではない変数を引いた"));
+        };
+        Ok(*value)
+    }
+
+    fn mine(&self, index: usize) -> Result<PokemonGroup, BuildError> {
+        let SlotValue::Mine(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{mine} ではない変数を引いた"));
+        };
+        Ok(*value)
+    }
+
+    fn pile(&self, index: usize) -> Result<CardZone, BuildError> {
+        let SlotValue::Pile(value) = self.slot(index)? else {
+            return Err(BuildError::Unsupported("{pile} ではない変数を引いた"));
+        };
+        Ok(*value)
     }
 }
 
@@ -167,6 +220,20 @@ impl fmt::Debug for Phrase {
     }
 }
 
+/// 「〜し、」の「〜」の型。後の句の前に行う効果を作る。
+pub(crate) struct Lead {
+    /// 型。「し、」までを含む。
+    pub(crate) key: &'static str,
+    /// 型の値から効果を作る。
+    pub(crate) build: fn(&Bound, &mut Vars) -> Result<Effect, BuildError>,
+}
+
+impl fmt::Debug for Lead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Lead").field("key", &self.key).finish()
+    }
+}
+
 /// 条件の句の型（「〜なら、」の「〜」）。
 pub(crate) struct Condition {
     /// 型。
@@ -192,46 +259,83 @@ impl Keyed for Phrase {
     }
 }
 
+impl Keyed for Lead {
+    fn key(&self) -> &'static str {
+        self.key
+    }
+}
+
 impl Keyed for Condition {
     fn key(&self) -> &'static str {
         self.key
     }
 }
 
-/// 「その後、」のあとにだけ置ける句の型。どの山札かを前の文から読む。
-pub(crate) const AFTER_THEN: &[&str] = &["山札を{n}枚引く。"];
+/// 「その後、」のあとにだけ置ける句の型と、前の文の句の型。空なら、前の文は何でもよい。
+/// どの山札か、どのポケモンかを前の文から読む。
+pub(crate) const AFTER_THEN: &[(&str, &[&str])] = &[
+    ("山札を{n}枚引く。", &[]),
+    ("新しく出てきたポケモンに{n}ダメージ。", SWITCHES_OPPONENT),
+    (
+        "新しく出てきたポケモンを{condition}にする。",
+        SWITCHES_OPPONENT,
+    ),
+];
+
+/// 相手のバトルポケモンを入れ替える句の型。
+const SWITCHES_OPPONENT: &[&str] = &[
+    "相手のバトルポケモンをベンチポケモンと入れ替える。",
+    "相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。",
+];
 
 /// ベンチへのダメージの注記。ベンチのポケモンには、もともと弱点・抵抗力を計算しない（上級ガイド p.22）。
 pub(crate) const BENCH_NOTE: &str = "ベンチは弱点・抵抗力を計算しない。";
 /// 相手のバトルポケモンを入れ替えるときの注記。
 const OPPONENT_CHOOSES_NOTE: &str = "バトル場に出すポケモンは相手が選ぶ。";
+/// ワザを使うときのコインの、ウラが出たときの文。
+const TAILS_FAILS_NOTE: &str = "ウラならそのワザは失敗。";
 
 fn effect(e: Effect) -> Result<Piece, BuildError> {
     Ok(Piece::Effect(e))
 }
 
-fn damage(parts: AttackText) -> Result<Piece, BuildError> {
+/// 相手のバトルポケモンへのダメージの量を決める部品。
+fn damage(first: Option<Effect>, parts: AttackText) -> Result<Piece, BuildError> {
     Ok(Piece::Damage {
+        first,
         parts,
         times_unit: None,
-        without_printed: false,
+        may_choose_none: false,
     })
 }
 
-/// ダメージの表記の無いワザだけの部品。
-fn damage_without_printed(piece: Result<Piece, BuildError>) -> Result<Piece, BuildError> {
-    match piece? {
-        Piece::Damage {
-            parts, times_unit, ..
-        } => Ok(Piece::Damage {
-            parts,
-            times_unit,
-            without_printed: true,
-        }),
-        other @ (Piece::Effect(_) | Piece::DamageRule(_) | Piece::Bonus(_) | Piece::Fail) => {
-            Ok(other)
-        }
+/// 「×{unit}ダメージ」。素点にはダメージの表記の数を使う。
+fn times(first: Option<Effect>, count: Expr, unit: u16) -> Result<Piece, BuildError> {
+    Ok(Piece::Damage {
+        first,
+        parts: times_damage(count),
+        times_unit: Some(unit),
+        may_choose_none: false,
+    })
+}
+
+/// 選ばずに決まるポケモンに、`amount` のダメージを与える。
+fn hit(target: Target, amount: Expr) -> Result<Piece, BuildError> {
+    Ok(Piece::Hit(Hit {
+        choose: None,
+        target,
+        amount,
+        without_printed: false,
+    }))
+}
+
+/// ダメージの表記の無いワザだけの句にする。
+fn without_printed(piece: Result<Piece, BuildError>) -> Result<Piece, BuildError> {
+    let mut piece = piece?;
+    if let Piece::Hit(hit) = &mut piece {
+        hit.without_printed = true;
     }
+    Ok(piece)
 }
 
 fn exactly(n: u16) -> Selection {
@@ -269,24 +373,42 @@ fn on_who(
 }
 
 /// 自分が `group` から `count` 匹を選び、それぞれに `amount` のダメージを与える。
-fn damage_chosen(
+fn hit_chosen(
     group: PokemonGroup,
     filter: PokemonFilter,
     count: u16,
     amount: u16,
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
+    hit_chosen_by(group, filter, count, vars, |_| Ok(Expr::Const(amount)))
+}
+
+/// [`hit_chosen`] と同じだが、選んだポケモンから量の式を作る。
+fn hit_chosen_by(
+    group: PokemonGroup,
+    filter: PokemonFilter,
+    count: u16,
+    vars: &mut Vars,
+    amount: impl FnOnce(Target) -> Result<Expr, BuildError>,
+) -> Result<Piece, BuildError> {
     let store = vars.fresh()?;
-    damage(
-        before_damage(Effect::ChoosePokemon {
-            chooser: YOU,
-            from: group,
-            filter,
-            selection: exactly(count),
-            store,
-        })
-        .and(also_damage(Target::Chosen(store), amount)),
-    )
+    let target = Target::Chosen(store);
+    Ok(Piece::Hit(Hit {
+        choose: Some(choose_pokemon(group, filter, count, store)),
+        target,
+        amount: amount(target)?,
+        without_printed: false,
+    }))
+}
+
+fn choose_pokemon(from: PokemonGroup, filter: PokemonFilter, count: u16, store: Var) -> Effect {
+    Effect::ChoosePokemon {
+        chooser: YOU,
+        from,
+        filter,
+        selection: exactly(count),
+        store,
+    }
 }
 
 fn flip(count: Flips, vars: &mut Vars) -> Result<(Effect, Var), BuildError> {
@@ -338,9 +460,12 @@ fn take_from_discard(
     ))
 }
 
-/// エネルギーの種類だけを選べる `{cards}`。
-fn energy_filter(p: &Bound) -> Result<CardFilter, BuildError> {
-    let filter = p.cards(0)?;
+/// エネルギーの種類だけを選べる、`index` 番目の `{cards}`。
+fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
+    let filter = p.cards(index)?;
+    if filter == any_energy() {
+        return Ok(filter);
+    }
     match filter {
         CardFilter::BasicEnergy | CardFilter::BasicEnergyOf(_) | CardFilter::EnergyOf(_) => {
             Ok(filter)
@@ -374,7 +499,7 @@ fn attach_to_this(
         Effect::ChooseCards {
             chooser: YOU,
             from: CardSource::Zone { player: YOU, zone },
-            filter: energy_filter(p)?,
+            filter: energy_filter(p, 0)?,
             selection,
             store,
         },
@@ -400,7 +525,7 @@ fn attach_freely_from(
             Effect::ChooseCards {
                 chooser: YOU,
                 from: CardSource::Zone { player: YOU, zone },
-                filter: energy_filter(p)?,
+                filter: energy_filter(p, 0)?,
                 selection,
                 store: chosen,
             },
@@ -409,24 +534,276 @@ fn attach_freely_from(
     ))
 }
 
+/// 「1匹」「1個」しか書かれない数。2 以上なら、分け方が決まらないので扱わない。
+fn only_one(n: u16) -> Result<(), BuildError> {
+    if n == 1 {
+        Ok(())
+    } else {
+        Err(BuildError::Unsupported("2 以上のときの分け方が決まらない"))
+    }
+}
+
+/// `store` に入れたエネルギーを、`to` から選んだ 1 匹につける。1 枚も無ければ、つける先を選ばない。
+fn attach_to_one(store: Var, to: PokemonGroup, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let pokemon = vars.fresh()?;
+    Ok(Effect::when(
+        at_least_one(Expr::Count(store)),
+        Effect::seq([
+            choose_pokemon(to, PokemonFilter::Any, 1, pokemon),
+            Effect::AttachEnergy {
+                cards: store,
+                to: Target::Chosen(pokemon),
+            },
+        ]),
+    ))
+}
+
+/// `from` から `filter` のエネルギーを選び、`to` の 1 匹につけるか、つけ替える。つける先が
+/// いなければ選ばない。
+fn attach_chosen(
+    from: CardSource,
+    filter: CardFilter,
+    selection: Selection,
+    to: PokemonGroup,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let store = vars.fresh()?;
+    let choose = Effect::ChooseCards {
+        chooser: YOU,
+        from,
+        filter,
+        selection,
+        store,
+    };
+    Ok(Effect::when(
+        Cond::has_pokemon(to, PokemonFilter::Any),
+        Effect::seq([choose, attach_to_one(store, to, vars)?]),
+    ))
+}
+
+/// `from` から選んだカードを `to` へ動かす。
+fn move_chosen(
+    from: CardSource,
+    filter: CardFilter,
+    selection: Selection,
+    to: Destination,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let store = vars.fresh()?;
+    Ok(Effect::seq([
+        Effect::ChooseCards {
+            chooser: YOU,
+            from,
+            filter,
+            selection,
+            store,
+        },
+        Effect::MoveCards { cards: store, to },
+    ]))
+}
+
+/// `from` の `filter` のカードをすべてトラッシュし、`store` に入れる。
+fn discard_all(from: CardSource, filter: CardFilter, store: Var) -> Effect {
+    Effect::seq([
+        Effect::CollectCards {
+            from,
+            filter,
+            store,
+        },
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::Discard,
+        },
+    ])
+}
+
+fn own_deck() -> CardSource {
+    CardSource::Zone {
+        player: YOU,
+        zone: CardZone::Deck,
+    }
+}
+
+fn hand_of(player: PlayerSpec) -> CardSource {
+    CardSource::Zone {
+        player,
+        zone: CardZone::Hand,
+    }
+}
+
+/// `{held}` から選んでトラッシュすることと、トラッシュした枚数の式。
+fn discard_held(
+    p: &Bound,
+    selection: Selection,
+    vars: &mut Vars,
+) -> Result<(Effect, Expr), BuildError> {
+    let Held { from, filter } = p.held(0)?;
+    let store = vars.fresh()?;
+    let discard = Effect::seq([
+        Effect::ChooseCards {
+            chooser: YOU,
+            from,
+            filter,
+            selection,
+            store,
+        },
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::Discard,
+        },
+    ]);
+    Ok((discard, Expr::Count(store)))
+}
+
+/// `{coins}` を投げてから、オモテの数の式で決まる効果を行う。
+fn by_heads(
+    p: &Bound,
+    vars: &mut Vars,
+    make: impl FnOnce(Expr, &mut Vars) -> Result<Effect, BuildError>,
+) -> Result<Piece, BuildError> {
+    let (flip, coins) = flip(p.coins(0)?.flips(&p.params)?, vars)?;
+    effect(Effect::seq([flip, make(Expr::Heads(coins), vars)?]))
+}
+
+/// 相手の手札から、オモテを見ないで `count` 枚を選んでトラッシュする。
+fn discard_unseen(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let store = vars.fresh()?;
+    Ok(Effect::seq([
+        Effect::PickUnseen {
+            player: OPPONENT,
+            count,
+            store,
+        },
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::Discard,
+        },
+    ]))
+}
+
+/// 相手の手札から、オモテを見ないで `count` 枚を選び、オモテを見て、相手の山札にもどして切る。
+/// 選んだプレイヤーも手札の持ち主もオモテを見るので、全員に見せる。
+fn return_unseen(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let store = vars.fresh()?;
+    Ok(Effect::seq([
+        Effect::PickUnseen {
+            player: OPPONENT,
+            count,
+            store,
+        },
+        Effect::Reveal { cards: store },
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::DeckTop,
+        },
+        Effect::ShuffleDeck { player: OPPONENT },
+    ]))
+}
+
+/// 相手の手札をすべて見て、`store` に入れる。手札の持ち主はもともと知っているので、全員に見せる。
+fn look_at_hand(store: Var) -> Effect {
+    Effect::seq([
+        Effect::CollectCards {
+            from: hand_of(OPPONENT),
+            filter: CardFilter::Any,
+            store,
+        },
+        Effect::Reveal { cards: store },
+    ])
+}
+
+/// このポケモンと、ついているすべてのカードを、山札にもどして切る。
+fn return_this_to_deck(vars: &mut Vars) -> Result<Piece, BuildError> {
+    let store = vars.fresh()?;
+    effect(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store,
+        },
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::DeckTop,
+        },
+        Effect::ShuffleDeck { player: YOU },
+    ]))
+}
+
+/// 期間つきの継続効果をポケモンにかける句。
+fn lasting(target: Target, e: ContinuousEffect, duration: Duration) -> Result<Piece, BuildError> {
+    effect(continuous(target, e, duration))
+}
+
 /// 山札を見てから選ぶ句の部品。山札から選ぶので、そのあとに山札を切る。
 fn shuffled(e: Effect) -> Effect {
     Effect::seq([e, Effect::ShuffleDeck { player: YOU }])
 }
+
+/// `{pile}` から選んだエネルギーを、`{mine}` の 1 匹につける。
+fn attach_from_pile(
+    p: &Bound,
+    selection: Selection,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let from = CardSource::Zone {
+        player: YOU,
+        zone: p.pile(0)?,
+    };
+    attach_chosen(from, energy_filter(p, 1)?, selection, p.mine(2)?, vars)
+}
+
+/// このポケモンについている `{energy}` を、ベンチポケモン 1 匹につけ替える。
+fn move_to_bench(p: &Bound, selection: Selection, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let from = CardSource::Attached(Target::This);
+    attach_chosen(from, p.cards(0)?, selection, PokemonGroup::Bench(YOU), vars)
+}
+
+/// 相手の山札を上から `count` 枚トラッシュする。
+fn mill_opponent(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
+    Ok(Effect::DiscardDeckTop {
+        player: OPPONENT,
+        count,
+        store: vars.fresh()?,
+    })
+}
+
+/// 次の相手の番、`kind` のポケモンからワザのダメージを受けない。
+fn no_damage_from(kind: AttackerKind) -> Result<Piece, BuildError> {
+    let effect = ContinuousEffect::NoAttackDamageFrom(kind);
+    lasting(Target::This, effect, Duration::OpponentsNextTurn)
+}
+
+/// 「〜し、」の「〜」の型。後の句は、行えなくても続けて行う（上級ガイド p.17、37）。
+pub(crate) const LEADS: &[Lead] = &[
+    Lead {
+        key: "このポケモンについている{energy}を{n}個トラッシュし、",
+        build: |p, v| {
+            let this = CardSource::Attached(Target::This);
+            let selection = exactly(p.n(0)?);
+            move_chosen(this, p.cards(0)?, selection, Destination::Discard, v)
+        },
+    },
+    Lead {
+        key: "このポケモンについている{energy}をすべてトラッシュし、",
+        build: |p, v| {
+            let this = CardSource::Attached(Target::This);
+            Ok(discard_all(this, p.cards(0)?, v.fresh()?))
+        },
+    },
+];
 
 /// ワザの句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
     // --- ダメージ（docs/design-effects.md 2.2。効果ではなくダメージ計算の一部） ---
     Phrase {
         key: "このポケモンにも{n}ダメージ。",
-        build: |p, _| damage(also_damage(Target::This, p.n(0)?)),
+        build: |p, _| hit(Target::This, Expr::Const(p.n(0)?)),
         follow: Follow::Nothing,
     },
     Phrase {
         key: "相手のベンチポケモン{n}匹にも、{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Bench(OPPONENT);
-            damage_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
+            hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
         },
         follow: Follow::Note(BENCH_NOTE),
     },
@@ -434,7 +811,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Bench(OPPONENT);
-            damage_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
+            hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
         },
         follow: Follow::Note(BENCH_NOTE),
     },
@@ -442,7 +819,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "ダメカンがのっている相手のベンチポケモン{n}匹にも、{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Bench(OPPONENT);
-            damage_chosen(group, PokemonFilter::Damaged, p.n(0)?, p.n(1)?, v)
+            hit_chosen(group, PokemonFilter::Damaged, p.n(0)?, p.n(1)?, v)
         },
         follow: Follow::Note(BENCH_NOTE),
     },
@@ -450,7 +827,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "自分のベンチポケモン{n}匹にも、{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Bench(YOU);
-            damage_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
+            hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
         },
         follow: Follow::Note(BENCH_NOTE),
     },
@@ -459,13 +836,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手のポケモン{n}匹に、{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Field(OPPONENT);
-            damage_without_printed(damage_chosen(
-                group,
-                PokemonFilter::Any,
-                p.n(0)?,
-                p.n(1)?,
-                v,
-            ))
+            without_printed(hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v))
         },
         follow: Follow::Note(BENCH_NOTE),
     },
@@ -473,20 +844,14 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手のポケモン{n}匹に、それぞれ{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Field(OPPONENT);
-            damage_without_printed(damage_chosen(
-                group,
-                PokemonFilter::Any,
-                p.n(0)?,
-                p.n(1)?,
-                v,
-            ))
+            without_printed(hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v))
         },
         follow: Follow::Note(BENCH_NOTE),
     },
     Phrase {
         key: "{who}にも、それぞれ{n}ダメージ。",
         build: |p, _| match p.who(0)? {
-            Who::Fixed(target @ Target::Bench(_)) => damage(also_damage(target, p.n(0)?)),
+            Who::Fixed(target @ Target::Bench(_)) => hit(target, Expr::Const(p.n(0)?)),
             Who::Fixed(_) | Who::ChooseOne(_) => Err(BuildError::Unsupported(
                 "「にも、それぞれ」はベンチポケモン全員のときだけ",
             )),
@@ -497,7 +862,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "{who}に、それぞれ{n}ダメージ。",
         build: |p, _| match p.who(0)? {
             who @ Who::Fixed(target) if who.is_group() => {
-                damage_without_printed(damage(also_damage(target, p.n(0)?)))
+                without_printed(hit(target, Expr::Const(p.n(0)?)))
             }
             Who::Fixed(_) | Who::ChooseOne(_) => {
                 Err(BuildError::Unsupported("「それぞれ」は全員のときだけ"))
@@ -505,16 +870,98 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Note(BENCH_NOTE),
     },
+    // 選んだあとに数えるので、量は与えるときに決まる。
+    Phrase {
+        key: "相手のポケモン{n}匹に、{count}×{n}ダメージ。",
+        build: |p, v| {
+            let amount = mul(p.count(0)?.expr(&p.params)?, p.n(1)?);
+            let group = PokemonGroup::Field(OPPONENT);
+            without_printed(hit_chosen_by(group, PokemonFilter::Any, p.n(0)?, v, |_| {
+                Ok(amount)
+            }))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手のベンチポケモン{n}匹に、{count}×{n}ダメージ。",
+        build: |p, v| {
+            let amount = mul(p.count(0)?.expr(&p.params)?, p.n(1)?);
+            let group = PokemonGroup::Bench(OPPONENT);
+            without_printed(hit_chosen_by(group, PokemonFilter::Any, p.n(0)?, v, |_| {
+                Ok(amount)
+            }))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手のポケモン{n}匹に、そのポケモンにのっているダメカンの数×{n}ダメージ。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let unit = p.n(1)?;
+            let group = PokemonGroup::Field(OPPONENT);
+            without_printed(hit_chosen_by(group, PokemonFilter::Any, 1, v, |target| {
+                Ok(mul(Expr::DamageCounters(target), unit))
+            }))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手のベンチポケモン{n}匹に、そのポケモンにのっているダメカンの数×{n}ダメージ。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let unit = p.n(1)?;
+            let group = PokemonGroup::Bench(OPPONENT);
+            without_printed(hit_chosen_by(group, PokemonFilter::Any, 1, v, |target| {
+                Ok(mul(Expr::DamageCounters(target), unit))
+            }))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手のベンチポケモン{n}匹に、{n}ダメージ。",
+        build: |p, v| {
+            let group = PokemonGroup::Bench(OPPONENT);
+            without_printed(hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "ダメカンがのっている相手のポケモン{n}匹に、それぞれ{n}ダメージ。",
+        build: |p, v| {
+            let group = PokemonGroup::Field(OPPONENT);
+            without_printed(hit_chosen(
+                group,
+                PokemonFilter::Damaged,
+                p.n(0)?,
+                p.n(1)?,
+                v,
+            ))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手のベンチポケモン全員にも、それぞれ、{count}×{n}ダメージ。",
+        build: |p, _| {
+            let amount = mul(p.count(0)?.expr(&p.params)?, p.n(0)?);
+            hit(Target::Bench(OPPONENT), amount)
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    // 効果のあとのダメージ。通常のダメージ計算を通す（docs/design-effects.md 2.2、2.4）。
+    Phrase {
+        key: "新しく出てきたポケモンに{n}ダメージ。",
+        build: |p, _| {
+            let spec = DamageSpec::new(Target::Active(OPPONENT), Expr::Const(p.n(0)?));
+            Ok(Piece::EffectWithDamage(Effect::Damage(spec)))
+        },
+        follow: Follow::Nothing,
+    },
     // 2 つ目の {n} はダメージの表記の数で、素点には表記を使う。
     Phrase {
         key: "コインを{n}回投げ、オモテの数×{n}ダメージ。",
         build: |p, v| {
             let (flip, coins) = flip(Flips::Times(Expr::Const(p.n(0)?)), v)?;
-            Ok(Piece::Damage {
-                parts: before_damage(flip).and(times_damage(Expr::Heads(coins))),
-                times_unit: Some(p.n(1)?),
-                without_printed: false,
-            })
+            times(Some(flip), Expr::Heads(coins), p.n(1)?)
         },
         follow: Follow::Nothing,
     },
@@ -522,11 +969,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×{n}ダメージ。",
         build: |p, v| {
             let (flip, coins) = flip(Flips::UntilTails, v)?;
-            Ok(Piece::Damage {
-                parts: before_damage(flip).and(times_damage(Expr::Heads(coins))),
-                times_unit: Some(p.n(0)?),
-                without_printed: false,
-            })
+            times(Some(flip), Expr::Heads(coins), p.n(0)?)
         },
         follow: Follow::Nothing,
     },
@@ -534,7 +977,8 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "コインを{n}回投げ、オモテの数×{n}ダメージ追加。",
         build: |p, v| {
             let (flip, coins) = flip(Flips::Times(Expr::Const(p.n(0)?)), v)?;
-            damage(before_damage(flip).and(bonus_damage(mul(Expr::Heads(coins), p.n(1)?))))
+            let bonus = bonus_damage(mul(Expr::Heads(coins), p.n(1)?));
+            damage(Some(flip), bonus)
         },
         follow: Follow::Nothing,
     },
@@ -542,25 +986,88 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。",
         build: |p, v| {
             let (flip, coins) = flip(Flips::UntilTails, v)?;
-            damage(before_damage(flip).and(bonus_damage(mul(Expr::Heads(coins), p.n(0)?))))
+            let bonus = bonus_damage(mul(Expr::Heads(coins), p.n(0)?));
+            damage(Some(flip), bonus)
         },
         follow: Follow::Nothing,
     },
     Phrase {
         key: "{count}×{n}ダメージ追加。",
-        build: |p, _| damage(bonus_damage(mul(p.count(0)?.expr(&p.params)?, p.n(0)?))),
+        build: |p, _| {
+            let bonus = bonus_damage(mul(p.count(0)?.expr(&p.params)?, p.n(0)?));
+            damage(None, bonus)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{count}ぶんコインを投げ、オモテの数×{n}ダメージ。",
+        build: |p, v| {
+            let (flip, coins) = flip(Flips::Times(p.count(0)?.expr(&p.params)?), v)?;
+            times(Some(flip), Expr::Heads(coins), p.n(0)?)
+        },
+        follow: Follow::Nothing,
+    },
+    // 「×」の数を決めるためにトラッシュするので、ダメージの前に行う。
+    Phrase {
+        key: "{held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。",
+        build: |p, v| {
+            let (discard, count) = discard_held(p, up_to(p.n(0)?), v)?;
+            times(Some(discard), count, p.n(1)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{held}を好きなだけトラッシュし、その枚数×{n}ダメージ。",
+        build: |p, v| {
+            let (discard, count) = discard_held(p, Selection::AnyNumber, v)?;
+            times(Some(discard), count, p.n(0)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{held}をすべてトラッシュし、その枚数×{n}ダメージ。",
+        build: |p, v| {
+            let Held { from, filter } = p.held(0)?;
+            let store = v.fresh()?;
+            let discard = discard_all(from, filter, store);
+            times(Some(discard), Expr::Count(store), p.n(0)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{held}を{n}枚までトラッシュし、その枚数×{n}ダメージ追加。",
+        build: |p, v| {
+            let (discard, count) = discard_held(p, up_to(p.n(0)?), v)?;
+            Ok(Piece::Damage {
+                first: Some(discard),
+                parts: bonus_damage(mul(count, p.n(1)?)),
+                times_unit: None,
+                may_choose_none: true,
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の手札を見て、その中にある{cards}の枚数×{n}ダメージ。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            let look = look_at_hand(store);
+            times(Some(look), Expr::CountOf(store, p.cards(0)?), p.n(0)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{count}×{n}ダメージぶん、このワザのダメージは小さくなる。",
+        build: |p, _| {
+            let less = minus_damage(mul(p.count(0)?.expr(&p.params)?, p.n(0)?));
+            damage(None, less)
+        },
         follow: Follow::Nothing,
     },
     // {n} はダメージの表記の数で、素点には表記を使う。
     Phrase {
         key: "{count}×{n}ダメージ。",
-        build: |p, _| {
-            Ok(Piece::Damage {
-                parts: times_damage(p.count(0)?.expr(&p.params)?),
-                times_unit: Some(p.n(0)?),
-                without_printed: false,
-            })
-        },
+        build: |p, _| times(None, p.count(0)?.expr(&p.params)?, p.n(0)?),
         follow: Follow::Nothing,
     },
     Phrase {
@@ -571,6 +1078,29 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "このワザのダメージは弱点・抵抗力を計算しない。",
         build: |_, _| Ok(Piece::DamageRule(without_weakness())),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザのダメージは弱点を計算しない。",
+        build: |_, _| Ok(Piece::DamageRule(damage_weakness(WeaknessRule::NoWeakness))),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザのダメージは抵抗力を計算しない。",
+        build: |_, _| {
+            Ok(Piece::DamageRule(damage_weakness(
+                WeaknessRule::NoResistance,
+            )))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザのダメージは、弱点・抵抗力と、ダメージを受けるポケモンにかかっている効果を計算しない。",
+        build: |_, _| {
+            Ok(Piece::DamageRule(
+                without_weakness().and(ignoring_effects()),
+            ))
+        },
         follow: Follow::Nothing,
     },
     Phrase {
@@ -614,6 +1144,35 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 Effect::apply_condition(target, p.params.condition(0)?),
                 Effect::apply_condition(target, p.params.condition(1)?),
             ]))
+        },
+        follow: Follow::Nothing,
+    },
+    // どくの数は、どくにした効果が決める（上級ガイド p.59〜60）。
+    Phrase {
+        key: "このどくでのせるダメカンの数は{n}個になる。",
+        build: |p, _| {
+            let count = u8::try_from(p.n(0)?)
+                .map_err(|_| BuildError::Unsupported("ダメカンの数が多すぎる"))?;
+            Ok(Piece::PoisonCounters(count))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "新しく出てきたポケモンを{condition}にする。",
+        build: |p, _| {
+            effect(Effect::apply_condition(
+                Target::Active(OPPONENT),
+                p.params.condition(0)?,
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンの特殊状態を、すべて回復する。",
+        build: |_, _| {
+            effect(Effect::RecoverConditions {
+                target: Target::This,
+            })
         },
         follow: Follow::Nothing,
     },
@@ -757,7 +1316,98 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    Phrase {
+        key: "次の相手の番、このポケモンはたねポケモンからワザのダメージを受けない。",
+        build: |_, _| no_damage_from(AttackerKind::Basic),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このポケモンはたねポケモン（無色ポケモンをのぞく）からワザのダメージを受けない。",
+        build: |_, _| no_damage_from(AttackerKind::BasicExceptColorless),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このポケモンは進化ポケモンからワザのダメージを受けない。",
+        build: |_, _| no_damage_from(AttackerKind::Evolved),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。",
+        build: |_, _| {
+            let no_effects = ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon);
+            lasting(Target::This, no_effects, Duration::OpponentsNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このポケモンの弱点は、すべてなくなる。",
+        build: |_, _| {
+            let no_weakness = ContinuousEffect::NoWeakness;
+            lasting(Target::This, no_weakness, Duration::OpponentsNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の自分の番、このポケモンはにげられない。",
+        build: |_, _| {
+            let cannot = ContinuousEffect::Cannot(PokemonAction::Retreat);
+            lasting(Target::This, cannot, Duration::OwnNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の自分の番、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p, _| {
+            let more = ContinuousEffect::DamageToOpponentsActive(p.params.signed(0)?);
+            lasting(Target::This, more, Duration::OwnNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
     // 「このワザを受けたポケモン」は、ワザのダメージを与えた相手のバトルポケモン。
+    Phrase {
+        key: "次の自分の番、このワザを受けたポケモンが受けるワザのダメージは「+{n}」される。",
+        build: |p, _| {
+            let more = ContinuousEffect::DamageTaken {
+                amount: p.params.signed(0)?,
+                when: DamageCondition::Always,
+            };
+            lasting(Target::Active(OPPONENT), more, Duration::OwnNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このワザを受けたポケモンは、ワザを使うためのエネルギーが、無色エネルギー{n}個ぶん多くなる。",
+        build: |p, _| {
+            let more = i8::try_from(p.n(0)?)
+                .map_err(|_| BuildError::Unsupported("エネルギーの数が多すぎる"))?;
+            let cost = ContinuousEffect::AttackCost(more);
+            lasting(Target::Active(OPPONENT), cost, Duration::OpponentsNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このワザを受けた{kind}は、ワザが使えない。",
+        build: |p, _| {
+            let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
+            effect(Effect::when(
+                has_kind(PokemonGroup::Active(OPPONENT), p.kind(0)?),
+                continuous(
+                    Target::Active(OPPONENT),
+                    cannot,
+                    Duration::OpponentsNextTurn,
+                ),
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このワザを受けたポケモンがワザを使うとき、相手はコインを1回投げる。",
+        build: |_, _| {
+            let coin = ContinuousEffect::AttackNeedsHeads;
+            lasting(Target::Active(OPPONENT), coin, Duration::OpponentsNextTurn)
+        },
+        follow: Follow::RequiredNote(TAILS_FAILS_NOTE),
+    },
     Phrase {
         key: "次の相手の番、このワザを受けたポケモンは、にげられない。",
         build: |_, _| {
@@ -927,6 +1577,80 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Shuffle,
     },
     Phrase {
+        key: "自分の山札から{cards}を{n}枚まで選び、ベンチポケモンに好きなようにつける。",
+        build: |p, v| {
+            let to = PokemonGroup::Bench(YOU);
+            let attach = attach_freely_from(CardZone::Deck, p, up_to(p.n(0)?), to, v)?;
+            effect(shuffled(attach))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の山札から{cards}を{n}枚選び、{mine}につける。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let (filter, to) = (energy_filter(p, 0)?, p.mine(1)?);
+            effect(shuffled(attach_chosen(
+                own_deck(),
+                filter,
+                exactly(1),
+                to,
+                v,
+            )?))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の山札から{cards}を{n}枚まで選び、{mine}{n}匹につける。",
+        build: |p, v| {
+            only_one(p.n(1)?)?;
+            let (filter, to) = (energy_filter(p, 0)?, p.mine(1)?);
+            let attach = attach_chosen(own_deck(), filter, up_to(p.n(0)?), to, v)?;
+            effect(shuffled(attach))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "{pile}から{cards}を{n}枚選び、{mine}につける。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            effect(attach_from_pile(p, exactly(1), v)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{pile}から{cards}を{n}枚まで選び、{mine}{n}匹につける。",
+        build: |p, v| {
+            only_one(p.n(1)?)?;
+            effect(attach_from_pile(p, up_to(p.n(0)?), v)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。",
+        build: |p, v| effect(attach_to_this(CardZone::Discard, p, up_to(p.n(0)?), v)?),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分の手札から{cards}を{n}枚選び、このポケモンにつける。",
+        build: |p, v| effect(attach_to_this(CardZone::Hand, p, exactly(p.n(0)?), v)?),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分の手札から{cards}を好きなだけ選び、自分のポケモンに好きなようにつける。",
+        build: |p, v| {
+            let to = PokemonGroup::Field(YOU);
+            effect(attach_freely_from(
+                CardZone::Hand,
+                p,
+                Selection::AnyNumber,
+                to,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
         key: "自分のトラッシュから{cards}を{n}枚選び、手札に加える。",
         build: |p, v| take_from_discard(p, exactly(p.n(0)?), v),
         follow: Follow::Nothing,
@@ -1003,6 +1727,143 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    Phrase {
+        key: "自分の手札を{n}枚トラッシュする。",
+        build: |p, v| {
+            let selection = exactly(p.n(0)?);
+            let discard = Destination::Discard;
+            effect(move_chosen(
+                hand_of(YOU),
+                CardFilter::Any,
+                selection,
+                discard,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
+    // 手札が無くても引く（「その後」ではないので、前の部分を行えなくてもよい。上級ガイド p.17）。
+    Phrase {
+        key: "自分の手札をすべてトラッシュし、山札を{n}枚引く。",
+        build: |p, v| {
+            effect(Effect::seq([
+                discard_all(hand_of(YOU), CardFilter::Any, v.fresh()?),
+                Effect::Draw {
+                    player: YOU,
+                    count: Expr::Const(p.n(0)?),
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の手札を見る。",
+        build: |_, v| effect(look_at_hand(v.fresh()?)),
+        follow: Follow::Nothing,
+    },
+    // 見えない手札から選ぶので、選ぶ前にすべて見る。
+    Phrase {
+        key: "相手の手札を見て、その中からカードを{n}枚選び、トラッシュする。",
+        build: |p, v| {
+            let selection = exactly(p.n(0)?);
+            let discard = Destination::Discard;
+            effect(move_chosen(
+                hand_of(OPPONENT),
+                CardFilter::Any,
+                selection,
+                discard,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の手札からオモテを見ないで{n}枚選び、トラッシュする。",
+        build: |p, v| effect(discard_unseen(Expr::Const(p.n(0)?), v)?),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の手札からオモテを見ないで{n}枚選び、そのカードのオモテを見て、相手の山札にもどして切る。",
+        build: |p, v| effect(return_unseen(Expr::Const(p.n(0)?), v)?),
+        follow: Follow::Nothing,
+    },
+    // --- オモテの数だけ行う効果 ---
+    Phrase {
+        key: "{coins}オモテの数ぶん、相手の手札からオモテを見ないで選び、トラッシュする。",
+        build: |p, v| by_heads(p, v, discard_unseen),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{coins}オモテの数ぶん、相手の手札からオモテを見ないで選び、そのカードのオモテを見て、相手の山札にもどして切る。",
+        build: |p, v| by_heads(p, v, return_unseen),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{coins}オモテの数ぶん、自分の山札を引く。",
+        build: |p, v| by_heads(p, v, |count, _| Ok(Effect::Draw { player: YOU, count })),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{coins}オモテの数ぶん、相手の山札を上からトラッシュする。",
+        build: |p, v| by_heads(p, v, mill_opponent),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "コインを{n}回投げ、オモテの数×{n}枚ぶん、相手の山札を上からトラッシュする。",
+        build: |p, v| {
+            let (flip, coins) = flip(Flips::Times(Expr::Const(p.n(0)?)), v)?;
+            let mill = mill_opponent(mul(Expr::Heads(coins), p.n(1)?), v)?;
+            effect(Effect::seq([flip, mill]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{coins}オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。",
+        build: |p, v| {
+            by_heads(p, v, |count, v| {
+                let target = Target::Active(OPPONENT);
+                let selection = Selection::Exactly(count);
+                Ok(Effect::discard_energy(target, selection, v.fresh()?))
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{coins}オモテの数ぶんまで、自分のトラッシュから{cards}を選び、相手に見せて、手札に加える。",
+        build: |p, v| {
+            let filter = p.cards(1)?;
+            by_heads(p, v, |count, v| {
+                Ok(Effect::take_cards(
+                    CardZone::Discard,
+                    filter,
+                    Selection::UpTo(count),
+                    Destination::Hand,
+                    v.fresh()?,
+                ))
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    // --- どうぐとスタジアム ---
+    Phrase {
+        key: "相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。",
+        build: |_, v| {
+            let tools = CardSource::Tools(Target::Active(OPPONENT));
+            effect(discard_all(tools, CardFilter::Any, v.fresh()?))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "場に出ているスタジアムをトラッシュする。",
+        build: |_, v| {
+            effect(discard_all(
+                CardSource::Stadium,
+                CardFilter::Any,
+                v.fresh()?,
+            ))
+        },
+        follow: Follow::Nothing,
+    },
     // --- エネルギー ---
     // ワザを使うプレイヤーが選ぶ。相手のポケモンについているエネルギーも同じ。
     Phrase {
@@ -1014,6 +1875,84 @@ pub(crate) const PHRASES: &[Phrase] = &[
             Who::Fixed(_) | Who::ChooseOne(_) => {
                 Err(BuildError::Unsupported("1 匹に決まるポケモンだけ"))
             }
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{who}についている{energy_kind}を{n}個選び、トラッシュする。",
+        build: |p, v| match p.who(0)? {
+            Who::Fixed(target @ (Target::This | Target::Active(_))) => {
+                let from = CardSource::Attached(target);
+                let selection = exactly(p.n(0)?);
+                let discard = Destination::Discard;
+                effect(move_chosen(from, p.cards(1)?, selection, discard, v)?)
+            }
+            Who::Fixed(_) | Who::ChooseOne(_) => {
+                Err(BuildError::Unsupported("1 匹に決まるポケモンだけ"))
+            }
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンについている{energy}を{n}個選び、ベンチポケモンにつけ替える。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            effect(move_to_bench(p, exactly(1), v)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンについている{energy}を{n}個選び、ベンチポケモン{n}匹につけ替える。",
+        build: |p, v| {
+            only_one(p.n(1)?)?;
+            effect(move_to_bench(p, exactly(p.n(0)?), v)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンについているエネルギーをすべて、ベンチポケモン{n}匹につけ替える。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let store = v.fresh()?;
+            effect(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store,
+                },
+                attach_to_one(store, PokemonGroup::Bench(YOU), v)?,
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンについているエネルギーを{n}個選び、山札にもどして切る。",
+        build: |p, v| {
+            let this = CardSource::Attached(Target::This);
+            let selection = exactly(p.n(0)?);
+            let to_deck = Destination::DeckTop;
+            effect(shuffled(move_chosen(
+                this,
+                CardFilter::Any,
+                selection,
+                to_deck,
+                v,
+            )?))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。",
+        build: |p, v| {
+            let from = CardSource::Attached(Target::Active(OPPONENT));
+            let selection = exactly(p.n(0)?);
+            effect(move_chosen(
+                from,
+                CardFilter::Any,
+                selection,
+                Destination::Hand,
+                v,
+            )?)
         },
         follow: Follow::Nothing,
     },
@@ -1079,6 +2018,21 @@ pub(crate) const PHRASES: &[Phrase] = &[
             }
             effect(Effect::gust_opponent(v.fresh()?))
         },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手は相手自身のバトルポケモンをベンチポケモンと入れ替える。",
+        build: |_, v| effect(Effect::switch_opponent_active(v.fresh()?)),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンと、ついているすべてのカードを、山札にもどして切る。",
+        build: |_, v| return_this_to_deck(v),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。",
+        build: |_, v| return_this_to_deck(v),
         follow: Follow::Nothing,
     },
     Phrase {
@@ -1160,6 +2114,94 @@ pub(crate) const CONDITIONS: &[Condition] = &[
         key: "この番に、このポケモンがベンチからバトル場に出ていた",
         build: |_| Ok(Cond::MovedFromBench(Target::This)),
     },
+    Condition {
+        key: "この番、このポケモンがベンチからバトル場に出ていた",
+        build: |_| Ok(Cond::MovedFromBench(Target::This)),
+    },
+    Condition {
+        key: "この番、このポケモンがベンチからバトル場に出ていない",
+        build: |_| Ok(not(Cond::MovedFromBench(Target::This))),
+    },
+    Condition {
+        key: "この番に、このポケモンのHPを回復していた",
+        build: |_| Ok(Cond::Healed(Target::This)),
+    },
+    Condition {
+        key: "{who}にダメカンが{n}個以上のっている",
+        build: |p| {
+            Ok(Cond::Compare(
+                Expr::DamageCounters(fixed(p)?),
+                Cmp::Ge,
+                Expr::Const(p.n(0)?),
+            ))
+        },
+    },
+    Condition {
+        key: "{who}が特殊状態",
+        build: |p| Ok(Cond::InCondition(fixed(p)?, None)),
+    },
+    Condition {
+        key: "{who}が{condition}",
+        build: |p| Ok(Cond::InCondition(fixed(p)?, Some(condition(p)?))),
+    },
+    Condition {
+        key: "{who}が{condition}でない",
+        build: |p| Ok(not(Cond::InCondition(fixed(p)?, Some(condition(p)?)))),
+    },
+    Condition {
+        key: "相手のバトルポケモンが{kind}",
+        build: |p| Ok(has_kind(PokemonGroup::Active(OPPONENT), p.kind(0)?)),
+    },
+    Condition {
+        key: "相手のバトルポケモンが{kind}でない",
+        build: |p| Ok(not(has_kind(PokemonGroup::Active(OPPONENT), p.kind(0)?))),
+    },
+    Condition {
+        key: "自分のベンチに{kind}がいる",
+        build: |p| Ok(has_kind(PokemonGroup::Bench(YOU), p.kind(0)?)),
+    },
+    Condition {
+        key: "{who}に「ポケモンのどうぐ」がついている",
+        build: |p| Ok(at_least_one(all_cards(CardSource::Tools(fixed(p)?)))),
+    },
+    Condition {
+        key: "このポケモンに特殊エネルギーがついている",
+        build: |_| {
+            Ok(at_least_one(Expr::CardsMatching {
+                from: CardSource::Attached(Target::This),
+                filter: special_energy(),
+            }))
+        },
+    },
+    Condition {
+        key: "場にスタジアムが出ている",
+        build: |_| Ok(at_least_one(all_cards(CardSource::Stadium))),
+    },
+    Condition {
+        key: "場にスタジアムが出ていない",
+        build: |_| Ok(not(at_least_one(all_cards(CardSource::Stadium)))),
+    },
+    Condition {
+        key: "自分の手札が{n}枚でない",
+        build: |p| Ok(Cond::Compare(hand(YOU), Cmp::Ne, Expr::Const(p.n(0)?))),
+    },
+    Condition {
+        key: "自分の手札と相手の手札が同じ枚数でない",
+        build: |_| Ok(Cond::Compare(hand(YOU), Cmp::Ne, hand(OPPONENT))),
+    },
+    Condition {
+        key: "相手のサイドの残り枚数が{n}枚",
+        build: |p| Ok(prizes_are(p.n(0)?)),
+    },
+    Condition {
+        key: "相手のサイドの残り枚数が{n}枚・{n}枚でない",
+        build: |p| {
+            Ok(not(Cond::Or(vec![
+                prizes_are(p.n(0)?),
+                prizes_are(p.n(1)?),
+            ])))
+        },
+    },
 ];
 
 /// 1 匹に決まるポケモン。「全員に〜なら」は「どれかに」と読めないので扱わない。
@@ -1180,6 +2222,25 @@ fn hand(player: PlayerSpec) -> Expr {
     }
 }
 
+fn condition(p: &Bound) -> Result<SpecialCondition, BuildError> {
+    Ok(p.params.condition(0)?)
+}
+
+fn all_cards(from: CardSource) -> Expr {
+    Expr::CardsMatching {
+        from,
+        filter: CardFilter::Any,
+    }
+}
+
+fn prizes_are(n: u16) -> Cond {
+    Cond::Compare(Expr::PrizesRemaining(OPPONENT), Cmp::Eq, Expr::Const(n))
+}
+
+fn not(cond: Cond) -> Cond {
+    Cond::Not(Box::new(cond))
+}
+
 fn at_least_one(count: Expr) -> Cond {
     Cond::Compare(count, Cmp::Ge, Expr::Const(1))
 }
@@ -1189,8 +2250,9 @@ fn at_most(count: Expr, n: u16) -> Cond {
 }
 
 /// 条件を満たせば 1、満たさなければ 0 になる式（「〜なら、{n}ダメージ追加」の量に掛ける）。
-/// 式は 0 以上で、引き算は 0 で止まる（[`Expr::Sub`]）ことを使う。式にできない条件は `None`。
-pub(crate) fn indicator(cond: &Cond) -> Option<Expr> {
+/// 数を比べる条件は、式は 0 以上で、引き算は 0 で止まる（[`Expr::Sub`]）ことを使って計算で表し、
+/// ほかの条件は [`Expr::Holds`] で表す。
+pub(crate) fn indicator(cond: &Cond) -> Expr {
     let one = || Box::new(Expr::Const(1));
     let min1 = |e: Expr| Expr::Min(Box::new(e), one());
     // a > b
@@ -1200,7 +2262,7 @@ pub(crate) fn indicator(cond: &Cond) -> Option<Expr> {
     match cond {
         Cond::Compare(a, cmp, b) => {
             let (a, b) = (a.clone(), b.clone());
-            Some(match cmp {
+            match cmp {
                 Cmp::Gt => greater(a, b),
                 Cmp::Lt => greater(b, a),
                 Cmp::Ge => greater(plus1(a), b),
@@ -1213,9 +2275,9 @@ pub(crate) fn indicator(cond: &Cond) -> Option<Expr> {
                     Box::new(greater(a.clone(), b.clone())),
                     Box::new(greater(b, a)),
                 ))),
-            })
+            }
         }
-        Cond::Not(inner) => Some(not(indicator(inner)?)),
+        Cond::Not(inner) => not(indicator(inner)),
         Cond::And(_)
         | Cond::Or(_)
         | Cond::KnockedOutLastTurn(_)
@@ -1224,6 +2286,6 @@ pub(crate) fn indicator(cond: &Cond) -> Option<Expr> {
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::IsActive(_)
-        | Cond::UsedAbilityNamed(..) => None,
+        | Cond::UsedAbilityNamed(..) => Expr::Holds(Box::new(cond.clone())),
     }
 }

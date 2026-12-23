@@ -4,24 +4,33 @@
 
 use std::fmt;
 
-use ptcg_cards::parts::{AttackText, before_damage, bonus_damage, effects, normalize};
+use ptcg_cards::parts::{
+    AttackText, also_damage_by, before_damage, bonus_damage, effects, normalize,
+};
 use ptcg_cards::{AttackTextError, TemplateError};
-use ptcg_engine::{AttackDef, CardId, Cmp, Cond, Damage, Effect, Expr, Flips, PlayerSpec, Var};
+use ptcg_engine::{
+    AttackDef, CardId, Cmp, Cond, Damage, DamageSpec, Effect, Expr, Flips, PlayerSpec,
+    SpecialCondition, Target, Var,
+};
 
 use crate::matcher::{Matched, Matcher};
 use crate::phrase::{
-    AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, PHRASES, Phrase, Piece, Vars, indicator,
+    AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, Hit, LEADS, Lead, PHRASES, Phrase,
+    Piece, Vars, indicator,
 };
 use crate::sentence::{Unit, split};
 
 /// 「そして山札を切る。」
 const SHUFFLE: &str = "そして山札を切る。";
+/// 「〜し、」の句の終わり。
+const LEAD_END: &str = "トラッシュし、";
 
 /// 句の型とつなぎの規則で、ワザの効果文を組み立てる。表は作るときに 1 回だけ展開する。
 #[derive(Debug)]
 pub struct Assembler {
     phrases: Matcher<Phrase>,
     conditions: Matcher<Condition>,
+    leads: Matcher<Lead>,
 }
 
 /// 効果文を持つカードの文脈。`{card_name}` の名前を、カードやワザに直すのに使う。
@@ -46,6 +55,8 @@ impl fmt::Debug for CardContext<'_> {
 pub enum Rule {
     /// 「その後、」：前の文の効果を 1 つでも行えたときだけ行う。
     Then,
+    /// 「その場合、」：前の文の「のぞむなら、」の効果を行ったときだけ行う。
+    IfDone,
     /// 「のぞむなら、」
     Wish,
     /// 「ダメージを与える前に、」：段階 3 の効果にする。
@@ -54,6 +65,10 @@ pub enum Rule {
     Coin(Face),
     /// 前の文で投げたコインの「オモテなら、」「ウラなら、」
     SameCoin(Face),
+    /// 「コインを{n}回投げ、すべてオモテなら、」「〜すべてウラなら、」
+    AllCoins(u16, Face),
+    /// 「〜し、」：後の句の前に行う。値は型の鍵と、当てはまった値。
+    Lead(PhraseUse),
     /// 「〜なら、」。値は条件の句の型の鍵と、当てはまった値。
     If(PhraseUse),
     /// 「そして山札を切る。」：直前の山札から選ぶ句が、山札を切るところまで含む。
@@ -98,12 +113,14 @@ impl Step {
     pub(crate) fn card_names(&self) -> impl Iterator<Item = &str> {
         // 条件は句の前に書かれる
         let conditions = self.rules.iter().filter_map(|rule| match rule {
-            Rule::If(phrase) => Some(phrase),
+            Rule::If(phrase) | Rule::Lead(phrase) => Some(phrase),
             Rule::Then
+            | Rule::IfDone
             | Rule::Wish
             | Rule::BeforeDamage
             | Rule::Coin(_)
             | Rule::SameCoin(_)
+            | Rule::AllCoins(..)
             | Rule::Shuffle
             | Rule::Note(_) => None,
         });
@@ -245,6 +262,7 @@ impl Assembler {
         Ok(Self {
             phrases: Matcher::new(PHRASES).map_err(table_error)?,
             conditions: Matcher::new(CONDITIONS).map_err(table_error)?,
+            leads: Matcher::new(LEADS).map_err(table_error)?,
         })
     }
 
@@ -303,12 +321,25 @@ impl Assembler {
                 "山札を見ていないのに「そして山札を切る。」がある",
             ));
         }
-        let (prefixes, clause) = self.prefixes(sentence)?;
-        let matched = self.phrase(sentence, clause, card)?;
-        if AFTER_THEN.contains(&matched.phrase.key)
-            && !prefixes.iter().any(|p| matches!(p, Prefix::Then))
-        {
-            return Err(rule(sentence, "この句は「その後、」のあとにだけ置ける"));
+        let (mut prefixes, clause) = self.prefixes(sentence)?;
+        let matched = match self.phrase(sentence, clause, card) {
+            Err(Rejection::NoPhrase(whole)) => {
+                let Some((lead, tail)) = self.lead(state, sentence, clause)? else {
+                    return Err(Rejection::NoPhrase(whole));
+                };
+                prefixes.push(lead);
+                self.phrase(sentence, tail, card)?
+            }
+            other => other?,
+        };
+        if let Some((_, before)) = AFTER_THEN.iter().find(|(k, _)| *k == matched.phrase.key) {
+            if !prefixes.iter().any(|p| matches!(p, Prefix::Then)) {
+                return Err(rule(sentence, "この句は「その後、」のあとにだけ置ける"));
+            }
+            let previous = state.steps.iter().rev().find_map(|s| s.phrase.as_ref());
+            if !before.is_empty() && !previous.is_some_and(|p| before.contains(&p.key)) {
+                return Err(rule(sentence, "前の文と合わない句"));
+            }
         }
         // 「オモテなら、」は直前の文のコインだけを指す
         if !prefixes
@@ -336,6 +367,7 @@ impl Assembler {
         let mut rest = sentence;
         for (word, prefix) in [
             ("その後、", Prefix::Then),
+            ("その場合、", Prefix::IfDone),
             ("のぞむなら、", Prefix::Wish),
             ("ダメージを与える前に、", Prefix::BeforeDamage),
         ] {
@@ -355,6 +387,10 @@ impl Assembler {
                 return Ok((prefixes, tail));
             }
         }
+        if let Some((prefix, tail)) = all_coins(rest) {
+            prefixes.push(prefix);
+            return Ok((prefixes, tail));
+        }
         if let Some((head, tail)) = rest.split_once("なら、") {
             match self.conditions.find(head) {
                 Ok(Some(matched)) => {
@@ -373,6 +409,32 @@ impl Assembler {
             }
         }
         Ok((prefixes, rest))
+    }
+
+    /// 句の始めの「〜し、」と、残りの句。当てはまる型が無ければ `None`。
+    fn lead<'s>(
+        &self,
+        state: &mut State,
+        sentence: &str,
+        clause: &'s str,
+    ) -> Result<Option<(Prefix, &'s str)>, Rejection> {
+        let Some(at) = clause.find(LEAD_END) else {
+            return Ok(None);
+        };
+        let (head, tail) = clause.split_at(at.saturating_add(LEAD_END.len()));
+        match self.leads.find(head) {
+            Ok(Some(matched)) => {
+                let effect = (matched.phrase.build)(&matched.bound, &mut state.vars)
+                    .map_err(|error| unsupported(sentence, &error))?;
+                let lead = Prefix::Lead(effect, use_of(matched.phrase.key, &matched));
+                Ok(Some((lead, tail)))
+            }
+            Ok(None) => Ok(None),
+            Err(keys) => Err(Rejection::Ambiguous {
+                text: sentence.to_owned(),
+                keys,
+            }),
+        }
     }
 
     /// 規則を除いた句に当てはまる句の型。`{card_name}` の名前はカードの文脈で直す。
@@ -397,6 +459,21 @@ impl Assembler {
             }),
         }
     }
+}
+
+/// 「コインを{n}回投げ、すべてオモテなら、」「〜すべてウラなら、」と、残りの句。
+fn all_coins(text: &str) -> Option<(Prefix, &str)> {
+    let (count, rest) = text
+        .strip_prefix("コインを")?
+        .split_once("回投げ、すべて")?;
+    let count: u16 = count.parse().ok().filter(|&n| n > 0)?;
+    [Face::Heads, Face::Tails].into_iter().find_map(|face| {
+        let word = match face {
+            Face::Heads => "オモテなら、",
+            Face::Tails => "ウラなら、",
+        };
+        Some((Prefix::AllCoins(count, face), rest.strip_prefix(word)?))
+    })
 }
 
 fn use_of<T>(key: &'static str, matched: &Matched<T>) -> PhraseUse {
@@ -431,10 +508,13 @@ fn unsupported(text: &str, error: &BuildError) -> Rejection {
 #[derive(Debug, Clone)]
 enum Prefix {
     Then,
+    IfDone,
     Wish,
     BeforeDamage,
     Coin(Face),
     SameCoin(Face),
+    AllCoins(u16, Face),
+    Lead(Effect, PhraseUse),
     If(Cond, PhraseUse),
 }
 
@@ -455,6 +535,8 @@ struct State {
     effects: Vec<Effect>,
     /// 最後の効果に「その後、」をつなげられるか。
     then_ok: bool,
+    /// 最後の効果が「のぞむなら、」で、「その場合、」をつなげられるか。
+    wished: bool,
     coin: Option<Coin>,
     times_unit: Option<u16>,
     without_printed: bool,
@@ -469,6 +551,7 @@ impl Default for State {
             parts: AttackText::default(),
             effects: Vec::new(),
             then_ok: false,
+            wished: false,
             coin: None,
             times_unit: None,
             without_printed: false,
@@ -483,6 +566,16 @@ impl Default for State {
 enum Conditioned {
     Effect(Effect),
     Parts(AttackText),
+}
+
+impl Conditioned {
+    /// 条件を決める `first`（コインを投げる）を先に行う。
+    fn after(self, first: Effect) -> Self {
+        match self {
+            Conditioned::Effect(e) => Conditioned::Effect(Effect::seq([first, e])),
+            Conditioned::Parts(parts) => Conditioned::Parts(before_damage(first).and(parts)),
+        }
+    }
 }
 
 impl State {
@@ -516,6 +609,25 @@ impl State {
         piece: Piece,
         rules: &mut Vec<Rule>,
     ) -> Result<(), Rejection> {
+        let wished = std::mem::take(&mut self.wished);
+        let if_done = prefixes.iter().any(|p| matches!(p, Prefix::IfDone));
+        if if_done && !wished {
+            return Err(rule(text, "「その場合」の前に「のぞむなら」の効果が無い"));
+        }
+        let piece = match piece {
+            Piece::EffectWithDamage(e) => {
+                self.without_printed = true;
+                Piece::Effect(e)
+            }
+            Piece::Hit(hit) if if_done => Piece::Effect(self.hit_as_effect(hit)),
+            other @ (Piece::Effect(_)
+            | Piece::Damage { .. }
+            | Piece::Hit(_)
+            | Piece::DamageRule(_)
+            | Piece::Bonus(_)
+            | Piece::Fail
+            | Piece::PoisonCounters(_)) => other,
+        };
         // 内側（句に近い規則）から順に当てはめる
         let mut placed = None;
         let mut piece = Some(piece);
@@ -530,11 +642,40 @@ impl State {
                     let p = piece.take().ok_or_else(|| rule(text, "条件が 2 つある"))?;
                     placed = Some(self.coin(text, *face, false, p)?);
                 }
+                Prefix::AllCoins(count, face) => {
+                    let p = piece.take().ok_or_else(|| rule(text, "条件が 2 つある"))?;
+                    placed = Some(self.all_coins(text, *count, *face, p)?);
+                }
                 Prefix::If(cond, _) => {
                     let p = piece.take().ok_or_else(|| rule(text, "条件が 2 つある"))?;
                     let amount = indicator(cond);
-                    placed = Some(conditioned(text, cond.clone(), amount, p)?);
+                    placed = Some(self.conditioned(text, cond.clone(), amount, p)?);
                 }
+                Prefix::Lead(first, _) => {
+                    let then = match piece.take() {
+                        Some(Piece::Effect(e)) => e,
+                        Some(Piece::Hit(hit)) => self.hit_as_effect(hit),
+                        Some(
+                            Piece::EffectWithDamage(_)
+                            | Piece::Damage { .. }
+                            | Piece::DamageRule(_)
+                            | Piece::Bonus(_)
+                            | Piece::Fail
+                            | Piece::PoisonCounters(_),
+                        )
+                        | None => return Err(rule(text, "「〜し、」のあとに置けない句")),
+                    };
+                    piece = Some(Piece::Effect(Effect::seq([first.clone(), then])));
+                }
+                // 1 枚も選ばないことが、のぞまないことになる
+                Prefix::Wish
+                    if matches!(
+                        piece,
+                        Some(Piece::Damage {
+                            may_choose_none: true,
+                            ..
+                        })
+                    ) => {}
                 Prefix::Wish => {
                     let e = effect_of(
                         text,
@@ -542,32 +683,36 @@ impl State {
                         &mut placed,
                         "「のぞむなら」は効果にだけ付く",
                     )?;
-                    placed = Some(Conditioned::Effect(Effect::Optional {
-                        chooser: PlayerSpec::You,
-                        effect: Box::new(e),
-                    }));
+                    placed = Some(Conditioned::Effect(wish(e)));
                 }
                 Prefix::BeforeDamage => {
                     let e =
                         effect_of(text, &mut piece, &mut placed, "段階 3 にできるのは効果だけ")?;
                     placed = Some(Conditioned::Parts(before_damage(e)));
                 }
-                Prefix::Then => then = true,
+                Prefix::Then | Prefix::IfDone => then = true,
             }
         }
         for prefix in prefixes {
             rules.push(match prefix {
                 Prefix::Then => Rule::Then,
+                Prefix::IfDone => Rule::IfDone,
                 Prefix::Wish => Rule::Wish,
                 Prefix::BeforeDamage => Rule::BeforeDamage,
                 Prefix::Coin(face) => Rule::Coin(*face),
                 Prefix::SameCoin(face) => Rule::SameCoin(*face),
+                Prefix::AllCoins(count, face) => Rule::AllCoins(*count, *face),
+                Prefix::Lead(_, phrase) => Rule::Lead(phrase.clone()),
                 Prefix::If(_, phrase) => Rule::If(phrase.clone()),
             });
         }
-        let coin = prefixes
-            .iter()
-            .any(|p| matches!(p, Prefix::Coin(_) | Prefix::SameCoin(_)));
+        let coin = prefixes.iter().any(|p| {
+            matches!(
+                p,
+                Prefix::Coin(_) | Prefix::SameCoin(_) | Prefix::AllCoins(..)
+            )
+        });
+        let wish = prefixes.iter().any(|p| matches!(p, Prefix::Wish));
         let placed = match (placed, piece) {
             (Some(placed), _) => placed,
             (None, Some(piece)) => return self.plain(text, piece, then),
@@ -583,6 +728,7 @@ impl State {
                 // コインを投げる命令も行えたことに数えると、ウラでも「その後」を行ってしまうので、
                 // コインの効果には「その後」をつなげない。
                 self.then_ok = !coin && !then;
+                self.wished = wish && self.then_ok;
             }
             Conditioned::Parts(parts) => {
                 if then {
@@ -612,10 +758,28 @@ impl State {
                 self.then_ok = !then;
                 return Ok(());
             }
+            Piece::Hit(Hit {
+                choose,
+                target,
+                amount,
+                without_printed,
+            }) => {
+                if then || !self.effects.is_empty() {
+                    return Err(rule(text, "効果のあとにダメージが書かれている"));
+                }
+                self.without_printed |= without_printed;
+                let parts = std::mem::take(&mut self.parts);
+                let parts = match choose {
+                    Some(choose) => parts.and(before_damage(choose)),
+                    None => parts,
+                };
+                self.parts = parts.and(also_damage_by(target, amount));
+            }
             Piece::Damage {
+                first,
                 parts,
                 times_unit,
-                without_printed,
+                may_choose_none: _,
             } => {
                 // 効果のあとに書かれたダメージは、効果文の順に行う形（AttackOrder::Explicit）で、
                 // まだ組み立てない。
@@ -627,7 +791,9 @@ impl State {
                 {
                     return Err(rule(text, "「×{n}ダメージ」が 2 つある"));
                 }
-                self.without_printed |= without_printed;
+                if let Some(e) = first {
+                    self.parts = std::mem::take(&mut self.parts).and(before_damage(e));
+                }
                 self.parts = std::mem::take(&mut self.parts).and(parts);
             }
             Piece::DamageRule(parts) => {
@@ -638,6 +804,18 @@ impl State {
             }
             Piece::Bonus(_) => return Err(rule(text, "「ダメージ追加」に条件が無い")),
             Piece::Fail => return Err(rule(text, "「このワザは失敗」に条件が無い")),
+            Piece::PoisonCounters(count) => {
+                let Some(Effect::ApplyCondition {
+                    condition: SpecialCondition::Poisoned,
+                    counters: counters @ None,
+                    ..
+                }) = self.effects.last_mut().filter(|_| !then)
+                else {
+                    return Err(rule(text, "前の文が、どくにする効果ではない"));
+                };
+                *counters = Some(count);
+            }
+            Piece::EffectWithDamage(_) => return Err(rule(text, "ここに置けない句")),
         }
         self.then_ok = false;
         Ok(())
@@ -665,7 +843,7 @@ impl State {
         piece: Piece,
     ) -> Result<Conditioned, Rejection> {
         // 段階 3 で使う部品（ダメージ追加、失敗）なら、コインも段階 3 で投げる
-        let needs_before = matches!(piece, Piece::Bonus(_) | Piece::Fail);
+        let needs_before = matches!(piece, Piece::Bonus(_) | Piece::Fail | Piece::Hit(_));
         let (flip, coin) = if new {
             let var = self
                 .vars
@@ -698,14 +876,86 @@ impl State {
             Face::Tails => Expr::Tails(coin.var),
         };
         let cond = Cond::Compare(count.clone(), Cmp::Ge, Expr::Const(1));
-        let placed = conditioned(text, cond, Some(count), piece)?;
-        Ok(match (flip, placed) {
-            (None, placed) => placed,
-            (Some(flip), Conditioned::Effect(e)) => Conditioned::Effect(Effect::seq([flip, e])),
-            (Some(flip), Conditioned::Parts(parts)) => {
-                Conditioned::Parts(before_damage(flip).and(parts))
-            }
+        let placed = self.conditioned(text, cond, count, piece)?;
+        Ok(match flip {
+            None => placed,
+            Some(flip) => placed.after(flip),
         })
+    }
+
+    /// 「コインを{n}回投げ、すべてオモテなら、」。`count` 回投げ、すべて `face` のときだけ行う。
+    fn all_coins(
+        &mut self,
+        text: &str,
+        count: u16,
+        face: Face,
+        piece: Piece,
+    ) -> Result<Conditioned, Rejection> {
+        let var = self
+            .vars
+            .fresh()
+            .map_err(|error| unsupported(text, &error))?;
+        let landed = match face {
+            Face::Heads => Expr::Heads(var),
+            Face::Tails => Expr::Tails(var),
+        };
+        let cond = Cond::Compare(landed, Cmp::Ge, Expr::Const(count));
+        let amount = indicator(&cond);
+        let placed = self.conditioned(text, cond, amount, piece)?;
+        Ok(placed.after(Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(count)),
+            store: var,
+        }))
+    }
+
+    /// ダメージを与える句を、段階 5 の効果にする。「〜し、」「その場合、」のあとのダメージは、前の
+    /// 効果のあとに与える（docs/design-effects.md 2.2、2.4）。
+    fn hit_as_effect(&mut self, hit: Hit) -> Effect {
+        self.without_printed |= hit.without_printed;
+        let damage = Effect::Damage(DamageSpec::new(hit.target, hit.amount));
+        match hit.choose {
+            Some(choose) => Effect::seq([choose, damage]),
+            None => damage,
+        }
+    }
+
+    /// 条件 `cond` を付けた部品。`amount` は条件を満たせば 1、満たさなければ 0 になる式で、
+    /// 「ダメージ追加」などの量に掛ける。
+    fn conditioned(
+        &mut self,
+        text: &str,
+        cond: Cond,
+        amount: Expr,
+        piece: Piece,
+    ) -> Result<Conditioned, Rejection> {
+        match piece {
+            Piece::Effect(e) => Ok(Conditioned::Effect(Effect::when(cond, e))),
+            // 「このワザは失敗」はダメージの前に決める（上級ガイド p.39）
+            Piece::Fail => Ok(Conditioned::Parts(before_damage(Effect::when(
+                cond,
+                Effect::FailAttack,
+            )))),
+            Piece::Bonus(bonus) => Ok(Conditioned::Parts(bonus_damage(multiplied(amount, bonus)))),
+            Piece::Hit(Hit {
+                choose,
+                target,
+                amount: damage,
+                without_printed,
+            }) => {
+                self.without_printed |= without_printed;
+                Ok(Conditioned::Parts(match (choose, target) {
+                    // 選ばなければ、与える先が無い
+                    (Some(choose), Target::Chosen(_)) => before_damage(Effect::when(cond, choose))
+                        .and(also_damage_by(target, damage)),
+                    (Some(_), _) => return Err(rule(text, "選んだポケモンに与えない句")),
+                    (None, _) => also_damage_by(target, multiplied(amount, damage)),
+                }))
+            }
+            Piece::Damage { .. }
+            | Piece::DamageRule(_)
+            | Piece::EffectWithDamage(_)
+            | Piece::PoisonCounters(_) => Err(rule(text, "この句には条件を付けられない")),
+        }
     }
 
     fn finish(self) -> Result<Assembly, Rejection> {
@@ -735,33 +985,16 @@ impl State {
     }
 }
 
-/// 条件 `cond` を付けた部品。`amount` は条件を満たせば 1、満たさなければ 0 になる式で、
-/// 「ダメージ追加」の量に掛ける。
-fn conditioned(
-    text: &str,
-    cond: Cond,
-    amount: Option<Expr>,
-    piece: Piece,
-) -> Result<Conditioned, Rejection> {
-    match piece {
-        Piece::Effect(e) => Ok(Conditioned::Effect(Effect::when(cond, e))),
-        // 「このワザは失敗」はダメージの前に決める（上級ガイド p.39）
-        Piece::Fail => Ok(Conditioned::Parts(before_damage(Effect::when(
-            cond,
-            Effect::FailAttack,
-        )))),
-        Piece::Bonus(bonus) => {
-            let amount =
-                amount.ok_or_else(|| rule(text, "式にできない条件でダメージを増やしている"))?;
-            Ok(Conditioned::Parts(bonus_damage(Expr::Mul(
-                Box::new(amount),
-                Box::new(bonus),
-            ))))
-        }
-        Piece::Damage { .. } | Piece::DamageRule(_) => {
-            Err(rule(text, "ダメージの部品には条件を付けられない"))
-        }
+/// 「のぞむなら、」
+fn wish(effect: Effect) -> Effect {
+    Effect::Optional {
+        chooser: PlayerSpec::You,
+        effect: Box::new(effect),
     }
+}
+
+fn multiplied(count: Expr, amount: Expr) -> Expr {
+    Expr::Mul(Box::new(count), Box::new(amount))
 }
 
 /// 規則の内側で作った効果。
@@ -776,7 +1009,15 @@ fn effect_of(
         (Some(Conditioned::Parts(_)), _)
         | (
             None,
-            Some(Piece::Damage { .. } | Piece::DamageRule(_) | Piece::Bonus(_) | Piece::Fail),
+            Some(
+                Piece::EffectWithDamage(_)
+                | Piece::Damage { .. }
+                | Piece::Hit(_)
+                | Piece::DamageRule(_)
+                | Piece::Bonus(_)
+                | Piece::Fail
+                | Piece::PoisonCounters(_),
+            ),
         )
         | (None, None) => Err(rule(text, reason)),
     }
