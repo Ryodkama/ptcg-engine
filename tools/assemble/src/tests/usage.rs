@@ -3,9 +3,9 @@
 use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
 use ptcg_engine::{
     Ability, AbilityLimit, Activated, AttackerKind, ConditionImmunity, CounterChange,
-    CounterCondition, DeclaredWhen, EnergyFilter, FieldFilter, Hp, KnockOutCondition, Passive,
-    PassiveCondition, PokemonTag, Position, SwitchReceiver, TagFilter, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect,
+    CounterCondition, Declared, DeclaredWhen, EnergyFilter, FieldFilter, Hp, KnockOutCondition,
+    Passive, PassiveCondition, PokemonTag, Position, SwitchReceiver, TagFilter, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect,
 };
 
 use super::phrases::{
@@ -1751,6 +1751,38 @@ fn committed_usage_registrations_match_the_phrases() {
 
 /// 手で書いた登録があるので生成しない効果文。句の型は使う。
 const HAND_WRITTEN: &[(Option<TrainerKind>, &str)] = &[
+    (
+        None,
+        "このポケモンに悪エネルギーがついているなら、自分の番に1回使える。自分の場のポケモン1匹にのっているダメカンを3個まで選び、相手の場のポケモン1匹にのせ替える。",
+    ),
+    (
+        None,
+        "自分の場に「カラミンゴ」がいて、自分の番に、自分の手札から「基本闘エネルギー」を1枚トラッシュするなら、1回使える。自分の山札を3枚引く。",
+    ),
+    (
+        None,
+        "自分の番に、このカードを手札からベンチに出したとき、1回使える。自分の山札を1枚引く。この番、名前に「カラミンゴ」とつく特性を使っていたなら、この特性は使えない。",
+    ),
+    (
+        Some(TrainerKind::Stadium),
+        "おたがいの草ポケモン全員は、出したばかりの番（最初の自分の番をのぞく）でも草ポケモンに進化できる。",
+    ),
+    (
+        Some(TrainerKind::Stadium),
+        "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の水ポケモンを、ベンチの水ポケモンと入れ替えてよい。",
+    ),
+    (
+        Some(TrainerKind::Tool),
+        "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、自分のトラッシュから基本エネルギーを1枚選び、そのポケモンにつけてよい。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる。（最初の自分の番や、出したばかりのポケモンには使えない。）",
+    ),
     (None, "このポケモンが受けるワザのダメージは「-30」される。"),
     (
         None,
@@ -1867,4 +1899,74 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .filter(|key| !used.contains(key))
         .collect();
     assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");
+}
+
+#[test]
+fn a_named_pokemon_and_a_cost_allow_an_ability() {
+    let in_play = Cond::has_pokemon(PokemonGroup::Field(YOU), PokemonFilter::SameName(LUNATONE));
+    let cost = UseCost::DiscardFromHand {
+        filter: CardFilter::BasicEnergyOf(EnergyType::Fighting),
+        count: 1,
+    };
+    let usage = UseEffect::new(draw(YOU, c(3))).when(in_play).cost(cost);
+    assert_eq!(
+        ability(&format!(
+            "自分の場に「ルナトーン」がいて、自分の番に、自分の手札から「基本闘エネルギー」を1枚トラッシュするなら、1回使える。自分の山札を3枚引く。この特性は別の「{NAME}」を使った番は使えない。"
+        )),
+        activated(AbilityLimit::OncePerTurnByName, usage)
+    );
+}
+
+#[test]
+fn an_ability_can_exclude_abilities_by_part_of_their_names() {
+    let used = Cond::UsedAbilityNamed(YOU, "おくのて".to_owned());
+    let made = Declared::new(DeclaredWhen::PlayedToBench, draw(YOU, c(1)));
+    assert_eq!(
+        ability(
+            "自分の番に、このカードを手札からベンチに出したとき、1回使える。自分の山札を1枚引く。この番、名前に「おくのて」とつく特性を使っていたなら、この特性は使えない。"
+        ),
+        Ability {
+            declared: Some(made.when(Cond::Not(Box::new(used)))),
+            ..Ability::default()
+        }
+    );
+}
+
+#[test]
+fn some_pokemon_can_evolve_on_the_turn_they_entered() {
+    assert_trainer_passives(
+        TrainerKind::Stadium,
+        "おたがいの草ポケモン全員は、出したばかりの番（最初の自分の番をのぞく）でも草ポケモンに進化できる。",
+        vec![on_field(
+            field(Whose::Both, Position::Any).of_type(EnergyType::Grass),
+            ContinuousEffect::EvolveOnEnteredTurn(EnergyType::Grass),
+        )],
+    );
+}
+
+/// バトル場に水ポケモンがいなければ使えない。
+#[test]
+fn switching_pokemon_of_a_type_needs_one_in_the_active_spot() {
+    let water = PokemonFilter::OfType(EnergyType::Water);
+    let TrainerText::StadiumUse(usage) = trainer(
+        TrainerKind::Stadium,
+        "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の水ポケモンを、ベンチの水ポケモンと入れ替えてよい。",
+    ) else {
+        panic!("スタジアムの使う効果ではない");
+    };
+    assert_eq!(
+        usage.condition,
+        Cond::has_pokemon(PokemonGroup::Active(YOU), water)
+    );
+    assert_eq!(
+        usage.effect,
+        Effect::seq([
+            choose(PokemonGroup::Bench(YOU), water, 1, Var(0)),
+            Effect::Switch {
+                player: YOU,
+                with: Var(0),
+                receiver: SwitchReceiver::Active,
+            },
+        ])
+    );
 }

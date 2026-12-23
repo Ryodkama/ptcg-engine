@@ -22,7 +22,7 @@ use crate::phrase::passive::{
     KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, WHILES, While,
 };
 use crate::phrase::{
-    AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, usage,
+    AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, not, usage,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -157,6 +157,13 @@ pub(crate) const ENDINGS: &[Frame] = &[
             )])
         },
     },
+    Frame {
+        key: "この番、名前に「{card_name}」とつく特性を使っていたなら、この特性は使えない。",
+        build: |p| {
+            let used = Cond::UsedAbilityNamed(YOU, p.params.card_name(0)?.to_owned());
+            Ok(vec![Part::When(not(used))])
+        },
+    },
 ];
 
 fn discard(p: &Bound, any: bool) -> Result<Part, BuildError> {
@@ -215,6 +222,16 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
             Ok(vec![
                 Part::Limit(AbilityLimit::OncePerTurn),
                 Part::When(Cond::IsActive(Target::This)),
+                discard(p, false)?,
+            ])
+        },
+    },
+    Frame {
+        key: "自分の場に「{card_name}」がいて、自分の番に、自分の手札から{cards}を{n}枚トラッシュするなら、1回使える。",
+        build: |p| {
+            Ok(vec![
+                Part::Limit(AbilityLimit::OncePerTurn),
+                Part::When(usage::in_play(p, 0)?),
                 discard(p, false)?,
             ])
         },

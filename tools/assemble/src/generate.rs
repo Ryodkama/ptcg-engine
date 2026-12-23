@@ -464,7 +464,7 @@ fn file(module: Module, entries: &[(String, Entry)]) -> String {
         for comment in &entry.comments {
             let _ = writeln!(out, "// {comment}");
         }
-        let params = if ["p.attack(", "p.card("]
+        let params = if ["p.attack(", "p.card(", "p.card_name("]
             .iter()
             .any(|p| entry.code.contains(p))
         {
