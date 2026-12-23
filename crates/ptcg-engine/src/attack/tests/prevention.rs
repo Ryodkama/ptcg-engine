@@ -19,6 +19,7 @@ const BENCHED: CardId = CardId(3);
 const GUARDED: CardId = CardId(4);
 const FILL: CardId = CardId(5);
 const ENERGY: CardId = CardId(6);
+const TOOL: CardId = CardId(7);
 
 const V0: Var = Var(0);
 
@@ -41,6 +42,7 @@ fn game_with(user: TestPokemon, opponent: Side) -> Game {
         .add_pokemon(GUARDED, plain().ability([guard]))
         .add_pokemon(FILL, plain().stage(Stage::Stage1))
         .add_energy(ENERGY, FIRE)
+        .add_tool(TOOL, [])
         .build();
     Scenario::new(cards)
         .you(Side::new().active(USER).deck([FILL; 3]).prizes([FILL]))
@@ -392,4 +394,30 @@ fn ignoring_effects_also_ignores_the_kind_of_attacker() {
     game.use_attack(0);
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+/// ワザの効果を受けないポケモンは、どうぐをトラッシュされない（上級ガイド p.35「ついているカードの
+/// トラッシュ」）。
+#[test]
+fn guarded_pokemon_keep_their_tools() {
+    let effect = || {
+        Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Tools(Target::Active(PlayerSpec::Opponent)),
+                filter: CardFilter::Any,
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ])
+    };
+    for (defender, left) in [(TARGET, 0), (GUARDED, 1)] {
+        let side = Side::new().active(pokemon(defender).tools([TOOL]));
+        let mut game = game_with(using(effect()), side);
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.active(OPPONENT).tools().len(), left, "{defender:?}");
+    }
 }

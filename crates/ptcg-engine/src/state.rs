@@ -831,11 +831,7 @@ impl GameState {
         }) else {
             return Err(ZoneError::NotAttached(energy));
         };
-        let (zone, end) = match pile {
-            Pile::Hand => (Zone::Hand, DeckEnd::Top),
-            Pile::Discard => (Zone::Discard, DeckEnd::Top),
-            Pile::Deck(end) => (Zone::Deck, end),
-        };
+        let (zone, end) = pile.place();
         let to = Location::new(owner, zone);
         let blind = self.blind_viewers(energy, from, to, Facing::Up);
         if let Some(pokemon) = self.zones_mut(from.player).pokemon_mut(holder) {
@@ -867,11 +863,26 @@ impl GameState {
         pokemon: CardIdx,
         tool: CardIdx,
     ) -> Result<(), ZoneError> {
+        self.detach_tool(pokemon, tool, Pile::Discard)
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）に付いているどうぐ `tool` を、持ち主の `pile` へ移す。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::discard_tool`] と同じ。
+    pub(crate) fn detach_tool(
+        &mut self,
+        pokemon: CardIdx,
+        tool: CardIdx,
+        pile: Pile,
+    ) -> Result<(), ZoneError> {
         let from = self
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let owner = self.card(tool).ok_or(ZoneError::UnknownCard(tool))?.owner();
-        let to = Location::new(owner, Zone::Discard);
+        let (zone, end) = pile.place();
+        let to = Location::new(owner, zone);
         let blind = self.blind_viewers(tool, from, to, Facing::Up);
         let detached = self
             .zones_mut(from.player)
@@ -880,8 +891,7 @@ impl GameState {
         if !detached {
             return Err(ZoneError::NotAttached(tool));
         }
-        self.zones_mut(owner)
-            .insert_at(Zone::Discard, tool, DeckEnd::Top);
+        self.zones_mut(owner).insert_at(zone, tool, end);
         self.update_knowledge(tool, from, to, Facing::Up, &blind);
         self.emit_move(tool, from, to, blind);
         Ok(())

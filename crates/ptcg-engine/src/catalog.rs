@@ -211,6 +211,16 @@ pub enum Provides {
     AllTypes,
 }
 
+impl Provides {
+    /// `energy_type` のエネルギーとして働くか。
+    pub(crate) fn includes(self, energy_type: EnergyType) -> bool {
+        match self {
+            Provides::Type(own) => own == energy_type,
+            Provides::AllTypes => true,
+        }
+    }
+}
+
 /// 進化段階。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

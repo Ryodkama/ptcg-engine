@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
+use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
@@ -550,6 +551,17 @@ impl EffectFrame {
                 }
                 self.vars.set(store, Value::Cards(discarded));
             }
+            Effect::PickUnseen {
+                player,
+                count,
+                store,
+            } => {
+                let count = usize::try_from(self.scope(state).eval(&count)).unwrap_or(usize::MAX);
+                let mut hand = state.zones(self.player(player)).hand().to_vec();
+                state.rng_mut().shuffle(&mut hand);
+                hand.truncate(count);
+                self.vars.set(store, Value::Cards(hand));
+            }
             Effect::ShuffleDeck { player } => {
                 let player = self.player(player);
                 state.shuffle_deck(player);
@@ -691,6 +703,22 @@ impl EffectFrame {
                         continue;
                     }
                     if state.apply_condition(card, condition, counters)? {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::RecoverConditions { target } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let conditions: Vec<SpecialCondition> = state
+                        .find_pokemon(card)
+                        .and_then(|at| state.zones(at.player).find_pokemon(card))
+                        .map(|(_, pokemon)| pokemon.conditions().iter().collect())
+                        .unwrap_or_default();
+                    for condition in conditions {
+                        state.recover_condition(card, condition);
                         self.mark_performed();
                     }
                 }
@@ -1109,7 +1137,8 @@ impl EffectFrame {
             CardSource::Looked(_) | CardSource::Chosen(_) => {
                 self.scope(state).source_cards(from, &CardFilter::Any)
             }
-            CardSource::Attached(_) => Vec::new(),
+            // 場のカードは、どれも誰にも見えている。
+            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => Vec::new(),
         };
         cards
             .into_iter()
@@ -1134,7 +1163,7 @@ impl EffectFrame {
                 }
             }
             CardSource::Looked(_) => true,
-            CardSource::Attached(_) => false,
+            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => false,
             // 選んだカードのどれかが山札か選ぶ側の手札にあれば、ほかのプレイヤーには見えない。
             CardSource::Chosen(var) => self.vars.cards(var).iter().any(|&card| {
                 state.card(card).is_some_and(|instance| {
@@ -1240,13 +1269,13 @@ enum Strictness {
 }
 
 /// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる
-/// （docs/design-decisions.md 5 章）。付いているエネルギーは場のポケモンのものなので、まとめない。
+/// （docs/design-decisions.md 5 章）。付いているカードは場のポケモンのものなので、まとめない。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
     match from {
         CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
             state.distinct_cards(cards, |_| true)
         }
-        CardSource::Attached(_) => cards.to_vec(),
+        CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => cards.to_vec(),
     }
 }
 
@@ -1309,13 +1338,20 @@ fn move_card(
             // 場のポケモンはもう場にいる。
             Destination::Bench => return Ok(false),
         },
-        Place::Attached => match to {
-            Destination::Discard => state.detach_energy(card, Pile::Discard)?,
-            Destination::Hand => state.detach_energy(card, Pile::Hand)?,
-            Destination::DeckTop => state.detach_energy(card, Pile::Deck(DeckEnd::Top))?,
-            Destination::DeckBottom => state.detach_energy(card, Pile::Deck(DeckEnd::Bottom))?,
-            Destination::Bench => return Ok(false),
-        },
+        Place::Attached | Place::Tool(_) => {
+            let pile = match to {
+                Destination::Discard => Pile::Discard,
+                Destination::Hand => Pile::Hand,
+                Destination::DeckTop => Pile::Deck(DeckEnd::Top),
+                Destination::DeckBottom => Pile::Deck(DeckEnd::Bottom),
+                Destination::Bench => return Ok(false),
+            };
+            if let Place::Tool(pokemon) = place {
+                state.detach_tool(pokemon, card, pile)?;
+            } else {
+                state.detach_energy(card, pile)?;
+            }
+        }
     }
     Ok(true)
 }
@@ -1349,14 +1385,17 @@ fn move_pile(
 }
 
 /// `card` を受けとめる場のポケモン（いちばん上のカード）。場のポケモンならそれ自身、付いている
-/// エネルギーなら付いている先。場に無ければ `None`。
+/// エネルギーかどうぐなら付いている先。場に無ければ `None`。
 fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
     PlayerId::ALL.into_iter().find_map(|player| {
         let zones = state.zones(player);
         if zones.find_pokemon(card).is_some() {
             return Some(card);
         }
-        zones.holder_of_energy(card).map(|(_, holder)| holder)
+        zones
+            .holder_of_energy(card)
+            .or_else(|| zones.holder_of_tool(card))
+            .map(|(_, holder)| holder)
     })
 }
 
@@ -1397,26 +1436,34 @@ fn attach_energy(
                 state.detach_energy(card, Pile::Discard)?;
             }
         }
-        Some(Place::Pokemon(_)) | None => return Ok(false),
+        Some(Place::Pokemon(_) | Place::Tool(_)) | None => return Ok(false),
     }
     Ok(true)
 }
 
 /// カードのある場所。
 enum Place {
-    /// 山札、手札、トラッシュ、サイド。
+    /// 山札、手札、トラッシュ、サイド、場のスタジアム。
     Pile(Location),
     /// 場のポケモンのいちばん上のカード。
     Pokemon(Location),
     /// 場のポケモンに付いているエネルギー。
     Attached,
+    /// 場のポケモン（いちばん上のカード）に付いているどうぐ。
+    Tool(CardIdx),
 }
 
 /// `card` のある場所。場のポケモンの下に重なっている進化前のカードなら `None`。
 fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
     PlayerId::ALL.into_iter().find_map(|player| {
         let zones = state.zones(player);
-        for zone in [Zone::Deck, Zone::Hand, Zone::Discard, Zone::Prizes] {
+        for zone in [
+            Zone::Deck,
+            Zone::Hand,
+            Zone::Discard,
+            Zone::Prizes,
+            Zone::Stadium,
+        ] {
             if zones.contains(zone, card) {
                 return Some(Place::Pile(Location::new(player, zone)));
             }
@@ -1424,7 +1471,11 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
         if let Some((zone, _)) = zones.find_pokemon(card) {
             return Some(Place::Pokemon(Location::new(player, zone)));
         }
-        zones.holder_of_energy(card).map(|_| Place::Attached)
+        let tool = zones.holder_of_tool(card);
+        zones
+            .holder_of_energy(card)
+            .map(|_| Place::Attached)
+            .or(tool.map(|(_, holder)| Place::Tool(holder)))
     })
 }
 

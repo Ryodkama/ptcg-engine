@@ -1341,6 +1341,9 @@ fn eval(e: &Expr) -> u16 {
         | Expr::Count(_)
         | Expr::CountOf(..)
         | Expr::CardsIn { .. }
+        | Expr::CardsMatching { .. }
+        | Expr::RetreatCost(_)
+        | Expr::Holds(_)
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)

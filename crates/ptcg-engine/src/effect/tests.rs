@@ -4,6 +4,7 @@ mod choices;
 mod conditions;
 mod flow;
 mod instructions;
+mod sources;
 
 use std::sync::Arc;
 

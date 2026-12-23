@@ -342,7 +342,9 @@ fn take_from_discard(
 fn energy_filter(p: &Bound) -> Result<CardFilter, BuildError> {
     let filter = p.cards(0)?;
     match filter {
-        CardFilter::BasicEnergy | CardFilter::BasicEnergyOf(_) => Ok(filter),
+        CardFilter::BasicEnergy | CardFilter::BasicEnergyOf(_) | CardFilter::EnergyOf(_) => {
+            Ok(filter)
+        }
         CardFilter::Any
         | CardFilter::Pokemon
         | CardFilter::BasicPokemon
@@ -1220,6 +1222,7 @@ pub(crate) fn indicator(cond: &Cond) -> Option<Expr> {
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
+        | Cond::InCondition(..)
         | Cond::IsActive(_)
         | Cond::UsedAbilityNamed(..) => None,
     }

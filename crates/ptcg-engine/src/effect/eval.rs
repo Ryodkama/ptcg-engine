@@ -159,6 +159,12 @@ impl<'a> Scope<'a> {
                     .as_ref()
                     .and_then(|derived| derived.pokemon(pokemon.card()))
                     .is_some_and(|values| values.types().contains(&wanted)),
+                PokemonFilter::WithTag(tag) => has_tag(self.state, pokemon.card(), tag),
+                PokemonFilter::OfStage(wanted) => self
+                    .state
+                    .card(pokemon.card())
+                    .and_then(|instance| self.state.catalog().stage(instance.id()))
+                    .is_some_and(|stage| stage == wanted),
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
                 }
@@ -206,6 +212,15 @@ impl<'a> Scope<'a> {
                 .targets(target)
                 .into_iter()
                 .flat_map(|pokemon| pokemon.energies().iter().copied())
+                .collect(),
+            CardSource::Tools(target) => self
+                .targets(target)
+                .into_iter()
+                .flat_map(|pokemon| pokemon.tools().iter().copied())
+                .collect(),
+            CardSource::Stadium => PlayerId::ALL
+                .into_iter()
+                .filter_map(|player| state.zones(player).stadium())
                 .collect(),
             CardSource::Chosen(var) => self
                 .vars
@@ -255,6 +270,7 @@ impl<'a> Scope<'a> {
                     CardZone::Discard => zones.discard().len(),
                 })
             }
+            Expr::CardsMatching { from, filter } => len(self.source_cards(*from, filter).len()),
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
@@ -289,6 +305,17 @@ impl<'a> Scope<'a> {
                         .collect(),
                 )
             }
+            &Expr::RetreatCost(target) => {
+                let derived = compute_derived(self.state, self.state.phase());
+                total(
+                    self.targets(target)
+                        .iter()
+                        .filter_map(|pokemon| derived.pokemon(pokemon.card())?.retreat_cost())
+                        .map(|cost| u32::from(cost.0))
+                        .collect(),
+                )
+            }
+            Expr::Holds(cond) => u32::from(self.holds(cond)),
             Expr::Add(a, b) => self.eval(a).saturating_add(self.eval(b)),
             Expr::Sub(a, b) => self.eval(a).saturating_sub(self.eval(b)),
             Expr::Mul(a, b) => self.eval(a).saturating_mul(self.eval(b)),
@@ -330,6 +357,12 @@ impl<'a> Scope<'a> {
             }),
             &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
             &Cond::Healed(target) => any_happened(target, Happening::Healed),
+            &Cond::InCondition(target, condition) => {
+                self.targets(target).iter().any(|pokemon| match condition {
+                    Some(condition) => pokemon.conditions().has(condition),
+                    None => !pokemon.conditions().is_empty(),
+                })
+            }
             &Cond::IsActive(target) => self.targets(target).iter().any(|pokemon| {
                 self.state
                     .find_pokemon(pokemon.card())
@@ -458,6 +491,9 @@ fn matches_after(
                 false
             }
         },
+        CardFilter::EnergyOf(wanted) => kind
+            .energy()
+            .is_some_and(|(provides, _)| provides.includes(*wanted)),
         CardFilter::PokemonOfStage(wanted) => {
             matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
         }
