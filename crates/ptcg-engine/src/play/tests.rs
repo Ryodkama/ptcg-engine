@@ -3,9 +3,11 @@
 
 use std::sync::Arc;
 
+use crate::applied::Duration;
 use crate::catalog::{
     AbilityLimit, CardCatalog, ConditionImmunity, ContinuousEffect, EnergyType, FieldFilter,
-    Passive, Position, Provides, Recipients, TrainerKind, UseCost, UseEffect, Whose,
+    Passive, PokemonAction, Position, Provides, Recipients, TrainerKind, Trigger, TriggerWhen,
+    UseCost, UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind};
@@ -1267,6 +1269,67 @@ fn stadium_effect_is_used_by_the_turn_player_once_per_stadium_name() {
     game.end_turn();
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert!(game.offers(Choice::UseStadium));
+}
+
+/// 相手が出したスタジアムの効果でも、期間と待ち受けの「自分」は、使ったプレイヤーから数える。
+#[test]
+fn a_stadium_effect_counts_turns_from_its_user() {
+    const STADIUM: CardId = CardId(90);
+    let your_active = Target::Active(PlayerSpec::You);
+    let usage = UseEffect::new(Effect::seq([
+        Effect::ApplyContinuous {
+            target: your_active,
+            effect: ContinuousEffect::Cannot(PokemonAction::Retreat),
+            duration: Duration::OwnNextTurn,
+        },
+        Effect::ApplyContinuousToPlayer {
+            player: PlayerSpec::Opponent,
+            recipients: Recipients::Players(Whose::Own),
+            effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+            duration: Duration::OpponentsNextTurn,
+        },
+        Effect::Listen {
+            target: your_active,
+            trigger: Box::new(Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Own),
+                effect: draw(1),
+            }),
+            duration: Duration::ThisTurn,
+        },
+    ]));
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_item(DRAW_ITEM, UseEffect::new(draw(1)))
+        .add_stadium_effect(STADIUM, usage)
+        .build();
+    let side = || {
+        let active = pokemon(MON).energies([ENERGY; 2]);
+        Side::new()
+            .active(active)
+            .bench(MON)
+            .hand([DRAW_ITEM])
+            .deck([ENERGY; 5])
+            .prizes([ENERGY; 2])
+    };
+    let mut game = Scenario::new(catalog)
+        .you(side())
+        .opponent(side().stadium(STADIUM))
+        .build();
+    game.apply(Choice::UseStadium);
+    assert!(game.offers(Choice::Retreat), "今の番には働かない");
+    let hand = game.ids(YOU, Zone::Hand).len();
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand).len(), hand + 1);
+    let item = game.in_hand(OPPONENT, DRAW_ITEM);
+    assert!(!game.offers(Choice::Play { card: item }));
+    assert!(game.offers(Choice::Retreat));
+    game.end_turn();
+
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert!(play_offered(&mut game, DRAW_ITEM));
+    assert!(!game.offers(Choice::Retreat));
 }
 
 #[test]

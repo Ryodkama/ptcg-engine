@@ -613,7 +613,7 @@ fn applied_effects_work_while_they_last() {
     let active = game.active(YOU).card();
     let origin = Origin::Attack(game.active(OPPONENT).card());
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             active,
             AppliedKind::Continuous(ContinuousEffect::RetreatCost(1)),
             Duration::ThisTurn,
@@ -1013,7 +1013,7 @@ fn an_expiring_max_hp_bonus_knocks_out_before_the_next_turn() {
     let active = game.active(YOU).card();
     let origin = Origin::Attack(game.active(OPPONENT).card());
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             active,
             AppliedKind::Continuous(ContinuousEffect::MaxHp(30)),
             Duration::ThisTurn,

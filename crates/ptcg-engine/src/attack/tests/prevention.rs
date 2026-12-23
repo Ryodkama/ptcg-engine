@@ -64,7 +64,7 @@ fn give(game: &mut Game, pokemon: CardIdx, effect: ContinuousEffect) {
     let owner = game.state().card(pokemon).unwrap().owner();
     let source = game.active(owner.opponent()).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             pokemon,
             AppliedKind::Continuous(effect),
             Duration::WhileInPlay,

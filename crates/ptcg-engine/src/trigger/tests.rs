@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use super::*;
-use crate::applied::Duration;
+use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{
     CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter, Passive, Position,
     Recipients, Stage, UseEffect,
@@ -284,7 +284,7 @@ fn damaged(game: &Game, pokemon: CardIdx, received: bool) -> TriggerEvent {
 fn negate_abilities(game: &mut Game, pokemon: CardIdx) {
     let source = game.active(YOU).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             pokemon,
             AppliedKind::Continuous(ContinuousEffect::NegateAbilities),
             Duration::ThisTurn,

@@ -103,7 +103,7 @@ fn pokemon_protected_from_attack_effects_do_not_get_conditions() {
     let target = game.active(OPPONENT).card();
     let source = game.active(YOU).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             target,
             AppliedKind::Continuous(ContinuousEffect::NoAttackEffects(DamageCondition::Always)),
             Duration::WhileInPlay,
@@ -121,7 +121,7 @@ fn pokemon_immune_to_conditions_do_not_get_them() {
     let immune = |game: &mut Game, immunity| {
         let target = game.active(OPPONENT).card();
         game.state_mut()
-            .apply_effect(
+            .apply_owners_effect(
                 target,
                 AppliedKind::Continuous(ContinuousEffect::NoCondition(immunity)),
                 Duration::WhileInPlay,
@@ -183,7 +183,7 @@ fn an_effect_that_allows_attacking_overrides_sleep() {
     let active = game.active(YOU).card();
     let source = game.active(OPPONENT).card();
     game.state_mut()
-        .apply_effect(
+        .apply_owners_effect(
             active,
             AppliedKind::Continuous(ContinuousEffect::Can(crate::catalog::PokemonAction::Attack)),
             Duration::WhileInPlay,

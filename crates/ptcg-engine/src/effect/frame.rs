@@ -669,7 +669,7 @@ impl EffectFrame {
                         continue;
                     }
                     let kind = AppliedKind::Listener((*trigger).clone());
-                    state.apply_effect(card, kind, duration, self.origin)?;
+                    state.apply_effect(card, kind, duration, self.origin, self.owner)?;
                     self.mark_performed();
                 }
             }
@@ -683,7 +683,7 @@ impl EffectFrame {
                         continue;
                     }
                     let kind = AppliedKind::Continuous(effect);
-                    state.apply_effect(card, kind, duration, self.origin)?;
+                    state.apply_effect(card, kind, duration, self.origin, self.owner)?;
                     self.mark_performed();
                 }
             }
@@ -695,7 +695,7 @@ impl EffectFrame {
             } => {
                 let player = self.player(player);
                 let passive = Passive::new(recipients, effect);
-                if state.apply_player_effect(player, passive, duration, self.origin)? {
+                if state.apply_player_effect(player, passive, duration, self.origin, self.owner)? {
                     self.mark_performed();
                 }
             }

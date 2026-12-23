@@ -104,7 +104,7 @@ fn check_duration(duration: Duration, pattern: Pattern, last_turn: Option<u32>) 
         ..
     } = board();
     state
-        .apply_effect(
+        .apply_owners_effect(
             opponent,
             AppliedKind::Test(1),
             duration,
@@ -196,7 +196,7 @@ fn own_and_opponent_are_seen_from_the_user_of_the_effect() {
     end_turn(&mut state);
     for (n, duration) in [(1, Duration::OwnNextTurn), (2, Duration::OpponentsNextTurn)] {
         state
-            .apply_effect(
+            .apply_owners_effect(
                 active,
                 AppliedKind::Test(n),
                 duration,
@@ -220,7 +220,7 @@ fn affect_all(board: &mut Board) {
     for (n, pokemon) in [(1, board.active), (2, board.bench), (3, board.opponent)] {
         board
             .state
-            .apply_effect(pokemon, AppliedKind::Test(n), Duration::WhileInPlay, origin)
+            .apply_owners_effect(pokemon, AppliedKind::Test(n), Duration::WhileInPlay, origin)
             .unwrap();
     }
 }
@@ -382,7 +382,7 @@ fn applying_needs_a_turn_a_known_origin_and_a_pokemon_in_play() {
     } = board();
     let before = state.clone();
     let apply = |state: &mut GameState, pokemon, origin| {
-        state.apply_effect(pokemon, AppliedKind::Test(1), Duration::ThisTurn, origin)
+        state.apply_owners_effect(pokemon, AppliedKind::Test(1), Duration::ThisTurn, origin)
     };
     assert_eq!(
         apply(&mut state, stage1, Origin::Attack(active)),
@@ -495,7 +495,7 @@ fn a_next_turn_beyond_the_last_turn_never_comes() {
     ];
     for (n, duration) in durations {
         state
-            .apply_effect(other, AppliedKind::Test(n), duration, Origin::Attack(own))
+            .apply_owners_effect(other, AppliedKind::Test(n), duration, Origin::Attack(own))
             .unwrap();
     }
     assert_eq!(recorded(&state), 2);
