@@ -5,7 +5,7 @@
 use std::fmt;
 
 use ptcg_cards::parts::{
-    AttackText, also_damage_by, before_damage, bonus_damage, effects, normalize,
+    AttackText, TextPart, also_damage_by, before_damage, bonus_damage, effects, normalize,
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
@@ -14,11 +14,13 @@ use ptcg_engine::{
 };
 
 use crate::matcher::{Matched, Matcher};
+use crate::phrase::usage::RESTS;
 use crate::phrase::{
-    AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, Hit, LEADS, Lead, PHRASES, Phrase,
-    Piece, Vars, indicator,
+    AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, Hit, Keyed, LEADS, Lead, PHRASES,
+    Phrase, Piece, Vars, indicator,
 };
 use crate::sentence::{Unit, split};
+use crate::usage::{UsageTables, may_wrongly_choose_none};
 
 /// 「そして山札を切る。」
 const SHUFFLE: &str = "そして山札を切る。";
@@ -31,7 +33,24 @@ pub struct Assembler {
     phrases: Matcher<Phrase>,
     conditions: Matcher<Condition>,
     leads: Matcher<Lead>,
+    pub(crate) usage: UsageTables,
 }
+
+/// 文を読むのに使う表。ワザと、特性・トレーナーズで違う。
+#[derive(Clone, Copy)]
+pub(crate) struct Words<'a> {
+    /// 句の型。前の表に当てはまるものが無いときだけ、後の表を使う。
+    pub(crate) phrases: &'a [&'a Matcher<Phrase>],
+    pub(crate) conditions: &'a Matcher<Condition>,
+    pub(crate) leads: &'a Matcher<Lead>,
+    /// [`AFTER_THEN`] と同じ形の表。
+    pub(crate) after_then: &'a [AfterTable],
+    /// すぐ前の文の句の型を決めている句の型。
+    pub(crate) after: AfterTable,
+}
+
+/// 句の型と、前の文の句の型。
+type AfterTable = &'static [(&'static str, &'static [&'static str])];
 
 /// 効果文を持つカードの文脈。`{card_name}` の名前を、カードやワザに直すのに使う。
 #[derive(Clone, Copy)]
@@ -75,6 +94,10 @@ pub enum Rule {
     Shuffle,
     /// ［］の注記、または［］の無い同じ文。値は注記の文。
     Note(String),
+    /// 特性の種類やトレーナーズの使う条件を決める文か、文の始め。値は型の鍵と、当てはまった値。
+    Frame(PhraseUse),
+    /// スタジアムの「〜してよい」。
+    MayDo,
 }
 
 /// コインの面。
@@ -113,7 +136,7 @@ impl Step {
     pub(crate) fn card_names(&self) -> impl Iterator<Item = &str> {
         // 条件は句の前に書かれる
         let conditions = self.rules.iter().filter_map(|rule| match rule {
-            Rule::If(phrase) | Rule::Lead(phrase) => Some(phrase),
+            Rule::If(phrase) | Rule::Lead(phrase) | Rule::Frame(phrase) => Some(phrase),
             Rule::Then
             | Rule::IfDone
             | Rule::Wish
@@ -122,7 +145,8 @@ impl Step {
             | Rule::SameCoin(_)
             | Rule::AllCoins(..)
             | Rule::Shuffle
-            | Rule::Note(_) => None,
+            | Rule::Note(_)
+            | Rule::MayDo => None,
         });
         conditions
             .chain(&self.phrase)
@@ -263,6 +287,7 @@ impl Assembler {
             phrases: Matcher::new(PHRASES).map_err(table_error)?,
             conditions: Matcher::new(CONDITIONS).map_err(table_error)?,
             leads: Matcher::new(LEADS).map_err(table_error)?,
+            usage: UsageTables::new().map_err(table_error)?,
         })
     }
 
@@ -274,20 +299,51 @@ impl Assembler {
     pub fn attack(&self, text: &str, card: CardContext<'_>) -> Result<Assembly, Rejection> {
         let text = normalize(text);
         let units = split(&text).ok_or(Rejection::Malformed)?;
+        let words = Words {
+            phrases: &[&self.phrases],
+            conditions: &self.conditions,
+            leads: &self.leads,
+            after_then: &[AFTER_THEN],
+            after: &[],
+        };
         let mut state = State::default();
-        for unit in units {
-            match unit {
-                Unit::Note(note) => state.note(note, true)?,
-                Unit::Sentence(sentence) => self.sentence(&mut state, sentence, card)?,
-            }
-        }
+        words.units(&mut state, &units, card)?;
         state.finish()
     }
 
-    fn sentence(
-        &self,
+    /// 「〜し、」の表。
+    pub(crate) fn leads(&self) -> &Matcher<Lead> {
+        &self.leads
+    }
+}
+
+impl Words<'_> {
+    /// 並んだ単位を、前から順に読む。
+    pub(crate) fn units(
+        self,
+        state: &mut State,
+        units: &[Unit<'_>],
+        card: CardContext<'_>,
+    ) -> Result<(), Rejection> {
+        for (i, unit) in units.iter().enumerate() {
+            let next = match units.get(i.saturating_add(1)) {
+                Some(Unit::Sentence(next)) => Some(*next),
+                Some(Unit::Note(_)) | None => None,
+            };
+            match unit {
+                Unit::Note(note) => state.note(note, true)?,
+                Unit::Sentence(sentence) => self.sentence(state, sentence, next, card)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// 文を 1 つ読む。`next` は次の文。
+    pub(crate) fn sentence(
+        self,
         state: &mut State,
         sentence: &str,
+        next: Option<&str>,
         card: CardContext<'_>,
     ) -> Result<(), Rejection> {
         match state.follow {
@@ -313,7 +369,7 @@ impl Assembler {
             Follow::RequiredNote(_) => {
                 return Err(rule(sentence, "なければならない注記が無い"));
             }
-            Follow::Note(_) | Follow::Nothing => {}
+            Follow::Note(_) | Follow::Rest | Follow::Nothing => {}
         }
         if sentence == SHUFFLE {
             return Err(rule(
@@ -321,7 +377,7 @@ impl Assembler {
                 "山札を見ていないのに「そして山札を切る。」がある",
             ));
         }
-        let (mut prefixes, clause) = self.prefixes(sentence)?;
+        let (mut prefixes, clause) = self.prefixes(sentence, card)?;
         let matched = match self.phrase(sentence, clause, card) {
             Err(Rejection::NoPhrase(whole)) => {
                 let Some((lead, tail)) = self.lead(state, sentence, clause)? else {
@@ -332,10 +388,15 @@ impl Assembler {
             }
             other => other?,
         };
-        if let Some((_, before)) = AFTER_THEN.iter().find(|(k, _)| *k == matched.phrase.key) {
-            if !prefixes.iter().any(|p| matches!(p, Prefix::Then)) {
-                return Err(rule(sentence, "この句は「その後、」のあとにだけ置ける"));
-            }
+        let before = |table: AfterTable| {
+            let found = table.iter().find(|(key, _)| *key == matched.phrase.key);
+            found.map(|(_, before)| *before)
+        };
+        let after_then = self.after_then.iter().find_map(|table| before(table));
+        if after_then.is_some() && !prefixes.iter().any(|p| matches!(p, Prefix::Then)) {
+            return Err(rule(sentence, "この句は「その後、」のあとにだけ置ける"));
+        }
+        if let Some(before) = after_then.or_else(|| before(self.after)) {
             let previous = state.steps.iter().rev().find_map(|s| s.phrase.as_ref());
             if !before.is_empty() && !previous.is_some_and(|p| before.contains(&p.key)) {
                 return Err(rule(sentence, "前の文と合わない句"));
@@ -350,9 +411,26 @@ impl Assembler {
         }
         let piece = (matched.phrase.build)(&matched.bound, &mut state.vars)
             .map_err(|error| unsupported(sentence, &error))?;
+        let mut follow = matched.phrase.follow;
+        let piece = if let Piece::Look {
+            mut effects,
+            looked,
+            chosen,
+        } = piece
+        {
+            let rest = RESTS.iter().find(|(text, _)| next == Some(*text));
+            let (note, rest) = rest.ok_or_else(|| rule(sentence, "残りのカードの扱いが無い"))?;
+            let rest = rest(looked, chosen, &mut state.vars)
+                .map_err(|error| unsupported(sentence, &error))?;
+            effects.extend(rest);
+            follow = Follow::RequiredNote(note);
+            Piece::Effect(Effect::seq(effects))
+        } else {
+            piece
+        };
         let mut rules = Vec::new();
         state.apply(sentence, &prefixes, piece, &mut rules)?;
-        state.follow = matched.phrase.follow;
+        state.follow = follow;
         state.steps.push(Step {
             text: sentence.to_owned(),
             rules,
@@ -362,7 +440,11 @@ impl Assembler {
     }
 
     /// 文の始めのつなぎの規則と、残りの句。
-    fn prefixes<'s>(&self, sentence: &'s str) -> Result<(Vec<Prefix>, &'s str), Rejection> {
+    fn prefixes<'s>(
+        self,
+        sentence: &'s str,
+        card: CardContext<'_>,
+    ) -> Result<(Vec<Prefix>, &'s str), Rejection> {
         let mut prefixes = Vec::new();
         let mut rest = sentence;
         for (word, prefix) in [
@@ -392,28 +474,33 @@ impl Assembler {
             return Ok((prefixes, tail));
         }
         if let Some((head, tail)) = rest.split_once("なら、") {
-            match self.conditions.find(head) {
-                Ok(Some(matched)) => {
-                    let cond = (matched.phrase.build)(&matched.bound)
-                        .map_err(|error| unsupported(sentence, &error))?;
-                    prefixes.push(Prefix::If(cond, use_of(matched.phrase.key, &matched)));
-                    return Ok((prefixes, tail));
-                }
-                Ok(None) => return Err(Rejection::NoPhrase(format!("{head}なら、"))),
-                Err(keys) => {
-                    return Err(Rejection::Ambiguous {
-                        text: sentence.to_owned(),
-                        keys,
-                    });
-                }
-            }
+            let (cond, used) = self
+                .condition(sentence, head, card)?
+                .ok_or_else(|| Rejection::NoPhrase(format!("{head}なら、")))?;
+            prefixes.push(Prefix::If(cond, used));
+            return Ok((prefixes, tail));
         }
         Ok((prefixes, rest))
     }
 
+    /// 「〜なら、」の「〜」に当てはまる条件。
+    pub(crate) fn condition(
+        self,
+        sentence: &str,
+        head: &str,
+        card: CardContext<'_>,
+    ) -> Result<Option<(Cond, PhraseUse)>, Rejection> {
+        let Some(matched) = find(self.conditions, sentence, head, card)? else {
+            return Ok(None);
+        };
+        let cond = (matched.phrase.build)(&matched.bound)
+            .map_err(|error| unsupported(sentence, &error))?;
+        Ok(Some((cond, use_of(matched.phrase.key, &matched))))
+    }
+
     /// 句の始めの「〜し、」と、残りの句。当てはまる型が無ければ `None`。
     fn lead<'s>(
-        &self,
+        self,
         state: &mut State,
         sentence: &str,
         clause: &'s str,
@@ -437,28 +524,40 @@ impl Assembler {
         }
     }
 
-    /// 規則を除いた句に当てはまる句の型。`{card_name}` の名前はカードの文脈で直す。
+    /// 規則を除いた句に当てはまる句の型。
     fn phrase(
-        &self,
+        self,
         sentence: &str,
         clause: &str,
         card: CardContext<'_>,
     ) -> Result<Matched<Phrase>, Rejection> {
-        match self.phrases.find(clause) {
-            Ok(Some(mut matched)) => {
-                matched
-                    .bound
-                    .params
-                    .locate(card.card_of, card.attacks.iter().map(String::as_str));
-                Ok(matched)
+        for phrases in self.phrases {
+            if let Some(matched) = find(phrases, sentence, clause, card)? {
+                return Ok(matched);
             }
-            Ok(None) => Err(Rejection::NoPhrase(clause.to_owned())),
-            Err(keys) => Err(Rejection::Ambiguous {
-                text: sentence.to_owned(),
-                keys,
-            }),
         }
+        Err(Rejection::NoPhrase(clause.to_owned()))
     }
+}
+
+/// `clause` に当てはまる型。`{card_name}` の名前はカードの文脈で直す。`sentence` は `clause` を含む文。
+pub(crate) fn find<T: Keyed>(
+    table: &Matcher<T>,
+    sentence: &str,
+    clause: &str,
+    card: CardContext<'_>,
+) -> Result<Option<Matched<T>>, Rejection> {
+    let found = table.find(clause).map_err(|keys| Rejection::Ambiguous {
+        text: sentence.to_owned(),
+        keys,
+    })?;
+    Ok(found.map(|mut matched| {
+        matched
+            .bound
+            .params
+            .locate(card.card_of, card.attacks.iter().map(String::as_str));
+        matched
+    }))
 }
 
 /// 「コインを{n}回投げ、すべてオモテなら、」「〜すべてウラなら、」と、残りの句。
@@ -476,7 +575,7 @@ fn all_coins(text: &str) -> Option<(Prefix, &str)> {
     })
 }
 
-fn use_of<T>(key: &'static str, matched: &Matched<T>) -> PhraseUse {
+pub(crate) fn use_of<T>(key: &'static str, matched: &Matched<T>) -> PhraseUse {
     let mut values = matched.bound.params.to_texts();
     values.extend(matched.labels.iter().cloned());
     let card_names = (0..)
@@ -490,14 +589,14 @@ fn use_of<T>(key: &'static str, matched: &Matched<T>) -> PhraseUse {
     }
 }
 
-fn rule(text: &str, reason: &'static str) -> Rejection {
+pub(crate) fn rule(text: &str, reason: &'static str) -> Rejection {
     Rejection::Rule {
         text: text.to_owned(),
         reason,
     }
 }
 
-fn unsupported(text: &str, error: &BuildError) -> Rejection {
+pub(crate) fn unsupported(text: &str, error: &BuildError) -> Rejection {
     Rejection::Unsupported {
         text: text.to_owned(),
         reason: error.to_string(),
@@ -528,7 +627,9 @@ struct Coin {
 
 /// 組み立ての途中の状態。
 #[derive(Debug)]
-struct State {
+pub(crate) struct State {
+    /// ワザの効果文か。ほかでは、ダメージや「このワザは失敗」の句を使えない。
+    attack: bool,
     /// 段階 3 の効果とダメージの部品。
     parts: AttackText,
     /// 段階 5 の効果。文の順。
@@ -542,12 +643,13 @@ struct State {
     without_printed: bool,
     vars: Vars,
     follow: Follow,
-    steps: Vec<Step>,
+    pub(crate) steps: Vec<Step>,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
+            attack: true,
             parts: AttackText::default(),
             effects: Vec::new(),
             then_ok: false,
@@ -579,6 +681,14 @@ impl Conditioned {
 }
 
 impl State {
+    /// 特性かトレーナーズの効果文を読み始める状態。
+    pub(crate) fn of_usage() -> Self {
+        Self {
+            attack: false,
+            ..Self::default()
+        }
+    }
+
     fn note(&mut self, note: &str, bracketed: bool) -> Result<(), Rejection> {
         let shown = if bracketed {
             format!("［{note}］")
@@ -587,7 +697,11 @@ impl State {
         };
         match self.follow {
             Follow::Note(expected) | Follow::RequiredNote(expected) if expected == note => {}
-            Follow::Note(_) | Follow::RequiredNote(_) | Follow::Nothing | Follow::Shuffle => {
+            Follow::Note(_)
+            | Follow::RequiredNote(_)
+            | Follow::Nothing
+            | Follow::Rest
+            | Follow::Shuffle => {
                 return Err(rule(&shown, "前の句に付けられない注記"));
             }
         }
@@ -609,6 +723,24 @@ impl State {
         piece: Piece,
         rules: &mut Vec<Rule>,
     ) -> Result<(), Rejection> {
+        if !self.attack
+            && !matches!(
+                piece,
+                Piece::Effect(_)
+                    | Piece::PoisonCounters(_)
+                    | Piece::DrawInstead(_)
+                    | Piece::DrawUpToInstead(_)
+            )
+        {
+            return Err(rule(text, "ワザだけの句"));
+        }
+        if let Some(drawn) = piece.drawn_instead() {
+            let [Prefix::If(cond, phrase)] = prefixes else {
+                return Err(rule(text, "引く枚数を変える句に、条件が無い"));
+            };
+            rules.push(Rule::If(phrase.clone()));
+            return self.draw_instead(text, cond.clone(), drawn);
+        }
         let wished = std::mem::take(&mut self.wished);
         let if_done = prefixes.iter().any(|p| matches!(p, Prefix::IfDone));
         if if_done && !wished {
@@ -626,6 +758,9 @@ impl State {
             | Piece::DamageRule(_)
             | Piece::Bonus(_)
             | Piece::Fail
+            | Piece::Look { .. }
+            | Piece::DrawInstead(_)
+            | Piece::DrawUpToInstead(_)
             | Piece::PoisonCounters(_)) => other,
         };
         // 内側（句に近い規則）から順に当てはめる
@@ -661,6 +796,9 @@ impl State {
                             | Piece::DamageRule(_)
                             | Piece::Bonus(_)
                             | Piece::Fail
+                            | Piece::Look { .. }
+                            | Piece::DrawInstead(_)
+                            | Piece::DrawUpToInstead(_)
                             | Piece::PoisonCounters(_),
                         )
                         | None => return Err(rule(text, "「〜し、」のあとに置けない句")),
@@ -815,7 +953,10 @@ impl State {
                 };
                 *counters = Some(count);
             }
-            Piece::EffectWithDamage(_) => return Err(rule(text, "ここに置けない句")),
+            Piece::EffectWithDamage(_)
+            | Piece::Look { .. }
+            | Piece::DrawInstead(_)
+            | Piece::DrawUpToInstead(_) => return Err(rule(text, "ここに置けない句")),
         }
         self.then_ok = false;
         Ok(())
@@ -954,7 +1095,61 @@ impl State {
             Piece::Damage { .. }
             | Piece::DamageRule(_)
             | Piece::EffectWithDamage(_)
+            | Piece::Look { .. }
+            | Piece::DrawInstead(_)
+            | Piece::DrawUpToInstead(_)
             | Piece::PoisonCounters(_) => Err(rule(text, "この句には条件を付けられない")),
+        }
+    }
+
+    /// 「〜なら、引く枚数は{n}枚になる。」。前の文の最後に引く効果を、条件で分ける。引く時点の盤面で
+    /// 条件を判定する。
+    fn draw_instead(&mut self, text: &str, cond: Cond, drawn: Expr) -> Result<(), Rejection> {
+        let error = || rule(text, "前の文が、自分の山札を引く効果ではない");
+        let last = self.effects.last_mut().ok_or_else(error)?;
+        let place = if let Effect::AndThen { then, .. } = last {
+            then.as_mut()
+        } else {
+            last
+        };
+        let same_form = if let Effect::Draw {
+            player: PlayerSpec::You,
+            count,
+        } = &*place
+        {
+            matches!(
+                (count, &drawn),
+                (Expr::Const(_), Expr::Const(_)) | (Expr::Sub(..), Expr::Sub(..))
+            )
+        } else {
+            false
+        };
+        if !same_form {
+            return Err(error());
+        }
+        let printed = std::mem::replace(place, Effect::Seq(Vec::new()));
+        *place = Effect::If {
+            cond,
+            then: Box::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: drawn,
+            }),
+            otherwise: Some(Box::new(printed)),
+        };
+        self.then_ok = false;
+        self.wished = false;
+        Ok(())
+    }
+
+    /// 続く文が足りているかを確かめ、文ごとの読み方と、特性やトレーナーズの効果を返す。
+    pub(crate) fn finish_usage(self) -> Result<(Vec<Step>, Effect), Rejection> {
+        if may_wrongly_choose_none(&self.effects) {
+            return Err(rule("", "「●●まで」で 1 つ以上を選ばせられない（#164）"));
+        }
+        let assembly = self.finish()?;
+        match assembly.parts.parts().as_slice() {
+            [TextPart::Effects(effect)] => Ok((assembly.steps.clone(), (*effect).clone())),
+            _ => Err(rule("", "効果が無い")),
         }
     }
 
@@ -963,7 +1158,9 @@ impl State {
             Follow::Shuffle => {
                 return Err(rule("", "山札を見たあとに「そして山札を切る。」が無い"));
             }
-            Follow::RequiredNote(_) => return Err(rule("", "なければならない注記が無い")),
+            Follow::RequiredNote(_) | Follow::Rest => {
+                return Err(rule("", "なければならない注記が無い"));
+            }
             Follow::Note(_) | Follow::Nothing => {}
         }
         let mut effects_seq = self.effects;
@@ -1016,6 +1213,9 @@ fn effect_of(
                 | Piece::DamageRule(_)
                 | Piece::Bonus(_)
                 | Piece::Fail
+                | Piece::Look { .. }
+                | Piece::DrawInstead(_)
+                | Piece::DrawUpToInstead(_)
                 | Piece::PoisonCounters(_),
             ),
         )

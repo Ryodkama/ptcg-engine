@@ -34,8 +34,15 @@ pub(crate) struct Matched<T: 'static> {
 impl<T: Keyed> Matcher<T> {
     /// 表を展開する。型の書き方が誤っていれば、その型の鍵と誤り。
     pub(crate) fn new(table: &'static [T]) -> Result<Self, (&'static str, TemplateError)> {
+        Self::of_tables(&[table])
+    }
+
+    /// 2 つ以上の表を、1 つの表として展開する。
+    pub(crate) fn of_tables(
+        tables: &[&'static [T]],
+    ) -> Result<Self, (&'static str, TemplateError)> {
         let mut entries = Vec::new();
-        for phrase in table {
+        for phrase in tables.iter().copied().flatten() {
             for expanded in expand(phrase.key()) {
                 let key = normalize(&expanded.key);
                 let pattern = match Template::parse(&key) {

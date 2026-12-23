@@ -7,11 +7,14 @@
 
 use ptcg_cards::parts::Params;
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cond, Effect, EnergyType, Expr, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, PokemonTag, Selection, Stage, Target, TrainerKind, Var,
+    AttackerKind, CardFilter, CardSource, CardZone, Cond, Effect, EnergyType, Expr, FieldFilter,
+    Flips, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Selection, Stage, Target,
+    TrainerKind, Var,
 };
 
 use crate::phrase::BuildError;
+
+mod usage;
 
 /// `{who}`：ポケモンの指定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +98,7 @@ impl Who {
 }
 
 /// `{type}` の表記。手で書く登録の型と同じ。
-const TYPES: [(&str, EnergyType); 11] = [
+pub(crate) const TYPES: [(&str, EnergyType); 11] = [
     ("草", EnergyType::Grass),
     ("炎", EnergyType::Fire),
     ("水", EnergyType::Water),
@@ -178,7 +181,7 @@ fn held() -> Vec<(String, Held)> {
 
 /// `{kind}`：ポケモンの種類（「進化ポケモン」「「ポケモンex」」）。どれか 1 つを満たせばよい条件の
 /// 一覧で、条件は互いに重ならない。
-fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
+pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
     let stage = PokemonFilter::OfStage;
     let mut kinds: Vec<(String, Vec<PokemonFilter>)> = [
         (
@@ -261,8 +264,22 @@ const PILES: [(&str, CardZone); 2] = [
     ("自分の手札", CardZone::Hand),
 ];
 
+/// 進化ポケモン。
+pub(crate) fn evolved() -> CardFilter {
+    CardFilter::PokemonOfStage(Stage::Stage1).or(CardFilter::PokemonOfStage(Stage::Stage2))
+}
+
+fn basic_of(t: EnergyType) -> CardFilter {
+    CardFilter::BasicPokemon.and(CardFilter::PokemonOfType(t))
+}
+
+/// 「（「ルールを持つポケモン」をのぞく）」
+fn without_rule(filter: CardFilter) -> CardFilter {
+    filter.except(CardFilter::PokemonWithTag(PokemonTag::RuleBox))
+}
+
 /// `{cards}`：選ぶカードの種類（「たねポケモン」「「基本水エネルギー」」）。
-fn cards() -> Vec<(String, CardFilter)> {
+pub(crate) fn cards() -> Vec<(String, CardFilter)> {
     let mut cards: Vec<(String, CardFilter)> = [
         ("ポケモン", CardFilter::Pokemon),
         ("たねポケモン", CardFilter::BasicPokemon),
@@ -278,7 +295,30 @@ fn cards() -> Vec<(String, CardFilter)> {
             CardFilter::Trainer(TrainerKind::Tool),
         ),
         ("エネルギー", any_energy()),
+        ("特殊エネルギー", special_energy()),
         ("トレーナーズ", CardFilter::AnyTrainer),
+        ("進化ポケモン", evolved()),
+        (
+            "ポケモン（「ルールを持つポケモン」をのぞく）",
+            without_rule(CardFilter::Pokemon),
+        ),
+        (
+            "たねポケモン（「ルールを持つポケモン」をのぞく）",
+            without_rule(CardFilter::BasicPokemon),
+        ),
+        ("「ポケモンex」", CardFilter::PokemonWithTag(PokemonTag::Ex)),
+        (
+            "「メガシンカex」",
+            CardFilter::PokemonWithTag(PokemonTag::MegaEx),
+        ),
+        (
+            "「テラスタル」のポケモン",
+            CardFilter::PokemonWithTag(PokemonTag::Terastal),
+        ),
+        (
+            "ポケモンまたは基本エネルギー",
+            CardFilter::Pokemon.or(CardFilter::BasicEnergy),
+        ),
         ("好きなカード", CardFilter::Any),
     ]
     .into_iter()
@@ -286,9 +326,18 @@ fn cards() -> Vec<(String, CardFilter)> {
     .collect();
     for (label, t) in TYPES {
         cards.push((format!("{label}ポケモン"), CardFilter::PokemonOfType(t)));
+        cards.push((format!("{label}タイプのたねポケモン"), basic_of(t)));
+        cards.push((
+            format!("{label}タイプの進化ポケモン"),
+            evolved().and(CardFilter::PokemonOfType(t)),
+        ));
     }
     for label in BASIC_ENERGY_TYPES {
         if let Some(&(_, t)) = TYPES.iter().find(|(l, _)| *l == label) {
+            cards.push((
+                format!("{label}タイプのたねポケモンまたは「基本{label}エネルギー」"),
+                basic_of(t).or(CardFilter::BasicEnergyOf(t)),
+            ));
             cards.push((
                 format!("「基本{label}エネルギー」"),
                 CardFilter::BasicEnergyOf(t),
@@ -493,6 +542,16 @@ pub(crate) enum SlotValue {
     Mine(PokemonGroup),
     /// `{pile}`
     Pile(CardZone),
+    /// `{to}`
+    To(PokemonGroup, PokemonFilter),
+    /// `{each}`、`{sum}`
+    Kinds(Vec<CardFilter>),
+    /// `{field}`
+    Field(FieldFilter),
+    /// `{holder}`。絞らないなら `None`。
+    Holder(Option<FieldFilter>),
+    /// `{attacker}`
+    Attacker(AttackerKind),
 }
 
 /// 組み立てだけが使う変数の種類。
@@ -508,10 +567,16 @@ enum SlotKind {
     Coins,
     Mine,
     Pile,
+    To,
+    Each,
+    Sum,
+    Field,
+    Holder,
+    Attacker,
 }
 
 impl SlotKind {
-    const ALL: [(&'static str, SlotKind); 10] = [
+    const ALL: [(&'static str, SlotKind); 16] = [
         ("{who}", SlotKind::Who),
         ("{cards}", SlotKind::Cards),
         ("{energy}", SlotKind::Energy),
@@ -522,6 +587,12 @@ impl SlotKind {
         ("{coins}", SlotKind::Coins),
         ("{mine}", SlotKind::Mine),
         ("{pile}", SlotKind::Pile),
+        ("{to}", SlotKind::To),
+        ("{each}", SlotKind::Each),
+        ("{sum}", SlotKind::Sum),
+        ("{field}", SlotKind::Field),
+        ("{holder}", SlotKind::Holder),
+        ("{attacker}", SlotKind::Attacker),
     ];
 
     fn vocabulary(self) -> Vec<(String, SlotValue)> {
@@ -536,6 +607,12 @@ impl SlotKind {
             SlotKind::Coins => values(COINS, SlotValue::Coins),
             SlotKind::Mine => values(MINE, SlotValue::Mine),
             SlotKind::Pile => values(PILES, SlotValue::Pile),
+            SlotKind::To => values(usage::to(), |(group, filter)| SlotValue::To(group, filter)),
+            SlotKind::Each => values(usage::each(), SlotValue::Kinds),
+            SlotKind::Sum => values(usage::sum(), SlotValue::Kinds),
+            SlotKind::Field => values(usage::fields(), SlotValue::Field),
+            SlotKind::Holder => values(usage::holders(), SlotValue::Holder),
+            SlotKind::Attacker => values(usage::attackers(), SlotValue::Attacker),
         }
     }
 }

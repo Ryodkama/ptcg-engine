@@ -7,12 +7,13 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 
-use ptcg_cards::parts::{AttackText, TextPart, normalize};
+use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_engine::{
-    AttackIndex, AttackerKind, CardFilter, CardSource, CardZone, Cond, ConditionImmunity,
-    ContinuousEffect, DamageSpec, Destination, Effect, EnergyFilter, Expr, FieldFilter, Flips,
-    KnockOutCondition, PlayerSpec, PokemonFilter, PokemonGroup, Recipients, Selection, TagFilter,
-    Target, Var, WeaknessRule,
+    Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardZone, Cond,
+    ConditionImmunity, ContinuousEffect, DamageSpec, DeckEnd, Destination, Effect, EnergyFilter,
+    Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
+    PokemonFilter, PokemonGroup, Recipients, Selection, Stacking, TagFilter, Target, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -20,7 +21,7 @@ use ptcg_engine::{
 pub(crate) struct Uses {
     /// `ptcg_engine` の型。
     pub(crate) engine: BTreeSet<&'static str>,
-    /// `crate::registry` のワザの部品。
+    /// `crate::registry` の部品。
     pub(crate) registry: BTreeSet<&'static str>,
     /// 生成したファイルの親（`crate::generated`）の短い書き方。
     pub(crate) helpers: BTreeSet<&'static str>,
@@ -33,6 +34,8 @@ pub(crate) enum CodeError {
     Unsupported(String),
     /// ワザの並び順に当たる名前が、効果文に無い。
     UnnamedAttack(AttackIndex),
+    /// カードの名前が、効果文に無い。
+    UnnamedCard,
     /// 部品が 1 つも無い。
     Empty,
 }
@@ -44,6 +47,7 @@ impl fmt::Display for CodeError {
             CodeError::UnnamedAttack(index) => {
                 write!(f, "{} 番目のワザの名前が効果文に無い", index.0)
             }
+            CodeError::UnnamedCard => f.write_str("カードの名前が効果文に無い"),
             CodeError::Empty => f.write_str("部品が無い"),
         }
     }
@@ -56,15 +60,22 @@ type Code = Result<String, CodeError>;
 pub(crate) struct Writer<'a> {
     /// 登録の鍵の `{card_name}` に当たる名前。現れた順。
     names: &'a [String],
+    /// `names` のそれぞれの名前を持つカード。
+    cards: &'a [Option<CardId>],
     /// 効果文を持つポケモンのワザの名前。並び順どおり。
     attacks: &'a [String],
     uses: Uses,
 }
 
 impl<'a> Writer<'a> {
-    pub(crate) fn new(names: &'a [String], attacks: &'a [String]) -> Self {
+    pub(crate) fn new(
+        names: &'a [String],
+        cards: &'a [Option<CardId>],
+        attacks: &'a [String],
+    ) -> Self {
         Self {
             names,
+            cards,
             attacks,
             uses: Uses::default(),
         }
@@ -90,6 +101,168 @@ impl<'a> Writer<'a> {
             return Err(CodeError::Empty);
         }
         Ok(code)
+    }
+
+    /// `ability` と同じ値を作る式。名前は、読み込みのときにカードのものが入るので書かない。
+    pub(crate) fn ability(&mut self, ability: &Ability) -> Code {
+        let Ability {
+            name: _,
+            passives,
+            activated,
+            triggers,
+            declared,
+        } = ability;
+        match (
+            passives.as_slice(),
+            activated,
+            triggers.as_slice(),
+            declared,
+        ) {
+            (passives @ [_, ..], None, [], None) => {
+                let passives = self.passives(passives)?;
+                Ok(format!("{}({passives})", self.registry("passives")))
+            }
+            ([], Some(activated), [], None) => {
+                let limit = self.name("AbilityLimit", &activated.limit);
+                let usage = self.usage(&activated.usage)?;
+                let part = self.registry("activated_when");
+                Ok(format!("{part}({limit}, {usage})"))
+            }
+            ([], None, [trigger], None) => {
+                let trigger = self.trigger(trigger)?;
+                Ok(format!("{}({trigger})", self.registry("triggered")))
+            }
+            ([], None, [], Some(declared)) => {
+                let when = self.name("DeclaredWhen", &declared.when);
+                let effect = self.effect(&declared.effect)?;
+                let mut code = format!("{}::new({when}, {effect})", self.engine("Declared"));
+                if declared.condition != Cond::And(Vec::new()) {
+                    let _ = write!(code, ".when({})", self.cond(&declared.condition)?);
+                }
+                Ok(format!("{}({code})", self.registry("declared")))
+            }
+            _ => Err(unsupported(ability)),
+        }
+    }
+
+    /// `text` と同じ値を作る式。
+    pub(crate) fn trainer(&mut self, text: &TrainerText) -> Code {
+        Ok(match text {
+            TrainerText::Use(usage) => format!("{}.into()", self.usage(usage)?),
+            TrainerText::StadiumUse(usage) => {
+                format!("{}({})", self.registry("stadium_use"), self.usage(usage)?)
+            }
+            TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
+            TrainerText::Triggers(triggers) => match triggers.as_slice() {
+                [trigger] => format!("{}.into()", self.trigger(trigger)?),
+                _ => return Err(unsupported(text)),
+            },
+        })
+    }
+
+    fn usage(&mut self, usage: &UseEffect) -> Code {
+        let UseEffect {
+            condition,
+            cost,
+            effect,
+            first_turn,
+        } = usage;
+        let mut code = format!(
+            "{}::new({})",
+            self.engine("UseEffect"),
+            self.effect(effect)?
+        );
+        if *condition != Cond::And(Vec::new()) {
+            let _ = write!(code, ".when({})", self.cond(condition)?);
+        }
+        if let Some(UseCost::DiscardFromHand { filter, count }) = cost {
+            let cost = self.engine("UseCost");
+            let filter = self.card_filter(filter)?;
+            let _ = write!(
+                code,
+                ".cost({cost}::DiscardFromHand {{ filter: {filter}, count: {count} }})"
+            );
+        }
+        match first_turn {
+            FirstTurn::Forbidden => {}
+            FirstTurn::Allowed => code.push_str(".usable_on_first_turn()"),
+        }
+        Ok(code)
+    }
+
+    fn passives(&mut self, passives: &[Passive]) -> Code {
+        let passives = passives
+            .iter()
+            .map(|passive| self.passive(passive))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(format!("vec![{}]", passives.join(", ")))
+    }
+
+    fn passive(&mut self, passive: &Passive) -> Code {
+        let Passive {
+            recipients,
+            effect,
+            stacking,
+            condition,
+        } = *passive;
+        let mut code = format!(
+            "{}::new({}, {})",
+            self.engine("Passive"),
+            self.recipients(recipients),
+            self.continuous(effect)?
+        );
+        match condition {
+            PassiveCondition::Always => {}
+            PassiveCondition::Holder(filter) => {
+                let condition = self.engine("PassiveCondition");
+                let filter = self.field_filter(filter);
+                let _ = write!(code, ".only_while({condition}::Holder({filter}))");
+            }
+            PassiveCondition::MorePrizesRemaining => {
+                let condition = self.engine("PassiveCondition");
+                let _ = write!(code, ".only_while({condition}::MorePrizesRemaining)");
+            }
+        }
+        match stacking {
+            Stacking::Stacks => {}
+            Stacking::Once => code.push_str(".once()"),
+        }
+        Ok(code)
+    }
+
+    fn trigger(&mut self, trigger: &Trigger) -> Code {
+        self.engine("Trigger");
+        self.engine("TriggerWhen");
+        let when = match trigger.when {
+            TriggerWhen::Damaged
+            | TriggerWhen::DamagedInActiveByOpponent
+            | TriggerWhen::Checkup => {
+                format!("{:?}", trigger.when)
+            }
+            TriggerWhen::EndOfTurn(whose) => format!("EndOfTurn({})", self.name("Whose", &whose)),
+            TriggerWhen::KnockedOut {
+                pokemon: TriggerPokemon::This,
+                when,
+            } => format!(
+                "KnockedOut {{ pokemon: {}::This, when: {} }}",
+                self.engine("TriggerPokemon"),
+                self.knock_out_condition(when)
+            ),
+            TriggerWhen::EnergyAttached(_) | TriggerWhen::KnockedOut { .. } => {
+                return Err(unsupported(trigger));
+            }
+        };
+        let effect = self.effect(&trigger.effect)?;
+        Ok(format!(
+            "Trigger {{ when: TriggerWhen::{when}, effect: {effect} }}"
+        ))
+    }
+
+    /// カード `card` を、登録の鍵の `{card_name}` から引く式。ID はデータごとに決まるので書かない。
+    fn card(&mut self, card: CardId) -> Code {
+        let position = self.cards.iter().position(|named| *named == Some(card));
+        let position = position.ok_or(CodeError::UnnamedCard)?;
+        Ok(format!("p.card({position})?"))
     }
 
     fn part(&mut self, part: TextPart<'_>) -> Code {
@@ -156,6 +329,45 @@ impl<'a> Writer<'a> {
                 then,
                 otherwise: None,
             } => format!("Effect::when({}, {})", self.cond(cond)?, self.effect(then)?),
+            Effect::If {
+                cond,
+                then,
+                otherwise: Some(otherwise),
+            } => format!(
+                "Effect::If {{ cond: {}, then: Box::new({}), otherwise: Some(Box::new({})) }}",
+                self.cond(cond)?,
+                self.effect(then)?,
+                self.effect(otherwise)?
+            ),
+            Effect::LookAtDeckTop {
+                player,
+                count,
+                store,
+            } => format!(
+                "Effect::LookAtDeckTop {{ player: {}, count: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.expr(count)?,
+                self.var(*store)
+            ),
+            Effect::MoveCardsRevealed { cards, to } => format!(
+                "Effect::MoveCardsRevealed {{ cards: {}, to: {} }}",
+                self.var(*cards),
+                self.name("Destination", to)
+            ),
+            Effect::ShuffleToDeckBottom { cards } => format!(
+                "Effect::ShuffleToDeckBottom {{ cards: {} }}",
+                self.var(*cards)
+            ),
+            Effect::Switch {
+                player,
+                with,
+                receiver,
+            } => format!(
+                "Effect::Switch {{ player: {}, with: {}, receiver: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*with),
+                self.name("SwitchReceiver", receiver)
+            ),
             Effect::Optional {
                 chooser: PlayerSpec::You,
                 effect,
@@ -325,23 +537,16 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.name("SpecialCondition", condition)
             ),
-            Effect::If {
-                otherwise: Some(_), ..
-            }
-            | Effect::Optional {
+            Effect::Optional {
                 chooser: PlayerSpec::Opponent,
                 ..
             }
             | Effect::ChooseOne { .. }
             | Effect::Repeat { .. }
             | Effect::FlipCoinForEach { .. }
-            | Effect::LookAtDeckTop { .. }
             | Effect::LookAtDeckBottom { .. }
-            | Effect::MoveCardsRevealed { .. }
-            | Effect::ShuffleToDeckBottom { .. }
             | Effect::Clear(_)
             | Effect::RemoveDamageCounters { .. }
-            | Effect::Switch { .. }
             | Effect::Damage(_)
             | Effect::Listen { .. }
             | Effect::Evolve { .. }
@@ -405,6 +610,7 @@ impl<'a> Writer<'a> {
             Call::AttachFreely {
                 chosen,
                 to,
+                filter: PokemonFilter::Any,
                 card,
                 pokemon,
             } => format!(
@@ -413,6 +619,59 @@ impl<'a> Writer<'a> {
                 self.group(*to),
                 self.var(*card),
                 self.var(*pokemon)
+            ),
+            Call::AttachFreely {
+                chosen,
+                to,
+                filter,
+                card,
+                pokemon,
+            } => format!(
+                "Effect::attach_freely_among({}, {}, {}, {}, {})",
+                self.var(*chosen),
+                self.group(*to),
+                self.pokemon_filter(*filter)?,
+                self.var(*card),
+                self.var(*pokemon)
+            ),
+            Call::OneOfEach { kinds } => {
+                let kinds = kinds
+                    .iter()
+                    .map(|(filter, store)| {
+                        Ok(format!(
+                            "({}, {})",
+                            self.card_filter(filter)?,
+                            self.var(*store)
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, CodeError>>()?;
+                format!(
+                    "Effect::search_deck_one_of_each_revealed(vec![{}])",
+                    kinds.join(", ")
+                )
+            }
+            Call::MoveEnergy { filter, energy, to } => format!(
+                "Effect::move_energy({}, {}, {})",
+                self.card_filter(filter)?,
+                self.var(*energy),
+                self.var(*to)
+            ),
+            Call::LookAndTake {
+                end,
+                count,
+                filter,
+                selection,
+                looked,
+                chosen,
+            } => format!(
+                "Effect::look_and_take_revealed({}, {}, {}, {}, {}::Hand, {}, {})",
+                self.name("DeckEnd", end),
+                self.expr(count)?,
+                self.card_filter(filter)?,
+                self.selection(selection)?,
+                self.engine("Destination"),
+                self.var(*looked),
+                self.var(*chosen)
             ),
         })
     }
@@ -518,12 +777,22 @@ impl<'a> Writer<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("Cond::Or(vec![{}])", conds.join(", "))
             }
-            Cond::And(_)
-            | Cond::KnockedOutLastTurn(_)
-            | Cond::FirstTurnOf(_)
-            | Cond::Evolved(_)
-            | Cond::IsActive(_)
-            | Cond::UsedAbilityNamed(..) => return Err(unsupported(cond)),
+            Cond::And(conds) => {
+                let conds = conds
+                    .iter()
+                    .map(|cond| self.cond(cond))
+                    .collect::<Result<Vec<_>, _>>()?;
+                format!("Cond::And(vec![{}])", conds.join(", "))
+            }
+            Cond::KnockedOutLastTurn(player) => format!(
+                "Cond::KnockedOutLastTurn({})",
+                self.name("PlayerSpec", player)
+            ),
+            Cond::FirstTurnOf(player) => {
+                format!("Cond::FirstTurnOf({})", self.name("PlayerSpec", player))
+            }
+            Cond::IsActive(target) => format!("Cond::IsActive({})", self.target(*target)),
+            Cond::Evolved(_) | Cond::UsedAbilityNamed(..) => return Err(unsupported(cond)),
         })
     }
 
@@ -771,9 +1040,16 @@ impl<'a> Writer<'a> {
             CardFilter::Trainer(kind) => {
                 format!("CardFilter::Trainer({})", self.name("TrainerKind", kind))
             }
-            CardFilter::HpAtMost(_) | CardFilter::PokemonWithTag(_) | CardFilter::SameName(_) => {
-                return Err(unsupported(filter));
+            CardFilter::HpAtMost(hp) => {
+                format!("CardFilter::HpAtMost({}({}))", self.engine("Hp"), hp.0)
             }
+            CardFilter::PokemonWithTag(tag) => {
+                format!(
+                    "CardFilter::PokemonWithTag({})",
+                    self.name("PokemonTag", tag)
+                )
+            }
+            CardFilter::SameName(card) => format!("CardFilter::SameName({})", self.card(*card)?),
         })
     }
 
@@ -801,11 +1077,16 @@ impl<'a> Writer<'a> {
                 "PokemonFilter::OfType({})",
                 self.name("EnergyType", &energy)
             )),
-            // カード ID はデータごとに決まるので、名前で比べる条件はそのままでは書けない。
-            PokemonFilter::SameName(_)
-            | PokemonFilter::Other(_)
-            | PokemonFilter::DamagedWithTag(_)
-            | PokemonFilter::SkipsStage1Into(_) => Err(unsupported(&filter)),
+            PokemonFilter::DamagedWithTag(tag) => Ok(format!(
+                "PokemonFilter::DamagedWithTag({})",
+                self.name("PokemonTag", &tag)
+            )),
+            PokemonFilter::SameName(card) => {
+                Ok(format!("PokemonFilter::SameName({})", self.card(card)?))
+            }
+            PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => {
+                Err(unsupported(&filter))
+            }
         }
     }
 
@@ -913,8 +1194,26 @@ enum Call {
     AttachFreely {
         chosen: Var,
         to: PokemonGroup,
+        filter: PokemonFilter,
         card: Var,
         pokemon: Var,
+    },
+    OneOfEach {
+        kinds: Vec<(CardFilter, Var)>,
+    },
+    MoveEnergy {
+        filter: CardFilter,
+        energy: Var,
+        to: Var,
+    },
+    /// 山札の `end` から見て選び、相手に見せて、手札に加える。
+    LookAndTake {
+        end: DeckEnd,
+        count: Expr,
+        filter: CardFilter,
+        selection: Selection,
+        looked: Var,
+        chosen: Var,
     },
 }
 
@@ -947,12 +1246,18 @@ impl Call {
                 Expr::Count(chosen),
                 [
                     Effect::ChooseCards { store: card, .. },
-                    Effect::ChoosePokemon { from, store, .. },
+                    Effect::ChoosePokemon {
+                        from,
+                        filter,
+                        store,
+                        ..
+                    },
                     ..,
                 ],
             ) => vec![Call::AttachFreely {
                 chosen: *chosen,
                 to: *from,
+                filter: *filter,
                 card: *card,
                 pokemon: *store,
             }],
@@ -969,6 +1274,56 @@ impl Call {
 
     fn of_steps(effects: &[Effect]) -> Vec<Self> {
         match effects {
+            [
+                look @ (Effect::LookAtDeckTop { count, store, .. }
+                | Effect::LookAtDeckBottom { count, store, .. }),
+                Effect::ChooseCards {
+                    filter,
+                    selection,
+                    store: chosen,
+                    ..
+                },
+                ..,
+            ] => vec![Call::LookAndTake {
+                end: if matches!(look, Effect::LookAtDeckTop { .. }) {
+                    DeckEnd::Top
+                } else {
+                    DeckEnd::Bottom
+                },
+                count: count.clone(),
+                filter: filter.clone(),
+                selection: selection.clone(),
+                looked: *store,
+                chosen: *chosen,
+            }],
+            [
+                Effect::ChooseCards { filter, store, .. },
+                Effect::If { then, .. },
+            ] => {
+                let Effect::Seq(attach) = then.as_ref() else {
+                    return Vec::new();
+                };
+                let Some(Effect::ChoosePokemon { store: to, .. }) = attach.first() else {
+                    return Vec::new();
+                };
+                vec![Call::MoveEnergy {
+                    filter: filter.clone(),
+                    energy: *store,
+                    to: *to,
+                }]
+            }
+            [Effect::ChooseCards { .. }, Effect::ChooseCards { .. }, ..] => {
+                let kinds = effects.iter().filter_map(|effect| {
+                    if let Effect::ChooseCards { filter, store, .. } = effect {
+                        Some((filter.clone(), *store))
+                    } else {
+                        None
+                    }
+                });
+                vec![Call::OneOfEach {
+                    kinds: kinds.collect(),
+                }]
+            }
             [
                 Effect::ChooseCards {
                     from,
@@ -1061,9 +1416,28 @@ impl Call {
             Call::AttachFreely {
                 chosen,
                 to,
+                filter,
                 card,
                 pokemon,
-            } => Effect::attach_freely(chosen, to, card, pokemon),
+            } => Effect::attach_freely_among(chosen, to, filter, card, pokemon),
+            Call::OneOfEach { kinds } => Effect::search_deck_one_of_each_revealed(kinds),
+            Call::MoveEnergy { filter, energy, to } => Effect::move_energy(filter, energy, to),
+            Call::LookAndTake {
+                end,
+                count,
+                filter,
+                selection,
+                looked,
+                chosen,
+            } => Effect::look_and_take_revealed(
+                end,
+                count,
+                filter,
+                selection,
+                Destination::Hand,
+                looked,
+                chosen,
+            ),
         }
     }
 }
@@ -1087,6 +1461,8 @@ fn without_bench_room(selection: &Selection) -> Selection {
     };
     let bare = match selection {
         Selection::Exactly(count) => inner(count).map(Selection::Exactly),
+        // 「好きなだけ」は、ベンチの空きまでになる
+        Selection::UpTo(Expr::BenchRoom(PlayerSpec::You)) => Some(Selection::AnyNumber),
         Selection::UpTo(count) => inner(count).map(Selection::UpTo),
         Selection::AnyNumber | Selection::All => None,
     };

@@ -316,11 +316,16 @@ pub(super) const EXAMPLES: &[(&str, Option<Damage>)] = &[
     ),
 ];
 
-fn zone(player: PlayerSpec, zone: CardZone) -> CardSource {
+pub(super) fn zone(player: PlayerSpec, zone: CardZone) -> CardSource {
     CardSource::Zone { player, zone }
 }
 
-fn cards(from: CardSource, filter: CardFilter, selection: Selection, store: u8) -> Effect {
+pub(super) fn cards(
+    from: CardSource,
+    filter: CardFilter,
+    selection: Selection,
+    store: u8,
+) -> Effect {
     Effect::ChooseCards {
         chooser: YOU,
         from,
@@ -330,7 +335,7 @@ fn cards(from: CardSource, filter: CardFilter, selection: Selection, store: u8) 
     }
 }
 
-fn collect(from: CardSource, filter: CardFilter, store: u8) -> Effect {
+pub(super) fn collect(from: CardSource, filter: CardFilter, store: u8) -> Effect {
     Effect::CollectCards {
         from,
         filter,
@@ -338,29 +343,29 @@ fn collect(from: CardSource, filter: CardFilter, store: u8) -> Effect {
     }
 }
 
-fn move_to(store: u8, to: Destination) -> Effect {
+pub(super) fn move_to(store: u8, to: Destination) -> Effect {
     Effect::MoveCards {
         cards: Var(store),
         to,
     }
 }
 
-fn exactly(n: u16) -> Selection {
+pub(super) fn exactly(n: u16) -> Selection {
     Selection::Exactly(c(n))
 }
 
-fn up_to(n: u16) -> Selection {
+pub(super) fn up_to(n: u16) -> Selection {
     Selection::UpTo(c(n))
 }
 
-fn flip(flips: Flips, store: u8) -> Effect {
+pub(super) fn flip(flips: Flips, store: u8) -> Effect {
     Effect::FlipCoins {
         flips,
         store: Var(store),
     }
 }
 
-fn mul(a: Expr, n: u16) -> Expr {
+pub(super) fn mul(a: Expr, n: u16) -> Expr {
     Expr::Mul(b(a), b(c(n)))
 }
 
@@ -368,14 +373,14 @@ fn taken(player: PlayerSpec) -> Expr {
     Expr::Sub(b(c(6)), b(Expr::PrizesRemaining(player)))
 }
 
-fn energy() -> CardFilter {
+pub(super) fn energy() -> CardFilter {
     CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
         CardFilter::Pokemon,
         CardFilter::AnyTrainer,
     ])))
 }
 
-fn special_energy() -> CardFilter {
+pub(super) fn special_energy() -> CardFilter {
     CardFilter::AllOf(vec![
         energy(),
         CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
@@ -397,7 +402,7 @@ fn attach_to_one(store: u8, to: PokemonGroup) -> Effect {
 }
 
 /// `from` から選んだエネルギーを、`to` の 1 匹につける。
-fn attach_chosen(
+pub(super) fn attach_chosen(
     from: CardSource,
     filter: CardFilter,
     selection: Selection,

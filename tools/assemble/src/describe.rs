@@ -20,7 +20,7 @@ pub(crate) fn describe(step: &Step, hidden: &[String]) -> String {
 fn rule_text(rule: &Rule, hidden: &[String]) -> String {
     match rule {
         Rule::If(phrase) => format!("〜なら、：{}", phrase_text(phrase, hidden)),
-        Rule::Lead(phrase) => phrase_text(phrase, hidden),
+        Rule::Lead(phrase) | Rule::Frame(phrase) => phrase_text(phrase, hidden),
         Rule::AllCoins(count, _) => format!("{}（値 {count}）", rule.name()),
         Rule::Then
         | Rule::IfDone
@@ -29,7 +29,8 @@ fn rule_text(rule: &Rule, hidden: &[String]) -> String {
         | Rule::Coin(_)
         | Rule::SameCoin(_)
         | Rule::Shuffle
-        | Rule::Note(_) => rule.name(),
+        | Rule::Note(_)
+        | Rule::MayDo => rule.name(),
     }
 }
 
@@ -61,9 +62,10 @@ impl Rule {
             Rule::AllCoins(_, face) => {
                 format!("コインを{{n}}回投げ、すべて{}なら、", face_name(*face))
             }
-            Rule::Lead(phrase) => phrase.key.to_owned(),
+            Rule::Lead(phrase) | Rule::Frame(phrase) => phrase.key.to_owned(),
             Rule::If(phrase) => format!("{}なら、", phrase.key),
             Rule::Shuffle => "そして山札を切る。".to_owned(),
+            Rule::MayDo => "〜してよい。".to_owned(),
             Rule::Note(note) => format!("注記 {note}"),
         }
     }

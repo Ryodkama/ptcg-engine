@@ -1,0 +1,461 @@
+//! 場にあるかぎり働く効果（継続効果）の句の型。1 文が 1 つ以上の [`Passive`] になる。
+
+use ptcg_engine::{
+    AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
+    PokemonTag, Position, Recipients, TrainerKind, Whose,
+};
+
+use super::{Bound, BuildError, Keyed, condition};
+use crate::slot::SlotValue;
+
+/// 継続効果の句の型。
+#[derive(Debug)]
+pub(crate) struct PassivePhrase {
+    /// 型。
+    pub(crate) key: &'static str,
+    /// 型の値から効果を作る。
+    pub(crate) build: fn(&Bound) -> Result<Vec<Passive>, BuildError>,
+}
+
+impl Keyed for PassivePhrase {
+    fn key(&self) -> &'static str {
+        self.key
+    }
+}
+
+/// 継続効果が働く条件の句の型（「〜なら、」の「〜」）。
+#[derive(Debug)]
+pub(crate) struct While {
+    /// 型。
+    pub(crate) key: &'static str,
+    /// 型の値から条件を作る。
+    pub(crate) build: fn(&Bound) -> Result<PassiveCondition, BuildError>,
+}
+
+impl Keyed for While {
+    fn key(&self) -> &'static str {
+        self.key
+    }
+}
+
+const FROM_OPPONENT: DamageCondition = DamageCondition::OpponentsPokemon;
+
+fn at(position: Position) -> PassiveCondition {
+    PassiveCondition::Holder(FieldFilter::new(Whose::Own, position))
+}
+
+fn with_energy(energy: EnergyFilter) -> PassiveCondition {
+    PassiveCondition::Holder(FieldFilter::new(Whose::Own, Position::Any).with_energy(energy))
+}
+
+/// 決まった言い回しと、それが表す条件。
+type Place = (&'static str, fn() -> PassiveCondition);
+
+/// 「〜かぎり、」。特性を持つポケモンの場所で決まる。
+pub(crate) const PLACES: &[Place] = &[
+    ("このポケモンがいるかぎり、", || {
+        PassiveCondition::Always
+    }),
+    (
+        "このポケモンがバトル場にいるかぎり、",
+        || at(Position::Active),
+    ),
+    ("このポケモンがベンチにいるかぎり、", || at(Position::Bench)),
+];
+
+/// 「〜なら、」の「〜」。
+pub(crate) const WHILES: &[While] = &[
+    While {
+        key: "このポケモンにエネルギーがついている",
+        build: |_| Ok(with_energy(EnergyFilter::Attached)),
+    },
+    While {
+        key: "このポケモンにエネルギーがついていない",
+        build: |_| Ok(with_energy(EnergyFilter::NotAttached)),
+    },
+    While {
+        key: "このポケモンに{type}エネルギーがついている",
+        build: |p| {
+            Ok(with_energy(EnergyFilter::AtLeast {
+                energy_type: p.params.energy_type(0)?,
+                count: 1,
+            }))
+        },
+    },
+    While {
+        key: "このポケモンに{type}エネルギーが{n}個以上ついている",
+        build: |p| {
+            Ok(with_energy(EnergyFilter::AtLeast {
+                energy_type: p.params.energy_type(0)?,
+                count: small(p.n(0)?)?,
+            }))
+        },
+    },
+    While {
+        key: "自分のサイドの残り枚数が、相手のサイドの残り枚数より多い",
+        build: |_| Ok(PassiveCondition::MorePrizesRemaining),
+    },
+];
+
+/// すでに受けている効果は、効果を受けなくなっても残る（上級ガイド p.36）。効果を受けるときにだけ
+/// 防ぐので、この注記で部品は変わらない。
+pub(crate) const KEPT_NOTE: &str = "（すでに受けている効果は、なくならない。）";
+
+/// 重ならない効果にする文。
+pub(crate) const ONCE_NOTES: [&str; 2] = [
+    "この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+    "この特性の効果は重ならない。",
+];
+
+fn small(n: u16) -> Result<u8, BuildError> {
+    u8::try_from(n).map_err(|_| BuildError::Unsupported("数が大きすぎる"))
+}
+
+/// エネルギーの増減。
+fn energies(n: u16) -> Result<i8, BuildError> {
+    i8::try_from(n).map_err(|_| BuildError::Unsupported("エネルギーの数が多すぎる"))
+}
+
+/// このポケモンが受ける。
+fn this(effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
+    Ok(vec![Passive::new(Recipients::This, effect)])
+}
+
+/// このポケモンが、ベンチにいるあいだ受ける。
+fn this_on_bench(effect: ContinuousEffect) -> Passive {
+    Passive::new(Recipients::This, effect).only_while(at(Position::Bench))
+}
+
+/// `{field}` のポケモンが受ける。
+fn field(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
+    let SlotValue::Field(filter) = p.slot(0)? else {
+        return Err(BuildError::Unsupported("{field} ではない変数を引いた"));
+    };
+    Ok(vec![Passive::new(Recipients::Field(*filter), effect)])
+}
+
+/// どうぐをつけている `{holder}` が受ける。
+fn holder(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
+    let SlotValue::Holder(filter) = p.slot(0)? else {
+        return Err(BuildError::Unsupported("{holder} ではない変数を引いた"));
+    };
+    let condition = filter.map_or(PassiveCondition::Always, PassiveCondition::Holder);
+    Ok(vec![
+        Passive::new(Recipients::This, effect).only_while(condition),
+    ])
+}
+
+fn attacker(p: &Bound) -> Result<AttackerKind, BuildError> {
+    let SlotValue::Attacker(kind) = p.slot(0)? else {
+        return Err(BuildError::Unsupported("{attacker} ではない変数を引いた"));
+    };
+    Ok(*kind)
+}
+
+fn less_damage(p: &Bound) -> Result<ContinuousEffect, BuildError> {
+    Ok(ContinuousEffect::DamageTaken {
+        amount: -p.params.signed(0)?,
+        when: FROM_OPPONENT,
+    })
+}
+
+fn more_damage(p: &Bound) -> Result<ContinuousEffect, BuildError> {
+    Ok(ContinuousEffect::DamageToOpponentsActive(
+        p.params.signed(0)?,
+    ))
+}
+
+/// 相手の特殊状態のポケモンに、ダメカンを多くのせる。その特殊状態のポケモンにだけ働く。
+fn more_counters(p: &Bound, condition: CounterCondition) -> Result<Vec<Passive>, BuildError> {
+    let change = CounterChange::More(small(p.n(0)?)?);
+    Ok(vec![Passive::new(
+        Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+        ContinuousEffect::ConditionCounters { condition, change },
+    )])
+}
+
+/// 継続効果の句の型。
+pub(crate) const PASSIVES: &[PassivePhrase] = &[
+    // --- このポケモンが受ける ---
+    PassivePhrase {
+        key: "このポケモンが受けるワザのダメージは「-{n}」される。",
+        build: |p| {
+            this(ContinuousEffect::DamageTaken {
+                amount: -p.params.signed(0)?,
+                when: DamageCondition::Always,
+            })
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。",
+        build: |_| this(ContinuousEffect::IgnoresOpponentsActiveEffects),
+    },
+    PassivePhrase {
+        key: "このポケモンの最大HPは「＋{n}」される。",
+        build: |p| this(ContinuousEffect::MaxHp(p.params.signed(0)?)),
+    },
+    PassivePhrase {
+        key: "このポケモンは最大HPが「＋{n}」される。",
+        build: |p| this(ContinuousEffect::MaxHp(p.params.signed(0)?)),
+    },
+    PassivePhrase {
+        key: "このポケモンの最大HPは「＋{n}」され、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let damage = ContinuousEffect::DamageToOpponentsActive(p.params.signed(1)?);
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::MaxHp(p.params.signed(0)?),
+                ),
+                Passive::new(Recipients::This, damage),
+            ])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンのにげるためのエネルギーは、すべてなくなる。",
+        build: |_| this(ContinuousEffect::NoRetreatCost),
+    },
+    PassivePhrase {
+        key: "このポケモンはにげるためのエネルギーが、すべてなくなる。",
+        build: |_| this(ContinuousEffect::NoRetreatCost),
+    },
+    PassivePhrase {
+        key: "このポケモンは特殊状態にならない。",
+        build: |_| this(ContinuousEffect::NoCondition(ConditionImmunity::All)),
+    },
+    PassivePhrase {
+        key: "このポケモンは{condition}にならない。",
+        build: |p| {
+            let only = ConditionImmunity::Only(condition(p)?);
+            this(ContinuousEffect::NoCondition(only))
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、相手の{attacker}からワザのダメージを受けない。",
+        build: |p| this(ContinuousEffect::NoAttackDamageFromOpponents(attacker(p)?)),
+    },
+    PassivePhrase {
+        key: "このポケモンは、相手の{attacker}からワザのダメージを受けず、{condition}にならない。",
+        build: |p| {
+            let only = ConditionImmunity::Only(condition(p)?);
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(attacker(p)?),
+                ),
+                Passive::new(Recipients::This, ContinuousEffect::NoCondition(only)),
+            ])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、相手のポケモンが使うワザの効果を受けない。",
+        build: |_| this(ContinuousEffect::NoAttackEffects(FROM_OPPONENT)),
+    },
+    PassivePhrase {
+        key: "このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。",
+        build: |_| {
+            Ok([TrainerKind::Item, TrainerKind::Supporter]
+                .map(|kind| {
+                    Passive::new(Recipients::This, ContinuousEffect::NoTrainerEffects(kind))
+                })
+                .to_vec())
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。",
+        build: |_| {
+            let block = ContinuousEffect::NoAttackDamage(DamageCondition::Always);
+            Ok(vec![this_on_bench(block)])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、ベンチにいるかぎり、相手のポケモンからワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(vec![
+                this_on_bench(ContinuousEffect::NoAttackDamage(FROM_OPPONENT)),
+                this_on_bench(ContinuousEffect::NoAttackEffects(FROM_OPPONENT)),
+            ])
+        },
+    },
+    // カードに書かれたタイプも 2 つのうちの 1 つなので、両方を足すと 2 つのタイプになる。
+    PassivePhrase {
+        key: "このポケモンは、場にいるかぎり{type}と{type}の2つのタイプになる。",
+        build: |p| {
+            let add = |t| Passive::new(Recipients::This, ContinuousEffect::AddType(t));
+            Ok(vec![
+                add(p.params.energy_type(0)?),
+                add(p.params.energy_type(1)?),
+            ])
+        },
+    },
+    // 置き換える効果（docs/design-effects.md 5 章）。
+    PassivePhrase {
+        key: "このポケモンのHPがまんたんの状態で、このポケモンがワザのダメージを受けてきぜつするとき、きぜつせず、残りHPが「10」の状態で場に残る。",
+        build: |_| {
+            this(ContinuousEffect::SurviveAttack {
+                full_hp: true,
+                when: DamageCondition::Always,
+            })
+        },
+    },
+    // --- 場のポケモンが受ける ---
+    PassivePhrase {
+        key: "{field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。",
+        build: |p| field(p, less_damage(p)?),
+    },
+    PassivePhrase {
+        key: "{field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| field(p, more_damage(p)?),
+    },
+    PassivePhrase {
+        key: "{field}が使うワザのダメージは「-{n}」される。",
+        build: |p| {
+            let less = ContinuousEffect::DamageDealt {
+                amount: -p.params.signed(0)?,
+                when: DamageCondition::Always,
+            };
+            field(p, less)
+        },
+    },
+    PassivePhrase {
+        key: "{field}のにげるためのエネルギーは、すべてなくなる。",
+        build: |p| field(p, ContinuousEffect::NoRetreatCost),
+    },
+    PassivePhrase {
+        key: "{field}は、にげるためのエネルギーが、すべてなくなる。",
+        build: |p| field(p, ContinuousEffect::NoRetreatCost),
+    },
+    PassivePhrase {
+        key: "{field}のにげるためのエネルギーは、{n}個ぶん多くなる。",
+        build: |p| field(p, ContinuousEffect::RetreatCost(energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "{field}は、にげるためのエネルギーが{n}個ぶん多くなる。",
+        build: |p| field(p, ContinuousEffect::RetreatCost(energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "{field}のにげるためのエネルギーは、{n}個ぶん少なくなる。",
+        build: |p| field(p, ContinuousEffect::RetreatCost(-energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "{field}のにげるためのエネルギーは、それぞれ{n}個ぶん少なくなる。",
+        build: |p| field(p, ContinuousEffect::RetreatCost(-energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "{field}は、ワザを使うためのエネルギーが、無色エネルギー{n}個ぶん多くなる。",
+        build: |p| field(p, ContinuousEffect::AttackCost(energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "{field}がワザを使うためのエネルギーは、それぞれ無色エネルギー{n}個ぶん多くなる。",
+        build: |p| field(p, ContinuousEffect::AttackCost(energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "{field}は、相手のワザのダメージを受けない。",
+        build: |p| field(p, ContinuousEffect::NoAttackDamage(FROM_OPPONENT)),
+    },
+    PassivePhrase {
+        key: "{field}は、相手のポケモンからワザのダメージや効果を受けない。",
+        build: |p| {
+            let mut passives = field(p, ContinuousEffect::NoAttackDamage(FROM_OPPONENT))?;
+            passives.extend(field(p, ContinuousEffect::NoAttackEffects(FROM_OPPONENT))?);
+            Ok(passives)
+        },
+    },
+    PassivePhrase {
+        key: "{field}は、相手のポケモンが使うワザの効果を受けない。",
+        build: |p| field(p, ContinuousEffect::NoAttackEffects(FROM_OPPONENT)),
+    },
+    PassivePhrase {
+        key: "{field}の最大HPは、それぞれ「＋{n}」される。",
+        build: |p| field(p, ContinuousEffect::MaxHp(p.params.signed(0)?)),
+    },
+    PassivePhrase {
+        key: "{field}の最大HPは、それぞれ「-{n}」される。",
+        build: |p| field(p, ContinuousEffect::MaxHp(-p.params.signed(0)?)),
+    },
+    PassivePhrase {
+        key: "{field}の弱点は、すべてなくなる。",
+        build: |p| field(p, ContinuousEffect::NoWeakness),
+    },
+    PassivePhrase {
+        key: "{field}の特性は、すべてなくなる。",
+        build: |p| field(p, ContinuousEffect::NegateAbilities),
+    },
+    PassivePhrase {
+        key: "{field}についている「ポケモンのどうぐ」の効果は、すべてなくなる。",
+        build: |p| field(p, ContinuousEffect::NegateTools),
+    },
+    PassivePhrase {
+        key: "相手のどくのポケモンは、どくでのせるダメカンの数が{n}個多くなる。",
+        build: |p| more_counters(p, CounterCondition::Poisoned),
+    },
+    PassivePhrase {
+        key: "相手のやけどのポケモンは、やけどでのせるダメカンの数が{n}個多くなる。",
+        build: |p| more_counters(p, CounterCondition::Burned),
+    },
+    // プレイヤーが受けるので、ポケモンを守る効果では防げない（上級ガイド p.37）。
+    PassivePhrase {
+        key: "相手は手札からグッズを出して使えない。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                ContinuousEffect::CannotPlay(TrainerKind::Item),
+            )])
+        },
+    },
+];
+
+/// どうぐの継続効果の句の型。
+pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
+    PassivePhrase {
+        key: "このカードをつけている{holder}は、にげるためのエネルギーが{n}個ぶん少なくなる。",
+        build: |p| holder(p, ContinuousEffect::RetreatCost(-energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}のにげるためのエネルギーは、すべてなくなる。",
+        build: |p| holder(p, ContinuousEffect::NoRetreatCost),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}の最大HPは「＋{n}」される。",
+        build: |p| holder(p, ContinuousEffect::MaxHp(p.params.signed(0)?)),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}が、相手のポケモンから受けるワザのダメージは「-{n}」される。",
+        build: |p| holder(p, less_damage(p)?),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| holder(p, more_damage(p)?),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}が使うワザの、相手のバトル場の「ポケモンex」へのダメージは「+{n}」される。",
+        build: |p| {
+            let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
+                amount: p.params.signed(0)?,
+                tag: PokemonTag::Ex,
+            };
+            holder(p, more)
+        },
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}の弱点は、すべてなくなる。",
+        build: |p| holder(p, ContinuousEffect::NoWeakness),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}がワザを使うためのエネルギーは、無色エネルギー{n}個ぶん少なくなる。",
+        build: |p| holder(p, ContinuousEffect::AttackCost(-energies(p.n(0)?)?)),
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}の最大HPは「＋{n}」され、そのポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは{n}枚多くなる。",
+        build: |p| {
+            let prizes = ContinuousEffect::PrizesTaken {
+                amount: energies(p.n(1)?)?,
+                when: KnockOutCondition::AttackDamage(FROM_OPPONENT),
+            };
+            let mut passives = holder(p, ContinuousEffect::MaxHp(p.params.signed(0)?))?;
+            passives.extend(holder(p, prizes)?);
+            Ok(passives)
+        },
+    },
+];

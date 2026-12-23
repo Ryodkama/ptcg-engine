@@ -20,6 +20,9 @@ use ptcg_engine::{
 
 use crate::slot::{Coins, Count, Held, SlotValue, Who, any_energy, has_kind, special_energy};
 
+pub(crate) mod passive;
+pub(crate) mod usage;
+
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 
@@ -53,6 +56,43 @@ pub(crate) enum Piece {
     Fail,
     /// 「このどくでのせるダメカンの数は{n}個になる」。前の文の、どくにする効果を変える。
     PoisonCounters(u8),
+    /// 山札を見て、その中から選んで動かす句。見た残りの扱いは、続く「残りのカードは〜」の文が決める。
+    Look {
+        /// 見る、選ぶ、動かす。
+        effects: Vec<Effect>,
+        /// 見たカード。
+        looked: Var,
+        /// 選んだカード。
+        chosen: Var,
+    },
+    /// 「引く枚数は{n}枚になる」。条件と組み合わせてだけ使い、前の文で引く枚数を変える。
+    DrawInstead(u16),
+    /// 「{n}枚になるように引く」。条件と組み合わせてだけ使い、前の文の「{n}枚になるように」を変える。
+    DrawUpToInstead(u16),
+}
+
+impl Piece {
+    /// 引く枚数を変える句なら、変えたあとの枚数。
+    pub(crate) fn drawn_instead(&self) -> Option<Expr> {
+        match self {
+            Piece::DrawInstead(n) => Some(Expr::Const(*n)),
+            Piece::DrawUpToInstead(n) => Some(short_of(*n)),
+            Piece::Effect(_)
+            | Piece::EffectWithDamage(_)
+            | Piece::Damage { .. }
+            | Piece::Hit(_)
+            | Piece::DamageRule(_)
+            | Piece::Bonus(_)
+            | Piece::Fail
+            | Piece::PoisonCounters(_)
+            | Piece::Look { .. } => None,
+        }
+    }
+}
+
+/// 自分の手札が `n` 枚になるまでに足りない枚数。
+fn short_of(n: u16) -> Expr {
+    Expr::Sub(Box::new(Expr::Const(n)), Box::new(hand(YOU)))
 }
 
 /// ポケモンに与えるダメージ。
@@ -98,19 +138,33 @@ impl fmt::Display for BuildError {
 
 /// 1 つの効果文の中で使う変数を、重ならないように振る。
 #[derive(Debug)]
-pub(crate) struct Vars(Option<u8>);
+pub(crate) struct Vars {
+    next: Option<u8>,
+    /// 最後にエネルギーをつけるか回復するために選んだポケモン（「つけたポケモン」）。
+    pokemon: Option<Var>,
+}
 
 impl Default for Vars {
     fn default() -> Self {
-        Self(Some(0))
+        Self {
+            next: Some(0),
+            pokemon: None,
+        }
     }
 }
 
 impl Vars {
     pub(crate) fn fresh(&mut self) -> Result<Var, BuildError> {
-        let var = Var(self.0.ok_or(BuildError::TooManyVars)?);
-        self.0 = var.0.checked_add(1);
+        let var = Var(self.next.ok_or(BuildError::TooManyVars)?);
+        self.next = var.0.checked_add(1);
         Ok(var)
+    }
+
+    /// 前の文で選んだポケモン。
+    pub(crate) fn chosen_pokemon(&self) -> Result<Target, BuildError> {
+        self.pokemon
+            .map(Target::Chosen)
+            .ok_or(BuildError::Unsupported("前の文でポケモンを選んでいない"))
     }
 }
 
@@ -122,18 +176,18 @@ pub(crate) struct Bound {
 }
 
 impl Bound {
-    fn n(&self, index: usize) -> Result<u16, BuildError> {
+    pub(crate) fn n(&self, index: usize) -> Result<u16, BuildError> {
         Ok(self.params.n(index)?)
     }
 
-    fn slot(&self, index: usize) -> Result<&SlotValue, BuildError> {
+    pub(crate) fn slot(&self, index: usize) -> Result<&SlotValue, BuildError> {
         self.slots
             .get(index)
             .ok_or(BuildError::Unsupported("型に無い変数を引いた"))
     }
 
     /// `index` 番目の組み立てだけが使う変数を、`{who}` として引く。
-    fn who(&self, index: usize) -> Result<Who, BuildError> {
+    pub(crate) fn who(&self, index: usize) -> Result<Who, BuildError> {
         let SlotValue::Who(value) = self.slot(index)? else {
             return Err(BuildError::Unsupported("{who} ではない変数を引いた"));
         };
@@ -141,28 +195,28 @@ impl Bound {
     }
 
     /// `{cards}`、`{energy}`、`{energy_kind}`。
-    fn cards(&self, index: usize) -> Result<CardFilter, BuildError> {
+    pub(crate) fn cards(&self, index: usize) -> Result<CardFilter, BuildError> {
         let SlotValue::Cards(value) = self.slot(index)? else {
             return Err(BuildError::Unsupported("{cards} ではない変数を引いた"));
         };
         Ok(value.clone())
     }
 
-    fn count(&self, index: usize) -> Result<&Count, BuildError> {
+    pub(crate) fn count(&self, index: usize) -> Result<&Count, BuildError> {
         let SlotValue::Count(value) = self.slot(index)? else {
             return Err(BuildError::Unsupported("{count} ではない変数を引いた"));
         };
         Ok(value)
     }
 
-    fn held(&self, index: usize) -> Result<Held, BuildError> {
+    pub(crate) fn held(&self, index: usize) -> Result<Held, BuildError> {
         let SlotValue::Held(value) = self.slot(index)? else {
             return Err(BuildError::Unsupported("{held} ではない変数を引いた"));
         };
         Ok(value.clone())
     }
 
-    fn kind(&self, index: usize) -> Result<&[PokemonFilter], BuildError> {
+    pub(crate) fn kind(&self, index: usize) -> Result<&[PokemonFilter], BuildError> {
         let SlotValue::Kind(value) = self.slot(index)? else {
             return Err(BuildError::Unsupported("{kind} ではない変数を引いた"));
         };
@@ -183,7 +237,7 @@ impl Bound {
         Ok(*value)
     }
 
-    fn pile(&self, index: usize) -> Result<CardZone, BuildError> {
+    pub(crate) fn pile(&self, index: usize) -> Result<CardZone, BuildError> {
         let SlotValue::Pile(value) = self.slot(index)? else {
             return Err(BuildError::Unsupported("{pile} ではない変数を引いた"));
         };
@@ -202,6 +256,8 @@ pub(crate) enum Follow {
     Note(&'static str),
     /// この注記が続かなければならない。
     RequiredNote(&'static str),
+    /// 「残りのカードは〜」が続かなければならない（[`Piece::Look`]）。
+    Rest,
 }
 
 /// 句の型。
@@ -286,6 +342,7 @@ pub(crate) const AFTER_THEN: &[(&str, &[&str])] = &[
 const SWITCHES_OPPONENT: &[&str] = &[
     "相手のバトルポケモンをベンチポケモンと入れ替える。",
     "相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。",
+    "相手のベンチの{kind}を{n}匹選び、バトルポケモンと入れ替える。",
 ];
 
 /// ベンチへのダメージの注記。ベンチのポケモンには、もともと弱点・抵抗力を計算しない（上級ガイド p.22）。
@@ -295,7 +352,7 @@ const OPPONENT_CHOOSES_NOTE: &str = "バトル場に出すポケモンは相手�
 /// ワザを使うときのコインの、ウラが出たときの文。
 const TAILS_FAILS_NOTE: &str = "ウラならそのワザは失敗。";
 
-fn effect(e: Effect) -> Result<Piece, BuildError> {
+pub(crate) fn effect(e: Effect) -> Result<Piece, BuildError> {
     Ok(Piece::Effect(e))
 }
 
@@ -338,15 +395,15 @@ fn without_printed(piece: Result<Piece, BuildError>) -> Result<Piece, BuildError
     Ok(piece)
 }
 
-fn exactly(n: u16) -> Selection {
+pub(crate) fn exactly(n: u16) -> Selection {
     Selection::Exactly(Expr::Const(n))
 }
 
-fn up_to(n: u16) -> Selection {
+pub(crate) fn up_to(n: u16) -> Selection {
     Selection::UpTo(Expr::Const(n))
 }
 
-fn mul(count: Expr, n: u16) -> Expr {
+pub(crate) fn mul(count: Expr, n: u16) -> Expr {
     Expr::Mul(Box::new(count), Box::new(Expr::Const(n)))
 }
 
@@ -359,7 +416,7 @@ fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> E
 }
 
 /// 対象に効果をかける。選ぶ指定なら、選んでからかける。
-fn on_who(
+pub(crate) fn on_who(
     who: Who,
     filter: PokemonFilter,
     vars: &mut Vars,
@@ -401,7 +458,12 @@ fn hit_chosen_by(
     }))
 }
 
-fn choose_pokemon(from: PokemonGroup, filter: PokemonFilter, count: u16, store: Var) -> Effect {
+pub(crate) fn choose_pokemon(
+    from: PokemonGroup,
+    filter: PokemonFilter,
+    count: u16,
+    store: Var,
+) -> Effect {
     Effect::ChoosePokemon {
         chooser: YOU,
         from,
@@ -423,7 +485,7 @@ fn flip(count: Flips, vars: &mut Vars) -> Result<(Effect, Var), BuildError> {
 }
 
 /// 自分の山札から `filter` のカードを選んで動かす句。山札を切るところまで含む。
-fn search(
+pub(crate) fn search(
     p: &Bound,
     selection: Selection,
     to: Destination,
@@ -431,7 +493,7 @@ fn search(
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
     let filter = p.cards(0)?;
-    if to == Destination::Bench && filter != CardFilter::BasicPokemon {
+    if to == Destination::Bench && !only_basic(&filter) {
         return Err(BuildError::Unsupported(
             "ベンチに出せるのはたねポケモンだけ",
         ));
@@ -442,6 +504,30 @@ fn search(
     } else {
         Effect::search_deck(filter, selection, to, store)
     })
+}
+
+/// たねポケモンだけに当てはまる条件か。
+fn only_basic(filter: &CardFilter) -> bool {
+    match filter {
+        CardFilter::BasicPokemon => true,
+        CardFilter::AllOf(filters) => filters.contains(&CardFilter::BasicPokemon),
+        CardFilter::Any
+        | CardFilter::Pokemon
+        | CardFilter::PokemonOfStage(_)
+        | CardFilter::HpAtMost(_)
+        | CardFilter::PokemonOfType(_)
+        | CardFilter::PokemonWithTag(_)
+        | CardFilter::SameName(_)
+        | CardFilter::BasicEnergy
+        | CardFilter::BasicEnergyOf(_)
+        | CardFilter::EnergyOf(_)
+        | CardFilter::Trainer(_)
+        | CardFilter::AnyTrainer
+        | CardFilter::DifferentTypeFromPicked
+        | CardFilter::AnyOf(_)
+        | CardFilter::Not(_)
+        | CardFilter::SkipsStage1 => false,
+    }
 }
 
 /// 自分のトラッシュから `filter` のカードを選んで手札に加える句。トラッシュは誰にも見えるので、
@@ -461,7 +547,7 @@ fn take_from_discard(
 }
 
 /// エネルギーの種類だけを選べる、`index` 番目の `{cards}`。
-fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
+pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
     let filter = p.cards(index)?;
     if filter == any_energy() {
         return Ok(filter);
@@ -536,7 +622,7 @@ fn attach_freely_from(
 }
 
 /// 「1匹」「1個」しか書かれない数。2 以上なら、分け方が決まらないので扱わない。
-fn only_one(n: u16) -> Result<(), BuildError> {
+pub(crate) fn only_one(n: u16) -> Result<(), BuildError> {
     if n == 1 {
         Ok(())
     } else {
@@ -546,11 +632,22 @@ fn only_one(n: u16) -> Result<(), BuildError> {
 
 /// `store` に入れたエネルギーを、`to` から選んだ 1 匹につける。1 枚も無ければ、つける先を選ばない。
 fn attach_to_one(store: Var, to: PokemonGroup, vars: &mut Vars) -> Result<Effect, BuildError> {
+    attach_to_one_of(store, to, PokemonFilter::Any, vars)
+}
+
+/// [`attach_to_one`] と同じだが、つける先を `filter` のポケモンに限る。
+pub(crate) fn attach_to_one_of(
+    store: Var,
+    to: PokemonGroup,
+    filter: PokemonFilter,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
     let pokemon = vars.fresh()?;
+    vars.pokemon = Some(pokemon);
     Ok(Effect::when(
         at_least_one(Expr::Count(store)),
         Effect::seq([
-            choose_pokemon(to, PokemonFilter::Any, 1, pokemon),
+            choose_pokemon(to, filter, 1, pokemon),
             Effect::AttachEnergy {
                 cards: store,
                 to: Target::Chosen(pokemon),
@@ -568,6 +665,18 @@ fn attach_chosen(
     to: PokemonGroup,
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
+    attach_chosen_among(from, filter, selection, to, PokemonFilter::Any, vars)
+}
+
+/// [`attach_chosen`] と同じだが、つける先を `among` のポケモンに限る。
+pub(crate) fn attach_chosen_among(
+    from: CardSource,
+    filter: CardFilter,
+    selection: Selection,
+    to: PokemonGroup,
+    among: PokemonFilter,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
     let store = vars.fresh()?;
     let choose = Effect::ChooseCards {
         chooser: YOU,
@@ -577,13 +686,13 @@ fn attach_chosen(
         store,
     };
     Ok(Effect::when(
-        Cond::has_pokemon(to, PokemonFilter::Any),
-        Effect::seq([choose, attach_to_one(store, to, vars)?]),
+        Cond::has_pokemon(to, among),
+        Effect::seq([choose, attach_to_one_of(store, to, among, vars)?]),
     ))
 }
 
 /// `from` から選んだカードを `to` へ動かす。
-fn move_chosen(
+pub(crate) fn move_chosen(
     from: CardSource,
     filter: CardFilter,
     selection: Selection,
@@ -604,7 +713,7 @@ fn move_chosen(
 }
 
 /// `from` の `filter` のカードをすべてトラッシュし、`store` に入れる。
-fn discard_all(from: CardSource, filter: CardFilter, store: Var) -> Effect {
+pub(crate) fn discard_all(from: CardSource, filter: CardFilter, store: Var) -> Effect {
     Effect::seq([
         Effect::CollectCards {
             from,
@@ -618,14 +727,14 @@ fn discard_all(from: CardSource, filter: CardFilter, store: Var) -> Effect {
     ])
 }
 
-fn own_deck() -> CardSource {
+pub(crate) fn own_deck() -> CardSource {
     CardSource::Zone {
         player: YOU,
         zone: CardZone::Deck,
     }
 }
 
-fn hand_of(player: PlayerSpec) -> CardSource {
+pub(crate) fn hand_of(player: PlayerSpec) -> CardSource {
     CardSource::Zone {
         player,
         zone: CardZone::Hand,
@@ -702,7 +811,7 @@ fn return_unseen(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
 }
 
 /// 相手の手札をすべて見て、`store` に入れる。手札の持ち主はもともと知っているので、全員に見せる。
-fn look_at_hand(store: Var) -> Effect {
+pub(crate) fn look_at_hand(store: Var) -> Effect {
     Effect::seq([
         Effect::CollectCards {
             from: hand_of(OPPONENT),
@@ -730,12 +839,16 @@ fn return_this_to_deck(vars: &mut Vars) -> Result<Piece, BuildError> {
 }
 
 /// 期間つきの継続効果をポケモンにかける句。
-fn lasting(target: Target, e: ContinuousEffect, duration: Duration) -> Result<Piece, BuildError> {
+pub(crate) fn lasting(
+    target: Target,
+    e: ContinuousEffect,
+    duration: Duration,
+) -> Result<Piece, BuildError> {
     effect(continuous(target, e, duration))
 }
 
 /// 山札を見てから選ぶ句の部品。山札から選ぶので、そのあとに山札を切る。
-fn shuffled(e: Effect) -> Effect {
+pub(crate) fn shuffled(e: Effect) -> Effect {
     Effect::seq([e, Effect::ShuffleDeck { player: YOU }])
 }
 
@@ -1483,13 +1596,9 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "自分の手札が{n}枚になるように、山札を引く。",
         build: |p, _| {
-            let hand = Expr::CardsIn {
-                player: YOU,
-                zone: CardZone::Hand,
-            };
             effect(Effect::Draw {
                 player: YOU,
-                count: Expr::Sub(Box::new(Expr::Const(p.n(0)?)), Box::new(hand)),
+                count: short_of(p.n(0)?),
             })
         },
         follow: Follow::Nothing,
@@ -2216,18 +2325,18 @@ fn fixed(p: &Bound) -> Result<Target, BuildError> {
     ))
 }
 
-fn hand(player: PlayerSpec) -> Expr {
+pub(crate) fn hand(player: PlayerSpec) -> Expr {
     Expr::CardsIn {
         player,
         zone: CardZone::Hand,
     }
 }
 
-fn condition(p: &Bound) -> Result<SpecialCondition, BuildError> {
+pub(crate) fn condition(p: &Bound) -> Result<SpecialCondition, BuildError> {
     Ok(p.params.condition(0)?)
 }
 
-fn all_cards(from: CardSource) -> Expr {
+pub(crate) fn all_cards(from: CardSource) -> Expr {
     Expr::CardsMatching {
         from,
         filter: CardFilter::Any,
@@ -2238,15 +2347,15 @@ fn prizes_are(n: u16) -> Cond {
     Cond::Compare(Expr::PrizesRemaining(OPPONENT), Cmp::Eq, Expr::Const(n))
 }
 
-fn not(cond: Cond) -> Cond {
+pub(crate) fn not(cond: Cond) -> Cond {
     Cond::Not(Box::new(cond))
 }
 
-fn at_least_one(count: Expr) -> Cond {
+pub(crate) fn at_least_one(count: Expr) -> Cond {
     Cond::Compare(count, Cmp::Ge, Expr::Const(1))
 }
 
-fn at_most(count: Expr, n: u16) -> Cond {
+pub(crate) fn at_most(count: Expr, n: u16) -> Cond {
     Cond::Compare(count, Cmp::Le, Expr::Const(n))
 }
 
