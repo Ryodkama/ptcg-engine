@@ -4,8 +4,8 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, Choice, DamageCounters, DecisionKind, PlayerId, SpecialCondition, Stage,
-    TrainerKind, Zone,
+    AbilityIndex, CardId, Choice, DamageCounters, DecisionKind, EnergyType, PlayerId,
+    SpecialCondition, Stage, TrainerKind, Zone,
 };
 
 use super::{generated_abilities, generated_trainers};
@@ -81,6 +81,28 @@ fn count(game: &Game, player: PlayerId, zone: Zone) -> usize {
 
 fn assert_main(game: &mut Game) {
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+}
+
+fn can_play(game: &mut Game) -> bool {
+    let card = game.in_hand(YOU, CARD);
+    game.offers(Choice::Play { card })
+}
+
+/// カードを選ぶ判断で、1 枚選ぶまで終われない。
+fn assert_takes_at_least_one(game: &mut Game) {
+    assert!(!game.offers(Choice::Done));
+    let first = game.decision().choices()[0];
+    assert!(matches!(first, Choice::Card(_)), "{first:?}");
+    game.apply(first);
+    assert!(game.offers(Choice::Done));
+}
+
+/// 自分の番の行動を待つまで、最初の選択肢を選ぶ。
+fn until_own_main(game: &mut Game) {
+    while game.waiting() != (YOU, DecisionKind::MainAction) {
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
 }
 
 #[effect_test(
@@ -287,6 +309,149 @@ fn a_stadium_works_for_both_players() {
             let mut game = with_trainer(TrainerKind::Stadium, text, you, opponent);
             assert_eq!(game.offers(Choice::Retreat), free, "{active:?} {own}");
         }
+    }
+}
+
+/// 公式 Q&A のアイリスの闘志：このカードを含めて手札が 8 枚なら、コストを払っても 6 枚なので使えない。
+#[effect_test(
+    "このカードは、自分の手札を1枚トラッシュしなければ使えない。自分の手札が6枚になるように、山札を引く。"
+)]
+fn a_supporter_drawing_up_to_six_counts_the_hand_after_its_cost() {
+    let text = "このカードは、自分の手札を1枚トラッシュしなければ使えない。自分の手札が6枚になるように、山札を引く。";
+    for (hand, usable) in [(7, true), (8, false)] {
+        let cards = [vec![CARD], vec![FIRE; hand - 1]].concat();
+        let you = plain().hand(cards);
+        let mut game = with_trainer(TrainerKind::Supporter, text, you, plain());
+        assert_eq!(can_play(&mut game), usable, "{hand}");
+    }
+}
+
+/// 公式 Q&A のランブルエンジン：手札が 7 枚なら、1 枚トラッシュしても 6 枚なので使えない。
+#[effect_test(
+    "自分の番に、自分の手札からエネルギーを1枚トラッシュするなら、1回使える。自分の手札が6枚になるように、山札を引く。"
+)]
+fn an_ability_drawing_up_to_six_counts_the_hand_after_its_cost() {
+    let text = "自分の番に、自分の手札からエネルギーを1枚トラッシュするなら、1回使える。自分の手札が6枚になるように、山札を引く。";
+    for (hand, usable) in [(6, true), (7, false)] {
+        let you = Side::new().active(HOLDER).deck([FIRE; 5]);
+        let mut game = with_ability(text, you.hand(vec![FIRE; hand]), plain());
+        let choice = use_active_ability(&game);
+        assert_eq!(game.offers(choice), usable, "{hand}");
+    }
+}
+
+/// 公式 Q&A のカシオペア：1 枚も選ばないことはできない。
+#[effect_test(
+    "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。自分の山札から好きなカードを2枚まで選び、手札に加える。そして山札を切る。"
+)]
+fn a_supporter_searching_for_any_cards_takes_at_least_one() {
+    let text = "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。自分の山札から好きなカードを2枚まで選び、手札に加える。そして山札を切る。";
+    let mut game = with_trainer(TrainerKind::Supporter, text, plain().hand([CARD]), plain());
+    game.play(CARD);
+    assert_takes_at_least_one(&mut game);
+}
+
+/// 公式 Q&A のハッサク：見たカードからも、1 枚も選ばないことはできない。
+#[effect_test(
+    "このカードは、前の相手の番に、自分のポケモンがきぜつしていなければ使えない。自分の山札を上から8枚見て、その中からカードを3枚まで選び、手札に加える。残りのカードは山札にもどして切る。"
+)]
+fn a_supporter_looking_at_the_deck_takes_at_least_one() {
+    let text = "このカードは、前の相手の番に、自分のポケモンがきぜつしていなければ使えない。自分の山札を上から8枚見て、その中からカードを3枚まで選び、手札に加える。残りのカードは山札にもどして切る。";
+    let you = Side::new().active(pokemon(PLAIN).counters(9)).bench(PLAIN);
+    let mut game = with_trainer(
+        TrainerKind::Supporter,
+        text,
+        you.hand([CARD]).deck([FIRE; 9]),
+        plain(),
+    );
+    assert!(!can_play(&mut game));
+    game.end_turn();
+    game.use_attack(0);
+    until_own_main(&mut game);
+    game.play(CARD);
+    assert_takes_at_least_one(&mut game);
+}
+
+/// どうぐの効果でも同じ。
+#[effect_test(
+    "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の山札から好きなカードを3枚まで選び、手札に加える。そして山札を切る。"
+)]
+fn a_tool_searching_for_any_cards_takes_at_least_one() {
+    let text = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の山札から好きなカードを3枚まで選び、手札に加える。そして山札を切る。";
+    let holder = pokemon(PLAIN).tools([CARD]).counters(5);
+    let opponent = Side::new().active(holder).bench(PLAIN).deck([FIRE; 5]);
+    let mut game = with_trainer(TrainerKind::Tool, text, plain(), opponent);
+    game.use_attack(0);
+    assert_eq!(game.waiting().0, OPPONENT);
+    assert_takes_at_least_one(&mut game);
+}
+
+/// 公式 Q&A のジャローダex「グラスオーダー」：ワザの効果でも同じ。
+#[effect_test("自分の山札から好きなカードを2枚まで選び、手札に加える。そして山札を切る。")]
+fn an_attack_searching_for_any_cards_takes_at_least_one() {
+    let text = "自分の山札から好きなカードを2枚まで選び、手札に加える。そして山札を切る。";
+    let mut user = basic(HOLDER.0, "ワザのポケモン", 100);
+    user.attacks.push(attack(None, text));
+    let you = Side::new().active(HOLDER).deck([FIRE; 5]);
+    let mut game = scenario(user, unused(), you, plain()).build();
+    game.use_attack(0);
+    assert_takes_at_least_one(&mut game);
+}
+
+/// 公式 Q&A のエレキジェネレーター：ベンチに雷ポケモンがいなければ使えない。いれば、1 枚もつけない
+/// ことができる。山札が無ければ使えず、1 枚あれば使える。
+#[effect_test(
+    "自分の山札を上から5枚見て、その中から「基本雷エネルギー」を2枚まで選び、ベンチの雷ポケモンに好きなようにつける。残りのカードは山札にもどして切る。"
+)]
+fn an_item_attaching_looked_energy_needs_a_pokemon_to_attach_to() {
+    let text = "自分の山札を上から5枚見て、その中から「基本雷エネルギー」を2枚まで選び、ベンチの雷ポケモンに好きなようにつける。残りのカードは山札にもどして切る。";
+    let game = |active: CardId, bench: CardId, deck: usize| {
+        let mut lightning = fighter(HOLDER, "かみなりのポケモン");
+        lightning.pokemon_type = EnergyType::Lightning;
+        let you = Side::new().active(active).bench(bench).hand([CARD]);
+        let card = trainer(CARD.0, TrainerKind::Item, text);
+        scenario(lightning, card, you.deck(vec![FIRE; deck]), plain()).build()
+    };
+    // バトル場の雷ポケモンには、つけられない。
+    for (active, bench, deck, usable) in [
+        (PLAIN, PLAIN, 5, false),
+        (HOLDER, PLAIN, 5, false),
+        (PLAIN, HOLDER, 5, true),
+        (PLAIN, HOLDER, 1, true),
+        (PLAIN, HOLDER, 0, false),
+    ] {
+        let mut game = game(active, bench, deck);
+        assert_eq!(can_play(&mut game), usable, "{active:?} {bench:?} {deck}");
+    }
+    let mut game = game(PLAIN, HOLDER, 5);
+    game.play(CARD);
+    if game.waiting() != (YOU, DecisionKind::MainAction) {
+        game.done();
+    }
+    assert_main(&mut game);
+    assert_eq!(count(&game, YOU, Zone::Deck), 5);
+}
+
+/// 公式 Q&A のデンジャラス光線：すでにやけどでこんらんなら使えず、どちらかだけなら使える。
+#[effect_test("相手のバトルポケモンをやけどとこんらんにする。")]
+fn an_item_giving_conditions_needs_a_new_one() {
+    use SpecialCondition::{Asleep, Burned, Confused};
+    let text = "相手のバトルポケモンをやけどとこんらんにする。";
+    let cases: [(&[SpecialCondition], bool); 5] = [
+        (&[], true),
+        (&[Burned], true),
+        (&[Confused], true),
+        (&[Burned, Asleep], true),
+        (&[Burned, Confused], false),
+    ];
+    for (conditions, usable) in cases {
+        let active = conditions
+            .iter()
+            .fold(pokemon(PLAIN), |spec, &condition| spec.condition(condition));
+        let opponent = Side::new().active(active).deck([FIRE; 5]);
+        let you = plain().hand([CARD]);
+        let mut game = with_trainer(TrainerKind::Item, text, you, opponent);
+        assert_eq!(can_play(&mut game), usable, "{conditions:?}");
     }
 }
 
