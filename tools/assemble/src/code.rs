@@ -118,9 +118,12 @@ impl<'a> Writer<'a> {
             TextPart::Weakness(WeaknessRule::Never) => {
                 format!("{}()", self.registry("without_weakness"))
             }
-            TextPart::Weakness(rule @ (WeaknessRule::ActiveOnly | WeaknessRule::Always)) => {
-                return Err(unsupported(&rule));
-            }
+            TextPart::Weakness(
+                rule @ (WeaknessRule::ActiveOnly
+                | WeaknessRule::NoWeakness
+                | WeaknessRule::NoResistance
+                | WeaknessRule::Always),
+            ) => return Err(unsupported(&rule)),
             TextPart::IgnoringEffects => format!("{}()", self.registry("ignoring_effects")),
             TextPart::Effects(e) => {
                 format!("{}({})", self.registry("effects"), self.effect(e)?)
@@ -478,6 +481,10 @@ impl<'a> Writer<'a> {
             ContinuousEffect::NoAttackDamage(when) => format!(
                 "ContinuousEffect::NoAttackDamage({})",
                 self.name("DamageCondition", &when)
+            ),
+            ContinuousEffect::NoAttackDamageFrom(kind) => format!(
+                "ContinuousEffect::NoAttackDamageFrom({})",
+                self.name("AttackerKind", &kind)
             ),
             ContinuousEffect::NoAttackEffects(when) => format!(
                 "ContinuousEffect::NoAttackEffects({})",

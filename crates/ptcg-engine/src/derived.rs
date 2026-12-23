@@ -13,9 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
-    EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction, PokemonTag, Position,
-    Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind, Weakness, Whose,
+    AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    DamageCondition, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PokemonAction,
+    PokemonTag, Position, Recipients, Resistance, RetreatCost, Stacking, Stage, TrainerKind,
+    Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -109,6 +110,7 @@ pub(crate) struct PokemonDerived {
     evolve_on_entered_turn: Vec<EnergyType>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
+    no_attack_damage_from: Vec<AttackerKind>,
     no_attack_effects: Vec<DamageCondition>,
     no_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
@@ -225,6 +227,19 @@ impl PokemonDerived {
         self.no_attack_damage
             .iter()
             .any(|when| when.holds(user, owner))
+    }
+
+    /// 進化段階が `stage`、タイプが `types` のポケモンから、ワザのダメージを受けないか。
+    pub(crate) fn blocks_attack_damage_from(
+        &self,
+        stage: Option<Stage>,
+        types: &[EnergyType],
+    ) -> bool {
+        stage.is_some_and(|stage| {
+            self.no_attack_damage_from
+                .iter()
+                .any(|kind| kind.matches(stage, types))
+        })
     }
 
     /// `user` のワザの効果を、`owner` のこのポケモンが受けないか。
@@ -773,6 +788,7 @@ struct Accumulated {
     evolve_on_entered_turn: Vec<EnergyType>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
+    no_attack_damage_from: Vec<AttackerKind>,
     no_attack_effects: Vec<DamageCondition>,
     no_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
@@ -824,6 +840,7 @@ impl Accumulated {
             }
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
+            ContinuousEffect::NoAttackDamageFrom(kind) => self.no_attack_damage_from.push(kind),
             ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
             ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
@@ -913,6 +930,7 @@ impl Accumulated {
             evolve_on_entered_turn: self.evolve_on_entered_turn,
             attack_coins: self.attack_coins,
             no_attack_damage,
+            no_attack_damage_from: self.no_attack_damage_from,
             no_attack_effects: self.no_attack_effects,
             no_trainer_effects: self.no_trainer_effects,
             no_conditions: self.no_conditions,

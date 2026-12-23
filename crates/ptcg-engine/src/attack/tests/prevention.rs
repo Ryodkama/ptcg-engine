@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration};
-use crate::catalog::{ContinuousEffect, DamageCondition, Passive, Recipients};
+use crate::catalog::{AttackerKind, ContinuousEffect, DamageCondition, Passive, Recipients};
 use crate::damage::DamageSpec;
 use crate::effect::{
     CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
@@ -330,4 +330,66 @@ fn moving_counters_onto_a_guarded_pokemon_removes_them_but_places_none() {
             "{bench:?}"
         );
     }
+}
+
+/// 効果文「このポケモンはたねポケモンからワザのダメージを受けない。」「たねポケモン（無色ポケモンを
+/// のぞく）から」「進化ポケモンから」。ダメージ計算の手順 6 で判定し（上級ガイド p.6、34）、効果は防がない。
+#[test]
+fn damage_can_be_blocked_by_the_kind_of_attacker() {
+    let user = |energy_type, stage| {
+        TestPokemon::basic(energy_type, 100)
+            .stage(stage)
+            .attack(&[], 30)
+            .effect(Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::Const(1),
+            })
+    };
+    let cases = [
+        (FIRE, Stage::Basic, [true, true, false]),
+        (COLORLESS, Stage::Basic, [true, false, false]),
+        (FIRE, Stage::Stage1, [false, false, true]),
+        (FIRE, Stage::Stage2, [false, false, true]),
+    ];
+    let kinds = [
+        AttackerKind::Basic,
+        AttackerKind::BasicExceptColorless,
+        AttackerKind::Evolved,
+    ];
+    for (energy_type, stage, blocked) in cases {
+        for (kind, blocked) in kinds.into_iter().zip(blocked) {
+            let mut game = game_with(user(energy_type, stage), Side::new().active(TARGET));
+            let defender = game.active(OPPONENT).card();
+            give(
+                &mut game,
+                defender,
+                ContinuousEffect::NoAttackDamageFrom(kind),
+            );
+            game.use_attack(0);
+            assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+            assert_eq!(
+                game.damage_counters(OPPONENT),
+                DamageCounters(if blocked { 1 } else { 4 }),
+                "{energy_type:?} {stage:?} {kind:?}"
+            );
+        }
+    }
+}
+
+/// 「かかっている効果を計算しない」ワザは、種類で防ぐ効果も無視する（上級ガイド p.20〜21）。
+#[test]
+fn ignoring_effects_also_ignores_the_kind_of_attacker() {
+    let user = TestPokemon::basic(FIRE, 100)
+        .attack(&[], 30)
+        .damage([DamageSpec::to_opponent_active(30).ignoring_effects()]);
+    let mut game = game_with(user, Side::new().active(TARGET));
+    let defender = game.active(OPPONENT).card();
+    give(
+        &mut game,
+        defender,
+        ContinuousEffect::NoAttackDamageFrom(AttackerKind::Basic),
+    );
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
 }

@@ -573,6 +573,33 @@ fn bench_damage_skips_weakness_unless_told() {
 }
 
 #[test]
+fn weakness_or_resistance_alone_can_be_skipped() {
+    // 効果文「このワザのダメージは抵抗力を計算しない。」「〜弱点を計算しない。」。もう一方は計算する
+    // （上級ガイド p.20）。弱点と抵抗力が同じタイプの架空のポケモンで、両方を確かめる。
+    let target = plain(200).weak_to(FIRE, 2).resists(FIRE, 30);
+    for (rule, counters) in [
+        (WeaknessRule::ActiveOnly, 5),
+        (WeaknessRule::NoWeakness, 1),
+        (WeaknessRule::NoResistance, 8),
+        (WeaknessRule::Never, 4),
+    ] {
+        let user = fire().attack(&[], 40).damage([
+            DamageSpec::to_opponent_active(40).weakness(rule),
+            DamageSpec::new(opponent_bench(), Expr::Const(40)).weakness(rule),
+        ]);
+        let mut game = game_with(user, target.clone());
+        attack_and_pass(&mut game, 0);
+        assert_eq!(
+            game.damage_counters(OPPONENT),
+            DamageCounters(counters),
+            "{rule:?}"
+        );
+        // ベンチには、もともとどちらも計算しない（p.22）。
+        assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(4));
+    }
+}
+
+#[test]
 fn damage_to_itself_uses_weakness_and_unconditional_effects_only() {
     // 上級ガイド p.22〜23：自分のポケモンへのダメージも、弱点・抵抗力と受ける側の効果を計算する。
     // 「相手のポケモンから受ける」の条件の付いた軽減は働かない。20 × 2 − 10 = 30。
