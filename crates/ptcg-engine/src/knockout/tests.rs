@@ -222,6 +222,30 @@ fn simultaneous_knock_outs_follow_the_next_turn_player_first() {
 }
 
 #[test]
+fn simultaneous_knock_outs_let_the_second_player_take_prizes_first_in_compat_mode() {
+    // docs/design.md 7 章「同時のきぜつのサイド」：C++ 版は、どちらの番でも後攻、先攻の順に
+    // サイドをとる。バトルポケモンを出す順は公式と同じく、次の番を行うプレイヤーから。
+    // 番の数 2 ならプレイヤー 0 が後攻、3 なら先攻。プレイヤー 0 は ex のぶん 2 枚、1 は 1 枚とる。
+    for (turn, first_taker) in [(2, P0), (3, P1)] {
+        let mut game = scenario(side(ATTACKER, 6).bench(BENCHED), side(EX, 6).bench(BENCHED))
+            .turn(turn)
+            .cabt_compatible()
+            .build();
+        let attacker = game.active(P0).card();
+        knock_out_in_advance(&mut game, attacker);
+        game.apply(ATTACK);
+        for taker in [first_taker, first_taker.opponent()] {
+            let count = if taker == P0 { 2 } else { 1 };
+            assert_eq!(game.waiting(), (taker, take_prize(count)), "{turn}");
+            for _ in 0..count {
+                game.take_prize(0);
+            }
+        }
+        assert_eq!(game.waiting(), (P1, NEW_ACTIVE), "{turn}");
+    }
+}
+
+#[test]
 fn simultaneous_knock_outs_of_the_last_pokemon_are_judged_by_the_table() {
     // p.13 の表：両者の場のポケモンがいなくなれば引き分け。最後のサイドもとっていれば、
     // 勝ち 2 つ負け 1 つで勝ち。

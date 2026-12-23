@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{Trigger, TriggerPokemon, TriggerWhen, Whose};
+use crate::config::RuleSet;
 use crate::derived::{PokemonDerived, compute_derived};
 use crate::effect::Effect;
 use crate::ids::{PlayerId, PokemonId};
@@ -62,6 +63,24 @@ impl TriggerTiming {
             TriggerTiming::Checkup => current.opponent(),
         }
     }
+}
+
+/// 今の状態で、`timing` の同時に働く効果の順番を決めるプレイヤー。番の外なら `None`。
+///
+/// 互換モードでは C++ 版に合わせ、ポケモンチェックの間は時期によらず次の番を行うプレイヤーが決める
+/// （docs/design.md 7 章「同時に起きたトリガーの順番を決める人」）。C++ 版は一覧の最後のトリガーの
+/// 種類と番の中かどうかで決め、番の中は公式の表と同じ人になる。違うのは、ポケモンチェックで
+/// きぜつしたときの効果だけ。
+pub(crate) fn orderer(state: &GameState, timing: TriggerTiming) -> Option<PlayerId> {
+    let turn = state.turn()?;
+    let official = timing.orderer(turn);
+    Some(match state.config().rules {
+        RuleSet::Official => official,
+        RuleSet::CabtCompatible => match turn.phase() {
+            Phase::Turn => official,
+            Phase::Checkup => turn.player().opponent(),
+        },
+    })
 }
 
 /// 照合に使う出来事。出来事の列とは別に、状態の中のキューに出す。

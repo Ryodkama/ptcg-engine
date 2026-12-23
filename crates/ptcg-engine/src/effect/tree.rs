@@ -119,6 +119,17 @@ pub enum Effect {
         /// 集めたカードを入れる変数。
         store: Var,
     },
+    /// `chooser` が `from` のポケモン全員を、1 匹ずつコインを投げる順に並べ、その順に `store` に入れる。
+    /// 互換モードでは選ばせず、場の並び（バトル場、ベンチの順）にする（docs/design.md 7 章
+    /// 「メガジガルデex『ムニキスゼロ』」）。
+    OrderForCoins {
+        /// 順番を決めるプレイヤー。
+        chooser: PlayerSpec,
+        /// 並べるポケモン。
+        from: PokemonGroup,
+        /// 並べたポケモンを入れる変数。
+        store: Var,
+    },
     /// `chooser` が場のポケモンを 1 匹ずつ選び、選んだ順に `store` に入れる。
     ChoosePokemon {
         /// 選ぶプレイヤー。
@@ -634,6 +645,7 @@ impl Effect {
             | Effect::CollectCards { .. }
             | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
+            | Effect::OrderForCoins { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
@@ -999,11 +1011,9 @@ impl Effect {
         heads: Var,
     ) -> Effect {
         Effect::seq([
-            Effect::ChoosePokemon {
+            Effect::OrderForCoins {
                 chooser,
                 from,
-                filter: PokemonFilter::Any,
-                selection: Selection::All,
                 store: order,
             },
             Effect::FlipCoinForEach {

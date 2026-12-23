@@ -30,7 +30,7 @@ impl TriggerFrame {
         if sources.len() < 2 {
             return None;
         }
-        let orderer = self.timing.orderer(state.turn()?);
+        let orderer = super::orderer(state, self.timing)?;
         let kind = DecisionKind::TriggerOrder {
             timing: self.timing,
         };

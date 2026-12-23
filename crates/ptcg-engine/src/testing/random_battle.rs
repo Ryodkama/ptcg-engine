@@ -18,7 +18,7 @@ use crate::catalog::{
     TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
-use crate::config::GameConfig;
+use crate::config::{GameConfig, RuleSet};
 use crate::decision::{Outcome, StepResult};
 use crate::effect::{
     CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
@@ -536,13 +536,19 @@ enum End {
 
 /// `index` 番の対戦を、無作為な選択で終わりまで進める。判断のたびに不変条件を確かめ、ときどき状態を
 /// 保存して読み込み直してから続ける。失敗なら理由を返す。
-fn play(catalog: &Arc<dyn CardCatalog>, seed: u64, index: u64) -> Result<(End, u32), String> {
+fn play(
+    catalog: &Arc<dyn CardCatalog>,
+    rules: RuleSet,
+    seed: u64,
+    index: u64,
+) -> Result<(End, u32), String> {
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ index.rotate_left(17));
     let decks = [deck(&mut rng), deck(&mut rng)];
     let mut game_seed = [0; 32];
     rng.fill_bytes(&mut game_seed);
     let config = GameConfig {
         max_decisions: Some(20_000),
+        rules,
         ..GameConfig::default()
     };
     let mut state = GameState::new(Arc::clone(catalog), decks, game_seed)
@@ -581,12 +587,12 @@ fn play(catalog: &Arc<dyn CardCatalog>, seed: u64, index: u64) -> Result<(End, u
 
 /// `games` 回回し、勝ち・引き分けの数と、結果を混ぜた値（同じシードで同じになる）を返す。
 /// 失敗した対戦があれば、その番号と理由で panic する。
-fn run(seed: u64, games: u64) -> ([u64; 3], u64) {
+fn run(rules: RuleSet, seed: u64, games: u64) -> ([u64; 3], u64) {
     let catalog = catalog();
     let mut counts = [0_u64; 3];
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for index in 0..games {
-        let (end, decisions) = match play(&catalog, seed, index) {
+        let (end, decisions) = match play(&catalog, rules, seed, index) {
             Ok(result) => result,
             Err(reason) => panic!("対戦 {index}：{reason}"),
         };
@@ -605,9 +611,15 @@ fn run(seed: u64, games: u64) -> ([u64; 3], u64) {
 
 #[test]
 fn random_games_with_effect_cards_finish_cleanly() {
-    let (counts, hash) = run(1, 20);
+    let (counts, hash) = run(RuleSet::Official, 1, 20);
     assert_eq!(counts.iter().sum::<u64>(), 20);
-    assert_eq!(run(1, 20), (counts, hash));
+    assert_eq!(run(RuleSet::Official, 1, 20), (counts, hash));
+}
+
+#[test]
+fn random_games_in_compat_mode_finish_cleanly() {
+    let (counts, _) = run(RuleSet::CabtCompatible, 1, 20);
+    assert_eq!(counts.iter().sum::<u64>(), 20);
 }
 
 #[test]
@@ -621,7 +633,7 @@ fn many_random_games_with_effect_cards() {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(10_000);
-    let (counts, hash) = run(1, games);
+    let (counts, hash) = run(RuleSet::Official, 1, games);
     println!(
         "対戦 {games}：プレイヤー 0 の勝ち {}、プレイヤー 1 の勝ち {}、引き分け {}、ハッシュ {hash:016x}",
         counts[0], counts[1], counts[2]

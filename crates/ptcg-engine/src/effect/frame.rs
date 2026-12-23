@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
+use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{PokemonDerived, compute_derived};
@@ -493,6 +494,11 @@ impl EffectFrame {
                     },
                 );
             }
+            Effect::OrderForCoins {
+                chooser,
+                from,
+                store,
+            } => self.order_for_coins(state, chooser, from, store),
             Effect::MoveCards { cards, to } => {
                 self.move_cards(state, cards, to, false, &shielded)?;
             }
@@ -922,6 +928,47 @@ impl EffectFrame {
             }
         }
         Ok(())
+    }
+
+    /// コインを投げる順番を決める。公式では `chooser` が全員を 1 匹ずつ選んで並べる。互換モードでは
+    /// C++ 版と同じく選ばせず、場の並び（バトル場、ベンチの順）にする（docs/design.md 7 章
+    /// 「メガジガルデex『ムニキスゼロ』」）。
+    fn order_for_coins(
+        &mut self,
+        state: &GameState,
+        chooser: PlayerSpec,
+        from: PokemonGroup,
+        store: Var,
+    ) {
+        match state.config().rules {
+            RuleSet::Official => {
+                let available = self
+                    .scope(state)
+                    .pokemon_group(from, PokemonFilter::Any)
+                    .len();
+                let picks = self.picks(state, &Selection::All, available, Strictness::Exact);
+                self.ask(
+                    chooser,
+                    AskKind::Pokemon {
+                        from,
+                        filter: PokemonFilter::Any,
+                        picks,
+                        picked: Vec::new(),
+                        store,
+                        order: true,
+                    },
+                );
+            }
+            RuleSet::CabtCompatible => {
+                let pokemon = self
+                    .scope(state)
+                    .pokemon_group(from, PokemonFilter::Any)
+                    .into_iter()
+                    .map(FieldPokemon::id)
+                    .collect();
+                self.vars.set(store, Value::Pokemon(pokemon));
+            }
+        }
     }
 
     fn flip_coin_for_each(&mut self, state: &mut GameState, pokemon: Var, heads: Var) {

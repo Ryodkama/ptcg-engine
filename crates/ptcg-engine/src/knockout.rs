@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
 use crate::attachment;
+use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
@@ -91,7 +92,7 @@ fn begin(
     let order = next_turn_order(state)?;
     let batch = knocked_out_now(state, order)?;
     if batch.is_empty() {
-        return finish(state, order, owed);
+        return finish(state, owed);
     }
     // きぜつは同時なので、きぜつの出来事をすべて出してから、効果とトラッシュへの移動を行う。
     let mut knocked_out = Vec::with_capacity(batch.len());
@@ -125,11 +126,7 @@ fn begin(
 }
 
 /// サイドをとる段と勝敗の判定の段を積む。`owed` が `None` ならきぜつしたポケモンはいない。
-fn finish(
-    state: &mut GameState,
-    order: [PlayerId; 2],
-    owed: Option<Owed>,
-) -> Result<(), InternalError> {
+fn finish(state: &mut GameState, owed: Option<Owed>) -> Result<(), InternalError> {
     let Some(owed) = owed else {
         // 効果でバトルポケモンが場を離れたときも、勝敗を判定し、空いたバトル場を埋める。
         if PlayerId::ALL
@@ -140,10 +137,8 @@ fn finish(
         }
         return Ok(());
     };
-    // 同時にきぜつしたときは、次の番を行うプレイヤー、相手の順にとる
-    // （docs/design-decisions.md 11.2 の 4.）。
     let mut frames = Vec::with_capacity(3);
-    for player in order {
+    for player in prize_order(state)? {
         let remaining = u8::try_from(state.zones(player).prizes().len()).unwrap_or(u8::MAX);
         // サイドの残りより多くはとれない。
         let count = owed.get(player).min(remaining);
@@ -304,6 +299,25 @@ fn next_turn_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
         .player()
         .opponent();
     Ok([next, next.opponent()])
+}
+
+/// 同時にきぜつしたときに、サイドをとるプレイヤーの順。
+///
+/// 公式では、次の番を行うプレイヤー、相手の順にとる（docs/design-decisions.md 11.2 の 4.）。
+/// 互換モードでは、C++ 版と同じく、どちらの番でも後攻、先攻の順にとる（docs/design.md 7 章
+/// 「同時のきぜつのサイド」）。
+fn prize_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
+    match state.config().rules {
+        RuleSet::Official => next_turn_order(state),
+        RuleSet::CabtCompatible => {
+            let second = state
+                .turn()
+                .ok_or(InternalError::NotInTurn)?
+                .first_player()
+                .opponent();
+            Ok([second, second.opponent()])
+        }
+    }
 }
 
 /// 残り HP がなくなった場のポケモンの持ち主といちばん上のカード。
