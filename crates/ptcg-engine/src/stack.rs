@@ -56,8 +56,8 @@ pub(crate) enum Frame {
 impl Frame {
     /// 今の盤面でこのフレームが出す判断。判断を出さないフレームや、判断が自動で終わるときは `None`。
     ///
-    /// 判断は保存せず、`step` と `apply` のたびにここで作り直す。選択肢の一覧と `apply` の検証が
-    /// いつも同じ盤面から作られ、復元した状態でも盤面と食い違わない。
+    /// 判断は保存せず、ここで盤面から作る。`step` が作ったものは、状態が変わるまで
+    /// [`GameState::offered`] が覚え、`apply` の検証と観測で使う。
     fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match self {
             Frame::Setup(frame) => frame.decision(state),
@@ -183,8 +183,8 @@ impl GameState {
         let mut runs: u32 = 0;
         loop {
             match &self.stack().progress {
-                Progress::Waiting(frame) => {
-                    if let Some(decision) = frame.decision(self) {
+                Progress::Waiting(_) => {
+                    if let Some(decision) = self.waiting_decision() {
                         return self.offer(decision);
                     }
                     // 判断待ちに入るときと復元のときに確かめているので、ルールの処理の不具合。
@@ -230,6 +230,7 @@ impl GameState {
             self.set_progress(Progress::Finished(outcome));
             return StepResult::Finished(outcome);
         }
+        self.remember_offered(decision.clone());
         StepResult::Decision(decision)
     }
 
@@ -287,23 +288,26 @@ impl GameState {
         if self.decision_limit_reached() {
             return Err(ChoiceError::NotWaiting);
         }
-        // 取り出してから確かめ、拒むときは元に戻す。
+        let Progress::Waiting(frame) = &self.stack().progress else {
+            return Err(ChoiceError::NotWaiting);
+        };
+        let offers = match self.offered() {
+            Some(decision) => Some(decision.offers(choice)),
+            None => frame.decision(self).map(|decision| decision.offers(choice)),
+        };
+        match offers {
+            Some(true) => {}
+            Some(false) => return Err(ChoiceError::NotOffered(choice)),
+            None => return Err(ChoiceError::NotWaiting),
+        }
         let frame = match mem::replace(&mut self.stack_mut().progress, Progress::Running) {
             Progress::Waiting(frame) => frame,
+            // 上で判断待ちと確かめたので来ない。
             other @ (Progress::Running | Progress::Finished(_)) => {
                 self.stack_mut().progress = other;
                 return Err(ChoiceError::NotWaiting);
             }
         };
-        let error = match frame.decision(self) {
-            Some(decision) if decision.offers(choice) => None,
-            Some(_) => Some(ChoiceError::NotOffered(choice)),
-            None => Some(ChoiceError::NotWaiting),
-        };
-        if let Some(error) = error {
-            self.stack_mut().progress = Progress::Waiting(frame);
-            return Err(error);
-        }
         self.stack_mut().answered = self.stack().answered.saturating_add(1);
         // 選択は正しかったので、続きで食い違いが見つかっても選択のエラーにはせず、対戦を打ち切る。
         if let Err(error) = frame.answer(self, choice) {
@@ -318,8 +322,13 @@ impl GameState {
         if self.decision_limit_reached() {
             return None;
         }
+        self.waiting_decision()
+    }
+
+    /// 判断待ちのフレームの判断。覚えていればそれを使う。判断待ちでなければ `None`。
+    fn waiting_decision(&self) -> Option<PendingDecision> {
         match &self.stack().progress {
-            Progress::Waiting(frame) => frame.decision(self),
+            Progress::Waiting(frame) => self.offered().cloned().or_else(|| frame.decision(self)),
             Progress::Running | Progress::Finished(_) => None,
         }
     }
@@ -362,6 +371,17 @@ impl GameState {
         match &self.stack().progress {
             Progress::Waiting(frame) => frame.decision(self).is_some(),
             Progress::Running | Progress::Finished(_) => true,
+        }
+    }
+
+    /// 覚えている判断が、今の盤面から作り直した判断と同じか。覚えていなければ `true`。
+    pub(crate) fn offered_is_current(&self) -> bool {
+        let Some(offered) = self.offered() else {
+            return true;
+        };
+        match &self.stack().progress {
+            Progress::Waiting(frame) => frame.decision(self).as_ref() == Some(offered),
+            Progress::Running | Progress::Finished(_) => false,
         }
     }
 
@@ -782,6 +802,40 @@ mod tests {
         );
         // 複製した側を進めても、元の判断の選択肢は変わらない。
         assert!(first.choices().contains(&Choice::Card(picked)));
+    }
+
+    #[test]
+    fn the_offered_decision_is_remembered_until_the_state_changes() {
+        let mut state = waiting_state(1, 1);
+        let before = decision(&mut state);
+        assert_eq!(state.offered(), Some(&before));
+        assert_eq!(state.clone().offered(), Some(&before));
+        assert!(state.offered_is_current());
+
+        // 判断待ちの間に盤面を変えても、古い選択肢は使わない。
+        let Choice::Card(card) = before.choices()[0] else {
+            panic!("カードを選ぶ判断のはず");
+        };
+        let at = |zone| Location::new(PlayerId::P0, zone);
+        state
+            .move_card(card, at(Zone::Hand), at(Zone::Discard))
+            .unwrap();
+        assert_eq!(state.offered(), None);
+        assert_eq!(
+            state.apply(Choice::Card(card)),
+            Err(ChoiceError::NotOffered(Choice::Card(card)))
+        );
+        let after = decision(&mut state);
+        assert!(!after.offers(Choice::Card(card)));
+
+        // 覚えた判断が食い違えば、不変条件の違反になる。
+        state.remember_offered(before);
+        assert!(
+            state
+                .check_invariants()
+                .unwrap_err()
+                .contains(&crate::state::InvariantViolation::StaleDecision)
+        );
     }
 
     #[test]
