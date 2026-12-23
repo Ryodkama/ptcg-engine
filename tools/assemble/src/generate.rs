@@ -76,11 +76,18 @@ impl Module {
             Module::NextTurn
         } else if has(&["ダメージ", "このワザは失敗"]) {
             Module::Damage
-        } else if has(&["についているエネルギー"]) {
+        } else if has(&["についているエネルギー", "についている{energy"]) {
             Module::Energy
-        } else if has(&["山札", "手札を", "手札が", "トラッシュから"]) {
+        } else if has(&[
+            "山札",
+            "手札を",
+            "手札が",
+            "手札から",
+            "トラッシュから",
+            "{pile}",
+        ]) {
             Module::Cards
-        } else if has(&["{condition}", "HP", "ダメカン"]) {
+        } else if has(&["{condition}", "特殊状態", "HP", "ダメカン"]) {
             Module::Status
         } else {
             Module::Field

@@ -3,14 +3,6 @@
 use crate::catalog::{EnergyType, Provides};
 use crate::ids::CardIdx;
 
-/// エネルギー 1 枚が働くタイプ `provides` が、`energy_type` を含むか。
-fn includes(provides: Provides, energy_type: EnergyType) -> bool {
-    match provides {
-        Provides::Type(own) => own == energy_type,
-        Provides::AllTypes => true,
-    }
-}
-
 /// 付いているエネルギー 1 枚。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EnergyUnit {
@@ -40,7 +32,7 @@ impl EnergyUnits {
     pub(crate) fn count_of(&self, energy_type: EnergyType) -> u32 {
         self.0
             .iter()
-            .filter(|unit| includes(unit.provides, energy_type))
+            .filter(|unit| unit.provides.includes(energy_type))
             .map(|unit| u32::from(unit.count))
             .sum()
     }
@@ -57,7 +49,7 @@ impl EnergyUnits {
     pub(crate) fn cards_of(&self, energy_type: EnergyType) -> impl Iterator<Item = CardIdx> + '_ {
         self.0
             .iter()
-            .filter(move |unit| includes(unit.provides, energy_type))
+            .filter(move |unit| unit.provides.includes(energy_type))
             .map(|unit| unit.card)
     }
 

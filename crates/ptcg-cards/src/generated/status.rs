@@ -3,15 +3,133 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardZone, Cmp, Cond, ContinuousEffect, Duration, Effect, Expr, Flips, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, Recipients, Selection, SpecialCondition, Target,
-    TrainerKind, Var, Whose,
+    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
+    EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients,
+    Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
 };
 
-use super::{continuous, n, sub};
+use super::{continuous, n, optional, sub};
 use crate::registry::{AttackText, Entry, effects};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを2個トラッシュし、\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            ])))
+        },
+    },
+    // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーをすべてトラッシュし、\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            ])))
+        },
+    },
+    // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 {who}に、ダメカンを{n}個のせる。（値 12、相手のポケモン1匹）
+    Entry {
+        key: "このポケモンについているエネルギーをすべてトラッシュし、\
+              相手のポケモン1匹に、ダメカンを12個のせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(1)),
+                        count: n(12),
+                    },
+                ]),
+            ])))
+        },
+    },
+    // 句 {who}のHPを「{n}」回復する。（値 50、このポケモン）
+    // 句 次の自分の番、このポケモンはにげられない。
+    Entry {
+        key: "このポケモンのHPを「50」回復する。\
+              次の自分の番、このポケモンはにげられない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::Heal {
+                    target: Target::This,
+                    amount: n(50),
+                },
+                continuous(
+                    Target::This,
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                    Duration::OwnNextTurn,
+                ),
+            ])))
+        },
+    },
+    // 句 {who}のHPを「{n}」回復する。（値 60、このポケモン）
+    // 句 次の自分の番、このポケモンはにげられない。
+    Entry {
+        key: "このポケモンのHPを「60」回復する。\
+              次の自分の番、このポケモンはにげられない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::Heal {
+                    target: Target::This,
+                    amount: n(60),
+                },
+                continuous(
+                    Target::This,
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                    Duration::OwnNextTurn,
+                ),
+            ])))
+        },
+    },
+    // 句 このポケモンの特殊状態を、すべて回復する。
+    Entry {
+        key: "このポケモンの特殊状態を、すべて回復する。",
+        build: |_| {
+            Ok(effects(Effect::RecoverConditions {
+                target: Target::This,
+            }))
+        },
+    },
     // 句 {who}を{condition}にする。（値 こんらん、このポケモン）
     Entry {
         key: "このポケモンをこんらんにする。",
@@ -102,6 +220,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::This,
                 SpecialCondition::Burned,
             )))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、雷エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "のぞむなら、このポケモンについている雷エネルギーを2個トラッシュし、\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(optional(Effect::seq([
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            ]))))
         },
     },
     // 規則 コインを1回投げオモテなら、 ＋ 句 {who}のHPを「{n}」回復する。（値 30、このポケモン）
@@ -299,6 +443,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 規則 〜なら、：{who}が特殊状態（値 相手のバトルポケモン） ＋ 句 {who}に、ダメカンを{n}個のせる。（値 6、相手のベンチポケモン1匹）
+    Entry {
+        key: "相手のバトルポケモンが特殊状態なら、相手のベンチポケモン1匹に、\
+              ダメカンを6個のせる。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::InCondition(Target::Active(PlayerSpec::Opponent), None),
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(0)),
+                        count: n(6),
+                    },
+                ]),
+            )))
+        },
+    },
     // 句 {who}に、ダメカンを{n}個のせる。（値 1、相手のバトルポケモン）
     Entry {
         key: "相手のバトルポケモンに、ダメカンを1個のせる。",
@@ -469,6 +636,71 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このどくでのせるダメカンの数は{n}個になる。（値 16）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このどくでのせるダメカンの数は16個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Poisoned,
+                counters: Some(16),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このどくでのせるダメカンの数は{n}個になる。（値 2）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このどくでのせるダメカンの数は2個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Poisoned,
+                counters: Some(2),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このどくでのせるダメカンの数は{n}個になる。（値 4）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このどくでのせるダメカンの数は4個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Poisoned,
+                counters: Some(4),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このどくでのせるダメカンの数は{n}個になる。（値 6）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このどくでのせるダメカンの数は6個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Poisoned,
+                counters: Some(6),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このどくでのせるダメカンの数は{n}個になる。（値 8）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このどくでのせるダメカンの数は8個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Poisoned,
+                counters: Some(8),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
     // 句 次の相手の番、このワザを受けたポケモンは、にげられない。
     Entry {
         key: "相手のバトルポケモンをどくにする。\
@@ -538,6 +770,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ContinuousEffect::Cannot(PokemonAction::Retreat),
                     Duration::OpponentsNextTurn,
                 ),
+            ])))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    // 句 このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。
+    Entry {
+        key: "相手のバトルポケモンをマヒにする。\
+              このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::DeckTop,
+                    },
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
             ])))
         },
     },

@@ -1,5 +1,7 @@
 //! 句の型ごと、つなぎの規則ごとのテスト（docs/design-cards.md 10.4）。効果文ごとには書かない。
 
+mod phrases;
+
 use std::collections::BTreeSet;
 
 use ptcg_cards::parts::{Params, Template, generated_attacks, normalize};
@@ -11,7 +13,7 @@ use ptcg_engine::{
 };
 
 use crate::code::Writer;
-use crate::phrase::{CONDITIONS, PHRASES, indicator};
+use crate::phrase::{CONDITIONS, LEADS, PHRASES, indicator};
 use crate::{Assembler, Assembly, CardContext, Rejection, Rule};
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -448,12 +450,12 @@ const EXAMPLES: &[(&str, Option<Damage>)] = &[
 #[test]
 fn every_phrase_type_has_an_example() {
     let mut used = BTreeSet::new();
-    for &(text, printed) in EXAMPLES {
+    for &(text, printed) in EXAMPLES.iter().chain(phrases::EXAMPLES) {
         let assembly = try_assemble(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         for step in &assembly.steps {
             used.extend(step.phrase.iter().map(|p| p.key));
             for rule in &step.rules {
-                if let Rule::If(phrase) = rule {
+                if let Rule::If(phrase) | Rule::Lead(phrase) = rule {
                     used.insert(phrase.key);
                 }
             }
@@ -466,6 +468,7 @@ fn every_phrase_type_has_an_example() {
         .iter()
         .map(|p| p.key)
         .chain(CONDITIONS.iter().map(|c| c.key))
+        .chain(LEADS.iter().map(|l| l.key))
     {
         assert!(used.contains(key), "例の無い句の型：{key}");
     }
@@ -1302,7 +1305,7 @@ fn conditions_become_bonus_amounts() {
     ];
     for (condition, cond) in cases {
         let text = format!("{condition}なら、30ダメージ追加。");
-        let amount = Expr::Mul(b(indicator(&cond).unwrap()), b(c(30)));
+        let amount = Expr::Mul(b(indicator(&cond)), b(c(30)));
         assert_eq!(
             def(&text, plus(10)).damage,
             [opp_active(Expr::Add(b(c(10)), b(amount)))],
@@ -1341,6 +1344,9 @@ fn eval(e: &Expr) -> u16 {
         | Expr::Count(_)
         | Expr::CountOf(..)
         | Expr::CardsIn { .. }
+        | Expr::CardsMatching { .. }
+        | Expr::RetreatCost(_)
+        | Expr::Holds(_)
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
@@ -1364,17 +1370,15 @@ fn indicator_is_one_exactly_when_the_condition_holds() {
                 (Cmp::Ge, x >= y),
             ] {
                 let cond = Cond::Compare(c(x), cmp, c(y));
-                assert_eq!(
-                    eval(&indicator(&cond).unwrap()),
-                    u16::from(holds),
-                    "{x} {cmp:?} {y}"
-                );
+                assert_eq!(eval(&indicator(&cond)), u16::from(holds), "{x} {cmp:?} {y}");
                 let not = Cond::Not(Box::new(cond));
-                assert_eq!(eval(&indicator(&not).unwrap()), u16::from(!holds));
+                assert_eq!(eval(&indicator(&not)), u16::from(!holds));
             }
         }
     }
-    assert_eq!(indicator(&Cond::MovedFromBench(Target::This)), None);
+    // 数を比べる形でない条件は、条件の式にする
+    let moved = Cond::MovedFromBench(Target::This);
+    assert_eq!(indicator(&moved), Expr::Holds(Box::new(moved)));
 }
 
 // --- つなぎの規則 ---
@@ -1550,17 +1554,12 @@ fn conditions_fail_the_attack_before_damage() {
             Effect::FailAttack
         ))
     );
-    // 式にできない条件でダメージは増やせない
-    assert!(is_rule(&rejected_with(
-        "この番に、このポケモンがベンチからバトル場に出ていたなら、90ダメージ追加。",
-        plus(10)
-    )));
     assert!(is_rule(&rejected_with("このワザは失敗。", plain(30))));
     assert!(is_rule(&rejected_with("30ダメージ追加。", plus(10))));
-    // ダメージの部品には条件を付けられない
+    // ダメージの量を決める部品には条件を付けられない
     assert!(is_rule(&rejected_with(
-        "コインを1回投げウラなら、このポケモンにも30ダメージ。",
-        plain(30)
+        "コインを1回投げウラなら、自分のベンチポケモンの数×30ダメージ追加。",
+        plus(30)
     )));
 }
 
@@ -1613,8 +1612,8 @@ fn damage_written_after_an_effect_is_not_assembled() {
 fn texts_that_do_not_match_completely_are_rejected() {
     assert_eq!(rejected("自分の山札を2枚引く"), Rejection::Malformed);
     assert_eq!(
-        rejected("自分の山札を2枚引く。相手の手札を見る。"),
-        Rejection::NoPhrase("相手の手札を見る。".to_owned())
+        rejected("自分の山札を2枚引く。自分の手札を見る。"),
+        Rejection::NoPhrase("自分の手札を見る。".to_owned())
     );
     // 一部だけ当てはまる文は採用しない
     assert_eq!(
@@ -1622,8 +1621,8 @@ fn texts_that_do_not_match_completely_are_rejected() {
         Rejection::NoPhrase("自分の山札を2枚引いて、相手に見せる。".to_owned())
     );
     assert_eq!(
-        rejected("場にスタジアムが出ているなら、30ダメージ追加。"),
-        Rejection::NoPhrase("場にスタジアムが出ているなら、".to_owned())
+        rejected("場に自分のスタジアムが出ているなら、30ダメージ追加。"),
+        Rejection::NoPhrase("場に自分のスタジアムが出ているなら、".to_owned())
     );
 }
 
@@ -1692,7 +1691,7 @@ fn committed_registrations_match_the_phrases() {
 #[test]
 fn every_phrase_can_be_written_as_code() {
     let attacks = attack_names();
-    for (text, _) in EXAMPLES {
+    for (text, _) in EXAMPLES.iter().chain(phrases::EXAMPLES) {
         let assembly = try_assemble(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         let names: Vec<String> = assembly
             .steps

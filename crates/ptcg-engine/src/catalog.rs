@@ -19,8 +19,9 @@ use crate::effect::{CustomFn, CustomId};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
 pub use passive::{
-    Ability, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
-    FieldFilter, KnockOutCondition, Passive, PokemonAction, Position, Recipients, Stacking, Whose,
+    Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    DamageCondition, FieldFilter, KnockOutCondition, Passive, PokemonAction, Position, Recipients,
+    Stacking, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,
@@ -208,6 +209,16 @@ pub enum Provides {
     Type(EnergyType),
     /// すべてのタイプ。一部のタイプだけを働かせることはできない（上級ガイド p.43）。
     AllTypes,
+}
+
+impl Provides {
+    /// `energy_type` のエネルギーとして働くか。
+    pub(crate) fn includes(self, energy_type: EnergyType) -> bool {
+        match self {
+            Provides::Type(own) => own == energy_type,
+            Provides::AllTypes => true,
+        }
+    }
 }
 
 /// 進化段階。

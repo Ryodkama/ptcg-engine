@@ -94,6 +94,17 @@ pub(crate) enum Pile {
     Deck(DeckEnd),
 }
 
+impl Pile {
+    /// 領域と、置くときの端。山札のほかは端で変わらない。
+    pub(crate) fn place(self) -> (Zone, DeckEnd) {
+        match self {
+            Pile::Hand => (Zone::Hand, DeckEnd::Top),
+            Pile::Discard => (Zone::Discard, DeckEnd::Top),
+            Pile::Deck(end) => (Zone::Deck, end),
+        }
+    }
+}
+
 /// 場のポケモン 1 匹。いちばん上のカードと、そのポケモンに付いているカードをまとめて持つ。
 ///
 /// 場を離れるときは、付いているカードも一緒に動く。にげる・入れ替えではまとめて動き、
@@ -531,6 +542,16 @@ impl PlayerZones {
             .iter()
             .find(|p| p.energies.contains(&energy))
             .map(|p| (Zone::Bench, p.card))
+    }
+
+    /// どうぐ `tool` が付いている場のポケモンの領域。
+    pub(crate) fn holder_of_tool(&self, tool: CardIdx) -> Option<(Zone, CardIdx)> {
+        let active = self.active.iter().map(|pokemon| (Zone::Active, pokemon));
+        let bench = self.bench.iter().map(|pokemon| (Zone::Bench, pokemon));
+        active
+            .chain(bench)
+            .find(|(_, pokemon)| pokemon.tools.contains(&tool))
+            .map(|(zone, pokemon)| (zone, pokemon.card))
     }
 
     /// `zone` にもう 1 枚（場なら 1 匹）置けるか。

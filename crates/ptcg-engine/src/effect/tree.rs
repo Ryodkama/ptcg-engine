@@ -198,6 +198,16 @@ pub enum Effect {
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
+    /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
+    /// オモテを見ないで1枚選び」）。どのカードかは選ぶ側に分からないので、状態の乱数で選ぶ。
+    PickUnseen {
+        /// 手札の持ち主。
+        player: PlayerSpec,
+        /// 選ぶ枚数。手札が足りなければ、あるだけ選ぶ。
+        count: Expr,
+        /// 選んだカードを入れる変数。
+        store: Var,
+    },
     /// 対象のポケモンを、選ばずに `store` に入れる（「このポケモンと、ついているすべてのカードを」）。
     /// 場のポケモンを動かす命令に渡すのに使う。
     CollectPokemon {
@@ -311,6 +321,11 @@ pub enum Effect {
         /// 8 個のせる」）の数。`None` なら通常の数。ほかの特殊状態では使わない。
         counters: Option<u8>,
     },
+    /// `target` のポケモンそれぞれの特殊状態を、すべて回復する。
+    RecoverConditions {
+        /// 回復するポケモン。
+        target: Target,
+    },
     /// 手札の `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
     /// できるか、1 進化をとばして進化できるときだけ行う。手札から出して進化させたことになり
     /// （上級ガイド p.53）、「進化させたとき」の特性を使える。進化の時期の制限は、効果文に
@@ -384,6 +399,10 @@ pub enum PokemonFilter {
     /// 回復する効果では、ダメカンののっていないポケモンを選べない（上級ガイド p.27）。
     /// タグはいちばん上のカードで判定する。
     DamagedWithTag(PokemonTag),
+    /// このタグを持つポケモン（「相手の場の『ポケモンex』」）。いちばん上のカードで判定する。
+    WithTag(PokemonTag),
+    /// この進化段階のポケモン（「2進化ポケモン」）。いちばん上のカードで判定する。
+    OfStage(Stage),
     /// このタイプのポケモン（「水ポケモン」）。タイプを足す効果を反映したタイプで比べる。
     OfType(EnergyType),
     /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
@@ -405,6 +424,10 @@ pub enum CardSource {
     Looked(Var),
     /// `target` のポケモンに付いているエネルギー。
     Attached(Target),
+    /// `target` のポケモンに付いている「ポケモンのどうぐ」。
+    Tools(Target),
+    /// 場に出ているスタジアム。どちらのプレイヤーが出したものでもよい。
+    Stadium,
     /// 変数に入れたカードのうち、まだ場に出ていないもの。選んだカードを 1 枚ずつ
     /// 動かすときに使う（「好きなようにつける」）。
     Chosen(Var),
@@ -445,6 +468,8 @@ pub enum CardFilter {
     BasicEnergy,
     /// このタイプの基本エネルギー。
     BasicEnergyOf(EnergyType),
+    /// このタイプのエネルギー（「炎エネルギー」）。すべてのタイプとして働くものも含む（上級ガイド p.43）。
+    EnergyOf(EnergyType),
     /// この種類のトレーナーズ（「サポート」「グッズ」）。
     Trainer(TrainerKind),
     /// トレーナーズ（「トレーナーズを1枚選び」）。
@@ -534,6 +559,14 @@ pub enum Expr {
         /// 領域。
         zone: CardZone,
     },
+    /// 選ぶ元のカードのうち、`filter` のカードの枚数（「自分のトラッシュにある超ポケモンの枚数」
+    /// 「ついている『ポケモンのどうぐ』の数」）。
+    CardsMatching {
+        /// 数える元。
+        from: CardSource,
+        /// 数えるカード。
+        filter: CardFilter,
+    },
     /// 対象のポケモンの数。
     PokemonCount(Target),
     /// 選ぶ元の場のポケモンのうち、`filter` を満たすものの数。
@@ -554,6 +587,10 @@ pub enum Expr {
     /// 対象のポケモンに付いている、このタイプとして働くエネルギーの個数の合計（「悪エネルギーが
     /// ついているなら」）。すべてのタイプとして働くものも数える（上級ガイド p.43）。
     EnergiesOf(Target, EnergyType),
+    /// 対象のポケモンの、にげるためのエネルギーの数の合計。増減する効果を反映する。
+    RetreatCost(Target),
+    /// 条件を満たせば 1、満たさなければ 0（「〜なら、30ダメージ追加」の量に掛ける）。
+    Holds(Box<Cond>),
     /// 和。
     Add(Box<Expr>, Box<Expr>),
     /// 差。0 より小さくはならない。
@@ -601,6 +638,9 @@ pub enum Cond {
     MovedFromBench(Target),
     /// この番に、対象のどれかが HP を回復していた。10 以上の回復だけを数える（上級ガイド p.65）。
     Healed(Target),
+    /// 対象のどれかが、この特殊状態になっている（「相手のバトルポケモンがどくなら」）。`None` なら、
+    /// どの特殊状態でもよい（「特殊状態なら」）。
+    InCondition(Target, Option<SpecialCondition>),
     /// 対象のどれかがバトル場にいる（「このカードをつけているポケモンがバトル場にいるなら」）。
     IsActive(Target),
     /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
@@ -647,6 +687,7 @@ impl Effect {
             | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
             | Effect::OrderForCoins { .. }
+            | Effect::PickUnseen { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
@@ -662,6 +703,7 @@ impl Effect {
             | Effect::AttachEnergy { to: target, .. }
             | Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
+            | Effect::RecoverConditions { target }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } => Recipient::Pokemon(Target::Chosen(*pokemon)),
             Effect::Damage(spec) => Recipient::Pokemon(spec.target),
@@ -1258,6 +1300,7 @@ impl CardFilter {
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
+            | CardFilter::EnergyOf(_)
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
@@ -1280,6 +1323,7 @@ impl CardFilter {
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
+            | CardFilter::EnergyOf(_)
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked

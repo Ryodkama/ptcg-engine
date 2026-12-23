@@ -244,6 +244,19 @@ impl Walker<'_> {
                 }
                 discards
             }
+            // 選ぶだけでは何も変わらない。相手の手札の枚数は見えている。
+            Effect::PickUnseen {
+                player,
+                count,
+                store,
+            } => {
+                let player_id = self.scope.player(*player);
+                let hand = self.scope.state.zones(player_id).hand().len();
+                self.chosen.remove(store);
+                self.owners.insert(*store, player_id);
+                self.fill(*store, Some(hand), &Selection::Exactly(count.clone()));
+                false
+            }
             Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
             Effect::CollectPokemon { target, store } => {
                 // 選んだポケモンは、選ぶときの候補を引き継ぐ。
@@ -344,6 +357,9 @@ impl Walker<'_> {
                             .is_some_and(|values| values.immune_to(*condition))
                 })
             }
+            Effect::RecoverConditions { target } => {
+                self.any_target(*target, |pokemon| !pokemon.conditions().is_empty())
+            }
             Effect::Evolve { card, pokemon } => {
                 self.filled.contains(card) && self.filled.contains(pokemon)
             }
@@ -425,7 +441,11 @@ impl Walker<'_> {
                     CardZone::Discard => false,
                 }
             }
-            CardSource::Looked(_) | CardSource::Attached(_) | CardSource::Chosen(_) => false,
+            CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::Stadium
+            | CardSource::Chosen(_) => false,
         };
         // 見えないカードから選ぶなら、選ぶ前に見るので知識が変わる。
         if hidden_cards {
@@ -457,6 +477,8 @@ impl Walker<'_> {
             CardSource::Zone { .. }
             | CardSource::Looked(_)
             | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::Stadium
             | CardSource::Chosen(_) => self.available(from, filter),
         };
         self.fill(store, available, &Selection::AnyNumber);
@@ -474,7 +496,9 @@ impl Walker<'_> {
     /// `from` の `filter` のカードの数。分からなければ `None`。
     fn available(&self, from: CardSource, filter: &CardFilter) -> Option<usize> {
         match from {
-            CardSource::Attached(Target::Chosen(var)) | CardSource::Chosen(var)
+            CardSource::Attached(Target::Chosen(var))
+            | CardSource::Tools(Target::Chosen(var))
+            | CardSource::Chosen(var)
                 if self.filled.contains(&var) =>
             {
                 None
@@ -482,7 +506,11 @@ impl Walker<'_> {
             CardSource::Chosen(_) => Some(0),
             // 使っているトレーナーズは下で除くので、コストで変わるときだけ分からないとする。
             CardSource::Zone { player, zone } if self.paying && self.shifts(player, zone) => None,
-            CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Attached(_) => {
+            CardSource::Zone { .. }
+            | CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::Stadium => {
                 let cards = self.scope.source_cards(from, filter);
                 Some(
                     cards
@@ -585,13 +613,24 @@ fn expr_uses_vars(expr: &Expr) -> bool {
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
-        | Expr::EnergiesOf(target, _) => matches!(target, Target::Chosen(_)),
+        | Expr::EnergiesOf(target, _)
+        | Expr::RetreatCost(target) => matches!(target, Target::Chosen(_)),
+        Expr::CardsMatching { from, .. } => match from {
+            CardSource::Looked(_) | CardSource::Chosen(_) => true,
+            CardSource::Attached(target) | CardSource::Tools(target) => {
+                matches!(target, Target::Chosen(_))
+            }
+            CardSource::Zone { .. } | CardSource::Stadium => false,
+        },
+        Expr::Holds(cond) => cond_uses_vars(cond),
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => true,
             PokemonFilter::Any
             | PokemonFilter::Damaged
             | PokemonFilter::SameName(_)
             | PokemonFilter::DamagedWithTag(_)
+            | PokemonFilter::WithTag(_)
+            | PokemonFilter::OfStage(_)
             | PokemonFilter::OfType(_) => false,
         },
         Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
@@ -607,6 +646,15 @@ fn expr_uses_vars(expr: &Expr) -> bool {
 fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool {
     match expr {
         Expr::CardsIn { player, zone } => pred(*player, *zone),
+        Expr::CardsMatching { from, .. } => match from {
+            CardSource::Zone { player, zone } => pred(*player, *zone),
+            CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::Stadium
+            | CardSource::Chosen(_) => false,
+        },
+        Expr::Holds(cond) => cond_reads(cond, pred),
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             expr_reads(a, pred) || expr_reads(b, pred)
         }
@@ -621,7 +669,8 @@ fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Expr::PrizesRemaining(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)
-        | Expr::EnergiesOf(..) => false,
+        | Expr::EnergiesOf(..)
+        | Expr::RetreatCost(_) => false,
     }
 }
 
@@ -634,6 +683,7 @@ fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
+        | Cond::InCondition(..)
         | Cond::IsActive(_)
         | Cond::UsedAbilityNamed(..) => false,
     }
@@ -648,6 +698,7 @@ fn cond_uses_vars(cond: &Cond) -> bool {
         Cond::Evolved(target)
         | Cond::MovedFromBench(target)
         | Cond::Healed(target)
+        | Cond::InCondition(target, _)
         | Cond::IsActive(target) => {
             matches!(target, Target::Chosen(_))
         }

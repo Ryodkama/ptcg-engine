@@ -72,6 +72,10 @@ pub struct DamageSpec {
 pub enum WeaknessRule {
     /// バトルポケモンにだけ計算する。ベンチポケモンには計算しない（上級ガイド p.22）。
     ActiveOnly,
+    /// バトルポケモンに、抵抗力だけを計算する（「弱点を計算しない」）。
+    NoWeakness,
+    /// バトルポケモンに、弱点だけを計算する（「抵抗力を計算しない」）。
+    NoResistance,
     /// ベンチポケモンにも計算する（効果文の特別な指示）。
     Always,
     /// 計算しない（「弱点・抵抗力を計算しない」）。
@@ -230,15 +234,20 @@ pub(crate) fn attack_damage(
         .pokemon(target)
         .ok_or(ZoneError::NotInPlay(target))?;
     let calculates_weakness = match spec.weakness {
-        WeaknessRule::ActiveOnly => at.zone == Zone::Active,
+        WeaknessRule::ActiveOnly | WeaknessRule::NoWeakness | WeaknessRule::NoResistance => {
+            at.zone == Zone::Active
+        }
         WeaknessRule::Always => true,
         WeaknessRule::Never => false,
     };
     let weakness = calculates_weakness.then(|| {
         let defender = Defender {
-            weakness: defender_values.weakness(),
+            weakness: defender_values
+                .weakness()
+                .filter(|_| spec.weakness != WeaknessRule::NoWeakness),
             resistance: defender_values
                 .resistance()
+                .filter(|_| spec.weakness != WeaknessRule::NoResistance)
                 .map(|r| resistance_for(state, r)),
         };
         (attacker_values.types(), defender)
@@ -261,9 +270,14 @@ pub(crate) fn attack_damage(
     let (defender_effects, blocked) = if spec.ignores_effects {
         (0, false)
     } else {
+        let attacker_stage = state
+            .card(attacker)
+            .and_then(|card| state.catalog().stage(card.id()));
         (
             total(target, ModifierStep::Defender),
-            defender_values.blocks_attack_damage(user, at.player),
+            defender_values.blocks_attack_damage(user, at.player)
+                || defender_values
+                    .blocks_attack_damage_from(attacker_stage, attacker_values.types()),
         )
     };
     Ok(calculate(Steps {

@@ -188,6 +188,9 @@ pub enum ContinuousEffect {
     AttackNeedsHeads,
     /// 層 4：ワザのダメージを受けない（ダメージ計算の手順 6、上級ガイド p.6、34）。
     NoAttackDamage(DamageCondition),
+    /// 層 4：この種類のポケモンからワザのダメージを受けない（「たねポケモンからワザのダメージを
+    /// 受けない」）。判定の時期は [`ContinuousEffect::NoAttackDamage`] と同じ。
+    NoAttackDamageFrom(AttackerKind),
     /// 層 4：ワザの効果を受けない（ワザの手順の段階 3 と 5 の命令ごと、上級ガイド p.34〜35）。
     NoAttackEffects(DamageCondition),
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
@@ -323,6 +326,30 @@ pub enum PokemonAction {
     Attack,
     /// にげる。
     Retreat,
+}
+
+/// [`ContinuousEffect::NoAttackDamageFrom`] で、ダメージを受けない相手の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackerKind {
+    /// たねポケモン。
+    Basic,
+    /// たねポケモン（無色ポケモンをのぞく）。
+    BasicExceptColorless,
+    /// 進化ポケモン。
+    Evolved,
+}
+
+impl AttackerKind {
+    /// 進化段階が `stage`、タイプが `types` のポケモンを含むか。
+    pub(crate) fn matches(self, stage: Stage, types: &[EnergyType]) -> bool {
+        match self {
+            AttackerKind::Basic => stage == Stage::Basic,
+            AttackerKind::BasicExceptColorless => {
+                stage == Stage::Basic && !types.contains(&EnergyType::Colorless)
+            }
+            AttackerKind::Evolved => stage != Stage::Basic,
+        }
+    }
 }
 
 /// ダメージの修正と、ワザのダメージや効果を受けない効果が働く条件。

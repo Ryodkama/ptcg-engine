@@ -356,6 +356,7 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
                             V1,
                         )
                         .and_then(counters_on(Target::Chosen(V1), 1)),
+                        discard_from_opponent(),
                     ],
                 }),
         ),
@@ -384,6 +385,35 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
                 ]),
         ),
     ]
+}
+
+/// 相手の手札 1 枚（オモテを見ない）、相手のバトルポケモンのどうぐ、スタジアムをトラッシュし、
+/// このポケモンの特殊状態を回復する。
+fn discard_from_opponent() -> Effect {
+    let collect = |from| Effect::CollectCards {
+        from,
+        filter: CardFilter::Any,
+        store: V0,
+    };
+    let discard = || Effect::MoveCards {
+        cards: V0,
+        to: Destination::Discard,
+    };
+    Effect::seq([
+        Effect::PickUnseen {
+            player: PlayerSpec::Opponent,
+            count: Expr::Const(1),
+            store: V0,
+        },
+        discard(),
+        collect(CardSource::Tools(opponent_active())),
+        discard(),
+        collect(CardSource::Stadium),
+        discard(),
+        Effect::RecoverConditions {
+            target: Target::This,
+        },
+    ])
 }
 
 fn catalog() -> Arc<dyn CardCatalog> {
