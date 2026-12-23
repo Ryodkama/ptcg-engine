@@ -15,7 +15,7 @@ use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, compute_derived};
-use crate::effect::{Advance, Effect, EffectFrame, field_pokemon, may_change};
+use crate::effect::{Advance, Effect, EffectFrame, cabt_attack_may_change, field_pokemon};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -154,47 +154,42 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             derived.may_use_attack(index)
                 && derived.energy().pays(&cost)
                 && attack_def(state, card, index)
-                    .is_some_and(|def| rule_allows(state, player, card, &def))
+                    .is_some_and(|def| rule_allows(state, player, card, attack.damage, &def))
         })
         .map(|(attack, _)| Choice::Attack { attack })
         .collect()
 }
 
-/// 設定のルールで、宣言できる条件を満たしたワザ `def` を選ばせるか。
-fn rule_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackDef) -> bool {
+/// 設定のルールで、宣言できる条件を満たしたワザ `def`（ダメージの表記は `printed`）を選ばせるか。
+fn rule_allows(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    printed: Option<Damage>,
+    def: &AttackDef,
+) -> bool {
     match state.config().rules {
         RuleSet::Official => true,
-        RuleSet::CabtCompatible => cabt_allows(state, player, card, def),
+        RuleSet::CabtCompatible => cabt_allows(state, player, card, printed, def),
     }
 }
 
 /// C++ 版がワザを選ばせるか（docs/design.md 7 章「効果を最後まで解決できないワザ」）。
 ///
 /// C++ 版は、数字のダメージが書かれていないワザだけ、カードごとに手で書いた条件（山札がある、
-/// ベンチに空きがあるなど）を確かめる。効果の木にはその条件が無いので、ダメージを与えないワザの
-/// 効果が何も変えないと分かっているとき（[`may_change`]）に選ばせない、と近似する。特殊状態にする
-/// ワザは、すでに同じ特殊状態でも選ばせる。
-fn cabt_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackDef) -> bool {
-    if !def.damage.is_empty() {
-        return true;
-    }
-    let effects: Vec<Effect> = [&def.before_damage, &def.effects]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .collect();
-    let pokemon = state.pokemon_id(card);
-    effects.is_empty()
-        || effects.iter().any(gives_condition)
-        || may_change(state, &Effect::seq(effects), player, pokemon, None, None)
-}
-
-/// 順に行う命令の中に、特殊状態にするものがあるか。
-fn gives_condition(effect: &Effect) -> bool {
-    if let Effect::Seq(effects) = effect {
-        return effects.iter().any(gives_condition);
-    }
-    matches!(effect, Effect::ApplyCondition { .. })
+/// ベンチに空きがあるなど）を確かめる。効果の木にはその条件が無いので、[`cabt_attack_may_change`]
+/// で近似する。
+fn cabt_allows(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    printed: Option<Damage>,
+    def: &AttackDef,
+) -> bool {
+    let parts: Vec<Effect> = def.parts().iter().filter_map(|&p| def.effect(p)).collect();
+    printed.is_some()
+        || parts.is_empty()
+        || cabt_attack_may_change(state, &parts, player, state.pokemon_id(card))
 }
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。

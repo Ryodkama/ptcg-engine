@@ -34,21 +34,35 @@ pub(crate) fn may_change(
     cost: Option<&UseCost>,
 ) -> bool {
     let vars = Vars::default();
-    let mut walker = Walker {
-        scope: Scope {
-            state,
-            owner,
-            pokemon,
-            vars: &vars,
-            playing,
-        },
-        cost,
-        filled: BTreeSet::new(),
-        emptied: BTreeSet::new(),
-        chosen: BTreeMap::new(),
-        owners: BTreeMap::new(),
+    let scope = Scope {
+        state,
+        owner,
+        pokemon,
+        vars: &vars,
+        playing,
     };
-    walker.walk(effect)
+    Walker::new(scope, cost, Reading::Guide).walk(effect)
+}
+
+/// C++ 版が、ダメージの表記の無いワザ `parts`（行う順）を選ばせるかの近似（docs/design.md 7 章
+/// 「C++ 版との互換モード」）。[`may_change`] との違いは [`Reading::CabtAttack`]。
+pub(crate) fn cabt_attack_may_change(
+    state: &GameState,
+    parts: &[Effect],
+    owner: PlayerId,
+    pokemon: Option<PokemonId>,
+) -> bool {
+    let vars = Vars::default();
+    let scope = Scope {
+        state,
+        owner,
+        pokemon,
+        vars: &vars,
+        playing: None,
+    };
+    let mut walker = Walker::new(scope, None, Reading::CabtAttack);
+    !parts.iter().any(|part| walker.lacks_pokemon(part))
+        && parts.iter().any(|part| walker.walk(part))
 }
 
 /// 条件 `cond` を今の盤面で判定する。変数は空とする。
@@ -69,7 +83,19 @@ pub(crate) fn holds_now(
     .holds(cond)
 }
 
+/// 何を「変わる」とみなすか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// 上級ガイドの、トレーナーズと特性を使えるかの判定。
+    Guide,
+    /// C++ 版がダメージの表記の無いワザに書いている条件。選ぶ元（山札、手札、トラッシュ、ベンチなど）が
+    /// あることだけを確かめるので、このポケモンの回復、特殊状態にすること、コインの結果で決まる効果は、
+    /// 何も変わらなくても選ばせる。選ぶポケモンがいなければ、ほかの効果を行えても選ばせない。
+    CabtAttack,
+}
+
 struct Walker<'a> {
+    reading: Reading,
     /// 変数はいつも空。中身があるかもしれない変数は `filled` で持つ。
     scope: Scope<'a>,
     /// 効果の前に払うコスト。払ったあとの手札とトラッシュの枚数を求めるのに使う。
@@ -84,7 +110,37 @@ struct Walker<'a> {
     owners: BTreeMap<Var, PlayerId>,
 }
 
-impl Walker<'_> {
+impl<'a> Walker<'a> {
+    fn new(scope: Scope<'a>, cost: Option<&'a UseCost>, reading: Reading) -> Self {
+        Self {
+            reading,
+            scope,
+            cost,
+            filled: BTreeSet::new(),
+            emptied: BTreeSet::new(),
+            chosen: BTreeMap::new(),
+            owners: BTreeMap::new(),
+        }
+    }
+
+    /// 必ず行う命令の中に、選べるポケモンのいない [`Effect::ChoosePokemon`] があるか。
+    fn lacks_pokemon(&self, effect: &Effect) -> bool {
+        if let Effect::Seq(effects) = effect {
+            return effects.iter().any(|effect| self.lacks_pokemon(effect));
+        }
+        if let Effect::AndThen { first, .. } = effect {
+            return self.lacks_pokemon(first);
+        }
+        let Effect::ChoosePokemon { from, filter, .. } = effect else {
+            return false;
+        };
+        // 変数で決まる条件は、選ぶ前には判定できない。
+        !matches!(
+            filter,
+            PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_)
+        ) && self.scope.pokemon_group(*from, *filter).is_empty()
+    }
+
     /// `effect` を行うと変わるかもしれないなら `true`。
     fn walk(&mut self, effect: &Effect) -> bool {
         match effect {
@@ -96,7 +152,10 @@ impl Walker<'_> {
             } => match self.holds(cond) {
                 Some(true) => self.walk(then),
                 Some(false) => otherwise.as_ref().is_some_and(|effect| self.walk(effect)),
-                None => self.branches(&[Some(then), otherwise.as_deref()]),
+                None => match self.reading {
+                    Reading::Guide => self.branches(&[Some(then), otherwise.as_deref()]),
+                    Reading::CabtAttack => true,
+                },
             },
             Effect::ChooseOne { options, .. } => {
                 let paths: Vec<Option<&Effect>> = options.iter().map(Some).collect();
@@ -259,7 +318,10 @@ impl Walker<'_> {
                 self.fill(*store, Some(hand), &Selection::Exactly(count.clone()));
                 false
             }
-            Effect::ShuffleDeck { player } => self.deck(*player).len() >= 2,
+            Effect::ShuffleDeck { player } => match self.reading {
+                Reading::Guide => self.deck(*player).len() >= 2,
+                Reading::CabtAttack => false,
+            },
             Effect::CollectPokemon { target, store } => {
                 // 選んだポケモンは、選ぶときの候補を引き継ぐ。
                 let candidates: Vec<CardIdx> = match target {
@@ -327,6 +389,10 @@ impl Walker<'_> {
                 removes
             }
             // 回復は、ダメカンののっているポケモンがいるときだけ変わる（p.27）。
+            Effect::Heal {
+                target: Target::This,
+                ..
+            } if self.reading == Reading::CabtAttack => true,
             Effect::Heal { target, amount } => {
                 self.count(amount).is_none_or(|amount| amount >= 10)
                     && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0)
@@ -344,6 +410,7 @@ impl Walker<'_> {
             }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. } => *duration != Duration::WhileInPlay,
+            Effect::ApplyCondition { .. } if self.reading == Reading::CabtAttack => true,
             // 同じ数の、同じ特殊状態なら変わらない。ならない効果を受けていても使える（公式 Q&A の
             // デンジャラス光線：お祭り会場で特殊状態にならないポケモンにも使え、何も起きない）。
             Effect::ApplyCondition {
@@ -366,7 +433,10 @@ impl Walker<'_> {
                 self.filled.contains(card) && self.filled.contains(pokemon)
             }
             // ワザの効果でなければ、ダメージを与えず、失敗もしない。
-            Effect::Damage(_) | Effect::FailAttack => false,
+            Effect::Damage(spec) => {
+                self.reading == Reading::CabtAttack && self.any_target(spec.target, |_| true)
+            }
+            Effect::FailAttack => false,
             Effect::Custom(_) => true,
         }
     }
