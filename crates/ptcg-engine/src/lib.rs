@@ -29,7 +29,7 @@ mod turn;
 mod victory;
 mod zones;
 
-pub use applied::Duration;
+pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
@@ -55,7 +55,10 @@ pub use effect::{
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
-pub use observe::{CardView, HiddenZone, Observation, PlayerView, PokemonView};
+pub use observe::{
+    CardView, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView, PokemonEffect,
+    PokemonEffectView, PokemonView,
+};
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};
 pub use state::{GameState, InvariantViolation, ZoneError};
