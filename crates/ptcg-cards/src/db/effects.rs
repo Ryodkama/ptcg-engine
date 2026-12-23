@@ -655,6 +655,69 @@ mod tests {
         ));
     }
 
+    /// 特性とトレーナーズでも、手で書いた登録を優先し、同じ鍵が両方にあればエラーにする。
+    #[test]
+    fn generated_usage_registrations_follow_the_same_rules_as_attacks() {
+        const HP: Passive = Passive {
+            recipients: Recipients::This,
+            effect: ContinuousEffect::MaxHp(10),
+            stacking: ptcg_engine::Stacking::Stacks,
+            condition: ptcg_engine::PassiveCondition::Always,
+        };
+        const ABILITIES: &[Entry<Ability>] =
+            &[ability! { "最大HPは「＋{n}」される。" => |p| { p.n(0)?; passive(HP) } }];
+        const TRAINERS: &[Entry<TrainerText>] =
+            &[trainer! { "最大HPは「＋{n}」される。" => |p| { p.n(0)?; vec![HP] } }];
+        const SAME_ABILITY: &[Entry<Ability>] =
+            &[ability! { "最大HPは「＋50」される。" => Ability::default() }];
+        const SAME_TRAINER: &[Entry<TrainerText>] =
+            &[trainer! { "最大HPは「＋50」される。" => Vec::<Passive>::new() }];
+        let registrations = Registrations {
+            abilities: ABILITIES,
+            trainers: TRAINERS,
+            generated_abilities: SAME_ABILITY,
+            generated_trainers: SAME_TRAINER,
+            ..attacks_only(NO_ATTACKS)
+        };
+        let mut holder = basic(1, "ポケモン1", 100);
+        let text = "最大HPは「＋50」される。";
+        holder.abilities.push(ability_data(text));
+        let tool = crate::testing::trainer(2, TrainerKind::Tool, text);
+        let cards = vec![CardData::Pokemon(holder), tool];
+        let source = |db: &CardDb, id| db.effect_sources(CardId(id)).unwrap()[0].1.clone();
+        let db = load(cards.clone(), registrations).unwrap();
+        for id in [1, 2] {
+            assert!(matches!(source(&db, id), EffectSource::Template { .. }));
+        }
+        // 手で書いた登録が無ければ、自動で組み立てた登録を当てる
+        let only_generated = Registrations {
+            abilities: NO_ABILITIES,
+            trainers: NO_TRAINERS,
+            ..registrations
+        };
+        let db = load(cards, only_generated).unwrap();
+        for id in [1, 2] {
+            assert!(matches!(source(&db, id), EffectSource::Generated { .. }));
+        }
+        let duplicate = |kind| {
+            Err(RegistryError::GeneratedDuplicate {
+                kind,
+                key: "最大HPは「＋50」される。",
+            })
+        };
+        let with_ability = Registrations {
+            abilities: SAME_ABILITY,
+            ..registrations
+        };
+        let with_trainer = Registrations {
+            trainers: SAME_TRAINER,
+            ..registrations
+        };
+        let new = |r| Registry::new(r).map(|_| ());
+        assert_eq!(new(with_ability), duplicate(TextKind::Ability));
+        assert_eq!(new(with_trainer), duplicate(TextKind::Trainer));
+    }
+
     #[test]
     fn same_text_is_registered_once_per_kind() {
         const ATTACKS: &[Entry<AttackText>] = &[
