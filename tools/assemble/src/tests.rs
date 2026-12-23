@@ -3,10 +3,11 @@
 mod phrases;
 mod usage;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use ptcg_cards::parts::{Params, Template, generated_attacks, normalize};
+use ptcg_cards::TextKind;
+use ptcg_cards::parts::{Params, Template, generated_attacks, generated_wholes, normalize};
 use ptcg_engine::{
     AttackDef, AttackIndex, CardFilter, CardId, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
     CustomId, Damage, DamageCondition, DamageMark, DamageSpec, Destination, Duration, Effect,
@@ -1691,7 +1692,10 @@ fn committed_registrations_match_the_phrases() {
     let attacks = attack_names();
     let any_card = |_: &str| Some(FLAMIGO);
     let mut count = 0;
-    let mut used = BTreeSet::new();
+    let mut wholes: BTreeMap<&str, BTreeSet<&str>> = whole::ATTACKS
+        .iter()
+        .map(|whole| (whole.key, BTreeSet::new()))
+        .collect();
     for registered in generated_attacks() {
         count += 1;
         let key = registered.key();
@@ -1715,17 +1719,29 @@ fn committed_registrations_match_the_phrases() {
             expected.parts(),
             "{key}: 型と生成した登録が違う。generate で生成し直す"
         );
-        used.extend(expected.steps.iter().flat_map(|s| &s.phrase).map(|p| p.key));
+        for phrase in expected.steps.iter().filter_map(|s| s.phrase.as_ref()) {
+            if phrase.scope == Scope::Whole {
+                wholes.entry(phrase.key).or_default().insert(key);
+            }
+        }
     }
     assert!(count > 0);
-    // 全体の型は、登録にならなければ、ptcg-cards でテストの有無を確かめられない
-    for whole in whole::ATTACKS {
+    // 登録の無い全体の型は、ptcg-cards でテストの有無を確かめられない
+    for (whole, keys) in &wholes {
         assert!(
-            used.contains(whole.key),
-            "登録の無い全体の型。文が基本データに無いか、generate で生成し直していない：{}",
-            whole.key
+            !keys.is_empty(),
+            "登録の無い全体の型。文が基本データに無いか、generate で生成し直していない：{whole}"
         );
     }
+    let listed: BTreeMap<&str, BTreeSet<&str>> = generated_wholes()
+        .iter()
+        .filter(|(kind, _, _)| *kind == TextKind::Attack)
+        .map(|(_, whole, keys)| (*whole, keys.iter().copied().collect()))
+        .collect();
+    assert_eq!(
+        listed, wholes,
+        "generated/wholes.rs が今の全体の型と違う。generate で生成し直す"
+    );
 }
 
 /// すべての句の型の部品を、コードにできること。

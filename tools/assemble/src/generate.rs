@@ -405,7 +405,7 @@ fn wholes_file(by_module: &BTreeMap<Module, Vec<(String, Entry)>>) -> String {
         "//! 効果文の全体の型と、その型で組み立てた登録の鍵。型ごとにテストがあることを確かめるのに使う。\n//!\n\
          //! @generated `tools/assemble` の `generate` が書く。手で直さない。\n\n\
          use crate::registry::TextKind;\n\n\
-         pub(crate) const WHOLES: &[(TextKind, &str, &[&str])] = &[\n",
+         pub(super) const WHOLES: &[(TextKind, &str, &[&str])] = &[\n",
     );
     for ((kind, whole), keys) in &wholes {
         let keys: Vec<String> = keys.iter().map(|key| literal(key)).collect();

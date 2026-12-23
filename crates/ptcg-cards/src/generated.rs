@@ -16,14 +16,11 @@ mod status;
 mod trainers;
 #[cfg(test)]
 mod usage_tests;
-#[cfg(test)]
 mod wholes;
-#[cfg(test)]
-pub(crate) use wholes::WHOLES;
 
 use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
 
-use crate::registry::{AttackText, Entry, ParamError, Params, TrainerText};
+use crate::registry::{AttackText, Entry, ParamError, Params, TextKind, TrainerText};
 
 /// 自動で組み立てたワザの登録の一覧。ファイルごと。
 ///
@@ -99,6 +96,13 @@ pub fn generated_abilities() -> impl Iterator<Item = Generated<Ability>> {
 /// 自動で組み立てたトレーナーズの登録のすべて。
 pub fn generated_trainers() -> impl Iterator<Item = Generated<TrainerText>> {
     TRAINERS.iter().map(Generated)
+}
+
+/// 効果文の全体の型と、その型で組み立てた登録の鍵の一覧。型ごとに対戦のテストがあるかをこのクレートの
+/// テストが、一覧が今の型と同じかを `tools/assemble` のテストが確かめる。
+#[must_use]
+pub fn generated_wholes() -> &'static [(TextKind, &'static str, &'static [&'static str])] {
+    wholes::WHOLES
 }
 
 const fn n(value: u16) -> Expr {

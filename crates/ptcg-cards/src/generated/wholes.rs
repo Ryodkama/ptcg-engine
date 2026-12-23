@@ -4,7 +4,7 @@
 
 use crate::registry::TextKind;
 
-pub(crate) const WHOLES: &[(TextKind, &str, &[&str])] = &[(
+pub(super) const WHOLES: &[(TextKind, &str, &[&str])] = &[(
     TextKind::Attack,
     "自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せ、\
               その枚数×{n}ダメージ。その後、見せたエネルギーを山札にもどして切る。",

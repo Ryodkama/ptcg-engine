@@ -20,7 +20,7 @@ use crate::data::{
     Regulation, Trainer,
 };
 use crate::db::{CardDb, EffectSlot};
-use crate::generated::WHOLES;
+use crate::generated::generated_wholes;
 use crate::registry::{Registry, TextKind, normalize};
 
 /// `#[effect_test]` の効果文が、登録の鍵そのものか、1 つ以上の登録にあいまいでなく当てはまること。
@@ -217,7 +217,7 @@ fn untested_wholes<'a>(
 #[test]
 fn every_whole_text_type_has_an_effect_test() {
     let tested = all_tested_keys(&Registry::builtin().unwrap());
-    let untested = untested_wholes(WHOLES, &tested);
+    let untested = untested_wholes(generated_wholes(), &tested);
     assert!(
         untested.is_empty(),
         "#[effect_test] の無い、効果文の全体の型がある: {untested:?}"
