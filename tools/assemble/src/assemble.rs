@@ -6,6 +6,7 @@ use std::fmt;
 
 use ptcg_cards::parts::{
     AttackText, TextPart, also_damage_by, before_damage, bonus_damage, effects, normalize,
+    unprinted,
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
@@ -26,6 +27,10 @@ use crate::usage::{UsageTables, may_wrongly_choose_none};
 const SHUFFLE: &str = "そして山札を切る。";
 /// 「〜し、」の句の終わり。
 const LEAD_END: &str = "トラッシュし、";
+/// ダメージを受けたポケモンを指す句の言い回し。
+const RECEIVER: &str = "このワザを受けた";
+/// ワザ自身のダメージで変わる条件の言い回し。
+const COUNTERS: &str = "ダメカン";
 
 /// 句の型とつなぎの規則で、ワザの効果文を組み立てる。表は作るときに 1 回だけ展開する。
 #[derive(Debug)]
@@ -160,8 +165,6 @@ pub struct Assembly {
     /// 単位ごとの読み方。
     pub steps: Vec<Step>,
     parts: AttackText,
-    times_unit: Option<u16>,
-    without_printed: bool,
 }
 
 impl Assembly {
@@ -175,20 +178,8 @@ impl Assembly {
     ///
     /// # Errors
     ///
-    /// 表記の記号と効果文の部品が合わないか、「×{n}ダメージ」の数が表記の数と違うか、表記の
-    /// 無いワザだけの句が表記のあるワザにあるとき。
+    /// [`AttackText::into_def`] と同じとき。
     pub fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, Rejection> {
-        if self.without_printed && printed.is_some() {
-            return Err(Rejection::PrintedDamage);
-        }
-        if let Some(unit) = self.times_unit
-            && printed.map(|d| d.base) != Some(unit)
-        {
-            return Err(Rejection::TimesUnit {
-                printed: printed.map(|d| d.base),
-                text: unit,
-            });
-        }
         self.parts.into_def(printed).map_err(Rejection::Damage)
     }
 }
@@ -223,16 +214,6 @@ pub enum Rejection {
     },
     /// ダメージの表記の記号と、効果文の部品が合わない。
     Damage(AttackTextError),
-    /// ダメージの表記の無いワザだけの句（「相手のポケモン1匹に、{n}ダメージ」）が、表記のある
-    /// ワザにある。
-    PrintedDamage,
-    /// 「×{n}ダメージ」の数が、ダメージの表記の数と違う。
-    TimesUnit {
-        /// 表記の数。
-        printed: Option<u16>,
-        /// 効果文の数。
-        text: u16,
-    },
 }
 
 impl fmt::Display for Rejection {
@@ -250,10 +231,6 @@ impl fmt::Display for Rejection {
             Rejection::Unsupported { text, reason } => write!(f, "{reason}：{text}"),
             Rejection::Rule { text, reason } => write!(f, "{reason}：{text}"),
             Rejection::Damage(error) => write!(f, "{error}"),
-            Rejection::PrintedDamage => f.write_str("表記の無いワザだけの句に、表記がある"),
-            Rejection::TimesUnit { printed, text } => {
-                write!(f, "×の数 {text} が表記 {printed:?} と違う")
-            }
         }
     }
 }
@@ -433,6 +410,16 @@ impl Words<'_> {
         } else {
             piece
         };
+        if matched.phrase.key.contains(RECEIVER) {
+            // 「このワザを受けたポケモン」の句は、今の相手のバトルポケモンを対象にする
+            if state.effects.iter().any(may_move_opponents_active) {
+                return Err(rule(
+                    sentence,
+                    "ワザを受けたポケモンが、もうバトル場にいない",
+                ));
+            }
+            state.receiver = Some(sentence.to_owned());
+        }
         let mut rules = Vec::new();
         state.apply(sentence, &prefixes, piece, &mut rules)?;
         state.follow = follow;
@@ -644,8 +631,8 @@ pub(crate) struct State {
     /// 最後の効果が「のぞむなら、」で、「その場合、」をつなげられるか。
     wished: bool,
     coin: Option<Coin>,
-    times_unit: Option<u16>,
-    without_printed: bool,
+    /// 「このワザを受けたポケモン」の句がある文。
+    receiver: Option<String>,
     vars: Vars,
     follow: Follow,
     pub(crate) steps: Vec<Step>,
@@ -660,8 +647,7 @@ impl Default for State {
             then_ok: false,
             wished: false,
             coin: None,
-            times_unit: None,
-            without_printed: false,
+            receiver: None,
             vars: Vars::default(),
             follow: Follow::Nothing,
             steps: Vec::new(),
@@ -753,7 +739,7 @@ impl State {
         }
         let piece = match piece {
             Piece::EffectWithDamage(e) => {
-                self.without_printed = true;
+                self.parts = std::mem::take(&mut self.parts).and(unprinted());
                 Piece::Effect(e)
             }
             Piece::Hit(hit) if if_done => Piece::Effect(self.hit_as_effect(hit)),
@@ -786,8 +772,15 @@ impl State {
                     let p = piece.take().ok_or_else(|| rule(text, "条件が 2 つある"))?;
                     placed = Some(self.all_coins(text, *count, *face, p)?);
                 }
-                Prefix::If(cond, _) => {
+                Prefix::If(cond, phrase) => {
                     let p = piece.take().ok_or_else(|| rule(text, "条件が 2 つある"))?;
+                    // 段階 5 の効果の条件に、ワザのダメージを含めるかは、ガイドにも公式 Q&A にも無い。
+                    // 「このポケモンにも」などの量は、相手のバトルポケモンへのダメージのあとに求める。
+                    let after_damage =
+                        matches!(p, Piece::Effect(_) | Piece::Hit(Hit { choose: None, .. }));
+                    if self.attack && phrase.key.contains(COUNTERS) && after_damage {
+                        return Err(rule(text, "ダメカンの条件をいつ判定するかが決まらない"));
+                    }
                     let amount = indicator(cond);
                     placed = Some(self.conditioned(text, cond.clone(), amount, p)?);
                 }
@@ -910,7 +903,7 @@ impl State {
                 if then || !self.effects.is_empty() {
                     return Err(rule(text, "効果のあとにダメージが書かれている"));
                 }
-                self.without_printed |= without_printed;
+                self.mark_unprinted(without_printed);
                 let parts = std::mem::take(&mut self.parts);
                 let parts = match choose {
                     Some(choose) => parts.and(before_damage(choose)),
@@ -921,18 +914,12 @@ impl State {
             Piece::Damage {
                 first,
                 parts,
-                times_unit,
                 may_choose_none: _,
             } => {
                 // 効果のあとに書かれたダメージは、効果文の順に行う形（AttackOrder::Explicit）で、
                 // まだ組み立てない。
                 if then || !self.effects.is_empty() {
                     return Err(rule(text, "効果のあとにダメージが書かれている"));
-                }
-                if let Some(unit) = times_unit
-                    && self.times_unit.replace(unit).is_some()
-                {
-                    return Err(rule(text, "「×{n}ダメージ」が 2 つある"));
                 }
                 if let Some(e) = first {
                     self.parts = std::mem::take(&mut self.parts).and(before_damage(e));
@@ -1057,11 +1044,31 @@ impl State {
     /// ダメージを与える句を、段階 5 の効果にする。「〜し、」「その場合、」のあとのダメージは、前の
     /// 効果のあとに与える（docs/design-effects.md 2.2、2.4）。
     fn hit_as_effect(&mut self, hit: Hit) -> Effect {
-        self.without_printed |= hit.without_printed;
+        self.mark_unprinted(hit.without_printed);
         let damage = Effect::Damage(DamageSpec::new(hit.target, hit.amount));
         match hit.choose {
             Some(choose) => Effect::seq([choose, damage]),
             None => damage,
+        }
+    }
+
+    /// このポケモンと相手のバトルポケモンのほかに、ワザのダメージを受けるポケモンがいるか。
+    fn hits_others(&self) -> bool {
+        self.parts.parts().iter().any(|part| {
+            matches!(part, TextPart::Unprinted)
+                || matches!(part, TextPart::AlsoDamage(spec) if spec.target != Target::This)
+        }) || self.effects.iter().any(|effect| {
+            any_instruction(
+                effect,
+                &|e| matches!(e, Effect::Damage(spec) if spec.target != Target::This),
+            )
+        })
+    }
+
+    /// `text_only` なら、ダメージの表記の無いワザだけの文とする。
+    fn mark_unprinted(&mut self, text_only: bool) {
+        if text_only {
+            self.parts = std::mem::take(&mut self.parts).and(unprinted());
         }
     }
 
@@ -1088,7 +1095,7 @@ impl State {
                 amount: damage,
                 without_printed,
             }) => {
-                self.without_printed |= without_printed;
+                self.mark_unprinted(without_printed);
                 Ok(Conditioned::Parts(match (choose, target) {
                     // 選ばなければ、与える先が無い
                     (Some(choose), Target::Chosen(_)) => before_damage(Effect::when(cond, choose))
@@ -1168,6 +1175,12 @@ impl State {
             }
             Follow::Note(_) | Follow::Nothing => {}
         }
+        if let Some(sentence) = self.receiver.as_deref().filter(|_| self.hits_others()) {
+            return Err(rule(
+                sentence,
+                "ワザを受けたポケモンが、相手のバトルポケモンとは限らない",
+            ));
+        }
         let mut effects_seq = self.effects;
         let stage5 = match effects_seq.len() {
             0 => None,
@@ -1181,9 +1194,78 @@ impl State {
         Ok(Assembly {
             steps: self.steps,
             parts,
-            times_unit: self.times_unit,
-            without_printed: self.without_printed,
         })
+    }
+}
+
+/// 相手のバトルポケモンを、ほかのポケモンに替えるかもしれない効果か。
+fn may_move_opponents_active(effect: &Effect) -> bool {
+    any_instruction(effect, &|e| {
+        matches!(
+            e,
+            Effect::Switch {
+                player: PlayerSpec::Opponent,
+                ..
+            } | Effect::Custom(_)
+        ) || matches!(e, Effect::CollectPokemon { target, .. } if *target != Target::This)
+    })
+}
+
+/// 効果の木の中の命令のどれかが `pred` を満たすか。
+fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
+    let any = |effects: &[Effect]| effects.iter().any(|e| any_instruction(e, pred));
+    match effect {
+        Effect::Seq(effects)
+        | Effect::ChooseOne {
+            options: effects, ..
+        } => any(effects),
+        Effect::If {
+            then, otherwise, ..
+        } => {
+            any_instruction(then, pred)
+                || otherwise
+                    .as_deref()
+                    .is_some_and(|effect| any_instruction(effect, pred))
+        }
+        Effect::AndThen { first, then } => {
+            any_instruction(first, pred) || any_instruction(then, pred)
+        }
+        Effect::Optional { effect: body, .. } | Effect::Repeat { body, .. } => {
+            any_instruction(body, pred)
+        }
+        Effect::Switch { .. }
+        | Effect::CollectPokemon { .. }
+        | Effect::Custom(_)
+        | Effect::FlipCoins { .. }
+        | Effect::FlipCoinForEach { .. }
+        | Effect::LookAtDeckTop { .. }
+        | Effect::LookAtDeckBottom { .. }
+        | Effect::ChooseCards { .. }
+        | Effect::CollectCards { .. }
+        | Effect::OrderForCoins { .. }
+        | Effect::ChoosePokemon { .. }
+        | Effect::MoveCards { .. }
+        | Effect::MoveCardsRevealed { .. }
+        | Effect::Reveal { .. }
+        | Effect::Draw { .. }
+        | Effect::DiscardDeckTop { .. }
+        | Effect::ShuffleDeck { .. }
+        | Effect::ShuffleHandIntoDeck { .. }
+        | Effect::ShuffleToDeckBottom { .. }
+        | Effect::Clear(_)
+        | Effect::PickUnseen { .. }
+        | Effect::PlaceDamageCounters { .. }
+        | Effect::RemoveDamageCounters { .. }
+        | Effect::Heal { .. }
+        | Effect::Damage(_)
+        | Effect::FailAttack
+        | Effect::AttachEnergy { .. }
+        | Effect::Listen { .. }
+        | Effect::ApplyContinuous { .. }
+        | Effect::ApplyContinuousToPlayer { .. }
+        | Effect::ApplyCondition { .. }
+        | Effect::RecoverConditions { .. }
+        | Effect::Evolve { .. } => pred(effect),
     }
 }
 

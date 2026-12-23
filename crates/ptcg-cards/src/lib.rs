@@ -34,7 +34,7 @@ pub mod parts {
         AttackText, Params, Template, TextPart, TrainerText, activated_when, also_damage,
         also_damage_by, before_damage, bonus_damage, damage_weakness, declared, effects,
         ignoring_effects, minus_damage, normalize, passives, stadium_use, times_damage, triggered,
-        without_weakness,
+        unprinted, without_weakness,
     };
 }
 

@@ -8,7 +8,7 @@ use ptcg_engine::{
 };
 
 use super::{n, optional};
-use crate::registry::{AttackText, Entry, before_damage, effects};
+use crate::registry::{AttackText, Entry, before_damage, effects, unprinted};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 このポケモンをベンチポケモンと入れ替える。
@@ -179,9 +179,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
               その後、新しく出てきたポケモンに20ダメージ。",
         build: |_| {
-            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
-                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(20))),
-            )))
+            Ok(
+                unprinted().and(effects(Effect::gust_opponent(Var(0)).and_then(
+                    Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(20))),
+                ))),
+            )
         },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
@@ -190,9 +192,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
               その後、新しく出てきたポケモンに30ダメージ。",
         build: |_| {
-            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
-                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(30))),
-            )))
+            Ok(
+                unprinted().and(effects(Effect::gust_opponent(Var(0)).and_then(
+                    Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(30))),
+                ))),
+            )
         },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
@@ -201,9 +205,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
               その後、新しく出てきたポケモンに40ダメージ。",
         build: |_| {
-            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
-                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(40))),
-            )))
+            Ok(
+                unprinted().and(effects(Effect::gust_opponent(Var(0)).and_then(
+                    Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(40))),
+                ))),
+            )
         },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
@@ -212,9 +218,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
               その後、新しく出てきたポケモンに70ダメージ。",
         build: |_| {
-            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
-                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(70))),
-            )))
+            Ok(
+                unprinted().and(effects(Effect::gust_opponent(Var(0)).and_then(
+                    Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(70))),
+                ))),
+            )
         },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）

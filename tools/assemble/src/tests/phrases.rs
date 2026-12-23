@@ -490,7 +490,10 @@ fn damage_amounts_can_be_counted_for_chosen_pokemon() {
             "{text}"
         );
         // 表記のあるワザの句ではない
-        assert_eq!(rejected_with(text, PLAIN), Rejection::PrintedDamage);
+        assert_eq!(
+            rejected_with(text, PLAIN),
+            Rejection::Damage(AttackTextError::Printed)
+        );
     }
     // 2 匹以上に「そのポケモン」は使えない
     assert!(is_unsupported(&rejected(
@@ -776,7 +779,7 @@ fn new_active_pokemon_is_hit_only_after_the_switch() {
     // 表記のダメージのあとに、もう 1 度与えるワザではない
     assert_eq!(
         rejected_with(&format!("{gust}{damage}"), PLAIN),
-        Rejection::PrintedDamage
+        Rejection::Damage(AttackTextError::Printed)
     );
     // 「新しく出てきたポケモン」は、相手のポケモンを入れ替えた文のあとだけ
     assert!(is_rule(&rejected(&format!(
@@ -1406,7 +1409,10 @@ fn damage_to_a_pokemon_can_have_a_condition() {
             ..AttackDef::default()
         }
     );
-    assert_eq!(rejected_with(chosen, PLAIN), Rejection::PrintedDamage);
+    assert_eq!(
+        rejected_with(chosen, PLAIN),
+        Rejection::Damage(AttackTextError::Printed)
+    );
 }
 
 /// 「〜トラッシュし、」のあとの句は、トラッシュできなくても行う（上級ガイド p.17、37）。ダメージも
@@ -1474,7 +1480,7 @@ fn a_lead_runs_before_the_rest_of_the_sentence() {
             "このポケモンについているエネルギーを2個トラッシュし、相手のポケモン1匹に、120ダメージ。",
             PLAIN
         ),
-        Rejection::PrintedDamage
+        Rejection::Damage(AttackTextError::Printed)
     );
     // 表記のダメージの量は、段階 5 のトラッシュでは決められない
     assert!(is_rule(&rejected_with(
@@ -1510,4 +1516,60 @@ fn if_done_follows_only_a_wish() {
     ] {
         assert!(is_rule(&rejected_with(&text, PLAIN)), "{text}");
     }
+}
+
+/// 「このワザを受けたポケモン」は、ダメージを受けるのが相手のバトルポケモンだけで、今もバトル場に
+/// いるときだけ読める。
+#[test]
+fn the_receiver_must_be_the_active_that_took_the_damage() {
+    let cannot_retreat = "次の相手の番、このワザを受けたポケモンは、にげられない。";
+    for before in [
+        "相手のポケモン1匹に、30ダメージ。",
+        "相手のポケモン2匹に、それぞれ30ダメージ。",
+        "相手のベンチポケモン1匹にも、30ダメージ。",
+        "相手のバトルポケモンをベンチポケモンと入れ替える。［バトル場に出すポケモンは相手が選ぶ。］",
+        "のぞむなら、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。",
+        "このポケモンについているエネルギーを2個トラッシュし、相手のポケモン1匹に、30ダメージ。",
+        "このポケモンについているエネルギーを2個トラッシュし、相手のベンチポケモン1匹にも、30ダメージ。",
+    ] {
+        for text in [
+            format!("{before}{cannot_retreat}"),
+            // 前に書かれていても同じ。入れ替えるのがあとなら、ワザを受けたポケモンにかかる。
+            format!("{cannot_retreat}{before}"),
+        ] {
+            if text.starts_with(cannot_retreat) && before.contains("入れ替える") {
+                continue;
+            }
+            let rejection = rejected_with(&text, None);
+            assert!(
+                matches!(rejection, Rejection::Rule { .. }),
+                "{text}：{rejection}"
+            );
+        }
+    }
+    // 自分のポケモンだけが動くか、ダメージを受けるなら、対象は変わらない。
+    for before in [
+        "相手のバトルポケモンをどくにする。",
+        "このポケモンにも10ダメージ。",
+        "このポケモンをベンチポケモンと入れ替える。",
+    ] {
+        def(&format!("{before}{cannot_retreat}"), PLAIN);
+    }
+}
+
+/// 効果の条件に、ワザ自身のダメージを含めるかは決まっていない。ダメージを変える条件は、ダメージの前に
+/// 判定する（公式 Q&A のヤミラミV「マッドネイル」、スリーパー「ヨガのポーズ」）。
+#[test]
+fn conditions_on_damage_counters_only_change_the_damage() {
+    let condition = "相手のバトルポケモンにダメカンがのっているなら、";
+    for rest in [
+        "相手のバトルポケモンをマヒにする。",
+        "このポケモンにも30ダメージ。",
+        "相手のベンチポケモン全員にも、それぞれ30ダメージ。",
+    ] {
+        let rejection = rejected_with(&format!("{condition}{rest}"), PLAIN);
+        assert!(matches!(rejection, Rejection::Rule { .. }), "{rejection}");
+    }
+    def(&format!("{condition}30ダメージ追加。"), plus(10));
+    def(&format!("{condition}このワザは失敗。"), PLAIN);
 }

@@ -17,6 +17,7 @@ use ptcg_engine::{
 use crate::code::Writer;
 use crate::phrase::{CONDITIONS, LEADS, PHRASES, indicator};
 use crate::{Assembler, Assembly, CardContext, Rejection, Rule, Step};
+use ptcg_cards::AttackTextError;
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPP: PlayerSpec = PlayerSpec::Opponent;
@@ -556,7 +557,10 @@ fn damage_to_chosen_opponents_pokemon_needs_no_printed_damage() {
             }
         );
         // 表記のダメージと二重にしない
-        assert_eq!(rejected_with(text, plain(30)), Rejection::PrintedDamage);
+        assert_eq!(
+            rejected_with(text, plain(30)),
+            Rejection::Damage(AttackTextError::Printed)
+        );
     }
 }
 
@@ -611,10 +615,10 @@ fn coin_damage() {
     // ×の数は表記の数と同じ
     assert_eq!(
         rejected_with("コインを3回投げ、オモテの数×20ダメージ。", times(30)),
-        Rejection::TimesUnit {
-            printed: Some(30),
+        Rejection::Damage(AttackTextError::TimesUnit {
+            printed: 30,
             text: 20
-        }
+        })
     );
     let bonus = Expr::Add(b(c(10)), b(Expr::Mul(b(Expr::Heads(Var(0))), b(c(20)))));
     assert_eq!(
@@ -1319,8 +1323,12 @@ fn conditions_become_bonus_amounts() {
             [opp_active(Expr::Add(b(c(10)), b(amount)))],
             "{text}"
         );
-        // 効果にもつけられる
+        // 効果にもつけられる。ワザ自身のダメージで変わるダメカンの条件は、判定の時点が決まらない。
         let text = format!("{condition}なら、自分の山札を1枚引く。");
+        if condition.contains("ダメカン") {
+            assert!(matches!(rejected(&text), Rejection::Rule { .. }), "{text}");
+            continue;
+        }
         assert_eq!(
             def(&text, None),
             only_effects(Effect::when(
