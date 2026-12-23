@@ -6,6 +6,8 @@
 
 use serde::Serialize;
 
+use crate::applied::{AppliedKind, EffectPeriod, Origin};
+use crate::catalog::{ContinuousEffect, Passive, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -74,6 +76,7 @@ pub struct PlayerView {
     stadium: Option<CardView>,
     playing: Vec<CardView>,
     setup: SetupReport,
+    effects: Vec<PlayerEffectView>,
 }
 
 impl PlayerView {
@@ -136,6 +139,12 @@ impl PlayerView {
     pub fn setup(&self) -> SetupReport {
         self.setup
     }
+
+    /// このプレイヤーが受けている、期間つきの効果。受けた順。公開の情報。
+    #[must_use]
+    pub fn effects(&self) -> &[PlayerEffectView] {
+        &self.effects
+    }
 }
 
 /// 場のポケモンの見え方。
@@ -148,6 +157,7 @@ pub struct PokemonView {
     damage_counters: DamageCounters,
     entered_turn: Option<u32>,
     conditions: SpecialConditions,
+    effects: Vec<PokemonEffectView>,
 }
 
 impl PokemonView {
@@ -192,6 +202,99 @@ impl PokemonView {
     #[must_use]
     pub fn conditions(&self) -> SpecialConditions {
         self.conditions
+    }
+
+    /// 受けている効果。まだ働く番が来ていないものも含み、受けた順。両者に公開する。
+    /// 特性、どうぐ、スタジアムが場にあるかぎり働く効果は、カードから分かるので含まない。
+    #[must_use]
+    pub fn effects(&self) -> &[PokemonEffectView] {
+        &self.effects
+    }
+}
+
+/// 場のポケモンが受けている効果 1 つの見え方。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PokemonEffectView {
+    effect: PokemonEffect,
+    period: EffectPeriod,
+    source: Option<EffectSource>,
+    user: Option<PlayerId>,
+}
+
+/// 受けている効果を出したカード。種類で、防ぐ効果（「ワザの効果を受けない」）が働くかが変わる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum EffectSource {
+    /// ワザ。使ったポケモンのカード。
+    Attack(CardId),
+    /// 特性。持つポケモンのカード。
+    Ability(CardId),
+    /// トレーナーズ。
+    Trainer(CardId),
+    /// ポケモンのどうぐ。
+    Tool(CardId),
+}
+
+/// 場のポケモンが受けている効果の中身。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum PokemonEffect {
+    /// 期間のあいだ働く継続効果（「にげられない」「ワザのダメージは「-20」される」）。
+    Continuous(ContinuousEffect),
+    /// 期間のあいだに出来事が起きると働く効果。
+    Listener(Trigger),
+}
+
+impl PokemonEffectView {
+    /// 効果の中身。
+    #[must_use]
+    pub fn effect(&self) -> &PokemonEffect {
+        &self.effect
+    }
+
+    /// 働く期間。
+    #[must_use]
+    pub fn period(&self) -> EffectPeriod {
+        self.period
+    }
+
+    /// 効果を出したカード。使ったときに両者が見ている。今どこにあるかは見えないことがあるので、
+    /// 添字は出さない。対戦の中では `None` にならない。
+    #[must_use]
+    pub fn source(&self) -> Option<EffectSource> {
+        self.source
+    }
+
+    /// 効果を使ったプレイヤー。リスナーの「自分」。対戦の中では `None` にならない。
+    #[must_use]
+    pub fn user(&self) -> Option<PlayerId> {
+        self.user
+    }
+}
+
+/// プレイヤーが受けている効果 1 つの見え方（「次の相手の番、相手は手札からグッズを出して使えない」）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlayerEffectView {
+    effect: Passive,
+    period: EffectPeriod,
+    source: Option<EffectSource>,
+}
+
+impl PlayerEffectView {
+    /// 受けるものと効果。「自分」は、効果を受けているプレイヤー。
+    #[must_use]
+    pub fn effect(&self) -> &Passive {
+        &self.effect
+    }
+
+    /// 働く期間。
+    #[must_use]
+    pub fn period(&self) -> EffectPeriod {
+        self.period
+    }
+
+    /// 効果を出したカード。[`PokemonEffectView::source`] と同じく、添字は出さない。
+    #[must_use]
+    pub fn source(&self) -> Option<EffectSource> {
+        self.source
     }
 }
 
@@ -279,6 +382,7 @@ impl GameState {
             damage_counters: pokemon.damage_counters(),
             entered_turn: pokemon.entered_turn(),
             conditions: *pokemon.conditions(),
+            effects: self.pokemon_effect_views(pokemon),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
@@ -300,7 +404,44 @@ impl GameState {
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
             setup: self.setup_report(owner),
+            effects: self
+                .recorded_player_effects(owner)
+                .map(|(effect, period, source)| PlayerEffectView {
+                    effect: effect.clone(),
+                    period,
+                    source: self.effect_source(source),
+                })
+                .collect(),
         }
+    }
+
+    fn effect_source(&self, origin: Origin) -> Option<EffectSource> {
+        let card = self.card(origin.card())?.id();
+        Some(match origin {
+            Origin::Attack(_) => EffectSource::Attack(card),
+            Origin::Ability(_) => EffectSource::Ability(card),
+            Origin::Trainer(_) => EffectSource::Trainer(card),
+            Origin::Tool(_) => EffectSource::Tool(card),
+        })
+    }
+
+    fn pokemon_effect_views(&self, pokemon: &FieldPokemon) -> Vec<PokemonEffectView> {
+        let mut views = Vec::new();
+        for recorded in self.recorded_effects(pokemon.id()) {
+            let effect = match recorded.kind {
+                AppliedKind::Continuous(effect) => PokemonEffect::Continuous(*effect),
+                AppliedKind::Listener(trigger) => PokemonEffect::Listener(trigger.clone()),
+                #[cfg(test)]
+                AppliedKind::Test(_) => continue,
+            };
+            views.push(PokemonEffectView {
+                effect,
+                period: recorded.period,
+                source: self.effect_source(recorded.origin),
+                user: recorded.user,
+            });
+        }
+        views
     }
 
     /// `cards` のうち `me` が知っているものを、`CardIdx` の順に並べる。
@@ -767,5 +908,117 @@ mod tests {
             assert_eq!(observation.player(P0).bench_capacity(), 5);
             assert_eq!(observation.player(P1).bench_capacity(), 8);
         }
+    }
+
+    /// 受けている効果は、まだ働く番が来ていないものも両者に見え、期間が過ぎると消える。
+    #[test]
+    fn applied_effects_are_public_until_they_end() {
+        use crate::applied::Duration;
+        use crate::catalog::{
+            EnergyType, PokemonAction, Recipients, TrainerKind, TriggerWhen, UseEffect, Whose,
+        };
+        use crate::effect::{Effect, PlayerSpec, Target};
+        use crate::testing::{OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU};
+
+        const MON: CardId = CardId(100_001);
+        const ITEM: CardId = CardId(100_002);
+        const ENERGY: CardId = CardId(100_003);
+        let cannot_retreat = ContinuousEffect::Cannot(PokemonAction::Retreat);
+        let cannot_play = ContinuousEffect::CannotPlay(TrainerKind::Item);
+        let trigger = Trigger {
+            when: TriggerWhen::Damaged,
+            effect: Effect::seq([]),
+        };
+        let target = Target::Active(PlayerSpec::Opponent);
+        let usage = UseEffect::new(Effect::seq([
+            Effect::ApplyContinuous {
+                target,
+                effect: cannot_retreat,
+                duration: Duration::OpponentsNextTurn,
+            },
+            Effect::Listen {
+                target,
+                trigger: Box::new(trigger.clone()),
+                duration: Duration::UntilEndOfOwnNextTurn,
+            },
+            Effect::ApplyContinuous {
+                target: Target::Bench(PlayerSpec::Opponent),
+                effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OpponentsNextTurn,
+            },
+            Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Players(Whose::Own),
+                effect: cannot_play,
+                duration: Duration::OpponentsNextTurn,
+            },
+        ]));
+        let cards = TestCatalog::new()
+            .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+            .add_energy(ENERGY, EnergyType::Fire)
+            .add_item(ITEM, usage)
+            .build();
+        let side = || Side::new().active(MON).deck([ENERGY; 5]).prizes([ENERGY]);
+        let mut game = Scenario::new(cards)
+            .you(side().hand([ITEM]))
+            .opponent(side().bench(MON))
+            .build();
+        // 相手のバトルポケモンが受けている効果と、相手が受けている効果。両者の観測で同じ。
+        let seen = |game: &mut crate::testing::Game| {
+            let _ = game.waiting();
+            let [mine, theirs] = [YOU, OPPONENT].map(|me| {
+                let view = game.state().observe(me);
+                let own = view.player(YOU);
+                assert!(own.active().unwrap().effects().is_empty());
+                assert!(own.effects().is_empty());
+                let player = view.player(OPPONENT);
+                let benched = player.bench()[0].effects().iter();
+                let benched: Vec<_> = benched.map(|e| e.effect().clone()).collect();
+                let cannot_attack = ContinuousEffect::Cannot(PokemonAction::Attack);
+                let expected = !player.effects().is_empty();
+                let expected = expected.then_some(PokemonEffect::Continuous(cannot_attack));
+                assert_eq!(benched, Vec::from_iter(expected));
+                let pokemon = player.active().unwrap().effects().to_vec();
+                (pokemon, player.effects().to_vec())
+            });
+            assert_eq!(mine, theirs);
+            mine
+        };
+        assert_eq!(seen(&mut game), (vec![], vec![]));
+
+        let turn = game.state().turn().unwrap().number();
+        game.play(ITEM);
+        let on_pokemon = |effect, period| PokemonEffectView {
+            effect,
+            period,
+            source: Some(EffectSource::Trainer(ITEM)),
+            user: Some(YOU),
+        };
+        let retreat = on_pokemon(
+            PokemonEffect::Continuous(cannot_retreat),
+            EffectPeriod::DuringTurn(turn + 1),
+        );
+        let listener = on_pokemon(
+            PokemonEffect::Listener(trigger),
+            EffectPeriod::ThroughTurn(turn + 2),
+        );
+        let on_player = PlayerEffectView {
+            effect: Passive::new(Recipients::Players(Whose::Own), cannot_play),
+            period: EffectPeriod::DuringTurn(turn + 1),
+            source: Some(EffectSource::Trainer(ITEM)),
+        };
+        let all = (vec![retreat, listener.clone()], vec![on_player]);
+        assert_eq!(seen(&mut game), all);
+        // 出どころのカードは山札などへ動くことがあるので、どのカードかを追える添字は出さない。
+        assert_eq!(
+            serde_json::to_value(&all.1).unwrap()[0]["source"],
+            serde_json::json!({ "Trainer": ITEM.0 })
+        );
+        game.end_turn();
+        assert_eq!(seen(&mut game), all);
+        game.end_turn();
+        assert_eq!(seen(&mut game), (vec![listener], vec![]));
+        game.end_turn();
+        assert_eq!(seen(&mut game), (vec![], vec![]));
     }
 }
