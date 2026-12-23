@@ -327,6 +327,14 @@ impl AttackFrame {
                     return Ok(Progress::Running);
                 }
                 AttackStage::OnDamaged => {
+                    // 段階 6 の効果が「ワザを使ったポケモン」を指せるよう、照合の前に記録する。
+                    if self.ctx.used {
+                        let turn = state.turn();
+                        let player = turn.ok_or(InternalError::NotInTurn)?.player();
+                        state
+                            .history_mut()
+                            .record_attack(turn, player, self.attacker, self.attack);
+                    }
                     // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
                     self.stage = AttackStage::FillActive;
                     state.push_frame(Frame::Attack(self));
@@ -340,13 +348,6 @@ impl AttackFrame {
                     return Ok(Progress::Running);
                 }
                 AttackStage::KnockOut => {
-                    if self.ctx.used {
-                        let turn = state.turn();
-                        let player = turn.ok_or(InternalError::NotInTurn)?.player();
-                        state
-                            .history_mut()
-                            .record_attack(turn, player, self.attacker, self.attack);
-                    }
                     knockout::check_after_attack(state, self.ctx.resolver.knocked_out_by_damage())?;
                     return Ok(Progress::Running);
                 }

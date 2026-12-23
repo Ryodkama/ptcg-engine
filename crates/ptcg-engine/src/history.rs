@@ -142,13 +142,6 @@ impl History {
     }
 
     /// `player` が最後にワザを使ったことの記録。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "「前の番にワザを使っていたなら」の条件（M3）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn last_attack(&self, player: PlayerId) -> Option<UsedAttack> {
         match player {
             PlayerId::P0 => self.attacks[0],

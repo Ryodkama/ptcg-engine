@@ -338,6 +338,7 @@ impl<'a> Writer<'a> {
             | Effect::LookAtDeckTop { .. }
             | Effect::LookAtDeckBottom { .. }
             | Effect::MoveCardsRevealed { .. }
+            | Effect::ShuffleToDeckBottom { .. }
             | Effect::Clear(_)
             | Effect::RemoveDamageCounters { .. }
             | Effect::Switch { .. }
@@ -519,6 +520,7 @@ impl<'a> Writer<'a> {
             }
             Cond::And(_)
             | Cond::KnockedOutLastTurn(_)
+            | Cond::FirstTurnOf(_)
             | Cond::Evolved(_)
             | Cond::IsActive(_)
             | Cond::UsedAbilityNamed(..) => return Err(unsupported(cond)),
@@ -769,7 +771,7 @@ impl<'a> Writer<'a> {
             CardFilter::Trainer(kind) => {
                 format!("CardFilter::Trainer({})", self.name("TrainerKind", kind))
             }
-            CardFilter::HpAtMost(_) | CardFilter::PokemonWithTag(_) => {
+            CardFilter::HpAtMost(_) | CardFilter::PokemonWithTag(_) | CardFilter::SameName(_) => {
                 return Err(unsupported(filter));
             }
         })
@@ -839,6 +841,7 @@ impl<'a> Writer<'a> {
         self.engine("Target");
         let (name, player) = match target {
             Target::This => return "Target::This".to_owned(),
+            Target::AttackUser => return "Target::AttackUser".to_owned(),
             Target::Chosen(var) => return format!("Target::Chosen({})", self.var(var)),
             Target::Active(player) => ("Active", player),
             Target::Bench(player) => ("Bench", player),

@@ -10,8 +10,8 @@ use crate::catalog::{
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind};
 use crate::effect::{
-    CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
-    PokemonGroup, Selection, Target, Var,
+    CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, PlayerSpec,
+    PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::{AbilityIndex, CardId};
 use crate::state::GameState;
@@ -104,6 +104,14 @@ const DRAW_THEN_DISCARD_ITEM: CardId = CardId(43);
 const DISCARD_AND_DRAW_ITEM: CardId = CardId(44);
 /// 相手が、相手の手札の基本エネルギーを 2 枚まで選んでトラッシュするグッズ。
 const OPPONENT_DISCARD_ITEM: CardId = CardId(45);
+/// 手札が 3 枚になるように、山札を引くグッズ。
+const DRAW_UP_TO_THREE_ITEM: CardId = CardId(46);
+/// 手札をすべてウラにして切り、山札の下にもどす。その後、山札を 1 枚引くグッズ。
+const HAND_TO_BOTTOM_ITEM: CardId = CardId(47);
+/// 手札の基本エネルギーを 2 枚までトラッシュし、その枚数×3 枚、山札を引くグッズ。
+const DISCARD_FOR_CARDS_ITEM: CardId = CardId(48);
+/// トラッシュの基本エネルギーを 2 枚まで山札にもどして切るグッズ。もどさなければ切らない。
+const RETURN_UP_TO_ITEM: CardId = CardId(49);
 const V0: Var = Var(0);
 
 fn draw(count: u16) -> Effect {
@@ -119,6 +127,17 @@ fn choose(from: CardSource, filter: CardFilter) -> Effect {
         from,
         filter,
         selection: Selection::Exactly(Expr::Const(1)),
+        store: V0,
+    }
+}
+
+/// 自分の `zone` から、基本エネルギーを 2 枚まで選ぶ。
+fn up_to_two(zone: CardZone) -> Effect {
+    Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from: own(zone),
+        filter: CardFilter::BasicEnergy,
+        selection: Selection::UpTo(Expr::Const(2)),
         store: V0,
     }
 }
@@ -349,6 +368,57 @@ fn catalog() -> Arc<dyn CardCatalog> {
         .add_special_energy(DOUBLE, Provides::Type(EnergyType::Colorless), 2)
         .add_special_energy(PICKY, Provides::AllTypes, 1)
         .attach_only_to(PICKY, [MON])
+        .add_item(
+            DRAW_UP_TO_THREE_ITEM,
+            UseEffect::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Sub(
+                    Box::new(Expr::Const(3)),
+                    Box::new(Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    }),
+                ),
+            }),
+        )
+        .add_item(
+            DISCARD_FOR_CARDS_ITEM,
+            UseEffect::new(Effect::seq([
+                up_to_two(CardZone::Hand),
+                move_to(Destination::Discard),
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: Expr::Mul(Box::new(Expr::Count(V0)), Box::new(Expr::Const(3))),
+                },
+            ])),
+        )
+        .add_item(
+            RETURN_UP_TO_ITEM,
+            UseEffect::new(Effect::seq([
+                up_to_two(CardZone::Discard),
+                move_to(Destination::DeckTop),
+                Effect::when(
+                    Cond::Compare(Expr::Count(V0), Cmp::Ge, Expr::Const(1)),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ),
+            ])),
+        )
+        .add_item(
+            HAND_TO_BOTTOM_ITEM,
+            UseEffect::new(
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: own(CardZone::Hand),
+                        filter: CardFilter::Any,
+                        store: V0,
+                    },
+                    Effect::ShuffleToDeckBottom { cards: V0 },
+                ])
+                .and_then(draw(1)),
+            ),
+        )
         .add_item(DRAW_ITEM, UseEffect::new(draw(1)))
         .add_supporter(SUPPORTER, UseEffect::new(draw(2)))
         .add_item(
@@ -1273,4 +1343,60 @@ fn the_opponent_may_choose_none_from_their_hand() {
     game.play(OPPONENT_DISCARD_ITEM);
     assert_eq!(game.waiting().0, OPPONENT);
     assert!(game.offers(Choice::Done));
+}
+
+/// 引く枚数が 0 と分かっていれば使えない（上級ガイド p.7、9〜11）。使うカード自身は、使うと手札を
+/// 離れるので数えない。
+#[test]
+fn drawing_up_to_a_number_needs_a_smaller_hand() {
+    for (others, usable) in [(2, true), (3, false), (4, false)] {
+        let mut hand = vec![ENERGY; others];
+        hand.push(DRAW_UP_TO_THREE_ITEM);
+        let mut game = game(Side::new().active(MON).hand(hand));
+        assert_eq!(
+            play_offered(&mut game, DRAW_UP_TO_THREE_ITEM),
+            usable,
+            "{others}"
+        );
+        if usable {
+            game.play(DRAW_UP_TO_THREE_ITEM);
+            assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+            assert_eq!(hand_len(&game), 3);
+        }
+    }
+}
+
+/// 公式 Q&A のナンジャモ：もどす手札が無ければ使えない。
+#[test]
+fn hiding_the_hand_needs_another_card_in_it() {
+    let mut alone = game(Side::new().active(MON).hand([HAND_TO_BOTTOM_ITEM]));
+    assert!(!play_offered(&mut alone, HAND_TO_BOTTOM_ITEM));
+    let mut game = game(Side::new().active(MON).hand([HAND_TO_BOTTOM_ITEM, ENERGY]));
+    assert!(play_offered(&mut game, HAND_TO_BOTTOM_ITEM));
+}
+
+/// 選んだ枚数で決まる効果は、選べるカードが無ければ何も変わらないので使えない。使えるときも、
+/// 1 枚も選ばなければ何も変わらないので、1 枚以上を選ぶ（上級ガイド p.40〜41）。
+#[test]
+fn effects_counting_the_chosen_cards_need_at_least_one() {
+    let hand = |cards: &[CardId]| Side::new().active(MON).hand(cards.iter().copied());
+    let discard =
+        |cards: &[CardId]| hand(&[RETURN_UP_TO_ITEM, OTHER]).discard(cards.iter().copied());
+    for (item, without, with) in [
+        (
+            DISCARD_FOR_CARDS_ITEM,
+            hand(&[DISCARD_FOR_CARDS_ITEM, OTHER]),
+            hand(&[DISCARD_FOR_CARDS_ITEM, ENERGY, ENERGY]),
+        ),
+        (RETURN_UP_TO_ITEM, discard(&[OTHER]), discard(&[ENERGY; 2])),
+    ] {
+        assert!(!play_offered(&mut game(without), item), "{item:?}");
+        let mut game = game(with);
+        assert!(play_offered(&mut game, item), "{item:?}");
+        game.play(item);
+        assert!(!game.offers(Choice::Done), "{item:?}");
+        let first = game.decision().choices()[0];
+        game.apply(first);
+        assert!(game.offers(Choice::Done), "{item:?}");
+    }
 }

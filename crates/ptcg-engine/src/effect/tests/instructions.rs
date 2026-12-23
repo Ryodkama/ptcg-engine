@@ -842,3 +842,84 @@ fn card_filters_combine() {
     assert_resolved(&mut game);
     assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
 }
+
+/// 手札をすべてウラにして切り、山札の下にもどす。
+fn hand_to_bottom(player: PlayerSpec) -> Effect {
+    Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::ShuffleToDeckBottom { cards: V0 },
+    ])
+}
+
+/// 「手札をすべてウラにして切り、山札の下にもどす。」もとの山札は上に残り、順は変わらない。
+/// もどした順は、もどしたプレイヤーにも分からない。
+#[test]
+fn hidden_cards_go_to_the_bottom_of_the_deck() {
+    let hand = [FIRE_ENERGY, WATER_ENERGY, MON, OTHER, EVOLVED];
+    let side = Side::new().active(MON).hand(hand).deck([FILLER, FILLER]);
+    let mut game = resolving(side, hand_to_bottom(PlayerSpec::You));
+    assert_resolved(&mut game);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+    let state = game.state();
+    // 山札の並びは、下から上。
+    let deck = state.zones(YOU).deck().to_vec();
+    let mut bottom: Vec<CardId> = deck[..5].iter().map(|&card| game.id_of(card)).collect();
+    bottom.sort();
+    let mut expected = hand.to_vec();
+    expected.sort();
+    assert_eq!(bottom, expected);
+    assert!(deck[5..].iter().all(|&card| game.id_of(card) == FILLER));
+    for &card in &deck[..5] {
+        let instance = state.card(card).unwrap();
+        assert!(!instance.is_known_by(YOU) && !instance.is_known_by(OPPONENT));
+    }
+}
+
+/// 切ってからもどすので、順はシードで変わる。
+#[test]
+fn the_order_of_hidden_cards_is_random() {
+    let order = |seed: u8| {
+        let hand = [FIRE_ENERGY, WATER_ENERGY, MON, OTHER, EVOLVED];
+        let mut game = scenario(Side::new().active(MON).hand(hand))
+            .seed([seed; 32])
+            .build();
+        game.resolve(hand_to_bottom(PlayerSpec::You));
+        assert_resolved(&mut game);
+        game.ids(YOU, Zone::Deck)
+    };
+    assert_eq!(order(1), order(1));
+    assert!((2..10).any(|seed| order(seed) != order(1)));
+}
+
+/// 公式 Q&A のナンジャモ：もどすカードが無くても、どちらかがもどせば「その後」を行う。どちらの
+/// 手札も無ければ行わない。
+#[test]
+fn hiding_no_cards_does_not_count_for_and_then() {
+    for (opponent_hand, drawn) in [(1, 1), (0, 0)] {
+        let effect = Effect::seq([
+            hand_to_bottom(PlayerSpec::You),
+            hand_to_bottom(PlayerSpec::Opponent),
+        ])
+        .and_then(draw(1));
+        let mut game = Scenario::new(cards())
+            .you(Side::new().active(MON).deck([FILLER]).prizes([OTHER]))
+            .opponent(
+                Side::new()
+                    .active(MON)
+                    .hand(vec![OTHER; opponent_hand])
+                    .prizes([OTHER]),
+            )
+            .build();
+        game.resolve(effect);
+        assert_resolved(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), drawn);
+        assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), opponent_hand);
+    }
+}

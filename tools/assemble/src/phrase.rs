@@ -477,6 +477,7 @@ fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
+        | CardFilter::SameName(_)
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
@@ -2281,6 +2282,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         Cond::And(_)
         | Cond::Or(_)
         | Cond::KnockedOutLastTurn(_)
+        | Cond::FirstTurnOf(_)
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)

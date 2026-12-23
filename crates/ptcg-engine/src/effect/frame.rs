@@ -196,6 +196,7 @@ impl EffectFrame {
             owner: self.owner,
             pokemon: self.pokemon,
             vars: &self.vars,
+            playing: None,
         }
     }
 
@@ -577,6 +578,15 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::ShuffleToDeckBottom { cards } => {
+                let mut cards = self.vars.cards(cards).to_vec();
+                state.rng_mut().shuffle(&mut cards);
+                for card in cards {
+                    if state.hide_at_deck_bottom(card) {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::Clear(var) => self.vars.clear(var),
             Effect::CollectPokemon { target, store } => {
                 let pokemon = self
@@ -868,9 +878,13 @@ impl EffectFrame {
             let alive_before = !knocked_out(state);
             state.place_damage_counters(target, amount)?;
             if let Some(pokemon) = state.pokemon_id(target) {
+                let in_active_by_opponent = state
+                    .find_pokemon(target)
+                    .is_some_and(|at| at.zone == Zone::Active && at.player != self.owner);
                 state.push_trigger_event(TriggerEvent::Damaged {
                     pokemon,
                     received: result.received,
+                    in_active_by_opponent,
                 });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。

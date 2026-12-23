@@ -68,7 +68,9 @@ impl Who {
     pub(crate) fn is_group(self) -> bool {
         match self {
             Who::Fixed(Target::Bench(_) | Target::Field(_)) => true,
-            Who::Fixed(Target::This | Target::Active(_) | Target::Chosen(_))
+            Who::Fixed(
+                Target::This | Target::Active(_) | Target::Chosen(_) | Target::AttackUser,
+            )
             | Who::ChooseOne(_) => false,
         }
     }

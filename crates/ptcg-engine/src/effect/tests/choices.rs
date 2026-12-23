@@ -519,3 +519,44 @@ fn choosing_again_from_chosen_deck_cards_shows_them_to_the_chooser() {
     let energy = card_in(&game, YOU, Zone::Deck, FIRE_ENERGY);
     assert!(game.state().card(energy).unwrap().is_known_by(OPPONENT));
 }
+
+/// 「自分の山札から「●●」を1枚選び」。名前で選ぶ。
+#[test]
+fn cards_can_be_chosen_by_name() {
+    const REPRINT: CardId = CardId(90);
+    let cards = catalog()
+        .add_pokemon(
+            REPRINT,
+            TestPokemon::basic(EnergyType::Water, 60).named_as(OTHER),
+        )
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(
+            Side::new()
+                .active(MON)
+                .discard([OTHER, MON, REPRINT, FIRE_ENERGY])
+                .prizes([OTHER]),
+        )
+        .opponent(Side::new().active(MON).prizes([OTHER]))
+        .build();
+    game.resolve(Effect::take_cards(
+        CardZone::Discard,
+        CardFilter::SameName(OTHER),
+        Selection::UpTo(Expr::Const(2)),
+        Destination::Hand,
+        V0,
+    ));
+    let offered: Vec<CardId> = game
+        .decision()
+        .choices()
+        .iter()
+        .filter_map(|choice| {
+            if let Choice::Card(card) = choice {
+                Some(game.id_of(*card))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(offered, [OTHER, REPRINT]);
+}

@@ -650,6 +650,37 @@ impl GameState {
         Ok(())
     }
 
+    /// 持ち主の手札か山札にある `card` を、誰にも見せずに山札のいちばん下へ動かす。もどす順を切って
+    /// 決めた効果で使うので、持ち主にもどのカードかを伏せる。手札にも山札にも無ければ `false`。
+    pub(crate) fn hide_at_deck_bottom(&mut self, card: CardIdx) -> bool {
+        let Some(owner) = self.card(card).map(CardInstance::owner) else {
+            return false;
+        };
+        let Some(zone) = [Zone::Hand, Zone::Deck]
+            .into_iter()
+            .find(|&zone| self.zones(owner).contains(zone, card))
+        else {
+            return false;
+        };
+        let zones = self.zones_mut(owner);
+        if zones.remove(zone, card).is_none() {
+            return false;
+        }
+        zones.insert_deck(card, DeckEnd::Bottom);
+        if let Some(instance) = self.cards.get_mut(card.as_usize()) {
+            for viewer in PlayerId::ALL {
+                instance.set_known(viewer, false);
+            }
+        }
+        self.emit_move(
+            card,
+            Location::new(owner, zone),
+            Location::new(owner, Zone::Deck),
+            PlayerId::ALL.into_iter().collect(),
+        );
+        true
+    }
+
     /// カードの移動を、`blind` のプレイヤーにはカードを伏せて出す。
     fn emit_move(
         &mut self,

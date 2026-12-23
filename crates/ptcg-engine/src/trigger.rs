@@ -88,7 +88,13 @@ pub(crate) fn orderer(state: &GameState, timing: TriggerTiming) -> Option<Player
 pub(crate) enum TriggerEvent {
     /// ワザのダメージを受けた。`received` は 10 以上のダメージを受けたか
     /// （docs/design-effects.md 3.1、上級ガイド p.51）。
-    Damaged { pokemon: PokemonId, received: bool },
+    /// `in_active_by_opponent` は、バトル場で相手のポケモンから受けたか。
+    Damaged {
+        pokemon: PokemonId,
+        received: bool,
+        #[serde(default)]
+        in_active_by_opponent: bool,
+    },
     /// 場のポケモンにエネルギーを 1 枚つけた。1 枚で複数個ぶんのエネルギーでも 1 つ（p.29、54）。
     EnergyAttached { pokemon: PokemonId, owner: PlayerId },
     /// 場のポケモンがきぜつした。`attacker` は、ワザのダメージを受けてきぜつしたなら、
@@ -282,8 +288,16 @@ impl Listener<'_> {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
                 occasion,
-                Occasion::Event(TriggerEvent::Damaged { pokemon, received: true })
+                Occasion::Event(TriggerEvent::Damaged { pokemon, received: true, .. })
                     if pokemon == self.holder
+            ),
+            TriggerWhen::DamagedInActiveByOpponent => matches!(
+                occasion,
+                Occasion::Event(TriggerEvent::Damaged {
+                    pokemon,
+                    received: true,
+                    in_active_by_opponent: true,
+                }) if pokemon == self.holder
             ),
             TriggerWhen::EnergyAttached(to) => {
                 let Occasion::Event(TriggerEvent::EnergyAttached { pokemon, owner }) = occasion

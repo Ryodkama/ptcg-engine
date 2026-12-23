@@ -40,8 +40,8 @@ pub(crate) fn may_change(
             owner,
             pokemon,
             vars: &vars,
+            playing,
         },
-        playing,
         paying,
         filled: BTreeSet::new(),
         emptied: BTreeSet::new(),
@@ -64,6 +64,7 @@ pub(crate) fn holds_now(
         owner,
         pokemon,
         vars: &vars,
+        playing: None,
     }
     .holds(cond)
 }
@@ -71,7 +72,6 @@ pub(crate) fn holds_now(
 struct Walker<'a> {
     /// 変数はいつも空。中身があるかもしれない変数は `filled` で持つ。
     scope: Scope<'a>,
-    playing: Option<CardIdx>,
     paying: bool,
     /// 中身があるかもしれない変数。
     filled: BTreeSet<Var>,
@@ -223,6 +223,7 @@ impl Walker<'_> {
                     };
                 self.filled.contains(cards) && !no_room
             }
+            Effect::ShuffleToDeckBottom { cards } => self.filled.contains(cards),
             // 見せれば、知識が変わる。
             Effect::Reveal { cards } => self.filled.contains(cards),
             Effect::Draw { player, count } => {
@@ -268,7 +269,8 @@ impl Walker<'_> {
                     | Target::This
                     | Target::Active(_)
                     | Target::Bench(_)
-                    | Target::Field(_) => self
+                    | Target::Field(_)
+                    | Target::AttackUser => self
                         .scope
                         .targets(*target)
                         .into_iter()
@@ -498,27 +500,20 @@ impl Walker<'_> {
         match from {
             CardSource::Attached(Target::Chosen(var))
             | CardSource::Tools(Target::Chosen(var))
+            | CardSource::Looked(var)
             | CardSource::Chosen(var)
                 if self.filled.contains(&var) =>
             {
                 None
             }
             CardSource::Chosen(_) => Some(0),
-            // 使っているトレーナーズは下で除くので、コストで変わるときだけ分からないとする。
+            // 使っているトレーナーズは手札に数えないので、コストで変わるときだけ分からないとする。
             CardSource::Zone { player, zone } if self.paying && self.shifts(player, zone) => None,
             CardSource::Zone { .. }
             | CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::Stadium => {
-                let cards = self.scope.source_cards(from, filter);
-                Some(
-                    cards
-                        .into_iter()
-                        .filter(|&card| Some(card) != self.playing)
-                        .count(),
-                )
-            }
+            | CardSource::Stadium => Some(self.scope.source_cards(from, filter).len()),
         }
     }
 
@@ -530,7 +525,7 @@ impl Walker<'_> {
         };
         if available == Some(0) || limit == Some(0) {
             self.filled.remove(&store);
-            self.emptied.remove(&store);
+            self.emptied.insert(store);
         } else {
             self.filled.insert(store);
             self.emptied.remove(&store);
@@ -555,9 +550,11 @@ impl Walker<'_> {
                         })
                     })
             }
-            Target::This | Target::Active(_) | Target::Bench(_) | Target::Field(_) => {
-                self.scope.targets(target).into_iter().any(pred)
-            }
+            Target::This
+            | Target::Active(_)
+            | Target::Bench(_)
+            | Target::Field(_)
+            | Target::AttackUser => self.scope.targets(target).into_iter().any(pred),
         }
     }
 
@@ -567,8 +564,10 @@ impl Walker<'_> {
         if self.paying && self.shifts(player, CardZone::Hand) {
             return true;
         }
-        let hand = self.scope.state.zones(self.scope.player(player)).hand();
-        hand.iter().any(|&card| Some(card) != self.playing)
+        self.scope.eval(&Expr::CardsIn {
+            player,
+            zone: CardZone::Hand,
+        }) > 0
     }
 
     fn deck(&self, player: PlayerSpec) -> &[CardIdx] {
@@ -577,39 +576,35 @@ impl Walker<'_> {
 
     /// 式の値。変数を使う式と、使う前に中身が変わる領域の枚数を使う式は、分からないので `None`。
     fn count(&self, expr: &Expr) -> Option<u32> {
-        // 何も入っていないと分かっている変数の数は 0。
-        if let Expr::Count(var) = expr
-            && self.emptied.contains(var)
-        {
-            return Some(0);
-        }
         let shifts = |player, zone| self.shifts(player, zone);
-        let known = !expr_uses_vars(expr) && !expr_reads(expr, &shifts);
+        let known = !expr_uses_vars(expr, &self.emptied) && !expr_reads(expr, &shifts);
         known.then(|| self.scope.eval(expr))
     }
 
     /// 条件を満たすか。`count` と同じく、分からなければ `None`。
     fn holds(&self, cond: &Cond) -> Option<bool> {
         let shifts = |player, zone| self.shifts(player, zone);
-        let known = !cond_uses_vars(cond) && !cond_reads(cond, &shifts);
+        let known = !cond_uses_vars(cond, &self.emptied) && !cond_reads(cond, &shifts);
         known.then(|| self.scope.holds(cond))
     }
 
-    /// 効果を行うときに、`player` の `zone` の中身が今と違うか。使っているトレーナーズは手札を
-    /// 離れ、コストは手札からトラッシュへ移る。
+    /// 効果を行うときに、`player` の `zone` の中身が今と違うか。コストは手札からトラッシュへ移る。
+    /// 使っているトレーナーズは、もともと手札に数えない（[`Scope::playing`]）。
     fn shifts(&self, player: PlayerSpec, zone: CardZone) -> bool {
         player == PlayerSpec::You
             && match zone {
-                CardZone::Hand => self.playing.is_some() || self.paying,
-                CardZone::Discard => self.paying,
+                CardZone::Hand | CardZone::Discard => self.paying,
                 CardZone::Deck => false,
             }
     }
 }
 
-fn expr_uses_vars(expr: &Expr) -> bool {
+/// `expr` が、中身の分からない変数を使うか。何も入っていないと分かっている変数 `emptied` の数は、
+/// 0 と分かる（変数を空として求める）。
+fn expr_uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
     match expr {
-        Expr::Heads(_) | Expr::Tails(_) | Expr::Count(_) | Expr::CountOf(..) => true,
+        Expr::Heads(_) | Expr::Tails(_) => true,
+        Expr::Count(var) | Expr::CountOf(var, _) => !emptied.contains(var),
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
@@ -622,7 +617,7 @@ fn expr_uses_vars(expr: &Expr) -> bool {
             }
             CardSource::Zone { .. } | CardSource::Stadium => false,
         },
-        Expr::Holds(cond) => cond_uses_vars(cond),
+        Expr::Holds(cond) => cond_uses_vars(cond, emptied),
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => true,
             PokemonFilter::Any
@@ -637,7 +632,7 @@ fn expr_uses_vars(expr: &Expr) -> bool {
             false
         }
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
-            expr_uses_vars(a) || expr_uses_vars(b)
+            expr_uses_vars(a, emptied) || expr_uses_vars(b, emptied)
         }
     }
 }
@@ -680,6 +675,7 @@ fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
         Cond::Not(cond) => cond_reads(cond, pred),
         Cond::Compare(a, _, b) => expr_reads(a, pred) || expr_reads(b, pred),
         Cond::KnockedOutLastTurn(_)
+        | Cond::FirstTurnOf(_)
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
@@ -689,12 +685,14 @@ fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool 
     }
 }
 
-fn cond_uses_vars(cond: &Cond) -> bool {
+fn cond_uses_vars(cond: &Cond, emptied: &BTreeSet<Var>) -> bool {
     match cond {
-        Cond::And(conds) | Cond::Or(conds) => conds.iter().any(cond_uses_vars),
-        Cond::Not(cond) => cond_uses_vars(cond),
-        Cond::Compare(a, _, b) => expr_uses_vars(a) || expr_uses_vars(b),
-        Cond::KnockedOutLastTurn(_) | Cond::UsedAbilityNamed(..) => false,
+        Cond::And(conds) | Cond::Or(conds) => {
+            conds.iter().any(|cond| cond_uses_vars(cond, emptied))
+        }
+        Cond::Not(cond) => cond_uses_vars(cond, emptied),
+        Cond::Compare(a, _, b) => expr_uses_vars(a, emptied) || expr_uses_vars(b, emptied),
+        Cond::KnockedOutLastTurn(_) | Cond::FirstTurnOf(_) | Cond::UsedAbilityNamed(..) => false,
         Cond::Evolved(target)
         | Cond::MovedFromBench(target)
         | Cond::Healed(target)
