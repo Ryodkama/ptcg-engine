@@ -3,6 +3,7 @@
 mod data;
 mod db;
 mod effects;
+mod generated;
 mod registry;
 #[cfg(test)]
 mod testing;
@@ -26,6 +27,7 @@ pub use registry::{
 /// にあり、このクレートには含めない（10.5）。ここには、手で書く登録と同じ型の照合
 /// （[`parts::Template`]）と、ワザの部品（[`parts::AttackText`]）だけを置く。
 pub mod parts {
+    pub use crate::generated::{GeneratedAttack, generated_attacks};
     pub use crate::registry::{
         AttackText, Params, Template, TextPart, also_damage, before_damage, bonus_damage, effects,
         ignoring_effects, minus_damage, normalize, times_damage, without_weakness,

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use ptcg_cards::parts::{Params, Template, generated_attacks, normalize};
 use ptcg_engine::{
     AttackDef, AttackIndex, CardFilter, CardId, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
     Damage, DamageCondition, DamageMark, DamageSpec, Destination, Duration, Effect, EnergyType,
@@ -1656,6 +1657,35 @@ fn stage_3_parts_written_after_an_effect_are_not_assembled() {
         "相手のバトルポケモンをマヒにする。このポケモンにダメカンがのっているなら、30ダメージ追加。",
         plus(10)
     )));
+}
+
+/// コミットした登録が、今の句の型とつなぎの規則で組み立てた結果と同じであること。効果文ごとの
+/// `#[effect_test]` の代わりに、生成した登録を句の型ごとのテストに結び付ける（10.4）。
+#[test]
+fn committed_registrations_match_the_phrases() {
+    let assembler = Assembler::new().unwrap();
+    let attacks = attack_names();
+    let mut count = 0;
+    for registered in generated_attacks() {
+        count += 1;
+        let key = registered.key();
+        // 名前は、2 つ目のワザの名前にして、並び順が名前から引かれることも確かめる
+        let text = normalize(&key.replace("{card_name}", ATTACKS[1]));
+        let expected = assembler
+            .attack(&text, context(&attacks))
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        let mut params = match Template::parse(&normalize(key)).unwrap() {
+            Some(template) => template.matches(&text).unwrap(),
+            None => Params::default(),
+        };
+        params.locate(no_card, ATTACKS);
+        assert_eq!(
+            &registered.build(&params).unwrap(),
+            expected.parts(),
+            "{key}: 句の型と生成した登録が違う。generate で生成し直す"
+        );
+    }
+    assert!(count > 0);
 }
 
 /// すべての句の型の部品を、コードにできること。

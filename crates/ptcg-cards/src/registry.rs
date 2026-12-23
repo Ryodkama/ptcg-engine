@@ -190,7 +190,7 @@ pub(crate) struct Registrations {
     pub(crate) attacks: &'static [Entry<AttackText>],
     pub(crate) abilities: &'static [Entry<Ability>],
     pub(crate) trainers: &'static [Entry<TrainerText>],
-    /// 自動で組み立てたワザの登録。ファイルごとの一覧。
+    /// 自動で組み立てたワザの登録（[`crate::generated`]）。ファイルごとの一覧。
     pub(crate) generated_attacks: &'static [&'static [Entry<AttackText>]],
     pub(crate) attack_overrides: &'static [AttackOverride],
     pub(crate) ability_overrides: &'static [AbilityOverride],
