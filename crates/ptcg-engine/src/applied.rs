@@ -63,6 +63,35 @@ enum Span {
     WhileInPlay,
 }
 
+/// 受けている効果が働く期間を、番の数で表したもの。番の数は [`TurnInfo::number`] と同じ数え方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum EffectPeriod {
+    /// その番の中だけ。前後のポケモンチェックでは働かない。
+    DuringTurn(u32),
+    /// 受けたときから、その番の終わりまで。間のポケモンチェックでも働く。
+    ThroughTurn(u32),
+    /// 場にいるかぎり。
+    WhileInPlay,
+}
+
+impl From<Span> for EffectPeriod {
+    fn from(span: Span) -> Self {
+        match span {
+            Span::During(turn) => Self::DuringTurn(turn.get()),
+            Span::Through(turn) => Self::ThroughTurn(turn.get()),
+            Span::WhileInPlay => Self::WhileInPlay,
+        }
+    }
+}
+
+/// 観測に出す、受けている効果の記録。
+pub(crate) struct Recorded<'a> {
+    pub(crate) kind: &'a AppliedKind,
+    pub(crate) period: EffectPeriod,
+    pub(crate) source: CardIdx,
+    pub(crate) user: Option<PlayerId>,
+}
+
 impl Span {
     /// 最後に働く番。この番の終わりに消す。
     fn last_turn(self) -> Option<NonZeroU32> {
@@ -322,6 +351,39 @@ impl GameState {
         })
     }
 
+    /// `pokemon` が受けている効果。まだ働く番が来ていないものも含み、受けた順。
+    pub(crate) fn recorded_effects(
+        &self,
+        pokemon: PokemonId,
+    ) -> impl Iterator<Item = Recorded<'_>> + '_ {
+        let effects = self.effects().0.iter();
+        effects
+            .filter(move |effect| effect.pokemon == pokemon)
+            .map(|effect| Recorded {
+                kind: &effect.kind,
+                period: effect.span.into(),
+                source: effect.origin.card(),
+                user: self.user_of(effect),
+            })
+    }
+
+    /// `player` が受けている効果と、期間、出どころのカード。受けた順。
+    pub(crate) fn recorded_player_effects(
+        &self,
+        player: PlayerId,
+    ) -> impl Iterator<Item = (&Passive, EffectPeriod, CardIdx)> + '_ {
+        let effects = self.player_effects().0.iter();
+        effects
+            .filter(move |effect| effect.player == player)
+            .map(|effect| (&effect.effect, effect.span.into(), effect.origin.card()))
+    }
+
+    /// `effect` を使ったプレイヤー。記録に無ければ、出どころのカードの持ち主。
+    fn user_of(&self, effect: &AppliedEffect) -> Option<PlayerId> {
+        let owner = || Some(self.card(effect.origin.card())?.owner());
+        effect.user.or_else(owner)
+    }
+
     /// `pokemon` が受けて働いているリスナーと、効果を使ったプレイヤー。並びは [`GameState::effects_on`]
     /// と同じ。
     pub(crate) fn listeners_on(
@@ -333,8 +395,7 @@ impl GameState {
             let AppliedKind::Listener(trigger) = &effect.kind else {
                 return None;
             };
-            let owner = || Some(self.card(effect.origin.card())?.owner());
-            Some((trigger, effect.origin, effect.user.or_else(owner)?))
+            Some((trigger, effect.origin, self.user_of(effect)?))
         })
     }
 
