@@ -9,14 +9,17 @@
 
 mod energy;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use smallvec::SmallVec;
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    AttackerKind, AttackerTraits, ConditionImmunity, ContinuousEffect, CounterChange,
+    Ability, AttackerKind, AttackerTraits, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, EnergyFilter, EnergyType, FieldFilter, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonTag, PokemonTags, Position,
-    Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Weakness, Whose,
+    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, PokemonTag,
+    PokemonTags, Position, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter,
+    TrainerKind, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -99,7 +102,7 @@ pub(crate) enum CostBasis {
 pub(crate) struct PokemonDerived {
     abilities_active: bool,
     tools_negated: bool,
-    types: Vec<EnergyType>,
+    types: TypeList,
     max_hp: Option<Hp>,
     weakness: Option<Weakness>,
     resistance: Option<Resistance>,
@@ -349,7 +352,8 @@ impl PokemonDerived {
 /// 派生値。[`compute_derived`] で求める。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Derived {
-    pokemon: BTreeMap<CardIdx, PokemonDerived>,
+    /// 場のポケモンのいちばん上のカードと派生値。数が少ないので、並びのまま探す。
+    pokemon: Vec<(CardIdx, PokemonDerived)>,
     damage_modifiers: Vec<DamageModifier>,
     /// プレイヤー 0 と 1 が、手札から出して使えないトレーナーズ。
     cannot_play: [BTreeSet<TrainerKind>; 2],
@@ -369,7 +373,7 @@ impl Derived {
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の派生値。場にいなければ `None`。
     pub(crate) fn pokemon(&self, pokemon: CardIdx) -> Option<&PokemonDerived> {
-        self.pokemon.get(&pokemon)
+        find(&self.pokemon, pokemon)
     }
 
     /// ダメージの修正の一覧。並びに意味は無く、同じ手順の修正は合計する（p.19〜20）。
@@ -383,13 +387,20 @@ impl Derived {
     }
 }
 
+/// `list` から `card` の値を探す。
+fn find<T>(list: &[(CardIdx, T)], card: CardIdx) -> Option<&T> {
+    list.iter()
+        .find_map(|(found, value)| (*found == card).then_some(value))
+}
+
 /// 今の盤面の派生値。`phase` は、受けている効果のうち働くものを決める。
 pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let field = field_pokemon(state);
     let entries = entries(state, phase, &field);
     let mut negation = Negation::resolve(state, &field, &entries);
-    let mut types = layer_two_types(state, &field, &entries, &negation);
-    let mut acc: BTreeMap<CardIdx, Accumulated> = BTreeMap::new();
+    let types = layer_two_types(state, &field, &entries, &negation);
+    // `field` と同じ並び。
+    let mut accumulated: Vec<Accumulated> = field.iter().map(|_| Accumulated::default()).collect();
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
     let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
@@ -415,17 +426,22 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
             {
                 continue;
             }
-            let acc = acc.entry(recipient).or_default();
-            if let Some(modifier) = acc.add(entry, recipient) {
+            // 場にいないカードは受けない。
+            if let Some((_, acc)) = field
+                .iter()
+                .zip(&mut accumulated)
+                .find(|(on_field, _)| on_field.card == recipient)
+                && let Some(modifier) = acc.add(entry, recipient)
+            {
                 damage_modifiers.push(modifier);
             }
         }
     }
     let pokemon = field
         .iter()
-        .map(|on_field| {
-            let acc = acc.remove(&on_field.card).unwrap_or_default();
-            let types = types.remove(&on_field.card).unwrap_or_default();
+        .zip(accumulated)
+        .zip(types)
+        .map(|((on_field, acc), (_, types))| {
             let derived = acc.finish(state, on_field, types, &negation);
             (on_field.card, derived)
         })
@@ -447,8 +463,11 @@ fn whose_matches(whose: Whose, owner: PlayerId, player: PlayerId) -> bool {
     }
 }
 
-/// 場のポケモンのタイプ。カードのタイプが先。
-type Types = BTreeMap<CardIdx, Vec<EnergyType>>;
+/// 1 匹のタイプ。カードのタイプが先。
+type TypeList = SmallVec<[EnergyType; 4]>;
+
+/// 場のポケモンのタイプ。並びは [`field_pokemon`] と同じ。
+type Types = Vec<(CardIdx, TypeList)>;
 
 /// 層 2 のタイプ。タイプを足す効果を受けるポケモンは、カードのタイプで決める。
 fn layer_two_types(
@@ -459,7 +478,7 @@ fn layer_two_types(
 ) -> Types {
     let mut types: Types = field
         .iter()
-        .filter_map(|pokemon| Some((pokemon.card, vec![pokemon.pokemon_type?])))
+        .map(|pokemon| (pokemon.card, pokemon.pokemon_type().into_iter().collect()))
         .collect();
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ContinuousEffect::AddType(added) = entry.effect else {
@@ -467,8 +486,9 @@ fn layer_two_types(
         };
         let ability_active = |card| negation.ability_active(card);
         for card in recipients(state, entry, field, ability_active, None) {
-            let list = types.entry(card).or_default();
-            if !list.contains(&added) {
+            if let Some((_, list)) = types.iter_mut().find(|(found, _)| *found == card)
+                && !list.contains(&added)
+            {
                 list.push(added);
             }
         }
@@ -483,17 +503,28 @@ struct OnField<'a> {
     card: CardIdx,
     id: CardId,
     zone: Zone,
-    /// カードのタイプ。ワザとダメージ計算の定義が無ければ `None`。
-    pokemon_type: Option<EnergyType>,
-    /// 進化段階。ポケモンでなければ `None`。
-    stage: Option<Stage>,
-    has_ability: bool,
-    tags: PokemonTags,
+    /// ワザとダメージ計算の定義。無ければ `None`。
+    stats: Option<PokemonStats<'a>>,
+    /// 進化段階と、カードの表記のにげるためのエネルギーの数。ポケモンでなければ `None`。
+    printed: Option<(Stage, RetreatCost)>,
+    abilities: &'a [Ability],
     energies: &'a [CardIdx],
     tools: &'a [CardIdx],
 }
 
+impl OnField<'_> {
+    /// カードのタイプ。
+    fn pokemon_type(&self) -> Option<EnergyType> {
+        self.stats.map(|stats| stats.pokemon_type)
+    }
+
+    fn tags(&self) -> PokemonTags {
+        self.stats.map(|stats| stats.tags).unwrap_or_default()
+    }
+}
+
 fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
+    let catalog = state.catalog();
     let mut field = Vec::new();
     for player in PlayerId::ALL {
         let zones = state.zones(player);
@@ -503,16 +534,14 @@ fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
             let Some(instance) = state.card(pokemon.card()) else {
                 continue;
             };
-            let stats = state.catalog().pokemon(instance.id());
             field.push(OnField {
                 player,
                 card: pokemon.card(),
                 id: instance.id(),
                 zone,
-                pokemon_type: stats.map(|stats| stats.pokemon_type),
-                tags: stats.map(|stats| stats.tags).unwrap_or_default(),
-                stage: state.catalog().stage(instance.id()),
-                has_ability: !state.catalog().abilities(instance.id()).is_empty(),
+                stats: catalog.pokemon(instance.id()),
+                printed: catalog.pokemon_kind(instance.id()),
+                abilities: catalog.abilities(instance.id()),
                 energies: pokemon.energies(),
                 tools: pokemon.tools(),
             });
@@ -540,55 +569,48 @@ struct Entry {
 fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry> {
     let catalog = state.catalog();
     let mut entries = Vec::new();
-    let mut push_passives = |source, owner, anchor, id: CardId, abilities: &[&[Passive]]| {
-        for (i, passives) in abilities.iter().enumerate() {
-            for (j, passive) in passives.iter().enumerate() {
-                let once = match passive.stacking {
-                    Stacking::Stacks => None,
-                    Stacking::Once => catalog.def_id(id).map(|def| (def, i, j)),
-                };
-                entries.push(Entry {
-                    source,
-                    owner,
-                    anchor,
-                    recipients: passive.recipients,
-                    effect: passive.effect,
-                    once,
-                    condition: passive.condition,
-                });
-            }
+    // `index` は、カードの何番目の特性か。どうぐとスタジアムは 0。
+    let mut push_passives = |source, owner, anchor, id, index, passives: &[Passive]| {
+        for (i, passive) in passives.iter().enumerate() {
+            let once = match passive.stacking {
+                Stacking::Stacks => None,
+                Stacking::Once => catalog.def_id(id).map(|def| (def, index, i)),
+            };
+            entries.push(Entry {
+                source,
+                owner,
+                anchor,
+                recipients: passive.recipients,
+                effect: passive.effect,
+                once,
+                condition: passive.condition,
+            });
         }
     };
     for pokemon in field {
-        let abilities: Vec<&[Passive]> = catalog
-            .abilities(pokemon.id)
-            .iter()
-            .map(|ability| ability.passives.as_slice())
-            .collect();
         let source = Source::Ability {
             pokemon: pokemon.card,
         };
-        push_passives(
-            source,
-            pokemon.player,
-            Some(pokemon.card),
-            pokemon.id,
-            &abilities,
-        );
-    }
-    for pokemon in field {
-        for id in pokemon.tools.iter().filter_map(|&tool| state.card(tool)) {
-            let source = Source::Tool {
-                pokemon: pokemon.card,
-            };
-            let passives = [catalog.trainer_passives(id.id())];
+        let anchor = Some(pokemon.card);
+        for (i, ability) in pokemon.abilities.iter().enumerate() {
             push_passives(
                 source,
                 pokemon.player,
-                Some(pokemon.card),
-                id.id(),
-                &passives,
+                anchor,
+                pokemon.id,
+                i,
+                &ability.passives,
             );
+        }
+    }
+    for pokemon in field {
+        let source = Source::Tool {
+            pokemon: pokemon.card,
+        };
+        let anchor = Some(pokemon.card);
+        for tool in pokemon.tools.iter().filter_map(|&tool| state.card(tool)) {
+            let passives = catalog.trainer_passives(tool.id());
+            push_passives(source, pokemon.player, anchor, tool.id(), 0, passives);
         }
     }
     for owner in PlayerId::ALL {
@@ -597,9 +619,9 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
             .stadium()
             .and_then(|card| Some((card, state.card(card)?)))
         {
-            let passives = [catalog.trainer_passives(stadium.id())];
+            let passives = catalog.trainer_passives(stadium.id());
             let source = Source::Stadium { card };
-            push_passives(source, owner, None, stadium.id(), &passives);
+            push_passives(source, owner, None, stadium.id(), 0, passives);
         }
     }
     // 受けている効果は、受けているポケモンだけに働き、いつも重なる。
@@ -669,13 +691,13 @@ fn recipients(
     field: &[OnField<'_>],
     ability_active: impl Fn(CardIdx) -> bool,
     types: Option<&Types>,
-) -> Vec<CardIdx> {
+) -> SmallVec<[CardIdx; 8]> {
     if !holds(state, entry, field, &ability_active, types) {
-        return Vec::new();
+        return SmallVec::new();
     }
     match entry.recipients {
         Recipients::This => entry.anchor.into_iter().collect(),
-        Recipients::Players(_) => Vec::new(),
+        Recipients::Players(_) => SmallVec::new(),
         Recipients::Field(filter) => field
             .iter()
             .filter(|pokemon| matches(state, filter, entry, pokemon, &ability_active, types))
@@ -703,18 +725,16 @@ fn matches(
         && (!filter.with_ability || ability_active(pokemon.card))
         && !(filter.exclude_this && entry.anchor == Some(pokemon.card))
         && filter.pokemon_type.is_none_or(|wanted| match types {
-            Some(types) => types
-                .get(&pokemon.card)
-                .is_some_and(|types| types.contains(&wanted)),
+            Some(types) => find(types, pokemon.card).is_some_and(|types| types.contains(&wanted)),
             // 層 1 はタイプを足す効果より前なので、カードのタイプで比べる。
-            None => pokemon.pokemon_type == Some(wanted),
+            None => pokemon.pokemon_type() == Some(wanted),
         })
         && filter
             .stage
-            .is_none_or(|wanted| pokemon.stage == Some(wanted))
+            .is_none_or(|wanted| pokemon.printed.is_some_and(|(stage, _)| stage == wanted))
         && filter.tag.is_none_or(|tag| match tag {
-            TagFilter::With(tag) => pokemon.tags.contains(tag),
-            TagFilter::Without(tag) => !pokemon.tags.contains(tag),
+            TagFilter::With(tag) => pokemon.tags().contains(tag),
+            TagFilter::Without(tag) => !pokemon.tags().contains(tag),
         })
         && filter.energy.is_none_or(|energy| match energy {
             EnergyFilter::Attached => !pokemon.energies.is_empty(),
@@ -733,7 +753,7 @@ struct Negation {
     /// どうぐの効果がなくなっているポケモン。
     tools: BTreeSet<CardIdx>,
     /// 特性を持つポケモン。
-    has_ability: BTreeSet<CardIdx>,
+    has_ability: Vec<CardIdx>,
     /// 3. で互いの特性をなくしあう 2 匹。
     mutual: Vec<(CardIdx, CardIdx)>,
 }
@@ -748,11 +768,22 @@ impl Negation {
     ///
     /// ガイドに記述なし：4 でなくなったどうぐが 2 でなくした特性は、なくなったまま。
     fn resolve(state: &GameState, field: &[OnField<'_>], entries: &[Entry]) -> Self {
-        let has_ability: BTreeSet<CardIdx> = field
+        let has_ability: Vec<CardIdx> = field
             .iter()
-            .filter(|pokemon| pokemon.has_ability)
+            .filter(|pokemon| !pokemon.abilities.is_empty())
             .map(|pokemon| pokemon.card)
             .collect();
+        // ほとんどの盤面には、なくす効果が無い。
+        let negates = |entry: &Entry| {
+            entry.effect == ContinuousEffect::NegateAbilities
+                || entry.effect == ContinuousEffect::NegateTools
+        };
+        if !entries.iter().any(negates) {
+            return Self {
+                has_ability,
+                ..Self::default()
+            };
+        }
         let printed = |card: CardIdx| has_ability.contains(&card);
         let targets = |effect: ContinuousEffect,
                        from: &dyn Fn(&Entry) -> bool,
@@ -964,11 +995,10 @@ impl Accumulated {
         self,
         state: &GameState,
         pokemon: &OnField<'_>,
-        types: Vec<EnergyType>,
+        types: TypeList,
         negation: &Negation,
     ) -> PokemonDerived {
-        let catalog = state.catalog();
-        let stats = catalog.pokemon(pokemon.id);
+        let stats = pokemon.stats;
         // 「多くなる」「少なくなる」は合計し、「なくなる」は優先する（p.45〜47）。
         let max_hp = stats.map(|s| {
             let hp = i32::from(s.hp.0).saturating_add(self.max_hp);
@@ -986,7 +1016,7 @@ impl Accumulated {
         {
             no_attack_damage.push(DamageCondition::Always);
         }
-        let retreat_cost = catalog.retreat_cost(pokemon.id).map(|printed| {
+        let retreat_cost = pokemon.printed.map(|(_, printed)| {
             if self.no_retreat_cost {
                 return RetreatCost(0);
             }
