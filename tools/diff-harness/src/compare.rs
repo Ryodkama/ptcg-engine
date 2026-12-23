@@ -3,7 +3,7 @@
 //! 最初に食い違った行だけを報告する。それより前の判断はすべて一致しているので、
 //! 記録をその判断までで切ったものが、ずれを再現する最小の記録になる。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::protocol::Event;
 use crate::record::GameRecord;
@@ -26,11 +26,33 @@ pub(crate) struct Divergence {
     pub(crate) actual: Option<String>,
 }
 
-/// ドライバーの出力を、`game <番号>` の行ごとに分ける。
+/// ドライバーが既知の違いを読み替えたことを書く行の始まり。
+const KNOWN: &str = "known ";
+
+/// ドライバーが読み替えた既知の違いの、種類ごとの対戦の数と回数。
+pub(crate) fn known_differences(output: &str) -> BTreeMap<String, (usize, usize)> {
+    let mut found: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut in_this_game: BTreeSet<&str> = BTreeSet::new();
+    for line in output.lines().map(str::trim_end) {
+        if line.starts_with("game ") {
+            in_this_game.clear();
+        } else if let Some(key) = line.strip_prefix(KNOWN) {
+            let (games, times) = found.entry(key.to_owned()).or_default();
+            *times += 1;
+            if in_this_game.insert(key) {
+                *games += 1;
+            }
+        }
+    }
+    found
+}
+
+/// ドライバーの出力を、`game <番号>` の行ごとに分ける。既知の違いの行は比べないので除く。
 pub(crate) fn split_games(output: &str) -> BTreeMap<u64, Vec<String>> {
     let mut games: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     let mut current = None;
-    for line in output.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+    let lines = output.lines().map(str::trim_end);
+    for line in lines.filter(|l| !l.is_empty() && !l.starts_with(KNOWN)) {
         if let Some(index) = line
             .strip_prefix("game ")
             .and_then(|i| i.parse::<u64>().ok())
@@ -84,7 +106,9 @@ pub(crate) fn is_decision(event: &Event) -> bool {
         | Event::Prizes(..)
         | Event::Pick(..)
         | Event::YesNo(..)
-        | Event::Order(..) => true,
+        | Event::Order(..)
+        | Event::DrawCount(..)
+        | Event::Option(..) => true,
         Event::Game(_) | Event::Deck(..) | Event::Shuffle(..) | Event::Coin(_) | Event::End => {
             false
         }
@@ -205,5 +229,16 @@ mod tests {
         let games = split_games("noise\ngame 1\na\ngame 2\nb\nc\n");
         assert_eq!(games.len(), 2);
         assert_eq!(games[&2], ["game 2", "b", "c"]);
+    }
+
+    /// 既知の違いの行は、観測の行としては比べず、種類ごとに数える。
+    #[test]
+    fn known_differences_are_counted_but_not_compared() {
+        let output = "game 1\nknown x\na\nknown x\ngame 2\nknown x\nknown y\nb\n";
+        assert_eq!(split_games(output)[&1], ["game 1", "a"]);
+        assert_eq!(
+            known_differences(output),
+            [("x".to_owned(), (2, 3)), ("y".to_owned(), (1, 1))].into()
+        );
     }
 }

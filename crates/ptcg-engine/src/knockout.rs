@@ -155,6 +155,26 @@ fn finish(state: &mut GameState, owed: Option<Owed>) -> Result<(), InternalError
     Ok(())
 }
 
+/// 空のバトル場に、ベンチから次のバトルポケモンを出させる。両者とも空なら、次の番を行うプレイヤーから
+/// 出す（上級ガイド p.12 の 4.）。ベンチも空のプレイヤーは出さず、勝敗の判定に任せる。
+pub(crate) fn fill_empty_active(state: &mut GameState) -> Result<(), InternalError> {
+    let order = next_turn_order(state)?;
+    // 続けてきぜつしたときは、まだ選んでいない側の判断が残っているので、重ねて積まない。
+    let pending = |player: PlayerId| {
+        state.has_frame(|frame| *frame == Frame::Turn(TurnFrame::KnockedOutNewActive { player }))
+    };
+    let frames: Vec<Frame> = order
+        .into_iter()
+        .filter(|&player| {
+            let zones = state.zones(player);
+            zones.active().is_none() && !zones.bench().is_empty() && !pending(player)
+        })
+        .map(|player| Frame::Turn(TurnFrame::KnockedOutNewActive { player }))
+        .collect();
+    state.push_frames(frames.into_iter());
+    Ok(())
+}
+
 /// 残り HP がなくなった場のポケモンがいるか。
 pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> {
     let order = next_turn_order(state)?;
@@ -390,21 +410,7 @@ impl KnockOutFrame {
                 if let Some(progress) = conclude(state, None)? {
                     return Ok(progress);
                 }
-                // 上級ガイド p.12 の 4.：両者のバトルポケモンが同時にきぜつしたときは、
-                // 次の番を行うプレイヤーから出す。ベンチが空なら勝敗が決まっているので、ここには来ない。
-                let order = next_turn_order(state)?;
-                // 続けてきぜつしたときは、まだ選んでいない側の判断が残っているので、重ねて積まない。
-                let pending = |player: PlayerId| {
-                    state.has_frame(|frame| {
-                        *frame == Frame::Turn(TurnFrame::KnockedOutNewActive { player })
-                    })
-                };
-                let frames: Vec<Frame> = order
-                    .into_iter()
-                    .filter(|&player| state.zones(player).active().is_none() && !pending(player))
-                    .map(|player| Frame::Turn(TurnFrame::KnockedOutNewActive { player }))
-                    .collect();
-                state.push_frames(frames.into_iter());
+                fill_empty_active(state)?;
             }
             KnockOutFrame::Check => check(state)?,
         }

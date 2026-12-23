@@ -103,6 +103,10 @@ pub(crate) enum Event {
     YesNo(PlayerId, bool),
     /// 同じ時期に働く効果を行う順の、出どころのカード。最後の 1 つは書かない。
     Order(PlayerId, Vec<CardId>),
+    /// 引き直した相手が追加で引く枚数。
+    DrawCount(PlayerId, u8),
+    /// 効果の中から 1 つを選んだ番号（0 から）。
+    Option(PlayerId, u8),
     /// 次に投げるコインの結果。判断ではなく、C++ 版はコインを投げるたびに順に使う。
     Coin(CoinFace),
     /// 対戦の終わり。
@@ -138,6 +142,8 @@ impl fmt::Display for Event {
                 )
             }
             Event::Order(player, ids) => write!(f, "order {} {}", p(*player), spaced(ids)),
+            Event::DrawCount(player, count) => write!(f, "draw_count {} {count}", p(*player)),
+            Event::Option(player, index) => write!(f, "option {} {index}", p(*player)),
             Event::Coin(face) => write!(f, "coin {}", coin(*face)),
             Event::End => write!(f, "end"),
         }
@@ -248,6 +254,8 @@ mod tests {
                 Event::Order(PlayerId::P1, vec![CardId(3), CardId(9)]),
                 "order 1 3 9",
             ),
+            (Event::DrawCount(PlayerId::P1, 2), "draw_count 1 2"),
+            (Event::Option(PlayerId::P0, 1), "option 0 1"),
             (Event::Coin(CoinFace::Heads), "coin h"),
             (Event::End, "end"),
         ];
