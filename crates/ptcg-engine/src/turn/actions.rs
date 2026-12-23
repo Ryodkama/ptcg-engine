@@ -323,6 +323,10 @@ pub(super) fn answer_new_active(
             Location::new(player, Zone::Active),
         )?,
     }
+    // ワザの手順の途中なら、ワザのダメージによるきぜつを見分けられるように、ワザの最後の確認に任せる。
+    if state.has_frame(|frame| matches!(frame, Frame::Attack(_))) {
+        return Ok(());
+    }
     // 場の位置や、にげるためにトラッシュしたエネルギーで働く継続効果が変わり、残り HP がなくなる
     // ことがある。
     knockout::check(state)
