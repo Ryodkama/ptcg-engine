@@ -11,7 +11,7 @@ use crate::registry::Registrations;
 
 /// このクレートに手で書いた登録と、自動で組み立てた登録（[`crate::generated`]）。
 pub(crate) const REGISTRATIONS: Registrations = Registrations {
-    attacks: attacks::ATTACKS,
+    attacks: &[],
     abilities: abilities::ABILITIES,
     trainers: trainers::TRAINERS,
     generated_attacks: crate::generated::ATTACKS,

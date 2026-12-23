@@ -565,6 +565,7 @@ impl fmt::Display for RegistryWarning {
 
 /// ワザの効果文を登録する。`=>` の右は [`AttackText`] か [`Effect`] を返す式で、型の値を
 /// 使うときは `|p| 式` と書き、`p.n(0)?` のように引く。
+#[cfg(test)]
 macro_rules! attack {
     ($text:literal => |$p:ident| $body:expr) => {
         $crate::registry::entry!($crate::registry::AttackText, $text, $p, $body)
@@ -669,7 +670,9 @@ macro_rules! override_trainer {
     };
 }
 
-pub(crate) use {ability, attack, entry, trainer};
+#[cfg(test)]
+pub(crate) use attack;
+pub(crate) use {ability, entry, trainer};
 #[allow(
     unused_imports,
     reason = "上書きが要るカードはまだ無い。テストでは使う"

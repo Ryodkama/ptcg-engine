@@ -1,269 +1,4 @@
-//! ワザの効果文の登録。
-
-use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cond, ContinuousEffect, DamageCondition, Destination,
-    Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    Recipients, Selection, Target, TrainerKind, Var, Whose,
-};
-
-use crate::registry::{
-    AttackText, Entry, also_damage, attack, before_damage, bonus_damage, effects, times_damage,
-    unprinted, without_weakness,
-};
-
-/// ダメージを決めるコインの結果を入れる変数。
-const COINS: Var = Var(0);
-/// ダメージを与えるポケモンを選んだ結果を入れる変数。
-const CHOSEN: Var = Var(1);
-/// トラッシュしたカードや、選んだカード、動かすカードを入れる変数。
-const CARDS: Var = Var(2);
-/// 選んだカードを 1 枚ずつ動かすときの、その 1 枚を入れる変数。
-const ONE: Var = Var(3);
-
-pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
-    attack! {
-        "このポケモンにも{n}ダメージ。"
-        => |p| also_damage(Target::This, p.n(0)?)
-    },
-    attack! {
-        "相手のベンチポケモン1匹にも、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
-        => |p| before_damage(choose_opponent_bench(CHOSEN))
-            .and(also_damage(Target::Chosen(CHOSEN), p.n(0)?))
-    },
-    attack! {
-        "コインを1回投げオモテなら、{n}ダメージ追加。"
-        => |p| before_damage(flip_coins(Expr::Const(1)))
-            .and(bonus_damage(times(Expr::Heads(COINS), p.n(0)?)))
-    },
-    attack! {
-        "コインを{n}回投げ、オモテの数×{n}ダメージ。"
-        => |p| before_damage(flip_coins(Expr::Const(p.n(0)?)))
-            .and(times_damage(Expr::Heads(COINS), p.n(1)?))
-    },
-    attack! {
-        "このポケモンのHPを「{n}」回復する。"
-        => |p| Effect::Heal {
-            target: Target::This,
-            amount: Expr::Const(p.n(0)?),
-        }
-    },
-    // 今は枚数で数える。1 枚で複数個ぶんのエネルギーの数え方は #133 と合わせて決める。
-    attack! {
-        "おたがいのバトルポケモンについているエネルギーの数×{n}ダメージ追加。"
-        => |p| bonus_damage(times(
-            Expr::Add(
-                Box::new(Expr::Energies(Target::Active(PlayerSpec::You))),
-                Box::new(Expr::Energies(Target::Active(PlayerSpec::Opponent))),
-            ),
-            p.n(0)?,
-        ))
-    },
-    attack! {
-        "自分の山札を{n}枚引く。"
-        => |p| Effect::Draw {
-            player: PlayerSpec::You,
-            count: Expr::Const(p.n(0)?),
-        }
-    },
-    attack! {
-        "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。"
-        => |p| before_damage(Effect::DiscardDeckTop {
-            player: PlayerSpec::You,
-            count: Expr::Const(p.n(0)?),
-            store: CARDS,
-        })
-        .and(times_damage(
-            Expr::CountOf(CARDS, CardFilter::BasicEnergyOf(p.energy_type(0)?)),
-            p.n(1)?,
-        ))
-    },
-    // トラッシュは誰にも見えるので、「見せ」る命令は要らない。もどすエネルギーが無ければ、
-    // 「その後」の山札を切ることもしない（上級ガイド p.61）。
-    attack! {
-        "自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せ、その枚数×{n}ダメージ。\
-         その後、見せたエネルギーを山札にもどして切る。"
-        => |p| before_damage(Effect::CollectCards {
-            from: CardSource::Zone {
-                player: PlayerSpec::You,
-                zone: CardZone::Discard,
-            },
-            filter: CardFilter::BasicEnergyOf(p.energy_type(0)?),
-            store: CARDS,
-        })
-        .and(times_damage(Expr::Count(CARDS), p.n(0)?))
-        .and(effects(
-            Effect::MoveCards {
-                cards: CARDS,
-                to: Destination::DeckTop,
-            }
-            .and_then(Effect::ShuffleDeck {
-                player: PlayerSpec::You,
-            }),
-        ))
-    },
-    attack! {
-        "このポケモンについているエネルギーを{n}個選び、トラッシュする。"
-        => |p| Effect::discard_energy(
-            Target::This,
-            Selection::Exactly(Expr::Const(p.n(0)?)),
-            CARDS,
-        )
-    },
-    // 相手の番には相手のワザだけを受けるので、ダメージの出どころの条件は付けない。
-    attack! {
-        "次の相手の番、このポケモンが受けるワザのダメージは「-{n}」される。"
-        => |p| Effect::ApplyContinuous {
-            target: Target::This,
-            effect: ContinuousEffect::DamageTaken {
-                amount: -p.signed(0)?,
-                when: DamageCondition::Always,
-            },
-            duration: Duration::OpponentsNextTurn,
-        }
-    },
-    // 「」はこのワザ自身の名前。進化やベンチにもどることで消える（上級ガイド p.33）。
-    attack! {
-        "次の自分の番、このポケモンは「{card_name}」が使えない。"
-        => |p| Effect::ApplyContinuous {
-            target: Target::This,
-            effect: ContinuousEffect::CannotUseAttack(p.attack(0)?),
-            duration: Duration::OwnNextTurn,
-        }
-    },
-    // メガルカリオex「はどうづき」
-    attack! {
-        "自分のトラッシュから「基本{type}エネルギー」を{n}枚まで選び、ベンチポケモンに好きなようにつける。"
-        // つける先がいなければ、何も選ばない。
-        => |p| Effect::when(
-            Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
-            Effect::seq([
-            Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Discard,
-                },
-                filter: CardFilter::BasicEnergyOf(p.energy_type(0)?),
-                selection: Selection::UpTo(Expr::Const(p.n(0)?)),
-                store: CARDS,
-            },
-            Effect::attach_freely(CARDS, PokemonGroup::Bench(PlayerSpec::You), ONE, CHOSEN),
-        ]))
-    },
-    // ソルロック「コスモビーム」。失敗はダメージの前に決める（上級ガイド p.39）。
-    attack! {
-        "自分のベンチに「{card_name}」がいないなら、このワザは失敗。このワザのダメージは弱点・抵抗力を計算しない。"
-        => |p| before_damage(Effect::when(
-            Cond::Not(Box::new(Cond::has_pokemon(
-                PokemonGroup::Bench(PlayerSpec::You),
-                PokemonFilter::SameName(p.card(0)?),
-            ))),
-            Effect::FailAttack,
-        ))
-        .and(without_weakness())
-    },
-    // ソルロック「なかまをよぶ」
-    attack! {
-        "自分の山札からたねポケモンを{n}枚まで選び、ベンチに出す。そして山札を切る。"
-        => |p| Effect::search_deck(
-            CardFilter::BasicPokemon,
-            Selection::UpTo(Expr::Const(p.n(0)?)),
-            Destination::Bench,
-            CARDS,
-        )
-    },
-    attack! {
-        "相手のバトルポケモンを{condition}にする。"
-        => |p| Effect::apply_condition(Target::Active(PlayerSpec::Opponent), p.condition(0)?)
-    },
-    // ドラパルトex「ファントムダイブ」
-    attack! {
-        "ダメカン{n}個を、相手のベンチポケモンに好きなようにのせる。"
-        => |p| Effect::distribute_damage_counters(
-            PokemonGroup::Bench(PlayerSpec::Opponent),
-            Expr::Const(p.n(0)?),
-            CHOSEN,
-        )
-    },
-    // キチキギスex「クルーエルアロー」。ダメージの表記が無く、効果文のダメージだけを与える。
-    // ［］の無い印刷もある。
-    attack! {
-        "相手のポケモン1匹に、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
-        => |p| damage_one_opponent_pokemon(p.n(0)?)
-    },
-    attack! {
-        "相手のポケモン1匹に、{n}ダメージ。ベンチは弱点・抵抗力を計算しない。"
-        => |p| damage_one_opponent_pokemon(p.n(0)?)
-    },
-    // スボミー「むずむずかふん」。プレイヤーが受ける効果なので、スボミーが場を離れても続く。
-    attack! {
-        "次の相手の番、相手は手札からグッズを出して使えない。"
-        => Effect::ApplyContinuousToPlayer {
-            player: PlayerSpec::Opponent,
-            recipients: Recipients::Players(Whose::Own),
-            effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
-            duration: Duration::OpponentsNextTurn,
-        }
-    },
-    // ニャースex「しっぽをまく」
-    attack! {
-        "このポケモンと、ついているすべてのカードを、手札にもどす。"
-        => Effect::seq([
-            Effect::CollectPokemon {
-                target: Target::This,
-                store: CHOSEN,
-            },
-            Effect::MoveCards {
-                cards: CHOSEN,
-                to: Destination::Hand,
-            },
-        ])
-    },
-    // 「このワザを受けたポケモン」は、ワザのダメージを与えた相手のバトルポケモン。
-    attack! {
-        "次の相手の番、このワザを受けたポケモンは、にげられない。"
-        => Effect::ApplyContinuous {
-            target: Target::Active(PlayerSpec::Opponent),
-            effect: ContinuousEffect::Cannot(PokemonAction::Retreat),
-            duration: Duration::OpponentsNextTurn,
-        }
-    },
-];
-
-/// 相手のポケモンを 1 匹選び、`amount` のダメージを与える。弱点・抵抗力はバトルポケモンにだけ
-/// 計算する（上級ガイド p.22〜23）。
-fn damage_one_opponent_pokemon(amount: u16) -> AttackText {
-    before_damage(Effect::ChoosePokemon {
-        chooser: PlayerSpec::You,
-        from: PokemonGroup::Field(PlayerSpec::Opponent),
-        filter: PokemonFilter::Any,
-        selection: Selection::Exactly(Expr::Const(1)),
-        store: CHOSEN,
-    })
-    .and(also_damage(Target::Chosen(CHOSEN), amount))
-    .and(unprinted())
-}
-
-fn flip_coins(count: Expr) -> Effect {
-    Effect::FlipCoins {
-        flips: Flips::Times(count),
-        store: COINS,
-    }
-}
-
-fn times(count: Expr, amount: u16) -> Expr {
-    Expr::Mul(Box::new(count), Box::new(Expr::Const(amount)))
-}
-
-fn choose_opponent_bench(store: Var) -> Effect {
-    Effect::ChoosePokemon {
-        chooser: PlayerSpec::You,
-        from: PokemonGroup::Bench(PlayerSpec::Opponent),
-        filter: PokemonFilter::Any,
-        selection: Selection::Exactly(Expr::Const(1)),
-        store,
-    }
-}
+//! ワザの効果文が、対戦で働くことのテスト。登録は自動で組み立てたもの（[`crate::generated`]）。
 
 #[cfg(test)]
 mod tests {
@@ -837,9 +572,9 @@ mod tests {
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
     }
 
-    /// 「相手のポケモン1匹に、{n}ダメージ。」のワザで、相手のバトルポケモン（弱点 炎 ×2）、
+    /// 「相手のポケモン1匹に、{n}ダメージ。」（ダメカン `counters` 個ぶん）のワザで、相手のバトルポケモン（弱点 炎 ×2）、
     /// ベンチポケモン（弱点 炎 ×2）、ベンチのテラスタルのポケモンを順にねらう。
-    fn damages_a_chosen_opponents_pokemon(text: &str) {
+    fn damages_a_chosen_opponents_pokemon(text: &str, counters: u16) {
         const TERASTAL: CardId = CardId(5);
         let weak = |id: CardId, name: &str| {
             let mut pokemon = basic(id.0, name, 200);
@@ -868,8 +603,8 @@ mod tests {
                 .build()
         };
         let expected = [
-            (None, DamageCounters(6)),
-            (Some(0), DamageCounters(3)),
+            (None, DamageCounters(counters * 2)),
+            (Some(0), DamageCounters(counters)),
             (Some(1), DamageCounters(0)),
         ];
         for (bench, counters) in expected {
@@ -895,13 +630,15 @@ mod tests {
     fn damages_a_chosen_opponents_pokemon_bracketed() {
         damages_a_chosen_opponents_pokemon(
             "相手のポケモン1匹に、30ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+            3,
         );
     }
 
-    #[effect_test("相手のポケモン1匹に、30ダメージ。ベンチは弱点・抵抗力を計算しない。")]
+    #[effect_test("相手のポケモン1匹に、10ダメージ。ベンチは弱点・抵抗力を計算しない。")]
     fn damages_a_chosen_opponents_pokemon_unbracketed() {
         damages_a_chosen_opponents_pokemon(
-            "相手のポケモン1匹に、30ダメージ。ベンチは弱点・抵抗力を計算しない。",
+            "相手のポケモン1匹に、10ダメージ。ベンチは弱点・抵抗力を計算しない。",
+            1,
         );
     }
 

@@ -76,10 +76,15 @@ impl AttackCases {
         case: &AttackCase,
     ) -> Result<Assembly, Rejection> {
         let context = CardContext {
-            card_of: &|name| self.names.get(name).copied().flatten(),
+            card_of: &|name| self.card(name),
             attacks: &case.attacks,
         };
         assembler.attack(&case.text, context)
+    }
+
+    /// 正規化した名前 `name` を持つカード。
+    pub(crate) fn card(&self, name: &str) -> Option<CardId> {
+        self.names.get(name).copied().flatten()
     }
 }
 
@@ -277,7 +282,7 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (1, "自分の山札を2枚引く。", Some("自分の山札を{n}枚引く。")),
+                (1, "自分の山札を2枚引く。", None),
                 (
                     2,
                     "コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。",

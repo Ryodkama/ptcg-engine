@@ -175,7 +175,7 @@ struct Read<'a> {
     result: Result<(String, Result<Entry, String>), Rejection>,
 }
 
-/// 手で書いた登録の無い効果文のうち、組み立てられるものの登録を作る。
+/// 組み立てられる効果文の登録を作る。特性とトレーナーズは、手で書いた登録の無いものだけ。
 ///
 /// 登録は効果文だけで引かれるので、同じ鍵に当てはまるすべてのカードで組み立てられ、同じコードに
 /// なるときだけ作る。1 つでも違えば、読み込みのときのエラーか、誤った効果になる。
@@ -188,20 +188,17 @@ pub fn generate(
     usages: &UsageCases,
     assembler: &Assembler,
 ) -> Result<Generated, DoubleDefinitions> {
-    let attacks = attacks
-        .cases
-        .iter()
-        .filter(|case| case.hand_written.is_none())
-        .map(|case| Read {
-            text: &case.text,
-            result: attacks.assemble(assembler, case).and_then(|assembly| {
-                assembly.clone().into_def(case.printed)?;
-                let module = Module::of_attack(&assembly.steps);
-                Ok(read(module, &assembly.steps, &[], &case.attacks, |w| {
-                    w.attack_text(assembly.parts())
-                }))
-            }),
-        });
+    let attacks = attacks.cases.iter().map(|case| Read {
+        text: &case.text,
+        result: attacks.assemble(assembler, case).and_then(|assembly| {
+            assembly.clone().into_def(case.printed)?;
+            let module = Module::of_attack(&assembly.steps);
+            let card_of = |name: &str| attacks.card(name);
+            Ok(read(module, &assembly.steps, card_of, &case.attacks, |w| {
+                w.attack_text(assembly.parts())
+            }))
+        }),
+    });
     let usage = |kind: Module| {
         usages.cases.iter().filter_map(move |case| {
             let attacks: &[String] = match (&case.holder, kind) {
@@ -213,9 +210,8 @@ pub fn generate(
                 return None;
             }
             let assembled = usages.assemble(assembler, case).map(|(steps, def)| {
-                let cards = |names: &[String]| names.iter().map(|n| usages.card(n)).collect();
-                let cards: Vec<_> = key(&steps).map_or_else(|_| Vec::new(), |(_, n)| cards(&n));
-                read(kind, &steps, &cards, attacks, |w| match &def {
+                let card_of = |name: &str| usages.card(name);
+                read(kind, &steps, card_of, attacks, |w| match &def {
                     UsageDef::Ability(ability) => w.ability(ability),
                     UsageDef::Trainer(text) => w.trainer(text),
                 })
@@ -330,12 +326,12 @@ fn covers(key: &str, text: &str) -> bool {
     }
 }
 
-/// 読み方 `steps` から、登録の鍵と登録を作る。`cards` は鍵の名前のそれぞれを持つカード、`write` は
-/// 部品を作る式を書く。
+/// 読み方 `steps` から、登録の鍵と登録を作る。`card_of` は名前を持つカードを引き、`write` は部品を
+/// 作る式を書く。
 fn read(
     module: Module,
     steps: &[Step],
-    cards: &[Option<CardId>],
+    card_of: impl Fn(&str) -> Option<CardId>,
     attacks: &[String],
     write: impl FnOnce(&mut Writer<'_>) -> Result<String, CodeError>,
 ) -> (String, Result<Entry, String>) {
@@ -346,7 +342,8 @@ fn read(
             return (text, Err(reason));
         }
     };
-    let mut writer = Writer::new(&names, cards, attacks);
+    let cards: Vec<_> = names.iter().map(|name| card_of(name)).collect();
+    let mut writer = Writer::new(&names, &cards, attacks);
     let entry = write(&mut writer)
         .map_err(|error| error.to_string())
         .map(|code| Entry {

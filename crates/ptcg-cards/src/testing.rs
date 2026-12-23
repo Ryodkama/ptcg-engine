@@ -1,7 +1,7 @@
 //! テストの道具：効果文の登録のテスト（`#[effect_test]`）の確かめと、架空のカード
 //! （docs/design-cards.md 6 章）。
 //!
-//! 手で書いた登録にはテストが 1 つ以上要る。テストの無い登録があると、ここのテストが失敗する。
+//! 手で書いた登録（特性とトレーナーズ）にはテストが 1 つ以上要る。テストの無い登録があると、ここのテストが失敗する。
 //! 自動で組み立てた登録（[`crate::generated`]）は、効果文ごとではなく句の型ごとのテストで
 //! 確かめるので（10.4）、ここでは求めない。
 //! テストの一覧は、このクレートのソースの `#[effect_test("…")]` の行から読む。
@@ -18,17 +18,14 @@ use crate::data::{
     BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
     Regulation, Trainer,
 };
-use crate::db::CardDb;
+use crate::db::{CardDb, EffectSlot};
 use crate::registry::{Registry, TextKind, normalize};
 
 /// `#[effect_test]` の効果文が、登録の鍵そのものか、1 つ以上の登録にあいまいでなく当てはまること。
 pub(crate) fn assert_registered(text: &str) {
     let registry = Registry::builtin().unwrap();
     let tested = tested_keys(&registry, text);
-    assert!(
-        !tested.is_empty(),
-        "効果文 {text:?} に当てはまる登録が無いか、あいまい"
-    );
+    assert!(!tested.is_empty(), "{}", unregistered(text));
 }
 
 /// `text` のテストが確かめる登録。
@@ -169,14 +166,29 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
     })
 }
 
-/// `cards` に、このクレートの登録を当てたデータベース。
+/// `cards` に、このクレートの登録を当てたデータベース。登録の無いワザの効果文があれば失敗する。
+/// 未対応のワザはダメージの表記だけで動くので、気づかずに何も確かめないテストになるため。
 pub(crate) fn db(cards: Vec<CardData>) -> Arc<CardDb> {
-    Arc::new(
-        CardDb::new(CardDataFile {
-            v: FORMAT_VERSION,
-            cards,
-        })
-        .unwrap(),
+    let db = CardDb::new(CardDataFile {
+        v: FORMAT_VERSION,
+        cards,
+    })
+    .unwrap();
+    for card in db.cards() {
+        for slot in db.missing_effects(card.id()).unwrap() {
+            let text = card.effect_text(*slot).unwrap();
+            let is_attack = matches!(slot, EffectSlot::Attack(_));
+            assert!(!is_attack || text.is_empty(), "{}", unregistered(text));
+        }
+    }
+    Arc::new(db)
+}
+
+/// 登録の無い効果文のテストを直す手がかり。
+fn unregistered(text: &str) -> String {
+    format!(
+        "効果文 {text:?} に当てはまる登録が無いか、あいまい。ワザの登録は基本データにある文だけなので、\
+         架空のカードにも、基本データにある数やタイプの文を使う"
     )
 }
 
