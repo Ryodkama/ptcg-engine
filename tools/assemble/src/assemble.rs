@@ -1625,6 +1625,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_whole_text_does_not_hide_a_sentence_read_twice() {
+        const WHOLES: &[Whole<AttackText>] = &[Whole {
+            key: "のぞむなら、自分の山札を{n}枚引く。",
+            build: |_, _| Ok(AttackText::default()),
+        }];
+        const DRAW: &[Phrase] = &[duplicate("自分の山札を{n}枚引く。")];
+        let text = "のぞむなら、自分の山札を2枚引く。";
+        for (more, ambiguous) in [(PHRASE, false), (DRAW, true)] {
+            let assembler = Assembler {
+                wholes: Matcher::new(WHOLES).unwrap(),
+                ..with_phrases(more)
+            };
+            let error = assembler.attack(text, CONTEXT).unwrap_err();
+            assert_eq!(
+                matches!(error, Rejection::Ambiguous { .. }),
+                ambiguous,
+                "{error:?}"
+            );
+            assert_eq!(
+                matches!(error, Rejection::ReadTwice { .. }),
+                !ambiguous,
+                "{error:?}"
+            );
+        }
+    }
+
     /// 予備の表のほかは、表どうしでも同じ文を 2 回書けない。
     #[test]
     fn tables_do_not_hide_each_other() {

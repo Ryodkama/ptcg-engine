@@ -83,11 +83,16 @@ pub(crate) fn read<T: 'static, A>(
         return by_sentence();
     };
     let key = matched.phrase.key;
-    if by_sentence().is_ok() {
-        return Err(Rejection::DefinedTwice {
-            text: text.to_owned(),
-            whole: key,
-        });
+    match by_sentence() {
+        Ok(_) => {
+            return Err(Rejection::DefinedTwice {
+                text: text.to_owned(),
+                whole: key,
+            });
+        }
+        // 文の定義が重なっていることを、全体の型で隠さない
+        Err(rejection) if rejection.is_double_definition() => return Err(rejection),
+        Err(_) => {}
     }
     let made = (matched.phrase.build)(&matched.bound, &mut Vars::default())
         .map_err(|error| unsupported(text, &error))?;
