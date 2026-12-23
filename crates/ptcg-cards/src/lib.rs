@@ -28,7 +28,7 @@ pub use registry::{
 /// （[`parts::Template`]）と、ワザ、特性、トレーナーズの部品だけを置く。
 pub mod parts {
     pub use crate::generated::{
-        Generated, generated_abilities, generated_attacks, generated_trainers,
+        Generated, generated_abilities, generated_attacks, generated_trainers, generated_wholes,
     };
     pub use crate::registry::{
         AttackText, Params, Template, TextPart, TrainerText, activated_when, also_damage,

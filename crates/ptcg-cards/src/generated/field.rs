@@ -11,6 +11,22 @@ use super::{n, optional};
 use crate::registry::{AttackText, Entry, before_damage, effects, unprinted};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 句 このポケモンと、ついているすべてのカードを、手札にもどす。
+    Entry {
+        key: "このポケモンと、ついているすべてのカードを、手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Hand,
+                },
+            ])))
+        },
+    },
     // 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
         key: "このポケモンをベンチポケモンと入れ替える。",

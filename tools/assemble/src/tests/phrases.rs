@@ -74,6 +74,18 @@ pub(super) const EXAMPLES: &[(&str, Option<Damage>)] = &[
         TIMES,
     ),
     (
+        "自分の山札を上から6枚トラッシュし、その中にある「基本水エネルギー」の枚数×30ダメージ。",
+        TIMES,
+    ),
+    (
+        "自分のトラッシュにある「基本水エネルギー」をすべて相手に見せ、その枚数×30ダメージ。その後、見せたエネルギーを山札にもどして切る。",
+        TIMES,
+    ),
+    (
+        "自分のベンチに「ルナトーン」がいないなら、このワザは失敗。このワザのダメージは弱点・抵抗力を計算しない。",
+        PLAIN,
+    ),
+    (
         "このポケモンにのっているダメカンの数×10ダメージぶん、このワザのダメージは小さくなる。",
         MINUS,
     ),
@@ -700,6 +712,52 @@ fn the_opponents_hand_is_revealed_before_counting() {
             ..AttackDef::default()
         }
     );
+}
+
+#[test]
+fn discarded_deck_top_is_counted() {
+    assert_eq!(
+        def(
+            "自分の山札を上から6枚トラッシュし、その中にある「基本水エネルギー」の枚数×30ダメージ。",
+            TIMES
+        ),
+        AttackDef {
+            before_damage: Some(Effect::DiscardDeckTop {
+                player: YOU,
+                count: c(6),
+                store: Var(0),
+            }),
+            damage: vec![opp_active(Expr::Mul(
+                b(c(30)),
+                b(Expr::CountOf(
+                    Var(0),
+                    CardFilter::BasicEnergyOf(EnergyType::Water)
+                ))
+            ))],
+            ..AttackDef::default()
+        }
+    );
+}
+
+#[test]
+fn an_attack_can_need_a_named_pokemon_on_the_bench() {
+    let missing = Cond::Not(Box::new(Cond::has_pokemon(
+        PokemonGroup::Bench(YOU),
+        PokemonFilter::SameName(LUNATONE),
+    )));
+    assert_eq!(
+        def(
+            "自分のベンチに「ルナトーン」がいないなら、このワザは失敗。",
+            PLAIN
+        )
+        .before_damage,
+        Some(Effect::when(missing, Effect::FailAttack))
+    );
+    // 名前の決まらないカード
+    assert!(is_unsupported(&rejected_with(
+        "自分のベンチに「知らない名前」がいないなら、このワザは失敗。",
+        PLAIN
+    )));
 }
 
 #[test]

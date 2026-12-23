@@ -86,23 +86,24 @@ impl fmt::Display for EffectSlot {
 pub enum EffectSource {
     /// 効果文の無いワザ。ダメージの表記どおりに動く。
     NoText,
-    /// 効果文と完全に一致する登録。値は登録の鍵。
+    /// 手で書いた、効果文と完全に一致する登録。値は登録の鍵。
     Exact(&'static str),
-    /// 型の登録。
+    /// 手で書いた型の登録。
     Template {
         /// 登録の鍵。
         key: &'static str,
         /// 型の変数に当てはまった値。文に現れた順。
         values: Vec<String>,
     },
-    /// 自動で組み立てた登録（docs/design-cards.md 10 章）。手で書いた登録が無いときだけ当てる。
+    /// 自動で組み立てた登録（docs/design-cards.md 10 章）。特性とトレーナーズでは、手で書いた登録が
+    /// 無いときだけ当てる。
     Generated {
         /// 登録の鍵。
         key: &'static str,
         /// 型の変数に当てはまった値。文に現れた順。型でなければ空。
         values: Vec<String>,
     },
-    /// カード ID を指定した上書き。
+    /// カード ID を指定した上書き。ワザには無い。
     Override,
     /// 登録が無い（未対応）。効果文の無い「×」のワザも含む。
     Missing,
@@ -284,29 +285,24 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             slot,
             error,
         };
-        let (text, mut source) = match registry.attack_overrides.get(&(p.id, index)) {
-            Some(o) => (
-                Some((o.build)().map_err(|e| fail(e.into()))?),
-                EffectSource::Override,
-            ),
-            None if normalize(&attack.text).is_empty() => (None, EffectSource::NoText),
-            None => match used
-                .record(
-                    TextKind::Attack,
-                    registry.resolve_attack(&normalize(&attack.text)),
-                    attack_names(p),
-                )
-                .map_err(|e| fail(e.into()))?
-            {
-                Some((origin, entry, params)) => (
-                    Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
-                    EffectSource::found(origin, entry.key, &params),
-                ),
-                None => {
-                    effects.missing.push(slot);
-                    (None, EffectSource::Missing)
-                }
-            },
+        let text = normalize(&attack.text);
+        let (text, mut source) = if text.is_empty() {
+            (None, EffectSource::NoText)
+        } else if let Some((origin, entry, params)) = used
+            .record(
+                TextKind::Attack,
+                registry.resolve_attack(&text),
+                attack_names(p),
+            )
+            .map_err(|e| fail(e.into()))?
+        {
+            (
+                Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
+                EffectSource::found(origin, entry.key, &params),
+            )
+        } else {
+            effects.missing.push(slot);
+            (None, EffectSource::Missing)
         };
         let def = match text {
             Some(text) => Some(text.into_def(attack.damage).map_err(|e| fail(e.into()))?),
@@ -452,20 +448,13 @@ fn warnings(
         };
         let fits = match data {
             CardData::Pokemon(p) => {
-                let attacks = registry.attack_overrides.range((card, AttackIndex(0))..);
                 let abilities = registry.ability_overrides.range((card, AbilityIndex(0))..);
-                attacks
+                abilities
                     .take_while(|((c, _), _)| *c == card)
-                    .all(|((_, i), _)| usize::from(i.0) < p.attacks.len())
-                    && abilities
-                        .take_while(|((c, _), _)| *c == card)
-                        .all(|((_, i), _)| usize::from(i.0) < p.abilities.len())
+                    .all(|((_, i), _)| usize::from(i.0) < p.abilities.len())
                     && !registry.trainer_overrides.contains_key(&card)
             }
-            CardData::Trainer(_) => {
-                !registry.attack_overrides.keys().any(|(c, _)| *c == card)
-                    && !registry.ability_overrides.keys().any(|(c, _)| *c == card)
-            }
+            CardData::Trainer(_) => !registry.ability_overrides.keys().any(|(c, _)| *c == card),
             CardData::BasicEnergy(_) => false,
         };
         if !fits {
@@ -485,30 +474,46 @@ mod tests {
     use super::*;
     use crate::data::{CardDataFile, FORMAT_VERSION};
     use crate::db::{CardDb, DeckError, DeckProblem};
+    use crate::generated::GeneratedAttacks;
     use crate::registry::{
-        AbilityOverride, AttackOverride, AttackText, Entry, Registrations, RegistryError,
-        TemplateError, TrainerOverride, ability, also_damage, attack, override_ability,
-        override_attack, override_trainer, passive, trainer,
+        AbilityOverride, AttackText, Entry, Registrations, RegistryError, TemplateError,
+        TrainerOverride, ability, also_damage, override_ability, override_trainer, passive,
+        trainer,
     };
     use crate::testing::{ability as ability_data, attack as attack_data, basic, energy};
 
-    const NO_ATTACKS: &[Entry<AttackText>] = &[];
-    const NO_ABILITIES: &[Entry<Ability>] = &[];
-    const NO_TRAINERS: &[Entry<TrainerText>] = &[];
+    const NOTHING: Registrations = Registrations {
+        attacks: GeneratedAttacks::NONE,
+        abilities: &[],
+        trainers: &[],
+        generated_abilities: &[],
+        generated_trainers: &[],
+        ability_overrides: &[],
+        trainer_overrides: &[],
+    };
 
-    const fn attacks_only(attacks: &'static [Entry<AttackText>]) -> Registrations {
+    const fn attacks_only(attacks: &'static [&'static [Entry<AttackText>]]) -> Registrations {
         Registrations {
-            attacks,
-            abilities: NO_ABILITIES,
-            trainers: NO_TRAINERS,
-            generated_attacks: &[],
-            generated_abilities: &[],
-            generated_trainers: &[],
-            attack_overrides: &[],
-            ability_overrides: &[],
-            trainer_overrides: &[],
+            attacks: GeneratedAttacks::of_test(attacks),
+            ..NOTHING
         }
     }
+
+    /// 手で書いた特性の登録だけ。
+    const fn abilities_only(abilities: &'static [Entry<Ability>]) -> Registrations {
+        Registrations {
+            abilities,
+            ..NOTHING
+        }
+    }
+
+    /// 最大HPを `n` だけ増やす特性。
+    fn more_hp(n: i16) -> Ability {
+        passive(Passive::new(Recipients::This, ContinuousEffect::MaxHp(n)))
+    }
+
+    const MORE_HP: Entry<Ability> =
+        ability! { "最大HPは「＋{n}」される。" => |p| more_hp(p.signed(0)?) };
 
     fn load(cards: Vec<CardData>, registrations: Registrations) -> Result<CardDb, CardDbError> {
         let registry = Registry::new(registrations).map_err(CardDbError::Registry)?;
@@ -533,6 +538,25 @@ mod tests {
             .collect()
     }
 
+    /// ID 1 から順に、効果文 `texts` の特性を 1 つずつ持つポケモン。
+    fn holders(texts: &[&str]) -> Vec<CardData> {
+        (1..)
+            .zip(texts)
+            .map(|(id, text)| {
+                let mut p = basic(id, &format!("ポケモン{id}"), 100);
+                p.abilities.push(ability_data(text));
+                CardData::Pokemon(p)
+            })
+            .collect()
+    }
+
+    fn passive_effect(db: &CardDb, id: u32) -> Option<ContinuousEffect> {
+        let [ability] = db.abilities(CardId(id)) else {
+            return None;
+        };
+        Some(ability.passives.first()?.effect)
+    }
+
     fn self_damage(db: &CardDb, id: u32) -> Option<Vec<DamageSpec>> {
         let def = db.attack_def(CardId(id), AttackIndex(0))?;
         Some(def.damage.iter().skip(1).cloned().collect())
@@ -544,14 +568,17 @@ mod tests {
 
     #[test]
     fn names_in_text_are_located_by_name_and_attack() {
-        const ATTACKS: &[Entry<AttackText>] =
-            &[attack! { "「{card_name}」と「{card_name}」。" => |p| {
+        const ATTACKS: &[&[Entry<AttackText>]] = &[&[Entry {
+            key: "「{card_name}」と「{card_name}」。",
+            build: |p| {
                 p.card(0)?;
-                Effect::Draw {
+                Ok(Effect::Draw {
                     player: PlayerSpec::You,
                     count: Expr::Const(u16::from(p.attack(1)?.0)),
                 }
-            } }];
+                .into())
+            },
+        }]];
         let text = "「ポケモン2」と「ワザ」。";
         let mut cards = attackers(&[text, ""]);
         let db = load(cards.clone(), attacks_only(ATTACKS)).unwrap();
@@ -582,42 +609,33 @@ mod tests {
 
     #[test]
     fn exact_match_wins_over_template() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
-            attack! { "このポケモンにも10ダメージ。" => also_damage(Target::This, 99) },
+        const ABILITIES: &[Entry<Ability>] = &[
+            MORE_HP,
+            ability! { "最大HPは「＋10」される。" => more_hp(99) },
         ];
-        let db = load(
-            attackers(&[
-                "このポケモンにも10ダメージ。",
-                "このポケモンにも 20ダメージ。",
-            ]),
-            attacks_only(ATTACKS),
-        )
-        .unwrap();
-        assert_eq!(self_damage(&db, 1), Some(this(99)));
-        assert_eq!(self_damage(&db, 2), Some(this(20)));
+        let texts = ["最大HPは「＋10」される。", "最大HPは 「＋20」される。"];
+        let db = load(holders(&texts), abilities_only(ABILITIES)).unwrap();
+        assert_eq!(passive_effect(&db, 1), Some(ContinuousEffect::MaxHp(99)));
+        assert_eq!(passive_effect(&db, 2), Some(ContinuousEffect::MaxHp(20)));
         assert!(db.warnings().is_empty());
     }
 
+    const SELF_DAMAGE: Entry<AttackText> = Entry {
+        key: "このポケモンにも10ダメージ。",
+        build: |_| Ok(also_damage(Target::This, 10)),
+    };
+
     #[test]
-    fn hand_written_registrations_win_over_generated_ones() {
-        const HAND: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
-        ];
-        const GENERATED: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも10ダメージ。" => also_damage(Target::This, 99) },
-            attack! { "「{card_name}」にも20ダメージ。" => also_damage(Target::This, 20) },
-        ];
-        let registrations = Registrations {
-            generated_attacks: &[GENERATED],
-            ..attacks_only(HAND)
+    fn attack_registrations_are_generated() {
+        const NAMED: Entry<AttackText> = Entry {
+            key: "「{card_name}」にも20ダメージ。",
+            build: |_| Ok(also_damage(Target::This, 20)),
         };
-        let texts = ["このポケモンにも10ダメージ。", "「A」にも20ダメージ。"];
-        let db = load(attackers(&texts), registrations).unwrap();
+        let texts = ["このポケモンにも 10ダメージ。", "「A」にも20ダメージ。"];
+        let db = load(attackers(&texts), attacks_only(&[&[SELF_DAMAGE], &[NAMED]])).unwrap();
         assert_eq!(self_damage(&db, 1), Some(this(10)));
         assert_eq!(self_damage(&db, 2), Some(this(20)));
         let source = |id| &db.effect_sources(CardId(id)).unwrap()[0].1;
-        assert!(matches!(source(1), EffectSource::Template { .. }));
         assert_eq!(
             source(2),
             &EffectSource::Generated {
@@ -626,38 +644,41 @@ mod tests {
             }
         );
         // 使われない生成した登録は、書き写し間違いではないので警告にしない
-        assert!(db.warnings().is_empty());
+        let unused = load(attackers(&[""]), attacks_only(&[&[SELF_DAMAGE]])).unwrap();
+        assert!(unused.warnings().is_empty());
     }
 
+    /// ワザでは、完全一致を型より優先せず、定義が 2 か所にあるとする。
     #[test]
-    fn generated_registration_with_a_hand_written_key_is_error() {
-        const HAND: &[Entry<AttackText>] =
-            &[attack! { "自分の山札を1枚引く。" => also_damage(Target::This, 10) }];
-        const GENERATED: &[Entry<AttackText>] =
-            &[attack! { "自分の山札を1枚 引く。" => also_damage(Target::This, 10) }];
-        let generated = |generated_attacks, hand| {
-            Registry::new(Registrations {
-                generated_attacks,
-                ..attacks_only(hand)
-            })
+    fn an_attack_text_is_defined_once() {
+        const TEMPLATE: Entry<AttackText> = Entry {
+            key: "このポケモンにも{n}ダメージ。",
+            build: |p| Ok(also_damage(Target::This, p.n(0)?)),
         };
+        let error = Registry::new(attacks_only(&[&[SELF_DAMAGE], &[TEMPLATE]])).unwrap_err();
         assert_eq!(
-            generated(&[GENERATED], HAND).unwrap_err(),
-            RegistryError::GeneratedDuplicate {
+            error,
+            RegistryError::DefinedTwice {
                 kind: TextKind::Attack,
-                key: "自分の山札を1枚 引く。",
+                key: SELF_DAMAGE.key,
+                template: TEMPLATE.key,
             }
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains(SELF_DAMAGE.key) && message.contains(TEMPLATE.key),
+            "{message}"
         );
         // 別のファイルどうしでも、同じ効果文は 1 回だけ
         assert!(matches!(
-            generated(&[GENERATED, GENERATED], NO_ATTACKS),
+            Registry::new(attacks_only(&[&[SELF_DAMAGE], &[SELF_DAMAGE]])),
             Err(RegistryError::DuplicateKey { .. })
         ));
     }
 
-    /// 特性とトレーナーズでも、手で書いた登録を優先し、同じ鍵が両方にあればエラーにする。
+    /// 特性とトレーナーズでは、手で書いた登録を優先し、同じ鍵が両方にあればエラーにする。
     #[test]
-    fn generated_usage_registrations_follow_the_same_rules_as_attacks() {
+    fn hand_written_usage_registrations_win_over_generated_ones() {
         const HP: Passive = Passive {
             recipients: Recipients::This,
             effect: ContinuousEffect::MaxHp(10),
@@ -677,7 +698,7 @@ mod tests {
             trainers: TRAINERS,
             generated_abilities: SAME_ABILITY,
             generated_trainers: SAME_TRAINER,
-            ..attacks_only(NO_ATTACKS)
+            ..NOTHING
         };
         let mut holder = basic(1, "ポケモン1", 100);
         let text = "最大HPは「＋50」される。";
@@ -691,8 +712,8 @@ mod tests {
         }
         // 手で書いた登録が無ければ、自動で組み立てた登録を当てる
         let only_generated = Registrations {
-            abilities: NO_ABILITIES,
-            trainers: NO_TRAINERS,
+            abilities: &[],
+            trainers: &[],
             ..registrations
         };
         let db = load(cards, only_generated).unwrap();
@@ -720,32 +741,30 @@ mod tests {
 
     #[test]
     fn same_text_is_registered_once_per_kind() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "自分の山札を1枚引く。" => also_damage(Target::This, 10) },
-            attack! { "自分の山札を1枚 引く。" => also_damage(Target::This, 20) },
+        const ABILITIES: &[Entry<Ability>] = &[
+            ability! { "自分の山札を1枚引く。" => more_hp(10) },
+            ability! { "自分の山札を1枚 引く。" => more_hp(20) },
         ];
         assert_eq!(
-            Registry::new(attacks_only(ATTACKS)).unwrap_err(),
+            Registry::new(abilities_only(ABILITIES)).unwrap_err(),
             RegistryError::DuplicateKey {
-                kind: TextKind::Attack,
+                kind: TextKind::Ability,
                 key: "自分の山札を1枚 引く。",
             }
         );
-        const TEMPLATES: &[Entry<AttackText>] = &[
-            attack! { "{n}枚引く。" => also_damage(Target::This, 10) },
-            attack! { "{n}枚引く。" => also_damage(Target::This, 20) },
-        ];
         assert!(matches!(
-            Registry::new(attacks_only(TEMPLATES)),
+            Registry::new(abilities_only(&[MORE_HP, MORE_HP])),
             Err(RegistryError::DuplicateKey { .. })
         ));
         // ワザと特性は鍵の空間が別
-        const ABILITIES: &[Entry<Ability>] =
-            &[ability! { "自分の山札を1枚引く。" => Ability::default() }];
+        const ATTACK: Entry<AttackText> = Entry {
+            key: "自分の山札を1枚引く。",
+            build: |_| Ok(AttackText::default()),
+        };
         assert!(
             Registry::new(Registrations {
-                abilities: ABILITIES,
-                ..attacks_only(&ATTACKS[..1])
+                abilities: &ABILITIES[..1],
+                ..attacks_only(&[&[ATTACK]])
             })
             .is_ok()
         );
@@ -753,73 +772,66 @@ mod tests {
 
     #[test]
     fn malformed_template_and_empty_key_are_errors() {
-        const BAD: &[Entry<AttackText>] =
-            &[attack! { "{number}ダメージ。" => also_damage(Target::This, 10) }];
+        const BAD: &[Entry<Ability>] = &[ability! { "{number}ダメージ。" => more_hp(10) }];
         assert_eq!(
-            Registry::new(attacks_only(BAD)).unwrap_err(),
+            Registry::new(abilities_only(BAD)).unwrap_err(),
             RegistryError::InvalidTemplate {
-                kind: TextKind::Attack,
+                kind: TextKind::Ability,
                 key: "{number}ダメージ。",
                 error: TemplateError::UnknownPlaceholder("number".to_owned()),
             }
         );
-        const EMPTY: &[Entry<AttackText>] = &[attack! { " \n" => also_damage(Target::This, 10) }];
+        const EMPTY: &[Entry<Ability>] = &[ability! { " \n" => more_hp(10) }];
         assert_eq!(
-            Registry::new(attacks_only(EMPTY)).unwrap_err(),
-            RegistryError::EmptyKey(TextKind::Attack)
+            Registry::new(abilities_only(EMPTY)).unwrap_err(),
+            RegistryError::EmptyKey(TextKind::Ability)
         );
     }
 
     #[test]
     fn text_matching_two_templates_is_error() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
-            attack! { "このポケモンにも1{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
+        const ABILITIES: &[Entry<Ability>] = &[
+            MORE_HP,
+            ability! { "最大HPは「＋1{n}」される。" => |p| more_hp(p.signed(0)?) },
         ];
-        let error = load(
-            attackers(&["このポケモンにも10ダメージ。"]),
-            attacks_only(ATTACKS),
-        )
-        .unwrap_err();
+        let texts = ["最大HPは「＋10」される。"];
+        let error = load(holders(&texts), abilities_only(ABILITIES)).unwrap_err();
         let CardDbError::Effect { id, slot, error } = error else {
             panic!("{error:?}");
         };
-        assert_eq!((id, slot), (CardId(1), EffectSlot::Attack(AttackIndex(0))));
+        assert_eq!(
+            (id, slot),
+            (CardId(1), EffectSlot::Ability(AbilityIndex(0)))
+        );
         assert_eq!(
             error,
             EffectError::Ambiguous(vec![
-                "このポケモンにも{n}ダメージ。",
-                "このポケモンにも1{n}ダメージ。"
+                "最大HPは「＋{n}」される。",
+                "最大HPは「＋1{n}」される。"
             ])
         );
         // 完全一致の登録があれば、あいまいにならない
-        const WITH_EXACT: &[Entry<AttackText>] = &[
-            ATTACKS[0],
-            ATTACKS[1],
-            attack! { "このポケモンにも10ダメージ。" => also_damage(Target::This, 10) },
+        const WITH_EXACT: &[Entry<Ability>] = &[
+            ABILITIES[0],
+            ABILITIES[1],
+            ability! { "最大HPは「＋10」される。" => more_hp(10) },
         ];
-        assert!(
-            load(
-                attackers(&["このポケモンにも10ダメージ。"]),
-                attacks_only(WITH_EXACT)
-            )
-            .is_ok()
-        );
+        assert!(load(holders(&texts), abilities_only(WITH_EXACT)).is_ok());
     }
 
     #[test]
     fn unused_registrations_are_warnings() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
-            attack! { "このポケモンにも{n}ダメージを与える。" => |p| also_damage(Target::This, p.n(0)?) },
+        const ABILITIES: &[Entry<Ability>] = &[
+            MORE_HP,
+            ability! { "最大HPは「＋{n}」になる。" => |p| more_hp(p.signed(0)?) },
         ];
-        const OVERRIDES: &[AttackOverride] =
-            &[override_attack!(card: 99, attack: 0 => also_damage(Target::This, 10))];
+        const OVERRIDES: &[AbilityOverride] =
+            &[override_ability!(card: 99, ability: 0 => more_hp(10))];
         let db = load(
-            attackers(&["このポケモンにも10ダメージ。"]),
+            holders(&["最大HPは「＋10」される。"]),
             Registrations {
-                attack_overrides: OVERRIDES,
-                ..attacks_only(ATTACKS)
+                ability_overrides: OVERRIDES,
+                ..abilities_only(ABILITIES)
             },
         )
         .unwrap();
@@ -827,8 +839,8 @@ mod tests {
             db.warnings(),
             [
                 RegistryWarning::Unused {
-                    kind: TextKind::Attack,
-                    key: "このポケモンにも{n}ダメージを与える。",
+                    kind: TextKind::Ability,
+                    key: "最大HPは「＋{n}」になる。",
                 },
                 RegistryWarning::UnusedOverride(CardId(99)),
             ]
@@ -837,9 +849,10 @@ mod tests {
 
     #[test]
     fn registration_must_use_only_its_placeholders() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(1)?) },
-        ];
+        const ATTACKS: &[&[Entry<AttackText>]] = &[&[Entry {
+            key: "このポケモンにも{n}ダメージ。",
+            build: |p| Ok(also_damage(Target::This, p.n(1)?)),
+        }]];
         let error = load(
             attackers(&["このポケモンにも10ダメージ。"]),
             attacks_only(ATTACKS),
@@ -859,9 +872,10 @@ mod tests {
 
     #[test]
     fn damage_parts_must_agree_with_the_printed_mark() {
-        const ATTACKS: &[Entry<AttackText>] = &[attack! {
-            "{n}ダメージ追加。" => |p| crate::registry::bonus_damage(Expr::Const(p.n(0)?))
-        }];
+        const ATTACKS: &[&[Entry<AttackText>]] = &[&[Entry {
+            key: "20ダメージ追加。",
+            build: |_| Ok(crate::registry::bonus_damage(Expr::Const(20))),
+        }]];
         let mut p = basic(1, "ポケモン", 100);
         p.attacks.push(attack_data(
             Some((30, Some(DamageMark::Times))),
@@ -882,15 +896,9 @@ mod tests {
 
     #[test]
     fn override_replaces_the_registration_for_that_card_only() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
-        ];
-        const OVERRIDES: &[AttackOverride] =
-            &[override_attack!(card: 2, attack: 0 => also_damage(Target::This, 50))];
-        let mut cards = attackers(&[
-            "このポケモンにも10ダメージ。",
-            "このポケモンにも10ダメージ。",
-        ]);
+        const OVERRIDES: &[AbilityOverride] =
+            &[override_ability!(card: 2, ability: 0 => more_hp(50))];
+        let mut cards = holders(&["最大HPは「＋10」される。"; 2]);
         // 2 枚を同じ名前にする。上書きしたカードは、効果文が同じでも別の定義
         for card in &mut cards {
             if let CardData::Pokemon(p) = card {
@@ -900,80 +908,90 @@ mod tests {
         let db = load(
             cards,
             Registrations {
-                attack_overrides: OVERRIDES,
-                ..attacks_only(ATTACKS)
+                ability_overrides: OVERRIDES,
+                ..abilities_only(&[MORE_HP])
             },
         )
         .unwrap();
-        assert_eq!(self_damage(&db, 1), Some(this(10)));
-        assert_eq!(self_damage(&db, 2), Some(this(50)));
+        assert_eq!(passive_effect(&db, 1), Some(ContinuousEffect::MaxHp(10)));
+        assert_eq!(passive_effect(&db, 2), Some(ContinuousEffect::MaxHp(50)));
         assert_eq!(db.name_id(CardId(1)), db.name_id(CardId(2)));
         assert_ne!(db.def_id(CardId(1)), db.def_id(CardId(2)));
     }
 
     #[test]
     fn effect_sources_tell_which_registration_matched() {
-        const ATTACKS: &[Entry<AttackText>] = &[
-            attack! { "このポケモンにも{n}ダメージ。" => |p| also_damage(Target::This, p.n(0)?) },
-            attack! { "このポケモンにも10ダメージ。" => also_damage(Target::This, 99) },
+        const ABILITIES: &[Entry<Ability>] = &[
+            MORE_HP,
+            ability! { "最大HPは「＋10」される。" => more_hp(99) },
         ];
-        const OVERRIDES: &[AttackOverride] =
-            &[override_attack!(card: 2, attack: 0 => also_damage(Target::This, 50))];
-        let mut cards = attackers(&["このポケモンにも10ダメージ。", "未登録の文"]);
+        const OVERRIDES: &[AbilityOverride] =
+            &[override_ability!(card: 2, ability: 0 => more_hp(50))];
+        let mut cards = holders(&["最大HPは「＋10」される。", "未登録の文"]);
         if let Some(CardData::Pokemon(p)) = cards.first_mut() {
+            p.abilities.push(ability_data("最大HPは 「＋20」される。"));
+            p.abilities.push(ability_data("未登録の特性"));
             p.attacks.push(attack_data(
                 Some((30, None)),
-                "このポケモンにも 20ダメージ。",
+                "このポケモンにも10ダメージ。",
             ));
+            p.attacks
+                .push(attack_data(Some((30, None)), "未登録のワザ"));
             p.attacks.push(attack_data(Some((30, None)), ""));
             p.attacks
                 .push(attack_data(Some((30, Some(DamageMark::Times))), ""));
-            p.abilities.push(ability_data("未登録の特性"));
         }
         let db = load(
             cards,
             Registrations {
-                attack_overrides: OVERRIDES,
-                ..attacks_only(ATTACKS)
+                attacks: GeneratedAttacks::of_test(&[&[SELF_DAMAGE]]),
+                ability_overrides: OVERRIDES,
+                ..abilities_only(ABILITIES)
             },
         )
         .unwrap();
         let attack = |i| EffectSlot::Attack(AttackIndex(i));
+        let ability = |i| EffectSlot::Ability(AbilityIndex(i));
         assert_eq!(
             db.effect_sources(CardId(1)).unwrap(),
             [
                 (
                     attack(0),
-                    EffectSource::Exact("このポケモンにも10ダメージ。")
+                    EffectSource::Generated {
+                        key: "このポケモンにも10ダメージ。",
+                        values: Vec::new(),
+                    }
                 ),
+                (attack(1), EffectSource::Missing),
+                (attack(2), EffectSource::NoText),
+                (attack(3), EffectSource::Missing),
+                (ability(0), EffectSource::Exact("最大HPは「＋10」される。")),
                 (
-                    attack(1),
+                    ability(1),
                     EffectSource::Template {
-                        key: "このポケモンにも{n}ダメージ。",
+                        key: "最大HPは「＋{n}」される。",
                         values: vec!["20".to_owned()],
                     }
                 ),
-                (attack(2), EffectSource::NoText),
-                (attack(3), EffectSource::Missing),
-                (EffectSlot::Ability(AbilityIndex(0)), EffectSource::Missing),
+                (ability(2), EffectSource::Missing),
             ]
         );
         assert_eq!(
             db.effect_sources(CardId(2)).unwrap(),
-            [(attack(0), EffectSource::Override)]
+            [(ability(0), EffectSource::Override)]
         );
         assert_eq!(db.effect_sources(CardId(3)), None);
     }
 
     #[test]
     fn override_of_a_missing_slot_is_error() {
-        const OVERRIDES: &[AttackOverride] =
-            &[override_attack!(card: 1, attack: 1 => also_damage(Target::This, 50))];
+        const OVERRIDES: &[AbilityOverride] =
+            &[override_ability!(card: 1, ability: 1 => more_hp(50))];
         let error = load(
-            attackers(&[""]),
+            holders(&["未登録の特性"]),
             Registrations {
-                attack_overrides: OVERRIDES,
-                ..attacks_only(NO_ATTACKS)
+                ability_overrides: OVERRIDES,
+                ..NOTHING
             },
         )
         .unwrap_err();
@@ -988,7 +1006,7 @@ mod tests {
             attackers(&[""]),
             Registrations {
                 trainer_overrides: TRAINER_OVERRIDES,
-                ..attacks_only(NO_ATTACKS)
+                ..NOTHING
             },
         )
         .unwrap_err();
@@ -1004,7 +1022,7 @@ mod tests {
         assert_eq!(
             Registry::new(Registrations {
                 ability_overrides: DUPLICATE,
-                ..attacks_only(NO_ATTACKS)
+                ..NOTHING
             })
             .unwrap_err(),
             RegistryError::DuplicateOverride(CardId(1))
@@ -1049,7 +1067,7 @@ mod tests {
             Registrations {
                 abilities: ABILITIES,
                 trainers: TRAINERS,
-                ..attacks_only(NO_ATTACKS)
+                ..NOTHING
             },
         )
         .unwrap();
@@ -1087,7 +1105,7 @@ mod tests {
             )],
             Registrations {
                 trainers: TRAINERS,
-                ..attacks_only(NO_ATTACKS)
+                ..NOTHING
             },
         )
         .unwrap_err();
@@ -1116,7 +1134,7 @@ mod tests {
             )],
             Registrations {
                 trainers: TRAINERS,
-                ..attacks_only(NO_ATTACKS)
+                ..NOTHING
             },
         )
         .unwrap_err();
@@ -1158,7 +1176,7 @@ mod tests {
             crate::testing::trainer(5, TrainerKind::Supporter, "まだ書いていないサポート。"),
             energy(6),
         ];
-        let db = load(cards, attacks_only(NO_ATTACKS)).unwrap();
+        let db = load(cards, NOTHING).unwrap();
         assert!(db.is_supported(CardId(1)));
         assert!(db.is_supported(CardId(6)));
         assert_eq!(
