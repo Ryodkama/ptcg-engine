@@ -76,7 +76,7 @@ pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choic
                         let pokemon = Some(opportunity.pokemon);
                         // 起動の特性と同じく、何も変わらないと分かっているなら使えない。
                         holds_now(state, &declared.condition, player, pokemon)
-                            && may_change(state, &declared.effect, player, pokemon, None, false)
+                            && may_change(state, &declared.effect, player, pokemon, None, None)
                     })
             });
             (declared

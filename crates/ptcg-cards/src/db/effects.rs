@@ -14,8 +14,8 @@ use ptcg_engine::{
 use super::CardDbError;
 use crate::data::{CardData, Pokemon, Trainer};
 use crate::registry::{
-    Ambiguous, AttackText, AttackTextError, Entry, Origin, ParamError, Params, Registry,
-    RegistryWarning, Space, TextKind, TrainerText, normalize,
+    Ambiguous, AttackTextError, Found, Origin, ParamError, Params, Registry, RegistryWarning,
+    TextKind, TrainerText, normalize,
 };
 
 /// 1 枚のカードの、登録から作った定義。
@@ -109,7 +109,7 @@ pub enum EffectSource {
 }
 
 impl EffectSource {
-    fn attack(origin: Origin, key: &'static str, params: &Params) -> Self {
+    fn found(origin: Origin, key: &'static str, params: &Params) -> Self {
         match origin {
             Origin::HandWritten => Self::matched(key, params),
             Origin::Generated => EffectSource::Generated {
@@ -247,43 +247,23 @@ impl<'a> Used<'a> {
         }
     }
 
-    /// `space` で `text` に当てはまる登録を引き、使ったことを覚える。型の値には、効果文を持つ
-    /// カードのワザの名前 `attacks` を添える。
-    fn find<'b, T>(
+    /// 引いた登録 `found` を使ったことを覚え、型の値に、名前の指すカードと、効果文を持つカードの
+    /// ワザの名前 `attacks` を添える。
+    fn record<'b, T>(
         &mut self,
         kind: TextKind,
-        space: &Space<T>,
-        text: &str,
+        found: Result<Option<Found<T>>, Ambiguous>,
         attacks: impl IntoIterator<Item = &'b str>,
-    ) -> Result<Option<(Entry<T>, Params)>, Ambiguous> {
-        let mut found = space.resolve(&normalize(text))?;
-        if let Some((entry, params)) = &mut found {
-            self.keys.insert((kind, entry.key));
-            self.locate(params, attacks);
-        }
-        Ok(found)
-    }
-
-    /// ワザの効果文に当てはまる登録を、出どころと合わせて引く。ほかは [`Used::find`] と同じ。
-    fn find_attack<'b>(
-        &mut self,
-        registry: &Registry,
-        text: &str,
-        attacks: impl IntoIterator<Item = &'b str>,
-    ) -> Result<Option<(Origin, Entry<AttackText>, Params)>, Ambiguous> {
-        let mut found = registry.resolve_attack(&normalize(text))?;
+    ) -> Result<Option<Found<T>>, Ambiguous> {
+        let mut found = found?;
         if let Some((_, entry, params)) = &mut found {
-            self.keys.insert((TextKind::Attack, entry.key));
-            self.locate(params, attacks);
+            self.keys.insert((kind, entry.key));
+            params.locate(
+                |name| self.names.get(name).copied().flatten().map(|(id, _)| id),
+                attacks,
+            );
         }
         Ok(found)
-    }
-
-    fn locate<'b>(&self, params: &mut Params, attacks: impl IntoIterator<Item = &'b str>) {
-        params.locate(
-            |name| self.names.get(name).copied().flatten().map(|(id, _)| id),
-            attacks,
-        );
     }
 }
 
@@ -311,12 +291,16 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
             ),
             None if normalize(&attack.text).is_empty() => (None, EffectSource::NoText),
             None => match used
-                .find_attack(registry, &attack.text, attack_names(p))
+                .record(
+                    TextKind::Attack,
+                    registry.resolve_attack(&normalize(&attack.text)),
+                    attack_names(p),
+                )
                 .map_err(|e| fail(e.into()))?
             {
                 Some((origin, entry, params)) => (
                     Some((entry.build)(&params).map_err(|e| fail(e.into()))?),
-                    EffectSource::attack(origin, entry.key, &params),
+                    EffectSource::found(origin, entry.key, &params),
                 ),
                 None => {
                     effects.missing.push(slot);
@@ -353,17 +337,16 @@ fn pokemon(p: &Pokemon, registry: &Registry, used: &mut Used) -> Result<CardEffe
                 EffectSource::Override,
             )),
             None => match used
-                .find(
+                .record(
                     TextKind::Ability,
-                    &registry.abilities,
-                    &ability.text,
+                    registry.resolve_ability(&normalize(&ability.text)),
                     attack_names(p),
                 )
                 .map_err(|e| fail(e.into()))?
             {
-                Some((entry, params)) => Some((
+                Some((origin, entry, params)) => Some((
                     (entry.build)(&params).map_err(|e| fail(e.into()))?,
-                    EffectSource::matched(entry.key, &params),
+                    EffectSource::found(origin, entry.key, &params),
                 )),
                 None => None,
             },
@@ -397,12 +380,16 @@ fn trainer(t: &Trainer, registry: &Registry, used: &mut Used) -> Result<CardEffe
             EffectSource::Override,
         )),
         None => match used
-            .find(TextKind::Trainer, &registry.trainers, &t.text, [])
+            .record(
+                TextKind::Trainer,
+                registry.resolve_trainer(&normalize(&t.text)),
+                [],
+            )
             .map_err(|e| fail(e.into()))?
         {
-            Some((entry, params)) => Some((
+            Some((origin, entry, params)) => Some((
                 (entry.build)(&params).map_err(|e| fail(e.into()))?,
-                EffectSource::matched(entry.key, &params),
+                EffectSource::found(origin, entry.key, &params),
             )),
             None => None,
         },
@@ -499,9 +486,9 @@ mod tests {
     use crate::data::{CardDataFile, FORMAT_VERSION};
     use crate::db::{CardDb, DeckError, DeckProblem};
     use crate::registry::{
-        AbilityOverride, AttackOverride, AttackText, Registrations, RegistryError, TemplateError,
-        TrainerOverride, ability, also_damage, attack, override_ability, override_attack,
-        override_trainer, passive, trainer,
+        AbilityOverride, AttackOverride, AttackText, Entry, Registrations, RegistryError,
+        TemplateError, TrainerOverride, ability, also_damage, attack, override_ability,
+        override_attack, override_trainer, passive, trainer,
     };
     use crate::testing::{ability as ability_data, attack as attack_data, basic, energy};
 
@@ -515,6 +502,8 @@ mod tests {
             abilities: NO_ABILITIES,
             trainers: NO_TRAINERS,
             generated_attacks: &[],
+            generated_abilities: &[],
+            generated_trainers: &[],
             attack_overrides: &[],
             ability_overrides: &[],
             trainer_overrides: &[],
@@ -654,13 +643,79 @@ mod tests {
         };
         assert_eq!(
             generated(&[GENERATED], HAND).unwrap_err(),
-            RegistryError::GeneratedDuplicate("自分の山札を1枚 引く。")
+            RegistryError::GeneratedDuplicate {
+                kind: TextKind::Attack,
+                key: "自分の山札を1枚 引く。",
+            }
         );
         // 別のファイルどうしでも、同じ効果文は 1 回だけ
         assert!(matches!(
             generated(&[GENERATED, GENERATED], NO_ATTACKS),
             Err(RegistryError::DuplicateKey { .. })
         ));
+    }
+
+    /// 特性とトレーナーズでも、手で書いた登録を優先し、同じ鍵が両方にあればエラーにする。
+    #[test]
+    fn generated_usage_registrations_follow_the_same_rules_as_attacks() {
+        const HP: Passive = Passive {
+            recipients: Recipients::This,
+            effect: ContinuousEffect::MaxHp(10),
+            stacking: ptcg_engine::Stacking::Stacks,
+            condition: ptcg_engine::PassiveCondition::Always,
+        };
+        const ABILITIES: &[Entry<Ability>] =
+            &[ability! { "最大HPは「＋{n}」される。" => |p| { p.n(0)?; passive(HP) } }];
+        const TRAINERS: &[Entry<TrainerText>] =
+            &[trainer! { "最大HPは「＋{n}」される。" => |p| { p.n(0)?; vec![HP] } }];
+        const SAME_ABILITY: &[Entry<Ability>] =
+            &[ability! { "最大HPは「＋50」される。" => Ability::default() }];
+        const SAME_TRAINER: &[Entry<TrainerText>] =
+            &[trainer! { "最大HPは「＋50」される。" => Vec::<Passive>::new() }];
+        let registrations = Registrations {
+            abilities: ABILITIES,
+            trainers: TRAINERS,
+            generated_abilities: SAME_ABILITY,
+            generated_trainers: SAME_TRAINER,
+            ..attacks_only(NO_ATTACKS)
+        };
+        let mut holder = basic(1, "ポケモン1", 100);
+        let text = "最大HPは「＋50」される。";
+        holder.abilities.push(ability_data(text));
+        let tool = crate::testing::trainer(2, TrainerKind::Tool, text);
+        let cards = vec![CardData::Pokemon(holder), tool];
+        let source = |db: &CardDb, id| db.effect_sources(CardId(id)).unwrap()[0].1.clone();
+        let db = load(cards.clone(), registrations).unwrap();
+        for id in [1, 2] {
+            assert!(matches!(source(&db, id), EffectSource::Template { .. }));
+        }
+        // 手で書いた登録が無ければ、自動で組み立てた登録を当てる
+        let only_generated = Registrations {
+            abilities: NO_ABILITIES,
+            trainers: NO_TRAINERS,
+            ..registrations
+        };
+        let db = load(cards, only_generated).unwrap();
+        for id in [1, 2] {
+            assert!(matches!(source(&db, id), EffectSource::Generated { .. }));
+        }
+        let duplicate = |kind| {
+            Err(RegistryError::GeneratedDuplicate {
+                kind,
+                key: "最大HPは「＋50」される。",
+            })
+        };
+        let with_ability = Registrations {
+            abilities: SAME_ABILITY,
+            ..registrations
+        };
+        let with_trainer = Registrations {
+            trainers: SAME_TRAINER,
+            ..registrations
+        };
+        let new = |r| Registry::new(r).map(|_| ());
+        assert_eq!(new(with_ability), duplicate(TextKind::Ability));
+        assert_eq!(new(with_trainer), duplicate(TextKind::Trainer));
     }
 
     #[test]

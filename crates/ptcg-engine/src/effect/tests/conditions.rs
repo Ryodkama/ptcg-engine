@@ -319,3 +319,21 @@ fn knocked_out_during_the_last_turn() {
     assert_resolved(&mut game);
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
 }
+
+/// 「最初の自分の番にだけ」。先攻も後攻も、それぞれの最初の番だけ。
+#[test]
+fn the_first_turn_is_counted_for_each_player() {
+    for (turn, first) in [(1, true), (2, true), (3, false), (4, false)] {
+        let mut game = Scenario::new(cards())
+            .turn(turn)
+            .you(Side::new().active(MON).deck([OTHER; 2]).prizes([OTHER]))
+            .opponent(Side::new().active(MON).deck([OTHER; 2]).prizes([OTHER]))
+            .build();
+        let mine = Effect::when(Cond::FirstTurnOf(PlayerSpec::You), draw(1));
+        let theirs = Effect::when(Cond::FirstTurnOf(PlayerSpec::Opponent), draw(1));
+        game.resolve(Effect::seq([mine, theirs]));
+        assert_resolved(&mut game);
+        let drawn = game.ids(YOU, Zone::Hand).len();
+        assert_eq!(drawn, usize::from(first), "番 {turn}");
+    }
+}

@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, EnergyType, Stage, TrainerKind};
+use super::{Activated, EnergyType, PokemonTag, PokemonTags, Stage, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::ids::{AttackIndex, PlayerId};
 
@@ -34,6 +34,9 @@ pub struct Passive {
     pub effect: ContinuousEffect,
     /// 同じ効果が重なるか。
     pub stacking: Stacking,
+    /// 働く条件。前の版の保存データには無いので、無ければいつも働く。
+    #[serde(default)]
+    pub condition: PassiveCondition,
 }
 
 impl Passive {
@@ -44,7 +47,14 @@ impl Passive {
             recipients,
             effect,
             stacking: Stacking::Stacks,
+            condition: PassiveCondition::Always,
         }
+    }
+
+    /// `condition` を満たすあいだだけ働くようにする。
+    #[must_use]
+    pub fn only_while(self, condition: PassiveCondition) -> Self {
+        Self { condition, ..self }
     }
 
     /// 「この特性の効果は重ならない」にする。
@@ -55,6 +65,19 @@ impl Passive {
             ..self
         }
     }
+}
+
+/// 場にある継続効果が働く条件。派生値を求めるたびに判定する。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PassiveCondition {
+    /// 出どころが場にあるかぎり。
+    #[default]
+    Always,
+    /// 特性を持つポケモンか、どうぐが付いているポケモンが、条件を満たすあいだ（「このポケモンが
+    /// バトル場にいるかぎり」「このカードをつけているたねポケモンの」）。スタジアムでは働かない。
+    Holder(FieldFilter),
+    /// 出どころの持ち主のサイドの残り枚数が、相手のサイドの残り枚数より多いあいだ。
+    MorePrizesRemaining,
 }
 
 /// 継続効果を受けるもの。「自分」「相手」は出どころの持ち主から見る。
@@ -85,6 +108,38 @@ pub struct FieldFilter {
     pub pokemon_type: Option<EnergyType>,
     /// 「2進化ポケモン」のように、この進化段階のポケモンに限るか。いちばん上のカードで比べる。
     pub stage: Option<Stage>,
+    /// 「「ルールを持つポケモン」をのぞく」のように、タグで限るか。いちばん上のカードで比べる。
+    #[serde(default)]
+    pub tag: Option<TagFilter>,
+    /// 「鋼エネルギーがついている」のように、ついているエネルギーで限るか。
+    #[serde(default)]
+    pub energy: Option<EnergyFilter>,
+}
+
+/// [`FieldFilter::tag`] の、タグの条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TagFilter {
+    /// このタグを持つ。
+    With(PokemonTag),
+    /// このタグを持たない。
+    Without(PokemonTag),
+}
+
+/// [`FieldFilter::energy`] の、ついているエネルギーの条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EnergyFilter {
+    /// エネルギーがついている。
+    Attached,
+    /// エネルギーがついていない。
+    NotAttached,
+    /// このタイプとして働くエネルギーが、`count` 個以上ついている。すべてのタイプとして働くものも
+    /// 数える（上級ガイド p.43）。
+    AtLeast {
+        /// タイプ。
+        energy_type: EnergyType,
+        /// 個数。
+        count: u8,
+    },
 }
 
 impl FieldFilter {
@@ -98,6 +153,26 @@ impl FieldFilter {
             exclude_this: false,
             pokemon_type: None,
             stage: None,
+            tag: None,
+            energy: None,
+        }
+    }
+
+    /// `tag` の条件を満たすポケモンに限る。
+    #[must_use]
+    pub fn tagged(self, tag: TagFilter) -> Self {
+        Self {
+            tag: Some(tag),
+            ..self
+        }
+    }
+
+    /// `energy` の条件を満たすポケモンに限る。
+    #[must_use]
+    pub fn with_energy(self, energy: EnergyFilter) -> Self {
+        Self {
+            energy: Some(energy),
+            ..self
         }
     }
 
@@ -191,6 +266,9 @@ pub enum ContinuousEffect {
     /// 層 4：この種類のポケモンからワザのダメージを受けない（「たねポケモンからワザのダメージを
     /// 受けない」）。判定の時期は [`ContinuousEffect::NoAttackDamage`] と同じ。
     NoAttackDamageFrom(AttackerKind),
+    /// 層 4：相手のこの種類のポケモンからワザのダメージを受けない（「相手の「ポケモンex」からワザの
+    /// ダメージを受けない」）。自分のワザのダメージは受ける。
+    NoAttackDamageFromOpponents(AttackerKind),
     /// 層 4：ワザの効果を受けない（ワザの手順の段階 3 と 5 の命令ごと、上級ガイド p.34〜35）。
     NoAttackEffects(DamageCondition),
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
@@ -208,6 +286,17 @@ pub enum ContinuousEffect {
     /// 層 5：与えるワザのダメージのうち、相手のバトルポケモンへのものを増減する（ダメージ計算の
     /// 手順 2。「相手のバトルポケモンへのダメージは「+30」される」）。ベンチへのダメージには働かない。
     DamageToOpponentsActive(i16),
+    /// 層 5：[`ContinuousEffect::DamageToOpponentsActive`] のうち、受けるポケモンがこのタグを持つ
+    /// ときだけのもの（「相手のバトル場の「ポケモンex」へのダメージは「+30」される」）。
+    DamageToOpponentsActiveWithTag {
+        /// 増減する量。
+        amount: i16,
+        /// 受けるポケモンのタグ。いちばん上のカードで判定する。
+        tag: PokemonTag,
+    },
+    /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
+    /// 手順 5 と 6、上級ガイド p.20〜21）。ベンチへのダメージには働かない。
+    IgnoresOpponentsActiveEffects,
     /// 層 5：受けるワザのダメージを増減する（ダメージ計算の手順 5）。
     DamageTaken {
         /// 増減する量。
@@ -328,7 +417,7 @@ pub enum PokemonAction {
     Retreat,
 }
 
-/// [`ContinuousEffect::NoAttackDamageFrom`] で、ダメージを受けない相手の種類。
+/// [`ContinuousEffect::NoAttackDamageFrom`] などで、ダメージを受けない相手の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttackerKind {
     /// たねポケモン。
@@ -337,17 +426,36 @@ pub enum AttackerKind {
     BasicExceptColorless,
     /// 進化ポケモン。
     Evolved,
+    /// このタイプのポケモン。タイプを足す効果を反映したタイプで比べる。
+    OfType(EnergyType),
+    /// このタグを持つポケモン（「ポケモンex」）。
+    WithTag(PokemonTag),
+    /// 特性を持つポケモン。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
+    WithAbility,
+}
+
+/// ワザを使ったポケモンの、[`AttackerKind`] の判定に使う値。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AttackerTraits<'a> {
+    pub(crate) stage: Option<Stage>,
+    pub(crate) types: &'a [EnergyType],
+    pub(crate) tags: PokemonTags,
+    pub(crate) has_ability: bool,
 }
 
 impl AttackerKind {
-    /// 進化段階が `stage`、タイプが `types` のポケモンを含むか。
-    pub(crate) fn matches(self, stage: Stage, types: &[EnergyType]) -> bool {
+    /// `attacker` のポケモンを含むか。
+    pub(crate) fn matches(self, attacker: AttackerTraits<'_>) -> bool {
+        let basic = attacker.stage == Some(Stage::Basic);
         match self {
-            AttackerKind::Basic => stage == Stage::Basic,
+            AttackerKind::Basic => basic,
             AttackerKind::BasicExceptColorless => {
-                stage == Stage::Basic && !types.contains(&EnergyType::Colorless)
+                basic && !attacker.types.contains(&EnergyType::Colorless)
             }
-            AttackerKind::Evolved => stage != Stage::Basic,
+            AttackerKind::Evolved => attacker.stage.is_some() && !basic,
+            AttackerKind::OfType(wanted) => attacker.types.contains(&wanted),
+            AttackerKind::WithTag(tag) => attacker.tags.contains(tag),
+            AttackerKind::WithAbility => attacker.has_ability,
         }
     }
 }

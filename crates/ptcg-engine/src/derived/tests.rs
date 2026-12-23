@@ -692,6 +692,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 amount: -20,
                 when: DamageCondition::Always,
                 active_only: false,
+                receiver_tag: None,
                 source,
             },
             DamageModifier {
@@ -700,6 +701,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 amount: 30,
                 when: DamageCondition::OpponentsPokemon,
                 active_only: false,
+                receiver_tag: None,
                 source,
             },
         ]
@@ -1105,5 +1107,329 @@ mod energy_units {
         assert!(!energy.is_minimal_cover(&[CardIdx(1)], 2));
         assert!(!energy.is_minimal_cover(&[CardIdx(1), CardIdx(1)], 2));
         assert!(!energy.is_minimal_cover(&[CardIdx(9)], 1));
+    }
+}
+
+/// 特性を持つポケモンが `filter` を満たすあいだだけ働く、にげるためのエネルギーをなくす特性。
+fn free_retreat_while(filter: FieldFilter) -> TestPokemon {
+    with_ability([
+        this(ContinuousEffect::NoRetreatCost).only_while(PassiveCondition::Holder(filter))
+    ])
+}
+
+fn own_any() -> FieldFilter {
+    FieldFilter::new(Whose::Own, Position::Any)
+}
+
+/// 「このポケモンがバトル場にいるかぎり、相手のバトルポケモンが使うワザのダメージは「-20」される。」
+/// ベンチにいるあいだは、ほかのポケモンにもプレイヤーにも働かない。
+#[test]
+fn a_passive_can_depend_on_where_its_holder_is() {
+    let active = PassiveCondition::Holder(FieldFilter::new(Whose::Own, Position::Active));
+    let weaken = ContinuousEffect::DamageDealt {
+        amount: -20,
+        when: DamageCondition::Always,
+    };
+    let lock = ContinuousEffect::CannotPlay(TrainerKind::Item);
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([
+                Passive::new(opponents(Position::Active), weaken).only_while(active),
+                Passive::new(Recipients::Players(Whose::Opponent), lock).only_while(active),
+            ]),
+        )
+    });
+    let game = |you: Side| {
+        Scenario::new(Arc::clone(&catalog))
+            .you(you)
+            .opponent(Side::new().active(WATER_MON))
+            .build()
+    };
+    let on = derived(&game(Side::new().active(ABILITY_A)));
+    assert_eq!(on.damage_modifiers().len(), 1);
+    assert!(!on.may_play(OPPONENT, TrainerKind::Item));
+    let off = derived(&game(Side::new().active(PLAIN).bench(ABILITY_A)));
+    assert!(off.damage_modifiers().is_empty());
+    assert!(off.may_play(OPPONENT, TrainerKind::Item));
+}
+
+/// 「このポケモンにエネルギーがついていないなら」「水エネルギーが 2 個以上ついているなら」。
+/// すべてのタイプとして働くエネルギーも数える（上級ガイド p.43）。
+#[test]
+fn a_passive_can_depend_on_the_energy_attached_to_its_holder() {
+    const RAINBOW: CardId = CardId(60);
+    let two_water = EnergyFilter::AtLeast {
+        energy_type: WATER,
+        count: 2,
+    };
+    let cases: [(EnergyFilter, &[CardId], bool); 7] = [
+        (EnergyFilter::NotAttached, &[], true),
+        (EnergyFilter::NotAttached, &[FIRE_ENERGY], false),
+        (EnergyFilter::Attached, &[], false),
+        (EnergyFilter::Attached, &[FIRE_ENERGY], true),
+        (two_water, &[WATER_ENERGY], false),
+        (two_water, &[WATER_ENERGY, FIRE_ENERGY], false),
+        (two_water, &[WATER_ENERGY, RAINBOW], true),
+    ];
+    for (energy, attached, free) in cases {
+        let catalog = catalog_with(|c| {
+            c.add_pokemon(ABILITY_A, free_retreat_while(own_any().with_energy(energy)))
+                .add_special_energy(RAINBOW, Provides::AllTypes, 1)
+        });
+        let game = Scenario::new(catalog)
+            .you(Side::new().active(pokemon(ABILITY_A).energies(attached.to_vec())))
+            .opponent(Side::new().active(PLAIN))
+            .build();
+        let cost = of(&derived(&game), game.active(YOU).card()).retreat_cost();
+        let expected = RetreatCost(if free { 0 } else { 2 });
+        assert_eq!(cost, Some(expected), "{energy:?} {attached:?}");
+    }
+}
+
+/// にげるためにエネルギーをすべてトラッシュすると、「エネルギーがついていないなら」が働いて必要な数が
+/// 0 個になる。払った分だけで、そのまま入れ替える。
+#[test]
+fn retreating_can_turn_on_the_ability_that_removes_the_cost() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            free_retreat_while(own_any().with_energy(EnergyFilter::NotAttached)),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(pokemon(ABILITY_A).energies([FIRE_ENERGY, WATER_ENERGY]))
+                .bench(PLAIN)
+                .prizes([PLAIN]),
+        )
+        .opponent(Side::new().active(PLAIN).prizes([PLAIN]))
+        .build();
+    game.apply(Choice::Retreat);
+    for energy in game.active(YOU).energies().to_vec() {
+        game.choose(energy);
+    }
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).card(), benched);
+    assert_eq!(game.ids(YOU, Zone::Discard).len(), 2);
+}
+
+/// 「水エネルギーがついているなら、最大HPは「＋50」」のポケモンが、水エネルギーをトラッシュしてにげる。
+/// 残り HP がなくなれば、入れ替えたあとにきぜつする（上級ガイド p.12）。
+#[test]
+fn retreating_can_knock_out_by_losing_max_hp() {
+    let watery = own_any().with_energy(EnergyFilter::AtLeast {
+        energy_type: WATER,
+        count: 1,
+    });
+    let bonus = this(ContinuousEffect::MaxHp(50)).only_while(PassiveCondition::Holder(watery));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60).retreat(1).ability([bonus]),
+        )
+    });
+    let active = pokemon(ABILITY_A).energies([WATER_ENERGY]).counters(6);
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(active).bench(PLAIN).prizes([PLAIN; 2]))
+        .opponent(Side::new().active(PLAIN).prizes([PLAIN; 2]))
+        .build();
+    game.apply(Choice::Retreat);
+    let energy = game.active(YOU).energies()[0];
+    game.choose(energy);
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+    assert_eq!(game.active(YOU).card(), benched);
+    assert!(game.state().zones(YOU).bench().is_empty());
+}
+
+/// 「自分のベンチポケモン（「ルールを持つポケモン」をのぞく）全員は」「おたがいの場の「ルールを
+/// 持つポケモン」の」。
+#[test]
+fn recipients_can_be_limited_by_tag() {
+    let rule = PokemonTag::RuleBox;
+    for (tag, on_rule_box) in [
+        (TagFilter::With(rule), true),
+        (TagFilter::Without(rule), false),
+    ] {
+        let catalog = catalog_with(|c| {
+            c.add_pokemon(
+                ABILITY_A,
+                with_ability([Passive::new(
+                    Recipients::Field(own_any().tagged(tag)),
+                    ContinuousEffect::NoRetreatCost,
+                )])
+                .tags([rule]),
+            )
+        });
+        let game = duel(catalog, ABILITY_A);
+        let d = derived(&game);
+        let free = |card| of(&d, card).retreat_cost() == Some(RetreatCost(0));
+        assert_eq!(free(game.active(YOU).card()), on_rule_box);
+        assert_eq!(free(game.bench(YOU, 0).card()), !on_rule_box);
+    }
+}
+
+/// 「このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。」
+/// ベンチのポケモンにかかっている効果は計算する（上級ガイド p.20〜21）。
+#[test]
+fn attacks_can_ignore_effects_on_the_opponents_active() {
+    let tough = this(ContinuousEffect::DamageTaken {
+        amount: -10,
+        when: DamageCondition::Always,
+    });
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60)
+                .attack(&[], 30)
+                .damage([
+                    DamageSpec::to_opponent_active(30),
+                    DamageSpec::new(Target::Bench(PlayerSpec::Opponent), Expr::Const(30)),
+                ])
+                .ability([this(ContinuousEffect::IgnoresOpponentsActiveEffects)]),
+        )
+        .add_pokemon(ABILITY_B, with_ability([tough]))
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .opponent(
+            Side::new()
+                .active(ABILITY_B)
+                .bench(ABILITY_B)
+                .deck([PLAIN])
+                .prizes([PLAIN]),
+        )
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(2));
+}
+
+/// 計算しないのは相手のバトルポケモンにかかっている効果だけで、自分のバトルポケモンにかかっている
+/// 効果は計算する。
+#[test]
+fn ignoring_the_opponents_active_keeps_effects_on_the_own_active() {
+    let tough = this(ContinuousEffect::DamageTaken {
+        amount: -10,
+        when: DamageCondition::Always,
+    });
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60)
+                .attack(&[], 30)
+                .damage([DamageSpec::new(Target::This, Expr::Const(30))])
+                .ability([this(ContinuousEffect::IgnoresOpponentsActiveEffects), tough]),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .opponent(Side::new().active(PLAIN).deck([PLAIN]).prizes([PLAIN]))
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(2));
+}
+
+/// 「自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら」。同じ枚数では働かない。
+#[test]
+fn a_passive_can_depend_on_the_prizes_remaining() {
+    let catalog = catalog_with(|c| {
+        c.add_tool(
+            TOOL,
+            [this(ContinuousEffect::AttackCost(-1))
+                .only_while(PassiveCondition::MorePrizesRemaining)],
+        )
+    });
+    for (own, theirs, colorless) in [(3, 2, 0), (2, 2, 1), (2, 3, 1)] {
+        let game = Scenario::new(Arc::clone(&catalog))
+            .you(
+                Side::new()
+                    .active(pokemon(PLAIN).tools([TOOL]))
+                    .prizes(vec![PLAIN; own]),
+            )
+            .opponent(Side::new().active(PLAIN).prizes(vec![PLAIN; theirs]))
+            .build();
+        let d = derived(&game);
+        let cost =
+            of(&d, game.active(YOU).card()).attack_cost(&[FIRE, COLORLESS], CostBasis::Printed);
+        assert_eq!(cost.colorless, colorless, "{own} {theirs}");
+    }
+}
+
+/// 「このカードをつけている水ポケモンが」。タイプを足す効果で水になったポケモンにも働く。
+#[test]
+fn the_type_of_the_holder_includes_added_types() {
+    let catalog = |types: Option<EnergyType>| {
+        catalog_with(|c| {
+            c.add_pokemon(
+                ABILITY_A,
+                with_ability(types.map(|t| this(ContinuousEffect::AddType(t)))),
+            )
+            .add_tool(
+                TOOL,
+                [this(ContinuousEffect::NoRetreatCost)
+                    .only_while(PassiveCondition::Holder(own_any().of_type(WATER)))],
+            )
+        })
+    };
+    for (added, cost) in [(Some(WATER), 0), (None, 2)] {
+        let game = Scenario::new(catalog(added))
+            .you(Side::new().active(pokemon(ABILITY_A).tools([TOOL])))
+            .opponent(Side::new().active(PLAIN))
+            .build();
+        let retreat = of(&derived(&game), game.active(YOU).card()).retreat_cost();
+        assert_eq!(retreat, Some(RetreatCost(cost)));
+    }
+}
+
+/// 「相手のバトル場の「ポケモンex」へのダメージは「+30」される。」
+#[test]
+fn damage_to_the_opponents_active_can_depend_on_its_tag() {
+    const EX: CardId = CardId(61);
+    let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
+        amount: 30,
+        tag: PokemonTag::Ex,
+    };
+    for (target, benched, counters) in [(EX, EX, 4), (PLAIN, EX, 1)] {
+        let catalog = catalog_with(|c| {
+            c.add_pokemon(
+                ABILITY_A,
+                TestPokemon::basic(FIRE, 60)
+                    .attack(&[], 10)
+                    .damage([
+                        DamageSpec::to_opponent_active(10),
+                        DamageSpec::new(Target::Bench(PlayerSpec::Opponent), Expr::Const(10)),
+                    ])
+                    .ability([this(more)]),
+            )
+            .add_pokemon(
+                EX,
+                TestPokemon::basic(FIRE, 200).tags([PokemonTag::RuleBox, PokemonTag::Ex]),
+            )
+        });
+        let mut game = Scenario::new(catalog)
+            .you(Side::new().active(ABILITY_A).prizes([PLAIN]))
+            .opponent(
+                Side::new()
+                    .active(target)
+                    .bench(benched)
+                    .deck([PLAIN])
+                    .prizes([PLAIN]),
+            )
+            .build();
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+        assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(1));
     }
 }

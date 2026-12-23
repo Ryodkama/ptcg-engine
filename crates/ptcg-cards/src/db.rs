@@ -126,6 +126,12 @@ impl CardDb {
         Some(&self.card_effects(id)?.sources)
     }
 
+    /// ID のトレーナーズの、登録から作った定義。トレーナーズでないか、未対応なら `None`。
+    #[must_use]
+    pub fn trainer_text(&self, id: CardId) -> Option<&crate::registry::TrainerText> {
+        self.card_effects(id)?.trainer.as_ref()
+    }
+
     /// ID のカードの効果がすべて書いてあるか。無いカードは `false`。
     #[must_use]
     pub fn is_supported(&self, id: CardId) -> bool {

@@ -323,7 +323,8 @@ pub(super) fn answer_new_active(
             Location::new(player, Zone::Active),
         )?,
     }
-    // 場の位置で働く継続効果が変わり、残り HP がなくなることがある。
+    // 場の位置や、にげるためにトラッシュしたエネルギーで働く継続効果が変わり、残り HP がなくなる
+    // ことがある。
     knockout::check(state)
 }
 

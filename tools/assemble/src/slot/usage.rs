@@ -1,0 +1,219 @@
+//! 特性とトレーナーズの句の型が使う変数の言い回し。
+
+use ptcg_engine::{
+    AttackerKind, CardFilter, EnergyFilter, FieldFilter, PokemonFilter, PokemonGroup, PokemonTag,
+    Position, Stage, TagFilter, TrainerKind, Whose,
+};
+
+use super::{BASIC_ENERGY_TYPES, TYPES, YOU, any_energy, evolved, without_rule};
+
+/// 「（「ルールを持つポケモン」をのぞく）」
+const NO_RULE: &str = "（「ルールを持つポケモン」をのぞく）";
+
+/// `{to}`：つける先に選ぶ、タイプで絞った自分のポケモン。絞らないものは `{mine}`。
+pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
+    let mut to = Vec::new();
+    for (label, t) in TYPES {
+        let filter = PokemonFilter::OfType(t);
+        for (place, group) in [
+            ("自分の", PokemonGroup::Field(YOU)),
+            ("ベンチの", PokemonGroup::Bench(YOU)),
+        ] {
+            to.push((format!("{place}{label}ポケモン"), (group, filter)));
+        }
+    }
+    to
+}
+
+/// `{each}`：1 枚ずつ選ぶカードの種類。種類は重ならない。
+pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
+    let trainer = CardFilter::Trainer;
+    let mut each: Vec<(String, Vec<CardFilter>)> = [
+        (
+            "「グッズ」と「ポケモンのどうぐ」",
+            vec![trainer(TrainerKind::Item), trainer(TrainerKind::Tool)],
+        ),
+        (
+            "「グッズ」「ポケモンのどうぐ」「サポート」「スタジアム」",
+            vec![
+                trainer(TrainerKind::Item),
+                trainer(TrainerKind::Tool),
+                trainer(TrainerKind::Supporter),
+                trainer(TrainerKind::Stadium),
+            ],
+        ),
+        (
+            "「たねポケモン」「1進化ポケモン」「2進化ポケモン」",
+            vec![
+                CardFilter::BasicPokemon,
+                CardFilter::PokemonOfStage(Stage::Stage1),
+                CardFilter::PokemonOfStage(Stage::Stage2),
+            ],
+        ),
+        (
+            "「ポケモン」「サポート」「基本エネルギー」",
+            vec![
+                CardFilter::Pokemon,
+                trainer(TrainerKind::Supporter),
+                CardFilter::BasicEnergy,
+            ],
+        ),
+        ("進化ポケモンとエネルギー", vec![evolved(), any_energy()]),
+        (
+            "スタジアムとエネルギー",
+            vec![trainer(TrainerKind::Stadium), any_energy()],
+        ),
+    ]
+    .into_iter()
+    .map(|(label, kinds)| (label.to_owned(), kinds))
+    .collect();
+    for (label, t) in TYPES {
+        each.push((
+            format!("{label}ポケモンとグッズ"),
+            vec![CardFilter::PokemonOfType(t), trainer(TrainerKind::Item)],
+        ));
+    }
+    let basics = || {
+        BASIC_ENERGY_TYPES
+            .into_iter()
+            .filter_map(|label| TYPES.into_iter().find(|(l, _)| *l == label))
+    };
+    for (a, first) in basics() {
+        for (b, second) in basics().filter(|&(b, _)| b != a) {
+            each.push((
+                format!("「基本{a}エネルギー」と「基本{b}エネルギー」"),
+                vec![
+                    CardFilter::BasicEnergyOf(first),
+                    CardFilter::BasicEnergyOf(second),
+                ],
+            ));
+        }
+    }
+    each
+}
+
+/// `{sum}`：合わせて数えるカードの種類（「ポケモンと基本エネルギーを合計」）。
+pub(super) fn sum() -> Vec<(String, Vec<CardFilter>)> {
+    let mut sum = vec![
+        (
+            "ポケモンと基本エネルギー".to_owned(),
+            vec![CardFilter::Pokemon, CardFilter::BasicEnergy],
+        ),
+        (
+            format!("ポケモン{NO_RULE}と基本エネルギー"),
+            vec![without_rule(CardFilter::Pokemon), CardFilter::BasicEnergy],
+        ),
+        (
+            "サポートとスタジアム".to_owned(),
+            vec![
+                CardFilter::Trainer(TrainerKind::Supporter),
+                CardFilter::Trainer(TrainerKind::Stadium),
+            ],
+        ),
+    ];
+    for label in BASIC_ENERGY_TYPES {
+        if let Some((_, t)) = TYPES.into_iter().find(|(l, _)| *l == label) {
+            sum.push((
+                format!("{label}ポケモンと「基本{label}エネルギー」"),
+                vec![CardFilter::PokemonOfType(t), CardFilter::BasicEnergyOf(t)],
+            ));
+        }
+    }
+    sum
+}
+
+/// 「自分の」「相手の」を除いた、場のポケモンの言い回しと条件。
+fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
+    let any = FieldFilter::new(Whose::Own, Position::Any);
+    let bench = FieldFilter::new(Whose::Own, Position::Bench);
+    let no_rule = TagFilter::Without(PokemonTag::RuleBox);
+    let mut kinds: Vec<(String, FieldFilter)> = vec![
+        ("ポケモン".to_owned(), any),
+        ("ベンチポケモン".to_owned(), bench),
+        (
+            "バトルポケモン".to_owned(),
+            FieldFilter::new(Whose::Own, Position::Active),
+        ),
+        ("たねポケモン".to_owned(), any.of_stage(Stage::Basic)),
+        ("1進化ポケモン".to_owned(), any.of_stage(Stage::Stage1)),
+        ("2進化ポケモン".to_owned(), any.of_stage(Stage::Stage2)),
+        (
+            "「ルールを持つポケモン」".to_owned(),
+            any.tagged(TagFilter::With(PokemonTag::RuleBox)),
+        ),
+        (format!("ポケモン{NO_RULE}"), any.tagged(no_rule)),
+        (format!("ベンチポケモン{NO_RULE}"), bench.tagged(no_rule)),
+    ];
+    for (label, t) in TYPES {
+        kinds.push((format!("{label}ポケモン"), any.of_type(t)));
+    }
+    kinds
+}
+
+/// `{field}`：継続効果を受ける場のポケモン。「全員」の有無で意味は変わらない。
+pub(super) fn fields() -> Vec<(String, FieldFilter)> {
+    let mut fields = Vec::new();
+    for (owner, whose) in [
+        ("自分の", Whose::Own),
+        ("相手の", Whose::Opponent),
+        ("おたがいの", Whose::Both),
+    ] {
+        for (label, filter) in kinds_of_pokemon() {
+            for place in ["", "場の"] {
+                for all in ["", "全員"] {
+                    fields.push((
+                        format!("{owner}{place}{label}{all}"),
+                        FieldFilter { whose, ..filter },
+                    ));
+                }
+            }
+        }
+    }
+    let own = FieldFilter::new(Whose::Own, Position::Any);
+    fields.push((
+        "エネルギーがついている自分のポケモン全員".to_owned(),
+        own.with_energy(EnergyFilter::Attached),
+    ));
+    for (label, energy_type) in TYPES {
+        fields.push((
+            format!("{label}エネルギーがついている自分のポケモン全員"),
+            own.with_energy(EnergyFilter::AtLeast {
+                energy_type,
+                count: 1,
+            }),
+        ));
+    }
+    fields
+}
+
+/// `{holder}`：どうぐをつけているポケモン。
+pub(super) fn holders() -> Vec<(String, Option<FieldFilter>)> {
+    kinds_of_pokemon()
+        .into_iter()
+        // 場所で絞る言い回しは、どうぐには無い
+        .filter(|(_, filter)| filter.position == Position::Any)
+        .map(|(label, filter)| {
+            let plain = filter == FieldFilter::new(Whose::Own, Position::Any);
+            (label, (!plain).then_some(filter))
+        })
+        .collect()
+}
+
+/// `{attacker}`：ワザを使う相手のポケモン。
+pub(super) fn attackers() -> Vec<(String, AttackerKind)> {
+    let mut attackers = vec![
+        (
+            "「ポケモンex」".to_owned(),
+            AttackerKind::WithTag(PokemonTag::Ex),
+        ),
+        (
+            "「メガシンカex」".to_owned(),
+            AttackerKind::WithTag(PokemonTag::MegaEx),
+        ),
+        ("特性を持つポケモン".to_owned(), AttackerKind::WithAbility),
+    ];
+    for (label, t) in TYPES {
+        attackers.push((format!("{label}ポケモン"), AttackerKind::OfType(t)));
+    }
+    attackers
+}

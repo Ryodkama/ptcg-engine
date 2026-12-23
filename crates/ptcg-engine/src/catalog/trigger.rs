@@ -23,6 +23,9 @@ pub struct Trigger {
 pub enum TriggerWhen {
     /// このポケモンがワザのダメージを受けたとき。10 以上のダメージを受けたときだけ（上級ガイド p.51）。
     Damaged,
+    /// このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき。バトル場にいたかは、
+    /// ダメージを受けた時点で見る。10 以上のダメージを受けたときだけなのは同じ（p.51）。
+    DamagedInActiveByOpponent,
     /// ポケモンにエネルギーをつけるたび。効果でつけたときも働き、つけた枚数ぶん働く（p.29、54）。
     EnergyAttached(TriggerPokemon),
     /// `Whose` の番の終わり（p.62）。

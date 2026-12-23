@@ -36,6 +36,20 @@ pub(crate) enum Value {
     },
 }
 
+impl Cmp {
+    /// `a` と `b` が、この比べ方を満たすか。
+    pub(super) fn holds(self, a: u32, b: u32) -> bool {
+        match self {
+            Cmp::Eq => a == b,
+            Cmp::Ne => a != b,
+            Cmp::Lt => a < b,
+            Cmp::Le => a <= b,
+            Cmp::Gt => a > b,
+            Cmp::Ge => a >= b,
+        }
+    }
+}
+
 /// 1 つの効果の解決の中の変数。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -94,6 +108,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) owner: PlayerId,
     pub(crate) pokemon: Option<PokemonId>,
     pub(crate) vars: &'a Vars,
+    /// 手札から使おうとしているトレーナーズ。使うと手札を離れるので、手札のカードに数えない。
+    pub(crate) playing: Option<CardIdx>,
 }
 
 impl<'a> Scope<'a> {
@@ -102,6 +118,15 @@ impl<'a> Scope<'a> {
             PlayerSpec::You => self.owner,
             PlayerSpec::Opponent => self.owner.opponent(),
         }
+    }
+
+    /// `player` の手札のうち、使おうとしているトレーナーズを除いたもの。
+    fn hand(&self, player: PlayerSpec) -> impl Iterator<Item = CardIdx> + 'a {
+        let playing = self.playing;
+        let hand = self.state.zones(self.player(player)).hand();
+        hand.iter()
+            .copied()
+            .filter(move |&card| Some(card) != playing)
     }
 
     /// 対象の場のポケモン。今は場にいないものは除く。
@@ -125,6 +150,18 @@ impl<'a> Scope<'a> {
                 .pokemon(var)
                 .iter()
                 .filter_map(|&id| field_pokemon(state, id))
+                .collect(),
+            Target::AttackUser => state
+                .turn()
+                .and_then(|turn| {
+                    let used = state.history().last_attack(turn.player())?;
+                    (used.turn == turn.number_nonzero()).then_some(used)
+                })
+                .and_then(|used| {
+                    field_pokemon(state, used.pokemon)
+                        .filter(|pokemon| used.card.is_none_or(|card| card == pokemon.card()))
+                })
+                .into_iter()
                 .collect(),
         }
     }
@@ -197,7 +234,7 @@ impl<'a> Scope<'a> {
                 match zone {
                     // 山札は上から順にする。
                     CardZone::Deck => zones.deck().iter().rev().copied().collect(),
-                    CardZone::Hand => zones.hand().to_vec(),
+                    CardZone::Hand => self.hand(player).collect(),
                     CardZone::Discard => zones.discard().to_vec(),
                 }
             }
@@ -266,7 +303,7 @@ impl<'a> Scope<'a> {
                 let zones = self.state.zones(self.player(player));
                 len(match zone {
                     CardZone::Deck => zones.deck().len(),
-                    CardZone::Hand => zones.hand().len(),
+                    CardZone::Hand => self.hand(player).count(),
                     CardZone::Discard => zones.discard().len(),
                 })
             }
@@ -335,19 +372,12 @@ impl<'a> Scope<'a> {
             Cond::And(conds) => conds.iter().all(|cond| self.holds(cond)),
             Cond::Or(conds) => conds.iter().any(|cond| self.holds(cond)),
             Cond::Not(cond) => !self.holds(cond),
-            Cond::Compare(a, cmp, b) => {
-                let (a, b) = (self.eval(a), self.eval(b));
-                match cmp {
-                    Cmp::Eq => a == b,
-                    Cmp::Ne => a != b,
-                    Cmp::Lt => a < b,
-                    Cmp::Le => a <= b,
-                    Cmp::Gt => a > b,
-                    Cmp::Ge => a >= b,
-                }
-            }
+            Cond::Compare(a, cmp, b) => cmp.holds(self.eval(a), self.eval(b)),
             &Cond::KnockedOutLastTurn(player) => {
                 history.knocked_out_last_turn(turn, self.player(player))
+            }
+            &Cond::FirstTurnOf(player) => {
+                turn.is_some_and(|turn| turn.number() <= 2 && turn.player() == self.player(player))
             }
             // 進化した番は場のポケモンが持つ。下にカードが重なっていて、それが今の番なら、
             // この番に進化した。
@@ -484,6 +514,9 @@ fn matches_after(
         CardFilter::PokemonWithTag(tag) => catalog
             .pokemon(id)
             .is_some_and(|stats| stats.tags.contains(*tag)),
+        CardFilter::SameName(named) => catalog
+            .name_id(id)
+            .is_some_and(|name| catalog.name_id(*named) == Some(name)),
         CardFilter::BasicEnergy => kind.is_basic_energy(),
         CardFilter::BasicEnergyOf(wanted) => match kind {
             CardKind::BasicEnergy { energy_type } => energy_type == *wanted,

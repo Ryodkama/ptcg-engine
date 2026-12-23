@@ -9,12 +9,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result, bail};
-use assemble::{Assembler, AttackCases, CardContext, generate};
+use anyhow::{Context, Result, anyhow, bail};
+use assemble::{Assembler, AttackCases, CardContext, UsageCases, generate};
 use clap::{Parser, Subcommand};
-use ptcg_cards::CardDb;
+use ptcg_cards::parts::normalize;
+use ptcg_cards::{CardData, CardDb, TrainerKind};
 
-/// ワザの効果文を組み立てる。
+/// ワザ、特性、トレーナーズの効果文を組み立てる。
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
@@ -45,11 +46,44 @@ struct GenerateArgs {
 
 #[derive(clap::Args)]
 struct ExplainArgs {
-    /// ワザの効果文。
+    /// 効果文。
     text: String,
     /// 効果文を持つポケモンのワザの名前。並び順に繰り返す。「〜」が使えない、の名前を引くのに使う。
     #[arg(long = "attack")]
     attacks: Vec<String>,
+    /// 特性の効果文として読む。値は特性の名前。
+    #[arg(long, value_name = "名前", conflicts_with_all = ["attacks", "trainer"])]
+    ability: Option<String>,
+    /// この種類のトレーナーズの効果文として読む。
+    #[arg(long, value_enum)]
+    trainer: Option<Trainer>,
+    /// 「」のカードの名前を引く基本データ。省くと、名前で選ぶ効果文は組み立てられない。
+    #[arg(long)]
+    cards: Option<PathBuf>,
+}
+
+/// トレーナーズの種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Trainer {
+    /// グッズ
+    Item,
+    /// サポート
+    Supporter,
+    /// スタジアム
+    Stadium,
+    /// ポケモンのどうぐ
+    Tool,
+}
+
+impl From<Trainer> for TrainerKind {
+    fn from(kind: Trainer) -> Self {
+        match kind {
+            Trainer::Item => TrainerKind::Item,
+            Trainer::Supporter => TrainerKind::Supporter,
+            Trainer::Stadium => TrainerKind::Stadium,
+            Trainer::Tool => TrainerKind::Tool,
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -70,7 +104,8 @@ fn load(path: &Path) -> Result<CardDb> {
 }
 
 fn write_generated(args: &GenerateArgs, assembler: &Assembler) -> Result<()> {
-    let generated = generate(&AttackCases::new(&load(&args.cards)?), assembler);
+    let db = load(&args.cards)?;
+    let generated = generate(&AttackCases::new(&db), &UsageCases::new(&db), assembler);
     // 途中で失敗して一部だけ書き換わらないよう、すべて整形してから書く
     let files = generated
         .files
@@ -114,18 +149,34 @@ fn rustfmt(source: &str) -> Result<String> {
 }
 
 fn explain(args: &ExplainArgs, assembler: &Assembler) -> Result<()> {
+    let db = args.cards.as_deref().map(load).transpose()?;
+    let card_of = |name: &str| {
+        let cards = db.as_ref()?.cards();
+        let named = cards.iter().filter(|card| normalize(card.name()) == name);
+        named.map(CardData::id).min()
+    };
     let context = CardContext {
-        card_of: &|_| None,
+        card_of: &card_of,
         attacks: &args.attacks,
     };
-    let assembly = match assembler.attack(&args.text, context) {
-        Ok(assembly) => assembly,
-        Err(rejection) => bail!("組み立てられない：{rejection}"),
-    };
+    let (steps, parts) = if let Some(name) = &args.ability {
+        let made = assembler.ability(&args.text, name, context);
+        made.map(|a| (a.steps, format!("{:#?}", a.definition)))
+    } else if let Some(kind) = args.trainer {
+        let made = assembler.trainer(&args.text, kind.into(), context);
+        made.map(|a| (a.steps, format!("{:#?}", a.definition)))
+    } else {
+        let made = assembler.attack(&args.text, context);
+        made.map(|a| {
+            let parts = format!("{:#?}", a.parts());
+            (a.steps, parts)
+        })
+    }
+    .map_err(|rejection| anyhow!("組み立てられない：{rejection}"))?;
     let mut out = io::stdout().lock();
-    for step in &assembly.steps {
+    for step in &steps {
         writeln!(out, "{}\n  {}", step.text, step.describe())?;
     }
-    writeln!(out, "部品：\n{:#?}", assembly.parts())?;
+    writeln!(out, "部品：\n{parts}")?;
     Ok(())
 }

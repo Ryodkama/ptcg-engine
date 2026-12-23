@@ -401,7 +401,7 @@ fn new_instructions_change_nothing_without_a_target() {
             .you(you.prizes([OTHER]))
             .opponent(opponent.prizes([OTHER]))
             .build();
-        crate::effect::change::may_change(game.state(), effect, YOU, None, None, false)
+        crate::effect::change::may_change(game.state(), effect, YOU, None, None, None)
     };
     let mon = || Side::new().active(MON);
 

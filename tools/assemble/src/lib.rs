@@ -1,6 +1,6 @@
 //! 効果文からの組み立て（docs/design-cards.md 10 章、カードの登録の段階 2）。
 //!
-//! ワザの効果文を文に分け、つなぎの規則（「その後、」「コインを1回投げオモテなら、」など）と
+//! ワザ、特性、トレーナーズの効果文を文に分け、つなぎの規則（「その後、」「コインを1回投げオモテなら、」など）と
 //! 句の型（文と効果の木の部品の対応）に当てはめて、ワザの定義を組み立てる。すべての文が完全に
 //! 当てはまったときだけ組み立て、一部でも当てはまらなければ理由を返す（10.4）。
 //!
@@ -19,10 +19,12 @@ mod sentence;
 mod slot;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 pub use assemble::{
     Assembler, Assembly, CardContext, Face, PhraseUse, Rejection, Rule, Step, TableError,
 };
-pub use cards::{AttackCase, AttackCases};
+pub use cards::{AttackCase, AttackCases, UsageCase, UsageCases, UsageDef, UsageHolder};
 pub use generate::{Generated, Module, generate};
 pub use phrase::BuildError;
+pub use usage::UsageAssembly;

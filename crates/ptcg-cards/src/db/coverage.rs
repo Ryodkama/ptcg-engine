@@ -233,6 +233,8 @@ mod tests {
             abilities: &[] as &[Entry<Ability>],
             trainers: &[] as &[Entry<TrainerText>],
             generated_attacks: &[GENERATED],
+            generated_abilities: &[],
+            generated_trainers: &[],
             attack_overrides: &[],
             ability_overrides: &[],
             trainer_overrides: &[],

@@ -1,12 +1,12 @@
-//! 基本データのワザを、効果文と文脈にして並べる。
+//! 基本データのワザ、特性、トレーナーズを、効果文と文脈にして並べる。
 
 use std::collections::BTreeMap;
 
-use ptcg_cards::parts::normalize;
+use ptcg_cards::parts::{TrainerText, normalize};
 use ptcg_cards::{CardData, CardDb, Damage, EffectSlot, EffectSource};
-use ptcg_engine::{AttackIndex, CardId};
+use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardCatalog, CardId, TrainerKind};
 
-use crate::{Assembler, Assembly, CardContext, Rejection};
+use crate::{Assembler, Assembly, CardContext, Rejection, Step, UsageAssembly};
 
 /// 効果文のあるワザ 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +55,7 @@ impl AttackCases {
                     text,
                     printed: attack.damage,
                     attacks: attacks.clone(),
-                    hand_written: hand_written(db, pokemon.id, index),
+                    hand_written: hand_written(db, pokemon.id, EffectSlot::Attack(index)),
                 });
             }
         }
@@ -105,8 +105,145 @@ fn names(cards: &[CardData]) -> BTreeMap<String, Option<CardId>> {
     seen.into_iter().map(|(k, (_, id))| (k, id)).collect()
 }
 
-fn hand_written(db: &CardDb, card: CardId, index: AttackIndex) -> Option<&'static str> {
-    let slot = EffectSlot::Attack(index);
+/// 特性かトレーナーズの効果文 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageCase {
+    /// 効果文を持つカード。
+    pub card: CardId,
+    /// カードの中の位置。
+    pub slot: EffectSlot,
+    /// 正規化した効果文。
+    pub text: String,
+    /// 効果文を持つもの。
+    pub holder: UsageHolder,
+    /// 手で書いた登録が当たっていれば、その鍵。カード ID の上書きなら空。
+    pub hand_written: Option<&'static str>,
+}
+
+/// 特性かトレーナーズ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsageHolder {
+    /// 特性。
+    Ability {
+        /// 特性の名前。
+        name: String,
+        /// 特性を持つポケモンのワザの名前。並び順どおり。
+        attacks: Vec<String>,
+    },
+    /// トレーナーズ。
+    Trainer(TrainerKind),
+}
+
+/// 特性かトレーナーズの、組み立てた定義。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsageDef {
+    /// 特性。名前は空。
+    Ability(Box<Ability>),
+    /// トレーナーズ。
+    Trainer(TrainerText),
+}
+
+/// 基本データの特性とトレーナーズと、名前からカードを引く表。
+#[derive(Debug)]
+pub struct UsageCases {
+    /// 効果文。カード ID、並び順の順。
+    pub cases: Vec<UsageCase>,
+    pub(crate) names: BTreeMap<String, Option<CardId>>,
+}
+
+impl UsageCases {
+    /// `db` の特性とトレーナーズ。`db` は手で書いた登録だけを当てたものを渡す。
+    #[must_use]
+    pub fn new(db: &CardDb) -> Self {
+        let mut cases = Vec::new();
+        for card in db.cards() {
+            match card {
+                CardData::Pokemon(pokemon) => {
+                    let attacks: Vec<String> =
+                        pokemon.attacks.iter().map(|a| a.name.clone()).collect();
+                    for (index, ability) in (0..=u8::MAX).map(AbilityIndex).zip(&pokemon.abilities)
+                    {
+                        let slot = EffectSlot::Ability(index);
+                        cases.push(UsageCase {
+                            card: pokemon.id,
+                            slot,
+                            text: normalize(&ability.text),
+                            holder: UsageHolder::Ability {
+                                name: ability.name.clone(),
+                                attacks: attacks.clone(),
+                            },
+                            hand_written: hand_written(db, pokemon.id, slot),
+                        });
+                    }
+                }
+                CardData::Trainer(trainer) => cases.push(UsageCase {
+                    card: trainer.id,
+                    slot: EffectSlot::Trainer,
+                    text: normalize(&trainer.text),
+                    holder: UsageHolder::Trainer(trainer.trainer_kind),
+                    hand_written: hand_written(db, trainer.id, EffectSlot::Trainer),
+                }),
+                CardData::BasicEnergy(_) => {}
+            }
+        }
+        Self {
+            cases,
+            names: names(db.cards()),
+        }
+    }
+
+    /// `case` の効果文を組み立てる。
+    ///
+    /// # Errors
+    ///
+    /// [`Assembler::ability`]、[`Assembler::trainer`] と同じとき。
+    pub fn assemble(
+        &self,
+        assembler: &Assembler,
+        case: &UsageCase,
+    ) -> Result<(Vec<Step>, UsageDef), Rejection> {
+        let card_of = |name: &str| self.card(name);
+        let context = |attacks| CardContext {
+            card_of: &card_of,
+            attacks,
+        };
+        match &case.holder {
+            UsageHolder::Ability { name, attacks } => {
+                let UsageAssembly { steps, definition } =
+                    assembler.ability(&case.text, name, context(attacks))?;
+                Ok((steps, UsageDef::Ability(Box::new(definition))))
+            }
+            UsageHolder::Trainer(kind) => {
+                let UsageAssembly { steps, definition } =
+                    assembler.trainer(&case.text, *kind, context(&[]))?;
+                Ok((steps, UsageDef::Trainer(definition)))
+            }
+        }
+    }
+
+    /// `case` に手で書いた登録から作った定義。特性の名前は空にする。
+    #[must_use]
+    pub fn registered(db: &CardDb, case: &UsageCase) -> Option<UsageDef> {
+        match case.slot {
+            EffectSlot::Ability(index) => {
+                let ability = db.abilities(case.card).get(usize::from(index.0))?;
+                Some(UsageDef::Ability(Box::new(Ability {
+                    name: String::new(),
+                    ..ability.clone()
+                })))
+            }
+            EffectSlot::Trainer => Some(UsageDef::Trainer(db.trainer_text(case.card)?.clone())),
+            EffectSlot::Attack(_) => None,
+        }
+    }
+
+    /// 正規化した名前 `name` を持つカード。
+    pub(crate) fn card(&self, name: &str) -> Option<CardId> {
+        self.names.get(name).copied().flatten()
+    }
+}
+
+fn hand_written(db: &CardDb, card: CardId, slot: EffectSlot) -> Option<&'static str> {
     let (_, source) = db.effect_sources(card)?.iter().find(|(s, _)| *s == slot)?;
     match source {
         EffectSource::Exact(key) | EffectSource::Template { key, .. } => Some(key),

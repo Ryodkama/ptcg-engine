@@ -420,6 +420,59 @@ fn damage_attacks_are_offered_even_if_the_effect_cannot_resolve_in_compat_mode()
 }
 
 #[test]
+fn condition_attacks_are_offered_for_the_same_condition_in_compat_mode() {
+    // C++ 版は、特殊状態にするだけのワザに条件を書いていない。
+    let user = fire()
+        .attack_without_damage(&[])
+        .effect(Effect::apply_condition(
+            Target::Active(PlayerSpec::Opponent),
+            SpecialCondition::Confused,
+        ));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let confused = pokemon(TARGET).condition(SpecialCondition::Confused);
+    let mut game = Scenario::new(cards)
+        .you(Side::new().active(USER).prizes([FILL]))
+        .opponent(Side::new().active(confused).deck([FILL]).prizes([FILL]))
+        .cabt_compatible()
+        .build();
+    assert_eq!(game.offered_attacks(), [0]);
+}
+
+#[test]
+fn attacks_taking_up_to_any_cards_need_at_least_one_unless_in_compat_mode() {
+    // 公式 Q&A のジャローダex「グラスオーダー」。C++ 版は、ワザの効果の「●●枚まで」で 0 枚を選べる。
+    let user = fire()
+        .attack_without_damage(&[])
+        .effect(Effect::search_deck(
+            CardFilter::Any,
+            Selection::UpTo(Expr::Const(2)),
+            Destination::Hand,
+            V0,
+        ));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    for compat in [false, true] {
+        let scenario = Scenario::new(Arc::clone(&cards))
+            .you(Side::new().active(USER).deck([FILL; 3]).prizes([FILL]))
+            .opponent(Side::new().active(TARGET).deck([FILL]).prizes([FILL]));
+        let mut game = if compat {
+            scenario.cabt_compatible().build()
+        } else {
+            scenario.build()
+        };
+        game.use_attack(0);
+        assert_eq!(game.offers(Choice::Done), compat);
+    }
+}
+
+#[test]
 fn the_attacker_chooses_the_order_of_coins_for_each_pokemon() {
     // docs/design.md 7 章、メガジガルデex「ムニキスゼロ」：「相手のポケモン全員に対して、それぞれ
     // 1回ずつコインを投げ、オモテが出たポケモン全員に、それぞれ150ダメージ。」ワザを使うプレイヤーが

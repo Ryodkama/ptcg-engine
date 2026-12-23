@@ -1,23 +1,26 @@
 //! 組み立てられる割合を基本データで数える。句の型を足すときの手がかりにする。
 //!
-//! 効果文のあるワザを件数と異なる文の数で数え、組み立てられなかった文を、当てはまらなかった句の
+//! ワザ、特性、トレーナーズを分けて、件数と異なる文の数で数え、組み立てられなかった文を、当てはまらなかった句の
 //! 多い順に並べる。
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::io::{self, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
-use assemble::{Assembler, AttackCases, Rejection, Rule};
+use assemble::{Assembler, AttackCases, Rejection, Rule, Step, UsageCase, UsageCases, UsageHolder};
 use ptcg_cards::CardDb;
-use ptcg_engine::{AttackDef, CardCatalog};
+use ptcg_engine::CardCatalog;
 
 #[derive(clap::Args)]
 pub(crate) struct CoverageArgs {
     /// 基本データ（tools/carddata が書く）。
     #[arg(long, default_value = "data/cards.json")]
     pub(crate) cards: PathBuf,
+    /// 数える効果文の種類。省くとすべて。
+    #[arg(long, value_enum)]
+    kind: Option<Kind>,
     /// 組み立てられなかった句を表示する件数。0 ならすべて。
     #[arg(long, default_value_t = 30)]
     limit: usize,
@@ -26,20 +29,41 @@ pub(crate) struct CoverageArgs {
     rejected: bool,
 }
 
+/// 数える効果文の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Kind {
+    /// ワザ
+    Attack,
+    /// 特性
+    Ability,
+    /// トレーナーズ
+    Trainer,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::Attack, Kind::Ability, Kind::Trainer];
+
+    fn title(self) -> &'static str {
+        match self {
+            Kind::Attack => "効果文のあるワザ",
+            Kind::Ability => "特性",
+            Kind::Trainer => "トレーナーズ",
+        }
+    }
+}
+
 /// 異なる効果文 1 つの数え。
 #[derive(Debug, Default)]
 struct TextStat {
-    /// 効果文を持つワザの数。
-    attacks: usize,
+    /// 効果文を持つワザなどの数。
+    cases: usize,
     /// そのうち組み立てられた数。
     assembled: usize,
-    /// そのうち手で書いた登録が当たっている数。
-    registered: usize,
     /// そのうち組み立てられたか、手で書いた登録が当たっている数。
     either: usize,
 }
 
-/// 手で書いた登録 1 つの、当たっているワザで組み立てた定義との比較。
+/// 手で書いた登録 1 つの、当たっている効果文で組み立てた定義との比較。
 #[derive(Debug, Default)]
 struct HandWritten {
     same: usize,
@@ -47,73 +71,121 @@ struct HandWritten {
     rejected: usize,
 }
 
-/// `db` は手で書いた登録だけを当てたもの。
-pub(crate) fn run(args: &CoverageArgs, db: &CardDb, assembler: &Assembler) -> Result<()> {
-    let attacks = AttackCases::new(db);
-    let mut texts: BTreeMap<String, TextStat> = BTreeMap::new();
-    let mut missing: BTreeMap<String, usize> = BTreeMap::new();
-    let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut phrases: BTreeMap<String, usize> = BTreeMap::new();
-    let mut others: BTreeMap<String, String> = BTreeMap::new();
-    let mut hand_written: BTreeMap<&'static str, HandWritten> = BTreeMap::new();
-    for case in &attacks.cases {
-        let stat = texts.entry(case.text.clone()).or_default();
-        stat.attacks += 1;
-        stat.registered += usize::from(case.hand_written.is_some());
-        let result = attacks
-            .assemble(assembler, case)
-            .and_then(|a| Ok((a.steps.clone(), a.into_def(case.printed)?)));
-        if result.is_ok() || case.hand_written.is_some() {
-            stat.either += 1;
-        }
+/// 1 つの種類の数え。
+#[derive(Debug, Default)]
+struct Tally {
+    texts: BTreeMap<String, TextStat>,
+    missing: BTreeMap<String, usize>,
+    reasons: BTreeMap<&'static str, usize>,
+    phrases: BTreeMap<String, usize>,
+    others: BTreeMap<String, String>,
+    hand_written: BTreeMap<&'static str, HandWritten>,
+}
+
+/// 効果文 1 つを組み立てた結果。
+struct Case<'a> {
+    text: &'a str,
+    /// 手で書いた登録の鍵。
+    hand_written: Option<&'static str>,
+    result: Result<Vec<Step>, Rejection>,
+    /// 手で書いた登録と同じ定義か。
+    same: bool,
+}
+
+impl Tally {
+    fn add(&mut self, case: Case<'_>) {
+        let stat = self.texts.entry(case.text.to_owned()).or_default();
+        stat.cases += 1;
+        stat.assembled += usize::from(case.result.is_ok());
+        stat.either += usize::from(case.result.is_ok() || case.hand_written.is_some());
         if let Some(key) = case.hand_written {
-            let count = hand_written.entry(key).or_default();
-            match &result {
-                Ok((_, def))
-                    if db.attack_def(case.card, case.index).map(numbered)
-                        == Some(numbered(def)) =>
-                {
-                    count.same += 1;
-                }
+            let count = self.hand_written.entry(key).or_default();
+            match &case.result {
+                Ok(_) if case.same => count.same += 1,
                 Ok(_) => count.different += 1,
                 Err(_) => count.rejected += 1,
             }
         }
-        match result {
-            Ok((steps, _)) => {
-                stat.assembled += 1;
+        match case.result {
+            Ok(steps) => {
                 for step in steps {
                     if let Some(phrase) = step.phrase {
-                        *phrases.entry(phrase.key.to_owned()).or_default() += 1;
+                        *self.phrases.entry(phrase.key.to_owned()).or_default() += 1;
                     }
                     for rule in &step.rules {
-                        *phrases.entry(rule_name(rule)).or_default() += 1;
+                        *self.phrases.entry(rule_name(rule)).or_default() += 1;
                     }
                 }
             }
             Err(rejection) => {
-                *reasons.entry(reason(&rejection)).or_default() += 1;
+                *self.reasons.entry(reason(&rejection)).or_default() += 1;
                 if let Rejection::NoPhrase(clause) = &rejection {
-                    *missing.entry(numbers_as_n(clause)).or_default() += 1;
+                    *self.missing.entry(numbers_as_n(clause)).or_default() += 1;
                 } else {
-                    others.insert(case.text.clone(), rejection.to_string());
+                    self.others
+                        .insert(case.text.to_owned(), rejection.to_string());
                 }
             }
         }
     }
-    report(args, &texts, &missing, &reasons, &phrases, &hand_written)?;
-    if args.rejected {
-        let mut out = io::stdout().lock();
-        writeln!(out, "\n句の型が無いこと以外の理由で組み立てなかった効果文")?;
-        for (text, rejection) in &others {
-            writeln!(out, "  {text}\n    {rejection}")?;
-        }
+}
+
+/// `db` は手で書いた登録だけを当てたもの。
+pub(crate) fn run(args: &CoverageArgs, db: &CardDb, assembler: &Assembler) -> Result<()> {
+    let kinds = args.kind.map_or(Kind::ALL.to_vec(), |kind| vec![kind]);
+    for kind in kinds {
+        let tally = match kind {
+            Kind::Attack => attacks(db, assembler),
+            Kind::Ability | Kind::Trainer => usages(kind, db, assembler),
+        };
+        report(args, kind, &tally)?;
     }
     Ok(())
 }
 
+fn attacks(db: &CardDb, assembler: &Assembler) -> Tally {
+    let attacks = AttackCases::new(db);
+    let mut tally = Tally::default();
+    for case in &attacks.cases {
+        let result = attacks
+            .assemble(assembler, case)
+            .and_then(|a| Ok((a.steps.clone(), a.into_def(case.printed)?)));
+        let registered = db.attack_def(case.card, case.index).map(numbered);
+        let same = matches!(&result, Ok((_, def)) if registered == Some(numbered(def)));
+        tally.add(Case {
+            text: &case.text,
+            hand_written: case.hand_written,
+            result: result.map(|(steps, _)| steps),
+            same,
+        });
+    }
+    tally
+}
+
+/// 特性かトレーナーズ。
+fn usages(kind: Kind, db: &CardDb, assembler: &Assembler) -> Tally {
+    let usages = UsageCases::new(db);
+    let mut tally = Tally::default();
+    let of_kind = |case: &&UsageCase| match case.holder {
+        UsageHolder::Ability { .. } => kind == Kind::Ability,
+        UsageHolder::Trainer(_) => kind == Kind::Trainer,
+    };
+    for case in usages.cases.iter().filter(of_kind) {
+        let result = usages.assemble(assembler, case);
+        let registered = UsageCases::registered(db, case).as_ref().map(numbered);
+        let same = matches!(&result, Ok((_, def)) if registered == Some(numbered(def)));
+        tally.add(Case {
+            text: &case.text,
+            hand_written: case.hand_written,
+            result: result.map(|(steps, _)| steps),
+            same,
+        });
+    }
+    tally
+}
+
 /// 変数の番号を、現れた順に振り直した表記。番号だけが違う定義は同じ効果になる。
-fn numbered(def: &AttackDef) -> String {
+fn numbered(def: &impl fmt::Debug) -> String {
     const OPEN: &str = "Var(";
     let debug = format!("{def:?}");
     let mut parts = debug.split(OPEN);
@@ -134,37 +206,39 @@ fn rule_name(rule: &Rule) -> String {
     format!("（規則）{}", rule.name())
 }
 
-fn report(
-    args: &CoverageArgs,
-    texts: &BTreeMap<String, TextStat>,
-    missing: &BTreeMap<String, usize>,
-    reasons: &BTreeMap<&'static str, usize>,
-    phrases: &BTreeMap<String, usize>,
-    hand_written: &BTreeMap<&'static str, HandWritten>,
-) -> Result<()> {
-    let attacks: usize = texts.values().map(|s| s.attacks).sum();
+fn report(args: &CoverageArgs, kind: Kind, tally: &Tally) -> Result<()> {
+    let Tally {
+        texts,
+        missing,
+        reasons,
+        phrases,
+        others,
+        hand_written,
+    } = tally;
+    let cases: usize = texts.values().map(|s| s.cases).sum();
     let assembled: usize = texts.values().map(|s| s.assembled).sum();
     let either: usize = texts.values().map(|s| s.either).sum();
-    // 異なる文は、その文を持つワザのすべてで組み立てられたときに数える
-    let texts_assembled = texts.values().filter(|s| s.assembled == s.attacks).count();
-    let texts_either = texts.values().filter(|s| s.either == s.attacks).count();
+    // 異なる文は、その文を持つもののすべてで組み立てられたときに数える
+    let texts_assembled = texts.values().filter(|s| s.assembled == s.cases).count();
+    let texts_either = texts.values().filter(|s| s.either == s.cases).count();
 
     let mut out = io::stdout().lock();
     writeln!(
         out,
-        "効果文のあるワザ：{attacks} 件、異なる文 {}",
+        "{}：{cases} 件、異なる文 {}",
+        kind.title(),
         texts.len()
     )?;
     writeln!(
         out,
         "組み立てられた：{assembled} 件（{}）、異なる文 {texts_assembled}（{}）",
-        percent(assembled, attacks),
+        percent(assembled, cases),
         percent(texts_assembled, texts.len()),
     )?;
     writeln!(
         out,
         "手で書いた登録と合わせて：{either} 件（{}）、異なる文 {texts_either}（{}）",
-        percent(either, attacks),
+        percent(either, cases),
         percent(texts_either, texts.len()),
     )?;
 
@@ -182,7 +256,7 @@ fn report(
 
     writeln!(
         out,
-        "\n手で書いた登録と、組み立てた定義の比較（ワザの件数：同じ、違う、組み立てられない。変数の番号の違いは除く）"
+        "\n手で書いた登録と、組み立てた定義の比較（件数：同じ、違う、組み立てられない。変数の番号の違いは除く）"
     )?;
     for (key, count) in hand_written {
         writeln!(
@@ -207,6 +281,13 @@ fn report(
     for (clause, count) in missing.into_iter().take(shown) {
         writeln!(out, "  {count:>6}  {clause}")?;
     }
+    if args.rejected {
+        writeln!(out, "\n句の型が無いこと以外の理由で組み立てなかった効果文")?;
+        for (text, rejection) in others {
+            writeln!(out, "  {text}\n    {rejection}")?;
+        }
+    }
+    writeln!(out)?;
     Ok(())
 }
 
@@ -252,7 +333,7 @@ fn percent(part: usize, total: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ptcg_engine::{Effect, Var};
+    use ptcg_engine::{AttackDef, Effect, Var};
 
     use super::*;
 

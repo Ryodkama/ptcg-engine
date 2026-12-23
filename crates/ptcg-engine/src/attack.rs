@@ -172,7 +172,8 @@ fn rule_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackD
 ///
 /// C++ 版は、数字のダメージが書かれていないワザだけ、カードごとに手で書いた条件（山札がある、
 /// ベンチに空きがあるなど）を確かめる。効果の木にはその条件が無いので、ダメージを与えないワザの
-/// 効果が何も変えないと分かっているとき（[`may_change`]）に選ばせない、と近似する。
+/// 効果が何も変えないと分かっているとき（[`may_change`]）に選ばせない、と近似する。特殊状態にする
+/// ワザは、すでに同じ特殊状態でも選ばせる。
 fn cabt_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackDef) -> bool {
     if !def.damage.is_empty() {
         return true;
@@ -183,7 +184,17 @@ fn cabt_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackD
         .cloned()
         .collect();
     let pokemon = state.pokemon_id(card);
-    effects.is_empty() || may_change(state, &Effect::seq(effects), player, pokemon, None, false)
+    effects.is_empty()
+        || effects.iter().any(gives_condition)
+        || may_change(state, &Effect::seq(effects), player, pokemon, None, None)
+}
+
+/// 順に行う命令の中に、特殊状態にするものがあるか。
+fn gives_condition(effect: &Effect) -> bool {
+    if let Effect::Seq(effects) = effect {
+        return effects.iter().any(gives_condition);
+    }
+    matches!(effect, Effect::ApplyCondition { .. })
 }
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。
@@ -327,6 +338,18 @@ impl AttackFrame {
                     return Ok(Progress::Running);
                 }
                 AttackStage::OnDamaged => {
+                    // 段階 6 の効果が「ワザを使ったポケモン」を指せるよう、照合の前に記録する。
+                    if self.ctx.used {
+                        let turn = state.turn();
+                        let player = turn.ok_or(InternalError::NotInTurn)?.player();
+                        state.history_mut().record_attack(
+                            turn,
+                            player,
+                            self.attacker,
+                            self.card,
+                            self.attack,
+                        );
+                    }
                     // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
                     self.stage = AttackStage::FillActive;
                     state.push_frame(Frame::Attack(self));
@@ -340,13 +363,6 @@ impl AttackFrame {
                     return Ok(Progress::Running);
                 }
                 AttackStage::KnockOut => {
-                    if self.ctx.used {
-                        let turn = state.turn();
-                        let player = turn.ok_or(InternalError::NotInTurn)?.player();
-                        state
-                            .history_mut()
-                            .record_attack(turn, player, self.attacker, self.attack);
-                    }
                     knockout::check_after_attack(state, self.ctx.resolver.knocked_out_by_damage())?;
                     return Ok(Progress::Running);
                 }

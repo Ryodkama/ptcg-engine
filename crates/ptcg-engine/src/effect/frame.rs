@@ -196,6 +196,7 @@ impl EffectFrame {
             owner: self.owner,
             pokemon: self.pokemon,
             vars: &self.vars,
+            playing: None,
         }
     }
 
@@ -577,6 +578,15 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::ShuffleToDeckBottom { cards } => {
+                let mut cards = self.vars.cards(cards).to_vec();
+                state.rng_mut().shuffle(&mut cards);
+                for card in cards {
+                    if state.hide_at_deck_bottom(card) {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::Clear(var) => self.vars.clear(var),
             Effect::CollectPokemon { target, store } => {
                 let pokemon = self
@@ -868,9 +878,13 @@ impl EffectFrame {
             let alive_before = !knocked_out(state);
             state.place_damage_counters(target, amount)?;
             if let Some(pokemon) = state.pokemon_id(target) {
+                let in_active_by_opponent = state
+                    .find_pokemon(target)
+                    .is_some_and(|at| at.zone == Zone::Active && at.player != self.owner);
                 state.push_trigger_event(TriggerEvent::Damaged {
                     pokemon,
                     received: result.received,
+                    in_active_by_opponent,
                 });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
@@ -1056,7 +1070,9 @@ impl EffectFrame {
             Strictness::Exact
         };
         let picks = self.picks(state, selection, available, strictness);
-        let picks = if picks.min() == 0 && self.choosing_none_is_futile(state, chooser, from, store)
+        let picks = if picks.min() == 0
+            && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
+                || self.choosing_none_is_futile(state, chooser, from, store))
         {
             Picks::new(1, picks.max()).unwrap_or(picks)
         } else {
@@ -1074,6 +1090,18 @@ impl EffectFrame {
             },
         );
         Ok(())
+    }
+
+    /// [`must_take_any`] のとき 1 枚以上を選ばせるか。C++ 版は、ワザの効果では 0 枚を選べる
+    /// （docs/design.md 7 章「好きなカードを『●●枚まで』」）。
+    fn any_card_rule_applies(&self, state: &GameState) -> bool {
+        match state.config().rules {
+            RuleSet::Official => true,
+            RuleSet::CabtCompatible => match self.origin {
+                Origin::Attack(_) => false,
+                Origin::Trainer(_) | Origin::Ability(_) | Origin::Tool(_) => true,
+            },
+        }
     }
 
     /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。
@@ -1117,7 +1145,7 @@ impl EffectFrame {
             self.owner,
             self.pokemon,
             None,
-            false,
+            None,
         )
     }
 
@@ -1266,6 +1294,21 @@ enum Strictness {
     Exact,
     /// ほかのプレイヤーが確かめられないので、少なくても 0 枚でもよい（上級ガイド p.16、68〜69）。
     MayChooseFewer,
+}
+
+/// 山札か見たカードから、種類を問わずに「●●枚まで」選ぶか。種類を決めていれば見つからなくてもよいが、
+/// 好きなカードは 1 枚以上を選ぶ（上級ガイド p.16、公式 Q&A のカシオペア、ハッサク、ワザのジャローダex
+/// 「グラスオーダー」）。「好きなだけ」は 0 枚でもよい。
+fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -> bool {
+    let from_deck = match from {
+        CardSource::Zone { zone, .. } => zone == CardZone::Deck,
+        CardSource::Looked(_) => true,
+        CardSource::Attached(_)
+        | CardSource::Tools(_)
+        | CardSource::Stadium
+        | CardSource::Chosen(_) => false,
+    };
+    from_deck && filter.is_any() && matches!(selection, Selection::UpTo(_))
 }
 
 /// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる

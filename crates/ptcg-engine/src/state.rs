@@ -31,7 +31,7 @@ use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
 use crate::trigger::{TriggerEvent, Triggers};
-use crate::turn::TurnInfo;
+use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::{
     DeckEnd, FieldPokemon, Location, MAX_BENCH, Pile, PlayerZones, Removed, UncheckedPlayerZones,
     Zone,
@@ -648,6 +648,37 @@ impl GameState {
             }
         }
         Ok(())
+    }
+
+    /// 持ち主の手札か山札にある `card` を、誰にも見せずに山札のいちばん下へ動かす。もどす順を切って
+    /// 決めた効果で使うので、持ち主にもどのカードかを伏せる。手札にも山札にも無ければ `false`。
+    pub(crate) fn hide_at_deck_bottom(&mut self, card: CardIdx) -> bool {
+        let Some(owner) = self.card(card).map(CardInstance::owner) else {
+            return false;
+        };
+        let Some(zone) = [Zone::Hand, Zone::Deck]
+            .into_iter()
+            .find(|&zone| self.zones(owner).contains(zone, card))
+        else {
+            return false;
+        };
+        let zones = self.zones_mut(owner);
+        if zones.remove(zone, card).is_none() {
+            return false;
+        }
+        zones.insert_deck(card, DeckEnd::Bottom);
+        if let Some(instance) = self.cards.get_mut(card.as_usize()) {
+            for viewer in PlayerId::ALL {
+                instance.set_known(viewer, false);
+            }
+        }
+        self.emit_move(
+            card,
+            Location::new(owner, zone),
+            Location::new(owner, Zone::Deck),
+            PlayerId::ALL.into_iter().collect(),
+        );
+        true
     }
 
     /// カードの移動を、`blind` のプレイヤーにはカードを伏せて出す。
@@ -1484,7 +1515,11 @@ impl GameState {
         let resolving_effect = self.has_frame(|frame| {
             matches!(
                 frame,
-                Frame::Effect(_) | Frame::Attack(_) | Frame::Trigger(_) | Frame::Checkup(_)
+                Frame::Effect(_)
+                    | Frame::Attack(_)
+                    | Frame::Trigger(_)
+                    | Frame::Checkup(_)
+                    | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
             )
         });
         if self.cards.len() > MAX_CARDS {
@@ -1493,7 +1528,7 @@ impl GameState {
             });
         }
         // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
-        // 効果とワザの途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
+        // 効果とワザ、にげる途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
         let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
             .then(|| compute_derived(self, self.phase()));
         // カードごとに、置かれている場所の数を数える。

@@ -108,6 +108,20 @@ impl SpecialConditions {
         inflicted.and_then(|inflicted| inflicted.counters)
     }
 
+    /// `condition` で、のせるダメカンの数を決めた効果も `counters` と同じか。受け直しても変わらない。
+    pub(crate) fn is_inflicted(&self, condition: SpecialCondition, counters: Option<u8>) -> bool {
+        let same = |inflicted: Option<Inflicted>| {
+            inflicted.is_some_and(|inflicted| inflicted.counters == counters)
+        };
+        match condition {
+            SpecialCondition::Poisoned => same(self.poisoned),
+            SpecialCondition::Burned => same(self.burned),
+            SpecialCondition::Asleep | SpecialCondition::Paralyzed | SpecialCondition::Confused => {
+                self.has(condition)
+            }
+        }
+    }
+
     /// マヒを受けた番。マヒでなければ `None`。
     pub(crate) fn paralyzed_since(&self) -> Option<NonZeroU32> {
         match self.exclusive {

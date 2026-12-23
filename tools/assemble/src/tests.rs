@@ -1,8 +1,10 @@
 //! 句の型ごと、つなぎの規則ごとのテスト（docs/design-cards.md 10.4）。効果文ごとには書かない。
 
 mod phrases;
+mod usage;
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use ptcg_cards::parts::{Params, Template, generated_attacks, normalize};
 use ptcg_engine::{
@@ -14,11 +16,17 @@ use ptcg_engine::{
 
 use crate::code::Writer;
 use crate::phrase::{CONDITIONS, LEADS, PHRASES, indicator};
-use crate::{Assembler, Assembly, CardContext, Rejection, Rule};
+use crate::{Assembler, Assembly, CardContext, Rejection, Rule, Step};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPP: PlayerSpec = PlayerSpec::Opponent;
 const ATTACKS: [&str; 2] = ["ジャブ", "かそくづき"];
+
+/// 句の型の表の展開は重いので、1 回だけ行って使い回す。
+fn assembler() -> &'static Assembler {
+    static ASSEMBLER: LazyLock<Assembler> = LazyLock::new(|| Assembler::new().unwrap());
+    &ASSEMBLER
+}
 
 fn no_card(_: &str) -> Option<CardId> {
     None
@@ -37,7 +45,7 @@ fn context(attacks: &[String]) -> CardContext<'_> {
 
 fn try_assemble(text: &str) -> Result<Assembly, Rejection> {
     let attacks = attack_names();
-    Assembler::new().unwrap().attack(text, context(&attacks))
+    assembler().attack(text, context(&attacks))
 }
 
 fn try_def(text: &str, printed: Option<Damage>) -> Result<AttackDef, Rejection> {
@@ -1662,7 +1670,7 @@ fn stage_3_parts_written_after_an_effect_are_not_assembled() {
 /// `#[effect_test]` の代わりに、生成した登録を句の型ごとのテストに結び付ける（10.4）。
 #[test]
 fn committed_registrations_match_the_phrases() {
-    let assembler = Assembler::new().unwrap();
+    let assembler = assembler();
     let attacks = attack_names();
     let mut count = 0;
     for registered in generated_attacks() {
@@ -1698,7 +1706,7 @@ fn every_phrase_can_be_written_as_code() {
             .iter()
             .flat_map(|step| step.card_names().map(str::to_owned))
             .collect();
-        Writer::new(&names, &attacks)
+        Writer::new(&names, &[], &attacks)
             .attack_text(assembly.parts())
             .unwrap_or_else(|e| panic!("{text}: {e}"));
     }

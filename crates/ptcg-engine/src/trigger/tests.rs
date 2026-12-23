@@ -9,7 +9,7 @@ use crate::catalog::{
     CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter, Passive, Position,
     Recipients, Stage, UseEffect,
 };
-use crate::damage::DamageCounters;
+use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
 use crate::effect::{
     CardFilter, CardSource, CardZone, Cond, Destination, Expr, PlayerSpec, PokemonFilter,
@@ -273,7 +273,11 @@ fn fire(game: &mut Game, timing: TriggerTiming, events: &[TriggerEvent]) {
 
 fn damaged(game: &Game, pokemon: CardIdx, received: bool) -> TriggerEvent {
     let pokemon = game.state().pokemon_id(pokemon).unwrap();
-    TriggerEvent::Damaged { pokemon, received }
+    TriggerEvent::Damaged {
+        pokemon,
+        received,
+        in_active_by_opponent: received,
+    }
 }
 
 /// `pokemon` の特性を、この番のあいだなくす。
@@ -1152,4 +1156,157 @@ fn an_endless_trigger_chain_without_decisions_is_aborted() {
         .filter(|event| matches!(event, Event::EnergyAttached { .. }))
         .count();
     assert!(attached > 1000, "{attached}");
+}
+
+/// ワザを使うポケモン。HP 100。ワザはテストごとに決める。
+const ATTACKER: CardId = CardId(30);
+/// バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを 3 個のせる。
+const RETALIATES: CardId = CardId(31);
+/// [`ATTACKER`] から進化する。[`YOU`] の手札にある。
+const EVOLVED_ATTACKER: CardId = CardId(32);
+
+/// [`YOU`] の [`ATTACKER`] が、`damage` のダメージと、段階 5 の `effect` のワザを使い終えたところ。
+fn retaliation(damage: DamageSpec, effect: Effect, target: Side) -> Game {
+    let basic = || TestPokemon::basic(EnergyType::Colorless, 100);
+    let retaliate = Effect::PlaceDamageCounters {
+        target: Target::AttackUser,
+        count: Expr::Const(3),
+    };
+    let cards = TestCatalog::new()
+        .add_pokemon(PLAIN, basic())
+        .add_pokemon(
+            ATTACKER,
+            basic()
+                .attack(&[], 10)
+                .damage([damage])
+                .effect(effect)
+                .trigger(TriggerWhen::DamagedInActiveByOpponent, retaliate.clone()),
+        )
+        .add_pokemon(
+            RETALIATES,
+            basic().trigger(TriggerWhen::DamagedInActiveByOpponent, retaliate),
+        )
+        .add_pokemon(
+            EVOLVED_ATTACKER,
+            basic().evolves_from(Stage::Stage1, ATTACKER),
+        )
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(
+            Side::new()
+                .active(ATTACKER)
+                .bench(PLAIN)
+                .hand([EVOLVED_ATTACKER])
+                .deck([PLAIN; 2])
+                .prizes([PLAIN]),
+        )
+        .opponent(target.prizes([PLAIN]).deck([PLAIN; 2]))
+        .build();
+    game.use_attack(0);
+    game
+}
+
+/// 公式 Q&A のフシデ「どくのトゲ」：ベンチで受けたダメージでは働かない。
+#[test]
+fn retaliation_needs_damage_in_the_active_spot() {
+    let to = |target| DamageSpec::new(target, Expr::Const(10));
+    let nothing = || Effect::seq([]);
+    let active = to(Target::Active(PlayerSpec::Opponent));
+    let mut game = retaliation(active, nothing(), Side::new().active(RETALIATES));
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+
+    let bench = to(Target::Bench(PlayerSpec::Opponent));
+    let side = Side::new().active(PLAIN).bench(RETALIATES);
+    let mut game = retaliation(bench, nothing(), side);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+
+    // 自分のワザで自分が受けたダメージは、相手のポケモンからではない。
+    let mut game = retaliation(to(Target::This), nothing(), Side::new().active(PLAIN));
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+}
+
+/// 「バトル場で」はダメージを受けた時点で見るので、ワザの効果でベンチにもどっていても働く
+/// （公式 Q&A のバタフリー「ふきとばし」とロズレイド「どくのトゲ」）。
+#[test]
+fn retaliation_works_after_the_damaged_pokemon_is_switched_out() {
+    let mut game = retaliation(
+        DamageSpec::to_opponent_active(10),
+        Effect::gust_opponent(Var(0)),
+        Side::new().active(RETALIATES).bench(PLAIN),
+    );
+    let benched = game.bench(OPPONENT, 0).card();
+    game.choose(benched);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).card(), benched);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+}
+
+/// 「ワザを使ったポケモン」は、ワザの効果でベンチにもどっていても同じポケモンを指す（公式 Q&A の
+/// ヒラヒナ「チョロダッシュ」とノクタス「はんげきばり」、テツノワダチexと「リベンジパンチ」）。
+#[test]
+fn retaliation_follows_the_attacker_to_the_bench() {
+    let mut game = retaliation(
+        DamageSpec::to_opponent_active(10),
+        Effect::switch_own_active(Var(0)),
+        Side::new().active(RETALIATES),
+    );
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), ATTACKER);
+    assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(3));
+}
+
+/// ワザの効果で進化していれば、もう「ワザを使ったポケモン」ではない（公式 Q&A のゴツゴツメットと
+/// ロケット団のサナギラス）。
+#[test]
+fn retaliation_does_not_reach_an_attacker_that_evolved() {
+    let evolve = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::Pokemon,
+            store: Var(0),
+        },
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: Var(1),
+        },
+        Effect::Evolve {
+            card: Var(0),
+            pokemon: Var(1),
+        },
+    ]);
+    let mut game = retaliation(
+        DamageSpec::to_opponent_active(10),
+        evolve,
+        Side::new().active(RETALIATES),
+    );
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.id_of(game.active(YOU).card()), EVOLVED_ATTACKER);
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// 前の番に使ったワザは、「ワザを使ったポケモン」を決めない。
+#[test]
+fn an_attack_from_an_earlier_turn_has_no_attack_user() {
+    let mut game = retaliation(
+        DamageSpec::to_opponent_active(10),
+        Effect::seq([]),
+        Side::new().active(PLAIN),
+    );
+    game.end_turn();
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    game.resolve(Effect::PlaceDamageCounters {
+        target: Target::AttackUser,
+        count: Expr::Const(3),
+    });
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
 }

@@ -18,10 +18,11 @@ use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
 use crate::ids::{AttackIndex, CardId, DefId, NameId};
 
+pub(crate) use passive::AttackerTraits;
 pub use passive::{
     Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, FieldFilter, KnockOutCondition, Passive, PokemonAction, Position, Recipients,
-    Stacking, Whose,
+    DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
+    PokemonAction, Position, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,

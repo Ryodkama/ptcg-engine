@@ -196,6 +196,14 @@ pub enum Effect {
         /// 手札と山札の持ち主。
         player: PlayerSpec,
     },
+    /// `cards` の手札か山札のカードを、ウラにして切り、持ち主の山札の下にもどす（「手札をすべてウラに
+    /// して切り、山札の下にもどす」）。切るので、もどした順は誰にも分からない。ほかの場所のカードは
+    /// 飛ばす。1 枚ももどさなければ行えていない（公式 Q&A のナンジャモ：おたがいの手札が 0 枚なら
+    /// 使えない）。
+    ShuffleToDeckBottom {
+        /// もどすカード。
+        cards: Var,
+    },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
     /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
@@ -370,6 +378,10 @@ pub enum Target {
     Field(PlayerSpec),
     /// 変数に入れたポケモン。もう場にいないポケモンは除く。
     Chosen(Var),
+    /// 「ワザを使ったポケモン」。この番に最後にワザを使った、番のプレイヤーのポケモン。ワザのあとに
+    /// ベンチにもどっていても指す（公式 Q&A のロズレイド「どくのトゲ」、ノクタス「はんげきばり」）。
+    /// 場を離れたか、ワザの効果で進化していれば誰も指さない（同じくゴツゴツメット）。
+    AttackUser,
 }
 
 /// 選ぶ元の場のポケモン。
@@ -464,6 +476,9 @@ pub enum CardFilter {
     PokemonOfType(EnergyType),
     /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
     PokemonWithTag(PokemonTag),
+    /// このカードと同じ名前のカード（「『●●』を1枚選び」）。[`PokemonFilter::SameName`] と同じく、
+    /// 名前の ID ではなくカード ID で持つ。
+    SameName(CardId),
     /// 基本エネルギー。
     BasicEnergy,
     /// このタイプの基本エネルギー。
@@ -498,7 +513,8 @@ pub enum Selection {
     /// ちょうどこの数。ただし、山札や自分の手札から条件つきで選ぶときは、ほかのプレイヤーが
     /// 確かめられないので、少なくても 0 枚でもよい（上級ガイド p.16、68〜69）。
     Exactly(Expr),
-    /// この数まで。0 でもよい（上級ガイド p.40〜41）。
+    /// この数まで。0 でもよいが、山札や見たカードから種類を問わずに選ぶときは 1 枚以上（上級ガイド
+    /// p.16、40〜41）。
     UpTo(Expr),
     /// 好きなだけ。0 でもよい。
     AnyNumber,
@@ -632,6 +648,8 @@ pub enum Cond {
     /// 前の番に、`player` のポケモンがきぜつしていた（「前の相手の番に、自分のポケモンが
     /// きぜつしていたなら」）。何匹きぜつしても 1 度だけ働く（上級ガイド p.55〜56）。
     KnockedOutLastTurn(PlayerSpec),
+    /// `player` の最初の番の中（「最初の自分の番にだけ1回使える」）。
+    FirstTurnOf(PlayerSpec),
     /// この番に、対象のどれかが進化していた（上級ガイド p.64）。
     Evolved(Target),
     /// この番に、対象のどれかがベンチからバトル場に出ていた（上級ガイド p.63〜64）。
@@ -690,9 +708,9 @@ impl Effect {
             | Effect::PickUnseen { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
-            Effect::MoveCards { cards, .. } | Effect::MoveCardsRevealed { cards, .. } => {
-                Recipient::HoldersOf(*cards)
-            }
+            Effect::MoveCards { cards, .. }
+            | Effect::MoveCardsRevealed { cards, .. }
+            | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
             | Effect::DiscardDeckTop { player, .. }
             | Effect::ShuffleDeck { player }
@@ -1196,6 +1214,19 @@ impl Effect {
     /// 1 枚ごとに、つけるカードを `card` に、つける先を `pokemon` に入れる。3 つは別の変数にする。
     #[must_use]
     pub fn attach_freely(chosen: Var, to: PokemonGroup, card: Var, pokemon: Var) -> Effect {
+        Self::attach_freely_among(chosen, to, PokemonFilter::Any, card, pokemon)
+    }
+
+    /// [`Effect::attach_freely`] と同じだが、つける先を `filter` のポケモンに限る（「自分の鋼ポケモンに
+    /// 好きなようにつける」）。
+    #[must_use]
+    pub fn attach_freely_among(
+        chosen: Var,
+        to: PokemonGroup,
+        filter: PokemonFilter,
+        card: Var,
+        pokemon: Var,
+    ) -> Effect {
         debug_assert!(
             chosen != card && chosen != pokemon && card != pokemon,
             "選んだカード、1 枚、つける先は別の変数にする"
@@ -1214,7 +1245,7 @@ impl Effect {
                 Effect::ChoosePokemon {
                     chooser: PlayerSpec::You,
                     from: to,
-                    filter: PokemonFilter::Any,
+                    filter,
                     selection: one,
                     store: pokemon,
                 },
@@ -1296,6 +1327,7 @@ impl CardFilter {
             | CardFilter::BasicPokemon
             | CardFilter::PokemonOfStage(_)
             | CardFilter::HpAtMost(_)
+            | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy
@@ -1319,6 +1351,7 @@ impl CardFilter {
             | CardFilter::BasicPokemon
             | CardFilter::PokemonOfStage(_)
             | CardFilter::HpAtMost(_)
+            | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
             | CardFilter::BasicEnergy

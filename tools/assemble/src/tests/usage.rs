@@ -1,0 +1,1883 @@
+//! 特性とトレーナーズの、句の型とつなぎの規則のテスト（#158）。
+
+use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
+use ptcg_engine::{
+    Ability, AbilityLimit, Activated, AttackerKind, ConditionImmunity, CounterChange,
+    CounterCondition, DeclaredWhen, EnergyFilter, FieldFilter, Hp, KnockOutCondition, Passive,
+    PassiveCondition, PokemonTag, Position, SwitchReceiver, TagFilter, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect,
+};
+
+use super::phrases::{
+    attach_chosen, cards, collect, energy, exactly, flip, move_to, mul, special_energy, up_to, zone,
+};
+use super::*;
+use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
+use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
+use crate::usage::{ABILITY_FRAMES, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
+
+/// 名前で指すカード。
+const FLAMIGO: CardId = CardId(70);
+const LUNATONE: CardId = CardId(71);
+/// 組み立てる特性の名前。
+const NAME: &str = "テスト";
+
+const FROM_OPPONENT: DamageCondition = DamageCondition::OpponentsPokemon;
+
+fn card_of(name: &str) -> Option<CardId> {
+    match name {
+        "カラミンゴ" => Some(FLAMIGO),
+        "ルナトーン" => Some(LUNATONE),
+        _ => None,
+    }
+}
+
+const CONTEXT: CardContext<'static> = CardContext {
+    card_of: &card_of,
+    attacks: &[],
+};
+
+fn try_ability(text: &str) -> Result<UsageAssembly<Ability>, Rejection> {
+    assembler().ability(text, NAME, CONTEXT)
+}
+
+fn ability(text: &str) -> Ability {
+    let assembly = try_ability(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    assembly.definition
+}
+
+fn try_trainer(kind: TrainerKind, text: &str) -> Result<UsageAssembly<TrainerText>, Rejection> {
+    assembler().trainer(text, kind, CONTEXT)
+}
+
+fn trainer(kind: TrainerKind, text: &str) -> TrainerText {
+    let assembly = try_trainer(kind, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    assembly.definition
+}
+
+fn activated(limit: AbilityLimit, usage: UseEffect) -> Ability {
+    Ability {
+        activated: Some(Activated { limit, usage }),
+        ..Ability::default()
+    }
+}
+
+fn once(effect: Effect) -> Ability {
+    activated(AbilityLimit::OncePerTurn, UseEffect::new(effect))
+}
+
+/// 「自分の番に1回使える。」のあとに文を続けた特性の効果。
+fn assert_ability_effects(cases: impl IntoIterator<Item = (&'static str, Effect)>) {
+    for (text, expected) in cases {
+        assert_eq!(
+            ability(&format!("自分の番に1回使える。{text}")),
+            once(expected),
+            "{text}"
+        );
+    }
+}
+
+/// グッズの効果。
+fn assert_item_effects(cases: impl IntoIterator<Item = (&'static str, Effect)>) {
+    for (text, expected) in cases {
+        let expected = TrainerText::from(expected);
+        assert_eq!(trainer(TrainerKind::Item, text), expected, "{text}");
+    }
+}
+
+fn draw(player: PlayerSpec, count: Expr) -> Effect {
+    Effect::Draw { player, count }
+}
+
+fn shuffle(player: PlayerSpec) -> Effect {
+    Effect::ShuffleDeck { player }
+}
+
+fn count(store: u8) -> Expr {
+    Expr::Count(Var(store))
+}
+
+fn at_least(count: Expr, n: u16) -> Cond {
+    Cond::Compare(count, Cmp::Ge, c(n))
+}
+
+fn look(count: u16) -> Effect {
+    Effect::LookAtDeckTop {
+        player: YOU,
+        count: c(count),
+        store: Var(0),
+    }
+}
+
+/// 見たカードから選ぶ。
+fn from_looked(filter: CardFilter, selection: Selection) -> Effect {
+    cards(CardSource::Looked(Var(0)), filter, selection, 1)
+}
+
+/// 見た枚数が選んだ枚数より多ければ、山札を切る。
+fn shuffle_rest() -> Effect {
+    Effect::when(Cond::Compare(count(0), Cmp::Gt, count(1)), shuffle(YOU))
+}
+
+/// `player` の手札をすべてウラにして切り、山札の下にもどす。
+fn hide_hand(player: PlayerSpec, store: u8) -> [Effect; 2] {
+    [
+        collect(zone(player, CardZone::Hand), CardFilter::Any, store),
+        Effect::ShuffleToDeckBottom { cards: Var(store) },
+    ]
+}
+
+fn field(whose: Whose, position: Position) -> FieldFilter {
+    FieldFilter::new(whose, position)
+}
+
+fn on_field(filter: FieldFilter, effect: ContinuousEffect) -> Passive {
+    Passive::new(Recipients::Field(filter), effect)
+}
+
+fn on_this(effect: ContinuousEffect) -> Passive {
+    Passive::new(Recipients::This, effect)
+}
+
+fn holder(filter: FieldFilter) -> PassiveCondition {
+    PassiveCondition::Holder(filter)
+}
+
+fn own() -> FieldFilter {
+    field(Whose::Own, Position::Any)
+}
+
+fn evolved() -> CardFilter {
+    CardFilter::PokemonOfStage(Stage::Stage1).or(CardFilter::PokemonOfStage(Stage::Stage2))
+}
+
+fn less_damage(n: i16) -> ContinuousEffect {
+    ContinuousEffect::DamageTaken {
+        amount: -n,
+        when: FROM_OPPONENT,
+    }
+}
+
+fn assert_passives(text: &str, expected: Vec<Passive>) {
+    let expected = Ability {
+        passives: expected,
+        ..Ability::default()
+    };
+    assert_eq!(ability(text), expected, "{text}");
+}
+
+fn assert_trainer_passives(kind: TrainerKind, text: &str, expected: Vec<Passive>) {
+    assert_eq!(
+        trainer(kind, text),
+        TrainerText::Passives(expected),
+        "{text}"
+    );
+}
+
+fn is_no_phrase<T>(result: Result<T, Rejection>) -> bool {
+    matches!(result, Err(Rejection::NoPhrase(_)))
+}
+
+// --- 特性のつなぎの規則 ---
+
+#[test]
+fn the_first_sentence_decides_how_an_ability_is_used() {
+    let draw = || draw(YOU, c(1));
+    let once_with = |cost| activated(AbilityLimit::OncePerTurn, UseEffect::new(draw()).cost(cost));
+    let water = |count| UseCost::DiscardFromHand {
+        filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+        count,
+    };
+    let active = || Cond::IsActive(Target::This);
+    for (frame, expected) in [
+        ("自分の番に1回使える。", once(draw())),
+        (
+            "自分の番に何回でも使える。",
+            activated(AbilityLimit::Unlimited, UseEffect::new(draw())),
+        ),
+        (
+            "最初の自分の番にだけ1回使える。",
+            activated(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(draw()).when(Cond::FirstTurnOf(YOU)),
+            ),
+        ),
+        (
+            "自分の番に、自分の手札を2枚トラッシュするなら、1回使える。",
+            once_with(UseCost::discard_from_hand(2)),
+        ),
+        (
+            "自分の番に、自分の手札から「基本水エネルギー」を1枚トラッシュするなら、1回使える。",
+            once_with(water(1)),
+        ),
+        (
+            "このポケモンがバトル場にいて、自分の番に、自分の手札から「基本水エネルギー」を1枚トラッシュするなら、1回使える。",
+            activated(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(draw()).when(active()).cost(water(1)),
+            ),
+        ),
+        (
+            "このポケモンがバトル場にいるなら、自分の番に1回使える。",
+            activated(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(draw()).when(active()),
+            ),
+        ),
+        (
+            "このポケモンがベンチにいるなら、自分の番に何回でも使える。",
+            activated(
+                AbilityLimit::Unlimited,
+                UseEffect::new(draw()).when(Cond::Not(Box::new(active()))),
+            ),
+        ),
+    ] {
+        let text = format!("{frame}自分の山札を1枚引く。");
+        assert_eq!(ability(&text), expected, "{frame}");
+    }
+}
+
+/// 宣言して使う特性（上級ガイド p.53〜54）。
+#[test]
+fn abilities_used_when_played_from_hand_are_declared() {
+    let terastal = Cond::has_pokemon(
+        PokemonGroup::Field(YOU),
+        PokemonFilter::WithTag(PokemonTag::Terastal),
+    );
+    let made = |when, condition: Option<Cond>| {
+        let declared = ptcg_engine::Declared::new(when, draw(YOU, c(1)));
+        Ability {
+            declared: Some(match condition {
+                Some(condition) => declared.when(condition),
+                None => declared,
+            }),
+            ..Ability::default()
+        }
+    };
+    for (frame, expected) in [
+        (
+            "自分の番に、このカードを手札から出して進化させたとき、1回使える。",
+            made(DeclaredWhen::Evolved, None),
+        ),
+        (
+            "自分の番に、このカードを手札からベンチに出したとき、1回使える。",
+            made(DeclaredWhen::PlayedToBench, None),
+        ),
+        (
+            "自分の番に、このカードを手札から出して進化させたとき、自分の場に「テラスタル」のポケモンがいるなら、1回使える。",
+            made(DeclaredWhen::Evolved, Some(terastal.clone())),
+        ),
+        (
+            "自分の番に、このカードを手札からベンチに出したとき、自分の場に「テラスタル」のポケモンがいるなら、1回使える。",
+            made(DeclaredWhen::PlayedToBench, Some(terastal)),
+        ),
+    ] {
+        let text = format!("{frame}自分の山札を1枚引く。");
+        assert_eq!(ability(&text), expected, "{frame}");
+    }
+}
+
+/// 同じ名前の特性は番に 1 回だけ（上級ガイド p.57〜58）。「」がほかの特性の名前なら、意味が違う。
+#[test]
+fn a_named_limit_must_name_the_ability_itself() {
+    let by_name = activated(
+        AbilityLimit::OncePerTurnByName,
+        UseEffect::new(draw(YOU, c(1))),
+    );
+    for suffix in [
+        "この番、すでに別の「テスト」を使っていたなら、この特性は使えない。",
+        "この特性は別の「テスト」を使った番は使えない。",
+    ] {
+        let text = format!("自分の番に1回使える。自分の山札を1枚引く。{suffix}");
+        assert_eq!(ability(&text), by_name, "{suffix}");
+        let other = text.replace("テスト", "べつのなまえ");
+        assert!(is_rule(&try_ability(&other).unwrap_err()), "{suffix}");
+        let declared = text.replace(
+            "自分の番に1回使える。",
+            "自分の番に、このカードを手札からベンチに出したとき、1回使える。",
+        );
+        assert!(is_rule(&try_ability(&declared).unwrap_err()), "{suffix}");
+    }
+}
+
+#[test]
+fn usage_conditions() {
+    let named = |card| Cond::has_pokemon(PokemonGroup::Field(YOU), PokemonFilter::SameName(card));
+    for (head, expected) in [
+        (
+            "このポケモンにエネルギーがついている",
+            at_least(Expr::Energies(Target::This), 1),
+        ),
+        (
+            "自分の場のポケモンにエネルギーが1枚もついていない",
+            Cond::Not(Box::new(at_least(Expr::Energies(Target::Field(YOU)), 1))),
+        ),
+        (
+            "前の相手の番に、自分のポケモンがきぜつしていた",
+            Cond::KnockedOutLastTurn(YOU),
+        ),
+        (
+            "自分のサイドの残り枚数が6枚",
+            Cond::Compare(Expr::PrizesRemaining(YOU), Cmp::Eq, c(6)),
+        ),
+        (
+            "自分の手札が1枚もない",
+            Cond::Not(Box::new(at_least(
+                Expr::CardsIn {
+                    player: YOU,
+                    zone: CardZone::Hand,
+                },
+                1,
+            ))),
+        ),
+        ("自分の場に「カラミンゴ」がいる", named(FLAMIGO)),
+        (
+            "自分の場に「カラミンゴ」「ルナトーン」がいる",
+            Cond::And(vec![named(FLAMIGO), named(LUNATONE)]),
+        ),
+    ] {
+        let text = format!("{head}なら、自分の番に1回使える。自分の山札を1枚引く。");
+        let usage = UseEffect::new(draw(YOU, c(1))).when(expected);
+        assert_eq!(
+            ability(&text),
+            activated(AbilityLimit::OncePerTurn, usage),
+            "{head}"
+        );
+    }
+}
+
+#[test]
+fn triggered_abilities() {
+    let knocked_out = TriggerWhen::KnockedOut {
+        pokemon: TriggerPokemon::This,
+        when: KnockOutCondition::AttackDamage(FROM_OPPONENT),
+    };
+    let on_attacker = |count| Effect::PlaceDamageCounters {
+        target: Target::AttackUser,
+        count: c(count),
+    };
+    let on_active = Effect::PlaceDamageCounters {
+        target: Target::Active(OPP),
+        count: c(1),
+    };
+    for (text, when, effect) in [
+        (
+            "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを3個のせる。",
+            TriggerWhen::DamagedInActiveByOpponent,
+            on_attacker(3),
+        ),
+        (
+            "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンをどくにする。",
+            TriggerWhen::DamagedInActiveByOpponent,
+            Effect::apply_condition(Target::AttackUser, SpecialCondition::Poisoned),
+        ),
+        (
+            "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンについているエネルギーを1個選び、トラッシュする。",
+            TriggerWhen::DamagedInActiveByOpponent,
+            Effect::discard_energy(Target::AttackUser, exactly(1), Var(0)),
+        ),
+        (
+            "このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の山札から好きなカードを1枚選び、手札に加える。そして山札を切る。",
+            knocked_out,
+            Effect::search_deck(CardFilter::Any, exactly(1), Destination::Hand, Var(0)),
+        ),
+        (
+            "このポケモンがいるかぎり、ポケモンチェックのたび、相手のバトルポケモンにダメカンを1個のせる。",
+            TriggerWhen::Checkup,
+            on_active.clone(),
+        ),
+        (
+            "このポケモンがバトル場にいるかぎり、ポケモンチェックのたび、相手のバトルポケモンにダメカンを1個のせる。",
+            TriggerWhen::Checkup,
+            Effect::when(Cond::IsActive(Target::This), on_active),
+        ),
+    ] {
+        let expected = Ability {
+            triggers: vec![Trigger { when, effect }],
+            ..Ability::default()
+        };
+        assert_eq!(ability(text), expected, "{text}");
+    }
+    // 「ワザを使ったポケモン」は、ワザのダメージを受けたときの効果でだけ決まる
+    assert!(is_no_phrase(try_ability(
+        "自分の番に1回使える。ワザを使ったポケモンにダメカンを3個のせる。"
+    )));
+}
+
+// --- 継続効果 ---
+
+#[test]
+fn passives_on_this_pokemon() {
+    use ContinuousEffect as E;
+    let only = |condition| E::NoCondition(ConditionImmunity::Only(condition));
+    for (text, effects) in [
+        (
+            "このポケモンが受けるワザのダメージは「-30」される。",
+            vec![E::DamageTaken {
+                amount: -30,
+                when: DamageCondition::Always,
+            }],
+        ),
+        (
+            "このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。",
+            vec![E::IgnoresOpponentsActiveEffects],
+        ),
+        (
+            "このポケモンの最大HPは「＋100」される。",
+            vec![E::MaxHp(100)],
+        ),
+        (
+            "このポケモンは最大HPが「＋250」される。",
+            vec![E::MaxHp(250)],
+        ),
+        (
+            "このポケモンの最大HPは「＋100」され、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+50」される。",
+            vec![E::MaxHp(100), E::DamageToOpponentsActive(50)],
+        ),
+        (
+            "このポケモンのにげるためのエネルギーは、すべてなくなる。",
+            vec![E::NoRetreatCost],
+        ),
+        (
+            "このポケモンはにげるためのエネルギーが、すべてなくなる。",
+            vec![E::NoRetreatCost],
+        ),
+        (
+            "このポケモンは特殊状態にならない。",
+            vec![E::NoCondition(ConditionImmunity::All)],
+        ),
+        (
+            "このポケモンはマヒにならない。",
+            vec![only(SpecialCondition::Paralyzed)],
+        ),
+        (
+            "このポケモンは、相手の「ポケモンex」からワザのダメージを受けない。",
+            vec![E::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                PokemonTag::Ex,
+            ))],
+        ),
+        (
+            "このポケモンは、相手の「メガシンカex」からワザのダメージを受けない。",
+            vec![E::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                PokemonTag::MegaEx,
+            ))],
+        ),
+        (
+            "このポケモンは、相手の特性を持つポケモンからワザのダメージを受けない。",
+            vec![E::NoAttackDamageFromOpponents(AttackerKind::WithAbility)],
+        ),
+        (
+            "このポケモンは、相手の炎ポケモンからワザのダメージを受けず、やけどにならない。",
+            vec![
+                E::NoAttackDamageFromOpponents(AttackerKind::OfType(EnergyType::Fire)),
+                only(SpecialCondition::Burned),
+            ],
+        ),
+        (
+            "このポケモンは、相手のポケモンが使うワザの効果を受けない。",
+            vec![E::NoAttackEffects(FROM_OPPONENT)],
+        ),
+        (
+            "このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。",
+            vec![
+                E::NoTrainerEffects(TrainerKind::Item),
+                E::NoTrainerEffects(TrainerKind::Supporter),
+            ],
+        ),
+        (
+            "このポケモンは、場にいるかぎり草と炎の2つのタイプになる。",
+            vec![E::AddType(EnergyType::Grass), E::AddType(EnergyType::Fire)],
+        ),
+        (
+            "このポケモンのHPがまんたんの状態で、このポケモンがワザのダメージを受けてきぜつするとき、きぜつせず、残りHPが「10」の状態で場に残る。",
+            vec![E::SurviveAttack {
+                full_hp: true,
+                when: DamageCondition::Always,
+            }],
+        ),
+    ] {
+        assert_passives(text, effects.into_iter().map(on_this).collect());
+    }
+}
+
+#[test]
+fn passives_on_this_pokemon_while_benched() {
+    let benched = |effect| on_this(effect).only_while(holder(field(Whose::Own, Position::Bench)));
+    assert_passives(
+        "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。",
+        vec![benched(ContinuousEffect::NoAttackDamage(
+            DamageCondition::Always,
+        ))],
+    );
+    assert_passives(
+        "このポケモンは、ベンチにいるかぎり、相手のポケモンからワザのダメージや効果を受けない。",
+        vec![
+            benched(ContinuousEffect::NoAttackDamage(FROM_OPPONENT)),
+            benched(ContinuousEffect::NoAttackEffects(FROM_OPPONENT)),
+        ],
+    );
+}
+
+/// 「〜かぎり、」「〜なら、」が、働く条件になる。
+#[test]
+fn passives_work_only_while_their_condition_holds() {
+    let of_type = |energy_type, count| EnergyFilter::AtLeast { energy_type, count };
+    let energy = |energy| holder(own().with_energy(energy));
+    for (head, condition) in [
+        ("このポケモンがいるかぎり、", PassiveCondition::Always),
+        (
+            "このポケモンがバトル場にいるかぎり、",
+            holder(field(Whose::Own, Position::Active)),
+        ),
+        (
+            "このポケモンがベンチにいるかぎり、",
+            holder(field(Whose::Own, Position::Bench)),
+        ),
+        (
+            "このポケモンにエネルギーがついているなら、",
+            energy(EnergyFilter::Attached),
+        ),
+        (
+            "このポケモンにエネルギーがついていないなら、",
+            energy(EnergyFilter::NotAttached),
+        ),
+        (
+            "このポケモンに悪エネルギーがついているなら、",
+            energy(of_type(EnergyType::Darkness, 1)),
+        ),
+        (
+            "このポケモンに鋼エネルギーが3個以上ついているなら、",
+            energy(of_type(EnergyType::Metal, 3)),
+        ),
+        (
+            "自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら、",
+            PassiveCondition::MorePrizesRemaining,
+        ),
+    ] {
+        assert_passives(
+            &format!("{head}このポケモンの最大HPは「＋100」される。"),
+            vec![on_this(ContinuousEffect::MaxHp(100)).only_while(condition)],
+        );
+    }
+    // 働く条件が 2 つになる文は組み立てない
+    let twice = "このポケモンにエネルギーがついているなら、このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。";
+    assert!(is_rule(&try_ability(twice).unwrap_err()));
+    assert!(is_no_phrase(try_ability(
+        "このポケモンがこんらんなら、このポケモンの最大HPは「＋100」される。"
+    )));
+}
+
+#[test]
+fn passives_on_the_field() {
+    use ContinuousEffect as E;
+    let bench = || field(Whose::Own, Position::Bench);
+    let theirs = |position| field(Whose::Opponent, position);
+    let no_rule = TagFilter::Without(PokemonTag::RuleBox);
+    let metal = EnergyFilter::AtLeast {
+        energy_type: EnergyType::Metal,
+        count: 1,
+    };
+    let more = |condition, n| E::ConditionCounters {
+        condition,
+        change: CounterChange::More(n),
+    };
+    for (text, passives) in [
+        (
+            "自分のポケモン全員が、相手のポケモンから受けるワザのダメージは「-10」される。",
+            vec![on_field(own(), less_damage(10))],
+        ),
+        (
+            "自分のたねポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。",
+            vec![on_field(
+                own().of_stage(Stage::Basic),
+                E::DamageToOpponentsActive(30),
+            )],
+        ),
+        (
+            "相手のバトルポケモンが使うワザのダメージは「-20」される。",
+            vec![on_field(
+                theirs(Position::Active),
+                E::DamageDealt {
+                    amount: -20,
+                    when: DamageCondition::Always,
+                },
+            )],
+        ),
+        (
+            "鋼エネルギーがついている自分のポケモン全員のにげるためのエネルギーは、すべてなくなる。",
+            vec![on_field(own().with_energy(metal), E::NoRetreatCost)],
+        ),
+        (
+            "自分のたねポケモン全員は、にげるためのエネルギーが、すべてなくなる。",
+            vec![on_field(own().of_stage(Stage::Basic), E::NoRetreatCost)],
+        ),
+        (
+            "相手のバトルポケモンのにげるためのエネルギーは、1個ぶん多くなる。",
+            vec![on_field(theirs(Position::Active), E::RetreatCost(1))],
+        ),
+        (
+            "相手のバトルポケモンは、にげるためのエネルギーが1個ぶん多くなる。",
+            vec![on_field(theirs(Position::Active), E::RetreatCost(1))],
+        ),
+        (
+            "自分のバトルポケモンのにげるためのエネルギーは、2個ぶん少なくなる。",
+            vec![on_field(
+                field(Whose::Own, Position::Active),
+                E::RetreatCost(-2),
+            )],
+        ),
+        (
+            "相手のバトルポケモンは、ワザを使うためのエネルギーが、無色エネルギー1個ぶん多くなる。",
+            vec![on_field(theirs(Position::Active), E::AttackCost(1))],
+        ),
+        (
+            "自分のベンチポケモン（「ルールを持つポケモン」をのぞく）全員は、相手のワザのダメージを受けない。",
+            vec![on_field(
+                bench().tagged(no_rule),
+                E::NoAttackDamage(FROM_OPPONENT),
+            )],
+        ),
+        (
+            "自分のベンチポケモン全員は、相手のポケモンからワザのダメージや効果を受けない。",
+            vec![
+                on_field(bench(), E::NoAttackDamage(FROM_OPPONENT)),
+                on_field(bench(), E::NoAttackEffects(FROM_OPPONENT)),
+            ],
+        ),
+        (
+            "エネルギーがついている自分のポケモン全員は、相手のポケモンが使うワザの効果を受けない。（すでに受けている効果は、なくならない。）",
+            vec![on_field(
+                own().with_energy(EnergyFilter::Attached),
+                E::NoAttackEffects(FROM_OPPONENT),
+            )],
+        ),
+        (
+            "自分のポケモン全員の弱点は、すべてなくなる。",
+            vec![on_field(own(), E::NoWeakness)],
+        ),
+        (
+            "自分の場のポケモン全員の最大HPは、それぞれ「＋40」される。この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+            vec![on_field(own(), E::MaxHp(40)).once()],
+        ),
+        (
+            "自分の場のポケモン全員の最大HPは、それぞれ「＋40」される。この特性の効果は重ならない。",
+            vec![on_field(own(), E::MaxHp(40)).once()],
+        ),
+        (
+            "相手のどくのポケモンは、どくでのせるダメカンの数が5個多くなる。",
+            vec![on_field(
+                theirs(Position::Any),
+                more(CounterCondition::Poisoned, 5),
+            )],
+        ),
+        (
+            "相手のやけどのポケモンは、やけどでのせるダメカンの数が3個多くなる。",
+            vec![on_field(
+                theirs(Position::Any),
+                more(CounterCondition::Burned, 3),
+            )],
+        ),
+        (
+            "相手は手札からグッズを出して使えない。",
+            vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                E::CannotPlay(TrainerKind::Item),
+            )],
+        ),
+    ] {
+        assert_passives(&format!("このポケモンがいるかぎり、{text}"), passives);
+    }
+    // 注記は、ワザの効果を受けない効果にだけ付く
+    assert!(is_no_phrase(try_ability(
+        "このポケモンはマヒにならない。（すでに受けている効果は、なくならない。）"
+    )));
+}
+
+#[test]
+fn stadiums_affect_both_players() {
+    use ContinuousEffect as E;
+    let both = || field(Whose::Both, Position::Any);
+    for (text, filter, effect) in [
+        (
+            "おたがいのたねポケモン全員のにげるためのエネルギーは、それぞれ1個ぶん少なくなる。",
+            both().of_stage(Stage::Basic),
+            E::RetreatCost(-1),
+        ),
+        (
+            "おたがいの場のたねポケモンがワザを使うためのエネルギーは、それぞれ無色エネルギー1個ぶん多くなる。",
+            both().of_stage(Stage::Basic),
+            E::AttackCost(1),
+        ),
+        (
+            "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。",
+            both().of_stage(Stage::Stage2),
+            E::MaxHp(-30),
+        ),
+        (
+            "おたがいの場の「ルールを持つポケモン」の特性は、すべてなくなる。",
+            both().tagged(TagFilter::With(PokemonTag::RuleBox)),
+            E::NegateAbilities,
+        ),
+        (
+            "おたがいのポケモン全員についている「ポケモンのどうぐ」の効果は、すべてなくなる。",
+            both(),
+            E::NegateTools,
+        ),
+        (
+            "おたがいの鋼ポケモンが、相手のポケモンから受けるワザのダメージは「-30」される。",
+            both().of_type(EnergyType::Metal),
+            less_damage(30),
+        ),
+    ] {
+        assert_trainer_passives(TrainerKind::Stadium, text, vec![on_field(filter, effect)]);
+    }
+    // 出した人だけに働く読み方は、スタジアムには無い
+    let own = "自分のポケモン全員のにげるためのエネルギーは、すべてなくなる。";
+    assert!(is_rule(
+        &try_trainer(TrainerKind::Stadium, own).unwrap_err()
+    ));
+}
+
+/// 「おたがいのプレイヤーは、自分の番ごとに1回、〜してよい」。言い切りの形にして句の型で読む。
+#[test]
+fn stadium_effects_are_used_once_per_turn() {
+    let usage = |effect| TrainerText::StadiumUse(Box::new(UseEffect::new(effect)));
+    let with_cost =
+        |effect, cost| TrainerText::StadiumUse(Box::new(UseEffect::new(effect).cost(cost)));
+    let deck_to = |filter, to| Effect::search_deck(filter, exactly(1), to, Var(0));
+    for (text, expected) in [
+        (
+            "自分の山札からたねポケモンを1枚選び、ベンチに出してよい。そして山札を切る。",
+            usage(deck_to(CardFilter::BasicPokemon, Destination::Bench)),
+        ),
+        (
+            "自分の山札からグッズを1枚選び、手札に加えてよい。そして山札を切る。",
+            usage(deck_to(
+                CardFilter::Trainer(TrainerKind::Item),
+                Destination::Hand,
+            )),
+        ),
+        (
+            "自分の手札を2枚トラッシュするなら、自分の山札を1枚引いてよい。",
+            with_cost(draw(YOU, c(1)), UseCost::discard_from_hand(2)),
+        ),
+        (
+            "自分の手札から「基本超エネルギー」を1枚トラッシュするなら、自分のポケモン全員のHPを、それぞれ「30」回復してよい。",
+            with_cost(
+                Effect::Heal {
+                    target: Target::Field(YOU),
+                    amount: c(30),
+                },
+                UseCost::DiscardFromHand {
+                    filter: CardFilter::BasicEnergyOf(EnergyType::Psychic),
+                    count: 1,
+                },
+            ),
+        ),
+        (
+            "自分のバトルポケモンをベンチポケモンと入れ替えてよい。",
+            usage(Effect::switch_own_active(Var(0))),
+        ),
+    ] {
+        let text = format!("おたがいのプレイヤーは、自分の番ごとに1回、{text}");
+        assert_eq!(trainer(TrainerKind::Stadium, &text), expected, "{text}");
+    }
+    let ending = "おたがいのプレイヤーは、自分の番ごとに1回、自分の山札を1枚引いてよい。この効果を使ったなら、自分の番は終わる。";
+    assert!(is_no_phrase(try_trainer(TrainerKind::Stadium, ending)));
+}
+
+#[test]
+fn tools_affect_the_pokemon_holding_them() {
+    use ContinuousEffect as E;
+    let no_rule = || holder(own().tagged(TagFilter::Without(PokemonTag::RuleBox)));
+    let basic = || holder(own().of_stage(Stage::Basic));
+    let always = PassiveCondition::Always;
+    for (text, condition, effects) in [
+        (
+            "このカードをつけているポケモンは、にげるためのエネルギーが2個ぶん少なくなる。",
+            always,
+            vec![E::RetreatCost(-2)],
+        ),
+        (
+            "このカードをつけている2進化ポケモンのにげるためのエネルギーは、すべてなくなる。",
+            holder(own().of_stage(Stage::Stage2)),
+            vec![E::NoRetreatCost],
+        ),
+        (
+            "このカードをつけているたねポケモンの最大HPは「＋50」される。",
+            basic(),
+            vec![E::MaxHp(50)],
+        ),
+        (
+            "このカードをつけている闘ポケモンが、相手のポケモンから受けるワザのダメージは「-30」される。",
+            holder(own().of_type(EnergyType::Fighting)),
+            vec![less_damage(30)],
+        ),
+        (
+            "このカードをつけているポケモンが使うワザの、相手のバトルポケモンへのダメージは「+10」される。",
+            always,
+            vec![E::DamageToOpponentsActive(10)],
+        ),
+        (
+            "このカードをつけているポケモン（「ルールを持つポケモン」をのぞく）が使うワザの、相手のバトル場の「ポケモンex」へのダメージは「+30」される。",
+            no_rule(),
+            vec![E::DamageToOpponentsActiveWithTag {
+                amount: 30,
+                tag: PokemonTag::Ex,
+            }],
+        ),
+        (
+            "このカードをつけているたねポケモンの弱点は、すべてなくなる。",
+            basic(),
+            vec![E::NoWeakness],
+        ),
+        (
+            "自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら、このカードをつけているポケモンがワザを使うためのエネルギーは、無色エネルギー1個ぶん少なくなる。",
+            PassiveCondition::MorePrizesRemaining,
+            vec![E::AttackCost(-1)],
+        ),
+        (
+            "このカードをつけているポケモン（「ルールを持つポケモン」をのぞく）の最大HPは「＋100」され、そのポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは1枚多くなる。",
+            no_rule(),
+            vec![
+                E::MaxHp(100),
+                E::PrizesTaken {
+                    amount: 1,
+                    when: KnockOutCondition::AttackDamage(FROM_OPPONENT),
+                },
+            ],
+        ),
+    ] {
+        let passives = effects
+            .into_iter()
+            .map(|e| on_this(e).only_while(condition));
+        assert_trainer_passives(TrainerKind::Tool, text, passives.collect());
+    }
+}
+
+#[test]
+fn triggered_tools() {
+    let knocked_out = TriggerWhen::KnockedOut {
+        pokemon: TriggerPokemon::This,
+        when: KnockOutCondition::AttackDamage(FROM_OPPONENT),
+    };
+    let heal = Effect::Heal {
+        target: Target::This,
+        amount: c(20),
+    };
+    for (text, when, effect) in [
+        (
+            "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、自分の山札を2枚引く。",
+            TriggerWhen::DamagedInActiveByOpponent,
+            draw(YOU, c(2)),
+        ),
+        (
+            "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の山札を1枚引く。",
+            knocked_out,
+            draw(YOU, c(1)),
+        ),
+        (
+            "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、そのポケモンのHPを「20」回復する。",
+            TriggerWhen::EndOfTurn(Whose::Own),
+            Effect::when(Cond::IsActive(Target::This), heal),
+        ),
+    ] {
+        let expected = TrainerText::Triggers(vec![Trigger { when, effect }]);
+        assert_eq!(trainer(TrainerKind::Tool, text), expected, "{text}");
+    }
+}
+
+// --- グッズとサポート ---
+
+#[test]
+fn trainer_conditions_and_costs() {
+    let more_prizes = Cond::Compare(
+        Expr::PrizesRemaining(YOU),
+        Cmp::Gt,
+        Expr::PrizesRemaining(OPP),
+    );
+    let hand = Expr::CardsIn {
+        player: YOU,
+        zone: CardZone::Hand,
+    };
+    let when = |cond| UseEffect::new(draw(YOU, c(1))).when(cond);
+    let poisoned = Some(SpecialCondition::Poisoned);
+    for (frame, expected) in [
+        (
+            "このカードは、自分の手札を2枚トラッシュしなければ使えない。",
+            UseEffect::new(draw(YOU, c(1))).cost(UseCost::discard_from_hand(2)),
+        ),
+        (
+            "このカードは、前の相手の番に、自分のポケモンがきぜつしていなければ使えない。",
+            when(Cond::KnockedOutLastTurn(YOU)),
+        ),
+        (
+            "このカードは、最初の自分の番にしか使えない。",
+            when(Cond::FirstTurnOf(YOU)),
+        ),
+        (
+            "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。",
+            when(Cond::Compare(hand, Cmp::Eq, c(1))),
+        ),
+        (
+            "このカードは、先攻プレイヤーの最初の番でも使える。",
+            UseEffect::new(draw(YOU, c(1))).usable_on_first_turn(),
+        ),
+        (
+            "このカードは、自分のサイドの残り枚数が、相手のサイドの残り枚数より多いときにしか使えない。",
+            when(more_prizes),
+        ),
+        (
+            "このカードは、相手のサイドの残り枚数が3枚以下のときにしか使えない。",
+            when(Cond::Compare(Expr::PrizesRemaining(OPP), Cmp::Le, c(3))),
+        ),
+        (
+            "このカードは、相手のバトルポケモンがどくのときにしか使えない。",
+            when(Cond::InCondition(Target::Active(OPP), poisoned)),
+        ),
+    ] {
+        let text = format!("{frame}自分の山札を1枚引く。");
+        let expected = TrainerText::from(expected);
+        assert_eq!(trainer(TrainerKind::Supporter, &text), expected, "{frame}");
+    }
+    // 先攻の最初の番に使えないのは、サポートだけ（上級ガイド p.10）
+    let first = "このカードは、先攻プレイヤーの最初の番でも使える。自分の山札を1枚引く。";
+    assert!(is_rule(&try_trainer(TrainerKind::Item, first).unwrap_err()));
+    assert!(is_no_phrase(try_trainer(
+        TrainerKind::Item,
+        "このカードは、雨のときにしか使えない。自分の山札を1枚引く。"
+    )));
+}
+
+/// ワザだけの句と、「このポケモン」は、トレーナーズには使えない。
+#[test]
+fn attack_only_phrases_are_rejected_in_usage_texts() {
+    for text in [
+        "このワザは失敗。",
+        "相手のポケモン1匹に、30ダメージ。",
+        "30ダメージ追加。",
+    ] {
+        assert!(
+            is_rule(&try_trainer(TrainerKind::Item, text).unwrap_err()),
+            "{text}"
+        );
+        let ability = format!("自分の番に1回使える。{text}");
+        assert!(is_rule(&try_ability(&ability).unwrap_err()), "{text}");
+    }
+    let this = "このポケモンをベンチポケモンと入れ替える。";
+    assert!(is_rule(&try_trainer(TrainerKind::Item, this).unwrap_err()));
+}
+
+// --- 効果の句の型 ---
+
+#[test]
+fn looking_at_the_deck() {
+    let supporter = || CardFilter::Trainer(TrainerKind::Supporter);
+    let water = || CardFilter::BasicEnergyOf(EnergyType::Water);
+    let take = |end, filter, selection| {
+        let count = c(7);
+        let hand = Destination::Hand;
+        Effect::look_and_take_revealed(end, count, filter, selection, hand, Var(0), Var(1))
+    };
+    let top = ptcg_engine::DeckEnd::Top;
+    let grass = CardFilter::AnyOf(vec![
+        CardFilter::PokemonOfType(EnergyType::Grass),
+        CardFilter::BasicEnergyOf(EnergyType::Grass),
+    ]);
+    let everything_left = || collect(CardSource::Looked(Var(0)), CardFilter::Any, 2);
+    let attached = |to, among, selection| {
+        Effect::seq([
+            look(5),
+            from_looked(water(), selection),
+            Effect::attach_freely_among(Var(1), to, among, Var(2), Var(3)),
+            shuffle_rest(),
+        ])
+    };
+    let own_field = PokemonGroup::Field(YOU);
+    let bench = PokemonGroup::Bench(YOU);
+    let lightning = PokemonFilter::OfType(EnergyType::Lightning);
+    assert_item_effects([
+        (
+            "自分の山札を上から7枚見て、その中からサポートを1枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+            take(top, supporter(), exactly(1)),
+        ),
+        (
+            "自分の山札を上から7枚見て、その中からサポートを好きなだけ選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+            take(top, supporter(), Selection::AnyNumber),
+        ),
+        (
+            "自分の山札を上から7枚見て、その中から草ポケモンと「基本草エネルギー」を合計2枚まで選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+            take(top, grass, up_to(2)),
+        ),
+        (
+            "自分の山札を下から7枚見て、その中からサポートを1枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+            take(ptcg_engine::DeckEnd::Bottom, supporter(), exactly(1)),
+        ),
+        (
+            "自分の山札を上から4枚見て、その中からカードを2枚選び、手札に加える。残りのカードはすべてウラにして切り、山札の下にもどす。",
+            Effect::seq([
+                look(4),
+                from_looked(CardFilter::Any, exactly(2)),
+                move_to(1, Destination::Hand),
+                everything_left(),
+                Effect::ShuffleToDeckBottom { cards: Var(2) },
+            ]),
+        ),
+        (
+            "自分の山札を上から4枚見て、その中からカードを2枚まで選び、手札に加える。残りのカードはウラにして切り、山札の下にもどす。",
+            Effect::seq([
+                look(4),
+                from_looked(CardFilter::Any, up_to(2)),
+                move_to(1, Destination::Hand),
+                everything_left(),
+                Effect::ShuffleToDeckBottom { cards: Var(2) },
+            ]),
+        ),
+        (
+            "自分の山札を上から6枚見て、その中からカードを2枚選び、手札に加える。残りのカードはトラッシュする。",
+            Effect::seq([
+                look(6),
+                from_looked(CardFilter::Any, exactly(2)),
+                move_to(1, Destination::Hand),
+                Effect::seq([everything_left(), move_to(2, Destination::Discard)]),
+            ]),
+        ),
+        (
+            "自分の山札を上から2枚見て、どちらか1枚を選び、手札に加える。残りのカードは、山札の下にもどす。",
+            Effect::seq([
+                look(2),
+                from_looked(CardFilter::Any, exactly(1)),
+                move_to(1, Destination::Hand),
+                Effect::put_looked_on_bottom(Var(0), Var(2)),
+            ]),
+        ),
+        (
+            "自分の山札を上から5枚見て、その中から「基本水エネルギー」を好きなだけ選び、自分のポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
+            attached(own_field, PokemonFilter::Any, Selection::AnyNumber),
+        ),
+        (
+            "自分の山札を上から5枚見て、その中から「基本水エネルギー」を好きなだけ選び、ベンチの雷ポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
+            Effect::when(
+                Cond::has_pokemon(bench, lightning),
+                attached(bench, lightning, Selection::AnyNumber),
+            ),
+        ),
+        (
+            "自分の山札を上から5枚見て、その中から「基本水エネルギー」を2枚まで選び、ベンチの雷ポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
+            Effect::when(
+                Cond::has_pokemon(bench, lightning),
+                attached(bench, lightning, up_to(2)),
+            ),
+        ),
+        (
+            "自分の山札を上から6枚見て、その中から基本エネルギーを1枚選び、自分のポケモンにつける。残りのカードは山札にもどして切る。",
+            Effect::seq([
+                look(6),
+                from_looked(CardFilter::BasicEnergy, exactly(1)),
+                Effect::when(
+                    at_least(count(1), 1),
+                    Effect::seq([
+                        choose(own_field, PokemonFilter::Any, 1, Var(2)),
+                        Effect::AttachEnergy {
+                            cards: Var(1),
+                            to: Target::Chosen(Var(2)),
+                        },
+                    ]),
+                ),
+                shuffle_rest(),
+            ]),
+        ),
+    ]);
+    assert_ability_effects([(
+        "自分の山札を上から4枚見て、その中から基本エネルギーを1枚選び、このポケモンにつける。残りのカードは山札にもどして切る。",
+        Effect::seq([
+            look(4),
+            from_looked(CardFilter::BasicEnergy, exactly(1)),
+            Effect::AttachEnergy {
+                cards: Var(1),
+                to: Target::This,
+            },
+            shuffle_rest(),
+        ]),
+    )]);
+    // 残りの扱いが無いか、読めなければ組み立てない
+    for rest in ["", "残りのカードはロストゾーンに置く。"] {
+        let text =
+            format!("自分の山札を上から5枚見て、その中からカードを3枚選び、手札に加える。{rest}");
+        assert!(is_rule(&try_trainer(TrainerKind::Item, &text).unwrap_err()));
+    }
+}
+
+#[test]
+fn searching_the_deck_for_kinds() {
+    let hand = Destination::Hand;
+    let search = |filter, selection| Effect::search_deck_revealed(filter, selection, hand, Var(0));
+    let small = |filter: CardFilter, hp| filter.and(CardFilter::HpAtMost(Hp(hp)));
+    let each = |kinds: Vec<CardFilter>| {
+        Effect::search_deck_one_of_each_revealed(kinds.into_iter().zip((0..).map(Var)).collect())
+    };
+    let kind = CardFilter::Trainer;
+    let no_rule = CardFilter::PokemonWithTag(PokemonTag::RuleBox);
+    let bench = Destination::Bench;
+    let fighting = EnergyType::Fighting;
+    assert_item_effects([
+        (
+            "自分の山札から、HPが「90」以下のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(small(CardFilter::Pokemon, 90), exactly(1)),
+        ),
+        (
+            "自分の山札から、HPが「120」以下のたねポケモンを3枚まで選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(small(CardFilter::BasicPokemon, 120), up_to(3)),
+        ),
+        (
+            "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。",
+            Effect::search_deck(small(CardFilter::BasicPokemon, 70), up_to(2), bench, Var(0)),
+        ),
+        (
+            "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。",
+            Effect::search_deck(
+                CardFilter::BasicPokemon,
+                Selection::AnyNumber,
+                bench,
+                Var(0),
+            ),
+        ),
+        (
+            "自分の山札から好きなカードを3枚まで選び、トラッシュする。そして山札を切る。",
+            Effect::search_deck(CardFilter::Any, up_to(3), Destination::Discard, Var(0)),
+        ),
+        (
+            "自分の山札から「グッズ」と「ポケモンのどうぐ」を1枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。",
+            each(vec![kind(TrainerKind::Item), kind(TrainerKind::Tool)]),
+        ),
+        (
+            "自分の山札から進化ポケモンとエネルギーを1枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。",
+            each(vec![evolved(), energy()]),
+        ),
+        (
+            "自分の山札から「基本炎エネルギー」と「基本雷エネルギー」を1枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。",
+            each(vec![
+                CardFilter::BasicEnergyOf(EnergyType::Fire),
+                CardFilter::BasicEnergyOf(EnergyType::Lightning),
+            ]),
+        ),
+        (
+            "自分の山札から水ポケモンとグッズをそれぞれ1枚ずつ選び、相手に見せて、手札に加える。そして山札を切る。",
+            each(vec![
+                CardFilter::PokemonOfType(EnergyType::Water),
+                kind(TrainerKind::Item),
+            ]),
+        ),
+        (
+            "自分の山札からサポートとスタジアムを合計3枚まで選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(
+                CardFilter::AnyOf(vec![
+                    kind(TrainerKind::Supporter),
+                    kind(TrainerKind::Stadium),
+                ]),
+                up_to(3),
+            ),
+        ),
+        // {cards} に足した言い回し
+        (
+            "自分の山札からポケモン（「ルールを持つポケモン」をのぞく）を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(CardFilter::Pokemon.except(no_rule), exactly(1)),
+        ),
+        (
+            "自分の山札から「メガシンカex」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(CardFilter::PokemonWithTag(PokemonTag::MegaEx), exactly(1)),
+        ),
+        (
+            "自分の山札から闘タイプのたねポケモンまたは「基本闘エネルギー」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(
+                CardFilter::BasicPokemon
+                    .and(CardFilter::PokemonOfType(fighting))
+                    .or(CardFilter::BasicEnergyOf(fighting)),
+                exactly(1),
+            ),
+        ),
+        (
+            "自分の山札から鋼タイプの進化ポケモンを2枚まで選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(
+                evolved().and(CardFilter::PokemonOfType(EnergyType::Metal)),
+                up_to(2),
+            ),
+        ),
+        // 名前で選ぶ
+        (
+            "自分の山札から「カラミンゴ」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(CardFilter::SameName(FLAMIGO), exactly(1)),
+        ),
+        (
+            "自分の山札から「カラミンゴ」を3枚まで選び、相手に見せて、手札に加える。そして山札を切る。",
+            search(CardFilter::SameName(FLAMIGO), up_to(3)),
+        ),
+        (
+            "自分のトラッシュから「カラミンゴ」を2枚まで選び、相手に見せて、手札に加える。",
+            Effect::take_cards(
+                CardZone::Discard,
+                CardFilter::SameName(FLAMIGO),
+                up_to(2),
+                hand,
+                Var(0),
+            ),
+        ),
+    ]);
+    // カードの名前ではない「」は、名前として読まない
+    let group = "自分の山札から「シロナのポケモン」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    assert!(is_unsupported(
+        &try_trainer(TrainerKind::Item, group).unwrap_err()
+    ));
+}
+
+#[test]
+fn returning_cards_from_the_discard() {
+    let both = || CardFilter::AnyOf(vec![CardFilter::Pokemon, CardFilter::BasicEnergy]);
+    let recycle = |filter, n| {
+        Effect::seq([
+            cards(zone(YOU, CardZone::Discard), filter, up_to(n), 0),
+            move_to(0, Destination::DeckTop),
+            // もどさなければ切らない
+            Effect::when(at_least(count(0), 1), shuffle(YOU)),
+        ])
+    };
+    assert_item_effects([
+        (
+            "自分のトラッシュからサポートを2枚まで選び、相手に見せて、山札にもどして切る。",
+            recycle(CardFilter::Trainer(TrainerKind::Supporter), 2),
+        ),
+        (
+            "自分のトラッシュからポケモンと基本エネルギーを合計3枚まで選び、相手に見せて、山札にもどして切る。",
+            recycle(both(), 3),
+        ),
+        (
+            "自分のトラッシュからポケモンと基本エネルギーを合計5枚まで選び、相手に見せて、手札に加える。",
+            Effect::take_cards(
+                CardZone::Discard,
+                both(),
+                up_to(5),
+                Destination::Hand,
+                Var(0),
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn drawing_cards() {
+    let hand = || Expr::CardsIn {
+        player: YOU,
+        zone: CardZone::Hand,
+    };
+    let short = |n| Expr::Sub(b(c(n)), b(hand()));
+    let few = Cond::Compare(Expr::PrizesRemaining(OPP), Cmp::Le, c(3));
+    let shuffle_hand = |player| Effect::ShuffleHandIntoDeck { player };
+    let both_hands = || Effect::seq([shuffle_hand(YOU), shuffle_hand(OPP)]);
+    let instead = |cond, then, otherwise| Effect::If {
+        cond,
+        then: Box::new(then),
+        otherwise: Some(Box::new(otherwise)),
+    };
+    let supporters = || CardFilter::Trainer(TrainerKind::Supporter);
+    let looked = |count| {
+        Effect::seq([
+            Effect::seq([
+                collect(zone(OPP, CardZone::Hand), CardFilter::Any, 0),
+                Effect::Reveal { cards: Var(0) },
+            ]),
+            draw(YOU, count),
+        ])
+    };
+    assert_item_effects([
+        (
+            "自分の山札を2枚引く。相手のサイドの残り枚数が3枚以下なら、さらに2枚引く。",
+            Effect::seq([draw(YOU, c(2)), Effect::when(few.clone(), draw(YOU, c(2)))]),
+        ),
+        (
+            "自分の手札をすべて山札にもどして切る。その後、山札を4枚引く。相手のサイドの残り枚数が3枚以下なら、引く枚数は8枚になる。",
+            shuffle_hand(YOU).and_then(instead(few, draw(YOU, c(8)), draw(YOU, c(4)))),
+        ),
+        (
+            "自分の手札が5枚になるように、山札を引く。前の相手の番に、自分のポケモンがきぜつしていたなら、8枚になるように引く。",
+            instead(
+                Cond::KnockedOutLastTurn(YOU),
+                draw(YOU, short(8)),
+                draw(YOU, short(5)),
+            ),
+        ),
+        (
+            "相手のベンチポケモンの数ぶん、自分の山札を引く。",
+            draw(YOU, Expr::PokemonCount(Target::Bench(OPP))),
+        ),
+        (
+            "相手は相手自身の手札をすべて山札にもどして切る。その後、相手は山札を3枚引く。",
+            shuffle_hand(OPP).and_then(draw(OPP, c(3))),
+        ),
+        (
+            "おたがいのプレイヤーは、それぞれ山札を1枚引く。",
+            Effect::seq([draw(YOU, c(1)), draw(OPP, c(1))]),
+        ),
+        (
+            "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、それぞれ山札を4枚引く。",
+            both_hands().and_then(Effect::seq([draw(YOU, c(4)), draw(OPP, c(4))])),
+        ),
+        (
+            "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、自分は5枚、相手は2枚、山札を引く。",
+            both_hands().and_then(Effect::seq([draw(YOU, c(5)), draw(OPP, c(2))])),
+        ),
+        (
+            "おたがいのプレイヤーは、それぞれ自分の手札をすべてウラにして切り、山札の下にもどす。その後、それぞれ自分のサイドの残り枚数ぶん、山札を引く。",
+            Effect::seq(hide_hand(YOU, 0).into_iter().chain(hide_hand(OPP, 1))).and_then(
+                Effect::seq([
+                    draw(YOU, Expr::PrizesRemaining(YOU)),
+                    draw(OPP, Expr::PrizesRemaining(OPP)),
+                ]),
+            ),
+        ),
+        (
+            "自分の手札をすべてウラにして切り、山札の下にもどす。その後、山札を1枚引く。",
+            Effect::seq(hide_hand(YOU, 0)).and_then(draw(YOU, c(1))),
+        ),
+        (
+            "相手は相手自身の手札をすべてウラにして切り、山札の下にもどす。その後、相手は山札を4枚引く。",
+            Effect::seq(hide_hand(OPP, 0)).and_then(draw(OPP, c(4))),
+        ),
+        (
+            "自分の手札をすべて山札にもどして切る。その後、コインを1回投げ、オモテなら8枚、ウラなら3枚、山札を引く。",
+            shuffle_hand(YOU).and_then(Effect::seq([
+                flip(Flips::Times(c(1)), 0),
+                draw(
+                    YOU,
+                    Expr::Add(
+                        b(mul(Expr::Heads(Var(0)), 8)),
+                        b(mul(Expr::Tails(Var(0)), 3)),
+                    ),
+                ),
+            ])),
+        ),
+        (
+            "相手の手札を見て、その中にあるポケモンの枚数ぶん、自分の山札を引く。",
+            looked(Expr::CountOf(Var(0), CardFilter::Pokemon)),
+        ),
+        (
+            "相手の手札を見て、その中にあるサポートの枚数×2枚ぶん、自分の山札を引く。",
+            looked(mul(Expr::CountOf(Var(0), supporters()), 2)),
+        ),
+        (
+            "自分の手札からポケモンを2枚までトラッシュし、その枚数×3枚ぶん、山札を引く。",
+            Effect::seq([
+                cards(zone(YOU, CardZone::Hand), CardFilter::Pokemon, up_to(2), 0),
+                move_to(0, Destination::Discard),
+                draw(YOU, mul(count(0), 3)),
+            ]),
+        ),
+        (
+            "相手の手札を見て、その中からポケモンを1枚選び、相手の山札の下にもどす。",
+            Effect::seq([
+                cards(
+                    zone(OPP, CardZone::Hand),
+                    CardFilter::Pokemon,
+                    exactly(1),
+                    0,
+                ),
+                move_to(0, Destination::DeckBottom),
+            ]),
+        ),
+    ]);
+    // 前の文が、枚数を変えられる引き方ではない
+    for text in [
+        "引く枚数は8枚になる。",
+        "相手のサイドの残り枚数が3枚以下なら、引く枚数は8枚になる。",
+        "相手は相手自身の手札をすべて山札にもどして切る。その後、相手は山札を3枚引く。相手のサイドの残り枚数が3枚以下なら、引く枚数は8枚になる。",
+        "自分の山札を2枚引く。相手のサイドの残り枚数が3枚以下なら、8枚になるように引く。",
+        "自分のバトルポケモンをベンチポケモンと入れ替える。相手のサイドの残り枚数が3枚以下なら、さらに2枚引く。",
+        "自分の山札を2枚引く。その後、それぞれ山札を4枚引く。",
+    ] {
+        assert!(
+            is_rule(&try_trainer(TrainerKind::Item, text).unwrap_err()),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn moving_energy() {
+    let hand = || zone(YOU, CardZone::Hand);
+    let discard = || zone(YOU, CardZone::Discard);
+    let metal = || CardFilter::BasicEnergyOf(EnergyType::Metal);
+    let metal_mon = PokemonFilter::OfType(EnergyType::Metal);
+    let own_field = PokemonGroup::Field(YOU);
+    let to_one = |selection| {
+        Effect::when(
+            Cond::has_pokemon(own_field, metal_mon),
+            Effect::seq([
+                cards(discard(), metal(), selection, 0),
+                Effect::when(
+                    at_least(count(0), 1),
+                    Effect::seq([
+                        choose(own_field, metal_mon, 1, Var(1)),
+                        Effect::AttachEnergy {
+                            cards: Var(0),
+                            to: Target::Chosen(Var(1)),
+                        },
+                    ]),
+                ),
+            ]),
+        )
+    };
+    let attach = |from, filter, selection, to| {
+        Effect::seq([
+            cards(from, filter, selection, 0),
+            Effect::AttachEnergy { cards: Var(0), to },
+        ])
+    };
+    let benched = || CardSource::Attached(Target::Bench(YOU));
+    let theirs = |target| CardSource::Attached(target);
+    let fire = || CardFilter::EnergyOf(EnergyType::Fire);
+    let moved =
+        |from, filter, to| Effect::seq([cards(from, filter, exactly(1), 0), move_to(0, to)]);
+    assert_item_effects([
+        (
+            "自分の手札からエネルギーを1枚選び、バトルポケモンにつける。",
+            attach(hand(), energy(), exactly(1), Target::Active(YOU)),
+        ),
+        (
+            "自分のトラッシュから「基本鋼エネルギー」を1枚選び、自分の鋼ポケモンにつける。",
+            to_one(exactly(1)),
+        ),
+        (
+            "自分のトラッシュから「基本鋼エネルギー」を2枚まで選び、自分の鋼ポケモン1匹につける。",
+            to_one(up_to(2)),
+        ),
+        (
+            "自分のトラッシュから「基本鋼エネルギー」を2枚まで選び、自分の鋼ポケモンに好きなようにつける。",
+            Effect::when(
+                Cond::has_pokemon(own_field, metal_mon),
+                Effect::seq([
+                    cards(discard(), metal(), up_to(2), 0),
+                    Effect::attach_freely_among(Var(0), own_field, metal_mon, Var(1), Var(2)),
+                ]),
+            ),
+        ),
+        (
+            "自分の場のポケモンについている基本エネルギーを1個選び、自分の別のポケモンにつけ替える。",
+            Effect::move_energy(CardFilter::BasicEnergy, Var(0), Var(1)),
+        ),
+        (
+            "自分のベンチポケモンについている炎エネルギーを1個選び、バトルポケモンにつけ替える。",
+            attach(benched(), fire(), exactly(1), Target::Active(YOU)),
+        ),
+        (
+            "自分のベンチポケモンについているエネルギーを2個まで選び、バトルポケモンにつけ替える。",
+            attach(benched(), CardFilter::Any, up_to(2), Target::Active(YOU)),
+        ),
+        (
+            "相手の場のポケモンについている特殊エネルギーを1個選び、トラッシュする。",
+            moved(
+                theirs(Target::Field(OPP)),
+                special_energy(),
+                Destination::Discard,
+            ),
+        ),
+        (
+            "相手のバトルポケモンについているエネルギーを1個選び、相手の山札の上にもどす。",
+            moved(
+                theirs(Target::Active(OPP)),
+                CardFilter::Any,
+                Destination::DeckTop,
+            ),
+        ),
+    ]);
+    assert_ability_effects([(
+        "自分の手札から「基本鋼エネルギー」を2枚まで選び、このポケモンにつける。",
+        attach(hand(), metal(), up_to(2), Target::This),
+    )]);
+}
+
+#[test]
+fn healing_and_damage_counters() {
+    let own_field = PokemonGroup::Field(YOU);
+    let all = |target| Effect::Heal {
+        target,
+        amount: mul(Expr::DamageCounters(target), 10),
+    };
+    let chosen = Target::Chosen(Var(0));
+    let mega = PokemonFilter::DamagedWithTag(PokemonTag::MegaEx);
+    let place = |target, n| Effect::PlaceDamageCounters {
+        target,
+        count: c(n),
+    };
+    let grass = CardFilter::BasicEnergyOf(EnergyType::Grass);
+    assert_item_effects([
+        (
+            "自分のポケモン1匹のHPを、すべて回復する。",
+            Effect::seq([
+                choose(own_field, PokemonFilter::Damaged, 1, Var(0)),
+                all(chosen),
+            ]),
+        ),
+        (
+            "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。",
+            Effect::seq([choose(own_field, mega, 1, Var(0)), all(chosen)]).and_then(Effect::seq([
+                collect(CardSource::Attached(chosen), CardFilter::Any, 1),
+                move_to(1, Destination::Hand),
+            ])),
+        ),
+        (
+            "自分のバトル場のドラゴンポケモンのHPを「60」回復する。",
+            Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Active(YOU),
+                    PokemonFilter::OfType(EnergyType::Dragon),
+                ),
+                Effect::Heal {
+                    target: Target::Active(YOU),
+                    amount: c(60),
+                },
+            ),
+        ),
+        (
+            "自分の手札から「基本草エネルギー」を1枚選び、自分のポケモンにつける。その後、つけたポケモンのHPを「30」回復する。",
+            attach_chosen(zone(YOU, CardZone::Hand), grass, exactly(1), own_field).and_then(
+                Effect::Heal {
+                    target: Target::Chosen(Var(1)),
+                    amount: c(30),
+                },
+            ),
+        ),
+        (
+            "相手のバトルポケモンにダメカンを1個のせる。",
+            place(Target::Active(OPP), 1),
+        ),
+        (
+            "相手のポケモン2匹に、それぞれダメカンを2個のせる。",
+            Effect::seq([
+                choose(PokemonGroup::Field(OPP), PokemonFilter::Any, 2, Var(0)),
+                place(chosen, 2),
+            ]),
+        ),
+        (
+            "相手のベンチポケモン2匹に、それぞれダメカンを1個のせる。",
+            Effect::seq([
+                choose(PokemonGroup::Bench(OPP), PokemonFilter::Any, 2, Var(0)),
+                place(chosen, 1),
+            ]),
+        ),
+    ]);
+    assert_ability_effects([(
+        "このポケモンにダメカンを1個のせる。その後、自分の山札を1枚引く。",
+        place(Target::This, 1).and_then(draw(YOU, c(1))),
+    )]);
+    // 「つけたポケモン」は、1 匹につけた文のあとでだけ決まる
+    assert!(is_rule(
+        &try_trainer(
+            TrainerKind::Item,
+            "自分の山札を1枚引く。その後、つけたポケモンのHPを「30」回復する。"
+        )
+        .unwrap_err()
+    ));
+}
+
+#[test]
+fn switching_and_leaving_the_field() {
+    let own_field = PokemonGroup::Field(YOU);
+    let this = |store| Effect::CollectPokemon {
+        target: Target::This,
+        store: Var(store),
+    };
+    let returned = |filter| {
+        Effect::seq([
+            choose(own_field, filter, 1, Var(0)),
+            move_to(0, Destination::Hand),
+        ])
+    };
+    let basic = PokemonFilter::OfStage(Stage::Basic);
+    let gust_basic = Effect::seq([
+        choose(PokemonGroup::Bench(OPP), basic, 1, Var(0)),
+        Effect::Switch {
+            player: OPP,
+            with: Var(0),
+            receiver: SwitchReceiver::Benched,
+        },
+    ]);
+    assert_item_effects([
+        (
+            "自分のバトルポケモンをベンチポケモンと入れ替える。",
+            Effect::switch_own_active(Var(0)),
+        ),
+        (
+            "相手のバトルポケモンをベンチポケモンと入れ替える（バトル場に出すポケモンは相手が選ぶ）。",
+            Effect::switch_opponent_active(Var(0)),
+        ),
+        (
+            "相手のベンチのたねポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンをこんらんにする。",
+            gust_basic.and_then(Effect::apply_condition(
+                Target::Active(OPP),
+                SpecialCondition::Confused,
+            )),
+        ),
+        (
+            "自分の場のポケモンを1匹選び、そのポケモンと、ついているすべてのカードを、手札にもどす。",
+            returned(PokemonFilter::Any),
+        ),
+        (
+            "自分の場のたねポケモンを1匹選び、そのポケモンと、ついているすべてのカードを、手札にもどす。",
+            returned(basic),
+        ),
+    ]);
+    assert_ability_effects([
+        (
+            "このポケモンをバトルポケモンと入れ替える。",
+            Effect::seq([
+                this(0),
+                Effect::Switch {
+                    player: YOU,
+                    with: Var(0),
+                    receiver: SwitchReceiver::Benched,
+                },
+            ]),
+        ),
+        (
+            "このポケモンと、ついているすべてのカードを、トラッシュする。",
+            Effect::seq([this(0), move_to(0, Destination::Discard)]),
+        ),
+    ]);
+}
+
+/// プレイヤーが受ける期間つきの効果（上級ガイド p.37）。
+#[test]
+fn effects_on_your_field_for_a_while() {
+    let lasting = |filter, effect, duration| Effect::ApplyContinuousToPlayer {
+        player: YOU,
+        recipients: Recipients::Field(filter),
+        effect,
+        duration,
+    };
+    assert_item_effects([
+        (
+            "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。",
+            lasting(
+                own().of_type(EnergyType::Fighting),
+                ContinuousEffect::DamageToOpponentsActive(30),
+                Duration::ThisTurn,
+            ),
+        ),
+        (
+            "この番、自分のポケモンが使うワザの、相手のバトル場の「ポケモンex」へのダメージは「+40」される。",
+            lasting(
+                own(),
+                ContinuousEffect::DamageToOpponentsActiveWithTag {
+                    amount: 40,
+                    tag: PokemonTag::Ex,
+                },
+                Duration::ThisTurn,
+            ),
+        ),
+        (
+            "次の相手の番、自分のポケモン全員が、相手のポケモンから受けるワザのダメージは「-30」される。（新しく場に出したポケモンもふくむ。）",
+            lasting(own(), less_damage(30), Duration::OpponentsNextTurn),
+        ),
+    ]);
+    let theirs =
+        "この番、相手のポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。";
+    assert!(is_unsupported(
+        &try_trainer(TrainerKind::Item, theirs).unwrap_err()
+    ));
+}
+
+/// 今のエンジンでは 1 つ以上を選ばせられない「●●まで」は、組み立てない（#164）。
+#[test]
+fn choosing_up_to_from_visible_zones_must_come_first() {
+    for text in [
+        "自分の山札を2枚引く。自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。",
+        "自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。自分の山札を2枚引く。",
+        "コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。",
+    ] {
+        assert!(
+            is_rule(&try_trainer(TrainerKind::Item, text).unwrap_err()),
+            "{text}"
+        );
+    }
+    // どうぐの効果では、最初の選択でも 0 を選べてしまう
+    let tool = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。";
+    assert!(is_rule(&try_trainer(TrainerKind::Tool, tool).unwrap_err()));
+    // 「その後、」の文は、前の文で 1 枚も動かさなければ行わないので、組み立てられる
+    let then = "自分のトラッシュからポケモンを5枚まで選び、相手に見せて、山札にもどして切る。その後、山札を3枚引く。";
+    assert!(try_trainer(TrainerKind::Supporter, then).is_ok());
+}
+
+// --- 生成した登録 ---
+
+/// 生成した登録の鍵を、名前を入れた効果文にする。「別の「●●」」は特性自身の名前。
+fn text_of(key: &str) -> String {
+    let mut names = ["カラミンゴ", "ルナトーン"].into_iter();
+    let mut text = normalize(key).replace("別の「{card_name}」", &format!("別の「{NAME}」"));
+    while text.contains("{card_name}") {
+        text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
+    }
+    text
+}
+
+/// 登録の鍵 `key` の、`text` での型の値。
+fn params_of(key: &str, text: &str) -> Params {
+    let mut params = match Template::parse(&normalize(key)).unwrap() {
+        Some(template) => template.matches(text).unwrap(),
+        None => Params::default(),
+    };
+    params.locate(card_of, []);
+    params
+}
+
+/// トレーナーズの種類は登録に無いので、組み立てられる種類で読む。
+fn trainer_of_any_kind(text: &str) -> UsageAssembly<TrainerText> {
+    let kinds = [
+        TrainerKind::Supporter,
+        TrainerKind::Stadium,
+        TrainerKind::Tool,
+    ];
+    let found = kinds
+        .into_iter()
+        .find_map(|kind| try_trainer(kind, text).ok());
+    found.unwrap_or_else(|| panic!("組み立てられない：{text}"))
+}
+
+/// コミットした登録が、今の句の型で組み立てた結果と同じこと。
+#[test]
+fn committed_usage_registrations_match_the_phrases() {
+    let mut count = 0;
+    for registered in generated_abilities() {
+        count += 1;
+        let text = text_of(registered.key());
+        let built = registered
+            .build(&params_of(registered.key(), &text))
+            .unwrap();
+        assert_eq!(built, ability(&text), "{text}: generate で生成し直す");
+    }
+    for registered in generated_trainers() {
+        count += 1;
+        let text = text_of(registered.key());
+        let built = registered
+            .build(&params_of(registered.key(), &text))
+            .unwrap();
+        let expected = trainer_of_any_kind(&text).definition;
+        assert_eq!(built, expected, "{text}: generate で生成し直す");
+    }
+    assert!(count > 0);
+}
+
+/// 手で書いた登録があるので生成しない効果文。句の型は使う。
+const HAND_WRITTEN: &[(Option<TrainerKind>, &str)] = &[
+    (None, "このポケモンが受けるワザのダメージは「-30」される。"),
+    (
+        None,
+        "前の相手の番に、自分のポケモンがきぜつしていたなら、自分の番に1回使える。自分の山札を3枚引く。",
+    ),
+    (
+        None,
+        "自分の番に1回使える。自分の山札を上から2枚見て、どちらか1枚を選び、手札に加える。残りのカードは、山札の下にもどす。",
+    ),
+    (
+        None,
+        "自分の場に「カラミンゴ」がいるなら、自分の番に1回使える。自分の山札を1枚引く。",
+    ),
+    (
+        None,
+        "自分の番に1回使える。自分の山札から「カラミンゴ」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Stadium),
+        "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "このカードは、先攻プレイヤーの最初の番でも使える。自分の手札をすべてトラッシュし、山札を5枚引く。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分の山札を1枚引く。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、それぞれ山札を4枚引く。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "自分の手札をすべて山札にもどして切る。その後、山札を6枚引く。自分のサイドの残り枚数が6枚なら、引く枚数は8枚になる。",
+    ),
+    (
+        Some(TrainerKind::Supporter),
+        "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札を上から7枚見て、その中から草ポケモンと「基本草エネルギー」を合計2枚まで選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "自分の山札を下から7枚見て、その中からポケモンを1枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+    ),
+    (
+        Some(TrainerKind::Item),
+        "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。",
+    ),
+];
+
+/// 特性とトレーナーズの句の型、条件、始めの文の型のすべてが、実際の効果文で使われていて、部品を
+/// コードにできること。
+#[test]
+fn every_usage_phrase_is_used_and_can_be_written_as_code() {
+    let mut used = BTreeSet::new();
+    let mut read = |steps: &[Step]| {
+        for step in steps {
+            used.extend(step.phrase.iter().map(|p| p.key));
+            for rule in &step.rules {
+                if let Rule::If(phrase) | Rule::Frame(phrase) = rule {
+                    used.insert(phrase.key);
+                }
+            }
+        }
+    };
+    let names: Vec<String> = ["カラミンゴ", "ルナトーン"].map(str::to_owned).to_vec();
+    let named = [Some(FLAMIGO), Some(LUNATONE)];
+    let abilities = generated_abilities().map(|r| (None, text_of(r.key())));
+    let trainers = generated_trainers().map(|r| (Some(TrainerKind::Item), text_of(r.key())));
+    let hand_written = HAND_WRITTEN.iter().map(|&(k, text)| (k, text.to_owned()));
+    for (kind, text) in abilities.chain(trainers).chain(hand_written) {
+        let mut writer = Writer::new(&names, &named, &[]);
+        let code = if kind.is_none() {
+            let assembly = try_ability(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            read(&assembly.steps);
+            writer.ability(&assembly.definition)
+        } else {
+            let assembly = trainer_of_any_kind(&text);
+            read(&assembly.steps);
+            writer.trainer(&assembly.definition)
+        };
+        code.unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+    let phrases = [usage::PHRASES, NAMED, AGAINST_ATTACKER, ON_HOLDER];
+    let passives = [PASSIVES, TOOL_PASSIVES];
+    let frames = [ABILITY_FRAMES, TRAINER_FRAMES, STADIUM_COSTS];
+    let unused: Vec<&str> = phrases
+        .iter()
+        .flat_map(|table| table.iter().map(|p| p.key))
+        .chain(
+            passives
+                .iter()
+                .flat_map(|table| table.iter().map(|p| p.key)),
+        )
+        .chain(frames.iter().flat_map(|table| table.iter().map(|f| f.key)))
+        .chain(usage::CONDITIONS.iter().map(|c| c.key))
+        .chain(WHILES.iter().map(|w| w.key))
+        .filter(|key| !used.contains(key))
+        .collect();
+    assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");
+}
