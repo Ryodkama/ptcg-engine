@@ -1121,8 +1121,7 @@ fn a_pokemon_guarded_from_trainers_does_not_stop_the_card() {
 
 #[test]
 fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
-    // 上級ガイド p.7、9：のせ替えるダメカンが無いときと、相手がその特殊状態にならないときは、
-    // 使っても何も変わらないので使えない。
+    // 上級ガイド p.7、9：のせ替えるダメカンが無いときは、使っても何も変わらないので使えない。
     let mut game = game(Side::new().active(MON).hand([MOVE_COUNTERS_ITEM]));
     assert!(!play_offered(&mut game, MOVE_COUNTERS_ITEM));
     let mut game = self::game(
@@ -1149,7 +1148,12 @@ fn trainers_that_would_change_nothing_by_new_effects_cannot_be_played() {
         )
         .opponent(Side::new().active(UNPARALYZABLE).prizes([ENERGY]))
         .build();
-    assert!(!play_offered(&mut game, PARALYZE_ITEM));
+    // その特殊状態にならないポケモンにも使え、何も起きない（公式 Q&A のデンジャラス光線と
+    // お祭り会場）。
+    assert!(play_offered(&mut game, PARALYZE_ITEM));
+    game.play(PARALYZE_ITEM);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert!(game.active(OPPONENT).conditions().is_empty());
 }
 
 #[test]
@@ -1598,5 +1602,39 @@ fn up_to_any_cards_from_the_deck_is_at_least_one() {
             offered, may_choose_none,
             "{from:?} {filter:?} {selection:?}"
         );
+    }
+}
+
+/// すでに同じ特殊状態なら、何も変わらない（公式 Q&A のデンジャラス光線）。のせるダメカンの数が
+/// 違うどくは、新しいどくになるので変わる（公式 Q&A のドオーex「どくのぬまち」）。
+#[test]
+fn a_condition_the_target_already_has_is_not_a_change() {
+    use SpecialCondition::{Asleep, Burned, Confused, Poisoned};
+    let opponents = Target::Active(PlayerSpec::Opponent);
+    let burn_and_confuse = Effect::seq([
+        Effect::apply_condition(opponents, Burned),
+        Effect::apply_condition(opponents, Confused),
+    ]);
+    let poison = |counters| Effect::ApplyCondition {
+        target: opponents,
+        condition: Poisoned,
+        counters,
+    };
+    let cases: [(Effect, &[SpecialCondition], bool); 7] = [
+        (burn_and_confuse.clone(), &[Burned, Confused], false),
+        (burn_and_confuse.clone(), &[Burned], true),
+        (burn_and_confuse.clone(), &[Confused], true),
+        (burn_and_confuse.clone(), &[Burned, Asleep], true),
+        (burn_and_confuse, &[], true),
+        (poison(None), &[Poisoned], false),
+        (poison(Some(3)), &[Poisoned], true),
+    ];
+    for (effect, conditions, usable) in cases {
+        let active = conditions
+            .iter()
+            .fold(pokemon(MON), |mon, &condition| mon.condition(condition));
+        let you = Side::new().hand([DRAW_ITEM]);
+        let mut game = game_with(UseEffect::new(effect), you, Side::new().active(active));
+        assert_eq!(play_offered(&mut game, DRAW_ITEM), usable, "{conditions:?}");
     }
 }

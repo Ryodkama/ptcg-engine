@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::Duration;
 use crate::catalog::UseCost;
-use crate::derived::compute_derived;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::zones::{FieldPokemon, Zone};
@@ -345,20 +344,19 @@ impl Walker<'_> {
             }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. } => *duration != Duration::WhileInPlay,
-            // 特殊状態になるのはバトルポケモンだけで、ならない効果を受けていればならない。
+            // 同じ数の、同じ特殊状態なら変わらない。ならない効果を受けていても使える（公式 Q&A の
+            // デンジャラス光線：お祭り会場で特殊状態にならないポケモンにも使え、何も起きない）。
             Effect::ApplyCondition {
-                target, condition, ..
+                target,
+                condition,
+                counters,
             } => {
                 let state = self.scope.state;
-                let derived = compute_derived(state, state.phase());
                 self.any_target(*target, |pokemon| {
-                    let card = pokemon.card();
                     state
-                        .find_pokemon(card)
+                        .find_pokemon(pokemon.card())
                         .is_some_and(|at| at.zone == Zone::Active)
-                        && !derived
-                            .pokemon(card)
-                            .is_some_and(|values| values.immune_to(*condition))
+                        && !pokemon.conditions().is_inflicted(*condition, *counters)
                 })
             }
             Effect::RecoverConditions { target } => {
