@@ -92,15 +92,185 @@ fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> E
 #[cfg(test)]
 mod tests {
     use ptcg_cards_macros::effect_test;
-    use ptcg_engine::testing::{OPPONENT, Scenario, Side};
+    use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
-        CardId, CoinFace::Heads, CoinFace::Tails, DamageCounters, DecisionKind, SpecialCondition,
+        CardId, CoinFace::Heads, CoinFace::Tails, DamageCounters, DamageMark, DecisionKind,
+        EnergyType, SpecialCondition, TrainerKind, Weakness, WeaknessModifier, Zone,
     };
 
     use super::*;
     use crate::data::CardData;
     use crate::registry::{Registry, normalize};
-    use crate::testing::{attack, basic, db, energy};
+    use crate::testing::{attack, basic, db, energy, trainer};
+
+    const USER: CardId = CardId(1);
+    /// 相手のバトルポケモン。HP 200。
+    const TARGET: CardId = CardId(2);
+    const FIRE: CardId = CardId(3);
+    /// ベンチのポケモン。HP 200、弱点は炎 ×2。
+    const BENCHED: CardId = CardId(4);
+    const STADIUM: CardId = CardId(5);
+
+    /// `text` のワザだけを持つ [`USER`] と、相手の [`TARGET`] の場面を、`arrange` で変えたもの。
+    fn game(
+        damage: Option<(u16, Option<DamageMark>)>,
+        text: &str,
+        arrange: impl FnOnce(Side, Side) -> (Side, Side),
+    ) -> Scenario {
+        let mut user = basic(USER.0, "つかうポケモン", 200);
+        user.attacks.push(attack(damage, text));
+        let mut benched = basic(BENCHED.0, "ベンチのポケモン", 200);
+        benched.weakness = Some(Weakness {
+            energy_type: EnergyType::Fire,
+            modifier: WeaknessModifier::Times(2),
+        });
+        let cards = db(vec![
+            CardData::Pokemon(user),
+            CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
+            energy(FIRE.0),
+            CardData::Pokemon(benched),
+            trainer(STADIUM.0, TrainerKind::Stadium, ""),
+        ]);
+        let side = || Side::new().deck([FIRE; 5]);
+        let (you, opponent) = arrange(side(), side());
+        Scenario::new(cards).you(you).opponent(opponent)
+    }
+
+    fn assert_attack_done(game: &mut Game) {
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    }
+
+    /// 表記のダメージ、トラッシュ、ベンチへのダメージの順に行う。ベンチには弱点を計算しない。
+    #[effect_test(
+        "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチポケモン1匹にも、90ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
+    )]
+    fn discarding_energy_then_damaging_the_bench() {
+        let text = "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチポケモン1匹にも、90ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+        for energies in [2, 0] {
+            let mut game = game(Some((90, None)), text, |you, opponent| {
+                (
+                    you.active(pokemon(USER).energies(vec![FIRE; energies]))
+                        .prizes([FIRE; 2]),
+                    opponent.active(TARGET).bench(BENCHED).prizes([FIRE; 2]),
+                )
+            })
+            .build();
+            game.use_attack(0);
+            let benched = game.bench(OPPONENT, 0).card();
+            game.choose(benched);
+            assert_attack_done(&mut game);
+            assert!(game.active(YOU).energies().is_empty());
+            assert_eq!(game.ids(YOU, Zone::Discard).len(), energies);
+            assert_eq!(game.damage_counters(OPPONENT), DamageCounters(9));
+            // トラッシュするエネルギーが無くても、ダメージは与える（上級ガイド p.37）。
+            assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(9));
+        }
+    }
+
+    /// 入れ替えたときだけ、新しいバトルポケモンに、弱点を計算したダメージを与える（上級ガイド p.61）。
+    #[effect_test(
+        "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンに30ダメージ。"
+    )]
+    fn dragging_out_then_damaging_the_new_active() {
+        let text = "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンに30ダメージ。";
+        let mut switched = game(None, text, |you, opponent| {
+            (
+                you.active(USER).prizes([FIRE; 2]),
+                opponent.active(TARGET).bench(BENCHED).prizes([FIRE; 2]),
+            )
+        })
+        .build();
+        switched.use_attack(0);
+        let benched = switched.bench(OPPONENT, 0).card();
+        switched.choose(benched);
+        assert_attack_done(&mut switched);
+        assert_eq!(switched.id_of(switched.active(OPPONENT).card()), BENCHED);
+        assert_eq!(switched.damage_counters(OPPONENT), DamageCounters(6));
+        assert_eq!(
+            switched.bench(OPPONENT, 0).damage_counters(),
+            DamageCounters(0)
+        );
+
+        let mut alone = game(None, text, |you, opponent| {
+            (
+                you.active(USER).prizes([FIRE; 2]),
+                opponent.active(TARGET).prizes([FIRE; 2]),
+            )
+        })
+        .build();
+        alone.use_attack(0);
+        assert_attack_done(&mut alone);
+        assert_eq!(alone.damage_counters(OPPONENT), DamageCounters(0));
+    }
+
+    /// 相手のサイドが残り 4 枚なら、すでに 2 枚とっている。
+    #[effect_test("相手がすでにとったサイドの枚数×60ダメージ。")]
+    fn damage_for_each_prize_the_opponent_took() {
+        let mut game = game(
+            Some((60, Some(DamageMark::Times))),
+            "相手がすでにとったサイドの枚数×60ダメージ。",
+            |you, opponent| {
+                (
+                    you.active(USER).prizes([FIRE; 6]),
+                    opponent.active(TARGET).prizes([FIRE; 4]),
+                )
+            },
+        )
+        .build();
+        game.use_attack(0);
+        assert_attack_done(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(12));
+    }
+
+    #[effect_test("コインを1回投げウラなら、このポケモンにも30ダメージ。")]
+    fn tails_damages_this_pokemon_too() {
+        for (coin, counters) in [(Heads, 0), (Tails, 3)] {
+            let mut game = game(
+                Some((50, None)),
+                "コインを1回投げウラなら、このポケモンにも30ダメージ。",
+                |you, opponent| {
+                    (
+                        you.active(USER).prizes([FIRE; 2]),
+                        opponent.active(TARGET).prizes([FIRE; 2]),
+                    )
+                },
+            )
+            .coins([coin])
+            .build();
+            game.use_attack(0);
+            assert_attack_done(&mut game);
+            assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+            assert_eq!(game.damage_counters(YOU), DamageCounters(counters));
+        }
+    }
+
+    #[effect_test("のぞむなら、場に出ているスタジアムをトラッシュする。")]
+    fn the_stadium_is_discarded_only_when_wished() {
+        for wished in [true, false] {
+            let mut game = game(
+                Some((50, None)),
+                "のぞむなら、場に出ているスタジアムをトラッシュする。",
+                |you, opponent| {
+                    (
+                        you.active(USER).prizes([FIRE; 2]),
+                        opponent.active(TARGET).prizes([FIRE; 2]).stadium(STADIUM),
+                    )
+                },
+            )
+            .build();
+            game.use_attack(0);
+            if wished {
+                game.yes();
+            } else {
+                game.no();
+            }
+            assert_attack_done(&mut game);
+            let stadium = game.state().zones(OPPONENT).stadium();
+            assert_eq!(stadium.is_none(), wished);
+            let discard = game.ids(OPPONENT, Zone::Discard);
+            assert_eq!(discard.contains(&STADIUM), wished);
+        }
+    }
 
     /// 効果の中身は句の型ごとのテスト（`tools/assemble`）で確かめる。ここでは、生成した登録が
     /// カードに当たり、対戦で働くことを確かめる。

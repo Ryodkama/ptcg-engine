@@ -3,8 +3,9 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    Cmp, Cond, ContinuousEffect, DamageCondition, Duration, Effect, Expr, Flips, PlayerSpec,
-    PokemonAction, Recipients, Target, TrainerKind, Var, Whose,
+    AttackerKind, Cmp, Cond, ContinuousEffect, DamageCondition, Duration, Effect, Expr, Flips,
+    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients, Stage, Target, TrainerKind,
+    Var, Whose,
 };
 
 use super::{continuous, n};
@@ -144,6 +145,93 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 次の相手の番、このポケモンの弱点は、すべてなくなる。
+    Entry {
+        key: "次の相手の番、このポケモンの弱点は、すべてなくなる。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoWeakness,
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 句 次の相手の番、このポケモンはたねポケモンからワザのダメージを受けない。
+    Entry {
+        key: "次の相手の番、このポケモンはたねポケモンからワザのダメージを受けない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageFrom(AttackerKind::Basic),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 句 次の相手の番、このポケモンはたねポケモン（無色ポケモンをのぞく）からワザのダメージを受けない。
+    Entry {
+        key: "次の相手の番、\
+              このポケモンはたねポケモン（無色ポケモンをのぞく）からワザのダメージを受\
+              けない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageFrom(AttackerKind::BasicExceptColorless),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 句 次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。
+    Entry {
+        key: "次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 句 次の相手の番、このポケモンは進化ポケモンからワザのダメージを受けない。
+    Entry {
+        key: "次の相手の番、このポケモンは進化ポケモンからワザのダメージを受けない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageFrom(AttackerKind::Evolved),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 句 次の相手の番、このワザを受けた{kind}は、ワザが使えない。（値 たねポケモン）
+    Entry {
+        key: "次の相手の番、このワザを受けたたねポケモンは、ワザが使えない。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Active(PlayerSpec::Opponent),
+                    PokemonFilter::OfStage(Stage::Basic),
+                ),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                    Duration::OpponentsNextTurn,
+                ),
+            )))
+        },
+    },
+    // 句 次の相手の番、このワザを受けたポケモンがワザを使うとき、相手はコインを1回投げる。
+    // 規則 注記 ウラならそのワザは失敗。
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンがワザを使うとき、\
+              相手はコインを1回投げる。ウラならそのワザは失敗。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::AttackNeedsHeads,
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けたポケモンが使うワザのダメージは「-{n}」される。（値 100）
     Entry {
         key: "次の相手の番、\
@@ -219,6 +307,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の相手の番、このワザを受けたポケモンは、にげられない。
+    // 句 次の自分の番、このワザを受けたポケモンが受けるワザのダメージは「+{n}」される。（値 100）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、にげられない。\
+              次の自分の番、\
+              このワザを受けたポケモンが受けるワザのダメージは「+100」される。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                    Duration::OpponentsNextTurn,
+                ),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::DamageTaken {
+                        amount: 100,
+                        when: DamageCondition::Always,
+                    },
+                    Duration::OwnNextTurn,
+                ),
+            ])))
+        },
+    },
     // 句 次の相手の番、このワザを受けたポケモンは、ワザが使えない。
     Entry {
         key: "次の相手の番、このワザを受けたポケモンは、ワザが使えない。",
@@ -230,6 +342,53 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の相手の番、このワザを受けたポケモンは、ワザを使うためのエネルギーが、無色エネルギー{n}個ぶん多くなる。（値 2）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、ワザを使うためのエネルギーが、\
+              無色エネルギー2個ぶん多くなる。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::AttackCost(2),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 句 次の相手の番、このワザを受けた{kind}は、ワザが使えない。（値 進化ポケモン）
+    Entry {
+        key: "次の相手の番、このワザを受けた進化ポケモンは、ワザが使えない。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Or(vec![
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Stage1),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Stage2),
+                    ),
+                ]),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                    Duration::OpponentsNextTurn,
+                ),
+            )))
+        },
+    },
+    // 句 次の自分の番、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 120）
+    Entry {
+        key: "次の自分の番、このポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+120」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::DamageToOpponentsActive(120),
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
     // 句 次の自分の番、このポケモンはワザが使えない。
     Entry {
         key: "次の自分の番、このポケモンはワザが使えない。",
@@ -237,6 +396,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(continuous(
                 Target::This,
                 ContinuousEffect::Cannot(PokemonAction::Attack),
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
+    // 句 次の自分の番、このワザを受けたポケモンが受けるワザのダメージは「+{n}」される。（値 30）
+    Entry {
+        key: "次の自分の番、\
+              このワザを受けたポケモンが受けるワザのダメージは「+30」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::DamageTaken {
+                    amount: 30,
+                    when: DamageCondition::Always,
+                },
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
+    // 句 次の自分の番、このワザを受けたポケモンが受けるワザのダメージは「+{n}」される。（値 50）
+    Entry {
+        key: "次の自分の番、\
+              このワザを受けたポケモンが受けるワザのダメージは「+50」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::DamageTaken {
+                    amount: 50,
+                    when: DamageCondition::Always,
+                },
                 Duration::OwnNextTurn,
             )))
         },

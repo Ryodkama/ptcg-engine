@@ -3,18 +3,29 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cond, Destination, Effect, EnergyType, Flips, PlayerSpec,
-    Selection, Target, Var,
+    CardFilter, CardSource, CardZone, Cond, DamageSpec, Destination, Effect, EnergyType, Flips,
+    PlayerSpec, Selection, SpecialCondition, Target, Var,
 };
 
 use super::{n, optional};
-use crate::registry::{AttackText, Entry, effects};
+use crate::registry::{AttackText, Entry, before_damage, effects};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
         key: "このポケモンをベンチポケモンと入れ替える。",
         build: |_| Ok(effects(Effect::switch_own_active(Var(0)))),
+    },
+    // 句 このポケモンをベンチポケモンと入れ替える。
+    // 規則 その後、 ＋ 句 相手は相手自身のバトルポケモンをベンチポケモンと入れ替える。
+    Entry {
+        key: "このポケモンをベンチポケモンと入れ替える。\
+              その後、相手は相手自身のバトルポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(effects(
+                Effect::switch_own_active(Var(0)).and_then(Effect::switch_opponent_active(Var(1))),
+            ))
+        },
     },
     // 句 このポケモンをベンチポケモンと入れ替える。
     // 規則 その後、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、このポケモンにつける。（値 1、「基本鋼エネルギー」）
@@ -64,6 +75,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "のぞむなら、このポケモンをベンチポケモンと入れ替える。",
         build: |_| Ok(effects(optional(Effect::switch_own_active(Var(0))))),
     },
+    // 規則 のぞむなら、 ＋ 句 場に出ているスタジアムをトラッシュする。
+    Entry {
+        key: "のぞむなら、場に出ているスタジアムをトラッシュする。",
+        build: |_| {
+            Ok(effects(optional(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Stadium,
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ]))))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 相手のバトルポケモンをベンチポケモンと入れ替える。
     // 規則 注記 バトル場に出すポケモンは相手が選ぶ。
     Entry {
@@ -98,6 +126,41 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 ダメージを与える前に、 ＋ 句 相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。
+    Entry {
+        key: "ダメージを与える前に、\
+              相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Tools(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
+    // 句 場に出ているスタジアムをトラッシュする。
+    Entry {
+        key: "場に出ているスタジアムをトラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Stadium,
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
     // 句 相手のバトルポケモンをベンチポケモンと入れ替える。
     // 規則 注記 バトル場に出すポケモンは相手が選ぶ。
     Entry {
@@ -109,5 +172,63 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。",
         build: |_| Ok(effects(Effect::gust_opponent(Var(0)))),
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 20）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンに20ダメージ。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(20))),
+            )))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 30）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンに30ダメージ。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(30))),
+            )))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 40）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンに40ダメージ。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(40))),
+            )))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 70）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンに70ダメージ。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(70))),
+            )))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンを{condition}にする。（値 ねむり）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンをねむりにする。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Asleep,
+                ),
+            )))
+        },
     },
 ];
