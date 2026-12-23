@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use ptcg_cards::CardDb;
 use ptcg_engine::{
-    AbortReason, GameConfig, GameState, InvariantViolation, NewGameError, Outcome, PlayerId,
-    StepResult,
+    AbortReason, EventRecording, GameConfig, GameState, InvariantViolation, NewGameError, Outcome,
+    PlayerId, StepResult,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
@@ -43,6 +43,8 @@ pub(crate) struct Settings {
     pub(crate) max_decisions: u32,
     /// 不変条件の確かめ方。
     pub(crate) check: Check,
+    /// 出来事の列を作るか。
+    pub(crate) events: EventRecording,
 }
 
 /// 1 対戦の結果。
@@ -277,6 +279,44 @@ struct Progress {
     decks: Option<[usize; 2]>,
 }
 
+/// 始めたばかりの対戦。
+pub(crate) struct StartedGame {
+    pub(crate) state: GameState,
+    /// 行動を選ぶための乱数。
+    pub(crate) rng: ChaCha8Rng,
+    /// デッキのファイルから選んだときの、P0 と P1 のデッキの番号。
+    decks: Option<[usize; 2]>,
+}
+
+/// `index` 番の対戦を始める。デッキとシードは、全体のシードと番号だけで決まる。
+///
+/// # Errors
+///
+/// 組んだデッキで対戦を始められないとき。
+pub(crate) fn start(
+    db: &Arc<CardDb>,
+    decks: &Decks<'_>,
+    settings: Settings,
+    index: u64,
+) -> Result<StartedGame, NewGameError> {
+    let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
+    let (p0, p0_cards) = decks.build(&mut deck_rng);
+    let (p1, p1_cards) = decks.build(&mut deck_rng);
+    let catalog: Arc<CardDb> = Arc::clone(db);
+    let game_seed = derive_seed(settings.seed, index, Purpose::Game);
+    let config = GameConfig {
+        max_decisions: Some(settings.max_decisions),
+        ..GameConfig::default()
+    };
+    let mut state = GameState::new(catalog, [p0_cards, p1_cards], game_seed)?.with_config(config);
+    state.set_event_recording(settings.events);
+    Ok(StartedGame {
+        state,
+        rng: ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Choices)),
+        decks: p0.zip(p1).map(|(p0, p1)| [p0, p1]),
+    })
+}
+
 fn play_to_end(
     db: &Arc<CardDb>,
     decks: &Decks<'_>,
@@ -284,22 +324,15 @@ fn play_to_end(
     index: u64,
     progress: &mut Progress,
 ) -> GameEnd {
-    let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
-    let (p0, p0_cards) = decks.build(&mut deck_rng);
-    let (p1, p1_cards) = decks.build(&mut deck_rng);
-    progress.decks = p0.zip(p1).map(|(p0, p1)| [p0, p1]);
-    let decks = [p0_cards, p1_cards];
-    let catalog: Arc<CardDb> = Arc::clone(db);
-    let game_seed = derive_seed(settings.seed, index, Purpose::Game);
-    let config = GameConfig {
-        max_decisions: Some(settings.max_decisions),
-        ..GameConfig::default()
-    };
-    let mut state = match GameState::new(catalog, decks, game_seed) {
-        Ok(state) => state.with_config(config),
+    let StartedGame {
+        mut state,
+        mut rng,
+        decks,
+    } = match start(db, decks, settings, index) {
+        Ok(started) => started,
         Err(error) => return GameEnd::Failed(Failure::NewGame(error)),
     };
-    let mut rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Choices));
+    progress.decks = decks;
     loop {
         let result = state.step();
         progress.turns = state.turn().map_or(0, |turn| turn.number());
@@ -352,6 +385,7 @@ mod tests {
             games,
             max_decisions: 10_000,
             check: Check::EveryStep,
+            events: EventRecording::On,
         }
     }
 
@@ -439,6 +473,16 @@ mod tests {
         assert_eq!(a, b);
         let c = run_sample(settings(43, 30));
         assert_ne!(a.digest, c.digest);
+    }
+
+    #[test]
+    fn event_recording_does_not_change_the_result() {
+        let on = run_sample(settings(42, 30));
+        let off = run_sample(Settings {
+            events: EventRecording::Off,
+            ..settings(42, 30)
+        });
+        assert_eq!(on, off);
     }
 
     #[test]

@@ -31,6 +31,8 @@ pub use effects::{EffectError, EffectSlot, EffectSource};
 pub struct CardDb {
     /// ID の昇順で、重複は無い。
     cards: Vec<CardData>,
+    /// ID から `cards` の位置を引く表。ID がまばらで表が大きくなりすぎるなら `None` で、二分探索する。
+    positions: Option<Positions>,
     /// `cards` と同じ並びの、名前の ID など。
     groups: Vec<Groups>,
     /// `cards` と同じ並びの、効果の登録から作った定義。
@@ -48,6 +50,40 @@ struct Groups {
     evolves_from: Option<NameId>,
     /// ポケモンの持ち主。
     owner: Option<OwnerId>,
+}
+
+/// ID から位置を引く表。定義は対戦の中で何度も引くので、大きな `CardData` をまたいで探さずに済ませる。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Positions {
+    /// 最も小さい ID。
+    first: CardId,
+    /// `first` からの差ごとの位置。カードの無い ID は `None`。
+    table: Vec<Option<u32>>,
+}
+
+impl Positions {
+    /// カード 1 枚あたりの、表の大きさの上限。
+    const MAX_SLOTS_PER_CARD: usize = 16;
+
+    /// `cards` は ID の昇順。
+    fn new(cards: &[CardData]) -> Option<Self> {
+        let first = cards.first()?.id();
+        let slot = |id: CardId| usize::try_from(id.0.checked_sub(first.0)?).ok();
+        let len = slot(cards.last()?.id())?.checked_add(1)?;
+        if len > cards.len().saturating_mul(Self::MAX_SLOTS_PER_CARD) {
+            return None;
+        }
+        let mut table = vec![None; len];
+        for (position, card) in (0..).zip(cards) {
+            *table.get_mut(slot(card.id())?)? = Some(position);
+        }
+        Some(Self { first, table })
+    }
+
+    fn get(&self, id: CardId) -> Option<usize> {
+        let slot = usize::try_from(id.0.checked_sub(self.first.0)?).ok()?;
+        usize::try_from((*self.table.get(slot)?)?).ok()
+    }
 }
 
 impl CardDb {
@@ -102,6 +138,7 @@ impl CardDb {
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
         Ok(Self {
+            positions: Positions::new(&cards),
             cards,
             groups,
             effects,
@@ -197,7 +234,10 @@ impl CardDb {
     }
 
     fn index(&self, id: CardId) -> Option<usize> {
-        self.cards.binary_search_by_key(&id, CardData::id).ok()
+        match &self.positions {
+            Some(positions) => positions.get(id),
+            None => self.cards.binary_search_by_key(&id, CardData::id).ok(),
+        }
     }
 
     fn groups(&self, id: CardId) -> Option<&Groups> {
@@ -1021,5 +1061,33 @@ mod tests {
             std::thread::spawn(move || db.cards().len())
         };
         assert_eq!(handle.join().unwrap(), 3);
+    }
+
+    #[test]
+    fn cards_are_found_by_id_whether_ids_are_dense_or_sparse() {
+        let load = |ids: [u32; 3]| {
+            let cards = ids.map(|id| {
+                format!(
+                    r#"{{"kind": "basic_energy", "id": {id}, "name": "E{id}", "expansion": "X",
+                        "regulations": [], "type": "fire"}}"#
+                )
+            });
+            let cards = cards.join(",");
+            CardDb::from_json(&format!(r#"{{"v": {FORMAT_VERSION}, "cards": [{cards}]}}"#)).unwrap()
+        };
+        let dense = [7, 9, 10];
+        // 表にすると大きすぎる並び。
+        let sparse = [0, 5, u32::MAX];
+        assert!(load(dense).positions.is_some());
+        assert!(load(sparse).positions.is_none());
+        for ids in [dense, sparse] {
+            let db = load(ids);
+            for id in ids {
+                assert_eq!(db.get(CardId(id)).map(CardData::id), Some(CardId(id)));
+            }
+            for id in [1, 8, 11, u32::MAX - 1] {
+                assert_eq!(db.get(CardId(id)), None);
+            }
+        }
     }
 }

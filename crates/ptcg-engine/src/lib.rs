@@ -3,6 +3,7 @@
 mod applied;
 mod attachment;
 mod attack;
+mod cached;
 mod card;
 mod catalog;
 mod checkup;

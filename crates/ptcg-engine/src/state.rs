@@ -14,14 +14,16 @@ use std::num::NonZeroU32;
 use arrayvec::ArrayVec;
 
 use serde::de::{Error as _, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::applied::{AppliedEffects, PlayerEffects};
+use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
 use crate::damage::DamageCounters;
+use crate::decision::PendingDecision;
 use crate::derived::{Derived, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::history::{Happening, History};
@@ -43,25 +45,42 @@ const MAX_CARDS: usize = 1 << u16::BITS;
 /// ゲームの状態。複製（`Clone`）と serde での保存（[`GameState::restore`] で復元）ができる。
 ///
 /// カードの定義は `Arc` で共有して持ち、保存しない。比べるときも定義は見ない。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameState {
     /// カードの定義。
-    #[serde(skip)]
     catalog: Catalog,
-    /// カードの置き場。添字が [`CardIdx`]。
-    cards: Vec<CardInstance>,
-    /// プレイヤー 0 と 1 の領域。
-    players: [PlayerZones; 2],
+    /// 対戦の様子と、最後に出した判断。判断は `core` のすべてから決まるので、どこを変えても消える。
+    core: Cached<Core, Option<PendingDecision>>,
+    /// まだ取り出していない出来事。状態の外へ出す出力なので、保存しない。
+    events: EventQueue,
+}
+
+/// 対戦の様子。`GameState` のうち、保存して比べる部分。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Core {
+    /// 盤面と、そこから求めた派生値。複製は派生値を共有する。
+    board: Cached<Board, OnceLock<Arc<Derived>>>,
     /// 処理のスタックと、判断待ちなどの進み具合。
     stack: Stack,
     /// 対戦の中の偶然に使う、ただ 1 つの乱数。
     rng: GameRng,
     /// プレイヤー 0 と 1 が、準備の中で相手に伝えたこと。
     setup_reports: [SetupReport; 2],
-    /// 今の番。準備の間は `None`。
-    turn: Option<TurnInfo>,
     /// 次に場に出るポケモンに振る番号。振るたびに 1 つ増える。
     next_pokemon_id: PokemonId,
+    /// トリガーの照合を待つ出来事と、宣言して使う特性の機会。
+    triggers: Triggers,
+}
+
+/// 盤面。派生値は、ここにあるものだけから決まる。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Board {
+    /// カードの置き場。添字が [`CardIdx`]。
+    cards: Vec<CardInstance>,
+    /// プレイヤー 0 と 1 の領域。
+    players: [PlayerZones; 2],
+    /// 今の番。準備の間は `None`。
+    turn: Option<TurnInfo>,
     /// 場のポケモンが受けている効果。
     effects: AppliedEffects,
     /// プレイヤーが受けている効果。
@@ -70,14 +89,66 @@ pub struct GameState {
     history: History,
     /// 今の番に使った起動の特性。
     used_abilities: UsedAbilities,
-    /// トリガーの照合を待つ出来事と、宣言して使う特性の機会。
-    triggers: Triggers,
-    /// まだ取り出していない出来事。状態の外へ出す出力なので、保存しない。
-    #[serde(skip)]
-    events: EventQueue,
 }
 
-/// 復元の途中の形。`GameState` と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
+/// 保存する形。フィールドの分け方を変えても保存の形が変わらないように、[`UncheckedGameState`] と
+/// そろえて平らに並べる。
+#[derive(Serialize)]
+#[serde(rename = "GameState")]
+struct SavedGameState<'a> {
+    cards: &'a [CardInstance],
+    players: &'a [PlayerZones; 2],
+    stack: &'a Stack,
+    rng: &'a GameRng,
+    setup_reports: &'a [SetupReport; 2],
+    turn: &'a Option<TurnInfo>,
+    next_pokemon_id: PokemonId,
+    effects: &'a AppliedEffects,
+    player_effects: &'a PlayerEffects,
+    history: &'a History,
+    used_abilities: &'a UsedAbilities,
+    triggers: &'a Triggers,
+}
+
+impl Serialize for GameState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // フィールドを足したときに、保存するかを決め忘れないよう、すべて書き出す。
+        let Core {
+            board,
+            stack,
+            rng,
+            setup_reports,
+            next_pokemon_id,
+            triggers,
+        } = &*self.core;
+        let Board {
+            cards,
+            players,
+            turn,
+            effects,
+            player_effects,
+            history,
+            used_abilities,
+        } = &**board;
+        SavedGameState {
+            cards,
+            players,
+            stack,
+            rng,
+            setup_reports,
+            turn,
+            next_pokemon_id: *next_pokemon_id,
+            effects,
+            player_effects,
+            history,
+            used_abilities,
+            triggers,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// 復元の途中の形。[`SavedGameState`] と同じフィールドを持ち、不変条件を確かめる前の値を受け取る。
 /// 名前を `GameState` にそろえ、保存と復元で同じ構造体の名前にする。
 ///
 /// 領域は条件を確かめずに読み、重複やベンチの枠などは、復元の最後の
@@ -161,20 +232,26 @@ impl GameState {
             used_abilities,
             triggers,
         } = UncheckedGameState::deserialize(deserializer)?;
-        let state = GameState {
-            catalog: Catalog::new(catalog),
+        let board = Board {
             cards,
             players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
-            stack,
-            rng,
-            setup_reports,
             turn,
-            next_pokemon_id,
             effects,
             player_effects,
             history,
             used_abilities,
+        };
+        let core = Core {
+            board: Cached::new(board),
+            stack,
+            rng,
+            setup_reports,
+            next_pokemon_id,
             triggers,
+        };
+        let state = GameState {
+            catalog: Catalog::new(catalog),
+            core: Cached::new(core),
             events: EventQueue::default(),
         };
         state.check_invariants().map_err(|violations| {
@@ -197,20 +274,26 @@ impl GameState {
         decks: [Vec<CardId>; 2],
         seed: [u8; 32],
     ) -> Result<Self, ZoneError> {
-        let mut state = Self {
-            catalog: Catalog::new(catalog),
+        let board = Board {
             cards: Vec::new(),
             players: [PlayerZones::default(), PlayerZones::default()],
-            stack: Stack::default(),
-            rng: GameRng::from_seed(seed),
-            setup_reports: [SetupReport::default(); 2],
             turn: None,
-            next_pokemon_id: PokemonId(0),
             effects: AppliedEffects::default(),
             player_effects: PlayerEffects::default(),
             history: History::default(),
             used_abilities: UsedAbilities::default(),
+        };
+        let core = Core {
+            board: Cached::new(board),
+            stack: Stack::default(),
+            rng: GameRng::from_seed(seed),
+            setup_reports: [SetupReport::default(); 2],
+            next_pokemon_id: PokemonId(0),
             triggers: Triggers::default(),
+        };
+        let mut state = Self {
+            catalog: Catalog::new(catalog),
+            core: Cached::new(core),
             events: EventQueue::default(),
         };
         let [deck0, deck1] = decks;
@@ -227,28 +310,28 @@ impl GameState {
     /// `card` が指すカード。アリーナに無ければ `None`。
     #[must_use]
     pub fn card(&self, card: CardIdx) -> Option<&CardInstance> {
-        self.cards.get(card.as_usize())
+        self.core.board.cards.get(card.as_usize())
     }
 
     /// アリーナのすべてのカード。添字が [`CardIdx`] に対応する。
     #[must_use]
     pub fn cards(&self) -> &[CardInstance] {
-        &self.cards
+        &self.core.board.cards
     }
 
     /// `player` の領域。
     #[must_use]
     pub fn zones(&self, player: PlayerId) -> &PlayerZones {
         match player {
-            PlayerId::P0 => &self.players[0],
-            PlayerId::P1 => &self.players[1],
+            PlayerId::P0 => &self.core.board.players[0],
+            PlayerId::P1 => &self.core.board.players[1],
         }
     }
 
     pub(crate) fn zones_mut(&mut self, player: PlayerId) -> &mut PlayerZones {
         match player {
-            PlayerId::P0 => &mut self.players[0],
-            PlayerId::P1 => &mut self.players[1],
+            PlayerId::P0 => &mut self.core.board.players[0],
+            PlayerId::P1 => &mut self.core.board.players[1],
         }
     }
 
@@ -260,45 +343,67 @@ impl GameState {
     #[must_use]
     pub fn setup_report(&self, player: PlayerId) -> SetupReport {
         match player {
-            PlayerId::P0 => self.setup_reports[0],
-            PlayerId::P1 => self.setup_reports[1],
+            PlayerId::P0 => self.core.setup_reports[0],
+            PlayerId::P1 => self.core.setup_reports[1],
         }
     }
 
     pub(crate) fn setup_report_mut(&mut self, player: PlayerId) -> &mut SetupReport {
         match player {
-            PlayerId::P0 => &mut self.setup_reports[0],
-            PlayerId::P1 => &mut self.setup_reports[1],
+            PlayerId::P0 => &mut self.core.setup_reports[0],
+            PlayerId::P1 => &mut self.core.setup_reports[1],
         }
     }
 
     /// 今の番。準備の間は `None`。
     #[must_use]
     pub fn turn(&self) -> Option<TurnInfo> {
-        self.turn
+        self.core.board.turn
     }
 
     /// 場のポケモン（いちばん上のカードが `card`）の、継続効果を反映した最大 HP。場にいないか、
     /// 定義に HP が無ければ `None`。
     #[must_use]
     pub fn max_hp(&self, card: CardIdx) -> Option<Hp> {
-        compute_derived(self, self.phase()).pokemon(card)?.max_hp()
+        self.derived().pokemon(card)?.max_hp()
+    }
+
+    /// 今の派生値。盤面が変わるまで、求めたものを使い直す。
+    pub(crate) fn derived(&self) -> &Arc<Derived> {
+        let cache = self.core.board.cache();
+        cache.get_or_init(|| Arc::new(compute_derived(self, self.phase())))
+    }
+
+    /// 覚えている派生値が、今の盤面から求め直した値と同じか。覚えていなければ `true`。
+    fn derived_is_current(&self) -> bool {
+        let cached = self.core.board.cache().get();
+        cached.is_none_or(|derived| **derived == compute_derived(self, self.phase()))
     }
 
     pub(crate) fn set_turn(&mut self, turn: TurnInfo) {
-        self.turn = Some(turn);
+        self.core.board.turn = Some(turn);
     }
 
     pub(crate) fn rng_mut(&mut self) -> &mut GameRng {
-        &mut self.rng
+        &mut self.core.rng
     }
 
     pub(crate) fn stack(&self) -> &Stack {
-        &self.stack
+        &self.core.stack
     }
 
     pub(crate) fn stack_mut(&mut self) -> &mut Stack {
-        &mut self.stack
+        &mut self.core.stack
+    }
+
+    /// 今の様子で最後に出した判断。覚えていなければ `None`。
+    pub(crate) fn offered(&self) -> Option<&PendingDecision> {
+        self.core.cache().as_ref()
+    }
+
+    /// 今の様子で出した判断を覚える。[`Core`] のどこかを変えると消える。
+    pub(crate) fn remember_offered(&mut self, decision: PendingDecision) {
+        self.core.remember(Some(decision));
     }
 
     pub(crate) fn events_mut(&mut self) -> &mut EventQueue {
@@ -311,58 +416,58 @@ impl GameState {
     }
 
     pub(crate) fn effects(&self) -> &AppliedEffects {
-        &self.effects
+        &self.core.board.effects
     }
 
     pub(crate) fn effects_mut(&mut self) -> &mut AppliedEffects {
-        &mut self.effects
+        &mut self.core.board.effects
     }
 
     pub(crate) fn player_effects(&self) -> &PlayerEffects {
-        &self.player_effects
+        &self.core.board.player_effects
     }
 
     pub(crate) fn player_effects_mut(&mut self) -> &mut PlayerEffects {
-        &mut self.player_effects
+        &mut self.core.board.player_effects
     }
 
     /// 番 `turn` の終わりで期限が切れる効果を、ポケモンとプレイヤーの両方から消す。
     pub(crate) fn end_effects(&mut self, turn: NonZeroU32) {
-        self.effects.end_turn(turn);
-        self.player_effects.end_turn(turn);
+        self.core.board.effects.end_turn(turn);
+        self.core.board.player_effects.end_turn(turn);
     }
 
     pub(crate) fn history(&self) -> &History {
-        &self.history
+        &self.core.board.history
     }
 
     pub(crate) fn history_mut(&mut self) -> &mut History {
-        &mut self.history
+        &mut self.core.board.history
     }
 
     pub(crate) fn used_abilities(&self) -> &UsedAbilities {
-        &self.used_abilities
+        &self.core.board.used_abilities
     }
 
     pub(crate) fn used_abilities_mut(&mut self) -> &mut UsedAbilities {
-        &mut self.used_abilities
+        &mut self.core.board.used_abilities
     }
 
     pub(crate) fn triggers(&self) -> &Triggers {
-        &self.triggers
+        &self.core.triggers
     }
 
     pub(crate) fn triggers_mut(&mut self) -> &mut Triggers {
-        &mut self.triggers
+        &mut self.core.triggers
     }
 
     /// 次に場に出るポケモンに振る番号。振れる番号が尽きていれば [`ZoneError::TooManyPokemon`]。
     /// 振ったら [`GameState::issue_pokemon_id`] で進める。
     fn unissued_pokemon_id(&self) -> Result<PokemonId, ZoneError> {
-        if self.next_pokemon_id.0 == u32::MAX {
+        if self.core.next_pokemon_id.0 == u32::MAX {
             return Err(ZoneError::TooManyPokemon);
         }
-        Ok(self.next_pokemon_id)
+        Ok(self.core.next_pokemon_id)
     }
 
     /// [`GameState::unissued_pokemon_id`] で確かめた番号を振り、次の番号へ進める。
@@ -371,9 +476,9 @@ impl GameState {
         card: CardIdx,
         entered_turn: Option<NonZeroU32>,
     ) -> FieldPokemon {
-        let id = self.next_pokemon_id;
+        let id = self.core.next_pokemon_id;
         // 呼ぶ前に u32::MAX でないことを確かめている。
-        self.next_pokemon_id = PokemonId(id.0.saturating_add(1));
+        self.core.next_pokemon_id = PokemonId(id.0.saturating_add(1));
         FieldPokemon::new(card, id, entered_turn)
     }
 
@@ -381,7 +486,7 @@ impl GameState {
     /// （docs/design-effects.md 9.3）。特殊状態も回復する（あそびかた「特殊状態」）。
     fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
         self.clear_conditions(pokemon, card);
-        if self.effects.remove_pokemon(pokemon)
+        if self.core.board.effects.remove_pokemon(pokemon)
             && let Some(card) = self.card_view(card)
         {
             self.emit(Event::EffectsCleared {
@@ -403,24 +508,25 @@ impl GameState {
     /// 最初と同じ順でもどし、だれにも知られていない状態にする。乱数と処理のスタックは残す。
     pub(crate) fn reset_for_tiebreak(&mut self) -> Result<(), ZoneError> {
         // フィールドを足したときに、もどすか残すかを決め忘れないよう、すべて書き出す。
-        let Self {
-            catalog: _,
-            cards,
-            players,
+        // 取り出す前の出来事は残し、続けてタイブレークの出来事を出す。
+        let Core {
+            board,
             stack: _,
             rng: _,
             setup_reports,
-            turn,
             // 番号は振り直さず、前の対戦のポケモンと取り違えないようにする。
             next_pokemon_id: _,
+            triggers,
+        } = &mut *self.core;
+        let Board {
+            cards,
+            players,
+            turn,
             effects,
             player_effects,
             history,
             used_abilities,
-            triggers,
-            // 取り出す前の出来事は残し、続けてタイブレークの出来事を出す。
-            events: _,
-        } = self;
+        } = &mut **board;
         *players = [PlayerZones::default(), PlayerZones::default()];
         *setup_reports = [SetupReport::default(); 2];
         *turn = None;
@@ -444,8 +550,9 @@ impl GameState {
     }
 
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
-        let idx = u16::try_from(self.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
-        self.cards.push(card);
+        let idx =
+            u16::try_from(self.core.board.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
+        self.core.board.cards.push(card);
         Ok(CardIdx(idx))
     }
 
@@ -616,8 +723,11 @@ impl GameState {
                     self.clear_effects(pokemon.id(), pokemon.card());
                 }
                 if from.zone == Zone::Bench && to.zone == Zone::Active {
-                    self.history
-                        .record(self.turn, pokemon.id(), Happening::MovedFromBench);
+                    let turn = self.core.board.turn;
+                    self.core
+                        .board
+                        .history
+                        .record(turn, pokemon.id(), Happening::MovedFromBench);
                 }
                 let to_zones = self.zones_mut(to.player);
                 if is_field(to.zone) {
@@ -667,7 +777,7 @@ impl GameState {
             return false;
         }
         zones.insert_deck(card, DeckEnd::Bottom);
-        if let Some(instance) = self.cards.get_mut(card.as_usize()) {
+        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
             for viewer in PlayerId::ALL {
                 instance.set_known(viewer, false);
             }
@@ -974,7 +1084,7 @@ impl GameState {
         }
         // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
         self.clear_effects(id, pokemon);
-        self.history.forget(id);
+        self.core.board.history.forget(id);
         self.update_knowledge(card, from, to, Facing::Up, &blind);
         if let (Some(card), Some(base)) = (self.card_view(card), self.card_view(pokemon)) {
             self.emit(Event::Evolved {
@@ -989,7 +1099,7 @@ impl GameState {
 
     /// 今の番の数。準備の間は `None`。
     fn turn_number(&self) -> Option<NonZeroU32> {
-        self.turn.map(TurnInfo::number_nonzero)
+        self.core.board.turn.map(TurnInfo::number_nonzero)
     }
 
     /// `player` のバトルポケモンと、ベンチの `bench_card` が上にあるポケモンを入れ替える。
@@ -1029,8 +1139,11 @@ impl GameState {
             self.clear_effects(active, benched);
         }
         if let Some(promoted) = promoted {
-            self.history
-                .record(self.turn, promoted, Happening::MovedFromBench);
+            let turn = self.core.board.turn;
+            self.core
+                .board
+                .history
+                .record(turn, promoted, Happening::MovedFromBench);
         }
         if let (Some(active), Some(benched)) = (
             self.pokemon_ref(bench_card),
@@ -1132,7 +1245,8 @@ impl GameState {
         let removed = target.remove_damage_counters(counters);
         let id = target.id();
         if removed != DamageCounters::default() {
-            self.history.record(self.turn, id, Happening::Healed);
+            let turn = self.core.board.turn;
+            self.core.board.history.record(turn, id, Happening::Healed);
             if let Some(pokemon) = self.pokemon_ref(pokemon) {
                 self.emit(Event::Healed {
                     pokemon,
@@ -1305,7 +1419,7 @@ impl GameState {
         facing: Facing,
         blind: &[PlayerId],
     ) {
-        let Self { cards, players, .. } = self;
+        let Board { cards, players, .. } = &mut *self.core.board;
         let Some(moved) = cards.get(card.as_usize()) else {
             return;
         };
@@ -1375,12 +1489,8 @@ impl GameState {
     /// 山札の上から裏向きで動かしたカード（サイドなど）を、残りの知識との差から特定させないため。
     /// 持ち主が山札の中身を知っていることは、デッキリストから分かる（docs/design-decisions.md 7.1）。
     pub(crate) fn shuffle_deck(&mut self, player: PlayerId) {
-        let Self {
-            cards,
-            players,
-            rng,
-            ..
-        } = self;
+        let Core { board, rng, .. } = &mut *self.core;
+        let Board { cards, players, .. } = &mut **board;
         let zones = match player {
             PlayerId::P0 => &mut players[0],
             PlayerId::P1 => &mut players[1],
@@ -1404,6 +1514,8 @@ impl GameState {
     /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
     pub(crate) fn reveal(&mut self, card: CardIdx, viewer: PlayerId) -> Result<(), ZoneError> {
         let instance = self
+            .core
+            .board
             .cards
             .get_mut(card.as_usize())
             .ok_or(ZoneError::UnknownCard(card))?;
@@ -1435,6 +1547,8 @@ impl GameState {
     /// `card` がアリーナに無い：[`ZoneError::UnknownCard`]
     pub(crate) fn turn_face_up(&mut self, card: CardIdx) -> Result<(), ZoneError> {
         let instance = self
+            .core
+            .board
             .cards
             .get_mut(card.as_usize())
             .ok_or(ZoneError::UnknownCard(card))?;
@@ -1507,6 +1621,7 @@ impl GameState {
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - フレームが、盤面から導く値と食い違わない。
     /// - 判断待ちなら、今の盤面で選択肢がある。
+    /// - 覚えている派生値と判断が、今の盤面から作り直したものと同じ。
     ///
     /// # Errors
     ///
@@ -1523,17 +1638,17 @@ impl GameState {
                     | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
             )
         });
-        if self.cards.len() > MAX_CARDS {
+        if self.core.board.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
-                len: self.cards.len(),
+                len: self.core.board.cards.len(),
             });
         }
         // 残り HP は、継続効果を反映した最大 HP で求める。準備の間は裏向きで効果が働かないので見ない。
         // 効果とワザ、にげる途中では、きぜつの確認はまだ来ていない（上級ガイド p.5、12）。
-        let derived = (self.is_waiting() && !self.in_setup() && !resolving_effect)
-            .then(|| compute_derived(self, self.phase()));
+        let derived =
+            (self.is_waiting() && !self.in_setup() && !resolving_effect).then(|| self.derived());
         // カードごとに、置かれている場所の数を数える。
-        let mut counts = vec![0_u32; self.cards.len()];
+        let mut counts = vec![0_u32; self.core.board.cards.len()];
         for player in PlayerId::ALL {
             let zones = self.zones(player);
             let tops: Vec<CardIdx> = zones.field().map(FieldPokemon::card).collect();
@@ -1552,7 +1667,7 @@ impl GameState {
                         violations.push(InvariantViolation::WrongOwner { card, location });
                     }
                     // 裏向きで置くのは準備の間だけで、番の進行の間は場のカードがみな表向き。
-                    let face_up = self.turn.is_some() || !tops.contains(&card);
+                    let face_up = self.core.board.turn.is_some() || !tops.contains(&card);
                     let viewers = if is_field(zone) && face_up {
                         &PlayerId::ALL
                     } else {
@@ -1595,7 +1710,7 @@ impl GameState {
                         pokemon: pokemon.card(),
                     });
                 }
-                if pokemon.entered_turn() > self.turn.map(TurnInfo::number) {
+                if pokemon.entered_turn() > self.core.board.turn.map(TurnInfo::number) {
                     violations.push(InvariantViolation::EnteredLater {
                         pokemon: pokemon.card(),
                     });
@@ -1611,8 +1726,8 @@ impl GameState {
                     });
                 }
                 if pokemon.conditions().paralyzed_since().map(NonZeroU32::get)
-                    > self.turn.map(TurnInfo::number)
-                    || (self.turn.is_none() && !pokemon.conditions().is_empty())
+                    > self.core.board.turn.map(TurnInfo::number)
+                    || (self.core.board.turn.is_none() && !pokemon.conditions().is_empty())
                 {
                     violations.push(InvariantViolation::ConditionLater {
                         pokemon: pokemon.card(),
@@ -1685,7 +1800,7 @@ impl GameState {
         // 準備の間は、たねポケモンが無いと引き直しが終わらない。
         if self.in_setup() {
             for player in PlayerId::ALL {
-                let owns_basic = self.cards.iter().any(|instance| {
+                let owns_basic = self.core.board.cards.iter().any(|instance| {
                     instance.owner() == player && self.catalog.is_basic_pokemon(instance.id())
                 });
                 if !owns_basic {
@@ -1693,10 +1808,10 @@ impl GameState {
                 }
             }
         }
-        if self.in_setup() && self.turn.is_some() {
+        if self.in_setup() && self.core.board.turn.is_some() {
             violations.push(InvariantViolation::TurnDuringSetup);
         }
-        if self.in_turns() && self.turn.is_none() {
+        if self.in_turns() && self.core.board.turn.is_none() {
             violations.push(InvariantViolation::NoTurn);
         }
         if self.has_frame(|frame| match frame {
@@ -1716,6 +1831,13 @@ impl GameState {
         // 判断は盤面から作るので、盤面の条件が成り立つときだけ確かめる。
         if violations.is_empty() && !self.waiting_has_decision() {
             violations.push(InvariantViolation::NoDecision);
+        }
+        // 派生値が古ければ、判断も古い派生値から作り直してしまうので、先に確かめる。
+        if violations.is_empty() && !self.derived_is_current() {
+            violations.push(InvariantViolation::StaleDerived);
+        }
+        if violations.is_empty() && !self.offered_is_current() {
+            violations.push(InvariantViolation::StaleDecision);
         }
         if violations.is_empty() {
             Ok(())
@@ -1745,7 +1867,9 @@ impl GameState {
     }
 
     fn card_roster(&self) -> Vec<(CardId, PlayerId)> {
-        self.cards
+        self.core
+            .board
+            .cards
             .iter()
             .map(|instance| (instance.id(), instance.owner()))
             .collect()
@@ -1771,7 +1895,7 @@ impl GameState {
             panic!(
                 "カードの総数か、カードの ID・持ち主が変わった：{} 枚から {} 枚",
                 before.cards.len(),
-                self.cards.len()
+                self.core.board.cards.len()
             );
         }
         if before.valid
@@ -1797,7 +1921,7 @@ impl GameState {
             .flat_map(|player| self.zones(player).field().map(FieldPokemon::id))
             .collect();
         for &id in &ids {
-            if id >= self.next_pokemon_id {
+            if id >= self.core.next_pokemon_id {
                 violations.push(InvariantViolation::UnissuedPokemonId(id));
             }
         }
@@ -1809,8 +1933,8 @@ impl GameState {
                 violations.push(InvariantViolation::DuplicatedPokemonId(first));
             }
         }
-        let turn = self.turn.map(TurnInfo::number_nonzero);
-        for (pokemon, last_turn) in self.effects.holders() {
+        let turn = self.core.board.turn.map(TurnInfo::number_nonzero);
+        for (pokemon, last_turn) in self.core.board.effects.holders() {
             if ids.binary_search(&pokemon).is_err() {
                 violations.push(InvariantViolation::EffectNotInPlay(pokemon));
             }
@@ -1823,7 +1947,7 @@ impl GameState {
                 violations.push(InvariantViolation::ExpiredEffect(pokemon));
             }
         }
-        for (player, last_turn) in self.player_effects.holders() {
+        for (player, last_turn) in self.core.board.player_effects.holders() {
             let expired = match (turn, last_turn) {
                 (Some(turn), Some(last)) => last < turn,
                 (None, _) | (Some(_), None) => true,
@@ -2072,6 +2196,10 @@ pub enum InvariantViolation {
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
+    /// 覚えている派生値が、今の盤面から求め直した値と違う。
+    StaleDerived,
+    /// 覚えている判断が、今の盤面から作り直した判断と違う。
+    StaleDecision,
     /// 場のポケモンを出した番が、今の番より後（準備の間は、番が記録されている）。
     EnteredLater {
         /// 場のポケモンのいちばん上のカード。
@@ -2134,6 +2262,24 @@ mod tests {
 
     fn loc(player: PlayerId, zone: Zone) -> Location {
         Location::new(player, zone)
+    }
+
+    #[test]
+    fn remembered_derived_values_must_match_the_board() {
+        let mut state = sample_state();
+        let p0 = PlayerId::P0;
+        state.move_deck_top(p0, loc(p0, Zone::Active)).unwrap();
+        state.derived();
+        assert_eq!(state.check_invariants(), Ok(()));
+        let stale = OnceLock::from(Arc::new(Derived::default()));
+        state.core.board.remember(stale);
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::StaleDerived])
+        );
+        // 保存はしないので、復元すれば求め直す。
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(restore_json(&json).is_ok());
     }
 
     #[test]
@@ -2437,7 +2583,7 @@ mod tests {
         let mut state =
             GameState::with_decks(all_basic(), [deck(&[]), deck(&[])], [0; 32]).unwrap();
         let len = usize::from(u16::MAX) + 2;
-        state.cards = vec![CardInstance::new(CardId(1), p0); len];
+        state.core.board.cards = vec![CardInstance::new(CardId(1), p0); len];
         for raw in 0..=u16::MAX {
             assert!(state.zones_mut(p0).insert(Zone::Deck, CardIdx(raw)));
         }
@@ -2546,7 +2692,7 @@ mod tests {
         let mut state = sample_state();
         let before = state.baseline();
         let card = state.zones(PlayerId::P0).deck()[0];
-        state.cards[card.as_usize()] = CardInstance::new(CardId(1), PlayerId::P1);
+        state.core.board.cards[card.as_usize()] = CardInstance::new(CardId(1), PlayerId::P1);
         state.assert_invariants(&before);
     }
 
@@ -2805,12 +2951,12 @@ mod tests {
         let hand = state.zones(p0).hand()[0];
         let discard = state.zones(p1).discard()[0];
         let active = state.zones(p0).active().unwrap().card();
-        state.cards[hand.as_usize()].set_known(p0, false);
-        state.cards[discard.as_usize()].set_known(p0, false);
-        state.cards[active.as_usize()].set_known(p0, false);
+        state.core.board.cards[hand.as_usize()].set_known(p0, false);
+        state.core.board.cards[discard.as_usize()].set_known(p0, false);
+        state.core.board.cards[active.as_usize()].set_known(p0, false);
         // 場は裏向きのことがあるので、相手が知らなくてもよい。
         let bench = state.zones(p0).bench()[0].card();
-        state.cards[bench.as_usize()].set_known(p1, false);
+        state.core.board.cards[bench.as_usize()].set_known(p1, false);
         assert_eq!(
             state.check_invariants(),
             Err(vec![

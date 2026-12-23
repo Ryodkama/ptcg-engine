@@ -1,8 +1,10 @@
 //! 効果を解決するフレーム。効果の木を、これから行うことの列（[`Task`]）に分けて 1 つずつ行い、
 //! 選択が要るところで判断を待つ。
 //!
-//! 判断は保存せず、`step` と `apply` のたびに、待っている選択と盤面から作り直す
+//! 判断は保存せず、待っている選択と盤面から作る。状態が変われば作り直す
 //! （docs/design-decisions.md 2.4）。
+
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +14,7 @@ use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::{PokemonDerived, compute_derived};
+use crate::derived::PokemonDerived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -217,15 +219,19 @@ impl EffectFrame {
     }
 
     /// 選択を待つまで、または終わるまで行う。スタックには積まない。
+    ///
+    /// [`EffectFrame::decision`] が `None` を返したあとに呼ぶ。初めから待っていた選択は、自動で
+    /// 終わったとみなす。途中で来た選択は、選択肢があるかを確かめずに [`Advance::Waiting`] を返す。
+    /// 選択肢は、呼ぶ側が続けて `decision` を呼ぶときに 1 回だけ作る。
     pub(crate) fn advance(&mut self, state: &mut GameState) -> Result<Advance, InternalError> {
+        if let Some(Task::Ask(ask)) = self.tasks.pop_if(|task| matches!(task, Task::Ask(_))) {
+            self.finish(ask);
+        }
         while let Some(task) = self.tasks.pop() {
             match task {
-                Task::Ask(ask) => {
-                    if self.ask_decision(state, &ask).is_some() {
-                        self.tasks.push(Task::Ask(ask));
-                        return Ok(Advance::Waiting);
-                    }
-                    self.finish(ask);
+                Task::Ask(_) => {
+                    self.tasks.push(task);
+                    return Ok(Advance::Waiting);
                 }
                 Task::Run(effect) => self.execute(state, effect)?,
                 Task::Repeat { remaining, body } => {
@@ -715,7 +721,7 @@ impl EffectFrame {
                 condition,
                 counters,
             } => {
-                let derived = compute_derived(state, state.phase());
+                let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
                     let immune = derived
                         .pokemon(card)
@@ -806,7 +812,7 @@ impl EffectFrame {
         if receivers.is_empty() {
             return receivers;
         }
-        let derived = compute_derived(state, state.phase());
+        let derived = state.derived();
         receivers
             .into_iter()
             .filter(|&card| {
@@ -868,7 +874,7 @@ impl EffectFrame {
         };
         let base = self.scope(state).eval(&spec.base);
         let targets = self.target_cards(state, spec.target);
-        let derived = compute_derived(state, state.phase());
+        let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
         let results = targets
             .iter()

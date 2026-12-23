@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, EnergyType, PokemonTag, Stage};
-use crate::derived::compute_derived;
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -179,8 +178,7 @@ impl<'a> Scope<'a> {
             PokemonGroup::Field(player) => zones(player).field().collect(),
         };
         // 派生値は重いので、タイプで絞るときだけ求める。
-        let derived = matches!(filter, PokemonFilter::OfType(_))
-            .then(|| compute_derived(self.state, self.state.phase()));
+        let derived = matches!(filter, PokemonFilter::OfType(_)).then(|| self.state.derived());
         pokemon
             .into_iter()
             .filter(|pokemon| match filter {
@@ -343,7 +341,7 @@ impl<'a> Scope<'a> {
                 if targets.is_empty() {
                     return 0;
                 }
-                let derived = compute_derived(self.state, self.state.phase());
+                let derived = self.state.derived();
                 total(
                     targets
                         .iter()
@@ -353,7 +351,7 @@ impl<'a> Scope<'a> {
                 )
             }
             &Expr::RetreatCost(target) => {
-                let derived = compute_derived(self.state, self.state.phase());
+                let derived = self.state.derived();
                 total(
                     self.targets(target)
                         .iter()

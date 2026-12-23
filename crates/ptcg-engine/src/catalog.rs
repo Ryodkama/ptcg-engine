@@ -311,24 +311,19 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon)
     }
 
-    /// `id` のポケモンの進化段階。ポケモンでなければ `None`。
-    pub(crate) fn stage(&self, id: CardId) -> Option<Stage> {
+    /// `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。
+    pub(crate) fn pokemon_kind(&self, id: CardId) -> Option<(Stage, RetreatCost)> {
         match self.kind(id)? {
-            CardKind::Pokemon { stage, .. } => Some(stage),
+            CardKind::Pokemon { stage, retreat } => Some((stage, retreat)),
             CardKind::BasicEnergy { .. }
             | CardKind::SpecialEnergy { .. }
             | CardKind::Trainer(_) => None,
         }
     }
 
-    /// `id` のポケモンの、にげるためのエネルギーの数。ポケモンでなければ `None`。
-    pub(crate) fn retreat_cost(&self, id: CardId) -> Option<RetreatCost> {
-        match self.kind(id)? {
-            CardKind::Pokemon { retreat, .. } => Some(retreat),
-            CardKind::BasicEnergy { .. }
-            | CardKind::SpecialEnergy { .. }
-            | CardKind::Trainer(_) => None,
-        }
+    /// `id` のポケモンの進化段階。ポケモンでなければ `None`。
+    pub(crate) fn stage(&self, id: CardId) -> Option<Stage> {
+        self.pokemon_kind(id).map(|(stage, _)| stage)
     }
 
     /// `id` のポケモンの、ワザとダメージ計算に使う定義。
@@ -554,10 +549,11 @@ mod tests {
     #[test]
     fn retreat_cost_is_read_only_for_pokemon() {
         let catalog = Catalog::new(sample());
-        assert_eq!(catalog.retreat_cost(STAGE1), Some(RetreatCost(2)));
-        assert_eq!(catalog.retreat_cost(OTHER_BASIC), Some(RetreatCost(0)));
-        assert_eq!(catalog.retreat_cost(ENERGY), None);
-        assert_eq!(catalog.retreat_cost(CardId(999)), None);
+        let retreat_cost = |id| catalog.pokemon_kind(id).map(|(_, retreat)| retreat);
+        assert_eq!(retreat_cost(STAGE1), Some(RetreatCost(2)));
+        assert_eq!(retreat_cost(OTHER_BASIC), Some(RetreatCost(0)));
+        assert_eq!(retreat_cost(ENERGY), None);
+        assert_eq!(retreat_cost(CardId(999)), None);
         let basic_energy = |id| catalog.kind(id).is_some_and(CardKind::is_basic_energy);
         assert!(basic_energy(ENERGY));
         assert!(!basic_energy(BASIC));

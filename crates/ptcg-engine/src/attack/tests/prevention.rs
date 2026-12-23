@@ -257,7 +257,7 @@ fn protection_gained_later_keeps_effects_already_received() {
         defender,
         ContinuousEffect::NoAttackEffects(DamageCondition::Always),
     );
-    let derived = compute_derived(game.state(), Phase::Turn);
+    let derived = game.state().derived();
     let values = derived.pokemon(defender).unwrap();
     assert!(!values.may(PokemonAction::Retreat, true));
     assert!(values.blocks_attack_effects(YOU, OPPONENT));
