@@ -21,15 +21,10 @@ type Rest = fn(looked: Var, chosen: Var, vars: &mut Vars) -> Result<Vec<Effect>,
 
 /// 山札を見て選ぶ句（[`Piece::Look`]）に続く文と、残りの扱い。
 pub(crate) const RESTS: &[(&str, Rest)] = &[
-    // もどすカードが無ければ切らない（上級ガイド p.70〜71）。
+    // もどすカードが無くても切る（公式 Q&A のマサキの転送）。
     (
         "残りのカードは山札にもどして切る。",
-        |looked, chosen, _| {
-            Ok(vec![Effect::when(
-                Cond::Compare(Expr::Count(looked), Cmp::Gt, Expr::Count(chosen)),
-                Effect::ShuffleDeck { player: YOU },
-            )])
-        },
+        |_, _, _| Ok(vec![Effect::ShuffleDeck { player: YOU }]),
     ),
     (
         "残りのカードはすべてウラにして切り、山札の下にもどす。",
