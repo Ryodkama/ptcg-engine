@@ -192,9 +192,6 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
                 TurnFrame::RetreatSwitch,
             ];
             state.push_frame(Frame::Turn(TurnFrame::Main));
-            // エネルギーをトラッシュして最大 HP が下がることがある。入れ替えまで行ってから確かめる
-            // （ガイドに記述なし）。
-            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
             state.push_frames(frames.into_iter().map(Frame::Turn));
             return Ok(());
         }
@@ -326,7 +323,8 @@ pub(super) fn answer_new_active(
             Location::new(player, Zone::Active),
         )?,
     }
-    // 場の位置で働く継続効果が変わり、残り HP がなくなることがある。
+    // 場の位置や、にげるためにトラッシュしたエネルギーで働く継続効果が変わり、残り HP がなくなる
+    // ことがある。
     knockout::check(state)
 }
 
