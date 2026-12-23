@@ -29,7 +29,9 @@ use ptcg_engine::{CardId, RuleSet};
 use serde::Deserialize as _;
 use serde::de::value::{Error as ValueError, StrDeserializer};
 
-use crate::compare::{Divergence, compare, known_differences, nth_decision, prefix, split_games};
+use crate::compare::{
+    Divergence, compare, known_differences, nth_decision, prefix, split_games, stopped, stops,
+};
 use crate::deck::{DeckPool, Decks, read_deck};
 use crate::pool::CardPool;
 use crate::protocol::joined;
@@ -313,12 +315,16 @@ fn run(args: &GameArgs, driver: &Path, out: Option<&Path>) -> Result<ExitCode> {
             "読み替えた既知の違い：{kind}：{games} 対戦、{times} 回"
         )?;
     }
+    for (reason, (games, _)) in stops(&output) {
+        writeln!(stdout, "途中まで比べた対戦：{reason}：{games} 対戦")?;
+    }
     for (game, divergence) in &divergences {
         write!(stdout, "{}", describe(args, game, divergence))?;
     }
     if let Some(pool) = &pool {
         let matched: Vec<&GameRecord> = games(&recorded)
             .filter(|game| divergences.iter().all(|(g, _)| g.index != game.index))
+            .filter(|game| !actual.get(&game.index).is_some_and(|lines| stopped(lines)))
             .collect();
         let (text, unused) = pool.usage(&matched);
         if let Some(out) = out {

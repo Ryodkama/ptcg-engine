@@ -29,14 +29,31 @@ pub(crate) struct Divergence {
 /// ドライバーが既知の違いを読み替えたことを書く行の始まり。
 const KNOWN: &str = "known ";
 
+/// ドライバーが、結果の違う既知の違いのあとを C++ 版で進められず、そこで終えたことを書く行の始まり。
+const STOP: &str = "stop ";
+
 /// ドライバーが読み替えた既知の違いの、種類ごとの対戦の数と回数。
 pub(crate) fn known_differences(output: &str) -> BTreeMap<String, (usize, usize)> {
+    marked(output, KNOWN)
+}
+
+/// ドライバーが途中で終えた対戦の、理由ごとの対戦の数と回数。
+pub(crate) fn stops(output: &str) -> BTreeMap<String, (usize, usize)> {
+    marked(output, STOP)
+}
+
+/// ドライバーが途中で終えた対戦か。終えるまでの行だけを比べている。
+pub(crate) fn stopped(actual: &[String]) -> bool {
+    actual.last().is_some_and(|line| line.starts_with(STOP))
+}
+
+fn marked(output: &str, mark: &str) -> BTreeMap<String, (usize, usize)> {
     let mut found: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut in_this_game: BTreeSet<&str> = BTreeSet::new();
     for line in output.lines().map(str::trim_end) {
         if line.starts_with("game ") {
             in_this_game.clear();
-        } else if let Some(key) = line.strip_prefix(KNOWN) {
+        } else if let Some(key) = line.strip_prefix(mark) {
             let (games, times) = found.entry(key.to_owned()).or_default();
             *times += 1;
             if in_this_game.insert(key) {
@@ -69,9 +86,19 @@ pub(crate) fn split_games(output: &str) -> BTreeMap<u64, Vec<String>> {
 /// `game` の観測の行と `actual` を比べる。一致すれば `None`。
 pub(crate) fn compare(game: &GameRecord, actual: Option<&[String]>) -> Option<Divergence> {
     let actual = actual.unwrap_or_default();
-    let at = (0..game.expected.len().max(actual.len()))
-        .find(|&i| game.expected.get(i) != actual.get(i))?;
-    let expected = game.expected.get(at).cloned();
+    // 途中で終えた対戦は、終えるまでの行だけを比べる。
+    let (actual, all) = if stopped(actual) {
+        (
+            actual.get(..actual.len() - 1).unwrap_or_default(),
+            game.expected
+                .get(..actual.len() - 1)
+                .unwrap_or(&game.expected),
+        )
+    } else {
+        (actual, game.expected.as_slice())
+    };
+    let at = (0..all.len().max(actual.len())).find(|&i| all.get(i) != actual.get(i))?;
+    let expected = all.get(at).cloned();
     let actual = actual.get(at).cloned();
     let error = actual.as_deref().and_then(|l| l.strip_prefix("error "));
     let decision = error
@@ -227,6 +254,20 @@ mod tests {
         let divergence = compare(&game, Some(&long)).unwrap();
         assert_eq!(divergence.expected, None);
         assert_eq!(divergence.actual.as_deref(), Some("error x"));
+    }
+
+    /// 途中で終えた対戦は、終えるまでの行だけを比べ、理由ごとに数える。
+    #[test]
+    fn a_stopped_game_is_compared_up_to_the_stop() {
+        let game = game();
+        let output = "game 7\n1 first\n2 active 0 1\nstop x\n";
+        let actual = lines(output);
+        assert!(stopped(&actual));
+        assert_eq!(compare(&game, Some(&actual)), None);
+        assert_eq!(stops(output), [("x".to_owned(), (1, 1))].into());
+        let wrong = lines("game 7\n1 first\n2 active 0 5\nstop x\n");
+        assert_eq!(compare(&game, Some(&wrong)).unwrap().decision, Some(2));
+        assert!(!stopped(&lines("game 7\n1 first\n")));
     }
 
     #[test]
