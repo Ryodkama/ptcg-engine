@@ -1698,6 +1698,9 @@ fn choosing_up_to_from_visible_zones_must_come_first() {
             "{text}"
         );
     }
+    // どうぐの効果では、最初の選択でも 0 を選べてしまう
+    let tool = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。";
+    assert!(is_rule(&try_trainer(TrainerKind::Tool, tool).unwrap_err()));
     // 「その後、」の文は、前の文で 1 枚も動かさなければ行わないので、組み立てられる
     let then = "自分のトラッシュからポケモンを5枚まで選び、相手に見せて、山札にもどして切る。その後、山札を3枚引く。";
     assert!(try_trainer(TrainerKind::Supporter, then).is_ok());

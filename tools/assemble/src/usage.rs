@@ -460,6 +460,10 @@ impl Assembler {
                 if let Some((occasion, tail)) = occasion(&TOOL_OCCASIONS, first) {
                     let on_holder = [&self.usage.on_holder];
                     let (steps, trigger) = self.trigger(occasion, tail, rest, &on_holder, card)?;
+                    // どうぐの効果では、エンジンは最初の選択でも 0 を選ばせる（#164）
+                    if !visible_choices(std::slice::from_ref(&trigger.effect)).is_empty() {
+                        return Err(rule(first, "「●●まで」で 1 つ以上を選ばせられない（#164）"));
+                    }
                     return Ok(UsageAssembly {
                         steps,
                         definition: TrainerText::Triggers(vec![trigger]),
@@ -813,7 +817,19 @@ fn for_both_players(passive: &Passive) -> bool {
 /// 見える領域から「●●まで」選ぶか、ポケモンを「●●匹まで」選ぶ命令が、最初の命令のほかにあるか。
 /// 今のエンジンは、最初の選択でだけ 1 つ以上を選ばせる（#164）。`effects` は文ごとの効果で、
 /// 最初の文で選べても、ほかの文が続くなら 0 を選べてしまうので扱わない。
+///
+/// 山札と見たカードから選ぶときは、エンジンが順番によらず決めるので見ない。種類を決めた「●●まで」と
+/// 「好きなだけ」は 0 枚でもよく、好きなカードの「●●まで」は 1 枚以上（公式 Q&A のカシオペア）。
 pub(crate) fn may_wrongly_choose_none(effects: &[Effect]) -> bool {
+    match visible_choices(effects).as_slice() {
+        [] => false,
+        [at_start] => !at_start || effects.len() > 1,
+        _ => true,
+    }
+}
+
+/// 0 を選べる、見える領域からの選択とポケモンの選択。値は、最初の命令だったか。
+fn visible_choices(effects: &[Effect]) -> Vec<bool> {
     let mut choices = Choices {
         started: false,
         found: Vec::new(),
@@ -821,11 +837,7 @@ pub(crate) fn may_wrongly_choose_none(effects: &[Effect]) -> bool {
     for effect in effects {
         choices.visit(effect);
     }
-    match choices.found.as_slice() {
-        [] => false,
-        [at_start] => !at_start || effects.len() > 1,
-        _ => true,
-    }
+    choices.found
 }
 
 /// 効果の木を行う順にたどり、見える領域から 0 を選べる選択を集める。
