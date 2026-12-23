@@ -218,6 +218,7 @@ pub(crate) fn declare(state: &mut GameState, attack: AttackIndex) -> Result<(), 
             used: false,
             next_part: 0,
             resolver,
+            fail_coins: 0,
         },
     }));
     Ok(())
@@ -245,6 +246,9 @@ struct AttackCtx {
     next_part: usize,
     /// 段階 3〜5 の効果とダメージを解決するフレーム。変数と、ダメージを受けたポケモンを持つ。
     resolver: EffectFrame,
+    /// 段階 2a で、オモテが出たコインの数。次のコインから続けるのに使う。
+    #[serde(default)]
+    fail_coins: usize,
 }
 
 /// ワザの手順の段階（docs/design-effects.md 2.1）。段階 1 の宣言は、選べる行動
@@ -300,24 +304,28 @@ impl AttackFrame {
         loop {
             match self.stage {
                 AttackStage::FailCoin => {
-                    self.stage = if self.fails_by_coin(state) {
-                        AttackStage::KnockOut
-                    } else {
-                        AttackStage::Confusion
+                    self.stage = match self.fails_by_coin(state) {
+                        Some(true) => AttackStage::KnockOut,
+                        Some(false) => AttackStage::Confusion,
+                        None => return Ok(self.wait_for_coin(state)),
                     };
                 }
-                AttackStage::Confusion => {
-                    if self.fails_by_confusion(state)? {
-                        self.stage = AttackStage::KnockOut;
-                    } else {
+                AttackStage::Confusion => match self.fails_by_confusion(state)? {
+                    Some(true) => self.stage = AttackStage::KnockOut,
+                    Some(false) => {
                         self.ctx.used = true;
                         self.enter_next_part(state)?;
                     }
-                }
+                    None => return Ok(self.wait_for_coin(state)),
+                },
                 AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => {
-                    if self.ctx.resolver.advance(state)? == Advance::Waiting {
-                        state.push_frame(Frame::Attack(self));
-                        return Ok(Progress::Running);
+                    match self.ctx.resolver.advance(state)? {
+                        Advance::Waiting => {
+                            state.push_frame(Frame::Attack(self));
+                            return Ok(Progress::Running);
+                        }
+                        Advance::Flipping => return Ok(self.wait_for_coin(state)),
+                        Advance::Done => {}
                     }
                     // 失敗しても、それまでに与えたダメージの「受けたとき」は段階 6 で照合する。
                     if self.ctx.resolver.attack_failed() {
@@ -384,39 +392,49 @@ impl AttackFrame {
         }
     }
 
+    /// 今の段階のまま、コインの結果を待つ。
+    fn wait_for_coin(self, state: &mut GameState) -> Progress {
+        state.push_frame(Frame::Attack(self));
+        Progress::Flipping
+    }
+
     /// 段階 2a。受けている「ウラならワザは失敗」の効果ごとにコインを投げ、ウラが出たら失敗にする。
-    fn fails_by_coin(&self, state: &mut GameState) -> bool {
+    /// コインの結果を待つなら `None`。
+    fn fails_by_coin(&mut self, state: &mut GameState) -> Option<bool> {
         let Some(card) = field_pokemon(state, self.attacker).map(FieldPokemon::card) else {
-            return false;
+            return Some(false);
         };
         let sources = state
             .derived()
             .pokemon(card)
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();
-        for source in sources {
-            let face = state.rng_mut().flip_coin();
+        for source in sources.into_iter().skip(self.ctx.fail_coins) {
+            let face = state.flip_coin()?;
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
             }
             if face == CoinFace::Tails {
-                return true;
+                return Some(true);
             }
+            self.ctx.fail_coins = self.ctx.fail_coins.saturating_add(1);
         }
-        false
+        Some(false)
     }
 
     /// 段階 2b。こんらんならコインを投げ、ウラならワザを使おうとしたポケモンにダメカンを 3 個のせ、
-    /// 失敗にする。ワザを使ったことにはならない（上級ガイド p.5）。
-    fn fails_by_confusion(&self, state: &mut GameState) -> Result<bool, InternalError> {
+    /// 失敗にする。ワザを使ったことにはならない（上級ガイド p.5）。コインの結果を待つなら `None`。
+    fn fails_by_confusion(&self, state: &mut GameState) -> Result<Option<bool>, InternalError> {
         const CONFUSION_COUNTERS: DamageCounters = DamageCounters(3);
         let Some(card) = field_pokemon(state, self.attacker)
             .filter(|pokemon| pokemon.conditions().has(SpecialCondition::Confused))
             .map(FieldPokemon::card)
         else {
-            return Ok(false);
+            return Ok(Some(false));
         };
-        let face = state.rng_mut().flip_coin();
+        let Some(face) = state.flip_coin() else {
+            return Ok(None);
+        };
         if let Some(pokemon) = state.pokemon_ref(card) {
             state.emit(Event::ConditionCoinFlipped {
                 pokemon,
@@ -425,10 +443,10 @@ impl AttackFrame {
             });
         }
         if face == CoinFace::Heads {
-            return Ok(false);
+            return Ok(Some(false));
         }
         state.put_damage_counters(card, CONFUSION_COUNTERS)?;
-        Ok(true)
+        Ok(Some(true))
     }
 
     /// 次の部分の段階に進む。行うことの無い部分は飛ばし、部分が残っていなければ段階 6 に進む。

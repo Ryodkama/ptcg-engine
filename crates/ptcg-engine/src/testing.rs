@@ -14,6 +14,8 @@ mod cards;
 #[cfg(test)]
 mod random_battle;
 mod scenario;
+#[cfg(test)]
+mod search;
 
 pub use cards::{TestCatalog, TestPokemon};
 pub use scenario::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};

@@ -58,6 +58,8 @@ pub(crate) struct EffectFrame {
 pub(crate) enum Advance {
     /// 選択を待っている。
     Waiting,
+    /// コインの結果が外から与えられるのを待っている。
+    Flipping,
     /// 解決し終えた。
     Done,
 }
@@ -75,6 +77,20 @@ enum Task {
     Ask(Ask),
     /// カード固有の処理を `stage` から続ける。
     Custom { id: CustomId, stage: CustomStage },
+    /// コインを、あと `left` 回か、`None` ならウラが出るまで投げ、結果を `store` に入れる。
+    Flip {
+        left: Option<u32>,
+        heads: u32,
+        tails: u32,
+        store: Var,
+    },
+    /// `waiting` のポケモン 1 匹ずつにコインを投げ、オモテのポケモンを `store` に入れる。
+    FlipForEach {
+        /// まだ投げていないポケモン。末尾から投げる。
+        waiting: Vec<PokemonId>,
+        landed: Vec<PokemonId>,
+        store: Var,
+    },
 }
 
 /// 待っている選択。
@@ -204,7 +220,12 @@ impl EffectFrame {
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match self.tasks.last()? {
             Task::Ask(ask) => self.ask_decision(state, ask),
-            Task::Run(_) | Task::Repeat { .. } | Task::AndThen { .. } | Task::Custom { .. } => None,
+            Task::Run(_)
+            | Task::Repeat { .. }
+            | Task::AndThen { .. }
+            | Task::Custom { .. }
+            | Task::Flip { .. }
+            | Task::FlipForEach { .. } => None,
         }
     }
 
@@ -212,6 +233,10 @@ impl EffectFrame {
     pub(crate) fn run(mut self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self.advance(state)? {
             Advance::Waiting => state.push_frame(Frame::Effect(self)),
+            Advance::Flipping => {
+                state.push_frame(Frame::Effect(self));
+                return Ok(Progress::Flipping);
+            }
             // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
             Advance::Done => trigger::queue(state, TriggerTiming::OnAttachEnergy),
         }
@@ -249,6 +274,25 @@ impl EffectFrame {
                     }
                 }
                 Task::Custom { id, stage } => self.custom(state, id, stage)?,
+                Task::Flip {
+                    left,
+                    heads,
+                    tails,
+                    store,
+                } => {
+                    if !self.flip_coins(state, left, [heads, tails], store) {
+                        return Ok(Advance::Flipping);
+                    }
+                }
+                Task::FlipForEach {
+                    waiting,
+                    landed,
+                    store,
+                } => {
+                    if !self.flip_for_each(state, waiting, landed, store) {
+                        return Ok(Advance::Flipping);
+                    }
+                }
             }
         }
         Ok(Advance::Done)
@@ -446,9 +490,24 @@ impl EffectFrame {
                     });
                 }
             }
-            Effect::FlipCoins { flips, store } => self.flip_coins(state, &flips, store),
+            Effect::FlipCoins { flips, store } => {
+                let left = match flips {
+                    Flips::Times(times) => Some(self.scope(state).eval(&times)),
+                    Flips::UntilTails => None,
+                };
+                self.tasks.push(Task::Flip {
+                    left,
+                    heads: 0,
+                    tails: 0,
+                    store,
+                });
+            }
             Effect::FlipCoinForEach { pokemon, heads } => {
-                self.flip_coin_for_each(state, pokemon, heads);
+                self.tasks.push(Task::FlipForEach {
+                    waiting: self.vars.pokemon(pokemon).iter().rev().copied().collect(),
+                    landed: Vec::new(),
+                    store: heads,
+                });
             }
             Effect::LookAtDeckTop {
                 player,
@@ -921,35 +980,74 @@ impl EffectFrame {
             .collect()
     }
 
-    /// 効果のコインを 1 回投げ、結果を出来事に出す。
-    fn flip_coin(&self, state: &mut GameState) -> CoinFace {
-        let face = state.rng_mut().flip_coin();
+    /// 効果のコインを 1 回投げ、結果を出来事に出す。結果を待つなら `None`。
+    fn flip_coin(&self, state: &mut GameState) -> Option<CoinFace> {
+        let face = state.flip_coin()?;
         if let Some(source) = state.card_view(self.origin.card()) {
             state.emit(Event::EffectCoinFlipped { source, face });
         }
-        face
+        Some(face)
     }
 
-    fn flip_coins(&mut self, state: &mut GameState, flips: &Flips, store: Var) {
-        let (mut heads, mut tails) = (0_u32, 0_u32);
-        let mut flip = |state: &mut GameState| {
-            let face = self.flip_coin(state);
+    /// [`Task::Flip`] を行う。結果を待つなら、続きを積んで `false` を返す。
+    fn flip_coins(
+        &mut self,
+        state: &mut GameState,
+        mut left: Option<u32>,
+        [mut heads, mut tails]: [u32; 2],
+        store: Var,
+    ) -> bool {
+        while left != Some(0) {
+            let Some(face) = self.flip_coin(state) else {
+                self.tasks.push(Task::Flip {
+                    left,
+                    heads,
+                    tails,
+                    store,
+                });
+                return false;
+            };
             match face {
                 CoinFace::Heads => heads = heads.saturating_add(1),
                 CoinFace::Tails => tails = tails.saturating_add(1),
             }
-            face
-        };
-        match flips {
-            Flips::Times(times) => {
-                let times = self.scope(state).eval(times);
-                for _ in 0..times {
-                    flip(state);
-                }
-            }
-            Flips::UntilTails => while flip(state) == CoinFace::Heads {},
+            left = match left {
+                Some(left) => Some(left.saturating_sub(1)),
+                None => (face == CoinFace::Tails).then_some(0),
+            };
         }
         self.vars.set(store, Value::Coins { heads, tails });
+        true
+    }
+
+    /// [`Task::FlipForEach`] を行う。結果を待つなら、続きを積んで `false` を返す。
+    fn flip_for_each(
+        &mut self,
+        state: &mut GameState,
+        mut waiting: Vec<PokemonId>,
+        mut landed: Vec<PokemonId>,
+        store: Var,
+    ) -> bool {
+        while let Some(id) = waiting.pop() {
+            if field_pokemon(state, id).is_none() {
+                continue;
+            }
+            match self.flip_coin(state) {
+                Some(CoinFace::Heads) => landed.push(id),
+                Some(CoinFace::Tails) => {}
+                None => {
+                    waiting.push(id);
+                    self.tasks.push(Task::FlipForEach {
+                        waiting,
+                        landed,
+                        store,
+                    });
+                    return false;
+                }
+            }
+        }
+        self.vars.set(store, Value::Pokemon(landed));
+        true
     }
 
     /// `cards` のカードを `to` へ動かす。`reveal` なら全員に見せて動かす。
@@ -1011,16 +1109,6 @@ impl EffectFrame {
                 self.vars.set(store, Value::Pokemon(pokemon));
             }
         }
-    }
-
-    fn flip_coin_for_each(&mut self, state: &mut GameState, pokemon: Var, heads: Var) {
-        let mut landed = Vec::new();
-        for id in self.vars.pokemon(pokemon).to_vec() {
-            if field_pokemon(state, id).is_some() && self.flip_coin(state) == CoinFace::Heads {
-                landed.push(id);
-            }
-        }
-        self.vars.set(heads, Value::Pokemon(landed));
     }
 
     /// `player` の山札の `end` から `count` 枚を見て、`end` に近い順に `store` に入れる。
@@ -1135,7 +1223,10 @@ impl EffectFrame {
                 Task::Repeat { body, .. } => rest.push(body.clone()),
                 // 前の文を何も行わないので、後の文も行わない。
                 Task::AndThen { .. } => {}
-                Task::Ask(_) | Task::Custom { .. } => return false,
+                Task::Ask(_)
+                | Task::Custom { .. }
+                | Task::Flip { .. }
+                | Task::FlipForEach { .. } => return false,
             }
         }
         !may_change(

@@ -11,14 +11,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackFrame;
 use crate::checkup::CheckupFrame;
-use crate::config::GameConfig;
+use crate::config::{ChanceMode, GameConfig};
 use crate::decision::{
-    AbortReason, Choice, ChoiceError, InternalError, Outcome, PendingDecision, StepResult,
+    AbortReason, ChanceNode, ChanceOutcome, Choice, ChoiceError, InternalError, Outcome,
+    PendingDecision, StepResult,
 };
 use crate::effect::EffectFrame;
 use crate::event::Event;
 use crate::knockout::KnockOutFrame;
 use crate::play::PlayFrame;
+use crate::rng::CoinFace;
 use crate::setup::SetupFrame;
 use crate::state::GameState;
 use crate::trigger::TriggerFrame;
@@ -115,6 +117,9 @@ pub(crate) enum Progress {
     Waiting(Frame),
     /// 対戦が終わった。
     Finished(Outcome),
+    /// コインの結果が外から与えられるのを待っている。投げる所で止めたフレームは、スタックのいちばん上に
+    /// ある。
+    Flipping,
 }
 
 /// 処理のスタックと、対戦の進み具合。
@@ -128,6 +133,9 @@ pub(crate) struct Stack {
     answered: u32,
     /// 始めたタイブレークの数。最初からやり直しても残す。
     tiebreaks: u16,
+    /// 外から与えられて、まだ使っていないコインの結果。
+    #[serde(default)]
+    coin: Option<CoinFace>,
 }
 
 impl Default for Stack {
@@ -138,6 +146,7 @@ impl Default for Stack {
             config: GameConfig::default(),
             answered: 0,
             tiebreaks: 0,
+            coin: None,
         }
     }
 }
@@ -158,9 +167,9 @@ impl Stack {
 }
 
 impl GameState {
-    /// 判断待ちか、対戦の終わりまで進める。
+    /// 判断待ちか、対戦の終わりまで進める。[`ChanceMode::External`] では、コインを投げる所でも止まる。
     ///
-    /// 判断待ちのときに呼んでも、状態を変えずに同じ判断を返す。
+    /// 判断待ちとコインの結果待ちのときに呼んでも、状態を変えずに同じものを返す。
     ///
     /// 答えた判断の数が設定の上限に達していれば、次の判断を返す代わりに
     /// [`AbortReason::DecisionLimit`] で対戦を打ち切る。判断を挟まずに処理が続き、決まった回数を
@@ -194,6 +203,11 @@ impl GameState {
                 }
                 Progress::Finished(outcome) => return StepResult::Finished(*outcome),
                 Progress::Running => {}
+                Progress::Flipping => match self.config().chance {
+                    ChanceMode::External => return StepResult::Chance(ChanceNode::coin()),
+                    // 待っている間に設定が変わったので、中の乱数で投げて続ける。
+                    ChanceMode::Internal => self.stack_mut().progress = Progress::Running,
+                },
             }
             let Some(frame) = self.stack_mut().frames.pop() else {
                 self.set_progress(Progress::Finished(Outcome::Aborted(AbortReason::NoFrame)));
@@ -303,7 +317,7 @@ impl GameState {
         let frame = match mem::replace(&mut self.stack_mut().progress, Progress::Running) {
             Progress::Waiting(frame) => frame,
             // 上で判断待ちと確かめたので来ない。
-            other @ (Progress::Running | Progress::Finished(_)) => {
+            other @ (Progress::Running | Progress::Finished(_) | Progress::Flipping) => {
                 self.stack_mut().progress = other;
                 return Err(ChoiceError::NotWaiting);
             }
@@ -314,6 +328,38 @@ impl GameState {
             self.set_progress(abort_internal(error));
         }
         Ok(())
+    }
+
+    /// `step` が返した [`StepResult::Chance`] に、コインの結果を与える。続きは次の `step` で進める。
+    /// 答えた判断の数には数えない。
+    ///
+    /// # Errors
+    ///
+    /// コインの結果を待っていない：[`ChoiceError::NotWaiting`]。状態は変えない。
+    pub fn apply_chance(&mut self, outcome: ChanceOutcome) -> Result<(), ChoiceError> {
+        if self.stack().progress != Progress::Flipping {
+            return Err(ChoiceError::NotWaiting);
+        }
+        let stack = self.stack_mut();
+        stack.coin = Some(match outcome {
+            ChanceOutcome::Heads => CoinFace::Heads,
+            ChanceOutcome::Tails => CoinFace::Tails,
+        });
+        stack.progress = Progress::Running;
+        Ok(())
+    }
+
+    /// コインを 1 回投げる。コインはすべてここで投げる。`None` は、結果が外から与えられるのを待つこと。
+    /// 呼んだフレームは、投げる所から続けられる形で自分をスタックにもどし、[`Progress::Flipping`] を返す。
+    pub(crate) fn flip_coin(&mut self) -> Option<CoinFace> {
+        if let Some(face) = self.stack().coin {
+            self.stack_mut().coin = None;
+            return Some(face);
+        }
+        match self.config().chance {
+            ChanceMode::Internal => Some(self.rng_mut().flip_coin()),
+            ChanceMode::External => None,
+        }
     }
 
     /// 今の判断待ち。`step` が判断を返したあとだけ `Some` になる。状態は変えない。
@@ -329,7 +375,7 @@ impl GameState {
     fn waiting_decision(&self) -> Option<PendingDecision> {
         match &self.stack().progress {
             Progress::Waiting(frame) => self.offered().cloned().or_else(|| frame.decision(self)),
-            Progress::Running | Progress::Finished(_) => None,
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
         }
     }
 
@@ -361,7 +407,7 @@ impl GameState {
     pub(crate) fn has_frame(&self, matches: impl Fn(&Frame) -> bool) -> bool {
         let waiting = match &self.stack().progress {
             Progress::Waiting(frame) => matches(frame),
-            Progress::Running | Progress::Finished(_) => false,
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => false,
         };
         waiting || self.stack().frames.iter().any(matches)
     }
@@ -370,7 +416,7 @@ impl GameState {
     pub(crate) fn waiting_has_decision(&self) -> bool {
         match &self.stack().progress {
             Progress::Waiting(frame) => frame.decision(self).is_some(),
-            Progress::Running | Progress::Finished(_) => true,
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => true,
         }
     }
 
@@ -381,7 +427,7 @@ impl GameState {
         };
         match &self.stack().progress {
             Progress::Waiting(frame) => frame.decision(self).as_ref() == Some(offered),
-            Progress::Running | Progress::Finished(_) => false,
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => false,
         }
     }
 
@@ -418,7 +464,7 @@ impl GameState {
         let stack = self.stack_mut();
         match mem::replace(&mut stack.progress, Progress::Running) {
             Progress::Waiting(waiting) => stack.frames.push(waiting),
-            Progress::Running => {}
+            Progress::Running | Progress::Flipping => {}
             finished @ Progress::Finished(_) => {
                 stack.progress = finished;
                 return;

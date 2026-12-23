@@ -43,7 +43,7 @@ pub use catalog::{
     UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
-pub use config::{GameConfig, RuleSet};
+pub use config::{ChanceMode, GameConfig, RuleSet};
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,

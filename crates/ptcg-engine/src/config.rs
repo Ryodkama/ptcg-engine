@@ -16,6 +16,23 @@ pub struct GameConfig {
     /// 従うルール（docs/design.md 7 章）。省略した設定も読めるよう、読み込みでも既定を使う。
     #[serde(default)]
     pub rules: RuleSet,
+    /// コインの結果を決めるところ（docs/design-decisions.md 6 章）。省略した設定も読めるよう、読み込みでも
+    /// 既定を使う。
+    #[serde(default)]
+    pub chance: ChanceMode,
+}
+
+/// コインの結果を、エンジンの中と外のどちらで決めるか。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChanceMode {
+    /// 状態の中の乱数で決める。`step` は [`StepResult::Chance`](crate::StepResult::Chance) を返さない。
+    #[default]
+    Internal,
+    /// コインを投げる所で `step` が [`StepResult::Chance`](crate::StepResult::Chance) を返し、呼ぶ側が
+    /// [`GameState::apply_chance`](crate::GameState::apply_chance) で結果を与える。探索で両方の結果を
+    /// 調べるのに使う。山札を切ることと無作為に選ぶことは、このモードでも状態の中の乱数で決める。
+    External,
 }
 
 /// 従うルール。C++ 版と違う点を、どちらに合わせるか（docs/design.md 7 章）。
@@ -49,5 +66,8 @@ mod tests {
         assert_eq!(config.rules, RuleSet::Official);
         let config: GameConfig = serde_json::from_str(r#"{"rules":"cabt_compatible"}"#).unwrap();
         assert_eq!(config.rules, RuleSet::CabtCompatible);
+        assert_eq!(config.chance, ChanceMode::Internal);
+        let config: GameConfig = serde_json::from_str(r#"{"chance":"external"}"#).unwrap();
+        assert_eq!(config.chance, ChanceMode::External);
     }
 }

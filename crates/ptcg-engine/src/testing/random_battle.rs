@@ -416,7 +416,7 @@ fn discard_from_opponent() -> Effect {
     ])
 }
 
-fn catalog() -> Arc<dyn CardCatalog> {
+pub(super) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
     for (id, pokemon) in pokemon() {
         catalog = catalog.add_pokemon(id, pokemon);
@@ -539,7 +539,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
 
 /// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを 4 つのタイプの
 /// 基本エネルギーにする。
-fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
+pub(super) fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
     let below = |rng: &mut ChaCha8Rng, n: usize| {
         usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
     };

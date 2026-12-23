@@ -455,6 +455,14 @@ impl TryFrom<UncheckedChanceNode> for ChanceNode {
 }
 
 impl ChanceNode {
+    /// コインを 1 回投げる分岐。
+    pub(crate) fn coin() -> Self {
+        Self {
+            kind: ChanceKind::Coin,
+            outcomes: vec![ChanceOutcome::Heads, ChanceOutcome::Tails],
+        }
+    }
+
     /// 何の偶然か。
     #[must_use]
     pub fn kind(&self) -> ChanceKind {
@@ -465,6 +473,14 @@ impl ChanceNode {
     #[must_use]
     pub fn outcomes(&self) -> &[ChanceOutcome] {
         &self.outcomes
+    }
+
+    /// `outcome` が起きる確率。探索の重みに使う値で、エンジンの計算には使わない。
+    #[must_use]
+    pub fn probability(&self, outcome: ChanceOutcome) -> f64 {
+        match (self.kind, outcome) {
+            (ChanceKind::Coin, ChanceOutcome::Heads | ChanceOutcome::Tails) => 0.5,
+        }
     }
 }
 
