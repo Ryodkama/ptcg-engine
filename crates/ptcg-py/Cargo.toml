@@ -10,9 +10,15 @@ workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Python の拡張モジュール。既定では外し、`cargo test` が Python を要らないようにする。
+python = ["dep:pyo3", "dep:pythonize"]
+
 [dependencies]
 ptcg-cards = { path = "../ptcg-cards" }
 ptcg-engine = { path = "../ptcg-engine" }
+pyo3 = { version = "0.30.1", features = ["abi3-py311"], optional = true }
+pythonize = { version = "0.30.0", optional = true }
 rand_chacha = "0.10.0"
 rayon = "1.12.0"
 serde = { version = "1.0.230", features = ["derive"] }

@@ -46,8 +46,11 @@ run = [
 [tasks.check]
 description = "静的解析、fmt・clippy・テスト"
 depends = ["lint"]
+# ptcg-py の Python の口を、Python を探さずに調べるため。
+env = { PYO3_NO_PYTHON = "1", PYO3_BUILD_EXTENSION_MODULE = "1" }
 run = [
   "cargo fmt --check",
   "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo clippy -p ptcg-py --all-targets --features python --locked -- -D warnings",
   "cargo test --locked",
 ]

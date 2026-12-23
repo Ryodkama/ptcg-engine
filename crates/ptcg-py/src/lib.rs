@@ -1,6 +1,7 @@
 //! Python から対戦を動かす拡張モジュール（docs/design-runtime.md 3.1）。
 //!
-//! 対戦の進め方は Python に依存しない部分に置き、`cargo test` に Python が要らないようにする。
+//! 対戦の進め方は Python に依存しない部分に置き、`python` の feature を付けたときだけ PyO3 の口を
+//! 作る。こうすると、`cargo test` に Python が要らない。
 
 mod deck;
 mod error;
@@ -8,6 +9,9 @@ mod game;
 mod seed;
 mod vec_env;
 mod view;
+
+#[cfg(feature = "python")]
+mod python;
 
 #[cfg(test)]
 mod testing;

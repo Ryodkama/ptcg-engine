@@ -1,0 +1,250 @@
+//! 1 つの対戦と、その結果。
+
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+use super::cards::Cards;
+use super::convert::{card_ids, player_from, seed_from, settings_from, to_json, to_python};
+use super::errors::game_error;
+use crate::game::{self, End};
+use crate::seed;
+use crate::view::player_number;
+
+/// 対戦の結果。
+#[pyclass(module = "ptcg_py", frozen, get_all, eq)]
+#[derive(Clone, PartialEq)]
+pub(super) struct Outcome {
+    /// `"win"`、`"draw"`、`"aborted"`（上限で打ち切った）、`"error"`（engine の不具合）。
+    kind: &'static str,
+    /// 勝ったプレイヤー。勝ちでなければ `None`。
+    winner: Option<u8>,
+    /// 打ち切りか不具合の理由。
+    reason: Option<String>,
+    /// プレイヤー 0 と 1 の報酬。勝ちは 1、負けは -1、ほかは 0。
+    rewards: (f32, f32),
+}
+
+#[pymethods]
+impl Outcome {
+    pub(super) fn __repr__(&self) -> String {
+        match (self.winner, &self.reason) {
+            (Some(winner), _) => format!("Outcome(win, winner={winner})"),
+            (None, Some(reason)) => format!("Outcome({}, {reason})", self.kind),
+            (None, None) => format!("Outcome({})", self.kind),
+        }
+    }
+}
+
+impl From<&End> for Outcome {
+    fn from(end: &End) -> Self {
+        let [p0, p1] = end.rewards();
+        let (kind, winner, reason) = match end {
+            End::Win(player) => ("win", Some(player_number(*player)), None),
+            End::Draw => ("draw", None, None),
+            End::Aborted(reason) => ("aborted", None, Some(reason.clone())),
+            End::Error(reason) => ("error", None, Some(reason.clone())),
+        };
+        Self {
+            kind,
+            winner,
+            reason,
+            rewards: (p0, p1),
+        }
+    }
+}
+
+/// 1 つの対戦。
+#[pyclass(module = "ptcg_py")]
+pub(super) struct Game(pub(super) game::Game);
+
+#[pymethods]
+impl Game {
+    /// 対戦を始める。`decks` はプレイヤー 0 と 1 のカード ID の一覧。
+    #[new]
+    #[pyo3(signature = (cards, decks, seed, *, max_decisions = Some(10_000), tiebreak = false, rules = "official"))]
+    fn new(
+        py: Python<'_>,
+        cards: &Cards,
+        decks: [Vec<u32>; 2],
+        seed: &Bound<'_, PyAny>,
+        max_decisions: Option<u32>,
+        tiebreak: bool,
+        rules: &str,
+    ) -> PyResult<Self> {
+        let settings = settings_from(py, max_decisions, tiebreak, rules)?;
+        let decks = decks.map(card_ids);
+        game::Game::new(&cards.0, decks, seed_from(seed)?, settings)
+            .map(Self)
+            .map_err(|error| game_error(py, error))
+    }
+
+    /// 同じ設定で始め直す。`decks` を省くと、同じデッキを使う。
+    #[pyo3(signature = (seed, decks = None))]
+    fn reset(
+        &mut self,
+        py: Python<'_>,
+        seed: &Bound<'_, PyAny>,
+        decks: Option<[Vec<u32>; 2]>,
+    ) -> PyResult<()> {
+        let decks = decks.map(|decks| decks.map(card_ids));
+        let game = self.0.restart(decks, seed_from(seed)?);
+        self.0 = game.map_err(|error| game_error(py, error))?;
+        Ok(())
+    }
+
+    /// 選べる行動の番号で答え、次の判断まで進める。対戦が終わったら `True`。
+    fn step(&mut self, py: Python<'_>, action: i64) -> PyResult<bool> {
+        let game = &mut self.0;
+        py.detach(|| game.step(action))
+            .map_err(|error| game_error(py, error))?;
+        Ok(self.done())
+    }
+
+    /// 対戦が終わったか。
+    #[getter]
+    fn done(&self) -> bool {
+        self.0.player().is_none()
+    }
+
+    /// 今答えるプレイヤー（0 か 1）。終わっていれば `None`。
+    #[getter]
+    fn player(&self) -> Option<u8> {
+        self.0.player().map(player_number)
+    }
+
+    /// 選べる行動の数。`step` には、これより小さい番号を渡す。
+    #[getter]
+    fn num_actions(&self) -> usize {
+        self.0.num_actions()
+    }
+
+    /// 結果。続いていれば `None`。
+    #[getter]
+    fn outcome(&self) -> Option<Outcome> {
+        self.0.end().as_ref().map(Outcome::from)
+    }
+
+    /// 番の数。準備の間は 0。
+    #[getter]
+    fn turn(&self) -> u32 {
+        self.0.turn()
+    }
+
+    /// 答えた判断の数。
+    #[getter]
+    fn decisions(&self) -> u32 {
+        self.0.decisions()
+    }
+
+    /// 今の判断と、選べる行動の説明。答えるプレイヤーに見えるものだけで作る。
+    fn decision<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let decision = self.0.decision().map_err(|error| game_error(py, error))?;
+        to_python(py, &decision)
+    }
+
+    /// `player` から見える対戦の様子。相手の手札など、見えない情報は含まない。
+    fn observe<'py>(&self, py: Python<'py>, player: u8) -> PyResult<Bound<'py, PyAny>> {
+        to_python(py, &self.observation(py, player)?)
+    }
+
+    /// `observe` と同じ内容の JSON。
+    fn observe_json(&self, py: Python<'_>, player: u8) -> PyResult<String> {
+        to_json(&self.observation(py, player)?)
+    }
+
+    /// 対戦を丸ごと複製する。
+    ///
+    /// 複製は、相手の手札、山札の並び、これからのコインの結果も持つ。複製を進めて手を選ぶと、
+    /// 見えない情報を使ったことになる。
+    fn copy(&self) -> Self {
+        Self(self.0.clone())
+    }
+
+    fn __copy__(&self) -> Self {
+        self.copy()
+    }
+
+    fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
+        self.copy()
+    }
+
+    /// 対戦を保存する。見えない情報も含む。同じ版とカードの定義でだけ読める。
+    fn save<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self.0.save().map_err(|error| game_error(py, error))?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+
+    /// `save` で保存した対戦を読む。
+    #[staticmethod]
+    fn load(py: Python<'_>, cards: &Cards, data: &[u8]) -> PyResult<Self> {
+        game::Game::load(&cards.0, data)
+            .map(Self)
+            .map_err(|error| game_error(py, error))
+    }
+
+    fn __repr__(&self) -> String {
+        match (self.player(), self.outcome()) {
+            (Some(player), _) => format!(
+                "Game(turn={}, player={player}, num_actions={})",
+                self.turn(),
+                self.num_actions()
+            ),
+            (None, Some(outcome)) => {
+                format!("Game(turn={}, {})", self.turn(), outcome.__repr__())
+            }
+            (None, None) => "Game()".to_owned(),
+        }
+    }
+}
+
+impl Game {
+    fn observation(&self, py: Python<'_>, player: u8) -> PyResult<ptcg_engine::Observation> {
+        self.0
+            .observe(player_from(player)?)
+            .map_err(|error| game_error(py, error))
+    }
+}
+
+/// 全体のシードと対戦の番号から決まる、デッキの組と対戦のシード。`VecEnv` と
+/// `ptcg-cli random` も、同じ決め方で対戦を作る。
+#[pyclass(module = "ptcg_py", frozen, get_all)]
+pub(super) struct Matchup {
+    /// プレイヤー 0 と 1 のデッキの番号。
+    decks: (usize, usize),
+    /// `Game` に渡すシード。
+    seed: Py<PyBytes>,
+}
+
+#[pymethods]
+impl Matchup {
+    #[new]
+    fn new(py: Python<'_>, seed: u64, game_index: u64, num_decks: usize) -> PyResult<Self> {
+        let matchup = seed::Matchup::new(seed, game_index, num_decks)
+            .ok_or_else(|| PyValueError::new_err("num_decks は 1 以上にする"))?;
+        Ok(Self {
+            decks: matchup.decks.into(),
+            seed: PyBytes::new(py, &matchup.seed).unbind(),
+        })
+    }
+}
+
+/// 選べる行動から無作為に選ぶ。`ptcg-cli random` と同じ列になる。
+#[pyclass(module = "ptcg_py")]
+pub(super) struct RandomChooser(seed::RandomChooser);
+
+#[pymethods]
+impl RandomChooser {
+    #[new]
+    #[pyo3(signature = (seed, game_index = 0))]
+    fn new(seed: u64, game_index: u64) -> Self {
+        Self(seed::RandomChooser::new(seed, game_index))
+    }
+
+    /// 0 以上 `num_actions` 未満の番号を選ぶ。
+    fn choose(&mut self, num_actions: usize) -> PyResult<usize> {
+        self.0
+            .choose(num_actions)
+            .ok_or_else(|| PyValueError::new_err("num_actions は 1 以上にする"))
+    }
+}
