@@ -1,10 +1,12 @@
 //! 効果文から自動で組み立てた効果の登録（docs/design-cards.md 10 章）。
 //!
 //! `generated/` のファイルは `tools/assemble` の `generate` が書くので、手で直さない。誤りは
-//! `tools/assemble` の句の型で直して生成し直すか、[`crate::effects`] に手で書いた登録で置き換える。
-//! ここには、生成したコードが使う短い書き方だけを手で書く。
+//! `tools/assemble` の型で直して生成し直す。特性とトレーナーズは、[`crate::effects`] に手で書いた
+//! 登録でも置き換えられる。ここには、生成したコードが使う短い書き方だけを手で書く。
 
 mod abilities;
+#[cfg(test)]
+mod attack_tests;
 mod cards;
 mod damage;
 mod energy;
@@ -14,20 +16,44 @@ mod status;
 mod trainers;
 #[cfg(test)]
 mod usage_tests;
+mod wholes;
 
 use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
 
-use crate::registry::{AttackText, Entry, ParamError, Params, TrainerText};
+use crate::registry::{AttackText, Entry, ParamError, Params, TextKind, TrainerText};
 
-/// 自動で組み立てたワザの登録。ファイルごと。
-pub(crate) const ATTACKS: &[&[Entry<AttackText>]] = &[
+/// 自動で組み立てたワザの登録の一覧。ファイルごと。
+///
+/// 中身を非公開にし、ほかの場所で書いた登録から作れないようにする。ワザの効果文の定義を
+/// `tools/assemble` だけにするため。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GeneratedAttacks(&'static [&'static [Entry<AttackText>]]);
+
+impl GeneratedAttacks {
+    /// 登録なし。
+    pub(crate) const NONE: Self = Self(&[]);
+
+    /// 仕組みのテストのための一覧。
+    #[cfg(test)]
+    pub(crate) const fn of_test(files: &'static [&'static [Entry<AttackText>]]) -> Self {
+        Self(files)
+    }
+
+    /// すべての登録。
+    pub(crate) fn entries(self) -> impl Iterator<Item = &'static Entry<AttackText>> {
+        self.0.iter().copied().flatten()
+    }
+}
+
+/// このクレートのワザの登録のすべて。
+pub(crate) const ATTACKS: GeneratedAttacks = GeneratedAttacks(&[
     cards::ATTACKS,
     damage::ATTACKS,
     energy::ATTACKS,
     field::ATTACKS,
     next_turn::ATTACKS,
     status::ATTACKS,
-];
+]);
 
 /// 自動で組み立てた特性の登録。
 pub(crate) const ABILITIES: &[Entry<Ability>] = abilities::ABILITIES;
@@ -59,7 +85,7 @@ impl<T> Generated<T> {
 
 /// 自動で組み立てたワザの登録のすべて。
 pub fn generated_attacks() -> impl Iterator<Item = Generated<AttackText>> {
-    ATTACKS.iter().copied().flatten().map(Generated)
+    ATTACKS.entries().map(Generated)
 }
 
 /// 自動で組み立てた特性の登録のすべて。
@@ -70,6 +96,13 @@ pub fn generated_abilities() -> impl Iterator<Item = Generated<Ability>> {
 /// 自動で組み立てたトレーナーズの登録のすべて。
 pub fn generated_trainers() -> impl Iterator<Item = Generated<TrainerText>> {
     TRAINERS.iter().map(Generated)
+}
+
+/// 効果文の全体の型と、その型で組み立てた登録の鍵の一覧。型ごとに対戦のテストがあるかをこのクレートの
+/// テストが、一覧が今の型と同じかを `tools/assemble` のテストが確かめる。
+#[must_use]
+pub fn generated_wholes() -> &'static [(TextKind, &'static str, &'static [&'static str])] {
+    wholes::WHOLES
 }
 
 const fn n(value: u16) -> Expr {
@@ -111,6 +144,8 @@ fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> E
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
@@ -118,9 +153,9 @@ mod tests {
         EnergyType, SpecialCondition, TrainerKind, Weakness, WeaknessModifier, Zone,
     };
 
-    use super::*;
+    use super::generated_attacks;
     use crate::data::CardData;
-    use crate::registry::{Registry, normalize};
+    use crate::registry::Registry;
     use crate::testing::{attack, basic, db, energy, trainer};
 
     const USER: CardId = CardId(1);
@@ -158,6 +193,16 @@ mod tests {
 
     fn assert_attack_done(game: &mut Game) {
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    }
+
+    /// `tools/assemble` のテストは [`generated_attacks`] だけを今の型と比べるので、対戦で使う登録が
+    /// それと同じでなければならない。
+    #[test]
+    fn the_registry_has_no_other_attacks() {
+        let registry = Registry::builtin().unwrap();
+        let registered: BTreeSet<&str> = registry.attacks.keys().collect();
+        let generated: BTreeSet<&str> = generated_attacks().map(|attack| attack.key()).collect();
+        assert_eq!(registered, generated);
     }
 
     /// 表記のダメージ、トラッシュ、ベンチへのダメージの順に行う。ベンチには弱点を計算しない。
@@ -386,20 +431,6 @@ mod tests {
                     .conditions()
                     .has(SpecialCondition::Paralyzed),
                 paralyzed
-            );
-        }
-    }
-
-    /// 手で書いた型が当てはまる効果文は、生成しない。残っていれば生成し直していない。
-    #[test]
-    fn no_generated_text_has_a_hand_written_registration() {
-        let registry = Registry::hand_written().unwrap();
-        for attack in generated_attacks() {
-            let text = normalize(&attack.key().replace("{card_name}", "ワザ"));
-            assert!(
-                registry.attacks.resolve(&text).unwrap().is_none(),
-                "手で書いた登録が当てはまる: {}",
-                attack.key()
             );
         }
     }

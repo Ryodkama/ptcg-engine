@@ -10,10 +10,10 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_engine::{
     Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardZone, Cond,
-    ConditionImmunity, ContinuousEffect, DamageSpec, DeckEnd, Destination, Effect, EnergyFilter,
-    Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
-    PokemonFilter, PokemonGroup, Recipients, Selection, Stacking, TagFilter, Target, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
+    ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd, Destination, Effect,
+    EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, Passive,
+    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, Recipients, Selection, Stacking,
+    TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -496,6 +496,10 @@ impl<'a> Writer<'a> {
                 self.expr(amount)?
             ),
             Effect::FailAttack => "Effect::FailAttack".to_owned(),
+            // 関数は対戦中に動くので `ptcg-cards` にあり、番号で指す。
+            Effect::Custom(CustomId(id)) => {
+                format!("Effect::Custom({}({id}))", self.engine("CustomId"))
+            }
             Effect::AttachEnergy { cards, to } => format!(
                 "Effect::AttachEnergy {{ cards: {}, to: {} }}",
                 self.var(*cards),
@@ -555,8 +559,7 @@ impl<'a> Writer<'a> {
             | Effect::Damage(_)
             | Effect::Listen { .. }
             | Effect::Evolve { .. }
-            | Effect::OrderForCoins { .. }
-            | Effect::Custom(_) => return Err(unsupported(effect)),
+            | Effect::OrderForCoins { .. } => return Err(unsupported(effect)),
         })
     }
 

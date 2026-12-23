@@ -13,6 +13,17 @@ use crate::registry::{AttackText, Entry, effects};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::discard_energy(
+                Target::This,
+                Selection::Exactly(n(1)),
+                Var(0),
+            )))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
     // 規則 その後、 ＋ 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
         key: "このポケモンについているエネルギーを1個選び、トラッシュする。\
@@ -95,6 +106,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを2個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::discard_energy(
+                Target::This,
+                Selection::Exactly(n(2)),
+                Var(0),
+            )))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
     // 句 次の相手の番、このポケモンが受けるワザのダメージは「-{n}」される。（値 100）
     Entry {
         key: "このポケモンについているエネルギーを2個選び、トラッシュする。\
@@ -130,6 +152,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Hand,
                 },
             ])))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 3、このポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを3個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::discard_energy(
+                Target::This,
+                Selection::Exactly(n(3)),
+                Var(0),
+            )))
         },
     },
     // 句 このポケモンについている{energy}を{n}個選び、ベンチポケモン{n}匹につけ替える。（値 3、1、エネルギー）

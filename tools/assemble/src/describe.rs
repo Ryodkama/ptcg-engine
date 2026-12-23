@@ -1,7 +1,7 @@
 //! 組み立ての読み方（つなぎの規則と句の型）を、人が読む 1 行にする。生成したファイルのコメントと
 //! `explain` で同じ書き方にする。
 
-use crate::{Face, PhraseUse, Rule, Step};
+use crate::{Face, PhraseUse, Rule, Scope, Step};
 
 /// 1 つの文の読み方。`hidden` の名前は値に出さない（登録の鍵では `{card_name}` になり、カードごとに
 /// 違うため）。
@@ -12,7 +12,11 @@ pub(crate) fn describe(step: &Step, hidden: &[String]) -> String {
         .map(|rule| format!("規則 {}", rule_text(rule, hidden)))
         .collect();
     if let Some(phrase) = &step.phrase {
-        parts.push(format!("句 {}", phrase_text(phrase, hidden)));
+        let scope = match phrase.scope {
+            Scope::Clause => "句",
+            Scope::Whole => "全体",
+        };
+        parts.push(format!("{scope} {}", phrase_text(phrase, hidden)));
     }
     parts.join(" ＋ ")
 }

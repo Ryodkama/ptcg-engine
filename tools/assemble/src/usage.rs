@@ -23,7 +23,7 @@ use crate::phrase::{
     AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, usage,
 };
 use crate::sentence::{Unit, split};
-use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Step};
+use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step};
 
 /// 組み立てた特性かトレーナーズの定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,6 +380,7 @@ fn framed(text: &str, rules: Vec<Rule>) -> Step {
 /// 値の無い、決まった文の規則。
 fn fixed(key: &'static str) -> Rule {
     Rule::Frame(PhraseUse {
+        scope: Scope::Clause,
         key,
         values: Vec::new(),
         card_names: Vec::new(),
@@ -545,6 +546,7 @@ impl Assembler {
             last = Some(framed(
                 sentence,
                 vec![Rule::Frame(PhraseUse {
+                    scope: Scope::Clause,
                     key,
                     values: vec![named.to_owned()],
                     card_names: vec![named.to_owned()],
@@ -763,7 +765,7 @@ impl Assembler {
         Ok((steps, passives))
     }
 
-    /// 残りの文を効果にする。`more` は、特性とトレーナーズの句の型より先に当てはめる表。
+    /// 残りの文を効果にする。`more` は、特性とトレーナーズの句の型に加えて当てはめる表。
     fn effect(
         &self,
         units: &[Unit<'_>],
@@ -771,7 +773,7 @@ impl Assembler {
         card: CardContext<'_>,
     ) -> Result<(Vec<Step>, Effect), Rejection> {
         let mut phrases = more.to_vec();
-        phrases.extend([&self.usage.phrases, &self.usage.named]);
+        phrases.push(&self.usage.phrases);
         let mut state = State::of_usage();
         self.usage_words(&phrases).units(&mut state, units, card)?;
         state.finish_usage()
@@ -781,6 +783,7 @@ impl Assembler {
     fn usage_words<'a>(&'a self, phrases: &'a [&'a Matcher<Phrase>]) -> Words<'a> {
         Words {
             phrases,
+            fallback: Some(&self.usage.named),
             conditions: &self.usage.conditions,
             leads: self.leads(),
             after_then: &[AFTER_THEN, usage::AFTER_THEN],
