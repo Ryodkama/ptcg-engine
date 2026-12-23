@@ -105,7 +105,7 @@ fn load(path: &Path) -> Result<CardDb> {
 
 fn write_generated(args: &GenerateArgs, assembler: &Assembler) -> Result<()> {
     let db = load(&args.cards)?;
-    let generated = generate(&AttackCases::new(&db), &UsageCases::new(&db), assembler);
+    let generated = generate(&AttackCases::new(&db), &UsageCases::new(&db), assembler)?;
     // 途中で失敗して一部だけ書き換わらないよう、すべて整形してから書く
     let files = generated
         .files

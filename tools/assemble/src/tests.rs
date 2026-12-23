@@ -9,9 +9,9 @@ use std::sync::LazyLock;
 use ptcg_cards::parts::{Params, Template, generated_attacks, normalize};
 use ptcg_engine::{
     AttackDef, AttackIndex, CardFilter, CardId, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
-    Damage, DamageCondition, DamageMark, DamageSpec, Destination, Duration, Effect, EnergyType,
-    Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients, Selection,
-    SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule, Whose,
+    CustomId, Damage, DamageCondition, DamageMark, DamageSpec, Destination, Duration, Effect,
+    EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients,
+    Selection, SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule, Whose,
 };
 
 use crate::code::Writer;
@@ -1718,4 +1718,17 @@ fn every_phrase_can_be_written_as_code() {
             .attack_text(assembly.parts())
             .unwrap_or_else(|e| panic!("{text}: {e}"));
     }
+}
+
+/// 効果の木で表せない処理は、番号で指す。
+#[test]
+fn custom_effects_are_written_by_id() {
+    let mut writer = Writer::new(&[], &[], &[]);
+    assert_eq!(
+        writer
+            .attack_text(&Effect::Custom(CustomId(7)).into())
+            .unwrap(),
+        "effects(Effect::Custom(CustomId(7)))"
+    );
+    assert!(writer.into_uses().engine.contains("CustomId"));
 }

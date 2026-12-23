@@ -23,7 +23,7 @@ use crate::phrase::{
     AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, usage,
 };
 use crate::sentence::{Unit, split};
-use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Step};
+use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step};
 
 /// 組み立てた特性かトレーナーズの定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,6 +380,7 @@ fn framed(text: &str, rules: Vec<Rule>) -> Step {
 /// 値の無い、決まった文の規則。
 fn fixed(key: &'static str) -> Rule {
     Rule::Frame(PhraseUse {
+        scope: Scope::Clause,
         key,
         values: Vec::new(),
         card_names: Vec::new(),
@@ -545,6 +546,7 @@ impl Assembler {
             last = Some(framed(
                 sentence,
                 vec![Rule::Frame(PhraseUse {
+                    scope: Scope::Clause,
                     key,
                     values: vec![named.to_owned()],
                     card_names: vec![named.to_owned()],

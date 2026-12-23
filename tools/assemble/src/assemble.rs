@@ -22,6 +22,7 @@ use crate::phrase::{
 };
 use crate::sentence::{Unit, split};
 use crate::usage::{UsageTables, may_wrongly_choose_none};
+use crate::whole::{self, Whole};
 
 /// 「そして山札を切る。」
 const SHUFFLE: &str = "そして山札を切る。";
@@ -35,6 +36,8 @@ const COUNTERS: &str = "ダメカン";
 /// 句の型とつなぎの規則で、ワザの効果文を組み立てる。表は作るときに 1 回だけ展開する。
 #[derive(Debug)]
 pub struct Assembler {
+    /// 効果文の全体の型。
+    pub(crate) wholes: Matcher<Whole<AttackText>>,
     phrases: Matcher<Phrase>,
     conditions: Matcher<Condition>,
     leads: Matcher<Lead>,
@@ -114,10 +117,21 @@ pub enum Face {
     Tails,
 }
 
-/// 当てはまった句の型。
+/// 型を当てはめた範囲。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// 1 つの文か句。
+    Clause,
+    /// 効果文の全体。
+    Whole,
+}
+
+/// 当てはまった句の型か、効果文の全体の型。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhraseUse {
-    /// 句の型の鍵。
+    /// 当てはめた範囲。
+    pub scope: Scope,
+    /// 型の鍵。
     pub key: &'static str,
     /// 当てはまった値。`{n}` などの値、組み立てだけが使う変数の言い回しの順。
     pub values: Vec<String>,
@@ -125,7 +139,7 @@ pub struct PhraseUse {
     pub card_names: Vec<String>,
 }
 
-/// 効果文の 1 つの単位（文か注記）をどう読んだか。
+/// 効果文の 1 つの単位（文か注記。全体の型なら効果文の全体）をどう読んだか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     /// 文、または［］を含めた注記。
@@ -191,12 +205,19 @@ pub enum Rejection {
     Malformed,
     /// この文（規則を除いた句）に当てはまる句の型が無い。
     NoPhrase(String),
-    /// この文が 2 つ以上の句の型に当てはまる。
+    /// この文が 2 つ以上の句の型に、または効果文が 2 つ以上の全体の型に当てはまる。
     Ambiguous {
         /// 文。
         text: String,
-        /// 当てはまった句の型の鍵。
+        /// 当てはまった型の鍵。
         keys: Vec<&'static str>,
+    },
+    /// 効果文が、全体の型と、文ごとの組み立ての両方で読める。
+    DefinedTwice {
+        /// 効果文。
+        text: String,
+        /// 全体の型の鍵。
+        whole: &'static str,
     },
     /// 句の型には当てはまるが、値か言い回しの組み合わせを扱えない。
     Unsupported {
@@ -216,18 +237,33 @@ pub enum Rejection {
     Damage(AttackTextError),
 }
 
+impl Rejection {
+    /// 効果文の定義が 2 か所にあるためか。ほかの理由は、まだ書いていない効果文で、誤りではない。
+    #[must_use]
+    pub fn is_double_definition(&self) -> bool {
+        match self {
+            Rejection::Ambiguous { .. } | Rejection::DefinedTwice { .. } => true,
+            Rejection::Malformed
+            | Rejection::NoPhrase(_)
+            | Rejection::Unsupported { .. }
+            | Rejection::Rule { .. }
+            | Rejection::Damage(_) => false,
+        }
+    }
+}
+
 impl fmt::Display for Rejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Rejection::Malformed => f.write_str("文に分けられない"),
             Rejection::NoPhrase(text) => write!(f, "句の型が無い：{text}"),
             Rejection::Ambiguous { text, keys } => {
-                write!(
-                    f,
-                    "2 つ以上の句の型に当てはまる：{text}（{}）",
-                    keys.join("、")
-                )
+                write!(f, "2 つ以上の型に当てはまる：{text}（{}）", keys.join("、"))
             }
+            Rejection::DefinedTwice { text, whole } => write!(
+                f,
+                "全体の型と、文ごとの組み立ての両方で読める。どちらかを消す：{text}（全体の型 {whole}）"
+            ),
             Rejection::Unsupported { text, reason } => write!(f, "{reason}：{text}"),
             Rejection::Rule { text, reason } => write!(f, "{reason}：{text}"),
             Rejection::Damage(error) => write!(f, "{error}"),
@@ -261,6 +297,7 @@ impl Assembler {
     pub fn new() -> Result<Self, TableError> {
         let table_error = |(key, error)| TableError { key, error };
         Ok(Self {
+            wholes: Matcher::new(whole::ATTACKS).map_err(table_error)?,
             phrases: Matcher::new(PHRASES).map_err(table_error)?,
             conditions: Matcher::new(CONDITIONS).map_err(table_error)?,
             leads: Matcher::new(LEADS).map_err(table_error)?,
@@ -272,10 +309,22 @@ impl Assembler {
     ///
     /// # Errors
     ///
-    /// 効果文のどこかが、句の型とつなぎの規則に完全には当てはまらないとき。
+    /// 全体の型に当てはまらず、効果文のどこかが、句の型とつなぎの規則に完全には当てはまらないとき。
+    /// 効果文の定義が 2 か所にあるとき（[`Rejection::is_double_definition`]）。
     pub fn attack(&self, text: &str, card: CardContext<'_>) -> Result<Assembly, Rejection> {
         let text = normalize(text);
-        let units = split(&text).ok_or(Rejection::Malformed)?;
+        let make = |step, parts| Assembly {
+            steps: vec![step],
+            parts,
+        };
+        whole::read(&self.wholes, &text, card, make, || {
+            self.attack_by_sentence(&text, card)
+        })
+    }
+
+    /// ワザの効果文を、文に分けて組み立てる。
+    fn attack_by_sentence(&self, text: &str, card: CardContext<'_>) -> Result<Assembly, Rejection> {
+        let units = split(text).ok_or(Rejection::Malformed)?;
         let words = Words {
             phrases: &[&self.phrases],
             conditions: &self.conditions,
@@ -575,6 +624,7 @@ pub(crate) fn use_of<T>(key: &'static str, matched: &Matched<T>) -> PhraseUse {
         .map(str::to_owned)
         .collect();
     PhraseUse {
+        scope: Scope::Clause,
         key,
         values,
         card_names,

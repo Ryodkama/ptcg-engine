@@ -9,7 +9,10 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
-use assemble::{Assembler, AttackCases, Rejection, Rule, Step, UsageCase, UsageCases, UsageHolder};
+use assemble::{
+    Assembler, AttackCases, PhraseUse, Rejection, Rule, Scope, Step, UsageCase, UsageCases,
+    UsageHolder,
+};
 use ptcg_cards::CardDb;
 use ptcg_engine::CardCatalog;
 
@@ -110,7 +113,7 @@ impl Tally {
             Ok(steps) => {
                 for step in steps {
                     if let Some(phrase) = step.phrase {
-                        *self.phrases.entry(phrase.key.to_owned()).or_default() += 1;
+                        *self.phrases.entry(phrase_name(&phrase)).or_default() += 1;
                     }
                     for rule in &step.rules {
                         *self.phrases.entry(rule_name(rule)).or_default() += 1;
@@ -200,6 +203,13 @@ fn numbered(def: &impl fmt::Debug) -> String {
         let _ = write!(out, "{OPEN}{index}){rest}");
     }
     out
+}
+
+fn phrase_name(phrase: &PhraseUse) -> String {
+    match phrase.scope {
+        Scope::Clause => phrase.key.to_owned(),
+        Scope::Whole => format!("（全体）{}", phrase.key),
+    }
 }
 
 fn rule_name(rule: &Rule) -> String {
@@ -295,7 +305,8 @@ fn reason(rejection: &Rejection) -> &'static str {
     match rejection {
         Rejection::Malformed => "文に分けられない",
         Rejection::NoPhrase(_) => "句の型が無い",
-        Rejection::Ambiguous { .. } => "2 つ以上の句の型に当てはまる",
+        Rejection::Ambiguous { .. } => "2 つ以上の型に当てはまる",
+        Rejection::DefinedTwice { .. } => "全体の型と、文ごとの組み立ての両方で読める",
         Rejection::Unsupported { .. } => "値か言い回しの組み合わせを扱えない",
         Rejection::Rule { .. } => "つなぎの規則に合わない",
         Rejection::Damage(_) => "ダメージの表記と合わない",
