@@ -102,6 +102,8 @@ const BENCH_TO_HAND_ITEM: CardId = CardId(42);
 const DRAW_THEN_DISCARD_ITEM: CardId = CardId(43);
 /// 手札の基本エネルギーを 1 枚トラッシュし、（トラッシュしなくても）山札を 1 枚引くグッズ。
 const DISCARD_AND_DRAW_ITEM: CardId = CardId(44);
+/// 相手が、相手の手札の基本エネルギーを 2 枚まで選んでトラッシュするグッズ。
+const OPPONENT_DISCARD_ITEM: CardId = CardId(45);
 const V0: Var = Var(0);
 
 fn draw(count: u16) -> Effect {
@@ -302,6 +304,22 @@ fn catalog() -> Arc<dyn CardCatalog> {
                 },
                 move_to(Destination::Discard),
             ]))),
+        )
+        .add_item(
+            OPPONENT_DISCARD_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::Opponent,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergy,
+                    selection: Selection::UpTo(Expr::Const(2)),
+                    store: V0,
+                },
+                move_to(Destination::Discard),
+            ])),
         )
         .add_item(
             DISCARD_AND_DRAW_ITEM,
@@ -1242,4 +1260,17 @@ fn choosing_none_is_offered_when_something_else_changes() {
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY, OTHER], "{item:?}");
     }
+}
+
+/// 何も変わらない使い方ができないのは、使う人の制限（上級ガイド p.40〜41）。相手が自分の手札から選ぶ
+/// ときは、条件に合うカードを持っていても 0 枚を選べる（p.68）。
+#[test]
+fn the_opponent_may_choose_none_from_their_hand() {
+    let mut game = Scenario::new(catalog())
+        .you(Side::new().active(MON).hand([OPPONENT_DISCARD_ITEM]))
+        .opponent(Side::new().active(MON).hand([ENERGY]))
+        .build();
+    game.play(OPPONENT_DISCARD_ITEM);
+    assert_eq!(game.waiting().0, OPPONENT);
+    assert!(game.offers(Choice::Done));
 }

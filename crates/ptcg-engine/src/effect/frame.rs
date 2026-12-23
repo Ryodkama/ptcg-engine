@@ -1050,7 +1050,7 @@ impl EffectFrame {
 
     /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。
     /// 何も変わらない使い方はできないので、このときは 1 枚以上を選ぶ（上級ガイド p.40〜41、公式 Q&A の
-    /// カメックス「みずびたし」）。ワザは 0 枚を選べる。先に何かを行ったあとの選択も、0 枚でよい（p.68）。
+    /// カメックス「みずびたし」）。ワザは 0 枚を選べる。使う人の制限なので、相手が選ぶときは当てはめない。
     fn choosing_none_is_futile(
         &self,
         state: &GameState,
@@ -1062,7 +1062,8 @@ impl EffectFrame {
             Origin::Trainer(_) | Origin::Ability(_) => {}
             Origin::Attack(_) | Origin::Tool(_) => return false,
         }
-        if self.performed > 0 || self.vars != Vars::default() {
+        if self.player(chooser) != self.owner || self.performed > 0 || self.vars != Vars::default()
+        {
             return false;
         }
         let none = Effect::ChooseCards {
