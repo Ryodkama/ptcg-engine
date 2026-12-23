@@ -602,7 +602,7 @@ impl GameState {
     }
 
     /// `card` を `from` から、持ち主の山札の `end` へ動かす。`from` が持ち主の山札なら、山札の中で
-    /// 置き直す。山札の中の位置は知識に記録しないので、置き直しでは知識は変わらない。
+    /// 置き直す。置き直しでは、どのカードを知っているかは変わらず、位置の知識だけが変わる。
     ///
     /// 失敗したときは状態を変えない。
     ///
@@ -628,6 +628,7 @@ impl GameState {
             });
         }
         zones.insert_deck(card, end);
+        self.update_positions(card, from, to, Leaving::Inside);
         // 前からどのカードか知っている側にだけ見える。
         let blind = PlayerId::ALL
             .into_iter()
@@ -777,6 +778,8 @@ impl GameState {
             return false;
         }
         zones.insert_deck(card, DeckEnd::Bottom);
+        let deck = Location::new(owner, Zone::Deck);
+        self.update_positions(card, Location::new(owner, zone), deck, Leaving::Inside);
         if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
             for viewer in PlayerId::ALL {
                 instance.set_known(viewer, false);
@@ -1371,7 +1374,8 @@ impl GameState {
         } else {
             self.zones_mut(to.player).insert(to.zone, top);
         }
-        self.update_knowledge(top, from, to, Facing::Up, &blind);
+        self.update_known_cards(top, from, to, Facing::Up, &blind);
+        self.update_positions(top, from, to, Leaving::Top);
         self.emit_move(top, from, to, blind);
         Ok(top)
     }
@@ -1402,7 +1406,52 @@ impl GameState {
             .collect()
     }
 
-    /// 動かしたあとの知識の変化（docs/design-decisions.md 7.1）。
+    /// 動かしたあとの知識の変化（docs/design-decisions.md 7.1）。山札の上から動かしたときは、
+    /// 上だったことが両者に分かるので、[`GameState::move_deck_top`] が別に行う。
+    fn update_knowledge(
+        &mut self,
+        card: CardIdx,
+        from: Location,
+        to: Location,
+        facing: Facing,
+        blind: &[PlayerId],
+    ) {
+        self.update_known_cards(card, from, to, facing, blind);
+        self.update_positions(card, from, to, Leaving::Inside);
+    }
+
+    /// 動かしたあとの、山札の何枚目にあるかの知識の変化。
+    ///
+    /// 山札の上か下に置いたカードの位置は、そのカードを知っている側が知る。山札の中から抜いたときは、
+    /// 何枚目が抜けたかを知らない側には残りの位置がずれて分からなくなるので、その山札の位置の知識を消す。
+    fn update_positions(&mut self, card: CardIdx, from: Location, to: Location, leaving: Leaving) {
+        let Board { cards, players, .. } = &mut *self.core.board;
+        let Some(moved) = cards.get(card.as_usize()) else {
+            return;
+        };
+        let shifted = PlayerId::ALL.map(|viewer| {
+            from.zone == Zone::Deck && leaving == Leaving::Inside && !moved.is_placed_by(viewer)
+        });
+        for (viewer, shifted) in PlayerId::ALL.into_iter().zip(shifted) {
+            if shifted {
+                let zones = match from.player {
+                    PlayerId::P0 => &players[0],
+                    PlayerId::P1 => &players[1],
+                };
+                for &other in zones.deck() {
+                    if let Some(instance) = cards.get_mut(other.as_usize()) {
+                        instance.set_placed(viewer, false);
+                    }
+                }
+            }
+            if let Some(moved) = cards.get_mut(card.as_usize()) {
+                let placed = to.zone == Zone::Deck && moved.is_known_by(viewer);
+                moved.set_placed(viewer, placed);
+            }
+        }
+    }
+
+    /// 動かしたあとの、どのカードを知っているかの変化。
     ///
     /// 移動先でカードが見える側は、そのカードを知る。移動が見えない側（`blind`）は、
     /// 動いたカードと、非公開の移動元に残ったカードの知識を失う。位置を記録しないので、
@@ -1411,7 +1460,7 @@ impl GameState {
     /// 非公開の領域の知識は、同じカード ID の何枚を知っているかとして扱う。移動が見える側も、
     /// 知らない 1 枚が動いたなら、移動元に残った同じカードの知識を 1 枚ぶん失う。
     /// 同じカードのどれが動いても、残りの知識が同じになるようにするため。
-    fn update_knowledge(
+    fn update_known_cards(
         &mut self,
         card: CardIdx,
         from: Location,
@@ -1535,6 +1584,23 @@ impl GameState {
                 },
                 blind,
             );
+        }
+        Ok(())
+    }
+
+    /// 山札の決まった位置（上か下から何枚目か）の `card` を `viewer` に見せる。位置も知る。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::reveal`] と同じ。
+    pub(crate) fn reveal_in_place(
+        &mut self,
+        card: CardIdx,
+        viewer: PlayerId,
+    ) -> Result<(), ZoneError> {
+        self.reveal(card, viewer)?;
+        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+            instance.set_placed(viewer, true);
         }
         Ok(())
     }
@@ -2026,6 +2092,15 @@ enum Facing {
     Down,
     /// 全員に見せて置く。非公開の領域へも、両者が見る。
     Revealed,
+}
+
+/// 山札から動かすカードが、山札のどこにあったか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    /// いちばん上。両者に分かる。
+    Top,
+    /// 中から抜いた。何枚目だったかは、位置を知っている側にだけ分かる。
+    Inside,
 }
 
 /// 領域の操作の失敗。

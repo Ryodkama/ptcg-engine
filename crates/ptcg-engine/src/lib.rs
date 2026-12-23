@@ -57,8 +57,8 @@ pub use effect::{
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
 pub use observe::{
-    CardView, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView, PokemonEffect,
-    PokemonEffectView, PokemonView,
+    CardView, DeckPosition, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView,
+    PokemonEffect, PokemonEffectView, PokemonView,
 };
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

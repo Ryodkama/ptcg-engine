@@ -1130,7 +1130,7 @@ impl EffectFrame {
             DeckEnd::Bottom => deck.iter().take(count).copied().collect(),
         };
         for &card in &looked {
-            state.reveal(card, self.owner)?;
+            state.reveal_in_place(card, self.owner)?;
         }
         self.vars.set(store, Value::Cards(looked));
         Ok(())

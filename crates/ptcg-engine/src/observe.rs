@@ -303,6 +303,7 @@ impl PlayerEffectView {
 pub struct HiddenZone {
     count: u32,
     known: Vec<CardView>,
+    positions: Vec<DeckPosition>,
 }
 
 impl HiddenZone {
@@ -319,6 +320,35 @@ impl HiddenZone {
     #[must_use]
     pub fn known(&self) -> &[CardView] {
         &self.known
+    }
+
+    /// [`HiddenZone::known`] のうち、山札の何枚目にあるかも知っているもの。上から順。山札のほかでは空。
+    ///
+    /// 上か下から見たカードと、上か下に置いたカードの位置で、山札を切ると分からなくなる。
+    #[must_use]
+    pub fn positions(&self) -> &[DeckPosition] {
+        &self.positions
+    }
+}
+
+/// 位置を知っている、山札のカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DeckPosition {
+    from_top: u32,
+    card: CardView,
+}
+
+impl DeckPosition {
+    /// 上から何枚目か。いちばん上が 0。
+    #[must_use]
+    pub fn from_top(self) -> u32 {
+        self.from_top
+    }
+
+    /// そこにあるカード。
+    #[must_use]
+    pub fn card(self) -> CardView {
+        self.card
     }
 }
 
@@ -389,6 +419,7 @@ impl GameState {
             HiddenZone {
                 count: zone_count(zones.hand()),
                 known: self.card_views(zones.hand()),
+                positions: Vec::new(),
             }
         } else {
             self.hidden_zone(zones.hand(), me)
@@ -399,7 +430,10 @@ impl GameState {
             bench_capacity: zones.bench_capacity(),
             discard: self.card_views(zones.discard()),
             hand,
-            deck: self.hidden_zone(zones.deck(), me),
+            deck: HiddenZone {
+                positions: self.deck_positions(zones.deck(), me),
+                ..self.hidden_zone(zones.deck(), me)
+            },
             prizes: self.hidden_zone(zones.prizes(), me),
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
@@ -455,7 +489,20 @@ impl GameState {
         HiddenZone {
             count: zone_count(cards),
             known: self.card_views(&known),
+            positions: Vec::new(),
         }
+    }
+
+    /// 山札 `deck` のうち、`me` が位置を知っているカード。上から順。
+    fn deck_positions(&self, deck: &[CardIdx], me: PlayerId) -> Vec<DeckPosition> {
+        (0..)
+            .zip(deck.iter().rev())
+            .filter(|&(_, &card)| self.card(card).is_some_and(|card| card.is_placed_by(me)))
+            .filter_map(|(from_top, &card)| {
+                let card = self.card_view(card)?;
+                Some(DeckPosition { from_top, card })
+            })
+            .collect()
     }
 
     fn is_known(&self, card: CardIdx, player: PlayerId) -> bool {
@@ -487,7 +534,7 @@ mod tests {
 
     use super::*;
     use crate::catalog::testing::all_basic;
-    use crate::zones::{Location, Zone};
+    use crate::zones::{DeckEnd, Location, Zone};
 
     const P0: PlayerId = PlayerId::P0;
     const P1: PlayerId = PlayerId::P1;
@@ -1020,5 +1067,56 @@ mod tests {
         assert_eq!(seen(&mut game), (vec![listener], vec![]));
         game.end_turn();
         assert_eq!(seen(&mut game), (vec![], vec![]));
+    }
+
+    /// `viewer` が位置を知っている、プレイヤー 1 の山札のカード。上から何枚目かと、カード。
+    fn positions(state: &GameState, viewer: PlayerId) -> Vec<(u32, CardIdx)> {
+        let view = state.observe(viewer);
+        let positions = view.player(P1).deck().positions().iter();
+        positions
+            .map(|position| (position.from_top(), position.card().idx()))
+            .collect()
+    }
+
+    /// 山札の上か下から見たカードと、上か下に置いたカードは、位置も分かる（7.1）。
+    #[test]
+    fn positions_in_the_deck_are_known_until_an_unseen_card_leaves_the_middle() {
+        let deck: Vec<CardId> = (1..=6).map(CardId).collect();
+        let mut state = GameState::with_decks(all_basic(), [Vec::new(), deck], [7; 32]).unwrap();
+        let (hand, pile) = (loc(P1, Zone::Hand), loc(P1, Zone::Deck));
+        let top_first: Vec<CardIdx> = state.zones(P1).deck().iter().rev().copied().collect();
+        let [a, b, c, d, e, f] = top_first[..] else {
+            panic!("山札は 6 枚")
+        };
+        // 持ち主が、上から 2 枚といちばん下を見る。
+        for card in [a, b, f] {
+            state.reveal_in_place(card, P1).unwrap();
+        }
+        assert_eq!(positions(&state, P1), [(0, a), (1, b), (5, f)]);
+        assert_eq!(positions(&state, P0), []);
+        // 上から引くと、残りの位置は 1 つずつ上がる。
+        state.move_deck_top(P1, hand).unwrap();
+        assert_eq!(positions(&state, P1), [(0, b), (4, f)]);
+        // 位置を知っているカードを抜いて下に置いても、残りの位置は分かる。
+        state.move_to_deck(b, pile, DeckEnd::Bottom).unwrap();
+        assert_eq!(positions(&state, P1), [(3, f), (4, b)]);
+        // 公開のカードを上に置くと、両者が位置を知る。
+        state.move_card(a, hand, loc(P1, Zone::Discard)).unwrap();
+        state.move_card(a, loc(P1, Zone::Discard), pile).unwrap();
+        assert_eq!(positions(&state, P1), [(0, a), (4, f), (5, b)]);
+        assert_eq!(positions(&state, P0), [(0, a)]);
+        // 何枚目かを知らないカードが中から抜けると、残りの位置は分からない。
+        state.reveal(d, P1).unwrap();
+        state
+            .move_card_revealed(d, pile, hand, DeckEnd::Top)
+            .unwrap();
+        assert_eq!(positions(&state, P1), []);
+        assert_eq!(positions(&state, P0), []);
+        assert_eq!(state.zones(P1).deck(), [b, f, e, c, a]);
+        // 切ると分からなくなる。
+        state.reveal_in_place(a, P1).unwrap();
+        assert_eq!(positions(&state, P1), [(0, a)]);
+        state.shuffle_deck(P1);
+        assert_eq!(positions(&state, P1), []);
     }
 }
