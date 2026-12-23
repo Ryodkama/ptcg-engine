@@ -166,15 +166,12 @@ fn checked_decks(db: &CardDb, paths: &[PathBuf]) -> Result<Vec<DeckFile>> {
     Ok(files)
 }
 
-/// カードのデータベースを読む。`path` が無ければ架空のカード。警告は標準エラーに出す。
+/// カードのデータベースを読む。`path` が無ければ架空のカード。
 fn load_db(path: Option<&PathBuf>) -> Result<Arc<CardDb>> {
     let db = match path {
         Some(path) => cards::load(path)?,
         None => sample::card_db().context("架空のカードの定義が壊れている")?,
     };
-    for warning in db.warnings() {
-        eprintln!("警告: {warning}");
-    }
     Ok(Arc::new(db))
 }
 

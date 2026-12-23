@@ -198,7 +198,7 @@ struct Read<'a> {
     result: Result<(String, Result<Entry, String>), Rejection>,
 }
 
-/// 組み立てられる効果文の登録を作る。特性とトレーナーズは、手で書いた登録の無いものだけ。
+/// 組み立てられる効果文の登録を作る。
 ///
 /// 登録は効果文だけで引かれるので、同じ鍵に当てはまるすべてのカードで組み立てられ、同じコードに
 /// なるときだけ作る。1 つでも違えば、読み込みのときのエラーか、誤った効果になる。
@@ -229,9 +229,6 @@ pub fn generate(
                 (UsageHolder::Trainer(_), Module::Trainers) => &[],
                 (UsageHolder::Ability { .. } | UsageHolder::Trainer(_), _) => return None,
             };
-            if case.hand_written.is_some() {
-                return None;
-            }
             let assembled = usages.assemble(assembler, case).map(|(steps, def)| {
                 let card_of = |name: &str| usages.card(name);
                 read(kind, &steps, card_of, attacks, |w| match &def {
@@ -464,7 +461,7 @@ fn file(module: Module, entries: &[(String, Entry)]) -> String {
         for comment in &entry.comments {
             let _ = writeln!(out, "// {comment}");
         }
-        let params = if ["p.attack(", "p.card("]
+        let params = if ["p.attack(", "p.card(", "p.card_name("]
             .iter()
             .any(|p| entry.code.contains(p))
         {
@@ -598,7 +595,7 @@ mod tests {
             build: |_, _| Ok(AttackText::default()),
         }];
         let mut assembler = Assembler::new().unwrap();
-        assembler.wholes = Matcher::new(DRAW).unwrap();
+        assembler.whole_attacks = Matcher::new(DRAW).unwrap();
         let text = "自分の山札を2枚引く。";
         let error = try_generated(
             &[&[("ワザ", Some(30), text)], &[("ワザ", Some(30), PARALYZE)]],
@@ -629,7 +626,7 @@ mod tests {
             build: |_, _| Ok(ptcg_cards::parts::without_weakness()),
         }];
         let mut assembler = Assembler::new().unwrap();
-        assembler.wholes = Matcher::new(LOOK).unwrap();
+        assembler.whole_attacks = Matcher::new(LOOK).unwrap();
         let attack = |text| ("ワザ", Some(30), text);
         let cards: &[&[_]] = &[&[
             attack("知らない文を2回。"),
@@ -701,7 +698,6 @@ mod tests {
                     name: name.to_owned(),
                     attacks: Vec::new(),
                 },
-                hand_written: None,
             })
             .collect();
         let names = [("カラミンゴ", 70), ("ルナトーン", 71)];

@@ -8,9 +8,7 @@ use ptcg_engine::{
     SpecialCondition, Stage, TrainerKind, Zone,
 };
 
-use super::{generated_abilities, generated_trainers};
 use crate::data::{CardData, Pokemon};
-use crate::registry::{Registry, normalize};
 use crate::testing::{ability, attack, basic, db, energy, trainer};
 
 /// 50 ダメージのワザを持つ、HP 100 のポケモン。
@@ -500,20 +498,5 @@ fn the_deck_is_not_shuffled_without_an_energy_to_return() {
             game.apply(first);
         }
         assert_eq!(shuffles(&mut game), shuffled);
-    }
-}
-
-/// 手で書いた型が当てはまる効果文は、生成しない。残っていれば生成し直していない。
-#[test]
-fn no_generated_usage_text_has_a_hand_written_registration() {
-    let registry = Registry::hand_written().unwrap();
-    let text = |key: &str| normalize(&key.replace("{card_name}", "なまえ"));
-    for key in generated_abilities().map(|g| g.key()) {
-        let found = registry.abilities.resolve(&text(key)).unwrap();
-        assert!(found.is_none(), "手で書いた登録が当てはまる: {key}");
-    }
-    for key in generated_trainers().map(|g| g.key()) {
-        let found = registry.trainers.resolve(&text(key)).unwrap();
-        assert!(found.is_none(), "手で書いた登録が当てはまる: {key}");
     }
 }

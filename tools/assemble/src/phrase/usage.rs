@@ -9,7 +9,8 @@ use ptcg_engine::{
 use super::{
     Bound, BuildError, Condition, Follow, Phrase, Piece, Vars, at_least_one, attach_chosen_among,
     attach_to_one_of, choose_pokemon, condition, discard_all, effect, energy_filter, exactly, hand,
-    hand_of, look_at_hand, move_chosen, mul, not, on_who, only_one, shuffle_if_any, up_to,
+    hand_of, look_at_hand, move_chosen, mul, not, on_who, only_one, own_deck, shuffle_if_any,
+    up_to,
 };
 use crate::slot::SlotValue;
 
@@ -777,6 +778,90 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    // 1 枚だけ選んだら、それを手札に加える。選んだカードは、動かすまで山札にある。
+    Phrase {
+        key: "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。",
+        build: |_, v| {
+            let (energies, moved) = (v.fresh()?, v.fresh()?);
+            let one_or_all = Effect::If {
+                cond: Cond::Compare(Expr::Count(energies), Cmp::Ge, Expr::Const(2)),
+                then: Box::new(Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Looked(energies),
+                    filter: CardFilter::Any,
+                    selection: exactly(1),
+                    store: moved,
+                }),
+                otherwise: Some(Box::new(Effect::CollectCards {
+                    from: CardSource::Looked(energies),
+                    filter: CardFilter::Any,
+                    store: moved,
+                })),
+            };
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: own_deck(),
+                    filter: CardFilter::BasicEnergy.and(CardFilter::DifferentTypeFromPicked),
+                    selection: up_to(2),
+                    store: energies,
+                },
+                Effect::Reveal { cards: energies },
+                one_or_all,
+                Effect::MoveCardsRevealed {
+                    cards: moved,
+                    to: Destination::Hand,
+                },
+                Effect::CollectCards {
+                    from: CardSource::Looked(energies),
+                    filter: CardFilter::Any,
+                    store: moved,
+                },
+                attach_to_one_of(moved, PokemonGroup::Field(YOU), PokemonFilter::Any, v)?,
+                Effect::ShuffleDeck { player: YOU },
+            ]))
+        },
+        follow: Follow::Shuffle,
+    },
+    // （）の制限は、選ぶ元の条件が持つ。
+    Phrase {
+        key: "自分の手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる。",
+        build: |_, v| {
+            let (card, pokemon) = (v.fresh()?, v.fresh()?);
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: hand_of(YOU),
+                    filter: CardFilter::SkipsStage1,
+                    selection: exactly(1),
+                    store: card,
+                },
+                choose_pokemon(
+                    PokemonGroup::Field(YOU),
+                    PokemonFilter::SkipsStage1Into(card),
+                    1,
+                    pokemon,
+                ),
+                Effect::Evolve { card, pokemon },
+            ]))
+        },
+        follow: Follow::RequiredNote("（最初の自分の番や、出したばかりのポケモンには使えない。）"),
+    },
+    // のせ替える数は、1 から {n} までを選ぶ。
+    Phrase {
+        key: "自分の場のポケモン1匹にのっているダメカンを{n}個まで選び、相手の場のポケモン1匹にのせ替える。",
+        build: |p, v| {
+            let up_to = u8::try_from(p.n(0)?)
+                .map_err(|_| BuildError::Unsupported("ダメカンの数が多すぎる"))?;
+            effect(Effect::move_damage_counters(
+                PokemonGroup::Field(YOU),
+                PokemonGroup::Field(OPPONENT),
+                up_to,
+                [v.fresh()?, v.fresh()?, v.fresh()?],
+            ))
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分のベンチポケモンについている{energy}を{n}個選び、バトルポケモンにつけ替える。",
         build: |p, v| effect(move_to_active(p, exactly(p.n(0)?), v)?),
@@ -1072,7 +1157,7 @@ fn search_small(
 }
 
 /// 「」の名前のカードを選ぶ句の型。「」には「「基本草エネルギー」」のような種類も書かれるので、
-/// ほかの句の型に当てはまらないときだけ使う。名前のカードが無ければ組み立てない。
+/// `{cards}` の言い回しにある言葉はカードの名前として読まない。名前のカードが無ければ組み立てない。
 pub(crate) const NAMED: &[Phrase] = &[
     Phrase {
         key: "自分の山札から「{card_name}」を{n}枚選び、相手に見せて、手札に加える。",
@@ -1202,7 +1287,7 @@ pub(crate) const CONDITIONS: &[Condition] = &[
 ];
 
 /// `index` 番目の「」の名前のポケモンが、自分の場にいる。
-fn in_play(p: &Bound, index: usize) -> Result<Cond, BuildError> {
+pub(crate) fn in_play(p: &Bound, index: usize) -> Result<Cond, BuildError> {
     Ok(Cond::has_pokemon(
         PokemonGroup::Field(YOU),
         PokemonFilter::SameName(p.params.card(index)?),
