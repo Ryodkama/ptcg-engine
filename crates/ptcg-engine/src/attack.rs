@@ -14,7 +14,7 @@ use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
-use crate::derived::{CostBasis, compute_derived};
+use crate::derived::{CostBasis, Derived, compute_derived};
 use crate::effect::{Advance, Effect, EffectFrame, cabt_attack_may_change, field_pokemon};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
@@ -122,7 +122,7 @@ fn attack_def(state: &GameState, card: CardIdx, attack: AttackIndex) -> Option<C
 /// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.4、17）。
 /// 効果を最後まで解決できないワザも宣言できる（上級ガイド p.7、9〜11、docs/design.md 7 章）。
 /// 互換モードでは、C++ 版が選ばせないワザを除く（[`cabt_allows`]）。
-pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
+pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derived) -> Vec<Choice> {
     let player = turn.player();
     let Some(active) = state.zones(player).active() else {
         return Vec::new();
@@ -137,7 +137,6 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     else {
         return Vec::new();
     };
-    let derived = compute_derived(state, Phase::Turn);
     let Some(derived) = derived.pokemon(card) else {
         return Vec::new();
     };

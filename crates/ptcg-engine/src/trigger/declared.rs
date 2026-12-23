@@ -5,10 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{Origin, Phase};
+use crate::applied::Origin;
 use crate::catalog::{Ability, DeclaredWhen};
 use crate::decision::{Choice, InternalError};
-use crate::derived::{PokemonDerived, compute_derived};
+use crate::derived::{Derived, PokemonDerived};
 use crate::effect::{EffectFrame, holds_now, may_change};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
@@ -52,12 +52,15 @@ fn declared_when(ability: &Ability) -> Option<DeclaredWhen> {
 
 /// `player` が今使える、宣言して使う特性。特性がなくなっているポケモンの特性、使える条件を
 /// 満たさないか使っても何も変わらないと分かっている特性と、宣言して使う特性でない番号（壊れた保存データ）は出さない。
-pub(crate) fn declared_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+pub(crate) fn declared_choices(
+    state: &GameState,
+    player: PlayerId,
+    derived: &Derived,
+) -> Vec<Choice> {
     let opportunities = &state.triggers().opportunities;
     if opportunities.is_empty() {
         return Vec::new();
     }
-    let derived = compute_derived(state, Phase::Turn);
     opportunities
         .iter()
         .filter_map(|opportunity| {

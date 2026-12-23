@@ -34,7 +34,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let can_play_basic = zones.bench_room() > 0;
     let can_attach = !turn.has_used(OncePerTurn::AttachEnergy);
     let derived = compute_derived(state, Phase::Turn);
-    let mut choices = trigger::declared_choices(state, player);
+    let mut choices = trigger::declared_choices(state, player, &derived);
     for card in state.distinct_cards(zones.hand(), |_| true) {
         let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
             continue;
@@ -70,7 +70,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     }
     choices.extend(play::ability_choices(state, turn, &derived));
     choices.extend(play::stadium_choice(state, turn));
-    choices.extend(attack::attack_choices(state, turn));
+    choices.extend(attack::attack_choices(state, turn, &derived));
     if can_retreat(state, turn, &derived) {
         choices.push(Choice::Retreat);
     }

@@ -12,6 +12,8 @@
 mod declared;
 mod frame;
 
+use std::cell::LazyCell;
+
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{Origin, Phase};
@@ -233,16 +235,23 @@ struct Listener<'a> {
 /// 付いているどうぐ（つけた順）、受けたリスナー（受けた順）と並べる。並びは順番を選ぶ判断の
 /// 選択肢の並びにだけ使う。
 fn listeners(state: &GameState, turn: TurnInfo, phase: Phase) -> Vec<Listener<'_>> {
-    let derived = compute_derived(state, phase);
+    // 特性かどうぐのトリガーがあるときにだけ求める。
+    let derived = LazyCell::new(|| compute_derived(state, phase));
     let mut listeners = Vec::new();
     for player in [turn.player(), turn.player().opponent()] {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();
             let holder = pokemon.id();
-            let values = derived.pokemon(card);
-            let abilities_active = values.is_some_and(PokemonDerived::abilities_active);
-            if abilities_active && let Some(instance) = state.card(card) {
+            if let Some(instance) = state.card(card) {
                 for ability in state.catalog().abilities(instance.id()) {
+                    let is_active = || {
+                        derived
+                            .pokemon(card)
+                            .is_some_and(PokemonDerived::abilities_active)
+                    };
+                    if ability.triggers.is_empty() || !is_active() {
+                        continue;
+                    }
                     listeners.extend(ability.triggers.iter().map(|trigger| Listener {
                         holder,
                         user: player,
@@ -251,19 +260,25 @@ fn listeners(state: &GameState, turn: TurnInfo, phase: Phase) -> Vec<Listener<'_
                     }));
                 }
             }
-            if !values.is_some_and(PokemonDerived::tools_negated) {
-                for &tool in pokemon.tools() {
-                    let Some(instance) = state.card(tool) else {
-                        continue;
-                    };
-                    let triggers = state.catalog().tool_triggers(instance.id());
-                    listeners.extend(triggers.iter().map(|trigger| Listener {
-                        holder,
-                        user: player,
-                        origin: Origin::Tool(tool),
-                        trigger,
-                    }));
+            for &tool in pokemon.tools() {
+                let Some(instance) = state.card(tool) else {
+                    continue;
+                };
+                let triggers = state.catalog().tool_triggers(instance.id());
+                let is_negated = || {
+                    derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::tools_negated)
+                };
+                if triggers.is_empty() || is_negated() {
+                    continue;
                 }
+                listeners.extend(triggers.iter().map(|trigger| Listener {
+                    holder,
+                    user: player,
+                    origin: Origin::Tool(tool),
+                    trigger,
+                }));
             }
             listeners.extend(
                 state

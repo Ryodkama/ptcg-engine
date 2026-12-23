@@ -86,11 +86,16 @@ fn begin(
 ) -> Result<(), InternalError> {
     let turn = state.turn().ok_or(InternalError::NotInTurn)?;
     // 継続効果の出どころが変わりうる区切りなので、特性どうしの無効化もここで見る。
-    state.report_mutual_negation();
+    let derived = compute_derived(state, state.phase());
+    state.report_mutual_negation(&derived);
     // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
-    attachment::discard_unattachable_energy(state)?;
+    let derived = if attachment::discard_unattachable_energy(state)? {
+        compute_derived(state, state.phase())
+    } else {
+        derived
+    };
     let order = next_turn_order(state)?;
-    let batch = knocked_out_now(state, order)?;
+    let batch = knocked_out_now(state, order, &derived)?;
     if batch.is_empty() {
         return finish(state, owed);
     }
@@ -175,10 +180,10 @@ pub(crate) fn fill_empty_active(state: &mut GameState) -> Result<(), InternalErr
     Ok(())
 }
 
-/// 残り HP がなくなった場のポケモンがいるか。
-pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> {
+/// 残り HP がなくなった場のポケモンがいるか。`derived` は今の派生値。
+pub(crate) fn any_knocked_out(state: &GameState, derived: &Derived) -> Result<bool, InternalError> {
     let order = next_turn_order(state)?;
-    Ok(!knocked_out_now(state, order)?.is_empty())
+    Ok(!knocked_out_now(state, order, derived)?.is_empty())
 }
 
 /// 3. きぜつしたポケモンを同時にトラッシュし、相手がとるサイドの枚数を `owed` に足す。
@@ -345,10 +350,10 @@ fn prize_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
 fn knocked_out_now(
     state: &GameState,
     order: [PlayerId; 2],
+    derived: &Derived,
 ) -> Result<Vec<(PlayerId, CardIdx)>, InternalError> {
     let mut knocked_out = Vec::new();
     // 最大 HP は継続効果を反映した値で比べる。効果で 0 になれば、ダメカンが無くてもきぜつする。
-    let derived = compute_derived(state, state.phase());
     for player in order {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();

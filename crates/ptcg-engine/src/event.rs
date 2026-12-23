@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
-use crate::derived::compute_derived;
+use crate::derived::Derived;
 use crate::ids::{AbilityIndex, AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
@@ -472,15 +472,13 @@ impl GameState {
 
     /// 特性どうしで互いの特性をなくしあう組のうち、前に見たときに無かったものを出来事に出す
     /// （docs/design-effects.md 8.3）。派生値は状態を変えずに求めるので、出すのはここで行う。
-    /// 出来事を出さない設定では、派生値を求めない。
-    pub(crate) fn report_mutual_negation(&mut self) {
+    /// `derived` は今の派生値。
+    pub(crate) fn report_mutual_negation(&mut self, derived: &Derived) {
         if self.events_mut().recording == EventRecording::Off {
             self.events_mut().mutual_negation.clear();
             return;
         }
-        let now = compute_derived(self, self.phase())
-            .mutual_negation()
-            .to_vec();
+        let now = derived.mutual_negation().to_vec();
         for &(a, b) in &now {
             if self.events_mut().mutual_negation.contains(&(a, b)) {
                 continue;
