@@ -35,14 +35,11 @@ pub(crate) enum Piece {
     /// [`Hit::without_printed`] と同じく、ダメージの表記の無いワザにだけ使える。
     EffectWithDamage(Effect),
     /// 相手のバトルポケモンへのダメージの量を決める部品（「×」「ダメージ追加」「小さくなる」）。
-    /// `times_unit` は「×{n}ダメージ」の `{n}` で、ダメージの表記の数と同じでなければならない。
     Damage {
         /// 量を決めるために、ダメージの前に行うこと（コインを投げる、カードをトラッシュする）。
         first: Option<Effect>,
         /// 部品。
         parts: AttackText,
-        /// 「×{n}ダメージ」の `{n}`。
-        times_unit: Option<u16>,
         /// `first` で 1 枚も選ばないことができ、「のぞむなら、」を付けても同じ意味になるか。
         may_choose_none: bool,
     },
@@ -363,7 +360,6 @@ fn damage(first: Option<Effect>, parts: AttackText) -> Result<Piece, BuildError>
     Ok(Piece::Damage {
         first,
         parts,
-        times_unit: None,
         may_choose_none: false,
     })
 }
@@ -372,8 +368,7 @@ fn damage(first: Option<Effect>, parts: AttackText) -> Result<Piece, BuildError>
 fn times(first: Option<Effect>, count: Expr, unit: u16) -> Result<Piece, BuildError> {
     Ok(Piece::Damage {
         first,
-        parts: times_damage(count),
-        times_unit: Some(unit),
+        parts: times_damage(count, unit),
         may_choose_none: false,
     })
 }
@@ -1168,7 +1163,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
             Ok(Piece::Damage {
                 first: Some(discard),
                 parts: bonus_damage(mul(count, p.n(1)?)),
-                times_unit: None,
                 may_choose_none: true,
             })
         },

@@ -299,8 +299,6 @@ fn reason(rejection: &Rejection) -> &'static str {
         Rejection::Unsupported { .. } => "値か言い回しの組み合わせを扱えない",
         Rejection::Rule { .. } => "つなぎの規則に合わない",
         Rejection::Damage(_) => "ダメージの表記と合わない",
-        Rejection::PrintedDamage => "表記の無いワザだけの句に、表記がある",
-        Rejection::TimesUnit { .. } => "×の数が表記と違う",
     }
 }
 

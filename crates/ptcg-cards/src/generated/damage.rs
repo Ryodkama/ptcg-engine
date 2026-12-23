@@ -12,7 +12,7 @@ use ptcg_engine::{
 use super::{add, continuous, min, mul, n, sub};
 use crate::registry::{
     AttackText, Entry, also_damage, also_damage_by, before_damage, bonus_damage, damage_weakness,
-    effects, ignoring_effects, minus_damage, times_damage, without_weakness,
+    effects, ignoring_effects, minus_damage, times_damage, unprinted, without_weakness,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -20,10 +20,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "おたがいのバトルポケモンについているエネルギーの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(add(
-                Expr::Energies(Target::Active(PlayerSpec::You)),
-                Expr::Energies(Target::Active(PlayerSpec::Opponent)),
-            )))
+            Ok(times_damage(
+                add(
+                    Expr::Energies(Target::Active(PlayerSpec::You)),
+                    Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                ),
+                30,
+            ))
         },
     },
     // 句 {count}ぶんコインを投げ、オモテの数×{n}ダメージ。（値 60、おたがいのバトルポケモンについているエネルギーの数）
@@ -38,7 +41,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 )),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 60)))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 20、おたがいのベンチポケモンの数）
@@ -203,17 +206,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 {count}×{n}ダメージ。（値 30、このポケモンについているエネルギーの数）
     Entry {
         key: "このポケモンについているエネルギーの数×30ダメージ。",
-        build: |_| Ok(times_damage(Expr::Energies(Target::This))),
+        build: |_| Ok(times_damage(Expr::Energies(Target::This), 30)),
     },
     // 句 {count}×{n}ダメージ。（値 40、このポケモンについているエネルギーの数）
     Entry {
         key: "このポケモンについているエネルギーの数×40ダメージ。",
-        build: |_| Ok(times_damage(Expr::Energies(Target::This))),
+        build: |_| Ok(times_damage(Expr::Energies(Target::This), 40)),
     },
     // 句 {count}×{n}ダメージ。（値 50、このポケモンについているエネルギーの数）
     Entry {
         key: "このポケモンについているエネルギーの数×50ダメージ。",
-        build: |_| Ok(times_damage(Expr::Energies(Target::This))),
+        build: |_| Ok(times_damage(Expr::Energies(Target::This), 50)),
     },
     // 句 {count}×{n}ダメージ追加。（値 50、このポケモンについているエネルギーの数）
     Entry {
@@ -229,7 +232,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::Times(Expr::Energies(Target::This)),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 70)))
         },
     },
     // 句 {count}ぶんコインを投げ、オモテの数×{n}ダメージ。（値 80、このポケモンについているエネルギーの数）
@@ -241,7 +244,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::Times(Expr::Energies(Target::This)),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 80)))
         },
     },
     // 句 {count}ぶんコインを投げ、オモテの数×{n}ダメージ。（値 90、このポケモンについているエネルギーの数）
@@ -253,7 +256,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::Times(Expr::Energies(Target::This)),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 90)))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、120）
@@ -307,7 +310,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン1匹に、120ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
@@ -319,7 +322,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 2、120）
@@ -329,7 +332,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン2匹に、それぞれ120ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
@@ -341,7 +344,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 2、60）
@@ -351,7 +354,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン2匹に、それぞれ60ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
@@ -363,7 +366,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(60))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 2、90）
@@ -373,7 +376,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン2匹に、それぞれ90ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
@@ -385,7 +388,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 2、120、このポケモンについているエネルギー）
@@ -398,7 +401,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Selection::UpTo(n(2)),
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 120)))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 3、エネルギー） ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、280）
@@ -408,7 +411,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン1匹に、280ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::discard_energy(Target::This, Selection::Exactly(n(3)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
@@ -420,7 +423,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(280))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、100）
@@ -494,7 +497,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン1匹に、120ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Attached(Target::This),
@@ -516,7 +519,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、90）
@@ -526,7 +529,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン1匹に、90ダメージ。［ベンチは弱点・抵抗力を計算しない。\
               ］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Attached(Target::This),
@@ -548,7 +551,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 3、110）
@@ -558,7 +561,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン3匹に、それぞれ110ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Attached(Target::This),
@@ -580,7 +583,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(110))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 60、このポケモンについている基本エネルギー）
@@ -601,7 +604,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 60)))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 悪、40、このポケモンについている{type}エネルギーの数）
@@ -631,7 +634,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               このポケモンをベンチポケモンと入れ替える。",
         build: |_| {
             Ok(
-                times_damage(Expr::EnergiesOf(Target::This, EnergyType::Water))
+                times_damage(Expr::EnergiesOf(Target::This, EnergyType::Water), 30)
                     .and(effects(Effect::switch_own_active(Var(0)))),
             )
         },
@@ -665,7 +668,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::Times(Expr::EnergiesOf(Target::This, EnergyType::Water)),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 90)))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 炎、20、このポケモンについている{type}エネルギーの数）
@@ -707,7 +710,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::Times(Expr::EnergiesOf(Target::This, EnergyType::Fire)),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 80)))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、炎エネルギー） ＋ 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、120）
@@ -717,7 +720,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のベンチポケモン1匹に、120ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::ChooseCards {
                         chooser: PlayerSpec::You,
@@ -741,7 +744,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 5、70、このポケモンについている炎エネルギー）
@@ -762,7 +765,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 70)))
         },
     },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 炎エネルギー） ＋ 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、180）
@@ -772,7 +775,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のベンチポケモン1匹に、180ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Attached(Target::This),
@@ -794,7 +797,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(180))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 草、30、このポケモンについている{type}エネルギーの数）
@@ -821,10 +824,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "このポケモンについている超エネルギーの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::EnergiesOf(
-                Target::This,
-                EnergyType::Psychic,
-            )))
+            Ok(times_damage(
+                Expr::EnergiesOf(Target::This, EnergyType::Psychic),
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 超、40、このポケモンについている{type}エネルギーの数）
@@ -866,7 +869,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::Times(Expr::EnergiesOf(Target::This, EnergyType::Metal)),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 80)))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 2、120、このポケモンについている鋼エネルギー）
@@ -887,7 +890,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 120)))
         },
     },
     // 句 {held}をすべてトラッシュし、その枚数×{n}ダメージ。（値 50、このポケモンについている鋼エネルギー）
@@ -906,7 +909,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 50)))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 雷、40、このポケモンについている{type}エネルギーの数）
@@ -923,10 +926,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "このポケモンについている雷エネルギーの数×60ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::EnergiesOf(
-                Target::This,
-                EnergyType::Lightning,
-            )))
+            Ok(times_damage(
+                Expr::EnergiesOf(Target::This, EnergyType::Lightning),
+                60,
+            ))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、雷エネルギー） ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、220）
@@ -936,7 +939,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン1匹に、220ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::ChooseCards {
                         chooser: PlayerSpec::You,
@@ -960,7 +963,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(220))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 句 {held}をすべてトラッシュし、その枚数×{n}ダメージ。（値 50、このポケモンについている雷エネルギー）
@@ -979,7 +982,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 50)))
         },
     },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 雷エネルギー） ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、90）
@@ -989,7 +992,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のポケモン1匹に、90ダメージ。［ベンチは弱点・抵抗力を計算しない。\
               ］",
         build: |_| {
-            Ok(effects(Effect::seq([
+            Ok(unprinted().and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Attached(Target::This),
@@ -1011,13 +1014,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
-            ])))
+            ]))))
         },
     },
     // 句 {count}×{n}ダメージ。（値 10、このポケモンにのっているダメカンの数）
     Entry {
         key: "このポケモンにのっているダメカンの数×10ダメージ。",
-        build: |_| Ok(times_damage(Expr::DamageCounters(Target::This))),
+        build: |_| Ok(times_damage(Expr::DamageCounters(Target::This), 10)),
     },
     // 句 {count}×{n}ダメージぶん、このワザのダメージは小さくなる。（値 10、このポケモンにのっているダメカンの数）
     Entry {
@@ -1033,7 +1036,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 {count}×{n}ダメージ。（値 20、このポケモンにのっているダメカンの数）
     Entry {
         key: "このポケモンにのっているダメカンの数×20ダメージ。",
-        build: |_| Ok(times_damage(Expr::DamageCounters(Target::This))),
+        build: |_| Ok(times_damage(Expr::DamageCounters(Target::This), 20)),
     },
     // 句 {count}×{n}ダメージぶん、このワザのダメージは小さくなる。（値 20、このポケモンにのっているダメカンの数）
     Entry {
@@ -1044,7 +1047,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 {count}×{n}ダメージ。（値 30、このポケモンにのっているダメカンの数）
     Entry {
         key: "このポケモンにのっているダメカンの数×30ダメージ。",
-        build: |_| Ok(times_damage(Expr::DamageCounters(Target::This))),
+        build: |_| Ok(times_damage(Expr::DamageCounters(Target::This), 30)),
     },
     // 句 {count}×{n}ダメージ追加。（値 30、このポケモンにのっているダメカンの数）
     Entry {
@@ -1620,7 +1623,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 100)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。（値 100）
@@ -1642,7 +1645,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 10)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ。（値 20）
@@ -1653,7 +1656,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 20)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。（値 20）
@@ -1675,7 +1678,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 30)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。（値 30）
@@ -1697,7 +1700,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 40)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ。（値 50）
@@ -1708,7 +1711,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 50)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。（値 50）
@@ -1730,7 +1733,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 60)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ。（値 70）
@@ -1741,7 +1744,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 70)))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ。（値 90）
@@ -1752,7 +1755,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 90)))
         },
     },
     // 規則 コインを1回投げウラなら、 ＋ 句 このポケモンにも{n}ダメージ。（値 30）
@@ -1886,7 +1889,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     store: Var(0),
                 },
             )))
-            .and(also_damage(Target::Chosen(Var(0)), 10)))
+            .and(also_damage(Target::Chosen(Var(0)), 10))
+            .and(unprinted()))
         },
     },
     // 規則 コインを{n}回投げ、すべてウラなら、（値 2） ＋ 句 このポケモンにも{n}ダメージ。（値 90）
@@ -2028,7 +2032,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(3)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 50)))
+            .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted()))
         },
     },
     // 規則 〜なら、：場にスタジアムが出ていない ＋ 句 このワザは失敗。
@@ -2136,20 +2141,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手がすでにとったサイドの枚数×60ダメージ。",
         build: |_| {
-            Ok(times_damage(sub(
-                n(6),
-                Expr::PrizesRemaining(PlayerSpec::Opponent),
-            )))
+            Ok(times_damage(
+                sub(n(6), Expr::PrizesRemaining(PlayerSpec::Opponent)),
+                60,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 70、相手がすでにとったサイドの枚数）
     Entry {
         key: "相手がすでにとったサイドの枚数×70ダメージ。",
         build: |_| {
-            Ok(times_damage(sub(
-                n(6),
-                Expr::PrizesRemaining(PlayerSpec::Opponent),
-            )))
+            Ok(times_damage(
+                sub(n(6), Expr::PrizesRemaining(PlayerSpec::Opponent)),
+                70,
+            ))
         },
     },
     // 規則 〜なら、：相手のサイドの残り枚数が{n}枚（値 1） ＋ 句 {n}ダメージ追加。（値 200）
@@ -2259,29 +2264,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のトラッシュにあるエネルギーの枚数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsMatching {
-                from: CardSource::Zone {
-                    player: PlayerSpec::Opponent,
-                    zone: CardZone::Discard,
+            Ok(times_damage(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                        CardFilter::Pokemon,
+                        CardFilter::AnyTrainer,
+                    ]))),
                 },
-                filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                    CardFilter::Pokemon,
-                    CardFilter::AnyTrainer,
-                ]))),
-            }))
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、相手のトラッシュにある基本エネルギーの枚数）
     Entry {
         key: "相手のトラッシュにある基本エネルギーの枚数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsMatching {
-                from: CardSource::Zone {
-                    player: PlayerSpec::Opponent,
-                    zone: CardZone::Discard,
+            Ok(times_damage(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::BasicEnergy,
                 },
-                filter: CardFilter::BasicEnergy,
-            }))
+                30,
+            ))
         },
     },
     // 規則 〜なら、：相手のバトルポケモンが{kind}（値 1進化ポケモン） ＋ 句 {n}ダメージ追加。（値 90）
@@ -2915,9 +2926,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のバトルポケモンについているエネルギーの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::Energies(Target::Active(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 20、相手のバトルポケモンについているエネルギーの数）
@@ -3005,9 +3017,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のバトルポケモンにのっているダメカンの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::DamageCounters(Target::Active(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::DamageCounters(Target::Active(PlayerSpec::Opponent)),
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 30、相手のバトルポケモンにのっているダメカンの数）
@@ -3044,9 +3057,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のバトルポケモンにのっているダメカンの数×70ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::DamageCounters(Target::Active(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::DamageCounters(Target::Active(PlayerSpec::Opponent)),
+                70,
+            ))
         },
     },
     // 規則 〜なら、：{who}にダメカンがのっていない（値 相手のバトルポケモン） ＋ 句 このワザは失敗。
@@ -3238,18 +3252,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のバトルポケモンのにげるためのエネルギーの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::RetreatCost(Target::Active(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、相手のバトルポケモンのにげるためのエネルギーの数）
     Entry {
         key: "相手のバトルポケモンのにげるためのエネルギーの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::RetreatCost(Target::Active(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージぶん、このワザのダメージは小さくなる。（値 30、相手のバトルポケモンのにげるためのエネルギーの数）
@@ -3277,9 +3293,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のバトルポケモンのにげるためのエネルギーの数×50ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::RetreatCost(Target::Active(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
+                50,
+            ))
         },
     },
     // 句 {count}×{n}ダメージぶん、このワザのダメージは小さくなる。（値 50、相手のバトルポケモンのにげるためのエネルギーの数）
@@ -3316,7 +3333,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(1)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 40)))
+            .and(also_damage(Target::Chosen(Var(0)), 40))
+            .and(unprinted()))
         },
     },
     // 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、50）
@@ -3332,7 +3350,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(1)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 50)))
+            .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted()))
         },
     },
     // 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、70）
@@ -3348,7 +3367,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(1)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 70)))
+            .and(also_damage(Target::Chosen(Var(0)), 70))
+            .and(unprinted()))
         },
     },
     // 句 相手のベンチポケモン{n}匹に、そのポケモンにのっているダメカンの数×{n}ダメージ。（値 1、20）
@@ -3368,7 +3388,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(20)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のベンチポケモン{n}匹に、{count}×{n}ダメージ。（値 1、60、相手がすでにとったサイドの枚数）
@@ -3391,7 +3412,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     sub(n(6), Expr::PrizesRemaining(PlayerSpec::Opponent)),
                     n(60),
                 ),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。（値 2、130）
@@ -3456,9 +3478,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のベンチポケモンの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonCount(Target::Bench(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::PokemonCount(Target::Bench(PlayerSpec::Opponent)),
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 30、相手のベンチポケモンの数）
@@ -3475,9 +3498,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のベンチポケモンの数×70ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonCount(Target::Bench(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::PokemonCount(Target::Bench(PlayerSpec::Opponent)),
+                70,
+            ))
         },
     },
     // 句 {who}に、それぞれ{n}ダメージ。（値 50、相手のベンチポケモン全員）
@@ -3485,7 +3509,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のベンチポケモン全員に、それぞれ50ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
-        build: |_| Ok(also_damage(Target::Bench(PlayerSpec::Opponent), 50)),
+        build: |_| Ok(also_damage(Target::Bench(PlayerSpec::Opponent), 50).and(unprinted())),
     },
     // 句 {who}にも、それぞれ{n}ダメージ。（値 10、相手のベンチポケモン全員）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
@@ -3532,6 +3556,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted())
             .and(without_weakness())
             .and(ignoring_effects()))
         },
@@ -3550,6 +3575,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 70))
+            .and(unprinted())
             .and(without_weakness()))
         },
     },
@@ -3570,7 +3596,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::Energies(Target::This), n(20)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、{count}×{n}ダメージ。（値 1、30、このポケモンについているエネルギーの数）
@@ -3590,7 +3617,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::Energies(Target::This), n(30)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、{count}×{n}ダメージ。（値 1、水、30、このポケモンについている{type}エネルギーの数）
@@ -3610,7 +3638,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::EnergiesOf(Target::This, EnergyType::Water), n(30)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、{count}×{n}ダメージ。（値 1、草、20、このポケモンについている{type}エネルギーの数）
@@ -3630,7 +3659,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::EnergiesOf(Target::This, EnergyType::Grass), n(20)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、{count}×{n}ダメージ。（値 1、20、このポケモンにのっているダメカンの数）
@@ -3650,7 +3680,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::DamageCounters(Target::This), n(20)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、そのポケモンにのっているダメカンの数×{n}ダメージ。（値 1、30）
@@ -3670,7 +3701,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage_by(
                 Target::Chosen(Var(0)),
                 mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(30)),
-            )))
+            ))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 2、50）
@@ -3688,6 +3720,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted())
             .and(without_weakness())
             .and(ignoring_effects()))
         },
@@ -3705,7 +3738,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(2)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 50)))
+            .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 2、60）
@@ -3721,7 +3755,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(2)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 60)))
+            .and(also_damage(Target::Chosen(Var(0)), 60))
+            .and(unprinted()))
         },
     },
     // 句 相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 3、30）
@@ -3737,7 +3772,8 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::Exactly(n(3)),
                 store: Var(0),
             })
-            .and(also_damage(Target::Chosen(Var(0)), 30)))
+            .and(also_damage(Target::Chosen(Var(0)), 30))
+            .and(unprinted()))
         },
     },
     // 句 {who}に、それぞれ{n}ダメージ。（値 10、相手のポケモン全員）
@@ -3745,56 +3781,60 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のポケモン全員に、それぞれ10ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
-        build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 10)),
+        build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 10).and(unprinted())),
     },
     // 句 {who}に、それぞれ{n}ダメージ。（値 20、相手のポケモン全員）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
         key: "相手のポケモン全員に、それぞれ20ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
-        build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 20)),
+        build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 20).and(unprinted())),
     },
     // 句 {who}に、それぞれ{n}ダメージ。（値 30、相手のポケモン全員）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
         key: "相手のポケモン全員に、それぞれ30ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
-        build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 30)),
+        build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 30).and(unprinted())),
     },
     // 句 {count}×{n}ダメージ。（値 20、相手のポケモン全員についているエネルギーの数）
     Entry {
         key: "相手のポケモン全員についているエネルギーの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::Energies(Target::Field(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::Energies(Target::Field(PlayerSpec::Opponent)),
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 40、相手のポケモン全員についているエネルギーの数）
     Entry {
         key: "相手のポケモン全員についているエネルギーの数×40ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::Energies(Target::Field(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::Energies(Target::Field(PlayerSpec::Opponent)),
+                40,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 50、相手のポケモン全員についているエネルギーの数）
     Entry {
         key: "相手のポケモン全員についているエネルギーの数×50ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::Energies(Target::Field(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::Energies(Target::Field(PlayerSpec::Opponent)),
+                50,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 60、相手のポケモン全員についているエネルギーの数）
     Entry {
         key: "相手のポケモン全員についているエネルギーの数×60ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::Energies(Target::Field(
-                PlayerSpec::Opponent,
-            ))))
+            Ok(times_damage(
+                Expr::Energies(Target::Field(PlayerSpec::Opponent)),
+                60,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 10、相手のポケモン全員にのっているダメカンの数）
@@ -3811,36 +3851,45 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手の場の「ポケモンex」の数×60ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonMatching {
-                from: PokemonGroup::Field(PlayerSpec::Opponent),
-                filter: PokemonFilter::WithTag(PokemonTag::Ex),
-            }))
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                },
+                60,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 50、相手の場のたねポケモンの数）
     Entry {
         key: "相手の場のたねポケモンの数×50ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonMatching {
-                from: PokemonGroup::Field(PlayerSpec::Opponent),
-                filter: PokemonFilter::OfStage(Stage::Basic),
-            }))
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::OfStage(Stage::Basic),
+                },
+                50,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 50、相手の場の進化ポケモンの数）
     Entry {
         key: "相手の場の進化ポケモンの数×50ダメージ。",
         build: |_| {
-            Ok(times_damage(add(
-                Expr::PokemonMatching {
-                    from: PokemonGroup::Field(PlayerSpec::Opponent),
-                    filter: PokemonFilter::OfStage(Stage::Stage1),
-                },
-                Expr::PokemonMatching {
-                    from: PokemonGroup::Field(PlayerSpec::Opponent),
-                    filter: PokemonFilter::OfStage(Stage::Stage2),
-                },
-            )))
+            Ok(times_damage(
+                add(
+                    Expr::PokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::OfStage(Stage::Stage1),
+                    },
+                    Expr::PokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::OfStage(Stage::Stage2),
+                    },
+                ),
+                50,
+            ))
         },
     },
     // 規則 〜なら、：相手の手札が{n}枚以下（値 3） ＋ 句 {n}ダメージ追加。（値 120）
@@ -3885,30 +3934,39 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手の手札の枚数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsIn {
-                player: PlayerSpec::Opponent,
-                zone: CardZone::Hand,
-            }))
+            Ok(times_damage(
+                Expr::CardsIn {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、相手の手札の枚数）
     Entry {
         key: "相手の手札の枚数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsIn {
-                player: PlayerSpec::Opponent,
-                zone: CardZone::Hand,
-            }))
+            Ok(times_damage(
+                Expr::CardsIn {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 50、相手の手札の枚数）
     Entry {
         key: "相手の手札の枚数×50ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsIn {
-                player: PlayerSpec::Opponent,
-                zone: CardZone::Hand,
-            }))
+            Ok(times_damage(
+                Expr::CardsIn {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                50,
+            ))
         },
     },
     // 句 相手の手札を見て、その中にある{cards}の枚数×{n}ダメージ。（値 50、トレーナーズ）
@@ -3926,7 +3984,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::Reveal { cards: Var(0) },
             ]))
-            .and(times_damage(Expr::CountOf(Var(0), CardFilter::AnyTrainer))))
+            .and(times_damage(
+                Expr::CountOf(Var(0), CardFilter::AnyTrainer),
+                50,
+            )))
         },
     },
     // 句 相手の手札を見て、その中にある{cards}の枚数×{n}ダメージ。（値 60、トレーナーズ）
@@ -3944,27 +4005,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::Reveal { cards: Var(0) },
             ]))
-            .and(times_damage(Expr::CountOf(Var(0), CardFilter::AnyTrainer))))
+            .and(times_damage(
+                Expr::CountOf(Var(0), CardFilter::AnyTrainer),
+                60,
+            )))
         },
     },
     // 句 {count}×{n}ダメージ。（値 70、自分がすでにとったサイドの枚数）
     Entry {
         key: "自分がすでにとったサイドの枚数×70ダメージ。",
         build: |_| {
-            Ok(times_damage(sub(
-                n(6),
-                Expr::PrizesRemaining(PlayerSpec::You),
-            )))
+            Ok(times_damage(
+                sub(n(6), Expr::PrizesRemaining(PlayerSpec::You)),
+                70,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 80、自分がすでにとったサイドの枚数）
     Entry {
         key: "自分がすでにとったサイドの枚数×80ダメージ。",
         build: |_| {
-            Ok(times_damage(sub(
-                n(6),
-                Expr::PrizesRemaining(PlayerSpec::You),
-            )))
+            Ok(times_damage(
+                sub(n(6), Expr::PrizesRemaining(PlayerSpec::You)),
+                80,
+            ))
         },
     },
     // 規則 〜なら、：自分のサイドの残り枚数が、相手のサイドの残り枚数より多い ＋ 句 {n}ダメージ追加。（値 100）
@@ -4041,26 +4105,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "自分のトラッシュにあるドラゴンポケモンの枚数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsMatching {
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Discard,
+            Ok(times_damage(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::PokemonOfType(EnergyType::Dragon),
                 },
-                filter: CardFilter::PokemonOfType(EnergyType::Dragon),
-            }))
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 10、自分のトラッシュにある超ポケモンの枚数）
     Entry {
         key: "自分のトラッシュにある超ポケモンの枚数×10ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsMatching {
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Discard,
+            Ok(times_damage(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::PokemonOfType(EnergyType::Psychic),
                 },
-                filter: CardFilter::PokemonOfType(EnergyType::Psychic),
-            }))
+                10,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 10、自分のトラッシュにある超ポケモンの枚数）
@@ -4318,9 +4388,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "自分のベンチポケモンの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonCount(Target::Bench(
-                PlayerSpec::You,
-            ))))
+            Ok(times_damage(
+                Expr::PokemonCount(Target::Bench(PlayerSpec::You)),
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 20、自分のベンチポケモンの数）
@@ -4358,10 +4429,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "自分のポケモン全員についている「ポケモンのどうぐ」の数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsMatching {
-                from: CardSource::Tools(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::Any,
-            }))
+            Ok(times_damage(
+                Expr::CardsMatching {
+                    from: CardSource::Tools(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                },
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 草、30、自分のポケモン全員についている{type}エネルギーの数）
@@ -4378,10 +4452,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "自分のポケモン全員についている超エネルギーの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::EnergiesOf(
-                Target::Field(PlayerSpec::You),
-                EnergyType::Psychic,
-            )))
+            Ok(times_damage(
+                Expr::EnergiesOf(Target::Field(PlayerSpec::You), EnergyType::Psychic),
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 超、30、自分のポケモン全員についている{type}エネルギーの数）
@@ -4398,30 +4472,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "自分のポケモン全員についている超エネルギーの数×50ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::EnergiesOf(
-                Target::Field(PlayerSpec::You),
-                EnergyType::Psychic,
-            )))
+            Ok(times_damage(
+                Expr::EnergiesOf(Target::Field(PlayerSpec::You), EnergyType::Psychic),
+                50,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 40、自分の場の1進化ポケモンの数）
     Entry {
         key: "自分の場の1進化ポケモンの数×40ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonMatching {
-                from: PokemonGroup::Field(PlayerSpec::You),
-                filter: PokemonFilter::OfStage(Stage::Stage1),
-            }))
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::OfStage(Stage::Stage1),
+                },
+                40,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 20、自分の場のたねポケモンの数）
     Entry {
         key: "自分の場のたねポケモンの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonMatching {
-                from: PokemonGroup::Field(PlayerSpec::You),
-                filter: PokemonFilter::OfStage(Stage::Basic),
-            }))
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::OfStage(Stage::Basic),
+                },
+                20,
+            ))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 4、60、自分の場のポケモンについているエネルギー）
@@ -4434,7 +4514,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Selection::UpTo(n(4)),
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 60)))
         },
     },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 70、自分の場のポケモンについている基本エネルギー）
@@ -4455,7 +4535,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 70)))
         },
     },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 60、自分の場のポケモンについている水エネルギー）
@@ -4476,7 +4556,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 60)))
         },
     },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 90、自分の場のポケモンについている炎エネルギー）
@@ -4497,7 +4577,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 90)))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 3、70、自分の場のポケモンについている草エネルギー）
@@ -4518,25 +4598,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 70)))
         },
     },
     // 句 {count}×{n}ダメージ。（値 20、自分の場のポケモンの数）
     Entry {
         key: "自分の場のポケモンの数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonCount(Target::Field(
-                PlayerSpec::You,
-            ))))
+            Ok(times_damage(
+                Expr::PokemonCount(Target::Field(PlayerSpec::You)),
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、自分の場のポケモンの数）
     Entry {
         key: "自分の場のポケモンの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonCount(Target::Field(
-                PlayerSpec::You,
-            ))))
+            Ok(times_damage(
+                Expr::PokemonCount(Target::Field(PlayerSpec::You)),
+                30,
+            ))
         },
     },
     // 句 {count}ぶんコインを投げ、オモテの数×{n}ダメージ。（値 60、自分の場の悪ポケモンの数）
@@ -4550,17 +4632,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 }),
                 store: Var(0),
             })
-            .and(times_damage(Expr::Heads(Var(0)))))
+            .and(times_damage(Expr::Heads(Var(0)), 60)))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、自分の場の草ポケモンの数）
     Entry {
         key: "自分の場の草ポケモンの数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::PokemonMatching {
-                from: PokemonGroup::Field(PlayerSpec::You),
-                filter: PokemonFilter::OfType(EnergyType::Grass),
-            }))
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::OfType(EnergyType::Grass),
+                },
+                30,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 40、自分の場の進化ポケモンの数）
@@ -4594,7 +4679,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Discard,
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 50)))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 2、140、自分の手札から「基本水エネルギー」）
@@ -4609,7 +4694,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Discard,
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 140)))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 2、40、自分の手札から「基本鋼エネルギー」）
@@ -4624,7 +4709,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Discard,
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 40)))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 2、60、自分の手札からエネルギー）
@@ -4641,7 +4726,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Discard,
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 60)))
         },
     },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 50、自分の手札から基本エネルギー）
@@ -4656,7 +4741,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Discard,
                 Var(0),
             ))
-            .and(times_damage(Expr::Count(Var(0)))))
+            .and(times_damage(Expr::Count(Var(0)), 50)))
         },
     },
     // 規則 〜なら、：自分の手札が{n}枚でない（値 3） ＋ 句 このワザは失敗。
@@ -4803,30 +4888,39 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "自分の手札の枚数×10ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsIn {
-                player: PlayerSpec::You,
-                zone: CardZone::Hand,
-            }))
+            Ok(times_damage(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Hand,
+                },
+                10,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 20、自分の手札の枚数）
     Entry {
         key: "自分の手札の枚数×20ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsIn {
-                player: PlayerSpec::You,
-                zone: CardZone::Hand,
-            }))
+            Ok(times_damage(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Hand,
+                },
+                20,
+            ))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、自分の手札の枚数）
     Entry {
         key: "自分の手札の枚数×30ダメージ。",
         build: |_| {
-            Ok(times_damage(Expr::CardsIn {
-                player: PlayerSpec::You,
-                zone: CardZone::Hand,
-            }))
+            Ok(times_damage(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Hand,
+                },
+                30,
+            ))
         },
     },
 ];

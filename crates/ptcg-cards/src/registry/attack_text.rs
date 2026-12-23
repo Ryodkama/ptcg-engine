@@ -20,13 +20,16 @@ pub struct AttackText {
     weakness: Option<WeaknessRule>,
     /// 同じダメージで、受けるポケモンにかかっている効果を計算しない。
     ignores_effects: bool,
+    /// ダメージの表記の無いワザにだけ使える。
+    unprinted: bool,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Modifier {
     Plus(Expr),
-    Times(Expr),
+    /// 掛ける数と、効果文の「×{n}ダメージ」の `{n}`。
+    Times(Expr, u16),
     Minus(Expr),
 }
 
@@ -34,7 +37,7 @@ impl Modifier {
     fn mark(&self) -> DamageMark {
         match self {
             Modifier::Plus(_) => DamageMark::Plus,
-            Modifier::Times(_) => DamageMark::Times,
+            Modifier::Times(..) => DamageMark::Times,
             Modifier::Minus(_) => DamageMark::Minus,
         }
     }
@@ -48,7 +51,7 @@ pub enum TextPart<'a> {
     /// [`bonus_damage`]
     Bonus(&'a Expr),
     /// [`times_damage`]
-    Times(&'a Expr),
+    Times(&'a Expr, u16),
     /// [`minus_damage`]
     Minus(&'a Expr),
     /// [`also_damage`]
@@ -57,6 +60,8 @@ pub enum TextPart<'a> {
     Weakness(WeaknessRule),
     /// [`ignoring_effects`]
     IgnoringEffects,
+    /// [`unprinted`]
+    Unprinted,
     /// [`effects`]
     Effects(&'a Effect),
 }
@@ -68,14 +73,16 @@ impl AttackText {
         let before = self.before_damage.iter().map(TextPart::BeforeDamage);
         let modifiers = self.modifiers.iter().map(|modifier| match modifier {
             Modifier::Plus(e) => TextPart::Bonus(e),
-            Modifier::Times(e) => TextPart::Times(e),
+            Modifier::Times(e, unit) => TextPart::Times(e, *unit),
             Modifier::Minus(e) => TextPart::Minus(e),
         });
         let extra = self.extra_damage.iter().map(TextPart::AlsoDamage);
         let ignoring = self.ignores_effects.then_some(TextPart::IgnoringEffects);
+        let unprinted = self.unprinted.then_some(TextPart::Unprinted);
         before
             .chain(modifiers)
             .chain(extra)
+            .chain(unprinted)
             .chain(self.weakness.map(TextPart::Weakness))
             .chain(ignoring)
             .chain(self.effects.iter().map(TextPart::Effects))
@@ -91,6 +98,7 @@ impl AttackText {
         self.effects.extend(other.effects);
         self.weakness = other.weakness.or(self.weakness);
         self.ignores_effects |= other.ignores_effects;
+        self.unprinted |= other.unprinted;
         self
     }
 
@@ -98,8 +106,12 @@ impl AttackText {
     ///
     /// # Errors
     ///
-    /// 表記の記号と、素点の変え方の部品が合わないとき。
+    /// 表記の記号と素点の変え方の部品が合わないか、「×{n}ダメージ」の数が表記の数と違うか、表記の無い
+    /// ワザだけの部品が表記のあるワザにあるとき。
     pub fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, AttackTextError> {
+        if self.unprinted && printed.is_some() {
+            return Err(AttackTextError::Printed);
+        }
         let main = match (printed, self.modifiers.as_slice()) {
             (None, []) => None,
             (None, [modifier]) => {
@@ -113,7 +125,15 @@ impl AttackText {
                 let base = Box::new(Expr::Const(damage.base));
                 let expr = match (damage.mark, modifier.clone()) {
                     (Some(DamageMark::Plus), Modifier::Plus(e)) => Expr::Add(base, Box::new(e)),
-                    (Some(DamageMark::Times), Modifier::Times(e)) => Expr::Mul(base, Box::new(e)),
+                    (Some(DamageMark::Times), Modifier::Times(e, unit)) => {
+                        if unit != damage.base {
+                            return Err(AttackTextError::TimesUnit {
+                                printed: damage.base,
+                                text: unit,
+                            });
+                        }
+                        Expr::Mul(base, Box::new(e))
+                    }
                     (Some(DamageMark::Minus), Modifier::Minus(e)) => Expr::Sub(base, Box::new(e)),
                     (mark, _) => {
                         return Err(AttackTextError::MarkMismatch(mark, Some(modifier.mark())));
@@ -190,10 +210,10 @@ pub fn bonus_damage(amount: Expr) -> AttackText {
     modifier(Modifier::Plus(amount))
 }
 
-/// 「×{n}ダメージ」。表記「×」の数に掛ける。
+/// 「×{unit}ダメージ」。表記「×」の数に `count` を掛ける。`unit` は表記の数と同じでなければならない。
 #[must_use]
-pub fn times_damage(count: Expr) -> AttackText {
-    modifier(Modifier::Times(count))
+pub fn times_damage(count: Expr, unit: u16) -> AttackText {
+    modifier(Modifier::Times(count, unit))
 }
 
 /// 「{n}ダメージ小さくなる」。表記「−」の素点から引く。
@@ -223,6 +243,16 @@ pub fn also_damage(target: Target, amount: u16) -> AttackText {
 pub fn also_damage_by(target: Target, amount: Expr) -> AttackText {
     AttackText {
         extra_damage: vec![DamageSpec::new(target, amount)],
+        ..AttackText::default()
+    }
+}
+
+/// 相手のバトルポケモンにもダメージを与えうる文（「相手のポケモン1匹に、{n}ダメージ。」）に付ける。
+/// 表記のダメージと二重にならないよう、ダメージの表記の無いワザにだけ使える。
+#[must_use]
+pub fn unprinted() -> AttackText {
+    AttackText {
+        unprinted: true,
         ..AttackText::default()
     }
 }
@@ -264,6 +294,15 @@ pub enum AttackTextError {
     TwoModifiers,
     /// ダメージの計算を変える部品があるのに、ダメージの表記が無い。
     NoDamage,
+    /// 効果文の「×{n}ダメージ」の数 `text` が、ダメージの表記の数 `printed` と違う。
+    TimesUnit {
+        /// 表記の数。
+        printed: u16,
+        /// 効果文の数。
+        text: u16,
+    },
+    /// 表記の無いワザだけの部品（[`unprinted`]）があるのに、ダメージの表記がある。
+    Printed,
 }
 
 impl fmt::Display for AttackTextError {
@@ -277,6 +316,12 @@ impl fmt::Display for AttackTextError {
             }
             AttackTextError::TwoModifiers => f.write_str("素点の変え方が 2 つある"),
             AttackTextError::NoDamage => f.write_str("ダメージの表記が無いのに計算を変えている"),
+            AttackTextError::TimesUnit { printed, text } => {
+                write!(f, "効果文の「×{text}ダメージ」が、表記の {printed} と違う")
+            }
+            AttackTextError::Printed => {
+                f.write_str("表記の無いワザだけの効果文なのに、ダメージの表記がある")
+            }
         }
     }
 }
@@ -370,9 +415,33 @@ mod tests {
     }
 
     #[test]
+    fn numbers_in_the_text_must_match_the_printed_damage() {
+        let text = || times_damage(Expr::Heads(Var(0)), 20);
+        assert!(text().into_def(damage(20, Some(DamageMark::Times))).is_ok());
+        assert_eq!(
+            text().into_def(damage(10, Some(DamageMark::Times))),
+            Err(AttackTextError::TimesUnit {
+                printed: 10,
+                text: 20
+            })
+        );
+    }
+
+    /// 「相手のポケモン1匹に、{n}ダメージ。」
+    #[test]
+    fn text_only_damage_needs_an_attack_without_printed_damage() {
+        let text = || also_damage(Target::Chosen(Var(0)), 30).and(unprinted());
+        assert!(text().into_def(None).is_ok());
+        assert_eq!(
+            text().into_def(damage(30, None)),
+            Err(AttackTextError::Printed)
+        );
+    }
+
+    #[test]
     fn modifier_follows_the_printed_mark() {
         let heads = Expr::Heads(Var(0));
-        let def = times_damage(heads.clone())
+        let def = times_damage(heads.clone(), 20)
             .into_def(damage(20, Some(DamageMark::Times)))
             .unwrap();
         assert_eq!(

@@ -273,8 +273,12 @@ impl<'a> Writer<'a> {
             TextPart::Bonus(e) => {
                 format!("{}({})", self.registry("bonus_damage"), self.expr(e)?)
             }
-            TextPart::Times(e) => {
-                format!("{}({})", self.registry("times_damage"), self.expr(e)?)
+            TextPart::Times(e, unit) => {
+                format!(
+                    "{}({}, {unit})",
+                    self.registry("times_damage"),
+                    self.expr(e)?
+                )
             }
             TextPart::Minus(e) => {
                 format!("{}({})", self.registry("minus_damage"), self.expr(e)?)
@@ -304,6 +308,7 @@ impl<'a> Writer<'a> {
                 self.registry("damage_weakness"),
                 self.name("WeaknessRule", &rule)
             ),
+            TextPart::Unprinted => format!("{}()", self.registry("unprinted")),
             TextPart::IgnoringEffects => format!("{}()", self.registry("ignoring_effects")),
             TextPart::Effects(e) => {
                 format!("{}({})", self.registry("effects"), self.effect(e)?)

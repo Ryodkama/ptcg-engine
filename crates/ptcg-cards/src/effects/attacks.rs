@@ -8,7 +8,7 @@ use ptcg_engine::{
 
 use crate::registry::{
     AttackText, Entry, also_damage, attack, before_damage, bonus_damage, effects, times_damage,
-    without_weakness,
+    unprinted, without_weakness,
 };
 
 /// ダメージを決めるコインの結果を入れる変数。
@@ -35,11 +35,10 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
         => |p| before_damage(flip_coins(Expr::Const(1)))
             .and(bonus_damage(times(Expr::Heads(COINS), p.n(0)?)))
     },
-    // 2 つ目の {n} はダメージの表記の数と同じで、素点には表記を使う。
     attack! {
         "コインを{n}回投げ、オモテの数×{n}ダメージ。"
         => |p| before_damage(flip_coins(Expr::Const(p.n(0)?)))
-            .and(times_damage(Expr::Heads(COINS)))
+            .and(times_damage(Expr::Heads(COINS), p.n(1)?))
     },
     attack! {
         "このポケモンのHPを「{n}」回復する。"
@@ -66,7 +65,6 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
             count: Expr::Const(p.n(0)?),
         }
     },
-    // 2 つ目の {n} はダメージの表記の数と同じで、素点には表記を使う。
     attack! {
         "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。"
         => |p| before_damage(Effect::DiscardDeckTop {
@@ -74,10 +72,10 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
             count: Expr::Const(p.n(0)?),
             store: CARDS,
         })
-        .and(times_damage(Expr::CountOf(
-            CARDS,
-            CardFilter::BasicEnergyOf(p.energy_type(0)?),
-        )))
+        .and(times_damage(
+            Expr::CountOf(CARDS, CardFilter::BasicEnergyOf(p.energy_type(0)?)),
+            p.n(1)?,
+        ))
     },
     // トラッシュは誰にも見えるので、「見せ」る命令は要らない。もどすエネルギーが無ければ、
     // 「その後」の山札を切ることもしない（上級ガイド p.61）。
@@ -92,7 +90,7 @@ pub(crate) const ATTACKS: &[Entry<AttackText>] = &[
             filter: CardFilter::BasicEnergyOf(p.energy_type(0)?),
             store: CARDS,
         })
-        .and(times_damage(Expr::Count(CARDS)))
+        .and(times_damage(Expr::Count(CARDS), p.n(0)?))
         .and(effects(
             Effect::MoveCards {
                 cards: CARDS,
@@ -243,6 +241,7 @@ fn damage_one_opponent_pokemon(amount: u16) -> AttackText {
         store: CHOSEN,
     })
     .and(also_damage(Target::Chosen(CHOSEN), amount))
+    .and(unprinted())
 }
 
 fn flip_coins(count: Expr) -> Effect {
