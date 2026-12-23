@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::applied::Origin;
 use crate::catalog::CardCatalog;
 use crate::condition::SpecialCondition;
-use crate::config::GameConfig;
+use crate::config::{GameConfig, RuleSet};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, Outcome, PendingDecision, StepResult};
 use crate::effect::{Effect, EffectFrame};
@@ -98,6 +98,12 @@ impl Scenario {
     /// 対戦の設定。決めなければ既定の設定。
     pub fn config(mut self, config: GameConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// C++ 版との互換モード（docs/design.md 7 章「C++ 版との互換モード」）にする。ほかの設定は変えない。
+    pub fn cabt_compatible(mut self) -> Self {
+        self.config.rules = RuleSet::CabtCompatible;
         self
     }
 

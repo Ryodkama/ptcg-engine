@@ -190,6 +190,18 @@ fn weakness_and_resistance_use_the_values_on_the_card() {
 }
 
 #[test]
+fn resistance_is_fixed_at_minus_30_in_compat_mode() {
+    // docs/design.md 7 章「抵抗力」：C++ 版はカードの値によらず −30 で計算する。30 − 30 = 0。
+    // 弱点はカードの値のまま。
+    for (defender, counters) in [(WEAK_TO_FIRE, 6), (RESISTS_FIRE, 0)] {
+        let mut game = scenario(&[FIRE_ENERGY], defender).cabt_compatible().build();
+        game.use_attack(0);
+        game.decision();
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+    }
+}
+
+#[test]
 fn plus_damage_uses_the_printed_number() {
     // docs/design-decisions.md 2.10：「＋」の追加は効果文が要るので、M1 は表記の数を素点にする。
     let mut game = scenario(&[FIRE_ENERGY; 3], PLAIN).build();

@@ -200,6 +200,18 @@ impl Walker<'_> {
                 self.owners.remove(store);
                 false
             }
+            // 順番を決めるだけで、選ぶ元はどのルールでも同じ全員。
+            Effect::OrderForCoins {
+                chooser,
+                from,
+                store,
+            } => self.walk(&Effect::ChoosePokemon {
+                chooser: *chooser,
+                from: *from,
+                filter: PokemonFilter::Any,
+                selection: Selection::All,
+                store: *store,
+            }),
             Effect::MoveCards { cards, to } | Effect::MoveCardsRevealed { cards, to } => {
                 // カードは持ち主のベンチに出すので、持ち主のベンチに空きが無ければ何も出せない（p.31）。
                 // 持ち主が分からなければ、どちらかに空きがあれば出せるとする。

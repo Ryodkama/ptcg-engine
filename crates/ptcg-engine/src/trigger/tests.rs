@@ -324,6 +324,53 @@ fn the_orderer_is_fixed_for_each_timing() {
     }
 }
 
+/// docs/design.md 7 章「同時に起きたトリガーの順番を決める人」：互換モードでは、番の中は公式と
+/// 同じ人が決め、ポケモンチェックの間は時期によらず次の番を行うプレイヤーが決める。
+#[test]
+fn the_orderer_during_checkup_is_the_next_player_in_compat_mode() {
+    let all = [
+        TriggerTiming::OnDamaged,
+        TriggerTiming::OnKnockOut,
+        TriggerTiming::OnAttachEnergy,
+        TriggerTiming::EndOfTurn,
+        TriggerTiming::Checkup,
+    ];
+    let mut official = Scenario::new(cards()).build();
+    let mut compat = Scenario::new(cards()).cabt_compatible().build();
+    for timing in all {
+        let expected = timing.orderer(official.state().turn().unwrap());
+        assert_eq!(
+            orderer(official.state(), timing),
+            Some(expected),
+            "{timing:?}"
+        );
+        assert_eq!(
+            orderer(compat.state(), timing),
+            Some(expected),
+            "{timing:?}"
+        );
+    }
+    for game in [&mut official, &mut compat] {
+        let mut turn = game.state().turn().unwrap();
+        turn.begin_checkup();
+        game.state_mut().set_turn(turn);
+    }
+    // 番を行ったのは YOU なので、次の番を行うのは OPPONENT。
+    for timing in all {
+        let expected = timing.orderer(official.state().turn().unwrap());
+        assert_eq!(
+            orderer(official.state(), timing),
+            Some(expected),
+            "{timing:?}"
+        );
+        assert_eq!(
+            orderer(compat.state(), timing),
+            Some(OPPONENT),
+            "{timing:?}"
+        );
+    }
+}
+
 /// 上級ガイド p.54：手札からエネルギーをつけると、「エネルギーをつけるたび」の効果が働く。
 /// 効果のあとに番の中の行動を選ぶ。
 #[test]
