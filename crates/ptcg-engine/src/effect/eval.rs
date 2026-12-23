@@ -141,9 +141,12 @@ impl<'a> Scope<'a> {
                 .turn()
                 .and_then(|turn| {
                     let used = state.history().last_attack(turn.player())?;
-                    (used.turn == turn.number_nonzero()).then_some(used.pokemon)
+                    (used.turn == turn.number_nonzero()).then_some(used)
                 })
-                .and_then(|id| field_pokemon(state, id))
+                .and_then(|used| {
+                    field_pokemon(state, used.pokemon)
+                        .filter(|pokemon| used.card.is_none_or(|card| card == pokemon.card()))
+                })
                 .into_iter()
                 .collect(),
         }

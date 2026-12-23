@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AttackIndex, PlayerId, PokemonId};
+use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::turn::TurnInfo;
 
 /// 場のポケモンに、この番に起きたこと。
@@ -52,6 +52,9 @@ pub(crate) struct UsedAttack {
     pub(crate) pokemon: PokemonId,
     /// 使ったワザ。
     pub(crate) attack: AttackIndex,
+    /// 使ったときの、いちばん上のカード。前の版の保存データには無い。
+    #[serde(default)]
+    pub(crate) card: Option<CardIdx>,
 }
 
 impl History {
@@ -125,6 +128,7 @@ impl History {
         turn: Option<TurnInfo>,
         player: PlayerId,
         pokemon: PokemonId,
+        card: CardIdx,
         attack: AttackIndex,
     ) {
         let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
@@ -138,6 +142,7 @@ impl History {
             turn,
             pokemon,
             attack,
+            card: Some(card),
         });
     }
 

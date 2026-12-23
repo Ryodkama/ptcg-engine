@@ -331,9 +331,13 @@ impl AttackFrame {
                     if self.ctx.used {
                         let turn = state.turn();
                         let player = turn.ok_or(InternalError::NotInTurn)?.player();
-                        state
-                            .history_mut()
-                            .record_attack(turn, player, self.attacker, self.attack);
+                        state.history_mut().record_attack(
+                            turn,
+                            player,
+                            self.attacker,
+                            self.card,
+                            self.attack,
+                        );
                     }
                     // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
                     self.stage = AttackStage::FillActive;
