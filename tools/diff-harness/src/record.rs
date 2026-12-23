@@ -195,6 +195,8 @@ struct Recorder {
     /// これまでの判断の数（まとめた判断は 1 つ）。観測の行の番号。
     decisions: u32,
     group: Option<Group>,
+    /// まとめている判断のあとに書く、手札と山札の手がかり。
+    hints: Vec<Event>,
     uses: BTreeSet<Use>,
     /// 順番を決めている途中の効果の順番：記録の行の位置と、まだ選んでいない出どころのカード。
     pending_order: Option<(usize, Vec<Choice>)>,
@@ -214,6 +216,7 @@ impl Recorder {
             expected: vec![format!("game {index}")],
             decisions: 0,
             group: None,
+            hints: Vec::new(),
             uses: BTreeSet::new(),
             pending_order: None,
             decks: PlayerId::ALL.map(|player| state.zones(player).deck().to_vec()),
@@ -254,6 +257,7 @@ impl Recorder {
             Some(Group::Pick { player, tokens }) => self.events.push(Event::Pick(player, tokens)),
             None => {}
         }
+        self.events.append(&mut self.hints);
     }
 
     /// 前に見たときからの出来事のうち、C++ 版に与える偶然（切った直後の山札の並びとコイン）を
@@ -269,12 +273,15 @@ impl Recorder {
         for player in PlayerId::ALL {
             let left = left_hand(player, &events);
             if !left.is_empty() {
-                self.events.push(Event::LeftHand(player, ids(state, &left)));
+                self.hints.push(Event::LeftHand(player, ids(state, &left)));
             }
             let after = state.zones(player).deck();
             if let Some(order) = put_back_order(player, after, &events) {
-                self.events.push(Event::PutBack(player, ids(state, &order)));
+                self.hints.push(Event::PutBack(player, ids(state, &order)));
             }
+        }
+        if self.group.is_none() {
+            self.events.append(&mut self.hints);
         }
         for event in &events {
             if let EngineEvent::DeckShuffled { player } = *event {
