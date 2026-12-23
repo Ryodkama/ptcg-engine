@@ -985,14 +985,13 @@ fn looking_at_the_deck() {
         CardFilter::BasicEnergyOf(EnergyType::Grass),
     ]);
     let everything_left = || collect(CardSource::Looked(Var(0)), CardFilter::Any, 2);
-    let attach = |to, among| {
-        Effect::when(
-            Cond::has_pokemon(to, among),
-            Effect::seq([
-                from_looked(water(), Selection::AnyNumber),
-                Effect::attach_freely_among(Var(1), to, among, Var(2), Var(3)),
-            ]),
-        )
+    let attached = |to, among, selection| {
+        Effect::seq([
+            look(5),
+            from_looked(water(), selection),
+            Effect::attach_freely_among(Var(1), to, among, Var(2), Var(3)),
+            shuffle_rest(),
+        ])
     };
     let own_field = PokemonGroup::Field(YOU);
     let bench = PokemonGroup::Bench(YOU);
@@ -1054,29 +1053,21 @@ fn looking_at_the_deck() {
         ),
         (
             "自分の山札を上から5枚見て、その中から「基本水エネルギー」を好きなだけ選び、自分のポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
-            Effect::seq([
-                look(5),
-                attach(own_field, PokemonFilter::Any),
-                shuffle_rest(),
-            ]),
+            attached(own_field, PokemonFilter::Any, Selection::AnyNumber),
         ),
         (
             "自分の山札を上から5枚見て、その中から「基本水エネルギー」を好きなだけ選び、ベンチの雷ポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
-            Effect::seq([look(5), attach(bench, lightning), shuffle_rest()]),
+            Effect::when(
+                Cond::has_pokemon(bench, lightning),
+                attached(bench, lightning, Selection::AnyNumber),
+            ),
         ),
         (
             "自分の山札を上から5枚見て、その中から「基本水エネルギー」を2枚まで選び、ベンチの雷ポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
-            Effect::seq([
-                look(5),
-                Effect::when(
-                    Cond::has_pokemon(bench, lightning),
-                    Effect::seq([
-                        from_looked(water(), up_to(2)),
-                        Effect::attach_freely_among(Var(1), bench, lightning, Var(2), Var(3)),
-                    ]),
-                ),
-                shuffle_rest(),
-            ]),
+            Effect::when(
+                Cond::has_pokemon(bench, lightning),
+                attached(bench, lightning, up_to(2)),
+            ),
         ),
         (
             "自分の山札を上から6枚見て、その中から基本エネルギーを1枚選び、自分のポケモンにつける。残りのカードは山札にもどして切る。",

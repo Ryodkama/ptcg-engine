@@ -2640,41 +2640,39 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               ベンチの雷ポケモンに好きなようにつける。\
               残りのカードは山札にもどして切る。",
         build: |_| {
-            Ok(UseEffect::new(Effect::seq([
-                Effect::LookAtDeckTop {
-                    player: PlayerSpec::You,
-                    count: n(5),
-                    store: Var(0),
-                },
-                Effect::when(
-                    Cond::has_pokemon(
+            Ok(UseEffect::new(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Bench(PlayerSpec::You),
+                    PokemonFilter::OfType(EnergyType::Lightning),
+                ),
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(5),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergyOf(EnergyType::Lightning),
+                        selection: Selection::UpTo(n(2)),
+                        store: Var(1),
+                    },
+                    Effect::attach_freely_among(
+                        Var(1),
                         PokemonGroup::Bench(PlayerSpec::You),
                         PokemonFilter::OfType(EnergyType::Lightning),
+                        Var(2),
+                        Var(3),
                     ),
-                    Effect::seq([
-                        Effect::ChooseCards {
-                            chooser: PlayerSpec::You,
-                            from: CardSource::Looked(Var(0)),
-                            filter: CardFilter::BasicEnergyOf(EnergyType::Lightning),
-                            selection: Selection::UpTo(n(2)),
-                            store: Var(1),
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
                         },
-                        Effect::attach_freely_among(
-                            Var(1),
-                            PokemonGroup::Bench(PlayerSpec::You),
-                            PokemonFilter::OfType(EnergyType::Lightning),
-                            Var(2),
-                            Var(3),
-                        ),
-                    ]),
-                ),
-                Effect::when(
-                    Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ),
-            ]))
+                    ),
+                ]),
+            ))
             .into())
         },
     },

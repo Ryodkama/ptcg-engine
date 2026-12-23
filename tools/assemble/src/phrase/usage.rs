@@ -128,6 +128,8 @@ struct Looked {
     effects: Vec<Effect>,
     looked: Var,
     chosen: Var,
+    /// いなければ、山札を見ずに終えるポケモン。
+    needed: Option<(PokemonGroup, PokemonFilter)>,
 }
 
 /// 山札の `end` から `count` 枚見て、`filter` のカードを `selection` の数だけ選ぶ。
@@ -163,6 +165,7 @@ fn look(
         effects: vec![look, choose],
         looked,
         chosen,
+        needed: None,
     })
 }
 
@@ -173,6 +176,7 @@ impl Looked {
             effects: self.effects,
             looked: self.looked,
             chosen: self.chosen,
+            needed: self.needed,
         })
     }
 
@@ -187,29 +191,17 @@ impl Looked {
 
     /// 選んだエネルギーを、`to` の `among` のポケモンに好きなようにつける。
     fn attach_freely(
-        self,
+        mut self,
         to: PokemonGroup,
         among: PokemonFilter,
         vars: &mut Vars,
     ) -> Result<Piece, BuildError> {
         let (card, pokemon) = (vars.fresh()?, vars.fresh()?);
-        let Self {
-            mut effects,
-            looked,
-            chosen,
-        } = self;
-        // つける先がいないのに選ぶと、選んだカードも残りになり、山札を切るかを枚数で決められない。
-        let choose = effects.pop().into_iter();
-        let attach = Effect::attach_freely_among(chosen, to, among, card, pokemon);
-        effects.push(Effect::when(
-            Cond::has_pokemon(to, among),
-            Effect::seq(choose.chain([attach])),
-        ));
-        Ok(Piece::Look {
-            effects,
-            looked,
-            chosen,
-        })
+        let attach = Effect::attach_freely_among(self.chosen, to, among, card, pokemon);
+        // 場には必ず自分のポケモンがいるので、「自分のポケモンに」なら確かめない。
+        let anyone = (to, among) == (PokemonGroup::Field(YOU), PokemonFilter::Any);
+        self.needed = (!anyone).then_some((to, among));
+        self.then(attach)
     }
 }
 
@@ -396,7 +388,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Rest,
     },
-    // つける先がいなければつけない。山札は見る。
+    // つける先がいなければ、山札を見ずに終える（公式 Q&A のエレキジェネレーター）。
     Phrase {
         key: "自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、自分のポケモンに好きなようにつける。",
         build: |p, v| {

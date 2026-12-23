@@ -416,6 +416,7 @@ impl Words<'_> {
             mut effects,
             looked,
             chosen,
+            needed,
         } = piece
         {
             let rest = RESTS.iter().find(|(text, _)| next == Some(*text));
@@ -424,7 +425,11 @@ impl Words<'_> {
                 .map_err(|error| unsupported(sentence, &error))?;
             effects.extend(rest);
             follow = Follow::RequiredNote(note);
-            Piece::Effect(Effect::seq(effects))
+            let look = Effect::seq(effects);
+            Piece::Effect(match needed {
+                Some((from, filter)) => Effect::when(Cond::has_pokemon(from, filter), look),
+                None => look,
+            })
         } else {
             piece
         };

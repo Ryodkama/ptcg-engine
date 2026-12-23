@@ -64,6 +64,8 @@ pub(crate) enum Piece {
         looked: Var,
         /// 選んだカード。
         chosen: Var,
+        /// 選んだカードをつける先。いなければ、山札を見ずに終える。
+        needed: Option<(PokemonGroup, PokemonFilter)>,
     },
     /// 「引く枚数は{n}枚になる」。条件と組み合わせてだけ使い、前の文で引く枚数を変える。
     DrawInstead(u16),

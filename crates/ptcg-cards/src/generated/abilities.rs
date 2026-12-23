@@ -2543,26 +2543,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         count: n(3),
                         store: Var(0),
                     },
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
-                        Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Looked(Var(0)),
-                                filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                                    CardFilter::Pokemon,
-                                    CardFilter::AnyTrainer,
-                                ]))),
-                                selection: Selection::AnyNumber,
-                                store: Var(1),
-                            },
-                            Effect::attach_freely(
-                                Var(1),
-                                PokemonGroup::Field(PlayerSpec::You),
-                                Var(2),
-                                Var(3),
-                            ),
-                        ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::AnyTrainer,
+                        ]))),
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
                     ),
                     Effect::seq([
                         Effect::CollectCards {
@@ -2597,23 +2592,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         count: n(4),
                         store: Var(0),
                     },
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
-                        Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Looked(Var(0)),
-                                filter: CardFilter::BasicEnergyOf(EnergyType::Metal),
-                                selection: Selection::AnyNumber,
-                                store: Var(1),
-                            },
-                            Effect::attach_freely(
-                                Var(1),
-                                PokemonGroup::Field(PlayerSpec::You),
-                                Var(2),
-                                Var(3),
-                            ),
-                        ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergyOf(EnergyType::Metal),
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
                     ),
                     Effect::CollectCards {
                         from: CardSource::Looked(Var(0)),
@@ -2636,41 +2626,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
-                UseEffect::new(Effect::seq([
-                    Effect::LookAtDeckTop {
-                        player: PlayerSpec::You,
-                        count: n(6),
-                        store: Var(0),
-                    },
-                    Effect::when(
-                        Cond::has_pokemon(
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Field(PlayerSpec::You),
+                        PokemonFilter::OfType(EnergyType::Dragon),
+                    ),
+                    Effect::seq([
+                        Effect::LookAtDeckTop {
+                            player: PlayerSpec::You,
+                            count: n(6),
+                            store: Var(0),
+                        },
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Looked(Var(0)),
+                            filter: CardFilter::BasicEnergy,
+                            selection: Selection::AnyNumber,
+                            store: Var(1),
+                        },
+                        Effect::attach_freely_among(
+                            Var(1),
                             PokemonGroup::Field(PlayerSpec::You),
                             PokemonFilter::OfType(EnergyType::Dragon),
+                            Var(2),
+                            Var(3),
                         ),
-                        Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Looked(Var(0)),
-                                filter: CardFilter::BasicEnergy,
-                                selection: Selection::AnyNumber,
-                                store: Var(1),
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::You,
                             },
-                            Effect::attach_freely_among(
-                                Var(1),
-                                PokemonGroup::Field(PlayerSpec::You),
-                                PokemonFilter::OfType(EnergyType::Dragon),
-                                Var(2),
-                                Var(3),
-                            ),
-                        ]),
-                    ),
-                    Effect::when(
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ),
-                ])),
+                        ),
+                    ]),
+                )),
             ))
         },
     },
@@ -3466,23 +3454,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         count: n(3),
                         store: Var(0),
                     },
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
-                        Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Looked(Var(0)),
-                                filter: CardFilter::BasicEnergy,
-                                selection: Selection::AnyNumber,
-                                store: Var(1),
-                            },
-                            Effect::attach_freely(
-                                Var(1),
-                                PokemonGroup::Field(PlayerSpec::You),
-                                Var(2),
-                                Var(3),
-                            ),
-                        ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
                     ),
                     Effect::when(
                         Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
@@ -3510,23 +3493,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         count: n(4),
                         store: Var(0),
                     },
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
-                        Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Looked(Var(0)),
-                                filter: CardFilter::BasicEnergy,
-                                selection: Selection::AnyNumber,
-                                store: Var(1),
-                            },
-                            Effect::attach_freely(
-                                Var(1),
-                                PokemonGroup::Field(PlayerSpec::You),
-                                Var(2),
-                                Var(3),
-                            ),
-                        ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
                     ),
                     Effect::when(
                         Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
@@ -3554,23 +3532,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         count: n(8),
                         store: Var(0),
                     },
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
-                        Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Looked(Var(0)),
-                                filter: CardFilter::BasicEnergy,
-                                selection: Selection::AnyNumber,
-                                store: Var(1),
-                            },
-                            Effect::attach_freely(
-                                Var(1),
-                                PokemonGroup::Field(PlayerSpec::You),
-                                Var(2),
-                                Var(3),
-                            ),
-                        ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
                     ),
                     Effect::when(
                         Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
