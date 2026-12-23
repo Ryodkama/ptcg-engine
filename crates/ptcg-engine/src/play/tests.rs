@@ -10,7 +10,7 @@ use crate::catalog::{
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind};
 use crate::effect::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, PlayerSpec,
+    CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::{AbilityIndex, CardId};
@@ -223,11 +223,11 @@ fn catalog() -> Arc<dyn CardCatalog> {
                         count: Expr::Count(Var(1)),
                     },
                     Effect::FlipCoins {
-                        flips: crate::effect::Flips::Times(Expr::Count(V0)),
+                        flips: Flips::Times(Expr::Count(V0)),
                         store: Var(1),
                     },
                     Effect::FlipCoins {
-                        flips: crate::effect::Flips::Times(Expr::Const(1)),
+                        flips: Flips::Times(Expr::Const(1)),
                         store: V0,
                     },
                 ])),
@@ -261,7 +261,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
                     chooser: PlayerSpec::You,
                     options: vec![
                         Effect::FlipCoins {
-                            flips: crate::effect::Flips::Times(Expr::Const(1)),
+                            flips: Flips::Times(Expr::Const(1)),
                             store: V0,
                         },
                         Effect::RemoveDamageCounters {
@@ -490,12 +490,12 @@ fn catalog() -> Arc<dyn CardCatalog> {
         )
         .add_item(
             LOW_DECK_ITEM,
-            UseEffect::new(draw(1)).when(crate::effect::Cond::Compare(
+            UseEffect::new(draw(1)).when(Cond::Compare(
                 Expr::CardsIn {
                     player: PlayerSpec::You,
                     zone: CardZone::Deck,
                 },
-                crate::effect::Cmp::Le,
+                Cmp::Le,
                 Expr::Const(3),
             )),
         )
@@ -1398,5 +1398,166 @@ fn effects_counting_the_chosen_cards_need_at_least_one() {
         let first = game.decision().choices()[0];
         game.apply(first);
         assert!(game.offers(Choice::Done), "{item:?}");
+    }
+}
+
+/// 効果が `usage` のグッズ [`DRAW_ITEM`] だけを足したカードの場面。
+fn game_with(usage: UseEffect, you: Side, opponent: Side) -> Game {
+    let basic = || TestPokemon::basic(EnergyType::Fire, 100);
+    let cards = TestCatalog::new()
+        .add_pokemon(MON, basic())
+        .add_pokemon(OTHER, basic())
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_item(DRAW_ITEM, usage)
+        .build();
+    Scenario::new(cards)
+        .you(you.active(MON).deck([ENERGY; 5]).prizes([ENERGY]))
+        .opponent(opponent.prizes([ENERGY]))
+        .build()
+}
+
+/// `hand` と [`DRAW_ITEM`] を手札に、`discard` をトラッシュに持って、`usage` のグッズを使えるか。
+fn usable(usage: UseEffect, hand: &[CardId], discard: &[CardId]) -> bool {
+    let hand = hand.iter().copied().chain([DRAW_ITEM]);
+    let you = Side::new().hand(hand).discard(discard.iter().copied());
+    play_offered(
+        &mut game_with(usage, you, Side::new().active(MON)),
+        DRAW_ITEM,
+    )
+}
+
+fn cards_matching(zone: CardZone, filter: CardFilter) -> Expr {
+    Expr::CardsMatching {
+        from: own(zone),
+        filter,
+    }
+}
+
+/// 使えるかは、コストを払ったあとの枚数で決まる（公式 Q&A のアイリスの闘志：使うカードを含めて
+/// 手札が 8 枚なら使えない）。
+#[test]
+fn the_hand_is_counted_after_paying_the_cost() {
+    let until_six = || Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Sub(
+            Box::new(Expr::Const(6)),
+            Box::new(Expr::CardsIn {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            }),
+        ),
+    };
+    for (others, usable) in [(6, true), (7, false), (8, false)] {
+        let usage = UseEffect::new(until_six()).cost(UseCost::DiscardFromHand {
+            filter: CardFilter::Any,
+            count: 1,
+        });
+        assert_eq!(self::usable(usage, &vec![ENERGY; others], &[]), usable);
+    }
+}
+
+/// コストで払うカードの種類が決まれば、手札とトラッシュの種類ごとの枚数も決まる。払うカードで
+/// 枚数が変わるなら、使えるほうに倒す。
+#[test]
+fn cards_of_a_kind_are_counted_after_paying_the_cost() {
+    let energies = |zone| cards_matching(zone, CardFilter::BasicEnergy);
+    let all = |zone| cards_matching(zone, CardFilter::Any);
+    let (hand, discard) = (CardZone::Hand, CardZone::Discard);
+    let (any, energy) = (CardFilter::Any, CardFilter::BasicEnergy);
+    // コスト、数える枚数、要る枚数、手札、トラッシュ、使えるか。
+    type Case<'a> = (&'a CardFilter, Expr, u16, &'a [CardId], &'a [CardId], bool);
+    let cases: [Case; 9] = [
+        // コストのエネルギーは、手札からトラッシュへ移る。
+        (&energy, energies(hand), 1, &[ENERGY], &[], false),
+        (&energy, energies(hand), 1, &[ENERGY; 2], &[], true),
+        (&energy, energies(discard), 1, &[ENERGY], &[], true),
+        (&energy, energies(discard), 3, &[ENERGY], &[ENERGY], false),
+        (&energy, all(discard), 2, &[ENERGY, OTHER], &[OTHER], true),
+        (&energy, all(discard), 3, &[ENERGY, OTHER], &[OTHER], false),
+        // 何を払っても、エネルギーはトラッシュに入らない。
+        (&any, energies(discard), 1, &[OTHER; 2], &[], false),
+        // 払うカードを選べるので、どちらにもなる。
+        (&any, energies(discard), 1, &[ENERGY, OTHER], &[], true),
+        (&any, energies(hand), 1, &[ENERGY, OTHER], &[], true),
+    ];
+    for (index, (paid, count, least, hand, discard, usable)) in cases.into_iter().enumerate() {
+        let enough = Cond::Compare(count, Cmp::Ge, Expr::Const(least));
+        let usage = UseEffect::new(Effect::when(enough, draw(1))).cost(UseCost::DiscardFromHand {
+            filter: paid.clone(),
+            count: 1,
+        });
+        assert_eq!(self::usable(usage, hand, discard), usable, "{index}");
+    }
+}
+
+/// 見たカードの変数に中身があるかもしれなければ、その中から選べる数は分からない。
+#[test]
+fn choosing_from_a_filled_variable_may_change_something() {
+    let usage = || {
+        UseEffect::new(Effect::seq([
+            Effect::CollectCards {
+                from: own(CardZone::Discard),
+                filter: CardFilter::BasicEnergy,
+                store: V0,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Looked(V0),
+                filter: CardFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: Var(1),
+            },
+            Effect::MoveCards {
+                cards: Var(1),
+                to: Destination::Hand,
+            },
+        ]))
+    };
+    assert!(usable(usage(), &[], &[ENERGY]));
+    assert!(!usable(usage(), &[], &[OTHER]));
+}
+
+/// 0 と分かった変数も、別のものを入れ直せば 0 とは限らない。
+#[test]
+fn a_refilled_variable_is_not_known_to_be_empty() {
+    let remove = || Effect::RemoveDamageCounters {
+        target: Target::Active(PlayerSpec::You),
+        count: Expr::Const(1),
+        store: V0,
+    };
+    let then_draw = |refill: Vec<Effect>| {
+        let draw = Effect::Draw {
+            player: PlayerSpec::You,
+            count: Expr::Count(V0),
+        };
+        UseEffect::new(Effect::Seq([vec![remove()], refill, vec![draw]].concat()))
+    };
+    assert!(!usable(then_draw(vec![]), &[], &[ENERGY]));
+    let this = |store| Effect::CollectPokemon {
+        target: Target::Active(PlayerSpec::You),
+        store,
+    };
+    let refills = [
+        vec![Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: V0,
+        }],
+        vec![Effect::CollectCards {
+            from: own(CardZone::Discard),
+            filter: CardFilter::Any,
+            store: V0,
+        }],
+        vec![this(V0)],
+        vec![
+            this(Var(1)),
+            Effect::FlipCoinForEach {
+                pokemon: Var(1),
+                heads: V0,
+            },
+        ],
+    ];
+    for refill in refills {
+        let usage = then_draw(refill.clone());
+        assert!(usable(usage, &[], &[ENERGY]), "{refill:?}");
     }
 }

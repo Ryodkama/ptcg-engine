@@ -10,12 +10,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::Duration;
+use crate::catalog::UseCost;
 use crate::derived::compute_derived;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::zones::{FieldPokemon, Zone};
 
-use super::eval::{Scope, Vars};
+use super::eval::{Scope, Vars, matches_filter};
 use super::tree::{
     CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, Selection, Target, Var,
@@ -24,14 +25,14 @@ use super::tree::{
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
 /// 分かっているので、トレーナーズと特性は使えない。`pokemon` は「このポケモン」、`playing` は
 /// 使っているトレーナーズ自身で、使うときには手札を離れているので選ぶ元から除く。
-/// `paying` なら、効果の前にコストで手札をトラッシュする。
+/// `cost` は、効果の前に払うコスト。
 pub(crate) fn may_change(
     state: &GameState,
     effect: &Effect,
     owner: PlayerId,
     pokemon: Option<PokemonId>,
     playing: Option<CardIdx>,
-    paying: bool,
+    cost: Option<&UseCost>,
 ) -> bool {
     let vars = Vars::default();
     let mut walker = Walker {
@@ -42,7 +43,7 @@ pub(crate) fn may_change(
             vars: &vars,
             playing,
         },
-        paying,
+        cost,
         filled: BTreeSet::new(),
         emptied: BTreeSet::new(),
         chosen: BTreeMap::new(),
@@ -72,7 +73,8 @@ pub(crate) fn holds_now(
 struct Walker<'a> {
     /// 変数はいつも空。中身があるかもしれない変数は `filled` で持つ。
     scope: Scope<'a>,
-    paying: bool,
+    /// 効果の前に払うコスト。払ったあとの手札とトラッシュの枚数を求めるのに使う。
+    cost: Option<&'a UseCost>,
     /// 中身があるかもしれない変数。
     filled: BTreeSet<Var>,
     /// 何も入っていないと分かっている変数（取り除けなかったダメカンの数）。
@@ -507,10 +509,10 @@ impl Walker<'_> {
                 None
             }
             CardSource::Chosen(_) => Some(0),
-            // 使っているトレーナーズは手札に数えないので、コストで変わるときだけ分からないとする。
-            CardSource::Zone { player, zone } if self.paying && self.shifts(player, zone) => None,
-            CardSource::Zone { .. }
-            | CardSource::Looked(_)
+            CardSource::Zone { player, zone } => self
+                .zone_count(player, zone, filter)
+                .and_then(|count| usize::try_from(count).ok()),
+            CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::Stadium => Some(self.scope.source_cards(from, filter).len()),
@@ -558,50 +560,112 @@ impl Walker<'_> {
         }
     }
 
-    /// 効果を行うときに、`player` の手札が残っているかもしれないか。使っているトレーナーズは除く。
-    /// コストで減るときは分からないので、残るとする。
+    /// 効果を行うときに、`player` の手札が残っているか。使っているトレーナーズは除く。
     fn hand_left(&self, player: PlayerSpec) -> bool {
-        if self.paying && self.shifts(player, CardZone::Hand) {
-            return true;
+        self.zone_count(player, CardZone::Hand, &CardFilter::Any) != Some(0)
+    }
+
+    /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
+    /// トラッシュへ移る。どのカードで払うかで枚数が変わるなら `None`。
+    fn zone_count(&self, player: PlayerSpec, zone: CardZone, filter: &CardFilter) -> Option<u32> {
+        let cards_in = |zone, filter: &CardFilter| {
+            let from = CardSource::Zone { player, zone };
+            self.scope.source_cards(from, filter)
+        };
+        let len = |cards: usize| u32::try_from(cards).unwrap_or(u32::MAX);
+        let now = len(cards_in(zone, filter).len());
+        let Some(UseCost::DiscardFromHand {
+            filter: payable,
+            count,
+        }) = self.cost.filter(|_| player == PlayerSpec::You)
+        else {
+            return Some(now);
+        };
+        let count = u32::from(*count);
+        let payable = cards_in(CardZone::Hand, payable);
+        let counted = payable
+            .iter()
+            .filter(|&&card| matches_filter(self.scope.state, card, filter))
+            .count();
+        // 払うカードのうち、`filter` のものの枚数の幅。
+        let most = count.min(len(counted));
+        let least = count.saturating_sub(len(payable.len() - counted));
+        match zone {
+            CardZone::Deck => Some(now),
+            CardZone::Hand => (most == least).then(|| now.saturating_sub(most)),
+            CardZone::Discard => (most == least).then(|| now.saturating_add(most)),
         }
-        self.scope.eval(&Expr::CardsIn {
-            player,
-            zone: CardZone::Hand,
-        }) > 0
     }
 
     fn deck(&self, player: PlayerSpec) -> &[CardIdx] {
         self.scope.state.zones(self.scope.player(player)).deck()
     }
 
-    /// 式の値。変数を使う式と、使う前に中身が変わる領域の枚数を使う式は、分からないので `None`。
+    /// 式の値。中身の分からない変数を使う式と、コストの払い方で変わる枚数は、分からないので `None`。
     fn count(&self, expr: &Expr) -> Option<u32> {
-        let shifts = |player, zone| self.shifts(player, zone);
-        let known = !expr_uses_vars(expr, &self.emptied) && !expr_reads(expr, &shifts);
-        known.then(|| self.scope.eval(expr))
+        match expr {
+            Expr::Add(a, b) => Some(self.count(a)?.saturating_add(self.count(b)?)),
+            Expr::Sub(a, b) => Some(self.count(a)?.saturating_sub(self.count(b)?)),
+            Expr::Mul(a, b) => Some(self.count(a)?.saturating_mul(self.count(b)?)),
+            Expr::Min(a, b) => Some(self.count(a)?.min(self.count(b)?)),
+            Expr::Holds(cond) => self.holds(cond).map(u32::from),
+            Expr::CardsIn { player, zone } => self.zone_count(*player, *zone, &CardFilter::Any),
+            Expr::CardsMatching {
+                from: CardSource::Zone { player, zone },
+                filter,
+            } => self.zone_count(*player, *zone, filter),
+            Expr::CardsMatching { .. }
+            | Expr::Const(_)
+            | Expr::Heads(_)
+            | Expr::Tails(_)
+            | Expr::Count(_)
+            | Expr::CountOf(..)
+            | Expr::PokemonCount(_)
+            | Expr::PokemonMatching { .. }
+            | Expr::BenchRoom(_)
+            | Expr::PrizesRemaining(_)
+            | Expr::DamageCounters(_)
+            | Expr::Energies(_)
+            | Expr::EnergiesOf(..)
+            | Expr::RetreatCost(_) => {
+                (!uses_vars(expr, &self.emptied)).then(|| self.scope.eval(expr))
+            }
+        }
     }
 
     /// 条件を満たすか。`count` と同じく、分からなければ `None`。
     fn holds(&self, cond: &Cond) -> Option<bool> {
-        let shifts = |player, zone| self.shifts(player, zone);
-        let known = !cond_uses_vars(cond, &self.emptied) && !cond_reads(cond, &shifts);
-        known.then(|| self.scope.holds(cond))
+        match cond {
+            Cond::And(conds) => self.all(conds, true),
+            Cond::Or(conds) => self.all(conds, false).map(|none| !none),
+            Cond::Not(cond) => self.holds(cond).map(|holds| !holds),
+            Cond::Compare(a, cmp, b) => Some(cmp.holds(self.count(a)?, self.count(b)?)),
+            Cond::KnockedOutLastTurn(_) | Cond::FirstTurnOf(_) | Cond::UsedAbilityNamed(..) => {
+                Some(self.scope.holds(cond))
+            }
+            Cond::Evolved(target)
+            | Cond::MovedFromBench(target)
+            | Cond::Healed(target)
+            | Cond::InCondition(target, _)
+            | Cond::IsActive(target) => {
+                (!matches!(target, Target::Chosen(_))).then(|| self.scope.holds(cond))
+            }
+        }
     }
 
-    /// 効果を行うときに、`player` の `zone` の中身が今と違うか。コストは手札からトラッシュへ移る。
-    /// 使っているトレーナーズは、もともと手札に数えない（[`Scope::playing`]）。
-    fn shifts(&self, player: PlayerSpec, zone: CardZone) -> bool {
-        player == PlayerSpec::You
-            && match zone {
-                CardZone::Hand | CardZone::Discard => self.paying,
-                CardZone::Deck => false,
-            }
+    /// `conds` のすべてが `expected` か。1 つでも違うと分かれば、ほかが分からなくても違う。
+    fn all(&self, conds: &[Cond], expected: bool) -> Option<bool> {
+        let results: Vec<Option<bool>> = conds.iter().map(|cond| self.holds(cond)).collect();
+        if results.contains(&Some(!expected)) {
+            return Some(false);
+        }
+        results.iter().all(Option::is_some).then_some(true)
     }
 }
 
-/// `expr` が、中身の分からない変数を使うか。何も入っていないと分かっている変数 `emptied` の数は、
-/// 0 と分かる（変数を空として求める）。
-fn expr_uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
+/// 1 つの値を読む式 `expr` が、中身の分からない変数を使うか。何も入っていないと分かっている変数
+/// `emptied` の数は、0 と分かる（変数を空として求める）。
+fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) => true,
         Expr::Count(var) | Expr::CountOf(var, _) => !emptied.contains(var),
@@ -617,7 +681,6 @@ fn expr_uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
             }
             CardSource::Zone { .. } | CardSource::Stadium => false,
         },
-        Expr::Holds(cond) => cond_uses_vars(cond, emptied),
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => true,
             PokemonFilter::Any
@@ -628,77 +691,15 @@ fn expr_uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
             | PokemonFilter::OfStage(_)
             | PokemonFilter::OfType(_) => false,
         },
-        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
-            false
-        }
-        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
-            expr_uses_vars(a, emptied) || expr_uses_vars(b, emptied)
-        }
-    }
-}
-
-/// `expr` が、`pred` を満たす領域の枚数を使うか。
-fn expr_reads(expr: &Expr, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool {
-    match expr {
-        Expr::CardsIn { player, zone } => pred(*player, *zone),
-        Expr::CardsMatching { from, .. } => match from {
-            CardSource::Zone { player, zone } => pred(*player, *zone),
-            CardSource::Looked(_)
-            | CardSource::Attached(_)
-            | CardSource::Tools(_)
-            | CardSource::Stadium
-            | CardSource::Chosen(_) => false,
-        },
-        Expr::Holds(cond) => cond_reads(cond, pred),
-        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
-            expr_reads(a, pred) || expr_reads(b, pred)
-        }
+        // 組み合わせる式は、[`Walker::count`] が分けて求める。
         Expr::Const(_)
-        | Expr::Heads(_)
-        | Expr::Tails(_)
-        | Expr::Count(_)
-        | Expr::CountOf(..)
-        | Expr::PokemonCount(_)
-        | Expr::PokemonMatching { .. }
+        | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
-        | Expr::DamageCounters(_)
-        | Expr::Energies(_)
-        | Expr::EnergiesOf(..)
-        | Expr::RetreatCost(_) => false,
-    }
-}
-
-fn cond_reads(cond: &Cond, pred: &dyn Fn(PlayerSpec, CardZone) -> bool) -> bool {
-    match cond {
-        Cond::And(conds) | Cond::Or(conds) => conds.iter().any(|cond| cond_reads(cond, pred)),
-        Cond::Not(cond) => cond_reads(cond, pred),
-        Cond::Compare(a, _, b) => expr_reads(a, pred) || expr_reads(b, pred),
-        Cond::KnockedOutLastTurn(_)
-        | Cond::FirstTurnOf(_)
-        | Cond::Evolved(_)
-        | Cond::MovedFromBench(_)
-        | Cond::Healed(_)
-        | Cond::InCondition(..)
-        | Cond::IsActive(_)
-        | Cond::UsedAbilityNamed(..) => false,
-    }
-}
-
-fn cond_uses_vars(cond: &Cond, emptied: &BTreeSet<Var>) -> bool {
-    match cond {
-        Cond::And(conds) | Cond::Or(conds) => {
-            conds.iter().any(|cond| cond_uses_vars(cond, emptied))
-        }
-        Cond::Not(cond) => cond_uses_vars(cond, emptied),
-        Cond::Compare(a, _, b) => expr_uses_vars(a, emptied) || expr_uses_vars(b, emptied),
-        Cond::KnockedOutLastTurn(_) | Cond::FirstTurnOf(_) | Cond::UsedAbilityNamed(..) => false,
-        Cond::Evolved(target)
-        | Cond::MovedFromBench(target)
-        | Cond::Healed(target)
-        | Cond::InCondition(target, _)
-        | Cond::IsActive(target) => {
-            matches!(target, Target::Chosen(_))
-        }
+        | Expr::Holds(_)
+        | Expr::Add(..)
+        | Expr::Sub(..)
+        | Expr::Mul(..)
+        | Expr::Min(..) => false,
     }
 }

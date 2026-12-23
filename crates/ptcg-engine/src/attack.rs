@@ -183,7 +183,7 @@ fn cabt_allows(state: &GameState, player: PlayerId, card: CardIdx, def: &AttackD
         .cloned()
         .collect();
     let pokemon = state.pokemon_id(card);
-    effects.is_empty() || may_change(state, &Effect::seq(effects), player, pokemon, None, false)
+    effects.is_empty() || may_change(state, &Effect::seq(effects), player, pokemon, None, None)
 }
 
 /// ワザを宣言する。ワザのあとは番が終わる（上級ガイド p.4）。

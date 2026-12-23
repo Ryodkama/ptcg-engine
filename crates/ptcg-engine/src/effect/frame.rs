@@ -1131,7 +1131,7 @@ impl EffectFrame {
             self.owner,
             self.pokemon,
             None,
-            false,
+            None,
         )
     }
 

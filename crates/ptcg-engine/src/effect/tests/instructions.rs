@@ -263,7 +263,7 @@ fn moving_energy_with_a_single_pokemon_changes_nothing() {
     let game = scenario(Side::new().active(pokemon(MON).energies([FIRE_ENERGY]))).build();
     let state = game.state();
     assert!(!crate::effect::change::may_change(
-        state, &effect, YOU, None, None, false
+        state, &effect, YOU, None, None, None
     ));
     let game = scenario(
         Side::new()
@@ -277,7 +277,7 @@ fn moving_energy_with_a_single_pokemon_changes_nothing() {
         YOU,
         None,
         None,
-        false
+        None
     ));
 }
 
@@ -338,7 +338,7 @@ fn counting_other_pokemon_depends_on_the_vars() {
         YOU,
         None,
         None,
-        false
+        None
     ));
 }
 

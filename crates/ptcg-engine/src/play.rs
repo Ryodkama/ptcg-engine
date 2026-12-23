@@ -207,7 +207,7 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
             user.player,
             user.pokemon,
             user.playing,
-            usage.cost.is_some(),
+            usage.cost.as_ref(),
         )
 }
 

@@ -36,6 +36,20 @@ pub(crate) enum Value {
     },
 }
 
+impl Cmp {
+    /// `a` と `b` が、この比べ方を満たすか。
+    pub(super) fn holds(self, a: u32, b: u32) -> bool {
+        match self {
+            Cmp::Eq => a == b,
+            Cmp::Ne => a != b,
+            Cmp::Lt => a < b,
+            Cmp::Le => a <= b,
+            Cmp::Gt => a > b,
+            Cmp::Ge => a >= b,
+        }
+    }
+}
+
 /// 1 つの効果の解決の中の変数。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -358,17 +372,7 @@ impl<'a> Scope<'a> {
             Cond::And(conds) => conds.iter().all(|cond| self.holds(cond)),
             Cond::Or(conds) => conds.iter().any(|cond| self.holds(cond)),
             Cond::Not(cond) => !self.holds(cond),
-            Cond::Compare(a, cmp, b) => {
-                let (a, b) = (self.eval(a), self.eval(b));
-                match cmp {
-                    Cmp::Eq => a == b,
-                    Cmp::Ne => a != b,
-                    Cmp::Lt => a < b,
-                    Cmp::Le => a <= b,
-                    Cmp::Gt => a > b,
-                    Cmp::Ge => a >= b,
-                }
-            }
+            Cond::Compare(a, cmp, b) => cmp.holds(self.eval(a), self.eval(b)),
             &Cond::KnockedOutLastTurn(player) => {
                 history.knocked_out_last_turn(turn, self.player(player))
             }
