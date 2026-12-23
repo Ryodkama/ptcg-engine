@@ -107,23 +107,11 @@ pub(crate) struct PokemonDerived {
     weakness: Option<Weakness>,
     resistance: Option<Resistance>,
     retreat_cost: Option<RetreatCost>,
-    attack_cost_change: i32,
-    no_attack_cost: bool,
-    cannot: BTreeSet<PokemonAction>,
-    can: BTreeSet<PokemonAction>,
-    forbidden_attacks: BTreeSet<AttackIndex>,
-    evolve_on_entered_turn: Vec<EnergyType>,
-    attack_coins: Vec<Source>,
-    no_attack_damage: Vec<DamageCondition>,
-    no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
-    no_attack_effects: Vec<DamageCondition>,
-    no_trainer_effects: Vec<TrainerKind>,
-    no_conditions: Vec<ConditionImmunity>,
-    poison_counters: CounterChanges,
-    burn_counters: CounterChanges,
-    ignores_opponents_active_effects: bool,
-    replacements: Replacements,
     energy: EnergyUnits,
+    /// テラスタルの注記で、ワザのダメージを受けないか。
+    no_attack_damage: bool,
+    /// 受けている継続効果。受けていないポケモンがほとんどで、大きいので、あるときだけ持つ。
+    received: Option<Box<Received>>,
 }
 
 /// 置き換える効果と、とられるサイドの枚数を変える効果（docs/design-effects.md 5 章）。
@@ -155,6 +143,11 @@ impl CounterChanges {
 }
 
 impl PokemonDerived {
+    /// 継続効果を受けていて、それが `matches` を満たすか。
+    fn receives(&self, matches: impl FnOnce(&Received) -> bool) -> bool {
+        self.received.as_deref().is_some_and(matches)
+    }
+
     /// 特性を持ち、それがなくなっていないか。
     pub(crate) fn abilities_active(&self) -> bool {
         self.abilities_active
@@ -193,13 +186,15 @@ impl PokemonDerived {
     /// 必要なエネルギーが `cost` のワザを使うのに要るエネルギー。
     /// 「なくなる」は増減より優先する（p.45〜47）。
     pub(crate) fn attack_cost(&self, cost: &[EnergyType], basis: CostBasis) -> Cost {
-        if self.no_attack_cost {
+        let received = self.received.as_deref();
+        if received.is_some_and(|received| received.no_attack_cost) {
             return Cost::default();
         }
         let mut cost = Cost::printed(cost);
         match basis {
             CostBasis::Printed => {
-                let colorless = i32::from(cost.colorless).saturating_add(self.attack_cost_change);
+                let change = received.map_or(0, |received| received.attack_cost);
+                let colorless = i32::from(cost.colorless).saturating_add(change);
                 cost.colorless = u8::try_from(colorless.max(0)).unwrap_or(u8::MAX);
             }
             CostBasis::Conditional => {}
@@ -210,29 +205,38 @@ impl PokemonDerived {
     /// `action` をできるか。`by_rule` はルール（特殊状態など）でできるか。
     /// 「できない」効果が 1 つでもあればできない（p.17）。「できる」効果は、ルールでできないときに働く。
     pub(crate) fn may(&self, action: PokemonAction, by_rule: bool) -> bool {
-        !self.cannot.contains(&action) && (by_rule || self.can.contains(&action))
+        match self.received.as_deref() {
+            Some(received) => {
+                !received.cannot.contains(&action) && (by_rule || received.can.contains(&action))
+            }
+            None => by_rule,
+        }
     }
 
     /// `attack` 番目のワザを使えるか。「【ワザ名】が使えない」はそのワザだけを禁じる（p.33）。
     pub(crate) fn may_use_attack(&self, attack: AttackIndex) -> bool {
-        !self.forbidden_attacks.contains(&attack)
+        !self.receives(|received| received.forbidden_attacks.contains(&attack))
     }
 
     /// 場に出したか進化したその番でも、タイプが `into` のポケモンに進化できるか。
     pub(crate) fn may_evolve_on_entered_turn(&self, into: EnergyType) -> bool {
-        self.evolve_on_entered_turn.contains(&into)
+        self.receives(|received| received.evolve_on_entered_turn.contains(&into))
     }
 
     /// 「ワザを使うとき、コインを投げ、ウラなら失敗」の効果の出どころ。効果ごとに 1 回投げる。
     pub(crate) fn attack_coins(&self) -> &[Source] {
-        &self.attack_coins
+        self.received
+            .as_deref()
+            .map_or(&[], |received| &received.attack_coins)
     }
 
     /// `user` のワザのダメージを、`owner` のこのポケモンが受けないか。
     pub(crate) fn blocks_attack_damage(&self, user: PlayerId, owner: PlayerId) -> bool {
         self.no_attack_damage
-            .iter()
-            .any(|when| when.holds(user, owner))
+            || self.receives(|received| {
+                let mut conditions = received.no_attack_damage.iter();
+                conditions.any(|when| when.holds(user, owner))
+            })
     }
 
     /// `user` の `attacker` のポケモンから、`owner` のこのポケモンがワザのダメージを受けないか。
@@ -242,16 +246,18 @@ impl PokemonDerived {
         user: PlayerId,
         owner: PlayerId,
     ) -> bool {
-        self.no_attack_damage_from
-            .iter()
-            .any(|&(kind, when)| when.holds(user, owner) && kind.matches(attacker))
+        self.receives(|received| {
+            let mut conditions = received.no_attack_damage_from.iter();
+            conditions.any(|&(kind, when)| when.holds(user, owner) && kind.matches(attacker))
+        })
     }
 
     /// `user` のワザの効果を、`owner` のこのポケモンが受けないか。
     pub(crate) fn blocks_attack_effects(&self, user: PlayerId, owner: PlayerId) -> bool {
-        self.no_attack_effects
-            .iter()
-            .any(|when| when.holds(user, owner))
+        self.receives(|received| {
+            let mut conditions = received.no_attack_effects.iter();
+            conditions.any(|when| when.holds(user, owner))
+        })
     }
 
     /// `user` が手札から出して使った `kind` のトレーナーズの効果を、`owner` のこのポケモンが
@@ -262,19 +268,20 @@ impl PokemonDerived {
         user: PlayerId,
         owner: PlayerId,
     ) -> bool {
-        user != owner && self.no_trainer_effects.contains(&kind)
+        user != owner && self.receives(|received| received.no_trainer_effects.contains(&kind))
     }
 
     /// 使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しないか。
     pub(crate) fn ignores_opponents_active_effects(&self) -> bool {
-        self.ignores_opponents_active_effects
+        self.receives(|received| received.ignores_opponents_active_effects)
     }
 
     /// 特殊状態 `condition` にならないか。
     pub(crate) fn immune_to(&self, condition: SpecialCondition) -> bool {
-        self.no_conditions
-            .iter()
-            .any(|immunity| immunity.covers(condition))
+        self.receives(|received| {
+            let mut immunities = received.no_conditions.iter();
+            immunities.any(|immunity| immunity.covers(condition))
+        })
     }
 
     /// ポケモンチェックで `condition` でのせるダメカンの数。`inflicted` は、特殊状態にした効果が
@@ -284,10 +291,11 @@ impl PokemonDerived {
         condition: CounterCondition,
         inflicted: Option<u8>,
     ) -> DamageCounters {
-        let changes = match condition {
-            CounterCondition::Poisoned => self.poison_counters,
-            CounterCondition::Burned => self.burn_counters,
-        };
+        let changes = self.received.as_deref().map(|received| match condition {
+            CounterCondition::Poisoned => received.poison_counters,
+            CounterCondition::Burned => received.burn_counters,
+        });
+        let changes = changes.unwrap_or_default();
         let base = inflicted
             .max(changes.become_max)
             .unwrap_or_else(|| condition.default_counters());
@@ -302,19 +310,19 @@ impl PokemonDerived {
     /// `user` のワザのダメージで `owner` のこのポケモンがきぜつするとき、きぜつせずに残るか。
     /// `full_hp` は、ダメカンをのせる前に HP がまんたんだったか。
     pub(crate) fn survives_attack(&self, user: PlayerId, owner: PlayerId, full_hp: bool) -> bool {
-        self.replacements
-            .survive_attack
-            .iter()
-            .any(|&(needs_full, when)| (full_hp || !needs_full) && when.holds(user, owner))
+        self.receives(|received| {
+            let mut effects = received.replacements.survive_attack.iter();
+            effects.any(|&(needs_full, when)| (full_hp || !needs_full) && when.holds(user, owner))
+        })
     }
 
     /// `owner` のこのポケモンがきぜつしたとき、トラッシュせず手札にもどすか。`attacker` は
     /// [`KnockOutCondition::holds`] と同じ。
     pub(crate) fn knocked_out_to_hand(&self, attacker: Option<PlayerId>, owner: PlayerId) -> bool {
-        self.replacements
-            .to_hand
-            .iter()
-            .any(|when| when.holds(attacker, owner))
+        self.receives(|received| {
+            let mut conditions = received.replacements.to_hand.iter();
+            conditions.any(|when| when.holds(attacker, owner))
+        })
     }
 
     /// `owner` のこのポケモンがきぜつしたとき、相手がとるサイドの枚数。`printed` はカードの枚数。
@@ -325,7 +333,10 @@ impl PokemonDerived {
         attacker: Option<PlayerId>,
         owner: PlayerId,
     ) -> u8 {
-        let replacements = &self.replacements;
+        let Some(received) = &self.received else {
+            return printed;
+        };
+        let replacements = &received.replacements;
         if replacements
             .no_prizes
             .iter()
@@ -345,7 +356,7 @@ impl PokemonDerived {
 
     /// にげるためのエネルギーを、トラッシュせず手札にもどすか。
     pub(crate) fn retreat_energy_to_hand(&self) -> bool {
-        self.replacements.retreat_energy_to_hand
+        self.receives(|received| received.replacements.retreat_energy_to_hand)
     }
 }
 
@@ -400,7 +411,7 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let mut negation = Negation::resolve(state, &field, &entries);
     let types = layer_two_types(state, &field, &entries, &negation);
     // `field` と同じ並び。
-    let mut accumulated: Vec<Accumulated> = field.iter().map(|_| Accumulated::default()).collect();
+    let mut received: Vec<Option<Box<Received>>> = field.iter().map(|_| None).collect();
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
     let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
@@ -427,11 +438,11 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
                 continue;
             }
             // 場にいないカードは受けない。
-            if let Some((_, acc)) = field
+            if let Some((_, received)) = field
                 .iter()
-                .zip(&mut accumulated)
+                .zip(&mut received)
                 .find(|(on_field, _)| on_field.card == recipient)
-                && let Some(modifier) = acc.add(entry, recipient)
+                && let Some(modifier) = received.get_or_insert_default().add(entry, recipient)
             {
                 damage_modifiers.push(modifier);
             }
@@ -439,10 +450,10 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     }
     let pokemon = field
         .iter()
-        .zip(accumulated)
+        .zip(received)
         .zip(types)
-        .map(|((on_field, acc), (_, types))| {
-            let derived = acc.finish(state, on_field, types, &negation);
+        .map(|((on_field, received), (_, types))| {
+            let derived = PokemonDerived::new(state, on_field, types, &negation, received);
             (on_field.card, derived)
         })
         .collect();
@@ -860,8 +871,8 @@ impl Negation {
 }
 
 /// 層 2〜5 の効果を、受けるポケモンごとに合計したもの。
-#[derive(Debug, Default)]
-struct Accumulated {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Received {
     max_hp: i32,
     no_weakness: bool,
     no_resistance: bool,
@@ -885,7 +896,7 @@ struct Accumulated {
     replacements: Replacements,
 }
 
-impl Accumulated {
+impl Received {
     /// `entry` を足す。ダメージの修正なら、一覧に入れるものを返す。
     fn add(&mut self, entry: &Entry, holder: CardIdx) -> Option<DamageModifier> {
         let modifier = |step, amount: i16, when| DamageModifier {
@@ -990,40 +1001,39 @@ impl Accumulated {
         }
         None
     }
+}
 
-    fn finish(
-        self,
+impl PokemonDerived {
+    /// カードの表記に、受けている継続効果 `received` を反映する。
+    fn new(
         state: &GameState,
         pokemon: &OnField<'_>,
         types: TypeList,
         negation: &Negation,
-    ) -> PokemonDerived {
+        received: Option<Box<Received>>,
+    ) -> Self {
         let stats = pokemon.stats;
+        let sum = |change: fn(&Received) -> i32| received.as_deref().map_or(0, change);
+        let has = |effect: fn(&Received) -> bool| received.as_deref().is_some_and(effect);
         // 「多くなる」「少なくなる」は合計し、「なくなる」は優先する（p.45〜47）。
         let max_hp = stats.map(|s| {
-            let hp = i32::from(s.hp.0).saturating_add(self.max_hp);
+            let hp = i32::from(s.hp.0).saturating_add(sum(|received| received.max_hp));
             Hp(u16::try_from(hp.max(0)).unwrap_or(u16::MAX))
         });
-        let weakness = stats.and_then(|s| s.weakness).filter(|_| !self.no_weakness);
+        let weakness = stats
+            .and_then(|s| s.weakness)
+            .filter(|_| !has(|received| received.no_weakness));
         let resistance = stats
             .and_then(|s| s.resistance)
-            .filter(|_| !self.no_resistance);
-        let mut no_attack_damage = self.no_attack_damage;
-        // テラスタルの注記「このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。」。
-        // 特性ではないので、特性がなくなっても働く。自分のワザのダメージも受けない。
-        if pokemon.zone == Zone::Bench
-            && stats.is_some_and(|s| s.tags.contains(PokemonTag::Terastal))
-        {
-            no_attack_damage.push(DamageCondition::Always);
-        }
+            .filter(|_| !has(|received| received.no_resistance));
         let retreat_cost = pokemon.printed.map(|(_, printed)| {
-            if self.no_retreat_cost {
+            if has(|received| received.no_retreat_cost) {
                 return RetreatCost(0);
             }
-            let cost = i32::from(printed.0).saturating_add(self.retreat_cost);
+            let cost = i32::from(printed.0).saturating_add(sum(|received| received.retreat_cost));
             RetreatCost(u8::try_from(cost.max(0)).unwrap_or(u8::MAX))
         });
-        PokemonDerived {
+        Self {
             abilities_active: negation.ability_active(pokemon.card),
             tools_negated: negation.tools.contains(&pokemon.card),
             types,
@@ -1031,23 +1041,12 @@ impl Accumulated {
             weakness,
             resistance,
             retreat_cost,
-            attack_cost_change: self.attack_cost,
-            no_attack_cost: self.no_attack_cost,
-            cannot: self.cannot,
-            can: self.can,
-            forbidden_attacks: self.forbidden_attacks,
-            evolve_on_entered_turn: self.evolve_on_entered_turn,
-            attack_coins: self.attack_coins,
-            no_attack_damage,
-            no_attack_damage_from: self.no_attack_damage_from,
-            no_attack_effects: self.no_attack_effects,
-            no_trainer_effects: self.no_trainer_effects,
-            no_conditions: self.no_conditions,
-            poison_counters: self.poison_counters,
-            burn_counters: self.burn_counters,
-            ignores_opponents_active_effects: self.ignores_opponents_active_effects,
-            replacements: self.replacements,
             energy: attached_energy(state, pokemon),
+            // テラスタルの注記「このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。」。
+            // 特性ではないので、特性がなくなっても働く。自分のワザのダメージも受けない。
+            no_attack_damage: pokemon.zone == Zone::Bench
+                && pokemon.tags().contains(PokemonTag::Terastal),
+            received,
         }
     }
 }
