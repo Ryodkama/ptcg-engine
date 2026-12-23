@@ -15,9 +15,10 @@ pub struct AttackText {
     modifiers: Vec<Modifier>,
     extra_damage: Vec<DamageSpec>,
     effects: Vec<Effect>,
-    /// 相手のバトルポケモンへのダメージの、弱点・抵抗力の計算。`None` なら通常どおり。
+    /// 相手のバトルポケモンへのダメージ（表記が無ければ、効果文のダメージ）の、弱点・抵抗力の計算。
+    /// `None` なら通常どおり。
     weakness: Option<WeaknessRule>,
-    /// 相手のバトルポケモンへのダメージで、そのポケモンにかかっている効果を計算しない。
+    /// 同じダメージで、受けるポケモンにかかっている効果を計算しない。
     ignores_effects: bool,
 }
 
@@ -52,7 +53,7 @@ pub enum TextPart<'a> {
     Minus(&'a Expr),
     /// [`also_damage`]
     AlsoDamage(&'a DamageSpec),
-    /// 相手のバトルポケモンへのダメージの弱点・抵抗力の計算（[`without_weakness`]）。
+    /// 相手のバトルポケモンへのダメージの弱点・抵抗力の計算（[`damage_weakness`]）。
     Weakness(WeaknessRule),
     /// [`ignoring_effects`]
     IgnoringEffects,
@@ -122,6 +123,16 @@ impl AttackText {
             }
             (_, [_, _, ..]) => return Err(AttackTextError::TwoModifiers),
         };
+        let mut extra_damage = self.extra_damage;
+        let changes_damage = self.weakness.is_some() || self.ignores_effects;
+        if main.is_none() && changes_damage {
+            // 表記の無いワザでは、「このワザのダメージ」は効果文のダメージを指す。
+            let [spec] = extra_damage.as_mut_slice() else {
+                return Err(AttackTextError::NoDamage);
+            };
+            spec.weakness = self.weakness.unwrap_or(spec.weakness);
+            spec.ignores_effects = self.ignores_effects;
+        }
         let main = main.map(|base| {
             let spec = DamageSpec::new(Target::Active(ptcg_engine::PlayerSpec::Opponent), base);
             DamageSpec {
@@ -130,10 +141,7 @@ impl AttackText {
                 ..spec
             }
         });
-        if main.is_none() && (self.weakness.is_some() || self.ignores_effects) {
-            return Err(AttackTextError::NoDamage);
-        }
-        let damage = main.into_iter().chain(self.extra_damage).collect();
+        let damage = main.into_iter().chain(extra_damage).collect();
         Ok(AttackDef {
             before_damage: seq(self.before_damage),
             damage,
@@ -206,8 +214,15 @@ fn modifier(modifier: Modifier) -> AttackText {
 /// （上級ガイド p.22〜23）。
 #[must_use]
 pub fn also_damage(target: Target, amount: u16) -> AttackText {
+    also_damage_by(target, Expr::Const(amount))
+}
+
+/// [`also_damage`] と同じだが、量を式で決める（「相手のポケモン1匹に、このポケモンについている
+/// エネルギーの数×30ダメージ」）。
+#[must_use]
+pub fn also_damage_by(target: Target, amount: Expr) -> AttackText {
     AttackText {
-        extra_damage: vec![DamageSpec::new(target, Expr::Const(amount))],
+        extra_damage: vec![DamageSpec::new(target, amount)],
         ..AttackText::default()
     }
 }
@@ -216,8 +231,15 @@ pub fn also_damage(target: Target, amount: u16) -> AttackText {
 /// 弱点・抵抗力を計算しない（上級ガイド p.5〜6 の手順 3、4）。
 #[must_use]
 pub fn without_weakness() -> AttackText {
+    damage_weakness(WeaknessRule::Never)
+}
+
+/// 「このワザのダメージは弱点を計算しない。」（`NoWeakness`）、「〜抵抗力を計算しない。」
+/// （`NoResistance`）など、弱点・抵抗力の計算を `rule` にする。
+#[must_use]
+pub fn damage_weakness(rule: WeaknessRule) -> AttackText {
     AttackText {
-        weakness: Some(WeaknessRule::Never),
+        weakness: Some(rule),
         ..AttackText::default()
     }
 }
@@ -297,6 +319,31 @@ mod tests {
         assert!(!def.damage[1].ignores_effects);
         assert_eq!(
             ignoring_effects().into_def(None),
+            Err(AttackTextError::NoDamage)
+        );
+    }
+
+    /// 「相手のポケモン1匹に、70ダメージ。このワザのダメージは弱点・抵抗力を計算しない。」
+    #[test]
+    fn rules_apply_to_the_texts_damage_without_a_printed_one() {
+        let bench = Target::Bench(PlayerSpec::Opponent);
+        let def = also_damage(bench, 70)
+            .and(without_weakness())
+            .and(ignoring_effects())
+            .into_def(None)
+            .unwrap();
+        assert_eq!(
+            def.damage,
+            [DamageSpec::new(bench, Expr::Const(70))
+                .weakness(WeaknessRule::Never)
+                .ignoring_effects()]
+        );
+        // ダメージが 2 つあると、どれを指すか決まらない
+        assert_eq!(
+            also_damage(bench, 70)
+                .and(also_damage(Target::This, 10))
+                .and(without_weakness())
+                .into_def(None),
             Err(AttackTextError::NoDamage)
         );
     }

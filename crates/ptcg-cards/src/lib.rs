@@ -29,8 +29,9 @@ pub use registry::{
 pub mod parts {
     pub use crate::generated::{GeneratedAttack, generated_attacks};
     pub use crate::registry::{
-        AttackText, Params, Template, TextPart, also_damage, before_damage, bonus_damage, effects,
-        ignoring_effects, minus_damage, normalize, times_damage, without_weakness,
+        AttackText, Params, Template, TextPart, also_damage, also_damage_by, before_damage,
+        bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage, normalize,
+        times_damage, without_weakness,
     };
 }
 
