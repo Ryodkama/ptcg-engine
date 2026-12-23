@@ -850,7 +850,9 @@ pub(crate) fn lasting(
     effect(continuous(target, e, duration))
 }
 
-/// 山札にもどすカードを選んだ `returned` が空でなければ、`player` の山札を切る（上級ガイド p.71）。
+/// 「選び、山札にもどして切る」。選んだ `returned` が空なら、`player` の山札を切らない（上級ガイド p.71）。
+/// 見た山札の「残りのカードは山札にもどして切る。」は別で、もどすカードが無くても切る（公式 Q&A の
+/// マサキの転送、docs/design-effects.md 2.3）。
 pub(crate) fn shuffle_if_any(player: PlayerSpec, returned: Var) -> Effect {
     Effect::when(
         at_least_one(Expr::Count(returned)),
