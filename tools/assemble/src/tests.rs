@@ -1691,6 +1691,7 @@ fn committed_registrations_match_the_phrases() {
     let attacks = attack_names();
     let any_card = |_: &str| Some(FLAMIGO);
     let mut count = 0;
+    let mut used = BTreeSet::new();
     for registered in generated_attacks() {
         count += 1;
         let key = registered.key();
@@ -1712,10 +1713,19 @@ fn committed_registrations_match_the_phrases() {
         assert_eq!(
             &registered.build(&params).unwrap(),
             expected.parts(),
-            "{key}: 句の型と生成した登録が違う。generate で生成し直す"
+            "{key}: 型と生成した登録が違う。generate で生成し直す"
         );
+        used.extend(expected.steps.iter().flat_map(|s| &s.phrase).map(|p| p.key));
     }
     assert!(count > 0);
+    // 全体の型は、登録にならなければ、ptcg-cards でテストの有無を確かめられない
+    for whole in whole::ATTACKS {
+        assert!(
+            used.contains(whole.key),
+            "登録の無い全体の型。文が基本データに無いか、generate で生成し直していない：{}",
+            whole.key
+        );
+    }
 }
 
 /// すべての句の型の部品を、コードにできること。

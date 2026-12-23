@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
-use assemble::{Assembler, AttackCases, CardContext, UsageCases, generate};
+use assemble::{Assembler, AttackCases, CardContext, Generated, UsageCases, generate};
 use clap::{Parser, Subcommand};
 use ptcg_cards::parts::normalize;
 use ptcg_cards::{CardData, CardDb, TrainerKind};
@@ -108,10 +108,11 @@ fn write_generated(args: &GenerateArgs, assembler: &Assembler) -> Result<()> {
     let db = load(&args.cards)?;
     let generated = generate(&AttackCases::new(&db), &UsageCases::new(&db), assembler)?;
     // 途中で失敗して一部だけ書き換わらないよう、すべて整形してから書く
-    let files = generated
-        .files
-        .iter()
-        .map(|(module, source)| Ok((args.out.join(module.file_name()), rustfmt(source)?)))
+    let modules = generated.files.iter();
+    let files = modules
+        .map(|(module, source)| (module.file_name(), source))
+        .chain([(Generated::WHOLES_FILE, &generated.wholes)])
+        .map(|(name, source)| Ok((args.out.join(name), rustfmt(source)?)))
         .collect::<Result<Vec<_>>>()?;
     let mut out = io::stdout().lock();
     for (path, source) in files {

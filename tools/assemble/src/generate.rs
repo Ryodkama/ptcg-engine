@@ -13,7 +13,7 @@ use ptcg_engine::CardId;
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
 use crate::code::{CodeError, Uses, Writer};
 use crate::describe::describe;
-use crate::{Assembler, Rejection, Step};
+use crate::{Assembler, Rejection, Scope, Step};
 
 /// 生成するファイル。最初の句の型で分ける。効果文が増えても、ほかの効果文のファイルは変わらない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,6 +91,20 @@ impl Module {
         }
     }
 
+    /// 鍵の空間（`ptcg_cards::TextKind`）の名前。
+    fn text_kind(self) -> &'static str {
+        match self {
+            Module::Cards
+            | Module::Damage
+            | Module::Energy
+            | Module::Field
+            | Module::NextTurn
+            | Module::Status => "Attack",
+            Module::Abilities => "Ability",
+            Module::Trainers => "Trainer",
+        }
+    }
+
     /// ワザの登録を入れるファイル。
     fn of_attack(steps: &[Step]) -> Self {
         let key = steps
@@ -135,10 +149,17 @@ enum Home {
 pub struct Generated {
     /// ファイルの中身。整形はしていない。
     pub files: BTreeMap<Module, String>,
+    /// 効果文の全体の型の一覧（[`Generated::WHOLES_FILE`]）の中身。整形はしていない。
+    pub wholes: String,
     /// 登録の数。
     pub entries: usize,
     /// 組み立てられるカードがあるのに生成しなかった効果文と、理由。
     pub skipped: Vec<(String, String)>,
+}
+
+impl Generated {
+    /// 効果文の全体の型の一覧のファイルの名前。型ごとのテストがあることを `ptcg-cards` が確かめるのに使う。
+    pub const WHOLES_FILE: &str = "wholes.rs";
 }
 
 /// 定義が 2 か所にある効果文と、理由。
@@ -161,6 +182,8 @@ impl std::error::Error for DoubleDefinitions {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     module: Module,
+    /// 効果文の全体の型で組み立てたなら、その鍵。
+    whole: Option<&'static str>,
     /// 文ごとの、句の型と規則。
     comments: Vec<String>,
     /// 部品を作る式。
@@ -248,6 +271,7 @@ pub fn generate(
             Err(reason) => skipped.push((key, reason)),
         }
     }
+    let wholes = wholes_file(&by_module);
     let files = Module::ALL
         .into_iter()
         .map(|module| {
@@ -257,6 +281,7 @@ pub fn generate(
         .collect();
     Ok(Generated {
         files,
+        wholes,
         entries: count,
         skipped,
     })
@@ -348,11 +373,51 @@ fn read(
         .map_err(|error| error.to_string())
         .map(|code| Entry {
             module,
+            whole: whole_key(steps),
             comments: steps.iter().map(|s| describe(s, &names)).collect(),
             code,
             uses: writer.into_uses(),
         });
     (key, entry)
+}
+
+/// 効果文の全体の型で組み立てたなら、その鍵。
+fn whole_key(steps: &[Step]) -> Option<&'static str> {
+    let mut phrases = steps.iter().filter_map(|step| step.phrase.as_ref());
+    let whole = phrases.find(|phrase| phrase.scope == Scope::Whole)?;
+    Some(whole.key)
+}
+
+/// 使った効果文の全体の型と、その型で組み立てた登録の鍵の一覧。
+fn wholes_file(by_module: &BTreeMap<Module, Vec<(String, Entry)>>) -> String {
+    let mut wholes: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    for (module, entries) in by_module {
+        for (key, entry) in entries {
+            if let Some(whole) = entry.whole {
+                wholes
+                    .entry((module.text_kind(), whole))
+                    .or_default()
+                    .push(key);
+            }
+        }
+    }
+    let mut out = String::from(
+        "//! 効果文の全体の型と、その型で組み立てた登録の鍵。型ごとにテストがあることを確かめるのに使う。\n//!\n\
+         //! @generated `tools/assemble` の `generate` が書く。手で直さない。\n\n\
+         use crate::registry::TextKind;\n\n\
+         pub(crate) const WHOLES: &[(TextKind, &str, &[&str])] = &[\n",
+    );
+    for ((kind, whole), keys) in &wholes {
+        let keys: Vec<String> = keys.iter().map(|key| literal(key)).collect();
+        let _ = writeln!(
+            out,
+            "(TextKind::{kind}, {}, &[{}]),",
+            literal(whole),
+            keys.join(", ")
+        );
+    }
+    out.push_str("];\n");
+    out
 }
 
 fn file(module: Module, entries: &[(String, Entry)]) -> String {
@@ -554,6 +619,33 @@ mod tests {
         assert_eq!(generated.entries, 0);
         assert!(generated.skipped.is_empty());
         assert_eq!(generated.files.len(), Module::ALL.len());
+    }
+
+    /// 数だけが違う効果文も、1 つの全体の型にまとめて書く。
+    #[test]
+    fn whole_texts_are_listed_with_their_keys() {
+        const LOOK: &[Whole<AttackText>] = &[Whole {
+            key: "知らない文を{n}回。",
+            build: |_, _| Ok(ptcg_cards::parts::without_weakness()),
+        }];
+        let mut assembler = Assembler::new().unwrap();
+        assembler.wholes = Matcher::new(LOOK).unwrap();
+        let attack = |text| ("ワザ", Some(30), text);
+        let cards: &[&[_]] = &[&[
+            attack("知らない文を2回。"),
+            attack(PARALYZE),
+            attack("知らない文を1回。"),
+        ]];
+        let generated = try_generated(cards, &assembler).unwrap();
+        assert_eq!(generated.entries, 3);
+        assert!(
+            generated.wholes.contains(
+                "&[\n(TextKind::Attack, \"知らない文を{n}回。\", \
+                 &[\"知らない文を1回。\", \"知らない文を2回。\"]),\n];"
+            ),
+            "{}",
+            generated.wholes
+        );
     }
 
     /// ワザの並び順はカードごとに違うので、名前を型にして読み込みのときに引く。

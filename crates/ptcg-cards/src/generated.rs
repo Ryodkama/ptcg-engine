@@ -16,6 +16,10 @@ mod status;
 mod trainers;
 #[cfg(test)]
 mod usage_tests;
+#[cfg(test)]
+mod wholes;
+#[cfg(test)]
+pub(crate) use wholes::WHOLES;
 
 use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
 
