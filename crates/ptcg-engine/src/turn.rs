@@ -339,10 +339,20 @@ impl TurnFrame {
             TurnFrame::RetreatEnergy {
                 discarded,
                 smallest,
-            } => state
-                .turn()
-                .and_then(|turn| actions::retreat_cost(state, turn.player()))
-                .is_some_and(|cost| discarded == 0 || discarded.saturating_sub(smallest) < cost),
+            } => state.turn().is_some_and(|turn| {
+                let player = turn.player();
+                // 「エネルギーがついていないなら、にげるためのエネルギーはなくなる」ポケモンは、すべて
+                // トラッシュすると 0 個になる。
+                let all_discarded = state
+                    .zones(player)
+                    .active()
+                    .is_some_and(|active| active.energies().is_empty());
+                actions::retreat_cost(state, player).is_some_and(|cost| {
+                    discarded == 0
+                        || discarded.saturating_sub(smallest) < cost
+                        || (cost == 0 && all_discarded)
+                })
+            }),
             TurnFrame::Draw
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch

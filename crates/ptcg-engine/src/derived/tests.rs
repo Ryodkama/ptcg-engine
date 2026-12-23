@@ -1187,6 +1187,36 @@ fn a_passive_can_depend_on_the_energy_attached_to_its_holder() {
     }
 }
 
+/// にげるためにエネルギーをすべてトラッシュすると、「エネルギーがついていないなら」が働いて必要な数が
+/// 0 個になる。払った分だけで、そのまま入れ替える。
+#[test]
+fn retreating_can_turn_on_the_ability_that_removes_the_cost() {
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            free_retreat_while(own_any().with_energy(EnergyFilter::NotAttached)),
+        )
+    });
+    let mut game = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(pokemon(ABILITY_A).energies([FIRE_ENERGY, WATER_ENERGY]))
+                .bench(PLAIN)
+                .prizes([PLAIN]),
+        )
+        .opponent(Side::new().active(PLAIN).prizes([PLAIN]))
+        .build();
+    game.apply(Choice::Retreat);
+    for energy in game.active(YOU).energies().to_vec() {
+        game.choose(energy);
+    }
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).card(), benched);
+    assert_eq!(game.ids(YOU, Zone::Discard).len(), 2);
+}
+
 /// 「自分のベンチポケモン（「ルールを持つポケモン」をのぞく）全員は」「おたがいの場の「ルールを
 /// 持つポケモン」の」。
 #[test]
