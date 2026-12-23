@@ -1712,138 +1712,57 @@ fn params_of(key: &str, text: &str) -> Params {
     params
 }
 
-/// トレーナーズの種類は登録に無いので、組み立てられる種類で読む。
+/// トレーナーズの種類は登録に無いので、組み立てられる種類で読む。どの種類でも、定義が重なっていれば
+/// 失敗する。
 fn trainer_of_any_kind(text: &str) -> UsageAssembly<TrainerText> {
     let kinds = [
         TrainerKind::Supporter,
         TrainerKind::Stadium,
         TrainerKind::Tool,
     ];
-    let found = kinds
-        .into_iter()
-        .find_map(|kind| try_trainer(kind, text).ok());
+    let mut found = None;
+    for kind in kinds {
+        match try_trainer(kind, text) {
+            Ok(assembly) => found = found.or(Some(assembly)),
+            Err(rejection) => assert!(!rejection.is_double_definition(), "{text}: {rejection}"),
+        }
+    }
     found.unwrap_or_else(|| panic!("組み立てられない：{text}"))
 }
 
-/// コミットした登録が、今の句の型で組み立てた結果と同じこと。
+/// コミットした登録が、今の型で組み立てた結果と同じこと。
 #[test]
 fn committed_usage_registrations_match_the_phrases() {
-    let mut count = 0;
+    let mut wholes = Vec::new();
     for registered in generated_abilities() {
-        count += 1;
-        let text = text_of(registered.key());
-        let built = registered
-            .build(&params_of(registered.key(), &text))
-            .unwrap();
-        assert_eq!(built, ability(&text), "{text}: generate で生成し直す");
+        let key = registered.key();
+        let text = text_of(key);
+        let expected = try_ability(&text).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let built = registered.build(&params_of(key, &text)).unwrap();
+        assert_eq!(built, expected.definition, "{key}: generate で生成し直す");
+        wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
+    let types = whole::ABILITIES.iter().map(|whole| whole.key);
+    assert_wholes_are_listed(TextKind::Ability, types, &wholes);
+
+    wholes.clear();
     for registered in generated_trainers() {
-        count += 1;
-        let text = text_of(registered.key());
-        let built = registered
-            .build(&params_of(registered.key(), &text))
-            .unwrap();
-        let expected = trainer_of_any_kind(&text).definition;
-        assert_eq!(built, expected, "{text}: generate で生成し直す");
+        let key = registered.key();
+        let text = text_of(key);
+        let expected = trainer_of_any_kind(&text);
+        let built = registered.build(&params_of(key, &text)).unwrap();
+        assert_eq!(built, expected.definition, "{key}: generate で生成し直す");
+        wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
-    assert!(count > 0);
+    let types = whole::TRAINERS.iter().map(|whole| whole.key);
+    assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
+    assert!(generated_abilities().next().is_some() && generated_trainers().next().is_some());
 }
 
-/// 手で書いた登録があるので生成しない効果文。句の型は使う。
-const HAND_WRITTEN: &[(Option<TrainerKind>, &str)] = &[
-    (
-        None,
-        "このポケモンに悪エネルギーがついているなら、自分の番に1回使える。自分の場のポケモン1匹にのっているダメカンを3個まで選び、相手の場のポケモン1匹にのせ替える。",
-    ),
-    (
-        None,
-        "自分の場に「カラミンゴ」がいて、自分の番に、自分の手札から「基本闘エネルギー」を1枚トラッシュするなら、1回使える。自分の山札を3枚引く。",
-    ),
-    (
-        None,
-        "自分の番に、このカードを手札からベンチに出したとき、1回使える。自分の山札を1枚引く。この番、名前に「カラミンゴ」とつく特性を使っていたなら、この特性は使えない。",
-    ),
-    (
-        Some(TrainerKind::Stadium),
-        "おたがいの草ポケモン全員は、出したばかりの番（最初の自分の番をのぞく）でも草ポケモンに進化できる。",
-    ),
-    (
-        Some(TrainerKind::Stadium),
-        "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の水ポケモンを、ベンチの水ポケモンと入れ替えてよい。",
-    ),
-    (
-        Some(TrainerKind::Tool),
-        "自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、自分のトラッシュから基本エネルギーを1枚選び、そのポケモンにつけてよい。",
-    ),
-    (
-        Some(TrainerKind::Supporter),
-        "自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。そして山札を切る。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "自分の手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる。（最初の自分の番や、出したばかりのポケモンには使えない。）",
-    ),
-    (None, "このポケモンが受けるワザのダメージは「-30」される。"),
-    (
-        None,
-        "前の相手の番に、自分のポケモンがきぜつしていたなら、自分の番に1回使える。自分の山札を3枚引く。",
-    ),
-    (
-        None,
-        "自分の番に1回使える。自分の山札を上から2枚見て、どちらか1枚を選び、手札に加える。残りのカードは、山札の下にもどす。",
-    ),
-    (
-        None,
-        "自分の場に「カラミンゴ」がいるなら、自分の番に1回使える。自分の山札を1枚引く。",
-    ),
-    (
-        None,
-        "自分の番に1回使える。自分の山札から「カラミンゴ」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
-    ),
-    (
-        Some(TrainerKind::Stadium),
-        "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。",
-    ),
-    (
-        Some(TrainerKind::Supporter),
-        "このカードは、先攻プレイヤーの最初の番でも使える。自分の手札をすべてトラッシュし、山札を5枚引く。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分の山札を1枚引く。",
-    ),
-    (
-        Some(TrainerKind::Supporter),
-        "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、それぞれ山札を4枚引く。",
-    ),
-    (
-        Some(TrainerKind::Supporter),
-        "自分の手札をすべて山札にもどして切る。その後、山札を6枚引く。自分のサイドの残り枚数が6枚なら、引く枚数は8枚になる。",
-    ),
-    (
-        Some(TrainerKind::Supporter),
-        "自分の「メガシンカex」1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべて手札にもどす。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "自分の山札から、HPが「70」以下のたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "自分の山札からたねポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "自分の山札を上から7枚見て、その中から草ポケモンと「基本草エネルギー」を合計2枚まで選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "自分の山札を下から7枚見て、その中からポケモンを1枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
-    ),
-    (
-        Some(TrainerKind::Item),
-        "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。",
-    ),
+/// 今の登録では使わない句の型の効果文。
+const NOT_GENERATED: [&str; 2] = [
+    "自分の場に「カラミンゴ」がいるなら、自分の番に1回使える。自分の山札を1枚引く。",
+    "自分の番に1回使える。自分の山札から「カラミンゴ」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
 ];
 
 /// 特性とトレーナーズの句の型、条件、始めの文の型のすべてが、実際の効果文で使われていて、部品を
@@ -1865,8 +1784,8 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
     let named = [Some(FLAMIGO), Some(LUNATONE)];
     let abilities = generated_abilities().map(|r| (None, text_of(r.key())));
     let trainers = generated_trainers().map(|r| (Some(TrainerKind::Item), text_of(r.key())));
-    let hand_written = HAND_WRITTEN.iter().map(|&(k, text)| (k, text.to_owned()));
-    for (kind, text) in abilities.chain(trainers).chain(hand_written) {
+    let others = NOT_GENERATED.map(|text| (None, text.to_owned()));
+    for (kind, text) in abilities.chain(trainers).chain(others) {
         let mut writer = Writer::new(&names, &named, &[]);
         let code = if kind.is_none() {
             let assembly = try_ability(&text).unwrap_or_else(|e| panic!("{text}: {e}"));

@@ -1,14 +1,10 @@
 //! 効果文を鍵にした効果の登録（docs/design-cards.md 4〜5 章）。
 //!
-//! 効果はカードごとではなく効果文ごとに 1 回だけ書き、同じ文を持つカードに当てる。
+//! 効果はカードごとではなく効果文ごとに 1 回だけ定義し、同じ文を持つカードに当てる。
 //! ワザ、特性、トレーナーズで鍵の空間を分ける。
 //!
-//! ワザの登録は、`tools/assemble` が書き出したもの（[`crate::generated`]）だけで、1 つの効果文の
-//! 定義は 1 か所にしか無い。特性（[`ability!`]）とトレーナーズ（[`trainer!`]）は手でも書ける。
-//! 手で書くときは、数値やタイプだけが違う文を型（`{n}` など）で 1 回に書き、完全に一致する文の
-//! 登録を型より優先する。同じ文でもカードによって挙動が違うときは、カード ID を指定して上書きする。
-//!
-//! どのカードにどの登録を当てるかと、その検証は [`crate::CardDb`] の読み込みが行う。
+//! 登録は、`tools/assemble` が書き出したもの（[`crate::generated`]）だけで、1 つの効果文の定義は
+//! 1 か所にしか無い。どのカードにどの登録を当てるかと、その検証は [`crate::CardDb`] の読み込みが行う。
 
 mod attack_text;
 mod text;
@@ -17,11 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, AbilityLimit, Activated, CardId, Declared, Effect, Passive, Trigger,
-    UseEffect,
+    Ability, AbilityLimit, Activated, Declared, Effect, Passive, Trigger, UseEffect,
 };
 
-use crate::generated::GeneratedAttacks;
+use crate::generated::GeneratedEntries;
 
 pub use attack_text::{
     AttackText, AttackTextError, TextPart, also_damage, also_damage_by, before_damage,
@@ -95,14 +90,7 @@ pub fn stadium_use(usage: UseEffect) -> TrainerText {
     TrainerText::StadiumUse(Box::new(usage))
 }
 
-/// 場にあるかぎり働く効果だけを持つ特性。名前はカードのものを読み込みのときに入れる。
-#[must_use]
-#[cfg(test)]
-pub(crate) fn passive(passive: Passive) -> Ability {
-    passives(vec![passive])
-}
-
-/// 場にあるかぎり働く 1 つ以上の効果だけを持つ特性。
+/// 場にあるかぎり働く 1 つ以上の効果だけを持つ特性。名前はカードのものを読み込みのときに入れる。
 #[must_use]
 pub fn passives(passives: Vec<Passive>) -> Ability {
     Ability {
@@ -138,9 +126,9 @@ pub fn declared(declared: Declared) -> Ability {
     }
 }
 
-/// 効果文 1 つの登録。手で書くときは [`ability!`] と [`trainer!`] を使う。
+/// 効果文 1 つの登録。
 pub(crate) struct Entry<T> {
-    /// 書いたままの効果文。型なら `{n}` などを含む。
+    /// 効果文か、`{card_name}` などを含む型。
     pub key: &'static str,
     /// 型の値から定義を作る。
     pub build: fn(&Params) -> Result<T, ParamError>,
@@ -160,138 +148,44 @@ impl<T> fmt::Debug for Entry<T> {
     }
 }
 
-/// カード ID を指定した上書き。`index` は特性の並び順で、トレーナーズは `()`。
-pub(crate) struct Override<K, T> {
-    /// 上書きするカード。
-    pub card: CardId,
-    /// カードの中の位置。
-    pub index: K,
-    /// 定義を作る。
-    pub build: fn() -> Result<T, ParamError>,
-}
-
-impl<K: Copy, T> Clone for Override<K, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K: Copy, T> Copy for Override<K, T> {}
-
-impl<K: fmt::Debug, T> fmt::Debug for Override<K, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Override")
-            .field("card", &self.card)
-            .field("index", &self.index)
-            .finish()
-    }
-}
-
-/// 特性の上書き。
-pub(crate) type AbilityOverride = Override<AbilityIndex, Ability>;
-/// トレーナーズの上書き。
-pub(crate) type TrainerOverride = Override<(), TrainerText>;
-
-/// 登録の一覧。組み込みの一覧は [`crate::effects`] にある。
-#[derive(Debug, Clone, Copy)]
+/// 登録の一覧。一覧は [`crate::generated`] だけが作れる。
+#[derive(Debug)]
 pub(crate) struct Registrations {
-    /// 自動で組み立てたワザの登録。ほかの登録は入れられない。
-    pub(crate) attacks: GeneratedAttacks,
-    pub(crate) abilities: &'static [Entry<Ability>],
-    pub(crate) trainers: &'static [Entry<TrainerText>],
-    /// 自動で組み立てた特性の登録。
-    pub(crate) generated_abilities: &'static [Entry<Ability>],
-    /// 自動で組み立てたトレーナーズの登録。
-    pub(crate) generated_trainers: &'static [Entry<TrainerText>],
-    pub(crate) ability_overrides: &'static [AbilityOverride],
-    pub(crate) trainer_overrides: &'static [TrainerOverride],
+    pub(crate) attacks: GeneratedEntries<AttackText>,
+    pub(crate) abilities: GeneratedEntries<Ability>,
+    pub(crate) trainers: GeneratedEntries<TrainerText>,
 }
 
 /// 効果文を引ける形にした登録。
 #[derive(Debug)]
 pub(crate) struct Registry {
-    /// ワザの登録。すべて自動で組み立てたもの。
     pub(crate) attacks: Space<AttackText>,
     pub(crate) abilities: Space<Ability>,
     pub(crate) trainers: Space<TrainerText>,
-    /// 自動で組み立てた特性の登録。手で書いた登録が当てはまらない効果文にだけ使う。
-    pub(crate) generated_abilities: Space<Ability>,
-    /// 自動で組み立てたトレーナーズの登録。使い方は特性と同じ。
-    pub(crate) generated_trainers: Space<TrainerText>,
-    pub(crate) ability_overrides: BTreeMap<(CardId, AbilityIndex), AbilityOverride>,
-    pub(crate) trainer_overrides: BTreeMap<CardId, TrainerOverride>,
 }
 
 impl Registry {
     /// このクレートの登録。
     pub(crate) fn builtin() -> Result<Self, RegistryError> {
-        Self::new(crate::effects::REGISTRATIONS)
+        Self::new(&crate::generated::REGISTRATIONS)
     }
 
-    /// このクレートに手で書いた登録だけ。
-    pub(crate) fn hand_written() -> Result<Self, RegistryError> {
-        Self::new(Registrations {
-            attacks: GeneratedAttacks::NONE,
-            generated_abilities: &[],
-            generated_trainers: &[],
-            ..crate::effects::REGISTRATIONS
+    /// 登録なし。
+    pub(crate) fn empty() -> Result<Self, RegistryError> {
+        Self::new(&Registrations {
+            attacks: GeneratedEntries::NONE,
+            abilities: GeneratedEntries::NONE,
+            trainers: GeneratedEntries::NONE,
         })
     }
 
-    /// 鍵の重複、型の書き誤り、上書きの重複を確かめて作る。手で書いた登録と自動で組み立てた登録の
-    /// 鍵が同じときも重複とする。ワザでは、型の鍵がほかの鍵の文に当てはまるときも重複とする。
-    pub(crate) fn new(r: Registrations) -> Result<Self, RegistryError> {
-        let attacks = Space::new(TextKind::Attack, r.attacks.entries())?;
-        if let Some((key, template)) = attacks.first_covered_key() {
-            return Err(RegistryError::DefinedTwice {
-                kind: TextKind::Attack,
-                key,
-                template,
-            });
-        }
-        let (abilities, generated_abilities) =
-            spaces(TextKind::Ability, r.abilities, r.generated_abilities)?;
-        let (trainers, generated_trainers) =
-            spaces(TextKind::Trainer, r.trainers, r.generated_trainers)?;
+    /// 鍵の重複と型の書き誤りを確かめて作る。型の鍵がほかの鍵の文に当てはまるときも重複とする。
+    pub(crate) fn new(r: &Registrations) -> Result<Self, RegistryError> {
         Ok(Self {
-            attacks,
-            abilities,
-            generated_abilities,
-            trainers,
-            generated_trainers,
-            ability_overrides: overrides(r.ability_overrides, |o| (o.card, o.index))?,
-            trainer_overrides: overrides(r.trainer_overrides, |o| o.card)?,
+            attacks: Space::new(TextKind::Attack, &r.attacks)?,
+            abilities: Space::new(TextKind::Ability, &r.abilities)?,
+            trainers: Space::new(TextKind::Trainer, &r.trainers)?,
         })
-    }
-
-    /// 上書きしたカード。
-    pub(crate) fn overridden_cards(&self) -> BTreeSet<CardId> {
-        let abilities = self.ability_overrides.keys().map(|(card, _)| *card);
-        let trainers = self.trainer_overrides.keys().copied();
-        abilities.chain(trainers).collect()
-    }
-
-    /// 正規化したワザの効果文 `text` に当てはまる登録と、型の値。
-    pub(crate) fn resolve_attack(
-        &self,
-        text: &str,
-    ) -> Result<Option<Found<AttackText>>, Ambiguous> {
-        let found = self.attacks.resolve(text)?;
-        Ok(found.map(|(entry, params)| (Origin::Generated, entry, params)))
-    }
-
-    /// 正規化した特性の効果文 `text` に当てはまる登録と、型の値。手で書いた登録を、自動で
-    /// 組み立てた登録より優先する。
-    pub(crate) fn resolve_ability(&self, text: &str) -> Result<Option<Found<Ability>>, Ambiguous> {
-        layered(&self.abilities, &self.generated_abilities, text)
-    }
-
-    /// トレーナーズの効果文の、[`Registry::resolve_ability`]。
-    pub(crate) fn resolve_trainer(
-        &self,
-        text: &str,
-    ) -> Result<Option<Found<TrainerText>>, Ambiguous> {
-        layered(&self.trainers, &self.generated_trainers, text)
     }
 
     /// すべての空間で、正規化した効果文 `text` に当てはまる登録の鍵。
@@ -300,86 +194,25 @@ impl Registry {
         &self,
         text: &str,
     ) -> Result<Vec<(TextKind, &'static str)>, Ambiguous> {
-        let mut found = Vec::new();
-        for (kind, key) in [
+        let found = [
             (
                 TextKind::Attack,
-                self.resolve_attack(text)?.map(|(_, e, _)| e.key),
+                self.attacks.resolve(text)?.map(|(e, _)| e.key),
             ),
             (
                 TextKind::Ability,
-                self.resolve_ability(text)?.map(|(_, e, _)| e.key),
+                self.abilities.resolve(text)?.map(|(e, _)| e.key),
             ),
             (
                 TextKind::Trainer,
-                self.resolve_trainer(text)?.map(|(_, e, _)| e.key),
+                self.trainers.resolve(text)?.map(|(e, _)| e.key),
             ),
-        ] {
-            if let Some(key) = key {
-                found.push((kind, key));
-            }
-        }
-        Ok(found)
+        ];
+        Ok(found
+            .into_iter()
+            .filter_map(|(kind, key)| Some((kind, key?)))
+            .collect())
     }
-
-    /// 手で書いたすべての登録の空間と鍵。
-    pub(crate) fn keys(&self) -> impl Iterator<Item = (TextKind, &'static str)> + '_ {
-        let abilities = self.abilities.keys().map(|k| (TextKind::Ability, k));
-        let trainers = self.trainers.keys().map(|k| (TextKind::Trainer, k));
-        abilities.chain(trainers)
-    }
-}
-
-/// 当てはまった登録の出どころ、登録、型の値。
-pub(crate) type Found<T> = (Origin, Entry<T>, Params);
-
-/// 手で書いた登録 `hand` を、自動で組み立てた登録 `generated` より優先して引く。
-fn layered<T>(
-    hand: &Space<T>,
-    generated: &Space<T>,
-    text: &str,
-) -> Result<Option<Found<T>>, Ambiguous> {
-    if let Some((entry, params)) = hand.resolve(text)? {
-        return Ok(Some((Origin::HandWritten, entry, params)));
-    }
-    let found = generated.resolve(text)?;
-    Ok(found.map(|(entry, params)| (Origin::Generated, entry, params)))
-}
-
-/// 手で書いた登録と、自動で組み立てた登録の空間。同じ鍵が両方にあればエラー。
-fn spaces<'a, T: 'a>(
-    kind: TextKind,
-    hand: impl IntoIterator<Item = &'a Entry<T>>,
-    generated: impl IntoIterator<Item = &'a Entry<T>>,
-) -> Result<(Space<T>, Space<T>), RegistryError> {
-    let hand = Space::new(kind, hand)?;
-    let generated = Space::new(kind, generated)?;
-    match generated.first_shared_key(&hand) {
-        Some(key) => Err(RegistryError::GeneratedDuplicate { kind, key }),
-        None => Ok((hand, generated)),
-    }
-}
-
-fn overrides<K: Ord + Copy + fmt::Debug, I: Copy, T>(
-    list: &[Override<I, T>],
-    key: impl Fn(&Override<I, T>) -> K,
-) -> Result<BTreeMap<K, Override<I, T>>, RegistryError> {
-    let mut map = BTreeMap::new();
-    for o in list {
-        if map.insert(key(o), *o).is_some() {
-            return Err(RegistryError::DuplicateOverride(o.card));
-        }
-    }
-    Ok(map)
-}
-
-/// 登録の出どころ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Origin {
-    /// 手で書いた。
-    HandWritten,
-    /// 自動で組み立てた。
-    Generated,
 }
 
 /// 1 つの鍵の空間。
@@ -397,22 +230,16 @@ impl<T> fmt::Debug for Space<T> {
     }
 }
 
-/// 1 つの効果文が、完全一致の登録を除いて、複数の型に当てはまった。値は当てはまった型の鍵。
+/// 1 つの効果文が、複数の型に当てはまった。値は当てはまった型の鍵。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ambiguous(pub Vec<&'static str>);
 
-impl<T> Space<T> {
-    fn new<'a>(
-        kind: TextKind,
-        entries: impl IntoIterator<Item = &'a Entry<T>>,
-    ) -> Result<Self, RegistryError>
-    where
-        T: 'a,
-    {
+impl<T: 'static> Space<T> {
+    fn new(kind: TextKind, entries: &GeneratedEntries<T>) -> Result<Self, RegistryError> {
         let mut seen = BTreeSet::new();
         let mut exact = BTreeMap::new();
         let mut templates = Vec::new();
-        for entry in entries {
+        for entry in entries.entries() {
             let key = normalize(entry.key);
             if key.is_empty() {
                 return Err(RegistryError::EmptyKey(kind));
@@ -437,10 +264,18 @@ impl<T> Space<T> {
                 }
             }
         }
-        Ok(Self { exact, templates })
+        let space = Self { exact, templates };
+        match space.first_covered_key() {
+            Some((key, template)) => Err(RegistryError::DefinedTwice {
+                kind,
+                key,
+                template,
+            }),
+            None => Ok(space),
+        }
     }
 
-    /// 正規化した効果文に当てはまる登録と、型の値。完全一致を型より優先する。
+    /// 正規化した効果文に当てはまる登録と、型の値。
     pub(crate) fn resolve(&self, text: &str) -> Result<Option<(Entry<T>, Params)>, Ambiguous> {
         if let Some(entry) = self.exact.get(text) {
             return Ok(Some((*entry, Params::default())));
@@ -456,21 +291,22 @@ impl<T> Space<T> {
         }
     }
 
-    /// 正規化すると `other` の鍵と同じになる、最初の鍵。
-    fn first_shared_key(&self, other: &Self) -> Option<&'static str> {
-        let theirs: BTreeSet<String> = other.keys().map(normalize).collect();
-        self.keys().find(|key| theirs.contains(&normalize(key)))
-    }
-
-    /// 型の鍵が当てはまる文をほかの登録の鍵が持つ、最初の鍵とその型。
+    /// ほかの型が当てはまる文の、最初の鍵とその型。型の鍵は、`{card_name}` に仮の名前を入れて調べる。
     fn first_covered_key(&self) -> Option<(&'static str, &'static str)> {
-        self.exact.iter().find_map(|(text, entry)| {
-            let covers = |(template, _): &&(Template, Entry<T>)| template.matches(text).is_some();
-            let (_, template) = self.templates.iter().find(covers)?;
-            Some((entry.key, template.key))
+        let exact = self.exact.values().map(|entry| entry.key);
+        let templates = self.templates.iter().map(|(_, entry)| entry.key);
+        exact.chain(templates).find_map(|key| {
+            let text = normalize(&key.replace("{card_name}", "なまえ"));
+            let (_, other) = self
+                .templates
+                .iter()
+                .find(|(template, other)| other.key != key && template.matches(&text).is_some())?;
+            Some((key, other.key))
         })
     }
 
+    /// すべての登録の鍵。
+    #[cfg(test)]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
         let exact = self.exact.values().map(|e| e.key);
         exact.chain(self.templates.iter().map(|(_, e)| e.key))
@@ -487,20 +323,13 @@ pub enum RegistryError {
         /// 2 回目の鍵。
         key: &'static str,
     },
-    /// 手で書いた登録と同じ効果文を、自動で組み立てた登録が持つ。
-    GeneratedDuplicate {
-        /// 鍵の空間。
-        kind: TextKind,
-        /// 自動で組み立てた登録の鍵。
-        key: &'static str,
-    },
-    /// 完全に一致する登録と型の登録の両方が、同じ効果文に当てはまる。
+    /// 登録の鍵の文に、ほかの型の登録も当てはまる。
     DefinedTwice {
         /// 鍵の空間。
         kind: TextKind,
-        /// 完全に一致する登録の鍵。
+        /// 登録の鍵。
         key: &'static str,
-        /// 型の鍵。
+        /// 当てはまるほかの型の鍵。
         template: &'static str,
     },
     /// 空白を除くと空になる鍵。
@@ -514,8 +343,6 @@ pub enum RegistryError {
         /// 誤り。
         error: TemplateError,
     },
-    /// 同じカードの同じ位置を 2 回上書きした。
-    DuplicateOverride(CardId),
 }
 
 impl fmt::Display for RegistryError {
@@ -524,11 +351,6 @@ impl fmt::Display for RegistryError {
             RegistryError::DuplicateKey { kind, key } => {
                 write!(f, "{kind}の効果文 {key:?} を 2 回登録している")
             }
-            RegistryError::GeneratedDuplicate { kind, key } => write!(
-                f,
-                "{kind}の効果文 {key:?} を、手で書いた登録と自動で組み立てた登録の両方が持つ。\
-                 tools/assemble の generate で生成し直す"
-            ),
             RegistryError::DefinedTwice {
                 kind,
                 key,
@@ -542,125 +364,8 @@ impl fmt::Display for RegistryError {
             RegistryError::InvalidTemplate { kind, key, error } => {
                 write!(f, "{kind}の型 {key:?} が誤っている: {error}")
             }
-            RegistryError::DuplicateOverride(card) => {
-                write!(f, "カード ID {} の同じ位置を 2 回上書きしている", card.0)
-            }
         }
     }
 }
 
 impl std::error::Error for RegistryError {}
-
-/// 読み込みは止めないが、知らせること。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RegistryWarning {
-    /// どのカードの効果文にも当てはまらない登録。文の書き写し間違いに気づける。
-    Unused {
-        /// 鍵の空間。
-        kind: TextKind,
-        /// 鍵。
-        key: &'static str,
-    },
-    /// 基本データに無いカードの上書き。
-    UnusedOverride(CardId),
-}
-
-impl fmt::Display for RegistryWarning {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RegistryWarning::Unused { kind, key } => {
-                write!(f, "{kind}の登録 {key:?} に当てはまるカードが無い")
-            }
-            RegistryWarning::UnusedOverride(card) => {
-                write!(f, "上書きしたカード ID {} が基本データに無い", card.0)
-            }
-        }
-    }
-}
-
-/// 特性の効果文を登録する。`=>` の右は `Ability` を返す式。名前はカードのものが入る。
-#[cfg(test)]
-macro_rules! ability {
-    ($text:literal => |$p:ident| $body:expr) => {
-        $crate::registry::entry!(::ptcg_engine::Ability, $text, $p, $body)
-    };
-    ($text:literal => $body:expr) => {
-        $crate::registry::entry!(::ptcg_engine::Ability, $text, _p, $body)
-    };
-}
-
-/// トレーナーズの効果文を登録する。`=>` の右は [`TrainerText`] にできる式
-/// （`UseEffect`、`Effect`、`Vec<Passive>`）。
-#[cfg(test)]
-macro_rules! trainer {
-    ($text:literal => |$p:ident| $body:expr) => {
-        $crate::registry::entry!($crate::registry::TrainerText, $text, $p, $body)
-    };
-    ($text:literal => $body:expr) => {
-        $crate::registry::entry!($crate::registry::TrainerText, $text, _p, $body)
-    };
-}
-
-#[cfg(test)]
-macro_rules! entry {
-    ($ty:ty, $text:literal, $p:ident, $body:expr) => {
-        $crate::registry::Entry::<$ty> {
-            key: $text,
-            build: {
-                fn build(
-                    $p: &$crate::registry::Params,
-                ) -> ::std::result::Result<$ty, $crate::registry::ParamError> {
-                    ::std::result::Result::Ok(::std::convert::Into::into($body))
-                }
-                build
-            },
-        }
-    };
-}
-
-/// カード ID と特性の並び順（0 から）を指定して、効果文の登録を上書きする。
-#[allow(unused_macros, reason = "上書きが要るカードはまだ無い。テストでは使う")]
-macro_rules! override_ability {
-    (card: $card:literal, ability: $index:literal => $body:expr) => {
-        $crate::registry::Override {
-            card: ::ptcg_engine::CardId($card),
-            index: ::ptcg_engine::AbilityIndex($index),
-            build: {
-                fn build()
-                -> ::std::result::Result<::ptcg_engine::Ability, $crate::registry::ParamError>
-                {
-                    ::std::result::Result::Ok(::std::convert::Into::into($body))
-                }
-                build
-            },
-        }
-    };
-}
-
-/// カード ID を指定して、トレーナーズの効果文の登録を上書きする。
-#[allow(unused_macros, reason = "上書きが要るカードはまだ無い。テストでは使う")]
-macro_rules! override_trainer {
-    (card: $card:literal => $body:expr) => {
-        $crate::registry::Override {
-            card: ::ptcg_engine::CardId($card),
-            index: (),
-            build: {
-                fn build() -> ::std::result::Result<
-                    $crate::registry::TrainerText,
-                    $crate::registry::ParamError,
-                > {
-                    ::std::result::Result::Ok(::std::convert::Into::into($body))
-                }
-                build
-            },
-        }
-    };
-}
-
-#[cfg(test)]
-pub(crate) use {ability, entry, trainer};
-#[allow(
-    unused_imports,
-    reason = "上書きが要るカードはまだ無い。テストでは使う"
-)]
-pub(crate) use {override_ability, override_trainer};

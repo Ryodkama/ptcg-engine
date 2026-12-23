@@ -499,7 +499,7 @@ mod search_tests {
 
     use crate::data::{BasicEnergy, CardData, Regulation};
     use crate::db::CardDb;
-    use crate::testing::{basic, db, energy, trainer};
+    use crate::testing::{NOT_TESTED, basic, db, energy, trainer};
 
     const ACTIVE: CardId = CardId(1);
     /// ルールを持たない炎のたねポケモン。
@@ -559,7 +559,7 @@ mod search_tests {
             basic_energy(FIGHTING_ENERGY, EnergyType::Fighting, "基本闘エネルギー"),
             pokemon(GRASS, EnergyType::Grass, &[]),
             basic_energy(GRASS_ENERGY, EnergyType::Grass, "基本草エネルギー"),
-            trainer(SUPPORTER.0, TrainerKind::Supporter, "サポートの効果文"),
+            trainer(SUPPORTER.0, TrainerKind::Supporter, NOT_TESTED),
             energy(FILL.0),
             trainer(ITEM.0, TrainerKind::Item, text),
         ])
@@ -840,7 +840,7 @@ mod bench_and_kinds_tests {
     use super::search_tests::{basic_energy, offered, offered_card, opponent_knows, shuffles};
     use crate::data::{CardData, Pokemon};
     use crate::db::CardDb;
-    use crate::testing::{basic, db, energy, trainer};
+    use crate::testing::{NOT_TESTED, basic, db, energy, trainer};
 
     const ACTIVE: CardId = CardId(1);
     /// HP 70 のたねポケモン。
@@ -896,10 +896,10 @@ mod bench_and_kinds_tests {
             CardData::Pokemon(stage2),
             energy(FIRE.0),
             basic_energy(WATER, EnergyType::Water, "基本水エネルギー"),
-            trainer(ITEM.0, TrainerKind::Item, "グッズの効果文"),
-            trainer(TOOL.0, TrainerKind::Tool, "どうぐの効果文"),
-            trainer(SUPPORTER.0, TrainerKind::Supporter, "サポートの効果文"),
-            trainer(STADIUM.0, TrainerKind::Stadium, "スタジアムの効果文"),
+            trainer(ITEM.0, TrainerKind::Item, NOT_TESTED),
+            trainer(TOOL.0, TrainerKind::Tool, NOT_TESTED),
+            trainer(SUPPORTER.0, TrainerKind::Supporter, NOT_TESTED),
+            trainer(STADIUM.0, TrainerKind::Stadium, NOT_TESTED),
             trainer(CARD.0, kind, text),
         ])
     }

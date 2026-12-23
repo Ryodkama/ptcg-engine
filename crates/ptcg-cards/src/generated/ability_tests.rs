@@ -8,7 +8,7 @@ use ptcg_engine::{
 };
 
 use crate::data::{BasicEnergy, CardData, PokemonAbility, Regulation};
-use crate::testing::{ability, attack, basic, db, energy, trainer};
+use crate::testing::{NOT_TESTED, ability, attack, basic, db, energy, trainer};
 
 const USER: CardId = CardId(1);
 const TARGET: CardId = CardId(2);
@@ -369,8 +369,8 @@ fn searches_a_supporter_when_played_to_the_bench() {
         CardData::Pokemon(basic(USER.0, "バトルのポケモン", 100)),
         energy(FILL.0),
         CardData::Pokemon(nyarth),
-        trainer(SUPPORTER.0, TrainerKind::Supporter, "未登録のサポート。"),
-        trainer(ITEM.0, TrainerKind::Item, "未登録のグッズ。"),
+        trainer(SUPPORTER.0, TrainerKind::Supporter, NOT_TESTED),
+        trainer(ITEM.0, TrainerKind::Item, NOT_TESTED),
     ]);
     let mut game = Scenario::new(cards.clone())
         .you(

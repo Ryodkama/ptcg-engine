@@ -1,8 +1,8 @@
 //! 効果文から自動で組み立てた効果の登録（docs/design-cards.md 10 章）。
 //!
 //! `generated/` のファイルは `tools/assemble` の `generate` が書くので、手で直さない。誤りは
-//! `tools/assemble` の型で直して生成し直す。特性とトレーナーズは、[`crate::effects`] に手で書いた
-//! 登録でも置き換えられる。ここには、生成したコードが使う短い書き方だけを手で書く。
+//! `tools/assemble` の型で直して生成し直す。ここには、生成したコードが使う短い書き方と、対戦の
+//! テストだけを手で書く。
 
 mod abilities;
 #[cfg(test)]
@@ -24,46 +24,46 @@ mod wholes;
 
 use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
 
-use crate::registry::{AttackText, Entry, ParamError, Params, TextKind, TrainerText};
+use crate::registry::{
+    AttackText, Entry, ParamError, Params, Registrations, TextKind, TrainerText,
+};
 
-/// 自動で組み立てたワザの登録の一覧。ファイルごと。
+/// 自動で組み立てた登録の一覧。ファイルごと。
 ///
-/// 中身を非公開にし、ほかの場所で書いた登録から作れないようにする。ワザの効果文の定義を
-/// `tools/assemble` だけにするため。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct GeneratedAttacks(&'static [&'static [Entry<AttackText>]]);
+/// 中身を非公開にし、ほかの場所で書いた登録から作れないようにする。効果文の定義を `tools/assemble`
+/// だけにするため。
+#[derive(Debug)]
+pub(crate) struct GeneratedEntries<T: 'static>(&'static [&'static [Entry<T>]]);
 
-impl GeneratedAttacks {
+impl<T> GeneratedEntries<T> {
     /// 登録なし。
     pub(crate) const NONE: Self = Self(&[]);
 
     /// 仕組みのテストのための一覧。
     #[cfg(test)]
-    pub(crate) const fn of_test(files: &'static [&'static [Entry<AttackText>]]) -> Self {
+    pub(crate) const fn of_test(files: &'static [&'static [Entry<T>]]) -> Self {
         Self(files)
     }
 
     /// すべての登録。
-    pub(crate) fn entries(self) -> impl Iterator<Item = &'static Entry<AttackText>> {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &'static Entry<T>> + use<T> {
         self.0.iter().copied().flatten()
     }
 }
 
-/// このクレートのワザの登録のすべて。
-pub(crate) const ATTACKS: GeneratedAttacks = GeneratedAttacks(&[
-    cards::ATTACKS,
-    damage::ATTACKS,
-    energy::ATTACKS,
-    field::ATTACKS,
-    next_turn::ATTACKS,
-    status::ATTACKS,
-]);
-
-/// 自動で組み立てた特性の登録。
-pub(crate) const ABILITIES: &[Entry<Ability>] = abilities::ABILITIES;
-
-/// 自動で組み立てたトレーナーズの登録。
-pub(crate) const TRAINERS: &[Entry<TrainerText>] = trainers::TRAINERS;
+/// このクレートの登録のすべて。
+pub(crate) const REGISTRATIONS: Registrations = Registrations {
+    attacks: GeneratedEntries(&[
+        cards::ATTACKS,
+        damage::ATTACKS,
+        energy::ATTACKS,
+        field::ATTACKS,
+        next_turn::ATTACKS,
+        status::ATTACKS,
+    ]),
+    abilities: GeneratedEntries(&[abilities::ABILITIES]),
+    trainers: GeneratedEntries(&[trainers::TRAINERS]),
+};
 
 /// 自動で組み立てた登録 1 つ。今の句の型で組み立てた結果と同じかを、`tools/assemble` のテストが
 /// 確かめるのに使う。
@@ -89,17 +89,17 @@ impl<T> Generated<T> {
 
 /// 自動で組み立てたワザの登録のすべて。
 pub fn generated_attacks() -> impl Iterator<Item = Generated<AttackText>> {
-    ATTACKS.entries().map(Generated)
+    REGISTRATIONS.attacks.entries().map(Generated)
 }
 
 /// 自動で組み立てた特性の登録のすべて。
 pub fn generated_abilities() -> impl Iterator<Item = Generated<Ability>> {
-    ABILITIES.iter().map(Generated)
+    REGISTRATIONS.abilities.entries().map(Generated)
 }
 
 /// 自動で組み立てたトレーナーズの登録のすべて。
 pub fn generated_trainers() -> impl Iterator<Item = Generated<TrainerText>> {
-    TRAINERS.iter().map(Generated)
+    REGISTRATIONS.trainers.entries().map(Generated)
 }
 
 /// 効果文の全体の型と、その型で組み立てた登録の鍵の一覧。型ごとに対戦のテストがあるかをこのクレートの
@@ -148,8 +148,6 @@ fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> E
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
@@ -157,7 +155,7 @@ mod tests {
         EnergyType, SpecialCondition, TrainerKind, Weakness, WeaknessModifier, Zone,
     };
 
-    use super::generated_attacks;
+    use super::{generated_abilities, generated_attacks, generated_trainers};
     use crate::data::CardData;
     use crate::registry::Registry;
     use crate::testing::{attack, basic, db, energy, trainer};
@@ -199,14 +197,28 @@ mod tests {
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     }
 
-    /// `tools/assemble` のテストは [`generated_attacks`] だけを今の型と比べるので、対戦で使う登録が
+    /// `tools/assemble` のテストは [`generated_attacks`] などだけを今の型と比べるので、対戦で使う登録が
     /// それと同じでなければならない。
     #[test]
-    fn the_registry_has_no_other_attacks() {
+    fn the_registry_has_no_other_registrations() {
+        fn sorted(keys: impl Iterator<Item = &'static str>) -> Vec<&'static str> {
+            let mut keys: Vec<_> = keys.collect();
+            keys.sort_unstable();
+            keys
+        }
         let registry = Registry::builtin().unwrap();
-        let registered: BTreeSet<&str> = registry.attacks.keys().collect();
-        let generated: BTreeSet<&str> = generated_attacks().map(|attack| attack.key()).collect();
-        assert_eq!(registered, generated);
+        assert_eq!(
+            sorted(registry.attacks.keys()),
+            sorted(generated_attacks().map(|entry| entry.key()))
+        );
+        assert_eq!(
+            sorted(registry.abilities.keys()),
+            sorted(generated_abilities().map(|entry| entry.key()))
+        );
+        assert_eq!(
+            sorted(registry.trainers.keys()),
+            sorted(generated_trainers().map(|entry| entry.key()))
+        );
     }
 
     /// 表記のダメージ、トラッシュ、ベンチへのダメージの順に行う。ベンチには弱点を計算しない。

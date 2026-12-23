@@ -1692,10 +1692,7 @@ fn committed_registrations_match_the_phrases() {
     let attacks = attack_names();
     let any_card = |_: &str| Some(FLAMIGO);
     let mut count = 0;
-    let mut wholes: BTreeMap<&str, BTreeSet<&str>> = whole::ATTACKS
-        .iter()
-        .map(|whole| (whole.key, BTreeSet::new()))
-        .collect();
+    let mut wholes = Vec::new();
     for registered in generated_attacks() {
         count += 1;
         let key = registered.key();
@@ -1719,14 +1716,32 @@ fn committed_registrations_match_the_phrases() {
             expected.parts(),
             "{key}: 型と生成した登録が違う。generate で生成し直す"
         );
-        for phrase in expected.steps.iter().filter_map(|s| s.phrase.as_ref()) {
-            if phrase.scope == Scope::Whole {
-                wholes.entry(phrase.key).or_default().insert(key);
-            }
-        }
+        wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
     assert!(count > 0);
-    // 登録の無い全体の型は、ptcg-cards でテストの有無を確かめられない
+    let types = whole::ATTACKS.iter().map(|whole| whole.key);
+    assert_wholes_are_listed(TextKind::Attack, types, &wholes);
+}
+
+/// 効果文の全体の型で読んだなら、その鍵。
+fn whole_of(steps: &[Step]) -> Option<&'static str> {
+    let mut phrases = steps.iter().filter_map(|step| step.phrase.as_ref());
+    let whole = phrases.find(|phrase| phrase.scope == Scope::Whole)?;
+    Some(whole.key)
+}
+
+/// `generated/wholes.rs` の一覧が、`kind` の全体の型 `types` と、それで読んだ登録の鍵 `used` に合うこと。
+/// `ptcg-cards` は、一覧で型ごとの対戦のテストの有無を確かめる。
+fn assert_wholes_are_listed(
+    kind: TextKind,
+    types: impl Iterator<Item = &'static str>,
+    used: &[(&'static str, &'static str)],
+) {
+    let mut wholes: BTreeMap<&str, BTreeSet<&str>> =
+        types.map(|whole| (whole, BTreeSet::new())).collect();
+    for (whole, key) in used {
+        wholes.entry(whole).or_default().insert(key);
+    }
     for (whole, keys) in &wholes {
         assert!(
             !keys.is_empty(),
@@ -1735,7 +1750,7 @@ fn committed_registrations_match_the_phrases() {
     }
     let listed: BTreeMap<&str, BTreeSet<&str>> = generated_wholes()
         .iter()
-        .filter(|(kind, _, _)| *kind == TextKind::Attack)
+        .filter(|(listed, _, _)| *listed == kind)
         .map(|(_, whole, keys)| (*whole, keys.iter().copied().collect()))
         .collect();
     assert_eq!(

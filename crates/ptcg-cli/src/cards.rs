@@ -203,11 +203,10 @@ fn write_coverage(
     limit: usize,
 ) -> io::Result<()> {
     writeln!(out, "範囲：{scope}")?;
-    let (mut implemented, mut generated, mut total) = (0, 0, 0);
+    let (mut implemented, mut total) = (0, 0);
     let mut kinds = Vec::new();
     for (kind, count) in &coverage.texts {
         implemented += count.implemented;
-        generated += count.generated;
         total += count.total;
         kinds.push(format!(
             "{kind} {} / {}",
@@ -221,12 +220,6 @@ fn write_coverage(
         grouped(implemented),
         grouped(total),
         kinds.join("、")
-    )?;
-    writeln!(
-        out,
-        "登録の内訳：手で書いた {}、自動で組み立てた {}",
-        grouped(implemented - generated),
-        grouped(generated)
     )?;
     writeln!(
         out,
@@ -498,10 +491,7 @@ fn ability_tree(
 
 fn has_tree(source: &EffectSource) -> bool {
     match source {
-        EffectSource::Exact(_)
-        | EffectSource::Template { .. }
-        | EffectSource::Generated { .. }
-        | EffectSource::Override => true,
+        EffectSource::Generated { .. } => true,
         EffectSource::NoText | EffectSource::Missing => false,
     }
 }
@@ -509,17 +499,12 @@ fn has_tree(source: &EffectSource) -> bool {
 fn source_text(source: &EffectSource) -> String {
     match source {
         EffectSource::NoText => "効果文なし（ダメージの表記どおり）".to_owned(),
-        EffectSource::Exact(key) => format!("完全一致 {key}"),
-        EffectSource::Template { key, values } => {
-            format!("型 {key}（値 {}）", values.join(", "))
-        }
         EffectSource::Generated { key, values } if values.is_empty() => {
             format!("自動の組み立て {key}")
         }
         EffectSource::Generated { key, values } => {
             format!("自動の組み立て {key}（値 {}）", values.join(", "))
         }
-        EffectSource::Override => "カード ID の上書き".to_owned(),
         EffectSource::Missing => "未対応".to_owned(),
     }
 }
@@ -614,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn coverage_and_explain_tell_generated_from_hand_written() {
+    fn coverage_and_explain_show_the_registrations() {
         let coverage = Coverage {
             cards: 3,
             supported_cards: 2,
@@ -623,7 +608,6 @@ mod tests {
                 TextCount {
                     total: 1200,
                     implemented: 1100,
-                    generated: 90,
                 },
             )],
             missing: Vec::new(),
@@ -632,10 +616,7 @@ mod tests {
         let mut out = Vec::new();
         write_coverage(&mut out, &coverage, "すべてのカード", 0).unwrap();
         let out = String::from_utf8(out).unwrap();
-        assert!(
-            out.contains("手で書いた 1,010、自動で組み立てた 90"),
-            "{out}"
-        );
+        assert!(out.contains("登録あり 1,100 / 1,200"), "{out}");
 
         let generated = |values: &[&str]| {
             source_text(&EffectSource::Generated {

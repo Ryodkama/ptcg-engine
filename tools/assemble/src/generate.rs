@@ -198,7 +198,7 @@ struct Read<'a> {
     result: Result<(String, Result<Entry, String>), Rejection>,
 }
 
-/// 組み立てられる効果文の登録を作る。特性とトレーナーズは、手で書いた登録の無いものだけ。
+/// 組み立てられる効果文の登録を作る。
 ///
 /// 登録は効果文だけで引かれるので、同じ鍵に当てはまるすべてのカードで組み立てられ、同じコードに
 /// なるときだけ作る。1 つでも違えば、読み込みのときのエラーか、誤った効果になる。
@@ -229,9 +229,6 @@ pub fn generate(
                 (UsageHolder::Trainer(_), Module::Trainers) => &[],
                 (UsageHolder::Ability { .. } | UsageHolder::Trainer(_), _) => return None,
             };
-            if case.hand_written.is_some() {
-                return None;
-            }
             let assembled = usages.assemble(assembler, case).map(|(steps, def)| {
                 let card_of = |name: &str| usages.card(name);
                 read(kind, &steps, card_of, attacks, |w| match &def {
@@ -701,7 +698,6 @@ mod tests {
                     name: name.to_owned(),
                     attacks: Vec::new(),
                 },
-                hand_written: None,
             })
             .collect();
         let names = [("カラミンゴ", 70), ("ルナトーン", 71)];
