@@ -164,6 +164,7 @@ mod tests {
             ]
             .map(String::from)
             .to_vec(),
+            uses: BTreeSet::new(),
         }
     }
 

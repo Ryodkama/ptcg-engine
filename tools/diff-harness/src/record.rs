@@ -5,6 +5,7 @@
 //! 組み立てる（[`shuffled_orders`]）。公式ルールの引き直しの手順は C++ 版と違うので、引き直しの
 //! 起きた対戦は、手順を C++ 版に合わせる互換モードでだけ比べる。
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ptcg_cards::CardDb;
@@ -19,6 +20,7 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 use crate::deck::Decks;
 use crate::protocol::{Action, Event, Pos, option_set, p};
 use crate::snapshot::{ids, snapshot};
+use crate::usage::{self, Use};
 
 /// 1 対戦の記録。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,8 @@ pub(crate) struct GameRecord {
     pub(crate) events: Vec<Event>,
     /// C++ 版のドライバーが書くはずの観測の行。最初は `game <番号>`。
     pub(crate) expected: Vec<String>,
+    /// この対戦で使われたもの。
+    pub(crate) uses: BTreeSet<Use>,
 }
 
 /// 比べなかった理由。
@@ -191,6 +195,7 @@ struct Recorder {
     /// これまでの判断の数（まとめた判断は 1 つ）。観測の行の番号。
     decisions: u32,
     group: Option<Group>,
+    uses: BTreeSet<Use>,
     /// 順番を決めている途中の効果の順番：記録の行の位置と、まだ選んでいない出どころのカード。
     pending_order: Option<(usize, Vec<Choice>)>,
     /// 前に出来事を見たときの、両者の山札。
@@ -209,6 +214,7 @@ impl Recorder {
             expected: vec![format!("game {index}")],
             decisions: 0,
             group: None,
+            uses: BTreeSet::new(),
             pending_order: None,
             decks: PlayerId::ALL.map(|player| state.zones(player).deck().to_vec()),
         }
@@ -223,6 +229,7 @@ impl Recorder {
             index: self.index,
             events: self.events,
             expected: self.expected,
+            uses: self.uses,
         }
     }
 
@@ -338,6 +345,7 @@ impl Recorder {
                 );
                 let action = action(state, player, choice).ok_or_else(unexpected)?;
                 self.events.push(Event::Main(player, action));
+                usage::collect(state, player, choice, &mut self.uses);
             }
             DecisionKind::RetreatEnergy { .. } => {
                 self.observe(card_options(state, "discard_energy", decision), Some(state));
@@ -761,8 +769,6 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
     use crate::deck::DeckPool;
     use crate::testing::{all_ids, sample_db, trainer_deck};
