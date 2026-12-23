@@ -271,7 +271,9 @@ pub(crate) fn attack_damage(
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
-    let (defender_effects, blocked) = if spec.ignores_effects {
+    let ignores_effects = spec.ignores_effects
+        || (attacker_values.ignores_opponents_active_effects() && active && user != at.player);
+    let (defender_effects, blocked) = if ignores_effects {
         (0, false)
     } else {
         let traits = AttackerTraits {

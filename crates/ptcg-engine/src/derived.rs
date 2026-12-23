@@ -118,6 +118,7 @@ pub(crate) struct PokemonDerived {
     no_conditions: Vec<ConditionImmunity>,
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
+    ignores_opponents_active_effects: bool,
     replacements: Replacements,
     energy: EnergyUnits,
 }
@@ -259,6 +260,11 @@ impl PokemonDerived {
         owner: PlayerId,
     ) -> bool {
         user != owner && self.no_trainer_effects.contains(&kind)
+    }
+
+    /// 使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しないか。
+    pub(crate) fn ignores_opponents_active_effects(&self) -> bool {
+        self.ignores_opponents_active_effects
     }
 
     /// 特殊状態 `condition` にならないか。
@@ -844,6 +850,7 @@ struct Accumulated {
     no_conditions: Vec<ConditionImmunity>,
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
+    ignores_opponents_active_effects: bool,
     replacements: Replacements,
 }
 
@@ -914,6 +921,9 @@ impl Accumulated {
                         DamageCondition::OpponentsPokemon,
                     )
                 });
+            }
+            ContinuousEffect::IgnoresOpponentsActiveEffects => {
+                self.ignores_opponents_active_effects = true;
             }
             ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => {
                 return Some(DamageModifier {
@@ -1005,6 +1015,7 @@ impl Accumulated {
             no_conditions: self.no_conditions,
             poison_counters: self.poison_counters,
             burn_counters: self.burn_counters,
+            ignores_opponents_active_effects: self.ignores_opponents_active_effects,
             replacements: self.replacements,
             energy: attached_energy(state, pokemon),
         }

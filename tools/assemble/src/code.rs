@@ -561,6 +561,9 @@ impl<'a> Writer<'a> {
                 self.name("PokemonTag", &tag)
             ),
             ContinuousEffect::NoWeakness => "ContinuousEffect::NoWeakness".to_owned(),
+            ContinuousEffect::IgnoresOpponentsActiveEffects => {
+                "ContinuousEffect::IgnoresOpponentsActiveEffects".to_owned()
+            }
             ContinuousEffect::NegateAbilities => "ContinuousEffect::NegateAbilities".to_owned(),
             ContinuousEffect::NegateTools => "ContinuousEffect::NegateTools".to_owned(),
             ContinuousEffect::NoRetreatCost => "ContinuousEffect::NoRetreatCost".to_owned(),

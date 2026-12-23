@@ -1244,6 +1244,43 @@ fn recipients_can_be_limited_by_tag() {
     }
 }
 
+/// 「このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。」
+/// ベンチのポケモンにかかっている効果は計算する（上級ガイド p.20〜21）。
+#[test]
+fn attacks_can_ignore_effects_on_the_opponents_active() {
+    let tough = this(ContinuousEffect::DamageTaken {
+        amount: -10,
+        when: DamageCondition::Always,
+    });
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(
+            ABILITY_A,
+            TestPokemon::basic(FIRE, 60)
+                .attack(&[], 30)
+                .damage([
+                    DamageSpec::to_opponent_active(30),
+                    DamageSpec::new(Target::Bench(PlayerSpec::Opponent), Expr::Const(30)),
+                ])
+                .ability([this(ContinuousEffect::IgnoresOpponentsActiveEffects)]),
+        )
+        .add_pokemon(ABILITY_B, with_ability([tough]))
+    });
+    let mut game = Scenario::new(catalog)
+        .you(Side::new().active(ABILITY_A).prizes([PLAIN]))
+        .opponent(
+            Side::new()
+                .active(ABILITY_B)
+                .bench(ABILITY_B)
+                .deck([PLAIN])
+                .prizes([PLAIN]),
+        )
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(2));
+}
+
 /// 「自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら」。同じ枚数では働かない。
 #[test]
 fn a_passive_can_depend_on_the_prizes_remaining() {
