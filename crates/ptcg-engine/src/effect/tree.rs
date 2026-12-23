@@ -885,7 +885,7 @@ impl Effect {
     }
 
     /// 自分の山札を上から `count` 枚見て、その中から `filter` のカードを `selection` の数だけ選んで
-    /// `to` へ動かし、残りを山札にもどして切る。もどすカードが無ければ切らない（上級ガイド p.70〜71）。
+    /// `to` へ動かし、残りを山札にもどして切る。もどすカードが無くても切る（公式 Q&A のマサキの転送）。
     /// ベンチに出すときは、空きが無ければ山札を見ずに終え、空きより多くは選ばせない（上級ガイド p.31）。
     /// 見たカードは `looked` に、選んだカードは `chosen` に入れる。2 つは別の変数にする。
     #[must_use]
@@ -932,7 +932,6 @@ impl Effect {
         [looked, chosen]: [Var; 2],
         reveal: bool,
     ) -> Effect {
-        // 同じ変数だと、見た枚数が選んだカードで上書きされ、山札を切るかを決められない。
         debug_assert_ne!(looked, chosen, "見たカードと選んだカードは別の変数にする");
         let player = PlayerSpec::You;
         let look = match end {
@@ -962,10 +961,7 @@ impl Effect {
                 store: chosen,
             },
             movement,
-            Effect::when(
-                Cond::Compare(Expr::Count(looked), Cmp::Gt, Expr::Count(chosen)),
-                Effect::ShuffleDeck { player },
-            ),
+            Effect::ShuffleDeck { player },
         ]);
         only_with_bench_room(look, to, &[looked, chosen])
     }

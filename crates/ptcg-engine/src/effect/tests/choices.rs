@@ -260,9 +260,10 @@ fn a_skipped_search_leaves_no_earlier_result() {
     assert!(game.ids(YOU, Zone::Hand).is_empty());
 }
 
-/// 上級ガイド p.70〜71：山札の上から見たカードを、もどすカードが 1 枚も無ければ山札を切らない。
+/// 公式 Q&A のマサキの転送：山札の上から見たカードを、もどすカードが 1 枚も無くても山札を切る。
+/// 上級ガイド p.70〜71 の書き方とは違う（docs/design-effects.md 2.3）。
 #[test]
-fn looking_at_the_top_shuffles_only_when_cards_go_back() {
+fn looking_at_the_top_shuffles_even_when_no_card_goes_back() {
     let look = || {
         Effect::look_and_take(
             Expr::Const(2),
@@ -275,15 +276,18 @@ fn looking_at_the_top_shuffles_only_when_cards_go_back() {
     };
     let deck = [OTHER, FIRE_ENERGY, FILLER];
 
-    // 2 枚とも加えたら、もどすカードが無いので切らない。
-    let mut game = resolving(Side::new().active(MON).deck(deck), look());
-    for _ in 0..2 {
-        let card = effect_decision(&mut game).choices()[0].card();
-        game.choose(card);
+    // 2 枚とも加えても、残りの山札を切る。山札が 0 枚になっても止まらない。
+    for deck in [&deck[..], &deck[..2]] {
+        let side = Side::new().active(MON).deck(deck.iter().copied());
+        let mut game = resolving(side, look());
+        for _ in 0..2 {
+            let card = effect_decision(&mut game).choices()[0].card();
+            game.choose(card);
+        }
+        assert_resolved(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Hand), [OTHER, FIRE_ENERGY]);
+        assert_eq!(shuffles(&mut game), 1);
     }
-    assert_resolved(&mut game);
-    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER, FIRE_ENERGY]);
-    assert_eq!(shuffles(&mut game), 0);
 
     // 1 枚だけ加えたら、残りを山札にもどして切る。
     let mut game = resolving(Side::new().active(MON).deck(deck), look());

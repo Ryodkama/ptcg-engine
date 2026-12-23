@@ -2651,12 +2651,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             Var(2),
                             Var(3),
                         ),
-                        Effect::when(
-                            Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
-                            Effect::ShuffleDeck {
-                                player: PlayerSpec::You,
-                            },
-                        ),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
                     ]),
                 )),
             ))
@@ -3467,12 +3464,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Var(2),
                         Var(3),
                     ),
-                    Effect::when(
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
                 ]),
             )))
         },
@@ -3506,12 +3500,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Var(2),
                         Var(3),
                     ),
-                    Effect::when(
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
                 ]),
             )))
         },
@@ -3545,12 +3536,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Var(2),
                         Var(3),
                     ),
-                    Effect::when(
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Gt, Expr::Count(Var(1))),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
                 ]),
             )))
         },

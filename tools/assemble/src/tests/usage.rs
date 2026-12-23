@@ -114,11 +114,6 @@ fn from_looked(filter: CardFilter, selection: Selection) -> Effect {
     cards(CardSource::Looked(Var(0)), filter, selection, 1)
 }
 
-/// 見た枚数が選んだ枚数より多ければ、山札を切る。
-fn shuffle_rest() -> Effect {
-    Effect::when(Cond::Compare(count(0), Cmp::Gt, count(1)), shuffle(YOU))
-}
-
 /// `player` の手札をすべてウラにして切り、山札の下にもどす。
 fn hide_hand(player: PlayerSpec, store: u8) -> [Effect; 2] {
     [
@@ -990,7 +985,7 @@ fn looking_at_the_deck() {
             look(5),
             from_looked(water(), selection),
             Effect::attach_freely_among(Var(1), to, among, Var(2), Var(3)),
-            shuffle_rest(),
+            shuffle(YOU),
         ])
     };
     let own_field = PokemonGroup::Field(YOU);
@@ -1084,7 +1079,7 @@ fn looking_at_the_deck() {
                         },
                     ]),
                 ),
-                shuffle_rest(),
+                shuffle(YOU),
             ]),
         ),
     ]);
@@ -1097,7 +1092,7 @@ fn looking_at_the_deck() {
                 cards: Var(1),
                 to: Target::This,
             },
-            shuffle_rest(),
+            shuffle(YOU),
         ]),
     )]);
     // 残りの扱いが無いか、読めなければ組み立てない
