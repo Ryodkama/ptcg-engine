@@ -1,0 +1,342 @@
+"""Python から見た動きのテスト。`mise run py:test` で実行する。架空のカードだけを使う。"""
+
+import ast
+import copy
+import json
+import os
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+import ptcg_py
+from digest import digest, play_games, play_vec
+
+try:
+    import numpy
+except ImportError:
+    numpy = None
+
+HERE = Path(__file__).parent
+DATA = HERE / "data"
+CARDS_PATH = DATA / "cards.json"
+DECK_PATHS = [DATA / "fire.txt", DATA / "water.txt"]
+CARDS = ptcg_py.CardDb.load(CARDS_PATH)
+FIRE, WATER = DECKS = [ptcg_py.read_deck(path) for path in DECK_PATHS]
+
+
+def new_game(seed=0, **config):
+    return ptcg_py.Game(CARDS, (FIRE, WATER), seed, **config)
+
+
+def play(game, chooser, limit=None):
+    while not game.done and limit != 0:
+        game.step(chooser.choose(game.num_actions))
+        limit = None if limit is None else limit - 1
+    return game
+
+
+class CardsAndDecks(unittest.TestCase):
+    def test_cards_are_loaded(self):
+        self.assertEqual(len(CARDS), 9)
+        self.assertEqual(CARDS.card(1)["name"], "ヒノコグマ")
+        self.assertIsNone(CARDS.card(999))
+        self.assertTrue(CARDS.is_supported(202))
+        self.assertFalse(CARDS.is_supported(5))
+        with self.assertRaisesRegex(ptcg_py.CardDataError, "missing.json"):
+            ptcg_py.CardDb.load(DATA / "missing.json")
+        with self.assertRaises(ptcg_py.CardDataError):
+            ptcg_py.CardDb.from_json("{}")
+
+    def test_bad_decks_say_what_is_wrong(self):
+        CARDS.check_deck(FIRE)
+        self.assertEqual(CARDS.deck_problems(FIRE), [])
+        bad = FIRE[:-2] + [5]
+        with self.assertRaises(ptcg_py.DeckError) as caught:
+            CARDS.check_deck(bad)
+        problems = caught.exception.problems
+        self.assertEqual(problems, CARDS.deck_problems(bad))
+        self.assertEqual(problems[0], "デッキが 59 枚（60 枚にする）")
+        self.assertIn("レンダコ", problems[1])
+        with self.assertRaisesRegex(ptcg_py.DeckError, "プレイヤー 1 のデッキ"):
+            ptcg_py.Game(CARDS, (FIRE, bad), 0)
+        with self.assertRaisesRegex(ptcg_py.DeckError, "1 番目のデッキ"):
+            ptcg_py.VecEnv(CARDS, [FIRE, bad], 2, 0)
+        with self.assertRaises(ptcg_py.DeckError) as caught:
+            ptcg_py.read_deck(CARDS_PATH)
+        self.assertEqual(len(caught.exception.problems), 1)
+
+
+class OneGame(unittest.TestCase):
+    def test_a_random_game_ends_with_a_result(self):
+        game = play(new_game(), ptcg_py.RandomChooser(0))
+        self.assertTrue(game.done)
+        self.assertEqual(game.outcome.kind, "win")
+        self.assertIn(game.outcome.winner, (0, 1))
+        self.assertEqual(sum(game.outcome.rewards), 0)
+        self.assertEqual((game.player, game.num_actions), (None, 0))
+        for call in (lambda: game.step(0), game.decision):
+            with self.assertRaises(ptcg_py.GameFinishedError):
+                call()
+        self.assertIsNone(game.observe(0)["decision"])
+
+    def test_actions_match_the_observed_choices(self):
+        game, chooser = new_game(2), ptcg_py.RandomChooser(2)
+        while not game.done:
+            decision = game.decision()
+            self.assertEqual(decision["player"], game.player)
+            self.assertEqual([a["index"] for a in decision["actions"]], list(range(game.num_actions)))
+            choices = game.observe(game.player)["decision"]["choices"]
+            names = [c if isinstance(c, str) else next(iter(c)) for c in choices]
+            self.assertEqual([a["kind"] for a in decision["actions"]], names)
+            self.assertIsNone(game.observe(1 - game.player)["decision"])
+            game.step(chooser.choose(game.num_actions))
+
+    def test_an_invalid_action_changes_nothing(self):
+        game = new_game()
+        before = game.save()
+        for action in (-1, game.num_actions, 2**62):
+            with self.assertRaises(ptcg_py.InvalidActionError):
+                game.step(action)
+        self.assertEqual(game.save(), before)
+
+    def test_wrong_arguments_are_builtin_errors(self):
+        for call in (
+            lambda: new_game(b"short"),
+            lambda: ptcg_py.Game(CARDS, [FIRE], 0),
+            lambda: new_game(max_decisions=0),
+            lambda: new_game(rules="house"),
+            lambda: new_game().observe(2),
+            lambda: ptcg_py.RandomChooser(0).choose(0),
+            lambda: ptcg_py.Matchup(0, 0, 0),
+            lambda: ptcg_py.VecEnv(CARDS, DECKS, 0, 0),
+            lambda: ptcg_py.VecEnv(CARDS, [], 1, 0),
+            lambda: ptcg_py.VecEnv(CARDS, DECKS, 1, 0, num_threads=0),
+        ):
+            with self.assertRaises(ValueError):
+                call()
+        with self.assertRaises(TypeError):
+            new_game("seed")
+
+    def test_the_decision_limit_is_not_a_draw(self):
+        game = play(new_game(max_decisions=5), ptcg_py.RandomChooser(0))
+        self.assertEqual(game.outcome.kind, "aborted")
+        self.assertEqual(game.outcome.reason, "DecisionLimit")
+        self.assertIsNone(game.outcome.winner)
+
+    def test_copies_and_saves_continue_the_same_way(self):
+        game = play(new_game(3), ptcg_py.RandomChooser(3), limit=50)
+        others = [game.copy(), copy.copy(game), copy.deepcopy(game)]
+        others.append(ptcg_py.Game.load(CARDS, game.save()))
+        saved = game.save()
+        ends = [play(g, ptcg_py.RandomChooser(9)).save() for g in others]
+        self.assertEqual(game.save(), saved)
+        self.assertEqual(set(ends), {play(game, ptcg_py.RandomChooser(9)).save()})
+
+    def test_broken_saves_are_errors(self):
+        saved = new_game().save()
+        for data in (b"", b"\n", saved[:-10], saved.replace(b'"format":1', b'"format":99')):
+            with self.assertRaises(ptcg_py.SaveError):
+                ptcg_py.Game.load(CARDS, data)
+        other = ptcg_py.CardDb.from_json(CARDS_PATH.read_text(encoding="utf-8") + " ")
+        with self.assertRaisesRegex(ptcg_py.SaveError, "カードの定義"):
+            ptcg_py.Game.load(other, saved)
+
+    def test_reset_starts_a_new_game_with_the_same_decks(self):
+        game = play(new_game(1), ptcg_py.RandomChooser(1))
+        game.reset(4)
+        self.assertEqual(game.save(), new_game(4).save())
+        game.reset(4, (WATER, FIRE))
+        self.assertNotEqual(game.save(), new_game(4).save())
+
+
+def card_refs(value):
+    """`idx` と `id` を持つ辞書を、すべて `(idx, id)` で返す。"""
+    if isinstance(value, dict):
+        if "idx" in value and "id" in value:
+            yield value["idx"], value["id"]
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        return
+    for item in value:
+        yield from card_refs(item)
+
+
+class HiddenInformation(unittest.TestCase):
+    """答えるプレイヤーに見えないものは、観測にも行動の説明にも出ない。"""
+
+    def states(self):
+        for seed in range(6):
+            game, chooser = new_game(seed), ptcg_py.RandomChooser(seed)
+            while not game.done:
+                yield game
+                game.step(chooser.choose(game.num_actions))
+
+    def test_unknown_cards_are_not_in_the_observation(self):
+        for game in self.states():
+            cards = json.loads(game.save().split(b"\n", 1)[1])["cards"]
+            for player in (0, 1):
+                observation = game.observe(player)
+                self.assertEqual(observation["me"], f"P{player}")
+                for idx, card_id in card_refs(observation):
+                    self.assertTrue(cards[idx]["known"][player])
+                    self.assertEqual(cards[idx]["id"], card_id)
+                rival = observation["players"][1 - player]
+                self.assertLessEqual(len(rival["hand"]["known"]), rival["hand"]["count"])
+            for idx, _ in card_refs(game.decision()):
+                self.assertTrue(cards[idx]["known"][game.player])
+
+    def test_changing_unknown_cards_changes_nothing_visible(self):
+        changed = 0
+        for game in self.states():
+            header, body = game.save().split(b"\n", 1)
+            state = json.loads(body)
+            me = game.player
+            # 見えないカードの種類を、持ち主ごとに 1 つずつずらす。
+            for owner in ("P0", "P1"):
+                hidden = [c for c in state["cards"] if c["owner"] == owner and not c["known"][me]]
+                ids = [c["id"] for c in hidden]
+                for card, card_id in zip(hidden, ids[1:] + ids[:1]):
+                    changed += card["id"] != card_id
+                    card["id"] = card_id
+            body = json.dumps(state, ensure_ascii=False).encode()
+            other = ptcg_py.Game.load(CARDS, header + b"\n" + body)
+            self.assertEqual(other.observe(me), game.observe(me))
+            self.assertEqual(other.decision(), game.decision())
+        self.assertGreater(changed, 1000)
+
+
+class ManyGames(unittest.TestCase):
+    def test_results_do_not_depend_on_the_thread_count(self):
+        def run(num_threads):
+            env = ptcg_py.VecEnv(CARDS, DECKS, 7, 5, num_threads=num_threads)
+            trace = []
+            for _ in range(300):
+                batch = env.step(env.random_actions())
+                arrays = (batch.players, batch.num_actions, batch.dones, batch.outcomes)
+                trace.append([a.tolist() for a in (*arrays, batch.rewards)])
+                trace.append(batch.finished)
+            return trace
+
+        expected = run(1)
+        self.assertTrue(any(expected[1::2]))
+        for num_threads in (2, 4, None):
+            self.assertEqual(run(num_threads), expected)
+
+    def test_finished_games_are_restarted(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 3, 1, max_decisions=4)
+        self.assertEqual((len(env), env.num_envs), (3, 3))
+        self.assertEqual(env.current().dones.tolist(), [False] * 3)
+        for _ in range(4):
+            batch = env.step(env.random_actions())
+        self.assertEqual(batch.dones.tolist(), [True] * 3)
+        self.assertEqual(batch.outcomes.tolist(), [ptcg_py.OUTCOME_ABORTED] * 3)
+        self.assertEqual(batch.rewards.tolist(), [[0, 0]] * 3)
+        self.assertEqual([g.game_index for g in batch.finished], [0, 1, 2])
+        self.assertEqual([env.game_index(i) for i in range(3)], [3, 4, 5])
+        for i in range(3):
+            matchup = ptcg_py.Matchup(1, 3 + i, 2)
+            self.assertEqual(env.deck_indices(i), matchup.decks)
+            game = ptcg_py.Game(
+                CARDS, [DECKS[d] for d in matchup.decks], matchup.seed, max_decisions=4
+            )
+            self.assertEqual(env.game(i).save(), game.save())
+            self.assertEqual((batch.players[i], batch.num_actions[i]), (game.player, game.num_actions))
+            self.assertEqual(env.observe(i), game.observe(game.player))
+            self.assertEqual(env.observe(i, 1), game.observe(1))
+            self.assertEqual(env.decision(i), game.decision())
+        with self.assertRaises(IndexError):
+            env.observe(3)
+
+    def test_rewards_follow_the_winner(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 8, 2)
+        codes = {0: ptcg_py.OUTCOME_WIN_P0, 1: ptcg_py.OUTCOME_WIN_P1}
+        winners = set()
+        for _ in range(400):
+            batch = env.step(env.random_actions())
+            for game in batch.finished:
+                winner = game.outcome.winner
+                winners.add(winner)
+                self.assertEqual(batch.rewards.tolist()[game.env], list(game.outcome.rewards))
+                self.assertEqual(batch.rewards[game.env, winner], 1)
+                self.assertEqual(batch.outcomes[game.env], codes[winner])
+        self.assertEqual(winners, {0, 1})
+
+    def test_invalid_actions_step_no_game(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 3, 1)
+        before = [env.game(i).save() for i in range(3)]
+        for actions in ([0, 0, 99], [0, -1, 0], [0, 0]):
+            with self.assertRaises(ptcg_py.InvalidActionError):
+                env.step(actions)
+        for actions in ([0.5, 0, 0], None, "abc"):
+            with self.assertRaises(TypeError):
+                env.step(actions)
+        self.assertEqual([env.game(i).save() for i in range(3)], before)
+
+    def test_reset_repeats_the_games(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 3, 1)
+        first = env.current().num_actions.tolist()
+        env.step([0, 0, 0])
+        self.assertEqual(env.reset(1).num_actions.tolist(), first)
+        self.assertEqual(env.game_index(0), 0)
+
+    @unittest.skipIf(numpy is None, "numpy が無い")
+    def test_arrays_work_with_numpy(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 4, 1)
+        batch = env.step(numpy.zeros(4, dtype=numpy.int64))
+        for array, dtype, shape in (
+            (batch.players, "uint8", (4,)),
+            (batch.num_actions, "int32", (4,)),
+            (batch.dones, "bool", (4,)),
+            (batch.outcomes, "uint8", (4,)),
+            (batch.rewards, "float32", (4, 2)),
+            (env.random_actions(), "int64", (4,)),
+        ):
+            array = numpy.asarray(array)
+            self.assertEqual((array.dtype.name, array.shape), (dtype, shape))
+            array[...] = 0  # 書き込める
+        env.step(numpy.zeros(4, dtype=numpy.int32))
+        env.step(numpy.zeros(8, dtype=numpy.int64)[::2])
+        env.step(numpy.zeros(4, dtype=numpy.uint8))
+        with self.assertRaises(ValueError):
+            env.step(numpy.zeros((2, 2), dtype=numpy.int64))
+
+
+class SameAsTheCli(unittest.TestCase):
+    @unittest.skipUnless("PTCG_CLI" in os.environ, "PTCG_CLI に ptcg-cli のパスを入れる")
+    def test_the_same_seed_gives_the_same_games(self):
+        args = [os.environ["PTCG_CLI"], "random", "--seed", "3", "--games", "30"]
+        args += ["--cards", CARDS_PATH]
+        for path in DECK_PATHS:
+            args += ["--deck", path]
+        output = subprocess.run(args, check=True, capture_output=True, encoding="utf-8").stdout
+        expected = re.search("結果の要約 ([0-9a-f]{16})", output)[1]
+        self.assertEqual(digest(play_games(CARDS, DECKS, 3, 30)), expected)
+        self.assertEqual(digest(play_vec(CARDS, DECKS, 3, 30, num_envs=8)), expected)
+
+
+class Stubs(unittest.TestCase):
+    def test_stubs_list_every_public_name(self):
+        tree = ast.parse((HERE.parent / "ptcg_py.pyi").read_text(encoding="utf-8"))
+        stubs = {}
+        for node in tree.body:
+            if isinstance(node, ast.AnnAssign):
+                stubs[node.target.id] = None
+            elif isinstance(node, ast.FunctionDef):
+                stubs[node.name] = None
+            elif isinstance(node, ast.ClassDef) and node.bases != [] and node.bases[0].id == "TypedDict":
+                continue
+            elif isinstance(node, ast.ClassDef):
+                stubs[node.name] = {
+                    item.name for item in node.body if isinstance(item, ast.FunctionDef)
+                }
+        public = {name for name in dir(ptcg_py) if not name.startswith("_")} - {"ptcg_py"}
+        self.assertEqual(set(stubs), public)
+        for name, members in stubs.items():
+            if members:
+                actual = {m for m in vars(getattr(ptcg_py, name)) if not m.startswith("_")}
+                self.assertEqual({m for m in members if not m.startswith("_")}, actual, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
