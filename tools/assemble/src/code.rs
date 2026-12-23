@@ -1083,6 +1083,9 @@ impl<'a> Writer<'a> {
                     self.name("PokemonTag", tag)
                 )
             }
+            CardFilter::WithLabel(label) => {
+                format!("CardFilter::WithLabel({})", self.name("CardLabel", label))
+            }
             CardFilter::SameName(card) => format!("CardFilter::SameName({})", self.card(*card)?),
         })
     }

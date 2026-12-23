@@ -5,8 +5,8 @@
 //! ルールが使う定義の型（弱点、抵抗力など）は `ptcg-engine` にあり、ここではそれを使う。
 
 use ptcg_engine::{
-    Attack, CardId, Damage, EnergyType, Hp, PokemonTags, PrizeCount, Resistance, RetreatCost,
-    Stage, TrainerKind, Weakness,
+    Attack, CardId, CardLabel, Damage, EnergyType, Hp, PokemonTags, PrizeCount, Resistance,
+    RetreatCost, Stage, TrainerKind, Weakness,
 };
 use serde::{Deserialize, Serialize};
 
@@ -194,6 +194,8 @@ pub struct Trainer {
     pub trainer_kind: TrainerKind,
     /// ACE SPEC。デッキに 1 枚しか入れられない。
     pub ace_spec: bool,
+    /// 「古代」「未来」の区分。無ければ `None`。
+    pub label: Option<CardLabel>,
     /// 効果文。公式の表記のまま。種類ごとのルールの文（「グッズは、自分の番に何枚でも使える。」など）は含まない。
     pub text: String,
 }

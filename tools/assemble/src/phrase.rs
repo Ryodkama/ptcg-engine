@@ -517,6 +517,7 @@ fn only_basic(filter: &CardFilter) -> bool {
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::SameName(_)
+        | CardFilter::WithLabel(_)
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
@@ -563,6 +564,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::SameName(_)
+        | CardFilter::WithLabel(_)
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked

@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, Damage, DamageMark, Declared,
-    DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PokemonTag, PokemonTags, PrizeCount,
-    Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect,
-    Weakness, WeaknessModifier,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardLabel, Damage, DamageMark,
+    Declared, DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PokemonTag, PokemonTags,
+    PrizeCount, Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen,
+    UseEffect, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
@@ -23,6 +23,8 @@ pub struct TestCatalog {
     customs: BTreeMap<CustomId, CustomFn>,
     /// つける先を限ったどうぐと特殊エネルギーの、つけられるポケモン。
     attachable: BTreeMap<CardId, Vec<CardId>>,
+    /// 「古代」「未来」のトレーナーズ。
+    labels: BTreeMap<CardId, CardLabel>,
 }
 
 #[derive(Debug)]
@@ -161,6 +163,13 @@ impl TestCatalog {
         self.add_lasting(id, TrainerKind::Stadium, passives)
     }
 
+    /// トレーナーズ `card` に「古代」「未来」の区分を付ける。
+    #[must_use]
+    pub fn label(mut self, card: CardId, label: CardLabel) -> Self {
+        self.labels.insert(card, label);
+        self
+    }
+
     /// どうぐか特殊エネルギー `card` を、`pokemon` のポケモンにだけつけられるようにする。
     #[must_use]
     pub fn attach_only_to(
@@ -256,6 +265,11 @@ impl CardCatalog for TestCatalog {
             prizes: pokemon.prizes,
             tags: pokemon.tags,
         })
+    }
+
+    fn label(&self, id: CardId) -> Option<CardLabel> {
+        let printed = self.labels.get(&id).copied();
+        printed.or_else(|| self.pokemon(id)?.tags.label())
     }
 
     fn abilities(&self, id: CardId) -> &[Ability] {

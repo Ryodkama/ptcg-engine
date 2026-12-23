@@ -2,7 +2,7 @@
 //! 数える式のテスト。
 
 use super::*;
-use crate::catalog::{ContinuousEffect, PokemonTag, Provides};
+use crate::catalog::{CardLabel, ContinuousEffect, PokemonTag, Provides};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::ids::OwnerId;
@@ -407,8 +407,10 @@ fn owner_and_label_filters_work_in_every_zone() {
         let cards = catalog()
             .add_pokemon(ROCKET_MON, mon().owned_by(ROCKET))
             .add_pokemon(ANCIENT_MON, ancient)
+            .add_tool(TOOL, [])
+            .label(TOOL, CardLabel::Ancient)
             .build();
-        let all = [ROCKET_MON, ANCIENT_MON, OTHER, WATER_ENERGY];
+        let all = [ROCKET_MON, ANCIENT_MON, OTHER, WATER_ENERGY, TOOL];
         let you = Side::new()
             .active(ROCKET_MON)
             .bench(ANCIENT_MON)
@@ -427,6 +429,17 @@ fn owner_and_label_filters_work_in_every_zone() {
         assert_resolved(&mut game);
         game.damage_counters(OPPONENT).0
     };
+    // 「「古代」のカード」はトレーナーズも含む
+    for (label, expected) in [(CardLabel::Ancient, 2), (CardLabel::Future, 0)] {
+        let cards = Expr::CardsMatching {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::WithLabel(label),
+        };
+        assert_eq!(count(cards), expected, "{label:?}");
+    }
     for (tag, expected) in [
         (PokemonTag::OwnedBy(ROCKET), 1),
         (PokemonTag::OwnedBy(OwnerId(1)), 1),

@@ -62,6 +62,9 @@ mod tests {
             "アンノーン[N]",
             "オーガポン みどりのめん",
             "R団のミュウツーex",
+            "ロケット団ごっこピカチュウ",
+            "Nニャース",
+            "わるいロケット団のニャース",
         ] {
             assert_eq!(owner_of(other), None, "{other}");
         }
@@ -70,8 +73,25 @@ mod tests {
     /// 保存した対戦が別の持ち主を指さないように、値を変えない。
     #[test]
     fn owner_ids_are_stable() {
-        assert_eq!(owner_id("ロケット団"), Some(OwnerId(0)));
-        assert_eq!(owner_id("アオキ"), Some(OwnerId(12)));
+        let known = [
+            "ロケット団",
+            "N",
+            "ホップ",
+            "シロナ",
+            "ヒビキ",
+            "ナンジャモ",
+            "カスミ",
+            "リーリエ",
+            "マリィ",
+            "ダイゴ",
+            "エリカ",
+            "ペパー",
+            "アオキ",
+        ];
+        assert_eq!(OWNERS[..known.len()], known);
+        for (id, owner) in (0..).zip(known) {
+            assert_eq!(owner_id(owner), Some(OwnerId(id)), "{owner}");
+        }
         assert_eq!(owner_id("マグマ団"), None);
     }
 }

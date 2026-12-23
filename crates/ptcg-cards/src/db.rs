@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, DefId, Hp, NameId, OwnerId,
-    Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
+    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardLabel, DefId, Hp, NameId,
+    OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -253,6 +253,14 @@ impl CardCatalog for CardDb {
         })
     }
 
+    fn label(&self, id: CardId) -> Option<CardLabel> {
+        match self.get(id)? {
+            CardData::Pokemon(p) => p.tags.label(),
+            CardData::Trainer(t) => t.label,
+            CardData::BasicEnergy(_) => None,
+        }
+    }
+
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         CardDb::can_evolve_from(self, evolution, base)
     }
@@ -415,7 +423,7 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
 /// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
 ///
-/// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に
+/// HP などの数値、タグ、「古代」「未来」の区分はカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に
 /// 関わらないので比べない（docs/design-cards.md 3 章）。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
@@ -459,6 +467,7 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 regulations: _,
                 trainer_kind,
                 ace_spec,
+                label: _,
                 text,
             } = a;
             *trainer_kind == b.trainer_kind && *ace_spec == b.ace_spec && *text == b.text
@@ -735,6 +744,22 @@ mod tests {
         let rocket = PokemonTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
         assert!(has(10, rocket) && has(10, PokemonTag::Ancient));
         assert!(!has(20, rocket) && !has(20, PokemonTag::Ancient));
+    }
+
+    #[test]
+    fn engine_reads_the_label_of_pokemon_and_trainers() {
+        let mut f = file();
+        pokemon(&mut f, 10)["tags"] = json!(["ancient"]);
+        f["cards"].as_array_mut().unwrap().push(json!({
+            "kind": "trainer", "id": 40, "name": "未来の本", "expansion": "SV1S", "regulations": [],
+            "trainer": "item", "ace_spec": false, "label": "future", "text": "",
+        }));
+        let db = load(&f).unwrap();
+        let label = |id| CardCatalog::label(&db, CardId(id));
+        assert_eq!(label(10), Some(CardLabel::Ancient));
+        assert_eq!(label(20), None);
+        assert_eq!(label(30), None);
+        assert_eq!(label(40), Some(CardLabel::Future));
     }
 
     #[test]

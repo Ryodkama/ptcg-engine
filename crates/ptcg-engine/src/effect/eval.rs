@@ -514,6 +514,7 @@ fn matches_after(
         CardFilter::PokemonWithTag(tag) => catalog
             .pokemon(id)
             .is_some_and(|stats| stats.tags.contains(*tag)),
+        CardFilter::WithLabel(label) => catalog.label(id) == Some(*label),
         CardFilter::SameName(named) => catalog
             .name_id(id)
             .is_some_and(|name| catalog.name_id(*named) == Some(name)),

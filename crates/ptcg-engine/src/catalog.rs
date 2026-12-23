@@ -25,7 +25,7 @@ pub use passive::{
     PokemonAction, Position, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
-    Attack, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,
+    Attack, CardLabel, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,
     Resistance, Weakness, WeaknessModifier,
 };
 pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
@@ -46,6 +46,12 @@ pub trait CardCatalog: Send + Sync {
 
     /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。ポケモンでないか、知らない ID なら `None`。
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
+
+    /// `id` のカードの「古代」「未来」の区分。区分が無いか、知らない ID なら `None`。既定では、ポケモンの
+    /// タグだけを見る。
+    fn label(&self, id: CardId) -> Option<CardLabel> {
+        self.pokemon(id)?.tags.label()
+    }
 
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
     /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
@@ -322,6 +328,11 @@ impl Catalog {
     /// `id` のポケモンの、ワザとダメージ計算に使う定義。
     pub(crate) fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
         self.0.pokemon(id)
+    }
+
+    /// `id` のカードの「古代」「未来」の区分。
+    pub(crate) fn label(&self, id: CardId) -> Option<CardLabel> {
+        self.0.label(id)
     }
 
     /// `id` の定義の ID。

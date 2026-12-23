@@ -33,7 +33,7 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind,
+    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind, CardLabel,
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition,
     DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FirstTurn, Hp,
     KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, PokemonTag,

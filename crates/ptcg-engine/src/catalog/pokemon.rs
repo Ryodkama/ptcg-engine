@@ -81,6 +81,30 @@ impl PokemonTag {
     }
 }
 
+/// カードに印刷された「古代」「未来」の区分。ポケモンにもトレーナーズにも付く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardLabel {
+    /// 「古代」。
+    Ancient,
+    /// 「未来」。
+    Future,
+}
+
+impl CardLabel {
+    /// すべての区分。
+    pub const ALL: [Self; 2] = [Self::Ancient, Self::Future];
+
+    /// この区分のポケモンが持つタグ。
+    #[must_use]
+    pub fn tag(self) -> PokemonTag {
+        match self {
+            Self::Ancient => PokemonTag::Ancient,
+            Self::Future => PokemonTag::Future,
+        }
+    }
+}
+
 /// ポケモンのタグの集まり。ファイルでは、印刷された区分の [`PokemonTag`] の配列で、重複は無い。
 ///
 /// メガシンカex はポケモンex で、ポケモンex とポケモンV はルールを持つ。この含みを満たさない組は
@@ -139,6 +163,27 @@ impl PokemonTags {
             | PokemonTag::Future => tag.bit().is_some_and(|bit| self.printed & bit != 0),
             PokemonTag::ExOrV => self.contains(PokemonTag::Ex) || self.contains(PokemonTag::V),
             PokemonTag::OwnedBy(owner) => self.owner == Some(owner),
+        }
+    }
+
+    /// 「古代」か「未来」の区分。
+    #[must_use]
+    pub fn label(self) -> Option<CardLabel> {
+        CardLabel::ALL
+            .into_iter()
+            .find(|label| self.contains(label.tag()))
+    }
+
+    /// 「古代」「未来」の区分を `label` に取り替える。
+    #[must_use]
+    pub fn labelled(self, label: Option<CardLabel>) -> Self {
+        let bits = |label: CardLabel| label.tag().bit().unwrap_or(0);
+        let others = CardLabel::ALL
+            .into_iter()
+            .fold(self.printed, |printed, label| printed & !bits(label));
+        Self {
+            printed: others | label.map_or(0, bits),
+            ..self
         }
     }
 
@@ -350,6 +395,18 @@ mod tests {
         assert!(tags(&[V, RuleBox]).contains(ExOrV));
         assert!(!tags(&[RuleBox]).contains(ExOrV));
         assert!(!tags(&[Ex, RuleBox]).contains(V));
+    }
+
+    #[test]
+    fn label_can_be_read_and_replaced() {
+        use PokemonTag::{Ex, Future, RuleBox};
+        let ex = PokemonTags::new([Ex, RuleBox]).unwrap();
+        assert_eq!(ex.label(), None);
+        let ancient = ex.labelled(Some(CardLabel::Ancient));
+        assert_eq!(ancient.label(), Some(CardLabel::Ancient));
+        let future = ancient.labelled(Some(CardLabel::Future));
+        assert_eq!(future, PokemonTags::new([Ex, RuleBox, Future]).unwrap());
+        assert_eq!(future.labelled(None), ex);
     }
 
     #[test]
