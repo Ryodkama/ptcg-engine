@@ -129,10 +129,40 @@ impl<'a> CardPool<'a> {
         }
         self.add_trainers(rng, &mut deck);
         let mut cards = deck.cards;
-        let energies = energy_ids(rng, &self.energies, &chosen);
+        let mut energies = energy_ids(rng, &self.energies, &chosen);
+        for id in self.energies_in_texts(&chosen) {
+            if !energies.contains(&id) {
+                energies.push(id);
+            }
+        }
         let missing = DECK_SIZE.saturating_sub(cards.len());
         cards.extend(energies.iter().cycle().take(missing));
         cards
+    }
+
+    /// `pokemon` の特性とワザの効果文に出てくる基本エネルギー。コストに無いタイプを条件にする効果
+    /// （「悪エネルギーがついているなら」）を働かせるために入れる。
+    fn energies_in_texts(&self, pokemon: &[&Pokemon]) -> Vec<CardId> {
+        let texts = || {
+            pokemon.iter().flat_map(|p| {
+                let abilities = p.abilities.iter().map(|a| a.text.as_str());
+                abilities.chain(p.attacks.iter().map(|a| a.text.as_str()))
+            })
+        };
+        let mut ids = Vec::new();
+        for card in self.db.cards() {
+            let CardData::BasicEnergy(energy) = card else {
+                continue;
+            };
+            // 「基本炎エネルギー」の「炎エネルギー」
+            let name = energy.name.strip_prefix("基本").unwrap_or(&energy.name);
+            if self.energies.iter().any(|&(_, id)| id == energy.id)
+                && texts().any(|text| text.contains(name))
+            {
+                ids.push(energy.id);
+            }
+        }
+        ids
     }
 
     /// たねから `target` までの系統。進化前は、同じ名前の使えるカードから 1 つずつ選ぶ。
@@ -239,6 +269,17 @@ mod tests {
         let deck = deck(&pool, 1);
         assert!(deck.contains(&CardId(102)));
         assert!(!deck.contains(&CardId(101)));
+    }
+
+    /// 効果文にだけ出てくるタイプのエネルギーも入れる。
+    #[test]
+    fn energies_named_in_the_texts_are_added() {
+        let db = sample_db();
+        let allowed = [11, 101, 102, 201].map(CardId);
+        let pool = CardPool::new(&db, &allowed.into()).unwrap();
+        let deck = deck(&pool, 1);
+        assert!(deck.contains(&CardId(101)), "コストの炎");
+        assert!(deck.contains(&CardId(102)), "効果文の水");
     }
 
     /// 進化前が対応表に無いポケモンと、その進化先は、デッキに入れずに知らせる。
