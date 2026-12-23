@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{EnergyType, Hp, Resistance, Weakness, WeaknessModifier};
+use crate::config::RuleSet;
 use crate::derived::{Derived, ModifierStep};
 use crate::effect::{Expr, PlayerSpec, Target};
 use crate::ids::CardIdx;
@@ -236,7 +237,9 @@ pub(crate) fn attack_damage(
     let weakness = calculates_weakness.then(|| {
         let defender = Defender {
             weakness: defender_values.weakness(),
-            resistance: defender_values.resistance(),
+            resistance: defender_values
+                .resistance()
+                .map(|r| resistance_for(state, r)),
         };
         (attacker_values.types(), defender)
     });
@@ -271,6 +274,20 @@ pub(crate) fn attack_damage(
         blocked,
     }))
 }
+
+/// 計算に使う抵抗力。互換モードでは、C++ 版と同じく値を −30 に固定する（docs/design.md 7 章「抵抗力」）。
+fn resistance_for(state: &GameState, printed: Resistance) -> Resistance {
+    match state.config().rules {
+        RuleSet::Official => printed,
+        RuleSet::CabtCompatible => Resistance {
+            minus: CABT_RESISTANCE,
+            ..printed
+        },
+    }
+}
+
+/// C++ 版が抵抗力に使う固定の値。
+const CABT_RESISTANCE: u16 = 30;
 
 #[cfg(test)]
 mod tests {
