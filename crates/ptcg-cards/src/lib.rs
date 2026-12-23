@@ -19,6 +19,19 @@ pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, RegistryWarning, TemplateError,
     TextKind,
 };
+
+/// 効果文からの組み立て（docs/design-cards.md 10 章）が使う、登録の部品。
+///
+/// 効果文を句に分けて句の型に当てはめる解析は、カードを取り込むときのツール（`tools/assemble`）
+/// にあり、このクレートには含めない（10.5）。ここには、手で書く登録と同じ型の照合
+/// （[`parts::Template`]）と、ワザの部品（[`parts::AttackText`]）だけを置く。
+pub mod parts {
+    pub use crate::registry::{
+        AttackText, Params, Template, also_damage, before_damage, bonus_damage, effects,
+        ignoring_effects, minus_damage, normalize, times_damage, without_weakness,
+    };
+}
+
 // 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
 pub use ptcg_engine::{
     Attack, Damage, DamageMark, EnergyType, Hp, PokemonTag, PokemonTags, PrizeCount, Resistance,

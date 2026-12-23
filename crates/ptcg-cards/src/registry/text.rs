@@ -6,7 +6,8 @@ use ptcg_engine::{AttackIndex, CardId, EnergyType, SpecialCondition};
 
 /// 効果文を鍵にする形。空白と改行を除くだけにする。公式の表記は統一されていて、
 /// それ以上の変換は誤った一致のもとになる。
-pub(crate) fn normalize(text: &str) -> String {
+#[must_use]
+pub fn normalize(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
@@ -79,7 +80,7 @@ enum Value {
 
 /// 型に当てはまった値。種類ごとに、文に現れた順に番号で引く。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Params {
+pub struct Params {
     values: Vec<Value>,
     /// 効果文を持つカード。`{card_name}` の名前を、データベースの中のカードやワザに直すのに使う。
     card: Context,
@@ -187,7 +188,7 @@ impl Params {
 
     /// 効果文を持つカードの文脈を入れる。`card_of` は正規化した名前からその名前のカードを、
     /// `attacks` はそのカードのワザの名前を並び順に返す。
-    pub(crate) fn locate<'a>(
+    pub fn locate<'a>(
         &mut self,
         card_of: impl Fn(&str) -> Option<CardId>,
         attacks: impl IntoIterator<Item = &'a str>,
@@ -207,7 +208,8 @@ impl Params {
     }
 
     /// 当てはまった値を、効果文の表記で文に現れた順に。
-    pub(crate) fn to_texts(&self) -> Vec<String> {
+    #[must_use]
+    pub fn to_texts(&self) -> Vec<String> {
         self.values
             .iter()
             .map(|value| match value {
@@ -282,7 +284,7 @@ enum Segment {
 
 /// 変数を含む効果文の型。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Template {
+pub struct Template {
     segments: Vec<Segment>,
 }
 
@@ -312,7 +314,11 @@ impl fmt::Display for TemplateError {
 
 impl Template {
     /// 正規化した鍵を読む。変数が無ければ `None`（完全一致の文）。
-    pub(crate) fn parse(key: &str) -> Result<Option<Self>, TemplateError> {
+    ///
+    /// # Errors
+    ///
+    /// 変数の書き方が誤っているとき。
+    pub fn parse(key: &str) -> Result<Option<Self>, TemplateError> {
         let mut segments = Vec::new();
         let mut rest = key;
         while let Some(open) = rest.find(['{', '}']) {
@@ -353,7 +359,8 @@ impl Template {
     }
 
     /// 正規化した効果文 `text` が型に当てはまれば、変数の値。
-    pub(crate) fn matches(&self, text: &str) -> Option<Params> {
+    #[must_use]
+    pub fn matches(&self, text: &str) -> Option<Params> {
         let mut values = Vec::new();
         match_segments(&self.segments, text, &mut values).then(|| Params {
             values,
