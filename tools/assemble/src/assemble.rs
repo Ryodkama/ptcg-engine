@@ -10,7 +10,7 @@ use ptcg_engine::{AttackDef, CardId, Cmp, Cond, Damage, Effect, Expr, Flips, Pla
 
 use crate::matcher::{Matched, Matcher};
 use crate::phrase::{
-    BuildError, CONDITIONS, Condition, Follow, PHRASES, Phrase, Piece, Vars, indicator,
+    AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, PHRASES, Phrase, Piece, Vars, indicator,
 };
 use crate::sentence::{Unit, split};
 
@@ -277,6 +277,18 @@ impl Assembler {
         }
         let (prefixes, clause) = self.prefixes(sentence)?;
         let matched = self.phrase(sentence, clause, card)?;
+        if AFTER_THEN.contains(&matched.phrase.key)
+            && !prefixes.iter().any(|p| matches!(p, Prefix::Then))
+        {
+            return Err(rule(sentence, "この句は「その後、」のあとにだけ置ける"));
+        }
+        // 「オモテなら、」は直前の文のコインだけを指す
+        if !prefixes
+            .iter()
+            .any(|p| matches!(p, Prefix::Coin(_) | Prefix::SameCoin(_)))
+        {
+            state.coin = None;
+        }
         let piece = (matched.phrase.build)(&matched.bound, &mut state.vars)
             .map_err(|error| unsupported(sentence, &error))?;
         let mut rules = Vec::new();
@@ -539,6 +551,10 @@ impl State {
             Conditioned::Parts(parts) => {
                 if then {
                     return Err(rule(text, "「その後」は効果にだけ付く"));
+                }
+                // 段階 3 の部品とダメージは、前に書かれた効果より先に行うことになるので組み立てない
+                if !self.effects.is_empty() {
+                    return Err(rule(text, "効果のあとにダメージが書かれている"));
                 }
                 self.parts = std::mem::take(&mut self.parts).and(parts);
                 self.then_ok = false;

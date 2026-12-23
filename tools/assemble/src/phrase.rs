@@ -74,13 +74,19 @@ impl fmt::Display for BuildError {
 }
 
 /// 1 つの効果文の中で使う変数を、重ならないように振る。
-#[derive(Debug, Default)]
-pub(crate) struct Vars(u8);
+#[derive(Debug)]
+pub(crate) struct Vars(Option<u8>);
+
+impl Default for Vars {
+    fn default() -> Self {
+        Self(Some(0))
+    }
+}
 
 impl Vars {
     pub(crate) fn fresh(&mut self) -> Result<Var, BuildError> {
-        let var = Var(self.0);
-        self.0 = self.0.checked_add(1).ok_or(BuildError::TooManyVars)?;
+        let var = Var(self.0.ok_or(BuildError::TooManyVars)?);
+        self.0 = var.0.checked_add(1);
         Ok(var)
     }
 }
@@ -191,6 +197,9 @@ impl Keyed for Condition {
         self.key
     }
 }
+
+/// 「その後、」のあとにだけ置ける句の型。どの山札かを前の文から読む。
+pub(crate) const AFTER_THEN: &[&str] = &["山札を{n}枚引く。"];
 
 /// ベンチへのダメージの注記。ベンチのポケモンには、もともと弱点・抵抗力を計算しない（上級ガイド p.22）。
 pub(crate) const BENCH_NOTE: &str = "ベンチは弱点・抵抗力を計算しない。";
@@ -640,6 +649,11 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "{who}に、ダメカンを{n}個のせる。",
         build: |p, v| {
+            if p.who(0)?.is_group() {
+                return Err(BuildError::Unsupported(
+                    "全員にのせる数は「それぞれ」が無いと決まらない",
+                ));
+            }
             let count = p.n(0)?;
             effect(on_who(p.who(0)?, PokemonFilter::Any, v, |target| {
                 Effect::PlaceDamageCounters {
@@ -802,7 +816,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
-    // 「その後、山札を{n}枚引く。」など、前の文から自分の山札と分かるもの。
+    // 「その後、山札を{n}枚引く。」など、前の文から自分の山札と分かるもの（AFTER_THEN）。
     Phrase {
         key: "山札を{n}枚引く。",
         build: |p, _| {
@@ -1146,8 +1160,13 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     },
 ];
 
+/// 1 匹に決まるポケモン。「全員に〜なら」は「どれかに」と読めないので扱わない。
 fn fixed(p: &Bound) -> Result<Target, BuildError> {
-    p.who(0)?.fixed().ok_or(BuildError::Unsupported(
+    let who = p.who(0)?;
+    if who.is_group() {
+        return Err(BuildError::Unsupported("全員の条件は扱わない"));
+    }
+    who.fixed().ok_or(BuildError::Unsupported(
         "選ぶポケモンには条件を付けられない",
     ))
 }

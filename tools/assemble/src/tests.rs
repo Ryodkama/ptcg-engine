@@ -893,7 +893,8 @@ fn next_turn_effects() {
 fn deck_hand_and_discard() {
     let draw = |count| Effect::Draw { player: YOU, count };
     assert_eq!(def("自分の山札を2枚引く。", None), only_effects(draw(c(2))));
-    assert_eq!(def("山札を2枚引く。", None), only_effects(draw(c(2))));
+    // 「山札を{n}枚引く。」は、どの山札かを前の文から読むので「その後、」のあとにだけ置ける
+    assert!(is_rule(&rejected("山札を2枚引く。")));
     assert_eq!(
         def("自分の手札が6枚になるように、山札を引く。", None),
         only_effects(draw(Expr::Sub(
@@ -1615,4 +1616,36 @@ fn texts_that_do_not_match_completely_are_rejected() {
         rejected("場にスタジアムが出ているなら、30ダメージ追加。"),
         Rejection::NoPhrase("場にスタジアムが出ているなら、".to_owned())
     );
+}
+
+#[test]
+fn group_conditions_and_group_counters_are_not_assembled() {
+    // 「全員に〜なら」を「どれかに」と読まない
+    assert!(is_unsupported(&rejected_with(
+        "自分のベンチポケモン全員にダメカンがのっているなら、120ダメージ追加。",
+        plus(10)
+    )));
+    // 「それぞれ」が無いと、全員にのせる数が決まらない
+    assert!(is_unsupported(&rejected(
+        "相手のベンチポケモン全員に、ダメカンを2個のせる。"
+    )));
+}
+
+#[test]
+fn same_coin_refers_only_to_the_previous_sentence() {
+    assert!(is_rule(&rejected(
+        "コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。自分の山札を1枚引く。ウラなら、このポケモンをねむりにする。"
+    )));
+}
+
+#[test]
+fn stage_3_parts_written_after_an_effect_are_not_assembled() {
+    assert!(is_rule(&rejected_with(
+        "自分の山札を1枚引く。コインを1回投げウラなら、このワザは失敗。",
+        plain(30)
+    )));
+    assert!(is_rule(&rejected_with(
+        "相手のバトルポケモンをマヒにする。このポケモンにダメカンがのっているなら、30ダメージ追加。",
+        plus(10)
+    )));
 }

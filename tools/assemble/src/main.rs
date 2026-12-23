@@ -39,6 +39,8 @@ struct TextStat {
     assembled: usize,
     /// そのうち手で書いた登録が当たっている数。
     registered: usize,
+    /// そのうち組み立てられたか、手で書いた登録が当たっている数。
+    either: usize,
 }
 
 fn main() -> Result<()> {
@@ -71,12 +73,16 @@ fn main() -> Result<()> {
             }
             let stat = texts.entry(text.clone()).or_default();
             stat.attacks += 1;
-            if registered(&db, pokemon.id, i) {
+            let is_registered = registered(&db, pokemon.id, i);
+            if is_registered {
                 stat.registered += 1;
             }
             let result = assembler
                 .attack(&text, context)
                 .and_then(|a| Ok((a.steps.clone(), a.into_def(attack.damage)?)));
+            if result.is_ok() || is_registered {
+                stat.either += 1;
+            }
             match result {
                 Ok((steps, _)) => {
                     stat.assembled += 1;
@@ -120,13 +126,10 @@ fn report(
 ) -> Result<()> {
     let attacks: usize = texts.values().map(|s| s.attacks).sum();
     let assembled: usize = texts.values().map(|s| s.assembled).sum();
-    let either: usize = texts.values().map(|s| s.assembled.max(s.registered)).sum();
+    let either: usize = texts.values().map(|s| s.either).sum();
     // 異なる文は、その文を持つワザのすべてで組み立てられたときに数える
     let texts_assembled = texts.values().filter(|s| s.assembled == s.attacks).count();
-    let texts_either = texts
-        .values()
-        .filter(|s| s.assembled == s.attacks || s.registered == s.attacks)
-        .count();
+    let texts_either = texts.values().filter(|s| s.either == s.attacks).count();
 
     let mut out = io::stdout().lock();
     writeln!(
