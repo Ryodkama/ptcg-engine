@@ -1561,3 +1561,42 @@ fn a_refilled_variable_is_not_known_to_be_empty() {
         assert!(usable(usage, &[], &[ENERGY]), "{refill:?}");
     }
 }
+
+/// 好きなカードを「●●枚まで」山札から選ぶときは、1 枚以上を選ぶ（公式 Q&A のカシオペア、ハッサク）。
+/// 種類を決めていれば見つからなくてもよい（上級ガイド p.16、68〜69）。「好きなだけ」は 0 枚でもよい。
+#[test]
+fn up_to_any_cards_from_the_deck_is_at_least_one() {
+    let up_to = || Selection::UpTo(Expr::Const(2));
+    let (deck, looked) = (own(CardZone::Deck), CardSource::Looked(Var(1)));
+    for (from, filter, selection, may_choose_none) in [
+        (deck, CardFilter::Any, up_to(), false),
+        (looked, CardFilter::Any, up_to(), false),
+        (deck, CardFilter::BasicEnergy, up_to(), true),
+        (looked, CardFilter::BasicEnergy, up_to(), true),
+        (looked, CardFilter::Any, Selection::AnyNumber, true),
+    ] {
+        let usage = UseEffect::new(Effect::seq([
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(3),
+                store: Var(1),
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from,
+                filter: filter.clone(),
+                selection: selection.clone(),
+                store: V0,
+            },
+            move_to(Destination::Hand),
+        ]));
+        let you = Side::new().hand([DRAW_ITEM]);
+        let mut game = game_with(usage, you, Side::new().active(MON));
+        game.play(DRAW_ITEM);
+        let offered = game.offers(Choice::Done);
+        assert_eq!(
+            offered, may_choose_none,
+            "{from:?} {filter:?} {selection:?}"
+        );
+    }
+}

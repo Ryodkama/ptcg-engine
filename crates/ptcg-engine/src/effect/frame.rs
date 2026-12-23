@@ -1070,7 +1070,9 @@ impl EffectFrame {
             Strictness::Exact
         };
         let picks = self.picks(state, selection, available, strictness);
-        let picks = if picks.min() == 0 && self.choosing_none_is_futile(state, chooser, from, store)
+        let picks = if picks.min() == 0
+            && (must_take_any(from, &filter, selection)
+                || self.choosing_none_is_futile(state, chooser, from, store))
         {
             Picks::new(1, picks.max()).unwrap_or(picks)
         } else {
@@ -1280,6 +1282,21 @@ enum Strictness {
     Exact,
     /// ほかのプレイヤーが確かめられないので、少なくても 0 枚でもよい（上級ガイド p.16、68〜69）。
     MayChooseFewer,
+}
+
+/// 山札か見たカードから、種類を問わずに「●●枚まで」選ぶか。種類を決めていれば見つからなくてもよいが、
+/// 好きなカードは 1 枚以上を選ぶ（上級ガイド p.16、公式 Q&A のカシオペア、ハッサク、ワザのジャローダex
+/// 「グラスオーダー」）。「好きなだけ」は 0 枚でもよい。
+fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -> bool {
+    let from_deck = match from {
+        CardSource::Zone { zone, .. } => zone == CardZone::Deck,
+        CardSource::Looked(_) => true,
+        CardSource::Attached(_)
+        | CardSource::Tools(_)
+        | CardSource::Stadium
+        | CardSource::Chosen(_) => false,
+    };
+    from_deck && filter.is_any() && matches!(selection, Selection::UpTo(_))
 }
 
 /// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる
