@@ -2,8 +2,8 @@
 //!
 //! 山札の並びとコインは、Rust 版で起きたものを記録して C++ 版に与える。Rust 版の engine は、
 //! 山札を切ってから引くまでを 1 つの `step` で行うので、切った直後の並びは出来事の列から
-//! 組み立てる（[`shuffled_orders`]）。引き直しの手順は C++ 版と違うので、引き直しの起きた対戦は
-//! 比べない（#66 で決めたこと）。
+//! 組み立てる（[`shuffled_orders`]）。公式ルールの引き直しの手順は C++ 版と違うので、引き直しの
+//! 起きた対戦は、手順を C++ 版に合わせる互換モードでだけ比べる。
 
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ pub(crate) struct GameRecord {
 /// 比べなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Skip {
-    /// どちらかが引き直した。
+    /// 公式ルールで、どちらかが引き直した。
     Mulligan,
     /// C++ 版の選択に読み替えない判断が来た（README の既知の違い）。判断の種類。
     Unmapped(String),
@@ -124,8 +124,9 @@ fn play(
     let mut recorder = Recorder::new(index, decks, &state);
     loop {
         let result = state.step();
-        if mulliganed(&state) {
-            return Err(Skip::Mulligan);
+        match settings.rules {
+            RuleSet::Official if mulliganed(&state) => return Err(Skip::Mulligan),
+            RuleSet::Official | RuleSet::CabtCompatible => {}
         }
         let log = state.take_events();
         recorder.chance(&state, &log).map_err(Skip::Failed)?;
@@ -441,18 +442,29 @@ impl Recorder {
                 self.events.push(Event::YesNo(player, yes));
             }
             DecisionKind::TriggerOrder { .. } => self.order(state, decision, choice)?,
-            // C++ 版の選択に読み替えていない（README の既知の違い）。引き直しは対戦ごと除くので来ない。
+            // 選択肢の並びが C++ 版と同じ効果だけを比べている（README の既知の違い）。
             DecisionKind::EffectChoice {
-                prompt: EffectPrompt::Option { .. },
+                prompt: EffectPrompt::Option { count },
                 ..
-            } => return Err(Skip::Unmapped("効果の中から 1 つを選ぶ".to_owned())),
+            } => {
+                let Choice::Option(index) = choice else {
+                    return Err(unexpected());
+                };
+                self.observe(format!("option {} {count}", p(player)), None);
+                self.events.push(Event::Option(player, index));
+            }
+            DecisionKind::MulliganExtraDraw { max } => {
+                let Choice::Count(count) = choice else {
+                    return Err(unexpected());
+                };
+                self.observe(format!("draw_count {} {max}", p(player)), None);
+                self.events.push(Event::DrawCount(player, count));
+            }
+            // C++ 版の選択に読み替えていない（README の既知の違い）。
             DecisionKind::CheckupBefore => {
                 return Err(Skip::Unmapped(
                     "ポケモンチェックで特殊状態の前に行う効果".to_owned(),
                 ));
-            }
-            DecisionKind::MulliganExtraDraw { .. } => {
-                return Err(Skip::Unmapped("引き直しで追加で引く枚数".to_owned()));
             }
         }
         Ok(())
@@ -810,6 +822,26 @@ mod tests {
                 .iter()
                 .any(|r| matches!(r, Recorded::Skipped(_, Skip::Mulligan)))
         );
+    }
+
+    /// 互換モードでは、引き直しの起きた対戦も除かず、追加で引く枚数を記録する。
+    #[test]
+    fn compat_mode_records_mulligans() {
+        let db = Arc::new(sample_db());
+        let decks = Decks::Files(vec![trainer_deck()]);
+        let settings = Settings {
+            rules: RuleSet::CabtCompatible,
+            ..settings(1, 10_000)
+        };
+        let recorded: Vec<Recorded> = (0..60).map(|i| record(&db, &decks, settings, i)).collect();
+        let games = games(&recorded);
+        assert_eq!(games.len(), recorded.len(), "{recorded:?}");
+        assert!(games.iter().any(|game| {
+            game.events
+                .iter()
+                .any(|e| matches!(e, Event::DrawCount(..)))
+                && game.expected.iter().any(|l| l.contains(" draw_count "))
+        }));
     }
 
     #[test]

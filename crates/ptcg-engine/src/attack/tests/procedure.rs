@@ -4,7 +4,7 @@ use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{ContinuousEffect, DamageCondition, TriggerWhen};
 use crate::damage::{DamageSpec, WeaknessRule};
-use crate::decision::EffectPrompt;
+use crate::decision::{EffectPrompt, NewActiveReason};
 use crate::effect::{
     CardFilter, Cond, Destination, Expr, Flips, PlayerSpec, PokemonGroup, Selection, Target, Var,
 };
@@ -879,4 +879,68 @@ fn damage_dealt_before_a_failure_still_meets_on_damaged_effects() {
     let mut game = game_with(user, target);
     attack_and_pass(&mut game, 0);
     assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+}
+
+/// 公式 Q&A（ブロロロームex「スピードブレイク」）：ワザの効果で自分のバトルポケモンが場を離れ、相手の
+/// バトルポケモンがきぜつしたら、自分が次のバトルポケモンを出してから、きぜつの処理をする。
+#[test]
+fn a_spot_emptied_by_the_effect_is_filled_before_knock_outs() {
+    let user = fire().attack(&[], 100).effect(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]));
+    let mut game = game_with(user, plain(100));
+    let bench = |game: &Game, player| game.bench(player, 0).card();
+    game.use_attack(0);
+    let new_active = DecisionKind::NewActive {
+        reason: NewActiveReason::KnockedOut,
+    };
+    assert_eq!(game.waiting(), (YOU, new_active));
+    // 相手のポケモンは、まだトラッシュしていない。
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), TARGET);
+    game.choose(bench(&game, YOU));
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (OPPONENT, new_active));
+    game.choose(bench(&game, OPPONENT));
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+/// ベンチが空なら次のバトルポケモンを出せないので、きぜつの処理のあとで勝敗を判定する。
+/// 相手も残り 1 匹がきぜつし、サイドが残っているので引き分け（上級ガイド p.13）。
+#[test]
+fn a_spot_emptied_without_a_bench_is_judged_after_knock_outs() {
+    let user = fire().attack(&[], 100).effect(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain(100))
+        .add_pokemon(FILL, plain(50).stage(Stage::Stage1))
+        .build();
+    let side = |active| Side::new().active(active).deck([FILL; 3]).prizes([FILL; 2]);
+    let mut game = Scenario::new(cards)
+        .you(side(USER))
+        .opponent(side(TARGET))
+        .build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    game.take_prize(0);
+    assert_eq!(
+        game.state_mut().step(),
+        crate::StepResult::Finished(crate::Outcome::Draw)
+    );
 }

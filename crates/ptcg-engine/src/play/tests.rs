@@ -98,6 +98,12 @@ const TOOL: CardId = CardId(33);
 
 /// 自分のベンチポケモンを 1 匹選び、選ばずに集め直して手札にもどすグッズ。
 const BENCH_TO_HAND_ITEM: CardId = CardId(42);
+/// 山札を 1 枚引く。その後、手札の基本エネルギーを 2 枚までトラッシュするグッズ。
+const DRAW_THEN_DISCARD_ITEM: CardId = CardId(43);
+/// 手札の基本エネルギーを 1 枚トラッシュし、（トラッシュしなくても）山札を 1 枚引くグッズ。
+const DISCARD_AND_DRAW_ITEM: CardId = CardId(44);
+/// 相手が、相手の手札の基本エネルギーを 2 枚まで選んでトラッシュするグッズ。
+const OPPONENT_DISCARD_ITEM: CardId = CardId(45);
 const V0: Var = Var(0);
 
 fn draw(count: u16) -> Effect {
@@ -284,6 +290,43 @@ fn catalog() -> Arc<dyn CardCatalog> {
                     store: V0,
                 },
                 move_to(Destination::Discard),
+            ])),
+        )
+        .add_item(
+            DRAW_THEN_DISCARD_ITEM,
+            UseEffect::new(draw(1).and_then(Effect::Seq(vec![
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: own(CardZone::Hand),
+                    filter: CardFilter::BasicEnergy,
+                    selection: Selection::UpTo(Expr::Const(2)),
+                    store: V0,
+                },
+                move_to(Destination::Discard),
+            ]))),
+        )
+        .add_item(
+            OPPONENT_DISCARD_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::Opponent,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergy,
+                    selection: Selection::UpTo(Expr::Const(2)),
+                    store: V0,
+                },
+                move_to(Destination::Discard),
+            ])),
+        )
+        .add_item(
+            DISCARD_AND_DRAW_ITEM,
+            UseEffect::new(Effect::Seq(vec![
+                choose(own(CardZone::Hand), CardFilter::BasicEnergy),
+                move_to(Destination::Discard),
+                draw(1),
             ])),
         )
         .add_pokemon(OTHER, TestPokemon::basic(EnergyType::Water, 60))
@@ -964,14 +1007,13 @@ fn and_then_needs_the_first_sentence_for_abilities_too() {
 #[test]
 fn up_to_needs_something_to_choose_for_trainers() {
     // 上級ガイド p.40〜41：「●●まで」のトレーナーズは、0 枚で何も変わらないなら使えない。
-    // 選べるカードがあれば使え、使ってから 0 枚を選べる。
+    // 選べるカードがあれば使える。
     let mut game = game(Side::new().active(MON).hand([UP_TO_ITEM]));
     assert!(!play_offered(&mut game, UP_TO_ITEM));
     let mut game = self::game(Side::new().active(MON).hand([UP_TO_ITEM, OTHER]));
     game.play(UP_TO_ITEM);
-    game.done();
-    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
-    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+    // 選べるものがあれば、1 枚以上を選ぶ。
+    assert!(!game.offers(Choice::Done));
 }
 
 #[test]
@@ -1164,4 +1206,71 @@ fn recorded_stadium_effect_must_be_a_stadium() {
             .unwrap_err()
             .contains(&crate::state::InvariantViolation::NotStadium(active))
     );
+}
+
+/// 上級ガイド p.40〜41：トレーナーズと特性は、1 枚も選ばないことで何も変わらないと分かっている
+/// 使い方ができない。公式 Q&A（カメックス「みずびたし」）でも、手札から 1 枚以上を選ぶとされている。
+#[test]
+fn choosing_none_is_not_offered_when_it_would_change_nothing() {
+    // 「2 枚まで」は、1 枚か 2 枚。
+    let mut game = Scenario::new(catalog())
+        .you(Side::new().active(MON).hand([UP_TO_ITEM, ENERGY, OTHER]))
+        .opponent(Side::new().active(MON))
+        .build();
+    game.play(UP_TO_ITEM);
+    let decision = game.decision();
+    assert_eq!((decision.picks().min(), decision.picks().max()), (1, 2));
+    assert!(!decision.offers(Choice::Done));
+    let energy = game.in_hand(YOU, ENERGY);
+    game.choose(energy);
+    game.done();
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+
+    // 手札から条件つきで選ぶ特性も同じ。
+    let mut game = Scenario::new(catalog())
+        .you(Side::new().active(ATTACHER).hand([ENERGY]))
+        .opponent(Side::new().active(MON))
+        .build();
+    let attacher = game.active(YOU).card();
+    game.apply(Choice::UseAbility {
+        pokemon: attacher,
+        ability: AbilityIndex(0),
+    });
+    assert!(!game.offers(Choice::Done));
+}
+
+/// 上級ガイド p.68：手札から条件つきで選ぶときは、1 枚も選ばなくてもよい。先に山札を引いたか、
+/// 選ばなくても続く効果で状況が変わるなら、選ばないことができる。
+#[test]
+fn choosing_none_is_offered_when_something_else_changes() {
+    for item in [DRAW_THEN_DISCARD_ITEM, DISCARD_AND_DRAW_ITEM] {
+        let mut game = Scenario::new(catalog())
+            .you(
+                Side::new()
+                    .active(MON)
+                    .hand([item, ENERGY])
+                    .deck([OTHER, OTHER]),
+            )
+            .opponent(Side::new().active(MON))
+            .build();
+        game.play(item);
+        assert!(game.offers(Choice::Done), "{item:?}");
+        game.done();
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY, OTHER], "{item:?}");
+    }
+}
+
+/// 何も変わらない使い方ができないのは、使う人の制限（上級ガイド p.40〜41）。相手が自分の手札から選ぶ
+/// ときは、条件に合うカードを持っていても 0 枚を選べる（p.68）。
+#[test]
+fn the_opponent_may_choose_none_from_their_hand() {
+    let mut game = Scenario::new(catalog())
+        .you(Side::new().active(MON).hand([OPPONENT_DISCARD_ITEM]))
+        .opponent(Side::new().active(MON).hand([ENERGY]))
+        .build();
+    game.play(OPPONENT_DISCARD_ITEM);
+    assert_eq!(game.waiting().0, OPPONENT);
+    assert!(game.offers(Choice::Done));
 }

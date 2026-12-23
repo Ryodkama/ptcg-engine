@@ -258,6 +258,9 @@ pub(crate) enum AttackStage {
     Effects,
     /// 6. ダメージを受けたときの効果。
     OnDamaged,
+    /// ワザの効果で空いたバトル場に、次のバトルポケモンを出す。きぜつの処理より先に行う
+    /// （公式 Q&A のブロロロームex「スピードブレイク」）。
+    FillActive,
     /// 7. きぜつの確認（上級ガイド p.5、p.12）。
     KnockOut,
 }
@@ -282,6 +285,7 @@ impl AttackFrame {
             AttackStage::FailCoin
             | AttackStage::Confusion
             | AttackStage::OnDamaged
+            | AttackStage::FillActive
             | AttackStage::KnockOut => None,
         }
     }
@@ -324,9 +328,15 @@ impl AttackFrame {
                 }
                 AttackStage::OnDamaged => {
                     // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
-                    self.stage = AttackStage::KnockOut;
+                    self.stage = AttackStage::FillActive;
                     state.push_frame(Frame::Attack(self));
                     trigger::queue(state, TriggerTiming::OnDamaged);
+                    return Ok(Progress::Running);
+                }
+                AttackStage::FillActive => {
+                    self.stage = AttackStage::KnockOut;
+                    state.push_frame(Frame::Attack(self));
+                    knockout::fill_empty_active(state)?;
                     return Ok(Progress::Running);
                 }
                 AttackStage::KnockOut => {
@@ -359,6 +369,7 @@ impl AttackFrame {
             AttackStage::FailCoin
             | AttackStage::Confusion
             | AttackStage::OnDamaged
+            | AttackStage::FillActive
             | AttackStage::KnockOut => Err(InternalError::UnexpectedChoice(choice)),
         }
     }
@@ -444,6 +455,7 @@ impl AttackFrame {
             | AttackStage::Damage
             | AttackStage::Effects
             | AttackStage::OnDamaged
+            | AttackStage::FillActive
             | AttackStage::KnockOut => on_field.is_none_or(|pokemon| pokemon.card() == self.card),
         };
         state
