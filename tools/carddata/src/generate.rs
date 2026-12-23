@@ -215,6 +215,8 @@ pub(crate) enum CardErrorKind {
     MultipleTrainerTexts,
     /// テラスタル以外の、分からない注記
     UnknownNote(String),
+    /// 名前はポケモンV なのに、特別なルールが無い
+    MissingVRule,
     /// 「古代」と「未来」の両方に入っている
     ConflictingLabels,
     /// 同じエキスパンションの同じカードなのに、「古代」「未来」が違う
@@ -287,6 +289,7 @@ impl fmt::Display for CardErrorKind {
                 f.write_str("トレーナーズの効果文が 2 つ以上ある")
             }
             CardErrorKind::UnknownNote(note) => write!(f, "分からない注記 {note:?}"),
+            CardErrorKind::MissingVRule => f.write_str("ポケモンV の特別なルールが無い"),
             CardErrorKind::ConflictingLabels => f.write_str("「古代」と「未来」の両方に入っている"),
             CardErrorKind::LabelMismatch(other) => {
                 write!(f, "同じカードの ID {} と「古代」「未来」が違う", other.0)
@@ -1106,11 +1109,25 @@ fn prize_count(name: &str, rules: &[String]) -> Result<PrizeCount, CardErrorKind
 /// テラスタルのポケモンの注記。公式データでは、ほぼ注記にあり、特別なルールにある印刷もある。
 const TERASTAL_NOTE: &str = "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。";
 
+/// 「ポケモンV」にあたる、特別なルールの中の種類。
+const V_KINDS: [&str; 4] = [
+    "ポケモンV",
+    "ポケモンVMAX",
+    "ポケモンVSTAR",
+    "ポケモンV-UNION",
+];
+
+/// 「ポケモンV」にあたるカードの名前の終わり。
+const V_NAME_ENDS: [&str; 4] = ["V", "VMAX", "VSTAR", "V-UNION"];
+
 /// タグ。特別なルールと注記から決める。
 ///
 /// - ポケモンex、メガシンカex：特別なルールの「ポケモンexが」「メガシンカexが」きぜつしたときの文。
 ///   名前ではなく文で決めるのは、メガヤンマex のように「メガ」で始まってもメガシンカex でない
 ///   カードがあるため。メガシンカex はポケモンex でもある（上級ガイドに記述なし。C++ 版と同じ）。
+/// - ポケモンV：特別なルールの「ポケモンVが」「ポケモンVMAXが」「ポケモンVSTARが」
+///   「ポケモンV-UNIONが」きぜつしたときの文。「ポケモンV」を数える特性は VMAX も数え（公式 Q&A、
+///   ガラル サンダーV「とうそうほんのう」）、公式のカード検索の「ポケモンV」には 4 つとも入る。
 /// - ルールを持つポケモン：カードに「●●（の）ルール」と書かれたもの（上級ガイド p.49〜50）。
 ///   公式データでは特別なルールの節にあたる。テラスタルの注記はルールではない。
 /// - テラスタル：[`TERASTAL_NOTE`] を持つ。
@@ -1135,14 +1152,24 @@ fn pokemon_tags(
             .iter()
             .any(|r| r.starts_with("ポケモンexがきぜつしたとき"))
         || (rules.is_empty() && name.ends_with("ex"));
+    let v = rules.iter().any(|r| {
+        V_KINDS.iter().any(|kind| {
+            r.strip_prefix(kind)
+                .is_some_and(|r| r.starts_with("がきぜつしたとき"))
+        })
+    });
+    if rules.is_empty() && V_NAME_ENDS.iter().any(|end| name.ends_with(end)) {
+        return Err(CardErrorKind::MissingVRule);
+    }
     let rule_box = ex || !rules.is_empty();
     let tags = [
         (ex, PokemonTag::Ex),
         (mega, PokemonTag::MegaEx),
         (terastal, PokemonTag::Terastal),
         (rule_box, PokemonTag::RuleBox),
+        (v, PokemonTag::V),
     ];
-    // ex ならルールを持ち、メガシンカex なら ex なので、組は必ず正しい
+    // ex と V はルールを持ち、メガシンカex なら ex なので、組は必ず正しい
     PokemonTags::new(tags.into_iter().filter(|(has, _)| *has).map(|(_, tag)| tag))
         .map_err(|e| CardErrorKind::InvalidText(e.to_string()))
 }
@@ -2027,7 +2054,7 @@ mod tests {
 
     #[test]
     fn tags_come_from_the_special_rules_and_notes() {
-        use PokemonTag::{Ex, MegaEx, RuleBox, Terastal};
+        use PokemonTag::{Ex, MegaEx, RuleBox, Terastal, V};
         let ex = "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。";
         let mega = "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。";
         assert_eq!(tags("ヒトカゲ", &[], &[]), Ok(vec![]));
@@ -2058,13 +2085,44 @@ mod tests {
             ),
             Ok(vec![RuleBox])
         );
-        assert_eq!(
-            tags(
+        // ポケモンV。GX や EX はルールを持つが、ポケモンV ではない
+        for (name, rule, expected) in [
+            (
                 "ピカチュウV",
-                &["ポケモンVがきぜつしたとき、相手はサイドを2枚とる。"],
-                &[]
+                "ポケモンVがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox, V],
             ),
-            Ok(vec![RuleBox])
+            (
+                "ミュウVMAX",
+                "ポケモンVMAXがきぜつしたとき、相手はサイドを3枚とる。",
+                vec![RuleBox, V],
+            ),
+            (
+                "アルセウスVSTAR",
+                "ポケモンVSTARがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox, V],
+            ),
+            (
+                "ピカチュウV-UNION",
+                "ポケモンV-UNIONがきぜつしたとき、相手はサイドを3枚とる。",
+                vec![RuleBox, V],
+            ),
+            (
+                "ピカチュウGX",
+                "ポケモンGXがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox],
+            ),
+            (
+                "ピカチュウEX",
+                "ポケモンEXがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox],
+            ),
+        ] {
+            assert_eq!(tags(name, &[rule], &[]), Ok(expected), "{name}");
+        }
+        assert_eq!(
+            tags("ピカチュウV", &[], &[]),
+            Err(CardErrorKind::MissingVRule)
         );
         // 特別なルールが欠けた ex は、名前でポケモンex にする
         assert_eq!(tags("Nのゾロアークex", &[], &[]), Ok(vec![Ex, RuleBox]));
