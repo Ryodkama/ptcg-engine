@@ -5,6 +5,8 @@
 //! ここには、生成したコードが使う短い書き方だけを手で書く。
 
 mod abilities;
+#[cfg(test)]
+mod attack_tests;
 mod cards;
 mod damage;
 mod energy;

@@ -4,7 +4,6 @@
 //! `#[effect_test("効果文")]` のテストを 1 つ以上付ける（6 章）。
 
 mod abilities;
-mod attacks;
 mod trainers;
 
 use crate::registry::Registrations;
