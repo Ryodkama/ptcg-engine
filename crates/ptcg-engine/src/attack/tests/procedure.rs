@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration};
-use crate::catalog::{ContinuousEffect, DamageCondition, TriggerWhen};
+use crate::catalog::{
+    ContinuousEffect, DamageCondition, KnockOutCondition, TriggerPokemon, TriggerWhen,
+};
 use crate::damage::{DamageSpec, WeaknessRule};
 use crate::decision::{EffectPrompt, NewActiveReason};
 use crate::effect::{
@@ -1087,6 +1089,38 @@ fn a_spot_emptied_by_the_effect_is_filled_before_knock_outs() {
     assert_eq!(game.waiting(), (OPPONENT, new_active));
     game.choose(bench(&game, OPPONENT));
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+}
+
+/// 自分のバトル場が空いて次のバトルポケモンを出しても、相手のポケモンはワザのダメージを受けて
+/// きぜつしたので、そのときの効果が働く。
+#[test]
+fn knock_outs_by_the_attack_are_known_after_filling_an_emptied_spot() {
+    let user = fire().attack(&[], 100).effect(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]));
+    let when = TriggerWhen::KnockedOut {
+        pokemon: TriggerPokemon::This,
+        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+    };
+    let draw = Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+    };
+    let mut game = game_with(user, plain(100).trigger(when, draw));
+    let hand = |game: &Game| game.ids(OPPONENT, Zone::Hand).len();
+    let before = hand(&game);
+    game.use_attack(0);
+    let _ = game.waiting();
+    game.choose(game.bench(YOU, 0).card());
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    assert_eq!(hand(&game), before + 1);
 }
 
 /// ベンチが空なら次のバトルポケモンを出せないので、きぜつの処理のあとで勝敗を判定する。
