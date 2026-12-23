@@ -63,7 +63,7 @@ pub(super) fn to_json(value: &impl Serialize) -> PyResult<String> {
     serde_json::to_string(value).map_err(|error| EngineError::new_err(error.to_string()))
 }
 
-/// 辞書、一覧、組にする。JSON の文字列を経るより速い（docs/design-runtime.md 4.4）。
+/// 辞書、一覧、組にする。JSON の文字列を経るより速い（docs/design-runtime.md 4.5）。
 pub(super) fn to_python<'py>(
     py: Python<'py>,
     value: &impl Serialize,
