@@ -35,12 +35,13 @@ cargo run --release -p diff-harness -- run \
   --cards data/cards.json \
   --map tools/diff-harness/local/mapping.tsv \
   --driver tools/diff-harness/local/driver \
+  --decks data/decks/*.txt --rules cabt_compatible \
   --seed 1 --games 5000 \
   --out tools/diff-harness/local/out
 ```
 
 - `--decks data/decks/*.txt` を付けると、デッキのファイル（`<枚数> <カード ID>` の行。`ptcg-cli` と同じ形）から、対戦ごと・プレイヤーごとに無作為に選ぶ。付けなければ、効果文の無いカードで乱数で組む。
-- `--rules` で、Rust 版の従うルール（`RuleSet`）を engine の保存の名前で選ぶ。既定は `official`。互換モード（#151）が入ったら `cabt_compatible` を選べる。互換モードでも、引き直しの起きた対戦は今は比べない。
+- `--rules` で、Rust 版の従うルール（`RuleSet`）を engine の保存の名前で選ぶ。既定は `official`。C++ 版と比べるときは、互換モード（#151）の `cabt_compatible` を選ぶ。互換モードでも、引き直しの起きた対戦は今は比べない。
 - 対戦ごとのシードとデッキは、全体のシード（`--seed`）と対戦の番号から決まる。ずれた対戦は `--start 番号 --games 1` で 1 つだけ回し直せる。
 - `--out` を付けると、記録（`trace.txt`）、Rust 版の行（`expected.txt`）、C++ 版の行（`actual.txt`）、ずれた対戦ごとの最小の記録（`repro-<番号>.txt`）を書く。記録はドライバーを動かす前に書き、C++ 版の行はドライバーが途中で失敗しても、それまでの分を書く。
 - ずれ、Rust 版で失敗した対戦、渡していない対戦の行のどれかがあれば、失敗の終了コードで終わる。読み替えない判断で除いた対戦は、数えるだけで失敗にしない。

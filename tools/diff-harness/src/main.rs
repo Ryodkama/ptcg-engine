@@ -475,6 +475,7 @@ mod tests {
             [PathBuf::from("a.txt"), PathBuf::from("b.txt")]
         );
         assert_eq!(games.rules, RuleSet::Official);
+        assert_eq!(parse_rules("cabt_compatible"), Ok(RuleSet::CabtCompatible));
         assert!(parse_rules("無い").is_err());
     }
 }
