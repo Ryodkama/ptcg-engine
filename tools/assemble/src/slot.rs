@@ -1,0 +1,394 @@
+//! 組み立てだけが使う型の変数（`{who}`、`{cards}`、`{count}`）と、その決まった言い回し
+//! （docs/design-cards.md 10.3、10.4）。
+//!
+//! `{n}`、`{type}`、`{condition}`、`{card_name}` は手で書く登録と同じ照合
+//! （[`ptcg_cards::parts::Template`]）で読む。ここの変数は、句の型を言い回しごとの型に展開して
+//! から同じ照合にかけるので、表に無い言い回しには当てはまらない。
+
+use ptcg_cards::parts::Params;
+use ptcg_engine::{
+    CardFilter, Effect, EnergyType, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
+    Stage, Target, TrainerKind, Var,
+};
+
+use crate::phrase::BuildError;
+
+/// `{who}`：ポケモンの指定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Who {
+    /// 選ばずに決まるポケモン（「このポケモン」「相手のベンチポケモン全員」）。
+    Fixed(Target),
+    /// 自分が 1 匹選ぶポケモン（「相手のポケモン1匹」）。
+    ChooseOne(PokemonGroup),
+}
+
+const YOU: PlayerSpec = PlayerSpec::You;
+const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
+
+/// `{who}` の言い回し。
+const WHO: [(&str, Who); 11] = [
+    ("このポケモン", Who::Fixed(Target::This)),
+    ("相手のバトルポケモン", Who::Fixed(Target::Active(OPPONENT))),
+    ("自分のバトルポケモン", Who::Fixed(Target::Active(YOU))),
+    (
+        "相手のベンチポケモン全員",
+        Who::Fixed(Target::Bench(OPPONENT)),
+    ),
+    ("自分のベンチポケモン全員", Who::Fixed(Target::Bench(YOU))),
+    ("相手のポケモン全員", Who::Fixed(Target::Field(OPPONENT))),
+    ("自分のポケモン全員", Who::Fixed(Target::Field(YOU))),
+    (
+        "相手のポケモン1匹",
+        Who::ChooseOne(PokemonGroup::Field(OPPONENT)),
+    ),
+    (
+        "相手のベンチポケモン1匹",
+        Who::ChooseOne(PokemonGroup::Bench(OPPONENT)),
+    ),
+    (
+        "自分のポケモン1匹",
+        Who::ChooseOne(PokemonGroup::Field(YOU)),
+    ),
+    (
+        "自分のベンチポケモン1匹",
+        Who::ChooseOne(PokemonGroup::Bench(YOU)),
+    ),
+];
+
+impl Who {
+    /// 選ばずに決まるポケモンなら、その対象。
+    pub(crate) fn fixed(self) -> Option<Target> {
+        match self {
+            Who::Fixed(target) => Some(target),
+            Who::ChooseOne(_) => None,
+        }
+    }
+
+    /// 2 匹以上になりうる指定か（「全員」）。
+    pub(crate) fn is_group(self) -> bool {
+        match self {
+            Who::Fixed(Target::Bench(_) | Target::Field(_)) => true,
+            Who::Fixed(Target::This | Target::Active(_) | Target::Chosen(_))
+            | Who::ChooseOne(_) => false,
+        }
+    }
+
+    /// 効果の対象にする。選ぶ指定なら、`filter` を満たすポケモンを 1 匹選ぶ命令と、選んだ
+    /// ポケモンの対象を返す。
+    pub(crate) fn resolve(self, filter: PokemonFilter, store: Var) -> (Option<Effect>, Target) {
+        match self {
+            Who::Fixed(target) => (None, target),
+            Who::ChooseOne(from) => (
+                Some(Effect::ChoosePokemon {
+                    chooser: YOU,
+                    from,
+                    filter,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store,
+                }),
+                Target::Chosen(store),
+            ),
+        }
+    }
+}
+
+/// `{type}` の表記。手で書く登録の型と同じ。
+const TYPES: [(&str, EnergyType); 11] = [
+    ("草", EnergyType::Grass),
+    ("炎", EnergyType::Fire),
+    ("水", EnergyType::Water),
+    ("雷", EnergyType::Lightning),
+    ("超", EnergyType::Psychic),
+    ("闘", EnergyType::Fighting),
+    ("悪", EnergyType::Darkness),
+    ("鋼", EnergyType::Metal),
+    ("ドラゴン", EnergyType::Dragon),
+    ("フェアリー", EnergyType::Fairy),
+    ("無色", EnergyType::Colorless),
+];
+
+/// 基本エネルギーのあるタイプ。
+const BASIC_ENERGY_TYPES: [&str; 8] = ["草", "炎", "水", "雷", "超", "闘", "悪", "鋼"];
+
+/// `{cards}`：選ぶカードの種類（「たねポケモン」「「基本水エネルギー」」）。
+fn cards() -> Vec<(String, CardFilter)> {
+    let mut cards: Vec<(String, CardFilter)> = [
+        ("ポケモン", CardFilter::Pokemon),
+        ("たねポケモン", CardFilter::BasicPokemon),
+        ("1進化ポケモン", CardFilter::PokemonOfStage(Stage::Stage1)),
+        ("2進化ポケモン", CardFilter::PokemonOfStage(Stage::Stage2)),
+        ("基本エネルギー", CardFilter::BasicEnergy),
+        ("サポート", CardFilter::Trainer(TrainerKind::Supporter)),
+        ("グッズ", CardFilter::Trainer(TrainerKind::Item)),
+        ("スタジアム", CardFilter::Trainer(TrainerKind::Stadium)),
+        ("ポケモンのどうぐ", CardFilter::Trainer(TrainerKind::Tool)),
+        ("トレーナーズ", CardFilter::AnyTrainer),
+        ("好きなカード", CardFilter::Any),
+    ]
+    .into_iter()
+    .map(|(label, filter)| (label.to_owned(), filter))
+    .collect();
+    for (label, t) in TYPES {
+        cards.push((format!("{label}ポケモン"), CardFilter::PokemonOfType(t)));
+    }
+    for label in BASIC_ENERGY_TYPES {
+        if let Some(&(_, t)) = TYPES.iter().find(|(l, _)| *l == label) {
+            cards.push((
+                format!("「基本{label}エネルギー」"),
+                CardFilter::BasicEnergyOf(t),
+            ));
+        }
+    }
+    cards
+}
+
+/// `{count}`：数える数（「このポケモンにのっているダメカンの数」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    /// 対象のポケモンにのっているダメカンの数。
+    DamageCounters(Target),
+    /// 対象のポケモンについているエネルギーの数。今は枚数で数える（#133）。
+    Energies(Target),
+    /// おたがいのバトルポケモンについているエネルギーの数。
+    EnergiesOnBothActive,
+    /// 対象のポケモンについている、言い回しの `{type}` のエネルギーの数。
+    EnergiesOfType(Target),
+    /// 対象のポケモンの数。
+    Pokemon(Target),
+    /// おたがいのベンチポケモンの数。
+    BothBenches,
+    /// 手札の枚数。
+    Hand(PlayerSpec),
+}
+
+/// `{count}` の言い回し。
+const COUNTS: [(&str, Count); 16] = [
+    (
+        "このポケモンにのっているダメカンの数",
+        Count::DamageCounters(Target::This),
+    ),
+    (
+        "相手のバトルポケモンにのっているダメカンの数",
+        Count::DamageCounters(Target::Active(OPPONENT)),
+    ),
+    (
+        "このポケモンについているエネルギーの数",
+        Count::Energies(Target::This),
+    ),
+    (
+        "相手のバトルポケモンについているエネルギーの数",
+        Count::Energies(Target::Active(OPPONENT)),
+    ),
+    (
+        "相手のポケモン全員についているエネルギーの数",
+        Count::Energies(Target::Field(OPPONENT)),
+    ),
+    (
+        "自分のポケモン全員についているエネルギーの数",
+        Count::Energies(Target::Field(YOU)),
+    ),
+    (
+        "おたがいのバトルポケモンについているエネルギーの数",
+        Count::EnergiesOnBothActive,
+    ),
+    (
+        "このポケモンについている{type}エネルギーの数",
+        Count::EnergiesOfType(Target::This),
+    ),
+    (
+        "自分のポケモン全員についている{type}エネルギーの数",
+        Count::EnergiesOfType(Target::Field(YOU)),
+    ),
+    (
+        "相手のベンチポケモンの数",
+        Count::Pokemon(Target::Bench(OPPONENT)),
+    ),
+    (
+        "自分のベンチポケモンの数",
+        Count::Pokemon(Target::Bench(YOU)),
+    ),
+    ("おたがいのベンチポケモンの数", Count::BothBenches),
+    ("自分の場のポケモンの数", Count::Pokemon(Target::Field(YOU))),
+    (
+        "相手の場のポケモンの数",
+        Count::Pokemon(Target::Field(OPPONENT)),
+    ),
+    ("自分の手札の枚数", Count::Hand(YOU)),
+    ("相手の手札の枚数", Count::Hand(OPPONENT)),
+];
+
+impl Count {
+    /// 数の式。`{type}` を含む言い回しは、句の型の最初の `{type}` を使う。
+    pub(crate) fn expr(self, p: &Params) -> Result<Expr, BuildError> {
+        let both =
+            |of: fn(PlayerSpec) -> Expr| Expr::Add(Box::new(of(YOU)), Box::new(of(OPPONENT)));
+        Ok(match self {
+            Count::DamageCounters(target) => Expr::DamageCounters(target),
+            Count::Energies(target) => Expr::Energies(target),
+            Count::EnergiesOnBothActive => both(|p| Expr::Energies(Target::Active(p))),
+            Count::EnergiesOfType(target) => Expr::EnergiesOf(target, p.energy_type(0)?),
+            Count::Pokemon(target) => Expr::PokemonCount(target),
+            Count::BothBenches => both(|p| Expr::PokemonCount(Target::Bench(p))),
+            Count::Hand(player) => Expr::CardsIn {
+                player,
+                zone: ptcg_engine::CardZone::Hand,
+            },
+        })
+    }
+}
+
+/// 組み立てだけが使う変数の値。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SlotValue {
+    /// `{who}`
+    Who(Who),
+    /// `{cards}`
+    Cards(CardFilter),
+    /// `{count}`
+    Count(Count),
+}
+
+/// 組み立てだけが使う変数の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    Who,
+    Cards,
+    Count,
+}
+
+impl SlotKind {
+    const ALL: [(&'static str, SlotKind); 3] = [
+        ("{who}", SlotKind::Who),
+        ("{cards}", SlotKind::Cards),
+        ("{count}", SlotKind::Count),
+    ];
+
+    fn vocabulary(self) -> Vec<(String, SlotValue)> {
+        match self {
+            SlotKind::Who => WHO
+                .iter()
+                .map(|&(label, who)| (label.to_owned(), SlotValue::Who(who)))
+                .collect(),
+            SlotKind::Cards => cards()
+                .into_iter()
+                .map(|(label, filter)| (label, SlotValue::Cards(filter)))
+                .collect(),
+            SlotKind::Count => COUNTS
+                .iter()
+                .map(|&(label, count)| (label.to_owned(), SlotValue::Count(count)))
+                .collect(),
+        }
+    }
+}
+
+/// 句の型の、組み立てだけが使う変数を言い回しに置き換えた型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Expanded {
+    /// 置き換えた型。`{n}` などはそのまま残る。
+    pub(crate) key: String,
+    /// 置き換えた変数の値。型に現れた順。
+    pub(crate) slots: Vec<SlotValue>,
+    /// 置き換えた言い回し。型に現れた順。
+    pub(crate) labels: Vec<String>,
+}
+
+/// 句の型 `key` の `{who}` などを、表の言い回しのすべての組み合わせに展開する。
+pub(crate) fn expand(key: &str) -> Vec<Expanded> {
+    let first = SlotKind::ALL
+        .iter()
+        .filter_map(|&(name, kind)| Some((key.find(name)?, name, kind)))
+        .min_by_key(|&(at, _, _)| at);
+    let Some((at, name, kind)) = first else {
+        return vec![Expanded {
+            key: key.to_owned(),
+            slots: Vec::new(),
+            labels: Vec::new(),
+        }];
+    };
+    let (head, tail) = key.split_at(at);
+    let tail = tail.get(name.len()..).unwrap_or_default();
+    let rest = expand(tail);
+    let mut out = Vec::new();
+    for (label, value) in kind.vocabulary() {
+        for r in &rest {
+            let mut slots = vec![value.clone()];
+            slots.extend(r.slots.iter().cloned());
+            let mut labels = vec![label.clone()];
+            labels.extend(r.labels.iter().cloned());
+            out.push(Expanded {
+                key: format!("{head}{label}{}", r.key),
+                slots,
+                labels,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expansion_replaces_each_slot_with_its_vocabulary() {
+        let expanded = expand("{who}のHPを「{n}」回復する。");
+        assert_eq!(expanded.len(), WHO.len());
+        assert_eq!(expanded[0].key, "このポケモンのHPを「{n}」回復する。");
+        assert_eq!(
+            expanded[0].slots,
+            [SlotValue::Who(Who::Fixed(Target::This))]
+        );
+
+        let expanded = expand("{who}に{cards}を{n}枚つける。");
+        assert_eq!(expanded.len(), WHO.len() * cards().len());
+        assert!(expanded.iter().any(|e| e.key
+            == "相手のポケモン1匹に「基本水エネルギー」を{n}枚つける。"
+            && e.slots
+                == [
+                    SlotValue::Who(Who::ChooseOne(PokemonGroup::Field(OPPONENT))),
+                    SlotValue::Cards(CardFilter::BasicEnergyOf(EnergyType::Water)),
+                ]));
+
+        assert_eq!(
+            expand("自分の山札を{n}枚引く。"),
+            [Expanded {
+                key: "自分の山札を{n}枚引く。".to_owned(),
+                slots: Vec::new(),
+                labels: Vec::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn choosing_who_adds_a_choice() {
+        let store = Var(4);
+        let who = Who::ChooseOne(PokemonGroup::Bench(YOU));
+        let (choose, target) = who.resolve(PokemonFilter::Damaged, store);
+        assert_eq!(target, Target::Chosen(store));
+        assert_eq!(
+            choose,
+            Some(Effect::ChoosePokemon {
+                chooser: YOU,
+                from: PokemonGroup::Bench(YOU),
+                filter: PokemonFilter::Damaged,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store,
+            })
+        );
+        assert_eq!(
+            Who::Fixed(Target::This).resolve(PokemonFilter::Any, store),
+            (None, Target::This)
+        );
+    }
+
+    #[test]
+    fn labels_are_distinct() {
+        for kind in SlotKind::ALL.map(|(_, k)| k) {
+            let labels: Vec<String> = kind.vocabulary().into_iter().map(|(l, _)| l).collect();
+            let mut unique = labels.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), labels.len(), "{kind:?}");
+        }
+    }
+}

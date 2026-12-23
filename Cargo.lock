@@ -24,6 +24,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "assemble"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "ptcg-cards",
+ "ptcg-engine",
+]
+
+[[package]]
 name = "carddata"
 version = "0.1.0"
 dependencies = [
