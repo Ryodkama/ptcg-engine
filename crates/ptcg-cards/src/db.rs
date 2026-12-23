@@ -11,12 +11,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, DefId, Hp, NameId, Passive,
-    PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
+    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, DefId, Hp, NameId, OwnerId,
+    Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
 use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
+use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError, RegistryWarning};
 use effects::CardEffects;
 
@@ -46,6 +47,8 @@ struct Groups {
     def: DefId,
     /// 進化元の名前。進化するポケモンでなければ `None`。
     evolves_from: Option<NameId>,
+    /// ポケモンの持ち主。
+    owner: Option<OwnerId>,
 }
 
 impl CardDb {
@@ -244,15 +247,18 @@ impl CardCatalog for CardDb {
     }
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
-        let p = CardDb::pokemon(self, id)?;
+        let index = self.index(id)?;
+        let CardData::Pokemon(p) = self.cards.get(index)? else {
+            return None;
+        };
         Some(PokemonStats {
             hp: p.hp,
             pokemon_type: p.pokemon_type,
             weakness: p.weakness,
             resistance: p.resistance,
-            attacks: &self.card_effects(id)?.attacks,
+            attacks: &self.effects.get(index)?.attacks,
             prizes: p.prizes,
-            tags: p.tags,
+            tags: p.tags.owned_by(self.groups.get(index)?.owner),
         })
     }
 
@@ -394,10 +400,15 @@ fn group(cards: &[CardData], overridden: &BTreeSet<CardId>) -> Result<Vec<Groups
             })?),
             CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
         };
+        let owner = match card {
+            CardData::Pokemon(p) => owner_of(&p.name),
+            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+        };
         groups.push(Groups {
             name,
             def,
             evolves_from,
+            owner,
         });
     }
     Ok(groups)
@@ -579,7 +590,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use ptcg_engine::{EnergyType, RetreatCost};
+    use ptcg_engine::{EnergyType, PokemonTag, RetreatCost};
 
     use ptcg_engine::{Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
 
@@ -587,7 +598,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 6, "cards": [
+        json!({"v": 7, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -731,6 +742,22 @@ mod tests {
         assert_eq!(CardCatalog::pokemon(&db, CardId(15)), None);
     }
 
+    /// 持ち主は名前から決め、区分のタグに足す。同じ名前の始まりのトレーナーズはポケモンではない。
+    #[test]
+    fn engine_reads_the_owner_from_the_name() {
+        let mut f = file();
+        pokemon(&mut f, 10)["name"] = json!("ロケット団のアカネズミ");
+        pokemon(&mut f, 10)["tags"] = json!(["ancient"]);
+        pokemon(&mut f, 20)["evolves_from"] = json!("ロケット団のアカネズミ");
+        let db = load(&f).unwrap();
+        let has = |id, tag| {
+            CardCatalog::pokemon(&db, CardId(id)).is_some_and(|stats| stats.tags.contains(tag))
+        };
+        let rocket = PokemonTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
+        assert!(has(10, rocket) && has(10, PokemonTag::Ancient));
+        assert!(!has(20, rocket) && !has(20, PokemonTag::Ancient));
+    }
+
     #[test]
     fn round_trips_through_json() {
         let db = load(&file()).unwrap();
@@ -812,8 +839,11 @@ mod tests {
 
     #[test]
     fn unsupported_version_is_error_even_if_body_differs() {
-        let f = json!({"v": 7, "cards": "v7 の形"});
-        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(7))));
+        let f = json!({"v": FORMAT_VERSION + 1, "cards": "次の形"});
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::UnsupportedVersion(v)) if v == FORMAT_VERSION + 1
+        ));
     }
 
     #[test]

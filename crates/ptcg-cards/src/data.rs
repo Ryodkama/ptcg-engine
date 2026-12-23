@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +121,8 @@ pub struct Pokemon {
     pub evolves_from: Option<String>,
     /// きぜつしたときに相手がとるサイドの枚数。
     pub prizes: PrizeCount,
-    /// ポケモンex、テラスタルなどのタグ。
+    /// ポケモンex、テラスタルなどの、印刷された区分のタグ。持ち主は名前から決まるので書かない
+    /// （[`crate::owner_of`]）。
     #[serde(default)]
     pub tags: PokemonTags,
 }

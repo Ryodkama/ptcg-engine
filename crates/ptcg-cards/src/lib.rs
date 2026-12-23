@@ -4,6 +4,7 @@ mod data;
 mod db;
 mod effects;
 mod generated;
+mod owner;
 mod registry;
 #[cfg(test)]
 mod testing;
@@ -16,6 +17,7 @@ pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
     EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
+pub use owner::{OWNERS, owner_id, owner_of};
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, RegistryWarning, TemplateError,
     TextKind,
