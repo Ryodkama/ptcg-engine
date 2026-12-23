@@ -219,15 +219,19 @@ impl EffectFrame {
     }
 
     /// 選択を待つまで、または終わるまで行う。スタックには積まない。
+    ///
+    /// [`EffectFrame::decision`] が `None` を返したあとに呼ぶ。初めから待っていた選択は、自動で
+    /// 終わったとみなす。途中で来た選択は、選択肢があるかを確かめずに [`Advance::Waiting`] を返す。
+    /// 選択肢は、呼ぶ側が続けて `decision` を呼ぶときに 1 回だけ作る。
     pub(crate) fn advance(&mut self, state: &mut GameState) -> Result<Advance, InternalError> {
+        if let Some(Task::Ask(ask)) = self.tasks.pop_if(|task| matches!(task, Task::Ask(_))) {
+            self.finish(ask);
+        }
         while let Some(task) = self.tasks.pop() {
             match task {
-                Task::Ask(ask) => {
-                    if self.ask_decision(state, &ask).is_some() {
-                        self.tasks.push(Task::Ask(ask));
-                        return Ok(Advance::Waiting);
-                    }
-                    self.finish(ask);
+                Task::Ask(_) => {
+                    self.tasks.push(task);
+                    return Ok(Advance::Waiting);
                 }
                 Task::Run(effect) => self.execute(state, effect)?,
                 Task::Repeat { remaining, body } => {

@@ -536,7 +536,8 @@ impl OnField<'_> {
 
 fn field_pokemon(state: &GameState) -> Vec<OnField<'_>> {
     let catalog = state.catalog();
-    let mut field = Vec::new();
+    let count = |player| state.zones(player).field().count();
+    let mut field = Vec::with_capacity(PlayerId::ALL.into_iter().map(count).sum());
     for player in PlayerId::ALL {
         let zones = state.zones(player);
         let active = zones.active().map(|pokemon| (Zone::Active, pokemon));
