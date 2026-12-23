@@ -462,6 +462,7 @@ impl Recorder {
 impl Recorder {
     /// 同じ時期に働く効果の順番。Rust 版は 1 つ行うたびに次を選び、C++ 版は始めにすべての順番を
     /// 選ぶので、最初の判断の位置に、選んだ順の出どころを 1 行にまとめる。最後の 1 つは選ばない。
+    /// 選択肢が残りに含まれる間は、同じ順番の続きとみなす（途中で出どころが場を離れることがある）。
     fn order(
         &mut self,
         state: &GameState,
@@ -473,7 +474,7 @@ impl Recorder {
         let continues = self
             .pending_order
             .as_ref()
-            .is_some_and(|(_, rest)| rest.as_slice() == decision.choices());
+            .is_some_and(|(_, rest)| decision.choices().iter().all(|c| rest.contains(c)));
         if !continues {
             let options = decision
                 .choices()
@@ -509,7 +510,8 @@ impl Recorder {
 /// `before` は前に見たときの山札、`after` は今の山札、`events` はその間の出来事。山札から出たカードと
 /// 山札に入ったカードを追い、切った直後の並びを、次に切るまで（最後なら今）の並びから逆にたどって
 /// 組み立てる。山札から出たカードは上から出たとみなす。引いたカードの並びは正しく、選んで出した
-/// カードは C++ 版もカードで選ぶので、置いた位置は結果に影響しない。山札の下から出す効果は無い。
+/// カードは C++ 版もカードで選ぶので、置いた位置は結果に影響しない。山札の中から選んで出すのは選ぶ
+/// 判断のあとなので、切ってから次の判断までに山札から出るのは、引くなど上から出すものだけ。
 fn shuffled_orders(
     player: PlayerId,
     before: &[CardIdx],
@@ -525,8 +527,10 @@ fn shuffled_orders(
             ends.push((i, current.clone()));
             continue;
         }
-        let (card, from, to) = deck_move(event);
-        if from == Some(deck) {
+        let Some((card, from, to)) = deck_move(event) else {
+            continue;
+        };
+        if from == deck {
             remove(&mut current, card)?;
         }
         if to == Some(deck) {
@@ -543,11 +547,13 @@ fn shuffled_orders(
             None => (events.len(), after.to_vec()),
         };
         for event in events.get(start + 1..stop).unwrap_or_default().iter().rev() {
-            let (card, from, to) = deck_move(event);
+            let Some((card, from, to)) = deck_move(event) else {
+                continue;
+            };
             if to == Some(deck) {
                 remove(&mut order, card)?;
             }
-            if from == Some(deck) {
+            if from == deck {
                 order.push(card);
             }
         }
@@ -559,22 +565,50 @@ fn shuffled_orders(
     Ok(orders)
 }
 
-/// カードが動いた出来事の、カードと移動元と移動先。カードの動かない出来事は両方 `None`。
-fn deck_move(event: &EngineEvent) -> (CardIdx, Option<Location>, Option<Location>) {
-    // 山札との間でカードを動かす出来事だけを拾う。
-    if let EngineEvent::CardMoved { card, from, to } = *event {
-        (card.idx(), Some(from), Some(to))
-    } else if let EngineEvent::EnergyAttached {
-        energy: card, from, ..
-    }
-    | EngineEvent::ToolAttached {
-        tool: card, from, ..
-    }
-    | EngineEvent::Evolved { card, from, .. } = *event
-    {
-        (card.idx(), Some(from), None)
-    } else {
-        (CardIdx(0), None, None)
+/// カードを領域の間で動かす出来事の、カードと移動元と、分かれば移動先（場のポケモンに付けたものは
+/// `None`）。出来事が増えたときに見落とさないよう、すべてを並べる。
+fn deck_move(event: &EngineEvent) -> Option<(CardIdx, Location, Option<Location>)> {
+    match *event {
+        EngineEvent::CardMoved { card, from, to } => Some((card.idx(), from, Some(to))),
+        EngineEvent::EnergyAttached {
+            energy: card, from, ..
+        }
+        | EngineEvent::ToolAttached {
+            tool: card, from, ..
+        }
+        | EngineEvent::Evolved { card, from, .. } => Some((card.idx(), from, None)),
+        // 見えないカードの移動はプレイヤーごとの列にだけ出て、`events()` には出ない。
+        EngineEvent::HiddenCardMoved { .. }
+        | EngineEvent::CoinFlipped { .. }
+        | EngineEvent::TurnOrderChosen { .. }
+        | EngineEvent::BasicPokemonAnnounced { .. }
+        | EngineEvent::Mulligan { .. }
+        | EngineEvent::DeckShuffled { .. }
+        | EngineEvent::CardRevealed { .. }
+        | EngineEvent::HiddenCardRevealed { .. }
+        | EngineEvent::TurnedFaceUp { .. }
+        | EngineEvent::TurnStarted { .. }
+        | EngineEvent::EnergyMoved { .. }
+        | EngineEvent::AbilityUsed { .. }
+        | EngineEvent::AbilitiesNegatedEachOther { .. }
+        | EngineEvent::EnergyDiscarded { .. }
+        | EngineEvent::Switched { .. }
+        | EngineEvent::StadiumUsed { .. }
+        | EngineEvent::Retreat { .. }
+        | EngineEvent::AttackUsed { .. }
+        | EngineEvent::Damaged { .. }
+        | EngineEvent::DamageCountersPlaced { .. }
+        | EngineEvent::Healed { .. }
+        | EngineEvent::DamageCountersRemoved { .. }
+        | EngineEvent::EffectsCleared { .. }
+        | EngineEvent::EffectCoinFlipped { .. }
+        | EngineEvent::ConditionApplied { .. }
+        | EngineEvent::ConditionRecovered { .. }
+        | EngineEvent::ConditionCoinFlipped { .. }
+        | EngineEvent::KnockedOut { .. }
+        | EngineEvent::TurnEnded { .. }
+        | EngineEvent::TiebreakStarted { .. }
+        | EngineEvent::GameEnded { .. } => None,
     }
 }
 
