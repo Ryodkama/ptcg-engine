@@ -462,6 +462,102 @@ fn owner_and_label_filters_work_in_every_zone() {
     }
 }
 
+/// 印刷された区分ごとに、その区分のカードだけが数えられる。比べる相手は、その区分とそれを含む区分のほかの
+/// 区分をすべて持つカード。
+#[test]
+fn every_printed_group_filters_pokemon_trainers_and_energies() {
+    const IN_GROUP: CardId = CardId(25);
+    const NOT_IN_GROUP: CardId = CardId(26);
+    const SPECIAL: CardId = CardId(27);
+    const PLAIN_SPECIAL: CardId = CardId(28);
+    const ENERGY_GROUPS: [CardTag; 6] = [
+        CardTag::SingleStrike,
+        CardTag::RapidStrike,
+        CardTag::FusionStrike,
+        CardTag::PrismStar,
+        CardTag::TeamPlasma,
+        CardTag::AceSpec,
+    ];
+    let containing = |tag: CardTag| {
+        let mut tags = vec![tag];
+        while let Some(&(_, wider)) = CardTag::IMPLIES
+            .iter()
+            .find(|(narrow, wider)| tags.contains(narrow) && !tags.contains(wider))
+        {
+            tags.push(wider);
+        }
+        tags
+    };
+    for tag in CardTag::PRINTED {
+        let own = containing(tag);
+        let others = CardTag::PRINTED
+            .into_iter()
+            .filter(|&other| !containing(other).contains(&tag));
+        let mon = || TestPokemon::basic(EnergyType::Water, 200);
+        let mut cards = catalog()
+            .add_pokemon(NOT_IN_GROUP, mon().tags(others.clone()))
+            .add_tool(TOOL, [])
+            .add_special_energy(SPECIAL, Provides::AllTypes, 1)
+            .add_special_energy(PLAIN_SPECIAL, Provides::AllTypes, 1)
+            .tagged(PLAIN_SPECIAL, others);
+        // カードの種類に付かない区分は、付けずに確かめる
+        let pokemon = tag.fits_pokemon();
+        cards = cards.add_pokemon(
+            IN_GROUP,
+            if pokemon {
+                mon().tags(own.clone())
+            } else {
+                mon()
+            },
+        );
+        let trainer = tag.fits_trainers();
+        if trainer {
+            cards = cards.tagged(TOOL, own.clone());
+        }
+        let energy = ENERGY_GROUPS.contains(&tag);
+        if energy {
+            cards = cards.tagged(SPECIAL, own);
+        }
+        let all = [IN_GROUP, NOT_IN_GROUP, OTHER, TOOL, SPECIAL, PLAIN_SPECIAL];
+        let you = Side::new()
+            .active(IN_GROUP)
+            .bench(NOT_IN_GROUP)
+            .bench(OTHER)
+            .discard(all);
+        let mut game = Scenario::new(cards.build())
+            .you(you.prizes([OTHER]))
+            .opponent(Side::new().active(MON).prizes([OTHER]))
+            .build();
+        let discard = |filter| Expr::CardsMatching {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter,
+        };
+        let field = Expr::PokemonMatching {
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::WithTag(tag),
+        };
+        let kinds = u16::from(pokemon) + u16::from(trainer) + u16::from(energy);
+        let mut before = 0;
+        for (count, expected) in [
+            (field, u16::from(pokemon)),
+            (discard(CardFilter::PokemonWithTag(tag)), u16::from(pokemon)),
+            (discard(CardFilter::WithTag(tag)), kinds),
+        ] {
+            game.resolve(Effect::PlaceDamageCounters {
+                target: Target::Active(OPP),
+                count,
+            });
+            assert_resolved(&mut game);
+            let after = game.damage_counters(OPPONENT).0;
+            assert_eq!(after - before, expected, "{tag:?}");
+            before = after;
+        }
+    }
+}
+
 /// 「名前に「●●」とつくカード」「名前に「●●」とつくポケモン」。
 #[test]
 fn cards_and_pokemon_can_be_counted_by_a_part_of_the_name() {

@@ -99,7 +99,7 @@ enum Place {
 
 impl CardTag {
     /// カードに印刷された区分。
-    const PRINTED: [Self; 34] = [
+    pub(crate) const PRINTED: [Self; 34] = [
         Self::Ex,
         Self::MegaEx,
         Self::Terastal,
@@ -137,7 +137,7 @@ impl CardTag {
     ];
 
     /// 持てば、もう一方も必ず持つ区分の組。◇（プリズムスター）は、ポケモンだけがルールを持つので入れない。
-    const IMPLIES: [(Self, Self); 13] = [
+    pub(crate) const IMPLIES: [(Self, Self); 13] = [
         (Self::MegaEx, Self::Ex),
         (Self::Ex, Self::RuleBox),
         (Self::VMax, Self::V),
