@@ -606,7 +606,10 @@ impl<'a> Walker<'a> {
     /// 選んだものを `store` に入れる選択の結果。`available` は選べる数で、分からなければ `None`。
     fn fill(&mut self, store: Var, available: Option<usize>, selection: &Selection) {
         let limit = match selection {
-            Selection::Exactly(count) | Selection::UpTo(count) => self.count(count),
+            Selection::Exactly(count)
+            | Selection::UpTo(count)
+            | Selection::Units(count)
+            | Selection::UpToUnits(count) => self.count(count),
             Selection::AnyNumber | Selection::All => None,
         };
         if available == Some(0) || limit == Some(0) {

@@ -674,7 +674,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::discard_energy(
                 Target::Field(PlayerSpec::Opponent),
-                Selection::Exactly(n(1)),
+                Selection::Units(n(1)),
                 Var(0),
             ))
             .when(Cond::KnockedOutLastTurn(PlayerSpec::You))
@@ -1765,7 +1765,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Cond::heads(Var(1)),
                     Effect::discard_energy(
                         Target::Field(PlayerSpec::Opponent),
-                        Selection::Exactly(n(1)),
+                        Selection::Units(n(1)),
                         Var(0),
                     ),
                 ),
@@ -1977,7 +1977,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -2001,7 +2001,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -2117,7 +2117,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         ]))),
                         CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
                     ]),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -3003,7 +3003,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
                     filter: CardFilter::Any,
-                    selection: Selection::UpTo(n(2)),
+                    selection: Selection::UpToUnits(n(2)),
                     store: Var(0),
                 },
                 Effect::AttachEnergy {

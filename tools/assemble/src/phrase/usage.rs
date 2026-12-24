@@ -11,7 +11,7 @@ use super::{
     Bound, BuildError, Condition, Follow, Phrase, Piece, Vars, at_least_one, attach_chosen_among,
     attach_to_one_of, choose_pokemon, condition, discard_all, effect, energy_filter, exactly, hand,
     hand_of, look_at_hand, move_chosen, mul, not, on_who, only_one, own_deck, shuffle_if_any,
-    up_to,
+    units, up_to,
 };
 use crate::slot::{SlotValue, name_part};
 
@@ -928,12 +928,18 @@ pub(crate) const PHRASES: &[Phrase] = &[
     },
     Phrase {
         key: "自分のベンチポケモンについている{energy}を{n}個選び、バトルポケモンにつけ替える。",
-        build: |p, v| effect(move_to_active(p, exactly(p.n(0)?), v)?),
+        build: |p, v| effect(move_to_active(p, units(p.n(0)?), v)?),
         follow: Follow::Nothing,
     },
     Phrase {
         key: "自分のベンチポケモンについている{energy}を{n}個まで選び、バトルポケモンにつけ替える。",
-        build: |p, v| effect(move_to_active(p, up_to(p.n(0)?), v)?),
+        build: |p, v| {
+            effect(move_to_active(
+                p,
+                Selection::UpToUnits(Expr::Const(p.n(0)?)),
+                v,
+            )?)
+        },
         follow: Follow::Nothing,
     },
     Phrase {
@@ -942,7 +948,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             only_one(p.n(0)?)?;
             let from = CardSource::Attached(Target::Field(OPPONENT));
             let discard = Destination::Discard;
-            effect(move_chosen(from, p.cards(0)?, exactly(1), discard, v)?)
+            effect(move_chosen(from, p.cards(0)?, units(1), discard, v)?)
         },
         follow: Follow::Nothing,
     },
@@ -952,7 +958,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             only_one(p.n(0)?)?;
             let from = CardSource::Attached(Target::Active(OPPONENT));
             let top = Destination::DeckTop;
-            effect(move_chosen(from, CardFilter::Any, exactly(1), top, v)?)
+            effect(move_chosen(from, CardFilter::Any, units(1), top, v)?)
         },
         follow: Follow::Nothing,
     },
@@ -1351,7 +1357,7 @@ pub(crate) const AGAINST_ATTACKER: &[Phrase] = &[
             only_one(p.n(0)?)?;
             effect(Effect::discard_energy(
                 Target::AttackUser,
-                exactly(1),
+                units(1),
                 v.fresh()?,
             ))
         },

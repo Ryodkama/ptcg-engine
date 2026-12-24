@@ -206,7 +206,10 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
 
 fn in_selection(selection: &Selection, var: Var) -> bool {
     match selection {
-        Selection::Exactly(count) | Selection::UpTo(count) => in_expr(count, var),
+        Selection::Exactly(count)
+        | Selection::UpTo(count)
+        | Selection::Units(count)
+        | Selection::UpToUnits(count) => in_expr(count, var),
         Selection::AnyNumber | Selection::All => false,
     }
 }

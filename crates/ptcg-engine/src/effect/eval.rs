@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyType, Stage};
+use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -343,25 +344,9 @@ impl<'a> Scope<'a> {
                     .map(|pokemon| u32::from(pokemon.damage_counters().0))
                     .collect(),
             ),
-            &Expr::Energies(target) => total(
-                self.targets(target)
-                    .iter()
-                    .map(|pokemon| len(pokemon.energies().len()))
-                    .collect(),
-            ),
+            &Expr::Energies(target) => self.energies(target, |values| values.energy().total()),
             &Expr::EnergiesOf(target, energy_type) => {
-                let targets = self.targets(target);
-                if targets.is_empty() {
-                    return 0;
-                }
-                let derived = self.state.derived();
-                total(
-                    targets
-                        .iter()
-                        .filter_map(|pokemon| derived.pokemon(pokemon.card()))
-                        .map(|values| values.energy().count_of(energy_type))
-                        .collect(),
-                )
+                self.energies(target, |values| values.energy().count_of(energy_type))
             }
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
@@ -379,6 +364,20 @@ impl<'a> Scope<'a> {
             Expr::Mul(a, b) => self.eval(a).saturating_mul(self.eval(b)),
             Expr::Min(a, b) => self.eval(a).min(self.eval(b)),
         }
+    }
+
+    /// 対象のポケモンごとに `count` で数えたエネルギーの合計。
+    fn energies(&self, target: Target, count: impl Fn(&PokemonDerived) -> u32) -> u32 {
+        let targets = self.targets(target);
+        // 派生値は重いので、エネルギーの付いたポケモンがいるときだけ求める。
+        if targets.iter().all(|pokemon| pokemon.energies().is_empty()) {
+            return 0;
+        }
+        let derived = self.state.derived();
+        targets
+            .iter()
+            .filter_map(|pokemon| derived.pokemon(pokemon.card()))
+            .fold(0, |sum, values| sum.saturating_add(count(values)))
     }
 
     pub(crate) fn holds(&self, cond: &Cond) -> bool {
@@ -428,6 +427,14 @@ impl<'a> Scope<'a> {
             }
         }
     }
+}
+
+/// 場のポケモンに付いているエネルギー `card` の、働くタイプと個数。付いていなければ `None`。
+pub(crate) fn attached_unit(state: &GameState, card: CardIdx) -> Option<EnergyUnit> {
+    let (_, holder) = PlayerId::ALL
+        .into_iter()
+        .find_map(|player| state.zones(player).holder_of_energy(card))?;
+    state.derived().pokemon(holder)?.energy().unit(card)
 }
 
 /// 番号が `id` の場のポケモン。

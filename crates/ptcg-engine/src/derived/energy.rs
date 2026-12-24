@@ -25,6 +25,11 @@ impl FromIterator<EnergyUnit> for EnergyUnits {
 }
 
 impl EnergyUnits {
+    /// カード `card` のエネルギー。付いていなければ `None`。
+    pub(crate) fn unit(&self, card: CardIdx) -> Option<EnergyUnit> {
+        self.0.iter().find(|unit| unit.card == card).copied()
+    }
+
     /// エネルギーの個数。
     pub(crate) fn total(&self) -> u32 {
         self.0.iter().map(|unit| u32::from(unit.count)).sum()
@@ -106,6 +111,38 @@ impl EnergyUnits {
             .zip(usable)
             .filter_map(|(unit, usable)| usable.then_some(unit.card))
             .collect()
+    }
+
+    /// すでに `paid` 個（そのうち最も少ない 1 枚が `smallest` 個）を選んだあと、合わせて `count` 個まで
+    /// 選ぶのに、続けて選べるカード。選び終えるのはいつでもよいので、選んだところまでが、どの 1 枚を除いても
+    /// 足りなくなる選び方なら選べる。並びはつけた順。
+    pub(crate) fn up_to_candidates(
+        &self,
+        paid: u32,
+        smallest: Option<u32>,
+        count: u32,
+    ) -> Vec<CardIdx> {
+        let fits = |unit: &&EnergyUnit| {
+            let own = u32::from(unit.count);
+            let least = smallest.map_or(own, |smallest| smallest.min(own));
+            paid < count && paid.saturating_add(own).saturating_sub(least) < count
+        };
+        self.0.iter().filter(fits).map(|unit| unit.card).collect()
+    }
+
+    /// 合わせて `need` 個以上になる、最も少ない枚数。足りなければ、すべての枚数。
+    pub(crate) fn fewest_cards(&self, need: u32) -> usize {
+        let mut counts: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
+        counts.sort_unstable_by(|a, b| b.cmp(a));
+        let mut sum = 0_u32;
+        counts
+            .into_iter()
+            .take_while(|&count| {
+                let short = sum < need;
+                sum = sum.saturating_add(count);
+                short
+            })
+            .count()
     }
 
     /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、

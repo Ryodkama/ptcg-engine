@@ -1128,7 +1128,7 @@ impl Choices {
             Effect::ChooseCards {
                 chooser: PlayerSpec::You,
                 from,
-                selection: Selection::UpTo(_) | Selection::AnyNumber,
+                selection: Selection::UpTo(_) | Selection::UpToUnits(_) | Selection::AnyNumber,
                 ..
             } if is_visible(*from) => self.found_one(),
             Effect::ChoosePokemon {

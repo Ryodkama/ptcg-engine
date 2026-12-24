@@ -547,6 +547,13 @@ pub enum Selection {
     AnyNumber,
     /// すべてを、1 つずつ選んだ順に。並べる順番を決めるのに使う。
     All,
+    /// ついているエネルギーを、合わせてこの個数（「エネルギーを2個選び」）。1 枚で複数個ぶんのエネルギーは
+    /// 個数で数え、どの 1 枚を除いても足りなくなるように選ぶ。2 個ぶんの 1 枚で 1 個を選んでもよい
+    /// （上級ガイド p.24、30）。足りなければ、すべてを選ぶ。
+    Units(Expr),
+    /// ついているエネルギーを、合わせてこの個数まで（「エネルギーを2個まで選び」）。数え方は
+    /// [`Selection::Units`] と同じで、途中でやめてよい。
+    UpToUnits(Expr),
 }
 
 /// 動かす先。どのカードも、そのカードの持ち主の領域へ動く。
@@ -627,7 +634,8 @@ pub enum Expr {
     PrizesRemaining(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
     DamageCounters(Target),
-    /// 対象のポケモンに付いているエネルギーの枚数の合計。
+    /// 対象のポケモンに付いているエネルギーの個数の合計（「エネルギーの数」）。1 枚で複数個ぶんの
+    /// エネルギーは個数で数える（公式 Q&A のスナノケガワ「じばさくれつ」、クエスパトラ「サイコキネシス」）。
     Energies(Target),
     /// 対象のポケモンに付いている、このタイプとして働くエネルギーの個数の合計（「悪エネルギーが
     /// ついているなら」）。すべてのタイプとして働くものも数える（上級ガイド p.43）。
@@ -1325,6 +1333,8 @@ impl Selection {
             Selection::AnyNumber => Selection::UpTo(limit),
             // 順番は決めず、上限までを選ぶ。
             Selection::All => Selection::Exactly(limit),
+            Selection::Units(count) => Selection::Units(min(count)),
+            Selection::UpToUnits(count) => Selection::UpToUnits(min(count)),
         }
     }
 }

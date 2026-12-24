@@ -9,7 +9,8 @@ use ptcg_engine::{
 };
 
 use super::phrases::{
-    attach_chosen, cards, collect, energy, exactly, flip, move_to, mul, special_energy, up_to, zone,
+    attach_chosen, cards, collect, energy, exactly, flip, move_to, mul, special_energy, units,
+    up_to, zone,
 };
 use super::*;
 use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
@@ -358,7 +359,7 @@ fn triggered_abilities() {
         (
             "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンについているエネルギーを1個選び、トラッシュする。",
             TriggerWhen::DamagedInActiveByOpponent,
-            Effect::discard_energy(Target::AttackUser, exactly(1), Var(0)),
+            Effect::discard_energy(Target::AttackUser, units(1), Var(0)),
         ),
         (
             "このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の山札から好きなカードを1枚選び、手札に加える。そして山札を切る。",
@@ -1429,8 +1430,7 @@ fn moving_energy() {
     let benched = || CardSource::Attached(Target::Bench(YOU));
     let theirs = |target| CardSource::Attached(target);
     let fire = || CardFilter::EnergyOf(EnergyType::Fire);
-    let moved =
-        |from, filter, to| Effect::seq([cards(from, filter, exactly(1), 0), move_to(0, to)]);
+    let moved = |from, filter, to| Effect::seq([cards(from, filter, units(1), 0), move_to(0, to)]);
     assert_item_effects([
         (
             "自分の手札からエネルギーを1枚選び、バトルポケモンにつける。",
@@ -1460,11 +1460,16 @@ fn moving_energy() {
         ),
         (
             "自分のベンチポケモンについている炎エネルギーを1個選び、バトルポケモンにつけ替える。",
-            attach(benched(), fire(), exactly(1), Target::Active(YOU)),
+            attach(benched(), fire(), units(1), Target::Active(YOU)),
         ),
         (
             "自分のベンチポケモンについているエネルギーを2個まで選び、バトルポケモンにつけ替える。",
-            attach(benched(), CardFilter::Any, up_to(2), Target::Active(YOU)),
+            attach(
+                benched(),
+                CardFilter::Any,
+                Selection::UpToUnits(c(2)),
+                Target::Active(YOU),
+            ),
         ),
         (
             "相手の場のポケモンについている特殊エネルギーを1個選び、トラッシュする。",

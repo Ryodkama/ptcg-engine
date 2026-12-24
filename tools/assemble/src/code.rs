@@ -1103,6 +1103,8 @@ impl<'a> Writer<'a> {
             Selection::UpTo(count) => format!("Selection::UpTo({})", self.expr(count)?),
             Selection::AnyNumber => "Selection::AnyNumber".to_owned(),
             Selection::All => "Selection::All".to_owned(),
+            Selection::Units(count) => format!("Selection::Units({})", self.expr(count)?),
+            Selection::UpToUnits(count) => format!("Selection::UpToUnits({})", self.expr(count)?),
         })
     }
 
@@ -1642,7 +1644,9 @@ fn without_bench_room(selection: &Selection) -> Selection {
         // 「好きなだけ」は、ベンチの空きまでになる
         Selection::UpTo(Expr::BenchRoom(PlayerSpec::You)) => Some(Selection::AnyNumber),
         Selection::UpTo(count) => inner(count).map(Selection::UpTo),
-        Selection::AnyNumber | Selection::All => None,
+        Selection::AnyNumber | Selection::All | Selection::Units(_) | Selection::UpToUnits(_) => {
+            None
+        }
     };
     bare.unwrap_or_else(|| selection.clone())
 }

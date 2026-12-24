@@ -15,7 +15,7 @@ use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::PokemonDerived;
+use crate::derived::{EnergyUnits, PokemonDerived};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -27,7 +27,7 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
-use super::eval::{Scope, Value, Vars, can_skip_stage1, field_pokemon};
+use super::eval::{Scope, Value, Vars, attached_unit, can_skip_stage1, field_pokemon};
 use super::tree::{
     CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
@@ -129,6 +129,9 @@ enum AskKind {
         /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
         #[serde(default)]
         order: bool,
+        /// 枚数ではなく個数で選ぶなら、その個数。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        units: Option<Units>,
     },
     /// 場のポケモンを 1 匹ずつ選ぶ。
     Pokemon {
@@ -145,6 +148,56 @@ enum AskKind {
     YesNo { effect: Effect },
     /// 1 つを選んで行う。
     Option { options: Vec<Effect> },
+}
+
+/// ついているエネルギーを、合わせて `count` 個選ぶ（上級ガイド p.24、30）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Units {
+    count: u32,
+    /// 「{n}個まで」。途中でやめてよい。
+    up_to: bool,
+}
+
+impl Units {
+    /// `picked` を選んだあとに続けて選べる `remaining` の中のカードと、進み具合。`picks` は、枚数で
+    /// 数えた選ぶ数。
+    fn narrow(
+        self,
+        state: &GameState,
+        picks: Picks,
+        picked: &[CardIdx],
+        remaining: &[CardIdx],
+    ) -> (Vec<CardIdx>, Picks) {
+        let counts = picked
+            .iter()
+            .map(|&card| attached_unit(state, card).map_or(1, |unit| u32::from(unit.count)));
+        let paid = counts.clone().fold(0, u32::saturating_add);
+        let smallest = counts.min();
+        let rest: EnergyUnits = remaining
+            .iter()
+            .filter_map(|&card| attached_unit(state, card))
+            .collect();
+        let need = self.count.saturating_sub(paid);
+        let candidates = if self.up_to {
+            rest.up_to_candidates(paid, smallest, self.count)
+        } else {
+            rest.cover_candidates(paid, smallest, self.count)
+        };
+        // 1 枚は 1 個ぶん以上なので、残りの個数より多くは選ばない。
+        let most = usize::try_from(need)
+            .unwrap_or(usize::MAX)
+            .min(remaining.len());
+        let max = picks.picked().saturating_add(len_u8(most));
+        let min = if self.up_to {
+            picks.min().min(max)
+        } else {
+            picks
+                .picked()
+                .saturating_add(len_u8(rest.fewest_cards(need)))
+        };
+        let narrowed = Picks::new(min, max).and_then(|new| new.with_picked(picks.picked()));
+        (candidates, narrowed.unwrap_or(picks))
+    }
 }
 
 impl Task {
@@ -527,15 +580,22 @@ impl EffectFrame {
                 picks,
                 picked,
                 order,
+                units,
                 ..
             } => {
-                let remaining: Vec<CardIdx> = scope
+                let mut remaining: Vec<CardIdx> = scope
                     .source_cards_after(*from, filter, picked)
                     .into_iter()
                     .filter(|card| !picked.contains(card))
                     .collect();
+                let picks = if let Some(units) = units {
+                    let (candidates, picks) = units.narrow(state, *picks, picked, &remaining);
+                    remaining = candidates;
+                    picks
+                } else {
+                    picks.capped(len_u8(remaining.len()))
+                };
                 let distinct = distinct(state, *from, &remaining);
-                let picks = picks.capped(len_u8(remaining.len()));
                 let choices = picks.choices(distinct.into_iter().map(Choice::Card).collect())?;
                 let prompt = if *order {
                     EffectPrompt::Order
@@ -1481,6 +1541,15 @@ impl EffectFrame {
             Strictness::Exact
         };
         let picks = self.picks(state, selection, available, strictness);
+        let units = match selection {
+            Selection::Units(count) | Selection::UpToUnits(count) => Some(Units {
+                count: self.scope(state).eval(count),
+                up_to: matches!(selection, Selection::UpToUnits(_)),
+            }),
+            Selection::Exactly(_) | Selection::UpTo(_) | Selection::AnyNumber | Selection::All => {
+                None
+            }
+        };
         let picks = if picks.min() == 0
             && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
                 || self.choosing_none_is_futile(state, chooser, from, store))
@@ -1498,6 +1567,7 @@ impl EffectFrame {
                 picked: Vec::new(),
                 store,
                 order: matches!(selection, Selection::All),
+                units,
             },
         );
         Ok(())
@@ -1635,7 +1705,12 @@ impl EffectFrame {
                     Strictness::MayChooseFewer => (0, max),
                 }
             }
-            Selection::UpTo(expr) => (0, count(expr).min(available)),
+            Selection::UpTo(expr) | Selection::UpToUnits(expr) => (0, count(expr).min(available)),
+            // 選べるカードは、選ぶたびに個数から決める。
+            Selection::Units(expr) => {
+                let max = count(expr).min(available);
+                (max, max)
+            }
             Selection::AnyNumber => (0, available),
             Selection::All => (available, available),
         };

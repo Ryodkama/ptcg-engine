@@ -412,6 +412,11 @@ pub(crate) fn up_to(n: u16) -> Selection {
     Selection::UpTo(Expr::Const(n))
 }
 
+/// ついているエネルギーの「{n}個」。1 枚で複数個ぶんのエネルギーは、個数で数える。
+pub(crate) fn units(n: u16) -> Selection {
+    Selection::Units(Expr::Const(n))
+}
+
 pub(crate) fn mul(count: Expr, n: u16) -> Expr {
     Expr::Mul(Box::new(count), Box::new(Expr::Const(n)))
 }
@@ -942,7 +947,7 @@ pub(crate) const LEADS: &[Lead] = &[
         key: "このポケモンについている{energy}を{n}個トラッシュし、",
         build: |p, v| {
             let this = CardSource::Attached(Target::This);
-            let selection = exactly(p.n(0)?);
+            let selection = units(p.n(0)?);
             move_chosen(this, p.cards(0)?, selection, Destination::Discard, v)
         },
     },
@@ -2107,7 +2112,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             by_heads(p, v, |count, v| {
                 let target = Target::Active(OPPONENT);
-                let selection = Selection::Exactly(count);
+                let selection = Selection::Units(count);
                 Ok(Effect::discard_energy(target, selection, v.fresh()?))
             })
         },
@@ -2155,7 +2160,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "{who}についているエネルギーを{n}個選び、トラッシュする。",
         build: |p, v| match p.who(0)? {
             Who::Fixed(target @ (Target::This | Target::Active(_))) => {
-                effect(Effect::discard_energy(target, exactly(p.n(0)?), v.fresh()?))
+                effect(Effect::discard_energy(target, units(p.n(0)?), v.fresh()?))
             }
             Who::Fixed(_) | Who::ChooseOne(_) => {
                 Err(BuildError::Unsupported("1 匹に決まるポケモンだけ"))
@@ -2168,7 +2173,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| match p.who(0)? {
             Who::Fixed(target @ (Target::This | Target::Active(_))) => {
                 let from = CardSource::Attached(target);
-                let selection = exactly(p.n(0)?);
+                let selection = units(p.n(0)?);
                 let discard = Destination::Discard;
                 effect(move_chosen(from, p.cards(1)?, selection, discard, v)?)
             }
@@ -2182,7 +2187,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "このポケモンについている{energy}を{n}個選び、ベンチポケモンにつけ替える。",
         build: |p, v| {
             only_one(p.n(0)?)?;
-            effect(move_to_bench(p, exactly(1), v)?)
+            effect(move_to_bench(p, units(1), v)?)
         },
         follow: Follow::Nothing,
     },
@@ -2190,7 +2195,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "このポケモンについている{energy}を{n}個選び、ベンチポケモン{n}匹につけ替える。",
         build: |p, v| {
             only_one(p.n(1)?)?;
-            effect(move_to_bench(p, exactly(p.n(0)?), v)?)
+            effect(move_to_bench(p, units(p.n(0)?), v)?)
         },
         follow: Follow::Nothing,
     },
@@ -2219,7 +2224,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     chooser: YOU,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::Any,
-                    selection: exactly(p.n(0)?),
+                    selection: units(p.n(0)?),
                     store,
                 },
                 Effect::MoveCards {
@@ -2235,7 +2240,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。",
         build: |p, v| {
             let from = CardSource::Attached(Target::Active(OPPONENT));
-            let selection = exactly(p.n(0)?);
+            let selection = units(p.n(0)?);
             effect(move_chosen(
                 from,
                 CardFilter::Any,
@@ -2278,7 +2283,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     chooser: YOU,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::Any,
-                    selection: exactly(p.n(0)?),
+                    selection: units(p.n(0)?),
                     store,
                 },
                 Effect::MoveCards {
