@@ -17,7 +17,7 @@ use ptcg_engine::{
 use serde::Deserialize;
 
 use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
-use crate::name_part;
+use crate::name_part::NameParts;
 use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError};
 use effects::CardEffects;
@@ -50,6 +50,8 @@ struct Groups {
     evolves_from: Option<NameId>,
     /// ポケモンの持ち主。
     owner: Option<OwnerId>,
+    /// 名前につく言葉。
+    name_parts: NameParts,
 }
 
 /// ID から位置を引く表。定義は対戦の中で何度も引くので、大きな `CardData` をまたいで探さずに済ませる。
@@ -295,8 +297,8 @@ impl CardCatalog for CardDb {
     }
 
     fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
-        self.get(id)
-            .is_some_and(|card| name_part::name_contains(card.name(), part))
+        self.groups(id)
+            .is_some_and(|groups| groups.name_parts.contains(part))
     }
 
     fn label(&self, id: CardId) -> Option<CardLabel> {
@@ -448,6 +450,7 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
             def,
             evolves_from,
             owner,
+            name_parts: NameParts::of(card.name()),
         });
     }
     Ok(groups)

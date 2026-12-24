@@ -24,12 +24,26 @@ pub fn name_part_id(part: &str) -> Option<NamePartId> {
     u16::try_from(index).ok().map(NamePartId)
 }
 
-/// 名前が `name` のカードに、言葉 `part` がつくか。知らない ID なら `false`。
-#[must_use]
-pub fn name_contains(name: &str, part: NamePartId) -> bool {
-    NAME_PARTS
-        .get(usize::from(part.0))
-        .is_some_and(|part| name.contains(part))
+/// 1 つの名前につく言葉の集まり。対戦の中で何度も調べるので、読み込みのときに求めておく。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NameParts(u64);
+
+// `NameParts` は、言葉 1 つに 1 ビットを使う。
+const _: () = assert!(NAME_PARTS.len() <= u64::BITS as usize);
+
+impl NameParts {
+    /// 名前 `name` につく言葉。
+    pub(crate) fn of(name: &str) -> Self {
+        let bits = (0..).zip(NAME_PARTS).fold(0, |bits, (index, part)| {
+            bits | (u64::from(name.contains(part)) << index)
+        });
+        Self(bits)
+    }
+
+    /// 言葉 `part` がつくか。知らない ID なら `false`。
+    pub(crate) fn contains(self, part: NamePartId) -> bool {
+        self.0.checked_shr(part.0.into()).unwrap_or(0) & 1 != 0
+    }
 }
 
 #[cfg(test)]
@@ -38,13 +52,15 @@ mod tests {
 
     #[test]
     fn a_part_can_be_anywhere_in_the_name() {
-        let has = |name, part| name_contains(name, name_part_id(part).unwrap());
+        let has = |name, part| NameParts::of(name).contains(name_part_id(part).unwrap());
         assert!(has("パルデア ケンタロス", "ケンタロス"));
         assert!(has("ケンタロス", "ケンタロス"));
         // 公式 Q&A：「ロケット団参上！」も、名前に「ロケット団」とつくサポート
         assert!(has("ロケット団参上！", "ロケット団"));
         assert!(!has("ロケット団のマタドガス", "ドガース"));
-        assert!(!name_contains("ロトム", NamePartId(u16::MAX)));
+        for unknown in [8, 63, 64, u16::MAX] {
+            assert!(!NameParts::of("ロトム").contains(NamePartId(unknown)));
+        }
         assert_eq!(name_part_id("ピカチュウ"), None);
     }
 
