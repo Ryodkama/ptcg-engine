@@ -1,0 +1,320 @@
+"""数の配列を読みもどし、辞書の観測と比べられる形にする。
+
+どちらも、カードを ID と、場所（どちらのプレイヤーの、どの領域の、何番目か）で表す。
+"""
+
+import json
+
+import ptcg_py
+
+SCHEMA = ptcg_py.encoding_schema()
+VOCABULARIES = SCHEMA["vocabularies"]
+RAGGED = {"entities": "entity_offsets", "effects": "effect_offsets", "actions": "action_offsets"}
+
+
+def tables(encoded):
+    """配列の中身を、名前ごとの一覧にする。"""
+    names = ("globals", *RAGGED, *RAGGED.values())
+    return {name: getattr(encoded, name).tolist() for name in names}
+
+
+def rows(encoded, index=0):
+    """`index` 番目の観測の行。語彙の番号は名前に、0 番の「無し」は None にする。"""
+
+    def named(table, row):
+        columns = SCHEMA["tables"][table]
+        assert len(row) == len(columns)
+        result = {}
+        for column, value in zip(columns, row):
+            if column["meaning"] == "category":
+                value = VOCABULARIES[column["vocabulary"]][value] if value else None
+            elif column["meaning"] == "flag":
+                assert value in (0, 1)
+                value = bool(value)
+            result[column["name"]] = value
+        return result
+
+    found = {"globals": named("globals", encoded.globals.tolist()[index])}
+    for table, offsets in RAGGED.items():
+        start, end = getattr(encoded, offsets).tolist()[index:][:2]
+        values = getattr(encoded, table).tolist()[start:end]
+        found[table] = [named(table, row) for row in values]
+    return found
+
+
+def decode(cards, encoded, index=0):
+    """配列だけから、`expected` と同じ形を作る。"""
+    ids = cards.card_ids().tolist()
+    found = rows(encoded, index)
+    top, entities = found["globals"], found["entities"]
+
+    def path(row):
+        if row == -1:
+            return None
+        entity = entities[row]
+        holder = path(entity["holder"])
+        return (holder or entity["side"], entity["zone"], entity["slot"], ids[entity["card"]])
+
+    def inside(side, zone, holder=-1):
+        return [
+            ids[e["card"]]
+            for e in entities
+            if (e["side"], e["zone"], e["holder"]) == (side, zone, holder)
+        ]
+
+    def effects(side, pokemon):
+        return [
+            {
+                "name": e["effect"],
+                "amount": e["amount"],
+                "signature": e["signature"],
+                "period": (e["period"], e["turns_left"]),
+                "source": (e["source"], ids[e["source_card"]]),
+                "user": e["user"],
+            }
+            for e in found["effects"]
+            if (e["side"], e["pokemon"]) == (side, pokemon)
+        ]
+
+    def pokemon(row):
+        e = entities[row]
+        exclusive = [name for name in ("asleep", "paralyzed", "confused") if e[name]]
+        assert len(exclusive) <= 1
+        return {
+            "id": ids[e["card"]] or None,
+            "evolved_from": inside(e["side"], "evolved_from", row),
+            "energies": inside(e["side"], "energy", row),
+            "tools": inside(e["side"], "tool", row),
+            "hp": e["hp"],
+            "damage": e["damage"],
+            "entered": (e["entered_turn"], e["entered_this_turn"]),
+            "poisoned": (e["poisoned"], e["poison_counters"]),
+            "burned": (e["burned"], e["burn_counters"]),
+            "exclusive": (*exclusive, e["paralyzed_turn"]),
+            "energy_counts": {
+                name: e[f"energy_{name}"]
+                for name in (*VOCABULARIES["energy_type"][1:], "any")
+                if e[f"energy_{name}"]
+            },
+            "effects": effects(e["side"], row),
+        }
+
+    def player(side):
+        field = {"active": [], "bench": []}
+        for row, e in enumerate(entities):
+            if e["side"] == side and e["zone"] in field:
+                assert e["slot"] == len(field[e["zone"]])
+                field[e["zone"]].append(pokemon(row))
+        assert top[f"{side}_bench"] == len(field["bench"])
+        discard = inside(side, "discard")
+        assert top[f"{side}_discard"] == len(discard)
+        return {
+            **field,
+            "bench_capacity": top[f"{side}_bench_capacity"],
+            "discard": discard,
+            **{
+                zone: (top[f"{side}_{zone}"], inside(side, zone))
+                for zone in ("hand", "deck", "prizes")
+            },
+            "stadium": inside(side, "stadium"),
+            "playing": inside(side, "playing"),
+            "setup": (top[f"{side}_has_basic"], top[f"{side}_mulligans"]),
+            "effects": effects(side, -1),
+        }
+
+    used = ("energy_attached", "retreated", "supporter_played", "stadium_played")
+    decision = None
+    if top["decision"]:
+        numbers = ("decision_number", "picked", "min_picks", "max_picks")
+        decision = {
+            "kind": top["decision"],
+            "detail": (top["decision_prompt"], top["decision_reason"], top["decision_timing"]),
+            "numbers": tuple(top[name] for name in numbers),
+            "source": (path(top["decision_source"]), ids[top["decision_source_card"]]),
+            "actions": [
+                {
+                    "kind": a["action"],
+                    "cards": [path(a["source"]), path(a["target"])],
+                    "ids": [ids[a["source_card"]], ids[a["target_card"]]],
+                    "number": a["number"],
+                }
+                for a in found["actions"]
+            ],
+        }
+    else:
+        assert not found["actions"]
+    return {
+        "turn": (top["turn"], top["turn_side"], top["first_side"], top["in_checkup"]),
+        "used": [top[name] for name in used],
+        "stadium_effect": (top["stadium_effect_used"], ids[top["stadium_effect_card"]]),
+        "tiebreaks": top["tiebreaks"],
+        "own": player("own"),
+        "opponent": player("opponent"),
+        "decision": decision,
+    }
+
+
+def expected(cards, observation):
+    """辞書の観測から、`decode` が返すはずの形を作る。"""
+    me = observation["me"]
+    turn = observation["turn"]
+    number = turn["number"] if turn else 0
+    paths = {}
+
+    def side(player):
+        return None if player is None else "own" if player == me else "opponent"
+
+    def place(cards, where, zone, ordered=True):
+        for slot, card in enumerate(cards):
+            paths[card["idx"]] = (where, zone, slot if ordered else -1, card["id"])
+        return [card["id"] for card in cards]
+
+    def effect(view):
+        content = view["effect"]
+        if "recipients" in content:
+            inner, prefix = content["effect"], ""
+        elif "Listener" in content:
+            inner, prefix = content["Listener"]["when"], "on:"
+        else:
+            inner, prefix = content["Continuous"], ""
+        name, detail = split(inner)
+        amount = detail.get("amount", detail.get("value", 0))
+        if name == "ConditionCounters":
+            amount = next(iter(detail["change"].values()))
+        kind, period = split(view["period"])
+        source, card = split(view["source"])
+        return {
+            "name": prefix + name,
+            "amount": amount if isinstance(amount, int) else 0,
+            "signature": signature(content),
+            "period": (kind, period["value"] - number if period else 0),
+            "source": (source, card["value"]),
+            "user": side(view.get("user")),
+        }
+
+    def pokemon(view, where, zone, slot):
+        card = view["card"]
+        path = (where, zone, slot, card["id"] if card else 0)
+        if card:
+            paths[card["idx"]] = path
+        conditions = view["conditions"]
+        counters = {}
+        for name in ("poisoned", "burned"):
+            inflicted = conditions[name] or {"counters": None}
+            count = inflicted["counters"]
+            counters[name] = (conditions[name] is not None, -1 if count is None else count)
+        exclusive, detail = split(conditions["exclusive"]) if conditions["exclusive"] else (None, {})
+        counts = {}
+        for energy in view["energies"]:
+            kind = cards.card(energy["id"])["type"]
+            counts[kind] = counts.get(kind, 0) + 1
+        entered = view["entered_turn"]
+        return {
+            "id": card and card["id"],
+            "evolved_from": place(view["evolved_from"], path, "evolved_from"),
+            "energies": place(view["energies"], path, "energy"),
+            "tools": place(view["tools"], path, "tool"),
+            "hp": cards.card(card["id"])["hp"] if card else 0,
+            "damage": view["damage_counters"] * 10,
+            "entered": (entered or 0, entered is not None and entered == number),
+            **counters,
+            "exclusive": (*([exclusive.lower()] if exclusive else []), detail.get("since", 0)),
+            "energy_counts": counts,
+            "effects": [effect(e) for e in view["effects"]],
+        }
+
+    def player(view, where):
+        def hidden(zone):
+            known = view[zone]["known"]
+            ordered = (where, zone) == ("own", "hand")
+            if not ordered:
+                known = sorted(known, key=lambda card: card["id"])
+            return view[zone]["count"], place(known, where, zone, ordered)
+
+        active = [view["active"]] if view["active"] else []
+        setup = view["setup"]
+        return {
+            "active": [pokemon(p, where, "active", 0) for p in active],
+            "bench": [pokemon(p, where, "bench", i) for i, p in enumerate(view["bench"])],
+            "bench_capacity": view["bench_capacity"],
+            "discard": place(view["discard"], where, "discard"),
+            "hand": hidden("hand"),
+            "deck": hidden("deck"),
+            "prizes": hidden("prizes"),
+            "stadium": place([view["stadium"]] if view["stadium"] else [], where, "stadium"),
+            "playing": place(view["playing"], where, "playing"),
+            "setup": ({None: None, False: "no", True: "yes"}[setup["has_basic"]], setup["mulligans"]),
+            "effects": [effect(e) for e in view["effects"]],
+        }
+
+    first, second = observation["players"]
+    own, opponent = (first, second) if me == "P0" else (second, first)
+    own, opponent = player(own, "own"), player(opponent, "opponent")
+    used = turn["used"] if turn else {}
+    stadium = used.get("stadium_effect")
+    result = {
+        "turn": (0, None, None, False),
+        "used": [used.get(k, False) for k in ("attach_energy", "retreat", "supporter", "stadium")],
+        "stadium_effect": (stadium is not None, paths.get(stadium, (0,))[-1]),
+        "tiebreaks": observation["tiebreaks"],
+        "own": own,
+        "opponent": opponent,
+        "decision": None,
+    }
+    if turn:
+        rival = {"P0": "P1", "P1": "P0"}[turn["first"]]
+        current = turn["first"] if number % 2 else rival
+        result["turn"] = (number, side(current), side(turn["first"]), turn["checkup"])
+    if observation["decision"]:
+        active = next((p for p in paths.values() if p[:2] == ("own", "active")), None)
+        stadium = next((p for p in paths.values() if p[1] == "stadium"), None)
+        result["decision"] = decision(observation["decision"], paths, active, stadium)
+    return result
+
+
+def decision(view, paths, active, stadium):
+    kind, detail = split(view["kind"])
+    prompt, option = split(detail["prompt"]) if "prompt" in detail else (None, {})
+    count = {**detail, **option}
+    number = count.get("count", count.get("max", count.get("cost", 0)))
+    source = paths.get(detail.get("source"))
+    picks = view["picks"]
+
+    def action(choice):
+        name, fields = split(choice)
+        order = ("card", "energy", "tool", "pokemon", "target", "to")
+        cards = [paths[fields[key]] for key in order if key in fields]
+        value = next((fields[key] for key in ("attack", "ability", "value") if key in fields), -1)
+        if name == "Card":
+            cards, value = [paths[value]], -1
+        elif name in ("Retreat", "Attack"):
+            cards = [active]
+        elif name == "UseStadium":
+            cards = [stadium]
+        cards += [None] * (2 - len(cards))
+        ids = [card[-1] if card else 0 for card in cards]
+        return {"kind": name, "cards": cards, "ids": ids, "number": value}
+
+    return {
+        "kind": kind,
+        "detail": (prompt, detail.get("reason"), detail.get("timing")),
+        "numbers": (number, picks["picked"], picks["min"], picks["max"]),
+        "source": (source, source[-1] if source else 0),
+        "actions": [action(choice) for choice in view["choices"]],
+    }
+
+
+def split(value):
+    """名前だけか、名前と中身の値を、名前と中身の辞書に分ける。"""
+    if isinstance(value, str):
+        return value, {}
+    ((name, detail),) = value.items()
+    return name, detail if isinstance(detail, dict) else {"value": detail}
+
+
+def signature(effect):
+    """効果の中身の JSON の FNV-1a を、31 ビットに縮めたもの。"""
+    value = 0xCBF29CE484222325
+    for byte in json.dumps(effect, ensure_ascii=False, separators=(",", ":")).encode():
+        value = (value ^ byte) * 0x100000001B3 % 2**64
+    return (value ^ value >> 32) & 0x7FFFFFFF

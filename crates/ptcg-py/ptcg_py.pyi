@@ -4,7 +4,7 @@
     `Game.copy`、`Game.save`、`VecEnv.game`、`FinishedGame.final_game` は、相手の手札、山札の並び、これからのコインの
     結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。観測から仮の状態を
     作り直す determinize（#184）ができるまで、公平な探索には使えない。
-    方策に渡してよいのは、`observe` と `decision` の結果だけ。
+    方策に渡してよいのは、`observe`、`decision`、`encode`（`Batch.encoded`）の結果だけ。
 
 スレッド:
     `Game.step` と `VecEnv` の `step`、`reset` は GIL を離す。1 つの `Game` や `VecEnv` を、
@@ -20,6 +20,9 @@ from typing_extensions import Buffer
 
 # 型の確認だけに使う名前。実行時には無い。
 _Rules = Literal["official", "cabt_compatible"]
+
+ENCODING_VERSION: Final[int]
+"""`Encoded` と `CardDb.features` の、列の並びと意味の版。変わると、前の版で学んだ重みは使えない。"""
 
 OUTCOME_NONE: Final[int]
 """対戦は続いている。"""
@@ -90,6 +93,35 @@ class Decision(TypedDict):
     actions: list[Action]
     """選べる行動。並びは、同じ状態ならいつも同じ。"""
 
+@type_check_only
+class Column(TypedDict):
+    name: str
+    meaning: Literal["number", "flag", "category", "card", "entity", "key"]
+    """値の意味。
+
+    - `"number"`：大小に意味のある数。
+    - `"flag"`：0 か 1。
+    - `"category"`：`vocabulary` の番号。0 は「無し」。
+    - `"card"`：カードの番号（`CardDb.features` の行）。0 は「無し」か「見えない」。
+    - `"entity"`：同じ観測の `entities` の行。観測ごとに 0 から数える。-1 は「無し」か「見えない」。
+    - `"key"`：等しいかだけに意味がある番号。
+    """
+    vocabulary: str | None
+    description: str
+
+@type_check_only
+class EncodingSchema(TypedDict):
+    version: int
+    """`ENCODING_VERSION`。"""
+    dtype: Literal["int32"]
+    tables: dict[Literal["globals", "entities", "effects", "actions", "cards"], list[Column]]
+    """列の順の一覧。`"cards"` は `CardDb.features`。"""
+    vocabularies: dict[str, list[str]]
+    """番号の順の名前。0 番は `"none"`。"""
+
+def encoding_schema() -> EncodingSchema:
+    """配列の列の名前、意味、語彙。"""
+
 @final
 class CardDb:
     """読み込んだカードの定義。変化せず、スレッドの間で共有できる。"""
@@ -102,6 +134,22 @@ class CardDb:
     def from_json(json: str) -> CardDb: ...
     def card(self, card_id: int) -> dict[str, Any] | None:
         """カードの基本データ。"""
+
+    def card_number(self, card_id: int) -> int | None:
+        """配列に出るカードの番号。
+
+        カードを ID の昇順に並べた 1 からの番号なので、同じカードのファイルなら変わらない。
+        カードを足したファイルでは変わる。学んだ埋め込みは、`card_ids` と一緒に保存する。
+        """
+
+    def card_ids(self) -> memoryview:
+        """カードの番号ごとの、公式のカード ID。int64[len + 1]。0 番は 0。"""
+
+    def features(self) -> memoryview:
+        """カードの番号ごとの、変わらない性質（種類、HP、ワザなど）。int32[len + 1, 列]。0 番はすべて 0。
+
+        呼ぶたびに作るので、1 回だけ呼んで取っておく。効果文は `card` で読める。
+        """
 
     def is_supported(self, card_id: int) -> bool:
         """カードの効果がすべて書いてあるか。"""
@@ -204,6 +252,13 @@ class Game:
     def observe_json(self, player: int) -> str:
         """`observe` と同じ内容の JSON。"""
 
+    def encode(self, player: int | None = None) -> Encoded:
+        """`player` の観測と、`player` が答える判断の行動を、数の配列にする（1 つの観測）。
+
+        `player` を省くと、今答えるプレイヤーで、終わった対戦なら GameFinishedError。
+        ほかのプレイヤーか、終わった対戦では、行動は 0 行。
+        """
+
     def copy(self) -> Game:
         """対戦を丸ごと複製する。見えない情報を含む（モジュールの説明を参照）。"""
 
@@ -262,8 +317,54 @@ class FinishedGame:
         """最後の状態。`VecEnv` に `keep_final=True` を渡したときだけ持つ。
 
         打ち切った対戦（`OUTCOME_ABORTED`）では、次の状態の価値を
-        `final_game.observe(player)` から見積もれる。見えない情報を含む（モジュールの説明を参照）。
+        `final_game.observe(player)` か `final_game.encode(player)` から見積もれる。見えない情報を含む（モジュールの説明を参照）。
         `==` では比べない。
+        """
+
+@final
+class Encoded:
+    """1 つ以上の観測と、それぞれの選べる行動の配列。
+
+    列の意味は `encoding_schema` にある。自分と相手は、観測するプレイヤーから見る。
+    行の数が観測ごとに違う 3 つの配列は続けて並べ、`i` 番目の観測の行は、
+    `entities[entity_offsets[i]:entity_offsets[i + 1]]` のように取り出す。
+    """
+
+    @property
+    def globals(self) -> memoryview:
+        """番、枚数、判断の種類など。int32[n, 列]。"""
+
+    @property
+    def entities(self) -> memoryview:
+        """見えているカード。1 枚 1 行で、場のポケモンが先頭に並ぶ。int32[行, 列]。"""
+
+    @property
+    def entity_offsets(self) -> memoryview:
+        """int64[n + 1]。"""
+
+    @property
+    def effects(self) -> memoryview:
+        """ポケモンとプレイヤーが受けている効果。int32[行, 列]。"""
+
+    @property
+    def effect_offsets(self) -> memoryview:
+        """int64[n + 1]。"""
+
+    @property
+    def actions(self) -> memoryview:
+        """選べる行動。観測の中の行の番号を `step` に渡す。int32[行, 列]。"""
+
+    @property
+    def action_offsets(self) -> memoryview:
+        """int64[n + 1]。"""
+
+    def padded(
+        self, table: Literal["entities", "effects", "actions"], width: int | None = None
+    ) -> tuple[memoryview, memoryview]:
+        """行の数をそろえた int32[n, width, 列] と、行があるかの bool[n, width]。
+
+        足りない行は 0。`width` を省くと、最も多い観測に合わせる（少なくとも 1）。
+        収まらない観測があれば ValueError で、黙って切り捨てない。
         """
 
 @final
@@ -299,6 +400,9 @@ class Batch:
 
     @property
     def finished(self) -> list[FinishedGame]: ...
+    @property
+    def encoded(self) -> Encoded | None:
+        """答えるプレイヤーの観測と、選べる行動の配列。`VecEnv` に `encode=True` を渡したときだけ持つ。"""
 
 @final
 class VecEnv:
@@ -317,6 +421,7 @@ class VecEnv:
         *,
         num_threads: int | None = None,
         keep_final: bool = False,
+        encode: bool = False,
         max_decisions: int | None = 10_000,
         tiebreak: bool = False,
         rules: _Rules = "official",
@@ -324,7 +429,7 @@ class VecEnv:
         """対戦ごとに、`decks` からプレイヤーそれぞれのデッキを無作為に選ぶ。
 
         `num_threads` を省くと CPU の数。`keep_final` を真にすると、終わった対戦の最後の状態を
-        `FinishedGame.final_game` に残す。
+        `FinishedGame.final_game` に残す。`encode` を真にすると、`Batch.encoded` を作る。
         """
 
     def current(self) -> Batch:

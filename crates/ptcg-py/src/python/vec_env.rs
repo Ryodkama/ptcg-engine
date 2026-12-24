@@ -6,10 +6,11 @@ use pyo3::prelude::*;
 use super::arrays;
 use super::cards::Cards;
 use super::convert::{Int, card_ids, player_from, settings_from, to_python};
+use super::encoded::Encoded;
 use super::errors::game_error;
 use super::game::{Game, Outcome};
 use crate::game::End;
-use crate::vec_env::{self, FinalGames, Slot, VecEnvSettings};
+use crate::vec_env::{self, Encodings, FinalGames, Slot, VecEnvSettings};
 use crate::view::player_number;
 
 /// 続いている。
@@ -111,6 +112,8 @@ pub(super) struct Batch {
     rewards: Py<PyAny>,
     /// 終わった対戦の記録。対戦の順。
     finished: Vec<Py<FinishedGame>>,
+    /// 今の判断と、答えるプレイヤーの観測の配列。`encode` を付けたときだけ持つ。
+    encoded: Option<Py<Encoded>>,
 }
 
 impl Batch {
@@ -134,7 +137,13 @@ impl Batch {
                 *reward = game.end.rewards();
             }
         }
+        let encodings = slots.iter().filter_map(Slot::encoding);
+        let encoded = match encodings.clone().next() {
+            Some(_) => Some(Py::new(py, Encoded::new(py, encodings)?)?),
+            None => None,
+        };
         Ok(Self {
+            encoded,
             players: arrays::u8s(py, &players)?,
             num_actions: arrays::i32s(py, &num_actions)?,
             dones: arrays::bools(py, &dones)?,
@@ -156,7 +165,7 @@ pub(super) struct VecEnv(vec_env::VecEnv);
 impl VecEnv {
     /// `decks` から、対戦ごとにプレイヤーそれぞれのデッキを無作為に選ぶ。
     #[new]
-    #[pyo3(signature = (cards, decks, num_envs, seed, *, num_threads = None, keep_final = false, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
+    #[pyo3(signature = (cards, decks, num_envs, seed, *, num_threads = None, keep_final = false, encode = false, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
     // Python の引数をそのまま受ける。
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -167,6 +176,7 @@ impl VecEnv {
         seed: Int<u64>,
         num_threads: Option<Int<usize>>,
         keep_final: bool,
+        encode: bool,
         max_decisions: Option<Int<u32>>,
         tiebreak: bool,
         rules: &str,
@@ -179,6 +189,11 @@ impl VecEnv {
                 FinalGames::Keep
             } else {
                 FinalGames::Drop
+            },
+            encodings: if encode {
+                Encodings::On
+            } else {
+                Encodings::Off
             },
             game: settings_from(py, max_decisions, tiebreak, rules)?,
         };

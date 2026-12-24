@@ -23,5 +23,5 @@ pub use encode::{Encoding, SCHEMA_VERSION, Schema, Table, card_features, card_nu
 pub use error::{DeckFileError, GameError};
 pub use game::{Cards, End, Game, GameSettings};
 pub use seed::{Matchup, RandomChooser};
-pub use vec_env::{FinalGames, FinishedGame, Slot, VecEnv, VecEnvSettings};
+pub use vec_env::{Encodings, FinalGames, FinishedGame, Slot, VecEnv, VecEnvSettings};
 pub use view::{ActionField, ActionView, CardRef, DecisionView};
