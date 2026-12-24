@@ -107,6 +107,8 @@ class Column(TypedDict):
     - `"key"`：等しいかだけに意味がある番号。
     """
     vocabulary: str | None
+    padding: int
+    """`Encoded.padded` が、足りない行を埋める値。`"entity"` は -1、ほかは 0。"""
     description: str
 
 @type_check_only
@@ -363,7 +365,8 @@ class Encoded:
     ) -> tuple[memoryview, memoryview]:
         """行の数をそろえた int32[n, width, 列] と、行があるかの bool[n, width]。
 
-        足りない行は 0。`width` を省くと、最も多い観測に合わせる（少なくとも 1）。
+        足りない行は、`"entity"` の列を -1、ほかの列を 0 で埋める（`Column.padding`）。0 が本物の値と
+        重なる列もあるので、行があるかはマスクで見る。`width` を省くと、最も多い観測に合わせる（少なくとも 1）。
         収まらない観測があれば ValueError で、黙って切り捨てない。
         """
 

@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::vocabulary::{self, Vocabulary};
-use super::{Table, cards};
+use super::{NO_ROW, Table, cards};
 
 /// 並びと意味の版。列、列の順、値の意味、語彙のどれかを変えたら上げる。
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// 列の値の意味。
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +37,18 @@ impl Meaning {
             Meaning::Card => "card",
             Meaning::Entity => "entity",
             Meaning::Key => "key",
+        }
+    }
+
+    /// 行が無いことを表す値。
+    pub(super) fn padding(self) -> i32 {
+        match self {
+            Meaning::Entity => NO_ROW,
+            Meaning::Number
+            | Meaning::Flag
+            | Meaning::Category(_)
+            | Meaning::Card
+            | Meaning::Key => 0,
         }
     }
 
@@ -96,6 +108,8 @@ struct ColumnSchema {
     name: String,
     meaning: &'static str,
     vocabulary: Option<&'static str>,
+    /// `padded` で、足りない行を埋める値。
+    padding: i32,
     description: &'static str,
 }
 
@@ -125,6 +139,7 @@ impl From<&Column> for ColumnSchema {
             name: column.name.clone().into_owned(),
             meaning: column.meaning.name(),
             vocabulary: column.meaning.vocabulary().map(|v| v.name),
+            padding: column.meaning.padding(),
             description: column.text,
         }
     }
@@ -146,7 +161,7 @@ mod tests {
             column.description = "";
         }
         let layout = Fnv1a::of(&serde_json::to_vec(&schema).unwrap()).finish();
-        assert_eq!((SCHEMA_VERSION, layout), (1, 4_422_629_896_837_141_693));
+        assert_eq!((SCHEMA_VERSION, layout), (2, 5_722_362_906_519_206_513));
     }
 
     #[test]

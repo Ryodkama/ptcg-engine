@@ -65,21 +65,26 @@ pub(super) fn i32_rows<'a>(
     Ok(cast(&bytes, "i", &[len / width, width])?.unbind())
 }
 
-/// 幅 `columns` の行を続けた `parts` を、それぞれ `width` 行の配列に並べたものと、行があるかの配列。
-/// `parts` は `width` 行に収まる。
+/// `filler` と同じ幅の行を続けた `parts` を、それぞれ `width` 行の配列に並べたものと、行があるかの
+/// 配列。`parts` は `width` 行に収まり、足りない行は `filler` で埋める。
 pub(super) fn padded(
     py: Python<'_>,
     parts: &[&[i32]],
     width: usize,
-    columns: usize,
+    filler: &[i32],
 ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+    let columns = filler.len();
     let too_big = || PyValueError::new_err("width が大きすぎる");
     let rows = parts.len().checked_mul(width).ok_or_else(too_big)?;
-    let row_bytes = columns * size_of::<i32>();
+    let row_bytes = size_of_val(filler);
     let bytes = rows.checked_mul(row_bytes).ok_or_else(too_big)?;
     let values = PyByteArray::new_with(py, bytes, |bytes| {
         for (block, part) in bytes.chunks_exact_mut(width * row_bytes).zip(parts) {
-            write_i32s(block, part);
+            let (rows, rest) = block.split_at_mut(size_of_val(*part));
+            write_i32s(rows, part);
+            for row in rest.chunks_exact_mut(row_bytes) {
+                write_i32s(row, filler);
+            }
         }
         Ok(())
     })?;

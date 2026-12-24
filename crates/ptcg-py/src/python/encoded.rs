@@ -62,8 +62,8 @@ impl Encoded {
 impl Encoded {
     /// 観測ごとの行の数をそろえた配列 `int32[n, width, 列]` と、行があるかの `bool[n, width]`。
     ///
-    /// `table` は `"entities"`、`"effects"`、`"actions"`。足りない行は 0 で埋める。`width` を省くと、最も
-    /// 多い観測に合わせる。`width` に収まらない観測があれば ValueError。
+    /// `table` は `"entities"`、`"effects"`、`"actions"`。足りない行は、ほかの行を指す列を -1、
+    /// ほかの列を 0 で埋める。`width` を省くと、最も多い観測に合わせる。`width` に収まらない観測があれば ValueError。
     #[pyo3(signature = (table, width = None))]
     fn padded(
         &self,
@@ -71,7 +71,7 @@ impl Encoded {
         table: &str,
         width: Option<Int<usize>>,
     ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
-        let (rows, offsets, columns) = match table {
+        let (rows, offsets, table) = match table {
             "entities" => (&self.entities, &self.entity_offsets, Table::Entities),
             "effects" => (&self.effects, &self.effect_offsets, Table::Effects),
             "actions" => (&self.actions, &self.action_offsets, Table::Actions),
@@ -83,7 +83,7 @@ impl Encoded {
         };
         let values = PyBuffer::<i32>::get(rows.bind(py))?.to_vec(py)?;
         let offsets = PyBuffer::<i64>::get(offsets.bind(py))?.to_vec(py)?;
-        let columns = columns.width();
+        let columns = table.width();
         // 区切りは Python から書き換えられる。
         let parts: Vec<&[i32]> = offsets
             .windows(2)
@@ -102,7 +102,7 @@ impl Encoded {
                 "width {width} に収まらない（{longest} 行の観測がある）"
             )));
         }
-        arrays::padded(py, &parts, width, columns)
+        arrays::padded(py, &parts, width, &table.padding())
     }
 }
 

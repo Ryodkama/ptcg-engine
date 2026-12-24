@@ -357,9 +357,11 @@ class Batches(unittest.TestCase):
                     self.assertEqual(
                         mask.tolist(), [[j < count for j in range(width)] for count in counts]
                     )
+                    # 行を指す列は、0 番の行と取り違えないよう -1 で埋める。
+                    filler = [c["padding"] for c in SCHEMA["tables"][table]]
                     flat, padded = values.tolist(), padded.tolist()
                     for i, count in enumerate(counts):
-                        empty = [[0] * values.shape[1]] * (width - count)
+                        empty = [filler] * (width - count)
                         self.assertEqual(padded[i], flat[offsets[i] : offsets[i + 1]] + empty)
 
     def test_a_width_that_is_too_small_is_an_error(self):
@@ -422,6 +424,7 @@ class Schema(unittest.TestCase):
         for columns in SCHEMA["tables"].values():
             for column in columns:
                 self.assertTrue(column["description"])
+                self.assertEqual(column["padding"], -1 if column["meaning"] == "entity" else 0)
                 self.assertEqual(column["vocabulary"] is not None, column["meaning"] == "category")
 
 

@@ -68,6 +68,13 @@ impl Table {
         self.columns().len()
     }
 
+    /// 幅をそろえるときに、足りない行を埋める 1 行。
+    #[must_use]
+    pub fn padding(self) -> Vec<i32> {
+        let columns = self.columns().iter();
+        columns.map(|column| column.meaning.padding()).collect()
+    }
+
     fn columns(self) -> &'static [Column] {
         match self {
             Table::Globals => GlobalRow::COLUMNS,
