@@ -539,15 +539,15 @@ fn attaching_by_effects_counts_only_from_the_hand() {
     assert!(moved.ids(YOU, Zone::Hand).is_empty());
 }
 
-/// つけたポケモンの HP を回復する。ダメカンが無くてもつけられる。
+/// つけた 1 枚だけが働き、もうついているものは働かない。ダメカンが無くてもつけられる。
 #[effect_test(
     "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードを手札からポケモンにつけたとき、そのポケモンのHPを「30」回復する。"
 )]
 fn attaching_heals_the_holder() {
     let text = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードを手札からポケモンにつけたとき、そのポケモンのHPを「30」回復する。";
-    for (before, after) in [(5, 2), (0, 0)] {
+    for (before, after) in [(8, 5), (0, 0)] {
         let you = Side::new()
-            .active(pokemon(HOLDER).counters(before))
+            .active(pokemon(HOLDER).energies([SPECIAL]).counters(before))
             .hand([SPECIAL]);
         let mut game = Table::new(text).game(you, Side::new().active(FIGHTER));
         attach(SPECIAL, None, &mut game);
