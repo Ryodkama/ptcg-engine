@@ -341,14 +341,12 @@ fn evolving_from_the_deck() {
     assert_eq!(
         def(one, None),
         only_effects(shuffled([
+            evolutions(Target::This, Var(0)),
             Effect::CollectPokemon {
                 target: Target::This,
-                store: this,
+                store: Var(1),
             },
-            Effect::seq([
-                evolutions(Target::Chosen(this), Var(1)),
-                evolve(Var(1), this)
-            ]),
+            evolve(Var(0), Var(1)),
         ]))
     );
     let each_one = Effect::ForEachPokemon {

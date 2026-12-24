@@ -370,3 +370,116 @@ fn an_item_only_for_the_second_players_first_turn() {
         }
     }
 }
+
+/// 進化するカードが手札に無ければ使えず、あれば 1 枚を選ぶ。何も変わらない使い方はできない（上級ガイド
+/// p.40〜41）。出したばかりでも進化できる（公式 Q&A のボクレー「うらみしんか」）。
+#[effect_test(
+    "自分の番に1回使える。このポケモンから進化するカードを、自分の手札から1枚選び、このポケモンにのせて進化させる。その後、進化させたポケモンに、ダメカンを2個のせる。（最初の自分の番には使えない。）"
+)]
+fn an_ability_that_evolves_from_the_hand_needs_a_card() {
+    const EVOLVED: CardId = CardId(10);
+    let text = "自分の番に1回使える。このポケモンから進化するカードを、自分の手札から1枚選び、このポケモンにのせて進化させる。その後、進化させたポケモンに、ダメカンを2個のせる。（最初の自分の番には使えない。）";
+    let game = |turn, hand: &[CardId]| {
+        let mut holder = holder();
+        holder.abilities.push(ability(text));
+        let evolved = evolution(EVOLVED, "しんか", Stage::Stage1, "ためすポケモン");
+        let you = Side::new().active(FIGHTER).hand([HOLDER]);
+        let you = you.hand(hand.iter().copied());
+        let opponent = Side::new().active(FIGHTER);
+        let mut game = scenario(holder, CardData::Pokemon(evolved), turn, you, opponent).build();
+        let card = game.in_hand(YOU, HOLDER);
+        game.apply(Choice::PlayBasic { card });
+        let choice = Choice::UseAbility {
+            pokemon: card,
+            ability: AbilityIndex(0),
+        };
+        (game, choice)
+    };
+    for (turn, hand, usable) in [
+        (3, &[EVOLVED][..], true),
+        (3, &[STAGE1], false),
+        (3, &[], false),
+        (2, &[EVOLVED], false),
+    ] {
+        let (mut game, choice) = game(turn, hand);
+        assert_eq!(game.offers(choice), usable, "{turn} {hand:?}");
+    }
+    let (mut game, choice) = game(3, &[STAGE1, EVOLVED, EVOLVED]);
+    game.apply(choice);
+    assert!(!game.offers(Choice::Done));
+    // 同じカードは 1 つの選択肢にまとまる。
+    assert_eq!(offered(&mut game), [EVOLVED]);
+    choose(&mut game, EVOLVED);
+    assert_main(&mut game);
+    let evolved = game.bench(YOU, 0);
+    assert_eq!(game.id_of(evolved.card()), EVOLVED);
+    assert_eq!(evolved.damage_counters(), DamageCounters(2));
+}
+
+/// ワザの効果でベンチに入れ替わってからきぜつしても働く。新しいバトルポケモンにはつけ替えられず（公式 Q&A の
+/// ミガルーサ「みをきるおもい」）、このポケモン自身にも「つけ替える」ことはできない。
+#[effect_test(
+    "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、このポケモンについている水エネルギーを2枚まで選び、ベンチポケモン1匹につけ替える。"
+)]
+fn a_knocked_out_pokemon_moves_its_energies_to_another_benched_pokemon() {
+    const WATER: CardId = CardId(10);
+    let text = "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、このポケモンについている水エネルギーを2枚まで選び、ベンチポケモン1匹につけ替える。";
+    for (switches, bench, asks) in [
+        (false, 0, false),
+        (false, 1, true),
+        (true, 1, false),
+        (true, 2, true),
+    ] {
+        let mut holder = holder();
+        holder.abilities.push(ability(text));
+        let switch = "相手のバトルポケモンをベンチポケモンと入れ替える。［バトル場に出すポケモンは相手が選ぶ。］";
+        let mut fighter = basic(FIGHTER.0, "たたかうポケモン", 200);
+        let effect = if switches { switch } else { "" };
+        fighter.attacks.push(attack(Some((200, None)), effect));
+        let water = BasicEnergy {
+            id: WATER,
+            name: "基本水エネルギー".to_owned(),
+            expansion: "SV1S".to_owned(),
+            regulations: Vec::new(),
+            energy_type: EnergyType::Water,
+        };
+        let cards = vec![
+            CardData::Pokemon(holder),
+            CardData::Pokemon(fighter),
+            CardData::Pokemon(basic(BASIC.0, "たね", 60)),
+            CardData::BasicEnergy(water),
+            energy(FIRE.0),
+        ];
+        let hurt = pokemon(HOLDER).energies([WATER, FIRE, WATER]);
+        let opponent = (0..bench).fold(Side::new().active(hurt), |side, _| side.bench(BASIC));
+        let mut game = Scenario::new(db(cards))
+            .turn(3)
+            .you(Side::new().active(FIGHTER).prizes([FIRE; 6]))
+            .opponent(opponent.prizes([FIRE; 6]).deck([FIRE; 9]))
+            .build();
+        game.use_attack(0);
+        if switches {
+            choose(&mut game, BASIC);
+        }
+        if asks {
+            assert_eq!(offered(&mut game), [WATER, WATER], "{switches} {bench}");
+            choose(&mut game, WATER);
+            choose(&mut game, WATER);
+            // 選べるのが 1 匹だけでも、選ぶ。
+            assert_eq!(offered(&mut game), [BASIC], "{switches} {bench}");
+            choose(&mut game, BASIC);
+        }
+        if bench > 0 {
+            assert_eq!(
+                game.waiting(),
+                (YOU, DecisionKind::TakePrize { count: 1 }),
+                "{switches} {bench}"
+            );
+        } else {
+            game.step();
+        }
+        let left = if asks { 1 } else { 3 };
+        let discard = game.ids(OPPONENT, Zone::Discard);
+        assert_eq!(discard.len(), left + 1, "{switches} {bench}");
+    }
+}

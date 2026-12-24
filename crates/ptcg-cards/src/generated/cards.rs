@@ -20,29 +20,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::seq([
-                    Effect::CollectPokemon {
-                        target: Target::This,
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::EvolvesFrom(Target::This, EvolveTiming::AnyTime),
+                        selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
-                    Effect::seq([
-                        Effect::ChooseCards {
-                            chooser: PlayerSpec::You,
-                            from: CardSource::Zone {
-                                player: PlayerSpec::You,
-                                zone: CardZone::Deck,
-                            },
-                            filter: CardFilter::EvolvesFrom(
-                                Target::Chosen(Var(0)),
-                                EvolveTiming::AnyTime,
-                            ),
-                            selection: Selection::Exactly(n(1)),
-                            store: Var(1),
-                        },
-                        Effect::Evolve {
-                            card: Var(1),
-                            pokemon: Var(0),
-                        },
-                    ]),
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(1),
+                    },
+                    Effect::Evolve {
+                        card: Var(0),
+                        pokemon: Var(1),
+                    },
                 ]),
                 Effect::ShuffleDeck {
                     player: PlayerSpec::You,

@@ -942,11 +942,34 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    // ワザの効果でベンチに入れ替わってからきぜつすることがあるので、このポケモンを除く。
     Phrase {
         key: "このポケモンについている{energy}を{n}枚まで選び、ベンチポケモン{n}匹につけ替える。",
         build: |p, v| {
             only_one(p.n(1)?)?;
-            effect(super::move_to_bench(p, up_to(p.n(0)?), v)?)
+            let energy = v.fresh()?;
+            let bench = PokemonGroup::Bench(YOU);
+            let benched = Expr::PokemonCount(Target::Bench(YOU));
+            let another = Cond::Or(vec![
+                Cond::And(vec![
+                    Cond::IsActive(Target::This),
+                    Cond::has_pokemon(bench, PokemonFilter::Any),
+                ]),
+                Cond::Compare(benched, Cmp::Ge, Expr::Const(2)),
+            ]);
+            effect(Effect::when(
+                another,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: YOU,
+                        from: CardSource::Attached(Target::This),
+                        filter: p.cards(0)?,
+                        selection: up_to(p.n(0)?),
+                        store: energy,
+                    },
+                    attach_to_one_of(energy, bench, PokemonFilter::Other(energy), v)?,
+                ]),
+            ))
         },
         follow: Follow::Nothing,
     },

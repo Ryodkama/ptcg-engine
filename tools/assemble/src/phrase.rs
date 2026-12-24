@@ -1052,14 +1052,21 @@ fn choose_evolution(from: CardZone, base: Target, store: Var) -> Effect {
 }
 
 /// このポケモンから進化するカードを、自分の `from` から選び、このポケモンにのせて進化させる。
+///
+/// カードの条件は `Target::This` で書き、カードを先に選ぶ。先に変数に入れると、選べるカードが無いことを
+/// 使う前に確かめられない。
 pub(crate) fn evolve_this(from: CardZone, vars: &mut Vars) -> Result<Effect, BuildError> {
-    let this = vars.fresh()?;
+    let (card, this) = (vars.fresh()?, vars.fresh()?);
     Ok(Effect::seq([
+        choose_evolution(from, Target::This, card),
         Effect::CollectPokemon {
             target: Target::This,
             store: this,
         },
-        evolve_chosen(from, this, vars)?,
+        Effect::Evolve {
+            card,
+            pokemon: this,
+        },
     ]))
 }
 
