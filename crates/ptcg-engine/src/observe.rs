@@ -4,6 +4,8 @@
 //! 見えない領域は、枚数と、そのプレイヤーが知っているカードだけで表す
 //! （docs/design-decisions.md 7.2）。探索用の状態は、観測ではなく状態から作り直す（`determinize`）。
 
+use std::num::NonZeroU8;
+
 use serde::Serialize;
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
@@ -366,6 +368,7 @@ pub struct HiddenZone {
     count: u32,
     known: Vec<CardView>,
     positions: Vec<DeckPosition>,
+    groups: Vec<DeckGroup>,
 }
 
 impl HiddenZone {
@@ -376,6 +379,8 @@ impl HiddenZone {
     }
 
     /// 領域のカードのうち、観測するプレイヤーが知っているもの。
+    ///
+    /// 自分のサイドは、自分の山札をすべて見たときに分かる。どの位置にどれがあるかは分からない。
     ///
     /// 自分の手札は並びのまま全部が入る。ほかは [`CardIdx`] の順に並べる。
     /// 領域の中の並びは記録していない知識なので、並びから位置を推測させないため。
@@ -390,6 +395,34 @@ impl HiddenZone {
     #[must_use]
     pub fn positions(&self) -> &[DeckPosition] {
         &self.positions
+    }
+
+    /// [`HiddenZone::known`] のうち、山札のこの位置のどこかにあると分かっている、2 枚以上の組。切って山札の
+    /// 下にもどしたカードなど。いちばん上の位置の順に並べる。山札のほかでは空。
+    #[must_use]
+    pub fn groups(&self) -> &[DeckGroup] {
+        &self.groups
+    }
+}
+
+/// 位置の組だけを知っている、山札のカードの組。どれがどの位置にあるかは分からない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeckGroup {
+    from_top: Vec<u32>,
+    cards: Vec<CardView>,
+}
+
+impl DeckGroup {
+    /// 上から何枚目か。いちばん上が 0。小さい順で、[`DeckGroup::cards`] と同じ数。
+    #[must_use]
+    pub fn from_top(&self) -> &[u32] {
+        &self.from_top
+    }
+
+    /// そこにあるカード。[`CardIdx`] の順。
+    #[must_use]
+    pub fn cards(&self) -> &[CardView] {
+        &self.cards
     }
 }
 
@@ -483,6 +516,7 @@ impl GameState {
                 count: zone_count(zones.hand()),
                 known: self.card_views(zones.hand()),
                 positions: Vec::new(),
+                groups: Vec::new(),
             }
         } else {
             self.hidden_zone(zones.hand(), me)
@@ -493,10 +527,7 @@ impl GameState {
             bench_capacity: zones.bench_capacity(),
             discard: self.card_views(zones.discard()),
             hand,
-            deck: HiddenZone {
-                positions: self.deck_positions(zones.deck(), me),
-                ..self.hidden_zone(zones.deck(), me)
-            },
+            deck: self.deck_view(zones.deck(), me),
             prizes: self.hidden_zone(zones.prizes(), me),
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
@@ -573,18 +604,67 @@ impl GameState {
             count: zone_count(cards),
             known: self.card_views(&known),
             positions: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
-    /// 山札 `deck` のうち、`me` が位置を知っているカード。上から順。
-    fn deck_positions(&self, deck: &[CardIdx], me: PlayerId) -> Vec<DeckPosition> {
-        (0..)
+    /// 山札 `deck` の見え方。
+    fn deck_view(&self, deck: &[CardIdx], me: PlayerId) -> HiddenZone {
+        let zone = self.hidden_zone(deck, me);
+        // 位置は、知っているカードにだけある。
+        if zone.known.is_empty() {
+            return zone;
+        }
+        let (alone, groups): (Vec<_>, Vec<_>) = self
+            .position_groups(deck, me)
+            .into_iter()
+            .partition(|(_, cards)| cards.len() == 1);
+        // 組の最後の 1 枚は、位置が分かる。
+        let alone: Vec<CardIdx> = alone.into_iter().flat_map(|(_, cards)| cards).collect();
+        let positions = (0..)
             .zip(deck.iter().rev())
-            .filter(|&(_, &card)| self.card(card).is_some_and(|card| card.is_placed_by(me)))
+            .filter(|&(_, card)| {
+                self.card(*card).is_some_and(|card| card.is_placed_by(me)) || alone.contains(card)
+            })
             .filter_map(|(from_top, &card)| {
                 let card = self.card_view(card)?;
                 Some(DeckPosition { from_top, card })
             })
+            .collect();
+        let groups = groups
+            .into_iter()
+            .map(|(from_top, mut cards)| {
+                cards.sort_unstable();
+                DeckGroup {
+                    from_top,
+                    cards: self.card_views(&cards),
+                }
+            })
+            .collect();
+        HiddenZone {
+            positions,
+            groups,
+            ..zone
+        }
+    }
+
+    /// `me` が位置の組を知っているカードを、組ごとに上から順に集める。上から何枚目かと、カード。
+    fn position_groups(&self, deck: &[CardIdx], me: PlayerId) -> Vec<(Vec<u32>, Vec<CardIdx>)> {
+        let mut found: Vec<(NonZeroU8, Vec<u32>, Vec<CardIdx>)> = Vec::new();
+        for (from_top, &card) in (0..).zip(deck.iter().rev()) {
+            let Some(group) = self.card(card).and_then(|card| card.group_of(me)) else {
+                continue;
+            };
+            if let Some((_, slots, cards)) = found.iter_mut().find(|(other, ..)| *other == group) {
+                slots.push(from_top);
+                cards.push(card);
+            } else {
+                found.push((group, vec![from_top], vec![card]));
+            }
+        }
+        found
+            .into_iter()
+            .map(|(_, slots, cards)| (slots, cards))
             .collect()
     }
 
@@ -1125,19 +1205,19 @@ mod tests {
         for card in [bottom, top] {
             state.reveal_in_place(card, P0).unwrap();
         }
-        assert!(state.hide_at_deck_bottom(hidden, Watchers::NOBODY));
+        assert_eq!(state.hide_at_deck_bottom(&[hidden], Watchers::NOBODY), 1);
         assert_eq!(state.check_invariants(), Ok(()));
         assert_eq!(positions(&state, P0), [(0, top), (3, bottom)]);
         assert_eq!(state.observe(P0).player(P1).hand().known(), []);
-        assert!(!state.card(hidden).unwrap().is_known_by(P1));
+        // 1 枚だけなので、もどした持ち主には、いちばん下だと分かる。
+        assert_eq!(positions(&state, P1), [(4, hidden)]);
         // 持ち主が見て抜き取り、もどす。持ち主のほかには、どれがもどったか分からない。
         state.reveal_in_place(top, P1).unwrap();
-        assert!(state.hide_at_deck_bottom(top, Watchers::only(P1)));
+        assert_eq!(state.hide_at_deck_bottom(&[top], Watchers::only(P1)), 1);
         assert_eq!(state.check_invariants(), Ok(()));
-        for viewer in PlayerId::ALL {
-            assert_eq!(positions(&state, viewer), []);
-            assert!(state.card(top).unwrap().is_known_by(viewer));
-        }
+        assert_eq!(positions(&state, P1), [(3, hidden), (4, top)]);
+        assert_eq!(positions(&state, P0), []);
+        assert!(state.card(top).unwrap().is_known_by(P0));
     }
 
     #[test]

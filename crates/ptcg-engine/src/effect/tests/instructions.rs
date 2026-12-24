@@ -859,7 +859,7 @@ fn hand_to_bottom(player: PlayerSpec) -> Effect {
 }
 
 /// 「手札をすべてウラにして切り、山札の下にもどす。」もとの山札は上に残り、順は変わらない。
-/// もどした順は、もどしたプレイヤーにも分からない。
+/// もどした順は、もどしたプレイヤーにも分からない。下の 5 枚のどこかにあることは分かる。
 #[test]
 fn hidden_cards_go_to_the_bottom_of_the_deck() {
     let hand = [FIRE_ENERGY, WATER_ENERGY, MON, OTHER, EVOLVED];
@@ -878,8 +878,22 @@ fn hidden_cards_go_to_the_bottom_of_the_deck() {
     assert!(deck[5..].iter().all(|&card| game.id_of(card) == FILLER));
     for &card in &deck[..5] {
         let instance = state.card(card).unwrap();
-        assert!(!instance.is_known_by(YOU) && !instance.is_known_by(OPPONENT));
+        assert!(instance.is_known_by(YOU) && !instance.is_known_by(OPPONENT));
     }
+    let seen = |viewer| {
+        let seen = state.observe(viewer).player(YOU).deck().clone();
+        assert_eq!(seen.positions(), []);
+        seen.groups().to_vec()
+    };
+    let [group] = &seen(YOU)[..] else {
+        panic!("もどした 5 枚が 1 つの組になる");
+    };
+    assert_eq!(group.from_top(), [2, 3, 4, 5, 6]);
+    let mut cards = deck[..5].to_vec();
+    cards.sort_unstable();
+    let known: Vec<CardIdx> = group.cards().iter().map(|card| card.idx()).collect();
+    assert_eq!(known, cards);
+    assert_eq!(seen(OPPONENT), []);
 }
 
 /// 相手の手札から選んで山札の下に置いた人は、そのカードと位置、残りの手札を知っている。相手が
@@ -939,6 +953,75 @@ fn whoever_chose_a_card_keeps_knowing_where_it_went() {
     // 相手が自分で選んだら、どのカードかは分からない。
     let (_, hand, deck) = game(PlayerSpec::Opponent);
     assert_eq!((hand, deck), (Vec::new(), Vec::new()));
+}
+
+/// 相手が山札の上から何枚かを見て、1 枚を伏せて手札に加え、残りを動かしても、見た範囲より下の、位置を
+/// 知っていたカードは動いていないと分かる。範囲の中のどれが動いたかは分からない。
+#[test]
+fn a_hidden_pick_from_the_looked_cards_keeps_what_lies_below() {
+    for rest in [Destination::Discard, Destination::DeckBottom] {
+        let mut views = Vec::new();
+        for pick in 0..3 {
+            let effect = Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: Expr::Const(3),
+                    store: V0,
+                },
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Looked(V0),
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V1,
+                },
+                Effect::MoveCards {
+                    cards: V1,
+                    to: Destination::Hand,
+                },
+                Effect::CollectCards {
+                    from: CardSource::Looked(V0),
+                    filter: CardFilter::Any,
+                    store: V1,
+                },
+                Effect::MoveCards {
+                    cards: V1,
+                    to: rest,
+                },
+            ]);
+            let deck = [MON, OTHER, FIRE_ENERGY, WATER_ENERGY, FILLER, EVOLVED];
+            let mut game = scenario(Side::new().active(MON).deck(deck)).build();
+            let state = game.state_mut();
+            // 山札の並びは、最後がいちばん上。
+            let [below, first] = [3, 5].map(|from_top| state.zones(YOU).deck()[5 - from_top]);
+            let top = *state.zones(YOU).deck().last().unwrap();
+            // 相手は、上から 4 枚目と 6 枚目、いちばん上を知っている。
+            for card in [below, first, top] {
+                state.reveal_in_place(card, OPPONENT).unwrap();
+            }
+            game.resolve(effect);
+            let choice = game.decision().choices()[pick];
+            game.apply(choice);
+            assert_resolved(&mut game);
+            let state = game.state();
+            assert_eq!(state.check_invariants(), Ok(()));
+            let seen = state.observe(OPPONENT);
+            let positions: Vec<(u32, CardIdx)> = seen
+                .player(YOU)
+                .deck()
+                .positions()
+                .iter()
+                .map(|at| (at.from_top(), at.card().idx()))
+                .collect();
+            assert_eq!(positions, [(0, below), (2, first)]);
+            assert_eq!(seen.player(YOU).hand().known(), []);
+            views.push((seen, positions));
+        }
+        // 山札の下にもどすなら、どれを取っても同じに見える。
+        if rest == Destination::DeckBottom {
+            assert!(views.iter().all(|view| *view == views[0]));
+        }
+    }
 }
 
 /// 山札から選び、切ってから上に置いたカードは、選んだ人だけが位置を知っている。

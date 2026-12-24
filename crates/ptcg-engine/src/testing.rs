@@ -19,5 +19,5 @@ mod scenario;
 mod search;
 
 pub use cards::{TestCatalog, TestPokemon};
-pub use hidden::{Checked, check_information_set};
+pub use hidden::{Checked, check_information_set, check_lockstep};
 pub use scenario::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};

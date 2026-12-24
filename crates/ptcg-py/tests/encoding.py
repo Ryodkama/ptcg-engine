@@ -71,7 +71,7 @@ def decode(cards, encoded, index=0):
         if (side, zone) == ("own", "hand"):
             return inside(side, zone)
         here = [e for e in entities if (e["side"], e["zone"]) == (side, zone)]
-        return [(e["slot"], ids[e["card"]]) for e in here]
+        return [((e["slot"], e["slot_min"], e["slot_max"]), ids[e["card"]]) for e in here]
 
     def effects(side, pokemon):
         return [
@@ -252,9 +252,13 @@ def expected(cards, observation):
                 return count, place(known, where, zone)
             slots = {card["idx"]: -1 for card in known}
             slots |= {p["card"]["idx"]: p["from_top"] for p in view[zone]["positions"]}
-            known = sorted(known, key=lambda card: (card["id"], slots[card["idx"]]))
+            ranges = {idx: (slot, slot, slot) for idx, slot in slots.items()}
+            for group in view[zone]["groups"]:
+                places = (-1, min(group["from_top"]), max(group["from_top"]))
+                ranges |= {card["idx"]: places for card in group["cards"]}
+            known = sorted(known, key=lambda card: (card["id"], ranges[card["idx"]]))
             return count, [
-                (slots[card["idx"]], card_id)
+                (ranges[card["idx"]], card_id)
                 for card, card_id in zip(known, place(known, where, zone, slots))
             ]
 

@@ -62,8 +62,8 @@ pub use ids::{
     PokemonId,
 };
 pub use observe::{
-    CardView, DeckPosition, EffectSource, HiddenZone, KnockOutView, Observation, PlayerEffectView,
-    PlayerView, PokemonEffect, PokemonEffectView, PokemonView,
+    CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, KnockOutView, Observation,
+    PlayerEffectView, PlayerView, PokemonEffect, PokemonEffectView, PokemonView,
 };
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

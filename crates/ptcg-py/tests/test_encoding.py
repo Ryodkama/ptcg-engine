@@ -298,12 +298,19 @@ class SameAsTheDictionary(unittest.TestCase):
             for card in (stadium, tool, playing):
                 state["cards"][card]["known"] = [True, True]
             # 相手の手札と、自分のサイドの一部を知っている。
-            for card in (*rival["hand"][-2:], *own["prizes"][1:3]):
+            for card in rival["hand"][-2:]:
                 state["cards"][card]["known"][me] = True
+            # この場面までに山札を見ていると、サイドはすべて分かっている。
+            for slot, card in enumerate(own["prizes"]):
+                state["cards"][card]["known"][me] = slot in (1, 2)
             # 自分の山札の、いちばん上と上から 3 枚目の位置を知っている。
             for card in (own["deck"][-1], own["deck"][-3]):
                 state["cards"][card]["known"][me] = True
                 state["cards"][card]["placed"] = [player == me for player in (0, 1)]
+            # 自分の山札の下の 3 枚は、下の 3 枚だとだけ知っている。
+            for card in own["deck"][:3]:
+                state["cards"][card]["known"][me] = True
+                state["cards"][card]["group"] = [int(player == me) for player in (0, 1)]
             rival["bench_capacity"] = 8
             state["turn"]["checkup"] = True
             state["turn"]["used"] |= {"retreat": True, "supporter": True, "stadium_effect": stadium}
@@ -319,9 +326,42 @@ class SameAsTheDictionary(unittest.TestCase):
         self.assertEqual(known.count(("own", -1)), 2)
         deck = {e["slot"] for e in entities if (e["side"], e["zone"]) == ("own", "deck")}
         self.assertLessEqual({0, 2}, deck)
+        count = top["own_deck"]
+        grouped = [
+            (e["slot_min"], e["slot_max"])
+            for e in entities
+            if (e["side"], e["zone"], e["slot"]) == ("own", "deck", -1) and e["slot_min"] >= 0
+        ]
+        self.assertEqual(grouped, [(count - 3, count - 1)] * 3)
         active = entities[0]
         self.assertEqual((active["damage"], active["poison_counters"]), (30, 2))
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
+
+
+    def test_known_prizes_do_not_tell_their_order(self):
+        """自分のサイドの中身を知っていても、どの位置に何があるかは、配列に出ない。"""
+        found = 0
+        for game in states(range(8)):
+            if game.done:
+                continue
+            me = game.player
+            known = game.observe(me)["players"][me]["prizes"]["known"]
+            if not known:
+                continue
+            found += 1
+            prizes = [
+                e
+                for e in rows(game.encode())["entities"]
+                if (e["side"], e["zone"]) == ("own", "prizes")
+            ]
+            self.assertEqual(len(prizes), len(known))
+            self.assertEqual({(e["slot"], e["slot_min"], e["slot_max"]) for e in prizes}, {(-1, -1, -1)})
+
+            def reverse(state, me=me):
+                state["players"][me]["prizes"].reverse()
+
+            self.assertEqual(tables(edited(game, reverse).encode(me)), tables(game.encode()))
+        self.assertGreater(found, 0)
 
 
 class Cards(unittest.TestCase):

@@ -103,7 +103,7 @@ pub struct Encoding {
     /// `CardIdx` ごとの `entities` の行と、カードの番号。書いている間だけ使う。
     places: Vec<Place>,
     /// 並べ替えるための置き場。カードの番号、領域の中の順、カード。
-    sorted: Vec<(i32, i32, CardView)>,
+    sorted: Vec<(i32, Slot, CardView)>,
 }
 
 /// 見えているカードの、行とカードの番号。
@@ -111,6 +111,26 @@ pub struct Encoding {
 struct Place {
     row: i32,
     card: i32,
+}
+
+/// 領域の中の順。分からなければ `at` は [`UNKNOWN_SLOT`] で、`min` と `max` がありうる範囲。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Slot {
+    at: i32,
+    min: i32,
+    max: i32,
+}
+
+impl Slot {
+    const UNKNOWN: Self = Self::known(UNKNOWN_SLOT);
+
+    const fn known(at: i32) -> Self {
+        Self {
+            at,
+            min: at,
+            max: at,
+        }
+    }
 }
 
 /// 見えないカード。
@@ -218,6 +238,8 @@ impl Encoding {
             side,
             zone: v::zone_code(zone),
             slot,
+            slot_min: slot,
+            slot_max: slot,
             holder: NO_ROW,
             hp: pokemon.card().map_or(0, |card| printed_hp(db, card)),
             damage: number(pokemon.damage_counters().damage()),
@@ -250,6 +272,7 @@ impl Encoding {
             (Zone::Tool, pokemon.tools()),
         ] {
             for (slot, &card) in (0..).zip(cards) {
+                let slot = Slot::known(slot);
                 self.add_entity(db, Some(card), plain_row(side, zone, slot, holder));
             }
         }
@@ -301,21 +324,23 @@ impl Encoding {
 
     fn add_ordered(&mut self, db: &CardDb, side: i32, zone: Zone, cards: &[CardView]) {
         for (slot, &card) in (0..).zip(cards) {
+            let slot = Slot::known(slot);
             self.add_entity(db, Some(card), plain_row(side, zone, slot, NO_ROW));
         }
     }
 
     /// 領域の中の順を、すべては知らないカード。観測の並びは `CardIdx` の順、つまりデッキの順なので、
     /// カードの番号の順に並べ直す。位置を知っている山札のカードは、上から何枚目かを `slot` に入れる。
+    /// 位置の組だけを知っているカードは、組の位置の範囲を入れる。
     fn add_unordered(&mut self, db: &CardDb, side: i32, zone: Zone, cards: &HiddenZone) {
         let mut sorted = std::mem::take(&mut self.sorted);
         sorted.clear();
-        sorted.extend(cards.known().iter().map(|&card| {
-            let mut positions = cards.positions().iter();
-            let position = positions.find(|position| position.card() == card);
-            let slot = position.map_or(UNKNOWN_SLOT, |position| number(position.from_top()));
-            (card_number(db, card.id()), slot, card)
-        }));
+        sorted.extend(
+            cards
+                .known()
+                .iter()
+                .map(|&card| (card_number(db, card.id()), slot_in(cards, card), card)),
+        );
         sorted.sort_by_key(|&(number, slot, _)| (number, slot));
         for &(_, slot, card) in &sorted {
             self.add_entity(db, Some(card), plain_row(side, zone, slot, NO_ROW));
@@ -516,11 +541,30 @@ impl<'a> Side<'a> {
     }
 }
 
-fn plain_row(side: i32, zone: Zone, slot: i32, holder: i32) -> EntityRow {
+/// `cards` の中の `card` の順について、分かっていること。
+fn slot_in(cards: &HiddenZone, card: CardView) -> Slot {
+    let mut positions = cards.positions().iter();
+    if let Some(position) = positions.find(|position| position.card() == card) {
+        return Slot::known(number(position.from_top()));
+    }
+    let mut groups = cards.groups().iter();
+    let range = groups
+        .find(|group| group.cards().contains(&card))
+        .and_then(|group| group.from_top().first().zip(group.from_top().last()));
+    range.map_or(Slot::UNKNOWN, |(&min, &max)| Slot {
+        min: number(min),
+        max: number(max),
+        ..Slot::UNKNOWN
+    })
+}
+
+fn plain_row(side: i32, zone: Zone, slot: Slot, holder: i32) -> EntityRow {
     EntityRow {
         side,
         zone: v::zone_code(zone),
-        slot,
+        slot: slot.at,
+        slot_min: slot.min,
+        slot_max: slot.max,
         holder,
         ..EntityRow::default()
     }

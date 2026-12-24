@@ -9,7 +9,7 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 use super::random_battle::{catalog, deck};
 use super::{
     Checked, Game, PokemonSpec, Scenario, Side, TestCatalog, TestPokemon, YOU,
-    check_information_set, pokemon,
+    check_information_set, check_lockstep, pokemon,
 };
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, ContinuousEffect, EnergyType};
@@ -278,6 +278,38 @@ fn a_chance_is_answered_only_while_waiting_for_it() {
     // 待っている間に中で投げるモードにもどすと、中の乱数で続ける。
     let mut inside = before.with_config(GameConfig::default());
     assert!(matches!(inside.step(), StepResult::Decision(_)));
+}
+
+/// 見えないものだけが違う 2 つの状態は、見える出来事が同じである間、見えるものも同じであり続ける。
+#[test]
+fn hidden_differences_never_show_before_an_event_tells_them() {
+    let catalog = catalog();
+    let mut sampler = GameRng::from_seed([8; 32]);
+    let mut compared = 0;
+    for index in 0..8 {
+        let mut rng = ChaCha8Rng::seed_from_u64(2000 + index);
+        let rules = [RuleSet::Official, RuleSet::CabtCompatible][below(&mut rng, 2)];
+        let mut state = start(&catalog, &mut rng, external(rules));
+        loop {
+            let result = state.step();
+            if below(&mut rng, 6) == 0 {
+                for viewer in PlayerId::ALL {
+                    compared += check_lockstep(&state, viewer, &mut sampler, 12);
+                }
+            }
+            match result {
+                StepResult::Decision(decision) => {
+                    let choice = decision.choices()[below(&mut rng, decision.choices().len())];
+                    state.apply(choice).unwrap();
+                }
+                StepResult::Chance(_) => {
+                    state.apply_chance(COINS[below(&mut rng, 2)].0).unwrap();
+                }
+                StepResult::Finished(_) => break,
+            }
+        }
+    }
+    assert!(compared > 1000, "{compared}");
 }
 
 /// `player` のデッキ。
