@@ -2,7 +2,7 @@
 //! 数える式のテスト。
 
 use super::*;
-use crate::catalog::{CardLabel, ContinuousEffect, PokemonTag, Provides};
+use crate::catalog::{CardLabel, CardTag, ContinuousEffect, Provides};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::ids::{NamePartId, OwnerId};
@@ -18,7 +18,7 @@ const EX: CardId = CardId(24);
 const OPP: PlayerSpec = PlayerSpec::Opponent;
 
 fn ex() -> TestPokemon {
-    TestPokemon::basic(EnergyType::Water, 200).tags([PokemonTag::Ex, PokemonTag::RuleBox])
+    TestPokemon::basic(EnergyType::Water, 200).tags([CardTag::Ex, CardTag::RuleBox])
 }
 
 /// 自分の盤面 `you` と相手の盤面 `opponent` で、`effect` を解決し始めた対戦。
@@ -380,11 +380,7 @@ fn tag_and_stage_filters_look_at_the_top_card() {
                 is(filter),
             )
         };
-        assert_eq!(
-            check(PokemonFilter::WithTag(PokemonTag::Ex)),
-            ex,
-            "{active:?}"
-        );
+        assert_eq!(check(PokemonFilter::WithTag(CardTag::Ex)), ex, "{active:?}");
         for wanted in [Stage::Basic, Stage::Stage1, Stage::Stage2] {
             assert_eq!(
                 check(PokemonFilter::OfStage(wanted)),
@@ -404,7 +400,7 @@ fn owner_and_label_filters_work_in_every_zone() {
     const ROCKET: OwnerId = OwnerId(0);
     let count = |count: Expr| {
         let mon = || TestPokemon::basic(EnergyType::Water, 200);
-        let ancient = mon().tags([PokemonTag::Ancient]).owned_by(OwnerId(1));
+        let ancient = mon().tags([CardTag::Ancient]).owned_by(OwnerId(1));
         let cards = catalog()
             .add_pokemon(ROCKET_MON, mon().owned_by(ROCKET))
             .add_pokemon(ANCIENT_MON, ancient)
@@ -442,11 +438,11 @@ fn owner_and_label_filters_work_in_every_zone() {
         assert_eq!(count(cards), expected, "{label:?}");
     }
     for (tag, expected) in [
-        (PokemonTag::OwnedBy(ROCKET), 1),
-        (PokemonTag::OwnedBy(OwnerId(1)), 1),
-        (PokemonTag::OwnedBy(OwnerId(2)), 0),
-        (PokemonTag::Ancient, 1),
-        (PokemonTag::Future, 0),
+        (CardTag::OwnedBy(ROCKET), 1),
+        (CardTag::OwnedBy(OwnerId(1)), 1),
+        (CardTag::OwnedBy(OwnerId(2)), 0),
+        (CardTag::Ancient, 1),
+        (CardTag::Future, 0),
     ] {
         for zone in [CardZone::Deck, CardZone::Hand, CardZone::Discard] {
             let cards = Expr::CardsMatching {
@@ -507,7 +503,7 @@ fn cards_and_pokemon_can_be_counted_by_a_part_of_the_name() {
 fn matching_pokemon_are_collected_without_a_choice() {
     let collect = |store| Effect::CollectPokemonMatching {
         from: PokemonGroup::Field(OPP),
-        filter: PokemonFilter::WithTag(PokemonTag::Ex),
+        filter: PokemonFilter::WithTag(CardTag::Ex),
         store,
     };
     let effect = Effect::seq([
@@ -598,8 +594,8 @@ fn another_pokemon_can_be_chosen_by_tag() {
         store,
     };
     let effect = Effect::seq([
-        choose(PokemonFilter::WithTag(PokemonTag::Ex), V0),
-        choose(PokemonFilter::OtherWithTag(V0, PokemonTag::Ex), V1),
+        choose(PokemonFilter::WithTag(CardTag::Ex), V0),
+        choose(PokemonFilter::OtherWithTag(V0, CardTag::Ex), V1),
         Effect::PlaceDamageCounters {
             target: Target::Chosen(V1),
             count: Expr::Const(1),

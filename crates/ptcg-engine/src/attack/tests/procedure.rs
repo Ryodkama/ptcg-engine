@@ -1174,17 +1174,14 @@ fn a_pokemon_chosen_after_another_does_not_forbid_the_attack_in_compat_mode() {
                 count: Expr::Const(1),
             },
             choose(
-                PokemonFilter::OtherWithTag(Var(0), crate::catalog::PokemonTag::Ex),
+                PokemonFilter::OtherWithTag(Var(0), crate::catalog::CardTag::Ex),
                 Var(1),
             ),
         ])
     };
     for (first, offered) in [
         (PokemonFilter::Any, vec![0]),
-        (
-            PokemonFilter::WithTag(crate::catalog::PokemonTag::Ex),
-            vec![],
-        ),
+        (PokemonFilter::WithTag(crate::catalog::CardTag::Ex), vec![]),
     ] {
         let user = fire().attack_without_damage(&[]).effect(effect(first));
         let cards = TestCatalog::new().add_pokemon(CardId(1), user).build();

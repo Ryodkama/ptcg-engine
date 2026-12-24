@@ -3,13 +3,13 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    Ability, AbilityLimit, AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond,
+    Ability, AbilityLimit, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DeckEnd,
     Declared, DeclaredWhen, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr,
     FieldFilter, Flips, Hp, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTag, Position, Recipients, Selection,
-    SpecialCondition, Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
+    PokemonAction, PokemonFilter, PokemonGroup, Position, Recipients, Selection, SpecialCondition,
+    Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
+    UseCost, UseEffect, Var, Whose,
 };
 
 use super::{mul, n, name_part, owned_by, sub};
@@ -189,7 +189,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Recipients::Field(
                     FieldFilter::new(Whose::Both, Position::Any)
                         .of_stage(Stage::Basic)
-                        .tagged(TagFilter::With(PokemonTag::V)),
+                        .tagged(TagFilter::With(CardTag::V)),
                 ),
                 ContinuousEffect::NegateAbilities,
             )]))
@@ -303,7 +303,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::Field(
                     FieldFilter::new(Whose::Own, Position::Any)
-                        .tagged(TagFilter::With(PokemonTag::Future))
+                        .tagged(TagFilter::With(CardTag::Future))
                         .except_named(p.card(0)?),
                 ),
                 ContinuousEffect::DamageToOpponentsActive(20),
@@ -386,7 +386,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::Field(
                     FieldFilter::new(Whose::Own, Position::Bench)
-                        .tagged(TagFilter::Without(PokemonTag::RuleBox)),
+                        .tagged(TagFilter::Without(CardTag::RuleBox)),
                 ),
                 ContinuousEffect::NoAttackDamage(DamageCondition::OpponentsPokemon),
             )]))
@@ -578,8 +578,8 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(
                     Recipients::Field(FieldFilter::new(Whose::Both, Position::Any).tagged(
                         TagFilter::WithExcept {
-                            with: PokemonTag::RuleBox,
-                            except: PokemonTag::Future,
+                            with: CardTag::RuleBox,
+                            except: CardTag::Future,
                         },
                     )),
                     ContinuousEffect::NegateAbilities,
@@ -1734,9 +1734,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(passives(vec![Passive::new(
                 Recipients::This,
-                ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
-                    PokemonTag::Ex,
-                )),
+                ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(CardTag::Ex)),
             )]))
         },
     },
@@ -1747,7 +1745,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
-                    PokemonTag::ExOrV,
+                    CardTag::ExOrV,
                 )),
             )]))
         },
@@ -1759,7 +1757,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
-                    PokemonTag::MegaEx,
+                    CardTag::MegaEx,
                 )),
             )]))
         },
@@ -2005,7 +2003,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 )
                 .only_while(PassiveCondition::FewerThan {
                     filter: FieldFilter::new(Whose::Opponent, Position::Any)
-                        .tagged(TagFilter::With(PokemonTag::ExOrV)),
+                        .tagged(TagFilter::With(CardTag::ExOrV)),
                     count: 1,
                 }),
             ]))
@@ -4270,7 +4268,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 )
                 .when(Cond::has_pokemon(
                     PokemonGroup::Field(PlayerSpec::You),
-                    PokemonFilter::WithTag(PokemonTag::Terastal),
+                    PokemonFilter::WithTag(CardTag::Terastal),
                 )),
             ))
         },

@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ptcg_engine::{
-    CardId, Damage, DamageMark, EnergyType, Hp, PokemonTags, PrizeCount, RetreatCost, Stage,
+    CardId, CardTags, Damage, DamageMark, EnergyType, Hp, PrizeCount, RetreatCost, Stage,
     TrainerKind,
 };
 
@@ -113,7 +113,7 @@ pub(crate) fn basic(id: u32, name: &str, hp: u16) -> Pokemon {
         attacks: Vec::new(),
         evolves_from: None,
         prizes: PrizeCount(1),
-        tags: PokemonTags::default(),
+        tags: CardTags::default(),
     }
 }
 

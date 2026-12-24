@@ -627,7 +627,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use ptcg_engine::{EnergyType, PokemonTag, RetreatCost};
+    use ptcg_engine::{CardTag, EnergyType, RetreatCost};
 
     use ptcg_engine::{Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
 
@@ -790,9 +790,9 @@ mod tests {
         let has = |id, tag| {
             CardCatalog::pokemon(&db, CardId(id)).is_some_and(|stats| stats.tags.contains(tag))
         };
-        let rocket = PokemonTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
-        assert!(has(10, rocket) && has(10, PokemonTag::Ancient));
-        assert!(!has(20, rocket) && !has(20, PokemonTag::Ancient));
+        let rocket = CardTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
+        assert!(has(10, rocket) && has(10, CardTag::Ancient));
+        assert!(!has(20, rocket) && !has(20, CardTag::Ancient));
     }
 
     #[test]

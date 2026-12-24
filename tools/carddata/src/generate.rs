@@ -14,8 +14,8 @@ use crate::input::{
     TextAttack, Texts, TypeValue, record,
 };
 use ptcg_cards::{
-    BasicEnergy, CardData, CardLabel, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
-    PokemonAttack, PokemonTag, PokemonTags, PrizeCount, Regulation, Resistance, RetreatCost, Stage,
+    BasicEnergy, CardData, CardLabel, CardTag, CardTags, Damage, DamageMark, EnergyType, Hp,
+    Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation, Resistance, RetreatCost, Stage,
     Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
 };
 
@@ -1136,11 +1136,7 @@ const V_NAME_ENDS: [&str; 4] = ["V", "VMAX", "VSTAR", "V-UNION"];
 ///
 /// 特別なルールが欠けた ex は、[`prize_count`] と同じく名前でポケモンex にする。
 /// テラスタル以外の注記は、効果を読み落とさないようにエラーにする。
-fn pokemon_tags(
-    name: &str,
-    rules: &[String],
-    notes: &[String],
-) -> Result<PokemonTags, CardErrorKind> {
+fn pokemon_tags(name: &str, rules: &[String], notes: &[String]) -> Result<CardTags, CardErrorKind> {
     if let Some(note) = notes.iter().find(|note| *note != TERASTAL_NOTE) {
         return Err(CardErrorKind::UnknownNote(note.clone()));
     }
@@ -1165,14 +1161,14 @@ fn pokemon_tags(
     }
     let rule_box = ex || !rules.is_empty();
     let tags = [
-        (ex, PokemonTag::Ex),
-        (mega, PokemonTag::MegaEx),
-        (terastal, PokemonTag::Terastal),
-        (rule_box, PokemonTag::RuleBox),
-        (v, PokemonTag::V),
+        (ex, CardTag::Ex),
+        (mega, CardTag::MegaEx),
+        (terastal, CardTag::Terastal),
+        (rule_box, CardTag::RuleBox),
+        (v, CardTag::V),
     ];
     // ex と V はルールを持ち、メガシンカex なら ex なので、組は必ず正しい
-    PokemonTags::new(tags.into_iter().filter(|(has, _)| *has).map(|(_, tag)| tag))
+    CardTags::new(tags.into_iter().filter(|(has, _)| *has).map(|(_, tag)| tag))
         .map_err(|e| CardErrorKind::InvalidText(e.to_string()))
 }
 
@@ -1348,7 +1344,7 @@ mod tests {
                 }],
                 evolves_from: None,
                 prizes: PrizeCount(1),
-                tags: PokemonTags::default(),
+                tags: CardTags::default(),
             }
         );
     }
@@ -2050,14 +2046,14 @@ mod tests {
         );
     }
 
-    fn tags(name: &str, rules: &[&str], notes: &[&str]) -> Result<Vec<PokemonTag>, CardErrorKind> {
+    fn tags(name: &str, rules: &[&str], notes: &[&str]) -> Result<Vec<CardTag>, CardErrorKind> {
         let owned = |texts: &[&str]| texts.iter().map(|&t| t.to_owned()).collect::<Vec<_>>();
         pokemon_tags(name, &owned(rules), &owned(notes)).map(|t| t.iter().collect())
     }
 
     #[test]
     fn tags_come_from_the_special_rules_and_notes() {
-        use PokemonTag::{Ex, MegaEx, RuleBox, Terastal, V};
+        use CardTag::{Ex, MegaEx, RuleBox, Terastal, V};
         let ex = "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。";
         let mega = "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。";
         assert_eq!(tags("ヒトカゲ", &[], &[]), Ok(vec![]));
@@ -2161,10 +2157,10 @@ mod tests {
         let report = f.report();
         assert!(pokemon(&report, 1).tags.is_empty());
         let expected = [
-            PokemonTag::Ex,
-            PokemonTag::MegaEx,
-            PokemonTag::Terastal,
-            PokemonTag::RuleBox,
+            CardTag::Ex,
+            CardTag::MegaEx,
+            CardTag::Terastal,
+            CardTag::RuleBox,
         ];
         assert_eq!(
             pokemon(&report, 2).tags.iter().collect::<Vec<_>>(),
@@ -2181,8 +2177,8 @@ mod tests {
         f.index["grp"] = json!({"ancient": [1], "future": [2]});
         let report = f.report();
         let tags = |id| pokemon(&report, id).tags.iter().collect::<Vec<_>>();
-        assert_eq!(tags(1), [PokemonTag::Ancient]);
-        assert_eq!(tags(2), [PokemonTag::Future]);
+        assert_eq!(tags(1), [CardTag::Ancient]);
+        assert_eq!(tags(2), [CardTag::Future]);
 
         f.index["grp"] = json!({"ancient": [2], "future": [2]});
         assert_eq!(f.error_of_card2(), CardErrorKind::ConflictingLabels);
@@ -2213,7 +2209,7 @@ mod tests {
         f.index["alt"] = json!({"5": 6, "6": 1});
         let report = f.report();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
-        assert!(pokemon(&report, 5).tags.contains(PokemonTag::Ancient));
+        assert!(pokemon(&report, 5).tags.contains(CardTag::Ancient));
         assert!(pokemon(&report, 6).tags.is_empty());
         assert_eq!(pokemon(&report, 5).regulations.len(), 2);
 

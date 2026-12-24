@@ -6,6 +6,7 @@
 
 mod passive;
 mod pokemon;
+mod tag;
 mod trigger;
 mod usage;
 
@@ -25,9 +26,9 @@ pub use passive::{
     PokemonAction, Position, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
-    Attack, CardLabel, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,
-    Resistance, Weakness, WeaknessModifier,
+    Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
+pub use tag::{CardLabel, CardTag, CardTags, CardTagsError};
 pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
 

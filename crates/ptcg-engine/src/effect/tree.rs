@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    CardLabel, ContinuousEffect, EnergyType, Hp, PokemonTag, Recipients, Stage, TrainerKind,
-    Trigger,
+    CardLabel, CardTag, ContinuousEffect, EnergyType, Hp, Recipients, Stage, TrainerKind, Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
@@ -430,9 +429,9 @@ pub enum PokemonFilter {
     /// ダメカンがのっている、このタグを持つポケモン（「自分の『メガシンカex』1匹のHPを回復する」）。
     /// 回復する効果では、ダメカンののっていないポケモンを選べない（上級ガイド p.27）。
     /// タグはいちばん上のカードで判定する。
-    DamagedWithTag(PokemonTag),
+    DamagedWithTag(CardTag),
     /// このタグを持つポケモン（「相手の場の『ポケモンex』」）。いちばん上のカードで判定する。
-    WithTag(PokemonTag),
+    WithTag(CardTag),
     /// この進化段階のポケモン（「2進化ポケモン」）。いちばん上のカードで判定する。
     OfStage(Stage),
     /// このタイプのポケモン（「水ポケモン」）。タイプを足す効果を反映したタイプで比べる。
@@ -440,7 +439,7 @@ pub enum PokemonFilter {
     /// 名前にこの言葉がつくポケモン（「名前に「ロトム」とつくポケモン」）。いちばん上のカードで判定する。
     NameContains(NamePartId),
     /// このタグを持つ、変数に入れたポケモンとは別のポケモン（「「古代」のポケモンを2匹まで」の 2 匹目）。
-    OtherWithTag(Var, PokemonTag),
+    OtherWithTag(Var, CardTag),
     /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
     /// この番に場に出たポケモンは除く（「ふしぎなアメ」の括弧書き）。
     SkipsStage1Into(Var),
@@ -499,7 +498,7 @@ pub enum CardFilter {
     /// このタイプのポケモン（「草ポケモン」「闘タイプのたねポケモン」のタイプ）。
     PokemonOfType(EnergyType),
     /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
-    PokemonWithTag(PokemonTag),
+    PokemonWithTag(CardTag),
     /// この区分のカード（「「古代」のカード」）。ポケモンもトレーナーズも含む。
     WithLabel(CardLabel),
     /// 名前にこの言葉がつくカード（「名前に「ロケット団」とつくサポート」）。

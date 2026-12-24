@@ -12,9 +12,9 @@ use ptcg_cards::parts::{
     times_damage, without_weakness,
 };
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    DamageSpec, Destination, Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, PokemonTag, Recipients, Selection, SpecialCondition, Target,
+    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
+    DamageCondition, DamageSpec, Destination, Duration, Effect, Expr, Flips, PlayerSpec,
+    PokemonAction, PokemonFilter, PokemonGroup, Recipients, Selection, SpecialCondition, Target,
     TrainerKind, Var, WeaknessRule, Whose,
 };
 
@@ -225,7 +225,7 @@ impl Bound {
     }
 
     /// 1 つのタグで表せる `{kind}`。
-    pub(crate) fn tag(&self, index: usize) -> Result<PokemonTag, BuildError> {
+    pub(crate) fn tag(&self, index: usize) -> Result<CardTag, BuildError> {
         match self.kind(index)? {
             [PokemonFilter::WithTag(tag)] => Ok(*tag),
             _ => Err(BuildError::Unsupported("タグで表せる種類だけ")),

@@ -8,8 +8,8 @@
 use ptcg_cards::parts::Params;
 use ptcg_cards::{NAME_PARTS, OWNERS, name_part_id, owner_id};
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardLabel, CardSource, CardZone, Cond, Effect, EnergyType, Expr,
-    FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Selection,
+    AttackerKind, CardFilter, CardLabel, CardSource, CardTag, CardZone, Cond, Effect, EnergyType,
+    Expr, FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
     Stage, Target, TrainerKind, Var,
 };
 
@@ -147,16 +147,16 @@ fn energies() -> Vec<(String, CardFilter)> {
 }
 
 /// 効果文が「」で指すポケモンのまとまりと、そのタグ（「「ロケット団のポケモン」」「「古代」のポケモン」）。
-pub(crate) fn groups() -> Vec<(String, PokemonTag)> {
+pub(crate) fn groups() -> Vec<(String, CardTag)> {
     let owners = OWNERS.into_iter().filter_map(|owner| {
-        let tag = PokemonTag::OwnedBy(owner_id(owner)?);
+        let tag = CardTag::OwnedBy(owner_id(owner)?);
         Some((format!("「{owner}のポケモン」"), tag))
     });
     let printed = [
-        ("「古代」のポケモン", PokemonTag::Ancient),
-        ("「未来」のポケモン", PokemonTag::Future),
-        ("「ポケモンV」", PokemonTag::V),
-        ("「ポケモンex・V」", PokemonTag::ExOrV),
+        ("「古代」のポケモン", CardTag::Ancient),
+        ("「未来」のポケモン", CardTag::Future),
+        ("「ポケモンV」", CardTag::V),
+        ("「ポケモンex・V」", CardTag::ExOrV),
     ];
     owners
         .chain(printed.map(|(label, tag)| (label.to_owned(), tag)))
@@ -209,10 +209,7 @@ fn held() -> Vec<(String, Held)> {
 pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
     let stage = PokemonFilter::OfStage;
     let mut kinds: Vec<(String, Vec<PokemonFilter>)> = [
-        (
-            "「ポケモンex」",
-            vec![PokemonFilter::WithTag(PokemonTag::Ex)],
-        ),
+        ("「ポケモンex」", vec![PokemonFilter::WithTag(CardTag::Ex)]),
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),
         ("2進化ポケモン", vec![stage(Stage::Stage2)]),
@@ -314,7 +311,7 @@ fn basic_of(t: EnergyType) -> CardFilter {
 
 /// 「（「ルールを持つポケモン」をのぞく）」
 fn without_rule(filter: CardFilter) -> CardFilter {
-    filter.except(CardFilter::PokemonWithTag(PokemonTag::RuleBox))
+    filter.except(CardFilter::PokemonWithTag(CardTag::RuleBox))
 }
 
 /// `{cards}`：選ぶカードの種類（「たねポケモン」「「基本水エネルギー」」）。
@@ -345,14 +342,14 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             "たねポケモン（「ルールを持つポケモン」をのぞく）",
             without_rule(CardFilter::BasicPokemon),
         ),
-        ("「ポケモンex」", CardFilter::PokemonWithTag(PokemonTag::Ex)),
+        ("「ポケモンex」", CardFilter::PokemonWithTag(CardTag::Ex)),
         (
             "「メガシンカex」",
-            CardFilter::PokemonWithTag(PokemonTag::MegaEx),
+            CardFilter::PokemonWithTag(CardTag::MegaEx),
         ),
         (
             "「テラスタル」のポケモン",
-            CardFilter::PokemonWithTag(PokemonTag::Terastal),
+            CardFilter::PokemonWithTag(CardTag::Terastal),
         ),
         (
             "ポケモンまたは基本エネルギー",

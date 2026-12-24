@@ -4,9 +4,9 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, CardIdx, CardLabel, Choice, CoinFace::Heads, CoinFace::Tails,
-    DamageCounters, DamageMark, DecisionKind, EnergyType, PokemonTag, PokemonTags,
-    SpecialCondition, Stage, TrainerKind, Zone,
+    AbilityIndex, CardId, CardIdx, CardLabel, CardTag, CardTags, Choice, CoinFace::Heads,
+    CoinFace::Tails, DamageCounters, DamageMark, DecisionKind, EnergyType, SpecialCondition, Stage,
+    TrainerKind, Zone,
 };
 
 use crate::data::{BasicEnergy, CardData, Pokemon};
@@ -44,10 +44,10 @@ const LARRY: CardId = CardId(23);
 
 const HOLDER_NAME: &str = "ナンジャモのテツノカシラex";
 
-fn fighter(id: CardId, name: &str, tags: &[PokemonTag]) -> Pokemon {
+fn fighter(id: CardId, name: &str, tags: &[CardTag]) -> Pokemon {
     let mut pokemon = basic(id.0, name, 200);
     pokemon.attacks.push(attack(Some((50, None)), ""));
-    pokemon.tags = PokemonTags::new(tags.iter().copied()).unwrap();
+    pokemon.tags = CardTags::new(tags.iter().copied()).unwrap();
     pokemon
 }
 
@@ -79,10 +79,10 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
         fighter(PLAIN, "コラッタ", &[]),
         fighter(ROCKET, "ロケット団のコラッタ", &[]),
         stage1,
-        fighter(ANCIENT, "むかしのポケモン", &[PokemonTag::Ancient]),
-        fighter(FUTURE, "みらいのポケモン", &[PokemonTag::Future]),
-        fighter(EX, "コラッタex", &[PokemonTag::Ex, PokemonTag::RuleBox]),
-        fighter(V, "コラッタV", &[PokemonTag::V, PokemonTag::RuleBox]),
+        fighter(ANCIENT, "むかしのポケモン", &[CardTag::Ancient]),
+        fighter(FUTURE, "みらいのポケモン", &[CardTag::Future]),
+        fighter(EX, "コラッタex", &[CardTag::Ex, CardTag::RuleBox]),
+        fighter(V, "コラッタV", &[CardTag::V, CardTag::RuleBox]),
         fighter(TAUROS, "ケンタロス", &[]),
         fighter(PALDEAN_TAUROS, "パルデア ケンタロス", &[]),
         fighter(ARVEN, "ペパーのコラッタ", &[]),
@@ -115,7 +115,7 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
 }
 
 fn holder() -> Pokemon {
-    fighter(HOLDER, HOLDER_NAME, &[PokemonTag::Future])
+    fighter(HOLDER, HOLDER_NAME, &[CardTag::Future])
 }
 
 fn plain_card() -> CardData {

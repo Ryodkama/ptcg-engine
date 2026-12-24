@@ -5,7 +5,7 @@
 //! ルールが使う定義の型（弱点、抵抗力など）は `ptcg-engine` にあり、ここではそれを使う。
 
 use ptcg_engine::{
-    Attack, CardId, CardLabel, Damage, EnergyType, Hp, PokemonTags, PrizeCount, Resistance,
+    Attack, CardId, CardLabel, CardTags, Damage, EnergyType, Hp, PrizeCount, Resistance,
     RetreatCost, Stage, TrainerKind, Weakness,
 };
 use serde::{Deserialize, Serialize};
@@ -124,7 +124,7 @@ pub struct Pokemon {
     /// ポケモンex、テラスタルなどの、印刷された区分のタグ。持ち主は名前から決まるので書かない
     /// （[`crate::owner_of`]）。
     #[serde(default)]
-    pub tags: PokemonTags,
+    pub tags: CardTags,
 }
 
 /// ポケモンのワザ。

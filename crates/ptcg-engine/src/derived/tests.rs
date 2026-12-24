@@ -1299,7 +1299,7 @@ fn retreating_can_knock_out_by_losing_max_hp() {
 /// 持つポケモン」の」。
 #[test]
 fn recipients_can_be_limited_by_tag() {
-    let rule = PokemonTag::RuleBox;
+    let rule = CardTag::RuleBox;
     for (tag, on_rule_box) in [
         (TagFilter::With(rule), true),
         (TagFilter::Without(rule), false),
@@ -1326,17 +1326,13 @@ fn recipients_can_be_limited_by_tag() {
 /// 持ち主と「未来」で受けるポケモンを限る。
 #[test]
 fn recipients_can_be_limited_by_owner_and_label() {
-    let owned = PokemonTag::OwnedBy(OwnerId(1));
+    let owned = CardTag::OwnedBy(OwnerId(1));
     for (filter, on_own, on_plain) in [
         (TagFilter::With(owned), true, false),
         (TagFilter::Without(owned), false, true),
-        (
-            TagFilter::With(PokemonTag::OwnedBy(OwnerId(2))),
-            false,
-            false,
-        ),
-        (TagFilter::With(PokemonTag::Future), true, false),
-        (TagFilter::With(PokemonTag::Ancient), false, false),
+        (TagFilter::With(CardTag::OwnedBy(OwnerId(2))), false, false),
+        (TagFilter::With(CardTag::Future), true, false),
+        (TagFilter::With(CardTag::Ancient), false, false),
     ] {
         let catalog = catalog_with(|c| {
             c.add_pokemon(
@@ -1345,7 +1341,7 @@ fn recipients_can_be_limited_by_owner_and_label() {
                     Recipients::Field(own_any().tagged(filter)),
                     ContinuousEffect::NoRetreatCost,
                 )])
-                .tags([PokemonTag::Future])
+                .tags([CardTag::Future])
                 .owned_by(OwnerId(1)),
             )
         });
@@ -1450,7 +1446,7 @@ fn a_passive_can_depend_on_the_prizes_remaining() {
 /// 相手の場は数えない。
 #[test]
 fn a_passive_can_depend_on_the_number_of_pokemon_in_play() {
-    let owned = PokemonTag::OwnedBy(OwnerId(0));
+    let owned = CardTag::OwnedBy(OwnerId(0));
     let few = PassiveCondition::FewerThan {
         filter: own_any().tagged(TagFilter::With(owned)),
         count: 2,
@@ -1514,10 +1510,10 @@ fn recipients_can_exclude_a_tag_or_a_name() {
     const RULE: CardId = CardId(63);
     const FUTURE_RULE: CardId = CardId(64);
     const SAME_NAME: CardId = CardId(65);
-    let rule = PokemonTag::RuleBox;
+    let rule = CardTag::RuleBox;
     let by_tag = own_any().tagged(TagFilter::WithExcept {
         with: rule,
-        except: PokemonTag::Future,
+        except: CardTag::Future,
     });
     for (filter, free) in [
         (by_tag, [false, true, false, true]),
@@ -1527,7 +1523,7 @@ fn recipients_can_exclude_a_tag_or_a_name() {
             let passive = Passive::new(Recipients::Field(filter), ContinuousEffect::NoRetreatCost);
             c.add_pokemon(ABILITY_A, with_ability([passive]))
                 .add_pokemon(RULE, plain().tags([rule]))
-                .add_pokemon(FUTURE_RULE, plain().tags([rule, PokemonTag::Future]))
+                .add_pokemon(FUTURE_RULE, plain().tags([rule, CardTag::Future]))
                 .add_pokemon(SAME_NAME, plain().tags([rule]).named_as(RULE))
         });
         let game = Scenario::new(catalog)
@@ -1584,7 +1580,7 @@ fn damage_to_the_opponents_active_can_depend_on_its_tag() {
     const EX: CardId = CardId(61);
     let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
         amount: 30,
-        tag: PokemonTag::Ex,
+        tag: CardTag::Ex,
     };
     for (target, benched, counters) in [(EX, EX, 4), (PLAIN, EX, 1)] {
         let catalog = catalog_with(|c| {
@@ -1600,7 +1596,7 @@ fn damage_to_the_opponents_active_can_depend_on_its_tag() {
             )
             .add_pokemon(
                 EX,
-                TestPokemon::basic(FIRE, 200).tags([PokemonTag::RuleBox, PokemonTag::Ex]),
+                TestPokemon::basic(FIRE, 200).tags([CardTag::RuleBox, CardTag::Ex]),
             )
         });
         let mut game = Scenario::new(catalog)

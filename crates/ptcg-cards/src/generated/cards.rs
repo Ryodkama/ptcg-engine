@@ -3,8 +3,8 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, EnergyType, Expr, Flips,
-    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Selection, Target, TrainerKind, Var,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, Destination, Effect, EnergyType, Expr,
+    Flips, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, TrainerKind, Var,
 };
 
 use super::{mul, n, name_part, optional, owned_by, sub};
@@ -2596,7 +2596,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::when(
                     Cond::has_pokemon(
                         PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(PokemonTag::Future),
+                        PokemonFilter::WithTag(CardTag::Future),
                     ),
                     Effect::seq([
                         Effect::ChooseCards {
@@ -2612,7 +2612,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         Effect::attach_freely_among(
                             Var(0),
                             PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::WithTag(PokemonTag::Future),
+                            PokemonFilter::WithTag(CardTag::Future),
                             Var(1),
                             Var(2),
                         ),
@@ -2760,7 +2760,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::when(
                     Cond::has_pokemon(
                         PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(PokemonTag::V),
+                        PokemonFilter::WithTag(CardTag::V),
                     ),
                     Effect::seq([
                         Effect::ChooseCards {
@@ -2776,7 +2776,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         Effect::attach_freely_among(
                             Var(0),
                             PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::WithTag(PokemonTag::V),
+                            PokemonFilter::WithTag(CardTag::V),
                             Var(1),
                             Var(2),
                         ),

@@ -15,11 +15,10 @@ use smallvec::SmallVec;
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    Ability, AttackerKind, AttackerTraits, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, DamageCondition, EnergyFilter, EnergyType, FieldFilter, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, PokemonTag,
-    PokemonTags, Position, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter,
-    TrainerKind, Weakness, Whose,
+    Ability, AttackerKind, AttackerTraits, CardTag, CardTags, ConditionImmunity, ContinuousEffect,
+    CounterChange, CounterCondition, DamageCondition, EnergyFilter, EnergyType, FieldFilter, Hp,
+    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, Position,
+    Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -67,7 +66,7 @@ pub(crate) struct DamageModifier {
     /// 相手のバトルポケモンへのダメージだけに働くか。
     pub(crate) active_only: bool,
     /// このタグを持つポケモンへのダメージだけに働くか。
-    pub(crate) receiver_tag: Option<PokemonTag>,
+    pub(crate) receiver_tag: Option<CardTag>,
     /// 出どころ。
     pub(crate) source: Source,
 }
@@ -529,7 +528,7 @@ impl OnField<'_> {
         self.stats.map(|stats| stats.pokemon_type)
     }
 
-    fn tags(&self) -> PokemonTags {
+    fn tags(&self) -> CardTags {
         self.stats.map(|stats| stats.tags).unwrap_or_default()
     }
 }
@@ -1071,7 +1070,7 @@ impl PokemonDerived {
             // テラスタルの注記「このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。」。
             // 特性ではないので、特性がなくなっても働く。自分のワザのダメージも受けない。
             no_attack_damage: pokemon.zone == Zone::Bench
-                && pokemon.tags().contains(PokemonTag::Terastal),
+                && pokemon.tags().contains(CardTag::Terastal),
             received,
         }
     }

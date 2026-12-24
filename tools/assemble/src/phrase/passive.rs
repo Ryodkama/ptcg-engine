@@ -1,9 +1,9 @@
 //! 場にあるかぎり働く効果（継続効果）の句の型。1 文が 1 つ以上の [`Passive`] になる。
 
 use ptcg_engine::{
-    AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    AttackerKind, CardTag, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
     DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, PokemonTag, Position, Recipients, TagFilter, TrainerKind, Whose,
+    PokemonAction, Position, Recipients, TagFilter, TrainerKind, Whose,
 };
 
 use super::{Bound, BuildError, Keyed, condition};
@@ -498,7 +498,7 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
         build: |p| {
             let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
                 amount: p.params.signed(0)?,
-                tag: PokemonTag::Ex,
+                tag: CardTag::Ex,
             };
             holder(p, more)
         },
@@ -508,7 +508,7 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
         build: |p| {
             let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
                 amount: p.params.signed(0)?,
-                tag: PokemonTag::V,
+                tag: CardTag::V,
             };
             holder(p, more)
         },

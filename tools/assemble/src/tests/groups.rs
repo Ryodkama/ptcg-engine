@@ -4,8 +4,8 @@
 use ptcg_cards::parts::TrainerText;
 use ptcg_cards::{name_part_id, owner_id};
 use ptcg_engine::{
-    AttackerKind, CardLabel, FieldFilter, KnockOutCondition, NamePartId, Passive, PassiveCondition,
-    PokemonTag, Position, TagFilter,
+    AttackerKind, CardLabel, CardTag, FieldFilter, KnockOutCondition, NamePartId, Passive,
+    PassiveCondition, Position, TagFilter,
 };
 
 use super::phrases::{cards, up_to, zone};
@@ -17,15 +17,15 @@ const PLUS: Option<Damage> = Some(Damage {
     mark: Some(DamageMark::Plus),
 });
 
-fn owned(owner: &str) -> PokemonTag {
-    PokemonTag::OwnedBy(owner_id(owner).unwrap())
+fn owned(owner: &str) -> CardTag {
+    CardTag::OwnedBy(owner_id(owner).unwrap())
 }
 
 fn part(part: &str) -> NamePartId {
     name_part_id(part).unwrap()
 }
 
-fn tagged(tag: PokemonTag) -> FieldFilter {
+fn tagged(tag: CardTag) -> FieldFilter {
     FieldFilter::new(Whose::Own, Position::Any).tagged(TagFilter::With(tag))
 }
 
@@ -67,7 +67,7 @@ fn groups_select_cards() {
         ),
         (
             "「未来」のポケモン",
-            CardFilter::PokemonWithTag(PokemonTag::Future),
+            CardFilter::PokemonWithTag(CardTag::Future),
         ),
         (
             "「古代」のカード",
@@ -124,11 +124,11 @@ fn groups_are_counted_and_checked_in_play() {
     for (text, count) in [
         (
             "相手の場の「ポケモンex・V」の数",
-            matching(PokemonGroup::Field(OPP), with(PokemonTag::ExOrV)),
+            matching(PokemonGroup::Field(OPP), with(CardTag::ExOrV)),
         ),
         (
             "自分の場の「古代」のポケモンの数",
-            matching(PokemonGroup::Field(YOU), with(PokemonTag::Ancient)),
+            matching(PokemonGroup::Field(YOU), with(CardTag::Ancient)),
         ),
         (
             "自分のトラッシュにある、名前に「ロケット団」とつくサポートの枚数",
@@ -178,14 +178,14 @@ fn groups_are_conditions() {
             "相手のバトルポケモンが「ポケモンex・V」",
             has(
                 PokemonGroup::Active(OPP),
-                PokemonFilter::WithTag(PokemonTag::ExOrV),
+                PokemonFilter::WithTag(CardTag::ExOrV),
             ),
         ),
         (
             "相手の場に「未来」のポケモンがいる",
             has(
                 PokemonGroup::Field(OPP),
-                PokemonFilter::WithTag(PokemonTag::Future),
+                PokemonFilter::WithTag(CardTag::Future),
             ),
         ),
         (
@@ -251,21 +251,21 @@ fn groups_receive_passives() {
         ),
         (
             "このポケモンがいるかぎり、自分の「未来」のポケモン（「カラミンゴ」をのぞく）が使うワザの、相手のバトルポケモンへのダメージは「+20」される。",
-            on(tagged(PokemonTag::Future).except_named(FLAMIGO), more(20)),
+            on(tagged(CardTag::Future).except_named(FLAMIGO), more(20)),
         ),
         (
             "このポケモンがいるかぎり、おたがいの場のたねポケモンの「ポケモンV」の特性は、すべてなくなる。",
             on(
-                both(tagged(PokemonTag::V)).of_stage(Stage::Basic),
+                both(tagged(CardTag::V)).of_stage(Stage::Basic),
                 ContinuousEffect::NegateAbilities,
             ),
         ),
         (
             "このポケモンがいるかぎり、おたがいの場の「ルールを持つポケモン」（「未来」のポケモンをのぞく）の特性は、すべてなくなる。",
             on(
-                both(tagged(PokemonTag::RuleBox)).tagged(TagFilter::WithExcept {
-                    with: PokemonTag::RuleBox,
-                    except: PokemonTag::Future,
+                both(tagged(CardTag::RuleBox)).tagged(TagFilter::WithExcept {
+                    with: CardTag::RuleBox,
+                    except: CardTag::Future,
                 }),
                 ContinuousEffect::NegateAbilities,
             ),
@@ -275,7 +275,7 @@ fn groups_receive_passives() {
             Passive::new(
                 Recipients::This,
                 ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
-                    PokemonTag::ExOrV,
+                    CardTag::ExOrV,
                 )),
             ),
         ),
@@ -295,7 +295,7 @@ fn attacks_can_need_pokemon_in_play() {
     );
     let opponents = FieldFilter {
         whose: Whose::Opponent,
-        ..tagged(PokemonTag::ExOrV)
+        ..tagged(CardTag::ExOrV)
     };
     for (text, filter, count) in [
         (
@@ -342,7 +342,7 @@ fn tools_work_on_the_group_of_their_holder() {
     };
     let against_v = ContinuousEffect::DamageToOpponentsActiveWithTag {
         amount: 30,
-        tag: PokemonTag::V,
+        tag: CardTag::V,
     };
     for (text, expected) in [
         (
@@ -352,8 +352,8 @@ fn tools_work_on_the_group_of_their_holder() {
         (
             "このカードをつけている「未来」のポケモンは、にげるためのエネルギーがすべてなくなり、そのポケモンが使うワザの、相手のバトルポケモンへのダメージは「+20」される。",
             vec![
-                on(PokemonTag::Future, ContinuousEffect::NoRetreatCost),
-                on(PokemonTag::Future, more(20)),
+                on(CardTag::Future, ContinuousEffect::NoRetreatCost),
+                on(CardTag::Future, more(20)),
             ],
         ),
         (
@@ -374,7 +374,7 @@ fn tools_work_on_the_group_of_their_holder() {
 #[test]
 fn damage_counters_move_from_a_group() {
     let from = Target::Chosen(Var(0));
-    let ancient = PokemonFilter::WithTag(PokemonTag::Ancient);
+    let ancient = PokemonFilter::WithTag(CardTag::Ancient);
     let expected = Effect::seq([
         choose(PokemonGroup::Bench(YOU), ancient, 1, Var(0)),
         Effect::RemoveDamageCounters {
@@ -398,7 +398,7 @@ fn damage_counters_move_from_a_group() {
     let healed = Effect::seq([
         choose(
             PokemonGroup::Bench(YOU),
-            PokemonFilter::DamagedWithTag(PokemonTag::Ancient),
+            PokemonFilter::DamagedWithTag(CardTag::Ancient),
             1,
             Var(0),
         ),
@@ -448,7 +448,7 @@ fn everyone_in_a_group_is_collected_before_the_damage() {
 
     let made = def("相手の「ポケモンex・V」全員に、それぞれ100ダメージ。", None);
     let theirs = PokemonGroup::Field(OPP);
-    assert_eq!(made.before_damage, collect(theirs, PokemonTag::ExOrV));
+    assert_eq!(made.before_damage, collect(theirs, CardTag::ExOrV));
     assert_eq!(made.damage, [DamageSpec::new(everyone, c(100))]);
 }
 
@@ -474,7 +474,7 @@ fn milled_cards_of_a_group_are_counted() {
 /// つける先のポケモンがいなければ、山札を見ずに切るだけにする。
 #[test]
 fn energy_is_attached_to_a_group() {
-    let future = PokemonFilter::WithTag(PokemonTag::Future);
+    let future = PokemonFilter::WithTag(CardTag::Future);
     let field = PokemonGroup::Field(YOU);
     let attach = Effect::when(
         Cond::has_pokemon(field, future),

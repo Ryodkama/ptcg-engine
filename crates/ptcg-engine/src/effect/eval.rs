@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, EnergyType, PokemonTag, Stage};
+use crate::catalog::{CardKind, CardTag, EnergyType, Stage};
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -438,7 +438,7 @@ fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bool {
 }
 
 /// 場のポケモンのいちばん上のカード `pokemon` が、タグ `tag` を持つか。
-fn has_tag(state: &GameState, pokemon: CardIdx, tag: PokemonTag) -> bool {
+fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
     state
         .card(pokemon)
         .and_then(|instance| state.catalog().pokemon(instance.id()))

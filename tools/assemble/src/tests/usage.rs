@@ -2,10 +2,10 @@
 
 use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
 use ptcg_engine::{
-    Ability, AbilityLimit, Activated, AttackerKind, ConditionImmunity, CounterChange,
+    Ability, AbilityLimit, Activated, AttackerKind, CardTag, ConditionImmunity, CounterChange,
     CounterCondition, Declared, DeclaredWhen, EnergyFilter, FieldFilter, Hp, KnockOutCondition,
-    Passive, PassiveCondition, PokemonTag, Position, SwitchReceiver, TagFilter, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    Passive, PassiveCondition, Position, SwitchReceiver, TagFilter, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect,
 };
 
 use super::phrases::{
@@ -226,7 +226,7 @@ fn the_first_sentence_decides_how_an_ability_is_used() {
 fn abilities_used_when_played_from_hand_are_declared() {
     let terastal = Cond::has_pokemon(
         PokemonGroup::Field(YOU),
-        PokemonFilter::WithTag(PokemonTag::Terastal),
+        PokemonFilter::WithTag(CardTag::Terastal),
     );
     let made = |when, condition: Option<Cond>| {
         let declared = ptcg_engine::Declared::new(when, draw(YOU, c(1)));
@@ -437,13 +437,13 @@ fn passives_on_this_pokemon() {
         (
             "このポケモンは、相手の「ポケモンex」からワザのダメージを受けない。",
             vec![E::NoAttackDamageFromOpponents(AttackerKind::WithTag(
-                PokemonTag::Ex,
+                CardTag::Ex,
             ))],
         ),
         (
             "このポケモンは、相手の「メガシンカex」からワザのダメージを受けない。",
             vec![E::NoAttackDamageFromOpponents(AttackerKind::WithTag(
-                PokemonTag::MegaEx,
+                CardTag::MegaEx,
             ))],
         ),
         (
@@ -556,7 +556,7 @@ fn passives_on_the_field() {
     use ContinuousEffect as E;
     let bench = || field(Whose::Own, Position::Bench);
     let theirs = |position| field(Whose::Opponent, position);
-    let no_rule = TagFilter::Without(PokemonTag::RuleBox);
+    let no_rule = TagFilter::Without(CardTag::RuleBox);
     let metal = EnergyFilter::AtLeast {
         energy_type: EnergyType::Metal,
         count: 1,
@@ -699,7 +699,7 @@ fn stadiums_affect_both_players() {
         ),
         (
             "おたがいの場の「ルールを持つポケモン」の特性は、すべてなくなる。",
-            both().tagged(TagFilter::With(PokemonTag::RuleBox)),
+            both().tagged(TagFilter::With(CardTag::RuleBox)),
             E::NegateAbilities,
         ),
         (
@@ -773,7 +773,7 @@ fn stadium_effects_are_used_once_per_turn() {
 #[test]
 fn tools_affect_the_pokemon_holding_them() {
     use ContinuousEffect as E;
-    let no_rule = || holder(own().tagged(TagFilter::Without(PokemonTag::RuleBox)));
+    let no_rule = || holder(own().tagged(TagFilter::Without(CardTag::RuleBox)));
     let basic = || holder(own().of_stage(Stage::Basic));
     let always = PassiveCondition::Always;
     for (text, condition, effects) in [
@@ -807,7 +807,7 @@ fn tools_affect_the_pokemon_holding_them() {
             no_rule(),
             vec![E::DamageToOpponentsActiveWithTag {
                 amount: 30,
-                tag: PokemonTag::Ex,
+                tag: CardTag::Ex,
             }],
         ),
         (
@@ -1101,7 +1101,7 @@ fn searching_the_deck_for_kinds() {
         Effect::search_deck_one_of_each_revealed(kinds.into_iter().zip((0..).map(Var)).collect())
     };
     let kind = CardFilter::Trainer;
-    let no_rule = CardFilter::PokemonWithTag(PokemonTag::RuleBox);
+    let no_rule = CardFilter::PokemonWithTag(CardTag::RuleBox);
     let bench = Destination::Bench;
     let fighting = EnergyType::Fighting;
     assert_item_effects([
@@ -1169,7 +1169,7 @@ fn searching_the_deck_for_kinds() {
         ),
         (
             "自分の山札から「メガシンカex」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
-            search(CardFilter::PokemonWithTag(PokemonTag::MegaEx), exactly(1)),
+            search(CardFilter::PokemonWithTag(CardTag::MegaEx), exactly(1)),
         ),
         (
             "自分の山札から闘タイプのたねポケモンまたは「基本闘エネルギー」を1枚選び、相手に見せて、手札に加える。そして山札を切る。",
@@ -1486,7 +1486,7 @@ fn healing_and_damage_counters() {
         amount: mul(Expr::DamageCounters(target), 10),
     };
     let chosen = Target::Chosen(Var(0));
-    let mega = PokemonFilter::DamagedWithTag(PokemonTag::MegaEx);
+    let mega = PokemonFilter::DamagedWithTag(CardTag::MegaEx);
     let place = |target, n| Effect::PlaceDamageCounters {
         target,
         count: c(n),
@@ -1652,7 +1652,7 @@ fn effects_on_your_field_for_a_while() {
                 own(),
                 ContinuousEffect::DamageToOpponentsActiveWithTag {
                     amount: 40,
-                    tag: PokemonTag::Ex,
+                    tag: CardTag::Ex,
                 },
                 Duration::ThisTurn,
             ),

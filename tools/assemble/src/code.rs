@@ -10,12 +10,11 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS};
 use ptcg_engine::{
-    Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardZone, Cond,
+    Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardTag, CardZone, Cond,
     ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd, Destination, Effect,
     EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, NamePartId, Passive,
-    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Recipients, Selection,
-    Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
-    WeaknessRule,
+    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, Recipients, Selection, Stacking,
+    TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -1244,21 +1243,21 @@ impl<'a> Writer<'a> {
     }
 
     /// タグ。持ち主は、ID ではなく名前から引く式にする。
-    fn tag(&mut self, tag: PokemonTag) -> Code {
+    fn tag(&mut self, tag: CardTag) -> Code {
         match tag {
-            PokemonTag::OwnedBy(owner) => {
+            CardTag::OwnedBy(owner) => {
                 let name = OWNERS.get(usize::from(owner.0));
                 let name = name.ok_or_else(|| unsupported(&tag))?;
                 Ok(format!("{}({name:?})?", self.helper("owned_by")))
             }
-            PokemonTag::Ex
-            | PokemonTag::MegaEx
-            | PokemonTag::Terastal
-            | PokemonTag::RuleBox
-            | PokemonTag::V
-            | PokemonTag::Ancient
-            | PokemonTag::Future
-            | PokemonTag::ExOrV => Ok(self.name("PokemonTag", &tag)),
+            CardTag::Ex
+            | CardTag::MegaEx
+            | CardTag::Terastal
+            | CardTag::RuleBox
+            | CardTag::V
+            | CardTag::Ancient
+            | CardTag::Future
+            | CardTag::ExOrV => Ok(self.name("CardTag", &tag)),
         }
     }
 
