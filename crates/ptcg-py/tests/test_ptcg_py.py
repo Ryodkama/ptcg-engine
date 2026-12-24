@@ -226,9 +226,15 @@ class HiddenInformation(unittest.TestCase):
             header, body = game.save().split(b"\n", 1)
             state = json.loads(body)
             me = game.player
-            # 見えないカードの種類を、持ち主ごとに 1 つずつずらす。
-            for owner in ("P0", "P1"):
-                hidden = [c for c in state["cards"] if c["owner"] == owner and not c["known"][me]]
+            # 見えないカードの種類を、持ち主ごとに 1 つずつずらす。準備で裏向きに出したポケモンは、
+            # ポケモンでなければならないので変えない。
+            for owner, player in zip(("P0", "P1"), state["players"]):
+                field = {p["card"] for p in (player["active"], *player["bench"]) if p}
+                hidden = [
+                    c
+                    for idx, c in enumerate(state["cards"])
+                    if c["owner"] == owner and not c["known"][me] and idx not in field
+                ]
                 ids = [c["id"] for c in hidden]
                 for card, card_id in zip(hidden, ids[1:] + ids[:1]):
                     changed += card["id"] != card_id

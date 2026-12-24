@@ -138,7 +138,7 @@ class SameAsTheDictionary(unittest.TestCase):
     def main_phase(self, cards=CARDS):
         """両者の場にポケモンがいる、番の中の行動の判断。"""
         for game in states(range(20), cards):
-            if game.turn > 3 and game.decision()["kind"] == "MainAction":
+            if not game.done and game.turn > 3 and game.decision()["kind"] == "MainAction":
                 view = game.observe(game.player)["players"]
                 if all(p["bench"] for p in view) and len(view[game.player]["hand"]["known"]) > 2:
                     return game
@@ -265,7 +265,11 @@ class SameAsTheDictionary(unittest.TestCase):
         self.assertEqual(waiting, [0])
         columns = ("record", "side", "turn", "by_attack_damage", "type_fire", "type_water", "type_dragon")
         self.assertEqual(
-            [tuple(h[c] for c in columns) for h in found["history"]],
+            [
+                tuple(h[c] for c in columns)
+                for h in found["history"]
+                if h["record"] in ("knocked_out", "played")
+            ],
             [
                 ("knocked_out", "own", turn - 1, True, True, False, True),
                 ("knocked_out", "own", turn, False, False, True, False),
@@ -273,6 +277,50 @@ class SameAsTheDictionary(unittest.TestCase):
                 ("played", "opponent", turn, False, False, False, False),
             ],
         )
+
+    def test_the_present_and_this_turn(self):
+        """無作為な対戦の中で、足した配列の列がどれも使われ、辞書と同じになる（中身は `check` で比べる）。"""
+        cards = with_trainers()
+        seen = {name: set() for name in ("resolving", "attack_used", "stats")}
+        for game in states(range(6), cards):
+            for player in (0, 1):
+                found = rows(game.encode(player))
+                seen["resolving"] |= {(r["source"], r["user"]) for r in found["resolving"]}
+                seen["attack_used"] |= {
+                    h["index"] for h in found["history"] if h["record"] == "attack_used"
+                }
+                seen["stats"] |= {p["known"] for p in found["pokemon"]}
+        self.assertEqual(seen["resolving"], {("Trainer", "own"), ("Trainer", "opponent")})
+        self.assertTrue(seen["attack_used"])
+        self.assertEqual(seen["stats"], {False, True})
+
+    def test_picks_in_an_effect(self):
+        """山札から 1 枚選んだところ。選んだカードは選ぶ人にだけ見え、相手には数だけが見える。"""
+        for game in states(range(20)):
+            if not game.done and game.decision()["kind"] == "EffectChoice" and game.turn > 2:
+                break
+        me = game.player
+        view = game.observe(me)
+        choices = [c["Card"] for c in view["decision"]["choices"] if c != "Done"]
+        active = view["players"][me]["active"]["card"]["idx"]
+
+        def change(state):
+            effect = state["stack"]["progress"]["Waiting"]["Effect"]
+            ask = effect["tasks"][-1]["Ask"]["kind"]["Cards"]
+            ask["picked"] = [choices[0]]
+            ask["picks"] = {"picked": 1, "min": 0, "max": 3}
+            effect["vars"]["7"] = {"Pokemon": [state["players"][me]["active"]["id"]]}
+
+        other = edited(game, change)
+        self.check(other)
+        self.assertEqual(other.observe(me)["picked"]["cards"][0]["idx"], choices[0])
+        self.assertEqual([c["idx"] for c in other.observe(me)["resolving"][0]["held"]], [active])
+        for player, picker, zones in ((me, "own", ["deck"]), (1 - me, "opponent", [])):
+            found = rows(other.encode(player))
+            top = found["globals"]
+            self.assertEqual((top["effect_picker"], top["effect_picked"]), (picker, 1))
+            self.assertEqual([e["zone"] for e in found["entities"] if e["picked"]], zones)
+            self.assertEqual([e["zone"] for e in found["entities"] if e["held"]], ["active"])
 
     def test_conditions_stadium_and_tools(self):
         cards = with_trainers()

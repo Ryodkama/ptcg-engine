@@ -46,6 +46,8 @@ row! {
         picked: Number, "1 つずつ選ぶ判断で、もう選んだ数";
         min_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最小";
         max_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最大";
+        effect_picker: Category(v::SIDE), "効果の中で 1 つずつ選んでいる途中のプレイヤー。相手のこともある";
+        effect_picked: Number, "effect_picker がもう選んだ数。何を選んだかは entities の picked。相手が伏せて選んでいれば、数だけが分かる";
     }
 }
 
@@ -84,6 +86,53 @@ row! {
         energy_fairy: Number, "付いているフェアリーエネルギーの数";
         energy_colorless: Number, "付いている無色エネルギーの数";
         energy_any: Number, "付いている、すべてのタイプとして働くエネルギーの数";
+        picked: Flag, "効果の中で 1 つずつ選んでいる途中の判断で、もう選んだか";
+        held: Flag, "解決中の効果が、このあとのために持っているか（見たか、選び終えた）";
+    }
+}
+
+row! {
+    /// 場のポケモン 1 匹の、継続効果を反映した今の値と、この番に起きたこと。
+    PokemonRow {
+        known: Flag, "今の値があるか。準備の間は 0 で、下の値も 0";
+        max_hp: Number, "最大 HP";
+        retreat: Number, "にげるためのエネルギーの数";
+        attack0_cost: Number, "1 つ目のワザに必要なエネルギーの数。効果で変わるのは無色の数だけなので、カードの表と比べれば内訳も分かる。0 ならエネルギーは要らない。ワザが無ければ -1";
+        attack1_cost: Number, "2 つ目のワザ。attack0_cost と同じ";
+        attack2_cost: Number, "3 つ目のワザ。attack0_cost と同じ";
+        attack3_cost: Number, "4 つ目のワザ。attack0_cost と同じ";
+        weakness_type: Category(v::ENERGY_TYPE), "弱点のタイプ";
+        weakness_times: Number, "弱点の「×」の数";
+        weakness_plus: Number, "弱点の「＋」の数";
+        resistance_type: Category(v::ENERGY_TYPE), "抵抗力のタイプ";
+        resistance_minus: Number, "抵抗力で減るダメージ";
+        type_grass: Flag, "今、草タイプか";
+        type_fire: Flag, "今、炎タイプか";
+        type_water: Flag, "今、水タイプか";
+        type_lightning: Flag, "今、雷タイプか";
+        type_psychic: Flag, "今、超タイプか";
+        type_fighting: Flag, "今、闘タイプか";
+        type_darkness: Flag, "今、悪タイプか";
+        type_metal: Flag, "今、鋼タイプか";
+        type_dragon: Flag, "今、ドラゴンタイプか";
+        type_fairy: Flag, "今、フェアリータイプか";
+        type_colorless: Flag, "今、無色タイプか";
+        abilities_active: Flag, "特性を持ち、それがなくなっていないか";
+        tools_active: Flag, "付いているどうぐの効果が、なくなっていないか。どうぐが無くても 1";
+        healed: Flag, "この番に、HP を回復したか";
+        moved_from_bench: Flag, "この番に、ベンチからバトル場に出たか";
+        tool_attached_from_hand: Flag, "この番に、手札からどうぐをつけたか";
+    }
+}
+
+row! {
+    /// 解決している途中のワザ、特性、トレーナーズ、どうぐの効果 1 つ。内側（次に進むもの）が先。
+    ResolvingRow {
+        source: Category(v::SOURCE), "効果を持つカードの種類";
+        source_card: Card, "効果を持つカード";
+        card: Entity, "そのカードが今どこにあるか分かれば、その行";
+        attack: Number, "ワザなら、カードの中の並び順。ほかは -1";
+        user: Category(v::SIDE), "使っているプレイヤー";
     }
 }
 
@@ -109,12 +158,15 @@ row! {
 }
 
 row! {
-    /// 前の番と今の番のきぜつ 1 つか、今の番に手札から出して使ったトレーナーズ 1 枚。
+    /// 前の番と今の番のきぜつ、今の番に手札から出して使ったトレーナーズ、今の番に使った特性、最後に使った
+    /// ワザのどれか 1 つ。
     HistoryRow {
         record: Category(v::HISTORY), "出来事の種類";
         side: Category(v::SIDE), "きぜつしたポケモンの持ち主か、使ったプレイヤー";
-        card: Card, "きぜつしたポケモンのいちばん上のカードか、使ったカード";
+        card: Card, "きぜつしたか、ワザか特性を使ったポケモンのいちばん上のカードか、使ったトレーナーズ";
         turn: Number, "その番の数";
+        pokemon: Entity, "ワザか特性を使ったポケモンが、まだ場にいれば、その行";
+        index: Number, "ワザか特性の、カードの中の並び順。ほかは -1";
         by_attack_damage: Flag, "ワザのダメージできぜつしたか";
         type_grass: Flag, "きぜつしたとき、草タイプだったか";
         type_fire: Flag, "きぜつしたとき、炎タイプだったか";
@@ -139,6 +191,24 @@ row! {
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
         number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果）。無ければ -1";
+    }
+}
+
+impl PokemonRow {
+    pub(super) fn add_type(&mut self, energy_type: EnergyType) {
+        *match energy_type {
+            EnergyType::Grass => &mut self.type_grass,
+            EnergyType::Fire => &mut self.type_fire,
+            EnergyType::Water => &mut self.type_water,
+            EnergyType::Lightning => &mut self.type_lightning,
+            EnergyType::Psychic => &mut self.type_psychic,
+            EnergyType::Fighting => &mut self.type_fighting,
+            EnergyType::Darkness => &mut self.type_darkness,
+            EnergyType::Metal => &mut self.type_metal,
+            EnergyType::Dragon => &mut self.type_dragon,
+            EnergyType::Fairy => &mut self.type_fairy,
+            EnergyType::Colorless => &mut self.type_colorless,
+        } = 1;
     }
 }
 
