@@ -2,7 +2,7 @@
 //!
 //! 状態から見えないものを消す方式は消し漏れが起きるので使わない（docs/design.md 4 章）。
 //! 見えない領域は、枚数と、そのプレイヤーが知っているカードだけで表す
-//! （docs/design-decisions.md 7.2）。観測から探索用の状態を作り直す `determinize` は持たない。
+//! （docs/design-decisions.md 7.2）。探索用の状態は、観測ではなく状態から作り直す（`determinize`）。
 
 use serde::Serialize;
 

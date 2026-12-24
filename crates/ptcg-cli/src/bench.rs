@@ -11,7 +11,9 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use ptcg_cards::CardDb;
-use ptcg_engine::{Choice, EventRecording, GameState, PlayerId, StepResult};
+use ptcg_engine::{
+    CardId, CardInstance, Choice, EventRecording, GameRng, GameState, PlayerId, StepResult,
+};
 
 use crate::deck::Decks;
 use crate::pick::pick;
@@ -80,6 +82,7 @@ pub(crate) fn run(
     }
     let samples = collect(db, decks, plan)?;
     operations(out, plan, &samples)?;
+    rebuilding(out, plan, &samples)?;
     sizes(out, &samples)
 }
 
@@ -199,6 +202,45 @@ fn operations(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()
         &mut |sample| {
             black_box(serde_json::to_vec(&sample.state.observe(sample.player))).ok();
         },
+    )?;
+    Ok(())
+}
+
+/// 探索用の状態の作り直しの時間。相手のデッキは、本当のデッキを仮定する。
+fn rebuilding(out: &mut impl Write, plan: Plan, samples: &[Sample]) -> Result<()> {
+    let count = u64::try_from(samples.len())?;
+    let nanos = Spread::measure(plan, || {
+        for sample in samples {
+            black_box(sample.state.information_set(sample.player)).ok();
+        }
+    });
+    writeln!(
+        out,
+        "見えるものだけを残す（information_set）：{} ns",
+        nanos.per_item(count)
+    )?;
+    let mut rng = GameRng::from_seed([0; 32]);
+    let mut seen = Vec::with_capacity(samples.len());
+    for sample in samples {
+        let theirs = sample.state.cards().iter();
+        let deck: Vec<CardId> = theirs
+            .filter(|card| card.owner() != sample.player)
+            .map(CardInstance::id)
+            .collect();
+        let info = sample.state.information_set(sample.player)?;
+        // 作れない状態を測らないよう、先に確かめる。
+        info.determinize(&deck, &mut rng)?;
+        seen.push((info, deck));
+    }
+    let nanos = Spread::measure(plan, || {
+        for (info, deck) in &seen {
+            black_box(info.determinize(deck, &mut rng)).ok();
+        }
+    });
+    writeln!(
+        out,
+        "見えないカードを仮定で埋める（determinize）：{} ns",
+        nanos.per_item(count)
     )?;
     Ok(())
 }
@@ -341,7 +383,7 @@ mod tests {
         let mut out = Vec::new();
         run(&mut out, &db, &decks, plan).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(text.lines().count(), 12, "{text}");
+        assert_eq!(text.lines().count(), 14, "{text}");
     }
 
     #[test]
