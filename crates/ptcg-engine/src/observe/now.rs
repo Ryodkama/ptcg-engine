@@ -371,8 +371,10 @@ impl GameState {
 
 fn cost_view(derived: &PokemonDerived, printed: &[EnergyType]) -> SmallVec<[EnergyType; 4]> {
     let cost = derived.attack_cost(printed, CostBasis::Printed);
-    let colorless = std::iter::repeat_n(EnergyType::Colorless, usize::from(cost.colorless));
-    cost.typed.iter().copied().chain(colorless).collect()
+    let mut energies = cost.typed;
+    let length = energies.len().saturating_add(usize::from(cost.colorless));
+    energies.resize(length, EnergyType::Colorless);
+    energies
 }
 
 #[cfg(test)]
