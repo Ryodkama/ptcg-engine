@@ -9,6 +9,7 @@ use ptcg_engine::CardId;
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
+use crate::encode::Encoding;
 use crate::error::GameError;
 use crate::game::{Cards, End, Game, GameSettings};
 use crate::seed::{Matchup, RandomChooser};
@@ -26,6 +27,17 @@ pub struct VecEnvSettings {
     pub game: GameSettings,
     /// 終わった対戦の最後の状態を、[`FinishedGame::final_game`] に残すか。
     pub final_games: FinalGames,
+    /// 判断のたびに、答えるプレイヤーの観測を数の配列にするか。
+    pub encodings: Encodings,
+}
+
+/// 観測と選べる行動の配列を作るか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encodings {
+    /// 作る。
+    On,
+    /// 作らない。
+    Off,
 }
 
 /// 終わった対戦の最後の状態の扱い。
@@ -53,6 +65,8 @@ pub struct Slot {
     game_index: u64,
     decks: [usize; 2],
     chooser: RandomChooser,
+    /// 今の判断の配列。[`Encodings::On`] のときだけ持つ。
+    encoding: Option<Encoding>,
 }
 
 impl Slot {
@@ -72,6 +86,12 @@ impl Slot {
     #[must_use]
     pub fn decks(&self) -> [usize; 2] {
         self.decks
+    }
+
+    /// 今の判断と、答えるプレイヤーの観測の配列。[`Encodings::Off`] なら `None`。
+    #[must_use]
+    pub fn encoding(&self) -> Option<&Encoding> {
+        self.encoding.as_ref()
     }
 }
 
@@ -133,6 +153,7 @@ impl VecEnv {
             decks,
             seed: settings.seed,
             game: settings.game,
+            encodings: settings.encodings,
         };
         let slots = starter.start_all(settings.num_envs, pool.as_ref())?;
         Ok(Self {
@@ -177,6 +198,7 @@ impl VecEnv {
         let stride = as_index(self.slots.len());
         let step = |(env, (slot, &action)): (usize, (&mut Slot, &i64))| {
             let done = slot.step(action, starter, stride)?;
+            slot.encode()?;
             Ok(done.and_then(|done| done.finish(env, final_games)))
         };
         let finished: Result<Vec<Option<FinishedGame>>, GameError> = match &self.pool {
@@ -247,11 +269,16 @@ struct Starter {
     decks: Vec<Vec<CardId>>,
     seed: u64,
     game: GameSettings,
+    encodings: Encodings,
 }
 
 impl Starter {
     fn start_all(&self, count: usize, pool: Option<&ThreadPool>) -> Result<Vec<Slot>, GameError> {
-        let start = |env| self.start(as_index(env));
+        let start = |env| {
+            let mut slot = self.start(as_index(env))?;
+            slot.encode()?;
+            Ok(slot)
+        };
         match pool {
             None => (0..count).map(start).collect(),
             Some(pool) => pool.install(|| (0..count).into_par_iter().map(start).collect()),
@@ -275,6 +302,10 @@ impl Starter {
             game_index,
             decks: matchup.decks,
             chooser: RandomChooser::new(self.seed, game_index),
+            encoding: match self.encodings {
+                Encodings::On => Some(Encoding::default()),
+                Encodings::Off => None,
+            },
         })
     }
 }
@@ -295,8 +326,18 @@ impl Slot {
         if self.game.end().is_none() {
             return Ok(None);
         }
-        let next = starter.start(self.game_index.wrapping_add(stride))?;
+        let mut next = starter.start(self.game_index.wrapping_add(stride))?;
+        // 確保したメモリを、次の対戦で使い回す。
+        mem::swap(&mut next.encoding, &mut self.encoding);
         Ok(Some(mem::replace(self, next)))
+    }
+
+    /// 今の判断の配列を作り直す。
+    fn encode(&mut self) -> Result<(), GameError> {
+        match (&mut self.encoding, self.game.player()) {
+            (Some(encoding), Some(player)) => self.game.encode(player, encoding),
+            (None, _) | (_, None) => Ok(()),
+        }
     }
 
     /// 終わった対戦の記録。続いていれば `None`。
@@ -338,6 +379,7 @@ mod tests {
             })
             .unwrap(),
             final_games: FinalGames::Drop,
+            encodings: Encodings::On,
         };
         VecEnv::new(testing::cards(), testing::decks().into(), &settings).unwrap()
     }

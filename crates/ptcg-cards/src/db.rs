@@ -236,7 +236,9 @@ impl CardDb {
         }
     }
 
-    fn index(&self, id: CardId) -> Option<usize> {
+    /// ID のカードの、[`CardDb::cards`] の中の位置。無ければ `None`。
+    #[must_use]
+    pub fn index(&self, id: CardId) -> Option<usize> {
         match &self.positions {
             Some(positions) => positions.get(id),
             None => self.cards.binary_search_by_key(&id, CardData::id).ok(),

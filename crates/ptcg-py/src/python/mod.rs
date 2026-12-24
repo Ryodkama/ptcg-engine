@@ -3,6 +3,7 @@
 mod arrays;
 mod cards;
 mod convert;
+mod encoded;
 mod errors;
 mod game;
 mod vec_env;
@@ -15,6 +16,8 @@ mod ptcg_py {
     #[pymodule_export]
     use super::cards::{Cards, read_deck};
     #[pymodule_export]
+    use super::encoded::{Encoded, encoding_schema};
+    #[pymodule_export]
     use super::errors::{
         CardDataError, DeckError, EngineError, GameFinishedError, InvalidActionError, PtcgError,
         SaveError,
@@ -24,6 +27,8 @@ mod ptcg_py {
     #[pymodule_export]
     use super::vec_env::{Batch, FinishedGame, VecEnv};
 
+    #[pymodule_export]
+    const ENCODING_VERSION: u32 = crate::encode::SCHEMA_VERSION;
     #[pymodule_export]
     const OUTCOME_NONE: u8 = super::vec_env::OUTCOME_NONE;
     #[pymodule_export]
