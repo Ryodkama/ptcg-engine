@@ -576,6 +576,23 @@ mod tests {
         assert_eq!(missing_from_name("ピカチュウV", v), None);
     }
 
+    /// コードの取り違えは、ほかのテストでは分からないので、対応をもう 1 度書いて比べる。
+    #[test]
+    fn each_code_means_its_own_group() {
+        let expected = "ichigeki single_strike, rengeki rapid_strike, fusion fusion_strike, \
+            ancient ancient, future future, prism prism_star, terastal terastal, ex ex, \
+            mega_ex mega_ex, v v, vmax v_max, vstar v_star, vunion v_union, radiant radiant, gx gx, \
+            ub ultra_beast, alola alolan, ex_old old_ex, m_evo mega_evolution, break break, \
+            restored restored, dual dual_type, trait ancient_trait, plasma_p team_plasma, \
+            plasma_t team_plasma, plasma_e team_plasma, flare flare_gear, great great, \
+            legend legend, sp sp, lv_x lv_x";
+        let written = SEARCH_GROUPS.map(|(code, tag)| {
+            let tag = serde_json::to_value(tag).unwrap();
+            format!("{code} {}", tag.as_str().unwrap())
+        });
+        assert_eq!(written.join(", "), expected);
+    }
+
     /// 知らない区分は、使われずに消えないようにエラーにする。検索の失敗で一覧が欠けたときも同じ。
     #[test]
     fn unknown_missing_and_empty_codes_are_errors() {
