@@ -38,6 +38,9 @@ const LILLIE: CardId = CardId(17);
 const LIGHTNING: CardId = CardId(18);
 const FALINKS: CardId = CardId(19);
 const FIGHTING: CardId = CardId(20);
+const N: CardId = CardId(21);
+const ETHAN: CardId = CardId(22);
+const LARRY: CardId = CardId(23);
 
 const HOLDER_NAME: &str = "ナンジャモのテツノカシラex";
 
@@ -86,6 +89,9 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
         fighter(HOP, "ホップのコラッタ", &[]),
         fighter(LILLIE, "リーリエのコラッタ", &[]),
         fighter(FALINKS, "タイレーツex", &[]),
+        fighter(N, "Nのコラッタ", &[]),
+        fighter(ETHAN, "ヒビキのコラッタ", &[]),
+        fighter(LARRY, "アオキのコラッタ", &[]),
         holder,
     ];
     let mut cards: Vec<CardData> = pokemon.into_iter().map(CardData::Pokemon).collect();
@@ -300,6 +306,12 @@ fn every_future_pokemon_gets_one_energy() {
         assert_eq!(energies(&game, 0) + energies(&game, 2), total);
         assert!(energies(&game, 0) <= 1 && energies(&game, 1) == 0);
     }
+    // 「未来」のポケモンか、トラッシュの基本エネルギーがなければ使えない（上級ガイド p.7）
+    for (own, discarded) in [(ANCIENT, 1), (FUTURE, 0)] {
+        let you = active(own).hand([CARD]).discard(vec![FIRE; discarded]);
+        let mut game = with_card(TrainerKind::Item, text, you, active(PLAIN)).build();
+        assert!(!can_play(&mut game), "{own:?}");
+    }
 }
 
 /// ベンチにポケモンがいなければ、上の効果は選べない（公式 Q&A）。
@@ -484,8 +496,12 @@ fn coins_are_flipped_for_each_pokemon_with_the_name() {
         .bench(TAUROS)
         .bench(PALDEAN_TAUROS)
         .bench(PLAIN);
-    let mut game = with_attack(None, text, you, active(PLAIN).bench(EX))
-        .coins([Heads, Heads])
+    // ワザを使うケンタロス自身も、場のポケモンとして数える
+    let mut user = fighter(HOLDER, "ケンタロス", &[]);
+    user.attacks = vec![attack(None, text)];
+    let opponent = active(PLAIN).bench(EX);
+    let mut game = scenario(user, plain_card(), you.active(HOLDER), opponent)
+        .coins([Heads, Heads, Heads])
         .build();
     game.use_attack(0);
     choose(&mut game, EX);
@@ -493,7 +509,7 @@ fn coins_are_flipped_for_each_pokemon_with_the_name() {
     assert_eq!(game.coins_left(), 0);
     assert_eq!(
         game.bench(OPPONENT, 0).damage_counters(),
-        DamageCounters(10)
+        DamageCounters(15)
     );
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 }
@@ -596,6 +612,13 @@ fn counters_move_from_an_owned_pokemon_to_another() {
     assert_eq!(game.bench(YOU, 1).damage_counters(), DamageCounters(0));
     // ダメカンののっている「ロケット団のポケモン」がいない
     assert!(!offers_ability(&mut game, holder));
+
+    let mut alone = fighter(HOLDER, "ロケット団のイオルブ", &[]);
+    alone.abilities.push(ability(text));
+    let you = active(pokemon(HOLDER).counters(2));
+    let mut game = scenario(alone, plain_card(), you, active(PLAIN)).build();
+    let holder = game.active(YOU).card();
+    assert!(!offers_ability(&mut game, holder));
 }
 
 #[effect_test(
@@ -682,7 +705,10 @@ fn benched_pokemon_with_the_name_get_one_energy_from_the_deck() {
             .bench(PLAIN)
             .bench(FALINKS)
             .deck([FIGHTING, FIRE, FIGHTING, FIGHTING]);
-        let mut game = with_ability(text, you, active(PLAIN));
+        // バトル場のポケモンの名前にも「タイレーツ」とつくが、ベンチポケモンではない
+        let mut holder = fighter(HOLDER, "タイレーツ", &[]);
+        holder.abilities.push(ability(text));
+        let mut game = scenario(holder, plain_card(), you, active(PLAIN)).build();
         let holder = game.active(YOU).card();
         use_ability(&mut game, holder);
         for _ in 0..taken {
@@ -698,6 +724,155 @@ fn benched_pokemon_with_the_name_get_one_energy_from_the_deck() {
         }
         assert_eq!(energies(&game, 0) + energies(&game, 2), taken);
         assert!(energies(&game, 0) <= 1 && energies(&game, 1) == 0);
+        assert!(game.active(YOU).energies().is_empty());
         assert_eq!(game.ids(YOU, Zone::Deck).len(), 4 - taken);
     }
+}
+
+/// 場所の違う 2 匹のうち、効果文の場所のポケモンにだけつけられる。
+fn assert_attaches_only(game: &mut Game, energy: CardId, active: usize, benched: usize) {
+    while game.waiting().1 != DecisionKind::MainAction {
+        let ids = offered(game);
+        assert!(!ids.is_empty(), "{:?}", game.decision());
+        let id = ids[0];
+        assert!(ids.iter().all(|&other| other == id));
+        if id != energy {
+            assert_eq!(ids.len(), 1);
+        }
+        choose(game, id);
+    }
+    let attached = (game.active(YOU).energies().len(), energies(game, 0));
+    assert_eq!(attached, (active, benched));
+}
+
+#[effect_test("自分のトラッシュから基本エネルギーを1枚選び、ベンチの「Nのポケモン」につける。")]
+fn energy_from_the_discard_goes_to_a_benched_pokemon_of_the_owner() {
+    let text = "自分のトラッシュから基本エネルギーを1枚選び、ベンチの「Nのポケモン」につける。";
+    let you = |side: Side| side.hand([CARD]).discard([FIRE]);
+    let game = |side| with_card(TrainerKind::Item, text, you(side), active(PLAIN)).build();
+    let mut both = game(active(N).bench(N));
+    both.play(CARD);
+    assert_attaches_only(&mut both, FIRE, 0, 1);
+    assert!(!can_play(&mut game(active(N).bench(PLAIN))));
+}
+
+#[effect_test(
+    "自分の番に1回使える。自分の手札から「基本炎エネルギー」を2枚まで選び、ベンチの「ヒビキのポケモン」1匹につける。"
+)]
+fn energy_from_the_hand_goes_to_a_benched_pokemon_of_the_owner() {
+    let text = "自分の番に1回使える。自分の手札から「基本炎エネルギー」を2枚まで選び、ベンチの「ヒビキのポケモン」1匹につける。";
+    let game = |own, benched| {
+        let mut holder = fighter(HOLDER, "ヒビキのホウオウex", &[]);
+        holder.abilities.push(ability(text));
+        let you = active(own).bench(benched).bench(HOLDER).hand([FIRE; 2]);
+        scenario(holder, plain_card(), you, active(PLAIN)).build()
+    };
+    let mut game = game(ETHAN, PLAIN);
+    let holder = game.bench(YOU, 1).card();
+    use_ability(&mut game, holder);
+    assert_attaches_only(&mut game, FIRE, 0, 0);
+    assert_eq!(energies(&game, 1), 2);
+}
+
+#[effect_test(
+    "このポケモンがベンチにいるなら、自分の番に1回使える。自分の手札からエネルギーを1枚選び、バトル場の「アオキのポケモン」につける。"
+)]
+fn energy_from_the_hand_goes_to_the_active_pokemon_of_the_owner() {
+    let text = "このポケモンがベンチにいるなら、自分の番に1回使える。自分の手札からエネルギーを1枚選び、バトル場の「アオキのポケモン」につける。";
+    let game = |own| {
+        let mut holder = fighter(HOLDER, "アオキのネッコアラ", &[]);
+        holder.abilities.push(ability(text));
+        let you = active(own).bench(LARRY).bench(HOLDER).hand([FIRE]);
+        scenario(holder, plain_card(), you, active(PLAIN)).build()
+    };
+    let mut both = game(LARRY);
+    let holder = both.bench(YOU, 1).card();
+    use_ability(&mut both, holder);
+    assert_attaches_only(&mut both, FIRE, 1, 0);
+    let mut other = game(PLAIN);
+    let holder = other.bench(YOU, 1).card();
+    assert!(!offers_ability(&mut other, holder));
+}
+
+/// バトルポケモンは選べない。
+#[effect_test(
+    "相手のベンチの「ポケモンex・V」1匹に、60ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
+)]
+fn only_benched_pokemon_of_a_group_can_be_hit() {
+    let text =
+        "相手のベンチの「ポケモンex・V」1匹に、60ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let opponent = active(EX).bench(PLAIN).bench(V).bench(EX);
+    let mut game = with_attack(None, text, deck(Side::new()), opponent).build();
+    let theirs = game.active(OPPONENT).card();
+    game.use_attack(0);
+    assert_eq!(offered(&mut game), [EX, V]);
+    assert!(!game.offers(Choice::Card(theirs)));
+    choose(&mut game, V);
+    assert_attack_done(&mut game);
+    let benched = [0, 1, 2].map(|i| game.bench(OPPONENT, i).damage_counters().0);
+    assert_eq!((game.damage_counters(OPPONENT).0, benched), (0, [0, 6, 0]));
+}
+
+#[effect_test(
+    "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチの「ポケモンex」1匹に、210ダメージ。［ベンチは弱点・抵抗力を計算しない。］"
+)]
+fn the_active_pokemon_ex_is_not_on_the_bench() {
+    let text = "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチの「ポケモンex」1匹に、210ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let opponent = active(EX).bench(V);
+    let mut game = with_attack(None, text, deck(Side::new()), opponent).build();
+    game.use_attack(0);
+    assert_attack_done(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(0));
+}
+
+#[effect_test(
+    "自分の山札から「ヒビキのポケモン」と「基本炎エネルギー」を合計3枚まで選び、相手に見せて、手札に加える。そして山札を切る。"
+)]
+fn only_pokemon_of_the_owner_or_the_energy_are_searched() {
+    let text = "自分の山札から「ヒビキのポケモン」と「基本炎エネルギー」を合計3枚まで選び、相手に見せて、手札に加える。そして山札を切る。";
+    let you = Side::new()
+        .active(PLAIN)
+        .hand([CARD])
+        .deck([ETHAN, PLAIN, ROCKET, FIRE, LIGHTNING]);
+    let mut game = with_card(TrainerKind::Supporter, text, you, active(PLAIN)).build();
+    game.play(CARD);
+    assert_eq!(offered(&mut game), [FIRE, ETHAN]);
+}
+
+/// 「山札を引く」のは自分。「古代」のポケモンがいなければ使えない（公式 Q&A の覚醒のドラム）。
+#[effect_test("自分の場の「古代」のポケモンの数ぶん、山札を引く。")]
+fn the_player_draws_for_each_ancient_pokemon() {
+    let text = "自分の場の「古代」のポケモンの数ぶん、山札を引く。";
+    let game = |own| {
+        let you = active(own).bench(own).bench(PLAIN).hand([CARD]);
+        with_card(TrainerKind::Item, text, you, active(ANCIENT)).build()
+    };
+    let mut drawing = game(ANCIENT);
+    drawing.play(CARD);
+    assert_main(&mut drawing);
+    assert_eq!(drawing.ids(YOU, Zone::Hand).len(), 2);
+    assert!(drawing.ids(OPPONENT, Zone::Hand).is_empty());
+    assert!(!can_play(&mut game(FUTURE)));
+}
+
+/// 「たね」と書かれていないので、進化ポケモンも選べる（公式 Q&A のロトム「ロトコール」とロトムVSTAR）。
+#[effect_test(
+    "自分の山札から、名前に「ロトム」とつくポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。"
+)]
+fn evolved_pokemon_with_the_name_can_be_benched() {
+    let text = "自分の山札から、名前に「ロトム」とつくポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。";
+    let mut evolved = fighter(HOLDER, "しんかロトム", &[]);
+    evolved.stage = Stage::Stage1;
+    evolved.evolves_from = Some("コラッタ".to_owned());
+    let mut user = fighter(CARD, "ロトム", &[]);
+    user.attacks = vec![attack(None, text)];
+    let you = Side::new().active(CARD).deck([HOLDER, PLAIN, CARD, FIRE]);
+    let mut game = scenario(evolved, CardData::Pokemon(user), you, active(PLAIN)).build();
+    game.use_attack(0);
+    assert_eq!(offered(&mut game), [CARD, HOLDER]);
+    choose(&mut game, HOLDER);
+    game.done();
+    assert_attack_done(&mut game);
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), HOLDER);
 }
