@@ -102,6 +102,8 @@ pub(crate) enum TriggerEvent {
     KnockedOut {
         pokemon: PokemonId,
         owner: PlayerId,
+        // 前の版の保存データは、ワザを使ったプレイヤーだけを持つ。黙って「なし」と読まず、エラーにする。
+        #[serde(alias = "attacker")]
         attack: Option<AttackKnockOut>,
     },
 }

@@ -73,6 +73,7 @@ pub(crate) struct AttackKnockOut {
 pub(crate) struct KnockedOut {
     pokemon: PokemonId,
     /// ワザのダメージを受けてきぜつしたときの記録。効果やダメカンできぜつしたなら `None`。
+    #[serde(alias = "attacker")]
     attack: Option<AttackKnockOut>,
 }
 
