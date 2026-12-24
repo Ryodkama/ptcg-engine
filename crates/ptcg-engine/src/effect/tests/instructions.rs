@@ -882,6 +882,104 @@ fn hidden_cards_go_to_the_bottom_of_the_deck() {
     }
 }
 
+/// 相手の手札から選んで山札の下に置いた人は、そのカードと位置、残りの手札を知っている。相手が
+/// 引いても変わらない（docs/design-decisions.md 7.1）。
+#[test]
+fn whoever_chose_a_card_keeps_knowing_where_it_went() {
+    let from_hand = |chooser| {
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser,
+                from: CardSource::Zone {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                filter: CardFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::DeckBottom,
+            },
+            Effect::Draw {
+                player: PlayerSpec::Opponent,
+                count: Expr::Const(1),
+            },
+        ])
+    };
+    let game = |chooser| {
+        let side = || Side::new().active(MON).prizes([OTHER]);
+        let mut game = Scenario::new(cards())
+            .you(side())
+            .opponent(
+                side()
+                    .hand([FIRE_ENERGY, WATER_ENERGY, OTHER])
+                    .deck([FILLER, FILLER]),
+            )
+            .build();
+        game.resolve(from_hand(chooser));
+        let chosen = game.in_hand(OPPONENT, WATER_ENERGY);
+        game.choose(chosen);
+        assert_resolved(&mut game);
+        let seen = game.state().observe(YOU);
+        let theirs = seen.player(OPPONENT);
+        let hand: Vec<CardId> = theirs.hand().known().iter().map(|card| card.id()).collect();
+        let deck: Vec<(u32, CardIdx)> = theirs
+            .deck()
+            .positions()
+            .iter()
+            .map(|at| (at.from_top(), at.card().idx()))
+            .collect();
+        (chosen, hand, deck)
+    };
+    let (chosen, hand, deck) = game(PlayerSpec::You);
+    assert_eq!(hand, [FIRE_ENERGY, OTHER]);
+    assert_eq!(deck, [(1, chosen)]);
+    // 相手が自分で選んだら、どのカードかは分からない。
+    let (_, hand, deck) = game(PlayerSpec::Opponent);
+    assert_eq!((hand, deck), (Vec::new(), Vec::new()));
+}
+
+/// 山札から選び、切ってから上に置いたカードは、選んだ人だけが位置を知っている。
+#[test]
+fn a_card_put_on_top_after_shuffling_is_known_to_whoever_chose_it() {
+    let effect = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Deck,
+            },
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::DeckTop,
+        },
+    ]);
+    let side = Side::new().active(MON).deck([FILLER, OTHER, FIRE_ENERGY]);
+    let mut game = resolving(side, effect);
+    let chosen = card_in(&game, YOU, Zone::Deck, OTHER);
+    game.choose(chosen);
+    assert_resolved(&mut game);
+    let positions = |viewer| {
+        let seen = game.state().observe(viewer);
+        let positions = seen.player(YOU).deck().positions().to_vec();
+        positions
+            .into_iter()
+            .map(|at| (at.from_top(), at.card().idx()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(YOU), [(0, chosen)]);
+    assert_eq!(positions(OPPONENT), []);
+}
+
 /// 切ってからもどすので、どのカードがどこへ行ったかは、もどしたプレイヤーの出来事にも出さない。
 #[test]
 fn hidden_cards_move_face_down_for_both_players() {

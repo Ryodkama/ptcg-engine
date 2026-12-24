@@ -711,6 +711,22 @@ impl PlayerZones {
         &mut self.deck
     }
 
+    pub(crate) fn hand_mut(&mut self) -> &mut [CardIdx] {
+        &mut self.hand
+    }
+
+    pub(crate) fn prizes_mut(&mut self) -> &mut [CardIdx] {
+        &mut self.prizes
+    }
+
+    /// 場のポケモンのいちばん上のカード。バトル場、ベンチの順。裏向きのポケモンを入れ替えるのに使う。
+    pub(crate) fn field_cards_mut(&mut self) -> impl Iterator<Item = &mut CardIdx> {
+        self.active
+            .iter_mut()
+            .chain(&mut self.bench)
+            .map(|pokemon| &mut pokemon.card)
+    }
+
     /// 山札の上のカードを取り除いて返す。山札が無ければ `None`。
     pub(crate) fn pop_deck_top(&mut self) -> Option<CardIdx> {
         self.deck.pop()

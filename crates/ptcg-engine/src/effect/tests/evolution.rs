@@ -3,8 +3,11 @@
 use super::*;
 use crate::catalog::{ContinuousEffect, DeclaredWhen, Passive, PassiveCondition, Recipients};
 use crate::condition::SpecialCondition;
+use crate::config::{ChanceMode, GameConfig};
 use crate::damage::DamageCounters;
-use crate::testing::pokemon;
+use crate::decision::{ChanceOutcome, StepResult};
+use crate::rng::GameRng;
+use crate::testing::{Checked, OPPONENT, check_information_set, pokemon};
 
 const BASIC: CardId = CardId(1);
 /// [`BASIC`] から進化する。進化させたとき、1 回使える特性を持つ。
@@ -332,4 +335,129 @@ fn a_pokemon_can_evolve_on_the_second_players_first_turn() {
         };
         assert_eq!(game.offers(evolve), turn > 2, "{turn}");
     }
+}
+
+/// 山札を見て選んだのは自分だけで、相手には場に出たカードだけが見える。相手が山札にあると知っている同じ
+/// カードは、1 枚ぶん分からなくなる（docs/design-decisions.md 7.1）。
+#[test]
+fn the_opponent_sees_only_the_evolved_card() {
+    for evolves in [true, false] {
+        let you = Side::new().active(BASIC).deck([STAGE1, STAGE1, STAGE2]);
+        let mut game = game(3, you);
+        game.decision();
+        let shown = game.state().zones(YOU).deck()[..2].to_vec();
+        for card in shown {
+            game.state_mut().reveal(card, OPPONENT).unwrap();
+        }
+        game.resolve(evolve_this(CardZone::Deck));
+        let decision = effect_decision(&mut game);
+        let known = |game: &Game, viewer| {
+            let view = game.state().observe(viewer);
+            view.player(YOU).deck().known().len()
+        };
+        assert_eq!((known(&game, YOU), known(&game, OPPONENT)), (3, 2));
+        if evolves {
+            game.apply(decision.choices()[0]);
+        } else {
+            game.done();
+        }
+        assert_resolved(&mut game);
+        // 切ったので、残りの山札はどちらも知らない。
+        assert_eq!((known(&game, YOU), known(&game, OPPONENT)), (0, 0));
+        let view = game.state().observe(OPPONENT);
+        let active = view.player(YOU).active().unwrap().card().unwrap();
+        assert_eq!(active.id(), if evolves { STAGE1 } else { BASIC });
+    }
+}
+
+fn evolve_the_bench(first: Effect) -> Effect {
+    Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::Bench(PlayerSpec::You),
+            store: V0,
+        },
+        Effect::ForEachPokemon {
+            pokemon: V0,
+            each: V1,
+            body: Box::new(Effect::seq([
+                first,
+                evolutions(CardZone::Deck, Target::Chosen(V1), V2),
+                Effect::Evolve {
+                    card: V2,
+                    pokemon: V1,
+                },
+            ])),
+        },
+        Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        },
+    ])
+}
+
+/// 1 匹ずつ選んでいる途中でも、自分に見えるものだけから状態を作り直せ、続きを進められる。
+#[test]
+fn a_loop_can_be_rebuilt_in_the_middle() {
+    let you = Side::new()
+        .active(BASIC)
+        .bench(BASIC)
+        .bench(STAGE1)
+        .bench(OTHER_BASIC)
+        .deck([BASIC, STAGE1, STAGE2, OTHER_STAGE1, OTHER_BASIC]);
+    let mut game = game(3, you);
+    game.resolve(evolve_the_bench(Effect::seq([])));
+    let mut sampler = GameRng::from_seed([5; 32]);
+    let deck = [BASIC; 5];
+    for card in [STAGE1, STAGE2, OTHER_STAGE1] {
+        assert_eq!(choices(&mut game), [card]);
+        let checked = check_information_set(game.state(), YOU, &deck, &mut sampler);
+        assert_eq!(checked, Checked::Ok { compared: true }, "{card:?}");
+        let info = game.state().information_set(YOU).unwrap();
+        let mut built = info.determinize(&deck, &mut sampler).unwrap();
+        while let StepResult::Decision(decision) = built.step()
+            && decision.kind() != DecisionKind::MainAction
+        {
+            built.apply(decision.choices()[0]).unwrap();
+        }
+        let bench = built.zones(YOU).bench().iter();
+        let bench: Vec<CardId> = bench
+            .map(|pokemon| built.card(pokemon.card()).unwrap().id())
+            .collect();
+        assert_eq!(bench, [STAGE1, STAGE2, OTHER_STAGE1]);
+        game.choose(card_in(&game, YOU, Zone::Deck, card));
+    }
+    assert_resolved(&mut game);
+}
+
+/// 1 匹ずつの効果の中で投げるコインも、外から決められる。
+#[test]
+fn coins_in_a_loop_can_come_from_outside() {
+    let coin = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: Var(3),
+        },
+        Effect::when(Cond::heads(Var(3)), counters_on_opponent(1)),
+    ]);
+    let you = Side::new()
+        .active(BASIC)
+        .bench(BASIC)
+        .bench(BASIC)
+        .deck([STAGE1, STAGE1]);
+    let mut game = Scenario::new(cards())
+        .you(you.prizes([BASIC]))
+        .opponent(Side::new().active(BASIC).prizes([BASIC]))
+        .config(GameConfig {
+            chance: ChanceMode::External,
+            ..GameConfig::default()
+        })
+        .build();
+    game.resolve(evolve_the_bench(coin));
+    for (outcome, counters) in [(ChanceOutcome::Tails, 0), (ChanceOutcome::Heads, 1)] {
+        assert!(matches!(game.step(), StepResult::Chance(_)));
+        game.state_mut().apply_chance(outcome).unwrap();
+        assert_eq!(choices(&mut game), [STAGE1]);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+        game.choose(card_in(&game, YOU, Zone::Deck, STAGE1));
+    }
+    assert_resolved(&mut game);
 }

@@ -1,6 +1,6 @@
 //! 引数と戻り値の変換。
 
-use ptcg_engine::{CardId, GameConfig, PlayerId, RuleSet};
+use ptcg_engine::{CardId, ChanceMode, GameConfig, PlayerId, RuleSet};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -79,6 +79,8 @@ pub(super) fn settings_from(
         max_decisions: max_decisions.map(|Int(max)| max),
         tiebreak,
         rules,
+        // Python の口は、コインを外から決めるモードをまだ持たない。
+        chance: ChanceMode::Internal,
     })
     .map_err(|error| game_error(py, error))
 }

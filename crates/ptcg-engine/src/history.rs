@@ -131,6 +131,22 @@ impl History {
         }
     }
 
+    /// 記録が指すカード。どれも、両者が見たことがある。
+    pub(crate) fn public_cards(&self) -> impl Iterator<Item = CardIdx> {
+        // フィールドを足したときに、カードを指すかを決め忘れないよう、すべて書き出す。
+        let Self {
+            knocked_out: _,
+            records: _,
+            attacks,
+            knock_outs,
+            played,
+        } = self;
+        let attacks = attacks.iter().flatten().filter_map(|used| used.card);
+        attacks
+            .chain(knock_outs.iter().map(|record| record.card))
+            .chain(played.iter().map(|played| played.card))
+    }
+
     /// きぜつしたポケモンを記録する。前の番より古い記録は捨てる。
     pub(crate) fn record_knocked_out_pokemon(&mut self, record: KnockOutRecord) {
         let oldest = record.turn.get().saturating_sub(1);

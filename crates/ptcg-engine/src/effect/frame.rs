@@ -4,6 +4,7 @@
 //! 判断は保存せず、待っている選択と盤面から作る。状態が変われば作り直す
 //! （docs/design-decisions.md 2.4）。
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
-use crate::state::{GameState, ZoneError};
+use crate::state::{GameState, Watchers, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
@@ -31,6 +32,7 @@ use super::tree::{
     CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
+use super::unread::{self, Use};
 
 /// 効果を解決するフレーム。効果の出どころと、効果の中の変数、これから行うことを持つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +43,9 @@ pub(crate) struct EffectFrame {
     /// 効果の出どころのポケモン。
     pokemon: Option<PokemonId>,
     vars: Vars,
+    /// 変数に入れたカードがどれかを、置き場によらず知っているプレイヤー。無い変数は、だれも知らない。
+    #[serde(default)]
+    watchers: BTreeMap<Var, Watchers>,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
     /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
@@ -58,6 +63,8 @@ pub(crate) struct EffectFrame {
 pub(crate) enum Advance {
     /// 選択を待っている。
     Waiting,
+    /// コインの結果が外から与えられるのを待っている。
+    Flipping,
     /// 解決し終えた。
     Done,
 }
@@ -81,6 +88,20 @@ enum Task {
     Ask(Ask),
     /// カード固有の処理を `stage` から続ける。
     Custom { id: CustomId, stage: CustomStage },
+    /// コインを、あと `left` 回か、`None` ならウラが出るまで投げ、結果を `store` に入れる。
+    Flip {
+        left: Option<u32>,
+        heads: u32,
+        tails: u32,
+        store: Var,
+    },
+    /// `waiting` のポケモン 1 匹ずつにコインを投げ、オモテのポケモンを `store` に入れる。
+    FlipForEach {
+        /// まだ投げていないポケモン。末尾から投げる。
+        waiting: Vec<PokemonId>,
+        landed: Vec<PokemonId>,
+        store: Var,
+    },
 }
 
 /// 待っている選択。
@@ -120,6 +141,53 @@ enum AskKind {
     Option { options: Vec<Effect> },
 }
 
+impl Task {
+    /// これを行うとき、変数 `var` の今の値をどうするか。
+    fn usage(&self, var: Var) -> Use {
+        match self {
+            Task::Run(effect) => unread::of_effect(effect, var),
+            Task::Repeat { body, .. } => unread::of_effect(body, var).maybe(),
+            Task::ForEach {
+                remaining,
+                each,
+                body,
+            } => {
+                if remaining.is_empty() {
+                    Use::Leaves
+                } else {
+                    unread::of_each(*each, body, var)
+                }
+            }
+            Task::AndThen { then, .. } => unread::of_effect(then, var).maybe(),
+            Task::Ask(ask) => match &ask.kind {
+                AskKind::Cards {
+                    from,
+                    filter,
+                    store,
+                    ..
+                } => {
+                    let reads =
+                        unread::in_source(*from, var) || unread::in_card_filter(filter, var);
+                    Use::storing(reads, *store, var)
+                }
+                AskKind::Pokemon { filter, store, .. } => {
+                    Use::storing(unread::in_pokemon_filter(*filter, var), *store, var)
+                }
+                AskKind::YesNo { effect } => unread::of_effect(effect, var).maybe(),
+                AskKind::Option { options } => {
+                    let options = options.clone();
+                    let chooser = PlayerSpec::You;
+                    unread::of_effect(&Effect::ChooseOne { chooser, options }, var)
+                }
+            },
+            Task::Custom { .. } => Use::Reads,
+            Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
+                Use::storing(false, *store, var)
+            }
+        }
+    }
+}
+
 impl EffectFrame {
     /// `origin` のカードの効果 `effect` を解決し始めるフレーム。ワザと特性の効果では、
     /// 出どころのカードを上にもつ場のポケモンを「このポケモン」とする。
@@ -146,6 +214,7 @@ impl EffectFrame {
             owner,
             pokemon,
             vars: Vars::default(),
+            watchers: BTreeMap::new(),
             performed: 0,
             attack_failed: false,
             knocked_out_by_damage: Vec::new(),
@@ -215,7 +284,9 @@ impl EffectFrame {
             | Task::Repeat { .. }
             | Task::ForEach { .. }
             | Task::AndThen { .. }
-            | Task::Custom { .. } => None,
+            | Task::Custom { .. }
+            | Task::Flip { .. }
+            | Task::FlipForEach { .. } => None,
         }
     }
 
@@ -223,6 +294,10 @@ impl EffectFrame {
     pub(crate) fn run(mut self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self.advance(state)? {
             Advance::Waiting => state.push_frame(Frame::Effect(self)),
+            Advance::Flipping => {
+                state.push_frame(Frame::Effect(self));
+                return Ok(Progress::Flipping);
+            }
             // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
             Advance::Done => trigger::queue(state, TriggerTiming::OnAttachEnergy),
         }
@@ -279,6 +354,25 @@ impl EffectFrame {
                     }
                 }
                 Task::Custom { id, stage } => self.custom(state, id, stage)?,
+                Task::Flip {
+                    left,
+                    heads,
+                    tails,
+                    store,
+                } => {
+                    if !self.flip_coins(state, left, [heads, tails], store) {
+                        return Ok(Advance::Flipping);
+                    }
+                }
+                Task::FlipForEach {
+                    waiting,
+                    landed,
+                    store,
+                } => {
+                    if !self.flip_for_each(state, waiting, landed, store) {
+                        return Ok(Advance::Flipping);
+                    }
+                }
             }
         }
         Ok(Advance::Done)
@@ -348,6 +442,99 @@ impl EffectFrame {
             let stadium = CardKind::Trainer(TrainerKind::Stadium);
             card.owner() == self.owner || state.catalog().kind(card.id()) == Some(stadium)
         })
+    }
+
+    /// 中身が `viewer` に分からず、もう読まない変数を、カードの無い変数にする。`later` は、
+    /// この効果のあとに同じ変数で行う効果。
+    ///
+    /// 使い終わった変数には、山札にもどして切ったカードなどが残っている。
+    pub(crate) fn drop_unread_cards(
+        &mut self,
+        state: &GameState,
+        viewer: PlayerId,
+        later: &[Effect],
+    ) {
+        for var in self.vars.card_vars() {
+            if !self.hides_var_from(state, viewer, var) {
+                continue;
+            }
+            let tasks = self.tasks.iter().rev();
+            let used = tasks
+                .fold(Use::Leaves, |used, task| used.then(|| task.usage(var)))
+                .then(|| unread::of_effect(&Effect::Seq(later.to_vec()), var));
+            if used != Use::Reads {
+                // 変数があることは残す。まだ何も選んでいないかの判定に使う。
+                self.set_cards(var, Vec::new(), Watchers::EVERYONE);
+            }
+        }
+    }
+
+    /// 変数 `var` のカードの中身が、`viewer` に分からないか。カードを知っていても、選ばれたことを
+    /// 知らなければ分からない（見せたことのある手札から、相手に伏せて選んだときなど）。
+    fn hides_var_from(&self, state: &GameState, viewer: PlayerId, var: Var) -> bool {
+        let mut cards = self.vars.cards(var).iter();
+        !self.watchers_of(var).contains(viewer) || cards.any(|&card| !state.is_known(card, viewer))
+    }
+
+    /// 変数か、選んでいる途中の列に、`viewer` に分からないカードがあるか。
+    pub(crate) fn holds_card_hidden_from(&self, state: &GameState, viewer: PlayerId) -> bool {
+        let mut vars = self.vars.card_vars().into_iter();
+        vars.any(|var| self.hides_var_from(state, viewer, var))
+            || self.tasks.iter().any(|task| match task {
+                Task::Ask(Ask {
+                    chooser,
+                    kind: AskKind::Cards { picked, from, .. },
+                }) => {
+                    let private = *chooser != viewer && !from.is_public();
+                    let mut picked = picked.iter();
+                    picked.any(|&card| private || !state.is_known(card, viewer))
+                }
+                Task::Ask(_)
+                | Task::Run(_)
+                | Task::Repeat { .. }
+                | Task::ForEach { .. }
+                | Task::AndThen { .. }
+                | Task::Custom { .. }
+                | Task::Flip { .. }
+                | Task::FlipForEach { .. } => false,
+            })
+    }
+
+    /// `viewer` に見えないカードから選んでいる途中か。選べる数を、見えないカードから決めている。
+    pub(crate) fn hides_choice_from(&self, state: &GameState, viewer: PlayerId) -> bool {
+        let Some(Task::Ask(ask)) = self.tasks.last() else {
+            return false;
+        };
+        match &ask.kind {
+            AskKind::Cards { from, .. } => self
+                .scope(state)
+                .source_cards(*from, &CardFilter::Any)
+                .into_iter()
+                .any(|card| !state.is_known(card, viewer)),
+            // 場のポケモンと、効果の中の選択肢は、両者に見えている。
+            AskKind::Pokemon { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => false,
+        }
+    }
+
+    /// 待っている選択が、選択肢に領域の並びのまま出しているカードの領域。トラッシュは並びも公開なので
+    /// 含めない。
+    pub(crate) fn asked_zone(&self) -> Option<Location> {
+        let Some(Task::Ask(ask)) = self.tasks.last() else {
+            return None;
+        };
+        let AskKind::Cards {
+            from: CardSource::Zone { player, zone },
+            ..
+        } = ask.kind
+        else {
+            return None;
+        };
+        let zone = match zone {
+            CardZone::Deck => Zone::Deck,
+            CardZone::Hand => Zone::Hand,
+            CardZone::Discard => return None,
+        };
+        Some(Location::new(self.player(player), zone))
     }
 
     /// 待っている選択の判断。
@@ -421,9 +608,55 @@ impl EffectFrame {
     /// 判断を出せないときだけここに来て、何もしない。
     fn finish(&mut self, ask: Ask) {
         match ask.kind {
-            AskKind::Cards { picked, store, .. } => self.vars.set(store, Value::Cards(picked)),
+            AskKind::Cards {
+                picked,
+                store,
+                from,
+                ..
+            } => {
+                let watchers = if from.is_public() {
+                    Watchers::EVERYONE
+                } else {
+                    Watchers::only(ask.chooser)
+                };
+                self.set_cards(store, picked, watchers);
+            }
             AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
             AskKind::YesNo { .. } | AskKind::Option { .. } => {}
+        }
+    }
+
+    /// カードを変数に入れる。`watchers` は、どのカードかを知っている。
+    fn set_cards(&mut self, store: Var, cards: Vec<CardIdx>, watchers: Watchers) {
+        self.vars.set(store, Value::Cards(cards));
+        self.watchers.insert(store, watchers);
+    }
+
+    /// 変数 `var` のカードがどれかを知っているプレイヤー。
+    fn watchers_of(&self, var: Var) -> Watchers {
+        self.watchers.get(&var).copied().unwrap_or_default()
+    }
+
+    /// `from` のカードを選ばずにすべて集めたとき、どのカードかを知っているプレイヤー。だれが知っているかを
+    /// 状態の知識から求めると、それが見えない側に漏れるので、領域だけで決める。
+    fn watchers_of_all(&self, from: CardSource) -> Watchers {
+        match from {
+            CardSource::Looked(var) | CardSource::Chosen(var) => self.watchers_of(var),
+            CardSource::Zone {
+                player,
+                zone: CardZone::Hand,
+            } => Watchers::only(self.player(player)),
+            CardSource::Zone {
+                zone: CardZone::Deck,
+                ..
+            } => Watchers::NOBODY,
+            CardSource::Zone {
+                zone: CardZone::Discard,
+                ..
+            }
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::Stadium => Watchers::EVERYONE,
         }
     }
 
@@ -485,9 +718,24 @@ impl EffectFrame {
                 each,
                 body: *body,
             }),
-            Effect::FlipCoins { flips, store } => self.flip_coins(state, &flips, store),
+            Effect::FlipCoins { flips, store } => {
+                let left = match flips {
+                    Flips::Times(times) => Some(self.scope(state).eval(&times)),
+                    Flips::UntilTails => None,
+                };
+                self.tasks.push(Task::Flip {
+                    left,
+                    heads: 0,
+                    tails: 0,
+                    store,
+                });
+            }
             Effect::FlipCoinForEach { pokemon, heads } => {
-                self.flip_coin_for_each(state, pokemon, heads);
+                self.tasks.push(Task::FlipForEach {
+                    waiting: self.vars.pokemon(pokemon).iter().rev().copied().collect(),
+                    landed: Vec::new(),
+                    store: heads,
+                });
             }
             Effect::LookAtDeckTop {
                 player,
@@ -512,7 +760,8 @@ impl EffectFrame {
                 store,
             } => {
                 let cards = self.scope(state).source_cards(from, &filter);
-                self.vars.set(store, Value::Cards(cards));
+                let watchers = self.watchers_of_all(from);
+                self.set_cards(store, cards, watchers);
             }
             Effect::ChoosePokemon {
                 chooser,
@@ -558,6 +807,7 @@ impl EffectFrame {
                         }
                     }
                 }
+                self.watchers.insert(cards, Watchers::EVERYONE);
             }
             Effect::Draw { player, count } => {
                 let player = self.player(player);
@@ -588,7 +838,7 @@ impl EffectFrame {
                     discarded.push(state.move_deck_top(player, discard)?);
                     self.mark_performed();
                 }
-                self.vars.set(store, Value::Cards(discarded));
+                self.set_cards(store, discarded, Watchers::EVERYONE);
             }
             Effect::PickUnseen {
                 player,
@@ -599,7 +849,7 @@ impl EffectFrame {
                 let mut hand = state.zones(self.player(player)).hand().to_vec();
                 state.rng_mut().shuffle(&mut hand);
                 hand.truncate(count);
-                self.vars.set(store, Value::Cards(hand));
+                self.set_cards(store, hand, Watchers::NOBODY);
             }
             Effect::ShuffleDeck { player } => {
                 let player = self.player(player);
@@ -609,7 +859,7 @@ impl EffectFrame {
                 let player = self.player(player);
                 let hand = Location::new(player, Zone::Hand);
                 for card in state.zones(player).hand().to_vec() {
-                    state.move_to_deck(card, hand, DeckEnd::Top)?;
+                    state.move_to_deck(card, hand, DeckEnd::Top, Watchers::NOBODY)?;
                 }
                 state.shuffle_deck(player);
                 if !state.zones(player).deck().is_empty() {
@@ -617,15 +867,19 @@ impl EffectFrame {
                 }
             }
             Effect::ShuffleToDeckBottom { cards } => {
+                let watchers = self.watchers_of(cards);
                 let mut cards = self.vars.cards(cards).to_vec();
                 state.rng_mut().shuffle(&mut cards);
                 for card in cards {
-                    if state.hide_at_deck_bottom(card) {
+                    if state.hide_at_deck_bottom(card, watchers) {
                         self.mark_performed();
                     }
                 }
             }
-            Effect::Clear(var) => self.vars.clear(var),
+            Effect::Clear(var) => {
+                self.vars.clear(var);
+                self.watchers.remove(&var);
+            }
             Effect::CollectPokemon { target, store } => {
                 let pokemon = self
                     .scope(state)
@@ -707,10 +961,17 @@ impl EffectFrame {
                 if shielded.contains(&pokemon) {
                     return Ok(());
                 }
+                let mut attached_all = true;
                 for card in self.vars.cards(cards).to_vec() {
                     if attach_energy(state, card, pokemon)? {
                         self.mark_performed();
+                    } else {
+                        attached_all = false;
                     }
+                }
+                // 場につけたカードは、選んだことも両者に分かる。
+                if attached_all {
+                    self.watchers.insert(cards, Watchers::EVERYONE);
                 }
             }
             Effect::AttachEnergyToEach { cards, to } => {
@@ -1016,35 +1277,74 @@ impl EffectFrame {
             .collect()
     }
 
-    /// 効果のコインを 1 回投げ、結果を出来事に出す。
-    fn flip_coin(&self, state: &mut GameState) -> CoinFace {
-        let face = state.rng_mut().flip_coin();
+    /// 効果のコインを 1 回投げ、結果を出来事に出す。結果を待つなら `None`。
+    fn flip_coin(&self, state: &mut GameState) -> Option<CoinFace> {
+        let face = state.flip_coin()?;
         if let Some(source) = state.card_view(self.origin.card()) {
             state.emit(Event::EffectCoinFlipped { source, face });
         }
-        face
+        Some(face)
     }
 
-    fn flip_coins(&mut self, state: &mut GameState, flips: &Flips, store: Var) {
-        let (mut heads, mut tails) = (0_u32, 0_u32);
-        let mut flip = |state: &mut GameState| {
-            let face = self.flip_coin(state);
+    /// [`Task::Flip`] を行う。結果を待つなら、続きを積んで `false` を返す。
+    fn flip_coins(
+        &mut self,
+        state: &mut GameState,
+        mut left: Option<u32>,
+        [mut heads, mut tails]: [u32; 2],
+        store: Var,
+    ) -> bool {
+        while left != Some(0) {
+            let Some(face) = self.flip_coin(state) else {
+                self.tasks.push(Task::Flip {
+                    left,
+                    heads,
+                    tails,
+                    store,
+                });
+                return false;
+            };
             match face {
                 CoinFace::Heads => heads = heads.saturating_add(1),
                 CoinFace::Tails => tails = tails.saturating_add(1),
             }
-            face
-        };
-        match flips {
-            Flips::Times(times) => {
-                let times = self.scope(state).eval(times);
-                for _ in 0..times {
-                    flip(state);
-                }
-            }
-            Flips::UntilTails => while flip(state) == CoinFace::Heads {},
+            left = match left {
+                Some(left) => Some(left.saturating_sub(1)),
+                None => (face == CoinFace::Tails).then_some(0),
+            };
         }
         self.vars.set(store, Value::Coins { heads, tails });
+        true
+    }
+
+    /// [`Task::FlipForEach`] を行う。結果を待つなら、続きを積んで `false` を返す。
+    fn flip_for_each(
+        &mut self,
+        state: &mut GameState,
+        mut waiting: Vec<PokemonId>,
+        mut landed: Vec<PokemonId>,
+        store: Var,
+    ) -> bool {
+        while let Some(id) = waiting.pop() {
+            if field_pokemon(state, id).is_none() {
+                continue;
+            }
+            match self.flip_coin(state) {
+                Some(CoinFace::Heads) => landed.push(id),
+                Some(CoinFace::Tails) => {}
+                None => {
+                    waiting.push(id);
+                    self.tasks.push(Task::FlipForEach {
+                        waiting,
+                        landed,
+                        store,
+                    });
+                    return false;
+                }
+            }
+        }
+        self.vars.set(store, Value::Pokemon(landed));
+        true
     }
 
     /// `cards` のカードを `to` へ動かす。`reveal` なら全員に見せて動かす。
@@ -1056,13 +1356,27 @@ impl EffectFrame {
         reveal: bool,
         shielded: &[CardIdx],
     ) -> Result<(), ZoneError> {
+        let watchers = if reveal {
+            Watchers::EVERYONE
+        } else {
+            self.watchers_of(cards)
+        };
+        let mut moved_all = true;
         for card in self.scope(state).cards_to_move(cards) {
-            if holder(state, card).is_some_and(|holder| shielded.contains(&holder)) {
-                continue;
-            }
-            if move_card(state, card, to, reveal)? {
+            let blocked = holder(state, card).is_some_and(|holder| shielded.contains(&holder));
+            if !blocked && move_card(state, card, to, reveal, watchers)? {
                 self.mark_performed();
+            } else {
+                moved_all = false;
             }
+        }
+        // 見える所に置いたカードは、選んだことも両者に分かる。
+        let seen = match to {
+            Destination::Discard | Destination::Bench => true,
+            Destination::Hand | Destination::DeckTop | Destination::DeckBottom => reveal,
+        };
+        if seen && moved_all {
+            self.watchers.insert(cards, Watchers::EVERYONE);
         }
         Ok(())
     }
@@ -1108,16 +1422,6 @@ impl EffectFrame {
         }
     }
 
-    fn flip_coin_for_each(&mut self, state: &mut GameState, pokemon: Var, heads: Var) {
-        let mut landed = Vec::new();
-        for id in self.vars.pokemon(pokemon).to_vec() {
-            if field_pokemon(state, id).is_some() && self.flip_coin(state) == CoinFace::Heads {
-                landed.push(id);
-            }
-        }
-        self.vars.set(heads, Value::Pokemon(landed));
-    }
-
     /// `player` の山札の `end` から `count` 枚を見て、`end` に近い順に `store` に入れる。
     fn look_at_deck(
         &mut self,
@@ -1137,9 +1441,9 @@ impl EffectFrame {
             DeckEnd::Bottom => deck.iter().take(count).copied().collect(),
         };
         for &card in &looked {
-            state.reveal(card, self.owner)?;
+            state.reveal_in_place(card, self.owner)?;
         }
-        self.vars.set(store, Value::Cards(looked));
+        self.set_cards(store, looked, Watchers::only(self.owner));
         Ok(())
     }
 
@@ -1230,7 +1534,11 @@ impl EffectFrame {
                 Task::Repeat { body, .. } => rest.push(body.clone()),
                 // 前の文を何も行わないので、後の文も行わない。
                 Task::AndThen { .. } => {}
-                Task::Ask(_) | Task::Custom { .. } | Task::ForEach { .. } => return false,
+                Task::Ask(_)
+                | Task::Custom { .. }
+                | Task::ForEach { .. }
+                | Task::Flip { .. }
+                | Task::FlipForEach { .. } => return false,
             }
         }
         !may_change(
@@ -1432,6 +1740,7 @@ fn move_card(
     card: CardIdx,
     to: Destination,
     reveal: bool,
+    watchers: Watchers,
 ) -> Result<bool, ZoneError> {
     let Some(owner) = state.card(card).map(|instance| instance.owner()) else {
         return Err(ZoneError::UnknownCard(card));
@@ -1448,15 +1757,17 @@ fn move_card(
     let target = Location::new(owner, zone);
     match place {
         Place::Pile(from) => match to {
-            Destination::DeckTop => move_pile(state, card, from, target, DeckEnd::Top, reveal)?,
+            Destination::DeckTop => {
+                move_pile(state, card, from, target, DeckEnd::Top, reveal, watchers)?
+            }
             Destination::DeckBottom => {
-                move_pile(state, card, from, target, DeckEnd::Bottom, reveal)?;
+                move_pile(state, card, from, target, DeckEnd::Bottom, reveal, watchers)?;
             }
             Destination::Hand | Destination::Discard => {
                 if from == target {
                     return Ok(false);
                 }
-                move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
+                move_pile(state, card, from, target, DeckEnd::Top, reveal, watchers)?;
             }
             Destination::Bench => {
                 let kind = state
@@ -1467,12 +1778,12 @@ fn move_card(
                 {
                     return Ok(false);
                 }
-                move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
+                move_pile(state, card, from, target, DeckEnd::Top, reveal, watchers)?;
             }
         },
         Place::Pokemon(from) => match to {
-            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top)?,
-            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom)?,
+            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top, watchers)?,
+            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom, watchers)?,
             Destination::Hand | Destination::Discard => state.move_card(card, from, target)?,
             // 場のポケモンはもう場にいる。
             Destination::Bench => return Ok(false),
@@ -1503,24 +1814,20 @@ fn move_pile(
     to: Location,
     end: DeckEnd,
     reveal: bool,
+    watchers: Watchers,
 ) -> Result<(), ZoneError> {
-    match (reveal, to.zone == Zone::Deck) {
-        (false, true) => state.move_to_deck(card, from, end),
-        (false, false) => state.move_card(card, from, to),
-        // 山札の中で置き直すときは、見せてから置き直す。
-        (true, _) if from == to => {
-            for viewer in PlayerId::ALL {
-                if state
-                    .card(card)
-                    .is_some_and(|instance| !instance.is_known_by(viewer))
-                {
-                    state.reveal(card, viewer)?;
-                }
-            }
-            state.move_to_deck(card, from, end)
-        }
-        (true, _) => state.move_card_revealed(card, from, to, end),
+    if to.zone != Zone::Deck {
+        return state.move_card_watched(card, from, to, end, watchers);
     }
+    // 山札の中で置き直すときは、見せてから置き直す。
+    if reveal && from == to {
+        for viewer in PlayerId::ALL {
+            if !state.is_known(card, viewer) {
+                state.reveal(card, viewer)?;
+            }
+        }
+    }
+    state.move_to_deck(card, from, end, watchers)
 }
 
 /// `card` を受けとめる場のポケモン（いちばん上のカード）。場のポケモンならそれ自身、付いている

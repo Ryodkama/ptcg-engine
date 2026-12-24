@@ -50,6 +50,25 @@ pub(crate) enum PlayFrame {
 }
 
 impl PlayFrame {
+    /// 使っているカード。両者が見ている。
+    pub(crate) fn card(&self) -> CardIdx {
+        match *self {
+            PlayFrame::PayCost { source, .. } => source,
+            PlayFrame::Discard { card } => card,
+        }
+    }
+
+    /// `viewer` に見えないカードから、コストを選んでいる途中か。
+    pub(crate) fn hides_choice_from(&self, state: &GameState, viewer: PlayerId) -> bool {
+        match *self {
+            PlayFrame::PayCost { player, .. } => {
+                let hand = state.zones(player).hand();
+                hand.iter().any(|&card| !state.is_known(card, viewer))
+            }
+            PlayFrame::Discard { .. } => false,
+        }
+    }
+
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match *self {
             PlayFrame::PayCost {
@@ -293,6 +312,11 @@ struct AbilityUse {
 impl UsedAbilities {
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+
+    /// 使った特性を持っていたカード。
+    pub(crate) fn cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
+        self.0.iter().map(|used| used.card)
     }
 
     /// `player` が、場のポケモン `pokemon`（いちばん上のカードが `card`）の `ability` 番目の特性を
