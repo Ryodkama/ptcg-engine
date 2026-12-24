@@ -50,9 +50,13 @@ struct Hidden {
     face_down: Vec<usize>,
     /// 手札の、先頭に並べた分かっているカードの数。
     known_in_hand: usize,
+    /// サイドにあると分かっているカード。添字の順。
+    known_prizes: Vec<CardIdx>,
     /// 山札にあると分かっているが、何枚目かは分からないカード。
     unplaced: Vec<CardIdx>,
-    /// 山札の、何のカードか分からない位置。
+    /// 位置の組だけが分かっている山札のカード。位置と、添字の順のカード。
+    groups: Vec<(Vec<usize>, Vec<CardIdx>)>,
+    /// 山札の、何のカードか分からない位置。組の位置は含まない。
     deck_slots: Vec<usize>,
 }
 
@@ -200,8 +204,14 @@ impl GameState {
         let (cards, zones) = base.cards_and_zones_mut();
         for card in &mut *cards {
             // 相手が位置を知っていることは、自分も位置を知っているカードについてだけ分かる。
-            if card.is_placed_by(opponent) && !card.is_placed_by(me) {
-                card.set_placed(opponent, false);
+            if !card.is_placed_by(me) {
+                card.forget_position(opponent);
+            }
+        }
+        // サイドは伏せてあるので、自分が中身を推理できても、相手が知っているかは分からない。
+        for &card in hidden.iter().flat_map(|hidden| &hidden.known_prizes) {
+            if let Some(card) = cards.get_mut(card.as_usize()) {
+                card.set_known(opponent, false);
             }
         }
         for &card in &theirs.unidentified {
@@ -429,17 +439,21 @@ impl Hidden {
         let field = || zones.field().map(FieldPokemon::card);
         let mut cards: Vec<CardIdx> = field()
             .chain(zones.hand().iter().copied())
+            .chain(zones.prizes().iter().copied())
             .chain(zones.deck().iter().copied())
             .filter(unknown)
-            .chain(zones.prizes().iter().copied())
             .collect();
         cards.sort_unstable();
-        let is_placed = |card: CardIdx| state.card(card).is_some_and(|card| card.is_placed_by(me));
+        let mut known_prizes: Vec<CardIdx> = zones.prizes().to_vec();
+        known_prizes.retain(|card| !unknown(card));
+        known_prizes.sort_unstable();
+        let is_anchored =
+            |card: CardIdx| state.card(card).is_some_and(|card| card.is_anchored_by(me));
         let mut unplaced: Vec<CardIdx> = zones
             .deck()
             .iter()
             .copied()
-            .filter(|&card| !unknown(&card) && !is_placed(card))
+            .filter(|&card| !unknown(&card) && !is_anchored(card))
             .collect();
         unplaced.sort_unstable();
         Self {
@@ -447,8 +461,10 @@ impl Hidden {
             unidentified: Vec::new(),
             face_down: positions(field(), |card| unknown(&card)),
             known_in_hand: zones.hand().iter().filter(|card| !unknown(card)).count(),
+            known_prizes,
             unplaced,
-            deck_slots: positions(zones.deck().iter().copied(), |card| !is_placed(card)),
+            groups: state.deck_group_slots(owner, me),
+            deck_slots: positions(zones.deck().iter().copied(), |card| !is_anchored(card)),
         }
     }
 
@@ -462,8 +478,8 @@ impl Hidden {
         });
     }
 
-    /// 見えないカードを `order` の順に、裏向きの場のポケモン、手札、サイド、山札に置く。山札に
-    /// あるとだけ分かっているカードがあれば、`mix` で混ぜる。
+    /// 見えないカードを `order` の順に、裏向きの場のポケモン、手札、サイド、山札に置く。領域か
+    /// 位置の組だけが分かっているカードは、`mix` で混ぜる。
     fn place(
         &self,
         cards: &mut [CardInstance],
@@ -497,10 +513,18 @@ impl Hidden {
             *slot = card;
             set_owner_knows(card, true);
         }
-        // サイドのカードを、裏のまま知る方法は無い。
-        for (slot, card) in zones.prizes_mut().iter_mut().zip(&mut order) {
-            *slot = card;
+        let pile = zones.prizes_mut();
+        let unknown = pile.len().saturating_sub(self.known_prizes.len());
+        let mut prizes: Vec<CardIdx> = order.by_ref().take(unknown).collect();
+        for &card in &prizes {
             set_owner_knows(card, false);
+        }
+        if !self.known_prizes.is_empty() {
+            prizes.extend(&self.known_prizes);
+            mix(&mut prizes);
+        }
+        for (slot, card) in pile.iter_mut().zip(prizes) {
+            *slot = card;
         }
         let mut deck: Vec<CardIdx> = order.collect();
         for &card in &deck {
@@ -511,10 +535,18 @@ impl Hidden {
             mix(&mut deck);
         }
         let pile = zones.deck_mut();
-        for (&slot, card) in self.deck_slots.iter().zip(deck) {
-            if let Some(slot) = pile.get_mut(slot) {
-                *slot = card;
+        let mut put = |slots: &[usize], cards: Vec<CardIdx>| {
+            for (&slot, card) in slots.iter().zip(cards) {
+                if let Some(slot) = pile.get_mut(slot) {
+                    *slot = card;
+                }
             }
+        };
+        put(&self.deck_slots, deck);
+        for (slots, cards) in &self.groups {
+            let mut cards = cards.clone();
+            mix(&mut cards);
+            put(slots, cards);
         }
     }
 }

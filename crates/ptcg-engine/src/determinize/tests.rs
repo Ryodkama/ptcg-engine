@@ -17,7 +17,7 @@ use crate::effect::{
 };
 use crate::ids::{AbilityIndex, AttackIndex, PokemonId};
 use crate::play::PlayFrame;
-use crate::state::Watchers;
+use crate::state::{Sight, Watchers};
 use crate::testing::{
     Checked, Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set,
 };
@@ -693,4 +693,110 @@ fn setup_reports_limit_the_opponents_hidden_cards() {
         }
     }
     assert!(without > 0 && face_down > 0, "{without} {face_down}");
+}
+
+/// 切って山札の下にもどしたカードは、その枚数のどこかにある。作り直しても、組の中だけで入れ替わる。
+#[test]
+fn cards_shuffled_to_the_bottom_stay_in_their_places_as_a_group() {
+    let mut game = game();
+    game.resolve(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::ShuffleToDeckBottom { cards: V0 },
+    ]));
+    let hand = game.state().zones(YOU).hand().to_vec();
+    game.decision();
+    let state = game.state_mut();
+    let groups = |state: &GameState, viewer| {
+        let seen = state.observe(viewer);
+        let groups = seen.player(YOU).deck().groups().iter();
+        groups
+            .map(|group| (group.from_top().to_vec(), group.cards().len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(groups(state, YOU), [(vec![8, 9], 2)]);
+    assert_eq!(groups(state, OPPONENT), []);
+    let mut orders = BTreeSet::new();
+    for seed in 0..30 {
+        let built = rebuilt(state, YOU, seed);
+        assert_eq!(built.observe(YOU), state.observe(YOU));
+        orders.insert(built.zones(YOU).deck()[..2].to_vec());
+    }
+    assert_eq!(orders.len(), 2);
+    assert!(orders.iter().flatten().all(|card| hand.contains(card)));
+    // 上から引いても、組は残る。組の 1 枚を引けば、残りの 1 枚の位置が分かる。
+    let to_hand = Location::new(YOU, Zone::Hand);
+    for _ in 0..8 {
+        state.move_deck_top(YOU, to_hand).unwrap();
+    }
+    assert_eq!(groups(state, YOU), [(vec![0, 1], 2)]);
+    let drawn = state.move_deck_top(YOU, to_hand).unwrap();
+    assert!(hand.contains(&drawn));
+    assert_eq!(groups(state, YOU), []);
+    let seen = state.observe(YOU);
+    let positions = seen.player(YOU).deck().positions();
+    assert_eq!(positions.len(), 1);
+    assert_eq!(positions[0].from_top(), 0);
+    let built = rebuilt(state, YOU, 0);
+    assert_eq!(built.zones(YOU).deck(), state.zones(YOU).deck());
+}
+
+/// 位置の組のどれか 1 枚が伏せて動くと、どれが動いたか分からないので、組の知識は消える。
+#[test]
+fn a_hidden_move_out_of_a_group_breaks_it() {
+    let mut views = Vec::new();
+    for slot in 0..2 {
+        let mut game = game();
+        game.decision();
+        let state = game.state_mut();
+        let hand = state.zones(YOU).hand().to_vec();
+        assert_eq!(state.hide_at_deck_bottom(&hand, Watchers::NOBODY), 2);
+        state.take_events();
+        let card = state.zones(YOU).deck()[slot];
+        let among = [card];
+        let sight = Sight {
+            watchers: Watchers::only(OPPONENT),
+            among: Some(&among),
+        };
+        let pile = Location::new(YOU, Zone::Deck);
+        state.move_to_deck(card, pile, DeckEnd::Top, sight).unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        let seen = state.observe(YOU);
+        let deck = seen.player(YOU).deck();
+        assert_eq!((deck.groups(), deck.positions()), (&[][..], &[][..]));
+        // 山札にあることは分かっている。
+        assert_eq!(deck.known().len(), 2);
+        views.push((seen, state.take_events().view(YOU)));
+    }
+    assert_eq!(views[0], views[1]);
+}
+
+/// 相手が山札を見ている途中で自分が選ぶときも、見た中身は分からず、作り直せる。
+#[test]
+fn cards_the_opponent_is_looking_at_are_not_told() {
+    let mut game = game();
+    game.resolve(Effect::seq([
+        Effect::LookAtDeckTop {
+            player: PlayerSpec::You,
+            count: Expr::Const(3),
+            store: V0,
+        },
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::Opponent,
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V1,
+        },
+    ]));
+    assert_eq!(game.decision().player(), OPPONENT);
+    let deck = deck_of(game.state(), YOU);
+    let checked = check_information_set(game.state(), OPPONENT, &deck, &mut rng(7));
+    assert_eq!(checked, Checked::Ok { compared: true });
 }
