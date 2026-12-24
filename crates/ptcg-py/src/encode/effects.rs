@@ -1,0 +1,259 @@
+//! 受けている効果 1 つを、固定の列にする。
+//!
+//! 効果の中身は入れ子の木なので、よく使う数と引数だけを列にし、残りの違いは `signature` で見分ける。
+
+use ptcg_cards::CardDb;
+use ptcg_engine::{
+    AttackerKind, CardId, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    DamageCondition, EffectPeriod, EffectSource, KnockOutCondition, PassiveCondition,
+    PlayerEffectView, PokemonEffect, PokemonEffectView, Recipients, SpecialCondition,
+    TriggerPokemon, TriggerWhen,
+};
+use serde::Serialize;
+
+use super::cards::card_number;
+use super::number;
+use super::rows::EffectRow;
+use super::vocabulary::{self as v, Argument};
+use crate::hash::Fnv1a;
+
+/// 今の番が `turn` のときの、ポケモンが受けている効果。`side`、`pokemon`、`user` は呼ぶ側が入れる。
+pub(super) fn on_pokemon(db: &CardDb, turn: i32, view: &PokemonEffectView) -> EffectRow {
+    let (effect, detail) = match view.effect() {
+        &PokemonEffect::Continuous(effect) => (v::continuous(effect), continuous(effect)),
+        PokemonEffect::Listener(trigger) => (v::trigger(trigger.when), listener(trigger.when)),
+    };
+    EffectRow {
+        recipients: v::recipients_code(Recipients::This),
+        signature: signature(view.effect()),
+        ..common(db, turn, view.period(), view.source())
+    }
+    .with(effect, detail)
+}
+
+/// [`on_pokemon`] と同じ。プレイヤーが受けている効果。
+pub(super) fn on_player(db: &CardDb, turn: i32, view: &PlayerEffectView) -> EffectRow {
+    let passive = view.effect();
+    EffectRow {
+        recipients: v::recipients_code(passive.recipients),
+        conditional: i32::from(passive.condition != PassiveCondition::Always),
+        signature: signature(passive),
+        ..common(db, turn, view.period(), view.source())
+    }
+    .with(v::continuous(passive.effect), continuous(passive.effect))
+}
+
+fn common(db: &CardDb, turn: i32, period: EffectPeriod, source: Option<EffectSource>) -> EffectRow {
+    let turns_left = match period {
+        EffectPeriod::DuringTurn(last) | EffectPeriod::ThroughTurn(last) => {
+            number(last).saturating_sub(turn)
+        }
+        EffectPeriod::WhileInPlay => 0,
+    };
+    EffectRow {
+        period: v::period_code(period),
+        turns_left,
+        source: source.map_or(0, v::source_code),
+        source_card: source.map_or(0, |source| card_number(db, source_card(source))),
+        ..EffectRow::default()
+    }
+}
+
+impl EffectRow {
+    fn with(self, effect: i32, detail: Detail) -> Self {
+        Self {
+            effect,
+            amount: detail.amount,
+            sets_amount: i32::from(detail.sets_amount),
+            argument: detail.argument.code(),
+            when: detail.when,
+            ..self
+        }
+    }
+}
+
+fn source_card(source: EffectSource) -> CardId {
+    match source {
+        EffectSource::Attack(card)
+        | EffectSource::Ability(card)
+        | EffectSource::Trainer(card)
+        | EffectSource::Tool(card) => card,
+    }
+}
+
+/// 効果の種類のほかに、列にする値。
+struct Detail {
+    amount: i32,
+    sets_amount: bool,
+    argument: Argument,
+    when: i32,
+}
+
+const NOTHING: Detail = Detail {
+    amount: 0,
+    sets_amount: false,
+    argument: Argument::None,
+    when: 0,
+};
+
+fn amount(amount: impl Into<i32>) -> Detail {
+    Detail {
+        amount: amount.into(),
+        ..NOTHING
+    }
+}
+
+fn argument(argument: Argument) -> Detail {
+    Detail {
+        argument,
+        ..NOTHING
+    }
+}
+
+fn when(when: i32) -> Detail {
+    Detail { when, ..NOTHING }
+}
+
+fn continuous(effect: ContinuousEffect) -> Detail {
+    use ContinuousEffect as E;
+    match effect {
+        E::NegateAbilities
+        | E::NegateTools
+        | E::NoWeakness
+        | E::NoResistance
+        | E::NoAttackCost
+        | E::NoRetreatCost
+        | E::AttackNeedsHeads
+        | E::IgnoresOpponentsActiveEffects
+        | E::RetreatEnergyToHand => NOTHING,
+        E::AddType(energy_type) | E::EvolveOnEnteredTurn(energy_type) => {
+            argument(Argument::Type(energy_type))
+        }
+        E::MaxHp(change) | E::DamageToOpponentsActive(change) => amount(change),
+        E::AttackCost(change) | E::RetreatCost(change) => amount(change),
+        E::Cannot(action) | E::Can(action) => argument(Argument::Action(action)),
+        E::CannotUseAttack(attack) => amount(attack.0),
+        E::NoAttackDamage(condition) | E::NoAttackEffects(condition) => {
+            when(damage_condition(condition))
+        }
+        E::NoAttackDamageFrom(attacker) | E::NoAttackDamageFromOpponents(attacker) => {
+            argument(attacker_kind(attacker))
+        }
+        E::NoTrainerEffects(kind) | E::CannotPlay(kind) => argument(Argument::Trainer(kind)),
+        E::NoCondition(ConditionImmunity::All) => NOTHING,
+        E::NoCondition(ConditionImmunity::Only(condition)) => {
+            argument(Argument::Condition(condition))
+        }
+        E::DamageDealt {
+            amount: change,
+            when: condition,
+        }
+        | E::DamageTaken {
+            amount: change,
+            when: condition,
+        } => Detail {
+            when: damage_condition(condition),
+            ..amount(change)
+        },
+        E::DamageToOpponentsActiveWithTag {
+            amount: change,
+            tag,
+        } => Detail {
+            argument: Argument::Tag(tag),
+            ..amount(change)
+        },
+        E::CannotPlayWithTag(tag) => argument(Argument::Tag(tag)),
+        E::ConditionCounters { condition, change } => {
+            let (counters, sets_amount) = match change {
+                CounterChange::Become(counters) => (counters, true),
+                CounterChange::More(counters) => (counters, false),
+            };
+            Detail {
+                sets_amount,
+                argument: Argument::Condition(match condition {
+                    CounterCondition::Poisoned => SpecialCondition::Poisoned,
+                    CounterCondition::Burned => SpecialCondition::Burned,
+                }),
+                ..amount(counters)
+            }
+        }
+        E::SurviveAttack {
+            full_hp,
+            when: condition,
+        } => Detail {
+            argument: if full_hp {
+                Argument::FullHp
+            } else {
+                Argument::None
+            },
+            ..when(damage_condition(condition))
+        },
+        E::KnockedOutToHand(condition) | E::NoPrizesTaken(condition) => {
+            when(knock_out_condition(condition))
+        }
+        E::PrizesTaken {
+            amount: change,
+            when: condition,
+        } => Detail {
+            when: knock_out_condition(condition),
+            ..amount(change)
+        },
+    }
+}
+
+fn listener(when: TriggerWhen) -> Detail {
+    let pokemon = |pokemon| match pokemon {
+        TriggerPokemon::This => Argument::ThisPokemon,
+        TriggerPokemon::Field(whose) => Argument::PokemonOf(whose),
+    };
+    match when {
+        TriggerWhen::Damaged | TriggerWhen::DamagedInActiveByOpponent | TriggerWhen::Checkup => {
+            NOTHING
+        }
+        TriggerWhen::EnergyAttached(to) => argument(pokemon(to)),
+        TriggerWhen::EndOfTurn(whose) => argument(Argument::PokemonOf(whose)),
+        TriggerWhen::KnockedOut { pokemon: of, when } => Detail {
+            when: knock_out_condition(when),
+            ..argument(pokemon(of))
+        },
+    }
+}
+
+fn attacker_kind(attacker: AttackerKind) -> Argument {
+    match attacker {
+        AttackerKind::Basic => Argument::Basic,
+        AttackerKind::BasicExceptColorless => Argument::BasicExceptColorless,
+        AttackerKind::Evolved => Argument::Evolved,
+        AttackerKind::OfType(energy_type) => Argument::Type(energy_type),
+        AttackerKind::WithTag(tag) => Argument::Tag(tag),
+        AttackerKind::WithAbility => Argument::WithAbility,
+    }
+}
+
+/// 語彙 [`v::WHEN`] の番号。
+fn damage_condition(condition: DamageCondition) -> i32 {
+    match condition {
+        DamageCondition::Always => 0,
+        DamageCondition::OpponentsPokemon => 1,
+    }
+}
+
+/// 語彙 [`v::WHEN`] の番号。
+fn knock_out_condition(condition: KnockOutCondition) -> i32 {
+    match condition {
+        KnockOutCondition::Any => 0,
+        KnockOutCondition::AttackDamage(DamageCondition::Always) => 2,
+        KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon) => 3,
+    }
+}
+
+/// 辞書の観測の `effect` と同じ JSON のハッシュ。符号の付かない 31 ビットにする。
+fn signature(effect: &impl Serialize) -> i32 {
+    let mut hash = Fnv1a::new();
+    // 書く先が失敗しないので、失敗するのは JSON にできない型だけで、効果には無い。
+    if serde_json::to_writer(&mut hash, effect).is_err() {
+        return 0;
+    }
+    let hash = hash.finish();
+    i32::try_from((hash ^ (hash >> 32)) & 0x7fff_ffff).unwrap_or(0)
+}

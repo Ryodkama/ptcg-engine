@@ -15,7 +15,9 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 use crate::deck::deck_problems;
+use crate::encode::Encoding;
 use crate::error::{GameError, deck_owner};
+use crate::hash::Fnv1a;
 use crate::view::DecisionView;
 
 /// 保存の形の版。形を変えたら上げる。
@@ -51,7 +53,7 @@ impl Cards {
     pub fn from_json(json: &str) -> Result<Self, CardDbError> {
         Ok(Self {
             db: Arc::new(CardDb::from_json(json)?),
-            fingerprint: fnv1a(json.as_bytes()),
+            fingerprint: Fnv1a::of(json.as_bytes()).finish(),
         })
     }
 
@@ -72,13 +74,6 @@ impl Cards {
             problems,
         })
     }
-}
-
-/// FNV-1a。標準の `Hash` は版で結果が変わりうるので使わない。
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
 }
 
 /// 確かめ終えた対戦の設定。
@@ -331,6 +326,17 @@ impl Game {
         let decision = self.waiting()?;
         let observation = self.observe(decision.player())?;
         Ok(DecisionView::new(&self.cards.db, decision, &observation))
+    }
+
+    /// `player` の観測と、`player` が答える判断を、数の配列にして `encoding` に書く。前の中身は消す。
+    ///
+    /// # Errors
+    ///
+    /// [`Game::observe`] と同じとき。
+    pub fn encode(&self, player: PlayerId, encoding: &mut Encoding) -> Result<(), GameError> {
+        let observation = self.observe(player)?;
+        encoding.fill(&self.cards.db, &observation, observation.decision());
+        Ok(())
     }
 
     fn readable(&self) -> Result<&GameState, GameError> {

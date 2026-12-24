@@ -1,0 +1,459 @@
+use std::collections::BTreeSet;
+use std::fmt::Debug;
+
+use ptcg_engine::{
+    AbilityIndex, AttackIndex, AttackerKind, CardTag, CardTags, ConditionImmunity,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, EnergyType,
+    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, Stage, TrainerKind,
+    TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+};
+use serde::Serialize;
+use serde_json::json;
+
+use super::*;
+use crate::game::{Game, GameSettings};
+use crate::seed::RandomChooser;
+use crate::testing;
+
+/// serde の名前。中身を持つ値では、外側の名前。
+fn serde_name(value: &impl Serialize) -> String {
+    let value = serde_json::to_value(value).unwrap();
+    match value.as_str() {
+        Some(name) => name.to_owned(),
+        None => value.as_object().unwrap().keys().next().unwrap().clone(),
+    }
+}
+
+/// `values` が `names` のすべてで、番号の名前が serde の名前と同じ。
+fn check_names<T: Serialize + Copy + Debug>(names: &[&str], code: fn(T) -> i32, values: &[T]) {
+    let mut seen = BTreeSet::new();
+    for &value in values {
+        let index = usize::try_from(code(value)).unwrap() - 1;
+        assert_eq!(names[index], serde_name(&value), "{value:?}");
+        seen.insert(index);
+    }
+    assert_eq!(seen.len(), names.len(), "試していない名前がある: {names:?}");
+}
+
+const CARD: CardIdx = CardIdx(0);
+
+fn decision_kinds() -> Vec<DecisionKind> {
+    let mut kinds = vec![
+        DecisionKind::ChooseTurnOrder,
+        DecisionKind::MulliganExtraDraw { max: 2 },
+        DecisionKind::SetupActive,
+        DecisionKind::SetupBench,
+        DecisionKind::MainAction,
+        DecisionKind::RetreatEnergy { cost: 2 },
+        DecisionKind::TakePrize { count: 2 },
+        DecisionKind::TakePrize { count: 1 },
+        DecisionKind::UseCost {
+            source: CARD,
+            count: 2,
+        },
+        DecisionKind::CheckupBefore,
+    ];
+    let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
+    kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
+    kinds.extend(TIMINGS.map(|timing| DecisionKind::TriggerOrder { timing }));
+    kinds.extend(PROMPTS.map(|prompt| DecisionKind::EffectChoice {
+        source: CARD,
+        prompt,
+    }));
+    kinds
+}
+
+const PROMPTS: [EffectPrompt; 5] = [
+    EffectPrompt::Cards,
+    EffectPrompt::Pokemon,
+    EffectPrompt::Order,
+    EffectPrompt::YesNo,
+    EffectPrompt::Option { count: 3 },
+];
+
+const TIMINGS: [TriggerTiming; 5] = [
+    TriggerTiming::OnDamaged,
+    TriggerTiming::OnKnockOut,
+    TriggerTiming::OnAttachEnergy,
+    TriggerTiming::EndOfTurn,
+    TriggerTiming::Checkup,
+];
+
+fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
+    vec![
+        Choice::GoFirst,
+        Choice::GoSecond,
+        Choice::Count(1),
+        Choice::Card(card),
+        Choice::PrizeSlot(2),
+        Choice::PlayBasic { card },
+        Choice::Evolve { card, target },
+        Choice::Attach {
+            energy: card,
+            to: target,
+        },
+        Choice::Play { card },
+        Choice::AttachTool {
+            tool: card,
+            to: target,
+        },
+        Choice::Retreat,
+        Choice::Attack {
+            attack: AttackIndex(1),
+        },
+        Choice::UseAbility {
+            pokemon: target,
+            ability: AbilityIndex(0),
+        },
+        Choice::UseStadium,
+        Choice::EndTurn,
+        Choice::Done,
+        Choice::Yes,
+        Choice::No,
+        Choice::Option(1),
+    ]
+}
+
+/// 語彙の名前は、辞書の観測に出る名前と同じ。
+#[test]
+fn vocabulary_names_match_the_dictionary() {
+    use ContinuousEffect as E;
+    use EnergyType as T;
+
+    check_names(v::DECISIONS, v::decision_code, &decision_kinds());
+    check_names(v::ACTIONS, v::action_code, &choices(CARD, CARD));
+    check_names(v::TIMINGS, v::timing_code, &TIMINGS);
+    check_names(
+        v::NEW_ACTIVE_REASONS,
+        v::new_active_code,
+        &[NewActiveReason::Retreat, NewActiveReason::KnockedOut],
+    );
+    check_names(v::PROMPTS, v::prompt_code, &PROMPTS);
+    check_names(
+        v::ENERGY_TYPES,
+        v::energy_type_code,
+        &[
+            T::Grass,
+            T::Fire,
+            T::Water,
+            T::Lightning,
+            T::Psychic,
+            T::Fighting,
+            T::Darkness,
+            T::Metal,
+            T::Dragon,
+            T::Fairy,
+            T::Colorless,
+        ],
+    );
+    check_names(
+        v::STAGES,
+        v::stage_code,
+        &[Stage::Basic, Stage::Stage1, Stage::Stage2],
+    );
+    check_names(
+        v::TRAINERS,
+        v::trainer_code,
+        &[
+            TrainerKind::Item,
+            TrainerKind::Supporter,
+            TrainerKind::Stadium,
+            TrainerKind::Tool,
+        ],
+    );
+    check_names(
+        v::DAMAGE_MARKS,
+        v::damage_mark_code,
+        &[DamageMark::Plus, DamageMark::Times, DamageMark::Minus],
+    );
+    check_names(
+        v::CONDITIONS,
+        v::condition_code,
+        &[
+            SpecialCondition::Poisoned,
+            SpecialCondition::Burned,
+            SpecialCondition::Asleep,
+            SpecialCondition::Paralyzed,
+            SpecialCondition::Confused,
+        ],
+    );
+    check_names(
+        v::WHOSE,
+        v::whose_code,
+        &[Whose::Own, Whose::Opponent, Whose::Both],
+    );
+    let always = DamageCondition::Always;
+    check_names(
+        v::CONTINUOUS,
+        v::continuous,
+        &[
+            E::NegateAbilities,
+            E::NegateTools,
+            E::AddType(T::Fire),
+            E::MaxHp(10),
+            E::NoWeakness,
+            E::NoResistance,
+            E::AttackCost(1),
+            E::NoAttackCost,
+            E::RetreatCost(1),
+            E::NoRetreatCost,
+            E::Cannot(PokemonAction::Attack),
+            E::Can(PokemonAction::Attack),
+            E::EvolveOnEnteredTurn(T::Grass),
+            E::CannotUseAttack(AttackIndex(0)),
+            E::AttackNeedsHeads,
+            E::NoAttackDamage(always),
+            E::NoAttackDamageFrom(AttackerKind::Basic),
+            E::NoAttackDamageFromOpponents(AttackerKind::Basic),
+            E::NoAttackEffects(always),
+            E::NoTrainerEffects(TrainerKind::Item),
+            E::NoCondition(ConditionImmunity::All),
+            E::DamageDealt {
+                amount: 10,
+                when: always,
+            },
+            E::DamageToOpponentsActive(10),
+            E::DamageToOpponentsActiveWithTag {
+                amount: 10,
+                tag: CardTag::Ex,
+            },
+            E::IgnoresOpponentsActiveEffects,
+            E::DamageTaken {
+                amount: 10,
+                when: always,
+            },
+            E::CannotPlay(TrainerKind::Item),
+            E::CannotPlayWithTag(CardTag::AceSpec),
+            E::ConditionCounters {
+                condition: CounterCondition::Poisoned,
+                change: CounterChange::More(1),
+            },
+            E::SurviveAttack {
+                full_hp: true,
+                when: always,
+            },
+            E::KnockedOutToHand(KnockOutCondition::Any),
+            E::PrizesTaken {
+                amount: -1,
+                when: KnockOutCondition::Any,
+            },
+            E::NoPrizesTaken(KnockOutCondition::Any),
+            E::RetreatEnergyToHand,
+        ],
+    );
+    check_names(
+        v::TRIGGERS,
+        |when| v::trigger(when) - number(v::CONTINUOUS.len()),
+        &[
+            TriggerWhen::Damaged,
+            TriggerWhen::DamagedInActiveByOpponent,
+            TriggerWhen::EnergyAttached(TriggerPokemon::This),
+            TriggerWhen::EndOfTurn(Whose::Own),
+            TriggerWhen::Checkup,
+            TriggerWhen::KnockedOut {
+                pokemon: TriggerPokemon::This,
+                when: KnockOutCondition::Any,
+            },
+        ],
+    );
+}
+
+/// 名前から作ったタグの番号が、一覧の位置と同じ。持ち主だけは、別の一覧に並べる。
+#[test]
+fn every_tag_has_its_own_code() {
+    for (code, &name) in (1..).zip(v::TAGS) {
+        let tag: CardTag = match name {
+            "owned_by" => continue,
+            name => serde_json::from_value(json!(name)).unwrap(),
+        };
+        assert_eq!(v::tag_code(tag), code, "{name}");
+    }
+    assert!(CardTags::default().is_empty());
+    let entries = v::ARGUMENT.entries();
+    let name = |argument: v::Argument| entries[usize::try_from(argument.code()).unwrap()].as_str();
+    assert_eq!(name(v::Argument::None), "none");
+    assert_eq!(name(v::Argument::WithAbility), "with_ability");
+    assert_eq!(
+        name(v::Argument::Type(EnergyType::Colorless)),
+        "type:colorless"
+    );
+    let condition = v::Argument::Condition(SpecialCondition::Poisoned);
+    assert_eq!(name(condition), "condition:Poisoned");
+    assert_eq!(
+        name(v::Argument::Trainer(TrainerKind::Tool)),
+        "trainer:tool"
+    );
+    assert_eq!(name(v::Argument::PokemonOf(Whose::Both)), "pokemon_of:Both");
+    assert_eq!(name(v::Argument::Tag(CardTag::Ex)), "tag:ex");
+    let owner = ptcg_engine::OwnerId(14);
+    let owned = v::Argument::Tag(CardTag::OwnedBy(owner));
+    assert_eq!(name(owned), format!("owner:{}", ptcg_cards::OWNERS[14]));
+}
+
+/// 番が始まり、両者のバトル場が見えている対戦。
+fn game_in_progress() -> Game {
+    let settings = GameSettings::new(GameConfig::default()).unwrap();
+    let mut game = Game::new(&testing::cards(), testing::decks(), [1; 32], settings).unwrap();
+    let mut chooser = RandomChooser::new(1, 0);
+    while game.turn() < 4 {
+        let action = chooser.choose(game.num_actions()).unwrap();
+        game.step(i64::try_from(action).unwrap()).unwrap();
+    }
+    game
+}
+
+/// 名前の付いた列の値。
+fn column(encoding: &Encoding, table: Table, name: &str) -> Vec<i32> {
+    let at = table.columns().iter().position(|c| c.name == name).unwrap();
+    let rows = encoding.values(table).chunks_exact(table.width());
+    rows.map(|row| row[at]).collect()
+}
+
+/// どの種類の判断と行動も配列になり、中身が違えば配列も違う。
+#[test]
+fn every_decision_and_action_is_encoded() {
+    let game = game_in_progress();
+    let cards = testing::cards();
+    let me = game.player().unwrap();
+    let observation = game.observe(me).unwrap();
+    let own = observation.player(me);
+    let active = own.active().unwrap().card().unwrap();
+    let hand = own.hand().known()[0];
+    let encode = |kind: DecisionKind, picked: u8| {
+        let mut kind = serde_json::to_value(kind).unwrap();
+        for name in ["UseCost", "EffectChoice"] {
+            if let Some(source) = kind.pointer_mut(&format!("/{name}/source")) {
+                *source = json!(active.idx());
+            }
+        }
+        let decision: PendingDecision = serde_json::from_value(json!({
+            "player": me,
+            "kind": kind,
+            "choices": choices(hand.idx(), active.idx()),
+            "picks": {"picked": picked, "min": 1, "max": 3},
+        }))
+        .unwrap();
+        let mut encoding = Encoding::default();
+        encoding.fill(cards.db(), &observation, Some(&decision));
+        encoding
+    };
+
+    let mut seen = BTreeSet::new();
+    for kind in decision_kinds() {
+        for picked in [0, 1] {
+            let encoding = encode(kind, picked);
+            assert!(seen.insert(encoding.globals.clone()), "{kind:?}");
+            let source = column(&encoding, Table::Globals, "decision_source");
+            let has_source = matches!(
+                kind,
+                DecisionKind::UseCost { .. } | DecisionKind::EffectChoice { .. }
+            );
+            assert_eq!(source, [if has_source { 0 } else { NO_ROW }], "{kind:?}");
+        }
+    }
+
+    let encoding = encode(DecisionKind::MainAction, 0);
+    let codes = column(&encoding, Table::Actions, "action");
+    assert_eq!(codes, (1..=number(v::ACTIONS.len())).collect::<Vec<_>>());
+    let [active_card, hand_card] = [active, hand].map(|card| card_number(cards.db(), card.id()));
+    let hand_row = encoding.place(hand.idx()).row;
+    let rows = encoding.values(Table::Actions);
+    for (choice, row) in choices(hand.idx(), active.idx())
+        .into_iter()
+        .zip(rows.chunks_exact(Table::Actions.width()))
+    {
+        let expected = match choice {
+            Choice::Card(_) | Choice::PlayBasic { .. } | Choice::Play { .. } => {
+                [hand_row, NO_ROW, hand_card, 0, -1]
+            }
+            Choice::Evolve { .. } | Choice::Attach { .. } | Choice::AttachTool { .. } => {
+                [hand_row, 0, hand_card, active_card, -1]
+            }
+            Choice::Retreat => [0, NO_ROW, active_card, 0, -1],
+            Choice::Attack { .. } => [0, NO_ROW, active_card, 0, 1],
+            Choice::UseAbility { .. } => [0, NO_ROW, active_card, 0, 0],
+            Choice::Count(n) | Choice::PrizeSlot(n) | Choice::Option(n) => {
+                [NO_ROW, NO_ROW, 0, 0, i32::from(n)]
+            }
+            // スタジアムは場に無い。
+            Choice::GoFirst
+            | Choice::GoSecond
+            | Choice::UseStadium
+            | Choice::EndTurn
+            | Choice::Done
+            | Choice::Yes
+            | Choice::No => [NO_ROW, NO_ROW, 0, 0, -1],
+        };
+        assert_eq!(row[1..], expected, "{choice:?}");
+    }
+}
+
+/// 見えないカードを指す行動は、カードも行も出さない。前に書いた、見えている側の配列も残らない。
+#[test]
+fn an_unseen_card_is_never_named() {
+    let game = game_in_progress();
+    let cards = testing::cards();
+    let me = game.player().unwrap();
+    let mut encoding = Encoding::default();
+    game.encode(me, &mut encoding).unwrap();
+    let hand = game.observe(me).unwrap().player(me).hand().known()[0];
+    assert_ne!(encoding.place(hand.idx()).row, NO_ROW);
+
+    let rival = me.opponent();
+    let decision: PendingDecision = serde_json::from_value(json!({
+        "player": rival,
+        "kind": {"EffectChoice": {"source": hand.idx(), "prompt": "Cards"}},
+        "choices": [Choice::Card(hand.idx())],
+        "picks": Picks::ONE,
+    }))
+    .unwrap();
+    let observation = game.observe(rival).unwrap();
+    encoding.fill(cards.db(), &observation, Some(&decision));
+    let source = |name| column(&encoding, Table::Globals, name);
+    assert_eq!(source("decision_source"), [NO_ROW]);
+    assert_eq!(source("decision_source_card"), [0]);
+    let row = encoding.values(Table::Actions);
+    assert_eq!(row[1..], [NO_ROW, NO_ROW, 0, 0, -1]);
+}
+
+/// 自分のバトルポケモンが効果を受けている対戦。
+fn game_with_an_effect() -> Game {
+    let saved = String::from_utf8(game_in_progress().save().unwrap()).unwrap();
+    let (header, state) = saved.split_once('\n').unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(state).unwrap();
+    let active = state["players"][0]["active"].clone();
+    state["effects"] = json!([{
+        "pokemon": active["id"],
+        "kind": {"Continuous": "NoWeakness"},
+        "span": "WhileInPlay",
+        "origin": {"Attack": active["card"]},
+        "user": "P0",
+    }]);
+    Game::load(&testing::cards(), format!("{header}\n{state}").as_bytes()).unwrap()
+}
+
+/// 使い回しても、前の中身が残らない。
+#[test]
+fn a_reused_encoding_equals_a_new_one() {
+    let mut game = game_in_progress();
+    let mut reused = Encoding::default();
+    let with_effect = game_with_an_effect();
+    with_effect.encode(PlayerId::P0, &mut reused).unwrap();
+    assert_eq!(reused.values(Table::Effects).len(), Table::Effects.width());
+    let mut chooser = RandomChooser::new(5, 0);
+    while let Some(player) = game.player() {
+        for player in [player, player.opponent()] {
+            let mut fresh = Encoding::default();
+            game.encode(player, &mut fresh).unwrap();
+            game.encode(player, &mut reused).unwrap();
+            for table in Table::ALL {
+                assert_eq!(reused.values(table), fresh.values(table));
+                assert_eq!(fresh.values(table).len() % table.width(), 0);
+            }
+            let answers = !fresh.values(Table::Actions).is_empty();
+            assert_eq!(answers, game.player() == Some(player));
+        }
+        let action = chooser.choose(game.num_actions()).unwrap();
+        game.step(i64::try_from(action).unwrap()).unwrap();
+    }
+}
