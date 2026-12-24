@@ -1,9 +1,13 @@
-"""見えない情報を使わない探索で、無作為に選ぶ相手と対戦する例。
+"""見えない情報を使わない探索で、単純な相手と対戦する例。
 
 使い方: python search_play.py cards.json deck.txt [deck.txt ...] [--games 100] [--worlds 16]
+    [--opponent random|first]
 
 numpy が要る。探索は、選べる行動ごとに、見えないカードを仮定で埋めた対戦を最後まで無作為に進め、勝率が
 最も高い行動を選ぶ（flat Monte Carlo）。相手のデッキは知らず、渡したデッキのどれかとだけ考える。
+
+API の使い方を見せるための例で、強くはない。無作為に選ぶ相手にはよく勝つが、いつも最初の行動を選ぶ相手
+（`--opponent first`）とは五分に近い。先を無作為に進めて比べるので、相手がまともに打つと外れやすい。
 """
 
 import argparse
@@ -39,6 +43,7 @@ def search(info, decks, worlds, seed, num_threads=None):
     actions = np.arange(info.num_actions)
     games = games.select(np.repeat(np.arange(worlds), len(actions)))
     games.step(np.tile(actions, worlds))
+    # コインと山札の切り方も、`rollout` が対戦ごとに決め直す。
     games.rollout(seed)
     decisions = np.asarray(games.decisions)
     won = np.asarray(games.rewards)[:, info.player] > 0
@@ -48,8 +53,8 @@ def search(info, decks, worlds, seed, num_threads=None):
     return int(scores.reshape(worlds, -1).mean(0).argmax())
 
 
-def play(cards, decks, seed, game_index, worlds, num_threads=None):
-    """探索する側が勝てば 1、負ければ 0、ほかは 0.5 と、探索した回数と時間。"""
+def play(cards, decks, seed, game_index, worlds, num_threads=None, opponent="random"):
+    """探索する側の結果（`"win"`、`"loss"`、`"undecided"`）と、探索した回数と時間。"""
     # 続く 2 つの対戦で、同じデッキとシードのまま、受け持つ側を入れ替える。
     matchup = ptcg_py.Matchup(seed, game_index // 2, len(decks))
     searcher = game_index % 2
@@ -58,7 +63,7 @@ def play(cards, decks, seed, game_index, worlds, num_threads=None):
     moves, seconds = 0, 0.0
     while not game.done:
         if game.player != searcher:
-            game.step(chooser.choose(game.num_actions))
+            game.step(0 if opponent == "first" else chooser.choose(game.num_actions))
             continue
         start = time.perf_counter()
         info = game.information_set()
@@ -68,7 +73,8 @@ def play(cards, decks, seed, game_index, worlds, num_threads=None):
             moves += 1
         game.step(move)
     winner = game.outcome.winner
-    return 0.5 if winner is None else float(winner == searcher), moves, seconds
+    result = "undecided" if winner is None else "win" if winner == searcher else "loss"
+    return result, moves, seconds
 
 
 def interval(rate, games):
@@ -87,19 +93,22 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--games", type=int, default=100)
     parser.add_argument("--worlds", type=int, default=16, help="仮定の数")
+    parser.add_argument("--opponent", choices=["random", "first"], default="random")
     parser.add_argument("--threads", type=int)
     args = parser.parse_args()
 
     cards = ptcg_py.CardDb.load(args.cards)
     decks = [ptcg_py.read_deck(path) for path in args.decks]
     results = [
-        play(cards, decks, args.seed, index, args.worlds, args.threads)
+        play(cards, decks, args.seed, index, args.worlds, args.threads, args.opponent)
         for index in range(args.games)
     ]
-    scores, moves, seconds = map(sum, zip(*results))
-    rate = scores / args.games
-    low, high = interval(rate, args.games)
-    print(f"{args.games} 対戦の勝率 {rate:.1%}（95% の信頼区間 {low:.1%}〜{high:.1%}）")
+    ends, moves, seconds = zip(*results)
+    moves, seconds = sum(moves), sum(seconds)
+    wins, losses, undecided = map(ends.count, ("win", "loss", "undecided"))
+    print(f"{args.games} 対戦：勝ち {wins}、負け {losses}、引き分けか打ち切り {undecided}")
+    low, high = interval(wins / args.games, args.games)
+    print(f"勝った割合 {wins / args.games:.1%}（95% の信頼区間 {low:.1%}〜{high:.1%}）")
     print(f"探索 1 回あたり {seconds / max(moves, 1) * 1000:.1f} ms（{moves} 回）")
 
 

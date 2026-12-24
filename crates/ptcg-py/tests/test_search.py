@@ -465,8 +465,8 @@ class Example(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("search_play", path)
         example = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(example)
-        scores = [example.play(CARDS, DECKS, 0, index, worlds=4)[0] for index in range(8)]
-        self.assertGreaterEqual(sum(scores), 6)
+        results = [example.play(CARDS, DECKS, 0, index, worlds=4)[0] for index in range(8)]
+        self.assertGreaterEqual(results.count("win"), 6)
 
 
 class OrdinaryGames(unittest.TestCase):
