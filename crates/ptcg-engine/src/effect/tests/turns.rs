@@ -303,6 +303,50 @@ fn pokemon_can_be_chosen_by_their_remaining_hp() {
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
 }
 
+/// 互換モードの近似。C++ 版は、失敗するワザ（カミツオロチ「オロチブレス」）と、コインの結果のどれかで
+/// ポケモンを選ばずに済むワザ（アローラ ナッシーex「ブンブンスフェーン」）を選ばせ、どの結果でも選ぶ
+/// ポケモンがいないワザ（ニンフィア「ミスティックリターン」）を選ばせない。
+#[test]
+fn the_compatible_mode_checks_what_the_attack_needs() {
+    const CALLER: CardId = CardId(1);
+    let flip = || Effect::FlipCoins {
+        flips: Flips::Times(Expr::Const(1)),
+        store: V0,
+    };
+    let tails = || Cond::Compare(Expr::Tails(V0), Cmp::Ge, Expr::Const(1));
+    let choose = || Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Bench(PlayerSpec::Opponent),
+        filter: PokemonFilter::Any,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: V1,
+    };
+    let heads = |effect| Effect::seq([flip(), Effect::when(Cond::heads(V0), effect)]);
+    let knock_out = Effect::KnockOut {
+        target: Target::Active(PlayerSpec::Opponent),
+    };
+    let caller = TestPokemon::basic(EnergyType::Colorless, 100)
+        .attack_without_damage(&[])
+        .effect(Effect::FailAttack)
+        .attack_without_damage(&[])
+        .effect(Effect::seq([
+            heads(knock_out),
+            Effect::when(tails(), choose()),
+        ]))
+        .attack_without_damage(&[])
+        .effect(heads(choose()));
+    let cards = TestCatalog::new().add_pokemon(CALLER, caller).build();
+    let side = || Side::new().active(CALLER).prizes([CALLER]);
+    for (opponent, expected) in [(side(), vec![0, 1]), (side().bench(CALLER), vec![0, 1, 2])] {
+        let mut game = Scenario::new(Arc::clone(&cards))
+            .you(side())
+            .opponent(opponent)
+            .cabt_compatible()
+            .build();
+        assert_eq!(game.offered_attacks(), expected);
+    }
+}
+
 /// 何も書かれていないワザは、いつでも使え、先攻の最初の番には使えない。
 #[test]
 fn an_attack_has_no_condition_by_default() {

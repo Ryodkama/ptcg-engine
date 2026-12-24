@@ -84,6 +84,29 @@ fn evolve_this(zone: CardZone) -> Effect {
     ])
 }
 
+/// C++ 版は、山札が無ければ「かくせい」を選ばせない。公式では宣言できる（上級ガイド p.7、9〜11）。
+#[test]
+fn an_empty_deck_matters_only_in_the_compatible_mode() {
+    const CALLER: CardId = CardId(8);
+    let cards = || {
+        let caller = TestPokemon::basic(EnergyType::Grass, 100);
+        let caller = caller.attack_without_damage(&[]);
+        TestCatalog::new()
+            .add_pokemon(CALLER, caller.effect(evolve_this(CardZone::Deck)))
+            .build()
+    };
+    let scenario = |deck: &[CardId]| {
+        let you = Side::new().active(CALLER).prizes([CALLER]);
+        Scenario::new(cards())
+            .you(you.deck(deck.iter().copied()))
+            .opponent(Side::new().active(CALLER).prizes([CALLER]))
+    };
+    assert_eq!(scenario(&[]).build().offered_attacks(), [0]);
+    let compatible = |deck| scenario(deck).cabt_compatible().build().offered_attacks();
+    assert!(compatible(&[]).is_empty());
+    assert_eq!(compatible(&[CALLER]), [0]);
+}
+
 fn choices(game: &mut Game) -> Vec<CardId> {
     let decision = effect_decision(game);
     let cards = decision.choices().iter().filter_map(|choice| {

@@ -13,8 +13,8 @@ use crate::condition::SpecialCondition;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, NewActiveReason};
 use crate::effect::{
-    CardFilter, CardSource, CardZone, Cond, Effect, Expr, Flips, PlayerSpec, PokemonFilter,
-    PokemonGroup, Selection, SwitchReceiver, Target, Var,
+    CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
+    PokemonFilter, PokemonGroup, Selection, SwitchReceiver, Target, Var,
 };
 use crate::ids::{AbilityIndex, CardId, PlayerId};
 use crate::rng::CoinFace;
@@ -48,6 +48,11 @@ const NO_PRIZES: CardId = CardId(11);
 const GREEDY: CardId = CardId(12);
 /// 番の間、自分のポケモンが相手のバトルポケモンをワザのダメージできぜつさせると、サイドを 1 枚多くとる。
 const BRIAR: CardId = CardId(13);
+/// おたがいのポケモンの最大 HP が 30 小さくなるスタジアム。
+const SHRINK: CardId = CardId(14);
+/// ワザは、相手のバトルポケモンにダメカンを 6 個のせてからと、60 ダメージのあとにスタジアムをトラッシュ
+/// してから、「このワザのダメージで、相手のポケモンがきぜつしたなら」を判定し、自分にダメカンを 1 個のせる。
+const CHECKER: CardId = CardId(15);
 const ENERGY: CardId = CardId(21);
 
 const V0: Var = Var(0);
@@ -118,6 +123,17 @@ fn attacker() -> TestPokemon {
         .effect(Effect::switch_opponent_active(V0))
         .attack(&[], 60)
         .effect(one_more_prize())
+}
+
+/// 「このワザのダメージで、相手のポケモンがきぜつしたなら」、自分にダメカンを 1 個のせる。
+fn mark_if_knocked_out() -> Effect {
+    Effect::when(
+        Cond::KnockedOutByThisAttack(PlayerSpec::Opponent),
+        Effect::PlaceDamageCounters {
+            target: Target::This,
+            count: Expr::Const(1),
+        },
+    )
 }
 
 fn this(effect: ContinuousEffect) -> Passive {
@@ -256,6 +272,35 @@ fn cards() -> Arc<dyn CardCatalog> {
                     count: 1,
                     from: PrizeSource::OfStage(Stage::Basic),
                 })]),
+        )
+        .add_pokemon(
+            CHECKER,
+            basic(200)
+                .attack_without_damage(&[])
+                .effect(Effect::seq([
+                    Effect::PlaceDamageCounters {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        count: Expr::Const(6),
+                    },
+                    mark_if_knocked_out(),
+                ]))
+                .attack(&[], 60)
+                .effect(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                        store: V0,
+                    },
+                    Effect::MoveCards {
+                        cards: V0,
+                        to: Destination::Discard,
+                    },
+                    mark_if_knocked_out(),
+                ])),
+        )
+        .add_stadium(
+            SHRINK,
+            [Passive::new(everyone, ContinuousEffect::MaxHp(-30))],
         )
         .add_supporter(
             BRIAR,
@@ -507,6 +552,31 @@ fn an_attack_can_take_one_more_prize() {
     let mut later = game(Side::new().active(ATTACKER), opponent);
     later.use_attack(HIT_FOR_MORE);
     takes(&mut later, YOU, 1);
+}
+
+/// 「このワザのダメージで」は、ワザの効果でのせたダメカンによるきぜつを含まない。効果でスタジアムが
+/// なくなり、残り HP ができれば、きぜつしていない（公式 Q&A のトドロクツキex「カラミティストーム」と
+/// グラビティーマウンテン）。
+#[test]
+fn knocked_out_by_this_attack_means_by_its_damage() {
+    for (attack, hurt, stadium, holds) in [
+        (0, 0, false, false),
+        (1, 0, false, true),
+        (1, 0, true, true),
+        (1, 11, true, false),
+    ] {
+        let active = if hurt > 0 { ATTACKER } else { PLAIN };
+        let you = Side::new().active(CHECKER);
+        let you = if stadium { you.stadium(SHRINK) } else { you };
+        let opponent = Side::new()
+            .active(pokemon(active).counters(hurt))
+            .bench(PLAIN);
+        let mut game = game(you, opponent);
+        game.use_attack(attack);
+        game.decision();
+        let expected = DamageCounters(u16::from(holds));
+        assert_eq!(game.damage_counters(YOU), expected, "{attack} {hurt}");
+    }
 }
 
 /// 公式 Q&A のサザンドラex「グリードイーター」：このポケモンのワザのダメージで、たねポケモンが
