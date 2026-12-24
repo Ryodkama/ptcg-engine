@@ -481,6 +481,11 @@ impl EffectFrame {
             return false;
         };
         match &ask.kind {
+            // 選ぶ元の変数に何が入っているかを知らなければ、中のカードを知っていても、それが分からない。
+            AskKind::Cards {
+                from: CardSource::Looked(var) | CardSource::Chosen(var),
+                ..
+            } if ask.chooser != viewer && !self.watchers_of(*var).contains(viewer) => true,
             AskKind::Cards { from, .. } => self
                 .scope(state)
                 .source_cards(*from, &CardFilter::Any)
@@ -1464,6 +1469,10 @@ impl EffectFrame {
         // 見えないカードから選ぶときは、選ぶ前に選ぶ側に見せる。
         for card in self.unseen_cards(state, from, chooser_id) {
             state.reveal(card, chooser_id)?;
+        }
+        if let CardSource::Looked(var) | CardSource::Chosen(var) = from {
+            let watchers = self.watchers_of(var).with(chooser_id);
+            self.watchers.insert(var, watchers);
         }
         let available = self.scope(state).source_cards(from, &filter).len();
         let strictness = if !filter.is_any() && self.hidden_from_others(state, from, chooser_id) {

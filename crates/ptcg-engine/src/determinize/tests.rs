@@ -978,6 +978,36 @@ fn a_hidden_move_out_of_a_group_breaks_it() {
     assert_eq!(views[0], views[1]);
 }
 
+/// 相手が、見たカードの中から伏せて選んでいる途中は、中のカードを自分が知っているかによらず、同じ理由で
+/// 断る。理由が違うと、見たカードに自分の知っているカードがあるかが分かる。
+#[test]
+fn the_reason_for_refusing_does_not_depend_on_hidden_cards() {
+    let reasons = [false, true].map(|knows_all| {
+        let mut game = game();
+        let looked = game.state().zones(YOU).deck()[5..].to_vec();
+        game.resolve(Effect::look_and_take(
+            Expr::Const(3),
+            CardFilter::Any,
+            Selection::Exactly(Expr::Const(2)),
+            Destination::Hand,
+            V0,
+            V1,
+        ));
+        game.decision();
+        if knows_all {
+            for card in looked {
+                game.state_mut().reveal(card, OPPONENT).unwrap();
+            }
+        }
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+        game.decision();
+        assert!(game.state().information_set(YOU).is_ok());
+        game.state().information_set(OPPONENT).unwrap_err()
+    });
+    assert_eq!(reasons, [DeterminizeError::HiddenChoice; 2]);
+}
+
 /// 相手が山札を見ている途中で自分が選ぶときも、見た中身は分からず、作り直せる。
 #[test]
 fn cards_the_opponent_is_looking_at_are_not_told() {

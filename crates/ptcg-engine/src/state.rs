@@ -2362,6 +2362,11 @@ impl Watchers {
         Self(PlayerId::ALL.map(|other| other == player))
     }
 
+    /// `player` を加える。
+    pub(crate) fn with(self, player: PlayerId) -> Self {
+        Self(PlayerId::ALL.map(|other| other == player || self.contains(other)))
+    }
+
     /// `to` に `facing` で置かれたカードが見えるプレイヤーを加える。
     fn or_seeing(self, to: Location, facing: Facing) -> Self {
         Self(
