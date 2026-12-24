@@ -2,7 +2,7 @@
 //!
 //! 状態から見えないものを消す方式は消し漏れが起きるので使わない（docs/design.md 4 章）。
 //! 見えない領域は、枚数と、そのプレイヤーが知っているカードだけで表す
-//! （docs/design-decisions.md 7.2）。観測から探索用の状態を作り直す `determinize` は持たない。
+//! （docs/design-decisions.md 7.2）。探索用の状態は、観測ではなく状態から作り直す（`determinize`）。
 
 use serde::Serialize;
 
@@ -303,6 +303,7 @@ impl PlayerEffectView {
 pub struct HiddenZone {
     count: u32,
     known: Vec<CardView>,
+    positions: Vec<DeckPosition>,
 }
 
 impl HiddenZone {
@@ -319,6 +320,35 @@ impl HiddenZone {
     #[must_use]
     pub fn known(&self) -> &[CardView] {
         &self.known
+    }
+
+    /// [`HiddenZone::known`] のうち、山札の何枚目にあるかも知っているもの。上から順。山札のほかでは空。
+    ///
+    /// 上か下から見たカードと、上か下に置いたカードの位置で、山札を切ると分からなくなる。
+    #[must_use]
+    pub fn positions(&self) -> &[DeckPosition] {
+        &self.positions
+    }
+}
+
+/// 位置を知っている、山札のカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DeckPosition {
+    from_top: u32,
+    card: CardView,
+}
+
+impl DeckPosition {
+    /// 上から何枚目か。いちばん上が 0。
+    #[must_use]
+    pub fn from_top(self) -> u32 {
+        self.from_top
+    }
+
+    /// そこにあるカード。
+    #[must_use]
+    pub fn card(self) -> CardView {
+        self.card
     }
 }
 
@@ -389,6 +419,7 @@ impl GameState {
             HiddenZone {
                 count: zone_count(zones.hand()),
                 known: self.card_views(zones.hand()),
+                positions: Vec::new(),
             }
         } else {
             self.hidden_zone(zones.hand(), me)
@@ -399,7 +430,10 @@ impl GameState {
             bench_capacity: zones.bench_capacity(),
             discard: self.card_views(zones.discard()),
             hand,
-            deck: self.hidden_zone(zones.deck(), me),
+            deck: HiddenZone {
+                positions: self.deck_positions(zones.deck(), me),
+                ..self.hidden_zone(zones.deck(), me)
+            },
             prizes: self.hidden_zone(zones.prizes(), me),
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
@@ -455,10 +489,23 @@ impl GameState {
         HiddenZone {
             count: zone_count(cards),
             known: self.card_views(&known),
+            positions: Vec::new(),
         }
     }
 
-    fn is_known(&self, card: CardIdx, player: PlayerId) -> bool {
+    /// 山札 `deck` のうち、`me` が位置を知っているカード。上から順。
+    fn deck_positions(&self, deck: &[CardIdx], me: PlayerId) -> Vec<DeckPosition> {
+        (0..)
+            .zip(deck.iter().rev())
+            .filter(|&(_, &card)| self.card(card).is_some_and(|card| card.is_placed_by(me)))
+            .filter_map(|(from_top, &card)| {
+                let card = self.card_view(card)?;
+                Some(DeckPosition { from_top, card })
+            })
+            .collect()
+    }
+
+    pub(crate) fn is_known(&self, card: CardIdx, player: PlayerId) -> bool {
         self.card(card)
             .is_some_and(|instance| instance.is_known_by(player))
     }
@@ -487,7 +534,8 @@ mod tests {
 
     use super::*;
     use crate::catalog::testing::all_basic;
-    use crate::zones::{Location, Zone};
+    use crate::state::Watchers;
+    use crate::zones::{DeckEnd, Location, Zone};
 
     const P0: PlayerId = PlayerId::P0;
     const P1: PlayerId = PlayerId::P1;
@@ -829,7 +877,7 @@ mod tests {
         );
     }
 
-    /// プレイヤー 0 の山札に、プレイヤー 1 が知っているカード A がある状態。
+    /// プレイヤー 0 の山札に、プレイヤー 1 が知っているカード A がある状態。A が何枚目かは知らない。
     /// `a_on_top` なら A が山札の上、そうでなければ上は相手の知らないカード。
     /// 返すのは状態と A。
     fn deck_with_known_card(a_on_top: bool) -> (GameState, CardIdx) {
@@ -844,6 +892,7 @@ mod tests {
         for (card, from) in returns {
             state.move_card(card, from, loc(P0, Zone::Deck)).unwrap();
         }
+        forget_positions(&mut state, P1);
         assert_eq!(
             state
                 .observe(P1)
@@ -857,6 +906,155 @@ mod tests {
         );
         assert_eq!(*state.zones(P0).deck().last().unwrap() == a, a_on_top);
         (state, a)
+    }
+
+    /// `viewer` に、山札のカードが何枚目かを忘れさせる。どのカードがあるかは忘れない。
+    fn forget_positions(state: &mut GameState, viewer: PlayerId) {
+        let (cards, _) = state.cards_and_zones_mut();
+        for card in cards {
+            card.set_placed(viewer, false);
+        }
+    }
+
+    /// 山札の上から引くとき、何枚目かを知っているカードについては、引いたかどうかが分かる（#184）。
+    #[test]
+    fn a_draw_moves_only_the_top_card_for_those_who_know_positions() {
+        let deck: Vec<CardId> = [1, 2, 3, 3, 4].map(CardId).to_vec();
+        let mut state = GameState::with_decks(all_basic(), [Vec::new(), deck], [7; 32]).unwrap();
+        let [bottom, second, low, high, top] = *state.zones(P1).deck() else {
+            panic!("山札は 5 枚")
+        };
+        for card in [top, low, bottom] {
+            state.reveal_in_place(card, P0).unwrap();
+        }
+        // 山札にあることだけを知っている。
+        state.reveal(second, P0).unwrap();
+        let hand = loc(P1, Zone::Hand);
+        // いちばん上のカードを知っていたので、手札に入ったと分かる。ほかの知識は変わらない。
+        state.take_events();
+        state.move_deck_top(P1, hand).unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        let seen = state.observe(P0);
+        let idx = |zone: &HiddenZone| -> Vec<CardIdx> {
+            zone.known().iter().map(|card| card.idx()).collect()
+        };
+        assert_eq!(idx(seen.player(P1).hand()), [top]);
+        assert_eq!(idx(seen.player(P1).deck()), [bottom, second, low]);
+        assert_eq!(positions(&state, P0), [(1, low), (3, bottom)]);
+        let events = state.take_events().view(P0);
+        assert!(matches!(
+            events[..],
+            [crate::event::Event::CardMoved { .. }]
+        ));
+        // 次は知らないカードなので、何枚目か分からない 1 枚だけは、引かれたかもしれない。位置を
+        // 知っているカードと同じ ID（`low` と `high`）でも、取り違えない。
+        state.move_deck_top(P1, hand).unwrap();
+        let seen = state.observe(P0);
+        assert_eq!(idx(seen.player(P1).hand()), [top]);
+        assert_eq!(idx(seen.player(P1).deck()), [bottom, low]);
+        assert_eq!(positions(&state, P0), [(0, low), (2, bottom)]);
+        assert!(!state.card(high).unwrap().is_known_by(P0));
+        // 引いた側にも、位置を知っている同じ ID のカードの知識は残る。
+        assert_eq!(state.zones(P1).deck(), [bottom, second, low]);
+    }
+
+    /// 引く側が、引いたカードと同じ ID のカードの位置を知っていれば、その知識は残る。
+    #[test]
+    fn drawing_a_copy_keeps_the_known_position_of_the_other_copy() {
+        let deck: Vec<CardId> = [1, 1, 2, 1].map(CardId).to_vec();
+        for unplaced in [false, true] {
+            let mut state =
+                GameState::with_decks(all_basic(), [Vec::new(), deck.clone()], [7; 32]).unwrap();
+            let [bottom, second, ..] = *state.zones(P1).deck() else {
+                panic!("山札は 4 枚")
+            };
+            state.reveal_in_place(bottom, P1).unwrap();
+            if unplaced {
+                state.reveal(second, P1).unwrap();
+            }
+            state.move_deck_top(P1, loc(P1, Zone::Hand)).unwrap();
+            assert_eq!(positions(&state, P1), [(2, bottom)]);
+            // 何枚目か分からない方は、引いたカードだったかもしれない。
+            assert!(!state.card(second).unwrap().is_known_by(P1));
+        }
+    }
+
+    /// 相手が山札の上の 3 枚を見て、好きな順でもどす。順を知らない側に見えるものは、順によらない。
+    /// もどした側は、位置を知っている（#184）。
+    #[test]
+    fn a_private_reorder_of_the_deck_looks_the_same_in_any_order() {
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let mut views = Vec::new();
+        for order in orders {
+            let deck = (1..=5).map(CardId).collect();
+            let mut state =
+                GameState::with_decks(all_basic(), [Vec::new(), deck], [7; 32]).unwrap();
+            let looked: Vec<CardIdx> = state.zones(P1).deck()[2..].to_vec();
+            state.reveal_in_place(looked[2], P0).unwrap();
+            for &card in &looked {
+                state.reveal_in_place(card, P1).unwrap();
+            }
+            state.take_events();
+            let pile = loc(P1, Zone::Deck);
+            for i in order {
+                let watchers = Watchers::only(P1);
+                state
+                    .move_to_deck(looked[i], pile, DeckEnd::Top, watchers)
+                    .unwrap();
+            }
+            assert_eq!(state.check_invariants(), Ok(()));
+            let theirs = [2, 1, 0].map(|i| looked[order[i]]);
+            assert_eq!(
+                positions(&state, P1),
+                [0, 1, 2].map(|i| (i, theirs[i as usize]))
+            );
+            assert_eq!(positions(&state, P0), []);
+            // 山札にあることは、分かったまま。
+            assert!(state.card(looked[2]).unwrap().is_known_by(P0));
+            views.push((state.observe(P0), state.take_events().view(P0)));
+        }
+        assert!(views.iter().all(|view| *view == views[0]));
+    }
+
+    /// 切ってから山札の下にもどすカードは、どれがどこへ行ったか、だれにも分からない。
+    #[test]
+    fn hiding_cards_at_the_bottom_forgets_only_what_is_no_longer_certain() {
+        let deck: Vec<CardId> = (1..=6).map(CardId).collect();
+        let mut state = GameState::with_decks(all_basic(), [Vec::new(), deck], [7; 32]).unwrap();
+        for _ in 0..2 {
+            state.move_deck_top(P1, loc(P1, Zone::Hand)).unwrap();
+        }
+        let [hidden, kept] = *state.zones(P1).hand() else {
+            panic!("手札は 2 枚")
+        };
+        let [bottom, _, _, top] = *state.zones(P1).deck() else {
+            panic!("山札は 4 枚")
+        };
+        // プレイヤー 0 は、手札 1 枚と、山札の上と下の位置を知っている。どの手札がもどるかは見えない。
+        state.reveal(kept, P0).unwrap();
+        for card in [bottom, top] {
+            state.reveal_in_place(card, P0).unwrap();
+        }
+        assert!(state.hide_at_deck_bottom(hidden, Watchers::NOBODY));
+        assert_eq!(state.check_invariants(), Ok(()));
+        assert_eq!(positions(&state, P0), [(0, top), (3, bottom)]);
+        assert_eq!(state.observe(P0).player(P1).hand().known(), []);
+        assert!(!state.card(hidden).unwrap().is_known_by(P1));
+        // 持ち主が見て抜き取り、もどす。持ち主のほかには、どれがもどったか分からない。
+        state.reveal_in_place(top, P1).unwrap();
+        assert!(state.hide_at_deck_bottom(top, Watchers::only(P1)));
+        assert_eq!(state.check_invariants(), Ok(()));
+        for viewer in PlayerId::ALL {
+            assert_eq!(positions(&state, viewer), []);
+            assert!(state.card(top).unwrap().is_known_by(viewer));
+        }
     }
 
     #[test]
@@ -1020,5 +1218,58 @@ mod tests {
         assert_eq!(seen(&mut game), (vec![listener], vec![]));
         game.end_turn();
         assert_eq!(seen(&mut game), (vec![], vec![]));
+    }
+
+    /// `viewer` が位置を知っている、プレイヤー 1 の山札のカード。上から何枚目かと、カード。
+    fn positions(state: &GameState, viewer: PlayerId) -> Vec<(u32, CardIdx)> {
+        let view = state.observe(viewer);
+        let positions = view.player(P1).deck().positions().iter();
+        positions
+            .map(|position| (position.from_top(), position.card().idx()))
+            .collect()
+    }
+
+    /// 山札の上か下から見たカードと、上か下に置いたカードは、位置も分かる（7.1）。
+    #[test]
+    fn positions_in_the_deck_are_known_until_an_unseen_card_leaves_the_middle() {
+        let deck: Vec<CardId> = (1..=6).map(CardId).collect();
+        let mut state = GameState::with_decks(all_basic(), [Vec::new(), deck], [7; 32]).unwrap();
+        let (hand, pile) = (loc(P1, Zone::Hand), loc(P1, Zone::Deck));
+        let top_first: Vec<CardIdx> = state.zones(P1).deck().iter().rev().copied().collect();
+        let [a, b, c, d, e, f] = top_first[..] else {
+            panic!("山札は 6 枚")
+        };
+        // 持ち主が、上から 2 枚といちばん下を見る。
+        for card in [a, b, f] {
+            state.reveal_in_place(card, P1).unwrap();
+        }
+        assert_eq!(positions(&state, P1), [(0, a), (1, b), (5, f)]);
+        assert_eq!(positions(&state, P0), []);
+        // 上から引くと、残りの位置は 1 つずつ上がる。
+        state.move_deck_top(P1, hand).unwrap();
+        assert_eq!(positions(&state, P1), [(0, b), (4, f)]);
+        // 位置を知っているカードを抜いて下に置いても、残りの位置は分かる。
+        state
+            .move_to_deck(b, pile, DeckEnd::Bottom, Watchers::only(P1))
+            .unwrap();
+        assert_eq!(positions(&state, P1), [(3, f), (4, b)]);
+        // 公開のカードを上に置くと、両者が位置を知る。
+        state.move_card(a, hand, loc(P1, Zone::Discard)).unwrap();
+        state.move_card(a, loc(P1, Zone::Discard), pile).unwrap();
+        assert_eq!(positions(&state, P1), [(0, a), (4, f), (5, b)]);
+        assert_eq!(positions(&state, P0), [(0, a)]);
+        // 何枚目かを知らないカードが中から抜けると、残りの位置は分からない。
+        state.reveal(d, P1).unwrap();
+        state
+            .move_card_watched(d, pile, hand, DeckEnd::Top, Watchers::EVERYONE)
+            .unwrap();
+        assert_eq!(positions(&state, P1), []);
+        assert_eq!(positions(&state, P0), []);
+        assert_eq!(state.zones(P1).deck(), [b, f, e, c, a]);
+        // 切ると分からなくなる。
+        state.reveal_in_place(a, P1).unwrap();
+        assert_eq!(positions(&state, P1), [(0, a)]);
+        state.shuffle_deck(P1);
+        assert_eq!(positions(&state, P1), []);
     }
 }

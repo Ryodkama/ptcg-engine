@@ -261,6 +261,7 @@ fn attack_frame(state: &GameState, card: CardIdx, index: u8) -> AttackFrame {
             used: false,
             next_part: 0,
             resolver,
+            fail_coins: 0,
         },
     }
 }

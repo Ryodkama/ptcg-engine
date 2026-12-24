@@ -27,6 +27,10 @@ pub(crate) struct CheckupFrame {
     stage: CheckupStage,
     /// ポケモンチェックで働く効果のうち、まだ行っていないもの。
     remaining: Option<TriggerFrame>,
+    /// 特殊状態のコインの結果を待っているプレイヤー。先に確かめるプレイヤーと、やけどのダメカンは
+    /// 済んでいる。
+    #[serde(default)]
+    flipping: Option<PlayerId>,
 }
 
 /// 番の終わりとポケモンチェックの段階。
@@ -72,6 +76,7 @@ impl CheckupFrame {
         Self {
             stage: CheckupStage::EndOfTurnEffects,
             remaining: None,
+            flipping: None,
         }
     }
 
@@ -125,7 +130,11 @@ impl CheckupFrame {
                     self.stage = CheckupStage::Conditions(ConditionStep::Poison);
                 }
                 CheckupStage::Conditions(step) => {
-                    check_conditions(state, turn, step)?;
+                    self.flipping = check_conditions(state, turn, step, self.flipping)?;
+                    if self.flipping.is_some() {
+                        state.push_frame(Frame::Checkup(self));
+                        return Ok(Progress::Flipping);
+                    }
                     self.stage = match step.next() {
                         Some(next) => CheckupStage::Conditions(next),
                         None => CheckupStage::EffectsAfter,
@@ -190,6 +199,12 @@ impl CheckupFrame {
         Ok(())
     }
 
+    /// 残りの効果の、出どころのカード。両者が見ている。
+    pub(crate) fn sources(&self) -> Vec<CardIdx> {
+        let remaining = self.remaining.as_ref();
+        remaining.map(TriggerFrame::sources).unwrap_or_default()
+    }
+
     /// 盤面と食い違っていないか。残りの効果があれば、その出どころがアリーナにある。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         state.turn().is_some()
@@ -202,12 +217,19 @@ impl CheckupFrame {
 
 /// 両者のバトルポケモンの特殊状態のうち `step` のものを確かめる。コインは番を行ったプレイヤーの
 /// ポケモンから投げる（ガイドに記述なし、docs/design-effects.md 7.1）。
+///
+/// コインの結果を待つなら、そのプレイヤーを返す。続きは、それを `resumed` に渡して呼ぶ。
 fn check_conditions(
     state: &mut GameState,
     turn: TurnInfo,
     step: ConditionStep,
-) -> Result<(), InternalError> {
-    for player in [turn.player(), turn.player().opponent()] {
+    resumed: Option<PlayerId>,
+) -> Result<Option<PlayerId>, InternalError> {
+    let first = turn.player();
+    for player in [first, first.opponent()] {
+        if player == first && resumed == Some(first.opponent()) {
+            continue;
+        }
         let Some(active) = state.zones(player).active() else {
             continue;
         };
@@ -222,13 +244,19 @@ fn check_conditions(
             // ダメカンをのせてから、コインを投げる（あそびかた「特殊状態」）。
             ConditionStep::Burn => {
                 if conditions.has(SpecialCondition::Burned) {
-                    place_counters(state, card, CounterCondition::Burned)?;
-                    flip_to_recover(state, card, SpecialCondition::Burned);
+                    if resumed != Some(player) {
+                        place_counters(state, card, CounterCondition::Burned)?;
+                    }
+                    if !flip_to_recover(state, card, SpecialCondition::Burned) {
+                        return Ok(Some(player));
+                    }
                 }
             }
             ConditionStep::Sleep => {
-                if conditions.has(SpecialCondition::Asleep) {
-                    flip_to_recover(state, card, SpecialCondition::Asleep);
+                if conditions.has(SpecialCondition::Asleep)
+                    && !flip_to_recover(state, card, SpecialCondition::Asleep)
+                {
+                    return Ok(Some(player));
                 }
             }
             // マヒとして持ち主の番を 1 回すごしたら回復する。持ち主の番にマヒになったなら、
@@ -243,7 +271,7 @@ fn check_conditions(
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// 終えた番 `turn` が `player` の番で、マヒを受けた番 `since` より後か。
@@ -269,9 +297,11 @@ fn place_counters(
     Ok(())
 }
 
-/// 持ち主がコインを投げ、オモテなら `condition` から回復する。
-fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondition) {
-    let face = state.rng_mut().flip_coin();
+/// 持ち主がコインを投げ、オモテなら `condition` から回復する。コインの結果を待つなら `false`。
+fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondition) -> bool {
+    let Some(face) = state.flip_coin() else {
+        return false;
+    };
     if let Some(pokemon) = state.pokemon_ref(card) {
         state.emit(Event::ConditionCoinFlipped {
             pokemon,
@@ -282,6 +312,7 @@ fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondi
     if face == CoinFace::Heads {
         state.recover_condition(card, condition);
     }
+    true
 }
 
 #[cfg(test)]

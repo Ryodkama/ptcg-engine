@@ -12,6 +12,7 @@ mod config;
 mod damage;
 mod decision;
 mod derived;
+mod determinize;
 mod effect;
 mod event;
 mod history;
@@ -43,12 +44,13 @@ pub use catalog::{
     Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
-pub use config::{GameConfig, RuleSet};
+pub use config::{ChanceMode, GameConfig, RuleSet};
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
+pub use determinize::{DeterminizeError, InformationSet};
 pub use effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
     CustomStep, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup,
@@ -60,8 +62,8 @@ pub use ids::{
     PokemonId,
 };
 pub use observe::{
-    CardView, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView, PokemonEffect,
-    PokemonEffectView, PokemonView,
+    CardView, DeckPosition, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView,
+    PokemonEffect, PokemonEffectView, PokemonView,
 };
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

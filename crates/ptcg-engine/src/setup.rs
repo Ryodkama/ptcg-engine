@@ -181,7 +181,10 @@ impl SetupFrame {
                 let chooser = if cabt_procedure(state) {
                     PlayerId::P0
                 } else {
-                    let face = state.rng_mut().flip_coin();
+                    let Some(face) = state.flip_coin() else {
+                        state.push_frame(Frame::Setup(self));
+                        return Ok(Progress::Flipping);
+                    };
                     state.emit(Event::CoinFlipped { face });
                     match face {
                         CoinFace::Heads => PlayerId::P0,

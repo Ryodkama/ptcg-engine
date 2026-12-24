@@ -71,6 +71,19 @@ impl Vars {
         }
     }
 
+    /// カードを入れた変数。1 枚も選ばなかったものも含む。
+    pub(crate) fn card_vars(&self) -> Vec<Var> {
+        let is_cards = |value: &Value| match value {
+            Value::Cards(_) => true,
+            Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } => false,
+        };
+        self.0
+            .iter()
+            .filter(|(_, value)| is_cards(value))
+            .map(|(&var, _)| var)
+            .collect()
+    }
+
     /// 変数に入れたポケモン。ポケモンでないか、入れていなければ空。
     pub(crate) fn pokemon(&self, var: Var) -> &[PokemonId] {
         match self.0.get(&var) {

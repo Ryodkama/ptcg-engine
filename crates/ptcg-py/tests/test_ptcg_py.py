@@ -141,14 +141,16 @@ class OneGame(unittest.TestCase):
         self.assertIsNone(game.outcome.winner)
 
     def test_settings_reach_the_engine(self):
-        default = {"max_decisions": 10_000, "tiebreak": False, "rules": "official"}
+        # コインは、いつもエンジンの中で投げる。
+        inside = {"chance": "internal"}
+        default = {"max_decisions": 10_000, "tiebreak": False, "rules": "official", **inside}
         self.assertEqual(config_of(new_game()), default)
         settings = {"max_decisions": None, "tiebreak": True, "rules": "cabt_compatible"}
-        self.assertEqual(config_of(new_game(**settings)), settings)
+        self.assertEqual(config_of(new_game(**settings)), {**settings, **inside})
         env = ptcg_py.VecEnv(CARDS, DECKS, 1, 0)
         self.assertEqual(config_of(env.game(0)), default)
         env = ptcg_py.VecEnv(CARDS, DECKS, 1, 0, **settings)
-        self.assertEqual(config_of(env.game(0)), settings)
+        self.assertEqual(config_of(env.game(0)), {**settings, **inside})
 
     def test_copies_and_saves_continue_the_same_way(self):
         game = play(new_game(3), ptcg_py.RandomChooser(3), limit=50)
