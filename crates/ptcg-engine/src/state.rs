@@ -307,6 +307,31 @@ impl GameState {
         Ok(state)
     }
 
+    /// カードの番号（[`CardIdx`]）を、持ち主ごとに無作為に振り直す。対戦を始める前にだけ呼ぶ。
+    ///
+    /// 番号は、見えたカードを追えるように観測に出る。デッキの並びの順のままだと、同じカードを続けて書いた
+    /// デッキでは、近い番号のカードが同じカードだと推測できる。
+    pub(crate) fn renumber_cards(&mut self, seed: [u8; 32]) {
+        let mut rng = GameRng::for_numbering(seed);
+        for player in PlayerId::ALL {
+            // 始める前なので、カードはどれも山札にある。
+            let old = self.zones(player).deck().to_vec();
+            let mut new = old.clone();
+            rng.shuffle(&mut new);
+            let ids: Vec<Option<CardId>> = old
+                .iter()
+                .map(|&card| self.card(card).map(CardInstance::id))
+                .collect();
+            for (&card, id) in new.iter().zip(ids) {
+                if let (Some(card), Some(id)) = (self.core.board.cards.get_mut(card.as_usize()), id)
+                {
+                    card.assume(id);
+                }
+            }
+            self.zones_mut(player).deck_mut().copy_from_slice(&new);
+        }
+    }
+
     /// `card` が指すカード。アリーナに無ければ `None`。
     #[must_use]
     pub fn card(&self, card: CardIdx) -> Option<&CardInstance> {
@@ -920,18 +945,6 @@ impl GameState {
                 (slots, cards)
             })
             .collect()
-    }
-
-    /// `owner` の山札について、`viewer` の位置の組の知識を消す。山札をすべて見て選ぶときは、選択肢の並びに
-    /// 山札の並びが出るので、組の知識は使わない。
-    pub(crate) fn forget_groups(&mut self, owner: PlayerId, viewer: PlayerId) {
-        for card in self.zones(owner).deck().to_vec() {
-            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize())
-                && instance.group_of(viewer).is_some()
-            {
-                instance.set_group(viewer, None);
-            }
-        }
     }
 
     /// カードの移動を、`blind` のプレイヤーにはカードを伏せて出す。

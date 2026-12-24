@@ -73,6 +73,14 @@ impl GameRng {
         }
     }
 
+    /// 対戦のシードから、カードの番号を決める乱数を作る。対戦の中の偶然とは別の列なので、番号の決め方を
+    /// 変えても、対戦の内容は変わらない。
+    pub(crate) fn for_numbering(seed: [u8; 32]) -> Self {
+        let mut rng = Self::from_seed(seed);
+        rng.rng.set_stream(1);
+        rng
+    }
+
     /// この乱数から決めたシードで、別の列を出す乱数を作る。
     pub(crate) fn fork(&mut self) -> Self {
         let mut seed = [0; 32];

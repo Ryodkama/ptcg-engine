@@ -7,13 +7,12 @@
 use std::fmt;
 
 use crate::card::CardInstance;
-use crate::decision::{Choice, PendingDecision};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::rng::GameRng;
 use crate::setup::SetupFrame;
 use crate::stack::Frame;
 use crate::state::GameState;
-use crate::zones::{FieldPokemon, Location, PlayerZones, Zone};
+use crate::zones::{FieldPokemon, PlayerZones};
 
 /// 見えない相手のカードに、仮定で埋めるまで入れておくカード ID。
 const UNKNOWN: CardId = CardId(0);
@@ -36,7 +35,6 @@ pub struct InformationSet {
     /// 相手のデッキにあると分かっているカード。ID の順。
     seen: Vec<CardId>,
     hand_rule: HandRule,
-    shown: Option<ShownOrder>,
 }
 
 /// 1 人のプレイヤーのカードのうち見えないものと、それがあるかもしれない場所。
@@ -66,15 +64,6 @@ enum HandRule {
     Any,
     HasBasic,
     NoBasic,
-}
-
-/// 選択肢の並びに表れている、山札か相手の手札の中のカードの順。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ShownOrder {
-    owner: PlayerId,
-    zone: Zone,
-    /// 領域の並びの順。
-    cards: Vec<CardIdx>,
 }
 
 /// 探索用の状態を作れない理由。
@@ -143,7 +132,7 @@ impl GameState {
     /// `me` に見えるものだけを残した対戦の様子を作る。
     ///
     /// 残すもの：公開の情報、`me` の手札、`me` が知っているカードとその山札の中の位置
-    /// （[`Observation`](crate::Observation) に出るもの）、`me` の判断の選択肢の並び、処理の途中の様子。
+    /// （[`Observation`](crate::Observation) に出るもの）、処理の途中の様子。
     /// 自分のデッキの中身は分かっているとする。
     ///
     /// 落とすもの：相手の手札と両者の山札・サイドの知らないカード、山札の並び、乱数（これから出る
@@ -195,11 +184,6 @@ impl GameState {
             .map(|(_, card)| card.id())
             .collect();
         seen.sort_unstable();
-        let shown = self
-            .pending_decision()
-            .filter(|decision| decision.player() == me)
-            .and_then(|decision| ShownOrder::find(self, &decision));
-
         *base.rng_mut() = GameRng::from_seed([0; 32]);
         let (cards, zones) = base.cards_and_zones_mut();
         for card in &mut *cards {
@@ -227,16 +211,12 @@ impl GameState {
             }
             hidden.place(cards, zones, owner, &hidden.cards, &mut |_| {});
         }
-        if let Some(shown) = &shown {
-            shown.restore(zones, &shown.free_slots(&hidden), &mut |_| {});
-        }
         Ok(InformationSet {
             me,
             base,
             hidden,
             seen,
             hand_rule: self.hand_rule(opponent),
-            shown,
         })
     }
 
@@ -318,7 +298,9 @@ impl InformationSet {
         rng: &mut GameRng,
     ) -> Result<GameState, DeterminizeError> {
         let opponent = self.me.opponent();
-        let assumed = self.assumed_cards(opponent_deck)?;
+        let mut assumed = self.assumed_cards(opponent_deck)?;
+        // 番号の順が、カードの順にならないようにする（[`GameState::renumber_cards`] と同じ理由）。
+        rng.shuffle(&mut assumed);
         let mut state = self.base.clone();
         *state.rng_mut() = rng.fork();
         let catalog = self.base.catalog();
@@ -341,10 +323,6 @@ impl InformationSet {
             }
             let zones = of_mut(zones, owner);
             hidden.place(cards, zones, owner, &order, &mut |cards| rng.shuffle(cards));
-        }
-        if let Some(shown) = &self.shown {
-            let free = shown.free_slots(&self.hidden);
-            shown.restore(zones, &free, &mut |slots| rng.shuffle(slots));
         }
         Ok(state)
     }
@@ -547,121 +525,6 @@ impl Hidden {
             let mut cards = cards.clone();
             mix(&mut cards);
             put(slots, cards);
-        }
-    }
-}
-
-impl ShownOrder {
-    /// `me` が山札か相手の手札から選んでいる途中なら、`decision` の選択肢の順。選択肢は、山札なら上から、
-    /// 手札なら加えた順に並ぶ。
-    fn find(state: &GameState, decision: &PendingDecision) -> Option<Self> {
-        let effect = match state.frames().next()? {
-            Frame::Effect(effect) => effect,
-            Frame::Attack(attack) => attack.resolver(),
-            Frame::Setup(_)
-            | Frame::Turn(_)
-            | Frame::KnockOut(_)
-            | Frame::Play(_)
-            | Frame::Trigger(_)
-            | Frame::Checkup(_) => return None,
-            #[cfg(test)]
-            Frame::Test(_) => return None,
-        };
-        // 自分の手札は、並びも見えているので動かさない。
-        let own_hand = Location::new(decision.player(), Zone::Hand);
-        let from = effect.asked_zone().filter(|&from| from != own_hand)?;
-        let mut cards: Vec<CardIdx> = decision
-            .choices()
-            .iter()
-            .filter_map(|&choice| {
-                let Choice::Card(card) = choice else {
-                    return None;
-                };
-                Some(card)
-            })
-            .collect();
-        if from.zone == Zone::Deck {
-            cards.reverse();
-        }
-        Some(Self {
-            owner: from.player,
-            zone: from.zone,
-            cards,
-        })
-    }
-
-    /// 領域の、何のカードがあるか分からない位置。先頭からの順。
-    fn free_slots(&self, hidden: &[Hidden; 2]) -> Vec<usize> {
-        if self.zone == Zone::Deck {
-            of(hidden, self.owner).deck_slots.clone()
-        } else {
-            // 選ぶ前に手札をすべて見ているので、知っているカードだけになっている。
-            (0..of(hidden, self.owner).known_in_hand).collect()
-        }
-    }
-
-    /// 領域のカードを、`cards` がこの順に並ぶように置き直す。ほかのカードの並びは変えず、`cards` を
-    /// 入れる位置は `mix` で選ぶ。
-    ///
-    /// `free` は、何のカードがあるか分からない位置。`cards` のうち位置が分かっているカードは動かさず、
-    /// その前後のカードがその前後に来るようにする。
-    fn restore(
-        &self,
-        zones: &mut [PlayerZones; 2],
-        free: &[usize],
-        mix: &mut dyn FnMut(&mut [usize]),
-    ) {
-        let zones = of_mut(zones, self.owner);
-        let pile = if self.zone == Zone::Deck {
-            zones.deck_mut()
-        } else {
-            zones.hand_mut()
-        };
-        let fixed = |card: CardIdx, pile: &[CardIdx]| {
-            let position = pile.iter().position(|&other| other == card);
-            position.filter(|position| free.binary_search(position).is_err())
-        };
-        let mut rest: Vec<CardIdx> = free
-            .iter()
-            .filter_map(|&slot| pile.get(slot).copied())
-            .filter(|card| !self.cards.contains(card))
-            .collect();
-        rest.reverse();
-        // 位置が分かっているカードで区切り、区切りの間ごとに置く。
-        let mut start = 0;
-        let mut waiting: Vec<CardIdx> = Vec::new();
-        let ends = self
-            .cards
-            .iter()
-            .map(|&card| (Some(card), fixed(card, pile)));
-        let ends: Vec<_> = ends.chain([(None, Some(pile.len()))]).collect();
-        for (card, end) in ends {
-            let Some(end) = end else {
-                waiting.extend(card);
-                continue;
-            };
-            let slots = || {
-                free.iter()
-                    .copied()
-                    .filter(|slot| (start..end).contains(slot))
-            };
-            let mut chosen: Vec<usize> = slots().collect();
-            mix(&mut chosen);
-            chosen.truncate(waiting.len());
-            chosen.sort_unstable();
-            let mut shown = waiting.drain(..);
-            for slot in slots() {
-                let next = if chosen.binary_search(&slot).is_ok() {
-                    shown.next()
-                } else {
-                    rest.pop()
-                };
-                if let (Some(slot), Some(card)) = (pile.get_mut(slot), next) {
-                    *slot = card;
-                }
-            }
-            drop(shown);
-            start = end;
         }
     }
 }

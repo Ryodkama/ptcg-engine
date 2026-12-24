@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
+use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -540,27 +541,6 @@ impl EffectFrame {
             // 場のポケモンと、効果の中の選択肢は、両者に見えている。
             AskKind::Pokemon { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => false,
         }
-    }
-
-    /// 待っている選択が、選択肢に領域の並びのまま出しているカードの領域。トラッシュは並びも公開なので
-    /// 含めない。
-    pub(crate) fn asked_zone(&self) -> Option<Location> {
-        let Some(Task::Ask(ask)) = self.tasks.last() else {
-            return None;
-        };
-        let AskKind::Cards {
-            from: CardSource::Zone { player, zone },
-            ..
-        } = ask.kind
-        else {
-            return None;
-        };
-        let zone = match zone {
-            CardZone::Deck => Zone::Deck,
-            CardZone::Hand => Zone::Hand,
-            CardZone::Discard => return None,
-        };
-        Some(Location::new(self.player(player), zone))
     }
 
     /// 待っている選択の判断。
@@ -1550,12 +1530,13 @@ impl EffectFrame {
         store: Var,
     ) -> Result<(), InternalError> {
         let chooser_id = self.player(chooser);
-        if let CardSource::Zone {
-            player,
-            zone: CardZone::Deck,
-        } = from
-        {
-            state.forget_groups(self.player(player), chooser_id);
+        if matches!(
+            from,
+            CardSource::Zone {
+                zone: CardZone::Deck,
+                ..
+            }
+        ) {
             // 山札のどこからでも選べるので、前に見た範囲の中から動くとは限らない。
             self.looked = None;
         }
@@ -1821,10 +1802,14 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
 
 /// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる
 /// （docs/design-decisions.md 5 章）。付いているカードは場のポケモンのものなので、まとめない。
+///
+/// まとめたカードはカード ID の順に並べる。領域の並びのままだと、見えない山札や手札の並びが分かる。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
     match from {
         CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
-            state.distinct_cards(cards, |_| true)
+            let mut distinct = state.distinct_cards(cards, |_| true);
+            distinct.sort_unstable_by_key(|&card| state.card(card).map(CardInstance::id));
+            distinct
         }
         CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => cards.to_vec(),
     }
