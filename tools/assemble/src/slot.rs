@@ -6,10 +6,11 @@
 //! から同じ照合にかけるので、表に無い言い回しには当てはまらない。
 
 use ptcg_cards::parts::Params;
+use ptcg_cards::{NAME_PARTS, OWNERS, name_part_id, owner_id};
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardZone, Cond, Effect, EnergyType, Expr, FieldFilter,
-    Flips, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Selection, Stage, Target,
-    TrainerKind, Var,
+    AttackerKind, CardFilter, CardLabel, CardSource, CardZone, Cond, Effect, EnergyType, Expr,
+    FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Selection,
+    Stage, Target, TrainerKind, Var,
 };
 
 use crate::phrase::BuildError;
@@ -145,6 +146,30 @@ fn energies() -> Vec<(String, CardFilter)> {
     energies
 }
 
+/// 効果文が「」で指すポケモンのまとまりと、そのタグ（「「ロケット団のポケモン」」「「古代」のポケモン」）。
+pub(crate) fn groups() -> Vec<(String, PokemonTag)> {
+    let owners = OWNERS.into_iter().filter_map(|owner| {
+        let tag = PokemonTag::OwnedBy(owner_id(owner)?);
+        Some((format!("「{owner}のポケモン」"), tag))
+    });
+    let printed = [
+        ("「古代」のポケモン", PokemonTag::Ancient),
+        ("「未来」のポケモン", PokemonTag::Future),
+        ("「ポケモンV」", PokemonTag::V),
+        ("「ポケモンex・V」", PokemonTag::ExOrV),
+    ];
+    owners
+        .chain(printed.map(|(label, tag)| (label.to_owned(), tag)))
+        .collect()
+}
+
+/// 「、名前に「●●」とつく」の、言葉ごとの言い回し。場所を指す言葉のあとに続くので「、」から始まる。
+fn name_parts() -> impl Iterator<Item = (String, NamePartId)> {
+    NAME_PARTS
+        .into_iter()
+        .filter_map(|part| Some((format!("、名前に「{part}」とつく"), name_part_id(part)?)))
+}
+
 /// `{held}`：場のポケモンについているエネルギーか、手札のカード（「このポケモンについている
 /// 炎エネルギー」「自分の手札から基本エネルギー」）。
 fn held() -> Vec<(String, Held)> {
@@ -201,6 +226,15 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
     .collect();
     for (label, t) in TYPES {
         kinds.push((format!("{label}ポケモン"), vec![PokemonFilter::OfType(t)]));
+    }
+    for (label, tag) in groups() {
+        kinds.push((label, vec![PokemonFilter::WithTag(tag)]));
+    }
+    for (named, part) in name_parts() {
+        kinds.push((
+            format!("{named}ポケモン"),
+            vec![PokemonFilter::NameContains(part)],
+        ));
     }
     kinds
 }
@@ -264,6 +298,11 @@ const PILES: [(&str, CardZone); 2] = [
     ("自分の手札", CardZone::Hand),
 ];
 
+/// 名前に含まれる言葉 `part`。
+pub(crate) fn name_part(part: &'static str) -> Result<NamePartId, BuildError> {
+    name_part_id(part).ok_or(BuildError::Unsupported("一覧に無い、名前に含まれる言葉"))
+}
+
 /// 進化ポケモン。
 pub(crate) fn evolved() -> CardFilter {
     CardFilter::PokemonOfStage(Stage::Stage1).or(CardFilter::PokemonOfStage(Stage::Stage2))
@@ -320,6 +359,11 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             CardFilter::Pokemon.or(CardFilter::BasicEnergy),
         ),
         ("好きなカード", CardFilter::Any),
+        (
+            "「古代」のカード",
+            CardFilter::WithLabel(CardLabel::Ancient),
+        ),
+        ("「未来」のカード", CardFilter::WithLabel(CardLabel::Future)),
     ]
     .into_iter()
     .map(|(label, filter)| (label.to_owned(), filter))
@@ -330,6 +374,22 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
         cards.push((
             format!("{label}タイプの進化ポケモン"),
             evolved().and(CardFilter::PokemonOfType(t)),
+        ));
+    }
+    for (label, tag) in groups() {
+        let tagged = CardFilter::PokemonWithTag(tag);
+        cards.push((
+            format!("たねポケモンの{label}"),
+            CardFilter::BasicPokemon.and(tagged.clone()),
+        ));
+        cards.push((label, tagged));
+    }
+    for (named, part) in name_parts() {
+        let of = |filter: CardFilter| filter.and(CardFilter::NameContains(part));
+        cards.push((format!("{named}ポケモン"), of(CardFilter::Pokemon)));
+        cards.push((
+            format!("{named}サポート"),
+            of(CardFilter::Trainer(TrainerKind::Supporter)),
         ));
     }
     for label in BASIC_ENERGY_TYPES {
@@ -374,13 +434,15 @@ pub(crate) enum Count {
     Kind(PokemonGroup, Vec<PokemonFilter>),
     /// トラッシュにある、この種類のカードの枚数。
     Discarded(PlayerSpec, CardFilter),
+    /// おたがいの場の、名前にこの言葉のどれかがつくポケモンの数。同じ名前が 2 つの言葉を含まないこと。
+    NamedOnBothFields(&'static [&'static str]),
 }
 
 /// サイドの枚数（あそびかた「対戦の準備」）。
 const PRIZES: u16 = 6;
 
 /// `{count}` の、決まった言い回し。
-const COUNTS: [(&str, Count); 21] = [
+const COUNTS: [(&str, Count); 22] = [
     (
         "このポケモンにのっているダメカンの数",
         Count::DamageCounters(Target::This),
@@ -450,6 +512,10 @@ const COUNTS: [(&str, Count); 21] = [
         "自分のポケモン全員についている「ポケモンのどうぐ」の数",
         Count::Tools(Target::Field(YOU)),
     ),
+    (
+        "おたがいの場の、名前に「ドガース」または「マタドガス」とつくポケモンの数",
+        Count::NamedOnBothFields(&["ドガース", "マタドガス"]),
+    ),
 ];
 
 /// `{count}` の言い回し。[`COUNTS`] に、`{kind}` と `{cards}` ごとの数を足す。
@@ -505,6 +571,14 @@ impl Count {
                 filter: CardFilter::Any,
             },
             Count::Kind(group, ref kind) => count_kind(group, kind),
+            Count::NamedOnBothFields(parts) => {
+                let kind = parts
+                    .iter()
+                    .map(|&part| Ok(PokemonFilter::NameContains(name_part(part)?)))
+                    .collect::<Result<Vec<_>, BuildError>>()?;
+                let on = |player| Box::new(count_kind(PokemonGroup::Field(player), &kind));
+                Expr::Add(on(YOU), on(OPPONENT))
+            }
             Count::Discarded(player, ref filter) => Expr::CardsMatching {
                 from: CardSource::Zone {
                     player,

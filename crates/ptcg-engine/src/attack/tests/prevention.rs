@@ -7,9 +7,10 @@ use crate::catalog::{
 };
 use crate::damage::DamageSpec;
 use crate::effect::{
-    CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
-    SwitchReceiver, Target, Var,
+    CardFilter, CardSource, CardZone, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
+    Selection, SwitchReceiver, Target, Var,
 };
+use crate::ids::OwnerId;
 
 /// ワザを使う炎のポケモン。ワザはテストごとに決める。
 const USER: CardId = CardId(1);
@@ -418,6 +419,41 @@ fn damage_can_be_blocked_by_the_tag_type_or_ability_of_attacker() {
     }
 }
 
+/// 「相手の「ポケモンex・V」から」「「古代」のポケモンから」「「ロケット団のポケモン」から」。
+#[test]
+fn damage_can_be_blocked_by_the_group_of_attacker() {
+    const ROCKET: OwnerId = OwnerId(0);
+    let fire = || TestPokemon::basic(FIRE, 100).attack(&[], 30);
+    let ex = || fire().tags([PokemonTag::RuleBox, PokemonTag::Ex]);
+    let v = || fire().tags([PokemonTag::RuleBox, PokemonTag::V]);
+    let other_rule = || fire().tags([PokemonTag::RuleBox]);
+    let ancient = || fire().tags([PokemonTag::Ancient]);
+    let future = || fire().tags([PokemonTag::Future]);
+    let owned = |owner| fire().owned_by(owner);
+    for (user, tag, blocked) in [
+        (ex(), PokemonTag::ExOrV, true),
+        (v(), PokemonTag::ExOrV, true),
+        (other_rule(), PokemonTag::ExOrV, false),
+        (v(), PokemonTag::V, true),
+        (ex(), PokemonTag::V, false),
+        (ancient(), PokemonTag::Ancient, true),
+        (future(), PokemonTag::Ancient, false),
+        (owned(ROCKET), PokemonTag::OwnedBy(ROCKET), true),
+        (owned(OwnerId(1)), PokemonTag::OwnedBy(ROCKET), false),
+        (fire(), PokemonTag::OwnedBy(ROCKET), false),
+    ] {
+        let mut game = game_with(user, Side::new().active(TARGET));
+        let defender = game.active(OPPONENT).card();
+        let kind = AttackerKind::WithTag(tag);
+        let block = ContinuousEffect::NoAttackDamageFromOpponents(kind);
+        give(&mut game, defender, block);
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let expected = DamageCounters(if blocked { 0 } else { 3 });
+        assert_eq!(game.damage_counters(OPPONENT), expected, "{tag:?}");
+    }
+}
+
 /// 「相手の」ポケモンだけを防ぐので、自分のワザで自分のポケモンに与えるダメージは受ける
 /// （上級ガイド p.23）。
 #[test]
@@ -476,4 +512,69 @@ fn guarded_pokemon_keep_their_tools() {
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
         assert_eq!(game.active(OPPONENT).tools().len(), left, "{defender:?}");
     }
+}
+
+/// 「それぞれに 1 枚ずつつける」と「全員に」では、ワザの効果を受けないポケモンのぶんだけを行わない。ほかの
+/// ポケモンの順番はずれない（上級ガイド p.34〜35）。
+#[test]
+fn guarded_pokemon_are_skipped_among_several() {
+    let zone = CardSource::Zone {
+        player: PlayerSpec::You,
+        zone: CardZone::Discard,
+    };
+    let attach = Effect::seq([
+        Effect::CollectCards {
+            from: zone,
+            filter: CardFilter::BasicEnergy,
+            store: V0,
+        },
+        Effect::CollectPokemonMatching {
+            from: PokemonGroup::Bench(PlayerSpec::You),
+            filter: PokemonFilter::Any,
+            store: Var(1),
+        },
+        Effect::AttachEnergyToEach {
+            cards: V0,
+            to: Var(1),
+        },
+        Effect::CollectPokemonMatching {
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            store: Var(2),
+        },
+        counters_on(Target::Chosen(Var(2)), 2),
+    ]);
+    let guard = |when| Passive::new(Recipients::This, ContinuousEffect::NoAttackEffects(when));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, using(attach))
+        .add_pokemon(BENCHED, plain())
+        .add_pokemon(GUARDED, plain().ability([guard(DamageCondition::Always)]))
+        .add_pokemon(FILL, plain().stage(Stage::Stage1))
+        .add_energy(ENERGY, FIRE)
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(
+            Side::new()
+                .active(USER)
+                .bench(BENCHED)
+                .bench(GUARDED)
+                .bench(BENCHED)
+                .discard([ENERGY; 3])
+                .deck([FILL; 3])
+                .prizes([FILL]),
+        )
+        .opponent(
+            Side::new()
+                .active(GUARDED)
+                .bench(BENCHED)
+                .deck([FILL; 3])
+                .prizes([FILL]),
+        )
+        .build();
+    attack_and_pass(&mut game);
+    let attached = [0, 1, 2].map(|i| game.bench(YOU, i).energies().len());
+    assert_eq!(attached, [1, 0, 1]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [ENERGY]);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(2));
 }

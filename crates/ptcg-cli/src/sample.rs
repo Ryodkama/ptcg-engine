@@ -7,7 +7,7 @@
 
 use ptcg_cards::{CardDb, CardDbError};
 
-const SAMPLE_JSON: &str = r#"{"v": 6, "cards": [
+const SAMPLE_JSON: &str = r#"{"v": 7, "cards": [
   {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70, "type": "fire",
    "weakness": {"type": "water", "times": 2}, "resistance": null, "retreat": 1,
    "attacks": [{"name": "ひっかく", "cost": ["colorless"], "damage": {"base": 10, "mark": null}},

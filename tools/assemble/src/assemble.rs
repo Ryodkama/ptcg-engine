@@ -15,7 +15,7 @@ use ptcg_engine::{
 };
 
 use crate::matcher::{Matched, Matcher};
-use crate::phrase::usage::RESTS;
+use crate::phrase::usage::{ATTACK_NAMED, RESTS};
 use crate::phrase::{
     AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, Hit, Keyed, LEADS, Lead, PHRASES,
     Phrase, Piece, Vars, indicator,
@@ -43,6 +43,8 @@ pub struct Assembler {
     pub(crate) phrases: Matcher<Phrase>,
     pub(crate) conditions: Matcher<Condition>,
     pub(crate) leads: Matcher<Lead>,
+    /// 「」の名前のカードを指す、ワザの句の型。
+    pub(crate) named: Named,
     pub(crate) usage: UsageTables,
 }
 
@@ -321,6 +323,7 @@ impl Assembler {
             phrases: Matcher::new(PHRASES).map_err(table_error)?,
             conditions: Matcher::new(CONDITIONS).map_err(table_error)?,
             leads: Matcher::new(LEADS).map_err(table_error)?,
+            named: Named::new(ATTACK_NAMED).map_err(table_error)?,
             usage: UsageTables::new().map_err(table_error)?,
         })
     }
@@ -347,7 +350,7 @@ impl Assembler {
         let units = split(text).ok_or(Rejection::Malformed)?;
         let words = Words {
             phrases: &[&self.phrases],
-            named: None,
+            named: Some(&self.named),
             conditions: &self.conditions,
             leads: &self.leads,
             after_then: &[AFTER_THEN],
@@ -1452,6 +1455,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         }
         Effect::Switch { .. }
         | Effect::CollectPokemon { .. }
+        | Effect::CollectPokemonMatching { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }
         | Effect::FlipCoinForEach { .. }
@@ -1477,6 +1481,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Damage(_)
         | Effect::FailAttack
         | Effect::AttachEnergy { .. }
+        | Effect::AttachEnergyToEach { .. }
         | Effect::Listen { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::ApplyContinuousToPlayer { .. }

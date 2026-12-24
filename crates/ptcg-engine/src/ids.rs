@@ -26,6 +26,18 @@ pub struct NameId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DefId(pub u32);
 
+/// 「ロケット団のポケモン」のような、ポケモンの持ち主の ID。
+///
+/// 効果の木に書いて保存するので、[`NameId`] と違い、値はデータベースごとに変わらない。どの持ち主が
+/// どの値かは `ptcg-cards` が決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct OwnerId(pub u16);
+
+/// 「名前に「ロトム」とつくポケモン」のような、名前に含まれる言葉の ID。[`OwnerId`] と同じく、効果の木に
+/// 書いて保存し、どの言葉がどの値かは `ptcg-cards` が決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct NamePartId(pub u16);
+
 /// 状態の中の 1 枚のカードを指す、アリーナ（カードの置き場）の添字。
 ///
 /// 対戦の間、同じカードは同じ添字のままで、どの領域に動いても変わらない。

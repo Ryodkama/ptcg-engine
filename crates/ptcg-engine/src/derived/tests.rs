@@ -10,6 +10,7 @@ use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, StepResult};
 use crate::effect::{Expr, PlayerSpec, Target};
 use crate::event::Event;
+use crate::ids::OwnerId;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::Zone;
 
@@ -1321,6 +1322,41 @@ fn recipients_can_be_limited_by_tag() {
     }
 }
 
+/// 「おたがいの場の「Nのポケモン」全員のにげるためのエネルギーは、すべてなくなる。」のように、
+/// 持ち主と「未来」で受けるポケモンを限る。
+#[test]
+fn recipients_can_be_limited_by_owner_and_label() {
+    let owned = PokemonTag::OwnedBy(OwnerId(1));
+    for (filter, on_own, on_plain) in [
+        (TagFilter::With(owned), true, false),
+        (TagFilter::Without(owned), false, true),
+        (
+            TagFilter::With(PokemonTag::OwnedBy(OwnerId(2))),
+            false,
+            false,
+        ),
+        (TagFilter::With(PokemonTag::Future), true, false),
+        (TagFilter::With(PokemonTag::Ancient), false, false),
+    ] {
+        let catalog = catalog_with(|c| {
+            c.add_pokemon(
+                ABILITY_A,
+                with_ability([Passive::new(
+                    Recipients::Field(own_any().tagged(filter)),
+                    ContinuousEffect::NoRetreatCost,
+                )])
+                .tags([PokemonTag::Future])
+                .owned_by(OwnerId(1)),
+            )
+        });
+        let game = duel(catalog, ABILITY_A);
+        let d = derived(&game);
+        let free = |card| of(&d, card).retreat_cost() == Some(RetreatCost(0));
+        assert_eq!(free(game.active(YOU).card()), on_own, "{filter:?}");
+        assert_eq!(free(game.bench(YOU, 0).card()), on_plain, "{filter:?}");
+    }
+}
+
 /// 「このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。」
 /// ベンチのポケモンにかかっている効果は計算する（上級ガイド p.20〜21）。
 #[test]
@@ -1407,6 +1443,112 @@ fn a_passive_can_depend_on_the_prizes_remaining() {
         let cost =
             of(&d, game.active(YOU).card()).attack_cost(&[FIRE, COLORLESS], CostBasis::Printed);
         assert_eq!(cost.colorless, colorless, "{own} {theirs}");
+    }
+}
+
+/// 「自分の場の「●●」が2匹以上のときにしか」。自分自身も数え（公式 Q&A のロケット団のミュウツーex）、
+/// 相手の場は数えない。
+#[test]
+fn a_passive_can_depend_on_the_number_of_pokemon_in_play() {
+    let owned = PokemonTag::OwnedBy(OwnerId(0));
+    let few = PassiveCondition::FewerThan {
+        filter: own_any().tagged(TagFilter::With(owned)),
+        count: 2,
+    };
+    let member = |passives: Vec<Passive>| with_ability(passives).owned_by(OwnerId(0));
+    let catalog = catalog_with(|c| {
+        let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
+        c.add_pokemon(ABILITY_A, member(vec![this(cannot).only_while(few)]))
+            .add_pokemon(ABILITY_B, member(Vec::new()))
+    });
+    for (benched, opponent, can_attack) in [
+        (PLAIN, ABILITY_B, false),
+        (ABILITY_B, PLAIN, true),
+        (ABILITY_A, PLAIN, true),
+    ] {
+        let game = Scenario::new(Arc::clone(&catalog))
+            .you(Side::new().active(ABILITY_A).bench(benched))
+            .opponent(Side::new().active(opponent))
+            .build();
+        let d = derived(&game);
+        assert_eq!(
+            of(&d, game.active(YOU).card()).may(PokemonAction::Attack, true),
+            can_attack,
+            "{benched:?} {opponent:?}"
+        );
+    }
+}
+
+/// 「このポケモンに「●●」がついているかぎり」。どうぐの効果がなくなっていても働く（公式 Q&A の
+/// テツノワダチ「デュアルコア」とツールジャマー）。
+#[test]
+fn a_passive_can_depend_on_a_named_tool() {
+    const OTHER_TOOL: CardId = CardId(62);
+    let catalog = catalog_with(|c| {
+        let while_attached =
+            this(ContinuousEffect::NoRetreatCost).only_while(PassiveCondition::ToolAttached(TOOL));
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([while_attached, this(ContinuousEffect::NegateTools)]),
+        )
+        .add_tool(TOOL, [])
+        .add_tool(OTHER_TOOL, [])
+    });
+    for (tools, free) in [
+        (vec![TOOL], true),
+        (vec![OTHER_TOOL], false),
+        (vec![], false),
+    ] {
+        let game = Scenario::new(Arc::clone(&catalog))
+            .you(Side::new().active(pokemon(ABILITY_A).tools(tools)))
+            .opponent(Side::new().active(PLAIN))
+            .build();
+        let cost = of(&derived(&game), game.active(YOU).card()).retreat_cost();
+        assert_eq!(cost == Some(RetreatCost(0)), free);
+    }
+}
+
+/// 「「ルールを持つポケモン」（「未来」のポケモンをのぞく）」と「（「●●」をのぞく）」。
+#[test]
+fn recipients_can_exclude_a_tag_or_a_name() {
+    const RULE: CardId = CardId(63);
+    const FUTURE_RULE: CardId = CardId(64);
+    const SAME_NAME: CardId = CardId(65);
+    let rule = PokemonTag::RuleBox;
+    let by_tag = own_any().tagged(TagFilter::WithExcept {
+        with: rule,
+        except: PokemonTag::Future,
+    });
+    for (filter, free) in [
+        (by_tag, [false, true, false, true]),
+        (own_any().except_named(RULE), [true, false, true, false]),
+    ] {
+        let catalog = catalog_with(|c| {
+            let passive = Passive::new(Recipients::Field(filter), ContinuousEffect::NoRetreatCost);
+            c.add_pokemon(ABILITY_A, with_ability([passive]))
+                .add_pokemon(RULE, plain().tags([rule]))
+                .add_pokemon(FUTURE_RULE, plain().tags([rule, PokemonTag::Future]))
+                .add_pokemon(SAME_NAME, plain().tags([rule]).named_as(RULE))
+        });
+        let game = Scenario::new(catalog)
+            .you(
+                Side::new()
+                    .active(ABILITY_A)
+                    .bench(RULE)
+                    .bench(FUTURE_RULE)
+                    .bench(SAME_NAME),
+            )
+            .opponent(Side::new().active(PLAIN))
+            .build();
+        let d = derived(&game);
+        let cards = [
+            game.active(YOU).card(),
+            game.bench(YOU, 0).card(),
+            game.bench(YOU, 1).card(),
+            game.bench(YOU, 2).card(),
+        ];
+        let is_free = cards.map(|card| of(&d, card).retreat_cost() == Some(RetreatCost(0)));
+        assert_eq!(is_free, free, "{filter:?}");
     }
 }
 

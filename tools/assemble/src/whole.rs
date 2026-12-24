@@ -7,17 +7,25 @@
 
 use std::fmt;
 
+use ptcg_cards::owner_id;
 use ptcg_cards::parts::{
-    AttackText, TrainerText, before_damage, effects, stadium_use, times_damage,
+    AttackText, TrainerText, activated_when, also_damage_by, before_damage, effects, stadium_use,
+    times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, PlayerSpec,
-    PokemonFilter, PokemonGroup, SwitchReceiver, Target, Trigger, TriggerWhen, UseEffect, Whose,
+    Ability, AbilityLimit, CardFilter, CardLabel, CardSource, CardZone, Cmp, Cond,
+    ContinuousEffect, Destination, Duration, Effect, Expr, FieldFilter, Flips, PlayerSpec,
+    PokemonFilter, PokemonGroup, PokemonTag, Position, Recipients, SwitchReceiver, Target, Trigger,
+    TriggerWhen, UseEffect, Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
 use crate::matcher::Matcher;
-use crate::phrase::{Bound, BuildError, Keyed, Vars, choose_pokemon, up_to};
+use crate::phrase::{
+    Bound, BuildError, Keyed, Vars, at_least_one, choose_pokemon, discard_all, exactly,
+    move_chosen, mul, up_to,
+};
+use crate::slot::{evolved, name_part};
 use crate::{CardContext, PhraseUse, Rejection, Scope, Step};
 
 /// 効果文の全体の型。`T` は、ワザなら [`AttackText`]、特性なら [`Ability`]、トレーナーズなら
@@ -70,10 +78,88 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 .and(effects(put_back)))
         },
     },
+    // オモテにしたカードは、ダメージを決めたあとにトラッシュする。残りが無くても切る（公式 Q&A の
+    // マサキの転送）。
+    Whole {
+        key: "自分の山札を上から{n}枚オモテにして、その中にある「未来」のカードの枚数×{n}ダメージ。\
+              オモテにした「未来」のカードはトラッシュし、残りのカードは山札にもどして切る。",
+        build: |p, v| {
+            let (shown, future) = (v.fresh()?, v.fresh()?);
+            let label = CardFilter::WithLabel(CardLabel::Future);
+            let show = Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: Expr::Const(p.n(0)?),
+                    store: shown,
+                },
+                Effect::Reveal { cards: shown },
+            ]);
+            let put_away = Effect::seq([
+                discard_all(CardSource::Looked(shown), label.clone(), future),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]);
+            Ok(before_damage(show)
+                .and(times_damage(Expr::CountOf(shown, label), p.n(1)?))
+                .and(effects(put_away)))
+        },
+    },
+    // 選んだあとにコインを投げる。ベンチへのダメージの注記は、句の型と同じく部品を変えない。
+    Whole {
+        key: "相手のポケモンを1匹選び、自分の場の、名前に「ケンタロス」とつくポケモンの数ぶんコインを投げる。\
+              選んだポケモンに、オモテの数×{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+        build: |p, v| {
+            let (chosen, coins) = (v.fresh()?, v.fresh()?);
+            let tauros = Expr::PokemonMatching {
+                from: PokemonGroup::Field(PlayerSpec::You),
+                filter: PokemonFilter::NameContains(name_part("ケンタロス")?),
+            };
+            let first = Effect::seq([
+                choose_pokemon(
+                    PokemonGroup::Field(PlayerSpec::Opponent),
+                    PokemonFilter::Any,
+                    1,
+                    chosen,
+                ),
+                Effect::FlipCoins {
+                    flips: Flips::Times(tauros),
+                    store: coins,
+                },
+            ]);
+            let amount = mul(Expr::Heads(coins), p.n(0)?);
+            Ok(before_damage(first)
+                .and(also_damage_by(Target::Chosen(chosen), amount))
+                .and(unprinted()))
+        },
+    },
 ];
 
 /// 特性の効果文の全体の型。
-pub(crate) const ABILITIES: &[Whole<Ability>] = &[];
+pub(crate) const ABILITIES: &[Whole<Ability>] = &[
+    // 「」は「ポケモンのどうぐ」のような種類の言葉のこともあるので、条件の句の型にはしない。
+    Whole {
+        key: "このポケモンに「{card_name}」がついているなら、自分の番に1回使える。\
+              おたがいのバトルポケモンを、それぞれ{condition}にする。",
+        build: |p, _| {
+            let attached = Cond::Compare(
+                Expr::CardsMatching {
+                    from: CardSource::Tools(Target::This),
+                    filter: CardFilter::SameName(p.params.card(0)?),
+                },
+                Cmp::Ge,
+                Expr::Const(1),
+            );
+            let condition = p.params.condition(0)?;
+            let both = [PlayerSpec::You, PlayerSpec::Opponent]
+                .map(|player| Effect::apply_condition(Target::Active(player), condition));
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq(both)).when(attached),
+            ))
+        },
+    },
+];
 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
@@ -132,7 +218,202 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             }))
         },
     },
+    // 「2匹まで」は 1 匹以上（上級ガイド p.41）なので、1 匹目は必ず選び、2 匹目は選ばなくてもよい。
+    // トラッシュに基本エネルギーが無ければ使えず、山札が無くても使える（公式 Q&A）。
+    Whole {
+        key: "自分の「古代」のポケモンを2匹まで選び、トラッシュから基本エネルギーを1枚ずつつける。\
+              その後、自分の山札を{n}枚引く。",
+        build: |p, v| {
+            let ancient = PokemonTag::Ancient;
+            let (first, second) = (v.fresh()?, v.fresh()?);
+            let attach = attach_one_from_discard;
+            let others = PokemonFilter::OtherWithTag(first, ancient);
+            let discard = CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            };
+            let energy_left = at_least_one(Expr::CardsMatching {
+                from: discard,
+                filter: CardFilter::BasicEnergy,
+            });
+            let field = PokemonGroup::Field(PlayerSpec::You);
+            let another = Effect::when(
+                energy_left,
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: field,
+                        filter: others,
+                        selection: up_to(1),
+                        store: second,
+                    },
+                    Effect::when(
+                        at_least_one(Expr::Count(second)),
+                        attach(v.fresh()?, second),
+                    ),
+                ]),
+            );
+            let draw = Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(p.n(0)?),
+            };
+            let both = Effect::seq([
+                choose_pokemon(field, PokemonFilter::WithTag(ancient), 1, first),
+                attach(v.fresh()?, first),
+                another,
+            ]);
+            Ok(both.and_then(draw).into())
+        },
+    },
+    // ベンチにポケモンがいなければ、上の効果は選べない（公式 Q&A のスグリ）。
+    Whole {
+        key: "このカードは、2つの効果から1つを選んで使う。\
+              ◆自分のバトルポケモンをベンチポケモンと入れ替える。\
+              ◆この番、自分のポケモンが使うワザの、相手のバトル場の「ポケモンex・V」へのダメージは「+{n}」される。",
+        build: |p, v| {
+            let switch = Effect::switch_own_active(v.fresh()?);
+            let more = Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::DamageToOpponentsActiveWithTag {
+                    amount: p.params.signed(0)?,
+                    tag: PokemonTag::ExOrV,
+                },
+                duration: Duration::ThisTurn,
+            };
+            let benched = Expr::PokemonCount(Target::Bench(PlayerSpec::You));
+            Ok(either(at_least_one(benched), switch, more).into())
+        },
+    },
+    // 上は、この番に手札がほかに無ければ選べず、1 枚以上をトラッシュする。下は、相手のベンチに
+    // 「ポケモンV」がいなければ選べない（公式 Q&A のセレナ）。
+    Whole {
+        key: "このカードは、2つの効果から1つを選んで使う。\
+              ◆自分の手札を3枚まで選び、トラッシュする。（必ず1枚は選ぶ。）\
+              その後、自分の手札が{n}枚になるように、山札を引く。\
+              ◆相手のベンチの「ポケモンV」を1匹選び、バトルポケモンと入れ替える。",
+        build: |p, v| {
+            let hand = CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            };
+            let mut discard =
+                |selection| move_chosen(hand, CardFilter::Any, selection, Destination::Discard, v);
+            let refresh =
+                Effect::seq([discard(exactly(1))?, discard(up_to(2))?]).and_then(Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: Expr::Sub(
+                        Box::new(Expr::Const(p.n(0)?)),
+                        Box::new(crate::phrase::hand(PlayerSpec::You)),
+                    ),
+                });
+            let with = v.fresh()?;
+            let bench = PokemonGroup::Bench(PlayerSpec::Opponent);
+            let is_v = PokemonFilter::WithTag(PokemonTag::V);
+            let gust = Effect::seq([
+                choose_pokemon(bench, is_v, 1, with),
+                Effect::Switch {
+                    player: PlayerSpec::Opponent,
+                    with,
+                    receiver: SwitchReceiver::Benched,
+                },
+            ]);
+            let can_refresh = at_least_one(crate::phrase::hand(PlayerSpec::You));
+            let only_refresh = refresh.clone();
+            Ok(Effect::If {
+                cond: Cond::has_pokemon(bench, is_v),
+                then: Box::new(either(can_refresh, refresh, gust)),
+                otherwise: Some(Box::new(only_refresh)),
+            }
+            .into())
+        },
+    },
+    // 「回復するHPは「100」になる」は、前の文の量を変える。
+    Whole {
+        key: "自分のバトルポケモンのHPを「{n}」回復する。\
+              そのポケモンが「ペパーのポケモン」なら、回復するHPは「{n}」になる。",
+        build: |p, _| {
+            let arven = owner_id("ペパー").map(PokemonTag::OwnedBy);
+            let arven = arven.ok_or(BuildError::Unsupported("一覧に無い持ち主"))?;
+            let heal = |amount| Effect::Heal {
+                target: Target::Active(PlayerSpec::You),
+                amount: Expr::Const(amount),
+            };
+            Ok(Effect::If {
+                cond: Cond::has_pokemon(
+                    PokemonGroup::Active(PlayerSpec::You),
+                    PokemonFilter::WithTag(arven),
+                ),
+                then: Box::new(heal(p.n(1)?)),
+                otherwise: Some(Box::new(heal(p.n(0)?))),
+            }
+            .into())
+        },
+    },
+    Whole {
+        key: "コインを1回投げる。オモテなら進化ポケモンの「ロケット団のポケモン」、\
+              ウラならたねポケモンの「ロケット団のポケモン」を自分の山札から1枚選び、相手に見せて、手札に加える。\
+              そして山札を切る。",
+        build: |_, v| {
+            let rocket = owner_id("ロケット団").map(PokemonTag::OwnedBy);
+            let rocket = rocket.ok_or(BuildError::Unsupported("一覧に無い持ち主"))?;
+            let (coin, card) = (v.fresh()?, v.fresh()?);
+            let search = |kind: CardFilter| {
+                let filter = kind.and(CardFilter::PokemonWithTag(rocket));
+                Box::new(Effect::search_deck_revealed(
+                    filter,
+                    exactly(1),
+                    Destination::Hand,
+                    card,
+                ))
+            };
+            Ok(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(Expr::Const(1)),
+                    store: coin,
+                },
+                Effect::If {
+                    cond: Cond::heads(coin),
+                    then: search(evolved()),
+                    otherwise: Some(search(CardFilter::BasicPokemon)),
+                },
+            ])
+            .into())
+        },
+    },
 ];
+
+/// 自分のトラッシュから基本エネルギーを 1 枚選び、`to` に入れたポケモンにつける。
+fn attach_one_from_discard(energy: Var, to: Var) -> Effect {
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::BasicEnergy,
+            selection: exactly(1),
+            store: energy,
+        },
+        Effect::AttachEnergy {
+            cards: energy,
+            to: Target::Chosen(to),
+        },
+    ])
+}
+
+/// 2 つの効果から 1 つを選ぶ。`first` を選べるのは `can_choose_first` のときだけ。
+fn either(can_choose_first: Cond, first: Effect, second: Effect) -> Effect {
+    Effect::If {
+        cond: can_choose_first,
+        then: Box::new(Effect::ChooseOne {
+            chooser: PlayerSpec::You,
+            options: vec![first, second.clone()],
+        }),
+        otherwise: Some(Box::new(second)),
+    }
+}
 
 /// 正規化した効果文 `text` を、全体の型の表 `table` か、文ごとの組み立て `by_sentence` で読む。
 /// `make` は、全体の型の読み方と定義から結果を作る。
