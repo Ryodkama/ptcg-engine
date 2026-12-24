@@ -10,7 +10,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
-use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -806,7 +805,11 @@ impl EffectFrame {
                 filter,
                 store,
             } => {
-                let cards = self.scope(state).source_cards(from, &filter);
+                let mut cards = self.scope(state).source_cards(from, &filter);
+                // 続けて動かすので、見えない領域の並びを出来事とトラッシュの順に残さない。
+                if !from.is_public() {
+                    state.sort_for_showing(&mut cards);
+                }
                 let watchers = self.watchers_of_all(from);
                 if matches!(
                     from,
@@ -905,6 +908,7 @@ impl EffectFrame {
                 let mut hand = state.zones(self.player(player)).hand().to_vec();
                 state.rng_mut().shuffle(&mut hand);
                 hand.truncate(count);
+                state.sort_for_showing(&mut hand);
                 self.set_cards(store, hand, Watchers::NOBODY);
             }
             Effect::ShuffleDeck { player } => {
@@ -1698,14 +1702,16 @@ impl EffectFrame {
             // 場のカードは、どれも誰にも見えている。
             CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => Vec::new(),
         };
-        cards
+        let mut unseen: Vec<CardIdx> = cards
             .into_iter()
             .filter(|&card| {
                 state
                     .card(card)
                     .is_some_and(|instance| !instance.is_known_by(chooser))
             })
-            .collect()
+            .collect();
+        state.sort_for_showing(&mut unseen);
+        unseen
     }
 
     /// `from` が、選ぶ側のほかには見えない領域か。山札（見たカードを含む）と、選ぶ側の手札
@@ -1849,7 +1855,7 @@ fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardI
     match from {
         CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
             let mut distinct = state.distinct_cards(cards, |_| true);
-            distinct.sort_unstable_by_key(|&card| state.card(card).map(CardInstance::id));
+            state.sort_for_showing(&mut distinct);
             distinct
         }
         CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => cards.to_vec(),

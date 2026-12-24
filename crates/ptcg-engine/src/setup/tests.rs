@@ -1001,3 +1001,21 @@ fn card_numbers_tell_nothing_about_the_deck() {
     assert!((1200..1600).contains(&same_as_next), "{same_as_next}");
     assert!(first.values().all(|&count| count > 30), "{first:?}");
 }
+
+/// 引き直しで見せる手札の順から、引いた順は分からない。
+#[test]
+fn a_mulligan_shows_the_hand_in_an_order_that_tells_nothing() {
+    let deck: Vec<CardId> = [vec![STAGE1; 4], vec![ENERGY; 4]].concat();
+    let mut state = GameState::with_decks(sample(), [deck.clone(), deck], [0; 32]).unwrap();
+    draw(&mut state, P0, 7).unwrap();
+    let mut seen = Vec::new();
+    for seed in 0..10 {
+        let (_, zones) = state.cards_and_zones_mut();
+        GameRng::from_seed([seed; 32]).shuffle(zones[0].hand_mut());
+        let mut branch = state.clone();
+        branch.take_events();
+        return_hand_revealed(&mut branch, P0).unwrap();
+        seen.push(branch.take_events().view(P1));
+    }
+    assert!(seen.iter().all(|view| *view == seen[0]));
+}

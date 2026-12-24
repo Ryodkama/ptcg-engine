@@ -400,6 +400,9 @@ fn the_order_of_a_hidden_zone_does_not_show_in_the_choices() {
             let mut branch = Game::from_state(state.clone(), cards());
             branch.resolve(from(player, zone));
             let decision = branch.decision();
+            // 1 枚ずつ見せる出来事の順にも出ない。
+            let events = branch.state_mut().take_events().view(YOU);
+            assert!(events.len() > 1);
             let ids: Vec<CardId> = decision
                 .choices()
                 .iter()
@@ -414,11 +417,44 @@ fn the_order_of_a_hidden_zone_does_not_show_in_the_choices() {
             // 1 枚選んだあとも同じ。
             branch.apply(decision.choices()[1]);
             let next = branch.decision();
-            seen.push((decision, next, branch.state().observe(YOU)));
+            seen.push((decision, events, next, branch.state().observe(YOU)));
         }
         assert!(orders.len() > 1);
         assert!(seen.iter().all(|view| *view == seen[0]));
     }
+}
+
+/// 手札をまとめてトラッシュするときも、出来事とトラッシュの順に、手札の並びを残さない。
+#[test]
+fn discarding_a_hidden_hand_does_not_show_its_order() {
+    let mut game = game();
+    game.decision();
+    let mut seen = Vec::new();
+    for seed in 0..10 {
+        let state = game.state_mut();
+        let (_, zones) = state.cards_and_zones_mut();
+        rng(seed).shuffle(zones[1].hand_mut());
+        let mut branch = Game::from_state(state.clone(), cards());
+        branch.resolve(Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                filter: CardFilter::BasicEnergy,
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]));
+        branch.decision();
+        let events = branch.state_mut().take_events().view(YOU);
+        assert_eq!(events.len(), 4);
+        seen.push((events, branch.state().observe(YOU)));
+    }
+    assert!(seen.iter().all(|view| *view == seen[0]));
 }
 
 #[test]

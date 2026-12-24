@@ -1893,6 +1893,12 @@ impl GameState {
         Ok(())
     }
 
+    /// `cards` を、カード ID、番号の順に並べる。見えない領域のカードを続けて見せるときに使い、領域の中の
+    /// 並び（いつ引いたかなど）が、出来事の順から分からないようにする。
+    pub(crate) fn sort_for_showing(&self, cards: &mut [CardIdx]) {
+        cards.sort_unstable_by_key(|&card| (self.card(card).map(CardInstance::id), card));
+    }
+
     /// 裏向きの `card` を表にする。両者が知る（準備で、サイドを置いたあと）。
     /// もう両者が知っていれば何もしない。
     ///

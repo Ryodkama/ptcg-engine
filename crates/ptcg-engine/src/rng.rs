@@ -137,6 +137,16 @@ mod tests {
         [byte; 32]
     }
 
+    /// 番号を決める列から、対戦の中の偶然が分かってはならない。
+    #[test]
+    fn numbering_does_not_share_the_stream_of_the_game() {
+        for byte in 0..20 {
+            let mut game = GameRng::from_seed(seed(byte));
+            let mut numbering = GameRng::for_numbering(seed(byte));
+            assert_ne!(shuffled(&mut game, 60), shuffled(&mut numbering, 60));
+        }
+    }
+
     fn shuffled(rng: &mut GameRng, len: u32) -> Vec<u32> {
         let mut items: Vec<u32> = (0..len).collect();
         rng.shuffle(&mut items);

@@ -525,7 +525,9 @@ fn draw(state: &mut GameState, player: PlayerId, count: usize) -> Result<(), Zon
 /// 手札を相手に見せてから、山札にもどす。切るのは呼ぶ側。
 fn return_hand_revealed(state: &mut GameState, player: PlayerId) -> Result<(), ZoneError> {
     let hand: Vec<CardIdx> = state.zones(player).hand().to_vec();
-    for &card in &hand {
+    let mut shown = hand.clone();
+    state.sort_for_showing(&mut shown);
+    for card in shown {
         state.reveal(card, player.opponent())?;
     }
     for card in hand {
