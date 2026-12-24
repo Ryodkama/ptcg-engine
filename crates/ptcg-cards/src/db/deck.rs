@@ -279,6 +279,17 @@ mod tests {
     }
 
     #[test]
+    fn groups_limited_to_one_are_named_as_on_the_card() {
+        let text = |group| DeckProblem::MoreThanOneInGroup { group, count: 2 }.to_string();
+        assert_eq!(text(CardTag::AceSpec), "ACE SPEC が 2 枚（1 枚まで）");
+        assert_eq!(
+            text(CardTag::Radiant),
+            "かがやくポケモン が 2 枚（1 枚まで）"
+        );
+        assert_eq!(text(CardTag::Star), "ポケモン☆ が 2 枚（1 枚まで）");
+    }
+
+    #[test]
     fn sixty_cards_with_a_basic_pokemon_are_accepted() {
         let db = cards();
         assert_eq!(

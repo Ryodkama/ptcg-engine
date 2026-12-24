@@ -389,6 +389,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// 1 枚までのポケモンも、枚数を減らして入れる。
+    #[test]
+    fn pokemon_limited_to_one_are_added_once() {
+        let mut json: serde_json::Value = serde_json::from_str(sample::SAMPLE_JSON).unwrap();
+        for card in json["cards"].as_array_mut().unwrap() {
+            if card["stage"] == "basic" {
+                card["tags"] = serde_json::json!(["rule_box", "radiant"]);
+            }
+        }
+        let db = CardDb::from_json(&json.to_string()).unwrap();
+        let pool = DeckPool::new(&db).unwrap();
+        for seed in 0..50 {
+            let deck = pool.build(&mut rng(seed));
+            let is_basic = |id: &&CardId| matches!(db.get(**id), Some(CardData::Pokemon(p)) if p.stage == Stage::Basic);
+            assert_eq!(deck.iter().filter(is_basic).count(), 1);
+        }
+    }
+
     #[test]
     fn evolutions_follow_their_base_in_the_deck() {
         let db = sample::card_db().unwrap();
