@@ -42,6 +42,9 @@ pub(crate) struct EffectFrame {
     owner: PlayerId,
     /// 効果の出どころのポケモン。
     pokemon: Option<PokemonId>,
+    /// 出来事に合わせて働く効果か。期限付きのリスナーでは、`pokemon` がもう受けている効果。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    listened: bool,
     vars: Vars,
     /// 変数に入れたカードがどれかを、置き場によらず知っているプレイヤー。無い変数は、だれも知らない。
     #[serde(default)]
@@ -278,6 +281,7 @@ impl EffectFrame {
             origin,
             owner,
             pokemon,
+            listened: false,
             vars: Vars::default(),
             watchers: BTreeMap::new(),
             looked: None,
@@ -325,10 +329,12 @@ impl EffectFrame {
         &self.knocked_out_by_damage
     }
 
-    /// 「このポケモン」を `pokemon` にする。期限付きのリスナーでは、かけた先のポケモン。
-    pub(crate) fn with_pokemon(self, pokemon: PokemonId) -> Self {
+    /// 出来事に合わせて働く効果として、「このポケモン」を `pokemon` にする。期限付きのリスナーでは、
+    /// かけた先のポケモン。
+    pub(crate) fn listened_by(self, pokemon: PokemonId) -> Self {
         Self {
             pokemon: Some(pokemon),
+            listened: true,
             ..self
         }
     }
@@ -1230,6 +1236,8 @@ impl EffectFrame {
         let derived = state.derived();
         receivers
             .into_iter()
+            // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。
+            .filter(|&card| !(self.listened && state.pokemon_id(card) == self.pokemon))
             .filter(|&card| {
                 let owner = state.find_pokemon(card).map(|at| at.player);
                 let values = derived.pokemon(card);

@@ -440,6 +440,30 @@ fn holders_do_not_receive_effects_of_attacks() {
     }
 }
 
+/// すでに受けている効果は、あとから特殊エネルギーをつけてもなくならない（上級ガイド p.36）。
+#[effect_test("次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。")]
+fn effects_received_before_the_energy_remain() {
+    let later = "次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。";
+    let text = format!(
+        "{PLAIN_ONE}このカードをつけているポケモンは、相手のポケモンが使うワザの効果を受けない。（すでに受けている効果は、なくならない。）"
+    );
+    for (attached_first, knocked_out) in [(true, false), (false, true)] {
+        let holder = pokemon(HOLDER).energies(attached_first.then_some(SPECIAL));
+        let you = Side::new().active(holder).bench(FIGHTER).hand([SPECIAL]);
+        let mut game = Table::new(&text)
+            .fighter(later)
+            .game(you, Side::new().active(FIGHTER));
+        game.end_turn();
+        game.use_attack(0);
+        if !attached_first {
+            attach(SPECIAL, None, &mut game);
+        }
+        game.end_turn();
+        let prize = DecisionKind::TakePrize { count: 1 };
+        assert_eq!(game.waiting() == (OPPONENT, prize), knocked_out);
+    }
+}
+
 // --- 出来事に合わせて働く効果 ---
 
 /// ダメージを受けたときについていれば、ついている枚数ぶん働く。きぜつしても働く。先にそのワザの効果で
