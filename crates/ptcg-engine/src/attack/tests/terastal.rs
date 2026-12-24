@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
-use crate::catalog::{ContinuousEffect, PokemonTag};
+use crate::catalog::{CardTag, ContinuousEffect};
 use crate::damage::DamageSpec;
 use crate::effect::{Effect, Expr, PlayerSpec, Target};
 
@@ -17,11 +17,8 @@ const FILL: CardId = CardId(4);
 
 /// ワザを使うポケモンが `user` で、自分のベンチが `own_bench`、相手の場が `opponent` の場面。
 fn game_with(user: TestPokemon, own_bench: &[CardId], opponent: Side) -> Game {
-    let terastal = TestPokemon::basic(COLORLESS, 200).tags([
-        PokemonTag::Ex,
-        PokemonTag::Terastal,
-        PokemonTag::RuleBox,
-    ]);
+    let terastal =
+        TestPokemon::basic(COLORLESS, 200).tags([CardTag::Ex, CardTag::Terastal, CardTag::RuleBox]);
     let cards = TestCatalog::new()
         .add_pokemon(USER, user)
         .add_pokemon(TERASTAL, terastal)

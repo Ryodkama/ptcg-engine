@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::*;
 use crate::catalog::testing::all_basic;
 use crate::catalog::{
-    Attack, CardCatalog, CardKind, Damage, EnergyType, Hp, PokemonStats, PokemonTags, PrizeCount,
+    Attack, CardCatalog, CardKind, CardTags, Damage, EnergyType, Hp, PokemonStats, PrizeCount,
     RetreatCost, Stage,
 };
 use crate::decision::{Choice, DecisionKind, PendingDecision, StepResult};
@@ -73,7 +73,7 @@ impl CardCatalog for TestCards {
             resistance: None,
             attacks: &self.attacks,
             prizes: PrizeCount(1),
-            tags: PokemonTags::default(),
+            tags: CardTags::default(),
         })
     }
 

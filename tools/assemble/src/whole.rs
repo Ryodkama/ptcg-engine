@@ -13,10 +13,10 @@ use ptcg_cards::parts::{
     stadium_use, times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, CardFilter, CardLabel, CardSource, CardZone, Cmp, Cond,
-    ContinuousEffect, Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter, Flips,
-    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Position, Recipients, Stage,
-    SwitchReceiver, Target, Trigger, TriggerWhen, UseEffect, Var, Whose,
+    Ability, AbilityLimit, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
+    Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter, Flips, PlayerSpec,
+    PokemonFilter, PokemonGroup, Position, Recipients, Stage, SwitchReceiver, Target, Trigger,
+    TriggerWhen, UseEffect, Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
@@ -85,7 +85,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
               オモテにした「未来」のカードはトラッシュし、残りのカードは山札にもどして切る。",
         build: |p, v| {
             let (shown, future) = (v.fresh()?, v.fresh()?);
-            let label = CardFilter::WithLabel(CardLabel::Future);
+            let label = CardFilter::WithTag(CardTag::Future);
             let show = Effect::seq([
                 Effect::LookAtDeckTop {
                     player: PlayerSpec::You,
@@ -335,7 +335,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         key: "自分の「古代」のポケモンを2匹まで選び、トラッシュから基本エネルギーを1枚ずつつける。\
               その後、自分の山札を{n}枚引く。",
         build: |p, v| {
-            let ancient = PokemonTag::Ancient;
+            let ancient = CardTag::Ancient;
             let (first, second) = (v.fresh()?, v.fresh()?);
             let attach = attach_one_from_discard;
             let others = PokemonFilter::OtherWithTag(first, ancient);
@@ -388,7 +388,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
                 effect: ContinuousEffect::DamageToOpponentsActiveWithTag {
                     amount: p.params.signed(0)?,
-                    tag: PokemonTag::ExOrV,
+                    tag: CardTag::ExOrV,
                 },
                 duration: Duration::ThisTurn,
             };
@@ -420,7 +420,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 });
             let with = v.fresh()?;
             let bench = PokemonGroup::Bench(PlayerSpec::Opponent);
-            let is_v = PokemonFilter::WithTag(PokemonTag::V);
+            let is_v = PokemonFilter::WithTag(CardTag::V);
             let gust = Effect::seq([
                 choose_pokemon(bench, is_v, 1, with),
                 Effect::Switch {
@@ -444,7 +444,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         key: "自分のバトルポケモンのHPを「{n}」回復する。\
               そのポケモンが「ペパーのポケモン」なら、回復するHPは「{n}」になる。",
         build: |p, _| {
-            let arven = owner_id("ペパー").map(PokemonTag::OwnedBy);
+            let arven = owner_id("ペパー").map(CardTag::OwnedBy);
             let arven = arven.ok_or(BuildError::Unsupported("一覧に無い持ち主"))?;
             let heal = |amount| Effect::Heal {
                 target: Target::Active(PlayerSpec::You),
@@ -466,7 +466,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
               ウラならたねポケモンの「ロケット団のポケモン」を自分の山札から1枚選び、相手に見せて、手札に加える。\
               そして山札を切る。",
         build: |_, v| {
-            let rocket = owner_id("ロケット団").map(PokemonTag::OwnedBy);
+            let rocket = owner_id("ロケット団").map(CardTag::OwnedBy);
             let rocket = rocket.ok_or(BuildError::Unsupported("一覧に無い持ち主"))?;
             let (coin, card) = (v.fresh()?, v.fresh()?);
             let search = |kind: CardFilter| {

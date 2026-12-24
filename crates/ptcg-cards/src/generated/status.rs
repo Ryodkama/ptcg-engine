@@ -3,9 +3,9 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
-    EnergyType, Expr, Flips, Hp, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    PokemonTag, Recipients, Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, Destination, Duration,
+    Effect, EnergyType, Expr, Flips, Hp, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    Recipients, Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
 };
 
 use super::{continuous, n, optional, owned_by, sub};
@@ -1195,7 +1195,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::ChoosePokemon {
                     chooser: PlayerSpec::You,
                     from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::DamagedWithTag(PokemonTag::Ancient),
+                    filter: PokemonFilter::DamagedWithTag(CardTag::Ancient),
                     selection: Selection::Exactly(n(1)),
                     store: Var(0),
                 },
@@ -1216,7 +1216,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::ChoosePokemon {
                     chooser: PlayerSpec::You,
                     from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::WithTag(PokemonTag::Ancient),
+                    filter: PokemonFilter::WithTag(CardTag::Ancient),
                     selection: Selection::Exactly(n(1)),
                     store: Var(0),
                 },

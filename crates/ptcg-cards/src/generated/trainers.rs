@@ -3,12 +3,12 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition, DeckEnd,
-    Destination, Duration, Effect, EnergyType, EvolveTiming, Expr, FieldFilter, Flips, Hp,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
+    DeckEnd, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr, FieldFilter, Flips, Hp,
     KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTag, Position, PrizeSource, Recipients, Selection, SpecialCondition, Stage,
-    SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, Whose,
+    Position, PrizeSource, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver,
+    TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
+    Whose,
 };
 
 use super::{add, mul, n, name_part, owned_by, sub};
@@ -304,7 +304,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(stadium_use(UseEffect::new(Effect::search_deck(
                 CardFilter::AllOf(vec![
                     CardFilter::BasicPokemon,
-                    CardFilter::Not(Box::new(CardFilter::PokemonWithTag(PokemonTag::RuleBox))),
+                    CardFilter::Not(Box::new(CardFilter::PokemonWithTag(CardTag::RuleBox))),
                 ]),
                 Selection::Exactly(n(1)),
                 Destination::Bench,
@@ -418,7 +418,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(vec![Passive::new(
                 Recipients::Field(
                     FieldFilter::new(Whose::Both, Position::Any)
-                        .tagged(TagFilter::With(PokemonTag::RuleBox)),
+                        .tagged(TagFilter::With(CardTag::RuleBox)),
                 ),
                 ContinuousEffect::NegateAbilities,
             )]
@@ -521,7 +521,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             )),
                             effect: ContinuousEffect::DamageToOpponentsActiveWithTag {
                                 amount: 30,
-                                tag: PokemonTag::ExOrV,
+                                tag: CardTag::ExOrV,
                             },
                             duration: Duration::ThisTurn,
                         },
@@ -532,7 +532,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
                     effect: ContinuousEffect::DamageToOpponentsActiveWithTag {
                         amount: 30,
-                        tag: PokemonTag::ExOrV,
+                        tag: CardTag::ExOrV,
                     },
                     duration: Duration::ThisTurn,
                 })),
@@ -550,7 +550,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::If {
                 cond: Cond::has_pokemon(
                     PokemonGroup::Bench(PlayerSpec::Opponent),
-                    PokemonFilter::WithTag(PokemonTag::V),
+                    PokemonFilter::WithTag(CardTag::V),
                 ),
                 then: Box::new(Effect::If {
                     cond: Cond::Compare(
@@ -594,7 +594,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 Effect::ChoosePokemon {
                                     chooser: PlayerSpec::You,
                                     from: PokemonGroup::Bench(PlayerSpec::Opponent),
-                                    filter: PokemonFilter::WithTag(PokemonTag::V),
+                                    filter: PokemonFilter::WithTag(CardTag::V),
                                     selection: Selection::Exactly(n(1)),
                                     store: Var(2),
                                 },
@@ -610,7 +610,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         Effect::ChoosePokemon {
                             chooser: PlayerSpec::You,
                             from: PokemonGroup::Bench(PlayerSpec::Opponent),
-                            filter: PokemonFilter::WithTag(PokemonTag::V),
+                            filter: PokemonFilter::WithTag(CardTag::V),
                             selection: Selection::Exactly(n(1)),
                             store: Var(2),
                         },
@@ -717,7 +717,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Effect::when(
                     Cond::has_pokemon(
                         PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(PokemonTag::MegaEx),
+                        PokemonFilter::WithTag(CardTag::MegaEx),
                     ),
                     Effect::seq([
                         Effect::ChooseCards {
@@ -736,7 +736,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 Effect::ChoosePokemon {
                                     chooser: PlayerSpec::You,
                                     from: PokemonGroup::Field(PlayerSpec::You),
-                                    filter: PokemonFilter::WithTag(PokemonTag::MegaEx),
+                                    filter: PokemonFilter::WithTag(CardTag::MegaEx),
                                     selection: Selection::Exactly(n(1)),
                                     store: Var(1),
                                 },
@@ -754,7 +754,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             ]))
             .when(Cond::KnockedOutLastTurnWhere {
                 player: PlayerSpec::You,
-                pokemon: PokemonFilter::WithTag(PokemonTag::MegaEx),
+                pokemon: PokemonFilter::WithTag(CardTag::MegaEx),
                 when: KnockOutCondition::Any,
             })
             .into())
@@ -1080,7 +1080,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 player: PlayerSpec::You,
                 recipients: Recipients::Field(
                     FieldFilter::new(Whose::Own, Position::Any)
-                        .tagged(TagFilter::With(PokemonTag::Terastal)),
+                        .tagged(TagFilter::With(CardTag::Terastal)),
                 ),
                 effect: ContinuousEffect::MorePrizes {
                     count: 1,
@@ -1294,7 +1294,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 player: PlayerSpec::You,
                 recipients: Recipients::Field(
                     FieldFilter::new(Whose::Own, Position::Any)
-                        .tagged(TagFilter::Without(PokemonTag::RuleBox)),
+                        .tagged(TagFilter::Without(CardTag::RuleBox)),
                 ),
                 effect: ContinuousEffect::DamageToOpponentsActive(80),
                 duration: Duration::ThisTurn,
@@ -1361,7 +1361,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               手札に加える。そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::search_deck_revealed(
-                CardFilter::PokemonWithTag(PokemonTag::Future),
+                CardFilter::PokemonWithTag(CardTag::Future),
                 Selection::UpTo(n(2)),
                 Destination::Hand,
                 Var(0),
@@ -1607,7 +1607,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost).only_while(
                     PassiveCondition::Holder(
                         FieldFilter::new(Whose::Own, Position::Any)
-                            .tagged(TagFilter::With(PokemonTag::Future)),
+                            .tagged(TagFilter::With(CardTag::Future)),
                     ),
                 ),
                 Passive::new(
@@ -1616,7 +1616,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )
                 .only_while(PassiveCondition::Holder(
                     FieldFilter::new(Whose::Own, Position::Any)
-                        .tagged(TagFilter::With(PokemonTag::Future)),
+                        .tagged(TagFilter::With(CardTag::Future)),
                 )),
             ]
             .into())
@@ -1776,7 +1776,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Recipients::This,
                 ContinuousEffect::DamageToOpponentsActiveWithTag {
                     amount: 30,
-                    tag: PokemonTag::V,
+                    tag: CardTag::V,
                 },
             )]
             .into())
@@ -1791,7 +1791,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Recipients::This,
                 ContinuousEffect::DamageToOpponentsActiveWithTag {
                     amount: 50,
-                    tag: PokemonTag::Ex,
+                    tag: CardTag::Ex,
                 },
             )]
             .into())
@@ -1824,12 +1824,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Recipients::This,
                     ContinuousEffect::DamageToOpponentsActiveWithTag {
                         amount: 30,
-                        tag: PokemonTag::Ex,
+                        tag: CardTag::Ex,
                     },
                 )
                 .only_while(PassiveCondition::Holder(
                     FieldFilter::new(Whose::Own, Position::Any)
-                        .tagged(TagFilter::Without(PokemonTag::RuleBox)),
+                        .tagged(TagFilter::Without(CardTag::RuleBox)),
                 )),
             ]
             .into())
@@ -1846,7 +1846,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Passive::new(Recipients::This, ContinuousEffect::MaxHp(100)).only_while(
                     PassiveCondition::Holder(
                         FieldFilter::new(Whose::Own, Position::Any)
-                            .tagged(TagFilter::Without(PokemonTag::RuleBox)),
+                            .tagged(TagFilter::Without(CardTag::RuleBox)),
                     ),
                 ),
                 Passive::new(
@@ -1858,7 +1858,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )
                 .only_while(PassiveCondition::Holder(
                     FieldFilter::new(Whose::Own, Position::Any)
-                        .tagged(TagFilter::Without(PokemonTag::RuleBox)),
+                        .tagged(TagFilter::Without(CardTag::RuleBox)),
                 )),
             ]
             .into())
@@ -1913,7 +1913,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
                 effect: ContinuousEffect::DamageToOpponentsActiveWithTag {
                     amount: 40,
-                    tag: PokemonTag::Ex,
+                    tag: CardTag::Ex,
                 },
                 duration: Duration::ThisTurn,
             })
@@ -2435,7 +2435,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 player: PlayerSpec::You,
                 count: Expr::PokemonMatching {
                     from: PokemonGroup::Field(PlayerSpec::Opponent),
-                    filter: PokemonFilter::WithTag(PokemonTag::MegaEx),
+                    filter: PokemonFilter::WithTag(CardTag::MegaEx),
                 },
             })
             .into())
@@ -2580,7 +2580,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
                         from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::DamagedWithTag(PokemonTag::MegaEx),
+                        filter: PokemonFilter::DamagedWithTag(CardTag::MegaEx),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
@@ -2615,7 +2615,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
                         from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::WithTag(PokemonTag::Ancient),
+                        filter: PokemonFilter::WithTag(CardTag::Ancient),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
@@ -2651,7 +2651,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             Effect::ChoosePokemon {
                                 chooser: PlayerSpec::You,
                                 from: PokemonGroup::Field(PlayerSpec::You),
-                                filter: PokemonFilter::OtherWithTag(Var(0), PokemonTag::Ancient),
+                                filter: PokemonFilter::OtherWithTag(Var(0), CardTag::Ancient),
                                 selection: Selection::UpTo(n(1)),
                                 store: Var(1),
                             },
@@ -2700,14 +2700,14 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     filter: CardFilter::BasicEnergy,
                     selection: Selection::Exactly(Expr::PokemonMatching {
                         from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::WithTag(PokemonTag::Future),
+                        filter: PokemonFilter::WithTag(CardTag::Future),
                     }),
                     store: Var(0),
                 },
                 Effect::ChoosePokemon {
                     chooser: PlayerSpec::You,
                     from: PokemonGroup::Field(PlayerSpec::You),
-                    filter: PokemonFilter::WithTag(PokemonTag::Future),
+                    filter: PokemonFilter::WithTag(CardTag::Future),
                     selection: Selection::Exactly(Expr::Count(Var(0))),
                     store: Var(1),
                 },
@@ -3089,7 +3089,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 CardFilter::AnyOf(vec![
                     CardFilter::AllOf(vec![
                         CardFilter::Pokemon,
-                        CardFilter::Not(Box::new(CardFilter::PokemonWithTag(PokemonTag::RuleBox))),
+                        CardFilter::Not(Box::new(CardFilter::PokemonWithTag(CardTag::RuleBox))),
                     ]),
                     CardFilter::BasicEnergy,
                 ]),
@@ -3392,7 +3392,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 player: PlayerSpec::You,
                 count: Expr::PokemonMatching {
                     from: PokemonGroup::Field(PlayerSpec::You),
-                    filter: PokemonFilter::WithTag(PokemonTag::Ancient),
+                    filter: PokemonFilter::WithTag(CardTag::Ancient),
                 },
             })
             .into())
@@ -3682,7 +3682,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               手札に加える。そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::search_deck_revealed(
-                CardFilter::PokemonWithTag(PokemonTag::Terastal),
+                CardFilter::PokemonWithTag(CardTag::Terastal),
                 Selection::Exactly(n(1)),
                 Destination::Hand,
                 Var(0),
@@ -3715,7 +3715,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               手札に加える。そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::search_deck_revealed(
-                CardFilter::PokemonWithTag(PokemonTag::Ex),
+                CardFilter::PokemonWithTag(CardTag::Ex),
                 Selection::UpTo(n(3)),
                 Destination::Hand,
                 Var(0),
@@ -3745,7 +3745,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::search_deck_revealed(
-                CardFilter::PokemonWithTag(PokemonTag::MegaEx),
+                CardFilter::PokemonWithTag(CardTag::MegaEx),
                 Selection::Exactly(n(1)),
                 Destination::Hand,
                 Var(0),
@@ -3908,7 +3908,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::search_deck_revealed(
                 CardFilter::AllOf(vec![
                     CardFilter::Pokemon,
-                    CardFilter::Not(Box::new(CardFilter::PokemonWithTag(PokemonTag::RuleBox))),
+                    CardFilter::Not(Box::new(CardFilter::PokemonWithTag(CardTag::RuleBox))),
                 ]),
                 Selection::Exactly(n(1)),
                 Destination::Hand,
@@ -4079,7 +4079,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Effect::when(
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
-                        PokemonFilter::WithTag(PokemonTag::Ex),
+                        PokemonFilter::WithTag(CardTag::Ex),
                     ),
                     Effect::Draw {
                         player: PlayerSpec::You,
@@ -4467,7 +4467,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     },
                     filter: CardFilter::AllOf(vec![
                         CardFilter::Pokemon,
-                        CardFilter::Not(Box::new(CardFilter::PokemonWithTag(PokemonTag::RuleBox))),
+                        CardFilter::Not(Box::new(CardFilter::PokemonWithTag(CardTag::RuleBox))),
                     ]),
                     selection: Selection::UpTo(n(2)),
                     store: Var(0),

@@ -3,9 +3,9 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardLabel, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
     DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips, KnockOutCondition,
-    LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTag, Selection,
+    LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Selection,
     SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule,
 };
 
@@ -514,7 +514,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
                         from: PokemonGroup::Bench(PlayerSpec::Opponent),
-                        filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                        filter: PokemonFilter::WithTag(CardTag::Ex),
                         selection: Selection::Exactly(n(1)),
                         store: Var(1),
                     },
@@ -1710,7 +1710,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     PlayerSpec::You,
                     CardFilter::AllOf(vec![
                         CardFilter::Trainer(TrainerKind::Supporter),
-                        CardFilter::WithLabel(CardLabel::Future),
+                        CardFilter::WithTag(CardTag::Future),
                     ]),
                 ))),
                 n(100),
@@ -2959,7 +2959,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(bonus_damage(mul(
                 Expr::Holds(Box::new(Cond::AttackedLastTurn {
                     player: PlayerSpec::You,
-                    user: LastAttacker::OtherWithTag(PokemonTag::Ancient),
+                    user: LastAttacker::OtherWithTag(CardTag::Ancient),
                     attack: None,
                 })),
                 n(150),
@@ -3177,7 +3177,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(before_damage(Effect::CollectPokemonMatching {
                 from: PokemonGroup::Field(PlayerSpec::Opponent),
-                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                filter: PokemonFilter::WithTag(CardTag::Ex),
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 50))
@@ -3192,7 +3192,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(before_damage(Effect::CollectPokemonMatching {
                 from: PokemonGroup::Field(PlayerSpec::Opponent),
-                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                filter: PokemonFilter::WithTag(CardTag::Ex),
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 60))
@@ -3208,7 +3208,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(before_damage(Effect::CollectPokemonMatching {
                 from: PokemonGroup::Field(PlayerSpec::Opponent),
-                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 100))
@@ -3407,7 +3407,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(before_damage(Effect::when(
                 Cond::Not(Box::new(Cond::has_pokemon(
                     PokemonGroup::Active(PlayerSpec::Opponent),
-                    PokemonFilter::WithTag(PokemonTag::Ex),
+                    PokemonFilter::WithTag(CardTag::Ex),
                 ))),
                 Effect::FailAttack,
             ))
@@ -3424,7 +3424,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3446,7 +3446,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3468,7 +3468,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3490,7 +3490,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3512,7 +3512,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3534,7 +3534,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3556,7 +3556,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                                filter: PokemonFilter::WithTag(CardTag::Ex),
                             },
                             n(1),
                         ),
@@ -3578,7 +3578,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                             },
                             n(1),
                         ),
@@ -3600,7 +3600,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                             },
                             n(1),
                         ),
@@ -3622,7 +3622,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                             },
                             n(1),
                         ),
@@ -3644,7 +3644,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                             },
                             n(1),
                         ),
@@ -3666,7 +3666,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Active(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                             },
                             n(1),
                         ),
@@ -4498,7 +4498,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(before_damage(Effect::ChoosePokemon {
                 chooser: PlayerSpec::You,
                 from: PokemonGroup::Bench(PlayerSpec::Opponent),
-                filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                filter: PokemonFilter::WithTag(CardTag::ExOrV),
                 selection: Selection::Exactly(n(1)),
                 store: Var(0),
             })
@@ -5337,7 +5337,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         add(
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Field(PlayerSpec::Opponent),
-                                filter: PokemonFilter::WithTag(PokemonTag::Future),
+                                filter: PokemonFilter::WithTag(CardTag::Future),
                             },
                             n(1),
                         ),
@@ -5378,7 +5378,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(times_damage(
                 Expr::PokemonMatching {
                     from: PokemonGroup::Field(PlayerSpec::Opponent),
-                    filter: PokemonFilter::WithTag(PokemonTag::Ex),
+                    filter: PokemonFilter::WithTag(CardTag::Ex),
                 },
                 60,
             ))
@@ -5391,7 +5391,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(times_damage(
                 Expr::PokemonMatching {
                     from: PokemonGroup::Field(PlayerSpec::Opponent),
-                    filter: PokemonFilter::WithTag(PokemonTag::ExOrV),
+                    filter: PokemonFilter::WithTag(CardTag::ExOrV),
                 },
                 60,
             ))
@@ -5682,7 +5682,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         player: PlayerSpec::You,
                         zone: CardZone::Discard,
                     },
-                    filter: CardFilter::WithLabel(CardLabel::Ancient),
+                    filter: CardFilter::WithTag(CardTag::Ancient),
                 },
                 n(10),
             )))
@@ -5879,7 +5879,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(times_damage(
                 Expr::PokemonMatching {
                     from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::WithTag(PokemonTag::MegaEx),
+                    filter: PokemonFilter::WithTag(CardTag::MegaEx),
                 },
                 60,
             ))
@@ -6225,7 +6225,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(times_damage(
                 Expr::PokemonMatching {
                     from: PokemonGroup::Field(PlayerSpec::You),
-                    filter: PokemonFilter::WithTag(PokemonTag::Ancient),
+                    filter: PokemonFilter::WithTag(CardTag::Ancient),
                 },
                 30,
             ))
@@ -6423,14 +6423,14 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::Reveal { cards: Var(0) },
             ]))
             .and(times_damage(
-                Expr::CountOf(Var(0), CardFilter::WithLabel(CardLabel::Future)),
+                Expr::CountOf(Var(0), CardFilter::WithTag(CardTag::Future)),
                 70,
             ))
             .and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Looked(Var(0)),
-                        filter: CardFilter::WithLabel(CardLabel::Future),
+                        filter: CardFilter::WithTag(CardTag::Future),
                         store: Var(1),
                     },
                     Effect::MoveCards {

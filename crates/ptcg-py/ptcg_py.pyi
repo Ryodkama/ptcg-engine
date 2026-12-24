@@ -1,0 +1,364 @@
+"""ポケモンカードゲームのシミュレータ。強化学習の環境として使う。
+
+見えない情報の扱い:
+    `Game.copy`、`Game.save`、`VecEnv.game`、`FinishedGame.final_game` は、相手の手札、山札の並び、これからのコインの
+    結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。観測から仮の状態を
+    作り直す determinize（#184）ができるまで、公平な探索には使えない。
+    方策に渡してよいのは、`observe` と `decision` の結果だけ。
+
+スレッド:
+    `Game.step` と `VecEnv` の `step`、`reset` は GIL を離す。1 つの `Game` や `VecEnv` を、
+    複数のスレッドから同時に使うと RuntimeError になる。`fork` したプロセスでは、
+    フォークの前に作った `VecEnv` を使わない（`spawn` を使う）。
+"""
+
+from collections.abc import Sequence
+from os import PathLike
+from typing import Any, Final, Literal, TypedDict, final, type_check_only
+
+from typing_extensions import Buffer
+
+# 型の確認だけに使う名前。実行時には無い。
+_Rules = Literal["official", "cabt_compatible"]
+
+OUTCOME_NONE: Final[int]
+"""対戦は続いている。"""
+OUTCOME_WIN_P0: Final[int]
+OUTCOME_WIN_P1: Final[int]
+OUTCOME_DRAW: Final[int]
+OUTCOME_ABORTED: Final[int]
+"""判断か処理の数の上限で打ち切った。学習では、終端ではなく打ち切り（truncated）として扱う。
+
+打ち切ったときの価値を見積もるには、`VecEnv` に `keep_final=True` を渡し、
+`FinishedGame.final_game` を観測する。
+"""
+OUTCOME_ERROR: Final[int]
+"""engine の不具合で続けられない。"""
+
+class PtcgError(Exception):
+    """このモジュールの例外の親。引数の誤りは組み込みの例外になる。値の誤りは、負の数や大きすぎる数も
+    含めて ValueError、型の誤りは TypeError。"""
+
+class CardDataError(PtcgError):
+    """カードのデータを読めない。"""
+
+class DeckError(PtcgError):
+    """デッキのファイルを読めないか、デッキを受け付けない。"""
+
+    problems: list[str]
+
+class InvalidActionError(PtcgError):
+    """選べない行動。負の数や大きすぎる数も含む。状態は変わらない。"""
+
+class GameFinishedError(PtcgError):
+    """対戦はもう終わっている。"""
+
+class SaveError(PtcgError):
+    """保存と読み込みに失敗した。"""
+
+class EngineError(PtcgError):
+    """engine の不具合（panic を含む）。その対戦は終わりになり、`outcome.kind` は "error"。"""
+
+@type_check_only
+class CardRef(TypedDict):
+    idx: int
+    """対戦の中の 1 枚を指す番号。観測の `idx` と同じ。"""
+    id: int | None
+    name: str | None
+
+@type_check_only
+class Action(TypedDict):
+    index: int
+    """`step` に渡す番号。"""
+    kind: str
+    """種類。`"Attach"`、`"Attack"`、`"EndTurn"` など（engine の `Choice` の名前）。"""
+    fields: dict[str, CardRef | int]
+    """中身。例：`"Attach"` は `energy` と `to`、`"Attack"` は `attack`。"""
+    text: str
+    """人が読むための説明。形は決めない。"""
+
+@type_check_only
+class Decision(TypedDict):
+    player: int
+    kind: str
+    """何を決めるか。`"MainAction"`、`"TakePrize"` など（engine の `DecisionKind` の名前）。"""
+    detail: dict[str, Any]
+    picked: int
+    """1 つずつ選ぶ判断で、もう選んだ数。"""
+    min_picks: int
+    max_picks: int
+    actions: list[Action]
+    """選べる行動。並びは、同じ状態ならいつも同じ。"""
+
+@final
+class CardDb:
+    """読み込んだカードの定義。変化せず、スレッドの間で共有できる。"""
+
+    @staticmethod
+    def load(path: str | PathLike[str]) -> CardDb:
+        """carddata が書いた JSON のファイルを読む。読めなければ CardDataError。"""
+
+    @staticmethod
+    def from_json(json: str) -> CardDb: ...
+    def card(self, card_id: int) -> dict[str, Any] | None:
+        """カードの基本データ。"""
+
+    def is_supported(self, card_id: int) -> bool:
+        """カードの効果がすべて書いてあるか。"""
+
+    def deck_problems(self, deck: Sequence[int]) -> list[str]:
+        """デッキの問題の一覧。対戦に使えるなら空。"""
+
+    def check_deck(self, deck: Sequence[int]) -> None:
+        """対戦に使えなければ DeckError。"""
+
+    def __len__(self) -> int: ...
+
+def read_deck(path: str | PathLike[str]) -> list[int]:
+    """デッキのファイルを読む。1 行に `<枚数> <カード ID>` で、`#` から行の終わりまでは読み飛ばす。
+
+    形が違えば DeckError。デッキの決まりは確かめない（`CardDb.check_deck`）。
+    """
+
+@final
+class Outcome:
+    """対戦の結果。"""
+
+    @property
+    def kind(self) -> Literal["win", "draw", "aborted", "error"]:
+        """`"aborted"` は上限での打ち切り、`"error"` は engine の不具合。引き分けとは分ける。"""
+
+    @property
+    def winner(self) -> int | None: ...
+    @property
+    def reason(self) -> str | None:
+        """打ち切りか不具合の理由。"""
+
+    @property
+    def rewards(self) -> tuple[float, float]:
+        """プレイヤー 0 と 1 の報酬。勝ちは 1、負けは -1、ほかは 0。"""
+
+@final
+class Game:
+    """1 つの対戦。"""
+
+    def __new__(
+        cls,
+        cards: CardDb,
+        decks: Sequence[Sequence[int]],
+        seed: int | bytes,
+        *,
+        max_decisions: int | None = 10_000,
+        tiebreak: bool = False,
+        rules: _Rules = "official",
+    ) -> Game:
+        """対戦を始め、最初の判断まで進める。
+
+        `decks` はプレイヤー 0 と 1 のデッキの 2 つ。`seed` は 0 以上 2^64 未満の整数か、32 バイト。`max_decisions` は判断の数の上限で、
+        達すると打ち切る。デッキが検証を通らなければ DeckError。
+        """
+
+    def reset(
+        self,
+        seed: int | bytes,
+        decks: Sequence[Sequence[int]] | None = None,
+    ) -> None:
+        """同じ設定で始め直す。`decks` を省くと、同じデッキを使う。"""
+
+    def step(self, action: int) -> bool:
+        """選べる行動の番号で答え、次の判断まで進める。対戦が終わったら True。
+
+        選べない番号なら InvalidActionError、終わった対戦なら GameFinishedError。
+        """
+
+    @property
+    def done(self) -> bool: ...
+    @property
+    def player(self) -> int | None:
+        """今答えるプレイヤー。同じプレイヤーが続けて答えることも、相手の番に答えることもある。"""
+
+    @property
+    def num_actions(self) -> int:
+        """選べる行動の数。1 のこともある。終わっていれば 0。"""
+
+    @property
+    def outcome(self) -> Outcome | None: ...
+    @property
+    def turn(self) -> int:
+        """番の数。準備の間は 0。"""
+
+    @property
+    def decisions(self) -> int:
+        """答えた判断の数。"""
+
+    def decision(self) -> Decision:
+        """今の判断と、選べる行動の説明。答えるプレイヤーの手札などを含むので、相手には見せない。"""
+
+    def observe(self, player: int) -> dict[str, Any]:
+        """`player` から見える対戦の様子。相手の手札や山札は、枚数と、知っているカードだけを含む。
+
+        `decision` は、`player` が答える判断のときだけ入る。`decision["choices"]` の並びは、
+        `step` に渡す番号と同じ。
+        """
+
+    def observe_json(self, player: int) -> str:
+        """`observe` と同じ内容の JSON。"""
+
+    def copy(self) -> Game:
+        """対戦を丸ごと複製する。見えない情報を含む（モジュールの説明を参照）。"""
+
+    def __copy__(self) -> Game: ...
+    def __deepcopy__(self, memo: Any, /) -> Game: ...
+    def save(self) -> bytes:
+        """対戦を保存する。見えない情報を含む。同じ版とカードの定義でだけ読める。"""
+
+    @staticmethod
+    def load(cards: CardDb, data: bytes) -> Game:
+        """`save` で保存した対戦を読む。読めなければ SaveError。"""
+
+@final
+class Matchup:
+    """全体のシードと対戦の番号から決まる、デッキの組と対戦のシード。
+
+    `VecEnv` と `ptcg-cli random` も、同じ決め方で対戦を作る。
+    """
+
+    def __new__(cls, seed: int, game_index: int, num_decks: int) -> Matchup: ...
+    @property
+    def decks(self) -> tuple[int, int]:
+        """プレイヤー 0 と 1 のデッキの番号。"""
+
+    @property
+    def seed(self) -> bytes:
+        """`Game` に渡すシード。"""
+
+@final
+class RandomChooser:
+    """選べる行動から無作為に選ぶ。`ptcg-cli random` と同じ列になる。"""
+
+    def __new__(cls, seed: int, game_index: int = 0) -> RandomChooser: ...
+    def choose(self, num_actions: int) -> int: ...
+
+@final
+class FinishedGame:
+    """終わった対戦の記録。"""
+
+    @property
+    def env(self) -> int: ...
+    @property
+    def game_index(self) -> int:
+        """対戦の番号。`n` 個の環境の `i` 番目は、`i`、`i + n`、`i + 2n`、… を順に行う。"""
+
+    @property
+    def decks(self) -> tuple[int, int]: ...
+    @property
+    def outcome(self) -> Outcome: ...
+    @property
+    def turns(self) -> int: ...
+    @property
+    def decisions(self) -> int: ...
+    @property
+    def final_game(self) -> Game | None:
+        """最後の状態。`VecEnv` に `keep_final=True` を渡したときだけ持つ。
+
+        打ち切った対戦（`OUTCOME_ABORTED`）では、次の状態の価値を
+        `final_game.observe(player)` から見積もれる。見えない情報を含む（モジュールの説明を参照）。
+        `==` では比べない。
+        """
+
+@final
+class Batch:
+    """対戦ごとの今の判断と、直前の `step` で終わった対戦の結果。
+
+    配列は `memoryview` で、`numpy.asarray(batch.players)` なら複製せずに配列になる。
+    `step` のたびに新しく作るので、取っておいても書き換わらない。
+
+    `dones[i]` が真のとき、`outcomes[i]` と `rewards[i]` は終わった対戦のもの、`players[i]` と
+    `num_actions[i]` は次の対戦のもの。
+    """
+
+    @property
+    def players(self) -> memoryview:
+        """今答えるプレイヤー。uint8[n]。"""
+
+    @property
+    def num_actions(self) -> memoryview:
+        """選べる行動の数。int32[n]。"""
+
+    @property
+    def dones(self) -> memoryview:
+        """対戦が終わり、次の対戦を始めたか。bool[n]。"""
+
+    @property
+    def outcomes(self) -> memoryview:
+        """`OUTCOME_*`。uint8[n]。"""
+
+    @property
+    def rewards(self) -> memoryview:
+        """プレイヤーごとの報酬。float32[n, 2]。"""
+
+    @property
+    def finished(self) -> list[FinishedGame]: ...
+
+@final
+class VecEnv:
+    """たくさんの対戦を並列に進める環境。
+
+    2 人の対戦なので、対戦ごとに答えるプレイヤーが違う。`Batch.players` で確かめる。
+    結果は `seed` と行動だけで決まり、スレッドの数によらない。
+    """
+
+    def __new__(
+        cls,
+        cards: CardDb,
+        decks: Sequence[Sequence[int]],
+        num_envs: int,
+        seed: int,
+        *,
+        num_threads: int | None = None,
+        keep_final: bool = False,
+        max_decisions: int | None = 10_000,
+        tiebreak: bool = False,
+        rules: _Rules = "official",
+    ) -> VecEnv:
+        """対戦ごとに、`decks` からプレイヤーそれぞれのデッキを無作為に選ぶ。
+
+        `num_threads` を省くと CPU の数。`keep_final` を真にすると、終わった対戦の最後の状態を
+        `FinishedGame.final_game` に残す。
+        """
+
+    def current(self) -> Batch:
+        """今の判断。最初の行動を決めるのに使う。"""
+
+    def reset(self, seed: int) -> Batch:
+        """すべての対戦を、`seed` の最初の番号から始め直す。"""
+
+    def step(self, actions: Buffer | Sequence[int]) -> Batch:
+        """対戦ごとに 1 つの行動を行う。終わった対戦は、次の番号の対戦で始め直す。
+
+        `actions` は長さ n の整数の列。int64 か int32 の配列なら速い。
+        配列は 1 次元で、バイトの順番がこの機械と同じものにする。違えば ValueError。
+        選べない番号が 1 つでもあれば InvalidActionError で、どの対戦も進めない。
+        """
+
+    def random_actions(self) -> memoryview:
+        """対戦ごとに無作為に選んだ行動。int64[n]。`step` の前に 1 回だけ呼ぶ。
+
+        呼ぶたびに対戦ごとの乱数が進む。`ptcg-cli random` と同じ列になる。
+        """
+
+    def observe(self, env: int, player: int | None = None) -> dict[str, Any]:
+        """`env` 番目の対戦の観測。`player` を省くと、今答えるプレイヤー。
+
+        `env` を取るメソッドは、0 以上 `num_envs` 未満でなければ IndexError。
+        """
+
+    def decision(self, env: int) -> Decision: ...
+    def game(self, env: int) -> Game:
+        """`env` 番目の対戦の複製。見えない情報を含む（モジュールの説明を参照）。"""
+
+    def game_index(self, env: int) -> int: ...
+    def deck_indices(self, env: int) -> tuple[int, int]: ...
+    @property
+    def num_envs(self) -> int: ...
+    def __len__(self) -> int: ...

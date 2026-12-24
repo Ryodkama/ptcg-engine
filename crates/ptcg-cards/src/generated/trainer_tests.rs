@@ -493,7 +493,7 @@ mod search_tests {
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU};
     use ptcg_engine::{
-        CardId, CardIdx, Choice, DecisionKind, EnergyType, Event, PokemonTag, PokemonTags, Stage,
+        CardId, CardIdx, CardTag, CardTags, Choice, DecisionKind, EnergyType, Event, Stage,
         TrainerKind, Zone,
     };
 
@@ -522,10 +522,10 @@ mod search_tests {
     const HYPER_BALL: &str = "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
                               自分の山札からポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
 
-    fn pokemon(id: CardId, energy_type: EnergyType, tags: &[PokemonTag]) -> CardData {
+    fn pokemon(id: CardId, energy_type: EnergyType, tags: &[CardTag]) -> CardData {
         let mut card = basic(id.0, &format!("ポケモン{}", id.0), 100);
         card.pokemon_type = energy_type;
-        card.tags = PokemonTags::new(tags.iter().copied()).unwrap();
+        card.tags = CardTags::new(tags.iter().copied()).unwrap();
         CardData::Pokemon(card)
     }
 
@@ -548,11 +548,11 @@ mod search_tests {
         db(vec![
             pokemon(ACTIVE, EnergyType::Fire, &[]),
             pokemon(MON, EnergyType::Fire, &[]),
-            pokemon(EX, EnergyType::Fire, &[PokemonTag::Ex, PokemonTag::RuleBox]),
+            pokemon(EX, EnergyType::Fire, &[CardTag::Ex, CardTag::RuleBox]),
             pokemon(
                 MEGA,
                 EnergyType::Fire,
-                &[PokemonTag::Ex, PokemonTag::MegaEx, PokemonTag::RuleBox],
+                &[CardTag::Ex, CardTag::MegaEx, CardTag::RuleBox],
             ),
             pokemon(FIGHTING, EnergyType::Fighting, &[]),
             CardData::Pokemon(stage1),
@@ -1266,7 +1266,7 @@ mod field_tests {
     use ptcg_cards_macros::effect_test;
     use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
     use ptcg_engine::{
-        CardId, Choice, CoinFace, DecisionKind, PokemonTag, PokemonTags, Stage, TrainerKind, Zone,
+        CardId, CardTag, CardTags, Choice, CoinFace, DecisionKind, Stage, TrainerKind, Zone,
     };
 
     use crate::data::{CardData, Pokemon};
@@ -1291,8 +1291,7 @@ mod field_tests {
     /// `text` のトレーナーズ（ID は [`CARD`]）と、試すためのポケモンとエネルギー。
     fn cards(kind: TrainerKind, text: &str) -> Arc<CardDb> {
         let mut mega = basic(MEGA.0, "メガのポケモン", 300);
-        mega.tags =
-            PokemonTags::new([PokemonTag::RuleBox, PokemonTag::Ex, PokemonTag::MegaEx]).unwrap();
+        mega.tags = CardTags::new([CardTag::RuleBox, CardTag::Ex, CardTag::MegaEx]).unwrap();
         let stage1 = Pokemon {
             stage: Stage::Stage1,
             evolves_from: Some("バトルのポケモン".to_owned()),

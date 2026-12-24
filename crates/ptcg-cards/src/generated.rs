@@ -25,7 +25,7 @@ mod usage_tests;
 mod wholes;
 
 use ptcg_engine::{
-    Ability, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, PokemonTag, Target,
+    Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, Target,
 };
 
 use crate::name_part::name_part_id;
@@ -137,9 +137,9 @@ fn min(a: Expr, b: Expr) -> Expr {
 }
 
 /// 「●●のポケモン」のタグ。
-fn owned_by(owner: &'static str) -> Result<PokemonTag, ParamError> {
+fn owned_by(owner: &'static str) -> Result<CardTag, ParamError> {
     owner_id(owner)
-        .map(PokemonTag::OwnedBy)
+        .map(CardTag::OwnedBy)
         .ok_or(ParamError::UnknownGroup(owner))
 }
 

@@ -3,9 +3,9 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardLabel, CardSource, CardZone, Cmp, Cond, Destination, Effect, EnergyType,
-    EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag,
-    Selection, Target, TrainerKind, Var,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, Destination, Effect, EnergyType,
+    EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
+    Target, TrainerKind, Var,
 };
 
 use super::{mul, n, name_part, optional, owned_by, sub};
@@ -627,7 +627,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         PlayerSpec::You,
                         CardFilter::AllOf(vec![
                             CardFilter::Trainer(TrainerKind::Supporter),
-                            CardFilter::WithLabel(CardLabel::Ancient),
+                            CardFilter::WithTag(CardTag::Ancient),
                         ]),
                     ),
                     Effect::DiscardDeckTop {
@@ -2878,7 +2878,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::when(
                     Cond::has_pokemon(
                         PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(PokemonTag::Future),
+                        PokemonFilter::WithTag(CardTag::Future),
                     ),
                     Effect::seq([
                         Effect::ChooseCards {
@@ -2894,7 +2894,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         Effect::attach_freely_among(
                             Var(0),
                             PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::WithTag(PokemonTag::Future),
+                            PokemonFilter::WithTag(CardTag::Future),
                             Var(1),
                             Var(2),
                         ),
@@ -3042,7 +3042,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::when(
                     Cond::has_pokemon(
                         PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(PokemonTag::V),
+                        PokemonFilter::WithTag(CardTag::V),
                     ),
                     Effect::seq([
                         Effect::ChooseCards {
@@ -3058,7 +3058,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         Effect::attach_freely_among(
                             Var(0),
                             PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::WithTag(PokemonTag::V),
+                            PokemonFilter::WithTag(CardTag::V),
                             Var(1),
                             Var(2),
                         ),

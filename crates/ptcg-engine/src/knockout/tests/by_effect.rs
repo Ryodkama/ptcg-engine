@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use crate::applied::Duration;
 use crate::catalog::{
-    AbilityLimit, CardCatalog, ContinuousEffect, DamageCondition, EnergyType, FieldFilter,
-    KnockOutCondition, Passive, PokemonTag, Position, PrizeSource, Recipients, Stage, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    AbilityLimit, CardCatalog, CardTag, ContinuousEffect, DamageCondition, EnergyType, FieldFilter,
+    KnockOutCondition, Passive, Position, PrizeSource, Recipients, Stage, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::{DamageCounters, DamageSpec};
@@ -160,7 +160,7 @@ fn cards() -> Arc<dyn CardCatalog> {
             basic(60)
                 .evolves_from(Stage::Stage1, PLAIN)
                 .prizes(2)
-                .tags([PokemonTag::Ex, PokemonTag::RuleBox]),
+                .tags([CardTag::Ex, CardTag::RuleBox]),
         )
         .add_pokemon(
             ONLY_BY_DAMAGE,
@@ -612,7 +612,7 @@ fn the_last_turns_knock_outs_remember_how_and_who() {
 #[test]
 fn an_evolved_pokemon_is_remembered_as_it_was() {
     let of = |stage| knocked_out(PokemonFilter::OfStage(stage), BY_DAMAGE);
-    let ex = knocked_out(PokemonFilter::WithTag(PokemonTag::Ex), BY_DAMAGE);
+    let ex = knocked_out(PokemonFilter::WithTag(CardTag::Ex), BY_DAMAGE);
     let active = || Side::new().active(EVOLVED_EX);
     assert!(holds_after(HIT_60, active(), of(Stage::Stage1)));
     assert!(!holds_after(HIT_60, active(), of(Stage::Basic)));

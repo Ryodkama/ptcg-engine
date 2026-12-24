@@ -3,7 +3,7 @@
 use super::*;
 use crate::attack::AttackDef;
 use crate::catalog::{
-    CardLabel, ContinuousEffect, FirstTurn, Passive, PokemonTag, Recipients, TrainerKind, UseEffect,
+    CardTag, ContinuousEffect, FirstTurn, Passive, Recipients, TrainerKind, UseEffect,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -60,11 +60,11 @@ fn cards() -> Arc<dyn CardCatalog> {
             FOLLOW_UP,
             basic().attack(&[], 10).attack(&[], 10).usable_when(used),
         )
-        .add_pokemon(ANCIENT, basic().attack(&[], 10).tags([PokemonTag::Ancient]))
+        .add_pokemon(ANCIENT, basic().attack(&[], 10).tags([CardTag::Ancient]))
         .add_pokemon(STAGE1, basic().evolves_from(Stage::Stage1, PLAIN))
         .add_supporter(SUPPORTER, draws())
         .add_supporter(ANCIENT_SUPPORTER, draws())
-        .label(ANCIENT_SUPPORTER, CardLabel::Ancient)
+        .tagged(ANCIENT_SUPPORTER, [CardTag::Ancient])
         .add_item(ITEM, draws())
         .add_tool(TOOL, [])
         .build()
@@ -123,7 +123,7 @@ fn played(filter: CardFilter) -> Cond {
 #[test]
 fn trainers_played_this_turn_are_remembered() {
     let supporter = || CardFilter::Trainer(TrainerKind::Supporter);
-    let ancient = || supporter().and(CardFilter::WithLabel(CardLabel::Ancient));
+    let ancient = || supporter().and(CardFilter::WithTag(CardTag::Ancient));
     let you = Side::new()
         .active(PLAIN)
         .hand([ITEM, SUPPORTER, ANCIENT_SUPPORTER]);
@@ -197,7 +197,7 @@ fn the_attacker_of_the_last_turn_can_be_another_pokemon() {
         user,
         attack: None,
     };
-    let ancient = LastAttacker::OtherWithTag(PokemonTag::Ancient);
+    let ancient = LastAttacker::OtherWithTag(CardTag::Ancient);
     for (attacker, face, expected) in [
         (ANCIENT, CoinFace::Heads, true),
         (ANCIENT, CoinFace::Tails, false),

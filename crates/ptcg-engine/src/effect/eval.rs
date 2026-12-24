@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, EnergyType, Hp, PokemonTag, Stage};
+use crate::catalog::{CardKind, CardTag, EnergyType, Hp, Stage};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
@@ -576,11 +576,10 @@ fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bool {
 }
 
 /// 場のポケモンのいちばん上のカード `pokemon` が、タグ `tag` を持つか。
-fn has_tag(state: &GameState, pokemon: CardIdx, tag: PokemonTag) -> bool {
+fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
     state
         .card(pokemon)
-        .and_then(|instance| state.catalog().pokemon(instance.id()))
-        .is_some_and(|stats| stats.tags.contains(tag))
+        .is_some_and(|instance| state.catalog().tags(instance.id()).contains(tag))
 }
 
 /// 2 進化 `card` を、場のたねポケモン `pokemon` へ、今 1 進化をとばして進化させてよいか。
@@ -687,10 +686,8 @@ impl Scope<'_> {
             CardFilter::PokemonOfType(wanted) => catalog
                 .pokemon(id)
                 .is_some_and(|stats| stats.pokemon_type == *wanted),
-            CardFilter::PokemonWithTag(tag) => catalog
-                .pokemon(id)
-                .is_some_and(|stats| stats.tags.contains(*tag)),
-            CardFilter::WithLabel(label) => catalog.label(id) == Some(*label),
+            CardFilter::PokemonWithTag(tag) => kind.is_pokemon() && catalog.tags(id).contains(*tag),
+            CardFilter::WithTag(tag) => catalog.tags(id).contains(*tag),
             CardFilter::NameContains(part) => catalog.name_contains(id, *part),
             CardFilter::SameName(named) => catalog
                 .name_id(id)

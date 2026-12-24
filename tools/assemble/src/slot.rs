@@ -8,9 +8,9 @@
 use ptcg_cards::parts::Params;
 use ptcg_cards::{NAME_PARTS, OWNERS, name_part_id, owner_id};
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardLabel, CardSource, CardZone, Cond, Effect, EnergyType, Expr,
-    FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Selection,
-    Stage, Target, TrainerKind, Var,
+    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, Effect, EnergyType, Expr,
+    FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Stage,
+    Target, TrainerKind, Var,
 };
 
 use crate::phrase::BuildError;
@@ -147,16 +147,16 @@ fn energies() -> Vec<(String, CardFilter)> {
 }
 
 /// 効果文が「」で指すポケモンのまとまりと、そのタグ（「「ロケット団のポケモン」」「「古代」のポケモン」）。
-pub(crate) fn groups() -> Vec<(String, PokemonTag)> {
+pub(crate) fn groups() -> Vec<(String, CardTag)> {
     let owners = OWNERS.into_iter().filter_map(|owner| {
-        let tag = PokemonTag::OwnedBy(owner_id(owner)?);
+        let tag = CardTag::OwnedBy(owner_id(owner)?);
         Some((format!("「{owner}のポケモン」"), tag))
     });
     let printed = [
-        ("「古代」のポケモン", PokemonTag::Ancient),
-        ("「未来」のポケモン", PokemonTag::Future),
-        ("「ポケモンV」", PokemonTag::V),
-        ("「ポケモンex・V」", PokemonTag::ExOrV),
+        ("「古代」のポケモン", CardTag::Ancient),
+        ("「未来」のポケモン", CardTag::Future),
+        ("「ポケモンV」", CardTag::V),
+        ("「ポケモンex・V」", CardTag::ExOrV),
     ];
     owners
         .chain(printed.map(|(label, tag)| (label.to_owned(), tag)))
@@ -209,13 +209,10 @@ fn held() -> Vec<(String, Held)> {
 pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
     let stage = PokemonFilter::OfStage;
     let mut kinds: Vec<(String, Vec<PokemonFilter>)> = [
-        (
-            "「ポケモンex」",
-            vec![PokemonFilter::WithTag(PokemonTag::Ex)],
-        ),
+        ("「ポケモンex」", vec![PokemonFilter::WithTag(CardTag::Ex)]),
         (
             "「メガシンカex」",
-            vec![PokemonFilter::WithTag(PokemonTag::MegaEx)],
+            vec![PokemonFilter::WithTag(CardTag::MegaEx)],
         ),
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),
@@ -316,13 +313,13 @@ fn basic_of(t: EnergyType) -> CardFilter {
     CardFilter::BasicPokemon.and(CardFilter::PokemonOfType(t))
 }
 
-fn supporter_of(label: CardLabel) -> CardFilter {
-    CardFilter::Trainer(TrainerKind::Supporter).and(CardFilter::WithLabel(label))
+fn supporter_of(tag: CardTag) -> CardFilter {
+    CardFilter::Trainer(TrainerKind::Supporter).and(CardFilter::WithTag(tag))
 }
 
 /// 「（「ルールを持つポケモン」をのぞく）」
 fn without_rule(filter: CardFilter) -> CardFilter {
-    filter.except(CardFilter::PokemonWithTag(PokemonTag::RuleBox))
+    filter.except(CardFilter::PokemonWithTag(CardTag::RuleBox))
 }
 
 /// `{cards}`：選ぶカードの種類（「たねポケモン」「「基本水エネルギー」」）。
@@ -353,27 +350,24 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             "たねポケモン（「ルールを持つポケモン」をのぞく）",
             without_rule(CardFilter::BasicPokemon),
         ),
-        ("「ポケモンex」", CardFilter::PokemonWithTag(PokemonTag::Ex)),
+        ("「ポケモンex」", CardFilter::PokemonWithTag(CardTag::Ex)),
         (
             "「メガシンカex」",
-            CardFilter::PokemonWithTag(PokemonTag::MegaEx),
+            CardFilter::PokemonWithTag(CardTag::MegaEx),
         ),
         (
             "「テラスタル」のポケモン",
-            CardFilter::PokemonWithTag(PokemonTag::Terastal),
+            CardFilter::PokemonWithTag(CardTag::Terastal),
         ),
         (
             "ポケモンまたは基本エネルギー",
             CardFilter::Pokemon.or(CardFilter::BasicEnergy),
         ),
         ("好きなカード", CardFilter::Any),
-        (
-            "「古代」のカード",
-            CardFilter::WithLabel(CardLabel::Ancient),
-        ),
-        ("「未来」のカード", CardFilter::WithLabel(CardLabel::Future)),
-        ("「古代」のサポート", supporter_of(CardLabel::Ancient)),
-        ("「未来」のサポート", supporter_of(CardLabel::Future)),
+        ("「古代」のカード", CardFilter::WithTag(CardTag::Ancient)),
+        ("「未来」のカード", CardFilter::WithTag(CardTag::Future)),
+        ("「古代」のサポート", supporter_of(CardTag::Ancient)),
+        ("「未来」のサポート", supporter_of(CardTag::Future)),
     ]
     .into_iter()
     .map(|(label, filter)| (label.to_owned(), filter))

@@ -28,7 +28,7 @@ pub(crate) fn hand_choices(
 ) -> Vec<Choice> {
     let player = turn.player();
     // 「手札から●●を出して使えない」はプレイヤーが受ける（上級ガイド p.37）。
-    if !derived.may_play(player, kind) {
+    if !derived.may_play(player, kind) || !derived.may_play_tagged(state, player, card) {
         return Vec::new();
     }
     let playable = match kind {

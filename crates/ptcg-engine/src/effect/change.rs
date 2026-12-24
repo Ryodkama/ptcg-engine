@@ -834,7 +834,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
-        | CardFilter::WithLabel(_)
+        | CardFilter::WithTag(_)
         | CardFilter::NameContains(_)
         | CardFilter::SameName(_)
         | CardFilter::BasicEnergy

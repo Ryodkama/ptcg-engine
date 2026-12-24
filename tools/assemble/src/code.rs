@@ -10,12 +10,12 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS};
 use ptcg_engine::{
-    Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardZone, Cond,
+    Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardTag, CardZone, Cond,
     ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd, Destination, Effect,
     EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, LastAttacker, NamePartId,
-    Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, PrizeSource,
-    Recipients, Selection, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen,
-    UseCost, UseEffect, Var, WeaknessRule,
+    Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PrizeSource, Recipients,
+    Selection, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost,
+    UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -246,6 +246,10 @@ impl<'a> Writer<'a> {
                 let condition = self.engine("PassiveCondition");
                 let card = self.card(card)?;
                 let _ = write!(code, ".only_while({condition}::ToolAttached({card}))");
+            }
+            PassiveCondition::AnyToolAttached => {
+                let condition = self.engine("PassiveCondition");
+                let _ = write!(code, ".only_while({condition}::AnyToolAttached)");
             }
         }
         match stacking {
@@ -1086,6 +1090,9 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::CannotPlay({})",
                 self.name("TrainerKind", &kind)
             ),
+            ContinuousEffect::CannotPlayWithTag(tag) => {
+                format!("ContinuousEffect::CannotPlayWithTag({})", self.tag(tag)?)
+            }
             ContinuousEffect::NoResistance
             | ContinuousEffect::NoAttackCost
             | ContinuousEffect::Can(_)
@@ -1257,8 +1264,8 @@ impl<'a> Writer<'a> {
             CardFilter::PokemonWithTag(tag) => {
                 format!("CardFilter::PokemonWithTag({})", self.tag(*tag)?)
             }
-            CardFilter::WithLabel(label) => {
-                format!("CardFilter::WithLabel({})", self.name("CardLabel", label))
+            CardFilter::WithTag(tag) => {
+                format!("CardFilter::WithTag({})", self.tag(*tag)?)
             }
             CardFilter::NameContains(part) => {
                 format!("CardFilter::NameContains({})", self.name_part(*part)?)
@@ -1379,22 +1386,13 @@ impl<'a> Writer<'a> {
     }
 
     /// タグ。持ち主は、ID ではなく名前から引く式にする。
-    fn tag(&mut self, tag: PokemonTag) -> Code {
-        match tag {
-            PokemonTag::OwnedBy(owner) => {
-                let name = OWNERS.get(usize::from(owner.0));
-                let name = name.ok_or_else(|| unsupported(&tag))?;
-                Ok(format!("{}({name:?})?", self.helper("owned_by")))
-            }
-            PokemonTag::Ex
-            | PokemonTag::MegaEx
-            | PokemonTag::Terastal
-            | PokemonTag::RuleBox
-            | PokemonTag::V
-            | PokemonTag::Ancient
-            | PokemonTag::Future
-            | PokemonTag::ExOrV => Ok(self.name("PokemonTag", &tag)),
-        }
+    fn tag(&mut self, tag: CardTag) -> Code {
+        let CardTag::OwnedBy(owner) = tag else {
+            return Ok(self.name("CardTag", &tag));
+        };
+        let name = OWNERS.get(usize::from(owner.0));
+        let name = name.ok_or_else(|| unsupported(&tag))?;
+        Ok(format!("{}({name:?})?", self.helper("owned_by")))
     }
 
     /// 名前に含まれる言葉。

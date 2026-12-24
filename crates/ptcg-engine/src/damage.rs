@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{
-    AttackerTraits, EnergyType, Hp, PokemonTags, Resistance, Weakness, WeaknessModifier,
+    AttackerTraits, CardTags, EnergyType, Hp, Resistance, Weakness, WeaknessModifier,
 };
 use crate::config::RuleSet;
 use crate::derived::{Derived, ModifierStep};
@@ -300,7 +300,7 @@ pub(crate) fn attack_damage(
 }
 
 /// 場のポケモンのいちばん上のカード `pokemon` のタグ。
-fn pokemon_tags(state: &GameState, pokemon: CardIdx) -> PokemonTags {
+fn pokemon_tags(state: &GameState, pokemon: CardIdx) -> CardTags {
     state
         .card(pokemon)
         .and_then(|card| state.catalog().pokemon(card.id()))
