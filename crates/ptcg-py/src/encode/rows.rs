@@ -70,6 +70,7 @@ row! {
         confused: Flag, "こんらん";
         poison_counters: Number, "どくにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         burn_counters: Number, "やけどにした効果が決めた、のせるダメカンの数。決めていなければ -1";
+        knocked_out: Flag, "効果できぜつさせられ、その効果の解決を待っているか";
         paralyzed_turn: Number, "マヒを受けた番。マヒでなければ 0";
         energy_grass: Number, "付いている草エネルギーの数";
         energy_fire: Number, "付いている炎エネルギーの数";
@@ -108,6 +109,28 @@ row! {
 }
 
 row! {
+    /// 前の番と今の番のきぜつ 1 つか、今の番に手札から出して使ったトレーナーズ 1 枚。
+    HistoryRow {
+        record: Category(v::HISTORY), "出来事の種類";
+        side: Category(v::SIDE), "きぜつしたポケモンの持ち主か、使ったプレイヤー";
+        card: Card, "きぜつしたポケモンのいちばん上のカードか、使ったカード";
+        turn: Number, "その番の数";
+        by_attack_damage: Flag, "ワザのダメージできぜつしたか";
+        type_grass: Flag, "きぜつしたとき、草タイプだったか";
+        type_fire: Flag, "きぜつしたとき、炎タイプだったか";
+        type_water: Flag, "きぜつしたとき、水タイプだったか";
+        type_lightning: Flag, "きぜつしたとき、雷タイプだったか";
+        type_psychic: Flag, "きぜつしたとき、超タイプだったか";
+        type_fighting: Flag, "きぜつしたとき、闘タイプだったか";
+        type_darkness: Flag, "きぜつしたとき、悪タイプだったか";
+        type_metal: Flag, "きぜつしたとき、鋼タイプだったか";
+        type_dragon: Flag, "きぜつしたとき、ドラゴンタイプだったか";
+        type_fairy: Flag, "きぜつしたとき、フェアリータイプだったか";
+        type_colorless: Flag, "きぜつしたとき、無色タイプだったか";
+    }
+}
+
+row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
@@ -116,6 +139,24 @@ row! {
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
         number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果）。無ければ -1";
+    }
+}
+
+impl HistoryRow {
+    pub(super) fn add_type(&mut self, energy_type: EnergyType) {
+        *match energy_type {
+            EnergyType::Grass => &mut self.type_grass,
+            EnergyType::Fire => &mut self.type_fire,
+            EnergyType::Water => &mut self.type_water,
+            EnergyType::Lightning => &mut self.type_lightning,
+            EnergyType::Psychic => &mut self.type_psychic,
+            EnergyType::Fighting => &mut self.type_fighting,
+            EnergyType::Darkness => &mut self.type_darkness,
+            EnergyType::Metal => &mut self.type_metal,
+            EnergyType::Dragon => &mut self.type_dragon,
+            EnergyType::Fairy => &mut self.type_fairy,
+            EnergyType::Colorless => &mut self.type_colorless,
+        } = 1;
     }
 }
 

@@ -4,9 +4,9 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, Selection, SpecialCondition, Stage, Target, TrainerKind, Var,
-    WeaknessRule,
+    DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips, KnockOutCondition,
+    LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Selection,
+    SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule,
 };
 
 use super::{add, continuous, min, mul, n, name_part, owned_by, sub};
@@ -136,6 +136,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Expr::Holds(Box::new(Cond::InCondition(Target::This, None))),
                 n(160),
             )))
+        },
+    },
+    // 句 このポケモンに{n}ダメージ。（値 100）
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手のバトルポケモンをきぜつさせる。
+    Entry {
+        key: "このポケモンに100ダメージ。\
+              コインを1回投げオモテなら、相手のバトルポケモンをきぜつさせる。",
+        build: |_| {
+            Ok(also_damage(Target::This, 100).and(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::KnockOut {
+                        target: Target::Active(PlayerSpec::Opponent),
+                    },
+                ),
+            ]))))
         },
     },
     // 規則 〜なら、：{who}に「ポケモンのどうぐ」がついている（値 このポケモン） ＋ 句 {n}ダメージ追加。（値 140）
@@ -1588,6 +1608,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "このワザのダメージは抵抗力を計算しない。",
         build: |_| Ok(damage_weakness(WeaknessRule::NoResistance)),
     },
+    // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "この番、このポケモンが「{card_name}」から進化していたなら、\
+              100ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::EvolvedFrom(Target::This, p.card(0)?))),
+                n(100),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "この番、このポケモンが「{card_name}」から進化していたなら、\
+              90ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::EvolvedFrom(Target::This, p.card(0)?))),
+                n(90),
+            )))
+        },
+    },
     // 規則 〜なら、：この番、このポケモンがベンチからバトル場に出ていた ＋ 句 {n}ダメージ追加。（値 120）
     Entry {
         key: "この番、このポケモンがベンチからバトル場に出ていたなら、\
@@ -1607,6 +1649,141 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(before_damage(Effect::when(
                 Cond::Not(Box::new(Cond::MovedFromBench(Target::This))),
                 Effect::FailAttack,
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、このポケモンに進化していた ＋ 句 このワザは失敗。
+    Entry {
+        key: "この番、このポケモンに進化していたなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Evolved(Target::This),
+                Effect::FailAttack,
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、このポケモンのHPを回復していた ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "この番、このポケモンのHPを回復していたなら、90ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::Healed(Target::This))),
+                n(90),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、手札から「{card_name}」を出して使っていた ＋ 句 {n}ダメージ追加。（値 140）
+    Entry {
+        key: "この番、手札から「{card_name}」を出して使っていたなら、\
+              140ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::SameName(p.card(0)?),
+                ))),
+                n(140),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、手札から「{card_name}」を出して使っていた ＋ 句 {n}ダメージ追加。（値 60）
+    Entry {
+        key: "この番、手札から「{card_name}」を出して使っていたなら、\
+              60ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::SameName(p.card(0)?),
+                ))),
+                n(60),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、手札から{cards}を出して使っていた（値 「未来」のサポート） ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "この番、手札から「未来」のサポートを出して使っていたなら、\
+              100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::AllOf(vec![
+                        CardFilter::Trainer(TrainerKind::Supporter),
+                        CardFilter::WithTag(CardTag::Future),
+                    ]),
+                ))),
+                n(100),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、手札からこのポケモンに「ポケモンのどうぐ」をつけていた ＋ 句 {n}ダメージ追加。（値 70）
+    Entry {
+        key: "この番、手札からこのポケモンに「ポケモンのどうぐ」をつけていたなら、\
+              70ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::ToolAttachedFromHand(Target::This))),
+                n(70),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、手札から{cards}を出して使っていた（値 サポート） ＋ 句 {n}ダメージ追加。（値 70）
+    Entry {
+        key: "この番、手札からサポートを出して使っていたなら、70ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::Trainer(TrainerKind::Supporter),
+                ))),
+                n(70),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番、手札から{cards}を出して使っていた（値 サポート） ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "この番、手札からサポートを出して使っていたなら、90ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::Trainer(TrainerKind::Supporter),
+                ))),
+                n(90),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番に、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 120）
+    Entry {
+        key: "この番に、このポケモンが「{card_name}」から進化していたなら、\
+              120ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::EvolvedFrom(Target::This, p.card(0)?))),
+                n(120),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番に、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 80）
+    Entry {
+        key: "この番に、このポケモンが「{card_name}」から進化していたなら、\
+              80ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::EvolvedFrom(Target::This, p.card(0)?))),
+                n(80),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番に、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "この番に、このポケモンが「{card_name}」から進化していたなら、\
+              90ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::EvolvedFrom(Target::This, p.card(0)?))),
+                n(90),
             )))
         },
     },
@@ -1659,6 +1836,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(bonus_damage(mul(
                 Expr::Holds(Box::new(Cond::Healed(Target::This))),
                 n(200),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番に、手札から{cards}を出して使っていた（値 、名前に「ロケット団」とつくサポート） ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "この番に、手札から、\
+              名前に「ロケット団」とつくサポートを出して使っていたなら、\
+              100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::AllOf(vec![
+                        CardFilter::Trainer(TrainerKind::Supporter),
+                        CardFilter::NameContains(name_part("ロケット団")?),
+                    ]),
+                ))),
+                n(100),
+            )))
+        },
+    },
+    // 規則 〜なら、：この番に、手札から「{card_name}」を出して使っていた ＋ 句 {n}ダメージ追加。（値 60）
+    Entry {
+        key: "この番に、手札から「{card_name}」を出して使っていたなら、\
+              60ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::PlayedThisTurn(
+                    PlayerSpec::You,
+                    CardFilter::SameName(p.card(0)?),
+                ))),
+                n(60),
             )))
         },
     },
@@ -2563,6 +2772,230 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })
             .and(also_damage(Target::Chosen(Var(0)), 50))
             .and(unprinted()))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分の{kind}がきぜつしていた（値 「ヒビキのポケモン」） ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、\
+              自分の「ヒビキのポケモン」がきぜつしていたなら、100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::WithTag(owned_by("ヒビキ")?),
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(100),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分の{kind}がきぜつしていた（値 「ホップのポケモン」） ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、\
+              自分の「ホップのポケモン」がきぜつしていたなら、100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::WithTag(owned_by("ホップ")?),
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(100),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(100),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 120）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              120ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(120),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 160）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              160ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(160),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 60）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              60ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(60),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 80）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              80ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(80),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              90ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(90),
+            )))
+        },
+    },
+    // 全体 前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、{n}ダメージ追加し、相手のバトルポケモンを{condition}にする。（値 90、マヒ）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              90ダメージ追加し、相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(90),
+            ))
+            .and(effects(Effect::when(
+                Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::Any,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            ))))
+        },
+    },
+    // 規則 〜なら、：前の相手の番に、ワザのダメージで、自分の{kind}がきぜつしていた（値 闘ポケモン） ＋ 句 {n}ダメージ追加。（値 120）
+    Entry {
+        key: "前の相手の番に、ワザのダメージで、自分の闘ポケモンがきぜつしていたなら、\
+              120ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::OfType(EnergyType::Fighting),
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                })),
+                n(120),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の自分の番、このポケモンが「{card_name}」を使っていた ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "前の自分の番、このポケモンが「{card_name}」を使っていたなら、\
+              90ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::AttackedLastTurn {
+                    player: PlayerSpec::You,
+                    user: LastAttacker::This,
+                    attack: Some(p.card_name(0)?.to_owned()),
+                })),
+                n(90),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の自分の番、このポケモン以外の{kind}がワザを使っていた（値 「古代」のポケモン） ＋ 句 {n}ダメージ追加。（値 150）
+    Entry {
+        key: "前の自分の番、\
+              このポケモン以外の「古代」のポケモンがワザを使っていたなら、\
+              150ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::AttackedLastTurn {
+                    player: PlayerSpec::You,
+                    user: LastAttacker::OtherWithTag(CardTag::Ancient),
+                    attack: None,
+                })),
+                n(150),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の自分の番に、このポケモンが「{card_name}」を使っていた ＋ 句 {n}ダメージ追加。（値 120）
+    Entry {
+        key: "前の自分の番に、\
+              このポケモンが「{card_name}」を使っていたなら、\
+              120ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::AttackedLastTurn {
+                    player: PlayerSpec::You,
+                    user: LastAttacker::This,
+                    attack: Some(p.card_name(0)?.to_owned()),
+                })),
+                n(120),
+            )))
+        },
+    },
+    // 規則 〜なら、：前の自分の番に、このポケモンが「{card_name}」を使っていた ＋ 句 {n}ダメージ追加。（値 80）
+    Entry {
+        key: "前の自分の番に、\
+              このポケモンが「{card_name}」を使っていたなら、\
+              80ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::AttackedLastTurn {
+                    player: PlayerSpec::You,
+                    user: LastAttacker::This,
+                    attack: Some(p.card_name(0)?.to_owned()),
+                })),
+                n(80),
+            )))
         },
     },
     // 規則 〜なら、：名前に「伝説」とつくスタジアムが場に出ている ＋ 句 {n}ダメージ追加。（値 170）
@@ -5439,6 +5872,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(damage_weakness(WeaknessRule::NoWeakness)))
         },
     },
+    // 句 {count}×{n}ダメージ。（値 60、自分のベンチの「メガシンカex」の数）
+    Entry {
+        key: "自分のベンチの「メガシンカex」の数×60ダメージ。",
+        build: |_| {
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::WithTag(CardTag::MegaEx),
+                },
+                60,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 20、自分のベンチの雷ポケモンの数）
     // 句 このワザのダメージは弱点を計算しない。
     Entry {
@@ -6093,6 +6539,53 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Var(0),
             ))
             .and(times_damage(Expr::Count(Var(0)), 140)))
+        },
+    },
+    // 全体 自分の手札から「基本{type}エネルギー」を{n}枚トラッシュし、相手のバトルポケモンをきぜつさせる。{n}枚トラッシュできないなら、このワザは失敗。（値 草、6、6）
+    Entry {
+        key: "自分の手札から「基本草エネルギー」を6枚トラッシュし、\
+              相手のバトルポケモンをきぜつさせる。\
+              6枚トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                        },
+                        Cmp::Lt,
+                        n(6),
+                    ),
+                    Effect::FailAttack,
+                ),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                    selection: Selection::Exactly(n(6)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Lt, n(6)),
+                    Effect::FailAttack,
+                ),
+                Effect::seq([
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                    Effect::KnockOut {
+                        target: Target::Active(PlayerSpec::Opponent),
+                    },
+                ]),
+            ])))
         },
     },
     // 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。（値 2、40、自分の手札から「基本鋼エネルギー」）

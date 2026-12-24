@@ -3,7 +3,9 @@
 //! 探索用の状態の作り直し（`determinize`）で、もう読まない変数の中身を捨てるのに使う。読まないと
 //! 言い切れなければ、読むとする。
 
-use super::tree::{CardSource, Cond, Effect, Expr, Flips, PokemonFilter, Selection, Target, Var};
+use super::tree::{
+    CardFilter, CardSource, Cond, Effect, Expr, Flips, PokemonFilter, Selection, Target, Var,
+};
 
 /// 効果が、変数の今の値をどうするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +80,11 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::Repeat { times, body } => {
             Use::reading(in_expr(times, var)).then(|| of_effect(body, var).maybe())
         }
+        Effect::ForEachPokemon {
+            pokemon,
+            each,
+            body,
+        } => Use::reading(*pokemon == var).then(|| of_each(*each, body, var)),
         Effect::FlipCoins { flips, store } => {
             let reads = match flips {
                 Flips::Times(times) => in_expr(times, var),
@@ -92,17 +99,24 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::PickUnseen { count, store, .. } => Use::storing(in_expr(count, var), *store, var),
         Effect::ChooseCards {
             from,
+            filter,
             selection,
             store,
             ..
         } => Use::storing(
-            in_source(*from, var) || in_selection(selection, var),
+            in_source(*from, var) || in_card_filter(filter, var) || in_selection(selection, var),
             *store,
             var,
         ),
-        Effect::CollectCards { from, store, .. } => {
-            Use::storing(in_source(*from, var), *store, var)
-        }
+        Effect::CollectCards {
+            from,
+            filter,
+            store,
+        } => Use::storing(
+            in_source(*from, var) || in_card_filter(filter, var),
+            *store,
+            var,
+        ),
         Effect::OrderForCoins { store, .. } => Use::storing(false, *store, var),
         Effect::ChoosePokemon {
             filter,
@@ -147,6 +161,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::Listen { target, .. }
         | Effect::ApplyContinuous { target, .. }
         | Effect::ApplyCondition { target, .. }
+        | Effect::KnockOut { target }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::Evolve { card, pokemon } => Use::reading(*card == var || *pokemon == var),
         Effect::ShuffleDeck { .. }
@@ -155,6 +170,16 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::FailAttack => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
         Effect::Custom(_) => Use::Reads,
+    }
+}
+
+/// ポケモンを 1 匹ずつ `each` に入れて `body` を行うとき。`body` は、1 回も行わないことがある。
+pub(super) fn of_each(each: Var, body: &Effect, var: Var) -> Use {
+    if each == var {
+        // 行う前に必ず入れ直すので、今の値は読まない。
+        Use::Leaves
+    } else {
+        of_effect(body, var).maybe()
     }
 }
 
@@ -192,6 +217,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
     match filter {
         PokemonFilter::Other(read)
         | PokemonFilter::OtherWithTag(read, _)
+        | PokemonFilter::EvolvesInto(read, _)
         | PokemonFilter::SkipsStage1Into(read) => read == var,
         PokemonFilter::Any
         | PokemonFilter::Damaged
@@ -200,7 +226,39 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::WithTag(_)
         | PokemonFilter::OfStage(_)
         | PokemonFilter::OfType(_)
+        | PokemonFilter::EvolvableOfStage(_)
+        | PokemonFilter::WithDamageCounters(_)
+        | PokemonFilter::RemainingHpAtMost(_)
+        | PokemonFilter::LeastRemainingHpExceptThis
         | PokemonFilter::NameContains(_) => false,
+    }
+}
+
+pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
+    match filter {
+        CardFilter::EvolvesFrom(target, _) => in_target(*target, var),
+        CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
+            filters.iter().any(|filter| in_card_filter(filter, var))
+        }
+        CardFilter::Not(filter) => in_card_filter(filter, var),
+        CardFilter::Any
+        | CardFilter::Pokemon
+        | CardFilter::BasicPokemon
+        | CardFilter::PokemonOfStage(_)
+        | CardFilter::HpAtMost(_)
+        | CardFilter::PokemonOfType(_)
+        | CardFilter::PokemonWithTag(_)
+        | CardFilter::WithTag(_)
+        | CardFilter::NameContains(_)
+        | CardFilter::SameName(_)
+        | CardFilter::BasicEnergy
+        | CardFilter::BasicEnergyOf(_)
+        | CardFilter::EnergyOf(_)
+        | CardFilter::Trainer(_)
+        | CardFilter::AnyTrainer
+        | CardFilter::DifferentTypeFromPicked
+        | CardFilter::PokemonWithAbility
+        | CardFilter::SkipsStage1 => false,
     }
 }
 
@@ -213,10 +271,11 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
 
 fn in_expr(expr: &Expr, var: Var) -> bool {
     match expr {
-        Expr::Heads(read) | Expr::Tails(read) | Expr::Count(read) | Expr::CountOf(read, _) => {
-            *read == var
+        Expr::Heads(read) | Expr::Tails(read) | Expr::Count(read) => *read == var,
+        Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
+        Expr::CardsMatching { from, filter } => {
+            in_source(*from, var) || in_card_filter(filter, var)
         }
-        Expr::CardsMatching { from, .. } => in_source(*from, var),
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
@@ -238,19 +297,29 @@ fn in_cond(cond: &Cond, var: Var) -> bool {
         Cond::And(conds) | Cond::Or(conds) => conds.iter().any(|cond| in_cond(cond, var)),
         Cond::Not(cond) => in_cond(cond, var),
         Cond::Compare(a, _, b) => in_expr(a, var) || in_expr(b, var),
+        Cond::KnockedOutLastTurnWhere { pokemon, .. } => in_pokemon_filter(*pokemon, var),
+        Cond::PlayedThisTurn(_, filter) => in_card_filter(filter, var),
         Cond::Evolved(target)
+        | Cond::EvolvedFrom(target, _)
+        | Cond::ToolAttachedFromHand(target)
         | Cond::MovedFromBench(target)
         | Cond::Healed(target)
         | Cond::InCondition(target, _)
         | Cond::IsActive(target) => in_target(*target, var),
-        Cond::KnockedOutLastTurn(_) | Cond::FirstTurnOf(_) | Cond::UsedAbilityNamed(..) => false,
+        // 解決しているワザのきぜつは、変数とは別に持つ。
+        Cond::KnockedOutByThisAttack(_)
+        | Cond::KnockedOutLastTurn(_)
+        | Cond::FirstTurnOf(_)
+        | Cond::SecondPlayersFirstTurn
+        | Cond::AttackedLastTurn { .. }
+        | Cond::UsedAbilityNamed(..) => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effect::{Destination, PlayerSpec};
+    use crate::effect::{Destination, EvolveTiming, PlayerSpec};
 
     const V0: Var = Var(0);
     const V1: Var = Var(1);
@@ -297,6 +366,34 @@ mod tests {
             used(repeat(Effect::seq([look(V0), count(V0)]))),
             Use::Leaves
         );
+        // 1 匹ずつ行う効果は、1 匹もいなければ行わない。1 匹を入れる変数は、始めに必ず入れ直す。
+        let for_each = |pokemon, each, body| Effect::ForEachPokemon {
+            pokemon,
+            each,
+            body: Box::new(body),
+        };
+        assert_eq!(used(for_each(V0, V1, look(V1))), Use::Reads);
+        assert_eq!(used(for_each(V1, V0, count(V0))), Use::Leaves);
+        assert_eq!(used(for_each(V1, Var(2), count(V0))), Use::Reads);
+        assert_eq!(used(for_each(V1, Var(2), look(V0))), Use::Leaves);
+        let search = |of| Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: crate::effect::CardZone::Deck,
+            },
+            filter: CardFilter::BasicPokemon.or(CardFilter::EvolvesFrom(of, EvolveTiming::AnyTime)),
+            selection: Selection::AnyNumber,
+            store: V1,
+        };
+        assert_eq!(used(search(Target::Chosen(V0))), Use::Reads);
+        assert_eq!(used(search(Target::This)), Use::Leaves);
+        let into = PokemonFilter::EvolvesInto(V0, EvolveTiming::AnyTime);
+        assert!(in_pokemon_filter(into, V0) && !in_pokemon_filter(into, V1));
+        let knock_out = Effect::KnockOut {
+            target: Target::Chosen(V0),
+        };
+        assert_eq!(used(knock_out), Use::Reads);
         assert_eq!(used(Effect::Custom(crate::effect::CustomId(1))), Use::Reads);
         let bench = Effect::MoveCards {
             cards: V0,

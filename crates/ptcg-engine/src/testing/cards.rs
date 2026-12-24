@@ -6,12 +6,12 @@ use std::sync::Arc;
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
-    DamageMark, Declared, DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PrizeCount,
-    Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect,
-    Weakness, WeaknessModifier,
+    DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, Passive, PokemonStats,
+    PrizeCount, Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen,
+    UseEffect, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
-use crate::effect::{CustomFn, CustomId, Effect};
+use crate::effect::{Cond, CustomFn, CustomId, Effect};
 use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, OwnerId};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
@@ -557,6 +557,28 @@ impl TestPokemon {
     #[must_use]
     pub fn order(mut self, order: AttackOrder) -> Self {
         self.last_def().order = order;
+        self
+    }
+
+    /// 最後に足したワザを、`condition` を満たすときだけ使えるようにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn usable_when(mut self, condition: Cond) -> Self {
+        self.last_def().condition = Some(condition);
+        self
+    }
+
+    /// 最後に足したワザを、先攻プレイヤーの最初の番でも使えるようにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn usable_on_first_turn(mut self) -> Self {
+        self.last_def().first_turn = FirstTurn::Allowed;
         self
     }
 

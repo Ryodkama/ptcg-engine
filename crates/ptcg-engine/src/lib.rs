@@ -39,9 +39,9 @@ pub use catalog::{
     CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
     Damage, DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType,
     FieldFilter, FirstTurn, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction,
-    PokemonStats, Position, PrizeCount, Provides, Recipients, Resistance, RetreatCost, Stacking,
-    Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
-    Weakness, WeaknessModifier, Whose,
+    PokemonStats, Position, PrizeCount, PrizeSource, Provides, Recipients, Resistance, RetreatCost,
+    Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
+    UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};
@@ -53,8 +53,8 @@ pub use decision::{
 pub use determinize::{DeterminizeError, InformationSet};
 pub use effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
-    CustomStep, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup,
-    Recipient, Selection, SwitchReceiver, Target, Var,
+    CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec,
+    PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{
@@ -62,8 +62,8 @@ pub use ids::{
     PokemonId,
 };
 pub use observe::{
-    CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, Observation, PlayerEffectView,
-    PlayerView, PokemonEffect, PokemonEffectView, PokemonView,
+    CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, KnockOutView, Observation,
+    PlayerEffectView, PlayerView, PokemonEffect, PokemonEffectView, PokemonView,
 };
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

@@ -40,6 +40,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
+        knocked_out: &[],
     };
     Walker::new(scope, cost, Reading::Guide).walk(effect)
 }
@@ -59,6 +60,7 @@ pub(crate) fn cabt_attack_may_change(
         pokemon,
         vars: &vars,
         playing: None,
+        knocked_out: &[],
     };
     let mut walker = Walker::new(scope, None, Reading::CabtAttack);
     !parts.iter().any(|part| walker.lacks_pokemon(part))
@@ -79,6 +81,7 @@ pub(crate) fn holds_now(
         pokemon,
         vars: &vars,
         playing: None,
+        knocked_out: &[],
     }
     .holds(cond)
 }
@@ -123,13 +126,28 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// 必ず行う命令の中に、選べるポケモンのいない [`Effect::ChoosePokemon`] があるか。
+    /// 必ず行う命令の中に、選べるポケモンのいない [`Effect::ChoosePokemon`] があるか。コインなどで
+    /// 分かれる効果では、どの場合にもあるとき。
     fn lacks_pokemon(&self, effect: &Effect) -> bool {
-        if let Effect::Seq(effects) = effect {
-            return effects.iter().any(|effect| self.lacks_pokemon(effect));
+        if let Effect::Seq(_) = effect {
+            let (undecided, certain): (Vec<&Effect>, Vec<&Effect>) = in_order(effect)
+                .into_iter()
+                .partition(|effect| self.is_undecided(effect));
+            let lacks = |effect: &&Effect| self.lacks_pokemon(effect);
+            return certain.iter().any(lacks)
+                || (!undecided.is_empty() && undecided.iter().all(lacks));
         }
         if let Effect::AndThen { first, .. } = effect {
             return self.lacks_pokemon(first);
+        }
+        if let Effect::If {
+            then, otherwise, ..
+        } = effect
+        {
+            let otherwise = otherwise.as_deref();
+            return self.is_undecided(effect)
+                && self.lacks_pokemon(then)
+                && otherwise.is_none_or(|effect| self.lacks_pokemon(effect));
         }
         let Effect::ChoosePokemon { from, filter, .. } = effect else {
             return false;
@@ -140,7 +158,13 @@ impl<'a> Walker<'a> {
             PokemonFilter::Other(_)
                 | PokemonFilter::OtherWithTag(..)
                 | PokemonFilter::SkipsStage1Into(_)
+                | PokemonFilter::EvolvesInto(..)
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
+    }
+
+    /// 行うまで、条件を満たすか分からない [`Effect::If`] か。
+    fn is_undecided(&self, effect: &Effect) -> bool {
+        matches!(effect, Effect::If { cond, .. } if self.holds(cond).is_none())
     }
 
     /// `effect` を行うと変わるかもしれないなら `true`。
@@ -178,6 +202,26 @@ impl<'a> Walker<'a> {
                     changes
                 }
             },
+            // 前の 1 匹で入れた変数を次の 1 匹が使うことがあるので、2 回たどる。
+            Effect::ForEachPokemon {
+                pokemon,
+                each,
+                body,
+            } => {
+                if !self.filled.contains(pokemon) {
+                    return false;
+                }
+                self.filled.insert(*each);
+                self.owners.remove(each);
+                match self.chosen.get(pokemon).cloned() {
+                    Some(candidates) => self.chosen.insert(*each, candidates),
+                    None => self.chosen.remove(each),
+                };
+                self.emptied.clear();
+                let changes = self.walk(body) || self.walk(body);
+                self.emptied.clear();
+                changes
+            }
             Effect::FlipCoins { flips, store } => {
                 // コインを投げるだけでは何も変わらない。
                 self.chosen.remove(store);
@@ -241,7 +285,8 @@ impl<'a> Walker<'a> {
                 ..
             } => {
                 // 選んだカードで決まる条件は、選ぶカードが分からないので候補を決めない。
-                if let PokemonFilter::SkipsStage1Into(card) = filter
+                if let PokemonFilter::SkipsStage1Into(card) | PokemonFilter::EvolvesInto(card, _) =
+                    filter
                     && self.filled.contains(card)
                 {
                     self.fill(*store, None, selection);
@@ -383,6 +428,9 @@ impl<'a> Walker<'a> {
             Effect::PlaceDamageCounters { target, count } => {
                 self.count(count) != Some(0) && self.any_target(*target, |_| true)
             }
+            Effect::KnockOut { target } => {
+                self.any_target(*target, |pokemon| !pokemon.is_knocked_out_by_effect())
+            }
             Effect::RemoveDamageCounters {
                 target,
                 count,
@@ -452,7 +500,8 @@ impl<'a> Walker<'a> {
             Effect::Damage(spec) => {
                 self.reading == Reading::CabtAttack && self.any_target(spec.target, |_| true)
             }
-            Effect::FailAttack => false,
+            // C++ 版は、失敗するワザも選ばせる（カミツオロチ「オロチブレス」）。
+            Effect::FailAttack => self.reading == Reading::CabtAttack,
             Effect::Custom(_) => true,
         }
     }
@@ -539,7 +588,13 @@ impl<'a> Walker<'a> {
         if hidden_cards {
             return true;
         }
-        let available = self.available(from, filter);
+        // 選んだポケモンで決まる条件は、選ぶ元が空のときだけ、選べないと分かる。
+        let available = if depends_on_chosen(filter) {
+            let any = self.available(from, &CardFilter::Any);
+            any.filter(|&count| count == 0)
+        } else {
+            self.available(from, filter)
+        };
         self.fill(store, available, selection);
         false
     }
@@ -724,10 +779,18 @@ impl<'a> Walker<'a> {
             Cond::Or(conds) => self.all(conds, false).map(|none| !none),
             Cond::Not(cond) => self.holds(cond).map(|holds| !holds),
             Cond::Compare(a, cmp, b) => Some(cmp.holds(self.count(a)?, self.count(b)?)),
-            Cond::KnockedOutLastTurn(_) | Cond::FirstTurnOf(_) | Cond::UsedAbilityNamed(..) => {
-                Some(self.scope.holds(cond))
-            }
+            Cond::KnockedOutLastTurn(_)
+            | Cond::KnockedOutLastTurnWhere { .. }
+            | Cond::FirstTurnOf(_)
+            | Cond::SecondPlayersFirstTurn
+            | Cond::PlayedThisTurn(..)
+            | Cond::AttackedLastTurn { .. }
+            | Cond::UsedAbilityNamed(..) => Some(self.scope.holds(cond)),
+            // 与えるダメージは、使う前には求めない。
+            Cond::KnockedOutByThisAttack(_) => None,
             Cond::Evolved(target)
+            | Cond::EvolvedFrom(target, _)
+            | Cond::ToolAttachedFromHand(target)
             | Cond::MovedFromBench(target)
             | Cond::Healed(target)
             | Cond::InCondition(target, _)
@@ -744,6 +807,44 @@ impl<'a> Walker<'a> {
             return Some(false);
         }
         results.iter().all(Option::is_some).then_some(true)
+    }
+}
+
+/// 順に行う効果。中の [`Effect::Seq`] も開く。
+fn in_order(effect: &Effect) -> Vec<&Effect> {
+    if let Effect::Seq(effects) = effect {
+        effects.iter().flat_map(in_order).collect()
+    } else {
+        vec![effect]
+    }
+}
+
+/// `filter` が、選んだポケモンで決まるか。
+fn depends_on_chosen(filter: &CardFilter) -> bool {
+    match filter {
+        CardFilter::EvolvesFrom(target, _) => matches!(target, Target::Chosen(_)),
+        CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
+            filters.iter().any(depends_on_chosen)
+        }
+        CardFilter::Not(filter) => depends_on_chosen(filter),
+        CardFilter::Any
+        | CardFilter::Pokemon
+        | CardFilter::BasicPokemon
+        | CardFilter::PokemonOfStage(_)
+        | CardFilter::HpAtMost(_)
+        | CardFilter::PokemonOfType(_)
+        | CardFilter::PokemonWithTag(_)
+        | CardFilter::WithTag(_)
+        | CardFilter::NameContains(_)
+        | CardFilter::SameName(_)
+        | CardFilter::BasicEnergy
+        | CardFilter::BasicEnergyOf(_)
+        | CardFilter::EnergyOf(_)
+        | CardFilter::Trainer(_)
+        | CardFilter::AnyTrainer
+        | CardFilter::DifferentTypeFromPicked
+        | CardFilter::PokemonWithAbility
+        | CardFilter::SkipsStage1 => false,
     }
 }
 
@@ -768,8 +869,13 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_)
             | PokemonFilter::OtherWithTag(..)
-            | PokemonFilter::SkipsStage1Into(_) => true,
+            | PokemonFilter::SkipsStage1Into(_)
+            | PokemonFilter::EvolvesInto(..) => true,
             PokemonFilter::Any
+            | PokemonFilter::EvolvableOfStage(_)
+            | PokemonFilter::WithDamageCounters(_)
+            | PokemonFilter::RemainingHpAtMost(_)
+            | PokemonFilter::LeastRemainingHpExceptThis
             | PokemonFilter::NameContains(_)
             | PokemonFilter::Damaged
             | PokemonFilter::SameName(_)
