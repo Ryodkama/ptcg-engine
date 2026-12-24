@@ -7,7 +7,7 @@ use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{
     CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter, Passive, Position,
-    Recipients, Stage, UseEffect,
+    Provides, Recipients, SpecialEnergyDef, Stage, UseEffect,
 };
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
@@ -1309,4 +1309,70 @@ fn an_attack_from_an_earlier_turn_has_no_attack_user() {
     });
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.damage_counters(YOU), DamageCounters(0));
+}
+
+/// 「このカードをつけているポケモンが使うワザの効果で」トラッシュされたときだけ、つけなおす。相手のワザがかけて
+/// おいた効果でトラッシュしても、つけなおさない。
+#[test]
+fn energy_discarded_by_a_listener_does_not_come_back() {
+    const RETURNS: CardId = CardId(2);
+    let cards = Var(0);
+    let collect = |from| Effect::CollectCards {
+        from,
+        filter: CardFilter::Any,
+        store: cards,
+    };
+    let discard = Effect::seq([
+        collect(CardSource::Attached(Target::This)),
+        Effect::MoveCards {
+            cards,
+            to: Destination::Discard,
+        },
+    ]);
+    let attach_again = Effect::seq([
+        collect(CardSource::ThisEnergy),
+        Effect::AttachEnergy {
+            cards,
+            to: Target::This,
+        },
+    ]);
+    let colorless = Provides::Type(EnergyType::Colorless);
+    let energy = SpecialEnergyDef {
+        triggers: vec![Trigger {
+            when: TriggerWhen::DiscardedByHoldersAttack(None),
+            effect: attach_again,
+        }],
+        ..SpecialEnergyDef::new(colorless, 1)
+    };
+    let later = Effect::Listen {
+        target: Target::Active(PlayerSpec::Opponent),
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Opponent),
+            effect: discard,
+        }),
+        duration: Duration::OpponentsNextTurn,
+    };
+    let plain = TestPokemon::basic(EnergyType::Colorless, 100)
+        .attack_without_damage(&[])
+        .effect(later)
+        .attack(&[], 10);
+    let catalog = TestCatalog::new()
+        .add_pokemon(PLAIN, plain)
+        .add_special_energy_def(RETURNS, energy)
+        .build();
+    let side = |side: Side| side.prizes([PLAIN; 6]).deck([PLAIN; 9]);
+    let theirs = Side::new().active(pokemon(PLAIN).energies([RETURNS]));
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(side(Side::new().active(PLAIN)))
+        .opponent(side(theirs))
+        .build();
+    game.use_attack(0);
+    game.end_turn();
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [RETURNS]);
+    // 記録が残っていて、次のワザのあとにつけなおすこともない。
+    game.use_attack(1);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [RETURNS]);
 }

@@ -1549,9 +1549,10 @@ impl EffectFrame {
     /// トラッシュされたなら」の効果を持ち、それが働くか。つけているポケモンのタイプと、特殊エネルギーの効果が
     /// なくなっているかは、トラッシュする前に見る。
     fn returns(&self, state: &GameState, card: CardIdx) -> bool {
-        let Origin::Attack(_) = self.origin else {
+        // 期限付きのリスナーは、かけた先のポケモンのワザではなく、ワザのあとの出来事もない。
+        if self.listened || !matches!(self.origin, Origin::Attack(_)) {
             return false;
-        };
+        }
         let Some(def) = state
             .card(card)
             .and_then(|card| state.catalog().special_energy(card.id()))
