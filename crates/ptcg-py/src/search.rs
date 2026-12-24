@@ -4,6 +4,8 @@
 //! [`GameBatch`] は、作ったたくさんの対戦をまとめて進める。どの対戦も、結果は自分の状態と番号だけで
 //! 決まるので、スレッドの数によらない。
 
+use std::sync::{Mutex, PoisonError};
+
 use ptcg_engine::{CardId, ChanceMode, GameRng, Observation, PlayerId};
 use rayon::prelude::*;
 
@@ -295,38 +297,89 @@ impl Threads {
         Ok(Self(threads))
     }
 
-    /// 1 つの仕事で受け持つ対戦の数の最小。仕事の数がスレッドの数を超えないようにする。
-    fn min_len(self, count: usize) -> usize {
-        self.0.map_or(1, |threads| count.div_ceil(threads)).max(1)
-    }
-
+    /// `0..count` から作る。失敗したものがあれば、先頭のエラーを返す。
     fn collect<T: Send>(
         self,
         count: usize,
-        make: impl Fn(usize) -> Result<T, GameError> + Sync + Send,
+        make: impl Fn(usize) -> Result<T, GameError> + Sync,
     ) -> Result<Vec<T>, GameError> {
-        if self.0 == Some(1) {
-            return (0..count).map(make).collect();
-        }
-        let indices = (0..count).into_par_iter().with_min_len(self.min_len(count));
-        // どのスレッドが先に失敗しても、先頭のエラーを返す。
-        let made: Vec<Result<T, GameError>> = indices.map(make).collect();
-        made.into_iter().collect()
+        let mut made: Vec<Option<Result<T, GameError>>> = (0..count).map(|_| None).collect();
+        self.update(&mut made, |index, slot| *slot = Some(make(index)));
+        made.into_iter().flatten().collect()
     }
 
-    fn update(self, games: &mut [Game], change: impl Fn(usize, &mut Game) + Sync + Send) {
-        if self.0 == Some(1) {
-            for (index, game) in games.iter_mut().enumerate() {
-                change(index, game);
+    /// `items` を番号と一緒に `change` へ渡す。どのスレッドも、手が空くたびに次のまとまりを取る。対戦の
+    /// 長さはまちまちなので、先に等分すると、短いものを受け持ったスレッドが遊ぶ。
+    fn update<T: Send>(self, items: &mut [T], change: impl Fn(usize, &mut T) + Sync) {
+        let workers = self.0.unwrap_or_else(rayon::current_num_threads);
+        let workers = workers.min(items.len());
+        if workers <= 1 {
+            for (index, item) in items.iter_mut().enumerate() {
+                change(index, item);
             }
             return;
         }
-        let min_len = self.min_len(games.len());
-        let games = games.par_iter_mut().with_min_len(min_len).enumerate();
-        games.for_each(|(index, game)| change(index, game));
+        // 小さいほど偏らず、大きいほど取り合いが減る。
+        let size = items
+            .len()
+            .div_ceil(workers.saturating_mul(CHUNKS_PER_WORKER));
+        let queue = Mutex::new((0..).step_by(size).zip(items.chunks_mut(size)));
+        let work = |_| {
+            loop {
+                let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some((start, chunk)) = next else { return };
+                for (index, item) in (start..).zip(chunk) {
+                    change(index, item);
+                }
+            }
+        };
+        (0..workers).into_par_iter().with_max_len(1).for_each(work);
     }
 }
 
+/// スレッド 1 つが取るまとまりの数の目安。
+const CHUNKS_PER_WORKER: usize = 16;
+
 fn as_u64(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// 割り切れない数でも、頼んだ数のスレッドがみな働き、それより多くは使わない。
+    #[test]
+    fn every_requested_thread_works_and_no_more() {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build();
+        pool.unwrap().install(|| {
+            for (threads, count) in [(8, 8), (8, 9), (8, 100), (7, 72), (3, 10), (4, 3), (1, 5)] {
+                let expected = threads.min(count);
+                let [active, most] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+                let mut calls = vec![0; count];
+                Threads(Some(threads)).update(&mut calls, |index, calls| {
+                    *calls += index + 1;
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    // 全員がそろうまで待つ。そろわなければ、待ち続けずに失敗させる。
+                    let start = Instant::now();
+                    while most.load(Ordering::SeqCst) < expected
+                        && start.elapsed() < Duration::from_secs(10)
+                    {
+                        std::thread::yield_now();
+                    }
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+                assert_eq!(
+                    most.into_inner(),
+                    expected,
+                    "{threads} スレッド、{count} 個"
+                );
+                assert_eq!(calls, (1..=count).collect::<Vec<_>>());
+            }
+        });
+    }
 }
