@@ -729,10 +729,10 @@ impl GameState {
     }
 
     fn card_views(&self, cards: &[CardIdx]) -> Vec<CardView> {
-        cards
-            .iter()
-            .filter_map(|&card| self.card_view(card))
-            .collect()
+        // 枚数が分かっているので、確保は 1 回で済ませる。
+        let mut views = Vec::with_capacity(cards.len());
+        views.extend(cards.iter().filter_map(|&card| self.card_view(card)));
+        views
     }
 
     /// 領域の添字はアリーナを指す（不変条件）ので、`None` にはならない。

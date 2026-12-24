@@ -253,7 +253,7 @@ def expected(cards, observation):
         if stats:
             weakness = stats["weakness"] or {"type": None}
             resistance = stats["resistance"] or {"type": None, "minus": 0}
-            costs = [len(cost) for cost in stats["attack_costs"]]
+            costs = list(stats["attack_costs"])
             result["stats"] = {
                 "max_hp": stats["max_hp"],
                 "retreat": stats["retreat_cost"],

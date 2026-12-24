@@ -204,6 +204,22 @@ impl PokemonDerived {
         cost
     }
 
+    /// 表記が `cost` のワザに必要な、エネルギーの数。[`PokemonDerived::attack_cost`] の合計と同じ。
+    pub(crate) fn attack_cost_count(&self, cost: &[EnergyType]) -> u8 {
+        let received = self.received.as_deref();
+        if received.is_some_and(|received| received.no_attack_cost) {
+            return 0;
+        }
+        let colorless = cost.iter().filter(|&&t| t == EnergyType::Colorless).count();
+        let typed = cost.len().saturating_sub(colorless);
+        let change = received.map_or(0, |received| received.attack_cost);
+        let colorless = i32::try_from(colorless)
+            .unwrap_or(i32::MAX)
+            .saturating_add(change);
+        let total = usize::try_from(colorless.max(0)).unwrap_or(usize::MAX);
+        u8::try_from(total.saturating_add(typed)).unwrap_or(u8::MAX)
+    }
+
     /// `action` をできるか。`by_rule` はルール（特殊状態など）でできるか。
     /// 「できない」効果が 1 つでもあればできない（p.17）。「できる」効果は、ルールでできないときに働く。
     pub(crate) fn may(&self, action: PokemonAction, by_rule: bool) -> bool {

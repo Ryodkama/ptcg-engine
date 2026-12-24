@@ -483,6 +483,55 @@ fn use_stadium_points_at_the_stadium_of_either_player() {
     }
 }
 
+/// 使った特性と最後のワザは、カードの中の並び順と、使ったポケモンの行を持つ。
+#[test]
+fn used_abilities_and_attacks_keep_their_index() {
+    let cards = testing::cards();
+    let game = edited(&cards, &game_in_progress(), |state| {
+        let active = state["players"][0]["active"].clone();
+        let use_of = |ability: u8, pokemon: &serde_json::Value| {
+            json!({
+                "player": "P0",
+                "pokemon": pokemon,
+                "card": active["card"],
+                "ability": ability,
+            })
+        };
+        let gone = json!(9_999);
+        state["used_abilities"] = json!([use_of(2, &active["id"]), use_of(0, &gone)]);
+        state["history"]["attacks"] = json!([
+            {"turn": 1, "pokemon": active["id"], "attack": 1, "card": active["card"]},
+            null,
+        ]);
+    });
+    for (viewer, row) in [(PlayerId::P0, 0), (PlayerId::P1, 1)] {
+        let mut encoding = Encoding::default();
+        game.encode(viewer, &mut encoding).unwrap();
+        let names = v::HISTORY.entries();
+        let records = column(&encoding, Table::History, "record");
+        let columns = ["index", "pokemon", "side"].map(|name| {
+            let values = column(&encoding, Table::History, name);
+            let rows = records.iter().zip(values);
+            let used = |record: i32| {
+                let name = names[usize::try_from(record).unwrap()].as_str();
+                ["ability_used", "attack_used"].contains(&name)
+            };
+            rows.filter(|&(&record, _)| used(record))
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        });
+        let own_field = game.observe(viewer).unwrap();
+        let field = own_field.player(viewer);
+        // 相手の場のポケモンは、自分の場のポケモンのあとに並ぶ。
+        let row = row * (1 + number(field.bench().len()));
+        let side = side(viewer, PlayerId::P0);
+        assert_eq!(
+            columns,
+            [vec![2, 0, 1], vec![row, NO_ROW, row], vec![side; 3]]
+        );
+    }
+}
+
 /// 自分のバトルポケモンが効果を受けている対戦。
 fn game_with_an_effect() -> Game {
     edited(&testing::cards(), &game_in_progress(), |state| {

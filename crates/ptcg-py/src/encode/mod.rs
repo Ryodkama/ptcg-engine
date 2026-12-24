@@ -699,8 +699,8 @@ fn add_stats(row: &mut PokemonRow, stats: &PokemonStatsView) {
         &mut row.attack2_cost,
         &mut row.attack3_cost,
     ];
-    for (cost, energies) in costs.into_iter().zip(stats.attack_costs()) {
-        *cost = number(energies.len());
+    for (cost, &count) in costs.into_iter().zip(stats.attack_costs()) {
+        *cost = i32::from(count);
     }
 }
 

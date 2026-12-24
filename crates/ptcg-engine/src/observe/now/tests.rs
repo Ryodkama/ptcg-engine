@@ -270,9 +270,7 @@ fn stats_reflect_the_effects_in_play() {
     assert_eq!(weakness.modifier, WeaknessModifier::Times(2));
     assert_eq!(before.resistance(), None);
     assert_eq!(before.retreat_cost(), Some(RetreatCost(1)));
-    let costs: Vec<&[EnergyType]> = before.attack_costs().collect();
-    let printed = [EnergyType::Fire, EnergyType::Colorless];
-    assert_eq!(costs, [&printed[..], &[]]);
+    assert_eq!(before.attack_costs(), [2, 0]);
     assert!(!before.abilities_active() && before.tools_active());
 
     game.apply(Choice::AttachTool {
@@ -297,8 +295,23 @@ fn stats_reflect_the_effects_in_play() {
     assert_eq!(after.types(), [EnergyType::Fire, EnergyType::Water]);
     assert_eq!(after.weakness(), None);
     assert_eq!(after.retreat_cost(), Some(RetreatCost(3)));
-    let costs: Vec<usize> = after.attack_costs().map(<[_]>::len).collect();
-    assert_eq!(costs, [3, 1]);
+    assert_eq!(after.attack_costs(), [3, 1]);
+
+    // 減らす効果は【無】だけを減らし、なくす効果は 0 にする。どちらも、ワザを使うときの計算と同じ。
+    for (effect, expected) in [
+        (ContinuousEffect::AttackCost(-9), [1, 0]),
+        (ContinuousEffect::NoAttackCost, [0, 0]),
+    ] {
+        game.resolve(apply(effect));
+        game.decision();
+        assert_eq!(stats(&game).attack_costs(), expected);
+        let active = game.active(YOU).card();
+        let derived = game.state().derived().pokemon(active).unwrap().clone();
+        let printed = [EnergyType::Fire, EnergyType::Colorless];
+        let cost = derived.attack_cost(&printed, crate::derived::CostBasis::Printed);
+        let count = cost.typed.len() + usize::from(cost.colorless);
+        assert_eq!(count, usize::from(expected[0]));
+    }
 }
 
 #[test]
@@ -375,6 +388,20 @@ fn the_place_of_a_source_that_was_shuffled_away_is_not_told() {
         assert_eq!(effect.source(), Some(EffectSource::Attack(MON)));
         assert_eq!(effect.card(), None);
     }
+    // 持ち主だけが場所を知ったときは、持ち主にだけ出す。
+    let source = game.state().frames().find_map(|frame| {
+        let Frame::Effect(effect) = frame else {
+            return None;
+        };
+        Some(effect.origin().card())
+    });
+    let source = source.unwrap();
+    game.state_mut().reveal(source, YOU).unwrap();
+    let place = |viewer| {
+        let seen = game.state().observe(viewer);
+        seen.resolving()[0].card().map(CardView::idx)
+    };
+    assert_eq!((place(YOU), place(OPPONENT)), (Some(source), None));
 }
 
 /// 効果の途中に別の効果を解決するときは、内側の効果が先に並ぶ。

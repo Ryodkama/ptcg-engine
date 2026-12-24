@@ -5,7 +5,6 @@ use serde::Serialize;
 use smallvec::SmallVec;
 
 use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
-use crate::derived::{CostBasis, PokemonDerived};
 use crate::effect::{EffectFrame, field_pokemon};
 use crate::history::Happening;
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
@@ -158,7 +157,7 @@ pub struct PokemonStatsView {
     weakness: Option<Weakness>,
     resistance: Option<Resistance>,
     retreat_cost: Option<RetreatCost>,
-    attack_costs: SmallVec<[SmallVec<[EnergyType; 4]>; 2]>,
+    attack_costs: SmallVec<[u8; 8]>,
     abilities_active: bool,
     tools_active: bool,
 }
@@ -194,9 +193,11 @@ impl PokemonStatsView {
         self.retreat_cost
     }
 
-    /// ワザごとの、必要なエネルギー。タイプの指定が先で、【無】が後。
-    pub fn attack_costs(&self) -> impl Iterator<Item = &[EnergyType]> {
-        self.attack_costs.iter().map(SmallVec::as_slice)
+    /// ワザごとの、必要なエネルギーの数。効果で増減するのは【無】の数だけで、必要なエネルギーがなくなる
+    /// 効果では 0 になるので、内訳はカードの表記から分かる。
+    #[must_use]
+    pub fn attack_costs(&self) -> &[u8] {
+        &self.attack_costs
     }
 
     /// 特性を持ち、それがなくなっていないか。
@@ -335,12 +336,19 @@ impl GameState {
     }
 
     pub(super) fn this_turn_view(&self, pokemon: PokemonId) -> ThisTurnView {
-        let happened = |happening| self.history().happened(self.turn(), pokemon, happening);
-        ThisTurnView {
-            healed: happened(Happening::Healed),
-            moved_from_bench: happened(Happening::MovedFromBench),
-            tool_attached_from_hand: happened(Happening::ToolAttachedFromHand),
+        let mut view = ThisTurnView {
+            healed: false,
+            moved_from_bench: false,
+            tool_attached_from_hand: false,
+        };
+        for happening in self.history().happenings(self.turn(), pokemon) {
+            match happening {
+                Happening::Healed => view.healed = true,
+                Happening::MovedFromBench => view.moved_from_bench = true,
+                Happening::ToolAttachedFromHand => view.tool_attached_from_hand = true,
+            }
         }
+        view
     }
 
     /// 場のポケモン（いちばん上のカードが `pokemon`）の今の値。準備の間は、裏向きのポケモンの特性が
@@ -361,20 +369,12 @@ impl GameState {
             retreat_cost: derived.retreat_cost(),
             attack_costs: attacks
                 .iter()
-                .map(|attack| cost_view(derived, &attack.cost))
+                .map(|attack| derived.attack_cost_count(&attack.cost))
                 .collect(),
             abilities_active: derived.abilities_active(),
             tools_active: !derived.tools_negated(),
         })
     }
-}
-
-fn cost_view(derived: &PokemonDerived, printed: &[EnergyType]) -> SmallVec<[EnergyType; 4]> {
-    let cost = derived.attack_cost(printed, CostBasis::Printed);
-    let mut energies = cost.typed;
-    let length = energies.len().saturating_add(usize::from(cost.colorless));
-    energies.resize(length, EnergyType::Colorless);
-    energies
 }
 
 #[cfg(test)]
