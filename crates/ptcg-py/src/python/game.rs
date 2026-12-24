@@ -142,7 +142,8 @@ impl Game {
         self.0.decisions()
     }
 
-    /// 今の判断と、選べる行動の説明。答えるプレイヤーに見えるものだけで作る。
+    /// 今の判断と、選べる行動の説明。カードは、答えるプレイヤーに見えるものだけを出す。
+    /// ただし、行動の並びは、見えない手札や山札の並びの手がかりになる（#210 で直す）。
     fn decision<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let decision = self.0.decision().map_err(|error| game_error(py, error))?;
         to_python(py, &decision)
@@ -159,7 +160,8 @@ impl Game {
     }
 
     /// `player` の観測と、`player` が答える判断の選べる行動を、数の配列にする。`observe` と `decision` と
-    /// 同じく、見えない情報は含まない。`player` を省くと、今答えるプレイヤー。
+    /// 同じく、見えないカードは出さないが、行動の並びは、見えない手札や山札の並びの手がかりになる
+    /// （#210 で直す）。`player` を省くと、今答えるプレイヤー。
     #[pyo3(signature = (player = None))]
     fn encode(&self, py: Python<'_>, player: Option<Int<u8>>) -> PyResult<Encoded> {
         let player = match player {

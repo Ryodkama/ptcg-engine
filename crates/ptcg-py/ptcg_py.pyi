@@ -2,9 +2,12 @@
 
 見えない情報の扱い:
     `Game.copy`、`Game.save`、`VecEnv.game`、`FinishedGame.final_game` は、相手の手札、山札の並び、これからのコインの
-    結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。観測から仮の状態を
-    作り直す determinize（#184）ができるまで、公平な探索には使えない。
+    結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。見えない情報を
+    仮のものに入れ替える determinize は engine にはあるが、Python からはまだ使えない（#209）。それまで、
+    公平な探索には使えない。
     方策に渡してよいのは、`observe`、`decision`、`encode`（`Batch.encoded`）の結果だけ。
+    ただし、選べる行動の並びは、相手の手札や山札の実際の並びの順になることがあり、その手がかりになる。
+    engine の側で直す（#210）。
 
 スレッド:
     `Game.step` と `VecEnv` の `step`、`reset` は GIL を離す。1 つの `Game` や `VecEnv` を、
@@ -22,7 +25,9 @@ from typing_extensions import Buffer
 _Rules = Literal["official", "cabt_compatible"]
 
 ENCODING_VERSION: Final[int]
-"""`Encoded` と `CardDb.features` の、列の並びと意味の版。変わると、前の版で学んだ重みは使えない。"""
+"""`Encoded` と `CardDb.features` の、列の並びと意味の版。変わると、前の版で学んだ重みは使えない。
+
+カードを足しても変わらない（`CardDb.card_number` を参照）。"""
 
 OUTCOME_NONE: Final[int]
 """対戦は続いている。"""
@@ -104,6 +109,7 @@ class Column(TypedDict):
     - `"category"`：`vocabulary` の番号。0 は「無し」。
     - `"card"`：カードの番号（`CardDb.features` の行）。0 は「無し」か「見えない」。
     - `"entity"`：同じ観測の `entities` の行。観測ごとに 0 から数える。-1 は「無し」か「見えない」。
+      そのまま添字にすると最後の行を指すので、1 を足して先頭に空の行を置くか、マスクする。
     - `"key"`：等しいかだけに意味がある番号。
     """
     vocabulary: str | None
@@ -141,7 +147,9 @@ class CardDb:
         """配列に出るカードの番号。
 
         カードを ID の昇順に並べた 1 からの番号なので、同じカードのファイルなら変わらない。
-        カードを足したファイルでは変わる。学んだ埋め込みは、`card_ids` と一緒に保存する。
+        カードを足したファイルでは、番号も、`features` の `name`、`evolves_from`、`definition` の値も
+        ずれるが、`ENCODING_VERSION` は変わらない。学んだ埋め込みは `card_ids` と一緒に保存し、
+        ID で引き直す。
         """
 
     def card_ids(self) -> memoryview:
@@ -242,7 +250,11 @@ class Game:
         """答えた判断の数。"""
 
     def decision(self) -> Decision:
-        """今の判断と、選べる行動の説明。答えるプレイヤーの手札などを含むので、相手には見せない。"""
+        """今の判断と、選べる行動の説明。答えるプレイヤーの手札などを含むので、相手には見せない。
+
+        カードは、答えるプレイヤーに見えるものだけを出す。行動の並びは、見えない手札や山札の並びの
+        手がかりになる（#210 で直す）。
+        """
 
     def observe(self, player: int) -> dict[str, Any]:
         """`player` から見える対戦の様子。相手の手札や山札は、枚数と、知っているカードだけを含む。
@@ -258,7 +270,8 @@ class Game:
         """`player` の観測と、`player` が答える判断の行動を、数の配列にする（1 つの観測）。
 
         `player` を省くと、今答えるプレイヤーで、終わった対戦なら GameFinishedError。
-        ほかのプレイヤーか、終わった対戦では、行動は 0 行。
+        ほかのプレイヤーか、終わった対戦では、`decision` は 0 で、行動は 0 行。
+        見えないカードは出さないが、行動の並びについては `decision` と同じ（#210）。
         """
 
     def copy(self) -> Game:
@@ -319,7 +332,11 @@ class FinishedGame:
         """最後の状態。`VecEnv` に `keep_final=True` を渡したときだけ持つ。
 
         打ち切った対戦（`OUTCOME_ABORTED`）では、次の状態の価値を
-        `final_game.observe(player)` か `final_game.encode(player)` から見積もれる。見えない情報を含む（モジュールの説明を参照）。
+        `final_game.observe(player)` か `final_game.encode(player)` から見積もれる。
+        `player` には、価値を求めたい側を渡す。打ち切ると次の判断は残らないので、`encode` の
+        `decision` は 0、行動は 0 行になり、次に答えるはずだったプレイヤーは分からない
+        （`turn_side` は番のプレイヤーで、同じとは限らない）。
+        見えない情報を含む（モジュールの説明を参照）。
         `==` では比べない。
         """
 
@@ -330,6 +347,9 @@ class Encoded:
     列の意味は `encoding_schema` にある。自分と相手は、観測するプレイヤーから見る。
     行の数が観測ごとに違う 3 つの配列は続けて並べ、`i` 番目の観測の行は、
     `entities[entity_offsets[i]:entity_offsets[i + 1]]` のように取り出す。
+
+    pickle できない。別のプロセスに渡すか保存するときは、`numpy.array(encoded.entities)` のように
+    配列ごとに写す。
     """
 
     @property
