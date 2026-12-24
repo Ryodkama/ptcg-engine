@@ -13,6 +13,8 @@ mod cards;
 mod damage;
 mod energy;
 mod field;
+#[cfg(test)]
+mod group_tests;
 mod next_turn;
 mod status;
 #[cfg(test)]
@@ -22,7 +24,12 @@ mod trainers;
 mod usage_tests;
 mod wholes;
 
-use ptcg_engine::{Ability, ContinuousEffect, Duration, Effect, Expr, PlayerSpec, Target};
+use ptcg_engine::{
+    Ability, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, PokemonTag, Target,
+};
+
+use crate::name_part::name_part_id;
+use crate::owner::owner_id;
 
 use crate::registry::{
     AttackText, Entry, ParamError, Params, Registrations, TextKind, TrainerText,
@@ -127,6 +134,18 @@ fn mul(a: Expr, b: Expr) -> Expr {
 
 fn min(a: Expr, b: Expr) -> Expr {
     Expr::Min(Box::new(a), Box::new(b))
+}
+
+/// 「●●のポケモン」のタグ。
+fn owned_by(owner: &'static str) -> Result<PokemonTag, ParamError> {
+    owner_id(owner)
+        .map(PokemonTag::OwnedBy)
+        .ok_or(ParamError::UnknownGroup(owner))
+}
+
+/// 「名前に「●●」とつく」の言葉。
+fn name_part(part: &'static str) -> Result<NamePartId, ParamError> {
+    name_part_id(part).ok_or(ParamError::UnknownGroup(part))
 }
 
 /// 「のぞむなら、」

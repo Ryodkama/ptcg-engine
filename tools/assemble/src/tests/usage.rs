@@ -26,11 +26,11 @@ const CONTEXT: CardContext<'static> = CardContext {
     attacks: &[],
 };
 
-fn try_ability(text: &str) -> Result<UsageAssembly<Ability>, Rejection> {
+pub(super) fn try_ability(text: &str) -> Result<UsageAssembly<Ability>, Rejection> {
     assembler().ability(text, NAME, CONTEXT)
 }
 
-fn ability(text: &str) -> Ability {
+pub(super) fn ability(text: &str) -> Ability {
     let assembly = try_ability(text).unwrap_or_else(|e| panic!("{text}: {e}"));
     assembly.definition
 }
@@ -39,7 +39,7 @@ fn try_trainer(kind: TrainerKind, text: &str) -> Result<UsageAssembly<TrainerTex
     assembler().trainer(text, kind, CONTEXT)
 }
 
-fn trainer(kind: TrainerKind, text: &str) -> TrainerText {
+pub(super) fn trainer(kind: TrainerKind, text: &str) -> TrainerText {
     let assembly = try_trainer(kind, text).unwrap_or_else(|e| panic!("{text}: {e}"));
     assembly.definition
 }
@@ -1208,7 +1208,7 @@ fn searching_the_deck_for_kinds() {
         ),
     ]);
     // カードの名前ではない「」は、名前として読まない
-    let group = "自分の山札から「シロナのポケモン」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    let group = "自分の山札から「マグマ団のポケモン」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
     assert!(is_unsupported(
         &try_trainer(TrainerKind::Item, group).unwrap_err()
     ));

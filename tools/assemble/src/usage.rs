@@ -57,7 +57,7 @@ impl UsageTables {
     pub(crate) fn new() -> Result<Self, (&'static str, TemplateError)> {
         Ok(Self {
             phrases: Matcher::of_tables(&[PHRASES, usage::PHRASES])?,
-            named: Named::new()?,
+            named: Named::new(usage::NAMED)?,
             against_attacker: Matcher::new(usage::AGAINST_ATTACKER)?,
             on_holder: Matcher::new(usage::ON_HOLDER)?,
             conditions: Matcher::of_tables(&[CONDITIONS, usage::CONDITIONS])?,
@@ -72,7 +72,7 @@ impl UsageTables {
     }
 }
 
-/// 「」の名前のカードを選ぶ句の型（[`usage::NAMED`]）。
+/// 「」の名前のカードを指す句の型（[`usage::NAMED`]、[`usage::ATTACK_NAMED`]）。
 #[derive(Debug)]
 pub(crate) struct Named {
     phrases: Matcher<Phrase>,
@@ -81,13 +81,14 @@ pub(crate) struct Named {
 }
 
 impl Named {
-    fn new() -> Result<Self, (&'static str, TemplateError)> {
+    /// 句の型の表 `table` から作る。
+    pub(crate) fn new(table: &'static [Phrase]) -> Result<Self, (&'static str, TemplateError)> {
         let quoted = |label: &str| Some(label.strip_prefix('「')?.strip_suffix('」')?.to_owned());
         let kinds = slot::cards()
             .into_iter()
             .filter_map(|(label, _)| quoted(&label));
         Ok(Self {
-            phrases: Matcher::new(usage::NAMED)?,
+            phrases: Matcher::new(table)?,
             kinds: kinds.collect(),
         })
     }
@@ -1157,6 +1158,7 @@ impl Choices {
             | Effect::Clear(_)
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
+            | Effect::CollectPokemonMatching { .. }
             | Effect::PlaceDamageCounters { .. }
             | Effect::RemoveDamageCounters { .. }
             | Effect::Heal { .. }
@@ -1164,6 +1166,7 @@ impl Choices {
             | Effect::Damage(_)
             | Effect::FailAttack
             | Effect::AttachEnergy { .. }
+            | Effect::AttachEnergyToEach { .. }
             | Effect::Listen { .. }
             | Effect::ApplyContinuous { .. }
             | Effect::ApplyContinuousToPlayer { .. }

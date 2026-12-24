@@ -2,9 +2,10 @@
 //! 数える式のテスト。
 
 use super::*;
-use crate::catalog::{ContinuousEffect, PokemonTag, Provides};
+use crate::catalog::{CardLabel, ContinuousEffect, PokemonTag, Provides};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
+use crate::ids::{NamePartId, OwnerId};
 use crate::testing::{OPPONENT, pokemon};
 
 const TOOL: CardId = CardId(21);
@@ -16,16 +17,17 @@ const EX: CardId = CardId(24);
 
 const OPP: PlayerSpec = PlayerSpec::Opponent;
 
+fn ex() -> TestPokemon {
+    TestPokemon::basic(EnergyType::Water, 200).tags([PokemonTag::Ex, PokemonTag::RuleBox])
+}
+
 /// 自分の盤面 `you` と相手の盤面 `opponent` で、`effect` を解決し始めた対戦。
 fn resolving_against(you: Side, opponent: Side, effect: Effect) -> Game {
     let cards = catalog()
         .add_tool(TOOL, [])
         .add_stadium(STADIUM, [])
         .add_special_energy(RAINBOW, Provides::AllTypes, 1)
-        .add_pokemon(
-            EX,
-            TestPokemon::basic(EnergyType::Water, 200).tags([PokemonTag::Ex, PokemonTag::RuleBox]),
-        )
+        .add_pokemon(EX, ex())
         .build();
     let mut game = Scenario::new(cards)
         .you(you.prizes([OTHER]))
@@ -391,6 +393,228 @@ fn tag_and_stage_filters_look_at_the_top_card() {
             );
         }
     }
+}
+
+/// 「ロケット団のポケモン」「「古代」のポケモン」を、山札、手札、トラッシュ、場のどこでも同じ区分で
+/// 絞り込む。
+#[test]
+fn owner_and_label_filters_work_in_every_zone() {
+    const ROCKET_MON: CardId = CardId(25);
+    const ANCIENT_MON: CardId = CardId(26);
+    const ROCKET: OwnerId = OwnerId(0);
+    let count = |count: Expr| {
+        let mon = || TestPokemon::basic(EnergyType::Water, 200);
+        let ancient = mon().tags([PokemonTag::Ancient]).owned_by(OwnerId(1));
+        let cards = catalog()
+            .add_pokemon(ROCKET_MON, mon().owned_by(ROCKET))
+            .add_pokemon(ANCIENT_MON, ancient)
+            .add_tool(TOOL, [])
+            .label(TOOL, CardLabel::Ancient)
+            .build();
+        let all = [ROCKET_MON, ANCIENT_MON, OTHER, WATER_ENERGY, TOOL];
+        let you = Side::new()
+            .active(ROCKET_MON)
+            .bench(ANCIENT_MON)
+            .bench(OTHER)
+            .deck(all)
+            .hand(all)
+            .discard(all);
+        let mut game = Scenario::new(cards)
+            .you(you.prizes([OTHER]))
+            .opponent(Side::new().active(MON).prizes([OTHER]))
+            .build();
+        game.resolve(Effect::PlaceDamageCounters {
+            target: Target::Active(OPP),
+            count,
+        });
+        assert_resolved(&mut game);
+        game.damage_counters(OPPONENT).0
+    };
+    // 「「古代」のカード」はトレーナーズも含む
+    for (label, expected) in [(CardLabel::Ancient, 2), (CardLabel::Future, 0)] {
+        let cards = Expr::CardsMatching {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::WithLabel(label),
+        };
+        assert_eq!(count(cards), expected, "{label:?}");
+    }
+    for (tag, expected) in [
+        (PokemonTag::OwnedBy(ROCKET), 1),
+        (PokemonTag::OwnedBy(OwnerId(1)), 1),
+        (PokemonTag::OwnedBy(OwnerId(2)), 0),
+        (PokemonTag::Ancient, 1),
+        (PokemonTag::Future, 0),
+    ] {
+        for zone in [CardZone::Deck, CardZone::Hand, CardZone::Discard] {
+            let cards = Expr::CardsMatching {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone,
+                },
+                filter: CardFilter::PokemonWithTag(tag),
+            };
+            assert_eq!(count(cards), expected, "{tag:?} {zone:?}");
+        }
+        let field = Expr::PokemonMatching {
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::WithTag(tag),
+        };
+        assert_eq!(count(field), expected, "{tag:?}");
+    }
+}
+
+/// 「名前に「●●」とつくカード」「名前に「●●」とつくポケモン」。
+#[test]
+fn cards_and_pokemon_can_be_counted_by_a_part_of_the_name() {
+    const PART: NamePartId = NamePartId(3);
+    let cards = catalog()
+        .add_tool(TOOL, [])
+        .name_part(TOOL, PART)
+        .name_part(MON, PART)
+        .name_part(OTHER, NamePartId(4))
+        .build();
+    let named = Expr::CardsMatching {
+        from: CardSource::Zone {
+            player: PlayerSpec::You,
+            zone: CardZone::Discard,
+        },
+        filter: CardFilter::NameContains(PART),
+    };
+    let in_play = Expr::PokemonMatching {
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter: PokemonFilter::NameContains(PART),
+    };
+    for (count, expected) in [(named, 2), (in_play, 1)] {
+        let you = Side::new().active(MON).bench(OTHER);
+        let mut game = Scenario::new(Arc::clone(&cards))
+            .you(you.discard([TOOL, MON, OTHER]).prizes([OTHER]))
+            .opponent(Side::new().active(EVOLVED).prizes([OTHER]))
+            .build();
+        game.resolve(Effect::PlaceDamageCounters {
+            target: Target::Active(OPP),
+            count,
+        });
+        assert_resolved(&mut game);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(expected));
+    }
+}
+
+/// 「相手の「ポケモンex」全員に」。選ばせず、条件に合うポケモンだけを対象にする。
+#[test]
+fn matching_pokemon_are_collected_without_a_choice() {
+    let collect = |store| Effect::CollectPokemonMatching {
+        from: PokemonGroup::Field(OPP),
+        filter: PokemonFilter::WithTag(PokemonTag::Ex),
+        store,
+    };
+    let effect = Effect::seq([
+        collect(V0),
+        Effect::PlaceDamageCounters {
+            target: Target::Chosen(V0),
+            count: Expr::Const(2),
+        },
+    ]);
+    let you = || Side::new().active(MON);
+    let opponent = || Side::new().active(EX).bench(MON).bench(EX);
+    let mut game = resolving_against(you(), opponent(), effect.clone());
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+    let bench = |i| game.bench(OPPONENT, i).damage_counters();
+    assert_eq!([bench(0), bench(1)], [DamageCounters(0), DamageCounters(2)]);
+
+    // 条件に合うポケモンがいなければ何も変わらないので、トレーナーズと特性は使えない（上級ガイド p.7）
+    let changes = |opponent: Side| {
+        let game = Scenario::new(catalog().add_pokemon(EX, ex()).build())
+            .you(you().prizes([OTHER]))
+            .opponent(opponent.prizes([OTHER]))
+            .build();
+        crate::effect::change::may_change(game.state(), &effect, YOU, None, None, None)
+    };
+    assert!(changes(opponent()));
+    assert!(!changes(Side::new().active(MON)));
+}
+
+/// 選んだ順に、1 匹に 1 枚ずつつける。余ったエネルギーはつけない。
+#[test]
+fn energy_is_attached_one_to_each_in_order() {
+    let attach = |energies: u16| {
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::BasicEnergy,
+                selection: Selection::Exactly(Expr::Const(energies)),
+                store: V0,
+            },
+            Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(PlayerSpec::You),
+                filter: PokemonFilter::Any,
+                store: V1,
+            },
+            Effect::AttachEnergyToEach { cards: V0, to: V1 },
+        ])
+    };
+    for energies in [2, 3] {
+        let you = Side::new().active(MON).bench(MON).bench(OTHER).discard([
+            FIRE_ENERGY,
+            WATER_ENERGY,
+            FIRE_ENERGY,
+        ]);
+        let mut game = resolving(you, attach(energies));
+        for id in [WATER_ENERGY, FIRE_ENERGY] {
+            let card = card_in(&game, YOU, Zone::Discard, id);
+            game.choose(card);
+        }
+        if energies == 3 {
+            // 同じカードは 1 つの選択肢にまとまるので、残った 1 枚が選択肢になる
+            let last = *game.state().zones(YOU).discard().last().unwrap();
+            game.choose(last);
+        }
+        assert_resolved(&mut game);
+        let attached = |i| -> Vec<CardId> {
+            let energies = game.bench(YOU, i).energies();
+            energies.iter().map(|&card| game.id_of(card)).collect()
+        };
+        assert_eq!(attached(0), [WATER_ENERGY]);
+        assert_eq!(attached(1), [FIRE_ENERGY]);
+        assert!(game.active(YOU).energies().is_empty());
+    }
+}
+
+/// 「「ポケモンex」を2匹まで」の 2 匹目。1 匹目と、条件に合わないポケモンは選べない。
+#[test]
+fn another_pokemon_can_be_chosen_by_tag() {
+    let choose = |filter, store| Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store,
+    };
+    let effect = Effect::seq([
+        choose(PokemonFilter::WithTag(PokemonTag::Ex), V0),
+        choose(PokemonFilter::OtherWithTag(V0, PokemonTag::Ex), V1),
+        Effect::PlaceDamageCounters {
+            target: Target::Chosen(V1),
+            count: Expr::Const(1),
+        },
+    ]);
+    let you = Side::new().active(EX).bench(MON).bench(EX);
+    let mut game = resolving_against(you, Side::new().active(MON), effect);
+    let first = game.active(YOU).card();
+    game.choose(first);
+    let (benched, second) = (game.bench(YOU, 0).card(), game.bench(YOU, 1).card());
+    assert!(!game.offers(Choice::Card(first)) && !game.offers(Choice::Card(benched)));
+    game.choose(second);
+    assert_resolved(&mut game);
+    assert_eq!(game.bench(YOU, 1).damage_counters(), DamageCounters(1));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(0));
 }
 
 /// 上級ガイド p.7：状況が何も変わらないトレーナーズと特性は使えない。

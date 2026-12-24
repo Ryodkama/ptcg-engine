@@ -137,7 +137,9 @@ impl<'a> Walker<'a> {
         // 変数で決まる条件は、選ぶ前には判定できない。
         !matches!(
             filter,
-            PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_)
+            PokemonFilter::Other(_)
+                | PokemonFilter::OtherWithTag(..)
+                | PokemonFilter::SkipsStage1Into(_)
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
     }
 
@@ -260,6 +262,17 @@ impl<'a> Walker<'a> {
                 self.owners.remove(store);
                 false
             }
+            Effect::CollectPokemonMatching {
+                from,
+                filter,
+                store,
+            } => self.walk(&Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: *from,
+                filter: *filter,
+                selection: Selection::All,
+                store: *store,
+            }),
             // 順番を決めるだけで、選ぶ元はどのルールでも同じ全員。
             Effect::OrderForCoins {
                 chooser,
@@ -403,6 +416,9 @@ impl<'a> Walker<'a> {
             }
             Effect::AttachEnergy { cards, to } => {
                 self.filled.contains(cards) && self.any_target(*to, |_| true)
+            }
+            Effect::AttachEnergyToEach { cards, to } => {
+                self.filled.contains(cards) && self.any_target(Target::Chosen(*to), |_| true)
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
@@ -750,8 +766,11 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
             CardSource::Zone { .. } | CardSource::Stadium => false,
         },
         Expr::PokemonMatching { filter, .. } => match filter {
-            PokemonFilter::Other(_) | PokemonFilter::SkipsStage1Into(_) => true,
+            PokemonFilter::Other(_)
+            | PokemonFilter::OtherWithTag(..)
+            | PokemonFilter::SkipsStage1Into(_) => true,
             PokemonFilter::Any
+            | PokemonFilter::NameContains(_)
             | PokemonFilter::Damaged
             | PokemonFilter::SameName(_)
             | PokemonFilter::DamagedWithTag(_)

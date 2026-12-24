@@ -155,6 +155,7 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
         regulations: vec![Regulation::Standard],
         trainer_kind: kind,
         ace_spec: false,
+        label: None,
         text: text.to_owned(),
     })
 }

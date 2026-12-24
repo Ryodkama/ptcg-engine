@@ -14,9 +14,9 @@ use crate::input::{
     TextAttack, Texts, TypeValue, record,
 };
 use ptcg_cards::{
-    BasicEnergy, CardData, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
+    BasicEnergy, CardData, CardLabel, Damage, DamageMark, EnergyType, Hp, Pokemon, PokemonAbility,
     PokemonAttack, PokemonTag, PokemonTags, PrizeCount, Regulation, Resistance, RetreatCost, Stage,
-    Trainer, TrainerKind, Weakness, WeaknessModifier,
+    Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
 };
 
 /// 読める `evolutions.json` の版。
@@ -46,6 +46,13 @@ const TRAINER_KIND_CODES: [(&str, TrainerKind); 4] = [
 
 /// 索引の `tk` の、ACE SPEC のトレーナーズのコード。
 const ACE_SPEC_CODE: &str = "ace";
+
+/// 索引の `grp` の、「古代」「未来」のカードのコード。公式の詳細ページには区分が書かれておらず、
+/// カード検索の絞り込みだけで分かる。
+const LABEL_CODES: [(&str, CardLabel); 2] = [
+    ("ancient", CardLabel::Ancient),
+    ("future", CardLabel::Future),
+];
 
 /// ACE SPEC のカードに印刷された特別なルールの文。
 const ACE_SPEC_RULE: &str = "ACE SPECのカードは、デッキに1枚しか入れられない。";
@@ -98,6 +105,8 @@ impl fmt::Display for SkipReason {
 pub(crate) enum InputError {
     UnsupportedEvolutionsVersion(u32),
     DuplicateCardId(CardId),
+    /// 索引の `grp` に、「古代」か「未来」のカードが 1 枚も無い
+    MissingLabelCode(&'static str),
 }
 
 impl fmt::Display for InputError {
@@ -110,6 +119,10 @@ impl fmt::Display for InputError {
                 )
             }
             InputError::DuplicateCardId(id) => write!(f, "索引でカード ID {} が重複している", id.0),
+            InputError::MissingLabelCode(code) => write!(
+                f,
+                "索引の grp に {code} のカードが無い（ptcg-ai-toolkit の build_card_tags.py で取り直す）"
+            ),
         }
     }
 }
@@ -202,6 +215,14 @@ pub(crate) enum CardErrorKind {
     MultipleTrainerTexts,
     /// テラスタル以外の、分からない注記
     UnknownNote(String),
+    /// 名前はポケモンV なのに、特別なルールに、知っているポケモンV の文が無い
+    MissingVRule,
+    /// 「古代」と「未来」の両方に入っている
+    ConflictingLabels,
+    /// 同じエキスパンションの同じカードなのに、「古代」「未来」が違う
+    LabelMismatch(CardId),
+    /// 効果文の「●●のポケモン」の持ち主が、知らない持ち主
+    UnknownOwner(String),
 }
 
 impl fmt::Display for CardErrorKind {
@@ -268,6 +289,17 @@ impl fmt::Display for CardErrorKind {
                 f.write_str("トレーナーズの効果文が 2 つ以上ある")
             }
             CardErrorKind::UnknownNote(note) => write!(f, "分からない注記 {note:?}"),
+            CardErrorKind::MissingVRule => f.write_str("ポケモンV の特別なルールが無い"),
+            CardErrorKind::ConflictingLabels => f.write_str("「古代」と「未来」の両方に入っている"),
+            CardErrorKind::LabelMismatch(other) => {
+                write!(f, "同じカードの ID {} と「古代」「未来」が違う", other.0)
+            }
+            CardErrorKind::UnknownOwner(owner) => {
+                write!(
+                    f,
+                    "効果文の「{owner}のポケモン」が、知らない持ち主（ptcg-cards の OWNERS に足す）"
+                )
+            }
         }
     }
 }
@@ -282,7 +314,8 @@ enum Outcome {
 ///
 /// # Errors
 ///
-/// `evolutions.json` の版が読めないものか、索引のカード ID が重複しているとき。
+/// `evolutions.json` の版が読めないものか、索引のカード ID が重複しているか、索引に「古代」「未来」の
+/// 一覧が無いとき。
 pub(crate) fn generate(
     index: &Index,
     texts: &Texts,
@@ -308,6 +341,7 @@ pub(crate) fn generate(
         evolutions: &evolutions.cards,
         regulations: regulations_by_card(regulations),
         trainer_tags: trainer_tags_by_card(&index.tk),
+        labels: labels_by_card(&index.grp)?,
     };
     let mut report = Report::default();
     for card in &index.cards {
@@ -321,11 +355,73 @@ pub(crate) fn generate(
             }),
         }
     }
+    label_hidden_printings(&mut report, &index.alt);
     drop_unresolved_evolutions(&mut report);
     report.inherited_regulations = inherit_regulations(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
+}
+
+/// 検索に出てこない別の刷り（索引の `alt`）に、同じエキスパンションでデータが同じカードの「古代」
+/// 「未来」を写す。検索に出てくるのに区分が違うカードは、エラーにして除く。
+///
+/// `alt` の代表は、名前だけが同じ別のカードのことがある（MC のコライドンex）ので使わない。
+fn label_hidden_printings(report: &mut Report, alt: &Records) {
+    let plain: Vec<CardData> = report
+        .cards
+        .iter()
+        .map(|card| {
+            let mut card = without_printing_fields(card);
+            set_label(&mut card, None);
+            card
+        })
+        .collect();
+    let mut labelled: BTreeMap<&str, Vec<(CardLabel, CardId, &CardData)>> = BTreeMap::new();
+    for (card, plain) in report.cards.iter().zip(&plain) {
+        if let Some(label) = label_of(card) {
+            let printed = labelled.entry(plain.expansion()).or_default();
+            printed.push((label, card.id(), plain));
+        }
+    }
+    let mut kept = Vec::with_capacity(report.cards.len());
+    for (mut card, plain) in std::mem::take(&mut report.cards).into_iter().zip(&plain) {
+        let own = label_of(&card);
+        let other = labelled
+            .get(plain.expansion())
+            .into_iter()
+            .flatten()
+            .find(|(label, _, same)| *same == plain && Some(*label) != own);
+        if let Some(&(label, other, _)) = other {
+            if own.is_some() || !alt.contains_key(&card.id().0.to_string()) {
+                report.errors.push(CardError {
+                    id: card.id(),
+                    name: card.name().to_owned(),
+                    kind: CardErrorKind::LabelMismatch(other),
+                });
+                continue;
+            }
+            set_label(&mut card, Some(label));
+        }
+        kept.push(card);
+    }
+    report.cards = kept;
+}
+
+fn label_of(card: &CardData) -> Option<CardLabel> {
+    match card {
+        CardData::Pokemon(p) => p.tags.label(),
+        CardData::Trainer(t) => t.label,
+        CardData::BasicEnergy(_) => None,
+    }
+}
+
+fn set_label(card: &mut CardData, label: Option<CardLabel>) {
+    match card {
+        CardData::Pokemon(p) => p.tags = p.tags.labelled(label),
+        CardData::Trainer(t) => t.label = label,
+        CardData::BasicEnergy(_) => {}
+    }
 }
 
 /// 進化元の名前のポケモンが出力に無いポケモンを、エラーにして除く。
@@ -434,6 +530,8 @@ struct Sources<'a> {
     /// カード ID ごとの、使えるレギュレーション。昇順。
     regulations: BTreeMap<u32, Vec<Regulation>>,
     trainer_tags: BTreeMap<u32, TrainerTags>,
+    /// カード ID ごとの「古代」「未来」。
+    labels: BTreeMap<u32, Vec<CardLabel>>,
 }
 
 /// 索引の `tk` から分かる、トレーナーズ 1 枚の種類。
@@ -465,6 +563,26 @@ fn trainer_tags_by_card(tk: &BTreeMap<String, Vec<u32>>) -> BTreeMap<u32, Traine
         }
     }
     by_card
+}
+
+/// カード ID ごとの「古代」「未来」。一覧が無いか空なら、検索の失敗と見分けられないのでエラーにする。
+fn labels_by_card(
+    grp: &BTreeMap<String, Vec<u32>>,
+) -> Result<BTreeMap<u32, Vec<CardLabel>>, InputError> {
+    let mut by_card: BTreeMap<u32, Vec<CardLabel>> = BTreeMap::new();
+    for (code, label) in LABEL_CODES {
+        let ids = grp
+            .get(code)
+            .filter(|ids| !ids.is_empty())
+            .ok_or(InputError::MissingLabelCode(code))?;
+        for id in ids {
+            let labels = by_card.entry(*id).or_default();
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    Ok(by_card)
 }
 
 /// カード ID ごとの、使えるレギュレーション。
@@ -538,7 +656,10 @@ impl Sources<'_> {
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
         let name = clean_name(raw_name)?;
         let prizes = prize_count(&name, &text.rules)?;
-        let tags = pokemon_tags(&name, &text.rules, &text.notes)?;
+        check_owners(
+            (text.attacks.iter().map(|a| &a.text)).chain(text.abilities.iter().map(|a| &a.text)),
+        )?;
+        let tags = pokemon_tags(&name, &text.rules, &text.notes)?.labelled(self.label(id)?);
         let pokemon = Pokemon {
             id,
             name,
@@ -557,6 +678,14 @@ impl Sources<'_> {
             tags,
         };
         Ok(Outcome::Card(CardData::Pokemon(pokemon)))
+    }
+
+    fn label(&self, id: CardId) -> Result<Option<CardLabel>, CardErrorKind> {
+        match self.labels.get(&id.0).map_or(&[][..], Vec::as_slice) {
+            [] => Ok(None),
+            [label] => Ok(Some(*label)),
+            _ => Err(CardErrorKind::ConflictingLabels),
+        }
     }
 
     /// トレーナーズ。種類は索引の `tk` から、効果文は効果文のデータから、種類ごとのルールの文を
@@ -591,6 +720,7 @@ impl Sources<'_> {
             kinds => return Err(CardErrorKind::ConflictingTrainerKinds(kinds.to_vec())),
         };
         let (text, ace_rule) = trainer_text(trainer_kind, &text)?;
+        check_owners([&text])?;
         if ace_rule != tags.ace_spec {
             return Err(CardErrorKind::AceSpecMismatch);
         }
@@ -601,6 +731,7 @@ impl Sources<'_> {
             regulations: printing.regulations,
             trainer_kind,
             ace_spec: tags.ace_spec,
+            label: self.label(id)?,
             text,
         })))
     }
@@ -640,6 +771,24 @@ impl Sources<'_> {
         }
         Ok(Some(name))
     }
+}
+
+/// 効果文の「●●のポケモン」の持ち主を、どれも知っていることを確かめる。知らない持ち主のポケモンは
+/// 読み込みのときに持ち主が付かず、効果が黙って働かなくなるため。
+fn check_owners<'a>(texts: impl IntoIterator<Item = &'a String>) -> Result<(), CardErrorKind> {
+    for text in texts {
+        for quoted in text.split('「').skip(1) {
+            let owner = quoted
+                .split_once('」')
+                .and_then(|(quoted, _)| quoted.strip_suffix("のポケモン"));
+            if let Some(owner) = owner
+                && owner_id(owner).is_none()
+            {
+                return Err(CardErrorKind::UnknownOwner(owner.to_owned()));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_sv_or_mega(set: &str) -> bool {
@@ -961,11 +1110,26 @@ fn prize_count(name: &str, rules: &[String]) -> Result<PrizeCount, CardErrorKind
 /// テラスタルのポケモンの注記。公式データでは、ほぼ注記にあり、特別なルールにある印刷もある。
 const TERASTAL_NOTE: &str = "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。";
 
+/// 「ポケモンV」にあたる、特別なルールの中の種類。【V】は S3a の表記。
+const V_KINDS: [&str; 5] = [
+    "ポケモンV",
+    "ポケモン【V】",
+    "ポケモンVMAX",
+    "ポケモンVSTAR",
+    "ポケモンV-UNION",
+];
+
+/// 「ポケモンV」にあたるカードの名前の終わり。
+const V_NAME_ENDS: [&str; 4] = ["V", "VMAX", "VSTAR", "V-UNION"];
+
 /// タグ。特別なルールと注記から決める。
 ///
 /// - ポケモンex、メガシンカex：特別なルールの「ポケモンexが」「メガシンカexが」きぜつしたときの文。
 ///   名前ではなく文で決めるのは、メガヤンマex のように「メガ」で始まってもメガシンカex でない
 ///   カードがあるため。メガシンカex はポケモンex でもある（上級ガイドに記述なし。C++ 版と同じ）。
+/// - ポケモンV：特別なルールの「ポケモンVが」「ポケモンVMAXが」「ポケモンVSTARが」
+///   「ポケモンV-UNIONが」きぜつしたときの文。「ポケモンV」を数える特性は VMAX も数え（公式 Q&A、
+///   ガラル サンダーV「とうそうほんのう」）、公式のカード検索の「ポケモンV」には 4 つとも入る。
 /// - ルールを持つポケモン：カードに「●●（の）ルール」と書かれたもの（上級ガイド p.49〜50）。
 ///   公式データでは特別なルールの節にあたる。テラスタルの注記はルールではない。
 /// - テラスタル：[`TERASTAL_NOTE`] を持つ。
@@ -990,14 +1154,24 @@ fn pokemon_tags(
             .iter()
             .any(|r| r.starts_with("ポケモンexがきぜつしたとき"))
         || (rules.is_empty() && name.ends_with("ex"));
+    let v = rules.iter().any(|r| {
+        V_KINDS.iter().any(|kind| {
+            r.strip_prefix(kind)
+                .is_some_and(|r| r.starts_with("がきぜつしたとき"))
+        })
+    });
+    if !v && V_NAME_ENDS.iter().any(|end| name.ends_with(end)) {
+        return Err(CardErrorKind::MissingVRule);
+    }
     let rule_box = ex || !rules.is_empty();
     let tags = [
         (ex, PokemonTag::Ex),
         (mega, PokemonTag::MegaEx),
         (terastal, PokemonTag::Terastal),
         (rule_box, PokemonTag::RuleBox),
+        (v, PokemonTag::V),
     ];
-    // ex ならルールを持ち、メガシンカex なら ex なので、組は必ず正しい
+    // ex と V はルールを持ち、メガシンカex なら ex なので、組は必ず正しい
     PokemonTags::new(tags.into_iter().filter(|(has, _)| *has).map(|(_, tag)| tag))
         .map_err(|e| CardErrorKind::InvalidText(e.to_string()))
 }
@@ -1056,6 +1230,9 @@ mod tests {
                         "1": ["fire", "たね", 70, 4, "", [], [["ひのこ", "30"]]],
                         "2": ["fire", "1進化", 100, 5, "", ["もえる"], [["かえん", "50＋"]]],
                     },
+                    // どの試験用のカードでもない ID
+                    "grp": {"ancient": [901], "future": [902]},
+                    "alt": {},
                 }),
                 texts: json!({"cards": {
                     "1": {
@@ -1208,7 +1385,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 6, "cards": [
+            json!({"v": 7, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -1880,7 +2057,7 @@ mod tests {
 
     #[test]
     fn tags_come_from_the_special_rules_and_notes() {
-        use PokemonTag::{Ex, MegaEx, RuleBox, Terastal};
+        use PokemonTag::{Ex, MegaEx, RuleBox, Terastal, V};
         let ex = "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。";
         let mega = "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。";
         assert_eq!(tags("ヒトカゲ", &[], &[]), Ok(vec![]));
@@ -1911,14 +2088,60 @@ mod tests {
             ),
             Ok(vec![RuleBox])
         );
-        assert_eq!(
-            tags(
+        // ポケモンV。GX や EX はルールを持つが、ポケモンV ではない
+        for (name, rule, expected) in [
+            (
                 "ピカチュウV",
-                &["ポケモンVがきぜつしたとき、相手はサイドを2枚とる。"],
-                &[]
+                "ポケモンVがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox, V],
             ),
-            Ok(vec![RuleBox])
-        );
+            (
+                "ミュウVMAX",
+                "ポケモンVMAXがきぜつしたとき、相手はサイドを3枚とる。",
+                vec![RuleBox, V],
+            ),
+            (
+                "アルセウスVSTAR",
+                "ポケモンVSTARがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox, V],
+            ),
+            (
+                "ピカチュウV-UNION",
+                "ポケモンV-UNIONがきぜつしたとき、相手はサイドを3枚とる。",
+                vec![RuleBox, V],
+            ),
+            (
+                "ピカチュウGX",
+                "ポケモンGXがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox],
+            ),
+            (
+                "ピカチュウEX",
+                "ポケモンEXがきぜつしたとき、相手はサイドを2枚とる。",
+                vec![RuleBox],
+            ),
+        ] {
+            assert_eq!(tags(name, &[rule], &[]), Ok(expected), "{name}");
+        }
+        let old = "ポケモン【V】がきぜつしたとき、相手はサイドを2枚とる。";
+        assert_eq!(tags("ピカチュウV", &[old], &[]), Ok(vec![RuleBox, V]));
+        for name in [
+            "ピカチュウV",
+            "ピカチュウVMAX",
+            "ピカチュウVSTAR",
+            "ピカチュウV-UNION",
+        ] {
+            for rules in [
+                &[][..],
+                &["ポケモン〈V〉がきぜつしたとき、相手はサイドを2枚とる。"],
+            ] {
+                assert_eq!(
+                    tags(name, rules, &[]),
+                    Err(CardErrorKind::MissingVRule),
+                    "{name}"
+                );
+            }
+        }
         // 特別なルールが欠けた ex は、名前でポケモンex にする
         assert_eq!(tags("Nのゾロアークex", &[], &[]), Ok(vec![Ex, RuleBox]));
         assert_eq!(
@@ -1950,6 +2173,147 @@ mod tests {
 
         f.texts["cards"]["2"]["notes"] = json!(["ふしぎな注記"]);
         assert!(matches!(f.error_of_card2(), CardErrorKind::UnknownNote(_)));
+    }
+
+    #[test]
+    fn ancient_and_future_come_from_the_official_search() {
+        let mut f = Fixture::new();
+        f.index["grp"] = json!({"ancient": [1], "future": [2]});
+        let report = f.report();
+        let tags = |id| pokemon(&report, id).tags.iter().collect::<Vec<_>>();
+        assert_eq!(tags(1), [PokemonTag::Ancient]);
+        assert_eq!(tags(2), [PokemonTag::Future]);
+
+        f.index["grp"] = json!({"ancient": [2], "future": [2]});
+        assert_eq!(f.error_of_card2(), CardErrorKind::ConflictingLabels);
+
+        // 検索の失敗で一覧が欠けるか空になっても、黙って区分を落とさない
+        for (grp, missing) in [
+            (json!({"ancient": [1]}), "future"),
+            (json!({"ancient": [1], "future": []}), "future"),
+            (json!({"ancient": [], "future": [2]}), "ancient"),
+        ] {
+            f.index["grp"] = grp;
+            assert_eq!(
+                f.try_report().unwrap_err(),
+                InputError::MissingLabelCode(missing)
+            );
+        }
+    }
+
+    /// 検索に出てこない刷りは、同じエキスパンションの同じカードから写す。
+    #[test]
+    fn hidden_printing_inherits_the_label_of_the_same_card() {
+        let mut f = Fixture::new();
+        f.index["grp"]["ancient"] = json!([1]);
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        add_copy_of_card1(&mut f, 6, "SV1S");
+        f.index["det"]["6"][2] = json!(80);
+        // 代表が、名前だけが同じ別のカードでも、データが同じカードから写す
+        f.index["alt"] = json!({"5": 6, "6": 1});
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(pokemon(&report, 5).tags.contains(PokemonTag::Ancient));
+        assert!(pokemon(&report, 6).tags.is_empty());
+        assert_eq!(pokemon(&report, 5).regulations.len(), 2);
+
+        f.index["alt"] = json!({});
+        let report = f.report();
+        assert_eq!(
+            report
+                .errors
+                .iter()
+                .map(|e| (e.id, &e.kind))
+                .collect::<Vec<_>>(),
+            [(CardId(5), &CardErrorKind::LabelMismatch(CardId(1)))]
+        );
+    }
+
+    #[test]
+    fn labels_are_not_inherited_across_expansions() {
+        let mut f = Fixture::new();
+        f.index["grp"]["ancient"] = json!([1]);
+        add_copy_of_card1(&mut f, 5, "SV2a");
+        f.index["alt"] = json!({"5": 1});
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(pokemon(&report, 5).tags.label(), None);
+    }
+
+    /// 同じカードが「古代」と「未来」に分かれていれば、別の刷りでも、どちらも採らない。
+    #[test]
+    fn twins_with_opposite_labels_are_errors() {
+        let mut f = Fixture::new();
+        f.index["grp"] = json!({"ancient": [1], "future": [5]});
+        add_copy_of_card1(&mut f, 5, "SV1S");
+        f.index["alt"] = json!({"5": 1});
+        let errors = f.report().errors;
+        let mismatch = |id, other| (CardId(id), CardErrorKind::LabelMismatch(CardId(other)));
+        let labels: Vec<_> = (errors.into_iter().map(|e| (e.id, e.kind)))
+            .filter(|(_, kind)| matches!(kind, CardErrorKind::LabelMismatch(_)))
+            .collect();
+        assert_eq!(labels, [mismatch(1, 5), mismatch(5, 1)]);
+    }
+
+    /// 「古代」のサポートなど。別の刷りにも写す。
+    #[test]
+    fn trainers_have_labels() {
+        let mut f = Fixture::new();
+        let text = json!({"texts": ["山札を引く。", SUPPORTER_RULE]});
+        f.add_trainer(40, "博士", &["sp"], text.clone());
+        f.add_trainer(41, "博士", &["sp"], text);
+        f.add_trainer(
+            42,
+            "ボール",
+            &["tr"],
+            json!({"texts": ["山札を引く。", ITEM_RULE]}),
+        );
+        f.index["grp"]["ancient"] = json!([40]);
+        f.index["alt"] = json!({"41": 40});
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(trainer(&report, 40).label, Some(CardLabel::Ancient));
+        assert_eq!(trainer(&report, 41).label, Some(CardLabel::Ancient));
+        assert_eq!(trainer(&report, 42).label, None);
+
+        f.index["grp"] = json!({"ancient": [42], "future": [42]});
+        assert_eq!(only_error(&f, 42), CardErrorKind::ConflictingLabels);
+    }
+
+    /// 「●●のポケモン」の持ち主は、読み込みのときに名前から決まるので、知らない持ち主を黙って通さない。
+    #[test]
+    fn unknown_owner_in_effect_text_is_error() {
+        let mut f = Fixture::new();
+        let text = &mut f.texts["cards"]["2"]["abilities"][0]["text"];
+        *text = json!(
+            "自分の山札から「ロケット団のポケモン」を1枚選ぶ。「ポケモンのどうぐ」をつける。"
+        );
+        assert!(f.report().errors.is_empty());
+        f.texts["cards"]["2"]["abilities"][0]["text"] =
+            json!("「ロケット団のポケモン」と「マグマ団のポケモン」を選ぶ。");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownOwner("マグマ団".to_owned())
+        );
+
+        let unknown = "自分の「マグマ団のポケモン」を選ぶ。";
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]["text"] = json!(unknown);
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnknownOwner("マグマ団".to_owned())
+        );
+        let mut f = Fixture::new();
+        f.add_trainer(
+            40,
+            "博士",
+            &["sp"],
+            json!({"texts": [unknown, SUPPORTER_RULE]}),
+        );
+        assert_eq!(
+            only_error(&f, 40),
+            CardErrorKind::UnknownOwner("マグマ団".to_owned())
+        );
     }
 
     #[test]
@@ -2048,6 +2412,7 @@ mod tests {
                 regulations: vec![Regulation::Standard],
                 trainer_kind: TrainerKind::Item,
                 ace_spec: false,
+                label: None,
                 text: "山札を引く。".to_owned(),
             }
         );
@@ -2316,7 +2681,7 @@ mod tests {
         assert_eq!(
             value["cards"][2],
             json!({"kind": "trainer", "id": 40, "name": "ボール", "expansion": "SV1S",
-                   "regulations": [], "trainer": "item", "ace_spec": true, "text": "山札を引く。"})
+                   "regulations": [], "trainer": "item", "ace_spec": true, "label": null, "text": "山札を引く。"})
         );
         let db = ptcg_cards::CardDb::from_json(&json).unwrap();
         assert_eq!(db.cards(), file.cards.as_slice());

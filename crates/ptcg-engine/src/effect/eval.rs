@@ -195,11 +195,14 @@ impl<'a> Scope<'a> {
             .filter(|pokemon| match filter {
                 PokemonFilter::Any => true,
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
-                PokemonFilter::Other(var) => {
-                    let cards = self.vars.cards(var);
-                    !self.vars.pokemon(var).contains(&pokemon.id())
-                        && !pokemon.cards().any(|card| cards.contains(&card))
+                PokemonFilter::Other(var) => self.is_other(var, pokemon),
+                PokemonFilter::OtherWithTag(var, tag) => {
+                    self.is_other(var, pokemon) && has_tag(self.state, pokemon.card(), tag)
                 }
+                PokemonFilter::NameContains(part) => self
+                    .state
+                    .card(pokemon.card())
+                    .is_some_and(|card| self.state.catalog().name_contains(card.id(), part)),
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
                 PokemonFilter::OfType(wanted) => derived
                     .as_ref()
@@ -221,6 +224,13 @@ impl<'a> Scope<'a> {
                     .is_some_and(|&card| may_skip_stage1(self.state, card, pokemon)),
             })
             .collect()
+    }
+
+    /// `pokemon` が、変数 `var` のポケモンでも、`var` のカードが付いているポケモンでもないか。
+    fn is_other(&self, var: Var, pokemon: &FieldPokemon) -> bool {
+        let cards = self.vars.cards(var);
+        !self.vars.pokemon(var).contains(&pokemon.id())
+            && !pokemon.cards().any(|card| cards.contains(&card))
     }
 
     /// 選ぶ元のカードのうち、`filter` を満たすもの。同じカードもまとめない。
@@ -523,6 +533,8 @@ fn matches_after(
         CardFilter::PokemonWithTag(tag) => catalog
             .pokemon(id)
             .is_some_and(|stats| stats.tags.contains(*tag)),
+        CardFilter::WithLabel(label) => catalog.label(id) == Some(*label),
+        CardFilter::NameContains(part) => catalog.name_contains(id, *part),
         CardFilter::SameName(named) => catalog
             .name_id(id)
             .is_some_and(|name| catalog.name_id(*named) == Some(name)),

@@ -1,5 +1,6 @@
 //! 特性とトレーナーズだけが使う句の型。意味が同じ文は、ワザの句の型（[`super::PHRASES`]）を使う。
 
+use ptcg_cards::parts::bonus_damage;
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition, DeckEnd,
     Destination, Duration, Effect, Expr, Flips, Hp, PlayerSpec, PokemonFilter, PokemonGroup,
@@ -12,7 +13,7 @@ use super::{
     hand_of, look_at_hand, move_chosen, mul, not, on_who, only_one, own_deck, shuffle_if_any,
     up_to,
 };
-use crate::slot::SlotValue;
+use crate::slot::{SlotValue, name_part};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -466,11 +467,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Shuffle,
     },
     Phrase {
-        key: "自分の山札から{cards}を好きなだけ選び、ベンチに出す。",
-        build: |p, v| super::search(p, Selection::AnyNumber, Destination::Bench, false, v),
-        follow: Follow::Shuffle,
-    },
-    Phrase {
         key: "自分の山札から{cards}を{n}枚まで選び、トラッシュする。",
         build: |p, v| super::search(p, up_to(p.n(0)?), Destination::Discard, false, v),
         follow: Follow::Shuffle,
@@ -513,6 +509,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| recycle(any_of(p, 0)?, p.n(0)?, v),
         follow: Follow::Nothing,
     },
+    // 山札から選ぶ枚数が足りなければ、つけるポケモンを選ぶ。
+    Phrase {
+        key: "名前に「タイレーツ」とつく自分のベンチポケモン全員に、山札から{cards}を1枚ずつつける。",
+        build: |p, v| {
+            let falinks = PokemonFilter::NameContains(name_part("タイレーツ")?);
+            let (group, energy) = (PokemonGroup::Bench(YOU), energy_filter(p, 0)?);
+            let attach = attach_one_to_each(own_deck(), energy, group, falinks, v)?;
+            effect(Effect::when(
+                Cond::has_pokemon(group, falinks),
+                super::shuffled(attach),
+            ))
+        },
+        follow: Follow::Shuffle,
+    },
     // --- 引く ---
     Phrase {
         key: "さらに{n}枚引く。",
@@ -531,6 +541,11 @@ pub(crate) const PHRASES: &[Phrase] = &[
     },
     Phrase {
         key: "{count}ぶん、自分の山札を引く。",
+        build: |p, _| effect(draw(YOU, p.count(0)?.expr(&p.params)?)),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{count}ぶん、山札を引く。",
         build: |p, _| effect(draw(YOU, p.count(0)?.expr(&p.params)?)),
         follow: Follow::Nothing,
     },
@@ -676,6 +691,25 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     // --- エネルギー ---
+    // つけられるだけつける。エネルギーが足りなければ、つけるポケモンを選ぶ（公式 Q&A のリブートポッド）。
+    Phrase {
+        key: "自分の{kind}全員に、トラッシュから{cards}を1枚ずつつける。",
+        build: |p, v| {
+            let from = CardSource::Zone {
+                player: YOU,
+                zone: CardZone::Discard,
+            };
+            let (group, among) = (PokemonGroup::Field(YOU), single_kind(p, 0)?);
+            effect(attach_one_to_each(
+                from,
+                energy_filter(p, 1)?,
+                group,
+                among,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分の手札から{cards}を{n}枚まで選び、このポケモンにつける。",
         build: |p, v| {
@@ -862,6 +896,36 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    // 「別のポケモン」がいなければ、のせ替えられない。
+    Phrase {
+        key: "自分の場の{kind}にのっているダメカンを{n}個選び、自分の別のポケモンにのせ替える。",
+        build: |p, v| {
+            let (from, removed, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let field = PokemonGroup::Field(YOU);
+            let another = Cond::Compare(
+                Expr::PokemonCount(Target::Field(YOU)),
+                Cmp::Ge,
+                Expr::Const(2),
+            );
+            effect(Effect::when(
+                another,
+                Effect::seq([
+                    choose_pokemon(field, PokemonFilter::DamagedWithTag(p.tag(0)?), 1, from),
+                    Effect::RemoveDamageCounters {
+                        target: Target::Chosen(from),
+                        count: Expr::Const(p.n(0)?),
+                        store: removed,
+                    },
+                    choose_pokemon(field, PokemonFilter::Other(from), 1, to),
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(to),
+                        count: Expr::Count(removed),
+                    },
+                ]),
+            ))
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分のベンチポケモンについている{energy}を{n}個選び、バトルポケモンにつけ替える。",
         build: |p, v| effect(move_to_active(p, exactly(p.n(0)?), v)?),
@@ -991,6 +1055,30 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     // --- 場のポケモン ---
+    // どちらかにいなければ使えない（公式 Q&A のロケット団のサカキ）。
+    Phrase {
+        key: "自分のバトル場の{kind}を、ベンチの{kind}と入れ替える。",
+        build: |p, v| {
+            let with = v.fresh()?;
+            effect(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Active(YOU), PokemonFilter::WithTag(p.tag(0)?)),
+                Effect::seq([
+                    choose_pokemon(
+                        PokemonGroup::Bench(YOU),
+                        PokemonFilter::WithTag(p.tag(1)?),
+                        1,
+                        with,
+                    ),
+                    Effect::Switch {
+                        player: YOU,
+                        with,
+                        receiver: SwitchReceiver::Active,
+                    },
+                ]),
+            ))
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分のバトルポケモンをベンチポケモンと入れ替える。",
         build: |_, v| effect(Effect::switch_own_active(v.fresh()?)),
@@ -1115,6 +1203,38 @@ pub(crate) const PHRASES: &[Phrase] = &[
     },
 ];
 
+/// `from` から選んだ `energy` を、`group` の `among` のポケモンに 1 枚ずつつける。
+fn attach_one_to_each(
+    from: CardSource,
+    energy: CardFilter,
+    group: PokemonGroup,
+    among: PokemonFilter,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let (cards, pokemon) = (vars.fresh()?, vars.fresh()?);
+    let count = Expr::PokemonMatching {
+        from: group,
+        filter: among,
+    };
+    Ok(Effect::seq([
+        Effect::ChooseCards {
+            chooser: YOU,
+            from,
+            filter: energy,
+            selection: Selection::Exactly(count),
+            store: cards,
+        },
+        Effect::ChoosePokemon {
+            chooser: YOU,
+            from: group,
+            filter: among,
+            selection: Selection::Exactly(Expr::Count(cards)),
+            store: pokemon,
+        },
+        Effect::AttachEnergyToEach { cards, to: pokemon },
+    ]))
+}
+
 fn pile(p: &Bound) -> Result<CardSource, BuildError> {
     Ok(CardSource::Zone {
         player: YOU,
@@ -1188,6 +1308,26 @@ fn search_named(p: &Bound, selection: Selection, vars: &mut Vars) -> Result<Piec
     ))
 }
 
+/// ワザの、「」の名前のカードを数える句の型。[`NAMED`] と同じく、種類の言葉は名前として読まない。
+pub(crate) const ATTACK_NAMED: &[Phrase] = &[Phrase {
+    key: "自分のトラッシュにある「{card_name}」の枚数×{n}ダメージ追加。",
+    build: |p, _| {
+        let named = Expr::CardsMatching {
+            from: CardSource::Zone {
+                player: YOU,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::SameName(p.params.card(0)?),
+        };
+        Ok(Piece::Damage {
+            first: None,
+            parts: bonus_damage(mul(named, p.n(0)?)),
+            may_choose_none: false,
+        })
+    },
+    follow: Follow::Nothing,
+}];
+
 /// 「ワザのダメージを受けたとき」「きぜつしたとき」の効果だけが使う句の型。
 pub(crate) const AGAINST_ATTACKER: &[Phrase] = &[
     Phrase {
@@ -1260,6 +1400,17 @@ pub(crate) const CONDITIONS: &[Condition] = &[
                 Expr::PrizesRemaining(YOU),
                 Cmp::Eq,
                 Expr::Const(p.n(0)?),
+            ))
+        },
+    },
+    Condition {
+        key: "自分の場のポケモン全員が{kind}",
+        build: |p| {
+            let field = PokemonGroup::Field(YOU);
+            Ok(Cond::Compare(
+                crate::slot::count_kind(field, p.kind(0)?),
+                Cmp::Eq,
+                Expr::PokemonCount(Target::Field(YOU)),
             ))
         },
     },

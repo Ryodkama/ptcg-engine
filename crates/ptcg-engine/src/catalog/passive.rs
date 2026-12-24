@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::trigger::{Declared, Trigger};
 use super::{Activated, EnergyType, PokemonTag, PokemonTags, Stage, TrainerKind};
 use crate::condition::SpecialCondition;
-use crate::ids::{AttackIndex, PlayerId};
+use crate::ids::{AttackIndex, CardId, PlayerId};
 
 /// ポケモンの特性 1 つ。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +78,17 @@ pub enum PassiveCondition {
     Holder(FieldFilter),
     /// 出どころの持ち主のサイドの残り枚数が、相手のサイドの残り枚数より多いあいだ。
     MorePrizesRemaining,
+    /// 条件に合う場のポケモンが、`count` 匹より少ないあいだ（「自分の場の●●が4匹以上のときにしか、
+    /// ワザが使えない」「相手の場に●●がいないなら」）。
+    FewerThan {
+        /// 数える場のポケモン。
+        filter: FieldFilter,
+        /// 匹数。
+        count: u8,
+    },
+    /// 特性を持つポケモンに、このカードと同じ名前のどうぐがついているあいだ（「このポケモンに「●●」が
+    /// ついているかぎり」）。どうぐの効果がなくなっていても、ついていれば満たす。
+    ToolAttached(CardId),
 }
 
 /// 継続効果を受けるもの。「自分」「相手」は出どころの持ち主から見る。
@@ -114,6 +125,10 @@ pub struct FieldFilter {
     /// 「鋼エネルギーがついている」のように、ついているエネルギーで限るか。
     #[serde(default)]
     pub energy: Option<EnergyFilter>,
+    /// 「（「●●」をのぞく）」のように、このカードと同じ名前のポケモンを除くか。いちばん上のカードで
+    /// 比べる。
+    #[serde(default)]
+    pub except_name: Option<CardId>,
 }
 
 /// [`FieldFilter::tag`] の、タグの条件。
@@ -123,6 +138,13 @@ pub enum TagFilter {
     With(PokemonTag),
     /// このタグを持たない。
     Without(PokemonTag),
+    /// `with` を持ち、`except` を持たない（「「ルールを持つポケモン」（「未来」のポケモンをのぞく）」）。
+    WithExcept {
+        /// 持つタグ。
+        with: PokemonTag,
+        /// 持たないタグ。
+        except: PokemonTag,
+    },
 }
 
 /// [`FieldFilter::energy`] の、ついているエネルギーの条件。
@@ -155,6 +177,7 @@ impl FieldFilter {
             stage: None,
             tag: None,
             energy: None,
+            except_name: None,
         }
     }
 
@@ -172,6 +195,15 @@ impl FieldFilter {
     pub fn with_energy(self, energy: EnergyFilter) -> Self {
         Self {
             energy: Some(energy),
+            ..self
+        }
+    }
+
+    /// `card` と同じ名前のポケモンを除く。
+    #[must_use]
+    pub fn except_named(self, card: CardId) -> Self {
+        Self {
+            except_name: Some(card),
             ..self
         }
     }

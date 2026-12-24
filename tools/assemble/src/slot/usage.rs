@@ -5,12 +5,12 @@ use ptcg_engine::{
     Position, Stage, TagFilter, TrainerKind, Whose,
 };
 
-use super::{BASIC_ENERGY_TYPES, TYPES, YOU, any_energy, evolved, without_rule};
+use super::{BASIC_ENERGY_TYPES, TYPES, YOU, any_energy, evolved, groups, without_rule};
 
 /// 「（「ルールを持つポケモン」をのぞく）」
 const NO_RULE: &str = "（「ルールを持つポケモン」をのぞく）";
 
-/// `{to}`：つける先に選ぶ、タイプで絞った自分のポケモン。絞らないものは `{mine}`。
+/// `{to}`：つける先に選ぶ、タイプかまとまりで絞った自分のポケモン。絞らないものは `{mine}`。
 pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
     let mut to = Vec::new();
     for (label, t) in TYPES {
@@ -20,6 +20,16 @@ pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
             ("ベンチの", PokemonGroup::Bench(YOU)),
         ] {
             to.push((format!("{place}{label}ポケモン"), (group, filter)));
+        }
+    }
+    for (label, tag) in groups() {
+        for (place, group) in [
+            ("自分の", PokemonGroup::Field(YOU)),
+            ("ベンチの", PokemonGroup::Bench(YOU)),
+            ("バトル場の", PokemonGroup::Active(YOU)),
+        ] {
+            let filter = PokemonFilter::WithTag(tag);
+            to.push((format!("{place}{label}"), (group, filter)));
         }
     }
     to
@@ -117,6 +127,15 @@ pub(super) fn sum() -> Vec<(String, Vec<CardFilter>)> {
                 format!("{label}ポケモンと「基本{label}エネルギー」"),
                 vec![CardFilter::PokemonOfType(t), CardFilter::BasicEnergyOf(t)],
             ));
+            for (group, tag) in groups() {
+                sum.push((
+                    format!("{group}と「基本{label}エネルギー」"),
+                    vec![
+                        CardFilter::PokemonWithTag(tag),
+                        CardFilter::BasicEnergyOf(t),
+                    ],
+                ));
+            }
         }
     }
     sum
@@ -146,6 +165,21 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
     ];
     for (label, t) in TYPES {
         kinds.push((format!("{label}ポケモン"), any.of_type(t)));
+    }
+    kinds.push((
+        "「ルールを持つポケモン」（「未来」のポケモンをのぞく）".to_owned(),
+        any.tagged(TagFilter::WithExcept {
+            with: PokemonTag::RuleBox,
+            except: PokemonTag::Future,
+        }),
+    ));
+    for (label, tag) in groups() {
+        let tagged = any.tagged(TagFilter::With(tag));
+        kinds.push((
+            format!("たねポケモンの{label}"),
+            tagged.of_stage(Stage::Basic),
+        ));
+        kinds.push((label, tagged));
     }
     kinds
 }
@@ -214,6 +248,9 @@ pub(super) fn attackers() -> Vec<(String, AttackerKind)> {
     ];
     for (label, t) in TYPES {
         attackers.push((format!("{label}ポケモン"), AttackerKind::OfType(t)));
+    }
+    for (label, tag) in groups() {
+        attackers.push((label, AttackerKind::WithTag(tag)));
     }
     attackers
 }
