@@ -1141,8 +1141,8 @@ impl<'a> Writer<'a> {
             CardFilter::PokemonWithTag(tag) => {
                 format!("CardFilter::PokemonWithTag({})", self.tag(*tag)?)
             }
-            CardFilter::WithLabel(label) => {
-                format!("CardFilter::WithLabel({})", self.name("CardLabel", label))
+            CardFilter::WithTag(tag) => {
+                format!("CardFilter::WithTag({})", self.tag(*tag)?)
             }
             CardFilter::NameContains(part) => {
                 format!("CardFilter::NameContains({})", self.name_part(*part)?)
@@ -1244,21 +1244,12 @@ impl<'a> Writer<'a> {
 
     /// タグ。持ち主は、ID ではなく名前から引く式にする。
     fn tag(&mut self, tag: CardTag) -> Code {
-        match tag {
-            CardTag::OwnedBy(owner) => {
-                let name = OWNERS.get(usize::from(owner.0));
-                let name = name.ok_or_else(|| unsupported(&tag))?;
-                Ok(format!("{}({name:?})?", self.helper("owned_by")))
-            }
-            CardTag::Ex
-            | CardTag::MegaEx
-            | CardTag::Terastal
-            | CardTag::RuleBox
-            | CardTag::V
-            | CardTag::Ancient
-            | CardTag::Future
-            | CardTag::ExOrV => Ok(self.name("CardTag", &tag)),
-        }
+        let CardTag::OwnedBy(owner) = tag else {
+            return Ok(self.name("CardTag", &tag));
+        };
+        let name = OWNERS.get(usize::from(owner.0));
+        let name = name.ok_or_else(|| unsupported(&tag))?;
+        Ok(format!("{}({name:?})?", self.helper("owned_by")))
     }
 
     /// 名前に含まれる言葉。

@@ -13,10 +13,10 @@ use ptcg_cards::parts::{
     times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, CardFilter, CardLabel, CardSource, CardTag, CardZone, Cmp, Cond,
-    ContinuousEffect, Destination, Duration, Effect, Expr, FieldFilter, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, Position, Recipients, SwitchReceiver, Target, Trigger,
-    TriggerWhen, UseEffect, Var, Whose,
+    Ability, AbilityLimit, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
+    Destination, Duration, Effect, Expr, FieldFilter, Flips, PlayerSpec, PokemonFilter,
+    PokemonGroup, Position, Recipients, SwitchReceiver, Target, Trigger, TriggerWhen, UseEffect,
+    Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
@@ -85,7 +85,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
               オモテにした「未来」のカードはトラッシュし、残りのカードは山札にもどして切る。",
         build: |p, v| {
             let (shown, future) = (v.fresh()?, v.fresh()?);
-            let label = CardFilter::WithLabel(CardLabel::Future);
+            let label = CardFilter::WithTag(CardTag::Future);
             let show = Effect::seq([
                 Effect::LookAtDeckTop {
                     player: PlayerSpec::You,

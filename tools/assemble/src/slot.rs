@@ -8,9 +8,9 @@
 use ptcg_cards::parts::Params;
 use ptcg_cards::{NAME_PARTS, OWNERS, name_part_id, owner_id};
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardLabel, CardSource, CardTag, CardZone, Cond, Effect, EnergyType,
-    Expr, FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
-    Stage, Target, TrainerKind, Var,
+    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, Effect, EnergyType, Expr,
+    FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Stage,
+    Target, TrainerKind, Var,
 };
 
 use crate::phrase::BuildError;
@@ -356,11 +356,8 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             CardFilter::Pokemon.or(CardFilter::BasicEnergy),
         ),
         ("好きなカード", CardFilter::Any),
-        (
-            "「古代」のカード",
-            CardFilter::WithLabel(CardLabel::Ancient),
-        ),
-        ("「未来」のカード", CardFilter::WithLabel(CardLabel::Future)),
+        ("「古代」のカード", CardFilter::WithTag(CardTag::Ancient)),
+        ("「未来」のカード", CardFilter::WithTag(CardTag::Future)),
     ]
     .into_iter()
     .map(|(label, filter)| (label.to_owned(), filter))

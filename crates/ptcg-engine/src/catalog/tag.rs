@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::OwnerId;
 
-/// ポケモンのタグ（docs/design-cards.md 3 章）。
+/// カードのタグ（docs/design-cards.md 3 章）。区分によって、ポケモンのほかにトレーナーズやエネルギーにも付く。
 ///
 /// カードに印刷された区分のほかに、効果文が 1 つのまとまりとして指す [`CardTag::ExOrV`] と
 /// [`CardTag::OwnedBy`] がある。この 2 つは基本データのファイルには書かない。
@@ -23,19 +23,83 @@ pub enum CardTag {
     RuleBox,
     /// ポケモンV。ポケモンVMAX、VSTAR、V-UNION も含む。
     V,
-    /// 「古代」のポケモン。
+    /// 「古代」。トレーナーズにも付く。
     Ancient,
-    /// 「未来」のポケモン。
+    /// 「未来」。トレーナーズにも付く。
     Future,
+    /// ポケモンVMAX。
+    VMax,
+    /// ポケモンVSTAR。
+    VStar,
+    /// ポケモンV-UNION。
+    VUnion,
+    /// 「いちげき」。トレーナーズとエネルギーにも付く。「れんげき」「フュージョン」と一緒に持つカードもある。
+    SingleStrike,
+    /// 「れんげき」。トレーナーズとエネルギーにも付く。
+    RapidStrike,
+    /// 「フュージョン」。トレーナーズとエネルギーにも付く。
+    FusionStrike,
+    /// かがやくポケモン。
+    Radiant,
+    /// ポケモンGX。TAG TEAM も含む。
+    Gx,
+    /// TAG TEAM。
+    TagTeam,
+    /// ◇（プリズムスター）。トレーナーズとエネルギーにも付く。
+    PrismStar,
+    /// ウルトラビースト。
+    UltraBeast,
+    /// アローラポケモン。
+    Alolan,
+    /// ポケモンEX（XY 期まで）。[`CardTag::Ex`] とは別の区分。
+    OldEx,
+    /// M進化ポケモン。ゲンシカイキも含む。
+    MegaEvolution,
+    /// ゲンシカイキしたポケモン。
+    Primal,
+    /// BREAK進化ポケモン。
+    Break,
+    /// 復元ポケモン。
+    Restored,
+    /// 2 つのタイプを持つポケモン。
+    DualType,
+    /// 「古代能力」を持つポケモン。[`CardTag::Ancient`] とは別の区分。
+    AncientTrait,
+    /// 「プラズマ団」。トレーナーズとエネルギーにも付く。
+    TeamPlasma,
+    /// フレア団ハイパーギア。相手のポケモンにつけるどうぐ。
+    FlareGear,
+    /// グレートポケモン。
+    Great,
+    /// 伝説ポケモン（LEGEND）。名前に「伝説」とつくスタジアムとは別。
+    Legend,
+    /// SPポケモン。
+    Sp,
+    /// ポケモンLV.X。
+    LvX,
+    /// ポケモン☆。
+    Star,
+    /// ACE SPEC。トレーナーズとエネルギーに付く。
+    AceSpec,
     /// 「ポケモンex・V」。[`CardTag::Ex`] か [`CardTag::V`] を持つ。
     ExOrV,
     /// 「ロケット団のポケモン」のような、この持ち主のポケモン。
     OwnedBy(OwnerId),
 }
 
+/// タグを持つかの決め方。
+enum Place {
+    /// 印刷された区分。値は [`CardTags`] の中の位置。
+    Printed(u32),
+    /// どちらかの区分を持つ。
+    Either(CardTag, CardTag),
+    /// 持ち主。
+    Owner(OwnerId),
+}
+
 impl CardTag {
     /// カードに印刷された区分。
-    const PRINTED: [Self; 7] = [
+    const PRINTED: [Self; 34] = [
         Self::Ex,
         Self::MegaEx,
         Self::Terastal,
@@ -43,55 +107,133 @@ impl CardTag {
         Self::V,
         Self::Ancient,
         Self::Future,
+        Self::VMax,
+        Self::VStar,
+        Self::VUnion,
+        Self::SingleStrike,
+        Self::RapidStrike,
+        Self::FusionStrike,
+        Self::Radiant,
+        Self::Gx,
+        Self::TagTeam,
+        Self::PrismStar,
+        Self::UltraBeast,
+        Self::Alolan,
+        Self::OldEx,
+        Self::MegaEvolution,
+        Self::Primal,
+        Self::Break,
+        Self::Restored,
+        Self::DualType,
+        Self::AncientTrait,
+        Self::TeamPlasma,
+        Self::FlareGear,
+        Self::Great,
+        Self::Legend,
+        Self::Sp,
+        Self::LvX,
+        Self::Star,
+        Self::AceSpec,
     ];
 
-    /// 印刷された区分なら、[`CardTags`] の中の位置。
-    fn bit(self) -> Option<u32> {
+    /// 持てば、もう一方も必ず持つ区分の組。◇（プリズムスター）は、ポケモンだけがルールを持つので入れない。
+    const IMPLIES: [(Self, Self); 13] = [
+        (Self::MegaEx, Self::Ex),
+        (Self::Ex, Self::RuleBox),
+        (Self::VMax, Self::V),
+        (Self::VStar, Self::V),
+        (Self::VUnion, Self::V),
+        (Self::V, Self::RuleBox),
+        (Self::Radiant, Self::RuleBox),
+        (Self::TagTeam, Self::Gx),
+        (Self::Gx, Self::RuleBox),
+        (Self::Primal, Self::MegaEvolution),
+        (Self::MegaEvolution, Self::OldEx),
+        (Self::OldEx, Self::RuleBox),
+        (Self::Break, Self::RuleBox),
+    ];
+
+    fn place(self) -> Place {
         match self {
-            Self::Ex => Some(1),
-            Self::MegaEx => Some(1 << 1),
-            Self::Terastal => Some(1 << 2),
-            Self::RuleBox => Some(1 << 3),
-            Self::V => Some(1 << 4),
-            Self::Ancient => Some(1 << 5),
-            Self::Future => Some(1 << 6),
-            Self::ExOrV | Self::OwnedBy(_) => None,
+            Self::Ex => Place::Printed(0),
+            Self::MegaEx => Place::Printed(1),
+            Self::Terastal => Place::Printed(2),
+            Self::RuleBox => Place::Printed(3),
+            Self::V => Place::Printed(4),
+            Self::Ancient => Place::Printed(5),
+            Self::Future => Place::Printed(6),
+            Self::VMax => Place::Printed(7),
+            Self::VStar => Place::Printed(8),
+            Self::VUnion => Place::Printed(9),
+            Self::SingleStrike => Place::Printed(10),
+            Self::RapidStrike => Place::Printed(11),
+            Self::FusionStrike => Place::Printed(12),
+            Self::Radiant => Place::Printed(13),
+            Self::Gx => Place::Printed(14),
+            Self::TagTeam => Place::Printed(15),
+            Self::PrismStar => Place::Printed(16),
+            Self::UltraBeast => Place::Printed(17),
+            Self::Alolan => Place::Printed(18),
+            Self::OldEx => Place::Printed(19),
+            Self::MegaEvolution => Place::Printed(20),
+            Self::Primal => Place::Printed(21),
+            Self::Break => Place::Printed(22),
+            Self::Restored => Place::Printed(23),
+            Self::DualType => Place::Printed(24),
+            Self::AncientTrait => Place::Printed(25),
+            Self::TeamPlasma => Place::Printed(26),
+            Self::FlareGear => Place::Printed(27),
+            Self::Great => Place::Printed(28),
+            Self::Legend => Place::Printed(29),
+            Self::Sp => Place::Printed(30),
+            Self::LvX => Place::Printed(31),
+            Self::Star => Place::Printed(32),
+            Self::AceSpec => Place::Printed(33),
+            Self::ExOrV => Place::Either(Self::Ex, Self::V),
+            Self::OwnedBy(owner) => Place::Owner(owner),
         }
     }
-}
 
-/// カードに印刷された「古代」「未来」の区分。ポケモンにもトレーナーズにも付く。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CardLabel {
-    /// 「古代」。
-    Ancient,
-    /// 「未来」。
-    Future,
-}
+    /// 印刷された区分なら、[`CardTags`] の中のビット。
+    fn bit(self) -> Option<u64> {
+        match self.place() {
+            Place::Printed(index) => Some(1 << index),
+            Place::Either(..) | Place::Owner(_) => None,
+        }
+    }
 
-impl CardLabel {
-    /// すべての区分。
-    pub const ALL: [Self; 2] = [Self::Ancient, Self::Future];
-
-    /// この区分のポケモンが持つタグ。
+    /// ポケモンに付く区分か。
     #[must_use]
-    pub fn tag(self) -> CardTag {
-        match self {
-            Self::Ancient => CardTag::Ancient,
-            Self::Future => CardTag::Future,
-        }
+    pub fn fits_pokemon(self) -> bool {
+        !matches!(self, Self::FlareGear | Self::AceSpec)
+    }
+
+    /// トレーナーズに付く区分か。
+    #[must_use]
+    pub fn fits_trainers(self) -> bool {
+        matches!(
+            self,
+            Self::Ancient
+                | Self::Future
+                | Self::SingleStrike
+                | Self::RapidStrike
+                | Self::FusionStrike
+                | Self::PrismStar
+                | Self::TeamPlasma
+                | Self::FlareGear
+                | Self::AceSpec
+        )
     }
 }
 
-/// ポケモンのタグの集まり。ファイルでは、印刷された区分の [`CardTag`] の配列で、重複は無い。
+/// カードのタグの集まり。ファイルでは、印刷された区分の [`CardTag`] の配列で、重複は無い。
 ///
-/// メガシンカex はポケモンex で、ポケモンex とポケモンV はルールを持つ。この含みを満たさない組は
-/// 作れない。持ち主はファイルに書かず、読み込む側が [`CardTags::owned_by`] で足す。
+/// メガシンカex はポケモンex で、ポケモンex はルールを持つ。このような含みを満たさない組は作れない。
+/// 持ち主はファイルに書かず、読み込む側が [`CardTags::owned_by`] で足す。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "Vec<CardTag>", try_from = "Vec<CardTag>")]
 pub struct CardTags {
-    printed: u32,
+    printed: u64,
     owner: Option<OwnerId>,
 }
 
@@ -110,12 +252,7 @@ impl CardTags {
             }
             set.printed |= bit;
         }
-        let implies = [
-            (CardTag::MegaEx, CardTag::Ex),
-            (CardTag::Ex, CardTag::RuleBox),
-            (CardTag::V, CardTag::RuleBox),
-        ];
-        for (tag, implied) in implies {
+        for (tag, implied) in CardTag::IMPLIES {
             if set.contains(tag) && !set.contains(implied) {
                 return Err(CardTagsError::Missing { tag, implied });
             }
@@ -132,37 +269,10 @@ impl CardTags {
     /// `tag` を持つか。
     #[must_use]
     pub fn contains(self, tag: CardTag) -> bool {
-        match tag {
-            CardTag::Ex
-            | CardTag::MegaEx
-            | CardTag::Terastal
-            | CardTag::RuleBox
-            | CardTag::V
-            | CardTag::Ancient
-            | CardTag::Future => tag.bit().is_some_and(|bit| self.printed & bit != 0),
-            CardTag::ExOrV => self.contains(CardTag::Ex) || self.contains(CardTag::V),
-            CardTag::OwnedBy(owner) => self.owner == Some(owner),
-        }
-    }
-
-    /// 「古代」か「未来」の区分。
-    #[must_use]
-    pub fn label(self) -> Option<CardLabel> {
-        CardLabel::ALL
-            .into_iter()
-            .find(|label| self.contains(label.tag()))
-    }
-
-    /// 「古代」「未来」の区分を `label` に取り替える。
-    #[must_use]
-    pub fn labelled(self, label: Option<CardLabel>) -> Self {
-        let bits = |label: CardLabel| label.tag().bit().unwrap_or(0);
-        let others = CardLabel::ALL
-            .into_iter()
-            .fold(self.printed, |printed, label| printed & !bits(label));
-        Self {
-            printed: others | label.map_or(0, bits),
-            ..self
+        match tag.place() {
+            Place::Printed(index) => self.printed & (1 << index) != 0,
+            Place::Either(a, b) => self.contains(a) || self.contains(b),
+            Place::Owner(owner) => self.owner == Some(owner),
         }
     }
 
@@ -282,16 +392,73 @@ mod tests {
         assert!(!tags(&[Ex, RuleBox]).contains(V));
     }
 
+    /// 印刷された区分は、それぞれ別のビットで、ファイルを通しても変わらない。
     #[test]
-    fn label_can_be_read_and_replaced() {
-        use CardTag::{Ex, Future, RuleBox};
-        let ex = CardTags::new([Ex, RuleBox]).unwrap();
-        assert_eq!(ex.label(), None);
-        let ancient = ex.labelled(Some(CardLabel::Ancient));
-        assert_eq!(ancient.label(), Some(CardLabel::Ancient));
-        let future = ancient.labelled(Some(CardLabel::Future));
-        assert_eq!(future, CardTags::new([Ex, RuleBox, Future]).unwrap());
-        assert_eq!(future.labelled(None), ex);
+    fn every_printed_tag_is_distinct_and_round_trips() {
+        let mut bits = 0;
+        for tag in CardTag::PRINTED {
+            let bit = tag.bit().unwrap();
+            assert_eq!(bits & bit, 0, "{tag:?}");
+            bits |= bit;
+            let json = serde_json::to_string(&tag).unwrap();
+            assert_eq!(serde_json::from_str::<CardTag>(&json).unwrap(), tag);
+        }
+        let all = CardTags::new(CardTag::PRINTED).unwrap();
+        let json = serde_json::to_string(&all).unwrap();
+        assert_eq!(serde_json::from_str::<CardTags>(&json).unwrap(), all);
+        assert_eq!(all.iter().collect::<Vec<_>>(), CardTag::PRINTED);
+    }
+
+    /// 「ルールを持つポケモン」の一覧（公式 Q&A「ルールを持つポケモンとは、どのようなカードですか？」）と、
+    /// 大きな区分に含まれる区分。
+    #[test]
+    fn narrower_groups_need_the_groups_that_contain_them() {
+        use CardTag::{
+            Break, Ex, Gx, MegaEvolution, MegaEx, OldEx, Primal, Radiant, RuleBox, TagTeam, V,
+            VMax, VStar, VUnion,
+        };
+        let groups: [&[CardTag]; 13] = [
+            &[RuleBox, Ex],
+            &[RuleBox, Ex, MegaEx],
+            &[RuleBox, V],
+            &[RuleBox, V, VMax],
+            &[RuleBox, V, VStar],
+            &[RuleBox, V, VUnion],
+            &[RuleBox, Radiant],
+            &[RuleBox, Gx],
+            &[RuleBox, Gx, TagTeam],
+            &[RuleBox, OldEx],
+            &[RuleBox, OldEx, MegaEvolution],
+            &[RuleBox, OldEx, MegaEvolution, Primal],
+            &[RuleBox, Break],
+        ];
+        for tags in groups {
+            assert!(CardTags::new(tags.iter().copied()).is_ok(), "{tags:?}");
+            let (last, rest) = tags.split_last().unwrap();
+            for missing in rest {
+                let short = tags.iter().copied().filter(|tag| tag != missing);
+                assert!(
+                    CardTags::new(short).is_err(),
+                    "{last:?} に {missing:?} が無い"
+                );
+            }
+        }
+        // 「ルール」と書かれていない区分（公式 Q&A のチェリム「はるらんまん」、エンペルトV「エンペラーアイ」）
+        for tag in [
+            CardTag::SingleStrike,
+            CardTag::RapidStrike,
+            CardTag::FusionStrike,
+            CardTag::TeamPlasma,
+            CardTag::UltraBeast,
+            CardTag::DualType,
+            CardTag::AncientTrait,
+            CardTag::Legend,
+            CardTag::Sp,
+            CardTag::LvX,
+            CardTag::Great,
+        ] {
+            assert!(CardTags::new([tag]).is_ok(), "{tag:?}");
+        }
     }
 
     #[test]

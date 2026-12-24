@@ -528,7 +528,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
         CardFilter::Any
         | CardFilter::SameName(_)
-        | CardFilter::WithLabel(_)
+        | CardFilter::WithTag(_)
         | CardFilter::NameContains(_)
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
@@ -574,7 +574,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::SameName(_)
-        | CardFilter::WithLabel(_)
+        | CardFilter::WithTag(_)
         | CardFilter::NameContains(_)
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer

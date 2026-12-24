@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardLabel, CardTag, CardTags,
-    Damage, DamageMark, Declared, DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PrizeCount,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
+    DamageMark, Declared, DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PrizeCount,
     Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect,
     Weakness, WeaknessModifier,
 };
@@ -23,8 +23,8 @@ pub struct TestCatalog {
     customs: BTreeMap<CustomId, CustomFn>,
     /// つける先を限ったどうぐと特殊エネルギーの、つけられるポケモン。
     attachable: BTreeMap<CardId, Vec<CardId>>,
-    /// 「古代」「未来」のトレーナーズ。
-    labels: BTreeMap<CardId, CardLabel>,
+    /// トレーナーズとエネルギーのタグ。
+    tags: BTreeMap<CardId, CardTags>,
     /// 名前につく言葉。
     name_parts: Vec<(CardId, NamePartId)>,
 }
@@ -172,10 +172,15 @@ impl TestCatalog {
         self
     }
 
-    /// トレーナーズ `card` に「古代」「未来」の区分を付ける。
+    /// トレーナーズかエネルギーの `card` に、タグを付ける。ポケモンには [`TestPokemon::tags`] で付ける。
+    ///
+    /// # Panics
+    ///
+    /// タグの組が正しくないとき（[`CardTags::new`]）。
     #[must_use]
-    pub fn label(mut self, card: CardId, label: CardLabel) -> Self {
-        self.labels.insert(card, label);
+    pub fn tagged(mut self, card: CardId, tags: impl IntoIterator<Item = CardTag>) -> Self {
+        let tags = CardTags::new(tags).expect("試験用のカードのタグの組");
+        self.tags.insert(card, tags);
         self
     }
 
@@ -280,9 +285,11 @@ impl CardCatalog for TestCatalog {
         self.name_parts.contains(&(id, part))
     }
 
-    fn label(&self, id: CardId) -> Option<CardLabel> {
-        let printed = self.labels.get(&id).copied();
-        printed.or_else(|| self.pokemon(id)?.tags.label())
+    fn tags(&self, id: CardId) -> CardTags {
+        match self.pokemon_def(id) {
+            Some(pokemon) => pokemon.tags,
+            None => self.tags.get(&id).copied().unwrap_or_default(),
+        }
     }
 
     fn abilities(&self, id: CardId) -> &[Ability] {

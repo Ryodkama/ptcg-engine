@@ -4,8 +4,8 @@
 use ptcg_cards::parts::TrainerText;
 use ptcg_cards::{name_part_id, owner_id};
 use ptcg_engine::{
-    AttackerKind, CardLabel, CardTag, FieldFilter, KnockOutCondition, NamePartId, Passive,
-    PassiveCondition, Position, TagFilter,
+    AttackerKind, CardTag, FieldFilter, KnockOutCondition, NamePartId, Passive, PassiveCondition,
+    Position, TagFilter,
 };
 
 use super::phrases::{cards, up_to, zone};
@@ -69,10 +69,7 @@ fn groups_select_cards() {
             "「未来」のポケモン",
             CardFilter::PokemonWithTag(CardTag::Future),
         ),
-        (
-            "「古代」のカード",
-            CardFilter::WithLabel(CardLabel::Ancient),
-        ),
+        ("「古代」のカード", CardFilter::WithTag(CardTag::Ancient)),
         (
             "、名前に「ロケット団」とつくサポート",
             supporter.and(CardFilter::NameContains(part("ロケット団"))),

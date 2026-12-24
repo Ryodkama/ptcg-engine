@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 use ptcg_cards::{CardData, CardDb, EnergyType, Pokemon, Stage, Trainer};
-use ptcg_engine::{CardId, NameId};
+use ptcg_engine::{CardId, CardTag, NameId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 
@@ -190,7 +190,7 @@ impl<'a> CardPool<'a> {
             let at = usize::try_from(rng.next_u64() % u64::try_from(rest.len()).unwrap_or(1));
             let trainer = rest.swap_remove(at.unwrap_or(0));
             let room = (DECK_SIZE - ENERGIES).saturating_sub(deck.cards.len());
-            if !trainer.ace_spec {
+            if !trainer.tags.contains(CardTag::AceSpec) {
                 deck.add(trainer.id, TRAINER_COPIES.min(room));
             } else if !has_ace {
                 has_ace = true;

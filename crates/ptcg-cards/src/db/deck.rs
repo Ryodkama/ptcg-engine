@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ptcg_engine::{CardId, Stage};
+use ptcg_engine::{CardId, CardTag, Stage};
 
 use super::{CardDb, EffectSlot};
 use crate::data::CardData;
@@ -38,7 +38,7 @@ impl CardDb {
         }
         let aces = cards
             .iter()
-            .filter(|c| matches!(c, CardData::Trainer(t) if t.ace_spec))
+            .filter(|c| c.tags().contains(CardTag::AceSpec))
             .count();
         if aces > MAX_ACE_SPECS {
             problems.push(DeckProblem::TooManyAceSpecs(aces));
@@ -162,7 +162,7 @@ impl std::error::Error for DeckError {}
 mod tests {
     use std::sync::Arc;
 
-    use ptcg_engine::{Hp, TrainerKind};
+    use ptcg_engine::{CardTags, Hp, TrainerKind};
 
     use super::*;
     use crate::testing::{basic, db, energy, trainer};
@@ -174,7 +174,7 @@ mod tests {
     fn cards() -> Arc<CardDb> {
         let ace = |id: u32| match trainer(id, TrainerKind::Item, ITEM) {
             CardData::Trainer(mut t) => {
-                t.ace_spec = true;
+                t.tags = CardTags::new([CardTag::AceSpec]).unwrap();
                 CardData::Trainer(t)
             }
             other @ (CardData::Pokemon(_) | CardData::BasicEnergy(_)) => other,

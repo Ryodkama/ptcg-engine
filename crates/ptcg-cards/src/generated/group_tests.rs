@@ -4,9 +4,9 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, CardIdx, CardLabel, CardTag, CardTags, Choice, CoinFace::Heads,
-    CoinFace::Tails, DamageCounters, DamageMark, DecisionKind, EnergyType, SpecialCondition, Stage,
-    TrainerKind, Zone,
+    AbilityIndex, CardId, CardIdx, CardTag, CardTags, Choice, CoinFace::Heads, CoinFace::Tails,
+    DamageCounters, DamageMark, DecisionKind, EnergyType, SpecialCondition, Stage, TrainerKind,
+    Zone,
 };
 
 use crate::data::{BasicEnergy, CardData, Pokemon};
@@ -51,11 +51,11 @@ fn fighter(id: CardId, name: &str, tags: &[CardTag]) -> Pokemon {
     pokemon
 }
 
-fn named_trainer(id: CardId, name: &str, kind: TrainerKind, label: Option<CardLabel>) -> CardData {
+fn named_trainer(id: CardId, name: &str, kind: TrainerKind, tags: &[CardTag]) -> CardData {
     let mut card = trainer(id.0, kind, "");
     if let CardData::Trainer(trainer) = &mut card {
         name.clone_into(&mut trainer.name);
-        trainer.label = label;
+        trainer.tags = CardTags::new(tags.iter().copied()).unwrap();
     }
     card
 }
@@ -104,9 +104,9 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
             FUTURE_ITEM,
             "みらいのグッズ",
             TrainerKind::Item,
-            Some(CardLabel::Future),
+            &[CardTag::Future],
         ),
-        named_trainer(BOOSTER, "ブーストエナジー 古代", TrainerKind::Tool, None),
+        named_trainer(BOOSTER, "ブーストエナジー 古代", TrainerKind::Tool, &[]),
     ]);
     let deck = |side: Side| side.prizes([FIRE; 3]);
     Scenario::new(db(cards))

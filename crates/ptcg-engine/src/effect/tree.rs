@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    CardLabel, CardTag, ContinuousEffect, EnergyType, Hp, Recipients, Stage, TrainerKind, Trigger,
+    CardTag, ContinuousEffect, EnergyType, Hp, Recipients, Stage, TrainerKind, Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
@@ -499,8 +499,8 @@ pub enum CardFilter {
     PokemonOfType(EnergyType),
     /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
     PokemonWithTag(CardTag),
-    /// この区分のカード（「「古代」のカード」）。ポケモンもトレーナーズも含む。
-    WithLabel(CardLabel),
+    /// このタグを持つカード（「「古代」のカード」「「れんげき」のカード」）。ポケモンに限らない。
+    WithTag(CardTag),
     /// 名前にこの言葉がつくカード（「名前に「ロケット団」とつくサポート」）。
     NameContains(NamePartId),
     /// このカードと同じ名前のカード（「『●●』を1枚選び」）。[`PokemonFilter::SameName`] と同じく、
@@ -1358,7 +1358,7 @@ impl CardFilter {
             | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
-            | CardFilter::WithLabel(_)
+            | CardFilter::WithTag(_)
             | CardFilter::NameContains(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
@@ -1384,7 +1384,7 @@ impl CardFilter {
             | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
-            | CardFilter::WithLabel(_)
+            | CardFilter::WithTag(_)
             | CardFilter::NameContains(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)

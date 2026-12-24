@@ -3,10 +3,10 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardLabel, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips,
-    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Selection, SpecialCondition, Stage,
-    Target, TrainerKind, Var, WeaknessRule,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
+    DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips, PlayerSpec, PokemonAction,
+    PokemonFilter, PokemonGroup, Selection, SpecialCondition, Stage, Target, TrainerKind, Var,
+    WeaknessRule,
 };
 
 use super::{add, continuous, min, mul, n, name_part, owned_by, sub};
@@ -5249,7 +5249,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         player: PlayerSpec::You,
                         zone: CardZone::Discard,
                     },
-                    filter: CardFilter::WithLabel(CardLabel::Ancient),
+                    filter: CardFilter::WithTag(CardTag::Ancient),
                 },
                 n(10),
             )))
@@ -5977,14 +5977,14 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::Reveal { cards: Var(0) },
             ]))
             .and(times_damage(
-                Expr::CountOf(Var(0), CardFilter::WithLabel(CardLabel::Future)),
+                Expr::CountOf(Var(0), CardFilter::WithTag(CardTag::Future)),
                 70,
             ))
             .and(effects(Effect::seq([
                 Effect::seq([
                     Effect::CollectCards {
                         from: CardSource::Looked(Var(0)),
-                        filter: CardFilter::WithLabel(CardLabel::Future),
+                        filter: CardFilter::WithTag(CardTag::Future),
                         store: Var(1),
                     },
                     Effect::MoveCards {
