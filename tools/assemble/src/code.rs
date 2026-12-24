@@ -8,12 +8,14 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
+use ptcg_cards::{NAME_PARTS, OWNERS};
 use ptcg_engine::{
     Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardZone, Cond,
     ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd, Destination, Effect,
-    EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, Passive,
-    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, Recipients, Selection, Stacking,
-    TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
+    EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, NamePartId, Passive,
+    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Recipients, Selection,
+    Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
+    WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -208,19 +210,32 @@ impl<'a> Writer<'a> {
         let mut code = format!(
             "{}::new({}, {})",
             self.engine("Passive"),
-            self.recipients(recipients),
+            self.recipients(recipients)?,
             self.continuous(effect)?
         );
         match condition {
             PassiveCondition::Always => {}
             PassiveCondition::Holder(filter) => {
                 let condition = self.engine("PassiveCondition");
-                let filter = self.field_filter(filter);
+                let filter = self.field_filter(filter)?;
                 let _ = write!(code, ".only_while({condition}::Holder({filter}))");
             }
             PassiveCondition::MorePrizesRemaining => {
                 let condition = self.engine("PassiveCondition");
                 let _ = write!(code, ".only_while({condition}::MorePrizesRemaining)");
+            }
+            PassiveCondition::FewerThan { filter, count } => {
+                let condition = self.engine("PassiveCondition");
+                let filter = self.field_filter(filter)?;
+                let _ = write!(
+                    code,
+                    ".only_while({condition}::FewerThan {{ filter: {filter}, count: {count} }})"
+                );
+            }
+            PassiveCondition::ToolAttached(card) => {
+                let condition = self.engine("PassiveCondition");
+                let card = self.card(card)?;
+                let _ = write!(code, ".only_while({condition}::ToolAttached({card}))");
             }
         }
         match stacking {
@@ -460,6 +475,45 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.var(*store)
             ),
+            Effect::CollectPokemonMatching {
+                from,
+                filter,
+                store,
+            } => format!(
+                "Effect::CollectPokemonMatching {{ from: {}, filter: {}, store: {} }}",
+                self.group(*from),
+                self.pokemon_filter(*filter)?,
+                self.var(*store)
+            ),
+            Effect::AttachEnergyToEach { cards, to } => format!(
+                "Effect::AttachEnergyToEach {{ cards: {}, to: {} }}",
+                self.var(*cards),
+                self.var(*to)
+            ),
+            Effect::ChooseOne {
+                chooser: PlayerSpec::You,
+                options,
+            } => {
+                let options = options
+                    .iter()
+                    .map(|option| self.effect(option))
+                    .collect::<Result<Vec<_>, _>>()?;
+                format!(
+                    "Effect::ChooseOne {{ chooser: {}::You, options: vec![{}] }}",
+                    self.engine("PlayerSpec"),
+                    options.join(", ")
+                )
+            }
+            Effect::RemoveDamageCounters {
+                target,
+                count,
+                store,
+            } => format!(
+                "Effect::RemoveDamageCounters {{ target: {}, count: {}, store: {} }}",
+                self.target(*target),
+                self.expr(count)?,
+                self.var(*store)
+            ),
             Effect::PickUnseen {
                 player,
                 count,
@@ -529,7 +583,7 @@ impl<'a> Writer<'a> {
             } => format!(
                 "Effect::ApplyContinuousToPlayer {{ player: {}, recipients: {}, effect: {}, duration: {} }}",
                 self.name("PlayerSpec", player),
-                self.recipients(*recipients),
+                self.recipients(*recipients)?,
                 self.continuous(*effect)?,
                 self.name("Duration", duration)
             ),
@@ -560,7 +614,6 @@ impl<'a> Writer<'a> {
             | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckBottom { .. }
             | Effect::Clear(_)
-            | Effect::RemoveDamageCounters { .. }
             | Effect::Damage(_)
             | Effect::Listen { .. }
             | Effect::OrderForCoins { .. } => return Err(unsupported(effect)),
@@ -852,15 +905,15 @@ impl<'a> Writer<'a> {
             ),
             ContinuousEffect::NoAttackDamageFrom(kind) => format!(
                 "ContinuousEffect::NoAttackDamageFrom({})",
-                self.attacker_kind(kind)
+                self.attacker_kind(kind)?
             ),
             ContinuousEffect::NoAttackDamageFromOpponents(kind) => format!(
                 "ContinuousEffect::NoAttackDamageFromOpponents({})",
-                self.attacker_kind(kind)
+                self.attacker_kind(kind)?
             ),
             ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => format!(
                 "ContinuousEffect::DamageToOpponentsActiveWithTag {{ amount: {amount}, tag: {} }}",
-                self.name("PokemonTag", &tag)
+                self.tag(tag)?
             ),
             ContinuousEffect::NoWeakness => "ContinuousEffect::NoWeakness".to_owned(),
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
@@ -937,9 +990,9 @@ impl<'a> Writer<'a> {
         })
     }
 
-    fn attacker_kind(&mut self, kind: AttackerKind) -> String {
+    fn attacker_kind(&mut self, kind: AttackerKind) -> Code {
         self.engine("AttackerKind");
-        match kind {
+        Ok(match kind {
             AttackerKind::Basic
             | AttackerKind::BasicExceptColorless
             | AttackerKind::Evolved
@@ -948,9 +1001,9 @@ impl<'a> Writer<'a> {
                 format!("AttackerKind::OfType({})", self.name("EnergyType", &energy))
             }
             AttackerKind::WithTag(tag) => {
-                format!("AttackerKind::WithTag({})", self.name("PokemonTag", &tag))
+                format!("AttackerKind::WithTag({})", self.tag(tag)?)
             }
-        }
+        })
     }
 
     fn knock_out_condition(&mut self, when: KnockOutCondition) -> String {
@@ -964,20 +1017,20 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn recipients(&mut self, recipients: Recipients) -> String {
+    fn recipients(&mut self, recipients: Recipients) -> Code {
         self.engine("Recipients");
-        match recipients {
+        Ok(match recipients {
             Recipients::This => "Recipients::This".to_owned(),
             Recipients::Players(whose) => {
                 format!("Recipients::Players({})", self.name("Whose", &whose))
             }
             Recipients::Field(filter) => {
-                format!("Recipients::Field({})", self.field_filter(filter))
+                format!("Recipients::Field({})", self.field_filter(filter)?)
             }
-        }
+        })
     }
 
-    fn field_filter(&mut self, filter: FieldFilter) -> String {
+    fn field_filter(&mut self, filter: FieldFilter) -> Code {
         let FieldFilter {
             whose,
             position,
@@ -987,6 +1040,7 @@ impl<'a> Writer<'a> {
             stage,
             tag,
             energy,
+            except_name,
         } = filter;
         let mut code = format!(
             "{}::new({}, {})",
@@ -1003,8 +1057,13 @@ impl<'a> Writer<'a> {
         if let Some(tag) = tag {
             self.engine("TagFilter");
             let tag = match tag {
-                TagFilter::With(tag) => format!("With({})", self.name("PokemonTag", &tag)),
-                TagFilter::Without(tag) => format!("Without({})", self.name("PokemonTag", &tag)),
+                TagFilter::With(tag) => format!("With({})", self.tag(tag)?),
+                TagFilter::Without(tag) => format!("Without({})", self.tag(tag)?),
+                TagFilter::WithExcept { with, except } => format!(
+                    "WithExcept {{ with: {}, except: {} }}",
+                    self.tag(with)?,
+                    self.tag(except)?
+                ),
             };
             let _ = write!(code, ".tagged(TagFilter::{tag})");
         }
@@ -1019,13 +1078,16 @@ impl<'a> Writer<'a> {
             };
             let _ = write!(code, ".with_energy(EnergyFilter::{energy})");
         }
+        if let Some(card) = except_name {
+            let _ = write!(code, ".except_named({})", self.card(card)?);
+        }
         // 作る関数の無い条件は、値のまま書く。
         if with_ability || exclude_this {
             code = format!(
                 "FieldFilter {{ with_ability: {with_ability}, exclude_this: {exclude_this}, ..{code} }}"
             );
         }
-        code
+        Ok(code)
     }
 
     fn selection(&mut self, selection: &Selection) -> Code {
@@ -1078,10 +1140,13 @@ impl<'a> Writer<'a> {
                 format!("CardFilter::HpAtMost({}({}))", self.engine("Hp"), hp.0)
             }
             CardFilter::PokemonWithTag(tag) => {
-                format!(
-                    "CardFilter::PokemonWithTag({})",
-                    self.name("PokemonTag", tag)
-                )
+                format!("CardFilter::PokemonWithTag({})", self.tag(*tag)?)
+            }
+            CardFilter::WithLabel(label) => {
+                format!("CardFilter::WithLabel({})", self.name("CardLabel", label))
+            }
+            CardFilter::NameContains(part) => {
+                format!("CardFilter::NameContains({})", self.name_part(*part)?)
             }
             CardFilter::SameName(card) => format!("CardFilter::SameName({})", self.card(*card)?),
         })
@@ -1099,10 +1164,9 @@ impl<'a> Writer<'a> {
         self.engine("PokemonFilter");
         match filter {
             PokemonFilter::Any | PokemonFilter::Damaged => Ok(format!("PokemonFilter::{filter:?}")),
-            PokemonFilter::WithTag(tag) => Ok(format!(
-                "PokemonFilter::WithTag({})",
-                self.name("PokemonTag", &tag)
-            )),
+            PokemonFilter::WithTag(tag) => {
+                Ok(format!("PokemonFilter::WithTag({})", self.tag(tag)?))
+            }
             PokemonFilter::OfStage(stage) => Ok(format!(
                 "PokemonFilter::OfStage({})",
                 self.name("Stage", &stage)
@@ -1111,10 +1175,19 @@ impl<'a> Writer<'a> {
                 "PokemonFilter::OfType({})",
                 self.name("EnergyType", &energy)
             )),
-            PokemonFilter::DamagedWithTag(tag) => Ok(format!(
-                "PokemonFilter::DamagedWithTag({})",
-                self.name("PokemonTag", &tag)
+            PokemonFilter::DamagedWithTag(tag) => {
+                Ok(format!("PokemonFilter::DamagedWithTag({})", self.tag(tag)?))
+            }
+            PokemonFilter::NameContains(part) => Ok(format!(
+                "PokemonFilter::NameContains({})",
+                self.name_part(part)?
             )),
+            PokemonFilter::OtherWithTag(var, tag) => Ok(format!(
+                "PokemonFilter::OtherWithTag({}, {})",
+                self.var(var),
+                self.tag(tag)?
+            )),
+            PokemonFilter::Other(var) => Ok(format!("PokemonFilter::Other({})", self.var(var))),
             PokemonFilter::SameName(card) => {
                 Ok(format!("PokemonFilter::SameName({})", self.card(card)?))
             }
@@ -1122,7 +1195,6 @@ impl<'a> Writer<'a> {
                 "PokemonFilter::SkipsStage1Into({})",
                 self.var(card)
             )),
-            PokemonFilter::Other(_) => Err(unsupported(&filter)),
         }
     }
 
@@ -1169,6 +1241,32 @@ impl<'a> Writer<'a> {
 
     fn var(&mut self, var: Var) -> String {
         format!("{}({})", self.engine("Var"), var.0)
+    }
+
+    /// タグ。持ち主は、ID ではなく名前から引く式にする。
+    fn tag(&mut self, tag: PokemonTag) -> Code {
+        match tag {
+            PokemonTag::OwnedBy(owner) => {
+                let name = OWNERS.get(usize::from(owner.0));
+                let name = name.ok_or_else(|| unsupported(&tag))?;
+                Ok(format!("{}({name:?})?", self.helper("owned_by")))
+            }
+            PokemonTag::Ex
+            | PokemonTag::MegaEx
+            | PokemonTag::Terastal
+            | PokemonTag::RuleBox
+            | PokemonTag::V
+            | PokemonTag::Ancient
+            | PokemonTag::Future
+            | PokemonTag::ExOrV => Ok(self.name("PokemonTag", &tag)),
+        }
+    }
+
+    /// 名前に含まれる言葉。
+    fn name_part(&mut self, part: NamePartId) -> Code {
+        let word = NAME_PARTS.get(usize::from(part.0));
+        let word = word.ok_or_else(|| unsupported(&part))?;
+        Ok(format!("{}({word:?})?", self.helper("name_part")))
     }
 
     /// 値を持たない列挙子。`Debug` の表記は列挙子の名前と同じ。

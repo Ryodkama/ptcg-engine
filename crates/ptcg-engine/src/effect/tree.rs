@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    ContinuousEffect, EnergyType, Hp, PokemonTag, Recipients, Stage, TrainerKind, Trigger,
+    CardLabel, ContinuousEffect, EnergyType, Hp, PokemonTag, Recipients, Stage, TrainerKind,
+    Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
-use crate::ids::CardId;
+use crate::ids::{CardId, NamePartId};
 use crate::zones::DeckEnd;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
@@ -224,6 +225,16 @@ pub enum Effect {
         /// 入れる変数。
         store: Var,
     },
+    /// `from` の `filter` を満たすポケモンを、選ばずに `store` に入れる（「自分のベンチの「シロナの
+    /// ポケモン」全員」）。[`Target::Chosen`] で、その全員を対象にするのに使う。
+    CollectPokemonMatching {
+        /// 集める元。
+        from: PokemonGroup,
+        /// 集めるポケモン。
+        filter: PokemonFilter,
+        /// 入れる変数。
+        store: Var,
+    },
     /// `target` のポケモンそれぞれに、ダメカンを `count` 個のせる。ダメージではないので、
     /// 弱点・抵抗力などは計算しない（上級ガイド p.27）。
     PlaceDamageCounters {
@@ -279,6 +290,15 @@ pub enum Effect {
         cards: Var,
         /// つける先のポケモン。
         to: Target,
+    },
+    /// `cards` のエネルギーを、変数 `to` のポケモンに、並びの順に 1 枚ずつつける（「それぞれに1枚ずつ
+    /// つける」）。1 枚目を 1 匹目に、2 枚目を 2 匹目につけ、余ったカードはつけない。つけられないカードの
+    /// 扱いは [`Effect::AttachEnergy`] と同じ。
+    AttachEnergyToEach {
+        /// つけるエネルギー。
+        cards: Var,
+        /// つける先のポケモン。
+        to: Var,
     },
     /// `target` のポケモンそれぞれに、`duration` の間働くリスナー `trigger` をかける
     /// （「次の相手の番、このポケモンがワザのダメージを受けたとき」など）。
@@ -417,6 +437,10 @@ pub enum PokemonFilter {
     OfStage(Stage),
     /// このタイプのポケモン（「水ポケモン」）。タイプを足す効果を反映したタイプで比べる。
     OfType(EnergyType),
+    /// 名前にこの言葉がつくポケモン（「名前に「ロトム」とつくポケモン」）。いちばん上のカードで判定する。
+    NameContains(NamePartId),
+    /// このタグを持つ、変数に入れたポケモンとは別のポケモン（「「古代」のポケモンを2匹まで」の 2 匹目）。
+    OtherWithTag(Var, PokemonTag),
     /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
     /// この番に場に出たポケモンは除く（「ふしぎなアメ」の括弧書き）。
     SkipsStage1Into(Var),
@@ -476,6 +500,10 @@ pub enum CardFilter {
     PokemonOfType(EnergyType),
     /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
     PokemonWithTag(PokemonTag),
+    /// この区分のカード（「「古代」のカード」）。ポケモンもトレーナーズも含む。
+    WithLabel(CardLabel),
+    /// 名前にこの言葉がつくカード（「名前に「ロケット団」とつくサポート」）。
+    NameContains(NamePartId),
     /// このカードと同じ名前のカード（「『●●』を1枚選び」）。[`PokemonFilter::SameName`] と同じく、
     /// 名前の ID ではなくカード ID で持つ。
     SameName(CardId),
@@ -533,7 +561,9 @@ pub enum Destination {
     DeckTop,
     /// 山札の下。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん下になる。
     DeckBottom,
-    /// ベンチ。たねポケモンだけを、空きがあるぶんだけ出す。
+    /// ベンチ。ポケモンを、空きがあるぶんだけ出す。効果で出すので、進化ポケモンも進化前のカード無しで
+    /// 出せ、進化したことにはならない（公式 Q&A のロトム「ロトコール」とロトムVSTAR）。たねポケモンに
+    /// 限るかは、選ぶ条件で決める。
     Bench,
 }
 
@@ -696,6 +726,7 @@ impl Effect {
             | Effect::FailAttack
             | Effect::Clear(_)
             | Effect::CollectPokemon { .. }
+            | Effect::CollectPokemonMatching { .. }
             | Effect::FlipCoins { .. }
             | Effect::FlipCoinForEach { .. }
             | Effect::LookAtDeckTop { .. }
@@ -723,7 +754,9 @@ impl Effect {
             | Effect::ApplyContinuous { target, .. }
             | Effect::RecoverConditions { target }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
-            Effect::Evolve { pokemon, .. } => Recipient::Pokemon(Target::Chosen(*pokemon)),
+            Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
+                Recipient::Pokemon(Target::Chosen(*pokemon))
+            }
             Effect::Damage(spec) => Recipient::Pokemon(spec.target),
             Effect::Switch {
                 player,
@@ -1326,6 +1359,8 @@ impl CardFilter {
             | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
+            | CardFilter::WithLabel(_)
+            | CardFilter::NameContains(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
@@ -1350,6 +1385,8 @@ impl CardFilter {
             | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
+            | CardFilter::WithLabel(_)
+            | CardFilter::NameContains(_)
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)

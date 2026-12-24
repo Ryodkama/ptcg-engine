@@ -3,7 +3,7 @@
 use ptcg_engine::{
     AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
     DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonTag, Position, Recipients, TrainerKind, Whose,
+    PokemonAction, PokemonTag, Position, Recipients, TagFilter, TrainerKind, Whose,
 };
 
 use super::{Bound, BuildError, Keyed, condition};
@@ -90,6 +90,16 @@ pub(crate) const WHILES: &[While] = &[
                 energy_type: p.params.energy_type(0)?,
                 count: small(p.n(0)?)?,
             }))
+        },
+    },
+    While {
+        key: "相手の場に{kind}がいない",
+        build: |p| {
+            let filter = FieldFilter::new(Whose::Opponent, Position::Any);
+            Ok(PassiveCondition::FewerThan {
+                filter: filter.tagged(TagFilter::With(p.tag(0)?)),
+                count: 1,
+            })
         },
     },
     While {
@@ -221,6 +231,25 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         build: |_| this(ContinuousEffect::NoRetreatCost),
     },
     PassivePhrase {
+        key: "このポケモンはワザが使えない。",
+        build: |_| this(ContinuousEffect::Cannot(PokemonAction::Attack)),
+    },
+    // 「●●」には、このポケモン自身も数える（公式 Q&A のロケット団のミュウツーex）。
+    PassivePhrase {
+        key: "{field}が{n}匹以上のときにしか、このポケモンはワザが使えない。",
+        build: |p| {
+            let SlotValue::Field(filter) = p.slot(0)? else {
+                return Err(BuildError::Unsupported("{field} ではない変数を引いた"));
+            };
+            let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
+            let few = PassiveCondition::FewerThan {
+                filter: *filter,
+                count: small(p.n(0)?)?,
+            };
+            Ok(vec![Passive::new(Recipients::This, cannot).only_while(few)])
+        },
+    },
+    PassivePhrase {
         key: "このポケモンは特殊状態にならない。",
         build: |_| this(ContinuousEffect::NoCondition(ConditionImmunity::All)),
     },
@@ -289,6 +318,20 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             ])
         },
     },
+    // どうぐの効果がなくなっていても働く（公式 Q&A のテツノワダチ「デュアルコア」とツールジャマー）。
+    PassivePhrase {
+        key: "このポケモンに「{card_name}」がついているかぎり、このポケモンは{type}と{type}の2つのタイプになる。",
+        build: |p| {
+            let attached = PassiveCondition::ToolAttached(p.params.card(0)?);
+            let add = |t| {
+                Passive::new(Recipients::This, ContinuousEffect::AddType(t)).only_while(attached)
+            };
+            Ok(vec![
+                add(p.params.energy_type(0)?),
+                add(p.params.energy_type(1)?),
+            ])
+        },
+    },
     // 置き換える効果（docs/design-effects.md 5 章）。
     PassivePhrase {
         key: "このポケモンのHPがまんたんの状態で、このポケモンがワザのダメージを受けてきぜつするとき、きぜつせず、残りHPが「10」の状態で場に残る。",
@@ -307,6 +350,18 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
     PassivePhrase {
         key: "{field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
         build: |p| field(p, more_damage(p)?),
+    },
+    PassivePhrase {
+        key: "自分の{kind}（「{card_name}」をのぞく）が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let others = FieldFilter::new(Whose::Own, Position::Any)
+                .tagged(TagFilter::With(p.tag(0)?))
+                .except_named(p.params.card(0)?);
+            Ok(vec![Passive::new(
+                Recipients::Field(others),
+                more_damage(p)?,
+            )])
+        },
     },
     PassivePhrase {
         key: "{field}が使うワザのダメージは「-{n}」される。",
@@ -446,6 +501,43 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
                 tag: PokemonTag::Ex,
             };
             holder(p, more)
+        },
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}が使うワザの、相手のバトル場の「ポケモンV」へのダメージは「+{n}」される。",
+        build: |p| {
+            let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
+                amount: p.params.signed(0)?,
+                tag: PokemonTag::V,
+            };
+            holder(p, more)
+        },
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}は、にげるためのエネルギーがすべてなくなり、そのポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let mut passives = holder(p, ContinuousEffect::NoRetreatCost)?;
+            passives.extend(holder(p, more_damage(p)?)?);
+            Ok(passives)
+        },
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}は、ワザを使うためのエネルギーが無色エネルギー{n}個ぶん少なくなり、そのポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let more = ContinuousEffect::DamageToOpponentsActive(p.params.signed(1)?);
+            let mut passives = holder(p, ContinuousEffect::AttackCost(-energies(p.n(0)?)?))?;
+            passives.extend(holder(p, more)?);
+            Ok(passives)
+        },
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}が、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは{n}枚少なくなる。",
+        build: |p| {
+            let prizes = ContinuousEffect::PrizesTaken {
+                amount: -energies(p.n(0)?)?,
+                when: KnockOutCondition::AttackDamage(FROM_OPPONENT),
+            };
+            holder(p, prizes)
         },
     },
     PassivePhrase {

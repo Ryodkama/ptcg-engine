@@ -692,6 +692,19 @@ fn holds(
             let prizes = |player| state.zones(player).prizes().len();
             prizes(entry.owner) > prizes(entry.owner.opponent())
         }
+        PassiveCondition::FewerThan { filter, count } => {
+            let matching = field
+                .iter()
+                .filter(|pokemon| matches(state, filter, entry, pokemon, ability_active, types));
+            matching.count() < usize::from(count)
+        }
+        PassiveCondition::ToolAttached(named) => field
+            .iter()
+            .find(|pokemon| entry.anchor == Some(pokemon.card))
+            .is_some_and(|holder| {
+                let mut tools = holder.tools.iter().filter_map(|&tool| state.card(tool));
+                tools.any(|tool| same_name(state, tool.id(), named))
+            }),
     }
 }
 
@@ -716,6 +729,12 @@ fn recipients(
             .map(|pokemon| pokemon.card)
             .collect(),
     }
+}
+
+/// 2 枚のカードの名前が同じか。
+fn same_name(state: &GameState, card: CardId, other: CardId) -> bool {
+    let name = |id| state.catalog().name_id(id);
+    name(card).is_some_and(|own| name(other) == Some(own))
 }
 
 fn matches(
@@ -747,7 +766,13 @@ fn matches(
         && filter.tag.is_none_or(|tag| match tag {
             TagFilter::With(tag) => pokemon.tags().contains(tag),
             TagFilter::Without(tag) => !pokemon.tags().contains(tag),
+            TagFilter::WithExcept { with, except } => {
+                pokemon.tags().contains(with) && !pokemon.tags().contains(except)
+            }
         })
+        && filter
+            .except_name
+            .is_none_or(|named| !same_name(state, pokemon.id, named))
         && filter.energy.is_none_or(|energy| match energy {
             EnergyFilter::Attached => !pokemon.energies.is_empty(),
             EnergyFilter::NotAttached => pokemon.energies.is_empty(),

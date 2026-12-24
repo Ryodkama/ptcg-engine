@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, Damage, DamageMark, Declared,
-    DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PokemonTag, PokemonTags, PrizeCount,
-    Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen, UseEffect,
-    Weakness, WeaknessModifier,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardLabel, Damage, DamageMark,
+    Declared, DeclaredWhen, EnergyType, Hp, Passive, PokemonStats, PokemonTag, PokemonTags,
+    PrizeCount, Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen,
+    UseEffect, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{CustomFn, CustomId, Effect};
-use crate::ids::{AttackIndex, CardId, DefId, NameId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, OwnerId};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
 ///
@@ -23,6 +23,10 @@ pub struct TestCatalog {
     customs: BTreeMap<CustomId, CustomFn>,
     /// つける先を限ったどうぐと特殊エネルギーの、つけられるポケモン。
     attachable: BTreeMap<CardId, Vec<CardId>>,
+    /// 「古代」「未来」のトレーナーズ。
+    labels: BTreeMap<CardId, CardLabel>,
+    /// 名前につく言葉。
+    name_parts: Vec<(CardId, NamePartId)>,
 }
 
 #[derive(Debug)]
@@ -161,6 +165,20 @@ impl TestCatalog {
         self.add_lasting(id, TrainerKind::Stadium, passives)
     }
 
+    /// `card` の名前に、言葉 `part` がつくようにする。
+    #[must_use]
+    pub fn name_part(mut self, card: CardId, part: NamePartId) -> Self {
+        self.name_parts.push((card, part));
+        self
+    }
+
+    /// トレーナーズ `card` に「古代」「未来」の区分を付ける。
+    #[must_use]
+    pub fn label(mut self, card: CardId, label: CardLabel) -> Self {
+        self.labels.insert(card, label);
+        self
+    }
+
     /// どうぐか特殊エネルギー `card` を、`pokemon` のポケモンにだけつけられるようにする。
     #[must_use]
     pub fn attach_only_to(
@@ -256,6 +274,15 @@ impl CardCatalog for TestCatalog {
             prizes: pokemon.prizes,
             tags: pokemon.tags,
         })
+    }
+
+    fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
+        self.name_parts.contains(&(id, part))
+    }
+
+    fn label(&self, id: CardId) -> Option<CardLabel> {
+        let printed = self.labels.get(&id).copied();
+        printed.or_else(|| self.pokemon(id)?.tags.label())
     }
 
     fn abilities(&self, id: CardId) -> &[Ability] {
@@ -438,6 +465,15 @@ impl TestPokemon {
     pub fn prizes(self, count: u8) -> Self {
         Self {
             prizes: PrizeCount(count),
+            ..self
+        }
+    }
+
+    /// 持ち主を `owner` にする。[`TestPokemon::tags`] の後に呼ぶ。
+    #[must_use]
+    pub fn owned_by(self, owner: OwnerId) -> Self {
+        Self {
+            tags: self.tags.owned_by(Some(owner)),
             ..self
         }
     }

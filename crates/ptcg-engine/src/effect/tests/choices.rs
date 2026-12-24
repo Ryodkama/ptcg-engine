@@ -228,6 +228,111 @@ fn benching_from_the_deck_chooses_at_most_the_room() {
     assert_eq!(shuffles(&mut game), 1);
 }
 
+/// 効果で山札からベンチに出すなら、進化ポケモンも進化前のカード無しで出せる（公式 Q&A のロトム
+/// 「ロトコール」とロトムVSTAR）。進化したことにはならず、出した番には進化できない。きぜつすれば、その
+/// カードのサイドの枚数をとられる。
+#[test]
+fn an_evolved_card_can_be_benched_from_the_deck() {
+    const PRIZED: CardId = CardId(31);
+    const NEXT: CardId = CardId(32);
+    let stage1 = TestPokemon::basic(EnergyType::Fire, 130).evolves_from(Stage::Stage1, MON);
+    let stage2 = TestPokemon::basic(EnergyType::Fire, 160).evolves_from(Stage::Stage2, PRIZED);
+    let cards = catalog()
+        .add_pokemon(PRIZED, stage1.prizes(2))
+        .add_pokemon(NEXT, stage2)
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([NEXT])
+                .deck([PRIZED, OTHER, WATER_ENERGY, WATER_ENERGY])
+                .prizes([OTHER]),
+        )
+        .opponent(Side::new().active(MON).deck([OTHER; 3]).prizes([OTHER; 3]))
+        .turn(4)
+        .build();
+    game.resolve(Effect::search_deck(
+        CardFilter::PokemonOfStage(Stage::Stage1),
+        Selection::AnyNumber,
+        Destination::Bench,
+        V0,
+    ));
+    let card = card_in(&game, YOU, Zone::Deck, PRIZED);
+    game.choose(card);
+    if game.waiting() != (YOU, DecisionKind::MainAction) {
+        game.done();
+    }
+    assert_resolved(&mut game);
+    let benched = game.bench(YOU, 0);
+    assert_eq!(benched.card(), card);
+    assert!(benched.evolved_from().is_empty());
+    assert_eq!(benched.damage_counters().0, 0);
+
+    let evolve = Choice::Evolve {
+        card: game.in_hand(YOU, NEXT),
+        target: card,
+    };
+    assert!(!game.offers(evolve));
+    // この番に進化したことにはならない
+    game.resolve(Effect::switch_own_active(V1));
+    if game.waiting() != (YOU, DecisionKind::MainAction) {
+        game.choose(card);
+    }
+    assert_resolved(&mut game);
+    game.resolve(Effect::when(
+        Cond::Evolved(Target::Active(PlayerSpec::You)),
+        counters_on_opponent(1),
+    ));
+    assert_resolved(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT).0, 0);
+
+    // 次の自分の番には進化できる
+    game.end_turn();
+    game.end_turn();
+    assert!(game.offers(evolve));
+
+    // HP 130 で、きぜつすると相手はサイドを 2 枚とる
+    game.place_damage_counters(card, 12);
+    game.resolve(Effect::PlaceDamageCounters {
+        target: Target::Active(PlayerSpec::You),
+        count: Expr::Const(0),
+    });
+    assert_eq!(game.active(YOU).card(), card);
+    game.resolve(Effect::PlaceDamageCounters {
+        target: Target::Active(PlayerSpec::You),
+        count: Expr::Const(1),
+    });
+    while !matches!(game.waiting().1, DecisionKind::TakePrize { .. }) {
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 2 })
+    );
+}
+
+/// エネルギーなど、ポケモンでないカードは出せない。
+#[test]
+fn only_pokemon_can_be_benched() {
+    let effect = Effect::take_cards(
+        CardZone::Discard,
+        CardFilter::Any,
+        Selection::Exactly(Expr::Const(1)),
+        Destination::Bench,
+        V0,
+    );
+    let mut game = resolving(Side::new().active(MON).discard([WATER_ENERGY]), effect);
+    if game.waiting() != (YOU, DecisionKind::MainAction) {
+        let energy = card_in(&game, YOU, Zone::Discard, WATER_ENERGY);
+        game.choose(energy);
+    }
+    assert_resolved(&mut game);
+    assert!(game.state().zones(YOU).bench().is_empty());
+    assert_eq!(game.ids(YOU, Zone::Discard), [WATER_ENERGY]);
+}
+
 /// ベンチが満員で山札を見なかったときは、前の探索で選んだカードを結果に残さない。
 #[test]
 fn a_skipped_search_leaves_no_earlier_result() {

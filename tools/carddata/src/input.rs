@@ -33,6 +33,9 @@ pub(crate) struct Index {
     /// 種類のコード（`tr` グッズ、`sp` サポートなど）→ カード ID。
     #[serde(default)]
     pub(crate) tk: BTreeMap<String, Vec<u32>>,
+    /// 区分のコード（`ancient`「古代」、`future`「未来」）→ カード ID。種類とは別に付く。
+    #[serde(default)]
+    pub(crate) grp: BTreeMap<String, Vec<u32>>,
     /// 検索に出てこない別の刷りのカード ID（文字列）→ 代表のカード ID（`u32`）。
     #[serde(default)]
     pub(crate) alt: Records,

@@ -596,6 +596,15 @@ impl EffectFrame {
                     .collect();
                 self.vars.set(store, Value::Pokemon(pokemon));
             }
+            Effect::CollectPokemonMatching {
+                from,
+                filter,
+                store,
+            } => {
+                let pokemon = self.scope(state).pokemon_group(from, filter);
+                let pokemon = pokemon.into_iter().map(FieldPokemon::id).collect();
+                self.vars.set(store, Value::Pokemon(pokemon));
+            }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
                 for card in self.target_cards(state, target) {
@@ -654,6 +663,15 @@ impl EffectFrame {
                 }
                 for card in self.vars.cards(cards).to_vec() {
                     if attach_energy(state, card, pokemon)? {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::AttachEnergyToEach { cards, to } => {
+                let pokemon = self.target_cards(state, Target::Chosen(to));
+                let cards = self.vars.cards(cards).to_vec();
+                for (card, pokemon) in cards.into_iter().zip(pokemon) {
+                    if !shielded.contains(&pokemon) && attach_energy(state, card, pokemon)? {
                         self.mark_performed();
                     }
                 }
@@ -1364,10 +1382,12 @@ fn move_card(
                 move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
             }
             Destination::Bench => {
-                let basic = state
+                let kind = state
                     .card(card)
-                    .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()));
-                if !basic || !state.zones(owner).has_room(Zone::Bench) {
+                    .and_then(|instance| state.catalog().kind(instance.id()));
+                if !kind.is_some_and(CardKind::is_pokemon)
+                    || !state.zones(owner).has_room(Zone::Bench)
+                {
                     return Ok(false);
                 }
                 move_pile(state, card, from, target, DeckEnd::Top, reveal)?;

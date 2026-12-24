@@ -258,6 +258,8 @@ pub enum ParamError {
     /// `{card_name}` の名前のカードがデータベースに無いか、空白だけが違う別の名前のカードがあって
     /// 決まらない。
     UnknownName(String),
+    /// 登録が指す持ち主か、名前に含まれる言葉が、一覧に無い。
+    UnknownGroup(&'static str),
     /// `{card_name}` の名前のワザが、効果文を持つポケモンに無い。
     UnknownAttack(String),
 }
@@ -270,6 +272,7 @@ impl fmt::Display for ParamError {
             }
             ParamError::OutOfRange(n) => write!(f, "値 {n} が大きすぎる"),
             ParamError::UnknownName(name) => write!(f, "「{name}」という名前のカードが決まらない"),
+            ParamError::UnknownGroup(name) => write!(f, "「{name}」が一覧に無い"),
             ParamError::UnknownAttack(name) => write!(f, "「{name}」という名前のワザが無い"),
         }
     }

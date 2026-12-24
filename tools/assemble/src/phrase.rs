@@ -14,11 +14,13 @@ use ptcg_cards::parts::{
 use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
     DamageSpec, Destination, Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, Recipients, Selection, SpecialCondition, Target, TrainerKind, Var,
-    WeaknessRule, Whose,
+    PokemonFilter, PokemonGroup, PokemonTag, Recipients, Selection, SpecialCondition, Target,
+    TrainerKind, Var, WeaknessRule, Whose,
 };
 
-use crate::slot::{Coins, Count, Held, SlotValue, Who, any_energy, has_kind, special_energy};
+use crate::slot::{
+    Coins, Count, Held, SlotValue, Who, any_energy, has_kind, name_part, special_energy,
+};
 
 pub(crate) mod passive;
 pub(crate) mod usage;
@@ -220,6 +222,14 @@ impl Bound {
             return Err(BuildError::Unsupported("{kind} ではない変数を引いた"));
         };
         Ok(value)
+    }
+
+    /// 1 つのタグで表せる `{kind}`。
+    pub(crate) fn tag(&self, index: usize) -> Result<PokemonTag, BuildError> {
+        match self.kind(index)? {
+            [PokemonFilter::WithTag(tag)] => Ok(*tag),
+            _ => Err(BuildError::Unsupported("タグで表せる種類だけ")),
+        }
     }
 
     fn coins(&self, index: usize) -> Result<Coins, BuildError> {
@@ -492,10 +502,8 @@ pub(crate) fn search(
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
     let filter = p.cards(0)?;
-    if to == Destination::Bench && !only_basic(&filter) {
-        return Err(BuildError::Unsupported(
-            "ベンチに出せるのはたねポケモンだけ",
-        ));
+    if to == Destination::Bench && !only_pokemon(&filter) {
+        return Err(BuildError::Unsupported("ベンチに出せるのはポケモンだけ"));
     }
     let store = vars.fresh()?;
     effect(if revealed {
@@ -505,27 +513,30 @@ pub(crate) fn search(
     })
 }
 
-/// たねポケモンだけに当てはまる条件か。
-fn only_basic(filter: &CardFilter) -> bool {
+/// ポケモンだけに当てはまる条件か。「たね」と書かれていなければ、進化ポケモンも山札からベンチに出せる
+/// （公式 Q&A のロトム「ロトコール」とロトムVSTAR、オトシドリ「おとどけチャレンジ」）。
+fn only_pokemon(filter: &CardFilter) -> bool {
     match filter {
-        CardFilter::BasicPokemon => true,
-        CardFilter::AllOf(filters) => filters.contains(&CardFilter::BasicPokemon),
-        CardFilter::Any
-        | CardFilter::Pokemon
+        CardFilter::Pokemon
+        | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
+        | CardFilter::SkipsStage1 => true,
+        CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
+        CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
+        CardFilter::Any
         | CardFilter::SameName(_)
+        | CardFilter::WithLabel(_)
+        | CardFilter::NameContains(_)
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
-        | CardFilter::AnyOf(_)
-        | CardFilter::Not(_)
-        | CardFilter::SkipsStage1 => false,
+        | CardFilter::Not(_) => false,
     }
 }
 
@@ -563,6 +574,8 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::SameName(_)
+        | CardFilter::WithLabel(_)
+        | CardFilter::NameContains(_)
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
@@ -604,9 +617,21 @@ fn attach_freely_from(
     to: PokemonGroup,
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
+    attach_freely_among(zone, p, selection, to, PokemonFilter::Any, vars)
+}
+
+/// [`attach_freely_from`] と同じだが、つける先を `among` のポケモンに限る。
+fn attach_freely_among(
+    zone: CardZone,
+    p: &Bound,
+    selection: Selection,
+    to: PokemonGroup,
+    among: PokemonFilter,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
     let (chosen, one, pokemon) = (vars.fresh()?, vars.fresh()?, vars.fresh()?);
     Ok(Effect::when(
-        Cond::has_pokemon(to, PokemonFilter::Any),
+        Cond::has_pokemon(to, among),
         Effect::seq([
             Effect::ChooseCards {
                 chooser: YOU,
@@ -615,7 +640,7 @@ fn attach_freely_from(
                 selection,
                 store: chosen,
             },
-            Effect::attach_freely(chosen, to, one, pokemon),
+            Effect::attach_freely_among(chosen, to, among, one, pokemon),
         ]),
     ))
 }
@@ -890,6 +915,21 @@ fn mill_opponent(count: Expr, vars: &mut Vars) -> Result<Effect, BuildError> {
     })
 }
 
+/// `group` の `{kind}` のポケモンを集める命令と、その全員。
+fn collect_kind(
+    p: &Bound,
+    group: PokemonGroup,
+    vars: &mut Vars,
+) -> Result<(Effect, Target), BuildError> {
+    let store = vars.fresh()?;
+    let collect = Effect::CollectPokemonMatching {
+        from: group,
+        filter: PokemonFilter::WithTag(p.tag(0)?),
+        store,
+    };
+    Ok((collect, Target::Chosen(store)))
+}
+
 /// 次の相手の番、`kind` のポケモンからワザのダメージを受けない。
 fn no_damage_from(kind: AttackerKind) -> Result<Piece, BuildError> {
     let effect = ContinuousEffect::NoAttackDamageFrom(kind);
@@ -1071,6 +1111,32 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Note(BENCH_NOTE),
     },
+    Phrase {
+        key: "相手のベンチの{kind}{n}匹に、{n}ダメージ。",
+        build: |p, v| {
+            let filter = PokemonFilter::WithTag(p.tag(0)?);
+            let group = PokemonGroup::Bench(OPPONENT);
+            without_printed(hit_chosen(group, filter, p.n(0)?, p.n(1)?, v))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手の{kind}全員に、それぞれ{n}ダメージ。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            without_printed(Ok(Piece::Hit(Hit {
+                choose: Some(Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(OPPONENT),
+                    filter: PokemonFilter::WithTag(p.tag(0)?),
+                    store,
+                }),
+                target: Target::Chosen(store),
+                amount: Expr::Const(p.n(0)?),
+                without_printed: true,
+            })))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
     // 効果のあとのダメージ。通常のダメージ計算を通す（docs/design-effects.md 2.2、2.4）。
     Phrase {
         key: "新しく出てきたポケモンに{n}ダメージ。",
@@ -1120,6 +1186,23 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, _| {
             let bonus = bonus_damage(mul(p.count(0)?.expr(&p.params)?, p.n(0)?));
             damage(None, bonus)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のベンチの{kind}全員にのっているダメカンの数×{n}ダメージ。",
+        build: |p, v| {
+            let (collect, all) = collect_kind(p, PokemonGroup::Bench(YOU), v)?;
+            times(Some(collect), Expr::DamageCounters(all), p.n(0)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分の{kind}全員についている{type}エネルギーの数×{n}ダメージ追加。",
+        build: |p, v| {
+            let (collect, all) = collect_kind(p, PokemonGroup::Field(YOU), v)?;
+            let energies = Expr::EnergiesOf(all, p.params.energy_type(0)?);
+            damage(Some(collect), bonus_damage(mul(energies, p.n(0)?)))
         },
         follow: Follow::Nothing,
     },
@@ -1190,6 +1273,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
             };
             let energy = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
             times(Some(discard), Expr::CountOf(store, energy), p.n(1)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分の山札を上から{n}枚トラッシュし、その中にある{kind}の枚数×{n}ダメージ。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            let discard = Effect::DiscardDeckTop {
+                player: YOU,
+                count: Expr::Const(p.n(0)?),
+                store,
+            };
+            let kind = CardFilter::PokemonWithTag(p.tag(0)?);
+            times(Some(discard), Expr::CountOf(store, kind), p.n(1)?)
         },
         follow: Follow::Nothing,
     },
@@ -1341,6 +1438,44 @@ pub(crate) const PHRASES: &[Phrase] = &[
             Who::Fixed(_) | Who::ChooseOne(_) => {
                 Err(BuildError::Unsupported("「それぞれ」は全員のときだけ"))
             }
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のベンチの{kind}{n}匹のHPを「{n}」回復する。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let store = v.fresh()?;
+            let damaged = PokemonFilter::DamagedWithTag(p.tag(0)?);
+            effect(Effect::seq([
+                choose_pokemon(PokemonGroup::Bench(YOU), damaged, 1, store),
+                Effect::Heal {
+                    target: Target::Chosen(store),
+                    amount: Expr::Const(p.n(1)?),
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    // のせる側だけが防がれるので、取り除いてからのせる（上級ガイド p.28）。
+    Phrase {
+        key: "自分のベンチの{kind}を{n}匹選び、選んだポケモンにのっているダメカンをすべて、相手のバトルポケモンにのせ替える。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let (from, removed) = (v.fresh()?, v.fresh()?);
+            let kind = PokemonFilter::WithTag(p.tag(0)?);
+            effect(Effect::seq([
+                choose_pokemon(PokemonGroup::Bench(YOU), kind, 1, from),
+                Effect::RemoveDamageCounters {
+                    target: Target::Chosen(from),
+                    count: Expr::DamageCounters(Target::Chosen(from)),
+                    store: removed,
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(OPPONENT),
+                    count: Expr::Count(removed),
+                },
+            ]))
         },
         follow: Follow::Nothing,
     },
@@ -1682,6 +1817,23 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "自分の山札から{cards}を{n}枚まで選び、ベンチに出す。",
         build: |p, v| search(p, up_to(p.n(0)?), Destination::Bench, false, v),
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の山札から{cards}を好きなだけ選び、ベンチに出す。",
+        build: |p, v| search(p, Selection::AnyNumber, Destination::Bench, false, v),
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の山札から{cards}を{n}枚まで選び、{to}に好きなようにつける。",
+        build: |p, v| {
+            let SlotValue::To(to, among) = *p.slot(1)? else {
+                return Err(BuildError::Unsupported("{to} ではない変数を引いた"));
+            };
+            let selection = up_to(p.n(0)?);
+            let attach = attach_freely_among(CardZone::Deck, p, selection, to, among, v)?;
+            effect(shuffled(attach))
+        },
         follow: Follow::Shuffle,
     },
     Phrase {
@@ -2293,6 +2445,19 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     Condition {
         key: "相手のバトルポケモンが{kind}でない",
         build: |p| Ok(not(has_kind(PokemonGroup::Active(OPPONENT), p.kind(0)?))),
+    },
+    Condition {
+        key: "相手の場に{kind}がいる",
+        build: |p| Ok(has_kind(PokemonGroup::Field(OPPONENT), p.kind(0)?)),
+    },
+    Condition {
+        key: "名前に「伝説」とつくスタジアムが場に出ている",
+        build: |_| {
+            Ok(at_least_one(Expr::CardsMatching {
+                from: CardSource::Stadium,
+                filter: CardFilter::NameContains(name_part("伝説")?),
+            }))
+        },
     },
     Condition {
         key: "自分のベンチに{kind}がいる",

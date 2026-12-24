@@ -1155,3 +1155,50 @@ fn a_spot_emptied_without_a_bench_is_judged_after_knock_outs() {
         crate::StepResult::Finished(crate::Outcome::Draw)
     );
 }
+
+/// 互換モードで選ぶポケモンがいるかを確かめるとき、変数で決まる「別の「ポケモンex」」は、いないと決めない。
+#[test]
+fn a_pokemon_chosen_after_another_does_not_forbid_the_attack_in_compat_mode() {
+    let choose = |filter, store| Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store,
+    };
+    let effect = |first| {
+        Effect::seq([
+            choose(first, Var(0)),
+            Effect::PlaceDamageCounters {
+                target: Target::Chosen(Var(0)),
+                count: Expr::Const(1),
+            },
+            choose(
+                PokemonFilter::OtherWithTag(Var(0), crate::catalog::PokemonTag::Ex),
+                Var(1),
+            ),
+        ])
+    };
+    for (first, offered) in [
+        (PokemonFilter::Any, vec![0]),
+        (
+            PokemonFilter::WithTag(crate::catalog::PokemonTag::Ex),
+            vec![],
+        ),
+    ] {
+        let user = fire().attack_without_damage(&[]).effect(effect(first));
+        let cards = TestCatalog::new().add_pokemon(CardId(1), user).build();
+        let side = || {
+            Side::new()
+                .active(CardId(1))
+                .deck([CardId(1); 3])
+                .prizes([CardId(1)])
+        };
+        let mut game = Scenario::new(cards)
+            .you(side())
+            .opponent(side())
+            .cabt_compatible()
+            .build();
+        assert_eq!(game.offered_attacks(), offered, "{first:?}");
+    }
+}

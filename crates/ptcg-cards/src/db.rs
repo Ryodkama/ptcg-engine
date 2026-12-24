@@ -11,12 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, DefId, Hp, NameId, Passive,
-    PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
+    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardLabel, DefId, Hp, NameId,
+    NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
 use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
+use crate::name_part::NameParts;
+use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError};
 use effects::CardEffects;
 
@@ -46,6 +48,10 @@ struct Groups {
     def: DefId,
     /// 進化元の名前。進化するポケモンでなければ `None`。
     evolves_from: Option<NameId>,
+    /// ポケモンの持ち主。
+    owner: Option<OwnerId>,
+    /// 名前につく言葉。
+    name_parts: NameParts,
 }
 
 /// ID から位置を引く表。定義は対戦の中で何度も引くので、大きな `CardData` をまたいで探さずに済ませる。
@@ -275,16 +281,32 @@ impl CardCatalog for CardDb {
     }
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
-        let p = CardDb::pokemon(self, id)?;
+        let index = self.index(id)?;
+        let CardData::Pokemon(p) = self.cards.get(index)? else {
+            return None;
+        };
         Some(PokemonStats {
             hp: p.hp,
             pokemon_type: p.pokemon_type,
             weakness: p.weakness,
             resistance: p.resistance,
-            attacks: &self.card_effects(id)?.attacks,
+            attacks: &self.effects.get(index)?.attacks,
             prizes: p.prizes,
-            tags: p.tags,
+            tags: p.tags.owned_by(self.groups.get(index)?.owner),
         })
+    }
+
+    fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
+        self.groups(id)
+            .is_some_and(|groups| groups.name_parts.contains(part))
+    }
+
+    fn label(&self, id: CardId) -> Option<CardLabel> {
+        match self.get(id)? {
+            CardData::Pokemon(p) => p.tags.label(),
+            CardData::Trainer(t) => t.label,
+            CardData::BasicEnergy(_) => None,
+        }
     }
 
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
@@ -419,10 +441,16 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
             })?),
             CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
         };
+        let owner = match card {
+            CardData::Pokemon(p) => owner_of(&p.name),
+            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+        };
         groups.push(Groups {
             name,
             def,
             evolves_from,
+            owner,
+            name_parts: NameParts::of(card.name()),
         });
     }
     Ok(groups)
@@ -444,7 +472,7 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
 /// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
 ///
-/// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に
+/// HP などの数値、タグ、「古代」「未来」の区分はカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に
 /// 関わらないので比べない（docs/design-cards.md 3 章）。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
@@ -488,6 +516,7 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 regulations: _,
                 trainer_kind,
                 ace_spec,
+                label: _,
                 text,
             } = a;
             *trainer_kind == b.trainer_kind && *ace_spec == b.ace_spec && *text == b.text
@@ -598,7 +627,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use ptcg_engine::{EnergyType, RetreatCost};
+    use ptcg_engine::{EnergyType, PokemonTag, RetreatCost};
 
     use ptcg_engine::{Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
 
@@ -606,7 +635,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 6, "cards": [
+        json!({"v": 7, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -750,6 +779,38 @@ mod tests {
         assert_eq!(CardCatalog::pokemon(&db, CardId(15)), None);
     }
 
+    /// 持ち主は名前から決め、区分のタグに足す。同じ名前の始まりのトレーナーズはポケモンではない。
+    #[test]
+    fn engine_reads_the_owner_from_the_name() {
+        let mut f = file();
+        pokemon(&mut f, 10)["name"] = json!("ロケット団のアカネズミ");
+        pokemon(&mut f, 10)["tags"] = json!(["ancient"]);
+        pokemon(&mut f, 20)["evolves_from"] = json!("ロケット団のアカネズミ");
+        let db = load(&f).unwrap();
+        let has = |id, tag| {
+            CardCatalog::pokemon(&db, CardId(id)).is_some_and(|stats| stats.tags.contains(tag))
+        };
+        let rocket = PokemonTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
+        assert!(has(10, rocket) && has(10, PokemonTag::Ancient));
+        assert!(!has(20, rocket) && !has(20, PokemonTag::Ancient));
+    }
+
+    #[test]
+    fn engine_reads_the_label_of_pokemon_and_trainers() {
+        let mut f = file();
+        pokemon(&mut f, 10)["tags"] = json!(["ancient"]);
+        f["cards"].as_array_mut().unwrap().push(json!({
+            "kind": "trainer", "id": 40, "name": "未来の本", "expansion": "SV1S", "regulations": [],
+            "trainer": "item", "ace_spec": false, "label": "future", "text": "",
+        }));
+        let db = load(&f).unwrap();
+        let label = |id| CardCatalog::label(&db, CardId(id));
+        assert_eq!(label(10), Some(CardLabel::Ancient));
+        assert_eq!(label(20), None);
+        assert_eq!(label(30), None);
+        assert_eq!(label(40), Some(CardLabel::Future));
+    }
+
     #[test]
     fn round_trips_through_json() {
         let db = load(&file()).unwrap();
@@ -831,8 +892,11 @@ mod tests {
 
     #[test]
     fn unsupported_version_is_error_even_if_body_differs() {
-        let f = json!({"v": 7, "cards": "v7 の形"});
-        assert!(matches!(load(&f), Err(CardDbError::UnsupportedVersion(7))));
+        let f = json!({"v": FORMAT_VERSION + 1, "cards": "次の形"});
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::UnsupportedVersion(v)) if v == FORMAT_VERSION + 1
+        ));
     }
 
     #[test]

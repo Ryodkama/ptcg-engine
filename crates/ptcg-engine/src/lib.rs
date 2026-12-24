@@ -34,7 +34,7 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind,
+    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind, CardLabel,
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition,
     DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FirstTurn, Hp,
     KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, PokemonTag,
@@ -55,7 +55,10 @@ pub use effect::{
     Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
-pub use ids::{AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, PlayerId, PokemonId};
+pub use ids::{
+    AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, NamePartId, OwnerId, PlayerId,
+    PokemonId,
+};
 pub use observe::{
     CardView, EffectSource, HiddenZone, Observation, PlayerEffectView, PlayerView, PokemonEffect,
     PokemonEffectView, PokemonView,

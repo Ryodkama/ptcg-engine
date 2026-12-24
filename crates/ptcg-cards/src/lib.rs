@@ -3,6 +3,8 @@
 mod data;
 mod db;
 mod generated;
+mod name_part;
+mod owner;
 mod registry;
 #[cfg(test)]
 mod testing;
@@ -15,6 +17,8 @@ pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
     EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
+pub use name_part::{NAME_PARTS, name_part_id};
+pub use owner::{OWNERS, owner_id, owner_of};
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, TemplateError, TextKind,
 };
@@ -38,6 +42,6 @@ pub mod parts {
 
 // 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
 pub use ptcg_engine::{
-    Attack, Damage, DamageMark, EnergyType, Hp, PokemonTag, PokemonTags, PrizeCount, Resistance,
-    RetreatCost, Stage, TrainerKind, Weakness, WeaknessModifier,
+    Attack, CardLabel, Damage, DamageMark, EnergyType, Hp, PokemonTag, PokemonTags, PrizeCount,
+    Resistance, RetreatCost, Stage, TrainerKind, Weakness, WeaknessModifier,
 };
