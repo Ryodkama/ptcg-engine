@@ -1,12 +1,13 @@
 """見えない情報を使わない探索のテスト。架空のカードだけを使う。"""
 
+import importlib.util
 import json
 import unittest
 
 import ptcg_py
 from encoding import tables
 from test_encoding import edited, new_game, states
-from test_ptcg_py import CARDS, DECKS
+from test_ptcg_py import CARDS, DECKS, HERE, numpy
 
 KNOWS_NOTHING = [False, False]
 
@@ -383,6 +384,17 @@ class Batches(unittest.TestCase):
                     shared += key in meanings
                     self.assertEqual(meanings.setdefault(key, meaning), meaning)
         self.assertGreater(shared, 50)
+
+
+@unittest.skipIf(numpy is None, "numpy が無い")
+class Example(unittest.TestCase):
+    def test_the_search_beats_random_play(self):
+        path = HERE.parent / "examples" / "search_play.py"
+        spec = importlib.util.spec_from_file_location("search_play", path)
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        scores = [example.play(CARDS, DECKS, 0, index, worlds=4)[0] for index in range(8)]
+        self.assertGreaterEqual(sum(scores), 6)
 
 
 class OrdinaryGames(unittest.TestCase):
