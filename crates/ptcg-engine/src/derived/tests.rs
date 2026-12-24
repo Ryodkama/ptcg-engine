@@ -1148,6 +1148,12 @@ mod energy_units {
         }
         assert!(!energy.pays(&Cost::printed(&[PSYCHIC, FIRE])));
         assert!(!energy.pays(&Cost::printed(&[PSYCHIC, DARK, DARK])));
+        // 1 個を、超と悪の両方には使えない。すべてのタイプとして働くものも同じ。
+        for provides in [both, ALL] {
+            let one = units(&[(provides, 1), (of_type(FIRE), 1)]);
+            assert!(!one.pays(&Cost::printed(&[PSYCHIC, DARK])), "{provides:?}");
+            assert!(one.pays(&Cost::printed(&[PSYCHIC, FIRE])), "{provides:?}");
+        }
         // 基本超エネルギーを超に使えば、残りの 2 個で悪を満たせる。
         let more = units(&[(both, 2), (of_type(PSYCHIC), 1)]);
         assert!(more.pays(&Cost::printed(&[DARK, DARK, PSYCHIC])));

@@ -1311,62 +1311,91 @@ fn an_attack_from_an_earlier_turn_has_no_attack_user() {
     assert_eq!(game.damage_counters(YOU), DamageCounters(0));
 }
 
-/// 「このカードをつけているポケモンが使うワザの効果で」トラッシュされたときだけ、つけなおす。相手のワザがかけて
-/// おいた効果でトラッシュしても、つけなおさない。
-#[test]
-fn energy_discarded_by_a_listener_does_not_come_back() {
-    const RETURNS: CardId = CardId(2);
-    let cards = Var(0);
-    let collect = |from| Effect::CollectCards {
-        from,
-        filter: CardFilter::Any,
-        store: cards,
-    };
-    let discard = Effect::seq([
-        collect(CardSource::Attached(Target::This)),
+/// つけているポケモンが使うワザの効果でトラッシュされたら、つけなおす特殊エネルギー。
+const RETURNS: CardId = CardId(2);
+
+/// `target` についているエネルギーを、すべてトラッシュする。
+fn discard_energies(target: Target) -> Effect {
+    Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Attached(target),
+            filter: CardFilter::Any,
+            store: Var(0),
+        },
         Effect::MoveCards {
-            cards,
+            cards: Var(0),
             to: Destination::Discard,
         },
-    ]);
+    ])
+}
+
+/// 効果 `effect` のワザ（0 番目）と、10 ダメージのワザを持つ [`PLAIN`] と、[`RETURNS`] の場面。
+fn returning_energy(effect: Effect, you: Side, opponent: Side) -> Game {
     let attach_again = Effect::seq([
-        collect(CardSource::ThisEnergy),
+        Effect::CollectCards {
+            from: CardSource::ThisEnergy,
+            filter: CardFilter::Any,
+            store: Var(0),
+        },
         Effect::AttachEnergy {
-            cards,
+            cards: Var(0),
             to: Target::This,
         },
     ]);
-    let colorless = Provides::Type(EnergyType::Colorless);
     let energy = SpecialEnergyDef {
         triggers: vec![Trigger {
             when: TriggerWhen::DiscardedByHoldersAttack(None),
             effect: attach_again,
         }],
-        ..SpecialEnergyDef::new(colorless, 1)
-    };
-    let later = Effect::Listen {
-        target: Target::Active(PlayerSpec::Opponent),
-        trigger: Box::new(Trigger {
-            when: TriggerWhen::EndOfTurn(Whose::Opponent),
-            effect: discard,
-        }),
-        duration: Duration::OpponentsNextTurn,
+        ..SpecialEnergyDef::new(Provides::Type(EnergyType::Colorless), 1)
     };
     let plain = TestPokemon::basic(EnergyType::Colorless, 100)
         .attack_without_damage(&[])
-        .effect(later)
+        .effect(effect)
         .attack(&[], 10);
     let catalog = TestCatalog::new()
         .add_pokemon(PLAIN, plain)
         .add_special_energy_def(RETURNS, energy)
         .build();
     let side = |side: Side| side.prizes([PLAIN; 6]).deck([PLAIN; 9]);
-    let theirs = Side::new().active(pokemon(PLAIN).energies([RETURNS]));
-    let mut game = Scenario::new(catalog)
+    Scenario::new(catalog)
         .turn(3)
-        .you(side(Side::new().active(PLAIN)))
-        .opponent(side(theirs))
-        .build();
+        .you(side(you))
+        .opponent(side(opponent))
+        .build()
+}
+
+/// ワザを使ったポケモンについていたものだけを、つけなおす。ほかのポケモンについていたものは戻らない。
+#[test]
+fn only_the_energy_of_the_attacker_comes_back() {
+    let everything = Effect::seq([
+        discard_energies(Target::This),
+        discard_energies(Target::Bench(PlayerSpec::You)),
+    ]);
+    let holder = || pokemon(PLAIN).energies([RETURNS]);
+    let you = Side::new().active(holder()).bench(holder());
+    let mut game = returning_energy(everything, you, Side::new().active(PLAIN));
+    let [own, benched] = [game.active(YOU), game.bench(YOU, 0)].map(|p| p.energies().to_vec());
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).energies(), own);
+    assert!(game.bench(YOU, 0).energies().is_empty());
+    assert_eq!(game.ids(YOU, Zone::Discard).len(), benched.len());
+}
+
+/// 相手のワザがかけておいた効果でトラッシュしても、つけなおさない。
+#[test]
+fn energy_discarded_by_a_listener_does_not_come_back() {
+    let later = Effect::Listen {
+        target: Target::Active(PlayerSpec::Opponent),
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Opponent),
+            effect: discard_energies(Target::This),
+        }),
+        duration: Duration::OpponentsNextTurn,
+    };
+    let theirs = Side::new().active(pokemon(PLAIN).energies([RETURNS]));
+    let mut game = returning_energy(later, Side::new().active(PLAIN), theirs);
     game.use_attack(0);
     game.end_turn();
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));

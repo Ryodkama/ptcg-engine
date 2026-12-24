@@ -9,7 +9,8 @@ use std::num::NonZeroU8;
 use serde::Serialize;
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
-use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
+use crate::card::CardInstance;
+use crate::catalog::{CardKind, ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -591,21 +592,28 @@ impl GameState {
     }
 
     fn provided_energies(&self, pokemon: &FieldPokemon, me: PlayerId) -> Vec<ProvidedEnergy> {
-        if pokemon.energies().is_empty() {
-            return Vec::new();
+        let mut provided = Vec::with_capacity(pokemon.energies().len());
+        for &card in pokemon.energies() {
+            let Some(id) = self.card(card).map(CardInstance::id) else {
+                continue;
+            };
+            // 基本エネルギーだけなら、派生値を引かずに決まる。
+            let (provides, units) = match self.catalog().kind(id) {
+                Some(CardKind::BasicEnergy { energy_type }) => (Provides::Type(energy_type), 1),
+                Some(CardKind::SpecialEnergy) => {
+                    let derived = self.derived().pokemon(pokemon.card());
+                    let Some(unit) = derived.and_then(|values| values.energy().unit(card)) else {
+                        continue;
+                    };
+                    (unit.provides, unit.count)
+                }
+                Some(CardKind::Pokemon { .. } | CardKind::Trainer(_)) | None => continue,
+            };
+            if self.is_known(card, me) {
+                provided.push(ProvidedEnergy { provides, units });
+            }
         }
-        let Some(derived) = self.derived().pokemon(pokemon.card()) else {
-            return Vec::new();
-        };
-        let energies = pokemon.energies().iter();
-        energies
-            .filter(|&&card| self.is_known(card, me))
-            .filter_map(|&card| derived.energy().unit(card))
-            .map(|unit| ProvidedEnergy {
-                provides: unit.provides,
-                units: unit.count,
-            })
-            .collect()
+        provided
     }
 
     fn knock_out_views(&self, owner: PlayerId) -> Vec<KnockOutView> {
