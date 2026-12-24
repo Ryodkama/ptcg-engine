@@ -149,6 +149,9 @@ pub struct Game {
     cards: Cards,
     state: GameState,
     status: Status,
+    /// 次の `step` で panic させる。engine の不具合の扱いを確かめるため。
+    #[cfg(test)]
+    pub(crate) panics: bool,
 }
 
 impl Game {
@@ -219,6 +222,8 @@ impl Game {
             cards,
             state,
             status,
+            #[cfg(test)]
+            panics: false,
         }
     }
 
@@ -240,10 +245,16 @@ impl Game {
                 action,
                 len: choices.len(),
             })?;
+        #[cfg(test)]
+        let panics = self.panics;
         let state = &mut self.state;
-        let next = catch(|| match state.apply(choice) {
-            Ok(()) => status(state.step()),
-            Err(error) => Status::Finished(End::Error(error.to_string())),
+        let next = catch(|| {
+            #[cfg(test)]
+            assert!(!panics, "テストの panic");
+            match state.apply(choice) {
+                Ok(()) => status(state.step()),
+                Err(error) => Status::Finished(End::Error(error.to_string())),
+            }
         });
         self.status = next.unwrap_or_else(Status::Broken);
         match self.end() {
@@ -518,6 +529,17 @@ mod tests {
     }
 
     #[test]
+    fn limits_are_aborts_and_faults_are_errors() {
+        let end = |reason| End::from(Outcome::Aborted(reason));
+        for reason in [AbortReason::DecisionLimit, AbortReason::SpinLimit] {
+            assert!(matches!(end(reason), End::Aborted(_)), "{reason:?}");
+        }
+        for reason in [AbortReason::NoFrame, AbortReason::NoChoices] {
+            assert!(matches!(end(reason), End::Error(_)), "{reason:?}");
+        }
+    }
+
+    #[test]
     fn rewards_are_zero_sum() {
         assert_eq!(End::Win(PlayerId::P0).rewards(), [1.0, -1.0]);
         assert_eq!(End::Win(PlayerId::P1).rewards(), [-1.0, 1.0]);
@@ -536,6 +558,16 @@ mod tests {
             Game::load(&other_cards, &saved),
             Err(GameError::Save(_))
         ));
+        let text = String::from_utf8(saved.clone()).unwrap();
+        let version = format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"));
+        for (from, to) in [
+            (version.as_str(), r#""version":"0.0.0""#),
+            (r#""format":1"#, r#""format":0"#),
+        ] {
+            assert!(text.contains(from));
+            let error = Game::load(&cards, text.replacen(from, to, 1).as_bytes()).unwrap_err();
+            assert!(error.to_string().contains("読めない"), "{error}");
+        }
         let mut trailing = saved.clone();
         trailing.extend(b"{}");
         for bytes in [&b""[..], b"{}\n{}", &saved[..saved.len() / 2], &trailing] {
@@ -550,13 +582,15 @@ mod tests {
             Err("panic: 壊れた".to_owned())
         );
         let mut game = new_game(1, GameConfig::default());
-        game.status = Status::Broken("panic".to_owned());
+        game.panics = true;
+        assert!(matches!(game.step(0), Err(GameError::Engine(_))));
         assert!(matches!(game.step(0), Err(GameError::Finished)));
         assert!(matches!(
             game.observe(PlayerId::P0),
             Err(GameError::Engine(_))
         ));
         assert!(matches!(game.save(), Err(GameError::Engine(_))));
-        assert_eq!(game.end(), Some(End::Error("panic".to_owned())));
+        let message = "panic: テストの panic".to_owned();
+        assert_eq!(game.end(), Some(End::Error(message)));
     }
 }

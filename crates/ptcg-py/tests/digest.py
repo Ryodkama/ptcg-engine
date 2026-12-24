@@ -30,8 +30,13 @@ def play_vec(cards, decks, seed, games, num_envs, num_threads=None):
     """`VecEnv` で並列に回し、番号の順に返す。"""
     env = ptcg_py.VecEnv(cards, decks, num_envs, seed, num_threads=num_threads)
     results = {}
-    while len(results) < games:
+    # 無作為な対戦は、長くても数百判断で終わる。番号を誤ると終わらないので、上限を設ける。
+    for _ in range(1000 * (games // num_envs + 2)):
+        if len(results) == games:
+            break
         for g in env.step(env.random_actions()).finished:
             if g.game_index < games:
                 results[g.game_index] = (g.game_index, g.outcome, g.turns, g.decisions)
+    missing = [index for index in range(games) if index not in results]
+    assert not missing, f"始まらないか終わらない対戦がある: {missing}"
     return [results[index] for index in range(games)]

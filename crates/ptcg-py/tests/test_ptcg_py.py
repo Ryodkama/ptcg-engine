@@ -140,6 +140,16 @@ class OneGame(unittest.TestCase):
         self.assertEqual(game.outcome.reason, "DecisionLimit")
         self.assertIsNone(game.outcome.winner)
 
+    def test_settings_reach_the_engine(self):
+        default = {"max_decisions": 10_000, "tiebreak": False, "rules": "official"}
+        self.assertEqual(config_of(new_game()), default)
+        settings = {"max_decisions": None, "tiebreak": True, "rules": "cabt_compatible"}
+        self.assertEqual(config_of(new_game(**settings)), settings)
+        env = ptcg_py.VecEnv(CARDS, DECKS, 1, 0)
+        self.assertEqual(config_of(env.game(0)), default)
+        env = ptcg_py.VecEnv(CARDS, DECKS, 1, 0, **settings)
+        self.assertEqual(config_of(env.game(0)), settings)
+
     def test_copies_and_saves_continue_the_same_way(self):
         game = play(new_game(3), ptcg_py.RandomChooser(3), limit=50)
         others = [game.copy(), copy.copy(game), copy.deepcopy(game)]
@@ -292,6 +302,33 @@ class ManyGames(unittest.TestCase):
                 self.assertEqual(batch.outcomes[game.env], codes[winner])
         self.assertEqual(winners, {0, 1})
         self.assertGreater(uneven, 0)
+
+    def test_other_threads_run_during_a_step(self):
+        """GIL を離さなければ、もう 1 つのスレッドは `step` の間に 1 度も動けない。"""
+        env = ptcg_py.VecEnv(CARDS, DECKS, 64, 0, num_threads=1)
+        gate, ran = threading.Lock(), []
+
+        def wait():
+            with gate:
+                ran.append(True)
+
+        thread = threading.Thread(target=wait)
+        interval = sys.getswitchinterval()
+        # Python のコードの途中では切り替わらないようにする。
+        sys.setswitchinterval(1000)
+        try:
+            gate.acquire()
+            thread.start()
+            gate.release()
+            # 切り替わるきっかけは `step` だけ。起きるまでの時間は決まらないので繰り返す。
+            for _ in range(2000):
+                env.step(env.random_actions())
+                if ran:
+                    break
+            self.assertTrue(ran)
+        finally:
+            sys.setswitchinterval(interval)
+            thread.join()
 
     def test_invalid_actions_step_no_game(self):
         env = ptcg_py.VecEnv(CARDS, DECKS, 3, 1)

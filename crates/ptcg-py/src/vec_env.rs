@@ -370,6 +370,23 @@ mod tests {
         assert_eq!(saves(&env), before);
     }
 
+    /// 1 つの対戦で engine が panic しても、ほかの対戦は進み、その枠は次の対戦を始める。
+    #[test]
+    fn an_engine_fault_ends_only_its_own_game() {
+        for threads in [1, 3] {
+            let mut env = new_env(3, threads, 10_000);
+            env.slots[1].game.panics = true;
+            let finished = env.step(&[0, 0, 0]).unwrap();
+            assert_eq!(finished.len(), 1);
+            assert_eq!((finished[0].env, finished[0].game_index), (1, 1));
+            assert!(matches!(&finished[0].end, End::Error(_)));
+            let decisions: Vec<u32> = env.slots.iter().map(|s| s.game.decisions()).collect();
+            assert_eq!(decisions, [1, 0, 1]);
+            assert_eq!(env.slots[1].game_index, 4);
+            env.step(&[0, 0, 0]).unwrap();
+        }
+    }
+
     #[test]
     fn reset_repeats_the_same_games() {
         let mut env = new_env(3, 1, 50);
