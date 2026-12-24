@@ -1208,7 +1208,7 @@ fn searching_the_deck_for_kinds() {
         ),
     ]);
     // カードの名前ではない「」は、名前として読まない
-    let group = "自分の山札から「マグマ団のポケモン」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    let group = "自分の山札から「ギンガ団のポケモン」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
     assert!(is_unsupported(
         &try_trainer(TrainerKind::Item, group).unwrap_err()
     ));

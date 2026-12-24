@@ -6,7 +6,7 @@
 use ptcg_engine::OwnerId;
 
 /// 効果文が指す持ち主。並び順が [`OwnerId`] で、保存した対戦にも残るので、足すときは最後に足す。
-pub const OWNERS: [&str; 13] = [
+pub const OWNERS: [&str; 15] = [
     "ロケット団",
     "N",
     "ホップ",
@@ -20,6 +20,8 @@ pub const OWNERS: [&str; 13] = [
     "エリカ",
     "ペパー",
     "アオキ",
+    "マグマ団",
+    "アクア団",
 ];
 
 /// 持ち主 `owner` の ID。[`OWNERS`] に無ければ `None`。
@@ -87,11 +89,13 @@ mod tests {
             "エリカ",
             "ペパー",
             "アオキ",
+            "マグマ団",
+            "アクア団",
         ];
         assert_eq!(OWNERS[..known.len()], known);
         for (id, owner) in (0..).zip(known) {
             assert_eq!(owner_id(owner), Some(OwnerId(id)), "{owner}");
         }
-        assert_eq!(owner_id("マグマ団"), None);
+        assert_eq!(owner_id("ギンガ団"), None);
     }
 }

@@ -82,7 +82,7 @@ fn groups_select_cards() {
         assert_eq!(searched(text), filter, "{text}");
     }
     // 知らない持ち主と言葉は読まない
-    for text in ["「マグマ団のポケモン」", "、名前に「ピカ」とつくポケモン"]
+    for text in ["「ギンガ団のポケモン」", "、名前に「ピカ」とつくポケモン"]
     {
         let text = format!(
             "自分の山札から{text}を1枚選び、相手に見せて、手札に加える。そして山札を切る。"

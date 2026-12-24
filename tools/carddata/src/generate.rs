@@ -2154,18 +2154,18 @@ mod tests {
         );
         assert!(f.report().errors.is_empty());
         f.texts["cards"]["2"]["abilities"][0]["text"] =
-            json!("「ロケット団のポケモン」と「マグマ団のポケモン」を選ぶ。");
+            json!("「ロケット団のポケモン」と「ギンガ団のポケモン」を選ぶ。");
         assert_eq!(
             f.error_of_card2(),
-            CardErrorKind::UnknownOwner("マグマ団".to_owned())
+            CardErrorKind::UnknownOwner("ギンガ団".to_owned())
         );
 
-        let unknown = "自分の「マグマ団のポケモン」を選ぶ。";
+        let unknown = "自分の「ギンガ団のポケモン」を選ぶ。";
         let mut f = Fixture::new();
         f.texts["cards"]["2"]["attacks"][0]["text"] = json!(unknown);
         assert_eq!(
             f.error_of_card2(),
-            CardErrorKind::UnknownOwner("マグマ団".to_owned())
+            CardErrorKind::UnknownOwner("ギンガ団".to_owned())
         );
         let mut f = Fixture::new();
         f.add_trainer(
@@ -2176,7 +2176,7 @@ mod tests {
         );
         assert_eq!(
             only_error(&f, 40),
-            CardErrorKind::UnknownOwner("マグマ団".to_owned())
+            CardErrorKind::UnknownOwner("ギンガ団".to_owned())
         );
     }
 
