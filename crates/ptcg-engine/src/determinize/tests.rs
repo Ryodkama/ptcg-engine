@@ -495,6 +495,97 @@ fn effects_that_involve_cards_the_player_cannot_see_are_refused() {
     assert!(game.state().information_set(YOU).is_ok());
 }
 
+/// 手札をすべて相手に知られていても、伏せて選んだカードがどれかは、相手には分からない。どれを選んでも、
+/// 選んでいる途中でも、選び終えて効果が持っている間でも、相手から見た結果は同じになる。
+#[test]
+fn a_private_choice_among_known_cards_is_not_told() {
+    let choose_two = |zone| {
+        Effect::seq([
+            choose(
+                PlayerSpec::You,
+                zone,
+                Selection::Exactly(Expr::Const(2)),
+                V0,
+            ),
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::Opponent,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V1,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::DeckTop,
+            },
+        ])
+    };
+    // 選択肢の `picks` 番目を順に選んだあとの、相手から見た様子。
+    let seen_after = |zone, picks: &[usize]| {
+        let side = || Side::new().active(MON).bench(MON).prizes([MON; 6]);
+        let cards_in_pile = energies(FIRST_ENERGY, 3);
+        let you = match zone {
+            CardZone::Hand => side().hand(cards_in_pile),
+            CardZone::Discard => side().discard(cards_in_pile),
+            CardZone::Deck => side().deck(cards_in_pile),
+        };
+        let mut game = Scenario::new(cards()).you(you).opponent(side()).build();
+        game.resolve(choose_two(zone));
+        for card in game.state().zones(YOU).hand().to_vec() {
+            game.state_mut().reveal(card, OPPONENT).unwrap();
+        }
+        for &pick in picks {
+            let choice = game.decision().choices()[pick];
+            game.apply(choice);
+        }
+        game.decision();
+        let state = game.state();
+        (state.observe(OPPONENT), state.information_set(OPPONENT))
+    };
+    let refused = Err(DeterminizeError::HiddenCardInEffect);
+    for (one, other) in [([0].as_slice(), [1].as_slice()), (&[0, 0], &[1, 1])] {
+        let one = seen_after(CardZone::Hand, one);
+        assert_eq!(one, seen_after(CardZone::Hand, other));
+        assert_eq!(one.1, refused);
+        // トラッシュから選ぶのは、両者に見えている。
+        assert!(seen_after(CardZone::Discard, &[0]).1.is_ok());
+        assert!(seen_after(CardZone::Discard, &[0, 0]).1.is_ok());
+    }
+}
+
+/// 伏せて選んだカードも、トラッシュすれば、選んだことが両者に分かる。
+#[test]
+fn a_private_choice_is_told_once_the_cards_are_seen() {
+    let mut game = game();
+    game.resolve(Effect::seq([
+        choose(
+            PlayerSpec::You,
+            CardZone::Hand,
+            Selection::Exactly(Expr::Const(1)),
+            V0,
+        ),
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::Opponent,
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Count(V0)),
+            store: V1,
+        },
+        Effect::Draw {
+            player: PlayerSpec::You,
+            count: Expr::Count(V0),
+        },
+    ]));
+    let choice = game.decision().choices()[0];
+    game.apply(choice);
+    assert_eq!(game.decision().player(), OPPONENT);
+    assert!(game.state().information_set(OPPONENT).is_ok());
+}
+
 /// 選んだエネルギーを山札にもどして切ると、効果の変数には、どこにあるか分からなくなったカードが残る。
 /// もう読まない変数なので、選んだ人の次の判断でも、相手の次の判断でも作り直せる
 /// （オーガポン いどのめんexの「げきりゅうポンプ」の形）。

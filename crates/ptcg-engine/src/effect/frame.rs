@@ -399,7 +399,7 @@ impl EffectFrame {
         })
     }
 
-    /// `viewer` に見えないカードが入っていて、もう読まない変数を、カードの無い変数にする。`later` は、
+    /// 中身が `viewer` に分からず、もう読まない変数を、カードの無い変数にする。`later` は、
     /// この効果のあとに同じ変数で行う効果。
     ///
     /// 使い終わった変数には、山札にもどして切ったカードなどが残っている。
@@ -410,8 +410,7 @@ impl EffectFrame {
         later: &[Effect],
     ) {
         for var in self.vars.card_vars() {
-            let cards = self.vars.cards(var);
-            if cards.iter().all(|&card| state.is_known(card, viewer)) {
+            if !self.hides_var_from(state, viewer, var) {
                 continue;
             }
             let tasks = self.tasks.iter().rev();
@@ -420,20 +419,31 @@ impl EffectFrame {
                 .then(|| unread::of_effect(&Effect::Seq(later.to_vec()), var));
             if used != Use::Reads {
                 // 変数があることは残す。まだ何も選んでいないかの判定に使う。
-                self.vars.set(var, Value::Cards(Vec::new()));
+                self.set_cards(var, Vec::new(), Watchers::EVERYONE);
             }
         }
     }
 
-    /// 変数か、選んでいる途中の列に、`viewer` に見えないカードがあるか。
+    /// 変数 `var` のカードの中身が、`viewer` に分からないか。カードを知っていても、選ばれたことを
+    /// 知らなければ分からない（見せたことのある手札から、相手に伏せて選んだときなど）。
+    fn hides_var_from(&self, state: &GameState, viewer: PlayerId, var: Var) -> bool {
+        let mut cards = self.vars.cards(var).iter();
+        !self.watchers_of(var).contains(viewer) || cards.any(|&card| !state.is_known(card, viewer))
+    }
+
+    /// 変数か、選んでいる途中の列に、`viewer` に分からないカードがあるか。
     pub(crate) fn holds_card_hidden_from(&self, state: &GameState, viewer: PlayerId) -> bool {
-        let hidden = |card: CardIdx| !state.is_known(card, viewer);
-        self.vars.all_cards().any(hidden)
+        let mut vars = self.vars.card_vars().into_iter();
+        vars.any(|var| self.hides_var_from(state, viewer, var))
             || self.tasks.iter().any(|task| match task {
                 Task::Ask(Ask {
-                    kind: AskKind::Cards { picked, .. },
-                    ..
-                }) => picked.iter().copied().any(hidden),
+                    chooser,
+                    kind: AskKind::Cards { picked, from, .. },
+                }) => {
+                    let private = *chooser != viewer && !from.is_public();
+                    let mut picked = picked.iter();
+                    picked.any(|&card| private || !state.is_known(card, viewer))
+                }
                 Task::Ask(_)
                 | Task::Run(_)
                 | Task::Repeat { .. }
@@ -889,10 +899,17 @@ impl EffectFrame {
                 if shielded.contains(&pokemon) {
                     return Ok(());
                 }
+                let mut attached_all = true;
                 for card in self.vars.cards(cards).to_vec() {
                     if attach_energy(state, card, pokemon)? {
                         self.mark_performed();
+                    } else {
+                        attached_all = false;
                     }
+                }
+                // 場につけたカードは、選んだことも両者に分かる。
+                if attached_all {
+                    self.watchers.insert(cards, Watchers::EVERYONE);
                 }
             }
             Effect::AttachEnergyToEach { cards, to } => {
@@ -1251,13 +1268,22 @@ impl EffectFrame {
         } else {
             self.watchers_of(cards)
         };
+        let mut moved_all = true;
         for card in self.scope(state).cards_to_move(cards) {
-            if holder(state, card).is_some_and(|holder| shielded.contains(&holder)) {
-                continue;
-            }
-            if move_card(state, card, to, reveal, watchers)? {
+            let blocked = holder(state, card).is_some_and(|holder| shielded.contains(&holder));
+            if !blocked && move_card(state, card, to, reveal, watchers)? {
                 self.mark_performed();
+            } else {
+                moved_all = false;
             }
+        }
+        // 見える所に置いたカードは、選んだことも両者に分かる。
+        let seen = match to {
+            Destination::Discard | Destination::Bench => true,
+            Destination::Hand | Destination::DeckTop | Destination::DeckBottom => reveal,
+        };
+        if seen && moved_all {
+            self.watchers.insert(cards, Watchers::EVERYONE);
         }
         Ok(())
     }

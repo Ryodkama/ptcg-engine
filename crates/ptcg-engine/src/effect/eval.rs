@@ -71,28 +71,17 @@ impl Vars {
         }
     }
 
-    /// カードの入っている変数。
+    /// カードを入れた変数。1 枚も選ばなかったものも含む。
     pub(crate) fn card_vars(&self) -> Vec<Var> {
-        let holds_card = |value: &Value| match value {
-            Value::Cards(cards) => !cards.is_empty(),
+        let is_cards = |value: &Value| match value {
+            Value::Cards(_) => true,
             Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } => false,
         };
         self.0
             .iter()
-            .filter(|(_, value)| holds_card(value))
+            .filter(|(_, value)| is_cards(value))
             .map(|(&var, _)| var)
             .collect()
-    }
-
-    /// どれかの変数に入っているカード。
-    pub(crate) fn all_cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
-        self.0
-            .values()
-            .flat_map(|value| match value {
-                Value::Cards(cards) => cards.as_slice(),
-                Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } => &[],
-            })
-            .copied()
     }
 
     /// 変数に入れたポケモン。ポケモンでないか、入れていなければ空。
