@@ -6,6 +6,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -15,6 +17,9 @@ from digest import digest, play_games, play_vec
 try:
     import numpy
 except ImportError:
+    # mise run py:test では必ず入っている。
+    if "PTCG_CLI" in os.environ:
+        raise
     numpy = None
 
 HERE = Path(__file__).parent
@@ -95,7 +100,7 @@ class OneGame(unittest.TestCase):
     def test_an_invalid_action_changes_nothing(self):
         game = new_game()
         before = game.save()
-        for action in (-1, game.num_actions, 2**62):
+        for action in (-1, game.num_actions, 2**62, 2**64, -(2**64)):
             with self.assertRaises(ptcg_py.InvalidActionError):
                 game.step(action)
         self.assertEqual(game.save(), before)
@@ -112,6 +117,17 @@ class OneGame(unittest.TestCase):
             lambda: ptcg_py.VecEnv(CARDS, DECKS, 0, 0),
             lambda: ptcg_py.VecEnv(CARDS, [], 1, 0),
             lambda: ptcg_py.VecEnv(CARDS, DECKS, 1, 0, num_threads=0),
+            lambda: new_game(-1),
+            lambda: new_game(2**64),
+            lambda: new_game(max_decisions=-1),
+            lambda: new_game().observe(-1),
+            lambda: ptcg_py.Game(CARDS, (FIRE, [-1] * 60), 0),
+            lambda: CARDS.card(-1),
+            lambda: ptcg_py.RandomChooser(-1),
+            lambda: ptcg_py.Matchup(0, -1, 1),
+            lambda: ptcg_py.VecEnv(CARDS, DECKS, -1, 0),
+            lambda: ptcg_py.VecEnv(CARDS, DECKS, 1, -1),
+            lambda: ptcg_py.VecEnv(CARDS, DECKS, 1, 0).observe(0, -1),
         ):
             with self.assertRaises(ValueError):
                 call()
@@ -148,6 +164,11 @@ class OneGame(unittest.TestCase):
         self.assertEqual(game.save(), new_game(4).save())
         game.reset(4, (WATER, FIRE))
         self.assertNotEqual(game.save(), new_game(4).save())
+
+
+def config_of(game):
+    """保存した状態の中の、engine の設定。"""
+    return json.loads(game.save().split(b"\n", 1)[1])["stack"]["config"]
 
 
 def card_refs(value):
@@ -245,27 +266,37 @@ class ManyGames(unittest.TestCase):
             self.assertEqual(env.observe(i), game.observe(game.player))
             self.assertEqual(env.observe(i, 1), game.observe(1))
             self.assertEqual(env.decision(i), game.decision())
-        with self.assertRaises(IndexError):
-            env.observe(3)
+        for index in (3, -1, 2**64):
+            for method in (env.observe, env.decision, env.game, env.game_index, env.deck_indices):
+                with self.assertRaises(IndexError):
+                    method(index)
 
     def test_rewards_follow_the_winner(self):
         env = ptcg_py.VecEnv(CARDS, DECKS, 8, 2)
         codes = {0: ptcg_py.OUTCOME_WIN_P0, 1: ptcg_py.OUTCOME_WIN_P1}
-        winners = set()
+        winners, uneven = set(), 0
         for _ in range(400):
             batch = env.step(env.random_actions())
+            ended = {game.env for game in batch.finished}
+            self.assertEqual(batch.dones.tolist(), [i in ended for i in range(8)])
+            for i in set(range(8)) - ended:
+                self.assertEqual(batch.outcomes[i], ptcg_py.OUTCOME_NONE)
+                self.assertEqual(batch.rewards.tolist()[i], [0, 0])
             for game in batch.finished:
+                self.assertEqual(game.decks, ptcg_py.Matchup(2, game.game_index, 2).decks)
+                uneven += game.decks[0] != game.decks[1]
                 winner = game.outcome.winner
                 winners.add(winner)
                 self.assertEqual(batch.rewards.tolist()[game.env], list(game.outcome.rewards))
                 self.assertEqual(batch.rewards[game.env, winner], 1)
                 self.assertEqual(batch.outcomes[game.env], codes[winner])
         self.assertEqual(winners, {0, 1})
+        self.assertGreater(uneven, 0)
 
     def test_invalid_actions_step_no_game(self):
         env = ptcg_py.VecEnv(CARDS, DECKS, 3, 1)
         before = [env.game(i).save() for i in range(3)]
-        for actions in ([0, 0, 99], [0, -1, 0], [0, 0]):
+        for actions in ([0, 0, 99], [0, -1, 0], [0, 0], [0, 2**64, 0]):
             with self.assertRaises(ptcg_py.InvalidActionError):
                 env.step(actions)
         for actions in ([0.5, 0, 0], None, "abc"):
@@ -300,6 +331,11 @@ class ManyGames(unittest.TestCase):
         env.step(numpy.zeros(4, dtype=numpy.uint8))
         with self.assertRaises(ValueError):
             env.step(numpy.zeros((2, 2), dtype=numpy.int64))
+        swapped = numpy.dtype(numpy.int64).newbyteorder("S")
+        with self.assertRaisesRegex(ValueError, "バイトの順番"):
+            env.step(numpy.zeros(4, dtype=swapped))
+        with self.assertRaises(ptcg_py.InvalidActionError):
+            env.step(numpy.full(4, 2**64 - 1, dtype=numpy.uint64))
 
 
 class SameAsTheCli(unittest.TestCase):
@@ -330,6 +366,7 @@ class Stubs(unittest.TestCase):
                 stubs[node.name] = {
                     item.name for item in node.body if isinstance(item, ast.FunctionDef)
                 }
+        stubs = {name: members for name, members in stubs.items() if not name.startswith("_")}
         public = {name for name in dir(ptcg_py) if not name.startswith("_")} - {"ptcg_py"}
         self.assertEqual(set(stubs), public)
         for name, members in stubs.items():

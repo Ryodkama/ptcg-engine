@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use ptcg_engine::CardId;
 use pyo3::prelude::*;
 
-use super::convert::{card_ids, to_python};
+use super::convert::{Int, card_ids, to_python};
 use super::errors::{CardDataError, deck_error};
 use crate::{deck, game};
 
@@ -35,23 +35,23 @@ impl Cards {
     }
 
     /// カードの基本データ。無ければ `None`。
-    fn card<'py>(&self, py: Python<'py>, card_id: u32) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let card = self.0.db().get(CardId(card_id));
+    fn card<'py>(&self, py: Python<'py>, card_id: Int<u32>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let card = self.0.db().get(CardId(card_id.0));
         card.map(|card| to_python(py, card)).transpose()
     }
 
     /// カードの効果がすべて書いてあるか。無いカードは `False`。
-    fn is_supported(&self, card_id: u32) -> bool {
-        self.0.db().is_supported(CardId(card_id))
+    fn is_supported(&self, card_id: Int<u32>) -> bool {
+        self.0.db().is_supported(CardId(card_id.0))
     }
 
     /// デッキの問題の一覧。対戦に使えるなら空。
-    fn deck_problems(&self, deck: Vec<u32>) -> Vec<String> {
+    fn deck_problems(&self, deck: Vec<Int<u32>>) -> Vec<String> {
         deck::deck_problems(self.0.db(), &card_ids(deck))
     }
 
     /// デッキを対戦に使えなければ `DeckError` にする。
-    fn check_deck(&self, py: Python<'_>, deck: Vec<u32>) -> PyResult<()> {
+    fn check_deck(&self, py: Python<'_>, deck: Vec<Int<u32>>) -> PyResult<()> {
         let problems = self.deck_problems(deck);
         if problems.is_empty() {
             return Ok(());

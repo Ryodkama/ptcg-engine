@@ -1,7 +1,7 @@
 //! 引数と戻り値の変換。
 
 use ptcg_engine::{CardId, GameConfig, PlayerId, RuleSet};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use serde::Serialize;
@@ -9,16 +9,37 @@ use serde::Serialize;
 use super::errors::{EngineError, game_error};
 use crate::game::GameSettings;
 
-pub(super) fn player_from(player: u8) -> PyResult<PlayerId> {
-    match player {
+/// 整数の引数。型に収まらない値を、`OverflowError` でなく `ValueError` にする。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Int<T>(pub(super) T);
+
+impl<'a, 'py, T> FromPyObject<'a, 'py> for Int<T>
+where
+    T: FromPyObject<'a, 'py>,
+{
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        value.extract().map(Self).map_err(|error: T::Error| {
+            let error = error.into();
+            if error.is_instance_of::<PyOverflowError>(value.py()) {
+                return PyValueError::new_err(format!("{} は範囲の外", value.to_owned()));
+            }
+            error
+        })
+    }
+}
+
+pub(super) fn player_from(player: Int<u8>) -> PyResult<PlayerId> {
+    match player.0 {
         0 => Ok(PlayerId::P0),
         1 => Ok(PlayerId::P1),
         _ => Err(PyValueError::new_err("player は 0 か 1 にする")),
     }
 }
 
-pub(super) fn card_ids(deck: Vec<u32>) -> Vec<CardId> {
-    deck.into_iter().map(CardId).collect()
+pub(super) fn card_ids(deck: Vec<Int<u32>>) -> Vec<CardId> {
+    deck.into_iter().map(|Int(id)| CardId(id)).collect()
 }
 
 /// 整数のシードは、`ptcg-cli random` の同じシードの 0 番の対戦と同じ列にする。
@@ -30,7 +51,10 @@ pub(super) fn seed_from(seed: &Bound<'_, PyAny>) -> PyResult<[u8; 32]> {
             .map_err(|_| PyValueError::new_err("bytes の seed は 32 バイトにする"));
     }
     let mut bytes = [0; 32];
-    for (byte, part) in bytes.iter_mut().zip(seed.extract::<u64>()?.to_le_bytes()) {
+    for (byte, part) in bytes
+        .iter_mut()
+        .zip(seed.extract::<Int<u64>>()?.0.to_le_bytes())
+    {
         *byte = part;
     }
     Ok(bytes)
@@ -38,7 +62,7 @@ pub(super) fn seed_from(seed: &Bound<'_, PyAny>) -> PyResult<[u8; 32]> {
 
 pub(super) fn settings_from(
     py: Python<'_>,
-    max_decisions: Option<u32>,
+    max_decisions: Option<Int<u32>>,
     tiebreak: bool,
     rules: &str,
 ) -> PyResult<GameSettings> {
@@ -52,7 +76,7 @@ pub(super) fn settings_from(
         }
     };
     GameSettings::new(GameConfig {
-        max_decisions,
+        max_decisions: max_decisions.map(|Int(max)| max),
         tiebreak,
         rules,
     })

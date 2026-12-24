@@ -4,8 +4,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use super::arrays;
 use super::cards::Cards;
-use super::convert::{card_ids, player_from, seed_from, settings_from, to_json, to_python};
+use super::convert::{Int, card_ids, player_from, seed_from, settings_from, to_json, to_python};
 use super::errors::game_error;
 use crate::game::{self, End};
 use crate::seed;
@@ -62,13 +63,13 @@ pub(super) struct Game(pub(super) game::Game);
 impl Game {
     /// 対戦を始める。`decks` はプレイヤー 0 と 1 のカード ID の一覧。
     #[new]
-    #[pyo3(signature = (cards, decks, seed, *, max_decisions = Some(10_000), tiebreak = false, rules = "official"))]
+    #[pyo3(signature = (cards, decks, seed, *, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
     fn new(
         py: Python<'_>,
         cards: &Cards,
-        decks: [Vec<u32>; 2],
+        decks: [Vec<Int<u32>>; 2],
         seed: &Bound<'_, PyAny>,
-        max_decisions: Option<u32>,
+        max_decisions: Option<Int<u32>>,
         tiebreak: bool,
         rules: &str,
     ) -> PyResult<Self> {
@@ -85,7 +86,7 @@ impl Game {
         &mut self,
         py: Python<'_>,
         seed: &Bound<'_, PyAny>,
-        decks: Option<[Vec<u32>; 2]>,
+        decks: Option<[Vec<Int<u32>>; 2]>,
     ) -> PyResult<()> {
         let decks = decks.map(|decks| decks.map(card_ids));
         let game = self.0.restart(decks, seed_from(seed)?);
@@ -94,7 +95,8 @@ impl Game {
     }
 
     /// 選べる行動の番号で答え、次の判断まで進める。対戦が終わったら `True`。
-    fn step(&mut self, py: Python<'_>, action: i64) -> PyResult<bool> {
+    fn step(&mut self, py: Python<'_>, action: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let action = arrays::action(action)?;
         let game = &mut self.0;
         py.detach(|| game.step(action))
             .map_err(|error| game_error(py, error))?;
@@ -144,12 +146,12 @@ impl Game {
     }
 
     /// `player` から見える対戦の様子。相手の手札など、見えない情報は含まない。
-    fn observe<'py>(&self, py: Python<'py>, player: u8) -> PyResult<Bound<'py, PyAny>> {
+    fn observe<'py>(&self, py: Python<'py>, player: Int<u8>) -> PyResult<Bound<'py, PyAny>> {
         to_python(py, &self.observation(py, player)?)
     }
 
     /// `observe` と同じ内容の JSON。
-    fn observe_json(&self, py: Python<'_>, player: u8) -> PyResult<String> {
+    fn observe_json(&self, py: Python<'_>, player: Int<u8>) -> PyResult<String> {
         to_json(&self.observation(py, player)?)
     }
 
@@ -199,7 +201,7 @@ impl Game {
 }
 
 impl Game {
-    fn observation(&self, py: Python<'_>, player: u8) -> PyResult<ptcg_engine::Observation> {
+    fn observation(&self, py: Python<'_>, player: Int<u8>) -> PyResult<ptcg_engine::Observation> {
         self.0
             .observe(player_from(player)?)
             .map_err(|error| game_error(py, error))
@@ -219,8 +221,13 @@ pub(super) struct Matchup {
 #[pymethods]
 impl Matchup {
     #[new]
-    fn new(py: Python<'_>, seed: u64, game_index: u64, num_decks: usize) -> PyResult<Self> {
-        let matchup = seed::Matchup::new(seed, game_index, num_decks)
+    fn new(
+        py: Python<'_>,
+        seed: Int<u64>,
+        game_index: Int<u64>,
+        num_decks: Int<usize>,
+    ) -> PyResult<Self> {
+        let matchup = seed::Matchup::new(seed.0, game_index.0, num_decks.0)
             .ok_or_else(|| PyValueError::new_err("num_decks は 1 以上にする"))?;
         Ok(Self {
             decks: matchup.decks.into(),
@@ -236,15 +243,15 @@ pub(super) struct RandomChooser(seed::RandomChooser);
 #[pymethods]
 impl RandomChooser {
     #[new]
-    #[pyo3(signature = (seed, game_index = 0))]
-    fn new(seed: u64, game_index: u64) -> Self {
-        Self(seed::RandomChooser::new(seed, game_index))
+    #[pyo3(signature = (seed, game_index = Int(0)))]
+    fn new(seed: Int<u64>, game_index: Int<u64>) -> Self {
+        Self(seed::RandomChooser::new(seed.0, game_index.0))
     }
 
     /// 0 以上 `num_actions` 未満の番号を選ぶ。
-    fn choose(&mut self, num_actions: usize) -> PyResult<usize> {
+    fn choose(&mut self, num_actions: Int<usize>) -> PyResult<usize> {
         self.0
-            .choose(num_actions)
+            .choose(num_actions.0)
             .ok_or_else(|| PyValueError::new_err("num_actions は 1 以上にする"))
     }
 }

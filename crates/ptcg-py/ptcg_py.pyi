@@ -1,7 +1,7 @@
 """ポケモンカードゲームのシミュレータ。強化学習の環境として使う。
 
 見えない情報の扱い:
-    `Game.copy`、`Game.save`、`VecEnv.game` の結果は、相手の手札、山札の並び、これからのコインの
+    `Game.copy`、`Game.save`、`VecEnv.game` は、相手の手札、山札の並び、これからのコインの
     結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。観測から仮の状態を
     作り直す determinize（#184）ができるまで、公平な探索には使えない。
     方策に渡してよいのは、`observe` と `decision` の結果だけ。
@@ -18,7 +18,8 @@ from typing import Any, Final, Literal, TypedDict, final, type_check_only
 
 from typing_extensions import Buffer
 
-Rules = Literal["official", "cabt_compatible"]
+# 型の確認だけに使う名前。実行時には無い。
+_Rules = Literal["official", "cabt_compatible"]
 
 OUTCOME_NONE: Final[int]
 """対戦は続いている。"""
@@ -31,7 +32,8 @@ OUTCOME_ERROR: Final[int]
 """engine の不具合で続けられない。"""
 
 class PtcgError(Exception):
-    """このモジュールの例外の親。引数の値の誤りは、組み込みの ValueError や TypeError になる。"""
+    """このモジュールの例外の親。引数の誤りは組み込みの例外になる。値の誤りは、負の数や大きすぎる数も
+    含めて ValueError、型の誤りは TypeError。"""
 
 class CardDataError(PtcgError):
     """カードのデータを読めない。"""
@@ -42,7 +44,7 @@ class DeckError(PtcgError):
     problems: list[str]
 
 class InvalidActionError(PtcgError):
-    """選べない行動。状態は変わらない。"""
+    """選べない行動。負の数や大きすぎる数も含む。状態は変わらない。"""
 
 class GameFinishedError(PtcgError):
     """対戦はもう終わっている。"""
@@ -144,7 +146,7 @@ class Game:
         *,
         max_decisions: int | None = 10_000,
         tiebreak: bool = False,
-        rules: Rules = "official",
+        rules: _Rules = "official",
     ) -> Game:
         """対戦を始め、最初の判断まで進める。
 
@@ -304,7 +306,7 @@ class VecEnv:
         num_threads: int | None = None,
         max_decisions: int | None = 10_000,
         tiebreak: bool = False,
-        rules: Rules = "official",
+        rules: _Rules = "official",
     ) -> VecEnv:
         """対戦ごとに、`decks` からプレイヤーそれぞれのデッキを無作為に選ぶ。
 
@@ -321,6 +323,7 @@ class VecEnv:
         """対戦ごとに 1 つの行動を行う。終わった対戦は、次の番号の対戦で始め直す。
 
         `actions` は長さ n の整数の列。int64 か int32 の配列なら速い。
+        配列は 1 次元で、バイトの順番がこの機械と同じものにする。違えば ValueError。
         選べない番号が 1 つでもあれば InvalidActionError で、どの対戦も進めない。
         """
 
@@ -331,7 +334,10 @@ class VecEnv:
         """
 
     def observe(self, env: int, player: int | None = None) -> dict[str, Any]:
-        """`env` 番目の対戦の観測。`player` を省くと、今答えるプレイヤー。"""
+        """`env` 番目の対戦の観測。`player` を省くと、今答えるプレイヤー。
+
+        `env` を取るメソッドは、0 以上 `num_envs` 未満でなければ IndexError。
+        """
 
     def decision(self, env: int) -> Decision: ...
     def game(self, env: int) -> Game:
