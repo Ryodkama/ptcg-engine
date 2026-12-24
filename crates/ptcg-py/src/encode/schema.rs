@@ -87,6 +87,13 @@ macro_rules! row {
             pub(super) fn write(&self, values: &mut Vec<i32>) {
                 values.extend_from_slice(&[$(self.$field),+]);
             }
+
+            /// [`Self::write`] で書いた行を読む。
+            #[allow(dead_code, reason = "読みもどさない行の型もある")]
+            pub(super) fn read(values: &[i32; Self::COLUMNS.len()]) -> Self {
+                let [$($field),+] = *values;
+                Self { $($field),+ }
+            }
         }
     };
 }

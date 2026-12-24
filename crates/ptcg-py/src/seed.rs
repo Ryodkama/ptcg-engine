@@ -5,12 +5,14 @@
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 
-/// 乱数の使い道。`ptcg-cli random` の番号に合わせる。
+/// 乱数の使い道。`Choices` までは `ptcg-cli random` の番号に合わせる。
 #[derive(Debug, Clone, Copy)]
 enum Purpose {
     Game = 0,
     Decks = 1,
     Choices = 2,
+    Determinize = 3,
+    Rollout = 4,
 }
 
 fn derive_seed(seed: u64, game_index: u64, purpose: Purpose) -> [u8; 32] {
@@ -24,6 +26,11 @@ fn derive_seed(seed: u64, game_index: u64, purpose: Purpose) -> [u8; 32] {
         *byte = part;
     }
     bytes
+}
+
+/// 見えないカードの置き方と、作った対戦の乱数を決めるシード。`index` はまとめて作るときの番号。
+pub(crate) fn determinize_seed(seed: u64, index: u64) -> [u8; 32] {
+    derive_seed(seed, index, Purpose::Determinize)
 }
 
 /// `game_index` 番の対戦のデッキの組と、対戦のシード。
@@ -62,6 +69,13 @@ impl RandomChooser {
     pub fn new(seed: u64, game_index: u64) -> Self {
         Self {
             rng: ChaCha8Rng::from_seed(derive_seed(seed, game_index, Purpose::Choices)),
+        }
+    }
+
+    /// `index` 番の対戦を無作為に進めるときに使う乱数。
+    pub(crate) fn for_rollout(seed: u64, index: u64) -> Self {
+        Self {
+            rng: ChaCha8Rng::from_seed(derive_seed(seed, index, Purpose::Rollout)),
         }
     }
 

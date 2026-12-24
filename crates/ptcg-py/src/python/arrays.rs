@@ -20,11 +20,25 @@ fn view<'py>(
     cast(&PyByteArray::new(py, bytes), format, shape)
 }
 
+/// `shape` のうち 0 でよいのは、先頭（行の数）だけ。
 fn cast<'py>(
     bytes: &Bound<'py, PyByteArray>,
     format: &str,
     shape: &[usize],
 ) -> PyResult<Bound<'py, PyAny>> {
+    if let [0, columns @ ..] = shape {
+        // `memoryview.cast` は長さ 0 を受け付けないので、1 行の配列から 0 行を切り出す。
+        let py = bytes.py();
+        let size: usize = match format {
+            "q" => 8,
+            "i" | "f" => 4,
+            _ => 1,
+        };
+        let row = vec![0; size * columns.iter().product::<usize>()];
+        let shape: Vec<usize> = [1].into_iter().chain(columns.iter().copied()).collect();
+        let row = cast(&PyByteArray::new(py, &row), format, &shape)?;
+        return row.get_item(PySlice::new(py, 0, 0, 1));
+    }
     PyMemoryView::from(bytes)?.call_method1("cast", (format, shape.to_vec()))
 }
 
@@ -49,11 +63,6 @@ pub(super) fn i32_rows<'a>(
     width: usize,
 ) -> PyResult<Py<PyAny>> {
     let len: usize = parts.clone().map(<[i32]>::len).sum();
-    if len == 0 {
-        // `cast` は長さ 0 の次元を受け付けないので、1 行の配列から 0 行を切り出す。
-        let row = view(py, &vec![0; width * size_of::<i32>()], "i", &[1, width])?;
-        return Ok(row.get_item(PySlice::new(py, 0, 0, 1))?.unbind());
-    }
     let bytes = PyByteArray::new_with(py, len * size_of::<i32>(), |mut bytes| {
         for part in parts {
             let (head, rest) = bytes.split_at_mut(size_of_val(part));
