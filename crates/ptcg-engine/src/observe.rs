@@ -505,7 +505,7 @@ impl GameState {
             .collect()
     }
 
-    fn is_known(&self, card: CardIdx, player: PlayerId) -> bool {
+    pub(crate) fn is_known(&self, card: CardIdx, player: PlayerId) -> bool {
         self.card(card)
             .is_some_and(|instance| instance.is_known_by(player))
     }

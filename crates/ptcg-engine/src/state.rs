@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use std::sync::{Arc, OnceLock};
 
-use crate::applied::{AppliedEffects, PlayerEffects};
+use crate::applied::{AppliedEffects, Origin, PlayerEffects};
 use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
@@ -333,6 +333,44 @@ impl GameState {
             PlayerId::P0 => &mut self.core.board.players[0],
             PlayerId::P1 => &mut self.core.board.players[1],
         }
+    }
+
+    /// アリーナのカードと、両者の領域。見えないカードを置き直すのに使う。
+    pub(crate) fn cards_and_zones_mut(&mut self) -> (&mut [CardInstance], &mut [PlayerZones; 2]) {
+        let Board { cards, players, .. } = &mut *self.core.board;
+        (cards, players)
+    }
+
+    /// 両者が見たことのあるカードのうち、状態が場の外の記録から指しているもの。今は見えない領域に
+    /// あることもある。
+    pub(crate) fn recorded_cards(&self) -> Vec<CardIdx> {
+        // フィールドを足したときに、カードを指すかを決め忘れないよう、すべて書き出す。
+        let Core {
+            board,
+            stack: _,
+            rng: _,
+            setup_reports: _,
+            next_pokemon_id: _,
+            // ポケモンの番号だけを持つ。
+            triggers: _,
+        } = &*self.core;
+        let Board {
+            cards: _,
+            players: _,
+            turn,
+            effects,
+            player_effects,
+            history,
+            used_abilities,
+        } = &**board;
+        let attacks = PlayerId::ALL.map(|player| history.last_attack(player));
+        turn.and_then(TurnInfo::stadium_effect_used)
+            .into_iter()
+            .chain(effects.origins().map(Origin::card))
+            .chain(player_effects.origins().map(Origin::card))
+            .chain(attacks.into_iter().flatten().filter_map(|used| used.card))
+            .chain(used_abilities.cards())
+            .collect()
     }
 
     pub(crate) fn catalog(&self) -> &Catalog {

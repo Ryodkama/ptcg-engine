@@ -38,6 +38,11 @@ impl CardInstance {
         self.id
     }
 
+    /// 見えないカードを、仮定したカードにする。
+    pub(crate) fn assume(&mut self, id: CardId) {
+        self.id = id;
+    }
+
     /// カードの持ち主。デッキにこのカードを入れたプレイヤー。
     #[must_use]
     pub fn owner(&self) -> PlayerId {

@@ -1,5 +1,5 @@
-//! 探索のための仕組み（コインを外から決めるモード）を、無作為な対戦で確かめる
-//! （docs/design-decisions.md 6 章）。
+//! 探索のための仕組み（コインを外から決めるモードと、状態の作り直し）を、無作為な対戦で確かめる
+//! （docs/design-decisions.md 6 章、7.3）。
 
 use std::sync::Arc;
 
@@ -7,7 +7,9 @@ use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 
 use super::random_battle::{catalog, deck};
-use super::{Game, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use super::{
+    Checked, Game, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set, pokemon,
+};
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, ContinuousEffect, EnergyType};
 use crate::condition::SpecialCondition;
@@ -15,8 +17,8 @@ use crate::config::{ChanceMode, GameConfig, RuleSet};
 use crate::damage::DamageCounters;
 use crate::decision::{ChanceKind, ChanceOutcome, Choice, ChoiceError, Outcome, StepResult};
 use crate::effect::{Effect, Expr, Flips, PlayerSpec, Target, Var};
-use crate::ids::{AttackIndex, CardId};
-use crate::rng::CoinFace;
+use crate::ids::{AttackIndex, CardId, PlayerId};
+use crate::rng::{CoinFace, GameRng};
 use crate::state::GameState;
 
 const COINS: [(ChanceOutcome, CoinFace); 2] = [
@@ -248,4 +250,60 @@ fn a_chance_is_answered_only_while_waiting_for_it() {
     // 待っている間に中で投げるモードにもどすと、中の乱数で続ける。
     let mut inside = before.with_config(GameConfig::default());
     assert!(matches!(inside.step(), StepResult::Decision(_)));
+}
+
+/// `player` のデッキ。
+fn deck_of(state: &GameState, player: PlayerId) -> Vec<CardId> {
+    let cards = state.cards().iter().filter(|card| card.owner() == player);
+    cards.map(|card| card.id()).collect()
+}
+
+/// 無作為な対戦のいろいろな判断で、作り直した状態の観測と判断が元と同じで、見えないものだけが違う状態
+/// からは同じ状態ができる。自分の判断では、効果の途中でも必ず作れる。
+#[test]
+fn rebuilt_states_keep_what_is_seen_and_leak_nothing() {
+    let catalog = catalog();
+    let mut sampler = GameRng::from_seed([5; 32]);
+    let (mut compared, mut unsupported) = (0, 0);
+    for index in 0..12 {
+        let mut rng = ChaCha8Rng::seed_from_u64(1000 + index);
+        let rules = [RuleSet::Official, RuleSet::CabtCompatible][below(&mut rng, 2)];
+        let config = GameConfig {
+            chance: [ChanceMode::Internal, ChanceMode::External][below(&mut rng, 2)],
+            ..external(rules)
+        };
+        let mut state = start(&catalog, &mut rng, config);
+        loop {
+            let result = state.step();
+            if below(&mut rng, 3) == 0 {
+                for viewer in PlayerId::ALL {
+                    let theirs = deck_of(&state, viewer.opponent());
+                    match check_information_set(&state, viewer, &theirs, &mut sampler) {
+                        Checked::Ok { compared: true } => compared += 1,
+                        Checked::Ok { compared: false } => {}
+                        Checked::Unsupported(error) => {
+                            assert_eq!(state.observe(viewer).decision(), None, "{error}");
+                            unsupported += 1;
+                        }
+                    }
+                }
+            }
+            match result {
+                StepResult::Decision(decision) => {
+                    let choice = decision.choices()[below(&mut rng, decision.choices().len())];
+                    state.apply(choice).unwrap();
+                }
+                StepResult::Chance(_) => {
+                    state.apply_chance(COINS[below(&mut rng, 2)].0).unwrap();
+                }
+                StepResult::Finished(_) => break,
+            }
+        }
+    }
+    assert!(compared > 500, "{compared}");
+    // 相手が手札や山札から選んでいる途中だけなので、少ない。
+    assert!(
+        unsupported > 0 && unsupported < compared / 5,
+        "{unsupported}"
+    );
 }

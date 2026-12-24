@@ -71,6 +71,17 @@ impl Vars {
         }
     }
 
+    /// どれかの変数に入っているカード。
+    pub(crate) fn all_cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
+        self.0
+            .values()
+            .flat_map(|value| match value {
+                Value::Cards(cards) => cards.as_slice(),
+                Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } => &[],
+            })
+            .copied()
+    }
+
     /// 変数に入れたポケモン。ポケモンでないか、入れていなければ空。
     pub(crate) fn pokemon(&self, var: Var) -> &[PokemonId] {
         match self.0.get(&var) {

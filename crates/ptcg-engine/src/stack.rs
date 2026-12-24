@@ -412,6 +412,15 @@ impl GameState {
         waiting || self.stack().frames.iter().any(matches)
     }
 
+    /// 判断待ちのフレームと、スタックのフレーム。
+    pub(crate) fn frames(&self) -> impl Iterator<Item = &Frame> {
+        let waiting = match &self.stack().progress {
+            Progress::Waiting(frame) => Some(frame),
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
+        };
+        waiting.into_iter().chain(&self.stack().frames)
+    }
+
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
     pub(crate) fn waiting_has_decision(&self) -> bool {
         match &self.stack().progress {

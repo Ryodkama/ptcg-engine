@@ -12,6 +12,7 @@ mod config;
 mod damage;
 mod decision;
 mod derived;
+mod determinize;
 mod effect;
 mod event;
 mod history;
@@ -49,6 +50,7 @@ pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
+pub use determinize::{DeterminizeError, InformationSet};
 pub use effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
     CustomStep, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup,

@@ -364,6 +364,62 @@ impl EffectFrame {
         })
     }
 
+    /// 変数か、選んでいる途中の列に、`viewer` に見えないカードがあるか。
+    pub(crate) fn holds_card_hidden_from(&self, state: &GameState, viewer: PlayerId) -> bool {
+        let hidden = |card: CardIdx| !state.is_known(card, viewer);
+        self.vars.all_cards().any(hidden)
+            || self.tasks.iter().any(|task| match task {
+                Task::Ask(Ask {
+                    kind: AskKind::Cards { picked, .. },
+                    ..
+                }) => picked.iter().copied().any(hidden),
+                Task::Ask(_)
+                | Task::Run(_)
+                | Task::Repeat { .. }
+                | Task::AndThen { .. }
+                | Task::Custom { .. }
+                | Task::Flip { .. }
+                | Task::FlipForEach { .. } => false,
+            })
+    }
+
+    /// `viewer` に見えないカードから選んでいる途中か。選べる数を、見えないカードから決めている。
+    pub(crate) fn hides_choice_from(&self, state: &GameState, viewer: PlayerId) -> bool {
+        let Some(Task::Ask(ask)) = self.tasks.last() else {
+            return false;
+        };
+        match &ask.kind {
+            AskKind::Cards { from, .. } => self
+                .scope(state)
+                .source_cards(*from, &CardFilter::Any)
+                .into_iter()
+                .any(|card| !state.is_known(card, viewer)),
+            // 場のポケモンと、効果の中の選択肢は、両者に見えている。
+            AskKind::Pokemon { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => false,
+        }
+    }
+
+    /// 待っている選択が、選択肢に領域の並びのまま出しているカードの領域。トラッシュは並びも公開なので
+    /// 含めない。
+    pub(crate) fn asked_zone(&self) -> Option<Location> {
+        let Some(Task::Ask(ask)) = self.tasks.last() else {
+            return None;
+        };
+        let AskKind::Cards {
+            from: CardSource::Zone { player, zone },
+            ..
+        } = ask.kind
+        else {
+            return None;
+        };
+        let zone = match zone {
+            CardZone::Deck => Zone::Deck,
+            CardZone::Hand => Zone::Hand,
+            CardZone::Discard => return None,
+        };
+        Some(Location::new(self.player(player), zone))
+    }
+
     /// 待っている選択の判断。
     fn ask_decision(&self, state: &GameState, ask: &Ask) -> Option<PendingDecision> {
         let scope = self.scope(state);

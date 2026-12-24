@@ -199,6 +199,12 @@ impl CheckupFrame {
         Ok(())
     }
 
+    /// 残りの効果の、出どころのカード。両者が見ている。
+    pub(crate) fn sources(&self) -> Vec<CardIdx> {
+        let remaining = self.remaining.as_ref();
+        remaining.map(TriggerFrame::sources).unwrap_or_default()
+    }
+
     /// 盤面と食い違っていないか。残りの効果があれば、その出どころがアリーナにある。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         state.turn().is_some()

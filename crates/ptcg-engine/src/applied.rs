@@ -195,6 +195,10 @@ impl AppliedEffects {
             .iter()
             .map(|effect| (effect.pokemon, effect.span.last_turn()))
     }
+
+    pub(crate) fn origins(&self) -> impl Iterator<Item = Origin> + '_ {
+        self.0.iter().map(|effect| effect.origin)
+    }
 }
 
 /// プレイヤー 1 人が受けている継続効果 1 つ（「次の相手の番、相手は手札からグッズを出して使えない」）。
@@ -225,6 +229,10 @@ impl PlayerEffects {
         self.0
             .iter()
             .map(|effect| (effect.player, effect.span.last_turn()))
+    }
+
+    pub(crate) fn origins(&self) -> impl Iterator<Item = Origin> + '_ {
+        self.0.iter().map(|effect| effect.origin)
     }
 }
 
