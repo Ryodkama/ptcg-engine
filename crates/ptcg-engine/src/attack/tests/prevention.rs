@@ -7,8 +7,8 @@ use crate::catalog::{
 };
 use crate::damage::DamageSpec;
 use crate::effect::{
-    CardFilter, CardSource, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
-    SwitchReceiver, Target, Var,
+    CardFilter, CardSource, CardZone, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
+    Selection, SwitchReceiver, Target, Var,
 };
 use crate::ids::OwnerId;
 
@@ -512,4 +512,69 @@ fn guarded_pokemon_keep_their_tools() {
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
         assert_eq!(game.active(OPPONENT).tools().len(), left, "{defender:?}");
     }
+}
+
+/// 「それぞれに 1 枚ずつつける」と「全員に」では、ワザの効果を受けないポケモンのぶんだけを行わない。ほかの
+/// ポケモンの順番はずれない（上級ガイド p.34〜35）。
+#[test]
+fn guarded_pokemon_are_skipped_among_several() {
+    let zone = CardSource::Zone {
+        player: PlayerSpec::You,
+        zone: CardZone::Discard,
+    };
+    let attach = Effect::seq([
+        Effect::CollectCards {
+            from: zone,
+            filter: CardFilter::BasicEnergy,
+            store: V0,
+        },
+        Effect::CollectPokemonMatching {
+            from: PokemonGroup::Bench(PlayerSpec::You),
+            filter: PokemonFilter::Any,
+            store: Var(1),
+        },
+        Effect::AttachEnergyToEach {
+            cards: V0,
+            to: Var(1),
+        },
+        Effect::CollectPokemonMatching {
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            store: Var(2),
+        },
+        counters_on(Target::Chosen(Var(2)), 2),
+    ]);
+    let guard = |when| Passive::new(Recipients::This, ContinuousEffect::NoAttackEffects(when));
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, using(attach))
+        .add_pokemon(BENCHED, plain())
+        .add_pokemon(GUARDED, plain().ability([guard(DamageCondition::Always)]))
+        .add_pokemon(FILL, plain().stage(Stage::Stage1))
+        .add_energy(ENERGY, FIRE)
+        .build();
+    let mut game = Scenario::new(cards)
+        .you(
+            Side::new()
+                .active(USER)
+                .bench(BENCHED)
+                .bench(GUARDED)
+                .bench(BENCHED)
+                .discard([ENERGY; 3])
+                .deck([FILL; 3])
+                .prizes([FILL]),
+        )
+        .opponent(
+            Side::new()
+                .active(GUARDED)
+                .bench(BENCHED)
+                .deck([FILL; 3])
+                .prizes([FILL]),
+        )
+        .build();
+    attack_and_pass(&mut game);
+    let attached = [0, 1, 2].map(|i| game.bench(YOU, i).energies().len());
+    assert_eq!(attached, [1, 0, 1]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [ENERGY]);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(2));
 }

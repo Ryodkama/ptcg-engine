@@ -1038,10 +1038,15 @@ fn searching_the_deck() {
     for (text, expected) in cases {
         assert_eq!(def(text, None), only_effects(expected), "{text}");
     }
-    // ベンチに出せるのはたねポケモンだけ
-    assert!(is_unsupported(&rejected(
-        "自分の山札からポケモンを1枚選び、ベンチに出す。そして山札を切る。"
-    )));
+    // ベンチに出せるのはポケモンだけ
+    for cards in [
+        "好きなカード",
+        "基本エネルギー",
+        "ポケモンまたは基本エネルギー",
+    ] {
+        let text = format!("自分の山札から{cards}を1枚選び、ベンチに出す。そして山札を切る。");
+        assert!(is_unsupported(&rejected(&text)), "{text}");
+    }
 }
 
 #[test]

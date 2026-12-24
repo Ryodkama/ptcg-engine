@@ -372,6 +372,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 コインを{n}回投げ、すべてオモテなら、（値 2） ＋ 句 自分の山札から{cards}を{n}枚選び、ベンチに出す。（値 1、ポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "コインを2回投げ、すべてオモテなら、自分の山札からポケモンを1枚選び、\
+              ベンチに出す。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(2)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Heads(Var(1)), Cmp::Ge, n(2)),
+                    Effect::search_deck(
+                        CardFilter::Pokemon,
+                        Selection::Exactly(n(1)),
+                        Destination::Bench,
+                        Var(0),
+                    ),
+                ),
+            ])))
+        },
+    },
     // 句 {coins}オモテの数ぶん、相手の山札を上からトラッシュする。（値 2、コインを{n}回投げ、）
     Entry {
         key: "コインを2回投げ、オモテの数ぶん、相手の山札を上からトラッシュする。",
@@ -1581,7 +1604,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::search_deck(
                 CardFilter::AllOf(vec![
-                    CardFilter::BasicPokemon,
+                    CardFilter::Pokemon,
                     CardFilter::NameContains(name_part("ロトム")?),
                 ]),
                 Selection::AnyNumber,

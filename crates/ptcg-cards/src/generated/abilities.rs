@@ -124,7 +124,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 when: TriggerWhen::DamagedInActiveByOpponent,
                 effect: Effect::search_deck(
                     CardFilter::AllOf(vec![
-                        CardFilter::BasicPokemon,
+                        CardFilter::Pokemon,
                         CardFilter::NameContains(name_part("ドガース")?),
                     ]),
                     Selection::UpTo(n(2)),

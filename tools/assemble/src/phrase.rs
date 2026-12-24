@@ -501,11 +501,9 @@ pub(crate) fn search(
     revealed: bool,
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
-    let mut filter = p.cards(0)?;
-    if to == Destination::Bench && !only_basic(&filter) {
-        filter = basic_of_name(&filter).ok_or(BuildError::Unsupported(
-            "ベンチに出せるのはたねポケモンだけ",
-        ))?;
+    let filter = p.cards(0)?;
+    if to == Destination::Bench && !only_pokemon(&filter) {
+        return Err(BuildError::Unsupported("ベンチに出せるのはポケモンだけ"));
     }
     let store = vars.fresh()?;
     effect(if revealed {
@@ -515,29 +513,20 @@ pub(crate) fn search(
     })
 }
 
-/// 「名前に「●●」とつくポケモン」の条件なら、そのうちのたねポケモン。山札からベンチに出せるのは
-/// たねポケモンだけなので、言い回しに「たね」が無くても、選べるのはたねポケモン。
-fn basic_of_name(filter: &CardFilter) -> Option<CardFilter> {
-    let CardFilter::AllOf(filters) = filter else {
-        return None;
-    };
-    let [CardFilter::Pokemon, named @ CardFilter::NameContains(_)] = filters.as_slice() else {
-        return None;
-    };
-    Some(CardFilter::BasicPokemon.and(named.clone()))
-}
-
-/// たねポケモンだけに当てはまる条件か。
-fn only_basic(filter: &CardFilter) -> bool {
+/// ポケモンだけに当てはまる条件か。「たね」と書かれていなければ、進化ポケモンも山札からベンチに出せる
+/// （公式 Q&A のロトム「ロトコール」とロトムVSTAR、オトシドリ「おとどけチャレンジ」）。
+fn only_pokemon(filter: &CardFilter) -> bool {
     match filter {
-        CardFilter::BasicPokemon => true,
-        CardFilter::AllOf(filters) => filters.contains(&CardFilter::BasicPokemon),
-        CardFilter::Any
-        | CardFilter::Pokemon
+        CardFilter::Pokemon
+        | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
+        | CardFilter::SkipsStage1 => true,
+        CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
+        CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
+        CardFilter::Any
         | CardFilter::SameName(_)
         | CardFilter::WithLabel(_)
         | CardFilter::NameContains(_)
@@ -547,9 +536,7 @@ fn only_basic(filter: &CardFilter) -> bool {
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
-        | CardFilter::AnyOf(_)
-        | CardFilter::Not(_)
-        | CardFilter::SkipsStage1 => false,
+        | CardFilter::Not(_) => false,
     }
 }
 

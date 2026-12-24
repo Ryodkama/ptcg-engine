@@ -94,17 +94,27 @@ fn groups_select_cards() {
     }
 }
 
-/// ベンチに出せるのはたねポケモンだけなので、言い回しに「たね」が無くてもたねポケモンに絞る。
+/// 「たね」と書かれていなければ、進化ポケモンも選べる（公式 Q&A のロトム「ロトコール」とロトムVSTAR）。
 #[test]
-fn named_pokemon_put_onto_the_bench_are_basic() {
-    let text = "自分の山札から、名前に「ロトム」とつくポケモンを好きなだけ選び、ベンチに出す。そして山札を切る。";
-    let rotom = CardFilter::BasicPokemon.and(CardFilter::NameContains(part("ロトム")));
-    let search = Effect::search_deck(rotom, Selection::AnyNumber, Destination::Bench, Var(0));
-    assert_eq!(def(text, None), only_effects(search));
-    // ほかの、たねに限らない条件は読まないまま
-    let text =
-        "自分の山札から「ロケット団のポケモン」を2枚まで選び、ベンチに出す。そして山札を切る。";
-    assert!(is_unsupported(&rejected(text)));
+fn pokemon_put_onto_the_bench_are_basic_only_when_written() {
+    let rotom = || CardFilter::NameContains(part("ロトム"));
+    let rocket = || CardFilter::PokemonWithTag(owned("ロケット団"));
+    for (cards, filter) in [
+        (
+            "、名前に「ロトム」とつくポケモン",
+            CardFilter::Pokemon.and(rotom()),
+        ),
+        ("「ロケット団のポケモン」", rocket()),
+        (
+            "たねポケモンの「ロケット団のポケモン」",
+            CardFilter::BasicPokemon.and(rocket()),
+        ),
+    ] {
+        let text =
+            format!("自分の山札から{cards}を好きなだけ選び、ベンチに出す。そして山札を切る。");
+        let search = Effect::search_deck(filter, Selection::AnyNumber, Destination::Bench, Var(0));
+        assert_eq!(def(&text, None), only_effects(search), "{text}");
+    }
 }
 
 #[test]

@@ -1382,10 +1382,12 @@ fn move_card(
                 move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
             }
             Destination::Bench => {
-                let basic = state
+                let kind = state
                     .card(card)
-                    .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()));
-                if !basic || !state.zones(owner).has_room(Zone::Bench) {
+                    .and_then(|instance| state.catalog().kind(instance.id()));
+                if !kind.is_some_and(CardKind::is_pokemon)
+                    || !state.zones(owner).has_room(Zone::Bench)
+                {
                     return Ok(false);
                 }
                 move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
