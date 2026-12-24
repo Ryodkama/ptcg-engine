@@ -56,6 +56,8 @@ row! {
         side: Category(v::SIDE), "どちらのプレイヤーの領域か";
         zone: Category(v::ZONE), "領域。ポケモンに重なるカードは、その役割";
         slot: Number, "領域か、付いているポケモンの中の順。山札は上から。順を知らなければ -1";
+        slot_min: Number, "slot でありうる最小。slot が分かれば同じ。手がかりが無ければ -1。同じ範囲のカードは、範囲の中のどこか";
+        slot_max: Number, "slot でありうる最大。slot が分かれば同じ。手がかりが無ければ -1";
         holder: Entity, "重なっているか、付いているポケモン";
         hp: Number, "場のポケモンの、カードの最大 HP。効果による増減は含まない";
         damage: Number, "のっているダメージ（ダメカンの数の 10 倍）";

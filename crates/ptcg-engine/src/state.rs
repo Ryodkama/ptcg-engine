@@ -9,7 +9,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 
 use arrayvec::ArrayVec;
 
@@ -618,7 +618,7 @@ impl GameState {
         from: Location,
         to: Location,
     ) -> Result<(), ZoneError> {
-        self.move_card_facing(card, from, to, Facing::Up, DeckEnd::Top, Watchers::NOBODY)
+        self.move_card_facing(card, from, to, Facing::Up, DeckEnd::Top, Sight::default())
     }
 
     /// `card` を `from` から `to` へ動かす。`watchers` は、どのカードが動くかを知っていて、動かしたあとも
@@ -630,15 +630,15 @@ impl GameState {
     /// # Errors
     ///
     /// [`GameState::move_card`] と同じ。山札の中で置き直すのは [`ZoneError::SameLocation`]。
-    pub(crate) fn move_card_watched(
+    pub(crate) fn move_card_watched<'a>(
         &mut self,
         card: CardIdx,
         from: Location,
         to: Location,
         end: DeckEnd,
-        watchers: Watchers,
+        sight: impl Into<Sight<'a>>,
     ) -> Result<(), ZoneError> {
-        self.move_card_facing(card, from, to, Facing::Up, end, watchers)
+        self.move_card_facing(card, from, to, Facing::Up, end, sight.into())
     }
 
     /// `card` を `from` から、持ち主の山札の `end` へ動かす。`from` が持ち主の山札なら、山札の中で
@@ -652,38 +652,38 @@ impl GameState {
     /// # Errors
     ///
     /// [`GameState::move_card`] と同じ。
-    pub(crate) fn move_to_deck(
+    pub(crate) fn move_to_deck<'a>(
         &mut self,
         card: CardIdx,
         from: Location,
         end: DeckEnd,
-        watchers: Watchers,
+        sight: impl Into<Sight<'a>>,
     ) -> Result<(), ZoneError> {
+        let sight = sight.into();
         let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
         let to = Location::new(owner, Zone::Deck);
         if from != to {
-            return self.move_card_facing(card, from, to, Facing::Up, end, watchers);
+            return self.move_card_facing(card, from, to, Facing::Up, end, sight);
         }
-        let zones = self.zones_mut(owner);
-        if zones.remove(Zone::Deck, card).is_none() {
+        if !self.zones(owner).contains(Zone::Deck, card) {
             return Err(ZoneError::NotInLocation {
                 card,
                 location: from,
             });
         }
+        let blind = self.blind_viewers(card, from, to, Facing::Up, sight);
+        self.leave_deck(card, owner, sight, &blind);
+        let zones = self.zones_mut(owner);
+        zones.remove(Zone::Deck, card);
         zones.insert_deck(card, end);
-        let blind: ArrayVec<PlayerId, 2> = PlayerId::ALL
-            .into_iter()
-            .filter(|&viewer| !watchers.contains(viewer))
-            .collect();
         for viewer in PlayerId::ALL {
-            if watchers.contains(viewer)
+            if sight.watchers.contains(viewer)
                 && let Some(instance) = self.core.board.cards.get_mut(card.as_usize())
             {
                 instance.set_known(viewer, true);
             }
         }
-        self.update_positions(card, from, to, Leaving::Inside, &blind);
+        self.settle_position(card, to, &blind);
         self.emit_move(card, from, to, blind);
         Ok(())
     }
@@ -703,7 +703,7 @@ impl GameState {
     ) -> Result<(), ZoneError> {
         match to.zone {
             Zone::Active | Zone::Bench => {
-                self.move_card_facing(card, from, to, Facing::Down, DeckEnd::Top, Watchers::NOBODY)
+                self.move_card_facing(card, from, to, Facing::Down, DeckEnd::Top, Sight::default())
             }
             Zone::Deck
             | Zone::Hand
@@ -721,7 +721,7 @@ impl GameState {
         to: Location,
         facing: Facing,
         end: DeckEnd,
-        watchers: Watchers,
+        sight: Sight<'_>,
     ) -> Result<(), ZoneError> {
         if self.card(card).is_none() {
             return Err(ZoneError::UnknownCard(card));
@@ -748,11 +748,16 @@ impl GameState {
             Some(_) | None => vec![card],
         }
         .into_iter()
-        .map(|moved| (moved, self.blind_viewers(moved, from, to, facing, watchers)))
+        .map(|moved| (moved, self.blind_viewers(moved, from, to, facing, sight)))
         .collect();
         // 上で、from にあることと to に空きがあることを確かめたので、取り除くのも置くのも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         let turn_number = self.turn_number();
+        if from.zone == Zone::Deck
+            && let Some((_, blind)) = moving.first()
+        {
+            self.leave_deck(card, from.player, sight, blind);
+        }
         let Some(removed) = self.zones_mut(from.player).remove(from.zone, card) else {
             return Err(ZoneError::NotInLocation {
                 card,
@@ -797,7 +802,7 @@ impl GameState {
             }
         }
         for (moved, blind) in &moving {
-            self.update_knowledge(*moved, from, to, facing, watchers, blind);
+            self.update_knowledge(*moved, from, to, facing, sight.watchers, blind);
         }
         // 場の中の移動では、付いているカードはポケモンと一緒に動くので、いちばん上のカードだけを出す。
         let field_to_field = is_field(from.zone) && is_field(to.zone);
@@ -809,43 +814,125 @@ impl GameState {
         Ok(())
     }
 
-    /// 持ち主の手札か山札にある `card` を、誰にも見せずに山札のいちばん下へ動かす。もどす順を切って
-    /// 決めた効果で使うので、持ち主にもどのカードかを伏せる。手札にも山札にも無ければ `false`。
-    /// `watchers` は、もどすカードの組を知っている。
+    /// 持ち主の手札か山札にある `cards` を、この順に、誰にも見せずに山札のいちばん下へ動かす。もどす順を
+    /// 切って決めた効果で使うので、持ち主にも、どれがどこに行ったかを伏せる。手札にも山札にも無いカードは
+    /// 飛ばす。動かした枚数を返す。
     ///
-    /// 山札の中で動かすときは、山札にあることの知識は変わらず、位置だけが分からなくなる。
-    pub(crate) fn hide_at_deck_bottom(&mut self, card: CardIdx, watchers: Watchers) -> bool {
-        let Some(owner) = self.card(card).map(CardInstance::owner) else {
-            return false;
-        };
-        let Some(zone) = [Zone::Hand, Zone::Deck]
-            .into_iter()
-            .find(|&zone| self.zones(owner).contains(zone, card))
-        else {
-            return false;
-        };
-        let (from, to) = (Location::new(owner, zone), Location::new(owner, Zone::Deck));
-        let blind = self.blind_viewers(card, from, to, Facing::Up, watchers);
-        let zones = self.zones_mut(owner);
-        if zones.remove(zone, card).is_none() {
-            return false;
+    /// もどしたカードの組を知っている側（`sight` の `watchers` と、手札の持ち主）は、下のその枚数の
+    /// どこかにあることを知っている。
+    pub(crate) fn hide_at_deck_bottom<'a>(
+        &mut self,
+        cards: &[CardIdx],
+        sight: impl Into<Sight<'a>>,
+    ) -> usize {
+        let sight = sight.into();
+        let mut among: Option<Vec<CardIdx>> = sight.among.map(<[CardIdx]>::to_vec);
+        let mut hidden: Vec<(CardIdx, ArrayVec<PlayerId, 2>)> = Vec::new();
+        for &card in cards {
+            let Some(owner) = self.card(card).map(CardInstance::owner) else {
+                continue;
+            };
+            let Some(zone) = [Zone::Hand, Zone::Deck]
+                .into_iter()
+                .find(|&zone| self.zones(owner).contains(zone, card))
+            else {
+                continue;
+            };
+            let (from, to) = (Location::new(owner, zone), Location::new(owner, Zone::Deck));
+            let sight = Sight {
+                among: among.as_deref(),
+                ..sight
+            };
+            let blind = self.blind_viewers(card, from, to, Facing::Up, sight);
+            if zone == Zone::Deck {
+                self.leave_deck(card, owner, sight, &blind);
+            }
+            let zones = self.zones_mut(owner);
+            zones.remove(zone, card);
+            zones.insert_deck(card, DeckEnd::Bottom);
+            if from != to {
+                self.update_known_cards(card, from, sight.watchers, &blind);
+            }
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                for viewer in PlayerId::ALL {
+                    instance.forget_position(viewer);
+                }
+            }
+            if let Some(among) = &mut among {
+                among.retain(|&other| other != card);
+            }
+            self.emit_move(card, from, to, PlayerId::ALL.into_iter().collect());
+            hidden.push((card, blind));
         }
-        zones.insert_deck(card, DeckEnd::Bottom);
-        if from != to {
-            self.update_known_cards(card, from, Leaving::Inside, Watchers::NOBODY, &blind);
+        for viewer in PlayerId::ALL {
+            if hidden.iter().all(|(_, blind)| !blind.contains(&viewer)) {
+                let cards: Vec<CardIdx> = hidden.iter().map(|&(card, _)| card).collect();
+                self.group_positions(&cards, viewer);
+            }
         }
-        self.update_positions(card, from, to, Leaving::Inside, &blind);
-        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
-            for viewer in PlayerId::ALL {
-                if from == to {
-                    instance.set_placed(viewer, false);
+        hidden.len()
+    }
+
+    /// どのカードかを知っている `viewer` が、`cards` が今それらのある山札の位置の組にあることを知る。1 枚なら、
+    /// その位置を知る。切る前に選んだカードは `known` が消えていることがあるので、ここで立て直す。一部だけを
+    /// 組にすると、組の位置から、残りの位置が分かってしまう。
+    fn group_positions(&mut self, cards: &[CardIdx], viewer: PlayerId) {
+        // 番号は、この人の知っている組だけから決めるので、番号からは何も分からない。
+        let used: Vec<u8> = self
+            .core
+            .board
+            .cards
+            .iter()
+            .filter_map(|card| card.group_of(viewer).map(NonZeroU8::get))
+            .collect();
+        let group = (1..=u8::MAX)
+            .find(|number| !used.contains(number))
+            .and_then(NonZeroU8::new);
+        for card in cards {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                instance.set_known(viewer, true);
+                if cards.len() == 1 {
+                    instance.set_placed(viewer, true);
                 } else {
-                    instance.set_known(viewer, false);
+                    instance.set_group(viewer, group);
                 }
             }
         }
-        self.emit_move(card, from, to, PlayerId::ALL.into_iter().collect());
-        true
+    }
+
+    /// `owner` の山札で、`viewer` が知っている位置の組。山札の並びでの位置と、添字の順のカード。
+    pub(crate) fn deck_group_slots(
+        &self,
+        owner: PlayerId,
+        viewer: PlayerId,
+    ) -> Vec<(Vec<usize>, Vec<CardIdx>)> {
+        let mut groups: BTreeMap<NonZeroU8, (Vec<usize>, Vec<CardIdx>)> = BTreeMap::new();
+        for (slot, &card) in self.zones(owner).deck().iter().enumerate() {
+            if let Some(group) = self.card(card).and_then(|card| card.group_of(viewer)) {
+                let (slots, cards) = groups.entry(group).or_default();
+                slots.push(slot);
+                cards.push(card);
+            }
+        }
+        groups
+            .into_values()
+            .map(|(slots, mut cards)| {
+                cards.sort_unstable();
+                (slots, cards)
+            })
+            .collect()
+    }
+
+    /// `owner` の山札について、`viewer` の位置の組の知識を消す。山札をすべて見て選ぶときは、選択肢の並びに
+    /// 山札の並びが出るので、組の知識は使わない。
+    pub(crate) fn forget_groups(&mut self, owner: PlayerId, viewer: PlayerId) {
+        for card in self.zones(owner).deck().to_vec() {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize())
+                && instance.group_of(viewer).is_some()
+            {
+                instance.set_group(viewer, None);
+            }
+        }
     }
 
     /// カードの移動を、`blind` のプレイヤーにはカードを伏せて出す。
@@ -879,6 +966,21 @@ impl GameState {
         from: Location,
         pokemon: CardIdx,
     ) -> Result<(), ZoneError> {
+        self.attach_energy_seen(energy, from, pokemon, Sight::default())
+    }
+
+    /// [`GameState::attach_energy`] と同じ。`sight` は、山札のどこから取ったかの、両者に分かること。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::attach_energy`] と同じ。
+    pub(crate) fn attach_energy_seen(
+        &mut self,
+        energy: CardIdx,
+        from: Location,
+        pokemon: CardIdx,
+        sight: Sight<'_>,
+    ) -> Result<(), ZoneError> {
         if self.card(energy).is_none() {
             return Err(ZoneError::UnknownCard(energy));
         }
@@ -894,7 +996,10 @@ impl GameState {
         let to = self
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
-        let blind = self.blind_viewers(energy, from, to, Facing::Up, Watchers::NOBODY);
+        let blind = self.blind_viewers(energy, from, to, Facing::Up, sight);
+        if from.zone == Zone::Deck {
+            self.leave_deck(energy, from.player, sight, &blind);
+        }
         // 上で、from にあることと pokemon が場にいることを確かめた。
         self.zones_mut(from.player).remove(from.zone, energy);
         if let Some(target) = self.zones_mut(to.player).pokemon_mut(pokemon) {
@@ -946,7 +1051,10 @@ impl GameState {
         let to = self
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
-        let blind = self.blind_viewers(tool, from, to, Facing::Up, Watchers::NOBODY);
+        let blind = self.blind_viewers(tool, from, to, Facing::Up, Sight::default());
+        if from.zone == Zone::Deck {
+            self.leave_deck(tool, from.player, Sight::default(), &blind);
+        }
         // 上で、from にあることと pokemon が場にいることを確かめた。
         self.zones_mut(from.player).remove(from.zone, tool);
         if let Some(target) = self.zones_mut(to.player).pokemon_mut(pokemon) {
@@ -1031,7 +1139,7 @@ impl GameState {
         };
         let (zone, end) = pile.place();
         let to = Location::new(owner, zone);
-        let blind = self.blind_viewers(energy, from, to, Facing::Up, Watchers::NOBODY);
+        let blind = self.blind_viewers(energy, from, to, Facing::Up, Sight::default());
         if let Some(pokemon) = self.zones_mut(from.player).pokemon_mut(holder) {
             pokemon.detach_energy(energy);
         }
@@ -1081,7 +1189,7 @@ impl GameState {
         let owner = self.card(tool).ok_or(ZoneError::UnknownCard(tool))?.owner();
         let (zone, end) = pile.place();
         let to = Location::new(owner, zone);
-        let blind = self.blind_viewers(tool, from, to, Facing::Up, Watchers::NOBODY);
+        let blind = self.blind_viewers(tool, from, to, Facing::Up, Sight::default());
         let detached = self
             .zones_mut(from.player)
             .pokemon_mut(pokemon)
@@ -1133,7 +1241,10 @@ impl GameState {
         let id = evolving.id();
         let turn = self.turn_number().ok_or(ZoneError::NoTurn)?;
         let to = Location::new(from.player, zone);
-        let blind = self.blind_viewers(card, from, to, Facing::Up, Watchers::NOBODY);
+        let blind = self.blind_viewers(card, from, to, Facing::Up, Sight::default());
+        if from.zone == Zone::Deck {
+            self.leave_deck(card, from.player, Sight::default(), &blind);
+        }
         // 上で、from にあることと pokemon が場にいることを確かめた。
         self.zones_mut(from.player).remove(from.zone, card);
         if let Some(target) = self.zones_mut(from.player).pokemon_mut(pokemon) {
@@ -1419,11 +1530,13 @@ impl GameState {
             self.unissued_pokemon_id()?;
         }
         // いちばん上のカードが動くことは両者に分かるので、位置を知っていれば、どのカードかも分かる。
-        let watchers = Watchers(PlayerId::ALL.map(|viewer| {
-            self.card(top)
-                .is_some_and(|instance| instance.is_placed_by(viewer))
-        }));
-        let blind = self.blind_viewers(top, from, to, Facing::Up, watchers);
+        let among = [top];
+        let sight = Sight {
+            among: Some(&among),
+            ..Sight::default()
+        };
+        let blind = self.blind_viewers(top, from, to, Facing::Up, sight);
+        self.leave_deck(top, player, sight, &blind);
         // 上で山札が空でないことを確かめたので、取り出すのは top。
         // to は山札ではないので、取り出しても to の空きは変わらず、必ず置ける。
         self.zones_mut(player).pop_deck_top();
@@ -1433,24 +1546,21 @@ impl GameState {
         } else {
             self.zones_mut(to.player).insert(to.zone, top);
         }
-        let leaving = Leaving::Top;
-        let knowing = watchers.or_seeing(to, Facing::Up);
-        self.update_known_cards(top, from, leaving, knowing, &blind);
-        self.update_positions(top, from, to, leaving, &blind);
+        self.update_knowledge(top, from, to, Facing::Up, Watchers::NOBODY, &blind);
         self.emit_move(top, from, to, blind);
         Ok(top)
     }
 
     /// `card` を `from` から `to` へ動かすのが見えないプレイヤー。動かす前に呼ぶ。
     ///
-    /// `watchers` か、移動先でカードが見えるか、移動元でどのカードか分かっていれば、見える。
+    /// `sight` で知っているか、移動先でカードが見えるか、移動元でどのカードか分かっていれば、見える。
     fn blind_viewers(
         &self,
         card: CardIdx,
         from: Location,
         to: Location,
         facing: Facing,
-        watchers: Watchers,
+        sight: Sight<'_>,
     ) -> ArrayVec<PlayerId, 2> {
         PlayerId::ALL
             .into_iter()
@@ -1461,15 +1571,91 @@ impl GameState {
                         self.card(card)
                             .is_some_and(|instance| instance.is_known_by(viewer))
                     }
-                    Zone::Deck | Zone::Prizes => false,
+                    Zone::Deck => sight.is_only(card) && self.has_pinned(card, from.player, viewer),
+                    Zone::Prizes => false,
                 };
-                !watchers.contains(viewer) && !sees_source && !sees_destination(to, facing, viewer)
+                !sight.watchers.contains(viewer)
+                    && !sees_source
+                    && !sees_destination(to, facing, viewer)
             })
             .collect()
     }
 
-    /// 動かしたあとの知識の変化（docs/design-decisions.md 7.1）。山札の上から動かしたときは、
-    /// 上だったことが両者に分かるので、[`GameState::move_deck_top`] が別に行う。
+    /// `owner` の山札の `card` がある位置に、どのカードがあるかを、`viewer` が知っているか。
+    fn has_pinned(&self, card: CardIdx, owner: PlayerId, viewer: PlayerId) -> bool {
+        let Some(instance) = self.card(card) else {
+            return false;
+        };
+        let is_alone = |group| {
+            let deck = self.zones(owner).deck().iter();
+            let members = deck.filter(|&&other| {
+                self.card(other)
+                    .is_some_and(|other| other.group_of(viewer) == Some(group))
+            });
+            members.count() == 1
+        };
+        instance.is_placed_by(viewer) || instance.group_of(viewer).is_some_and(is_alone)
+    }
+
+    /// `owner` の山札から `card` を抜く前に、抜いたあとは分からなくなる位置の知識を消す。
+    ///
+    /// 何枚目が抜けるかを知っていれば、残りの位置はずれるだけなので消さない。知らなければ、抜けたかも
+    /// しれない位置の範囲（`sight` の `among`。無ければ山札のどこでも）にある知識を消す。範囲の外は、
+    /// 何枚ずれるかが分かるので残る。範囲は両者に分かることだけで決まるので、残った知識から、範囲の中の
+    /// どれが抜けたかは分からない。
+    fn leave_deck(&mut self, card: CardIdx, owner: PlayerId, sight: Sight<'_>, blind: &[PlayerId]) {
+        let Board { cards, players, .. } = &mut *self.core.board;
+        let zones = match owner {
+            PlayerId::P0 => &players[0],
+            PlayerId::P1 => &players[1],
+        };
+        let deck = zones.deck();
+        let anchored = |cards: &[CardInstance], viewer| {
+            deck.iter().any(|&other| {
+                cards
+                    .get(other.as_usize())
+                    .is_some_and(|instance| instance.is_anchored_by(viewer))
+            })
+        };
+        for viewer in PlayerId::ALL {
+            let sees = !blind.contains(&viewer);
+            let moved = cards.get(card.as_usize());
+            let placed = moved.is_some_and(|instance| instance.is_placed_by(viewer));
+            // 抜ける位置がこの 1 枚に決まっていて、その位置の知識が無ければ、消すものは無い。
+            let nothing_there = sight.is_only(card)
+                && moved.is_none_or(|instance| !instance.is_anchored_by(viewer));
+            if nothing_there || (sees && placed) || !anchored(cards, viewer) {
+                continue;
+            }
+            let possible = |other: &CardIdx| sight.among.is_none_or(|among| among.contains(other));
+            let first = deck.iter().position(possible).unwrap_or(0);
+            let last = deck.iter().rposition(possible);
+            let range = first..last.map_or(deck.len(), |last| last.saturating_add(1));
+            // 抜ける位置が 1 つに決まっていて、カードも見えるなら、同じ組のほかのカードは残りの位置にある。
+            let only_card = sees && range.len() == 1;
+            let mut broken: Vec<NonZeroU8> = Vec::new();
+            for &other in deck.get(range).unwrap_or_default() {
+                if let Some(instance) = cards.get_mut(other.as_usize()) {
+                    if !only_card {
+                        broken.extend(instance.group_of(viewer));
+                    }
+                    instance.forget_position(viewer);
+                }
+            }
+            for &other in deck {
+                if let Some(instance) = cards.get_mut(other.as_usize())
+                    && instance
+                        .group_of(viewer)
+                        .is_some_and(|group| broken.contains(&group))
+                {
+                    instance.set_group(viewer, None);
+                }
+            }
+        }
+    }
+
+    /// 動かしたあとの知識の変化（docs/design-decisions.md 7.1）。山札から動かすときは、動かす前に
+    /// [`GameState::leave_deck`] を呼んでおく。
     fn update_knowledge(
         &mut self,
         card: CardIdx,
@@ -1479,59 +1665,56 @@ impl GameState {
         watchers: Watchers,
         blind: &[PlayerId],
     ) {
-        let leaving = Leaving::Inside;
-        self.update_known_cards(card, from, leaving, watchers.or_seeing(to, facing), blind);
-        self.update_positions(card, from, to, leaving, blind);
+        self.update_known_cards(card, from, watchers.or_seeing(to, facing), blind);
+        self.settle_position(card, to, blind);
+        self.deduce_prizes(from.player);
     }
 
-    /// 動かしたあとの、山札の何枚目にあるかの知識の変化。
-    ///
-    /// 山札の上か下に置いたカードの位置は、移動が見えて、そのカードを知っている側が知る。山札の中から
-    /// 抜いたときは、何枚目が抜けたかを知らない側には残りの位置がずれて分からなくなるので、その山札の
-    /// 位置の知識を消す。移動が見えない側には、抜けたのが位置を知っているカードでも、それが分からない。
-    fn update_positions(
-        &mut self,
-        card: CardIdx,
-        from: Location,
-        to: Location,
-        leaving: Leaving,
-        blind: &[PlayerId],
-    ) {
-        let Board { cards, players, .. } = &mut *self.core.board;
-        let Some(moved) = cards.get(card.as_usize()) else {
-            return;
-        };
-        let shifted = PlayerId::ALL.map(|viewer| {
-            from.zone == Zone::Deck
-                && leaving == Leaving::Inside
-                && (blind.contains(&viewer) || !moved.is_placed_by(viewer))
-        });
-        for (viewer, shifted) in PlayerId::ALL.into_iter().zip(shifted) {
-            if shifted {
-                let zones = match from.player {
-                    PlayerId::P0 => &players[0],
-                    PlayerId::P1 => &players[1],
-                };
-                for &other in zones.deck() {
-                    if let Some(instance) = cards.get_mut(other.as_usize()) {
-                        instance.set_placed(viewer, false);
-                    }
-                }
-            }
-            if let Some(moved) = cards.get_mut(card.as_usize()) {
+    /// 山札の上か下に置いた `card` の位置を、移動が見えて、そのカードを知っている側が知る。
+    fn settle_position(&mut self, card: CardIdx, to: Location, blind: &[PlayerId]) {
+        if let Some(moved) = self.core.board.cards.get_mut(card.as_usize()) {
+            for viewer in PlayerId::ALL {
                 let placed =
                     to.zone == Zone::Deck && moved.is_known_by(viewer) && !blind.contains(&viewer);
+                moved.forget_position(viewer);
                 moved.set_placed(viewer, placed);
+            }
+        }
+    }
+
+    /// `player` が自分の山札のカードをすべて知っていれば、サイドに何があるかも知る。
+    ///
+    /// 自分のデッキのカードのうち、自分に見えないのは山札とサイドだけなので、デッキリストから見えている
+    /// カードを引いた残りがサイドになる。並びは分からない。知ったことは、山札を切っても変わらない。
+    fn deduce_prizes(&mut self, player: PlayerId) {
+        let zones = self.zones(player);
+        // 山札は下から順に見せるので、上から確かめれば、見せている途中ではすぐに終わる。
+        let knows_deck = zones
+            .deck()
+            .iter()
+            .rev()
+            .all(|&card| self.is_known(card, player));
+        if !knows_deck
+            || zones
+                .prizes()
+                .iter()
+                .all(|&card| self.is_known(card, player))
+        {
+            return;
+        }
+        for card in zones.prizes().to_vec() {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                instance.set_known(player, true);
             }
         }
     }
 
     /// 動かしたあとの、どのカードを知っているかの変化。
     ///
-    /// `knowing`（移動を知っている側と、移動先でカードが見える側）は、そのカードを知る。移動が見えない側（`blind`）は、
-    /// 動いたカードと、非公開の移動元に残ったカードの知識を失う。どれが動いたかを区別できず、
-    /// 残すと知識の差から何が動いたか分かってしまうため。山札の上から動いたときだけは、位置を知っている
-    /// カードが動いていないと分かるので、その知識を残す。
+    /// `knowing`（移動を知っている側と、移動先でカードが見える側）は、そのカードを知る。移動が見えない側
+    /// （`blind`）は、動いたカードと、移動元に残ったカードのうち、動いたかもしれないカードの知識を失う。
+    /// どれが動いたかを区別できず、残すと知識の差から何が動いたか分かってしまうため。山札の、抜けていない
+    /// と分かる位置にあるカード（[`GameState::leave_deck`] のあとも位置を知っているカード）は残す。
     ///
     /// 非公開の領域の知識は、同じカード ID の何枚を知っているかとして扱う。移動が見える側も、
     /// 知らない 1 枚が動いたなら、移動元に残った同じカードの知識を 1 枚ぶん失う。
@@ -1540,7 +1723,6 @@ impl GameState {
         &mut self,
         card: CardIdx,
         from: Location,
-        leaving: Leaving,
         knowing: Watchers,
         blind: &[PlayerId],
     ) {
@@ -1570,8 +1752,7 @@ impl GameState {
         };
         // 残ったカードのうち、動いたカードと取り違えうるもの。
         let confusable = |instance: &CardInstance, viewer: PlayerId| {
-            instance.is_known_by(viewer)
-                && !(leaving == Leaving::Top && instance.is_placed_by(viewer))
+            instance.is_known_by(viewer) && !instance.is_anchored_by(viewer)
         };
         for &viewer in blind {
             if let Some(instance) = cards.get_mut(card.as_usize()) {
@@ -1657,6 +1838,9 @@ impl GameState {
                 },
                 blind,
             );
+        }
+        if viewer == owner {
+            self.deduce_prizes(owner);
         }
         Ok(())
     }
@@ -1808,7 +1992,7 @@ impl GameState {
                     }
                     for viewer in PlayerId::ALL {
                         let wrong = self.card(card).is_some_and(|instance| {
-                            instance.claims_position(viewer)
+                            instance.is_anchored_by(viewer)
                                 && !(zone == Zone::Deck && instance.is_known_by(viewer))
                         });
                         if wrong {
@@ -2181,6 +2365,11 @@ impl Watchers {
         Self(PlayerId::ALL.map(|other| other == player))
     }
 
+    /// `player` を加える。
+    pub(crate) fn with(self, player: PlayerId) -> Self {
+        Self(PlayerId::ALL.map(|other| other == player || self.contains(other)))
+    }
+
     /// `to` に `facing` で置かれたカードが見えるプレイヤーを加える。
     fn or_seeing(self, to: Location, facing: Facing) -> Self {
         Self(
@@ -2197,13 +2386,30 @@ impl Watchers {
     }
 }
 
-/// 山札から動かすカードが、山札のどこにあったか。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Leaving {
-    /// いちばん上。両者に分かる。
-    Top,
-    /// 中から抜いた。何枚目だったかは、位置を知っている側にだけ分かる。
-    Inside,
+/// カードを動かすときに、置き場のほかから分かること。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Sight<'a> {
+    /// どのカードが動くかを知っているプレイヤー。
+    pub(crate) watchers: Watchers,
+    /// 山札から動かすときに、両者に分かっている範囲。動くのは、このうちの 1 枚。どの位置のカードかは、
+    /// 両者に分かる（いちばん上の 1 枚、上から見た何枚か）。`None` は、山札のどこからでもありうること。
+    pub(crate) among: Option<&'a [CardIdx]>,
+}
+
+impl Sight<'_> {
+    /// 動くのが `card` だけに決まっているか。
+    fn is_only(self, card: CardIdx) -> bool {
+        self.among == Some(&[card])
+    }
+}
+
+impl From<Watchers> for Sight<'_> {
+    fn from(watchers: Watchers) -> Self {
+        Self {
+            watchers,
+            among: None,
+        }
+    }
 }
 
 /// 領域の操作の失敗。

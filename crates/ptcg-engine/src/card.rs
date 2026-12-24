@@ -3,6 +3,8 @@
 //! カードの定義（HP、ワザなど）は持たず、どのカードか（`CardId`）と持ち主、
 //! 各プレイヤーがそのカードを知っているかを持つ。どの領域にあるかは領域の側（`zones`）が持つ。
 
+use std::num::NonZeroU8;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{CardId, PlayerId};
@@ -21,6 +23,10 @@ pub struct CardInstance {
     /// 知っているカードは少ないので、保存では、どちらも知らないときに省く。
     #[serde(default, skip_serializing_if = "is_unplaced")]
     placed: [bool; 2],
+    /// `group[p]`：プレイヤー p が、同じ番号のカードの組が、今それらのある山札の位置の組にあることを
+    /// 知っている。どれがどの位置かは知らない（切って山札の下にもどしたカードなど）。0 は組に入らない。
+    #[serde(default, skip_serializing_if = "is_ungrouped")]
+    group: [u8; 2],
 }
 
 impl CardInstance {
@@ -31,6 +37,7 @@ impl CardInstance {
             owner,
             known: [false; 2],
             placed: [false; 2],
+            group: [0; 2],
         }
     }
 
@@ -67,7 +74,7 @@ impl CardInstance {
         };
         *slot = known;
         if !known {
-            self.set_placed(player, false);
+            self.forget_position(player);
         }
     }
 
@@ -84,7 +91,38 @@ impl CardInstance {
         }
     }
 
+    /// `player` が知っている、位置の組の番号。
+    pub(crate) fn group_of(&self, player: PlayerId) -> Option<NonZeroU8> {
+        NonZeroU8::new(match player {
+            PlayerId::P0 => self.group[0],
+            PlayerId::P1 => self.group[1],
+        })
+    }
+
+    pub(crate) fn set_group(&mut self, player: PlayerId, group: Option<NonZeroU8>) {
+        let slot = match player {
+            PlayerId::P0 => &mut self.group[0],
+            PlayerId::P1 => &mut self.group[1],
+        };
+        *slot = group.map_or(0, NonZeroU8::get);
+    }
+
+    /// `player` が、位置か、位置の組を知っているか。
+    pub(crate) fn is_anchored_by(&self, player: PlayerId) -> bool {
+        self.claims_position(player) || self.group_of(player).is_some()
+    }
+
+    /// 位置と位置の組の知識を消す。どこの領域にあるかの知識は残す。
+    pub(crate) fn forget_position(&mut self, player: PlayerId) {
+        self.set_placed(player, false);
+        self.set_group(player, None);
+    }
+
+    /// 位置を知っているかを変える。知れば、位置の組からは抜ける。
     pub(crate) fn set_placed(&mut self, player: PlayerId, placed: bool) {
+        if placed {
+            self.set_group(player, None);
+        }
         let slot = match player {
             PlayerId::P0 => &mut self.placed[0],
             PlayerId::P1 => &mut self.placed[1],
@@ -96,4 +134,9 @@ impl CardInstance {
 /// serde が参照を渡す。
 fn is_unplaced(placed: &[bool; 2]) -> bool {
     *placed == [false; 2]
+}
+
+/// serde が参照を渡す。
+fn is_ungrouped(group: &[u8; 2]) -> bool {
+    *group == [0; 2]
 }
