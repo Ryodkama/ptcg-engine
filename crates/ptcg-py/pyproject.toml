@@ -8,6 +8,10 @@ description = "ポケモンカードゲームのシミュレータの Python の
 requires-python = ">=3.11"
 dynamic = ["version"]
 
+[dependency-groups]
+# テストで、配列を numpy から使えるかを確かめる。実行には要らない。
+dev = ["numpy==2.5.5"]
+
 [tool.maturin]
 bindings = "pyo3"
 features = ["python"]
