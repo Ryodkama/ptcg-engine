@@ -135,7 +135,9 @@ fn scramble(state: &GameState, viewer: PlayerId, rng: &mut GameRng) -> GameState
         for slot in zones.hand_mut() {
             if !known(cards, *slot) {
                 *slot = hidden.next().unwrap();
-                cards[slot.as_usize()].set_known(owner, true);
+                let card = &mut cards[slot.as_usize()];
+                card.set_known(owner, true);
+                card.set_placed(opponent, false);
             }
         }
         for slot in zones.prizes_mut() {

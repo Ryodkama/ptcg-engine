@@ -13,6 +13,7 @@ use crate::effect::{
     CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
     PokemonGroup, Selection, Var,
 };
+use crate::state::Watchers;
 use crate::testing::{
     Checked, Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set,
 };
@@ -228,7 +229,9 @@ fn the_order_shown_while_searching_the_deck_is_kept() {
     let hand = Location::new(YOU, Zone::Hand);
     // 上に置いた 1 枚の上に、もう 1 枚を裏向きのまま置いて、上から 2 枚目だけを知っている場面にする。
     for card in state.zones(YOU).hand().to_vec() {
-        state.move_to_deck(card, hand, DeckEnd::Top).unwrap();
+        state
+            .move_to_deck(card, hand, DeckEnd::Top, Watchers::NOBODY)
+            .unwrap();
     }
     let top = *state.zones(YOU).deck().last().unwrap();
     let (cards, _) = state.cards_and_zones_mut();

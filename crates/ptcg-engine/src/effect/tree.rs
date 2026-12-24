@@ -1330,6 +1330,17 @@ impl Selection {
     }
 }
 
+impl CardSource {
+    /// どのカードがあるかも、どれを選んだかも、両者に見えるか。
+    pub(crate) fn is_public(self) -> bool {
+        match self {
+            CardSource::Zone { zone, .. } => zone == CardZone::Discard,
+            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => true,
+            CardSource::Looked(_) | CardSource::Chosen(_) => false,
+        }
+    }
+}
+
 impl CardFilter {
     /// `self` と `other` の両方を満たす（「闘タイプのたねポケモン」）。
     #[must_use]

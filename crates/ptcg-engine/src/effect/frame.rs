@@ -4,6 +4,7 @@
 //! 判断は保存せず、待っている選択と盤面から作る。状態が変われば作り直す
 //! （docs/design-decisions.md 2.4）。
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
-use crate::state::{GameState, ZoneError};
+use crate::state::{GameState, Watchers, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
@@ -41,6 +42,9 @@ pub(crate) struct EffectFrame {
     /// 効果の出どころのポケモン。
     pokemon: Option<PokemonId>,
     vars: Vars,
+    /// 変数に入れたカードがどれかを、置き場によらず知っているプレイヤー。無い変数は、だれも知らない。
+    #[serde(default)]
+    watchers: BTreeMap<Var, Watchers>,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
     /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
@@ -156,6 +160,7 @@ impl EffectFrame {
             owner,
             pokemon,
             vars: Vars::default(),
+            watchers: BTreeMap::new(),
             performed: 0,
             attack_failed: false,
             knocked_out_by_damage: Vec::new(),
@@ -491,9 +496,55 @@ impl EffectFrame {
     /// 判断を出せないときだけここに来て、何もしない。
     fn finish(&mut self, ask: Ask) {
         match ask.kind {
-            AskKind::Cards { picked, store, .. } => self.vars.set(store, Value::Cards(picked)),
+            AskKind::Cards {
+                picked,
+                store,
+                from,
+                ..
+            } => {
+                let watchers = if from.is_public() {
+                    Watchers::EVERYONE
+                } else {
+                    Watchers::only(ask.chooser)
+                };
+                self.set_cards(store, picked, watchers);
+            }
             AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
             AskKind::YesNo { .. } | AskKind::Option { .. } => {}
+        }
+    }
+
+    /// カードを変数に入れる。`watchers` は、どのカードかを知っている。
+    fn set_cards(&mut self, store: Var, cards: Vec<CardIdx>, watchers: Watchers) {
+        self.vars.set(store, Value::Cards(cards));
+        self.watchers.insert(store, watchers);
+    }
+
+    /// 変数 `var` のカードがどれかを知っているプレイヤー。
+    fn watchers_of(&self, var: Var) -> Watchers {
+        self.watchers.get(&var).copied().unwrap_or_default()
+    }
+
+    /// `from` のカードを選ばずにすべて集めたとき、どのカードかを知っているプレイヤー。だれが知っているかを
+    /// 状態の知識から求めると、それが見えない側に漏れるので、領域だけで決める。
+    fn watchers_of_all(&self, from: CardSource) -> Watchers {
+        match from {
+            CardSource::Looked(var) | CardSource::Chosen(var) => self.watchers_of(var),
+            CardSource::Zone {
+                player,
+                zone: CardZone::Hand,
+            } => Watchers::only(self.player(player)),
+            CardSource::Zone {
+                zone: CardZone::Deck,
+                ..
+            } => Watchers::NOBODY,
+            CardSource::Zone {
+                zone: CardZone::Discard,
+                ..
+            }
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::Stadium => Watchers::EVERYONE,
         }
     }
 
@@ -588,7 +639,8 @@ impl EffectFrame {
                 store,
             } => {
                 let cards = self.scope(state).source_cards(from, &filter);
-                self.vars.set(store, Value::Cards(cards));
+                let watchers = self.watchers_of_all(from);
+                self.set_cards(store, cards, watchers);
             }
             Effect::ChoosePokemon {
                 chooser,
@@ -634,6 +686,7 @@ impl EffectFrame {
                         }
                     }
                 }
+                self.watchers.insert(cards, Watchers::EVERYONE);
             }
             Effect::Draw { player, count } => {
                 let player = self.player(player);
@@ -664,7 +717,7 @@ impl EffectFrame {
                     discarded.push(state.move_deck_top(player, discard)?);
                     self.mark_performed();
                 }
-                self.vars.set(store, Value::Cards(discarded));
+                self.set_cards(store, discarded, Watchers::EVERYONE);
             }
             Effect::PickUnseen {
                 player,
@@ -675,7 +728,7 @@ impl EffectFrame {
                 let mut hand = state.zones(self.player(player)).hand().to_vec();
                 state.rng_mut().shuffle(&mut hand);
                 hand.truncate(count);
-                self.vars.set(store, Value::Cards(hand));
+                self.set_cards(store, hand, Watchers::NOBODY);
             }
             Effect::ShuffleDeck { player } => {
                 let player = self.player(player);
@@ -685,7 +738,7 @@ impl EffectFrame {
                 let player = self.player(player);
                 let hand = Location::new(player, Zone::Hand);
                 for card in state.zones(player).hand().to_vec() {
-                    state.move_to_deck(card, hand, DeckEnd::Top)?;
+                    state.move_to_deck(card, hand, DeckEnd::Top, Watchers::NOBODY)?;
                 }
                 state.shuffle_deck(player);
                 if !state.zones(player).deck().is_empty() {
@@ -693,15 +746,19 @@ impl EffectFrame {
                 }
             }
             Effect::ShuffleToDeckBottom { cards } => {
+                let watchers = self.watchers_of(cards);
                 let mut cards = self.vars.cards(cards).to_vec();
                 state.rng_mut().shuffle(&mut cards);
                 for card in cards {
-                    if state.hide_at_deck_bottom(card) {
+                    if state.hide_at_deck_bottom(card, watchers) {
                         self.mark_performed();
                     }
                 }
             }
-            Effect::Clear(var) => self.vars.clear(var),
+            Effect::Clear(var) => {
+                self.vars.clear(var);
+                self.watchers.remove(&var);
+            }
             Effect::CollectPokemon { target, store } => {
                 let pokemon = self
                     .scope(state)
@@ -1133,11 +1190,16 @@ impl EffectFrame {
         reveal: bool,
         shielded: &[CardIdx],
     ) -> Result<(), ZoneError> {
+        let watchers = if reveal {
+            Watchers::EVERYONE
+        } else {
+            self.watchers_of(cards)
+        };
         for card in self.scope(state).cards_to_move(cards) {
             if holder(state, card).is_some_and(|holder| shielded.contains(&holder)) {
                 continue;
             }
-            if move_card(state, card, to, reveal)? {
+            if move_card(state, card, to, reveal, watchers)? {
                 self.mark_performed();
             }
         }
@@ -1206,7 +1268,7 @@ impl EffectFrame {
         for &card in &looked {
             state.reveal_in_place(card, self.owner)?;
         }
-        self.vars.set(store, Value::Cards(looked));
+        self.set_cards(store, looked, Watchers::only(self.owner));
         Ok(())
     }
 
@@ -1502,6 +1564,7 @@ fn move_card(
     card: CardIdx,
     to: Destination,
     reveal: bool,
+    watchers: Watchers,
 ) -> Result<bool, ZoneError> {
     let Some(owner) = state.card(card).map(|instance| instance.owner()) else {
         return Err(ZoneError::UnknownCard(card));
@@ -1518,15 +1581,17 @@ fn move_card(
     let target = Location::new(owner, zone);
     match place {
         Place::Pile(from) => match to {
-            Destination::DeckTop => move_pile(state, card, from, target, DeckEnd::Top, reveal)?,
+            Destination::DeckTop => {
+                move_pile(state, card, from, target, DeckEnd::Top, reveal, watchers)?
+            }
             Destination::DeckBottom => {
-                move_pile(state, card, from, target, DeckEnd::Bottom, reveal)?;
+                move_pile(state, card, from, target, DeckEnd::Bottom, reveal, watchers)?;
             }
             Destination::Hand | Destination::Discard => {
                 if from == target {
                     return Ok(false);
                 }
-                move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
+                move_pile(state, card, from, target, DeckEnd::Top, reveal, watchers)?;
             }
             Destination::Bench => {
                 let kind = state
@@ -1537,12 +1602,12 @@ fn move_card(
                 {
                     return Ok(false);
                 }
-                move_pile(state, card, from, target, DeckEnd::Top, reveal)?;
+                move_pile(state, card, from, target, DeckEnd::Top, reveal, watchers)?;
             }
         },
         Place::Pokemon(from) => match to {
-            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top)?,
-            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom)?,
+            Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top, watchers)?,
+            Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom, watchers)?,
             Destination::Hand | Destination::Discard => state.move_card(card, from, target)?,
             // 場のポケモンはもう場にいる。
             Destination::Bench => return Ok(false),
@@ -1573,24 +1638,20 @@ fn move_pile(
     to: Location,
     end: DeckEnd,
     reveal: bool,
+    watchers: Watchers,
 ) -> Result<(), ZoneError> {
-    match (reveal, to.zone == Zone::Deck) {
-        (false, true) => state.move_to_deck(card, from, end),
-        (false, false) => state.move_card(card, from, to),
-        // 山札の中で置き直すときは、見せてから置き直す。
-        (true, _) if from == to => {
-            for viewer in PlayerId::ALL {
-                if state
-                    .card(card)
-                    .is_some_and(|instance| !instance.is_known_by(viewer))
-                {
-                    state.reveal(card, viewer)?;
-                }
-            }
-            state.move_to_deck(card, from, end)
-        }
-        (true, _) => state.move_card_revealed(card, from, to, end),
+    if to.zone != Zone::Deck {
+        return state.move_card_watched(card, from, to, end, watchers);
     }
+    // 山札の中で置き直すときは、見せてから置き直す。
+    if reveal && from == to {
+        for viewer in PlayerId::ALL {
+            if !state.is_known(card, viewer) {
+                state.reveal(card, viewer)?;
+            }
+        }
+    }
+    state.move_to_deck(card, from, end, watchers)
 }
 
 /// `card` を受けとめる場のポケモン（いちばん上のカード）。場のポケモンならそれ自身、付いている
