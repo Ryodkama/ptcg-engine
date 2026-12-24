@@ -1,0 +1,18 @@
+[build-system]
+requires = ["maturin==1.17.0"]
+build-backend = "maturin"
+
+[project]
+name = "ptcg-py"
+description = "ポケモンカードゲームのシミュレータの Python の口"
+requires-python = ">=3.11"
+dynamic = ["version"]
+
+[dependency-groups]
+# テストで、配列を numpy から使えるかを確かめる。実行には要らない。
+dev = ["numpy==2.5.5"]
+
+[tool.maturin]
+bindings = "pyo3"
+features = ["python"]
+module-name = "ptcg_py"
