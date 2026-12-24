@@ -1,7 +1,9 @@
 //! 山札から進化させる効果のテスト。根拠は公式 Q&A と上級ガイド p.8、16、31、53。
 
 use super::*;
-use crate::catalog::{ContinuousEffect, DeclaredWhen, Passive, PassiveCondition, Recipients};
+use crate::catalog::{
+    ContinuousEffect, DeclaredWhen, Passive, PassiveCondition, Recipients, TriggerWhen,
+};
 use crate::condition::SpecialCondition;
 use crate::config::{ChanceMode, GameConfig};
 use crate::damage::DamageCounters;
@@ -20,6 +22,12 @@ const OTHER_STAGE1: CardId = CardId(5);
 /// 後攻プレイヤーの最初の番なら、出したばかりでも進化できる。[`STAGE1`] と同じ系統ではない。
 const EARLY: CardId = CardId(6);
 const EARLY_STAGE1: CardId = CardId(7);
+
+/// ワザで、自分の場のポケモンを 1 匹ずつ山札から進化させる。
+const CALLER: CardId = CardId(8);
+const CALLER_STAGE1: CardId = CardId(9);
+/// ワザのダメージを受けたとき、自分のポケモン 1 匹にダメカンを 1 個のせる。
+const WATCHER: CardId = CardId(10);
 
 const V2: Var = Var(2);
 
@@ -45,6 +53,32 @@ fn cards() -> Arc<dyn CardCatalog> {
             basic().ability([early.only_while(PassiveCondition::SecondPlayersFirstTurn)]),
         )
         .add_pokemon(EARLY_STAGE1, basic().evolves_from(Stage::Stage1, EARLY))
+        .add_pokemon(
+            CALLER,
+            basic()
+                .attack(&[], 10)
+                .effect(evolve_all(Target::Field(PlayerSpec::You), Effect::seq([]))),
+        )
+        .add_pokemon(CALLER_STAGE1, basic().evolves_from(Stage::Stage1, CALLER))
+        .add_pokemon(
+            WATCHER,
+            basic().trigger(
+                TriggerWhen::Damaged,
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(Expr::Const(1)),
+                        store: V0,
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(V0),
+                        count: Expr::Const(1),
+                    },
+                ]),
+            ),
+        )
         .build()
 }
 
@@ -90,7 +124,6 @@ fn evolve_this(zone: CardZone) -> Effect {
 /// C++ 版は、山札が無ければ「かくせい」を選ばせない。公式では宣言できる（上級ガイド p.7、9〜11）。
 #[test]
 fn an_empty_deck_matters_only_in_the_compatible_mode() {
-    const CALLER: CardId = CardId(8);
     let cards = || {
         let caller = TestPokemon::basic(EnergyType::Grass, 100);
         let caller = caller.attack_without_damage(&[]);
@@ -371,11 +404,12 @@ fn the_opponent_sees_only_the_evolved_card() {
 }
 
 fn evolve_the_bench(first: Effect) -> Effect {
+    evolve_all(Target::Bench(PlayerSpec::You), first)
+}
+
+fn evolve_all(target: Target, first: Effect) -> Effect {
     Effect::seq([
-        Effect::CollectPokemon {
-            target: Target::Bench(PlayerSpec::You),
-            store: V0,
-        },
+        Effect::CollectPokemon { target, store: V0 },
         Effect::ForEachPokemon {
             pokemon: V0,
             each: V1,
@@ -460,4 +494,75 @@ fn coins_in_a_loop_can_come_from_outside() {
         game.choose(card_in(&game, YOU, Zone::Deck, STAGE1));
     }
     assert_resolved(&mut game);
+}
+
+fn assert_can_be_saved(game: &Game) {
+    let state = game.state();
+    assert_eq!(state.check_invariants(), Ok(()));
+    let saved = serde_json::to_string(state).unwrap();
+    let mut deserializer = serde_json::Deserializer::from_str(&saved);
+    let restored = crate::state::GameState::restore(&mut deserializer, game.catalog()).unwrap();
+    assert_eq!(&restored, state);
+}
+
+/// ワザを使ったポケモンが、そのワザで進化したあとも、続きの選択と「ダメージを受けたとき」の選択を待つ間に、
+/// 保存して復元でき、見えるものだけから作り直せる（公式 Q&A のロケット団のニドリーナ「あくのめざめ」）。
+#[test]
+fn an_attacker_can_evolve_in_the_middle_of_its_attack() {
+    let you = Side::new()
+        .active(CALLER)
+        .bench(BASIC)
+        .prizes([BASIC])
+        .deck([CALLER_STAGE1, STAGE1, BASIC]);
+    let watchers = Side::new().active(WATCHER).bench(BASIC).prizes([BASIC]);
+    let mut game = Scenario::new(cards())
+        .you(you)
+        .opponent(watchers.deck([BASIC; 3]))
+        .build();
+    let theirs = [WATCHER, BASIC, BASIC, BASIC, BASIC, BASIC];
+    let mut sampler = GameRng::from_seed([5; 32]);
+    game.use_attack(0);
+    for card in [CALLER_STAGE1, STAGE1] {
+        assert_eq!(choices(&mut game), [card]);
+        assert_can_be_saved(&game);
+        let checked = check_information_set(game.state(), YOU, &theirs, &mut sampler);
+        assert_eq!(checked, Checked::Ok { compared: true }, "{card:?}");
+        game.choose(card_in(&game, YOU, Zone::Deck, card));
+    }
+    assert_eq!(effect_decision(&mut game).player(), OPPONENT);
+    assert_eq!(game.id_of(game.active(YOU).card()), CALLER_STAGE1);
+    assert_can_be_saved(&game);
+    let watcher = game.active(OPPONENT).card();
+    game.choose(watcher);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+}
+
+/// 前の回で場を離れたポケモンのぶんは行わない。
+#[test]
+fn a_loop_skips_a_pokemon_that_has_left_play() {
+    let you = Side::new().active(BASIC).bench(BASIC).bench(BASIC);
+    let mut game = game(3, you.deck([STAGE1; 3]));
+    let bench = |store| Effect::CollectPokemon {
+        target: Target::Bench(PlayerSpec::You),
+        store,
+    };
+    game.resolve(Effect::seq([
+        bench(V0),
+        Effect::ForEachPokemon {
+            pokemon: V0,
+            each: V1,
+            body: Box::new(Effect::seq([
+                draw(1),
+                bench(V2),
+                Effect::MoveCards {
+                    cards: V2,
+                    to: Destination::DeckBottom,
+                },
+            ])),
+        },
+    ]));
+    assert_resolved(&mut game);
+    assert!(game.state().zones(YOU).bench().is_empty());
+    assert_eq!(game.ids(YOU, Zone::Hand), [STAGE1]);
 }

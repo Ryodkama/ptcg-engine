@@ -503,8 +503,9 @@ impl AttackFrame {
     }
 
     /// 盤面と食い違っていないか。宣言したカードが手番のプレイヤーのもので、そのワザの定義があり、
-    /// 効果の出どころも同じカード。ワザを使うポケモンが場にいれば、いちばん上のカードは宣言した
-    /// カードで、段階 3 より前ならバトル場にいる。効果で場を離れたあとは、場にいなくてよい。
+    /// 効果の出どころも同じカード。段階 3 より前なら、ワザを使うポケモンはバトル場にいて、いちばん上の
+    /// カードは宣言したカード。段階 3 からは、ワザの効果で場を離れるか、宣言したカードの上に進化して
+    /// いてもよい。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         let Some(turn) = state.turn() else {
             return false;
@@ -521,7 +522,9 @@ impl AttackFrame {
             | AttackStage::Effects
             | AttackStage::OnDamaged
             | AttackStage::FillActive
-            | AttackStage::KnockOut => on_field.is_none_or(|pokemon| pokemon.card() == self.card),
+            | AttackStage::KnockOut => on_field.is_none_or(|pokemon| {
+                pokemon.card() == self.card || pokemon.evolved_from().contains(&self.card)
+            }),
         };
         state
             .card(self.card)

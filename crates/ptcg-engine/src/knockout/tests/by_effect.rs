@@ -56,6 +56,8 @@ const SHRINK: CardId = CardId(14);
 /// ワザは、相手のバトルポケモンにダメカンを 6 個のせてからと、60 ダメージのあとにスタジアムをトラッシュ
 /// してから、「このワザのダメージで、相手のポケモンがきぜつしたなら」を判定し、自分にダメカンを 1 個のせる。
 const CHECKER: CardId = CardId(15);
+/// HP 60 の闘ポケモン。特性で炎タイプにもなる。
+const TWO_TYPES: CardId = CardId(16);
 const ENERGY: CardId = CardId(21);
 
 const V0: Var = Var(0);
@@ -175,6 +177,11 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(PLAIN, basic(60))
         .add_pokemon(FIGHTER, TestPokemon::basic(EnergyType::Fighting, 60))
         .add_pokemon(
+            TWO_TYPES,
+            TestPokemon::basic(EnergyType::Fighting, 60)
+                .ability([this(ContinuousEffect::AddType(EnergyType::Fire))]),
+        )
+        .add_pokemon(
             EVOLVED_EX,
             basic(60)
                 .evolves_from(Stage::Stage1, PLAIN)
@@ -271,6 +278,11 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .attack(&[], 60)
                 .attack_without_damage(&[])
                 .effect(knock_out_active())
+                .attack_without_damage(&[])
+                .damage([DamageSpec::new(
+                    Target::Bench(PlayerSpec::You),
+                    Expr::Const(60),
+                )])
                 .ability([this(ContinuousEffect::MorePrizes {
                     count: 1,
                     from: PrizeSource::OfStage(Stage::Basic),
@@ -596,6 +608,17 @@ fn an_ability_can_take_more_prizes_for_a_basic_pokemon() {
     }
 }
 
+/// 自分のたねポケモンをきぜつさせても、相手がとるサイドは増えない。
+#[test]
+fn more_prizes_are_not_taken_for_ones_own_pokemon() {
+    let mut game = game(
+        Side::new().active(GREEDY).bench(PLAIN),
+        Side::new().active(ATTACKER),
+    );
+    game.use_attack(2);
+    takes(&mut game, OPPONENT, 1);
+}
+
 /// 公式 Q&A のブライア：ワザのダメージで相手のバトルポケモンがきぜつしたときだけ。ダメカンをのせた
 /// ときと、ベンチポケモンがきぜつしたときは働かない。
 #[test]
@@ -786,6 +809,26 @@ fn a_waiting_knock_out_follows_the_pokemon() {
     takes(&mut game, YOU, 1);
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [PLAIN]);
     assert_eq!(game.id_of(game.active(OPPONENT).card()), FIGHTER);
+}
+
+/// 2 つのタイプを持つポケモンのきぜつは、どちらのタイプのポケモンのきぜつとしても数える。
+#[test]
+fn a_knock_out_remembers_every_type() {
+    let both = [EnergyType::Fighting, EnergyType::Fire];
+    for energy_type in both {
+        let cond = knocked_out(PokemonFilter::OfType(energy_type), BY_DAMAGE);
+        assert!(holds_after(HIT_60, Side::new().active(TWO_TYPES), cond));
+    }
+    let mut game = game(
+        Side::new().active(ATTACKER),
+        Side::new().active(TWO_TYPES).bench(PLAIN),
+    );
+    game.use_attack(HIT_60);
+    takes(&mut game, YOU, 1);
+    promotes(&mut game, OPPONENT);
+    game.decision();
+    let view = game.state().observe(YOU);
+    assert_eq!(view.player(OPPONENT).knock_outs()[0].types(), both);
 }
 
 /// 前の番のきぜつ、この番に使ったトレーナーズ、きぜつを待っているポケモンは、両者の観測に出る。
