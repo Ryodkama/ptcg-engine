@@ -367,6 +367,8 @@ pub(crate) struct Derived {
     damage_modifiers: Vec<DamageModifier>,
     /// プレイヤー 0 と 1 が、手札から出して使えないトレーナーズ。
     cannot_play: [BTreeSet<TrainerKind>; 2],
+    /// プレイヤー 0 と 1 が、手札から出して使えないカードのタグ。
+    cannot_play_tags: [BTreeSet<CardTag>; 2],
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
     mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
@@ -379,6 +381,25 @@ impl Derived {
             PlayerId::P1 => &self.cannot_play[1],
         };
         !cannot.contains(&kind)
+    }
+
+    /// `player` が、手札の `card` を、そのタグによって出して使えなくなっていないか（上級ガイド p.37）。
+    pub(crate) fn may_play_tagged(
+        &self,
+        state: &GameState,
+        player: PlayerId,
+        card: CardIdx,
+    ) -> bool {
+        let cannot = match player {
+            PlayerId::P0 => &self.cannot_play_tags[0],
+            PlayerId::P1 => &self.cannot_play_tags[1],
+        };
+        // ほとんどの盤面では空なので、カードの定義を引く前に見る。
+        cannot.is_empty()
+            || state.card(card).is_none_or(|instance| {
+                let tags = state.catalog().tags(instance.id());
+                !cannot.iter().any(|&tag| tags.contains(tag))
+            })
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の派生値。場にいなければ `None`。
@@ -414,17 +435,26 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
     let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
+    let mut cannot_play_tags: [BTreeSet<CardTag>; 2] = Default::default();
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
-        if let (Recipients::Players(whose), ContinuousEffect::CannotPlay(kind)) =
-            (entry.recipients, entry.effect)
+        if let (
+            Recipients::Players(whose),
+            ContinuousEffect::CannotPlay(_) | ContinuousEffect::CannotPlayWithTag(_),
+        ) = (entry.recipients, entry.effect)
         {
             if !holds(state, entry, &field, &ability_active, Some(&types)) {
                 continue;
             }
-            for (player, set) in PlayerId::ALL.into_iter().zip(&mut cannot_play) {
-                if whose_matches(whose, entry.owner, player) {
-                    set.insert(kind);
+            let sets = cannot_play.iter_mut().zip(&mut cannot_play_tags);
+            for (player, (kinds, tags)) in PlayerId::ALL.into_iter().zip(sets) {
+                if !whose_matches(whose, entry.owner, player) {
+                    continue;
+                }
+                if let ContinuousEffect::CannotPlay(kind) = entry.effect {
+                    kinds.insert(kind);
+                } else if let ContinuousEffect::CannotPlayWithTag(tag) = entry.effect {
+                    tags.insert(tag);
                 }
             }
             continue;
@@ -460,6 +490,7 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
         pokemon,
         damage_modifiers,
         cannot_play,
+        cannot_play_tags,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
 }
@@ -704,6 +735,10 @@ fn holds(
                 let mut tools = holder.tools.iter().filter_map(|&tool| state.card(tool));
                 tools.any(|tool| same_name(state, tool.id(), named))
             }),
+        PassiveCondition::AnyToolAttached => field
+            .iter()
+            .find(|pokemon| entry.anchor == Some(pokemon.card))
+            .is_some_and(|holder| !holder.tools.is_empty()),
     }
 }
 
@@ -1007,7 +1042,7 @@ impl Received {
                 return Some(modifier(ModifierStep::Defender, amount, when));
             }
             // プレイヤーにかかる効果で、ポケモンは受けない。
-            ContinuousEffect::CannotPlay(_) => {}
+            ContinuousEffect::CannotPlay(_) | ContinuousEffect::CannotPlayWithTag(_) => {}
             ContinuousEffect::ConditionCounters { condition, change } => match condition {
                 CounterCondition::Poisoned => self.poison_counters.add(change),
                 CounterCondition::Burned => self.burn_counters.add(change),

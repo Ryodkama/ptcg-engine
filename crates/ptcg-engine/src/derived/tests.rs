@@ -1504,6 +1504,37 @@ fn a_passive_can_depend_on_a_named_tool() {
     }
 }
 
+/// 「このポケモンに「ポケモンのどうぐ」がついているなら」。どのどうぐでもよく、どうぐの効果がなくなって
+/// いても働く。
+#[test]
+fn a_passive_can_depend_on_any_tool() {
+    let catalog = catalog_with(|c| {
+        let while_attached =
+            this(ContinuousEffect::NoRetreatCost).only_while(PassiveCondition::AnyToolAttached);
+        c.add_pokemon(
+            ABILITY_A,
+            with_ability([while_attached, this(ContinuousEffect::NegateTools)]),
+        )
+        .add_tool(TOOL, [])
+    });
+    for (holder, other, free) in [
+        (vec![TOOL], vec![], true),
+        (vec![], vec![TOOL], false),
+        (vec![], vec![], false),
+    ] {
+        let game = Scenario::new(Arc::clone(&catalog))
+            .you(
+                Side::new()
+                    .active(pokemon(ABILITY_A).tools(holder))
+                    .bench(pokemon(PLAIN).tools(other)),
+            )
+            .opponent(Side::new().active(PLAIN))
+            .build();
+        let cost = of(&derived(&game), game.active(YOU).card()).retreat_cost();
+        assert_eq!(cost == Some(RetreatCost(0)), free);
+    }
+}
+
 /// 「「ルールを持つポケモン」（「未来」のポケモンをのぞく）」と「（「●●」をのぞく）」。
 #[test]
 fn recipients_can_exclude_a_tag_or_a_name() {

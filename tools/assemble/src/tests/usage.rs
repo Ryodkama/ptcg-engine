@@ -534,6 +534,10 @@ fn passives_work_only_while_their_condition_holds() {
             energy(of_type(EnergyType::Metal, 3)),
         ),
         (
+            "このポケモンに「ポケモンのどうぐ」がついているなら、",
+            PassiveCondition::AnyToolAttached,
+        ),
+        (
             "自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら、",
             PassiveCondition::MorePrizesRemaining,
         ),
@@ -666,6 +670,13 @@ fn passives_on_the_field() {
             vec![Passive::new(
                 Recipients::Players(Whose::Opponent),
                 E::CannotPlay(TrainerKind::Item),
+            )],
+        ),
+        (
+            "相手は手札から「ACE SPEC」のカードを出して使えない。",
+            vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                E::CannotPlayWithTag(CardTag::AceSpec),
             )],
         ),
     ] {

@@ -236,6 +236,10 @@ impl<'a> Writer<'a> {
                 let card = self.card(card)?;
                 let _ = write!(code, ".only_while({condition}::ToolAttached({card}))");
             }
+            PassiveCondition::AnyToolAttached => {
+                let condition = self.engine("PassiveCondition");
+                let _ = write!(code, ".only_while({condition}::AnyToolAttached)");
+            }
         }
         match stacking {
             Stacking::Stacks => {}
@@ -980,6 +984,9 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::CannotPlay({})",
                 self.name("TrainerKind", &kind)
             ),
+            ContinuousEffect::CannotPlayWithTag(tag) => {
+                format!("ContinuousEffect::CannotPlayWithTag({})", self.tag(tag)?)
+            }
             ContinuousEffect::NoResistance
             | ContinuousEffect::NoAttackCost
             | ContinuousEffect::Can(_)

@@ -1337,6 +1337,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 規則 〜なら、：このポケモンに「ポケモンのどうぐ」がついている ＋ 句 相手は手札から「ACE SPEC」のカードを出して使えない。
+    Entry {
+        key: "このポケモンに「ポケモンのどうぐ」がついているなら、\
+              相手は手札から「ACESPEC」のカードを出して使えない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CannotPlayWithTag(CardTag::AceSpec),
+                )
+                .only_while(PassiveCondition::AnyToolAttached),
+            ]))
+        },
+    },
     // 規則 〜なら、：このポケモンにエネルギーがついていない ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
     Entry {
         key: "このポケモンにエネルギーがついていないなら、\

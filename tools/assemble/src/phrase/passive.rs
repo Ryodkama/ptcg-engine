@@ -93,6 +93,10 @@ pub(crate) const WHILES: &[While] = &[
         },
     },
     While {
+        key: "このポケモンに「ポケモンのどうぐ」がついている",
+        build: |_| Ok(PassiveCondition::AnyToolAttached),
+    },
+    While {
         key: "相手の場に{kind}がいない",
         build: |p| {
             let filter = FieldFilter::new(Whose::Opponent, Position::Any);
@@ -466,6 +470,15 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             Ok(vec![Passive::new(
                 Recipients::Players(Whose::Opponent),
                 ContinuousEffect::CannotPlay(TrainerKind::Item),
+            )])
+        },
+    },
+    PassivePhrase {
+        key: "相手は手札から「ACE SPEC」のカードを出して使えない。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                ContinuousEffect::CannotPlayWithTag(CardTag::AceSpec),
             )])
         },
     },

@@ -876,3 +876,27 @@ fn evolved_pokemon_with_the_name_can_be_benched() {
     assert_attack_done(&mut game);
     assert_eq!(game.id_of(game.bench(YOU, 0).card()), HOLDER);
 }
+
+/// どうぐがついていなければ、「ACE SPEC」のカードも使える。「ACE SPEC」でないカードは、いつも使える。
+#[effect_test(
+    "このポケモンに「ポケモンのどうぐ」がついているなら、相手は手札から「ACE SPEC」のカードを出して使えない。"
+)]
+fn a_tool_on_the_holder_stops_the_opponents_ace_specs() {
+    let text = "このポケモンに「ポケモンのどうぐ」がついているなら、相手は手札から「ACE SPEC」のカードを出して使えない。";
+    let switch = "自分のバトルポケモンをベンチポケモンと入れ替える。";
+    let game = |tags: &[CardTag], tools: Vec<CardId>| {
+        let mut locker = fighter(HOLDER, "ゲノセクト", &[]);
+        locker.abilities.push(ability(text));
+        let mut item = trainer(CARD.0, TrainerKind::Item, switch);
+        if let CardData::Trainer(item) = &mut item {
+            item.tags = CardTags::new(tags.iter().copied()).unwrap();
+        }
+        let you = active(PLAIN).bench(PLAIN).hand([CARD]);
+        let opponent = active(pokemon(HOLDER).tools(tools));
+        scenario(locker, item, you, opponent).build()
+    };
+    let ace = [CardTag::AceSpec];
+    assert!(!can_play(&mut game(&ace, vec![BOOSTER])));
+    assert!(can_play(&mut game(&ace, vec![])));
+    assert!(can_play(&mut game(&[], vec![BOOSTER])));
+}
