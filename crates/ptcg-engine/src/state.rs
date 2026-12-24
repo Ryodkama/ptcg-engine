@@ -363,13 +363,12 @@ impl GameState {
             history,
             used_abilities,
         } = &**board;
-        let attacks = PlayerId::ALL.map(|player| history.last_attack(player));
         turn.and_then(TurnInfo::stadium_effect_used)
             .into_iter()
             .chain(effects.origins().map(Origin::card))
             .chain(player_effects.origins().map(Origin::card))
-            .chain(attacks.into_iter().flatten().filter_map(|used| used.card))
             .chain(used_abilities.cards())
+            .chain(history.public_cards())
             .collect()
     }
 
@@ -1389,6 +1388,25 @@ impl GameState {
         Ok(DamageCounters(
             target.damage_counters().0.saturating_sub(before.0),
         ))
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）を、効果できぜつさせる。きぜつの処理は、次の確認
+    /// （`knockout`）で行う。すでに同じ状態なら `false`。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    pub(crate) fn knock_out(&mut self, pokemon: CardIdx) -> Result<bool, ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let target = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let newly = !target.is_knocked_out_by_effect();
+        target.knock_out();
+        Ok(newly)
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）のダメカンを、多くても `counters` 個取り除く

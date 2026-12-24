@@ -23,7 +23,7 @@ pub(crate) use passive::AttackerTraits;
 pub use passive::{
     Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
     DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, Position, Recipients, Stacking, TagFilter, Whose,
+    PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
@@ -281,7 +281,7 @@ pub enum EnergyType {
 pub struct RetreatCost(pub u8);
 
 /// 最大 HP。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Hp(pub u16);
 

@@ -4,14 +4,36 @@
 
 use ptcg_engine::{
     AttackerKind, Cmp, Cond, ContinuousEffect, DamageCondition, Duration, Effect, Expr, Flips,
-    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, Recipients, Stage, Target, TrainerKind,
-    Var, Whose,
+    KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    Recipients, Stage, Target, TrainerKind, Trigger, TriggerWhen, Var, Whose,
 };
 
 use super::{continuous, n};
-use crate::registry::{AttackText, Entry, effects};
+use crate::registry::{AttackText, Entry, effects, usable_when};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 規則 〜なら、：このワザのダメージで、相手のポケモンがきぜつした ＋ 句 次の相手の番、このポケモンはワザのダメージや効果を受けない。
+    Entry {
+        key: "このワザのダメージで、相手のポケモンがきぜつしたなら、次の相手の番、\
+              このポケモンはワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::KnockedOutByThisAttack(PlayerSpec::Opponent),
+                Effect::seq([
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::NoAttackDamage(DamageCondition::Always),
+                        Duration::OpponentsNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::NoAttackEffects(DamageCondition::Always),
+                        Duration::OpponentsNextTurn,
+                    ),
+                ]),
+            )))
+        },
+    },
     // 規則 コインを1回投げウラなら、 ＋ 句 次の自分の番、このポケモンはワザが使えない。
     Entry {
         key: "コインを1回投げウラなら、次の自分の番、このポケモンはワザが使えない。",
@@ -278,6 +300,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の相手の番、このポケモンはワザのダメージを受けない。
+    // 規則 〜なら、：前の自分の番に、自分のポケモンが「{card_name}」を使っていた ＋ 句 このワザは使えない。
+    Entry {
+        key: "次の相手の番、このポケモンはワザのダメージを受けない。\
+              前の自分の番に、\
+              自分のポケモンが「{card_name}」を使っていたなら、\
+              このワザは使えない。",
+        build: |p| {
+            Ok(usable_when(Cond::Not(Box::new(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Any,
+                attack: Some(p.card_name(0)?.to_owned()),
+            })))
+            .and(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamage(DamageCondition::Always),
+                Duration::OpponentsNextTurn,
+            ))))
+        },
+    },
     // 句 次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。
     Entry {
         key: "次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。",
@@ -498,6 +540,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 句 次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。
+    Entry {
+        key: "次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::KnockOut {
+                        target: Target::This,
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
     // 句 次の自分の番、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 120）
     Entry {
         key: "次の自分の番、このポケモンが使うワザの、\
@@ -528,6 +586,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(continuous(
                 Target::This,
                 ContinuousEffect::Cannot(PokemonAction::Attack),
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
+    // 句 次の自分の番、このワザを受けたポケモンがきぜつしたとき、サイドを{n}枚多くとる。（値 2）
+    Entry {
+        key: "次の自分の番、このワザを受けたポケモンがきぜつしたとき、\
+              サイドを2枚多くとる。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::PrizesTaken {
+                    amount: 2,
+                    when: KnockOutCondition::Any,
+                },
                 Duration::OwnNextTurn,
             )))
         },

@@ -19,12 +19,13 @@ pub struct UseEffect {
     pub first_turn: FirstTurn,
 }
 
-/// サポートを先攻の最初の番に使えるか（上級ガイド p.10）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// サポートとワザを先攻の最初の番に使えるか（上級ガイド p.10、あそびかた）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FirstTurn {
     /// ルールどおり使えない。
+    #[default]
     Forbidden,
-    /// 「このカードは、先攻プレイヤーの最初の番でも使える。」
+    /// 「このカード（ワザ）は、先攻プレイヤーの最初の番でも使える。」
     Allowed,
 }
 
@@ -76,6 +77,10 @@ pub enum UseCost {
         /// 枚数。
         count: u8,
     },
+    /// 「使ったなら、このポケモンをきぜつさせる」。特性の効果で何も変わらなければ使えない（公式 Q&A の
+    /// レアコイル、フォレトスex）。効果の相手が効果を受けなくても、このポケモンはきぜつする（同じく
+    /// サマヨール「カースドボム」）。きぜつの処理は、特性の効果のあとに行う（同じくレアコイル）。
+    KnockOutThis,
 }
 
 impl UseCost {

@@ -15,6 +15,7 @@ use crate::effect::{
     CardFilter, CardSource, CardZone, Destination, Effect, EffectFrame, Expr, PlayerSpec,
     PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
+use crate::history::KnockOutRecord;
 use crate::ids::{AbilityIndex, AttackIndex, PokemonId};
 use crate::play::PlayFrame;
 use crate::state::{Sight, Watchers};
@@ -229,7 +230,7 @@ fn the_source_of_an_effect_stays_identified_after_it_is_shuffled_away() {
 #[test]
 fn every_public_reference_keeps_its_card_identified() {
     type Refer = fn(&mut GameState, CardIdx);
-    let references: [(&str, Refer); 6] = [
+    let references: [(&str, Refer); 8] = [
         (
             "この番に効果を使ったスタジアム",
             |state, card| {
@@ -251,6 +252,20 @@ fn every_public_reference_keeps_its_card_identified() {
             let turn = state.turn();
             let history = state.history_mut();
             history.record_attack(turn, OPPONENT, PokemonId(0), card, AttackIndex(0));
+        }),
+        ("前の番にきぜつしたポケモン", |state, card| {
+            let history = state.history_mut();
+            history.record_knocked_out_pokemon(KnockOutRecord {
+                turn: std::num::NonZeroU32::MIN,
+                owner: OPPONENT,
+                card,
+                types: Vec::new(),
+                attack: None,
+            });
+        }),
+        ("この番に使ったトレーナーズ", |state, card| {
+            let turn = state.turn();
+            state.history_mut().record_played(turn, OPPONENT, card);
         }),
         ("使っているカード", |state, card| {
             state.push_frame(Frame::Play(PlayFrame::Discard { card }));

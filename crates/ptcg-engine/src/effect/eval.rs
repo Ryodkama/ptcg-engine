@@ -5,16 +5,17 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, CardTag, EnergyType, Stage};
-use crate::history::Happening;
+use crate::catalog::{CardKind, CardTag, EnergyType, Hp, Stage};
+use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
-use crate::turn::evolution_timing_allows;
+use crate::turn::{TurnInfo, evolution_timing_allows};
 use crate::zones::{FieldPokemon, Zone};
 
 use super::tree::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
-    Target, Var,
+    CardFilter, CardSource, CardZone, Cmp, Cond, EvolveTiming, Expr, LastAttacker, PlayerSpec,
+    PokemonFilter, PokemonGroup, Target, Var,
 };
 
 /// 変数に入れた値。
@@ -122,6 +123,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) vars: &'a Vars,
     /// 手札から使おうとしているトレーナーズ。使うと手札を離れるので、手札のカードに数えない。
     pub(crate) playing: Option<CardIdx>,
+    /// 解決しているワザのダメージできぜつするポケモン。
+    pub(crate) knocked_out: &'a [(PokemonId, AttackKnockOut)],
 }
 
 impl<'a> Scope<'a> {
@@ -189,7 +192,15 @@ impl<'a> Scope<'a> {
             PokemonGroup::Active(player) => zones(player).active().into_iter().collect(),
             PokemonGroup::Bench(player) => zones(player).bench().iter().collect(),
             PokemonGroup::Field(player) => zones(player).field().collect(),
+            PokemonGroup::BothFields => zones(PlayerSpec::You)
+                .field()
+                .chain(zones(PlayerSpec::Opponent).field())
+                .collect(),
         };
+        let least = matches!(filter, PokemonFilter::LeastRemainingHpExceptThis).then(|| {
+            let others = pokemon.iter().filter(|p| Some(p.id()) != self.pokemon);
+            others.filter_map(|p| self.remaining_hp(p)).min()
+        });
         // 派生値は重いので、タイプで絞るときだけ求める。
         let derived = matches!(filter, PokemonFilter::OfType(_)).then(|| self.state.derived());
         pokemon
@@ -216,6 +227,10 @@ impl<'a> Scope<'a> {
                     .card(pokemon.card())
                     .and_then(|instance| self.state.catalog().stage(instance.id()))
                     .is_some_and(|stage| stage == wanted),
+                PokemonFilter::EvolvableOfStage(wanted) => {
+                    timing_allows(self.state, pokemon)
+                        && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
+                }
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
                 }
@@ -224,8 +239,54 @@ impl<'a> Scope<'a> {
                     .cards(var)
                     .first()
                     .is_some_and(|&card| may_skip_stage1(self.state, card, pokemon)),
+                PokemonFilter::EvolvesInto(var, timing) => self
+                    .vars
+                    .cards(var)
+                    .first()
+                    .is_some_and(|&card| evolves_into(self.state, card, pokemon, timing)),
+                PokemonFilter::WithDamageCounters(count) => pokemon.damage_counters().0 == count,
+                PokemonFilter::RemainingHpAtMost(most) => {
+                    self.remaining_hp(pokemon).is_some_and(|hp| hp <= most)
+                }
+                PokemonFilter::LeastRemainingHpExceptThis => {
+                    Some(pokemon.id()) != self.pokemon && least == Some(self.remaining_hp(pokemon))
+                }
             })
             .collect()
+    }
+
+    /// 残り HP。最大 HP が分からなければ `None`。
+    fn remaining_hp(&self, pokemon: &FieldPokemon) -> Option<Hp> {
+        let max = self.state.derived().pokemon(pokemon.card())?.max_hp()?;
+        let lost = pokemon.damage_counters().0.saturating_mul(10);
+        Some(Hp(max.0.saturating_sub(lost)))
+    }
+
+    /// 前の番にきぜつしたポケモン `record` が、`filter` を満たすか。今の盤面で決まる条件は満たさない。
+    fn knocked_out_matches(&self, record: &KnockOutRecord, filter: PokemonFilter) -> bool {
+        let state = self.state;
+        match filter {
+            PokemonFilter::Any => true,
+            PokemonFilter::SameName(card) => same_name(state, record.card, card),
+            PokemonFilter::WithTag(tag) => has_tag(state, record.card, tag),
+            PokemonFilter::OfType(wanted) => record.types.contains(&wanted),
+            PokemonFilter::OfStage(wanted) => {
+                self.matches(record.card, &CardFilter::PokemonOfStage(wanted), &[])
+            }
+            PokemonFilter::NameContains(part) => {
+                self.matches(record.card, &CardFilter::NameContains(part), &[])
+            }
+            PokemonFilter::Damaged
+            | PokemonFilter::Other(_)
+            | PokemonFilter::OtherWithTag(..)
+            | PokemonFilter::DamagedWithTag(_)
+            | PokemonFilter::SkipsStage1Into(_)
+            | PokemonFilter::EvolvesInto(..)
+            | PokemonFilter::EvolvableOfStage(_)
+            | PokemonFilter::WithDamageCounters(_)
+            | PokemonFilter::RemainingHpAtMost(_)
+            | PokemonFilter::LeastRemainingHpExceptThis => false,
+        }
     }
 
     /// `pokemon` が、変数 `var` のポケモンでも、`var` のカードが付いているポケモンでもないか。
@@ -290,7 +351,7 @@ impl<'a> Scope<'a> {
         };
         cards
             .into_iter()
-            .filter(|&card| matches_after(state, card, filter, picked))
+            .filter(|&card| self.matches(card, filter, picked))
             .collect()
     }
 
@@ -318,7 +379,7 @@ impl<'a> Scope<'a> {
                 .vars
                 .cards(*var)
                 .iter()
-                .filter(|&&card| matches_filter(self.state, card, filter))
+                .filter(|&&card| self.matches(card, filter, &[]))
                 .count()),
             &Expr::CardsIn { player, zone } => {
                 let zones = self.state.zones(self.player(player));
@@ -397,6 +458,44 @@ impl<'a> Scope<'a> {
             &Cond::KnockedOutLastTurn(player) => {
                 history.knocked_out_last_turn(turn, self.player(player))
             }
+            &Cond::KnockedOutLastTurnWhere {
+                player,
+                pokemon,
+                when,
+            } => history
+                .knock_outs_last_turn(turn, self.player(player))
+                .any(|record| {
+                    when.holds(record.attack, record.owner)
+                        && self.knocked_out_matches(record, pokemon)
+                }),
+            // ダメージのあとの効果で最大 HP が増えれば、きぜつしないことがある。
+            &Cond::KnockedOutByThisAttack(player) => {
+                let field = self.state.zones(self.player(player)).field();
+                field
+                    .filter(|p| self.knocked_out.iter().any(|&(id, _)| id == p.id()))
+                    .any(|p| self.remaining_hp(p) == Some(Hp(0)))
+            }
+            Cond::SecondPlayersFirstTurn => {
+                turn.is_some_and(TurnInfo::is_second_players_first_turn)
+            }
+            Cond::PlayedThisTurn(player, filter) => history
+                .played_this_turn(turn, self.player(*player))
+                .any(|card| self.matches(card, filter, &[])),
+            Cond::AttackedLastTurn {
+                player,
+                user,
+                attack,
+            } => self.attacked_last_turn(*player, *user, attack.as_deref()),
+            &Cond::EvolvedFrom(target, card) => self.targets(target).iter().any(|pokemon| {
+                turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
+                    && pokemon
+                        .evolved_from()
+                        .last()
+                        .is_some_and(|&base| same_name(self.state, base, card))
+            }),
+            &Cond::ToolAttachedFromHand(target) => {
+                any_happened(target, Happening::ToolAttachedFromHand)
+            }
             &Cond::FirstTurnOf(player) => {
                 turn.is_some_and(|turn| turn.number() <= 2 && turn.player() == self.player(player))
             }
@@ -430,6 +529,45 @@ impl<'a> Scope<'a> {
     }
 }
 
+impl Scope<'_> {
+    /// [`Cond::AttackedLastTurn`] の判定。今の番に使ったワザは、手順の終わりに記録するので、解決の間は
+    /// 最後の記録が前の番のもの。
+    fn attacked_last_turn(
+        &self,
+        player: PlayerSpec,
+        user: LastAttacker,
+        attack: Option<&str>,
+    ) -> bool {
+        let state = self.state;
+        let player = self.player(player);
+        let used = state.turn().and_then(|turn| {
+            let back = if turn.player() == player { 2 } else { 1 };
+            let previous = turn.number().checked_sub(back)?;
+            let used = state.history().last_attack(player)?;
+            (used.turn.get() == previous).then_some(used)
+        });
+        let Some(used) = used else {
+            return false;
+        };
+        let by_user = match user {
+            LastAttacker::Any => true,
+            LastAttacker::This => Some(used.pokemon) == self.pokemon,
+            LastAttacker::OtherWithTag(tag) => {
+                Some(used.pokemon) != self.pokemon
+                    && used.card.is_some_and(|card| has_tag(state, card, tag))
+            }
+        };
+        by_user
+            && attack.is_none_or(|name| {
+                used.card
+                    .and_then(|card| state.card(card))
+                    .and_then(|card| state.catalog().pokemon(card.id()))
+                    .and_then(|stats| stats.attacks.get(usize::from(used.attack.0)))
+                    .is_some_and(|attack| attack.name == name)
+            })
+    }
+}
+
 /// 番号が `id` の場のポケモン。
 pub(crate) fn field_pokemon(state: &GameState, id: PokemonId) -> Option<&FieldPokemon> {
     PlayerId::ALL.into_iter().find_map(|player| {
@@ -460,10 +598,7 @@ fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
 /// 2 進化 `card` を、場のたねポケモン `pokemon` へ、今 1 進化をとばして進化させてよいか。
 /// 進化の時期の制限（上級ガイド p.8）を守る。
 pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
-    let timing = state
-        .turn()
-        .is_some_and(|turn| evolution_timing_allows(turn, pokemon));
-    timing && can_skip_stage1(state, card, pokemon.card())
+    timing_allows(state, pokemon) && can_skip_stage1(state, card, pokemon.card())
 }
 
 /// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
@@ -488,6 +623,31 @@ pub(crate) fn can_skip_stage1(state: &GameState, card: CardIdx, base: CardIdx) -
     }
 }
 
+/// 今の番に、進化の時期の制限（上級ガイド p.8）で `pokemon` を進化させてよいか。
+fn timing_allows(state: &GameState, pokemon: &FieldPokemon) -> bool {
+    state
+        .turn()
+        .is_some_and(|turn| evolution_timing_allows(turn, pokemon))
+}
+
+/// `card` へ、場の `pokemon` がそのまま進化できるか。
+fn evolves_into(
+    state: &GameState,
+    card: CardIdx,
+    pokemon: &FieldPokemon,
+    timing: EvolveTiming,
+) -> bool {
+    let id = |card| state.card(card).map(CardInstance::id);
+    let in_time = match timing {
+        EvolveTiming::AnyTime => true,
+        EvolveTiming::ByRule => timing_allows(state, pokemon),
+    };
+    in_time
+        && id(card)
+            .zip(id(pokemon.card()))
+            .is_some_and(|(evolution, base)| state.catalog().can_evolve_from(evolution, base))
+}
+
 /// `card` が場のポケモンか、それに付いているか重なっているカードか。
 fn on_field(state: &GameState, card: CardIdx) -> bool {
     PlayerId::ALL.into_iter().any(|player| {
@@ -507,75 +667,91 @@ fn in_deck(state: &GameState, card: CardIdx) -> bool {
 
 /// `card` が `filter` を満たすか。選んでいる途中でないときに使う。
 pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilter) -> bool {
-    matches_after(state, card, filter, &[])
+    let Some(owner) = state.card(card).map(CardInstance::owner) else {
+        return false;
+    };
+    let scope = Scope {
+        state,
+        owner,
+        pokemon: None,
+        vars: &Vars::default(),
+        playing: None,
+        knocked_out: &[],
+    };
+    scope.matches(card, filter, &[])
 }
 
-/// `card` が、同じ選択で `picked` を選んだあとに `filter` を満たすか。
-fn matches_after(
-    state: &GameState,
-    card: CardIdx,
-    filter: &CardFilter,
-    picked: &[CardIdx],
-) -> bool {
-    let Some(id) = state.card(card).map(|instance| instance.id()) else {
-        return false;
-    };
-    let catalog = state.catalog();
-    let Some(kind) = catalog.kind(id) else {
-        return false;
-    };
-    match filter {
-        CardFilter::Any => true,
-        CardFilter::Pokemon => kind.is_pokemon(),
-        CardFilter::BasicPokemon => kind.is_basic_pokemon(),
-        CardFilter::PokemonOfType(wanted) => catalog
-            .pokemon(id)
-            .is_some_and(|stats| stats.pokemon_type == *wanted),
-        CardFilter::PokemonWithTag(tag) => kind.is_pokemon() && catalog.tags(id).contains(*tag),
-        CardFilter::WithTag(tag) => catalog.tags(id).contains(*tag),
-        CardFilter::NameContains(part) => catalog.name_contains(id, *part),
-        CardFilter::SameName(named) => catalog
-            .name_id(id)
-            .is_some_and(|name| catalog.name_id(*named) == Some(name)),
-        CardFilter::BasicEnergy => kind.is_basic_energy(),
-        CardFilter::BasicEnergyOf(wanted) => match kind {
-            CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
-            CardKind::Pokemon { .. } | CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => {
-                false
+impl Scope<'_> {
+    /// `card` が、同じ選択で `picked` を選んだあとに `filter` を満たすか。
+    fn matches(&self, card: CardIdx, filter: &CardFilter, picked: &[CardIdx]) -> bool {
+        let state = self.state;
+        let Some(id) = state.card(card).map(|instance| instance.id()) else {
+            return false;
+        };
+        let catalog = state.catalog();
+        let Some(kind) = catalog.kind(id) else {
+            return false;
+        };
+        match filter {
+            CardFilter::Any => true,
+            CardFilter::Pokemon => kind.is_pokemon(),
+            CardFilter::BasicPokemon => kind.is_basic_pokemon(),
+            CardFilter::PokemonOfType(wanted) => catalog
+                .pokemon(id)
+                .is_some_and(|stats| stats.pokemon_type == *wanted),
+            CardFilter::PokemonWithTag(tag) => kind.is_pokemon() && catalog.tags(id).contains(*tag),
+            CardFilter::WithTag(tag) => catalog.tags(id).contains(*tag),
+            CardFilter::NameContains(part) => catalog.name_contains(id, *part),
+            CardFilter::SameName(named) => catalog
+                .name_id(id)
+                .is_some_and(|name| catalog.name_id(*named) == Some(name)),
+            CardFilter::BasicEnergy => kind.is_basic_energy(),
+            CardFilter::BasicEnergyOf(wanted) => match kind {
+                CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+                CardKind::Pokemon { .. }
+                | CardKind::SpecialEnergy { .. }
+                | CardKind::Trainer(_) => false,
+            },
+            CardFilter::EnergyOf(wanted) => kind
+                .energy()
+                .is_some_and(|(provides, _)| provides.includes(*wanted)),
+            CardFilter::PokemonOfStage(wanted) => {
+                matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }
-        },
-        CardFilter::EnergyOf(wanted) => kind
-            .energy()
-            .is_some_and(|(provides, _)| provides.includes(*wanted)),
-        CardFilter::PokemonOfStage(wanted) => {
-            matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
-        }
-        CardFilter::HpAtMost(most) => catalog
-            .pokemon(id)
-            .is_some_and(|stats| stats.hp.0 <= most.0),
-        CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
-        CardFilter::AnyTrainer => kind.trainer().is_some(),
-        CardFilter::DifferentTypeFromPicked => card_type(state, id).is_none_or(|wanted| {
-            picked.iter().all(|&other| {
+            CardFilter::HpAtMost(most) => catalog
+                .pokemon(id)
+                .is_some_and(|stats| stats.hp.0 <= most.0),
+            CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
+            CardFilter::AnyTrainer => kind.trainer().is_some(),
+            CardFilter::DifferentTypeFromPicked => card_type(state, id).is_none_or(|wanted| {
+                picked.iter().all(|&other| {
+                    state
+                        .card(other)
+                        .and_then(|other| card_type(state, other.id()))
+                        != Some(wanted)
+                })
+            }),
+            CardFilter::AllOf(filters) => filters
+                .iter()
+                .all(|filter| self.matches(card, filter, picked)),
+            CardFilter::AnyOf(filters) => filters
+                .iter()
+                .any(|filter| self.matches(card, filter, picked)),
+            CardFilter::Not(filter) => !self.matches(card, filter, picked),
+            CardFilter::PokemonWithAbility => {
+                kind.is_pokemon() && !catalog.abilities(id).is_empty()
+            }
+            CardFilter::EvolvesFrom(target, timing) => self
+                .targets(*target)
+                .into_iter()
+                .any(|pokemon| evolves_into(state, card, pokemon, *timing)),
+            CardFilter::SkipsStage1 => state.card(card).is_some_and(|instance| {
                 state
-                    .card(other)
-                    .and_then(|other| card_type(state, other.id()))
-                    != Some(wanted)
-            })
-        }),
-        CardFilter::AllOf(filters) => filters
-            .iter()
-            .all(|filter| matches_after(state, card, filter, picked)),
-        CardFilter::AnyOf(filters) => filters
-            .iter()
-            .any(|filter| matches_after(state, card, filter, picked)),
-        CardFilter::Not(filter) => !matches_after(state, card, filter, picked),
-        CardFilter::SkipsStage1 => state.card(card).is_some_and(|instance| {
-            state
-                .zones(instance.owner())
-                .field()
-                .any(|pokemon| may_skip_stage1(state, card, pokemon))
-        }),
+                    .zones(instance.owner())
+                    .field()
+                    .any(|pokemon| may_skip_stage1(state, card, pokemon))
+            }),
+        }
     }
 }
 

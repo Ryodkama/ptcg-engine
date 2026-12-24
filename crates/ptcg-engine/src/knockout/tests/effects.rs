@@ -14,7 +14,7 @@ use crate::derived::compute_derived;
 use crate::effect::{Effect, Expr, PlayerSpec, Target};
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
 use crate::knockout::{
-    KnockOutFrame, KnockedOut, Owed, attack_damage_counters, check_after_attack,
+    AttackKnockOut, KnockOutFrame, KnockedOut, Owed, attack_damage_counters, check_after_attack,
 };
 use crate::state::GameState;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -190,8 +190,14 @@ fn take_prizes(game: &mut Game, player: PlayerId, count: u8) {
 fn knock_out(game: &mut Game, target: CardIdx, by_attack: bool) {
     game.decision();
     game.place_damage_counters(target, 6);
+    let user = game.state().turn().unwrap().player();
+    let attack = AttackKnockOut {
+        user,
+        in_active: true,
+        more_prizes: 0,
+    };
     let damaged: Vec<_> = by_attack
-        .then(|| game.state().pokemon_id(target).unwrap())
+        .then(|| (game.state().pokemon_id(target).unwrap(), attack))
         .into_iter()
         .collect();
     let state = game.state_mut();
@@ -511,7 +517,7 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         .unwrap();
     let ko = KnockedOut {
         pokemon,
-        attacker: None,
+        attack: None,
     };
     let frame = |knocked_out: Vec<KnockedOut>| KnockOutFrame::Trash {
         knocked_out,
