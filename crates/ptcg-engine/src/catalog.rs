@@ -6,6 +6,7 @@
 
 mod passive;
 mod pokemon;
+mod tag;
 mod trigger;
 mod usage;
 
@@ -25,9 +26,9 @@ pub use passive::{
     PokemonAction, Position, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
-    Attack, CardLabel, Damage, DamageMark, PokemonStats, PokemonTag, PokemonTags, PokemonTagsError,
-    Resistance, Weakness, WeaknessModifier,
+    Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
+pub use tag::{CardTag, CardTags, CardTagsError};
 pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
 
@@ -47,10 +48,10 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。ポケモンでないか、知らない ID なら `None`。
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
 
-    /// `id` のカードの「古代」「未来」の区分。区分が無いか、知らない ID なら `None`。既定では、ポケモンの
-    /// タグだけを見る。
-    fn label(&self, id: CardId) -> Option<CardLabel> {
-        self.pokemon(id)?.tags.label()
+    /// `id` のカードのタグ。ポケモンなら [`PokemonStats::tags`] と同じ。知らない ID なら空。既定では、
+    /// ポケモンのほかのカードにはタグが無い。
+    fn tags(&self, id: CardId) -> CardTags {
+        self.pokemon(id).map(|stats| stats.tags).unwrap_or_default()
     }
 
     /// `id` のカードの名前に、言葉 `part` がつくか（「名前に「●●」とつく」）。知らない ID なら `false`。
@@ -331,9 +332,9 @@ impl Catalog {
         self.0.pokemon(id)
     }
 
-    /// `id` のカードの「古代」「未来」の区分。
-    pub(crate) fn label(&self, id: CardId) -> Option<CardLabel> {
-        self.0.label(id)
+    /// `id` のカードのタグ。
+    pub(crate) fn tags(&self, id: CardId) -> CardTags {
+        self.0.tags(id)
     }
 
     /// `id` のカードの名前に、言葉 `part` がつくか。

@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardLabel, DefId, Hp, NameId,
-    NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
+    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags, DefId, Hp,
+    NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -23,7 +23,7 @@ use crate::registry::{Registry, RegistryError};
 use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
-pub use deck::{DECK_SIZE, DeckError, DeckProblem, MAX_ACE_SPECS, MAX_COPIES_PER_NAME};
+pub use deck::{DECK_SIZE, DeckError, DeckProblem, MAX_COPIES_PER_NAME};
 pub use effects::{EffectError, EffectSlot, EffectSource};
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
@@ -115,7 +115,7 @@ impl CardDb {
     ///
     /// 形の版が読めないもの、カード ID の重複、HP かとられるサイドの枚数が 0 のポケモン、
     /// 進化段階と進化元の食い違い、
-    /// 進化元の名前のポケモンが無いとき、名前か定義の種類が `u32` に収まらないとき。
+    /// 進化元の名前のポケモンが無いとき、カードの種類に付かないタグがあるとき、名前か定義の種類が `u32` に収まらないとき。
     /// 効果の登録の誤り（鍵の重複、型の書き誤り、1 つの効果文が複数の登録に当てはまる、
     /// 登録とダメージの表記やトレーナーズの種類が合わない）。
     /// 見つけた最初の 1 つを返す。
@@ -135,6 +135,7 @@ impl CardDb {
         if let Some(id) = first_duplicate(&cards) {
             return Err(CardDbError::DuplicateCardId(id));
         }
+        check_tags(&cards)?;
         check_pokemon(&cards)?;
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
@@ -301,12 +302,13 @@ impl CardCatalog for CardDb {
             .is_some_and(|groups| groups.name_parts.contains(part))
     }
 
-    fn label(&self, id: CardId) -> Option<CardLabel> {
-        match self.get(id)? {
-            CardData::Pokemon(p) => p.tags.label(),
-            CardData::Trainer(t) => t.label,
-            CardData::BasicEnergy(_) => None,
-        }
+    fn tags(&self, id: CardId) -> CardTags {
+        let Some(index) = self.index(id) else {
+            return CardTags::default();
+        };
+        let printed = self.cards.get(index).map(CardData::tags);
+        let owner = self.groups.get(index).and_then(|groups| groups.owner);
+        printed.unwrap_or_default().owned_by(owner)
     }
 
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
@@ -365,6 +367,22 @@ fn first_duplicate(cards: &[CardData]) -> Option<CardId> {
         [a, b] if a.id() == b.id() => Some(a.id()),
         _ => None,
     })
+}
+
+/// カードの種類に付かない区分のタグが無いことを確かめる。
+fn check_tags(cards: &[CardData]) -> Result<(), CardDbError> {
+    for card in cards {
+        let fits = match card {
+            CardData::Pokemon(_) => CardTag::fits_pokemon,
+            CardData::Trainer(_) => CardTag::fits_trainers,
+            // タグを持たない
+            CardData::BasicEnergy(_) => continue,
+        };
+        if let Some(tag) = card.tags().iter().find(|&tag| !fits(tag)) {
+            return Err(CardDbError::MisplacedTag { id: card.id(), tag });
+        }
+    }
+    Ok(())
 }
 
 /// HP ととられるサイドの枚数が 0 でないこと、進化するポケモンには進化元が、たねには無いこと、
@@ -472,8 +490,8 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
 /// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
 ///
-/// HP などの数値、タグ、「古代」「未来」の区分はカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に
-/// 関わらないので比べない（docs/design-cards.md 3 章）。
+/// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に関わらないので
+/// 比べない（docs/design-cards.md 3 章）。ACE SPEC だけは、同じ効果文でもデッキの決まりが違うので分ける。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
 fn same_effects(a: &CardData, b: &CardData) -> bool {
@@ -515,11 +533,13 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 expansion: _,
                 regulations: _,
                 trainer_kind,
-                ace_spec,
-                label: _,
+                tags,
                 text,
             } = a;
-            *trainer_kind == b.trainer_kind && *ace_spec == b.ace_spec && *text == b.text
+            let ace_spec = |tags: CardTags| tags.contains(CardTag::AceSpec);
+            *trainer_kind == b.trainer_kind
+                && ace_spec(*tags) == ace_spec(b.tags)
+                && *text == b.text
         }
         (CardData::Pokemon(_), CardData::BasicEnergy(_) | CardData::Trainer(_))
         | (CardData::BasicEnergy(_), CardData::Pokemon(_) | CardData::Trainer(_))
@@ -550,6 +570,13 @@ pub enum CardDbError {
         id: CardId,
         /// 見つからなかった進化元の名前
         name: String,
+    },
+    /// カードの種類に付かない区分のタグがある（ACE SPEC のポケモンなど）
+    MisplacedTag {
+        /// カード
+        id: CardId,
+        /// 付かないタグ
+        tag: CardTag,
     },
     /// 名前か定義の種類が多すぎて ID を振れない
     TooManyCards,
@@ -589,6 +616,9 @@ impl fmt::Display for CardDbError {
             CardDbError::UnresolvedEvolvesFrom { id, name } => {
                 write!(f, "カード ID {} の進化元 {name} のポケモンが無い", id.0)
             }
+            CardDbError::MisplacedTag { id, tag } => {
+                write!(f, "カード ID {} の種類に、タグ {tag:?} は付かない", id.0)
+            }
             CardDbError::TooManyCards => f.write_str("カードの名前か定義の種類が多すぎる"),
             CardDbError::Registry(e) => write!(f, "効果の登録: {e}"),
             CardDbError::Effect { id, slot, error } => {
@@ -613,6 +643,7 @@ impl std::error::Error for CardDbError {
             | CardDbError::BasicWithEvolvesFrom(_)
             | CardDbError::MissingEvolvesFrom(_)
             | CardDbError::UnresolvedEvolvesFrom { .. }
+            | CardDbError::MisplacedTag { .. }
             | CardDbError::TooManyCards
             | CardDbError::Effect { .. }
             | CardDbError::TooManyEffects(_) => None,
@@ -627,7 +658,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use ptcg_engine::{EnergyType, PokemonTag, RetreatCost};
+    use ptcg_engine::{CardTag, EnergyType, RetreatCost};
 
     use ptcg_engine::{Damage, DamageMark, Resistance, Weakness, WeaknessModifier};
 
@@ -635,7 +666,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 7, "cards": [
+        json!({"v": 8, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -790,25 +821,55 @@ mod tests {
         let has = |id, tag| {
             CardCatalog::pokemon(&db, CardId(id)).is_some_and(|stats| stats.tags.contains(tag))
         };
-        let rocket = PokemonTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
-        assert!(has(10, rocket) && has(10, PokemonTag::Ancient));
-        assert!(!has(20, rocket) && !has(20, PokemonTag::Ancient));
+        let rocket = CardTag::OwnedBy(crate::owner::owner_id("ロケット団").unwrap());
+        assert!(has(10, rocket) && has(10, CardTag::Ancient));
+        assert!(!has(20, rocket) && !has(20, CardTag::Ancient));
     }
 
     #[test]
-    fn engine_reads_the_label_of_pokemon_and_trainers() {
+    fn engine_reads_the_tags_of_pokemon_and_trainers() {
         let mut f = file();
         pokemon(&mut f, 10)["tags"] = json!(["ancient"]);
         f["cards"].as_array_mut().unwrap().push(json!({
             "kind": "trainer", "id": 40, "name": "未来の本", "expansion": "SV1S", "regulations": [],
-            "trainer": "item", "ace_spec": false, "label": "future", "text": "",
+            "trainer": "item", "tags": ["future", "ace_spec"], "text": "",
         }));
         let db = load(&f).unwrap();
-        let label = |id| CardCatalog::label(&db, CardId(id));
-        assert_eq!(label(10), Some(CardLabel::Ancient));
-        assert_eq!(label(20), None);
-        assert_eq!(label(30), None);
-        assert_eq!(label(40), Some(CardLabel::Future));
+        let tags = |id| {
+            CardCatalog::tags(&db, CardId(id))
+                .iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tags(10), [CardTag::Ancient]);
+        assert_eq!(tags(20), []);
+        assert_eq!(tags(30), []);
+        assert_eq!(tags(40), [CardTag::Future, CardTag::AceSpec]);
+        assert_eq!(tags(99), []);
+    }
+
+    #[test]
+    fn tags_that_do_not_fit_the_kind_are_errors() {
+        let mut f = file();
+        pokemon(&mut f, 10)["tags"] = json!(["ace_spec"]);
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::MisplacedTag {
+                id: CardId(10),
+                tag: CardTag::AceSpec
+            })
+        ));
+        let mut f = file();
+        f["cards"].as_array_mut().unwrap().push(json!({
+            "kind": "trainer", "id": 40, "name": "本", "expansion": "SV1S", "regulations": [],
+            "trainer": "item", "tags": ["ultra_beast"], "text": "",
+        }));
+        assert!(matches!(
+            load(&f),
+            Err(CardDbError::MisplacedTag {
+                id: CardId(40),
+                tag: CardTag::UltraBeast
+            })
+        ));
     }
 
     #[test]
@@ -1025,15 +1086,15 @@ mod tests {
 
     #[test]
     fn ace_spec_splits_def_id_of_trainers() {
-        let trainer = |id: u32, ace_spec: bool| {
+        let trainer = |id: u32, tags: &[&str]| {
             json!({"kind": "trainer", "id": id, "name": "ボール", "expansion": "SV1S",
-                   "regulations": [], "trainer": "item", "ace_spec": ace_spec, "text": "効果文。"})
+                   "regulations": [], "trainer": "item", "tags": tags, "text": "効果文。"})
         };
         let mut f = file();
         f["cards"].as_array_mut().unwrap().extend([
-            trainer(40, false),
-            trainer(41, false),
-            trainer(42, true),
+            trainer(40, &[]),
+            trainer(41, &["ancient"]),
+            trainer(42, &["ace_spec"]),
         ]);
         let db = load(&f).unwrap();
         assert_eq!(db.def_id(CardId(40)), db.def_id(CardId(41)));

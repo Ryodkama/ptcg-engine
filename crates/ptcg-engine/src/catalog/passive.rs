@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, EnergyType, PokemonTag, PokemonTags, Stage, TrainerKind};
+use super::{Activated, CardTag, CardTags, EnergyType, Stage, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::ids::{AttackIndex, CardId, PlayerId};
 
@@ -89,6 +89,9 @@ pub enum PassiveCondition {
     /// 特性を持つポケモンに、このカードと同じ名前のどうぐがついているあいだ（「このポケモンに「●●」が
     /// ついているかぎり」）。どうぐの効果がなくなっていても、ついていれば満たす。
     ToolAttached(CardId),
+    /// 特性を持つポケモンに、どうぐがついているあいだ（「このポケモンに「ポケモンのどうぐ」がついている
+    /// なら」）。どうぐの効果がなくなっていても、ついていれば満たす。
+    AnyToolAttached,
 }
 
 /// 継続効果を受けるもの。「自分」「相手」は出どころの持ち主から見る。
@@ -135,15 +138,15 @@ pub struct FieldFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TagFilter {
     /// このタグを持つ。
-    With(PokemonTag),
+    With(CardTag),
     /// このタグを持たない。
-    Without(PokemonTag),
+    Without(CardTag),
     /// `with` を持ち、`except` を持たない（「「ルールを持つポケモン」（「未来」のポケモンをのぞく）」）。
     WithExcept {
         /// 持つタグ。
-        with: PokemonTag,
+        with: CardTag,
         /// 持たないタグ。
-        except: PokemonTag,
+        except: CardTag,
     },
 }
 
@@ -324,7 +327,7 @@ pub enum ContinuousEffect {
         /// 増減する量。
         amount: i16,
         /// 受けるポケモンのタグ。いちばん上のカードで判定する。
-        tag: PokemonTag,
+        tag: CardTag,
     },
     /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
     /// 手順 5 と 6、上級ガイド p.20〜21）。ベンチへのダメージには働かない。
@@ -339,6 +342,9 @@ pub enum ContinuousEffect {
     /// 層 4：プレイヤーが、手札からこの種類のトレーナーズを出して使えない。
     /// [`Recipients::Players`] と組み合わせる。
     CannotPlay(TrainerKind),
+    /// 層 4：プレイヤーが、手札からこのタグのカードを出して使えない（「「ACE SPEC」のカードを出して
+    /// 使えない」）。トレーナーズと、番の中でつけるエネルギーに働く。[`Recipients::Players`] と組み合わせる。
+    CannotPlayWithTag(CardTag),
     /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
     ConditionCounters {
         /// 数を変える特殊状態。
@@ -461,7 +467,7 @@ pub enum AttackerKind {
     /// このタイプのポケモン。タイプを足す効果を反映したタイプで比べる。
     OfType(EnergyType),
     /// このタグを持つポケモン（「ポケモンex」）。
-    WithTag(PokemonTag),
+    WithTag(CardTag),
     /// 特性を持つポケモン。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     WithAbility,
 }
@@ -471,7 +477,7 @@ pub enum AttackerKind {
 pub(crate) struct AttackerTraits<'a> {
     pub(crate) stage: Option<Stage>,
     pub(crate) types: &'a [EnergyType],
-    pub(crate) tags: PokemonTags,
+    pub(crate) tags: CardTags,
     pub(crate) has_ability: bool,
 }
 

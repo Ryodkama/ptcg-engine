@@ -9,9 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ptcg_cards::{
-    CardData, CardDb, DECK_SIZE, DeckProblem, EnergyType, MAX_COPIES_PER_NAME, Pokemon, Stage,
-};
+use ptcg_cards::{CardData, CardDb, DECK_SIZE, DeckProblem, EnergyType, Pokemon, Stage};
 use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 
@@ -139,7 +137,7 @@ fn describe(db: &CardDb, problem: &DeckProblem) -> String {
         },
         DeckProblem::WrongSize(_)
         | DeckProblem::NoBasicPokemon
-        | DeckProblem::TooManyAceSpecs(_)
+        | DeckProblem::MoreThanOneInGroup { .. }
         | DeckProblem::TooManyCopies { .. }
         | DeckProblem::UnknownCard(_) => problem.to_string(),
     }
@@ -199,24 +197,20 @@ impl<'a> DeckPool<'a> {
     pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
         let mut deck = Vec::with_capacity(DECK_SIZE);
         let mut chosen: Vec<&Pokemon> = Vec::new();
-        let mut copies_by_name: BTreeMap<NameId, usize> = BTreeMap::new();
         let line_counts: Vec<usize> = (MIN_LINES..=MAX_LINES).collect();
         let lines = pick(rng, &line_counts).copied().unwrap_or(MIN_LINES);
         for _ in 0..lines {
             let Some(&basic) = pick(rng, &self.basics) else {
                 break;
             };
-            // 同名の上限を超える段から上は入れない。データが少ないと系統が短くなるか、減るだけ。
+            // 枚数の上限を超える段から上は入れない。データが少ないと系統が短くなるか、減るだけ。
             for (pokemon, copies) in self.line(rng, basic) {
-                // プールのカードは `db` から集めたので、名前の ID は必ずある。
-                let Some(name) = self.db.name_id(pokemon.id) else {
-                    break;
-                };
-                let count = copies_by_name.entry(name).or_default();
-                if *count + copies > MAX_COPIES_PER_NAME {
+                let left = |deck: &[CardId]| self.db.copies_left(deck, pokemon.id).unwrap_or(0);
+                // デッキに 1 枚しか入れられないポケモンは 1 枚だけ入れる。
+                let copies = copies.min(left(&[]));
+                if copies > left(&deck) {
                     break;
                 }
-                *count += copies;
                 deck.extend(std::iter::repeat_n(pokemon.id, copies));
                 chosen.push(pokemon);
             }
@@ -305,6 +299,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::sample;
+    use ptcg_cards::MAX_COPIES_PER_NAME;
 
     #[test]
     fn deck_file_lists_counts_and_ids() {
@@ -394,6 +389,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// 1 枚までのポケモンも、枚数を減らして入れる。
+    #[test]
+    fn pokemon_limited_to_one_are_added_once() {
+        let mut json: serde_json::Value = serde_json::from_str(sample::SAMPLE_JSON).unwrap();
+        for card in json["cards"].as_array_mut().unwrap() {
+            if card["stage"] == "basic" {
+                card["tags"] = serde_json::json!(["rule_box", "radiant"]);
+            }
+        }
+        let db = CardDb::from_json(&json.to_string()).unwrap();
+        let pool = DeckPool::new(&db).unwrap();
+        for seed in 0..50 {
+            let deck = pool.build(&mut rng(seed));
+            let is_basic = |id: &&CardId| matches!(db.get(**id), Some(CardData::Pokemon(p)) if p.stage == Stage::Basic);
+            assert_eq!(deck.iter().filter(is_basic).count(), 1);
+        }
+    }
+
     #[test]
     fn evolutions_follow_their_base_in_the_deck() {
         let db = sample::card_db().unwrap();
@@ -452,7 +465,7 @@ pub(crate) mod tests {
     #[test]
     fn same_name_cards_with_different_ids_are_limited_to_four() {
         let db = CardDb::from_json(
-            r#"{"v": 7, "cards": [
+            r#"{"v": 8, "cards": [
               {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 1,
                "attacks": [{"name": "ひっかく", "cost": ["fire"], "damage": {"base": 10, "mark": null}}],

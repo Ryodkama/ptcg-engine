@@ -973,7 +973,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "自分の「メガシンカex」{n}匹のHPを、すべて回復する。",
         build: |p, v| {
             only_one(p.n(0)?)?;
-            let filter = PokemonFilter::DamagedWithTag(ptcg_engine::PokemonTag::MegaEx);
+            let filter = PokemonFilter::DamagedWithTag(ptcg_engine::CardTag::MegaEx);
             let store = v.fresh()?;
             v.pokemon = Some(store);
             effect(Effect::seq([
@@ -1179,7 +1179,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 recipients: own_field(p, 0)?,
                 effect: ContinuousEffect::DamageToOpponentsActiveWithTag {
                     amount: p.params.signed(0)?,
-                    tag: ptcg_engine::PokemonTag::Ex,
+                    tag: ptcg_engine::CardTag::Ex,
                 },
                 duration: Duration::ThisTurn,
             })
@@ -1423,7 +1423,7 @@ pub(crate) const CONDITIONS: &[Condition] = &[
         build: |_| {
             Ok(Cond::has_pokemon(
                 PokemonGroup::Field(YOU),
-                PokemonFilter::WithTag(ptcg_engine::PokemonTag::Terastal),
+                PokemonFilter::WithTag(ptcg_engine::CardTag::Terastal),
             ))
         },
     },

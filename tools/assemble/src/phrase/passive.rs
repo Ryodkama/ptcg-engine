@@ -1,9 +1,9 @@
 //! 場にあるかぎり働く効果（継続効果）の句の型。1 文が 1 つ以上の [`Passive`] になる。
 
 use ptcg_engine::{
-    AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    AttackerKind, CardTag, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
     DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, PokemonTag, Position, Recipients, TagFilter, TrainerKind, Whose,
+    PokemonAction, Position, Recipients, TagFilter, TrainerKind, Whose,
 };
 
 use super::{Bound, BuildError, Keyed, condition};
@@ -91,6 +91,10 @@ pub(crate) const WHILES: &[While] = &[
                 count: small(p.n(0)?)?,
             }))
         },
+    },
+    While {
+        key: "このポケモンに「ポケモンのどうぐ」がついている",
+        build: |_| Ok(PassiveCondition::AnyToolAttached),
     },
     While {
         key: "相手の場に{kind}がいない",
@@ -469,6 +473,15 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             )])
         },
     },
+    PassivePhrase {
+        key: "相手は手札から「ACE SPEC」のカードを出して使えない。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                ContinuousEffect::CannotPlayWithTag(CardTag::AceSpec),
+            )])
+        },
+    },
 ];
 
 /// どうぐの継続効果の句の型。
@@ -498,7 +511,7 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
         build: |p| {
             let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
                 amount: p.params.signed(0)?,
-                tag: PokemonTag::Ex,
+                tag: CardTag::Ex,
             };
             holder(p, more)
         },
@@ -508,7 +521,7 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
         build: |p| {
             let more = ContinuousEffect::DamageToOpponentsActiveWithTag {
                 amount: p.params.signed(0)?,
-                tag: PokemonTag::V,
+                tag: CardTag::V,
             };
             holder(p, more)
         },

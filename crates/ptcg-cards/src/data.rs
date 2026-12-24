@@ -5,13 +5,13 @@
 //! ルールが使う定義の型（弱点、抵抗力など）は `ptcg-engine` にあり、ここではそれを使う。
 
 use ptcg_engine::{
-    Attack, CardId, CardLabel, Damage, EnergyType, Hp, PokemonTags, PrizeCount, Resistance,
-    RetreatCost, Stage, TrainerKind, Weakness,
+    Attack, CardId, CardTags, Damage, EnergyType, Hp, PrizeCount, Resistance, RetreatCost, Stage,
+    TrainerKind, Weakness,
 };
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +74,16 @@ impl CardData {
             CardData::Trainer(t) => &t.regulations,
         }
     }
+
+    /// 印刷された区分のタグ。基本エネルギーに付く区分は無い。
+    #[must_use]
+    pub fn tags(&self) -> CardTags {
+        match self {
+            CardData::Pokemon(p) => p.tags,
+            CardData::BasicEnergy(_) => CardTags::default(),
+            CardData::Trainer(t) => t.tags,
+        }
+    }
 }
 
 /// 公式のレギュレーション。
@@ -124,7 +134,7 @@ pub struct Pokemon {
     /// ポケモンex、テラスタルなどの、印刷された区分のタグ。持ち主は名前から決まるので書かない
     /// （[`crate::owner_of`]）。
     #[serde(default)]
-    pub tags: PokemonTags,
+    pub tags: CardTags,
 }
 
 /// ポケモンのワザ。
@@ -192,10 +202,9 @@ pub struct Trainer {
     /// グッズ、サポート、スタジアム、ポケモンのどうぐ。
     #[serde(rename = "trainer")]
     pub trainer_kind: TrainerKind,
-    /// ACE SPEC。デッキに 1 枚しか入れられない。
-    pub ace_spec: bool,
-    /// 「古代」「未来」の区分。無ければ `None`。
-    pub label: Option<CardLabel>,
+    /// ACE SPEC、「古代」などの、印刷された区分のタグ。
+    #[serde(default)]
+    pub tags: CardTags,
     /// 効果文。公式の表記のまま。種類ごとのルールの文（「グッズは、自分の番に何枚でも使える。」など）は含まない。
     pub text: String,
 }

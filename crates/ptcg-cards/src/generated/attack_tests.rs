@@ -3,8 +3,8 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, Choice, CoinFace::Heads, CoinFace::Tails, DamageCounters, DamageMark, DecisionKind,
-    EnergyType, Event, NewActiveReason, Outcome, PokemonTag, PokemonTags, SpecialCondition,
+    CardId, CardTag, CardTags, Choice, CoinFace::Heads, CoinFace::Tails, DamageCounters,
+    DamageMark, DecisionKind, EnergyType, Event, NewActiveReason, Outcome, SpecialCondition,
     TrainerKind, Weakness, WeaknessModifier, Zone,
 };
 
@@ -138,8 +138,7 @@ fn benched_terastal_pokemon_takes_no_attack_damage() {
     let mut user = basic(USER.0, "つかうポケモン", 100);
     user.attacks.push(attack(Some((30, None)), text));
     let mut terastal = basic(BENCHED.0, "テラスタルのポケモン", 210);
-    terastal.tags =
-        PokemonTags::new([PokemonTag::Ex, PokemonTag::Terastal, PokemonTag::RuleBox]).unwrap();
+    terastal.tags = CardTags::new([CardTag::Ex, CardTag::Terastal, CardTag::RuleBox]).unwrap();
     let cards = db(vec![
         CardData::Pokemon(user),
         CardData::Pokemon(basic(TARGET.0, "うけるポケモン", 200)),
@@ -520,8 +519,7 @@ fn confuses_the_opponents_active() {
 /// 相手のベンチにいるテラスタルのポケモン ex。HP 320。
 fn terastal(id: CardId) -> CardData {
     let mut pokemon = basic(id.0, "テラスタルのポケモン", 320);
-    pokemon.tags =
-        PokemonTags::new([PokemonTag::Ex, PokemonTag::Terastal, PokemonTag::RuleBox]).unwrap();
+    pokemon.tags = CardTags::new([CardTag::Ex, CardTag::Terastal, CardTag::RuleBox]).unwrap();
     CardData::Pokemon(pokemon)
 }
 

@@ -1,4 +1,4 @@
-{"v": 7, "cards": [
+{"v": 8, "cards": [
   {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70, "type": "fire",
    "weakness": {"type": "water", "times": 2}, "resistance": null, "retreat": 1,
    "attacks": [{"name": "ひっかく", "cost": ["colorless"], "damage": {"base": 10, "mark": null}},
@@ -22,8 +22,8 @@
    "evolves_from": null, "prizes": 1},
   {"kind": "basic_energy", "id": 101, "name": "基本炎エネルギー", "expansion": "SV1S", "regulations": [], "type": "fire"},
   {"kind": "basic_energy", "id": 102, "name": "基本水エネルギー", "expansion": "SV1S", "regulations": [], "type": "water"},
-  {"kind": "trainer", "id": 201, "name": "よびこのふえ", "expansion": "SV1S", "regulations": [], "trainer": "item", "ace_spec": false,
+  {"kind": "trainer", "id": 201, "name": "よびこのふえ", "expansion": "SV1S", "regulations": [], "trainer": "item", "tags": [],
    "text": "自分の山札からたねポケモンを1枚選び、ベンチに出す。そして山札を切る。"},
-  {"kind": "trainer", "id": 202, "name": "旅の先生", "expansion": "SV1S", "regulations": [], "trainer": "supporter", "ace_spec": false,
+  {"kind": "trainer", "id": 202, "name": "旅の先生", "expansion": "SV1S", "regulations": [], "trainer": "supporter", "tags": [],
    "text": "自分の山札を3枚引く。"}
 ]}

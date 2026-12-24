@@ -15,7 +15,7 @@ pub use data::{
 };
 pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
-    EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
+    EffectSource, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
 pub use name_part::{NAME_PARTS, name_part_id};
 pub use owner::{OWNERS, owner_id, owner_of};
@@ -42,6 +42,6 @@ pub mod parts {
 
 // 定義の型のうちルールが使うものは ptcg-engine にあり、ここからも同じ名前で使えるようにする。
 pub use ptcg_engine::{
-    Attack, CardLabel, Damage, DamageMark, EnergyType, Hp, PokemonTag, PokemonTags, PrizeCount,
+    Attack, CardTag, CardTags, CardTagsError, Damage, DamageMark, EnergyType, Hp, PrizeCount,
     Resistance, RetreatCost, Stage, TrainerKind, Weakness, WeaknessModifier,
 };

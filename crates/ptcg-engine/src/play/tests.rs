@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use crate::applied::Duration;
 use crate::catalog::{
-    AbilityLimit, CardCatalog, ConditionImmunity, ContinuousEffect, EnergyType, FieldFilter,
-    Passive, PokemonAction, Position, Provides, Recipients, TrainerKind, Trigger, TriggerWhen,
-    UseCost, UseEffect, Whose,
+    AbilityLimit, CardCatalog, CardTag, ConditionImmunity, ContinuousEffect, EnergyType,
+    FieldFilter, Passive, PokemonAction, Position, Provides, Recipients, TrainerKind, Trigger,
+    TriggerWhen, UseCost, UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind};
@@ -827,6 +827,62 @@ fn a_lock_on_the_player_stops_items() {
         .build();
     assert!(!play_offered(&mut game, DRAW_ITEM));
     assert!(play_offered(&mut game, SUPPORTER));
+}
+
+/// 「相手は手札から「ACE SPEC」のカードを出して使えない。」番の中でつける「ACE SPEC」のエネルギーも出せない。
+/// 効果でつけるときも同じ（公式 Q&A のゲノセクト「エースキャンセラー」とレガシーエネルギー）だが、まだ止めない。
+#[test]
+fn a_lock_on_a_tag_stops_cards_of_every_kind() {
+    const ACE_ENERGY: CardId = CardId(90);
+    const ACE_TOOL: CardId = CardId(91);
+    const TAG_LOCKER: CardId = CardId(92);
+    let lock = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::CannotPlayWithTag(CardTag::AceSpec),
+    );
+    let mon = || TestPokemon::basic(EnergyType::Fire, 100);
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, mon())
+        .add_pokemon(TAG_LOCKER, mon().ability([lock]))
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_item(DRAW_ITEM, UseEffect::new(draw(1)))
+        .add_tool(TOOL, [])
+        .add_tool(ACE_TOOL, [])
+        .add_special_energy(ACE_ENERGY, Provides::AllTypes, 1)
+        .tagged(ACE_TOOL, [CardTag::AceSpec])
+        .tagged(ACE_ENERGY, [CardTag::AceSpec])
+        .build();
+    let all = [DRAW_ITEM, TOOL, ENERGY, ACE_TOOL, ACE_ENERGY];
+    for (you, opponent, expected) in [
+        (MON, TAG_LOCKER, &all[..3]),
+        (TAG_LOCKER, MON, &all[..]),
+        (MON, MON, &all[..]),
+    ] {
+        let side = |active| {
+            let side = Side::new().active(active).hand(all).deck([ENERGY; 5]);
+            side.prizes([ENERGY])
+        };
+        let mut game = Scenario::new(Arc::clone(&catalog))
+            .you(side(you))
+            .opponent(side(opponent))
+            .build();
+        let active = game.active(YOU).card();
+        for id in all {
+            let card = game.in_hand(YOU, id);
+            let choice = match id {
+                DRAW_ITEM => Choice::Play { card },
+                TOOL | ACE_TOOL => Choice::AttachTool {
+                    tool: card,
+                    to: active,
+                },
+                _ => Choice::Attach {
+                    energy: card,
+                    to: active,
+                },
+            };
+            assert_eq!(game.offers(choice), expected.contains(&id), "{id:?}");
+        }
+    }
 }
 
 #[test]

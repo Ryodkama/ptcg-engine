@@ -2,7 +2,7 @@
 //! 数える式のテスト。
 
 use super::*;
-use crate::catalog::{CardLabel, ContinuousEffect, PokemonTag, Provides};
+use crate::catalog::{CardTag, ContinuousEffect, Provides};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::ids::{NamePartId, OwnerId};
@@ -18,7 +18,7 @@ const EX: CardId = CardId(24);
 const OPP: PlayerSpec = PlayerSpec::Opponent;
 
 fn ex() -> TestPokemon {
-    TestPokemon::basic(EnergyType::Water, 200).tags([PokemonTag::Ex, PokemonTag::RuleBox])
+    TestPokemon::basic(EnergyType::Water, 200).tags([CardTag::Ex, CardTag::RuleBox])
 }
 
 /// 自分の盤面 `you` と相手の盤面 `opponent` で、`effect` を解決し始めた対戦。
@@ -380,11 +380,7 @@ fn tag_and_stage_filters_look_at_the_top_card() {
                 is(filter),
             )
         };
-        assert_eq!(
-            check(PokemonFilter::WithTag(PokemonTag::Ex)),
-            ex,
-            "{active:?}"
-        );
+        assert_eq!(check(PokemonFilter::WithTag(CardTag::Ex)), ex, "{active:?}");
         for wanted in [Stage::Basic, Stage::Stage1, Stage::Stage2] {
             assert_eq!(
                 check(PokemonFilter::OfStage(wanted)),
@@ -404,12 +400,12 @@ fn owner_and_label_filters_work_in_every_zone() {
     const ROCKET: OwnerId = OwnerId(0);
     let count = |count: Expr| {
         let mon = || TestPokemon::basic(EnergyType::Water, 200);
-        let ancient = mon().tags([PokemonTag::Ancient]).owned_by(OwnerId(1));
+        let ancient = mon().tags([CardTag::Ancient]).owned_by(OwnerId(1));
         let cards = catalog()
             .add_pokemon(ROCKET_MON, mon().owned_by(ROCKET))
             .add_pokemon(ANCIENT_MON, ancient)
             .add_tool(TOOL, [])
-            .label(TOOL, CardLabel::Ancient)
+            .tagged(TOOL, [CardTag::Ancient])
             .build();
         let all = [ROCKET_MON, ANCIENT_MON, OTHER, WATER_ENERGY, TOOL];
         let you = Side::new()
@@ -431,22 +427,22 @@ fn owner_and_label_filters_work_in_every_zone() {
         game.damage_counters(OPPONENT).0
     };
     // 「「古代」のカード」はトレーナーズも含む
-    for (label, expected) in [(CardLabel::Ancient, 2), (CardLabel::Future, 0)] {
+    for (tag, expected) in [(CardTag::Ancient, 2), (CardTag::Future, 0)] {
         let cards = Expr::CardsMatching {
             from: CardSource::Zone {
                 player: PlayerSpec::You,
                 zone: CardZone::Discard,
             },
-            filter: CardFilter::WithLabel(label),
+            filter: CardFilter::WithTag(tag),
         };
-        assert_eq!(count(cards), expected, "{label:?}");
+        assert_eq!(count(cards), expected, "{tag:?}");
     }
     for (tag, expected) in [
-        (PokemonTag::OwnedBy(ROCKET), 1),
-        (PokemonTag::OwnedBy(OwnerId(1)), 1),
-        (PokemonTag::OwnedBy(OwnerId(2)), 0),
-        (PokemonTag::Ancient, 1),
-        (PokemonTag::Future, 0),
+        (CardTag::OwnedBy(ROCKET), 1),
+        (CardTag::OwnedBy(OwnerId(1)), 1),
+        (CardTag::OwnedBy(OwnerId(2)), 0),
+        (CardTag::Ancient, 1),
+        (CardTag::Future, 0),
     ] {
         for zone in [CardZone::Deck, CardZone::Hand, CardZone::Discard] {
             let cards = Expr::CardsMatching {
@@ -463,6 +459,102 @@ fn owner_and_label_filters_work_in_every_zone() {
             filter: PokemonFilter::WithTag(tag),
         };
         assert_eq!(count(field), expected, "{tag:?}");
+    }
+}
+
+/// 印刷された区分ごとに、その区分のカードだけが数えられる。比べる相手は、その区分とそれを含む区分のほかの
+/// 区分をすべて持つカード。
+#[test]
+fn every_printed_group_filters_pokemon_trainers_and_energies() {
+    const IN_GROUP: CardId = CardId(25);
+    const NOT_IN_GROUP: CardId = CardId(26);
+    const SPECIAL: CardId = CardId(27);
+    const PLAIN_SPECIAL: CardId = CardId(28);
+    const ENERGY_GROUPS: [CardTag; 6] = [
+        CardTag::SingleStrike,
+        CardTag::RapidStrike,
+        CardTag::FusionStrike,
+        CardTag::PrismStar,
+        CardTag::TeamPlasma,
+        CardTag::AceSpec,
+    ];
+    let containing = |tag: CardTag| {
+        let mut tags = vec![tag];
+        while let Some(&(_, wider)) = CardTag::IMPLIES
+            .iter()
+            .find(|(narrow, wider)| tags.contains(narrow) && !tags.contains(wider))
+        {
+            tags.push(wider);
+        }
+        tags
+    };
+    for tag in CardTag::PRINTED {
+        let own = containing(tag);
+        let others = CardTag::PRINTED
+            .into_iter()
+            .filter(|&other| !containing(other).contains(&tag));
+        let mon = || TestPokemon::basic(EnergyType::Water, 200);
+        let mut cards = catalog()
+            .add_pokemon(NOT_IN_GROUP, mon().tags(others.clone()))
+            .add_tool(TOOL, [])
+            .add_special_energy(SPECIAL, Provides::AllTypes, 1)
+            .add_special_energy(PLAIN_SPECIAL, Provides::AllTypes, 1)
+            .tagged(PLAIN_SPECIAL, others);
+        // カードの種類に付かない区分は、付けずに確かめる
+        let pokemon = tag.fits_pokemon();
+        cards = cards.add_pokemon(
+            IN_GROUP,
+            if pokemon {
+                mon().tags(own.clone())
+            } else {
+                mon()
+            },
+        );
+        let trainer = tag.fits_trainers();
+        if trainer {
+            cards = cards.tagged(TOOL, own.clone());
+        }
+        let energy = ENERGY_GROUPS.contains(&tag);
+        if energy {
+            cards = cards.tagged(SPECIAL, own);
+        }
+        let all = [IN_GROUP, NOT_IN_GROUP, OTHER, TOOL, SPECIAL, PLAIN_SPECIAL];
+        let you = Side::new()
+            .active(IN_GROUP)
+            .bench(NOT_IN_GROUP)
+            .bench(OTHER)
+            .discard(all);
+        let mut game = Scenario::new(cards.build())
+            .you(you.prizes([OTHER]))
+            .opponent(Side::new().active(MON).prizes([OTHER]))
+            .build();
+        let discard = |filter| Expr::CardsMatching {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter,
+        };
+        let field = Expr::PokemonMatching {
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::WithTag(tag),
+        };
+        let kinds = u16::from(pokemon) + u16::from(trainer) + u16::from(energy);
+        let mut before = 0;
+        for (count, expected) in [
+            (field, u16::from(pokemon)),
+            (discard(CardFilter::PokemonWithTag(tag)), u16::from(pokemon)),
+            (discard(CardFilter::WithTag(tag)), kinds),
+        ] {
+            game.resolve(Effect::PlaceDamageCounters {
+                target: Target::Active(OPP),
+                count,
+            });
+            assert_resolved(&mut game);
+            let after = game.damage_counters(OPPONENT).0;
+            assert_eq!(after - before, expected, "{tag:?}");
+            before = after;
+        }
     }
 }
 
@@ -507,7 +599,7 @@ fn cards_and_pokemon_can_be_counted_by_a_part_of_the_name() {
 fn matching_pokemon_are_collected_without_a_choice() {
     let collect = |store| Effect::CollectPokemonMatching {
         from: PokemonGroup::Field(OPP),
-        filter: PokemonFilter::WithTag(PokemonTag::Ex),
+        filter: PokemonFilter::WithTag(CardTag::Ex),
         store,
     };
     let effect = Effect::seq([
@@ -598,8 +690,8 @@ fn another_pokemon_can_be_chosen_by_tag() {
         store,
     };
     let effect = Effect::seq([
-        choose(PokemonFilter::WithTag(PokemonTag::Ex), V0),
-        choose(PokemonFilter::OtherWithTag(V0, PokemonTag::Ex), V1),
+        choose(PokemonFilter::WithTag(CardTag::Ex), V0),
+        choose(PokemonFilter::OtherWithTag(V0, CardTag::Ex), V1),
         Effect::PlaceDamageCounters {
             target: Target::Chosen(V1),
             count: Expr::Const(1),

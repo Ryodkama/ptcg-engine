@@ -1,6 +1,6 @@
 //! ワザの割合を増やすために足した句の型、条件、つなぎの規則のテスト（#157）。
 
-use ptcg_engine::{AttackerKind, PokemonTag};
+use ptcg_engine::{AttackerKind, CardTag};
 
 use super::*;
 
@@ -617,7 +617,7 @@ fn counts_read_cards_pokemon_and_prizes() {
             "相手の場の「ポケモンex」の数",
             kind(
                 PokemonGroup::Field(OPP),
-                PokemonFilter::WithTag(PokemonTag::Ex),
+                PokemonFilter::WithTag(CardTag::Ex),
             ),
         ),
         (
@@ -1331,7 +1331,7 @@ fn more_conditions() {
         zone: CardZone::Hand,
     };
     let active = |filter| Cond::has_pokemon(PokemonGroup::Active(OPP), filter);
-    let ex = || active(PokemonFilter::WithTag(PokemonTag::Ex));
+    let ex = || active(PokemonFilter::WithTag(CardTag::Ex));
     let stage = |s| active(PokemonFilter::OfStage(s));
     let stadium = || ge(count(CardSource::Stadium, CardFilter::Any), 1);
     let prizes = |n| Cond::Compare(Expr::PrizesRemaining(OPP), Cmp::Eq, c(n));

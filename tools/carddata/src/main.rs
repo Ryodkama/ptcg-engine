@@ -9,6 +9,7 @@
 //! 何も書かずに失敗する。`--skip-invalid` を付けると、そのカードを除いて書く。
 
 mod generate;
+mod groups;
 mod input;
 
 use std::fmt;
@@ -16,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ptcg_cards::{CardData, CardDataFile, CardLabel, FORMAT_VERSION, OWNERS, owner_id, owner_of};
+use ptcg_cards::{CardData, CardDataFile, FORMAT_VERSION, OWNERS, owner_id, owner_of};
 use serde::de::DeserializeOwned;
 
 use crate::generate::{InputError, Report, generate};
@@ -146,20 +147,17 @@ fn print_report(report: &Report) {
     }
     let mut tags = std::collections::BTreeMap::new();
     for card in &report.cards {
-        if let CardData::Pokemon(p) = card {
-            for tag in p.tags.iter() {
-                *tags.entry(tag).or_insert(0_usize) += 1;
+        for tag in card.tags().iter() {
+            let (pokemon, trainers) = tags.entry(tag).or_insert((0_usize, 0_usize));
+            match card {
+                CardData::Pokemon(_) => *pokemon += 1,
+                CardData::Trainer(_) => *trainers += 1,
+                CardData::BasicEnergy(_) => {}
             }
         }
     }
-    for (tag, cards) in &tags {
-        eprintln!("タグ {tag:?}: {cards} 枚");
-    }
-    for label in CardLabel::ALL {
-        let labelled =
-            |card: &&CardData| matches!(card, CardData::Trainer(t) if t.label == Some(label));
-        let cards = report.cards.iter().filter(labelled).count();
-        eprintln!("{label:?} のトレーナーズ: {cards} 枚");
+    for (tag, (pokemon, trainers)) in &tags {
+        eprintln!("タグ {tag:?}: ポケモン {pokemon} 枚、トレーナーズ {trainers} 枚");
     }
     for owner in OWNERS {
         let id = owner_id(owner);
