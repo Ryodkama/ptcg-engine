@@ -258,6 +258,47 @@ impl EffectFrame {
         self.origin
     }
 
+    /// 効果を使ったプレイヤー。
+    pub(crate) fn user(&self) -> PlayerId {
+        self.owner
+    }
+
+    /// 変数に入っているカードとポケモン（いちばん上のカード）のうち、`viewer` に分かるもの。
+    pub(crate) fn held_cards(&self, state: &GameState, viewer: PlayerId) -> Vec<CardIdx> {
+        let vars = self.vars.card_vars().into_iter();
+        let mut held: Vec<CardIdx> = vars
+            .filter(|&var| !self.hides_var_from(state, viewer, var))
+            .flat_map(|var| self.vars.cards(var).iter().copied())
+            .collect();
+        let pokemon = self.vars.all_pokemon();
+        held.extend(pokemon.filter_map(|id| field_pokemon(state, id).map(FieldPokemon::card)));
+        held
+    }
+
+    /// 1 つずつ選んでいる途中なら、選ぶプレイヤーと、もう選んだ数と、そのうち `viewer` に分かるもの。
+    /// 伏せて選んでいれば、相手には数だけが分かる。
+    pub(crate) fn picked_so_far(
+        &self,
+        state: &GameState,
+        viewer: PlayerId,
+    ) -> Option<(PlayerId, usize, Vec<CardIdx>)> {
+        let Task::Ask(ask) = self.tasks.last()? else {
+            return None;
+        };
+        let (count, cards) = match &ask.kind {
+            AskKind::Cards { picked, from, .. } => {
+                let seen = ask.chooser == viewer || from.is_public();
+                (picked.len(), if seen { picked.clone() } else { Vec::new() })
+            }
+            AskKind::Pokemon { picked, .. } => {
+                let tops = picked.iter().filter_map(|&id| field_pokemon(state, id));
+                (picked.len(), tops.map(FieldPokemon::card).collect())
+            }
+            AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
+        };
+        Some((ask.chooser, count, cards))
+    }
+
     /// 効果の出どころのポケモン（「このポケモン」）。
     pub(crate) fn pokemon(&self) -> Option<PokemonId> {
         self.pokemon

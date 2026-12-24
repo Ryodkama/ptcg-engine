@@ -1,0 +1,379 @@
+//! 盤面のカードだけからは分からない、今の様子の見え方。解決中の効果、もう選んだカード、この番にしたこと、
+//! 継続効果を反映した値。
+
+use serde::Serialize;
+use smallvec::SmallVec;
+
+use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
+use crate::derived::{CostBasis, PokemonDerived};
+use crate::effect::{EffectFrame, field_pokemon};
+use crate::history::Happening;
+use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
+use crate::stack::Frame;
+use crate::state::GameState;
+use crate::zones::FieldPokemon;
+
+use super::{CardView, EffectSource};
+
+/// 解決している途中のワザ、特性、トレーナーズ、どうぐの効果 1 つ。両者に公開する。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvingView {
+    source: Option<EffectSource>,
+    card: Option<CardView>,
+    attack: Option<AttackIndex>,
+    user: PlayerId,
+    held: Vec<CardView>,
+}
+
+impl ResolvingView {
+    /// 効果を持つカード。対戦の中では `None` にならない。
+    #[must_use]
+    pub fn source(&self) -> Option<EffectSource> {
+        self.source
+    }
+
+    /// 効果を持つカードが、今どこにあるか分かっているとき、そのカード。
+    #[must_use]
+    pub fn card(&self) -> Option<CardView> {
+        self.card
+    }
+
+    /// ワザなら、カードの中の並び順。
+    #[must_use]
+    pub fn attack(&self) -> Option<AttackIndex> {
+        self.attack
+    }
+
+    /// 使っているプレイヤー。
+    #[must_use]
+    pub fn user(&self) -> PlayerId {
+        self.user
+    }
+
+    /// 効果が、このあとのために持っているカード。見たカードと、選び終えたカードとポケモン（いちばん上の
+    /// カード）で、[`CardIdx`] の順。観測するプレイヤーに分からないものは含まない。
+    #[must_use]
+    pub fn held(&self) -> &[CardView] {
+        &self.held
+    }
+}
+
+/// 1 つずつ選んでいる途中の判断で、もう選んだもの。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PickedView {
+    player: PlayerId,
+    count: u32,
+    cards: Vec<CardView>,
+}
+
+impl PickedView {
+    /// 選んでいるプレイヤー。
+    #[must_use]
+    pub fn player(&self) -> PlayerId {
+        self.player
+    }
+
+    /// もう選んだ数。
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// もう選んだカードとポケモン（いちばん上のカード）。選んだ順。相手が手札や山札から伏せて選んで
+    /// いるときは、数だけが分かり、空になる。
+    #[must_use]
+    pub fn cards(&self) -> &[CardView] {
+        &self.cards
+    }
+}
+
+/// 最後に使ったワザ。両者に公開する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LastAttackView {
+    turn: u32,
+    card: CardId,
+    attack: AttackIndex,
+    pokemon: Option<CardIdx>,
+}
+
+impl LastAttackView {
+    /// 使った番。
+    #[must_use]
+    pub fn turn(self) -> u32 {
+        self.turn
+    }
+
+    /// 使ったときの、いちばん上のカード。
+    #[must_use]
+    pub fn card(self) -> CardId {
+        self.card
+    }
+
+    /// 使ったワザの並び順。
+    #[must_use]
+    pub fn attack(self) -> AttackIndex {
+        self.attack
+    }
+
+    /// 使ったポケモンがまだ場にいれば、今のいちばん上のカード。
+    #[must_use]
+    pub fn pokemon(self) -> Option<CardIdx> {
+        self.pokemon
+    }
+}
+
+/// この番に使った特性 1 つ。両者に公開する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct UsedAbilityView {
+    card: CardId,
+    ability: AbilityIndex,
+    pokemon: Option<CardIdx>,
+}
+
+impl UsedAbilityView {
+    /// 特性を持っていたカード。
+    #[must_use]
+    pub fn card(self) -> CardId {
+        self.card
+    }
+
+    /// 特性の並び順。
+    #[must_use]
+    pub fn ability(self) -> AbilityIndex {
+        self.ability
+    }
+
+    /// 使ったポケモンがまだ場にいれば、今のいちばん上のカード。
+    #[must_use]
+    pub fn pokemon(self) -> Option<CardIdx> {
+        self.pokemon
+    }
+}
+
+/// 場のポケモンの、継続効果を反映した今の値。両者に公開する。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PokemonStatsView {
+    max_hp: Option<Hp>,
+    types: SmallVec<[EnergyType; 4]>,
+    weakness: Option<Weakness>,
+    resistance: Option<Resistance>,
+    retreat_cost: Option<RetreatCost>,
+    attack_costs: SmallVec<[SmallVec<[EnergyType; 4]>; 2]>,
+    abilities_active: bool,
+    tools_active: bool,
+}
+
+impl PokemonStatsView {
+    /// 最大 HP。
+    #[must_use]
+    pub fn max_hp(&self) -> Option<Hp> {
+        self.max_hp
+    }
+
+    /// タイプ。カードのタイプが先。
+    #[must_use]
+    pub fn types(&self) -> &[EnergyType] {
+        &self.types
+    }
+
+    /// 弱点。
+    #[must_use]
+    pub fn weakness(&self) -> Option<Weakness> {
+        self.weakness
+    }
+
+    /// 抵抗力。
+    #[must_use]
+    pub fn resistance(&self) -> Option<Resistance> {
+        self.resistance
+    }
+
+    /// にげるためのエネルギーの数。
+    #[must_use]
+    pub fn retreat_cost(&self) -> Option<RetreatCost> {
+        self.retreat_cost
+    }
+
+    /// ワザごとの、必要なエネルギー。タイプの指定が先で、【無】が後。
+    pub fn attack_costs(&self) -> impl Iterator<Item = &[EnergyType]> {
+        self.attack_costs.iter().map(SmallVec::as_slice)
+    }
+
+    /// 特性を持ち、それがなくなっていないか。
+    #[must_use]
+    pub fn abilities_active(&self) -> bool {
+        self.abilities_active
+    }
+
+    /// 付いているどうぐの効果が、なくなっていないか。どうぐが付いていなくても `true`。
+    #[must_use]
+    pub fn tools_active(&self) -> bool {
+        self.tools_active
+    }
+}
+
+/// 場のポケモンに、この番に起きたこと。効果の条件に使う。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ThisTurnView {
+    healed: bool,
+    moved_from_bench: bool,
+    tool_attached_from_hand: bool,
+}
+
+impl ThisTurnView {
+    /// HP を回復したか。
+    #[must_use]
+    pub fn healed(self) -> bool {
+        self.healed
+    }
+
+    /// ベンチからバトル場に出たか。
+    #[must_use]
+    pub fn moved_from_bench(self) -> bool {
+        self.moved_from_bench
+    }
+
+    /// 手札からポケモンのどうぐをつけたか。
+    #[must_use]
+    pub fn tool_attached_from_hand(self) -> bool {
+        self.tool_attached_from_hand
+    }
+}
+
+impl GameState {
+    /// 解決している途中の効果。いちばん内側（次に進むもの）が先。
+    pub(super) fn resolving_views(&self, me: PlayerId) -> Vec<ResolvingView> {
+        self.frames_inside_out()
+            .filter_map(|frame| match frame {
+                Frame::Effect(effect) => Some((effect, None)),
+                Frame::Attack(attack) => Some((attack.resolver(), Some(attack.attack()))),
+                Frame::Setup(_)
+                | Frame::Turn(_)
+                | Frame::KnockOut(_)
+                | Frame::Play(_)
+                | Frame::Trigger(_)
+                | Frame::Checkup(_) => None,
+                #[cfg(test)]
+                Frame::Test(_) => None,
+            })
+            .map(|(effect, attack)| self.resolving_view(me, effect, attack))
+            .collect()
+    }
+
+    fn resolving_view(
+        &self,
+        me: PlayerId,
+        effect: &EffectFrame,
+        attack: Option<AttackIndex>,
+    ) -> ResolvingView {
+        let card = effect.origin().card();
+        let mut held = effect.held_cards(self, me);
+        held.sort_unstable();
+        held.dedup();
+        ResolvingView {
+            source: self.effect_source(effect.origin()),
+            card: self
+                .is_known(card, me)
+                .then(|| self.card_view(card))
+                .flatten(),
+            attack,
+            user: effect.user(),
+            held: self.card_views(&held),
+        }
+    }
+
+    /// 効果の中で 1 つずつ選んでいる途中なら、もう選んだもの。
+    pub(super) fn picked_view(&self, me: PlayerId) -> Option<PickedView> {
+        if !self.is_waiting() {
+            return None;
+        }
+        let effect = match self.frames_inside_out().next()? {
+            Frame::Effect(effect) => effect,
+            Frame::Attack(attack) => attack.resolver(),
+            Frame::Setup(_)
+            | Frame::Turn(_)
+            | Frame::KnockOut(_)
+            | Frame::Play(_)
+            | Frame::Trigger(_)
+            | Frame::Checkup(_) => return None,
+            #[cfg(test)]
+            Frame::Test(_) => return None,
+        };
+        let (player, count, cards) = effect.picked_so_far(self, me)?;
+        Some(PickedView {
+            player,
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+            cards: self.card_views(&cards),
+        })
+    }
+
+    pub(super) fn last_attack_view(&self, player: PlayerId) -> Option<LastAttackView> {
+        let used = self.history().last_attack(player)?;
+        Some(LastAttackView {
+            turn: used.turn.get(),
+            card: self.card(used.card?)?.id(),
+            attack: used.attack,
+            pokemon: self.top_card(used.pokemon),
+        })
+    }
+
+    pub(super) fn used_ability_views(&self, player: PlayerId) -> Vec<UsedAbilityView> {
+        self.used_abilities()
+            .by_player(player)
+            .filter_map(|(pokemon, card, ability)| {
+                Some(UsedAbilityView {
+                    card: self.card(card)?.id(),
+                    ability,
+                    pokemon: self.top_card(pokemon),
+                })
+            })
+            .collect()
+    }
+
+    fn top_card(&self, pokemon: PokemonId) -> Option<CardIdx> {
+        field_pokemon(self, pokemon).map(FieldPokemon::card)
+    }
+
+    pub(super) fn this_turn_view(&self, pokemon: PokemonId) -> ThisTurnView {
+        let happened = |happening| self.history().happened(self.turn(), pokemon, happening);
+        ThisTurnView {
+            healed: happened(Happening::Healed),
+            moved_from_bench: happened(Happening::MovedFromBench),
+            tool_attached_from_hand: happened(Happening::ToolAttachedFromHand),
+        }
+    }
+
+    /// 場のポケモン（いちばん上のカードが `pokemon`）の今の値。準備の間は、裏向きのポケモンの特性が
+    /// 分かってしまわないように出さない。
+    pub(super) fn stats_view(&self, pokemon: CardIdx) -> Option<PokemonStatsView> {
+        self.turn()?;
+        let derived = self.derived().pokemon(pokemon)?;
+        let id = self.card(pokemon)?.id();
+        let attacks = self
+            .catalog()
+            .pokemon(id)
+            .map_or(&[][..], |stats| stats.attacks);
+        Some(PokemonStatsView {
+            max_hp: derived.max_hp(),
+            types: SmallVec::from_slice(derived.types()),
+            weakness: derived.weakness(),
+            resistance: derived.resistance(),
+            retreat_cost: derived.retreat_cost(),
+            attack_costs: attacks
+                .iter()
+                .map(|attack| cost_view(derived, &attack.cost))
+                .collect(),
+            abilities_active: derived.abilities_active(),
+            tools_active: !derived.tools_negated(),
+        })
+    }
+}
+
+fn cost_view(derived: &PokemonDerived, printed: &[EnergyType]) -> SmallVec<[EnergyType; 4]> {
+    let cost = derived.attack_cost(printed, CostBasis::Printed);
+    let colorless = std::iter::repeat_n(EnergyType::Colorless, usize::from(cost.colorless));
+    cost.typed.iter().copied().chain(colorless).collect()
+}
+
+#[cfg(test)]
+mod tests;
