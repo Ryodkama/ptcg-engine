@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::*;
-use crate::game::{Game, GameSettings};
+use crate::game::{Cards, Game, GameSettings};
 use crate::seed::RandomChooser;
 use crate::testing;
 
@@ -292,8 +292,12 @@ fn every_tag_has_its_own_code() {
 
 /// 番が始まり、両者のバトル場が見えている対戦。
 fn game_in_progress() -> Game {
+    game_in_progress_with(&testing::cards())
+}
+
+fn game_in_progress_with(cards: &Cards) -> Game {
     let settings = GameSettings::new(GameConfig::default()).unwrap();
-    let mut game = Game::new(&testing::cards(), testing::decks(), [1; 32], settings).unwrap();
+    let mut game = Game::new(cards, testing::decks(), [1; 32], settings).unwrap();
     let mut chooser = RandomChooser::new(1, 0);
     while game.turn() < 4 {
         let action = chooser.choose(game.num_actions()).unwrap();
@@ -416,20 +420,66 @@ fn an_unseen_card_is_never_named() {
     assert_eq!(row[1..], [NO_ROW, NO_ROW, 0, 0, -1]);
 }
 
+/// 保存した状態を `change` で書き換えて読む。
+fn edited(cards: &Cards, game: &Game, change: impl FnOnce(&mut serde_json::Value)) -> Game {
+    let saved = String::from_utf8(game.save().unwrap()).unwrap();
+    let (header, state) = saved.split_once('\n').unwrap();
+    let mut state = serde_json::from_str(state).unwrap();
+    change(&mut state);
+    Game::load(cards, format!("{header}\n{state}").as_bytes()).unwrap()
+}
+
+/// スタジアムの効果を使う行動は、どちらのプレイヤーが出したスタジアムでも、その行を指す。
+#[test]
+fn use_stadium_points_at_the_stadium_of_either_player() {
+    let mut data: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/cards.json")).unwrap();
+    data["cards"].as_array_mut().unwrap().push(json!({
+        "kind": "trainer", "id": 301, "name": "架空のスタジアム", "expansion": "SV1S",
+        "regulations": [], "trainer": "stadium", "tags": [], "text": "架空の効果。",
+    }));
+    let cards = Cards::from_json(&data.to_string()).unwrap();
+    let game = game_in_progress_with(&cards);
+    let me = game.player().unwrap();
+    for owner in [0, 1] {
+        let mut stadium = 0;
+        let game = edited(&cards, &game, |state| {
+            let hand = state["players"][owner]["hand"].as_array_mut().unwrap();
+            stadium = hand.pop().unwrap().as_u64().unwrap();
+            state["players"][owner]["stadium"] = json!(stadium);
+            let card = &mut state["cards"][usize::try_from(stadium).unwrap()];
+            card["id"] = json!(301);
+            card["known"] = json!([true, true]);
+        });
+        let decision: PendingDecision = serde_json::from_value(json!({
+            "player": me,
+            "kind": "MainAction",
+            "choices": [Choice::UseStadium],
+            "picks": Picks::ONE,
+        }))
+        .unwrap();
+        let mut encoding = Encoding::default();
+        encoding.fill(cards.db(), &game.observe(me).unwrap(), Some(&decision));
+        let row = encoding.place(CardIdx(u16::try_from(stadium).unwrap())).row;
+        assert_ne!(row, NO_ROW);
+        assert_eq!(column(&encoding, Table::Actions, "source"), [row]);
+        let number = card_number(cards.db(), ptcg_engine::CardId(301));
+        assert_eq!(column(&encoding, Table::Actions, "source_card"), [number]);
+    }
+}
+
 /// 自分のバトルポケモンが効果を受けている対戦。
 fn game_with_an_effect() -> Game {
-    let saved = String::from_utf8(game_in_progress().save().unwrap()).unwrap();
-    let (header, state) = saved.split_once('\n').unwrap();
-    let mut state: serde_json::Value = serde_json::from_str(state).unwrap();
-    let active = state["players"][0]["active"].clone();
-    state["effects"] = json!([{
-        "pokemon": active["id"],
-        "kind": {"Continuous": "NoWeakness"},
-        "span": "WhileInPlay",
-        "origin": {"Attack": active["card"]},
-        "user": "P0",
-    }]);
-    Game::load(&testing::cards(), format!("{header}\n{state}").as_bytes()).unwrap()
+    edited(&testing::cards(), &game_in_progress(), |state| {
+        let active = state["players"][0]["active"].clone();
+        state["effects"] = json!([{
+            "pokemon": active["id"],
+            "kind": {"Continuous": "NoWeakness"},
+            "span": "WhileInPlay",
+            "origin": {"Attack": active["card"]},
+            "user": "P0",
+        }]);
+    })
 }
 
 /// 使い回しても、前の中身が残らない。

@@ -253,11 +253,16 @@ class SameAsTheDictionary(unittest.TestCase):
             for card in (own["deck"][-1], own["deck"][-3]):
                 state["cards"][card]["known"][me] = True
                 state["cards"][card]["placed"] = [player == me for player in (0, 1)]
+            rival["bench_capacity"] = 8
+            state["turn"]["checkup"] = True
             state["turn"]["used"] |= {"retreat": True, "supporter": True, "stadium_effect": stadium}
 
         other = edited(game, change, cards)
         self.check(other, cards)
-        entities = rows(other.encode())["entities"]
+        found = rows(other.encode(me))
+        entities, top = found["entities"], found["globals"]
+        self.assertTrue(top["in_checkup"])
+        self.assertEqual((top["own_bench_capacity"], top["opponent_bench_capacity"]), (5, 8))
         known = [(e["side"], e["slot"]) for e in entities if e["zone"] in ("hand", "prizes")]
         self.assertEqual(known.count(("opponent", -1)), 2)
         self.assertEqual(known.count(("own", -1)), 2)
@@ -311,9 +316,10 @@ class Cards(unittest.TestCase):
         self.assertEqual(by_id[2]["evolves_from"], by_id[1]["name"])
         self.assertEqual(by_id[1]["evolves_from"], 0)
 
-    def test_tags_and_owners(self):
+    def test_tags_owners_and_abilities(self):
         data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
         data["cards"][0] |= {"name": "Nのヒノコグマ", "tags": ["ex", "rule_box"]}
+        data["cards"][0]["abilities"] = [{"name": "架空の特性", "text": "架空の効果。"}]
         data["cards"][1]["evolves_from"] = "Nのヒノコグマ"
         cards = ptcg_py.CardDb.from_json(json.dumps(data))
         names = [column["name"] for column in SCHEMA["tables"]["cards"]]
@@ -321,6 +327,8 @@ class Cards(unittest.TestCase):
         tags = {name for name, value in row.items() if name.startswith("tag_") and value}
         self.assertEqual(tags, {"tag_ex", "tag_rule_box"})
         self.assertEqual(SCHEMA["vocabularies"]["owner"][row["owner"]], "N")
+        self.assertEqual((row["ability_count"], row["attack_count"]), (1, 2))
+        self.assertTrue(row["has_text"])
 
 
 class Batches(unittest.TestCase):
