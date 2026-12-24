@@ -136,6 +136,9 @@ pub(crate) struct Stack {
     /// 外から与えられて、まだ使っていないコインの結果。
     #[serde(default)]
     coin: Option<CoinFace>,
+    /// 見えないカードを仮定で埋めて作った、探索用の状態か。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rebuilt: bool,
 }
 
 impl Default for Stack {
@@ -147,6 +150,7 @@ impl Default for Stack {
             answered: 0,
             tiebreaks: 0,
             coin: None,
+            rebuilt: false,
         }
     }
 }
@@ -154,6 +158,14 @@ impl Default for Stack {
 impl Stack {
     pub(crate) fn tiebreaks(&self) -> u16 {
         self.tiebreaks
+    }
+
+    pub(crate) fn is_rebuilt(&self) -> bool {
+        self.rebuilt
+    }
+
+    pub(crate) fn set_rebuilt(&mut self, rebuilt: bool) {
+        self.rebuilt = rebuilt;
     }
 
     /// 処理の途中のフレームをすべて捨てる。

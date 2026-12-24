@@ -2,17 +2,18 @@
 
 見えない情報の扱い:
     `Game.copy`、`Game.save`、`VecEnv.game`、`FinishedGame.final_game` は、相手の手札、山札の並び、これからのコインの
-    結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。見えない情報を
-    仮のものに入れ替える determinize は engine にはあるが、Python からはまだ使えない（#209）。それまで、
-    公平な探索には使えない。
-    方策に渡してよいのは、`observe`、`decision`、`encode`（`Batch.encoded`）の結果だけ。
+    結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。探索は、
+    `Game.information_set` から作った対戦で行う（`InformationSet`）。
+    方策に渡してよいのは、`observe`、`decision`、`encode`（`Batch.encoded`）の結果と、`information_set` だけ。
     ただし、選べる行動の並びは、相手の手札や山札の実際の並びの順になることがあり、その手がかりになる。
     engine の側で直す（#210）。
 
 スレッド:
-    `Game.step` と `VecEnv` の `step`、`reset` は GIL を離す。1 つの `Game` や `VecEnv` を、
+    `Game.step`、`VecEnv` の `step` と `reset`、`InformationSet.determinize_many`、`GameBatch` の処理は
+    GIL を離す。1 つの `Game`、`VecEnv`、`GameBatch` を、
     複数のスレッドから同時に使うと RuntimeError になる。`fork` したプロセスでは、
-    フォークの前に作った `VecEnv` を使わない（`spawn` を使う）。
+    フォークの前に作った `VecEnv` を使わない。`GameBatch` のスレッドはプロセスで 1 組なので、前に使って
+    いれば、フォークした先では `num_threads=1` のほかは止まる。`spawn` を使う。
 """
 
 from collections.abc import Sequence
@@ -60,6 +61,39 @@ class InvalidActionError(PtcgError):
 
 class GameFinishedError(PtcgError):
     """対戦はもう終わっている。"""
+
+class ChanceError(PtcgError):
+    """コインの結果を待っているので判断が無いか、待っていないのに `apply_chance` を呼んだ。状態は変わらない。
+
+    `chance="external"` で作った対戦だけで起きる。`Game.chance` で確かめてから呼ぶ。
+    """
+
+class DeterminizeError(PtcgError):
+    """見えるものだけからは、探索用の対戦を作れない。
+
+    自分が答える判断では、どちらの Hidden*Error も起きないはず。相手の判断の間に先読みするときに起きる。
+    """
+
+class HiddenChoiceError(DeterminizeError):
+    """相手が、見えないカードから選んでいる途中（手札から選ぶ、山札から探す、など）。
+
+    選べる数から見えないカードが分かるので扱わない。相手が答えるのを待ち、次の自分の判断で探索する。
+    """
+
+class HiddenCardInEffectError(DeterminizeError):
+    """解決中の効果が、見えないカードを選んで持っている。
+
+    効果が終わるまで待つ。答えなければならないときは、探索せずに方策か無作為で選ぶ。
+    """
+
+class DeckMismatchError(DeterminizeError):
+    """仮定したデッキが、見えているものと合わない。候補から外し、別のデッキで試す。
+
+    候補が無くなったら、見えたカードをデッキに入れて作り直す。
+    """
+
+    card_id: int | None
+    """見えているのに足りないか、定義に無いカードの ID。枚数か、たねポケモンが合わないときは None。"""
 
 class SaveError(PtcgError):
     """保存と読み込みに失敗した。"""
@@ -232,6 +266,21 @@ class Game:
     @property
     def done(self) -> bool: ...
     @property
+    def chance(self) -> list[tuple[Literal["heads", "tails"], float]] | None:
+        """待っているコインの、起こりうる結果と確率。待っていなければ None。
+
+        `InformationSet` から `chance="external"` で作った対戦だけが待つ。待っている間は、`done` は偽、
+        `player` は None、`num_actions` は 0。
+        """
+
+    def apply_chance(self, outcome: int) -> bool:
+        """コインの結果を `chance` の番号で与え、次の判断かコインまで進める。対戦が終わったら True。
+
+        番号が無ければ InvalidActionError、待っていなければ ChanceError。両方の結果を調べるには、`copy` した
+        対戦にそれぞれ与える。
+        """
+
+    @property
     def player(self) -> int | None:
         """今答えるプレイヤー。同じプレイヤーが続けて答えることも、相手の番に答えることもある。"""
 
@@ -272,6 +321,20 @@ class Game:
         `player` を省くと、今答えるプレイヤーで、終わった対戦なら GameFinishedError。
         ほかのプレイヤーか、終わった対戦では、`decision` は 0 で、行動は 0 行。
         見えないカードは出さないが、行動の並びについては `decision` と同じ（#210）。
+        """
+
+    def action_keys(self) -> memoryview:
+        """選べる行動ごとの、内容から決まる値。int64[num_actions]。
+
+        行動の番号は、見えないカードが違う対戦では別の行動を指す。値は、カード、場所、数が同じなら同じなので、
+        仮定の違う対戦の間で、木の枝を突き合わせるのに使う。1 つの判断の中で値が同じ行動は、同じカードの
+        別の 1 枚を選ぶだけなので、どれを選んでもよい。同じ版と同じカードの定義の間でだけ比べられる。
+        """
+
+    def information_set(self, player: int | None = None) -> InformationSet:
+        """`player` に見えるものだけを残した対戦の様子。`player` を省くと、今答えるプレイヤー。
+
+        見えるものだけで表せなければ HiddenChoiceError か HiddenCardInEffectError。
         """
 
     def copy(self) -> Game:
@@ -400,6 +463,146 @@ class Encoded:
         重なる列もあるので、行があるかはマスクで見る。`width` を省くと、最も多い観測に合わせる（少なくとも 1）。
         収まらない観測があれば ValueError で、黙って切り捨てない。
         """
+
+@final
+class InformationSet:
+    """1 人のプレイヤーに見えるものだけを残した対戦の様子。
+
+    元の `Game` とはつながっておらず、相手の手札、山札の並び、これからのコインは持たない。探索する AI には、
+    `Game` でなくこれを渡す。行動の並びが見えない並びの手がかりになる問題（#210）だけは残る。
+
+    見えないカードを仮定で埋めた対戦を、何度でも作れる。作った対戦では、見ているプレイヤーの観測が元と同じで、
+    自分の判断なら、選べる行動も番号の順まで同じ。選んだ番号を、そのまま元の `Game.step` に渡せる。
+    """
+
+    @property
+    def player(self) -> int:
+        """見ているプレイヤー。"""
+
+    @property
+    def num_actions(self) -> int:
+        """選べる行動の数。見ているプレイヤーの判断でなければ 0。"""
+
+    def observe(self) -> dict[str, Any]: ...
+    def decision(self) -> Decision | None:
+        """見ているプレイヤーの判断でなければ None。"""
+
+    def encode(self) -> Encoded: ...
+    def action_keys(self) -> memoryview: ...
+    def determinize(
+        self,
+        opponent_deck: Sequence[int],
+        seed: int,
+        *,
+        chance: Literal["internal", "external"] = "internal",
+    ) -> Game:
+        """見えないカードを仮定で埋めた対戦を 1 つ作る。`determinize_many` の 0 番と同じ。
+
+        相手のデッキを `opponent_deck` とし、見えていない残りを、相手の手札、山札、サイドに無作為に分ける。
+        自分の山札とサイドも分け直す。どう分けるかと、作った対戦の乱数は、`seed` だけで決まる。判断ごとに
+        違う `seed` を渡す。同じ値を使い続けると、似た分け方と同じコインがくり返され、偏りが消えない。
+
+        `chance="external"` なら、コインを投げる所で止まり、`Game.apply_chance` を待つ。山札を切ることと
+        無作為に選ぶことは、どちらでも対戦の中の乱数で決まる。判断の数の上限は、元の対戦から引き継ぐ。
+
+        デッキが見えているものと合わなければ DeckMismatchError、デッキの決まりに合わなければ DeckError。
+        """
+
+    def determinize_many(
+        self,
+        opponent_decks: Sequence[Sequence[int]],
+        count: int,
+        seed: int,
+        *,
+        chance: Literal["internal", "external"] = "internal",
+        num_threads: int | None = None,
+    ) -> GameBatch:
+        """対戦を `count` 個、並列に作る。`i` 番目は `opponent_decks[i % len(opponent_decks)]` を仮定する。
+
+        `seed` は、`determinize` と同じく、判断ごとに変える。
+
+        ありそうなデッキは、一覧に何度も入れると重みになる。1 つでも合わないデッキを使えばエラーになるので、
+        先に `determinize` で合うものを選ぶ。
+
+        `num_threads` は、作った `GameBatch` の処理でも同時に使うスレッドの数の上限。省くと CPU の数。結果は
+        スレッドの数によらない。
+        """
+
+@final
+class GameBatch:
+    """まとめて進める、探索用の対戦。
+
+    木の探索では、1 段ごとに `num_actions` と `action_keys` を読んで `step` を 1 回呼ぶ。枝を広げるときは `select`、
+    葉では `rollout` か `encode` を使う。配列は対戦の順に並び、読むたびに今の様子から作る。
+    """
+
+    @property
+    def players(self) -> memoryview:
+        """今答えるプレイヤー。uint8[n]。終わっているか、コインの結果を待っていれば 255。"""
+
+    @property
+    def num_actions(self) -> memoryview:
+        """選べる行動の数。int32[n]。コインの結果を待っていれば結果の数（2）、終わっていれば 0。"""
+
+    @property
+    def dones(self) -> memoryview:
+        """終わったか。bool[n]。"""
+
+    @property
+    def outcomes(self) -> memoryview:
+        """`OUTCOME_*`。uint8[n]。"""
+
+    @property
+    def rewards(self) -> memoryview:
+        """プレイヤーごとの報酬。float32[n, 2]。終わっていないか、打ち切った対戦は 0。"""
+
+    @property
+    def decisions(self) -> memoryview:
+        """答えた判断の数。int32[n]。元の対戦で答えた数から続ける。長引く手を避けるのに使う。"""
+
+    def step(self, actions: Buffer | Sequence[int]) -> None:
+        """対戦ごとに 1 つの番号で答え、次に止まる所まで進める。
+
+        コインの結果を待っている対戦では、結果の番号（0 が表、1 が裏）。-1 の対戦と、終わった対戦は進めない。
+        選べない番号が 1 つでもあれば InvalidActionError で、どの対戦も進めない。
+        """
+
+    def rollout(self, seed: int, max_decisions: int | None = None) -> None:
+        """対戦ごとに、行動を無作為に選んで進める。
+
+        これから出るコインと山札の切り方も決め直す。結果は `seed` と何番目かだけで決まり、同じ対戦の複製も
+        別々に進む。同じ対戦から何度も試すときは、毎回 `seed` を変える。
+
+        終わるまでか、`max_decisions` 回の判断に答えるまで。この一組を書き換えるので、残すなら先に `select` する。
+        """
+
+    def select(self, indices: Buffer | Sequence[int], seed: int | None = None) -> GameBatch:
+        """`indices` の対戦を、この順に複製した新しい一組。
+
+        同じ番号を何度書いてもよい。例えば `numpy.repeat(numpy.arange(n), k)` で、どの対戦も `k` 個ずつになる。
+        対戦の無い番号は IndexError。
+
+        `seed` を省くと、これから出るコインと山札の切り方まで同じ複製になる。続けて `step` すると、同じ行動は
+        同じ結果になるので、行動どうしを同じ運で比べるときに使う。別々の続きを試すときは `seed` を渡すと、
+        `seed` と新しい番号で決め直す。`rollout` は、どちらでも決め直す。
+        """
+
+    def encode(self, player: int | None = None) -> Encoded:
+        """対戦ごとの観測と選べる行動の配列。
+
+        `player` を省くと、答えるプレイヤーから見る。いなければ、元の `InformationSet` のプレイヤー。
+        """
+
+    def action_keys(self) -> tuple[memoryview, memoryview]:
+        """`Game.action_keys` を続けた int64[行] と、区切りの int64[n + 1]。
+
+        コインの結果を待っている対戦では 0 と 1、終わった対戦では 0 行。
+        """
+
+    def game(self, index: int) -> Game:
+        """`index` 番目の対戦の複製。"""
+
+    def __len__(self) -> int: ...
 
 @final
 class Batch:
