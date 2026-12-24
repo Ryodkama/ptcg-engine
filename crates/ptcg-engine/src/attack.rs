@@ -475,6 +475,19 @@ impl AttackFrame {
         &self.ctx.resolver
     }
 
+    /// 効果の変数のうち、`viewer` に見えないカードが入っていて、もう読まないものを空にする。
+    pub(crate) fn drop_unread_cards(&mut self, state: &GameState, viewer: PlayerId) {
+        let def = attack_def(state, self.card, self.attack);
+        let later: Vec<Effect> = def
+            .iter()
+            .flat_map(|def| {
+                let parts = def.parts().iter().skip(self.ctx.next_part);
+                parts.filter_map(|&part| def.effect(part))
+            })
+            .collect();
+        self.ctx.resolver.drop_unread_cards(state, viewer, &later);
+    }
+
     /// 盤面と食い違っていないか。宣言したカードが手番のプレイヤーのもので、そのワザの定義があり、
     /// 効果の出どころも同じカード。ワザを使うポケモンが場にいれば、いちばん上のカードは宣言した
     /// カードで、段階 3 より前ならバトル場にいる。効果で場を離れたあとは、場にいなくてよい。

@@ -48,9 +48,8 @@ struct Hidden {
     unidentified: Vec<CardIdx>,
     /// 裏向きの場のポケモンの、バトル場、ベンチの順での位置。
     face_down: Vec<usize>,
-    /// 手札とサイドの、先頭に並べた分かっているカードの数。
+    /// 手札の、先頭に並べた分かっているカードの数。
     known_in_hand: usize,
-    known_in_prizes: usize,
     /// 山札にあると分かっているが、何枚目かは分からないカード。
     unplaced: Vec<CardIdx>,
     /// 山札の、何のカードか分からない位置。
@@ -151,7 +150,25 @@ impl GameState {
     /// 効果の途中で、見えないカードが関わっているとき：[`DeterminizeError::HiddenCardInEffect`]、
     /// [`DeterminizeError::HiddenChoice`]
     pub fn information_set(&self, me: PlayerId) -> Result<InformationSet, DeterminizeError> {
-        self.check_hidden_frames(me)?;
+        let mut base = self.clone();
+        // ふつうは変数に見えないカードは無いので、あるときだけ書き換える。
+        if self.check_hidden_frames(me) == Err(DeterminizeError::HiddenCardInEffect) {
+            for frame in base.frames_mut() {
+                match frame {
+                    Frame::Effect(effect) => effect.drop_unread_cards(self, me, &[]),
+                    Frame::Attack(attack) => attack.drop_unread_cards(self, me),
+                    Frame::Setup(_)
+                    | Frame::Turn(_)
+                    | Frame::KnockOut(_)
+                    | Frame::Play(_)
+                    | Frame::Trigger(_)
+                    | Frame::Checkup(_) => {}
+                    #[cfg(test)]
+                    Frame::Test(_) => {}
+                }
+            }
+        }
+        base.check_hidden_frames(me)?;
         let opponent = me.opponent();
         let identified = self.identified_cards();
         let hidden = PlayerId::ALL.map(|owner| {
@@ -179,7 +196,6 @@ impl GameState {
             .filter(|decision| decision.player() == me)
             .and_then(|decision| ShownOrder::find(self, &decision));
 
-        let mut base = self.clone();
         *base.rng_mut() = GameRng::from_seed([0; 32]);
         let (cards, zones) = base.cards_and_zones_mut();
         for card in &mut *cards {
@@ -195,7 +211,10 @@ impl GameState {
         }
         for (owner, hidden) in PlayerId::ALL.into_iter().zip(&hidden) {
             let zones = of_mut(zones, owner);
-            hidden.gather_known(cards, zones, me, owner);
+            // 自分の手札は、並びも見えているので変えない。
+            if owner == opponent {
+                Hidden::gather_known(cards, zones.hand_mut(), me);
+            }
             hidden.place(cards, zones, owner, &hidden.cards, &mut |_| {});
         }
         if let Some(shown) = &shown {
@@ -410,12 +429,11 @@ impl Hidden {
         let field = || zones.field().map(FieldPokemon::card);
         let mut cards: Vec<CardIdx> = field()
             .chain(zones.hand().iter().copied())
-            .chain(zones.prizes().iter().copied())
             .chain(zones.deck().iter().copied())
             .filter(unknown)
+            .chain(zones.prizes().iter().copied())
             .collect();
         cards.sort_unstable();
-        let known = |pile: &[CardIdx]| pile.iter().filter(|card| !unknown(card)).count();
         let is_placed = |card: CardIdx| state.card(card).is_some_and(|card| card.is_placed_by(me));
         let mut unplaced: Vec<CardIdx> = zones
             .deck()
@@ -428,36 +446,24 @@ impl Hidden {
             cards,
             unidentified: Vec::new(),
             face_down: positions(field(), |card| unknown(&card)),
-            known_in_hand: known(zones.hand()),
-            known_in_prizes: known(zones.prizes()),
+            known_in_hand: zones.hand().iter().filter(|card| !unknown(card)).count(),
             unplaced,
             deck_slots: positions(zones.deck().iter().copied(), |card| !is_placed(card)),
         }
     }
 
-    /// 手札とサイドの知っているカードを、先頭に添字の順で並べる。領域の中の位置は知識ではないため。
-    /// 自分の手札は、並びも見えているので変えない。
-    fn gather_known(
-        &self,
-        cards: &[CardInstance],
-        zones: &mut PlayerZones,
-        me: PlayerId,
-        owner: PlayerId,
-    ) {
-        let key = |&card: &CardIdx| {
+    /// 相手の手札の知っているカードを、先頭に添字の順で並べる。手札の中の位置は知識ではないため。
+    fn gather_known(cards: &[CardInstance], hand: &mut [CardIdx], me: PlayerId) {
+        hand.sort_unstable_by_key(|&card| {
             let known = cards
                 .get(card.as_usize())
                 .is_some_and(|card| card.is_known_by(me));
             (!known, card)
-        };
-        if owner != me {
-            zones.hand_mut().sort_unstable_by_key(key);
-        }
-        zones.prizes_mut().sort_unstable_by_key(key);
+        });
     }
 
-    /// 見えないカードを `order` の順に、裏向きの場のポケモン、手札、サイド、山札に置く。山札とサイドで
-    /// 知っているカードと混ざるところは、`mix` で混ぜる。
+    /// 見えないカードを `order` の順に、裏向きの場のポケモン、手札、サイド、山札に置く。山札に
+    /// あるとだけ分かっているカードがあれば、`mix` で混ぜる。
     fn place(
         &self,
         cards: &mut [CardInstance],
@@ -491,15 +497,10 @@ impl Hidden {
             *slot = card;
             set_owner_knows(card, true);
         }
-        let prizes = zones.prizes_mut();
-        for slot in prizes.iter_mut().skip(self.known_in_prizes) {
-            if let Some(card) = order.next() {
-                *slot = card;
-                set_owner_knows(card, false);
-            }
-        }
-        if self.known_in_prizes > 0 {
-            mix(prizes);
+        // サイドのカードを、裏のまま知る方法は無い。
+        for (slot, card) in zones.prizes_mut().iter_mut().zip(&mut order) {
+            *slot = card;
+            set_owner_knows(card, false);
         }
         let mut deck: Vec<CardIdx> = order.collect();
         for &card in &deck {

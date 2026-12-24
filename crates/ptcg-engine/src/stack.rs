@@ -421,6 +421,18 @@ impl GameState {
         waiting.into_iter().chain(&self.stack().frames)
     }
 
+    /// [`GameState::frames`] を、書き換えられる形で借りる。
+    pub(crate) fn frames_mut(&mut self) -> impl Iterator<Item = &mut Frame> {
+        let Stack {
+            frames, progress, ..
+        } = self.stack_mut();
+        let waiting = match progress {
+            Progress::Waiting(frame) => Some(frame),
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
+        };
+        waiting.into_iter().chain(frames)
+    }
+
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
     pub(crate) fn waiting_has_decision(&self) -> bool {
         match &self.stack().progress {

@@ -7,12 +7,16 @@ use std::sync::Arc;
 use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
-use crate::catalog::{CardCatalog, ContinuousEffect, EnergyType};
-use crate::decision::StepResult;
-use crate::effect::{
-    CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
-    PokemonGroup, Selection, Var,
+use crate::catalog::{
+    CardCatalog, ContinuousEffect, EnergyType, Passive, Recipients, TriggerWhen, Whose,
 };
+use crate::decision::{DecisionKind, StepResult};
+use crate::effect::{
+    CardFilter, CardSource, CardZone, Destination, Effect, EffectFrame, Expr, PlayerSpec,
+    PokemonFilter, PokemonGroup, Selection, Target, Var,
+};
+use crate::ids::{AbilityIndex, AttackIndex, PokemonId};
+use crate::play::PlayFrame;
 use crate::state::Watchers;
 use crate::testing::{
     Checked, Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set,
@@ -220,6 +224,139 @@ fn the_source_of_an_effect_stays_identified_after_it_is_shuffled_away() {
     assert_eq!(zones.into_iter().flatten().count(), 3);
 }
 
+/// 状態の記録と処理の途中が指すカードは、両者が見たカードなので、どこにあるか分からなくなっても、何の
+/// カードかは分かったままにする。
+#[test]
+fn every_public_reference_keeps_its_card_identified() {
+    type Refer = fn(&mut GameState, CardIdx);
+    let references: [(&str, Refer); 6] = [
+        (
+            "この番に効果を使ったスタジアム",
+            |state, card| {
+                state.mark_stadium_effect_used(card).unwrap();
+            },
+        ),
+        ("プレイヤーが受けている効果", |state, card| {
+            let passive = Passive::new(Recipients::This, ContinuousEffect::RetreatCost(1));
+            let origin = Origin::Trainer(card);
+            state
+                .apply_player_effect(YOU, passive, Duration::ThisTurn, origin, OPPONENT)
+                .unwrap();
+        }),
+        ("使った特性", |state, card| {
+            let used = state.used_abilities_mut();
+            used.record(OPPONENT, PokemonId(0), card, AbilityIndex(0));
+        }),
+        ("最後に使ったワザ", |state, card| {
+            let turn = state.turn();
+            let history = state.history_mut();
+            history.record_attack(turn, OPPONENT, PokemonId(0), card, AttackIndex(0));
+        }),
+        ("使っているカード", |state, card| {
+            state.push_frame(Frame::Play(PlayFrame::Discard { card }));
+        }),
+        ("解決中の効果", |state, card| {
+            let origin = Origin::Trainer(card);
+            let frame = EffectFrame::new(state, Effect::seq([]), origin).unwrap();
+            state.push_frame(Frame::Effect(frame));
+        }),
+    ];
+    for (name, refer) in references {
+        let mut game = game();
+        game.decision();
+        let state = game.state_mut();
+        let card = state.zones(OPPONENT).deck()[7];
+        refer(state, card);
+        let id = state.card(card).unwrap().id();
+        for seed in 0..5 {
+            let built = rebuilt(state, YOU, seed);
+            assert_eq!(built.card(card).unwrap().id(), id, "{name}");
+        }
+    }
+}
+
+/// ワザの手順、順番を選ぶ効果、ポケモンチェックの途中も、出どころのカードを指す。
+#[test]
+fn frames_waiting_for_a_choice_point_to_their_sources() {
+    let heal = Effect::Heal {
+        target: Target::This,
+        amount: Expr::Const(10),
+    };
+    let choose_pokemon = Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::Opponent),
+        filter: PokemonFilter::Any,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: V0,
+    };
+    let mon = TestPokemon::basic(EnergyType::Fire, 100)
+        .trigger(TriggerWhen::EndOfTurn(Whose::Own), heal.clone())
+        .trigger(TriggerWhen::Checkup, heal)
+        .attack(&[], 10)
+        .effect(choose_pokemon);
+    let catalog = TestCatalog::new().add_pokemon(MON, mon).build();
+    let side = || {
+        Side::new()
+            .active(MON)
+            .bench(MON)
+            .deck([MON; 3])
+            .prizes([MON; 6])
+    };
+    let mut game = Scenario::new(catalog).you(side()).opponent(side()).build();
+    let sources: BTreeSet<CardIdx> = game
+        .state()
+        .zones(YOU)
+        .field()
+        .map(FieldPokemon::card)
+        .collect();
+    let attacker = game.active(YOU).card();
+    game.use_attack(0);
+    let mut kinds = Vec::new();
+    while kinds.len() < 3 {
+        let decision = game.decision();
+        let identified = game.state().identified_cards();
+        if matches!(decision.kind(), DecisionKind::EffectChoice { .. }) {
+            assert!(identified.contains(&attacker));
+        } else {
+            // 2 匹の特性の、どちらを先に行うか。
+            assert!(sources.iter().all(|card| identified.contains(card)));
+        }
+        kinds.push(decision.kind());
+        game.apply(decision.choices()[0]);
+    }
+    assert!(matches!(
+        kinds[..],
+        [
+            DecisionKind::EffectChoice { .. },
+            DecisionKind::TriggerOrder { .. },
+            DecisionKind::CheckupBefore
+        ]
+    ));
+}
+
+/// 先頭に置くカードを決めたあとの残りは、どの位置にも同じ確率で来る。
+#[test]
+fn the_rest_is_dealt_evenly_after_the_front_is_fixed() {
+    const TRIALS: u32 = 4000;
+    let mut sampler = rng(6);
+    let wanted = |card: CardIdx| card.0 >= 5;
+    let mut unwanted = [0_u32; 10];
+    for _ in 0..TRIALS {
+        let mut order: Vec<CardIdx> = (0..10).map(CardIdx).collect();
+        sampler.shuffle(&mut order);
+        bring_forward(&mut order, 3, &wanted, &mut sampler).unwrap();
+        for (count, &card) in unwanted.iter_mut().zip(&order) {
+            *count += u32::from(!wanted(card));
+        }
+    }
+    assert_eq!(unwanted[..3], [0; 3]);
+    // 残り 7 枚のうち 5 枚。標準偏差は約 29。
+    let expected = TRIALS * 5 / 7;
+    for count in &unwanted[3..] {
+        assert!(count.abs_diff(expected) < 150, "{unwanted:?}");
+    }
+}
+
 /// 山札から選ぶ間は、選択肢の並びに山札の並びが出る。位置を知っているカードがその間にあっても、
 /// 選択肢の並びも位置も変わらない。
 #[test]
@@ -342,6 +479,10 @@ fn effects_that_involve_cards_the_player_cannot_see_are_refused() {
             selection: Selection::Exactly(Expr::Const(1)),
             store: V1,
         },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::DeckTop,
+        },
     ]));
     let decision = game.decision();
     let refused = |game: &Game| game.state().information_set(OPPONENT).unwrap_err();
@@ -352,6 +493,69 @@ fn effects_that_involve_cards_the_player_cannot_see_are_refused() {
     assert_eq!(game.decision().player(), OPPONENT);
     assert_eq!(refused(&game), DeterminizeError::HiddenCardInEffect);
     assert!(game.state().information_set(YOU).is_ok());
+}
+
+/// 選んだエネルギーを山札にもどして切ると、効果の変数には、どこにあるか分からなくなったカードが残る。
+/// もう読まない変数なので、選んだ人の次の判断でも、相手の次の判断でも作り直せる
+/// （オーガポン いどのめんexの「げきりゅうポンプ」の形）。
+#[test]
+fn variables_that_are_no_longer_read_do_not_stop_rebuilding() {
+    let choose_pokemon = |chooser| Effect::ChoosePokemon {
+        chooser,
+        from: PokemonGroup::Field(PlayerSpec::Opponent),
+        filter: PokemonFilter::Any,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: V1,
+    };
+    let mut game = game();
+    game.resolve(Effect::seq([
+        choose(
+            PlayerSpec::You,
+            CardZone::Hand,
+            Selection::Exactly(Expr::Const(2)),
+            V0,
+        ),
+        Effect::MoveCardsRevealed {
+            cards: V0,
+            to: Destination::DeckTop,
+        },
+        Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        },
+        choose_pokemon(PlayerSpec::You),
+        choose_pokemon(PlayerSpec::Opponent),
+    ]));
+    let mut sampler = rng(4);
+    let mut returned = Vec::new();
+    for _ in 0..2 {
+        let choice = game.decision().choices()[0];
+        let Choice::Card(card) = choice else {
+            panic!("カードを選ぶ判断ではない");
+        };
+        returned.push(card);
+        game.apply(choice);
+    }
+    for _ in 0..2 {
+        let decision = game.decision();
+        for viewer in PlayerId::ALL {
+            let theirs = deck_of(game.state(), viewer.opponent());
+            let checked = check_information_set(game.state(), viewer, &theirs, &mut sampler);
+            assert_eq!(checked, Checked::Ok { compared: true });
+        }
+        // もどしたカードは、切ったあとの山札かサイドのどこにでもある。
+        let places: BTreeSet<_> = (0..40)
+            .map(|seed| {
+                let built = rebuilt(game.state(), YOU, seed);
+                let deck = built.zones(YOU).deck();
+                deck.iter().position(|&card| card == returned[0])
+            })
+            .collect();
+        assert!(places.len() > 5 && places.contains(&None), "{places:?}");
+        let mut built = rebuilt(game.state(), decision.player(), 1);
+        built.apply(decision.choices()[0]).unwrap();
+        built.step();
+        game.apply(decision.choices()[0]);
+    }
 }
 
 /// 準備では、相手が伝えた「たねポケモンがあるか」と、裏向きのポケモンがたねポケモンであることが

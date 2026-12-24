@@ -32,6 +32,7 @@ use super::tree::{
     CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
+use super::unread::{self, Use};
 
 /// 効果を解決するフレーム。効果の出どころと、効果の中の変数、これから行うことを持つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +133,35 @@ enum AskKind {
     YesNo { effect: Effect },
     /// 1 つを選んで行う。
     Option { options: Vec<Effect> },
+}
+
+impl Task {
+    /// これを行うとき、変数 `var` の今の値をどうするか。
+    fn usage(&self, var: Var) -> Use {
+        match self {
+            Task::Run(effect) => unread::of_effect(effect, var),
+            Task::Repeat { body, .. } => unread::of_effect(body, var).maybe(),
+            Task::AndThen { then, .. } => unread::of_effect(then, var).maybe(),
+            Task::Ask(ask) => match &ask.kind {
+                AskKind::Cards { from, store, .. } => {
+                    Use::storing(unread::in_source(*from, var), *store, var)
+                }
+                AskKind::Pokemon { filter, store, .. } => {
+                    Use::storing(unread::in_pokemon_filter(*filter, var), *store, var)
+                }
+                AskKind::YesNo { effect } => unread::of_effect(effect, var).maybe(),
+                AskKind::Option { options } => {
+                    let options = options.clone();
+                    let chooser = PlayerSpec::You;
+                    unread::of_effect(&Effect::ChooseOne { chooser, options }, var)
+                }
+            },
+            Task::Custom { .. } => Use::Reads,
+            Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
+                Use::storing(false, *store, var)
+            }
+        }
+    }
 }
 
 impl EffectFrame {
@@ -367,6 +397,32 @@ impl EffectFrame {
             let stadium = CardKind::Trainer(TrainerKind::Stadium);
             card.owner() == self.owner || state.catalog().kind(card.id()) == Some(stadium)
         })
+    }
+
+    /// `viewer` に見えないカードが入っていて、もう読まない変数を、カードの無い変数にする。`later` は、
+    /// この効果のあとに同じ変数で行う効果。
+    ///
+    /// 使い終わった変数には、山札にもどして切ったカードなどが残っている。
+    pub(crate) fn drop_unread_cards(
+        &mut self,
+        state: &GameState,
+        viewer: PlayerId,
+        later: &[Effect],
+    ) {
+        for var in self.vars.card_vars() {
+            let cards = self.vars.cards(var);
+            if cards.iter().all(|&card| state.is_known(card, viewer)) {
+                continue;
+            }
+            let tasks = self.tasks.iter().rev();
+            let used = tasks
+                .fold(Use::Leaves, |used, task| used.then(|| task.usage(var)))
+                .then(|| unread::of_effect(&Effect::Seq(later.to_vec()), var));
+            if used != Use::Reads {
+                // 変数があることは残す。まだ何も選んでいないかの判定に使う。
+                self.vars.set(var, Value::Cards(Vec::new()));
+            }
+        }
     }
 
     /// 変数か、選んでいる途中の列に、`viewer` に見えないカードがあるか。

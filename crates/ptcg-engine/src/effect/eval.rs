@@ -71,6 +71,19 @@ impl Vars {
         }
     }
 
+    /// カードの入っている変数。
+    pub(crate) fn card_vars(&self) -> Vec<Var> {
+        let holds_card = |value: &Value| match value {
+            Value::Cards(cards) => !cards.is_empty(),
+            Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } => false,
+        };
+        self.0
+            .iter()
+            .filter(|(_, value)| holds_card(value))
+            .map(|(&var, _)| var)
+            .collect()
+    }
+
     /// どれかの変数に入っているカード。
     pub(crate) fn all_cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
         self.0
