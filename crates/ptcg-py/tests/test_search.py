@@ -392,6 +392,13 @@ class Batches(unittest.TestCase):
         self.assertNotEqual(play([0, 1, 2, 3], 6)[1], ended)
         self.assertNotEqual(play([0, 1, 2, 3], 5, 8)[0], chosen)
         self.assertEqual(play([0, 1], 5)[0], saves(batch)[:2])
+        # 行動の選び方も `seed` で変わる。番を終えることも、終えないこともある。
+        turns = set()
+        for seed in range(30):
+            copy = batch.select([0])
+            copy.rollout(seed, max_decisions=1)
+            turns.add(copy.game(0).turn)
+        self.assertEqual(len(turns), 2)
 
     def test_a_rollout_stops_at_the_depth(self):
         batch = self.batch()
