@@ -174,11 +174,24 @@ class Rebuilding(unittest.TestCase):
         self.assertEqual((len(empty), arrays(empty)), (0, [[]] * 6))
         self.assertEqual(empty.rewards.shape, (0, 2))
         self.assertEqual(empty.encode().entity_offsets.tolist(), [0])
-        self.assertTrue(issubclass(ptcg_py.HiddenCardInEffectError, ptcg_py.DeterminizeError))
         while not game.done:
             game.step(0)
         with self.assertRaises(ptcg_py.GameFinishedError):
             game.information_set()
+
+
+    def test_a_hidden_card_held_by_an_effect_is_refused(self):
+        def change(state):
+            effect = state["stack"]["progress"]["Waiting"]["Effect"]
+            prize = state["players"][int(effect["owner"][1])]["prizes"][0]
+            # このあと、見えないサイドのカードを手札に加える。
+            effect["vars"]["1"] = {"Cards": [prize]}
+            effect["tasks"].insert(0, {"Run": {"MoveCards": {"cards": 1, "to": "Hand"}}})
+
+        game = next(g for g in positions(range(9)) if g.decision()["kind"] == "EffectChoice")
+        game.information_set()
+        with self.assertRaises(ptcg_py.HiddenCardInEffectError):
+            edited(game, change).information_set()
 
 
 class Coins(unittest.TestCase):
@@ -234,6 +247,44 @@ class Coins(unittest.TestCase):
         self.assertEqual(set(results), {None, "Asleep"})
         self.assertNotIn(255, batch.players.tolist())
         self.assertIsNone(game.chance)
+
+    def awake(self, batch, me):
+        """作ったときに答えるプレイヤーだった `me` の、バトルポケモンが目を覚ましたか。"""
+        games = [batch.game(i) for i in range(len(batch))]
+        actives = [game.observe(me)["players"][me]["active"] for game in games]
+        return [active["conditions"]["exclusive"] is None for active in actives]
+
+    def test_copies_flip_their_own_coins_on_request(self):
+        game, end_turn = asleep()
+        me = game.player
+        batch = game.information_set().determinize_many([DECKS[1 - me]], 1, 0)
+        futures = {}
+        for seed in (None, 1, 2):
+            copies = batch.select([0] * 60, seed)
+            for i in (0, 59):
+                self.assertEqual(copies.game(i).observe(me), batch.game(0).observe(me))
+            copies.step([end_turn] * 60)
+            futures[seed] = self.awake(copies, me)
+        # シードを渡さなければ、これから出るコインも同じ複製になる。
+        self.assertEqual(len(set(futures[None])), 1)
+        for seed in (1, 2):
+            self.assertTrue(10 < sum(futures[seed]) < 50, futures[seed])
+        self.assertNotEqual(futures[1], futures[2])
+
+    def test_rollouts_of_copies_flip_their_own_coins(self):
+        """どれも番を終えたのに、コインは複製ごとに違う。"""
+        game, _ = asleep()
+        me = game.player
+        batch = game.information_set().determinize_many([DECKS[1 - me]], 1, 0)
+        awake = {}
+        for seed in (1, 2):
+            copies = batch.select([0] * 120)
+            copies.rollout(seed, max_decisions=1)
+            ended = [copies.game(i).turn != game.turn for i in range(120)]
+            awake[seed] = [a for a, e in zip(self.awake(copies, me), ended) if e]
+            self.assertGreater(len(awake[seed]), 20)
+            self.assertTrue(0.2 < sum(awake[seed]) / len(awake[seed]) < 0.8, awake[seed])
+        self.assertNotEqual(awake[1], awake[2])
 
     def test_a_batch_answers_coins_and_decisions_together(self):
         game, end_turn = asleep()
@@ -320,6 +371,27 @@ class Batches(unittest.TestCase):
             with self.assertRaises(ptcg_py.InvalidActionError):
                 batch.step(actions)
         self.assertEqual(saves(batch), before)
+
+    def test_random_futures_depend_only_on_the_seed_and_the_slot(self):
+        batch = self.batch()
+
+        def play(indices, seed, select_seed=None):
+            copies = batch.select(indices, select_seed)
+            chosen = saves(copies)
+            copies.rollout(seed)
+            return chosen, saves(copies)
+
+        chosen, ended = play([0, 1, 2, 3], 5, 7)
+        for indices in ([0, 5, 2, 5], [0, 1, 2]):
+            other_chosen, other_ended = play(indices, 5, 7)
+            for slot in (0, 2):
+                self.assertEqual(other_chosen[slot], chosen[slot])
+                self.assertEqual(other_ended[slot], ended[slot])
+        # 進める前の乱数は、結果に残らない。
+        self.assertEqual(play([0, 1, 2, 3], 5)[1], ended)
+        self.assertNotEqual(play([0, 1, 2, 3], 6)[1], ended)
+        self.assertNotEqual(play([0, 1, 2, 3], 5, 8)[0], chosen)
+        self.assertEqual(play([0, 1], 5)[0], saves(batch)[:2])
 
     def test_a_rollout_stops_at_the_depth(self):
         batch = self.batch()

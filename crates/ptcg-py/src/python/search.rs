@@ -178,8 +178,15 @@ impl GameBatch {
         py.detach(|| games.rollout(seed.0, max_decisions.map(|Int(max)| max)));
     }
 
-    /// `indices` の対戦を、この順に複製した新しい一組。
-    fn select(&self, py: Python<'_>, indices: &Bound<'_, PyAny>) -> PyResult<Self> {
+    /// `indices` の対戦を、この順に複製した新しい一組。`seed` を渡すと、これから出るコインと
+    /// 山札の切り方を、複製ごとに決め直す。
+    #[pyo3(signature = (indices, seed = None))]
+    fn select(
+        &self,
+        py: Python<'_>,
+        indices: &Bound<'_, PyAny>,
+        seed: Option<Int<u64>>,
+    ) -> PyResult<Self> {
         let indices = arrays::actions(indices)?;
         let len = self.0.games().len();
         let inside = |index: &i64| usize::try_from(*index).is_ok_and(|index| index < len);
@@ -189,7 +196,7 @@ impl GameBatch {
             )));
         }
         let games = &self.0;
-        py.detach(|| games.select(&indices))
+        py.detach(|| games.select(&indices, seed.map(|Int(seed)| seed)))
             .map(Self)
             .map_err(|error| game_error(py, error))
     }

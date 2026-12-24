@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use crate::encode::Encoding;
 use crate::error::GameError;
 use crate::game::{Cards, Game, catch};
-use crate::seed::{RandomChooser, determinize_seed};
+use crate::seed::{RandomChooser, determinize_seed, rollout_seed, select_seed};
 use crate::view::DecisionView;
 
 /// 1 人のプレイヤーに見えるものだけを残した対戦の様子。
@@ -174,16 +174,26 @@ impl GameBatch {
     }
 
     /// 対戦ごとに、無作為に選んで、終わるか、判断に `max_decisions` 回答えるまで進める。
+    ///
+    /// 行動も、これから出るコインと山札の切り方も、`seed` と対戦の番号だけで決める。同じ対戦の複製も
+    /// 別々に進む。
     pub fn rollout(&mut self, seed: u64, max_decisions: Option<u32>) {
         self.threads.update(&mut self.games, |index, game| {
-            let mut chooser = RandomChooser::for_rollout(seed, as_u64(index));
             let limit = max_decisions.map(|max| game.decisions().saturating_add(max));
-            // コインの結果は、どれも同じ確率で起きる。
-            while let Some(option) = chooser.choose(num_options(game)) {
+            let goes_on = |game: &Game| {
                 let at_limit = limit.is_some_and(|limit| game.decisions() >= limit);
-                if at_limit && game.chance().is_none() {
-                    break;
-                }
+                game.chance().is_some() || (game.player().is_some() && !at_limit)
+            };
+            if !goes_on(game) {
+                return;
+            }
+            game.reseed(rollout_seed(seed, as_u64(index)));
+            let mut chooser = RandomChooser::for_rollout(seed, as_u64(index));
+            while goes_on(game) {
+                // コインの結果は、どれも同じ確率で起きる。
+                let Some(option) = chooser.choose(num_options(game)) else {
+                    return;
+                };
                 advance(game, i64::try_from(option).unwrap_or(i64::MAX));
             }
         });
@@ -191,17 +201,24 @@ impl GameBatch {
 
     /// `indices` の対戦を、この順に複製した新しい一組。同じ番号を何度書いてもよい。
     ///
+    /// `seed` が `None` なら、これから出るコインと山札の切り方まで同じ複製にする。あれば、`seed` と
+    /// 新しい番号で決め直す。
+    ///
     /// # Errors
     ///
     /// 対戦の無い番号があるとき。
-    pub fn select(&self, indices: &[i64]) -> Result<Self, GameError> {
+    pub fn select(&self, indices: &[i64], seed: Option<u64>) -> Result<Self, GameError> {
         let games = self.threads.collect(indices.len(), |at| {
             let index = indices
                 .get(at)
                 .and_then(|&index| usize::try_from(index).ok());
             let game = index.and_then(|index| self.games.get(index));
-            game.cloned()
-                .ok_or(GameError::Settings("対戦の番号が範囲の外"))
+            let game = game.ok_or(GameError::Settings("対戦の番号が範囲の外"))?;
+            let mut game = game.clone();
+            if let Some(seed) = seed {
+                game.reseed(select_seed(seed, as_u64(at)));
+            }
+            Ok(game)
         })?;
         Ok(Self {
             games,

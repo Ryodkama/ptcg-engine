@@ -499,7 +499,8 @@ class InformationSet:
         """見えないカードを仮定で埋めた対戦を 1 つ作る。`determinize_many` の 0 番と同じ。
 
         相手のデッキを `opponent_deck` とし、見えていない残りを、相手の手札、山札、サイドに無作為に分ける。
-        自分の山札とサイドも分け直す。どう分けるかと、作った対戦の乱数は、`seed` だけで決まる。
+        自分の山札とサイドも分け直す。どう分けるかと、作った対戦の乱数は、`seed` だけで決まる。判断ごとに
+        違う `seed` を渡す。同じ値を使い続けると、似た分け方と同じコインがくり返され、偏りが消えない。
 
         `chance="external"` なら、コインを投げる所で止まり、`Game.apply_chance` を待つ。山札を切ることと
         無作為に選ぶことは、どちらでも対戦の中の乱数で決まる。判断の数の上限は、元の対戦から引き継ぐ。
@@ -517,6 +518,8 @@ class InformationSet:
         num_threads: int | None = None,
     ) -> GameBatch:
         """対戦を `count` 個、並列に作る。`i` 番目は `opponent_decks[i % len(opponent_decks)]` を仮定する。
+
+        `seed` は、`determinize` と同じく、判断ごとに変える。
 
         ありそうなデッキは、一覧に何度も入れると重みになる。1 つでも合わないデッキを使えばエラーになるので、
         先に `determinize` で合うものを選ぶ。
@@ -565,16 +568,23 @@ class GameBatch:
         """
 
     def rollout(self, seed: int, max_decisions: int | None = None) -> None:
-        """対戦ごとに、行動とコインを無作為に選んで進める。
+        """対戦ごとに、行動を無作為に選んで進める。
+
+        これから出るコインと山札の切り方も決め直す。結果は `seed` と何番目かだけで決まり、同じ対戦の複製も
+        別々に進む。同じ対戦から何度も試すときは、毎回 `seed` を変える。
 
         終わるまでか、`max_decisions` 回の判断に答えるまで。この一組を書き換えるので、残すなら先に `select` する。
         """
 
-    def select(self, indices: Buffer | Sequence[int]) -> GameBatch:
+    def select(self, indices: Buffer | Sequence[int], seed: int | None = None) -> GameBatch:
         """`indices` の対戦を、この順に複製した新しい一組。
 
         同じ番号を何度書いてもよい。例えば `numpy.repeat(numpy.arange(n), k)` で、どの対戦も `k` 個ずつになる。
         対戦の無い番号は IndexError。
+
+        `seed` を省くと、これから出るコインと山札の切り方まで同じ複製になる。続けて `step` すると、同じ行動は
+        同じ結果になるので、行動どうしを同じ運で比べるときに使う。別々の続きを試すときは `seed` を渡すと、
+        `seed` と新しい番号で決め直す。`rollout` は、どちらでも決め直す。
         """
 
     def encode(self, player: int | None = None) -> Encoded:

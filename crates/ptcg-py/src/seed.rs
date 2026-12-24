@@ -13,6 +13,8 @@ enum Purpose {
     Choices = 2,
     Determinize = 3,
     Rollout = 4,
+    RolloutGame = 5,
+    Select = 6,
 }
 
 fn derive_seed(seed: u64, game_index: u64, purpose: Purpose) -> [u8; 32] {
@@ -31,6 +33,16 @@ fn derive_seed(seed: u64, game_index: u64, purpose: Purpose) -> [u8; 32] {
 /// 見えないカードの置き方と、作った対戦の乱数を決めるシード。`index` はまとめて作るときの番号。
 pub(crate) fn determinize_seed(seed: u64, index: u64) -> [u8; 32] {
     derive_seed(seed, index, Purpose::Determinize)
+}
+
+/// 無作為に進める `index` 番の対戦の乱数を決めるシード。行動を選ぶ乱数とは別の列にする。
+pub(crate) fn rollout_seed(seed: u64, index: u64) -> [u8; 32] {
+    derive_seed(seed, index, Purpose::RolloutGame)
+}
+
+/// 複製した `index` 番の対戦の乱数を決めるシード。
+pub(crate) fn select_seed(seed: u64, index: u64) -> [u8; 32] {
+    derive_seed(seed, index, Purpose::Select)
 }
 
 /// `game_index` 番の対戦のデッキの組と、対戦のシード。

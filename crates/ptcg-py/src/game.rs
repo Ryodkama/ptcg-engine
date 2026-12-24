@@ -409,6 +409,17 @@ impl Game {
         Self::advance(cards.clone(), state.with_config(config))
     }
 
+    /// 探索用の対戦の、これから出るコインと山札の切り方を、`seed` で決め直す。終わっていれば何もしない。
+    /// 探索用でなければ、使い方の誤りとして対戦を終わりにする。
+    pub(crate) fn reseed(&mut self, seed: [u8; 32]) {
+        if self.end().is_some() {
+            return;
+        }
+        if let Err(error) = self.state.reseed(seed) {
+            self.status = Status::Finished(End::Error(error.to_string()));
+        }
+    }
+
     /// 対戦を保存する。相手の手札や山札の並び、乱数の状態も含む。
     ///
     /// # Errors
