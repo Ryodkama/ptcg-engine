@@ -50,9 +50,29 @@ const SAMPLE_JSON: &str = r#"{"v": 8, "cards": [
   {"kind": "basic_energy", "id": 102, "name": "基本水エネルギー", "expansion": "SV1S", "regulations": [], "type": "water"}
 ]}"#;
 
+/// デッキに 1 枚しか入れられないカード：かがやくポケモン（ID 12、13）と ACE SPEC（ID 205）。
+const ONE_PER_DECK_JSON: &str = r#"
+  {"kind": "pokemon", "id": 12, "name": "かがやくマルトリ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 90, "type": "colorless",
+   "weakness": null, "resistance": null, "retreat": 1,
+   "attacks": [{"name": "つつく", "cost": ["colorless"], "damage": {"base": 40, "mark": null}}],
+   "evolves_from": null, "prizes": 1, "tags": ["rule_box", "radiant"]},
+  {"kind": "pokemon", "id": 13, "name": "かがやくミズノコ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 90, "type": "water",
+   "weakness": null, "resistance": null, "retreat": 1,
+   "attacks": [{"name": "みずでっぽう", "cost": ["water"], "damage": {"base": 40, "mark": null}}],
+   "evolves_from": null, "prizes": 1, "tags": ["rule_box", "radiant"]},
+  {"kind": "trainer", "id": 205, "name": "とくべつないれかえ", "expansion": "SV1S", "regulations": [], "trainer": "item", "tags": ["ace_spec"],
+   "text": "自分のバトルポケモンをベンチポケモンと入れ替える。"},
+"#;
+
 /// 架空のカードのデータベース。
 pub(crate) fn sample_db() -> CardDb {
     CardDb::from_json(SAMPLE_JSON).unwrap()
+}
+
+/// デッキに 1 枚しか入れられないカードも入った、架空のカードのデータベース。
+pub(crate) fn db_with_one_per_deck_cards() -> CardDb {
+    let cards = format!(r#""cards": [{ONE_PER_DECK_JSON}"#);
+    CardDb::from_json(&SAMPLE_JSON.replacen(r#""cards": ["#, &cards, 1)).unwrap()
 }
 
 /// 架空のカードのうち、効果を書いたトレーナーズを入れたデッキ。

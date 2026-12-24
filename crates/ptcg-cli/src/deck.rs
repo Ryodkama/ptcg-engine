@@ -9,9 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ptcg_cards::{
-    CardData, CardDb, DECK_SIZE, DeckProblem, EnergyType, MAX_COPIES_PER_NAME, Pokemon, Stage,
-};
+use ptcg_cards::{CardData, CardDb, DECK_SIZE, DeckProblem, EnergyType, Pokemon, Stage};
 use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 
@@ -139,7 +137,7 @@ fn describe(db: &CardDb, problem: &DeckProblem) -> String {
         },
         DeckProblem::WrongSize(_)
         | DeckProblem::NoBasicPokemon
-        | DeckProblem::TooManyAceSpecs(_)
+        | DeckProblem::MoreThanOneInGroup { .. }
         | DeckProblem::TooManyCopies { .. }
         | DeckProblem::UnknownCard(_) => problem.to_string(),
     }
@@ -199,24 +197,20 @@ impl<'a> DeckPool<'a> {
     pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
         let mut deck = Vec::with_capacity(DECK_SIZE);
         let mut chosen: Vec<&Pokemon> = Vec::new();
-        let mut copies_by_name: BTreeMap<NameId, usize> = BTreeMap::new();
         let line_counts: Vec<usize> = (MIN_LINES..=MAX_LINES).collect();
         let lines = pick(rng, &line_counts).copied().unwrap_or(MIN_LINES);
         for _ in 0..lines {
             let Some(&basic) = pick(rng, &self.basics) else {
                 break;
             };
-            // 同名の上限を超える段から上は入れない。データが少ないと系統が短くなるか、減るだけ。
+            // 枚数の上限を超える段から上は入れない。データが少ないと系統が短くなるか、減るだけ。
             for (pokemon, copies) in self.line(rng, basic) {
-                // プールのカードは `db` から集めたので、名前の ID は必ずある。
-                let Some(name) = self.db.name_id(pokemon.id) else {
-                    break;
-                };
-                let count = copies_by_name.entry(name).or_default();
-                if *count + copies > MAX_COPIES_PER_NAME {
+                let left = |deck: &[CardId]| self.db.copies_left(deck, pokemon.id).unwrap_or(0);
+                // デッキに 1 枚しか入れられないポケモンは 1 枚だけ入れる。
+                let copies = copies.min(left(&[]));
+                if copies > left(&deck) {
                     break;
                 }
-                *count += copies;
                 deck.extend(std::iter::repeat_n(pokemon.id, copies));
                 chosen.push(pokemon);
             }
@@ -305,6 +299,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::sample;
+    use ptcg_cards::MAX_COPIES_PER_NAME;
 
     #[test]
     fn deck_file_lists_counts_and_ids() {

@@ -15,7 +15,7 @@ pub use data::{
 };
 pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
-    EffectSource, MAX_ACE_SPECS, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
+    EffectSource, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
 pub use name_part::{NAME_PARTS, name_part_id};
 pub use owner::{OWNERS, owner_id, owner_of};
