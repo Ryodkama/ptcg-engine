@@ -285,6 +285,14 @@ class Coins(unittest.TestCase):
             self.assertGreater(len(awake[seed]), 20)
             self.assertTrue(0.2 < sum(awake[seed]) / len(awake[seed]) < 0.8, awake[seed])
         self.assertNotEqual(awake[1], awake[2])
+        # 同じ番目でも、シードが違えばコインが違う。
+        first = set()
+        for seed in range(60):
+            copy = batch.select([0])
+            copy.rollout(seed, max_decisions=1)
+            if copy.game(0).turn != game.turn:
+                first.update(self.awake(copy, me))
+        self.assertEqual(first, {True, False})
 
     def test_a_batch_answers_coins_and_decisions_together(self):
         game, end_turn = asleep()
