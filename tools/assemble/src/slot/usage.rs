@@ -22,7 +22,8 @@ pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
             to.push((format!("{place}{label}ポケモン"), (group, filter)));
         }
     }
-    for (label, tag) in groups() {
+    let mega = ("「メガシンカex」".to_owned(), PokemonTag::MegaEx);
+    for (label, tag) in groups().into_iter().chain([mega]) {
         for (place, group) in [
             ("自分の", PokemonGroup::Field(YOU)),
             ("ベンチの", PokemonGroup::Bench(YOU)),
@@ -159,6 +160,10 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
         (
             "「ルールを持つポケモン」".to_owned(),
             any.tagged(TagFilter::With(PokemonTag::RuleBox)),
+        ),
+        (
+            "「テラスタル」のポケモン".to_owned(),
+            any.tagged(TagFilter::With(PokemonTag::Terastal)),
         ),
         (format!("ポケモン{NO_RULE}"), any.tagged(no_rule)),
         (format!("ベンチポケモン{NO_RULE}"), bench.tagged(no_rule)),

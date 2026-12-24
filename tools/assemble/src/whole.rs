@@ -9,21 +9,21 @@ use std::fmt;
 
 use ptcg_cards::owner_id;
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_when, also_damage_by, before_damage, effects, stadium_use,
-    times_damage, unprinted,
+    AttackText, TrainerText, activated_when, also_damage_by, before_damage, bonus_damage, effects,
+    stadium_use, times_damage, unprinted,
 };
 use ptcg_engine::{
     Ability, AbilityLimit, CardFilter, CardLabel, CardSource, CardZone, Cmp, Cond,
-    ContinuousEffect, Destination, Duration, Effect, Expr, FieldFilter, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, PokemonTag, Position, Recipients, SwitchReceiver, Target, Trigger,
-    TriggerWhen, UseEffect, Var, Whose,
+    ContinuousEffect, Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter, Flips,
+    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTag, Position, Recipients, Stage,
+    SwitchReceiver, Target, Trigger, TriggerWhen, UseEffect, Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
 use crate::matcher::Matcher;
 use crate::phrase::{
-    Bound, BuildError, Keyed, Vars, at_least_one, choose_pokemon, discard_all, exactly,
-    move_chosen, mul, up_to,
+    Bound, BuildError, Keyed, Vars, at_least_one, choose_pokemon, discard_all, exactly, hand_of,
+    indicator, knocked_out_by_attack, move_chosen, mul, own_deck, up_to,
 };
 use crate::slot::{evolved, name_part};
 use crate::{CardContext, PhraseUse, Rejection, Scope, Step};
@@ -133,6 +133,58 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 .and(unprinted()))
         },
     },
+    // 足りなければ、1 枚もトラッシュせずに失敗する（公式 Q&A のカミツオロチ：5 枚だけトラッシュすることは
+    // できない）。手札は相手に見えないので、足りても選ばないことができる（上級ガイド p.68〜69）。
+    Whole {
+        key: "自分の手札から「基本{type}エネルギー」を{n}枚トラッシュし、相手のバトルポケモンをきぜつさせる。\
+              {n}枚トラッシュできないなら、このワザは失敗。",
+        build: |p, v| {
+            let (energy, count) = (p.params.energy_type(0)?, p.n(0)?);
+            if count != p.n(1)? {
+                return Err(BuildError::Unsupported("トラッシュする枚数が違う"));
+            }
+            let chosen = v.fresh()?;
+            let hand = Expr::CardsMatching {
+                from: hand_of(PlayerSpec::You),
+                filter: CardFilter::BasicEnergyOf(energy),
+            };
+            let fewer = |count_of| Cond::Compare(count_of, Cmp::Lt, Expr::Const(count));
+            let discard_and_knock_out = Effect::seq([
+                Effect::MoveCards {
+                    cards: chosen,
+                    to: Destination::Discard,
+                },
+                Effect::KnockOut {
+                    target: Target::Active(PlayerSpec::Opponent),
+                },
+            ]);
+            let choose = Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: hand_of(PlayerSpec::You),
+                filter: CardFilter::BasicEnergyOf(energy),
+                selection: exactly(count),
+                store: chosen,
+            };
+            Ok(effects(Effect::seq([
+                Effect::when(fewer(hand), Effect::FailAttack),
+                choose,
+                Effect::when(fewer(Expr::Count(chosen)), Effect::FailAttack),
+                discard_and_knock_out,
+            ])))
+        },
+    },
+    // 1 つの条件が、ダメージの追加と効果の両方にかかる。
+    Whole {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていたなら、\
+              {n}ダメージ追加し、相手のバトルポケモンを{condition}にする。",
+        build: |p, _| {
+            let cond = knocked_out_by_attack(PokemonFilter::Any);
+            let target = Target::Active(PlayerSpec::Opponent);
+            let inflict = Effect::apply_condition(target, p.params.condition(0)?);
+            Ok(bonus_damage(mul(indicator(&cond), p.n(0)?))
+                .and(effects(Effect::when(cond, inflict))))
+        },
+    },
 ];
 
 /// 特性の効果文の全体の型。
@@ -163,6 +215,65 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
+    // 1 枚目は、1 進化ポケモンを選んでから、進化させるたねポケモンを選ぶ（順番は公式の記述に無く、C++ 版に
+    // 合わせる）。最初の番と、この番に場に出たポケモンは除き、進化させられるたねポケモンがいなければ
+    // 使えない（公式 Q&A の偉大な大樹）。2 枚目は、いま進化させたポケモンにのせるので、時期を問わない。
+    Whole {
+        key: "おたがいのプレイヤーは、自分の番ごとに1回、自分の場のたねポケモン1匹から進化する1進化ポケモンを、\
+              自分の山札から1枚選び、そのポケモンにのせて進化させてよい。\
+              進化したなら、続けて2進化ポケモンを1枚選び、進化させてよい。そして山札を切る。\
+              （最初の自分の番や、出したばかりのたねポケモンは進化させられない。）",
+        build: |_, v| {
+            let (stage1, stage2, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let field = PokemonGroup::Field(PlayerSpec::You);
+            let choose = |stage, base, timing, store| Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: own_deck(),
+                filter: CardFilter::PokemonOfStage(stage)
+                    .and(CardFilter::EvolvesFrom(base, timing)),
+                selection: exactly(1),
+                store,
+            };
+            let again = Effect::seq([
+                choose(
+                    Stage::Stage2,
+                    Target::Chosen(pokemon),
+                    EvolveTiming::AnyTime,
+                    stage2,
+                ),
+                Effect::Evolve {
+                    card: stage2,
+                    pokemon,
+                },
+            ]);
+            let first = Effect::Evolve {
+                card: stage1,
+                pokemon,
+            };
+            let evolve = Effect::seq([
+                choose(
+                    Stage::Stage1,
+                    Target::Field(PlayerSpec::You),
+                    EvolveTiming::ByRule,
+                    stage1,
+                ),
+                choose_pokemon(
+                    field,
+                    PokemonFilter::EvolvesInto(stage1, EvolveTiming::ByRule),
+                    1,
+                    pokemon,
+                ),
+                first.and_then(again),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]);
+            Ok(stadium_use(UseEffect::new(Effect::when(
+                Cond::has_pokemon(field, PokemonFilter::EvolvableOfStage(Stage::Basic)),
+                evolve,
+            ))))
+        },
+    },
     // 「入れ替えてよい」は、バトル場にこのタイプのポケモンがいることも使える条件にする。
     Whole {
         key: "おたがいのプレイヤーは、自分の番ごとに1回、自分のバトル場の{type}ポケモンを、\

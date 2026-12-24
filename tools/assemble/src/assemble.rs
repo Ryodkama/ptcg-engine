@@ -6,7 +6,7 @@ use std::fmt;
 
 use ptcg_cards::parts::{
     AttackText, TextPart, TrainerText, also_damage_by, before_damage, bonus_damage, effects,
-    normalize, unprinted,
+    normalize, unprinted, usable_when,
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
@@ -17,8 +17,8 @@ use ptcg_engine::{
 use crate::matcher::{Matched, Matcher};
 use crate::phrase::usage::{ATTACK_NAMED, RESTS};
 use crate::phrase::{
-    AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, Hit, Keyed, LEADS, Lead, PHRASES,
-    Phrase, Piece, Vars, indicator,
+    AFTER, AFTER_THEN, BuildError, CONDITIONS, Condition, Follow, Hit, Keyed, LEADS, Lead,
+    MORE_PRIZES, NEEDS_CONDITION, PHRASES, Phrase, Piece, Vars, indicator, not,
 };
 use crate::sentence::{Unit, split};
 use crate::usage::{Named, UsageTables, may_wrongly_choose_none};
@@ -60,7 +60,7 @@ pub(crate) struct Words<'a> {
     /// [`AFTER_THEN`] と同じ形の表。
     pub(crate) after_then: &'a [AfterTable],
     /// すぐ前の文の句の型を決めている句の型。
-    pub(crate) after: AfterTable,
+    pub(crate) after: &'a [AfterTable],
 }
 
 /// 句の型と、前の文の句の型。
@@ -354,7 +354,7 @@ impl Assembler {
             conditions: &self.conditions,
             leads: &self.leads,
             after_then: &[AFTER_THEN],
-            after: &[],
+            after: &[AFTER],
         };
         let mut state = State::default();
         words.units(&mut state, &units, card)?;
@@ -397,14 +397,21 @@ impl Words<'_> {
         card: CardContext<'_>,
     ) -> Result<(), Rejection> {
         match state.follow {
-            Follow::Shuffle => {
+            Follow::Shuffle | Follow::ShuffleThenNote(_) => {
                 if sentence != SHUFFLE {
                     return Err(rule(
                         sentence,
                         "山札を見たあとに「そして山札を切る。」が無い",
                     ));
                 }
-                state.follow = Follow::Nothing;
+                state.follow = match state.follow {
+                    Follow::ShuffleThenNote(note) => Follow::RequiredNote(note),
+                    Follow::Shuffle
+                    | Follow::Note(_)
+                    | Follow::RequiredNote(_)
+                    | Follow::Rest
+                    | Follow::Nothing => Follow::Nothing,
+                };
                 let step = Step {
                     text: sentence.to_owned(),
                     rules: vec![Rule::Shuffle],
@@ -447,11 +454,20 @@ impl Words<'_> {
         if after_then.is_some() && !prefixes.iter().any(|p| matches!(p, Prefix::Then)) {
             return Err(rule(sentence, "この句は「その後、」のあとにだけ置ける"));
         }
-        if let Some(before) = after_then.or_else(|| before(self.after)) {
+        let after = self.after.iter().find_map(|table| before(table));
+        if let Some(before) = after_then.or(after) {
             let previous = state.steps.iter().rev().find_map(|s| s.phrase.as_ref());
             if !before.is_empty() && !previous.is_some_and(|p| before.contains(&p.key)) {
                 return Err(rule(sentence, "前の文と合わない句"));
             }
+        }
+        let needed = NEEDS_CONDITION
+            .iter()
+            .find(|(key, _)| *key == matched.phrase.key);
+        if let Some((_, start)) = needed
+            && !(sentence.starts_with(start) && matches!(prefixes.as_slice(), [Prefix::If(..)]))
+        {
+            return Err(rule(sentence, "条件と合わない句"));
         }
         // 「オモテなら、」は直前の文のコインだけを指す
         if !prefixes
@@ -484,7 +500,7 @@ impl Words<'_> {
         } else {
             piece
         };
-        if matched.phrase.key.contains(RECEIVER) {
+        if matched.phrase.key.contains(RECEIVER) || matched.phrase.key == MORE_PRIZES {
             // 「このワザを受けたポケモン」の句は、今の相手のバトルポケモンを対象にする
             if state.effects.iter().any(may_move_opponents_active) {
                 return Err(rule(
@@ -922,6 +938,7 @@ impl State {
             | Follow::RequiredNote(_)
             | Follow::Nothing
             | Follow::Rest
+            | Follow::ShuffleThenNote(_)
             | Follow::Shuffle => {
                 return Err(rule(&shown, "前の句に付けられない注記"));
             }
@@ -948,6 +965,7 @@ impl State {
             && !matches!(
                 piece,
                 Piece::Effect(_)
+                    | Piece::Flip
                     | Piece::PoisonCounters(_)
                     | Piece::DrawInstead(_)
                     | Piece::DrawUpToInstead(_)
@@ -967,18 +985,25 @@ impl State {
         if if_done && !wished {
             return Err(rule(text, "「その場合」の前に「のぞむなら」の効果が無い"));
         }
+        let follows = prefixes.iter().any(|p| matches!(p, Prefix::Then));
         let piece = match piece {
-            Piece::EffectWithDamage(e) => {
+            Piece::EffectWithoutPrinted(e) => {
                 self.parts = std::mem::take(&mut self.parts).and(unprinted());
                 Piece::Effect(e)
             }
-            Piece::Hit(hit) if if_done => Piece::Effect(self.hit_as_effect(hit)),
+            // 「その後」は、選ばずに決まるポケモンへのダメージだけ。
+            Piece::Hit(hit) if if_done || (follows && hit.choose.is_none()) => {
+                Piece::Effect(self.hit_as_effect(hit))
+            }
             other @ (Piece::Effect(_)
             | Piece::Damage { .. }
             | Piece::Hit(_)
             | Piece::DamageRule(_)
             | Piece::Bonus(_)
             | Piece::Fail
+            | Piece::Unusable
+            | Piece::Usable(_)
+            | Piece::Flip
             | Piece::Look { .. }
             | Piece::DrawInstead(_)
             | Piece::DrawUpToInstead(_)
@@ -986,6 +1011,8 @@ impl State {
         };
         // 内側（句に近い規則）から順に当てはめる
         let mut placed = None;
+        // 効果のあとに書かれていても、ワザを使う前に決まる部品か。
+        let mut settled = false;
         let mut piece = Some(piece);
         let mut then = false;
         for prefix in prefixes.iter().rev() {
@@ -1008,9 +1035,14 @@ impl State {
                     // 「このポケモンにも」などの量は、相手のバトルポケモンへのダメージのあとに求める。
                     let after_damage =
                         matches!(p, Piece::Effect(_) | Piece::Hit(Hit { choose: None, .. }));
-                    if self.attack && phrase.key.contains(COUNTERS) && after_damage {
+                    // ダメージの表記が無ければ、どちらでも同じ。
+                    let deals_damage = !self.parts.parts().contains(&TextPart::Unprinted);
+                    if self.attack && phrase.key.contains(COUNTERS) && after_damage && deals_damage
+                    {
                         return Err(rule(text, "ダメカンの条件をいつ判定するかが決まらない"));
                     }
+                    settled = matches!(p, Piece::Unusable)
+                        || (matches!(p, Piece::Fail) && settled_before_attack(cond));
                     let amount = indicator(cond);
                     placed = Some(self.conditioned(text, cond.clone(), amount, p)?);
                 }
@@ -1019,11 +1051,14 @@ impl State {
                         Some(Piece::Effect(e)) => e,
                         Some(Piece::Hit(hit)) => self.hit_as_effect(hit),
                         Some(
-                            Piece::EffectWithDamage(_)
+                            Piece::EffectWithoutPrinted(_)
                             | Piece::Damage { .. }
                             | Piece::DamageRule(_)
                             | Piece::Bonus(_)
                             | Piece::Fail
+                            | Piece::Unusable
+                            | Piece::Usable(_)
+                            | Piece::Flip
                             | Piece::Look { .. }
                             | Piece::DrawInstead(_)
                             | Piece::DrawUpToInstead(_)
@@ -1091,7 +1126,7 @@ impl State {
                     return Err(rule(text, "「その後」は効果にだけ付く"));
                 }
                 // 段階 3 の部品とダメージは、前に書かれた効果より先に行うことになるので組み立てない
-                if !self.effects.is_empty() {
+                if !self.effects.is_empty() && !settled {
                     return Err(rule(text, "効果のあとにダメージが書かれている"));
                 }
                 self.parts = std::mem::take(&mut self.parts).and(parts);
@@ -1152,6 +1187,30 @@ impl State {
                 }
                 self.parts = std::mem::take(&mut self.parts).and(parts);
             }
+            Piece::Usable(parts) => {
+                if then {
+                    return Err(rule(text, "「その後」は効果にだけ付く"));
+                }
+                self.parts = std::mem::take(&mut self.parts).and(parts);
+            }
+            Piece::Flip => {
+                if then {
+                    return Err(rule(text, "「その後」に続くコインは扱わない"));
+                }
+                let var = self
+                    .vars
+                    .fresh()
+                    .map_err(|error| unsupported(text, &error))?;
+                self.effects.push(Effect::FlipCoins {
+                    flips: Flips::Times(Expr::Const(1)),
+                    store: var,
+                });
+                self.coin = Some(Coin {
+                    var,
+                    before_damage: false,
+                });
+            }
+            Piece::Unusable => return Err(rule(text, "「このワザは使えない」に条件が無い")),
             Piece::Bonus(_) => return Err(rule(text, "「ダメージ追加」に条件が無い")),
             Piece::Fail => return Err(rule(text, "「このワザは失敗」に条件が無い")),
             Piece::PoisonCounters(count) => {
@@ -1165,7 +1224,7 @@ impl State {
                 };
                 *counters = Some(count);
             }
-            Piece::EffectWithDamage(_)
+            Piece::EffectWithoutPrinted(_)
             | Piece::Look { .. }
             | Piece::DrawInstead(_)
             | Piece::DrawUpToInstead(_) => return Err(rule(text, "ここに置けない句")),
@@ -1308,6 +1367,7 @@ impl State {
                 cond,
                 Effect::FailAttack,
             )))),
+            Piece::Unusable => Ok(Conditioned::Parts(usable_when(not(cond)))),
             Piece::Bonus(bonus) => Ok(Conditioned::Parts(bonus_damage(multiplied(amount, bonus)))),
             Piece::Hit(Hit {
                 choose,
@@ -1326,7 +1386,9 @@ impl State {
             }
             Piece::Damage { .. }
             | Piece::DamageRule(_)
-            | Piece::EffectWithDamage(_)
+            | Piece::EffectWithoutPrinted(_)
+            | Piece::Usable(_)
+            | Piece::Flip
             | Piece::Look { .. }
             | Piece::DrawInstead(_)
             | Piece::DrawUpToInstead(_)
@@ -1387,7 +1449,7 @@ impl State {
 
     fn finish(self) -> Result<Assembly, Rejection> {
         match self.follow {
-            Follow::Shuffle => {
+            Follow::Shuffle | Follow::ShuffleThenNote(_) => {
                 return Err(rule("", "山札を見たあとに「そして山札を切る。」が無い"));
             }
             Follow::RequiredNote(_) | Follow::Rest => {
@@ -1415,6 +1477,33 @@ impl State {
             steps: self.steps,
             parts,
         })
+    }
+}
+
+/// ワザの途中では変わらず、使う前に決まっている条件か。
+fn settled_before_attack(cond: &Cond) -> bool {
+    match cond {
+        Cond::And(conds) | Cond::Or(conds) => conds.iter().all(settled_before_attack),
+        Cond::Not(cond) => settled_before_attack(cond),
+        Cond::KnockedOutLastTurn(_)
+        | Cond::KnockedOutLastTurnWhere { .. }
+        | Cond::FirstTurnOf(_)
+        | Cond::SecondPlayersFirstTurn
+        | Cond::PlayedThisTurn(..)
+        | Cond::AttackedLastTurn { .. }
+        | Cond::UsedAbilityNamed(..)
+        | Cond::Evolved(Target::This)
+        | Cond::EvolvedFrom(Target::This, _)
+        | Cond::ToolAttachedFromHand(Target::This) => true,
+        Cond::Compare(..)
+        | Cond::KnockedOutByThisAttack(_)
+        | Cond::Evolved(_)
+        | Cond::EvolvedFrom(..)
+        | Cond::ToolAttachedFromHand(_)
+        | Cond::MovedFromBench(_)
+        | Cond::Healed(_)
+        | Cond::InCondition(..)
+        | Cond::IsActive(_) => false,
     }
 }
 
@@ -1517,12 +1606,15 @@ fn effect_of(
         | (
             None,
             Some(
-                Piece::EffectWithDamage(_)
+                Piece::EffectWithoutPrinted(_)
                 | Piece::Damage { .. }
                 | Piece::Hit(_)
                 | Piece::DamageRule(_)
                 | Piece::Bonus(_)
                 | Piece::Fail
+                | Piece::Unusable
+                | Piece::Usable(_)
+                | Piece::Flip
                 | Piece::Look { .. }
                 | Piece::DrawInstead(_)
                 | Piece::DrawUpToInstead(_)

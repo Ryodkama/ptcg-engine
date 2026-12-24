@@ -3,7 +3,8 @@
 use ptcg_engine::{
     AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
     DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, PokemonTag, Position, Recipients, TagFilter, TrainerKind, Whose,
+    PokemonAction, PokemonTag, Position, PrizeSource, Recipients, Stage, TagFilter, TrainerKind,
+    Whose,
 };
 
 use super::{Bound, BuildError, Keyed, condition};
@@ -229,6 +230,33 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
     PassivePhrase {
         key: "このポケモンはにげるためのエネルギーが、すべてなくなる。",
         build: |_| this(ContinuousEffect::NoRetreatCost),
+    },
+    PassivePhrase {
+        key: "このポケモンは、先攻プレイヤーの最初の番でも、ワザが使える。",
+        build: |_| this(ContinuousEffect::AttackOnFirstTurn),
+    },
+    // 後攻プレイヤーの最初の番に場に出しても、その番に進化できる（公式 Q&A のオニスズメ「ぬけがけしんか」）。
+    PassivePhrase {
+        key: "このポケモンは、後攻プレイヤーの最初の番なら、出したばかりでも進化できる。",
+        build: |_| {
+            let evolve = Passive::new(Recipients::This, ContinuousEffect::EvolveAnyTurn);
+            Ok(vec![
+                evolve.only_while(PassiveCondition::SecondPlayersFirstTurn),
+            ])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンが使うワザのダメージで、相手のたねポケモンがきぜつしたなら、サイドを{n}枚多くとる。",
+        build: |p| {
+            this(ContinuousEffect::MorePrizes {
+                count: small(p.n(0)?)?,
+                from: PrizeSource::OfStage(Stage::Basic),
+            })
+        },
+    },
+    PassivePhrase {
+        key: "{field}は、そのポケモン自身をきぜつさせる効果の特性が、すべてなくなる。",
+        build: |p| field(p, ContinuousEffect::NegateSelfKnockOutAbilities),
     },
     PassivePhrase {
         key: "このポケモンはワザが使えない。",

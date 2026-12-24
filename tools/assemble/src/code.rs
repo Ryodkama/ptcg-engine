@@ -334,6 +334,10 @@ impl<'a> Writer<'a> {
                 self.name("WeaknessRule", &rule)
             ),
             TextPart::Unprinted => format!("{}()", self.registry("unprinted")),
+            TextPart::UsableWhen(cond) => {
+                format!("{}({})", self.registry("usable_when"), self.cond(cond)?)
+            }
+            TextPart::UsableOnFirstTurn => format!("{}()", self.registry("usable_on_first_turn")),
             TextPart::IgnoringEffects => format!("{}()", self.registry("ignoring_effects")),
             TextPart::Effects(e) => {
                 format!("{}({})", self.registry("effects"), self.effect(e)?)

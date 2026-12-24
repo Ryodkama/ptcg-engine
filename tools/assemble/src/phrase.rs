@@ -9,13 +9,14 @@ use std::fmt;
 use ptcg_cards::ParamError;
 use ptcg_cards::parts::{
     AttackText, Params, bonus_damage, damage_weakness, ignoring_effects, minus_damage,
-    times_damage, without_weakness,
+    times_damage, usable_on_first_turn, usable_when, without_weakness,
 };
 use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    DamageSpec, Destination, Duration, Effect, Expr, Flips, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, PokemonTag, Recipients, Selection, SpecialCondition, Target,
-    TrainerKind, Var, WeaknessRule, Whose,
+    DamageSpec, Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter, Flips, Hp,
+    KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    PokemonTag, Position, Recipients, Selection, SpecialCondition, Target, TrainerKind, Trigger,
+    TriggerWhen, Var, WeaknessRule, Whose,
 };
 
 use crate::slot::{
@@ -33,9 +34,9 @@ const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 pub(crate) enum Piece {
     /// 段階 5 の効果。「その後」や「オモテなら」で組み合わせられる。
     Effect(Effect),
-    /// 段階 5 の効果のうち、ダメージを与えるもの（「新しく出てきたポケモンに{n}ダメージ」）。
-    /// [`Hit::without_printed`] と同じく、ダメージの表記の無いワザにだけ使える。
-    EffectWithDamage(Effect),
+    /// 段階 5 の効果のうち、ダメージの表記の無いワザにだけ使えるもの（「新しく出てきたポケモンに
+    /// {n}ダメージ」など）。理由は [`Hit::without_printed`] と同じか、句の型に書く。
+    EffectWithoutPrinted(Effect),
     /// 相手のバトルポケモンへのダメージの量を決める部品（「×」「ダメージ追加」「小さくなる」）。
     Damage {
         /// 量を決めるために、ダメージの前に行うこと（コインを投げる、カードをトラッシュする）。
@@ -53,6 +54,12 @@ pub(crate) enum Piece {
     Bonus(Expr),
     /// 「このワザは失敗」。条件と組み合わせてだけ使う。
     Fail,
+    /// 「このワザは使えない」。条件と組み合わせてだけ使い、使えるかをワザを選ぶ前に決める。
+    Unusable,
+    /// ワザを使える番や条件を決める部品（「このワザは、先攻プレイヤーの最初の番でも使える」）。
+    Usable(AttackText),
+    /// 「自分はコインを1回投げる」。続く「オモテなら、」が結果を使う。
+    Flip,
     /// 「このどくでのせるダメカンの数は{n}個になる」。前の文の、どくにする効果を変える。
     PoisonCounters(u8),
     /// 山札を見て、その中から選んで動かす句。見た残りの扱いは、続く「残りのカードは〜」の文が決める。
@@ -79,16 +86,24 @@ impl Piece {
             Piece::DrawInstead(n) => Some(Expr::Const(*n)),
             Piece::DrawUpToInstead(n) => Some(short_of(*n)),
             Piece::Effect(_)
-            | Piece::EffectWithDamage(_)
+            | Piece::EffectWithoutPrinted(_)
             | Piece::Damage { .. }
             | Piece::Hit(_)
             | Piece::DamageRule(_)
             | Piece::Bonus(_)
             | Piece::Fail
+            | Piece::Unusable
+            | Piece::Usable(_)
+            | Piece::Flip
             | Piece::PoisonCounters(_)
             | Piece::Look { .. } => None,
         }
     }
+}
+
+/// 多くとるサイドの枚数。
+fn more_prizes(p: &Bound) -> Result<i8, BuildError> {
+    i8::try_from(p.n(0)?).map_err(|_| BuildError::Unsupported("サイドの枚数が多すぎる"))
 }
 
 /// 自分の手札が `n` 枚になるまでに足りない枚数。
@@ -143,6 +158,8 @@ pub(crate) struct Vars {
     next: Option<u8>,
     /// 最後にエネルギーをつけるか回復するために選んだポケモン（「つけたポケモン」）。
     pokemon: Option<Var>,
+    /// 最後にトラッシュした、相手のカードのあった場所（「さらに{n}枚トラッシュする」）。
+    discarded_from: Option<CardZone>,
 }
 
 impl Default for Vars {
@@ -150,6 +167,7 @@ impl Default for Vars {
         Self {
             next: Some(0),
             pokemon: None,
+            discarded_from: None,
         }
     }
 }
@@ -261,6 +279,8 @@ pub(crate) enum Follow {
     Nothing,
     /// 「そして山札を切る。」が続く。山札を見る句で、部品は山札を切るところまで含む。
     Shuffle,
+    /// 「そして山札を切る。」と、そのあとにこの注記が続く。
+    ShuffleThenNote(&'static str),
     /// この注記（［］の中、または［］の無い同じ文）を続けてよい。
     Note(&'static str),
     /// この注記が続かなければならない。
@@ -348,6 +368,27 @@ pub(crate) const AFTER_THEN: &[(&str, &[&str])] = &[
         SWITCHES_OPPONENT,
     ),
 ];
+
+/// すぐ前の文が、これらの句の型でなければならない句の型。
+pub(crate) const AFTER: &[(&str, &[&str])] = &[(
+    "さらに{n}枚トラッシュする。",
+    &[
+        "相手の山札を上から{n}枚トラッシュする。",
+        "相手は相手自身の手札を{n}枚選び、トラッシュする。",
+    ],
+)];
+
+/// 条件が決まっている句の型と、文の始め。句だけでは、どのポケモンか、いつのきぜつかが決まらない。
+pub(crate) const NEEDS_CONDITION: &[(&str, &str)] = &[
+    ("そのポケモンをきぜつさせる。", "相手のバトルポケモン"),
+    (
+        MORE_PRIZES,
+        "このワザのダメージで、相手のポケモンがきぜつしたなら、",
+    ),
+];
+
+/// このワザのダメージできぜつしたポケモンのぶんのサイドを多くとる句の型。
+pub(crate) const MORE_PRIZES: &str = "サイドを{n}枚多くとる。";
 
 /// 相手のバトルポケモンを入れ替える句の型。
 const SWITCHES_OPPONENT: &[&str] = &[
@@ -940,6 +981,202 @@ fn no_damage_from(kind: AttackerKind) -> Result<Piece, BuildError> {
     lasting(Target::This, effect, Duration::OpponentsNextTurn)
 }
 
+/// 相手が自分の手札から `count` 枚を選んでトラッシュする。
+fn opponent_discards(count: u16, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let store = vars.fresh()?;
+    Ok(Effect::seq([
+        Effect::ChooseCards {
+            chooser: OPPONENT,
+            from: hand_of(OPPONENT),
+            filter: CardFilter::Any,
+            selection: exactly(count),
+            store,
+        },
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::Discard,
+        },
+    ]))
+}
+
+/// 相手のベンチポケモンを `count` 匹選び、ついているカードごと山札にもどして切る。
+fn return_bench_to_deck(count: u16, vars: &mut Vars) -> Result<Piece, BuildError> {
+    let store = vars.fresh()?;
+    let bench = PokemonGroup::Bench(OPPONENT);
+    effect(Effect::seq([
+        choose_pokemon(bench, PokemonFilter::Any, count, store),
+        Effect::MoveCards {
+            cards: store,
+            to: Destination::DeckTop,
+        },
+        shuffle_if_any(OPPONENT, store),
+    ]))
+}
+
+/// 自分が `from` から `count` 匹を選び、きぜつさせる。
+fn knock_out_chosen(
+    from: PokemonGroup,
+    filter: PokemonFilter,
+    count: u16,
+    vars: &mut Vars,
+) -> Result<Piece, BuildError> {
+    let store = vars.fresh()?;
+    let target = Target::Chosen(store);
+    effect(Effect::seq([
+        choose_pokemon(from, filter, count, store),
+        Effect::KnockOut { target },
+    ]))
+}
+
+/// 変数 `pokemon` のポケモンから進化するカードを、自分の `from` から 1 枚選び、のせて進化させる。
+fn evolve_chosen(from: CardZone, pokemon: Var, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let card = vars.fresh()?;
+    Ok(Effect::seq([
+        choose_evolution(from, Target::Chosen(pokemon), card),
+        Effect::Evolve { card, pokemon },
+    ]))
+}
+
+/// `base` のどれかから進化するカードを、自分の `from` から 1 枚選ぶ。
+fn choose_evolution(from: CardZone, base: Target, store: Var) -> Effect {
+    Effect::ChooseCards {
+        chooser: YOU,
+        from: CardSource::Zone {
+            player: YOU,
+            zone: from,
+        },
+        filter: CardFilter::EvolvesFrom(base, EvolveTiming::AnyTime),
+        selection: exactly(1),
+        store,
+    }
+}
+
+/// このポケモンから進化するカードを、自分の `from` から選び、このポケモンにのせて進化させる。
+pub(crate) fn evolve_this(from: CardZone, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let this = vars.fresh()?;
+    Ok(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: this,
+        },
+        evolve_chosen(from, this, vars)?,
+    ]))
+}
+
+/// 自分の場のポケモンから進化するカードのうち `among` を山札から選び、進化元を選んで進化させる。
+/// カードを先に選ぶ。順番は公式の記述に無く、C++ 版に合わせる。
+pub(crate) fn evolve_own_field(
+    among: impl FnOnce(CardFilter) -> CardFilter,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let (card, pokemon) = (vars.fresh()?, vars.fresh()?);
+    let evolutions = CardFilter::EvolvesFrom(Target::Field(YOU), EvolveTiming::AnyTime);
+    Ok(Effect::seq([
+        Effect::ChooseCards {
+            chooser: YOU,
+            from: own_deck(),
+            filter: among(evolutions),
+            selection: exactly(1),
+            store: card,
+        },
+        choose_pokemon(
+            PokemonGroup::Field(YOU),
+            PokemonFilter::EvolvesInto(card, EvolveTiming::AnyTime),
+            1,
+            pokemon,
+        ),
+        Effect::Evolve { card, pokemon },
+    ]))
+}
+
+/// 変数 `pokemon` のポケモンを、選んだ順に 1 匹ずつ、山札から選んだカードで進化させる。
+fn evolve_each(pokemon: Var, vars: &mut Vars) -> Result<Effect, BuildError> {
+    let each = vars.fresh()?;
+    Ok(Effect::ForEachPokemon {
+        pokemon,
+        each,
+        body: Box::new(evolve_chosen(CardZone::Deck, each, vars)?),
+    })
+}
+
+/// 前の相手の番に、ワザのダメージで、自分の `pokemon` のポケモンがきぜつしていた。
+pub(crate) fn knocked_out_by_attack(pokemon: PokemonFilter) -> Cond {
+    Cond::KnockedOutLastTurnWhere {
+        player: YOU,
+        pokemon,
+        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+    }
+}
+
+/// `kind` のどれかが `cond` を満たす。
+pub(crate) fn any_kind(kind: &[PokemonFilter], cond: impl Fn(PokemonFilter) -> Cond) -> Cond {
+    let mut conds: Vec<Cond> = kind.iter().copied().map(cond).collect();
+    match (conds.len(), conds.pop()) {
+        (1, Some(cond)) => cond,
+        (_, last) => {
+            conds.extend(last);
+            Cond::Or(conds)
+        }
+    }
+}
+
+/// この番に、自分が手札から `filter` のトレーナーズを出して使っていた。
+fn played(p: &Bound) -> Result<Cond, BuildError> {
+    let filter = p.cards(0)?;
+    if !only_trainers(&filter) {
+        return Err(BuildError::Unsupported("出して使うのはトレーナーズだけ"));
+    }
+    Ok(Cond::PlayedThisTurn(YOU, filter))
+}
+
+fn only_trainers(filter: &CardFilter) -> bool {
+    match filter {
+        CardFilter::Trainer(_) | CardFilter::AnyTrainer => true,
+        CardFilter::AllOf(filters) => filters.iter().any(only_trainers),
+        CardFilter::AnyOf(filters) => filters.iter().all(only_trainers),
+        CardFilter::Any
+        | CardFilter::Pokemon
+        | CardFilter::BasicPokemon
+        | CardFilter::PokemonOfStage(_)
+        | CardFilter::HpAtMost(_)
+        | CardFilter::PokemonOfType(_)
+        | CardFilter::PokemonWithTag(_)
+        | CardFilter::PokemonWithAbility
+        | CardFilter::EvolvesFrom(..)
+        | CardFilter::SameName(_)
+        | CardFilter::WithLabel(_)
+        | CardFilter::NameContains(_)
+        | CardFilter::BasicEnergy
+        | CardFilter::BasicEnergyOf(_)
+        | CardFilter::EnergyOf(_)
+        | CardFilter::DifferentTypeFromPicked
+        | CardFilter::Not(_)
+        | CardFilter::SkipsStage1 => false,
+    }
+}
+
+fn played_named(p: &Bound) -> Result<Cond, BuildError> {
+    let named = CardFilter::SameName(p.params.card(0)?);
+    Ok(Cond::PlayedThisTurn(YOU, named))
+}
+
+/// 前の自分の番に、`user` が「」の名前のワザを使っていた。
+fn used_last_turn(p: &Bound, user: LastAttacker) -> Result<Cond, BuildError> {
+    Ok(Cond::AttackedLastTurn {
+        player: YOU,
+        user,
+        attack: Some(p.params.card_name(0)?.to_owned()),
+    })
+}
+
+fn evolved_from(p: &Bound) -> Result<Cond, BuildError> {
+    Ok(Cond::EvolvedFrom(Target::This, p.params.card(0)?))
+}
+
+fn usable(cond: Cond) -> Result<Piece, BuildError> {
+    Ok(Piece::Usable(usable_when(cond)))
+}
+
 /// 「〜し、」の「〜」の型。後の句は、行えなくても続けて行う（上級ガイド p.17、37）。
 pub(crate) const LEADS: &[Lead] = &[
     Lead {
@@ -1146,7 +1383,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "新しく出てきたポケモンに{n}ダメージ。",
         build: |p, _| {
             let spec = DamageSpec::new(Target::Active(OPPONENT), Expr::Const(p.n(0)?));
-            Ok(Piece::EffectWithDamage(Effect::Damage(spec)))
+            Ok(Piece::EffectWithoutPrinted(Effect::Damage(spec)))
         },
         follow: Follow::Nothing,
     },
@@ -1359,6 +1596,236 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "このワザは失敗。",
         build: |_, _| Ok(Piece::Fail),
         follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンに{n}ダメージ。",
+        build: |p, _| hit(Target::This, Expr::Const(p.n(0)?)),
+        follow: Follow::Nothing,
+    },
+    // --- ワザを使える番と条件 ---
+    Phrase {
+        key: "このワザは、先攻プレイヤーの最初の番でも使える。",
+        build: |_, _| Ok(Piece::Usable(usable_on_first_turn())),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザは、後攻プレイヤーの最初の番には使えない。",
+        build: |_, _| usable(not(Cond::SecondPlayersFirstTurn)),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザは、後攻プレイヤーの最初の番にだけ使える。",
+        build: |_, _| usable(Cond::SecondPlayersFirstTurn),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザは、前の自分の番に、このポケモンが「{card_name}」を使っていなければ使えない。",
+        build: |p, _| usable(used_last_turn(p, LastAttacker::This)?),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このワザは使えない。",
+        build: |_, _| Ok(Piece::Unusable),
+        follow: Follow::Nothing,
+    },
+    // --- きぜつ。ダメージを使わないので、「ワザのダメージを受けてきぜつしたとき」の効果は働かない ---
+    Phrase {
+        key: "相手のバトルポケモンをきぜつさせる。",
+        build: |_, _| {
+            effect(Effect::KnockOut {
+                target: Target::Active(OPPONENT),
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    // 相手のバトルポケモンが効果を受けなくても、自分のほうはきぜつする（公式 Q&A のコノヨザル
+    // 「みちづれファイト」）。
+    Phrase {
+        key: "おたがいのバトルポケモンをきぜつさせる。",
+        build: |_, _| {
+            effect(Effect::seq([YOU, OPPONENT].map(|player| {
+                Effect::KnockOut {
+                    target: Target::Active(player),
+                }
+            })))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のバトル場の{kind}をきぜつさせる。",
+        build: |p, _| {
+            effect(Effect::when(
+                has_kind(PokemonGroup::Active(OPPONENT), p.kind(0)?),
+                Effect::KnockOut {
+                    target: Target::Active(OPPONENT),
+                },
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    // 「相手のバトルポケモンが〜なら、」のあとにだけ置ける（NEEDS_CONDITION）。ダメカンの条件を、ワザの
+    // ダメージを含めて判定するかが決まらないので、ダメージの表記の無いワザだけ。
+    Phrase {
+        key: "そのポケモンをきぜつさせる。",
+        build: |_, _| {
+            Ok(Piece::EffectWithoutPrinted(Effect::KnockOut {
+                target: Target::Active(OPPONENT),
+            }))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のポケモンを{n}匹選び、きぜつさせる。",
+        build: |p, v| {
+            let field = PokemonGroup::Field(OPPONENT);
+            knock_out_chosen(field, PokemonFilter::Any, p.n(0)?, v)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のベンチの{kind}を{n}匹選び、きぜつさせる。",
+        build: |p, v| {
+            let [filter] = *p.kind(0)? else {
+                return Err(BuildError::Unsupported("1 つの条件で表せる種類だけ"));
+            };
+            knock_out_chosen(PokemonGroup::Bench(OPPONENT), filter, p.n(0)?, v)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "ダメカンが{n}個のっている相手のポケモンを{n}匹選び、きぜつさせる。",
+        build: |p, v| {
+            let filter = PokemonFilter::WithDamageCounters(p.n(0)?);
+            knock_out_chosen(PokemonGroup::Field(OPPONENT), filter, p.n(1)?, v)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "おたがいの場のポケモン（このポケモンをのぞく）の中から、残りHPが一番少ないポケモンを{n}匹選び、きぜつさせる。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let least = PokemonFilter::LeastRemainingHpExceptThis;
+            knock_out_chosen(PokemonGroup::BothFields, least, 1, v)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "残りHPが「{n}」以下の相手のポケモン全員を、それぞれきぜつさせる。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            effect(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(OPPONENT),
+                    filter: PokemonFilter::RemainingHpAtMost(Hp(p.n(0)?)),
+                    store,
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(store),
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    // 受けた効果なので、ベンチにもどるか進化すれば消える（公式 Q&A のオトスパス「じわじわおとす」）。
+    Phrase {
+        key: "次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。",
+        build: |_, _| {
+            effect(Effect::Listen {
+                target: Target::Active(OPPONENT),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::KnockOut {
+                        target: Target::This,
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    // プレイヤーが受けるので、きぜつしたポケモンが効果を受けなくても多くとる。
+    Phrase {
+        key: MORE_PRIZES,
+        build: |p, _| {
+            let opponents = FieldFilter::new(Whose::Opponent, Position::Any);
+            let when = KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon);
+            effect(Effect::ApplyContinuousToPlayer {
+                player: YOU,
+                recipients: Recipients::Field(opponents),
+                effect: ContinuousEffect::PrizesTaken {
+                    amount: more_prizes(p)?,
+                    when,
+                },
+                duration: Duration::ThisTurn,
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の自分の番、このワザを受けたポケモンがきぜつしたとき、サイドを{n}枚多くとる。",
+        build: |p, _| {
+            let more = ContinuousEffect::PrizesTaken {
+                amount: more_prizes(p)?,
+                when: KnockOutCondition::Any,
+            };
+            lasting(Target::Active(OPPONENT), more, Duration::OwnNextTurn)
+        },
+        follow: Follow::Nothing,
+    },
+    // --- 山札から進化。時期の制限は書かれていないので、最初の番や出したばかりのポケモンでもよい
+    // （公式 Q&A のワザマシン エヴォリューション） ---
+    Phrase {
+        key: "このポケモンから進化するカードを、自分の山札から{n}枚選び、このポケモンにのせて進化させる。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            effect(shuffled(evolve_this(CardZone::Deck, v)?))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の場のポケモン{n}匹から進化するカードを、自分の山札から{n}枚選び、そのポケモンにのせて進化させる。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            only_one(p.n(1)?)?;
+            effect(shuffled(evolve_own_field(|filter| filter, v)?))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分のベンチポケモン全員からそれぞれ進化するカードを、自分の山札から{n}枚ずつ選び、それぞれにのせて進化させる。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let bench = v.fresh()?;
+            effect(shuffled(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::Bench(YOU),
+                    store: bench,
+                },
+                evolve_each(bench, v)?,
+            ])))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の{kind}を{n}匹まで選び、そのポケモンから進化するカードを、自分の山札から{n}枚ずつ選び、それぞれにのせて進化させる。",
+        build: |p, v| {
+            only_one(p.n(1)?)?;
+            let [filter] = *p.kind(0)? else {
+                return Err(BuildError::Unsupported("1 つの条件で表せる種類だけ"));
+            };
+            let chosen = v.fresh()?;
+            effect(shuffled(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: YOU,
+                    from: PokemonGroup::Field(YOU),
+                    filter,
+                    selection: up_to(p.n(0)?),
+                    store: chosen,
+                },
+                evolve_each(chosen, v)?,
+            ])))
+        },
+        follow: Follow::Shuffle,
     },
     // --- 特殊状態、回復、ダメカン ---
     // ベンチのポケモンは特殊状態にならない（あそびかた「特殊状態」）ので、バトル場のポケモンだけ。
@@ -1733,6 +2200,18 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    Phrase {
+        key: "次の相手の番、相手は手札からサポートを出して使えない。",
+        build: |_, _| {
+            effect(Effect::ApplyContinuousToPlayer {
+                player: OPPONENT,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::CannotPlay(TrainerKind::Supporter),
+                duration: Duration::OpponentsNextTurn,
+            })
+        },
+        follow: Follow::Nothing,
+    },
     // --- 山札、手札、トラッシュ ---
     Phrase {
         key: "自分の山札を{n}枚引く。",
@@ -1781,9 +2260,53 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    // 選んで動かすので、受けないポケモンは選べて、何も起きない（上級ガイド p.22、28）。
+    Phrase {
+        key: "相手のベンチポケモンを{n}匹選び、そのポケモンと、ついているすべてのカードを、相手の山札にもどして切る。",
+        build: |p, v| return_bench_to_deck(p.n(0)?, v),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のベンチポケモンを{n}匹選び、そのポケモンと、ついているすべてのカードを、山札にもどして切る。",
+        build: |p, v| return_bench_to_deck(p.n(0)?, v),
+        follow: Follow::Nothing,
+    },
+    // きぜつではないので、サイドはとられない。
+    Phrase {
+        key: "相手のバトルポケモンと、ついているすべてのカードを、トラッシュする。",
+        build: |_, v| {
+            let store = v.fresh()?;
+            effect(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::Active(OPPONENT),
+                    store,
+                },
+                Effect::MoveCards {
+                    cards: store,
+                    to: Destination::Discard,
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "さらに{n}枚トラッシュする。",
+        build: |p, v| {
+            let n = p.n(0)?;
+            match v.discarded_from {
+                Some(CardZone::Deck) => effect(mill_opponent(Expr::Const(n), v)?),
+                Some(CardZone::Hand) => effect(opponent_discards(n, v)?),
+                Some(CardZone::Discard) | None => {
+                    Err(BuildError::Unsupported("前の文でトラッシュしていない"))
+                }
+            }
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "相手の山札を上から{n}枚トラッシュする。",
         build: |p, v| {
+            v.discarded_from = Some(CardZone::Deck);
             effect(Effect::DiscardDeckTop {
                 player: OPPONENT,
                 count: Expr::Const(p.n(0)?),
@@ -1996,23 +2519,8 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "相手は相手自身の手札を{n}枚選び、トラッシュする。",
         build: |p, v| {
-            let store = v.fresh()?;
-            effect(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: OPPONENT,
-                    from: CardSource::Zone {
-                        player: OPPONENT,
-                        zone: CardZone::Hand,
-                    },
-                    filter: CardFilter::Any,
-                    selection: exactly(p.n(0)?),
-                    store,
-                },
-                Effect::MoveCards {
-                    cards: store,
-                    to: Destination::Discard,
-                },
-            ]))
+            v.discarded_from = Some(CardZone::Hand);
+            effect(opponent_discards(p.n(0)?, v)?)
         },
         follow: Follow::Nothing,
     },
@@ -2350,6 +2858,108 @@ pub(crate) const PHRASES: &[Phrase] = &[
 
 /// 条件の句の型（「〜なら、」）。
 pub(crate) const CONDITIONS: &[Condition] = &[
+    Condition {
+        key: "前の相手の番に、ワザのダメージで、自分のポケモンがきぜつしていた",
+        build: |_| Ok(knocked_out_by_attack(PokemonFilter::Any)),
+    },
+    Condition {
+        key: "前の相手の番に、ワザのダメージで、自分の{kind}がきぜつしていた",
+        build: |p| Ok(any_kind(p.kind(0)?, knocked_out_by_attack)),
+    },
+    Condition {
+        key: "このワザのダメージで、相手のポケモンがきぜつした",
+        build: |_| Ok(Cond::KnockedOutByThisAttack(OPPONENT)),
+    },
+    Condition {
+        key: "後攻プレイヤーの最初の番",
+        build: |_| Ok(Cond::SecondPlayersFirstTurn),
+    },
+    Condition {
+        key: "この番、手札から{cards}を出して使っていた",
+        build: played,
+    },
+    Condition {
+        key: "この番に、手札から{cards}を出して使っていた",
+        build: played,
+    },
+    Condition {
+        key: "この番、手札から「{card_name}」を出して使っていた",
+        build: played_named,
+    },
+    Condition {
+        key: "この番に、手札から「{card_name}」を出して使っていた",
+        build: played_named,
+    },
+    Condition {
+        key: "この番、手札から「{card_name}」を出して使っていない",
+        build: |p| Ok(not(played_named(p)?)),
+    },
+    Condition {
+        key: "この番、このポケモンが「{card_name}」から進化していた",
+        build: evolved_from,
+    },
+    Condition {
+        key: "この番に、このポケモンが「{card_name}」から進化していた",
+        build: evolved_from,
+    },
+    Condition {
+        key: "この番、このポケモンが「{card_name}」から進化していない",
+        build: |p| Ok(not(evolved_from(p)?)),
+    },
+    Condition {
+        key: "この番、このポケモンに進化していた",
+        build: |_| Ok(Cond::Evolved(Target::This)),
+    },
+    Condition {
+        key: "この番、手札からこのポケモンに「ポケモンのどうぐ」をつけていた",
+        build: |_| Ok(Cond::ToolAttachedFromHand(Target::This)),
+    },
+    Condition {
+        key: "この番、このポケモンのHPを回復していた",
+        build: |_| Ok(Cond::Healed(Target::This)),
+    },
+    Condition {
+        key: "前の自分の番に、このポケモンが「{card_name}」を使っていた",
+        build: |p| used_last_turn(p, LastAttacker::This),
+    },
+    Condition {
+        key: "前の自分の番、このポケモンが「{card_name}」を使っていた",
+        build: |p| used_last_turn(p, LastAttacker::This),
+    },
+    Condition {
+        key: "前の自分の番に、自分のポケモンが「{card_name}」を使っていた",
+        build: |p| used_last_turn(p, LastAttacker::Any),
+    },
+    Condition {
+        key: "前の自分の番、このポケモン以外の{kind}がワザを使っていた",
+        build: |p| {
+            Ok(Cond::AttackedLastTurn {
+                player: YOU,
+                user: LastAttacker::OtherWithTag(p.tag(0)?),
+                attack: None,
+            })
+        },
+    },
+    // 数がちょうど同じときだけ（公式 Q&A のメガアブソルex「デスピリオド」）。
+    Condition {
+        key: "相手のバトルポケモンにのっているダメカンが{n}個",
+        build: |p| {
+            Ok(Cond::Compare(
+                Expr::DamageCounters(Target::Active(OPPONENT)),
+                Cmp::Eq,
+                Expr::Const(p.n(0)?),
+            ))
+        },
+    },
+    Condition {
+        key: "相手のバトルポケモンに特殊エネルギーがついている",
+        build: |_| {
+            Ok(at_least_one(Expr::CardsMatching {
+                from: CardSource::Attached(Target::Active(OPPONENT)),
+                filter: special_energy(),
+            }))
+        },
+    },
     Condition {
         key: "{who}にダメカンがのっている",
         build: |p| Ok(at_least_one(Expr::DamageCounters(fixed(p)?))),

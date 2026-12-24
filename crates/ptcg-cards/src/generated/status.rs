@@ -4,14 +4,33 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
-    EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTag,
-    Recipients, Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
+    EnergyType, Expr, Flips, Hp, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    PokemonTag, Recipients, Selection, SpecialCondition, Target, TrainerKind, Var, Whose,
 };
 
 use super::{continuous, n, optional, owned_by, sub};
 use crate::registry::{AttackText, Entry, effects};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 句 おたがいの場のポケモン（このポケモンをのぞく）の中から、残りHPが一番少ないポケモンを{n}匹選び、きぜつさせる。（値 1）
+    Entry {
+        key: "おたがいの場のポケモン（このポケモンをのぞく）の中から、\
+              残りHPが一番少ないポケモンを1匹選び、きぜつさせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::BothFields,
+                    filter: PokemonFilter::LeastRemainingHpExceptThis,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "このポケモンについているエネルギーを2個トラッシュし、\
@@ -535,6 +554,53 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 n(8),
                 Var(0),
             )))
+        },
+    },
+    // 句 ダメカンが{n}個のっている相手のポケモンを{n}匹選び、きぜつさせる。（値 6、1）
+    Entry {
+        key: "ダメカンが6個のっている相手のポケモンを1匹選び、きぜつさせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::WithDamageCounters(6),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
+    // 規則 〜なら、：後攻プレイヤーの最初の番 ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "後攻プレイヤーの最初の番なら、相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::SecondPlayersFirstTurn,
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            )))
+        },
+    },
+    // 句 残りHPが「{n}」以下の相手のポケモン全員を、それぞれきぜつさせる。（値 50）
+    Entry {
+        key: "残りHPが「50」以下の相手のポケモン全員を、それぞれきぜつさせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::RemainingHpAtMost(Hp(50)),
+                    store: Var(0),
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(Var(0)),
+                },
+            ])))
         },
     },
     // 規則 〜なら、：{who}が特殊状態（値 相手のバトルポケモン） ＋ 句 {who}に、ダメカンを{n}個のせる。（値 6、相手のベンチポケモン1匹）

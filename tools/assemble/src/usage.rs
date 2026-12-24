@@ -22,7 +22,8 @@ use crate::phrase::passive::{
     KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, WHILES, While,
 };
 use crate::phrase::{
-    AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, not, usage,
+    AFTER, AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, any_kind,
+    not, usage,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -143,6 +144,10 @@ const YOU: PlayerSpec = PlayerSpec::You;
 /// 特性の終わりの文。
 pub(crate) const ENDINGS: &[Frame] = &[
     Frame {
+        key: "（最初の自分の番には使えない。）",
+        build: |_| Ok(vec![Part::When(not(Cond::FirstTurnOf(YOU)))]),
+    },
+    Frame {
         key: "この番、すでに別の「{card_name}」を使っていたなら、この特性は使えない。",
         build: |p| {
             Ok(vec![Part::OncePerTurnByName(
@@ -182,6 +187,15 @@ fn discard(p: &Bound, any: bool) -> Result<Part, BuildError> {
 
 /// 特性の始めの文。
 pub(crate) const ABILITY_FRAMES: &[Frame] = &[
+    Frame {
+        key: "自分の番に1回使えて、使ったなら、このポケモンをきぜつさせる。",
+        build: |_| {
+            Ok(vec![
+                Part::Limit(AbilityLimit::OncePerTurn),
+                Part::Cost(UseCost::KnockOutThis),
+            ])
+        },
+    },
     Frame {
         key: "自分の番に1回使える。",
         build: |_| Ok(vec![Part::Limit(AbilityLimit::OncePerTurn)]),
@@ -271,6 +285,29 @@ pub(crate) const TRAINER_FRAMES: &[Frame] = &[
         key: "このカードは、前の相手の番に、自分のポケモンがきぜつしていなければ使えない。",
         build: |_| Ok(vec![Part::When(Cond::KnockedOutLastTurn(YOU))]),
     },
+    Frame {
+        key: "このカードは、前の相手の番に、自分の{kind}がきぜつしていなければ使えない。",
+        build: |p| {
+            let cond = any_kind(p.kind(0)?, |pokemon| Cond::KnockedOutLastTurnWhere {
+                player: YOU,
+                pokemon,
+                when: KnockOutCondition::Any,
+            });
+            Ok(vec![Part::When(cond)])
+        },
+    },
+    Frame {
+        key: "このカードは、後攻プレイヤーの最初の番しか使えない。",
+        build: |_| Ok(vec![Part::When(Cond::SecondPlayersFirstTurn)]),
+    },
+    // すべていなければ使えない（公式 Q&A のバーベナとヘレナ）。
+    Frame {
+        key: "このカードは、自分の場に「{card_name}」「{card_name}」「{card_name}」「{card_name}」「{card_name}」「{card_name}」がいなければ使えない。",
+        build: |p| {
+            let all = (0..6).map(|index| usage::in_play(p, index));
+            Ok(vec![Part::When(Cond::And(all.collect::<Result<_, _>>()?))])
+        },
+    },
     // 使えるかは手札にあるうちに判定するので、このカードを数えて 1 枚。
     Frame {
         key: "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。",
@@ -312,6 +349,8 @@ pub(crate) const STADIUM_COSTS: &[Frame] = &[
 ];
 
 const STADIUM_USE: &str = "おたがいのプレイヤーは、自分の番ごとに1回、";
+/// 条件を満たすプレイヤーだけが使えるスタジアム。前に条件の句の型が付く。
+const STADIUM_USE_WHEN: &str = "プレイヤーは、自分の番ごとに1回、";
 
 /// 「〜してよい。」と、言い切りの形。使うことを選んだら行う。
 const MAY_DO: [(&str, &str); 7] = [
@@ -338,7 +377,18 @@ const KNOCKED_OUT: TriggerWhen = TriggerWhen::KnockedOut {
     when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
 };
 
-const ABILITY_OCCASIONS: [Occasion; 4] = [
+/// [`KNOCKED_OUT`] のうち、バトル場でダメージを受けたとき。
+const KNOCKED_OUT_IN_ACTIVE: TriggerWhen = TriggerWhen::KnockedOut {
+    pokemon: TriggerPokemon::This,
+    when: KnockOutCondition::AttackDamageInActive(DamageCondition::OpponentsPokemon),
+};
+
+const ABILITY_OCCASIONS: [Occasion; 5] = [
+    Occasion {
+        text: "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、",
+        when: KNOCKED_OUT_IN_ACTIVE,
+        in_active: false,
+    },
     Occasion {
         text: "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、",
         when: TriggerWhen::DamagedInActiveByOpponent,
@@ -607,7 +657,18 @@ impl Assembler {
             }
             TrainerKind::Stadium => {
                 if let Some(tail) = first.strip_prefix(STADIUM_USE) {
-                    readings.extend(self.used_stadium(tail, rest, card));
+                    let usage = Usage::default();
+                    let start = framed(STADIUM_USE, vec![fixed(STADIUM_USE)]);
+                    readings.extend(self.used_stadium(&usage, &start, tail, rest, card));
+                } else if let Some((head, tail)) = first.split_once(STADIUM_USE_WHEN)
+                    && let Some((cond, used)) =
+                        self.usage_words(&[]).condition(first, head, card)?
+                {
+                    let mut usage = Usage::default();
+                    usage.conditions.push(cond);
+                    let rules = vec![Rule::If(used), fixed(STADIUM_USE_WHEN)];
+                    let start = framed(&format!("{head}{STADIUM_USE_WHEN}"), rules);
+                    readings.extend(self.used_stadium(&usage, &start, tail, rest, card));
                 }
                 for read in self.passives(&self.usage.passives, first, rest, card) {
                     readings.push(read.and_then(|(steps, list)| {
@@ -852,9 +913,11 @@ impl Assembler {
     }
 
     /// スタジアムの「おたがいのプレイヤーは、自分の番ごとに1回、〜してよい」。`tail` は「1回、」の
-    /// あと。始めをコストとして読む読み方と、読まない読み方を返す。
+    /// あと、`start` はそこまでの読み方。始めをコストとして読む読み方と、読まない読み方を返す。
     fn used_stadium(
         &self,
+        usage: &Usage,
+        start: &Step,
         tail: &str,
         rest: &[Unit<'_>],
         card: CardContext<'_>,
@@ -866,22 +929,24 @@ impl Assembler {
                 let matched = matched.ok_or_else(|| Rejection::NoPhrase(cost.to_owned()))?;
                 let parts = (matched.phrase.build)(&matched.bound)
                     .map_err(|error| unsupported(tail, &error))?;
-                let mut usage = Usage::default();
+                let mut usage = usage.clone();
                 usage.add(tail, parts)?;
                 let used = Rule::Frame(use_of(matched.phrase.key, &matched));
-                self.stadium_effect(usage, Some(framed(cost, vec![used])), clause, rest, card)
+                let start = [start.clone(), framed(cost, vec![used])];
+                self.stadium_effect(usage, &start, clause, rest, card)
             });
             readings.push(read);
         }
-        readings.push(self.stadium_effect(Usage::default(), None, tail, rest, card));
+        let start = [start.clone()];
+        readings.push(self.stadium_effect(usage.clone(), &start, tail, rest, card));
         readings
     }
 
-    /// `usage` で使うスタジアムの効果。`clause` は「〜してよい。」の文。
+    /// `usage` で使うスタジアムの効果。`start` は、使う条件とコストの読み方。`clause` は「〜してよい。」の文。
     fn stadium_effect(
         &self,
         usage: Usage,
-        cost: Option<Step>,
+        start: &[Step],
         clause: &str,
         rest: &[Unit<'_>],
         card: CardContext<'_>,
@@ -898,9 +963,7 @@ impl Assembler {
             clause.clone_into(&mut step.text);
             step.rules.insert(0, Rule::MayDo);
         }
-        let mut steps = vec![framed(STADIUM_USE, vec![fixed(STADIUM_USE)])];
-        steps.extend(cost);
-        steps.extend(read);
+        let steps = start.iter().cloned().chain(read).collect();
         Ok(UsageAssembly {
             steps,
             definition: stadium_use(usage.into_use(effect)),
@@ -1042,7 +1105,7 @@ impl Assembler {
             conditions: &self.usage.conditions,
             leads: self.leads(),
             after_then: &[AFTER_THEN, usage::AFTER_THEN],
-            after: usage::AFTER,
+            after: &[AFTER, usage::AFTER],
         }
     }
 }
