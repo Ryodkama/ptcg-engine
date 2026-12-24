@@ -143,8 +143,10 @@ impl TurnInfo {
         *flag = true;
     }
 
-    /// この番に「自分の番ごとに1回」の効果を使ったスタジアム。
-    pub(crate) fn stadium_effect_used(self) -> Option<CardIdx> {
+    /// この番に「自分の番ごとに1回」の効果を使ったスタジアム。同じ名前のスタジアムの効果は、この番は
+    /// もう使えない。
+    #[must_use]
+    pub fn stadium_effect_used(self) -> Option<CardIdx> {
         self.used.stadium_effect
     }
 
@@ -156,6 +158,12 @@ impl TurnInfo {
             used: UsedThisTurn::default(),
             checkup: false,
         })
+    }
+
+    /// 番の後のポケモンチェックに入ったか。
+    #[must_use]
+    pub fn is_checkup(self) -> bool {
+        self.checkup
     }
 
     /// 番の中か、その番の後のポケモンチェックか。受けている効果のうち働くものを決める。

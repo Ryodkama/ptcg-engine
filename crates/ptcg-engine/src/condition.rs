@@ -99,8 +99,9 @@ impl SpecialConditions {
         }
     }
 
-    /// どく・やけどにした効果が決めた、のせるダメカンの数。
-    pub(crate) fn inflicted_counters(&self, condition: CounterCondition) -> Option<u8> {
+    /// どく・やけどにした効果が決めた、のせるダメカンの数。決めていないか、なっていなければ `None`。
+    #[must_use]
+    pub fn inflicted_counters(&self, condition: CounterCondition) -> Option<u8> {
         let inflicted = match condition {
             CounterCondition::Poisoned => self.poisoned,
             CounterCondition::Burned => self.burned,
@@ -123,7 +124,8 @@ impl SpecialConditions {
     }
 
     /// マヒを受けた番。マヒでなければ `None`。
-    pub(crate) fn paralyzed_since(&self) -> Option<NonZeroU32> {
+    #[must_use]
+    pub fn paralyzed_since(&self) -> Option<NonZeroU32> {
         match self.exclusive {
             Some(Exclusive::Paralyzed { since }) => Some(since),
             Some(Exclusive::Asleep | Exclusive::Confused) | None => None,

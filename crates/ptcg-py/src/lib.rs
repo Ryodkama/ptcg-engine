@@ -4,8 +4,10 @@
 //! 作る。こうすると、`cargo test` に Python が要らない。
 
 mod deck;
+mod encode;
 mod error;
 mod game;
+mod hash;
 mod seed;
 mod vec_env;
 mod view;
@@ -17,8 +19,9 @@ mod python;
 mod testing;
 
 pub use deck::{deck_problems, parse_deck, read_deck};
+pub use encode::{Encoding, SCHEMA_VERSION, Schema, Table, card_features, card_number, schema};
 pub use error::{DeckFileError, GameError};
 pub use game::{Cards, End, Game, GameSettings};
 pub use seed::{Matchup, RandomChooser};
-pub use vec_env::{FinalGames, FinishedGame, Slot, VecEnv, VecEnvSettings};
+pub use vec_env::{Encodings, FinalGames, FinishedGame, Slot, VecEnv, VecEnvSettings};
 pub use view::{ActionField, ActionView, CardRef, DecisionView};

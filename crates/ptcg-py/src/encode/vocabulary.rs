@@ -1,0 +1,480 @@
+//! 種類の名前と番号の対応。番号 0 は、どの語彙でも「無し」。
+//!
+//! 名前は、辞書の観測に出る名前と同じにする。
+
+use ptcg_cards::OWNERS;
+use ptcg_engine::{
+    CardTag, Choice, ContinuousEffect, DamageMark, DecisionKind, EffectPeriod, EffectPrompt,
+    EffectSource, EnergyType, FieldFilter, NewActiveReason, OwnerId, PokemonAction, Recipients,
+    SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
+};
+
+use super::number;
+
+/// 名前の一覧。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Vocabulary {
+    pub(super) name: &'static str,
+    /// 1 から番号を振る名前。いくつかの一覧をつなげたものは、一覧ごとの接頭辞を付ける。
+    parts: &'static [(&'static str, &'static [&'static str])],
+}
+
+impl Vocabulary {
+    /// 番号の順の名前。0 番は「無し」。
+    pub(super) fn entries(self) -> Vec<String> {
+        let names = self
+            .parts
+            .iter()
+            .flat_map(|(prefix, names)| names.iter().map(move |name| format!("{prefix}{name}")));
+        [String::from("none")].into_iter().chain(names).collect()
+    }
+}
+
+/// すべての語彙。
+pub(super) const ALL: [Vocabulary; 20] = [
+    SIDE,
+    ZONE,
+    ANSWER,
+    DECISION,
+    PROMPT,
+    NEW_ACTIVE,
+    TIMING,
+    ACTION,
+    EFFECT,
+    ARGUMENT,
+    RECIPIENTS,
+    WHEN,
+    PERIOD,
+    SOURCE,
+    CARD_KIND,
+    TRAINER,
+    STAGE,
+    ENERGY_TYPE,
+    DAMAGE_MARK,
+    OWNER,
+];
+
+/// 名前の一覧と、値を 1 からの番号にする関数。場合を足すと、書き足すまでコンパイルが通らない。
+macro_rules! names {
+    ($(#[$doc:meta])* $names:ident, $code:ident($value:ty) {
+        $($variant:ident $name:literal = $pattern:pat),+ $(,)?
+    }) => {
+        $(#[$doc])*
+        pub(super) const $names: &[&str] = &[$($name),+];
+
+        pub(super) fn $code(value: $value) -> i32 {
+            enum Code { $($variant),+ }
+            match value { $($pattern => Code::$variant as i32 + 1),+ }
+        }
+    };
+}
+
+/// 1 つの一覧だけの語彙。
+macro_rules! vocabularies {
+    ($($vocabulary:ident $name:literal = $names:expr;)+) => {
+        $(pub(super) const $vocabulary: Vocabulary = Vocabulary {
+            name: $name,
+            parts: &[("", $names)],
+        };)+
+    };
+}
+
+vocabularies! {
+    SIDE "side" = &["own", "opponent"];
+    ZONE "zone" = ZONES;
+    ANSWER "answer" = &["no", "yes"];
+    DECISION "decision" = DECISIONS;
+    PROMPT "prompt" = PROMPTS;
+    NEW_ACTIVE "new_active_reason" = NEW_ACTIVE_REASONS;
+    TIMING "trigger_timing" = TIMINGS;
+    ACTION "action" = ACTIONS;
+    RECIPIENTS "recipients" = RECIPIENT_NAMES;
+    WHEN "when" = &["opponents_pokemon", "attack_damage", "opponents_attack_damage"];
+    PERIOD "period" = PERIODS;
+    SOURCE "source" = SOURCES;
+    CARD_KIND "card_kind" = &["pokemon", "basic_energy", "trainer"];
+    TRAINER "trainer" = TRAINERS;
+    STAGE "stage" = STAGES;
+    ENERGY_TYPE "energy_type" = ENERGY_TYPES;
+    DAMAGE_MARK "damage_mark" = DAMAGE_MARKS;
+    OWNER "owner" = &OWNERS;
+}
+
+/// 受けている効果の種類。継続効果のあとに、出来事に合わせて働く効果を並べる。
+pub(super) const EFFECT: Vocabulary = Vocabulary {
+    name: "effect",
+    parts: &[("", CONTINUOUS), ("on:", TRIGGERS)],
+};
+
+/// 継続効果の番号。
+pub(super) fn continuous(effect: ContinuousEffect) -> i32 {
+    continuous_code(effect)
+}
+
+/// 出来事に合わせて働く効果の番号。
+pub(super) fn trigger(when: TriggerWhen) -> i32 {
+    number(CONTINUOUS.len()) + trigger_code(when)
+}
+
+/// 効果の種類ごとに意味の違う引数。タイプ、タグなどの一覧をつなげて、1 つの語彙にする。
+pub(super) const ARGUMENT: Vocabulary = Vocabulary {
+    name: "effect_argument",
+    parts: &[
+        ("", OTHER_ARGUMENTS),
+        ("type:", ENERGY_TYPES),
+        ("condition:", CONDITIONS),
+        ("trainer:", TRAINERS),
+        ("pokemon_of:", WHOSE),
+        ("tag:", TAGS),
+        ("owner:", &OWNERS),
+    ],
+};
+
+const OTHER_ARGUMENTS: &[&str] = &[
+    "attack",
+    "retreat",
+    "this_pokemon",
+    "full_hp",
+    "basic",
+    "basic_except_colorless",
+    "evolved",
+    "with_ability",
+];
+
+/// [`ARGUMENT`] の値。
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Argument {
+    None,
+    Action(PokemonAction),
+    ThisPokemon,
+    FullHp,
+    Basic,
+    BasicExceptColorless,
+    Evolved,
+    WithAbility,
+    Type(EnergyType),
+    Condition(SpecialCondition),
+    Trainer(TrainerKind),
+    PokemonOf(Whose),
+    Tag(CardTag),
+}
+
+impl Argument {
+    pub(super) fn code(self) -> i32 {
+        let types = number(OTHER_ARGUMENTS.len());
+        let conditions = types + number(ENERGY_TYPES.len());
+        let trainers = conditions + number(CONDITIONS.len());
+        let whose = trainers + number(TRAINERS.len());
+        let tags = whose + number(WHOSE.len());
+        let owners = tags + number(TAGS.len());
+        match self {
+            Argument::None => 0,
+            Argument::Action(PokemonAction::Attack) => 1,
+            Argument::Action(PokemonAction::Retreat) => 2,
+            Argument::ThisPokemon => 3,
+            Argument::FullHp => 4,
+            Argument::Basic => 5,
+            Argument::BasicExceptColorless => 6,
+            Argument::Evolved => 7,
+            Argument::WithAbility => 8,
+            Argument::Type(energy_type) => types + energy_type_code(energy_type),
+            Argument::Condition(condition) => conditions + condition_code(condition),
+            Argument::Trainer(kind) => trainers + trainer_code(kind),
+            Argument::PokemonOf(who) => whose + whose_code(who),
+            Argument::Tag(CardTag::OwnedBy(owner)) => owners + owner_code(owner),
+            Argument::Tag(tag) => tags + tag_code(tag),
+        }
+    }
+}
+
+pub(super) fn owner_code(OwnerId(owner): OwnerId) -> i32 {
+    i32::from(owner) + 1
+}
+
+names! {
+    /// 領域と、場のポケモンに重なるカードの役割。
+    ZONES, zone_code(Zone) {
+        Active "active" = Zone::Active,
+        Bench "bench" = Zone::Bench,
+        EvolvedFrom "evolved_from" = Zone::EvolvedFrom,
+        Energy "energy" = Zone::Energy,
+        Tool "tool" = Zone::Tool,
+        Hand "hand" = Zone::Hand,
+        Stadium "stadium" = Zone::Stadium,
+        Playing "playing" = Zone::Playing,
+        Discard "discard" = Zone::Discard,
+        Deck "deck" = Zone::Deck,
+        Prizes "prizes" = Zone::Prizes,
+    }
+}
+
+/// カードがどこにあるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Zone {
+    Active,
+    Bench,
+    EvolvedFrom,
+    Energy,
+    Tool,
+    Hand,
+    Stadium,
+    Playing,
+    Discard,
+    Deck,
+    Prizes,
+}
+
+names! {
+    DECISIONS, decision_code(DecisionKind) {
+        ChooseTurnOrder "ChooseTurnOrder" = DecisionKind::ChooseTurnOrder,
+        MulliganExtraDraw "MulliganExtraDraw" = DecisionKind::MulliganExtraDraw { .. },
+        SetupActive "SetupActive" = DecisionKind::SetupActive,
+        SetupBench "SetupBench" = DecisionKind::SetupBench,
+        MainAction "MainAction" = DecisionKind::MainAction,
+        RetreatEnergy "RetreatEnergy" = DecisionKind::RetreatEnergy { .. },
+        NewActive "NewActive" = DecisionKind::NewActive { .. },
+        TakePrize "TakePrize" = DecisionKind::TakePrize { .. },
+        UseCost "UseCost" = DecisionKind::UseCost { .. },
+        TriggerOrder "TriggerOrder" = DecisionKind::TriggerOrder { .. },
+        CheckupBefore "CheckupBefore" = DecisionKind::CheckupBefore,
+        EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
+    }
+}
+
+names! {
+    PROMPTS, prompt_code(EffectPrompt) {
+        Cards "Cards" = EffectPrompt::Cards,
+        Pokemon "Pokemon" = EffectPrompt::Pokemon,
+        Order "Order" = EffectPrompt::Order,
+        YesNo "YesNo" = EffectPrompt::YesNo,
+        Option "Option" = EffectPrompt::Option { .. },
+    }
+}
+
+names! {
+    NEW_ACTIVE_REASONS, new_active_code(NewActiveReason) {
+        Retreat "Retreat" = NewActiveReason::Retreat,
+        KnockedOut "KnockedOut" = NewActiveReason::KnockedOut,
+    }
+}
+
+names! {
+    TIMINGS, timing_code(TriggerTiming) {
+        OnDamaged "OnDamaged" = TriggerTiming::OnDamaged,
+        OnKnockOut "OnKnockOut" = TriggerTiming::OnKnockOut,
+        OnAttachEnergy "OnAttachEnergy" = TriggerTiming::OnAttachEnergy,
+        EndOfTurn "EndOfTurn" = TriggerTiming::EndOfTurn,
+        Checkup "Checkup" = TriggerTiming::Checkup,
+    }
+}
+
+names! {
+    ACTIONS, action_code(Choice) {
+        GoFirst "GoFirst" = Choice::GoFirst,
+        GoSecond "GoSecond" = Choice::GoSecond,
+        Count "Count" = Choice::Count(_),
+        Card "Card" = Choice::Card(_),
+        PrizeSlot "PrizeSlot" = Choice::PrizeSlot(_),
+        PlayBasic "PlayBasic" = Choice::PlayBasic { .. },
+        Evolve "Evolve" = Choice::Evolve { .. },
+        Attach "Attach" = Choice::Attach { .. },
+        Play "Play" = Choice::Play { .. },
+        AttachTool "AttachTool" = Choice::AttachTool { .. },
+        Retreat "Retreat" = Choice::Retreat,
+        Attack "Attack" = Choice::Attack { .. },
+        UseAbility "UseAbility" = Choice::UseAbility { .. },
+        UseStadium "UseStadium" = Choice::UseStadium,
+        EndTurn "EndTurn" = Choice::EndTurn,
+        Done "Done" = Choice::Done,
+        Yes "Yes" = Choice::Yes,
+        No "No" = Choice::No,
+        Option "Option" = Choice::Option(_),
+    }
+}
+
+names! {
+    CONTINUOUS, continuous_code(ContinuousEffect) {
+        NegateAbilities "NegateAbilities" = ContinuousEffect::NegateAbilities,
+        NegateTools "NegateTools" = ContinuousEffect::NegateTools,
+        AddType "AddType" = ContinuousEffect::AddType(_),
+        MaxHp "MaxHp" = ContinuousEffect::MaxHp(_),
+        NoWeakness "NoWeakness" = ContinuousEffect::NoWeakness,
+        NoResistance "NoResistance" = ContinuousEffect::NoResistance,
+        AttackCost "AttackCost" = ContinuousEffect::AttackCost(_),
+        NoAttackCost "NoAttackCost" = ContinuousEffect::NoAttackCost,
+        RetreatCost "RetreatCost" = ContinuousEffect::RetreatCost(_),
+        NoRetreatCost "NoRetreatCost" = ContinuousEffect::NoRetreatCost,
+        Cannot "Cannot" = ContinuousEffect::Cannot(_),
+        Can "Can" = ContinuousEffect::Can(_),
+        EvolveOnEnteredTurn "EvolveOnEnteredTurn" = ContinuousEffect::EvolveOnEnteredTurn(_),
+        CannotUseAttack "CannotUseAttack" = ContinuousEffect::CannotUseAttack(_),
+        AttackNeedsHeads "AttackNeedsHeads" = ContinuousEffect::AttackNeedsHeads,
+        NoAttackDamage "NoAttackDamage" = ContinuousEffect::NoAttackDamage(_),
+        NoAttackDamageFrom "NoAttackDamageFrom" = ContinuousEffect::NoAttackDamageFrom(_),
+        NoAttackDamageFromOpponents "NoAttackDamageFromOpponents" =
+            ContinuousEffect::NoAttackDamageFromOpponents(_),
+        NoAttackEffects "NoAttackEffects" = ContinuousEffect::NoAttackEffects(_),
+        NoTrainerEffects "NoTrainerEffects" = ContinuousEffect::NoTrainerEffects(_),
+        NoCondition "NoCondition" = ContinuousEffect::NoCondition(_),
+        DamageDealt "DamageDealt" = ContinuousEffect::DamageDealt { .. },
+        DamageToOpponentsActive "DamageToOpponentsActive" =
+            ContinuousEffect::DamageToOpponentsActive(_),
+        DamageToOpponentsActiveWithTag "DamageToOpponentsActiveWithTag" =
+            ContinuousEffect::DamageToOpponentsActiveWithTag { .. },
+        IgnoresOpponentsActiveEffects "IgnoresOpponentsActiveEffects" =
+            ContinuousEffect::IgnoresOpponentsActiveEffects,
+        DamageTaken "DamageTaken" = ContinuousEffect::DamageTaken { .. },
+        CannotPlay "CannotPlay" = ContinuousEffect::CannotPlay(_),
+        CannotPlayWithTag "CannotPlayWithTag" = ContinuousEffect::CannotPlayWithTag(_),
+        ConditionCounters "ConditionCounters" = ContinuousEffect::ConditionCounters { .. },
+        SurviveAttack "SurviveAttack" = ContinuousEffect::SurviveAttack { .. },
+        KnockedOutToHand "KnockedOutToHand" = ContinuousEffect::KnockedOutToHand(_),
+        PrizesTaken "PrizesTaken" = ContinuousEffect::PrizesTaken { .. },
+        NoPrizesTaken "NoPrizesTaken" = ContinuousEffect::NoPrizesTaken(_),
+        RetreatEnergyToHand "RetreatEnergyToHand" = ContinuousEffect::RetreatEnergyToHand,
+    }
+}
+
+names! {
+    TRIGGERS, trigger_code(TriggerWhen) {
+        Damaged "Damaged" = TriggerWhen::Damaged,
+        DamagedInActiveByOpponent "DamagedInActiveByOpponent" =
+            TriggerWhen::DamagedInActiveByOpponent,
+        EnergyAttached "EnergyAttached" = TriggerWhen::EnergyAttached(_),
+        EndOfTurn "EndOfTurn" = TriggerWhen::EndOfTurn(_),
+        Checkup "Checkup" = TriggerWhen::Checkup,
+        KnockedOut "KnockedOut" = TriggerWhen::KnockedOut { .. },
+    }
+}
+
+names! {
+    /// 効果を受けるもの。プレイヤーの `own` は、効果を受けているプレイヤー。
+    RECIPIENT_NAMES, recipients_code(Recipients) {
+        This "this_pokemon" = Recipients::This,
+        OwnPokemon "own_pokemon" = Recipients::Field(FieldFilter { whose: Whose::Own, .. }),
+        OpponentsPokemon "opponents_pokemon" =
+            Recipients::Field(FieldFilter { whose: Whose::Opponent, .. }),
+        BothPokemon "both_pokemon" = Recipients::Field(FieldFilter { whose: Whose::Both, .. }),
+        OwnPlayer "own_player" = Recipients::Players(Whose::Own),
+        OpponentPlayer "opponent_player" = Recipients::Players(Whose::Opponent),
+        BothPlayers "both_players" = Recipients::Players(Whose::Both),
+    }
+}
+
+names! {
+    PERIODS, period_code(EffectPeriod) {
+        DuringTurn "DuringTurn" = EffectPeriod::DuringTurn(_),
+        ThroughTurn "ThroughTurn" = EffectPeriod::ThroughTurn(_),
+        WhileInPlay "WhileInPlay" = EffectPeriod::WhileInPlay,
+    }
+}
+
+names! {
+    SOURCES, source_code(EffectSource) {
+        Attack "Attack" = EffectSource::Attack(_),
+        Ability "Ability" = EffectSource::Ability(_),
+        Trainer "Trainer" = EffectSource::Trainer(_),
+        Tool "Tool" = EffectSource::Tool(_),
+    }
+}
+
+names! {
+    TRAINERS, trainer_code(TrainerKind) {
+        Item "item" = TrainerKind::Item,
+        Supporter "supporter" = TrainerKind::Supporter,
+        Stadium "stadium" = TrainerKind::Stadium,
+        Tool "tool" = TrainerKind::Tool,
+    }
+}
+
+names! {
+    STAGES, stage_code(Stage) {
+        Basic "basic" = Stage::Basic,
+        Stage1 "stage1" = Stage::Stage1,
+        Stage2 "stage2" = Stage::Stage2,
+    }
+}
+
+names! {
+    ENERGY_TYPES, energy_type_code(EnergyType) {
+        Grass "grass" = EnergyType::Grass,
+        Fire "fire" = EnergyType::Fire,
+        Water "water" = EnergyType::Water,
+        Lightning "lightning" = EnergyType::Lightning,
+        Psychic "psychic" = EnergyType::Psychic,
+        Fighting "fighting" = EnergyType::Fighting,
+        Darkness "darkness" = EnergyType::Darkness,
+        Metal "metal" = EnergyType::Metal,
+        Dragon "dragon" = EnergyType::Dragon,
+        Fairy "fairy" = EnergyType::Fairy,
+        Colorless "colorless" = EnergyType::Colorless,
+    }
+}
+
+names! {
+    DAMAGE_MARKS, damage_mark_code(DamageMark) {
+        Plus "plus" = DamageMark::Plus,
+        Times "times" = DamageMark::Times,
+        Minus "minus" = DamageMark::Minus,
+    }
+}
+
+names! {
+    CONDITIONS, condition_code(SpecialCondition) {
+        Poisoned "Poisoned" = SpecialCondition::Poisoned,
+        Burned "Burned" = SpecialCondition::Burned,
+        Asleep "Asleep" = SpecialCondition::Asleep,
+        Paralyzed "Paralyzed" = SpecialCondition::Paralyzed,
+        Confused "Confused" = SpecialCondition::Confused,
+    }
+}
+
+names! {
+    WHOSE, whose_code(Whose) {
+        Own "Own" = Whose::Own,
+        Opponent "Opponent" = Whose::Opponent,
+        Both "Both" = Whose::Both,
+    }
+}
+
+names! {
+    /// カードのタグ。印刷された区分のあとに、効果文だけが使うまとまりを並べる。
+    TAGS, tag_code(CardTag) {
+        Ex "ex" = CardTag::Ex,
+        MegaEx "mega_ex" = CardTag::MegaEx,
+        Terastal "terastal" = CardTag::Terastal,
+        RuleBox "rule_box" = CardTag::RuleBox,
+        V "v" = CardTag::V,
+        Ancient "ancient" = CardTag::Ancient,
+        Future "future" = CardTag::Future,
+        VMax "v_max" = CardTag::VMax,
+        VStar "v_star" = CardTag::VStar,
+        VUnion "v_union" = CardTag::VUnion,
+        SingleStrike "single_strike" = CardTag::SingleStrike,
+        RapidStrike "rapid_strike" = CardTag::RapidStrike,
+        FusionStrike "fusion_strike" = CardTag::FusionStrike,
+        Radiant "radiant" = CardTag::Radiant,
+        Gx "gx" = CardTag::Gx,
+        TagTeam "tag_team" = CardTag::TagTeam,
+        PrismStar "prism_star" = CardTag::PrismStar,
+        UltraBeast "ultra_beast" = CardTag::UltraBeast,
+        Alolan "alolan" = CardTag::Alolan,
+        OldEx "old_ex" = CardTag::OldEx,
+        MegaEvolution "mega_evolution" = CardTag::MegaEvolution,
+        Primal "primal" = CardTag::Primal,
+        Break "break" = CardTag::Break,
+        Restored "restored" = CardTag::Restored,
+        DualType "dual_type" = CardTag::DualType,
+        AncientTrait "ancient_trait" = CardTag::AncientTrait,
+        TeamPlasma "team_plasma" = CardTag::TeamPlasma,
+        FlareGear "flare_gear" = CardTag::FlareGear,
+        Great "great" = CardTag::Great,
+        Legend "legend" = CardTag::Legend,
+        Sp "sp" = CardTag::Sp,
+        LvX "lv_x" = CardTag::LvX,
+        Star "star" = CardTag::Star,
+        AceSpec "ace_spec" = CardTag::AceSpec,
+        ExOrV "ex_or_v" = CardTag::ExOrV,
+        OwnedBy "owned_by" = CardTag::OwnedBy(_),
+    }
+}

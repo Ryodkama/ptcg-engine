@@ -6,7 +6,7 @@
 use pyo3::buffer::{PyBuffer, PyUntypedBuffer};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyMemoryView};
+use pyo3::types::{PyByteArray, PyMemoryView, PySlice};
 
 use super::errors::InvalidActionError;
 
@@ -17,7 +17,15 @@ fn view<'py>(
     format: &str,
     shape: &[usize],
 ) -> PyResult<Bound<'py, PyAny>> {
-    PyMemoryView::from(&PyByteArray::new(py, bytes))?.call_method1("cast", (format, shape.to_vec()))
+    cast(&PyByteArray::new(py, bytes), format, shape)
+}
+
+fn cast<'py>(
+    bytes: &Bound<'py, PyByteArray>,
+    format: &str,
+    shape: &[usize],
+) -> PyResult<Bound<'py, PyAny>> {
+    PyMemoryView::from(bytes)?.call_method1("cast", (format, shape.to_vec()))
 }
 
 pub(super) fn bools(py: Python<'_>, values: &[bool]) -> PyResult<Py<PyAny>> {
@@ -32,6 +40,71 @@ pub(super) fn u8s(py: Python<'_>, values: &[u8]) -> PyResult<Py<PyAny>> {
 pub(super) fn i32s(py: Python<'_>, values: &[i32]) -> PyResult<Py<PyAny>> {
     let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_ne_bytes()).collect();
     Ok(view(py, &bytes, "i", &[values.len()])?.unbind())
+}
+
+/// 幅 `width` の行を続けた `parts` をつなげて、2 次元の配列にする。
+pub(super) fn i32_rows<'a>(
+    py: Python<'_>,
+    parts: impl Iterator<Item = &'a [i32]> + Clone,
+    width: usize,
+) -> PyResult<Py<PyAny>> {
+    let len: usize = parts.clone().map(<[i32]>::len).sum();
+    if len == 0 {
+        // `cast` は長さ 0 の次元を受け付けないので、1 行の配列から 0 行を切り出す。
+        let row = view(py, &vec![0; width * size_of::<i32>()], "i", &[1, width])?;
+        return Ok(row.get_item(PySlice::new(py, 0, 0, 1))?.unbind());
+    }
+    let bytes = PyByteArray::new_with(py, len * size_of::<i32>(), |mut bytes| {
+        for part in parts {
+            let (head, rest) = bytes.split_at_mut(size_of_val(part));
+            write_i32s(head, part);
+            bytes = rest;
+        }
+        Ok(())
+    })?;
+    Ok(cast(&bytes, "i", &[len / width, width])?.unbind())
+}
+
+/// `filler` と同じ幅の行を続けた `parts` を、それぞれ `width` 行の配列に並べたものと、行があるかの
+/// 配列。`parts` は `width` 行に収まり、足りない行は `filler` で埋める。
+pub(super) fn padded(
+    py: Python<'_>,
+    parts: &[&[i32]],
+    width: usize,
+    filler: &[i32],
+) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+    let columns = filler.len();
+    let too_big = || PyValueError::new_err("width が大きすぎる");
+    let rows = parts.len().checked_mul(width).ok_or_else(too_big)?;
+    let row_bytes = size_of_val(filler);
+    let bytes = rows.checked_mul(row_bytes).ok_or_else(too_big)?;
+    let values = PyByteArray::new_with(py, bytes, |bytes| {
+        for (block, part) in bytes.chunks_exact_mut(width * row_bytes).zip(parts) {
+            let (rows, rest) = block.split_at_mut(size_of_val(*part));
+            write_i32s(rows, part);
+            for row in rest.chunks_exact_mut(row_bytes) {
+                write_i32s(row, filler);
+            }
+        }
+        Ok(())
+    })?;
+    let mask = PyByteArray::new_with(py, rows, |bytes| {
+        for (block, part) in bytes.chunks_exact_mut(width).zip(parts) {
+            for (flag, _) in block.iter_mut().zip(part.chunks_exact(columns)) {
+                *flag = 1;
+            }
+        }
+        Ok(())
+    })?;
+    let values = cast(&values, "i", &[parts.len(), width, columns])?;
+    let mask = cast(&mask, "?", &[parts.len(), width])?;
+    Ok((values.unbind(), mask.unbind()))
+}
+
+fn write_i32s(bytes: &mut [u8], values: &[i32]) {
+    for (bytes, value) in bytes.as_chunks_mut().0.iter_mut().zip(values) {
+        *bytes = value.to_ne_bytes();
+    }
 }
 
 pub(super) fn i64s(py: Python<'_>, values: &[i64]) -> PyResult<Py<PyAny>> {

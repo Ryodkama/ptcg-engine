@@ -5,8 +5,10 @@ use std::path::PathBuf;
 use ptcg_engine::CardId;
 use pyo3::prelude::*;
 
+use super::arrays;
 use super::convert::{Int, card_ids, to_python};
 use super::errors::{CardDataError, deck_error};
+use crate::encode::{card_features, card_number};
 use crate::{deck, game};
 
 /// 読み込んだカードの定義。変化せず、スレッドの間で共有できる。
@@ -38,6 +40,25 @@ impl Cards {
     fn card<'py>(&self, py: Python<'py>, card_id: Int<u32>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let card = self.0.db().get(CardId(card_id.0));
         card.map(|card| to_python(py, card)).transpose()
+    }
+
+    /// カードの番号ごとの、公式のカード ID。`int64[カードの数 + 1]`。0 番は「無し」で 0。
+    fn card_ids(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let cards = self.0.db().cards().iter();
+        let ids = cards.map(|card| i64::from(card.id().0));
+        arrays::i64s(py, &[0].into_iter().chain(ids).collect::<Vec<_>>())
+    }
+
+    /// 配列に出るカードの番号。無いカードは `None`。
+    fn card_number(&self, card_id: Int<u32>) -> Option<i32> {
+        Some(card_number(self.0.db(), CardId(card_id.0))).filter(|&number| number > 0)
+    }
+
+    /// カードの番号ごとの、変わらない性質。`int32[カードの数 + 1, 列]`。
+    fn features(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let values = card_features(self.0.db());
+        let width = values.len() / (self.__len__() + 1);
+        arrays::i32_rows(py, [values.as_slice()].into_iter(), width)
     }
 
     /// カードの効果がすべて書いてあるか。無いカードは `False`。
