@@ -110,7 +110,8 @@ pub fn check_lockstep(
                 .iter()
                 .any(|card| card.is_known_by(viewer) && !card.is_anchored_by(viewer))
     });
-    if mixed {
+    // 処理の途中が見えないカードを指していれば、入れ替えると処理が変わってしまう。
+    if mixed || state.information_set(viewer).is_err() {
         return 0;
     }
     let other = scramble(state, viewer, Rival::KeepsPositions, rng);
@@ -125,11 +126,9 @@ pub fn check_lockstep(
             let seen = state.take_events().view(viewer);
             (result, seen)
         });
-        // 相手が何を聞かれているかは、見えている。選択肢の中身は見えない。
+        // 相手が、どのカードの効果で何を聞かれているかは、見えている。選択肢の中身は見えない。
         let asked = |result: &StepResult| match result {
-            StepResult::Decision(decision) => {
-                Some((decision.player(), std::mem::discriminant(&decision.kind())))
-            }
+            StepResult::Decision(decision) => Some((decision.player(), decision.kind())),
             StepResult::Chance(_) | StepResult::Finished(_) => None,
         };
         if one.1 != other.1 || asked(&one.0) != asked(&other.0) {
