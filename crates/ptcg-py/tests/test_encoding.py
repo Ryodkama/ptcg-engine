@@ -5,7 +5,7 @@ import unittest
 
 import ptcg_py
 from encoding import RAGGED, SCHEMA, decode, expected, rows, tables
-from test_ptcg_py import CARDS, DATA, DECKS, numpy
+from test_ptcg_py import CARDS, DATA, DECKS, HERE, numpy
 
 EFFECTS = [
     "NegateAbilities",
@@ -387,6 +387,18 @@ class Batches(unittest.TestCase):
             self.assertEqual(numpy.asarray(getattr(encoded, offsets)).dtype.name, "int64")
         padded, mask = map(numpy.asarray, encoded.padded("effects"))
         self.assertEqual((padded.shape[:2], mask.dtype.name, mask.any()), ((3, 1), "bool", False))
+
+
+class Example(unittest.TestCase):
+    @unittest.skipIf(numpy is None, "numpy が無い")
+    def test_the_example_plays_with_a_scoring_function(self):
+        import importlib.util
+
+        path = HERE.parent / "examples" / "score_actions.py"
+        spec = importlib.util.spec_from_file_location("score_actions", path)
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        self.assertEqual(len(example.play(CARDS, DECKS, seed=0, num_envs=4, steps=50)), 4)
 
 
 class Schema(unittest.TestCase):
