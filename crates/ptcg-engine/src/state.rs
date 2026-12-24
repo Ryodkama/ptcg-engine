@@ -873,7 +873,9 @@ impl GameState {
         hidden.len()
     }
 
-    /// `cards` が、今それらのある山札の位置の組にあることを、`viewer` が知る。1 枚なら、その位置を知る。
+    /// どのカードかを知っている `viewer` が、`cards` が今それらのある山札の位置の組にあることを知る。1 枚なら、
+    /// その位置を知る。切る前に選んだカードは `known` が消えていることがあるので、ここで立て直す。一部だけを
+    /// 組にすると、組の位置から、残りの位置が分かってしまう。
     fn group_positions(&mut self, cards: &[CardIdx], viewer: PlayerId) {
         // 番号は、この人の知っている組だけから決めるので、番号からは何も分からない。
         let used: Vec<u8> = self
@@ -887,9 +889,8 @@ impl GameState {
             .find(|number| !used.contains(number))
             .and_then(NonZeroU8::new);
         for card in cards {
-            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize())
-                && instance.is_known_by(viewer)
-            {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                instance.set_known(viewer, true);
                 if cards.len() == 1 {
                     instance.set_placed(viewer, true);
                 } else {
@@ -1618,10 +1619,12 @@ impl GameState {
         };
         for viewer in PlayerId::ALL {
             let sees = !blind.contains(&viewer);
-            let placed = cards
-                .get(card.as_usize())
-                .is_some_and(|instance| instance.is_placed_by(viewer));
-            if (sees && placed) || !anchored(cards, viewer) {
+            let moved = cards.get(card.as_usize());
+            let placed = moved.is_some_and(|instance| instance.is_placed_by(viewer));
+            // 抜ける位置がこの 1 枚に決まっていて、その位置の知識が無ければ、消すものは無い。
+            let nothing_there = sight.is_only(card)
+                && moved.is_none_or(|instance| !instance.is_anchored_by(viewer));
+            if nothing_there || (sees && placed) || !anchored(cards, viewer) {
                 continue;
             }
             let possible = |other: &CardIdx| sight.among.is_none_or(|among| among.contains(other));

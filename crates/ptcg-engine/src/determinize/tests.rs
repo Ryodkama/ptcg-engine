@@ -1031,3 +1031,209 @@ fn cards_the_opponent_is_looking_at_are_not_told() {
     let checked = check_information_set(game.state(), OPPONENT, &deck, &mut rng(7));
     assert_eq!(checked, Checked::Ok { compared: true });
 }
+
+/// 相手に見えている、`YOU` の山札の位置。
+fn positions_seen_by(state: &GameState, viewer: PlayerId) -> Vec<(u32, CardIdx)> {
+    let seen = state.observe(viewer);
+    let positions = seen.player(YOU).deck().positions().iter();
+    positions
+        .map(|at| (at.from_top(), at.card().idx()))
+        .collect()
+}
+
+/// 自分の山札から 3 枚を選び、切ってから、選んだ 3 枚を切って下にもどす。切ると `known` は消えるが、選んだ人は
+/// 3 枚とも分かっている。途中で上の 4 枚を見て一部だけを見直しても、組は 3 枚のままで、位置は分からない。
+#[test]
+fn a_group_holds_every_card_that_was_put_back() {
+    let mut partly_seen = false;
+    for seed in 0..20 {
+        let side = |from| {
+            Side::new()
+                .active(MON)
+                .bench(MON)
+                .deck(energies(from, 8))
+                .prizes(energies(from + 10, 6))
+        };
+        let mut game = Scenario::new(cards())
+            .you(side(FIRST_ENERGY))
+            .opponent(side(FIRST_ENERGY + 30))
+            .seed([seed; 32])
+            .build();
+        game.resolve(Effect::seq([
+            choose(
+                PlayerSpec::You,
+                CardZone::Deck,
+                Selection::Exactly(Expr::Const(3)),
+                V0,
+            ),
+            Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            },
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(4),
+                store: V1,
+            },
+            Effect::ShuffleToDeckBottom { cards: V0 },
+        ]));
+        let mut chosen = Vec::new();
+        for _ in 0..3 {
+            let choice = game.decision().choices()[0];
+            let Choice::Card(card) = choice else {
+                panic!("カードを選ぶ判断ではない");
+            };
+            chosen.push(card);
+            game.apply(choice);
+        }
+        game.decision();
+        chosen.sort_unstable();
+        let state = game.state();
+        assert_eq!(state.check_invariants(), Ok(()));
+        let seen = state.observe(YOU);
+        let deck = seen.player(YOU).deck();
+        let [group] = deck.groups() else {
+            panic!("組は 1 つ：{deck:?}");
+        };
+        assert_eq!(group.from_top(), [5, 6, 7]);
+        let members: Vec<CardIdx> = group.cards().iter().map(|card| card.idx()).collect();
+        assert_eq!(members, chosen);
+        // 見直した 4 枚のうち、選んでいなかったカードが山札に残っている。
+        partly_seen |= matches!(deck.known().len(), 4..=6);
+        assert_eq!(rebuilt(state, YOU, 0).observe(YOU), seen);
+    }
+    assert!(partly_seen);
+}
+
+/// もどしたカードの一部が分からなければ、組にしない。
+#[test]
+fn cards_put_back_with_an_unseen_one_do_not_form_a_group() {
+    let mut game = game();
+    game.decision();
+    let state = game.state_mut();
+    let cards = [state.zones(YOU).hand()[0], state.zones(YOU).deck()[4]];
+    assert_eq!(state.hide_at_deck_bottom(&cards, Watchers::NOBODY), 2);
+    assert_eq!(state.check_invariants(), Ok(()));
+    let seen = state.observe(YOU);
+    let deck = seen.player(YOU).deck();
+    assert_eq!((deck.groups(), deck.positions()), (&[][..], &[][..]));
+}
+
+/// 山札をすべて見て選ぶ間は、選択肢の並びに山札の並びが出るので、位置の組は使わない。
+#[test]
+fn searching_the_deck_drops_the_groups() {
+    let mut game = game();
+    game.decision();
+    let hand = game.state().zones(YOU).hand().to_vec();
+    let state = game.state_mut();
+    assert_eq!(state.hide_at_deck_bottom(&hand, Watchers::NOBODY), 2);
+    let groups = |state: &GameState| {
+        let seen = state.observe(YOU);
+        seen.player(YOU).deck().groups().len()
+    };
+    assert_eq!(groups(state), 1);
+    game.resolve(search_own_deck());
+    game.decision();
+    let state = game.state();
+    assert_eq!(groups(state), 0);
+    for seed in 0..10 {
+        let built = rebuilt(state, YOU, seed);
+        assert_eq!(built.observe(YOU), state.observe(YOU));
+    }
+}
+
+/// 自分がサイドの中身を推理できても、相手がそれを知っているかは分からない。
+#[test]
+fn whether_the_opponent_knows_a_prize_is_dropped() {
+    let mut game = game();
+    game.resolve(search_own_deck());
+    game.decision();
+    let state = game.state_mut();
+    let before = state.information_set(YOU).unwrap();
+    let prize = state.zones(YOU).prizes()[0];
+    let (cards, _) = state.cards_and_zones_mut();
+    cards[prize.as_usize()].set_known(OPPONENT, true);
+    assert_eq!(state.information_set(YOU).unwrap(), before);
+}
+
+/// 前に見た範囲は、山札を切ったあとと、ワザの次の段階では使わない。間に山札が動くと、見たカードがどこに
+/// あるかは、見ていない側には分からない。
+#[test]
+fn the_looked_range_is_not_used_after_the_deck_may_have_moved() {
+    let look = || {
+        Effect::seq([
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: Expr::Const(2),
+                store: V0,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Looked(V0),
+                filter: CardFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V1,
+            },
+        ])
+    };
+    let take = || Effect::MoveCards {
+        cards: V1,
+        to: Destination::Hand,
+    };
+    // 1 つ目のワザは同じ段階で、2 つ目は次の段階で、選んだ 1 枚を伏せて手札に加える。
+    let mon = TestPokemon::basic(EnergyType::Fire, 100)
+        .attack(&[], 10)
+        .before_damage(Effect::seq([look(), take()]))
+        .attack(&[], 10)
+        .before_damage(look())
+        .effect(take());
+    let catalog = TestCatalog::new().add_pokemon(MON, mon).build();
+    for (attack, kept) in [(0, true), (1, false)] {
+        let side = || {
+            Side::new()
+                .active(MON)
+                .bench(MON)
+                .deck([MON; 6])
+                .prizes([MON; 6])
+        };
+        let mut game = Scenario::new(Arc::clone(&catalog))
+            .you(side())
+            .opponent(side())
+            .build();
+        game.decision();
+        let state = game.state_mut();
+        let below = state.zones(YOU).deck()[1];
+        state.reveal_in_place(below, OPPONENT).unwrap();
+        game.use_attack(attack);
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+        game.decision();
+        let expected = if kept { vec![(3, below)] } else { Vec::new() };
+        assert_eq!(positions_seen_by(game.state(), OPPONENT), expected);
+    }
+
+    // 切ってから、公開のカードを上に置き、選んでいた 1 枚を伏せて手札に加える。
+    let mut game = game();
+    game.resolve(Effect::seq([
+        look(),
+        Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        },
+        choose(
+            PlayerSpec::You,
+            CardZone::Hand,
+            Selection::Exactly(Expr::Const(1)),
+            V0,
+        ),
+        Effect::MoveCardsRevealed {
+            cards: V0,
+            to: Destination::DeckTop,
+        },
+        take(),
+    ]));
+    for _ in 0..2 {
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+    }
+    game.decision();
+    assert_eq!(positions_seen_by(game.state(), OPPONENT), []);
+}

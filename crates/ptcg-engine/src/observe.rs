@@ -464,11 +464,7 @@ impl GameState {
             bench_capacity: zones.bench_capacity(),
             discard: self.card_views(zones.discard()),
             hand,
-            deck: HiddenZone {
-                positions: self.deck_positions(zones.deck(), me),
-                groups: self.deck_groups(zones.deck(), me),
-                ..self.hidden_zone(zones.deck(), me)
-            },
+            deck: self.deck_view(zones.deck(), me),
             prizes: self.hidden_zone(zones.prizes(), me),
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
@@ -529,27 +525,31 @@ impl GameState {
         }
     }
 
-    /// 山札 `deck` のうち、`me` が位置を知っているカード。上から順。組の最後の 1 枚も、位置が分かる。
-    fn deck_positions(&self, deck: &[CardIdx], me: PlayerId) -> Vec<DeckPosition> {
-        let groups = self.position_groups(deck, me);
-        let alone = |card: CardIdx| groups.iter().any(|(_, cards)| **cards == [card]);
-        (0..)
+    /// 山札 `deck` の見え方。
+    fn deck_view(&self, deck: &[CardIdx], me: PlayerId) -> HiddenZone {
+        let zone = self.hidden_zone(deck, me);
+        // 位置は、知っているカードにだけある。
+        if zone.known.is_empty() {
+            return zone;
+        }
+        let (alone, groups): (Vec<_>, Vec<_>) = self
+            .position_groups(deck, me)
+            .into_iter()
+            .partition(|(_, cards)| cards.len() == 1);
+        // 組の最後の 1 枚は、位置が分かる。
+        let alone: Vec<CardIdx> = alone.into_iter().flat_map(|(_, cards)| cards).collect();
+        let positions = (0..)
             .zip(deck.iter().rev())
-            .filter(|&(_, &card)| {
-                self.card(card).is_some_and(|card| card.is_placed_by(me)) || alone(card)
+            .filter(|&(_, card)| {
+                self.card(*card).is_some_and(|card| card.is_placed_by(me)) || alone.contains(card)
             })
             .filter_map(|(from_top, &card)| {
                 let card = self.card_view(card)?;
                 Some(DeckPosition { from_top, card })
             })
-            .collect()
-    }
-
-    /// 山札 `deck` のうち、`me` が位置の組だけを知っている、2 枚以上の組。
-    fn deck_groups(&self, deck: &[CardIdx], me: PlayerId) -> Vec<DeckGroup> {
-        self.position_groups(deck, me)
+            .collect();
+        let groups = groups
             .into_iter()
-            .filter(|(_, cards)| cards.len() > 1)
             .map(|(from_top, mut cards)| {
                 cards.sort_unstable();
                 DeckGroup {
@@ -557,7 +557,12 @@ impl GameState {
                     cards: self.card_views(&cards),
                 }
             })
-            .collect()
+            .collect();
+        HiddenZone {
+            positions,
+            groups,
+            ..zone
+        }
     }
 
     /// `me` が位置の組を知っているカードを、組ごとに上から順に集める。上から何枚目かと、カード。
