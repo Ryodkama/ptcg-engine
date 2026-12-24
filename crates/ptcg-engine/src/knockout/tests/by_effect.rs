@@ -17,8 +17,11 @@ use crate::effect::{
     PokemonFilter, PokemonGroup, Selection, SwitchReceiver, Target, Var,
 };
 use crate::ids::{AbilityIndex, CardId, PlayerId};
-use crate::rng::CoinFace;
-use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use crate::rng::{CoinFace, GameRng};
+use crate::testing::{
+    Checked, Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set,
+    pokemon,
+};
 use crate::zones::Zone;
 
 /// HP 200 のたねポケモン。ワザは [`attacks`] の順。
@@ -783,4 +786,59 @@ fn a_waiting_knock_out_follows_the_pokemon() {
     takes(&mut game, YOU, 1);
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [PLAIN]);
     assert_eq!(game.id_of(game.active(OPPONENT).card()), FIGHTER);
+}
+
+/// 前の番のきぜつ、この番に使ったトレーナーズ、きぜつを待っているポケモンは、両者の観測に出る。
+#[test]
+fn what_decides_conditions_is_observed() {
+    let views = |game: &Game| PlayerId::ALL.map(|viewer| game.state().observe(viewer));
+    let mut hit = game(
+        Side::new().active(ATTACKER).hand([BRIAR]),
+        Side::new()
+            .active(FIGHTER)
+            .bench(EVOLVED_EX)
+            .bench(ATTACKER),
+    );
+    hit.play(BRIAR);
+    hit.decision();
+    for view in views(&hit) {
+        assert_eq!(view.player(YOU).played(), [BRIAR]);
+        assert!(view.player(OPPONENT).played().is_empty());
+        assert!(view.player(OPPONENT).knock_outs().is_empty());
+    }
+    let turn = hit.state().turn().unwrap().number();
+    hit.use_attack(HIT_60);
+    takes(&mut hit, YOU, 2);
+    promotes(&mut hit, OPPONENT);
+    hit.decision();
+    for view in views(&hit) {
+        assert!(view.player(YOU).played().is_empty());
+        assert!(view.player(YOU).knock_outs().is_empty());
+        let [knock_out] = view.player(OPPONENT).knock_outs() else {
+            panic!("きぜつが 1 つではない");
+        };
+        assert_eq!((knock_out.turn(), knock_out.card()), (turn, FIGHTER));
+        assert_eq!(knock_out.types(), [EnergyType::Fighting]);
+        assert!(knock_out.by_attack_damage());
+    }
+    hit.end_turn();
+    hit.decision();
+    for view in views(&hit) {
+        assert!(view.player(OPPONENT).knock_outs().is_empty());
+    }
+
+    let mut bomb = game(
+        Side::new().active(ATTACKER).bench(BOMB).discard([ENERGY]),
+        Side::new().active(PLAIN),
+    );
+    bomb.apply(use_ability(&bomb, 0));
+    bomb.decision();
+    for view in views(&bomb) {
+        assert!(view.player(YOU).bench()[0].knocked_out());
+        assert!(!view.player(YOU).active().unwrap().knocked_out());
+    }
+    let mut sampler = GameRng::from_seed([5; 32]);
+    let theirs = [PLAIN; 16];
+    let checked = check_information_set(bomb.state(), YOU, &theirs, &mut sampler);
+    assert_eq!(checked, Checked::Ok { compared: true });
 }

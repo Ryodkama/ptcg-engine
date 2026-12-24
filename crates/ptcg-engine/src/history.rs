@@ -147,6 +147,18 @@ impl History {
             .chain(played.iter().map(|played| played.card))
     }
 
+    /// 今の番 `turn` と 1 つ前の番にきぜつした、`player` のポケモン。きぜつした順。
+    pub(crate) fn recent_knock_outs(
+        &self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+    ) -> impl Iterator<Item = &KnockOutRecord> {
+        self.knock_outs.iter().filter(move |record| {
+            let oldest = turn.map(|turn| turn.number().saturating_sub(1));
+            record.owner == player && oldest.is_some_and(|oldest| record.turn.get() >= oldest)
+        })
+    }
+
     /// きぜつしたポケモンを記録する。前の番より古い記録は捨てる。
     pub(crate) fn record_knocked_out_pokemon(&mut self, record: KnockOutRecord) {
         let oldest = record.turn.get().saturating_sub(1);
