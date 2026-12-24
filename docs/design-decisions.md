@@ -420,7 +420,7 @@ fn apply_chance(&mut self, outcome: ChanceOutcome) -> Result<(), ChoiceError>;
 - 既定（`Internal`）では、エンジンが状態の中の乱数（`GameRng`）でコインを投げ、`step` は `Chance` を返しません。
 - 探索用の `External` では、コインを投げる所で `step` が `Chance(ChanceNode)` を返し、呼び出す側が `apply_chance` で結果を与えます。探索は、表と裏の両方の分岐を作れます。
 - **山札を切る、無作為に選ぶ**は、どちらのモードでも状態の中の乱数で行い、`Chance` にしません。結果の数が多すぎて分岐にできないためです。探索では、見えない並びを `determinize`（7 章）で仮定し直して扱います。
-- `ChanceMode` は `GameConfig::chance` に持ちます。結果を待つ間も、状態を複製・保存できます。確率は `ChanceNode::probability` が返します。複製した状態は同じ乱数を持つので、切った結果を変えたいときは `determinize` で作り直します（#184）。
+- `ChanceMode` は `GameConfig::chance` に持ちます。結果を待つ間も、状態を複製・保存できます。確率は `ChanceNode::probability` が返します。複製した状態は同じ乱数を持つので、探索用の状態から別々の続きを試すときは `GameState::reseed` で乱数を決め直します（#209）。本物の対戦の状態では断ります。
 - 再生の記録には、`External` で与えた結果も選択の列に入れます（design-runtime.md の `ReplayStep::Chance`）。
 
 ## 7. 見えない情報

@@ -1,5 +1,6 @@
 //! 1 つの対戦と、その結果。
 
+use ptcg_engine::ChanceOutcome;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -9,6 +10,7 @@ use super::cards::Cards;
 use super::convert::{Int, card_ids, player_from, seed_from, settings_from, to_json, to_python};
 use super::encoded::Encoded;
 use super::errors::game_error;
+use super::search::InformationSet;
 use crate::encode::Encoding;
 use crate::error::GameError;
 use crate::game::{self, End};
@@ -109,10 +111,10 @@ impl Game {
     /// 対戦が終わったか。
     #[getter]
     fn done(&self) -> bool {
-        self.0.player().is_none()
+        self.0.end().is_some()
     }
 
-    /// 今答えるプレイヤー（0 か 1）。終わっていれば `None`。
+    /// 今答えるプレイヤー（0 か 1）。終わっているか、コインの結果を待っていれば `None`。
     #[getter]
     fn player(&self) -> Option<u8> {
         self.0.player().map(player_number)
@@ -122,6 +124,29 @@ impl Game {
     #[getter]
     fn num_actions(&self) -> usize {
         self.0.num_actions()
+    }
+
+    /// 待っているコインの、起こりうる結果の名前と確率。待っていなければ `None`。
+    #[getter]
+    fn chance(&self) -> Option<Vec<(&'static str, f64)>> {
+        let node = self.0.chance()?;
+        let outcomes = node.outcomes().iter().map(|&outcome| {
+            let name = match outcome {
+                ChanceOutcome::Heads => "heads",
+                ChanceOutcome::Tails => "tails",
+            };
+            (name, node.probability(outcome))
+        });
+        Some(outcomes.collect())
+    }
+
+    /// コインの結果を `chance` の番号で与え、次に止まる所まで進める。対戦が終わったら `True`。
+    fn apply_chance(&mut self, py: Python<'_>, outcome: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let outcome = arrays::action(outcome)?;
+        let game = &mut self.0;
+        py.detach(|| game.apply_chance(outcome))
+            .map_err(|error| game_error(py, error))?;
+        Ok(self.done())
     }
 
     /// 結果。続いていれば `None`。
@@ -164,13 +189,34 @@ impl Game {
     fn encode(&self, py: Python<'_>, player: Option<Int<u8>>) -> PyResult<Encoded> {
         let player = match player {
             Some(player) => player_from(player)?,
-            None => (self.0.player()).ok_or_else(|| game_error(py, GameError::Finished))?,
+            None => self.acting_player(py)?,
         };
         let mut encoding = Encoding::default();
         self.0
             .encode(player, &mut encoding)
             .map_err(|error| game_error(py, error))?;
         Encoded::new(py, [&encoding].into_iter())
+    }
+
+    /// 選べる行動ごとの、内容から決まる値。`int64[num_actions]`。
+    fn action_keys(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let keys = self
+            .0
+            .action_keys()
+            .map_err(|error| game_error(py, error))?;
+        arrays::i64s(py, &keys)
+    }
+
+    /// `player` に見えるものだけを残した対戦の様子。`player` を省くと、今答えるプレイヤー。
+    #[pyo3(signature = (player = None))]
+    fn information_set(&self, py: Python<'_>, player: Option<Int<u8>>) -> PyResult<InformationSet> {
+        let player = match player {
+            Some(player) => player_from(player)?,
+            None => self.acting_player(py)?,
+        };
+        let info = self.0.information_set(player);
+        info.map(InformationSet)
+            .map_err(|error| game_error(py, error))
     }
 
     /// 対戦を丸ごと複製する。
@@ -213,12 +259,20 @@ impl Game {
             (None, Some(outcome)) => {
                 format!("Game(turn={}, {})", self.turn(), outcome.__repr__())
             }
-            (None, None) => "Game()".to_owned(),
+            (None, None) => format!("Game(turn={}, waiting for a coin)", self.turn()),
         }
     }
 }
 
 impl Game {
+    fn acting_player(&self, py: Python<'_>) -> PyResult<ptcg_engine::PlayerId> {
+        let error = || match self.0.chance() {
+            Some(_) => GameError::WaitingForChance,
+            None => GameError::Finished,
+        };
+        self.0.player().ok_or_else(|| game_error(py, error()))
+    }
+
     fn observation(&self, py: Python<'_>, player: Int<u8>) -> PyResult<ptcg_engine::Observation> {
         self.0
             .observe(player_from(player)?)

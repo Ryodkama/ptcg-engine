@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io;
 
-use ptcg_engine::{NewGameError, PlayerId};
+use ptcg_engine::{DeterminizeError, NewGameError, PlayerId};
 
 /// 対戦を作る、進める、保存するときのエラー。
 #[derive(Debug)]
@@ -26,6 +26,12 @@ pub enum GameError {
     },
     /// 終わった対戦を進めようとした。
     Finished,
+    /// コインの結果を待っているので、判断が無い。
+    WaitingForChance,
+    /// コインの結果を待っていないのに、結果を与えようとした。
+    NoChance,
+    /// 見えないカードを仮定で埋めた対戦を作れない。
+    Determinize(DeterminizeError),
     /// デッキが検証を通らない。
     Deck {
         /// どのデッキか（「プレイヤー 0 のデッキ」など）。
@@ -58,6 +64,11 @@ impl fmt::Display for GameError {
                 write!(f, "行動が {actions} 個（対戦の数の {games} 個にする）")
             }
             GameError::Finished => f.write_str("対戦はもう終わっている"),
+            GameError::WaitingForChance => {
+                f.write_str("コインの結果を待っている（apply_chance で与える）")
+            }
+            GameError::NoChance => f.write_str("コインの結果を待っていない"),
+            GameError::Determinize(error) => error.fmt(f),
             GameError::Deck { deck, problems } => {
                 write!(f, "{deck}を受け付けない: {}", problems.join("、"))
             }

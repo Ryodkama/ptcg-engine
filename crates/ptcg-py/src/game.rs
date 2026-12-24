@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use ptcg_cards::{CardDb, CardDbError};
 use ptcg_engine::{
-    AbortReason, CardId, EventRecording, GameConfig, GameState, Observation, Outcome,
-    PendingDecision, PlayerId, StepResult,
+    AbortReason, CardId, ChanceMode, ChanceNode, ChoiceError, EventRecording, GameConfig,
+    GameState, Observation, Outcome, PendingDecision, PlayerId, StepResult,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,7 @@ use crate::deck::deck_problems;
 use crate::encode::Encoding;
 use crate::error::{GameError, deck_owner};
 use crate::hash::Fnv1a;
+use crate::search::InformationSet;
 use crate::view::DecisionView;
 
 /// 保存の形の版。形を変えたら上げる。
@@ -140,6 +141,8 @@ impl From<Outcome> for End {
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Waiting(PendingDecision),
+    /// コインの結果が外から与えられるのを待っている。
+    Chance(ChanceNode),
     Finished(End),
     /// panic した。状態が途中で止まっているので、もう読まない。
     Broken(String),
@@ -236,24 +239,38 @@ impl Game {
     /// 対戦が終わっているとき、番号が選べる行動に無いとき（どちらも状態は変わらない）。
     /// engine の不具合で続けられなくなったときは、対戦を終わりにしてからエラーを返す。
     pub fn step(&mut self, action: i64) -> Result<(), GameError> {
-        let decision = self.waiting()?;
-        let choices = decision.choices();
-        let choice = usize::try_from(action)
-            .ok()
-            .and_then(|index| choices.get(index))
-            .copied()
-            .ok_or(GameError::InvalidAction {
-                slot: None,
-                action,
-                len: choices.len(),
-            })?;
+        let choice = pick(self.waiting()?.choices(), action)?;
+        self.answer(|state| state.apply(choice))
+    }
+
+    /// コインの結果を [`Game::chance`] の番号で与え、次の判断か、次のコインか、対戦の終わりまで進める。
+    ///
+    /// # Errors
+    ///
+    /// コインの結果を待っていないとき、番号が無いとき（どちらも状態は変わらない）。
+    /// engine の不具合については [`Game::step`] と同じ。
+    pub fn apply_chance(&mut self, outcome: i64) -> Result<(), GameError> {
+        let node = match &self.status {
+            Status::Chance(node) => node,
+            Status::Waiting(_) => return Err(GameError::NoChance),
+            Status::Finished(_) | Status::Broken(_) => return Err(GameError::Finished),
+        };
+        let outcome = pick(node.outcomes(), outcome)?;
+        self.answer(|state| state.apply_chance(outcome))
+    }
+
+    /// 確かめ終えた答え `apply` を行い、次に止まる所まで進める。
+    fn answer(
+        &mut self,
+        apply: impl FnOnce(&mut GameState) -> Result<(), ChoiceError>,
+    ) -> Result<(), GameError> {
         #[cfg(test)]
         let panics = self.panics;
         let state = &mut self.state;
         let next = catch(|| {
             #[cfg(test)]
             assert!(!panics, "テストの panic");
-            match state.apply(choice) {
+            match apply(state) {
                 Ok(()) => status(state.step()),
                 Err(error) => Status::Finished(End::Error(error.to_string())),
             }
@@ -268,17 +285,27 @@ impl Game {
     fn waiting(&self) -> Result<&PendingDecision, GameError> {
         match &self.status {
             Status::Waiting(decision) => Ok(decision),
+            Status::Chance(_) => Err(GameError::WaitingForChance),
             Status::Finished(_) | Status::Broken(_) => Err(GameError::Finished),
         }
     }
 
-    /// 今答えるプレイヤー。終わっていれば `None`。
+    /// 待っているコインの、起こりうる結果。待っていなければ `None`。
+    #[must_use]
+    pub fn chance(&self) -> Option<&ChanceNode> {
+        match &self.status {
+            Status::Chance(node) => Some(node),
+            Status::Waiting(_) | Status::Finished(_) | Status::Broken(_) => None,
+        }
+    }
+
+    /// 今答えるプレイヤー。終わっているか、コインの結果を待っていれば `None`。
     #[must_use]
     pub fn player(&self) -> Option<PlayerId> {
         self.waiting().ok().map(PendingDecision::player)
     }
 
-    /// 選べる行動の数。終わっていれば 0。
+    /// 選べる行動の数。終わっているか、コインの結果を待っていれば 0。
     #[must_use]
     pub fn num_actions(&self) -> usize {
         self.waiting()
@@ -289,7 +316,7 @@ impl Game {
     #[must_use]
     pub fn end(&self) -> Option<End> {
         match &self.status {
-            Status::Waiting(_) => None,
+            Status::Waiting(_) | Status::Chance(_) => None,
             Status::Finished(end) => Some(end.clone()),
             Status::Broken(message) => Some(End::Error(message.clone())),
         }
@@ -339,10 +366,55 @@ impl Game {
         Ok(())
     }
 
+    /// 選べる行動ごとの、内容から決まる値。[`Encoding::action_keys`] を参照。
+    ///
+    /// # Errors
+    ///
+    /// [`Game::decision`] と同じとき。
+    pub fn action_keys(&self) -> Result<Vec<i64>, GameError> {
+        let mut encoding = Encoding::default();
+        self.encode(self.waiting()?.player(), &mut encoding)?;
+        Ok(encoding.action_keys().collect())
+    }
+
     fn readable(&self) -> Result<&GameState, GameError> {
         match &self.status {
-            Status::Waiting(_) | Status::Finished(_) => Ok(&self.state),
+            Status::Waiting(_) | Status::Chance(_) | Status::Finished(_) => Ok(&self.state),
             Status::Broken(message) => Err(GameError::Engine(message.clone())),
+        }
+    }
+
+    /// `player` に見えるものだけを残した対戦の様子。
+    ///
+    /// # Errors
+    ///
+    /// 相手が見えないカードから選んでいるときなど、見えるものだけでは表せないとき、
+    /// [`Game::observe`] と同じとき。
+    pub fn information_set(&self, player: PlayerId) -> Result<InformationSet, GameError> {
+        let state = self.readable()?;
+        let observation = self.observe(player)?;
+        let hidden = catch(|| state.information_set(player)).map_err(GameError::Engine)?;
+        let hidden = hidden.map_err(GameError::Determinize)?;
+        Ok(InformationSet::new(self.cards.clone(), hidden, observation))
+    }
+
+    /// 仮定で埋めた状態から、探索用の対戦を作る。コインは `chance` で決める。
+    pub(crate) fn from_state(cards: &Cards, state: GameState, chance: ChanceMode) -> Self {
+        let config = GameConfig {
+            chance,
+            ..state.config()
+        };
+        Self::advance(cards.clone(), state.with_config(config))
+    }
+
+    /// 探索用の対戦の、これから出るコインと山札の切り方を、`seed` で決め直す。終わっていれば何もしない。
+    /// 探索用でなければ、使い方の誤りとして対戦を終わりにする。
+    pub(crate) fn reseed(&mut self, seed: [u8; 32]) {
+        if self.end().is_some() {
+            return;
+        }
+        if let Err(error) = self.state.reseed(seed) {
+            self.status = Status::Finished(End::Error(error.to_string()));
         }
     }
 
@@ -415,15 +487,22 @@ fn status(result: StepResult) -> Status {
     match result {
         StepResult::Decision(decision) => Status::Waiting(decision),
         StepResult::Finished(outcome) => Status::Finished(outcome.into()),
-        // 偶然を外から与えるモードは使っていない。
-        StepResult::Chance(node) => {
-            Status::Finished(End::Error(format!("偶然の分岐が来た: {node:?}")))
-        }
+        StepResult::Chance(node) => Status::Chance(node),
     }
 }
 
+/// `options` の `index` 番目。
+fn pick<T: Copy>(options: &[T], index: i64) -> Result<T, GameError> {
+    let option = usize::try_from(index).ok().and_then(|i| options.get(i));
+    option.copied().ok_or(GameError::InvalidAction {
+        slot: None,
+        action: index,
+        len: options.len(),
+    })
+}
+
 /// panic を、その内容にして返す。呼ぶ側は、panic した状態をもう使わない。
-fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+pub(crate) fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
         let message = payload
             .downcast_ref::<String>()

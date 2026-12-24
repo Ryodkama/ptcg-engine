@@ -79,10 +79,20 @@ pub(super) fn settings_from(
         max_decisions: max_decisions.map(|Int(max)| max),
         tiebreak,
         rules,
-        // Python の口は、コインを外から決めるモードをまだ持たない。
+        // コインを外から決めるのは、探索用に作る対戦だけ。
         chance: ChanceMode::Internal,
     })
     .map_err(|error| game_error(py, error))
+}
+
+pub(super) fn chance_from(chance: &str) -> PyResult<ChanceMode> {
+    match chance {
+        "internal" => Ok(ChanceMode::Internal),
+        "external" => Ok(ChanceMode::External),
+        _ => Err(PyValueError::new_err(
+            "chance は \"internal\" か \"external\" にする",
+        )),
+    }
 }
 
 pub(super) fn to_json(value: &impl Serialize) -> PyResult<String> {

@@ -26,7 +26,7 @@ pub(super) const OUTCOME_ABORTED: u8 = 4;
 /// engine の不具合で続けられない。
 pub(super) const OUTCOME_ERROR: u8 = 5;
 
-fn outcome_code(end: &End) -> u8 {
+pub(super) fn outcome_code(end: &End) -> u8 {
     match end {
         End::Win(ptcg_engine::PlayerId::P0) => OUTCOME_WIN_P0,
         End::Win(ptcg_engine::PlayerId::P1) => OUTCOME_WIN_P1,
