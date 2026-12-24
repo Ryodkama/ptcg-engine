@@ -339,3 +339,59 @@ fn there_are_no_stats_during_setup() {
     }
     assert!(placed > 0);
 }
+
+/// 効果を使ったカードが山札にもどって切られると、何のカードかだけが分かり、どこにあるかは出さない。
+#[test]
+fn the_place_of_a_source_that_was_shuffled_away_is_not_told() {
+    let mut game = game();
+    game.decision();
+    let back = Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::DeckTop,
+        },
+        Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        },
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::Opponent,
+            from: PokemonGroup::Bench(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V1,
+        },
+    ]);
+    game.resolve(back);
+    game.decision();
+    for viewer in PlayerId::ALL {
+        let seen = game.state().observe(viewer);
+        let [effect] = seen.resolving() else {
+            panic!("解決中の効果は 1 つ")
+        };
+        assert_eq!(effect.source(), Some(EffectSource::Attack(MON)));
+        assert_eq!(effect.card(), None);
+    }
+}
+
+/// 効果の途中に別の効果を解決するときは、内側の効果が先に並ぶ。
+#[test]
+fn the_innermost_effect_comes_first() {
+    let mut game = game();
+    game.use_attack(0);
+    game.decision();
+    // ワザの途中に、選ぶ効果を 2 回割り込ませる。
+    for _ in 0..2 {
+        game.resolve(Effect::Optional {
+            chooser: PlayerSpec::Opponent,
+            effect: Box::new(Effect::seq([])),
+        });
+        game.decision();
+    }
+    let seen = game.state().observe(YOU);
+    let attacks: Vec<_> = seen.resolving().iter().map(ResolvingView::attack).collect();
+    assert_eq!(attacks, [None, None, Some(AttackIndex(0))]);
+}

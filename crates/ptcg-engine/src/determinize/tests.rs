@@ -1276,3 +1276,22 @@ fn the_looked_range_is_not_used_after_the_deck_may_have_moved() {
     game.decision();
     assert_eq!(positions_seen_by(game.state(), OPPONENT), []);
 }
+
+/// 作り直した状態でも、相手のカードの番号から、カードの並びは分からない。
+#[test]
+fn numbers_in_rebuilt_states_do_not_follow_the_card_order() {
+    let mut game = game();
+    game.decision();
+    let mut firsts = BTreeSet::new();
+    let mut sorted = 0;
+    for seed in 0..30 {
+        let built = rebuilt(game.state(), YOU, seed);
+        let hidden: Vec<CardId> = deck_of(&built, OPPONENT)
+            .into_iter()
+            .filter(|&id| id != MON)
+            .collect();
+        firsts.insert(hidden[0]);
+        sorted += u32::from(hidden.is_sorted());
+    }
+    assert!(firsts.len() > 5 && sorted == 0, "{firsts:?}");
+}
