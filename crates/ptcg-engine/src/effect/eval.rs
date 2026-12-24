@@ -72,6 +72,17 @@ impl Vars {
         }
     }
 
+    /// どれかの変数に入っているポケモン。
+    pub(crate) fn all_pokemon(&self) -> impl Iterator<Item = PokemonId> + '_ {
+        self.0
+            .values()
+            .flat_map(|value| match value {
+                Value::Pokemon(pokemon) => pokemon.as_slice(),
+                Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } => &[],
+            })
+            .copied()
+    }
+
     /// カードを入れた変数。1 枚も選ばなかったものも含む。
     pub(crate) fn card_vars(&self) -> Vec<Var> {
         let is_cards = |value: &Value| match value {

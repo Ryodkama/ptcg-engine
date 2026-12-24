@@ -484,6 +484,11 @@ impl AttackFrame {
         self.card
     }
 
+    /// 宣言したワザ。
+    pub(crate) fn attack(&self) -> AttackIndex {
+        self.attack
+    }
+
     /// 段階 3〜5 の効果とダメージを解決するフレーム。
     pub(crate) fn resolver(&self) -> &EffectFrame {
         &self.ctx.resolver

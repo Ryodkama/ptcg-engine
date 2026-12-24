@@ -19,11 +19,19 @@ pub(super) struct Encoded {
     entities: Py<PyAny>,
     /// `i` 番目の観測の行は `entity_offsets[i]` から `entity_offsets[i + 1]` の前まで。`int64[n + 1]`。
     entity_offsets: Py<PyAny>,
+    /// 場のポケモンの今の値。`entities` の先頭の行と同じ順。`int32[行, 列]`。
+    pokemon: Py<PyAny>,
+    /// `pokemon` の区切り。`int64[n + 1]`。
+    pokemon_offsets: Py<PyAny>,
     /// 受けている効果。`int32[行, 列]`。
     effects: Py<PyAny>,
     /// `effects` の区切り。`int64[n + 1]`。
     effect_offsets: Py<PyAny>,
-    /// きぜつと、使ったトレーナーズ。`int32[行, 列]`。
+    /// 解決している途中の効果。`int32[行, 列]`。
+    resolving: Py<PyAny>,
+    /// `resolving` の区切り。`int64[n + 1]`。
+    resolving_offsets: Py<PyAny>,
+    /// きぜつと、使ったトレーナーズ、特性、ワザ。`int32[行, 列]`。
     history: Py<PyAny>,
     /// `history` の区切り。`int64[n + 1]`。
     history_offsets: Py<PyAny>,
@@ -54,8 +62,12 @@ impl Encoded {
             globals: rows(Table::Globals)?,
             entities: rows(Table::Entities)?,
             entity_offsets: offsets(Table::Entities)?,
+            pokemon: rows(Table::Pokemon)?,
+            pokemon_offsets: offsets(Table::Pokemon)?,
             effects: rows(Table::Effects)?,
             effect_offsets: offsets(Table::Effects)?,
+            resolving: rows(Table::Resolving)?,
+            resolving_offsets: offsets(Table::Resolving)?,
             history: rows(Table::History)?,
             history_offsets: offsets(Table::History)?,
             actions: rows(Table::Actions)?,
@@ -68,7 +80,7 @@ impl Encoded {
 impl Encoded {
     /// 観測ごとの行の数をそろえた配列 `int32[n, width, 列]` と、行があるかの `bool[n, width]`。
     ///
-    /// `table` は `"entities"`、`"effects"`、`"history"`、`"actions"`。足りない行は、ほかの行を指す列を -1、
+    /// `table` は `globals` のほかの配列の名前。足りない行は、ほかの行を指す列を -1、
     /// ほかの列を 0 で埋める。`width` を省くと、最も多い観測に合わせる。`width` に収まらない観測があれば ValueError。
     #[pyo3(signature = (table, width = None))]
     fn padded(
@@ -79,12 +91,14 @@ impl Encoded {
     ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
         let (rows, offsets, table) = match table {
             "entities" => (&self.entities, &self.entity_offsets, Table::Entities),
+            "pokemon" => (&self.pokemon, &self.pokemon_offsets, Table::Pokemon),
+            "resolving" => (&self.resolving, &self.resolving_offsets, Table::Resolving),
             "effects" => (&self.effects, &self.effect_offsets, Table::Effects),
             "history" => (&self.history, &self.history_offsets, Table::History),
             "actions" => (&self.actions, &self.action_offsets, Table::Actions),
             _ => {
                 return Err(PyValueError::new_err(
-                    "table は \"entities\"、\"effects\"、\"history\"、\"actions\" のどれかにする",
+                    "table は \"entities\"、\"pokemon\"、\"effects\"、\"resolving\"、\"history\"、\"actions\" のどれかにする",
                 ));
             }
         };

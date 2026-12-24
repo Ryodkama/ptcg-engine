@@ -433,6 +433,15 @@ impl GameState {
         waiting.into_iter().chain(&self.stack().frames)
     }
 
+    /// 判断待ちのフレームと、スタックのフレーム。次に処理するものが先。
+    pub(crate) fn frames_inside_out(&self) -> impl Iterator<Item = &Frame> {
+        let waiting = match &self.stack().progress {
+            Progress::Waiting(frame) => Some(frame),
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
+        };
+        waiting.into_iter().chain(self.stack().frames.iter().rev())
+    }
+
     /// [`GameState::frames`] を、書き換えられる形で借りる。
     pub(crate) fn frames_mut(&mut self) -> impl Iterator<Item = &mut Frame> {
         let Stack {

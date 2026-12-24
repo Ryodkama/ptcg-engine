@@ -90,7 +90,7 @@ vocabularies! {
     TIMING "trigger_timing" = TIMINGS;
     ACTION "action" = ACTIONS;
     RECIPIENTS "recipients" = RECIPIENT_NAMES;
-    HISTORY "history" = &["knocked_out", "played"];
+    HISTORY "history" = &["knocked_out", "played", "ability_used", "attack_used"];
     WHEN "when" = &[
         "opponents_pokemon",
         "attack_damage",

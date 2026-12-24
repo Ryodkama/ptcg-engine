@@ -331,7 +331,7 @@ fn the_timing_rule_can_be_kept() {
     };
     for (timing, cards, bases) in [
         (EvolveTiming::ByRule, vec![STAGE1], 1),
-        (EvolveTiming::AnyTime, vec![OTHER_STAGE1, STAGE1], 2),
+        (EvolveTiming::AnyTime, vec![STAGE1, OTHER_STAGE1], 2),
     ] {
         let mut game = ready(3);
         game.resolve(effect(timing));
@@ -444,7 +444,7 @@ fn a_loop_can_be_rebuilt_in_the_middle() {
     for card in [STAGE1, STAGE2, OTHER_STAGE1] {
         assert_eq!(choices(&mut game), [card]);
         let checked = check_information_set(game.state(), YOU, &deck, &mut sampler);
-        assert_eq!(checked, Checked::Ok { compared: true }, "{card:?}");
+        assert_eq!(checked, Checked::Ok, "{card:?}");
         let info = game.state().information_set(YOU).unwrap();
         let mut built = info.determinize(&deck, &mut sampler).unwrap();
         while let StepResult::Decision(decision) = built.step()
@@ -526,7 +526,7 @@ fn an_attacker_can_evolve_in_the_middle_of_its_attack() {
         assert_eq!(choices(&mut game), [card]);
         assert_can_be_saved(&game);
         let checked = check_information_set(game.state(), YOU, &theirs, &mut sampler);
-        assert_eq!(checked, Checked::Ok { compared: true }, "{card:?}");
+        assert_eq!(checked, Checked::Ok, "{card:?}");
         game.choose(card_in(&game, YOU, Zone::Deck, card));
     }
     assert_eq!(effect_decision(&mut game).player(), OPPONENT);

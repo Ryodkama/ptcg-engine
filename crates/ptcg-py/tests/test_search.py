@@ -103,14 +103,23 @@ class Rebuilding(unittest.TestCase):
                         changed += player[zone][at] != card
                         player[zone][at] = card
                     if owner != me:
-                        # 相手の見えないカードの種類を、1 つずつずらす。
+                        # 相手の見えないカードの種類を、1 つずつずらす。準備の間に裏向きで場に出した
+                        # ポケモンは、エネルギーにならないように、その中でずらす。
+                        field = [player["active"], *player["bench"]]
+                        field = {p["card"] for p in field if p is not None}
                         unseen = [
-                            c for c in cards if c["owner"] == f"P{owner}" and not c["known"][me]
+                            i
+                            for i, c in enumerate(cards)
+                            if c["owner"] == f"P{owner}" and not c["known"][me]
                         ]
-                        ids = [c["id"] for c in unseen]
-                        for card, card_id in zip(unseen, ids[1:] + ids[:1]):
-                            changed += card["id"] != card_id
-                            card["id"] = card_id
+                        for group in (
+                            [cards[i] for i in unseen if i in field],
+                            [cards[i] for i in unseen if i not in field],
+                        ):
+                            ids = [c["id"] for c in group]
+                            for card, card_id in zip(group, ids[1:] + ids[:1]):
+                                changed += card["id"] != card_id
+                                card["id"] = card_id
                 state["rng"]["seed"] = [byte ^ 0x5A for byte in state["rng"]["seed"]]
 
             other = edited(game, change)

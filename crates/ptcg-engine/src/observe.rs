@@ -4,6 +4,8 @@
 //! 見えない領域は、枚数と、そのプレイヤーが知っているカードだけで表す
 //! （docs/design-decisions.md 7.2）。探索用の状態は、観測ではなく状態から作り直す（`determinize`）。
 
+mod now;
+
 use std::num::NonZeroU8;
 
 use serde::Serialize;
@@ -19,6 +21,10 @@ use crate::state::GameState;
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
+pub use now::{
+    LastAttackView, PickedView, PokemonStatsView, ResolvingView, ThisTurnView, UsedAbilityView,
+};
+
 /// 1 人のプレイヤーから見える対戦の様子。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Observation {
@@ -27,6 +33,8 @@ pub struct Observation {
     tiebreaks: u16,
     players: [PlayerView; 2],
     decision: Option<PendingDecision>,
+    resolving: Vec<ResolvingView>,
+    picked: Option<PickedView>,
 }
 
 impl Observation {
@@ -63,6 +71,19 @@ impl Observation {
     pub fn decision(&self) -> Option<&PendingDecision> {
         self.decision.as_ref()
     }
+
+    /// 解決している途中のワザ、特性、トレーナーズ、どうぐの効果。いちばん内側（次に進むもの）が先。
+    /// 相手の効果も含む。
+    #[must_use]
+    pub fn resolving(&self) -> &[ResolvingView] {
+        &self.resolving
+    }
+
+    /// 効果の中で 1 つずつ選んでいる途中なら、もう選んだもの。相手が選んでいるときも出す。
+    #[must_use]
+    pub fn picked(&self) -> Option<&PickedView> {
+        self.picked.as_ref()
+    }
 }
 
 /// 1 人のプレイヤーの領域の見え方。
@@ -81,6 +102,8 @@ pub struct PlayerView {
     effects: Vec<PlayerEffectView>,
     knock_outs: Vec<KnockOutView>,
     played: Vec<CardId>,
+    last_attack: Option<LastAttackView>,
+    used_abilities: Vec<UsedAbilityView>,
 }
 
 impl PlayerView {
@@ -165,6 +188,18 @@ impl PlayerView {
     pub fn played(&self) -> &[CardId] {
         &self.played
     }
+
+    /// 最後に使ったワザ。前の番のものも含む。公開の情報。
+    #[must_use]
+    pub fn last_attack(&self) -> Option<LastAttackView> {
+        self.last_attack
+    }
+
+    /// この番に使った特性。使った順。公開の情報。
+    #[must_use]
+    pub fn used_abilities(&self) -> &[UsedAbilityView] {
+        &self.used_abilities
+    }
 }
 
 /// きぜつしたポケモン 1 匹の見え方。
@@ -214,6 +249,8 @@ pub struct PokemonView {
     conditions: SpecialConditions,
     effects: Vec<PokemonEffectView>,
     knocked_out: bool,
+    this_turn: ThisTurnView,
+    stats: Option<PokemonStatsView>,
 }
 
 impl PokemonView {
@@ -273,6 +310,18 @@ impl PokemonView {
     #[must_use]
     pub fn knocked_out(&self) -> bool {
         self.knocked_out
+    }
+
+    /// この番に起きたこと。両者に公開する。
+    #[must_use]
+    pub fn this_turn(&self) -> ThisTurnView {
+        self.this_turn
+    }
+
+    /// 継続効果を反映した今の値。準備の間は `None`。
+    #[must_use]
+    pub fn stats(&self) -> Option<&PokemonStatsView> {
+        self.stats.as_ref()
     }
 }
 
@@ -483,6 +532,8 @@ impl GameState {
             tiebreaks: self.tiebreaks(),
             players: PlayerId::ALL.map(|owner| self.player_view(me, owner)),
             decision,
+            resolving: self.resolving_views(me),
+            picked: self.picked_view(me),
         }
     }
 
@@ -509,6 +560,8 @@ impl GameState {
             conditions: *pokemon.conditions(),
             effects: self.pokemon_effect_views(pokemon),
             knocked_out: pokemon.is_knocked_out_by_effect(),
+            this_turn: self.this_turn_view(pokemon.id()),
+            stats: self.stats_view(pokemon.card()),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
@@ -546,6 +599,8 @@ impl GameState {
                 .played_this_turn(self.turn(), owner)
                 .filter_map(|card| Some(self.card(card)?.id()))
                 .collect(),
+            last_attack: self.last_attack_view(owner),
+            used_abilities: self.used_ability_views(owner),
         }
     }
 
@@ -674,10 +729,10 @@ impl GameState {
     }
 
     fn card_views(&self, cards: &[CardIdx]) -> Vec<CardView> {
-        cards
-            .iter()
-            .filter_map(|&card| self.card_view(card))
-            .collect()
+        // 枚数が分かっているので、確保は 1 回で済ませる。
+        let mut views = Vec::with_capacity(cards.len());
+        views.extend(cards.iter().filter_map(|&card| self.card_view(card)));
+        views
     }
 
     /// 領域の添字はアリーナを指す（不変条件）ので、`None` にはならない。
