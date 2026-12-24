@@ -3,6 +3,8 @@
 //! `n` 個の対戦の `i` 番目は、対戦の番号 `i`、`i + n`、`i + 2n`、… を順に行う。番号からシードと
 //! デッキが決まり、対戦どうしは何も共有しないので、結果はスレッドの数によらない。
 
+use std::mem;
+
 use ptcg_engine::CardId;
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -22,12 +24,24 @@ pub struct VecEnvSettings {
     pub num_threads: Option<usize>,
     /// 対戦の設定。
     pub game: GameSettings,
+    /// 終わった対戦の最後の状態を、[`FinishedGame::final_game`] に残すか。
+    pub final_games: FinalGames,
+}
+
+/// 終わった対戦の最後の状態の扱い。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalGames {
+    /// 残す。
+    Keep,
+    /// 捨てる。
+    Drop,
 }
 
 /// 並列の環境。
 pub struct VecEnv {
     starter: Starter,
     slots: Vec<Slot>,
+    final_games: FinalGames,
     /// 1 スレッドのときは作らず、呼んだスレッドで進める。
     pool: Option<ThreadPool>,
 }
@@ -62,7 +76,7 @@ impl Slot {
 }
 
 /// 終わった対戦。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FinishedGame {
     /// 何番目の対戦の枠か。
     pub env: usize,
@@ -76,6 +90,8 @@ pub struct FinishedGame {
     pub turns: u32,
     /// 答えた判断の数。
     pub decisions: u32,
+    /// 最後の状態。[`FinalGames::Keep`] のときだけ持つ。
+    pub final_game: Option<Box<Game>>,
 }
 
 impl VecEnv {
@@ -122,6 +138,7 @@ impl VecEnv {
         Ok(Self {
             starter,
             slots,
+            final_games: settings.final_games,
             pool,
         })
     }
@@ -132,7 +149,7 @@ impl VecEnv {
     ///
     /// 対戦を始められないとき。前の対戦が残る。
     pub fn reset(&mut self, seed: u64) -> Result<(), GameError> {
-        let before = std::mem::replace(&mut self.starter.seed, seed);
+        let before = mem::replace(&mut self.starter.seed, seed);
         match self.starter.start_all(self.slots.len(), self.pool.as_ref()) {
             Ok(slots) => {
                 self.slots = slots;
@@ -156,9 +173,11 @@ impl VecEnv {
     pub fn step(&mut self, actions: &[i64]) -> Result<Vec<FinishedGame>, GameError> {
         self.check_actions(actions)?;
         let starter = &self.starter;
+        let final_games = self.final_games;
         let stride = as_index(self.slots.len());
         let step = |(env, (slot, &action)): (usize, (&mut Slot, &i64))| {
-            slot.step(action, starter, stride, env)
+            let done = slot.step(action, starter, stride)?;
+            Ok(done.and_then(|done| done.finish(env, final_games)))
         };
         let finished: Result<Vec<Option<FinishedGame>>, GameError> = match &self.pool {
             None => self
@@ -261,32 +280,39 @@ impl Starter {
 }
 
 impl Slot {
-    /// 確かめ終えた `action` を行う。終わったら、`stride` 先の番号の対戦に入れ替える。
+    /// 確かめ終えた `action` を行う。終わったら、`stride` 先の番号の対戦に入れ替え、終わった方を返す。
     fn step(
         &mut self,
         action: i64,
         starter: &Starter,
         stride: u64,
-        env: usize,
-    ) -> Result<Option<FinishedGame>, GameError> {
+    ) -> Result<Option<Slot>, GameError> {
         match self.game.step(action) {
             // engine の不具合も、終わり方の 1 つとして返す。
             Ok(()) | Err(GameError::Engine(_)) => {}
             Err(error) => return Err(error),
         }
-        let Some(end) = self.game.end() else {
+        if self.game.end().is_none() {
             return Ok(None);
-        };
-        let finished = FinishedGame {
+        }
+        let next = starter.start(self.game_index.wrapping_add(stride))?;
+        Ok(Some(mem::replace(self, next)))
+    }
+
+    /// 終わった対戦の記録。続いていれば `None`。
+    fn finish(self, env: usize, final_games: FinalGames) -> Option<FinishedGame> {
+        Some(FinishedGame {
             env,
             game_index: self.game_index,
             decks: self.decks,
-            end,
+            end: self.game.end()?,
             turns: self.game.turn(),
             decisions: self.game.decisions(),
-        };
-        *self = starter.start(self.game_index.wrapping_add(stride))?;
-        Ok(Some(finished))
+            final_game: match final_games {
+                FinalGames::Keep => Some(Box::new(self.game)),
+                FinalGames::Drop => None,
+            },
+        })
     }
 }
 
@@ -311,6 +337,7 @@ mod tests {
                 ..GameConfig::default()
             })
             .unwrap(),
+            final_games: FinalGames::Drop,
         };
         VecEnv::new(testing::cards(), testing::decks().into(), &settings).unwrap()
     }
@@ -384,6 +411,24 @@ mod tests {
             assert_eq!(decisions, [1, 0, 1]);
             assert_eq!(env.slots[1].game_index, 4);
             env.step(&[0, 0, 0]).unwrap();
+        }
+    }
+
+    #[test]
+    fn final_games_are_kept_only_on_request() {
+        let mut env = new_env(2, 1, 3);
+        assert!(
+            run(&mut env, 3)
+                .iter()
+                .all(|game| game.final_game.is_none())
+        );
+        env.reset(7).unwrap();
+        env.final_games = FinalGames::Keep;
+        let finished = run(&mut env, 3);
+        assert_eq!(finished.len(), 2);
+        for game in finished {
+            let last = game.final_game.unwrap();
+            assert_eq!((last.end(), last.decisions()), (Some(game.end), 3));
         }
     }
 

@@ -1,7 +1,7 @@
 """ポケモンカードゲームのシミュレータ。強化学習の環境として使う。
 
 見えない情報の扱い:
-    `Game.copy`、`Game.save`、`VecEnv.game` は、相手の手札、山札の並び、これからのコインの
+    `Game.copy`、`Game.save`、`VecEnv.game`、`FinishedGame.final_game` は、相手の手札、山札の並び、これからのコインの
     結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。観測から仮の状態を
     作り直す determinize（#184）ができるまで、公平な探索には使えない。
     方策に渡してよいのは、`observe` と `decision` の結果だけ。
@@ -27,7 +27,11 @@ OUTCOME_WIN_P0: Final[int]
 OUTCOME_WIN_P1: Final[int]
 OUTCOME_DRAW: Final[int]
 OUTCOME_ABORTED: Final[int]
-"""判断か処理の数の上限で打ち切った。学習では、終端ではなく打ち切り（truncated）として扱う。"""
+"""判断か処理の数の上限で打ち切った。学習では、終端ではなく打ち切り（truncated）として扱う。
+
+打ち切ったときの価値を見積もるには、`VecEnv` に `keep_final=True` を渡し、
+`FinishedGame.final_game` を観測する。
+"""
 OUTCOME_ERROR: Final[int]
 """engine の不具合で続けられない。"""
 
@@ -253,6 +257,14 @@ class FinishedGame:
     def turns(self) -> int: ...
     @property
     def decisions(self) -> int: ...
+    @property
+    def final_game(self) -> Game | None:
+        """最後の状態。`VecEnv` に `keep_final=True` を渡したときだけ持つ。
+
+        打ち切った対戦（`OUTCOME_ABORTED`）では、次の状態の価値を
+        `final_game.observe(player)` から見積もれる。見えない情報を含む（モジュールの説明を参照）。
+        `==` では比べない。
+        """
 
 @final
 class Batch:
@@ -304,13 +316,15 @@ class VecEnv:
         seed: int,
         *,
         num_threads: int | None = None,
+        keep_final: bool = False,
         max_decisions: int | None = 10_000,
         tiebreak: bool = False,
         rules: _Rules = "official",
     ) -> VecEnv:
         """対戦ごとに、`decks` からプレイヤーそれぞれのデッキを無作為に選ぶ。
 
-        `num_threads` を省くと CPU の数。
+        `num_threads` を省くと CPU の数。`keep_final` を真にすると、終わった対戦の最後の状態を
+        `FinishedGame.final_game` に残す。
         """
 
     def current(self) -> Batch:

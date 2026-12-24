@@ -9,7 +9,7 @@ use super::convert::{Int, card_ids, player_from, settings_from, to_python};
 use super::errors::game_error;
 use super::game::{Game, Outcome};
 use crate::game::End;
-use crate::vec_env::{self, Slot, VecEnvSettings};
+use crate::vec_env::{self, FinalGames, Slot, VecEnvSettings};
 use crate::view::player_number;
 
 /// 続いている。
@@ -37,7 +37,6 @@ fn outcome_code(end: &End) -> u8 {
 
 /// 終わった対戦の記録。
 #[pyclass(module = "ptcg_py", frozen, get_all, eq)]
-#[derive(Clone, PartialEq)]
 pub(super) struct FinishedGame {
     /// `VecEnv` の何番目か。
     env: usize,
@@ -51,6 +50,20 @@ pub(super) struct FinishedGame {
     turns: u32,
     /// 答えた判断の数。
     decisions: u32,
+    /// 最後の状態。`keep_final` を付けたときだけ持つ。見えない情報も含む。
+    final_game: Option<Py<Game>>,
+}
+
+/// `final_game` は Python の側で変えられるので比べない。
+impl PartialEq for FinishedGame {
+    fn eq(&self, other: &Self) -> bool {
+        self.env == other.env
+            && self.game_index == other.game_index
+            && self.decks == other.decks
+            && self.outcome == other.outcome
+            && self.turns == other.turns
+            && self.decisions == other.decisions
+    }
 }
 
 #[pymethods]
@@ -69,6 +82,7 @@ impl FinishedGame {
 
 impl FinishedGame {
     fn new(py: Python<'_>, game: vec_env::FinishedGame) -> PyResult<Py<Self>> {
+        let final_game = game.final_game.map(|last| Py::new(py, Game(*last)));
         let game = Self {
             env: game.env,
             game_index: game.game_index,
@@ -76,6 +90,7 @@ impl FinishedGame {
             outcome: Outcome::from(&game.end),
             turns: game.turns,
             decisions: game.decisions,
+            final_game: final_game.transpose()?,
         };
         Py::new(py, game)
     }
@@ -141,7 +156,7 @@ pub(super) struct VecEnv(vec_env::VecEnv);
 impl VecEnv {
     /// `decks` から、対戦ごとにプレイヤーそれぞれのデッキを無作為に選ぶ。
     #[new]
-    #[pyo3(signature = (cards, decks, num_envs, seed, *, num_threads = None, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
+    #[pyo3(signature = (cards, decks, num_envs, seed, *, num_threads = None, keep_final = false, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
     // Python の引数をそのまま受ける。
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -151,6 +166,7 @@ impl VecEnv {
         num_envs: Int<usize>,
         seed: Int<u64>,
         num_threads: Option<Int<usize>>,
+        keep_final: bool,
         max_decisions: Option<Int<u32>>,
         tiebreak: bool,
         rules: &str,
@@ -159,6 +175,11 @@ impl VecEnv {
             num_envs: num_envs.0,
             seed: seed.0,
             num_threads: num_threads.map(|Int(threads)| threads),
+            final_games: if keep_final {
+                FinalGames::Keep
+            } else {
+                FinalGames::Drop
+            },
             game: settings_from(py, max_decisions, tiebreak, rules)?,
         };
         let cards = cards.0.clone();

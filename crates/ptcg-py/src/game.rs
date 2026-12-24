@@ -35,6 +35,13 @@ impl fmt::Debug for Cards {
     }
 }
 
+/// 定義の JSON が同じなら等しい。
+impl PartialEq for Cards {
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+    }
+}
+
 impl Cards {
     /// carddata が書いた JSON から作る。
     ///
@@ -135,7 +142,7 @@ impl From<Outcome> for End {
 }
 
 /// 対戦の進み具合。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Status {
     Waiting(PendingDecision),
     Finished(End),
@@ -144,7 +151,7 @@ enum Status {
 }
 
 /// 1 つの対戦。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Game {
     cards: Cards,
     state: GameState,

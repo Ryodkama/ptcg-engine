@@ -281,6 +281,25 @@ class ManyGames(unittest.TestCase):
                 with self.assertRaises(IndexError):
                     method(index)
 
+    def test_final_games_are_kept_on_request(self):
+        def last(**options):
+            env = ptcg_py.VecEnv(CARDS, DECKS, 3, 1, max_decisions=4, **options)
+            for _ in range(4):
+                batch = env.step(env.random_actions())
+            return batch.finished
+
+        self.assertEqual([g.final_game for g in last()], [None] * 3)
+        for finished in last(keep_final=True):
+            matchup = ptcg_py.Matchup(1, finished.game_index, 2)
+            game = ptcg_py.Game(
+                CARDS, [DECKS[d] for d in matchup.decks], matchup.seed, max_decisions=4
+            )
+            play(game, ptcg_py.RandomChooser(1, finished.game_index))
+            self.assertEqual(finished.final_game.save(), game.save())
+            self.assertEqual(finished.final_game.outcome, finished.outcome)
+            for player in (0, 1):
+                self.assertEqual(finished.final_game.observe(player), game.observe(player))
+
     def test_rewards_follow_the_winner(self):
         env = ptcg_py.VecEnv(CARDS, DECKS, 8, 2)
         codes = {0: ptcg_py.OUTCOME_WIN_P0, 1: ptcg_py.OUTCOME_WIN_P1}
