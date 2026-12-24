@@ -19,13 +19,15 @@ use crate::catalog::{
     Ability, AttackerKind, AttackerTraits, CardKind, CardTag, CardTags, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, EnergyFilter, EnergyType,
     FieldFilter, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats,
-    Position, Provides, ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking, Stage,
-    TagFilter, TrainerKind, Weakness, Whose,
+    Position, PrizeSource, Provides, ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking,
+    Stage, TagFilter, TrainerKind, UseCost, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
+use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
+use crate::turn::TurnInfo;
 use crate::zones::Zone;
 
 pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits};
@@ -227,6 +229,16 @@ impl PokemonDerived {
         !self.receives(|received| received.forbidden_attacks.contains(&attack))
     }
 
+    /// 場に出したか進化したその番でも、おたがいの最初の番でも、進化できるか。
+    pub(crate) fn may_evolve_any_turn(&self) -> bool {
+        self.receives(|received| received.evolve_any_turn)
+    }
+
+    /// 先攻プレイヤーの最初の番でも、ワザが使えるか。
+    pub(crate) fn may_attack_on_first_turn(&self) -> bool {
+        self.receives(|received| received.attack_on_first_turn)
+    }
+
     /// 場に出したか進化したその番でも、タイプが `into` のポケモンに進化できるか。
     pub(crate) fn may_evolve_on_entered_turn(&self, into: EnergyType) -> bool {
         self.receives(|received| received.evolve_on_entered_turn.contains(&into))
@@ -338,12 +350,16 @@ impl PokemonDerived {
         })
     }
 
-    /// `owner` のこのポケモンがきぜつしたとき、トラッシュせず手札にもどすか。`attacker` は
+    /// `owner` のこのポケモンがきぜつしたとき、トラッシュせず手札にもどすか。`attack` は
     /// [`KnockOutCondition::holds`] と同じ。
-    pub(crate) fn knocked_out_to_hand(&self, attacker: Option<PlayerId>, owner: PlayerId) -> bool {
+    pub(crate) fn knocked_out_to_hand(
+        &self,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
         self.receives(|received| {
             let mut conditions = received.replacements.to_hand.iter();
-            conditions.any(|when| when.holds(attacker, owner))
+            conditions.any(|when| when.holds(attack, owner))
         })
     }
 
@@ -352,27 +368,30 @@ impl PokemonDerived {
     pub(crate) fn prizes_taken(
         &self,
         printed: u8,
-        attacker: Option<PlayerId>,
+        attack: Option<AttackKnockOut>,
         owner: PlayerId,
     ) -> u8 {
+        let more = attack.map_or(0, |attack| attack.more_prizes);
         let Some(received) = &self.received else {
-            return printed;
+            return printed.saturating_add(more);
         };
         let replacements = &received.replacements;
         if replacements
             .no_prizes
             .iter()
-            .any(|when| when.holds(attacker, owner))
+            .any(|when| when.holds(attack, owner))
         {
             return 0;
         }
         let change: i32 = replacements
             .prizes
             .iter()
-            .filter(|(_, when)| when.holds(attacker, owner))
+            .filter(|(_, when)| when.holds(attack, owner))
             .map(|&(amount, _)| i32::from(amount))
             .sum();
-        let count = i32::from(printed).saturating_add(change);
+        let count = i32::from(printed)
+            .saturating_add(i32::from(more))
+            .saturating_add(change);
         u8::try_from(count.max(0)).unwrap_or(u8::MAX)
     }
 
@@ -380,16 +399,29 @@ impl PokemonDerived {
     /// 増減する枚数。
     pub(crate) fn prizes_taken_once(
         &self,
-        attacker: Option<PlayerId>,
+        attack: Option<AttackKnockOut>,
         owner: PlayerId,
     ) -> Vec<(CardIdx, i8)> {
         let Some(received) = &self.received else {
             return Vec::new();
         };
         let once = received.replacements.prizes_once.iter();
-        once.filter(|(_, _, when)| when.holds(attacker, owner))
+        once.filter(|(_, _, when)| when.holds(attack, owner))
             .map(|&(card, amount, _)| (card, amount))
             .collect()
+    }
+
+    /// このポケモンのワザのダメージで、`stage` の相手のポケモンがきぜつしたとき、多くとるサイドの枚数。
+    /// `in_active` は、そのポケモンがバトル場でダメージを受けたか。
+    pub(crate) fn more_prizes(&self, stage: Option<Stage>, in_active: bool) -> u8 {
+        let received = self.received.as_deref();
+        let more = received.map_or(&[][..], |received| &received.more_prizes);
+        more.iter()
+            .filter(|(_, from)| match from {
+                PrizeSource::Active => in_active,
+                PrizeSource::OfStage(wanted) => stage == Some(*wanted),
+            })
+            .fold(0, |sum: u8, &(count, _)| sum.saturating_add(count))
     }
 
     /// にげるためのエネルギーを、トラッシュせず手札にもどすか。
@@ -645,6 +677,14 @@ impl OnField<'_> {
         self.stats.map(|stats| stats.pokemon_type)
     }
 
+    /// 自身をきぜつさせる効果の特性を持つか。
+    fn knocks_itself_out(&self) -> bool {
+        self.abilities.iter().any(|ability| {
+            let cost = ability.activated.as_ref().map(|used| &used.usage.cost);
+            matches!(cost, Some(Some(UseCost::KnockOutThis)))
+        })
+    }
+
     fn tags(&self) -> CardTags {
         self.stats.map(|stats| stats.tags).unwrap_or_default()
     }
@@ -831,6 +871,9 @@ fn holds(
                 .filter(|pokemon| matches(state, filter, entry, pokemon, ability_active, types));
             matching.count() < usize::from(count)
         }
+        PassiveCondition::SecondPlayersFirstTurn => state
+            .turn()
+            .is_some_and(TurnInfo::is_second_players_first_turn),
         PassiveCondition::ToolAttached(named) => field
             .iter()
             .find(|pokemon| entry.anchor == Some(pokemon.card))
@@ -920,6 +963,14 @@ fn matches(
         })
 }
 
+/// 特性をなくす効果か。
+fn negates_abilities(entry: &Entry) -> bool {
+    matches!(
+        entry.effect,
+        ContinuousEffect::NegateAbilities | ContinuousEffect::NegateSelfKnockOutAbilities
+    )
+}
+
 /// 層 1：有効な特性とどうぐ（docs/design-effects.md 8.3）。
 #[derive(Debug, Default)]
 struct Negation {
@@ -950,8 +1001,7 @@ impl Negation {
             .collect();
         // ほとんどの盤面には、なくす効果が無い。
         let negates = |entry: &Entry| {
-            entry.effect == ContinuousEffect::NegateAbilities
-                || entry.effect == ContinuousEffect::NegateTools
+            negates_abilities(entry) || entry.effect == ContinuousEffect::NegateTools
         };
         if !entries.iter().any(negates) {
             return Self {
@@ -960,26 +1010,37 @@ impl Negation {
             };
         }
         let printed = |card: CardIdx| has_ability.contains(&card);
-        let targets = |effect: ContinuousEffect,
+        // 特性をなくす効果 `entry` が、`card` の特性をなくすか。
+        let loses = |entry: &Entry, card: CardIdx| {
+            entry.effect != ContinuousEffect::NegateSelfKnockOutAbilities
+                || field
+                    .iter()
+                    .any(|p| p.card == card && p.knocks_itself_out())
+        };
+        let targets = |kind: &dyn Fn(&Entry) -> bool,
                        from: &dyn Fn(&Entry) -> bool,
                        ability_active: &dyn Fn(CardIdx) -> bool| {
             entries
                 .iter()
-                .filter(|entry| entry.effect == effect && from(entry))
-                .flat_map(|entry| recipients(state, entry, field, ability_active, None))
+                .filter(|entry| kind(entry) && from(entry))
+                .flat_map(|entry| {
+                    let cards = recipients(state, entry, field, ability_active, None);
+                    cards.into_iter().filter(|&card| loses(entry, card))
+                })
                 .collect::<BTreeSet<CardIdx>>()
         };
+        let negates_tools = |entry: &Entry| entry.effect == ContinuousEffect::NegateTools;
         let not_from_card =
             |entry: &Entry| matches!(entry.source, Source::Stadium { .. } | Source::Applied(_));
         // 1.
-        let mut tools = targets(ContinuousEffect::NegateTools, &not_from_card, &printed);
+        let mut tools = targets(&negates_tools, &not_from_card, &printed);
         // 2.
         let tool_active = |entry: &Entry| match entry.source {
             Source::Tool { pokemon } => !tools.contains(&pokemon),
             Source::Stadium { .. } | Source::Applied(_) => true,
             Source::Ability { .. } | Source::Energy { .. } => false,
         };
-        let first = targets(ContinuousEffect::NegateAbilities, &tool_active, &printed);
+        let first = targets(&negates_abilities, &tool_active, &printed);
         // 3.
         let survived = |card: CardIdx| printed(card) && !first.contains(&card);
         let by_ability = |entry: &Entry| match entry.source {
@@ -992,12 +1053,14 @@ impl Negation {
         // 3. の無効化を、なくす側となくされる側の組で持ち、互いになくしあう組を見つける。
         let negates: BTreeSet<(CardIdx, CardIdx)> = entries
             .iter()
-            .filter(|entry| entry.effect == ContinuousEffect::NegateAbilities && by_ability(entry))
+            .filter(|entry| negates_abilities(entry) && by_ability(entry))
             .flat_map(|entry| {
                 let from = entry.source.card();
                 recipients(state, entry, field, survived, None)
                     .into_iter()
+                    .filter(|&to| loses(entry, to))
                     .map(move |to| (from, to))
+                    .collect::<Vec<_>>()
             })
             .collect();
         let second: BTreeSet<CardIdx> = negates.iter().map(|&(_, to)| to).collect();
@@ -1014,7 +1077,7 @@ impl Negation {
             Source::Tool { pokemon } => !tools.contains(&pokemon),
             Source::Energy { .. } | Source::Stadium { .. } | Source::Applied(_) => false,
         };
-        let later = targets(ContinuousEffect::NegateTools, &from_cards, &active);
+        let later = targets(&negates_tools, &from_cards, &active);
         tools.extend(later);
         Self {
             abilities,
@@ -1052,6 +1115,9 @@ struct Received {
     can: BTreeSet<PokemonAction>,
     forbidden_attacks: BTreeSet<AttackIndex>,
     evolve_on_entered_turn: Vec<EnergyType>,
+    evolve_any_turn: bool,
+    attack_on_first_turn: bool,
+    more_prizes: Vec<(u8, PrizeSource)>,
     attack_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
@@ -1080,6 +1146,7 @@ impl Received {
         match entry.effect {
             // 層 1 は `Negation` で、層 2 のタイプは `layer_two_types` で済ませた。
             ContinuousEffect::NegateAbilities
+            | ContinuousEffect::NegateSelfKnockOutAbilities
             | ContinuousEffect::NegateTools
             | ContinuousEffect::NegateSpecialEnergy(_)
             | ContinuousEffect::AddType(_) => {}
@@ -1108,6 +1175,9 @@ impl Received {
                     self.evolve_on_entered_turn.push(into);
                 }
             }
+            ContinuousEffect::EvolveAnyTurn => self.evolve_any_turn = true,
+            ContinuousEffect::AttackOnFirstTurn => self.attack_on_first_turn = true,
+            ContinuousEffect::MorePrizes { count, from } => self.more_prizes.push((count, from)),
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
             ContinuousEffect::NoAttackDamageFrom(kind) => {

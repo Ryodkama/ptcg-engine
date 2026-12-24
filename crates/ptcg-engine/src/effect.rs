@@ -21,8 +21,9 @@ pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{attached_unit, field_pokemon, matches_filter};
 pub(crate) use frame::{Advance, EffectFrame};
 pub use tree::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, Expr, Flips,
-    PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
+    CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, EvolveTiming, Expr,
+    Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection,
+    SwitchReceiver, Target, Var,
 };
 
 #[cfg(test)]

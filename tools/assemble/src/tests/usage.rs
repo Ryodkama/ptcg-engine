@@ -1710,7 +1710,7 @@ fn choosing_up_to_from_visible_zones_must_come_first() {
 
 /// 生成した登録の鍵を、名前を入れた効果文にする。「別の「●●」」は特性自身の名前。
 fn text_of(key: &str) -> String {
-    let mut names = ["カラミンゴ", "ルナトーン"].into_iter();
+    let mut names = NAMED_CARDS.into_iter().map(|(name, _)| name);
     let mut text = normalize(key).replace("別の「{card_name}」", &format!("別の「{NAME}」"));
     while text.contains("{card_name}") {
         text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
@@ -1796,8 +1796,8 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
             }
         }
     };
-    let names: Vec<String> = ["カラミンゴ", "ルナトーン"].map(str::to_owned).to_vec();
-    let named = [Some(FLAMIGO), Some(LUNATONE)];
+    let names = NAMED_CARDS.map(|(name, _)| name.to_owned());
+    let named = NAMED_CARDS.map(|(_, card)| Some(card));
     let abilities = generated_abilities().map(|r| (None, text_of(r.key())));
     let trainers = generated_trainers().map(|r| (Some(TrainerKind::Item), text_of(r.key())));
     let others = NOT_GENERATED.map(|text| (None, text.to_owned()));

@@ -210,6 +210,10 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
     let stage = PokemonFilter::OfStage;
     let mut kinds: Vec<(String, Vec<PokemonFilter>)> = [
         ("「ポケモンex」", vec![PokemonFilter::WithTag(CardTag::Ex)]),
+        (
+            "「メガシンカex」",
+            vec![PokemonFilter::WithTag(CardTag::MegaEx)],
+        ),
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),
         ("2進化ポケモン", vec![stage(Stage::Stage2)]),
@@ -309,6 +313,10 @@ fn basic_of(t: EnergyType) -> CardFilter {
     CardFilter::BasicPokemon.and(CardFilter::PokemonOfType(t))
 }
 
+fn supporter_of(tag: CardTag) -> CardFilter {
+    CardFilter::Trainer(TrainerKind::Supporter).and(CardFilter::WithTag(tag))
+}
+
 /// 「（「ルールを持つポケモン」をのぞく）」
 fn without_rule(filter: CardFilter) -> CardFilter {
     filter.except(CardFilter::PokemonWithTag(CardTag::RuleBox))
@@ -358,6 +366,8 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
         ("好きなカード", CardFilter::Any),
         ("「古代」のカード", CardFilter::WithTag(CardTag::Ancient)),
         ("「未来」のカード", CardFilter::WithTag(CardTag::Future)),
+        ("「古代」のサポート", supporter_of(CardTag::Ancient)),
+        ("「未来」のサポート", supporter_of(CardTag::Future)),
     ]
     .into_iter()
     .map(|(label, filter)| (label.to_owned(), filter))

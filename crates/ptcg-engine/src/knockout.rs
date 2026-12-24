@@ -21,6 +21,7 @@ use crate::decision::{
 };
 use crate::derived::{Derived, PokemonDerived};
 use crate::event::Event;
+use crate::history::KnockOutRecord;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -57,12 +58,24 @@ pub(crate) enum KnockOutFrame {
     Check,
 }
 
+/// ワザのダメージを受けてきぜつしたことの記録。ダメージを受けた時点で決まる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AttackKnockOut {
+    /// ワザを使ったプレイヤー。
+    pub(crate) user: PlayerId,
+    /// バトル場で受けたか。
+    pub(crate) in_active: bool,
+    /// ワザを使ったポケモンの効果で、多くとるサイドの枚数。
+    pub(crate) more_prizes: u8,
+}
+
 /// きぜつしたポケモン 1 匹。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnockedOut {
     pokemon: PokemonId,
-    /// ワザのダメージを受けてきぜつしたなら、そのワザを使ったプレイヤー。
-    attacker: Option<PlayerId>,
+    /// ワザのダメージを受けてきぜつしたときの記録。効果やダメカンできぜつしたなら `None`。
+    #[serde(alias = "attacker")]
+    attack: Option<AttackKnockOut>,
 }
 
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
@@ -75,7 +88,7 @@ pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
 /// ポケモンで、ワザのダメージを受けてきぜつしたとする。
 pub(crate) fn check_after_attack(
     state: &mut GameState,
-    damaged: &[PokemonId],
+    damaged: &[(PokemonId, AttackKnockOut)],
 ) -> Result<(), InternalError> {
     begin(state, damaged, None)
 }
@@ -84,7 +97,7 @@ pub(crate) fn check_after_attack(
 /// `owed` は、続けてきぜつしたときの、それまでにとることになったサイドの枚数。
 fn begin(
     state: &mut GameState,
-    damaged: &[PokemonId],
+    damaged: &[(PokemonId, AttackKnockOut)],
     owed: Option<Owed>,
 ) -> Result<(), InternalError> {
     let turn = state.turn().ok_or(InternalError::NotInTurn)?;
@@ -106,18 +119,28 @@ fn begin(
         if let Some(pokemon) = state.pokemon_ref(card) {
             state.emit(Event::KnockedOut { pokemon, location });
         }
+        let attack = damaged
+            .iter()
+            .find_map(|&(damaged, attack)| (damaged == pokemon).then_some(attack));
         // ポケモンチェックはどちらの番にも含まないので、「前の番にきぜつしていた」に数えない（#142）。
         if turn.phase() == Phase::Turn {
-            state.history_mut().record_knock_out(Some(turn), owner);
+            let types = state.derived().pokemon(card).map(|p| p.types().to_vec());
+            let history = state.history_mut();
+            history.record_knock_out(Some(turn), owner);
+            history.record_knocked_out_pokemon(KnockOutRecord {
+                turn: turn.number_nonzero(),
+                owner,
+                card,
+                types: types.unwrap_or_default(),
+                attack,
+            });
         }
-        // ワザを使うのは番のプレイヤー。
-        let attacker = damaged.contains(&pokemon).then_some(turn.player());
         state.push_trigger_event(TriggerEvent::KnockedOut {
             pokemon,
             owner,
-            attacker,
+            attack,
         });
-        knocked_out.push(KnockedOut { pokemon, attacker });
+        knocked_out.push(KnockedOut { pokemon, attack });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
         knocked_out,
@@ -233,11 +256,11 @@ fn trash(
             .0;
         let pokemon = derived.pokemon(card);
         // 4. とられる枚数を変える効果は、ここで決めた枚数をとるときに使う（上級ガイド p.12）。
-        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attacker, owner));
-        let once = pokemon.map(|p| p.prizes_taken_once(ko.attacker, owner));
+        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attack, owner));
+        let once = pokemon.map(|p| p.prizes_taken_once(ko.attack, owner));
         let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
         owed.add(owner.opponent(), prizes);
-        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attacker, owner));
+        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attack, owner));
         moves.push((owner, card, to_hand));
     }
     for (owner, card, to_hand) in moves {
@@ -395,7 +418,7 @@ fn prize_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
     }
 }
 
-/// 残り HP がなくなった場のポケモンの持ち主といちばん上のカード。
+/// 残り HP がなくなったか、効果できぜつさせられた場のポケモンの、持ち主といちばん上のカード。
 /// `order` のプレイヤーの順に、バトル場、ベンチの順で並べる。
 fn knocked_out_now(
     state: &GameState,
@@ -407,6 +430,10 @@ fn knocked_out_now(
     for player in order {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();
+            if pokemon.is_knocked_out_by_effect() {
+                knocked_out.push((player, card));
+                continue;
+            }
             let Some(max_hp) = derived.pokemon(card).and_then(PokemonDerived::max_hp) else {
                 // 定義が無ければ最大 HP が分からない。ダメカンが無ければきぜつしていないとみなし、
                 // ワザの定義を持たない場面（進化だけのテストなど）でも確かめられるようにする。

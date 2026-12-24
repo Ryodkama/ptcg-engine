@@ -9,6 +9,7 @@ use super::trigger::{Declared, Trigger};
 use super::{Activated, CardTag, CardTags, EnergyType, Stage, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::ids::{AttackIndex, CardId, PlayerId};
+use crate::knockout::AttackKnockOut;
 
 /// ポケモンの特性 1 つ。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +90,8 @@ pub enum PassiveCondition {
     /// 特性を持つポケモンに、このカードと同じ名前のどうぐがついているあいだ（「このポケモンに「●●」が
     /// ついているかぎり」）。どうぐの効果がなくなっていても、ついていれば満たす。
     ToolAttached(CardId),
+    /// 後攻プレイヤーの最初の番のあいだ。
+    SecondPlayersFirstTurn,
     /// 特性を持つポケモンに、どうぐがついているあいだ（「このポケモンに「ポケモンのどうぐ」がついている
     /// なら」）。どうぐの効果がなくなっていても、ついていれば満たす。
     AnyToolAttached,
@@ -268,6 +271,9 @@ pub enum Stacking {
 pub enum ContinuousEffect {
     /// 層 1：特性がすべてなくなる。
     NegateAbilities,
+    /// 層 1：自身をきぜつさせる効果の特性（[`UseCost::KnockOutThis`](super::UseCost::KnockOutThis)）が
+    /// なくなる。そのポケモンの特性は、ほかにあっても一緒になくなる。今のカードには、2 つ持つものが無い。
+    NegateSelfKnockOutAbilities,
     /// 層 1：付いているどうぐの効果がなくなる。
     NegateTools,
     /// 層 1：ついている特殊エネルギーの効果がなくなり、無色エネルギーこの個数ぶんとして働く。スタジアムだけが
@@ -297,6 +303,11 @@ pub enum ContinuousEffect {
     /// でも草ポケモンに進化できる」）。進化先のタイプはカードのタイプで比べる。おたがいの最初の番の
     /// 制限は外さない（上級ガイド p.8）。
     EvolveOnEnteredTurn(EnergyType),
+    /// 層 4：場に出したか進化したその番でも、おたがいの最初の番でも、進化できる（「このポケモンは、後攻
+    /// プレイヤーの最初の番なら、出したばかりでも進化できる」）。
+    EvolveAnyTurn,
+    /// 層 4：先攻プレイヤーの最初の番でも、ワザが使える。ねむりとマヒの制限は外さない。
+    AttackOnFirstTurn,
     /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
     CannotUseAttack(AttackIndex),
     /// 層 4：ワザを使うとき、コインを 1 回投げ、ウラならそのワザは失敗（上級ガイド p.4〜5）。
@@ -392,10 +403,27 @@ pub enum ContinuousEffect {
         /// 働く条件。
         when: KnockOutCondition,
     },
+    /// 使うワザのダメージで相手のポケモンがきぜつしたなら、サイドを多くとる。サイドをとれないポケモンからは
+    /// とれない（公式 Q&A のテツノカイナex「ごっつあんプリファイ」とヌケニン）。
+    MorePrizes {
+        /// 多くとる枚数。
+        count: u8,
+        /// きぜつしたポケモン。
+        from: PrizeSource,
+    },
     /// きぜつしても、相手はサイドをとれない。増減より優先する（きぜつの処理の手順 4）。
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+}
+
+/// [`ContinuousEffect::MorePrizes`] で、サイドを多くとる、きぜつした相手のポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrizeSource {
+    /// バトルポケモン。ダメージを受けたときの場所で決める。
+    Active,
+    /// この進化段階のポケモン（「相手のたねポケモン」）。
+    OfStage(Stage),
 }
 
 /// [`ContinuousEffect::NoCondition`] でならない特殊状態。
@@ -424,16 +452,21 @@ pub enum KnockOutCondition {
     Any,
     /// ワザのダメージを受けてきぜつしたときだけ。
     AttackDamage(DamageCondition),
+    /// バトル場で、ワザのダメージを受けてきぜつしたときだけ。ダメージを受けたときの場所で決め、ワザの
+    /// 効果でベンチにもどっていてもよい（公式 Q&A のマタドガス「もろともボム」と「マジックウィップ」）。
+    AttackDamageInActive(DamageCondition),
 }
 
 impl KnockOutCondition {
-    /// `owner` のポケモンのきぜつに働くか。`attacker` は、ワザのダメージを受けてきぜつしたなら
-    /// そのワザを使ったプレイヤー。
-    pub(crate) fn holds(self, attacker: Option<PlayerId>, owner: PlayerId) -> bool {
+    /// `owner` のポケモンのきぜつに働くか。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
+    pub(crate) fn holds(self, attack: Option<AttackKnockOut>, owner: PlayerId) -> bool {
         match self {
             KnockOutCondition::Any => true,
             KnockOutCondition::AttackDamage(when) => {
-                attacker.is_some_and(|user| when.holds(user, owner))
+                attack.is_some_and(|attack| when.holds(attack.user, owner))
+            }
+            KnockOutCondition::AttackDamageInActive(when) => {
+                attack.is_some_and(|attack| attack.in_active && when.holds(attack.user, owner))
             }
         }
     }

@@ -22,7 +22,7 @@ use crate::generated::GeneratedEntries;
 pub use attack_text::{
     AttackText, AttackTextError, TextPart, also_damage, also_damage_by, before_damage,
     bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage, times_damage,
-    unprinted, without_weakness,
+    unprinted, usable_on_first_turn, usable_when, without_weakness,
 };
 pub use text::{ParamError, Params, Placeholder, Template, TemplateError, normalize};
 

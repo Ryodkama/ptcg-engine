@@ -5,7 +5,7 @@
 use ptcg_engine::{
     CardFilter, CardSource, Cmp, Cond, ContinuousEffect, DamageCondition, DamageSpec, Destination,
     Duration, Effect, EnergyType, Expr, Flips, PlayerSpec, PokemonAction, PokemonFilter,
-    PokemonGroup, Recipients, Selection, Target, TrainerKind, Var, Whose,
+    PokemonGroup, Recipients, Selection, Target, TrainerKind, Trigger, TriggerWhen, Var, Whose,
 };
 
 use super::{continuous, n, optional};
@@ -268,6 +268,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     player: PlayerSpec::Opponent,
                     recipients: Recipients::Players(Whose::Own),
                     effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+                    duration: Duration::OpponentsNextTurn,
+                },
+            ])))
+        },
+    },
+    // 句 {who}についているエネルギーを、すべてトラッシュする。（値 このポケモン）
+    // 句 次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。
+    Entry {
+        key: "このポケモンについているエネルギーを、すべてトラッシュする。\
+              次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::Listen {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    trigger: Box::new(Trigger {
+                        when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                        effect: Effect::KnockOut {
+                            target: Target::This,
+                        },
+                    }),
                     duration: Duration::OpponentsNextTurn,
                 },
             ])))

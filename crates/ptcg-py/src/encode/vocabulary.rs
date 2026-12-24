@@ -31,7 +31,7 @@ impl Vocabulary {
 }
 
 /// すべての語彙。
-pub(super) const ALL: [Vocabulary; 20] = [
+pub(super) const ALL: [Vocabulary; 21] = [
     SIDE,
     ZONE,
     ANSWER,
@@ -40,6 +40,7 @@ pub(super) const ALL: [Vocabulary; 20] = [
     NEW_ACTIVE,
     TIMING,
     ACTION,
+    HISTORY,
     EFFECT,
     ARGUMENT,
     RECIPIENTS,
@@ -89,7 +90,14 @@ vocabularies! {
     TIMING "trigger_timing" = TIMINGS;
     ACTION "action" = ACTIONS;
     RECIPIENTS "recipients" = RECIPIENT_NAMES;
-    WHEN "when" = &["opponents_pokemon", "attack_damage", "opponents_attack_damage"];
+    HISTORY "history" = &["knocked_out", "played", "once_per_game"];
+    WHEN "when" = &[
+        "opponents_pokemon",
+        "attack_damage",
+        "opponents_attack_damage",
+        "attack_damage_in_active",
+        "opponents_attack_damage_in_active",
+    ];
     PERIOD "period" = PERIODS;
     SOURCE "source" = SOURCES;
     CARD_KIND "card_kind" = &["pokemon", "basic_energy", "trainer", "special_energy"];
@@ -139,6 +147,9 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "basic_except_colorless",
     "evolved",
     "with_ability",
+    "active",
+    "stage1",
+    "stage2",
     "benched",
 ];
 
@@ -153,6 +164,8 @@ pub(super) enum Argument {
     BasicExceptColorless,
     Evolved,
     WithAbility,
+    Active,
+    Stage(Stage),
     Benched,
     Type(EnergyType),
     Condition(SpecialCondition),
@@ -175,11 +188,14 @@ impl Argument {
             Argument::Action(PokemonAction::Retreat) => 2,
             Argument::ThisPokemon => 3,
             Argument::FullHp => 4,
-            Argument::Basic => 5,
+            Argument::Basic | Argument::Stage(Stage::Basic) => 5,
             Argument::BasicExceptColorless => 6,
             Argument::Evolved => 7,
             Argument::WithAbility => 8,
-            Argument::Benched => 9,
+            Argument::Active => 9,
+            Argument::Stage(Stage::Stage1) => 10,
+            Argument::Stage(Stage::Stage2) => 11,
+            Argument::Benched => 12,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -301,6 +317,8 @@ names! {
         NegateAbilities "NegateAbilities" = ContinuousEffect::NegateAbilities,
         NegateTools "NegateTools" = ContinuousEffect::NegateTools,
         NegateSpecialEnergy "NegateSpecialEnergy" = ContinuousEffect::NegateSpecialEnergy(_),
+        NegateSelfKnockOutAbilities "NegateSelfKnockOutAbilities" =
+            ContinuousEffect::NegateSelfKnockOutAbilities,
         AddType "AddType" = ContinuousEffect::AddType(_),
         MaxHp "MaxHp" = ContinuousEffect::MaxHp(_),
         NoWeakness "NoWeakness" = ContinuousEffect::NoWeakness,
@@ -312,6 +330,8 @@ names! {
         Cannot "Cannot" = ContinuousEffect::Cannot(_),
         Can "Can" = ContinuousEffect::Can(_),
         EvolveOnEnteredTurn "EvolveOnEnteredTurn" = ContinuousEffect::EvolveOnEnteredTurn(_),
+        EvolveAnyTurn "EvolveAnyTurn" = ContinuousEffect::EvolveAnyTurn,
+        AttackOnFirstTurn "AttackOnFirstTurn" = ContinuousEffect::AttackOnFirstTurn,
         CannotUseAttack "CannotUseAttack" = ContinuousEffect::CannotUseAttack(_),
         AttackNeedsHeads "AttackNeedsHeads" = ContinuousEffect::AttackNeedsHeads,
         NoAttackDamage "NoAttackDamage" = ContinuousEffect::NoAttackDamage(_),
@@ -341,6 +361,7 @@ names! {
         PrizesTakenOncePerGame "PrizesTakenOncePerGame" =
             ContinuousEffect::PrizesTakenOncePerGame { .. },
         NoPrizesTaken "NoPrizesTaken" = ContinuousEffect::NoPrizesTaken(_),
+        MorePrizes "MorePrizes" = ContinuousEffect::MorePrizes { .. },
         RetreatEnergyToHand "RetreatEnergyToHand" = ContinuousEffect::RetreatEnergyToHand,
     }
 }

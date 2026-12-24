@@ -10,6 +10,8 @@ from test_ptcg_py import CARDS, DATA, DECKS, HERE, numpy
 EFFECTS = [
     "NegateAbilities",
     "NegateTools",
+    "NegateSelfKnockOutAbilities",
+    {"NegateSpecialEnergy": 1},
     {"AddType": "fire"},
     {"MaxHp": 30},
     "NoWeakness",
@@ -21,6 +23,8 @@ EFFECTS = [
     {"Cannot": "Retreat"},
     {"Can": "Attack"},
     {"EvolveOnEnteredTurn": "grass"},
+    "EvolveAnyTurn",
+    "AttackOnFirstTurn",
     {"CannotUseAttack": 1},
     "AttackNeedsHeads",
     {"NoAttackDamage": "OpponentsPokemon"},
@@ -32,6 +36,9 @@ EFFECTS = [
     {"NoTrainerEffects": "supporter"},
     {"NoCondition": "All"},
     {"NoCondition": {"Only": "Asleep"}},
+    {"RecoversFrom": "All"},
+    {"RecoversFrom": {"Only": "Confused"}},
+    "CannotAttachSpecialEnergy",
     {"DamageDealt": {"amount": -20, "when": "Always"}},
     {"DamageToOpponentsActive": 30},
     {"DamageToOpponentsActiveWithTag": {"amount": 30, "tag": "ex"}},
@@ -42,7 +49,12 @@ EFFECTS = [
     {"SurviveAttack": {"full_hp": True, "when": "Always"}},
     {"KnockedOutToHand": "Any"},
     {"PrizesTaken": {"amount": -1, "when": {"AttackDamage": "OpponentsPokemon"}}},
+    {"PrizesTakenOncePerGame": {"amount": -1, "when": {"AttackDamage": "OpponentsPokemon"}}},
     {"NoPrizesTaken": {"AttackDamage": "Always"}},
+    {"NoPrizesTaken": {"AttackDamageInActive": "Always"}},
+    {"NoPrizesTaken": {"AttackDamageInActive": "OpponentsPokemon"}},
+    {"MorePrizes": {"count": 1, "from": "Active"}},
+    {"MorePrizes": {"count": 2, "from": {"OfStage": "stage1"}}},
     "RetreatEnergyToHand",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
@@ -51,6 +63,9 @@ LISTENERS = [
     "Damaged",
     "DamagedInActiveByOpponent",
     {"EnergyAttached": "This"},
+    {"AttachedFromHand": "Any"},
+    {"AttachedFromHand": "Bench"},
+    {"DiscardedByHoldersAttack": "fire"},
     {"EndOfTurn": "Opponent"},
     "Checkup",
     {"KnockedOut": {"pokemon": {"Field": "Own"}, "when": "Any"}},
@@ -100,6 +115,30 @@ def with_trainers():
         card = {"id": card_id, "name": f"架空の{kind}", "trainer": kind, "text": "架空の効果。"}
         data["cards"].append(item | card)
     return ptcg_py.CardDb.from_json(json.dumps(data))
+
+
+def with_special_energies():
+    """特殊エネルギー（ID は 401 と 402）を足したカードと、それを入れたデッキ。"""
+    data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+    colorless = "このカードは、ポケモンについているかぎり、無色エネルギー"
+    texts = {
+        401: f"{colorless}1個ぶんとしてはたらく。たねポケモンについているなら、すべてのタイプの"
+        "エネルギー1個ぶんとしてはたらく。",
+        402: f"{colorless}2個ぶんとしてはたらく。このカードをつけているポケモンが使うワザの、"
+        "相手のポケモンへのダメージは「-20」される。",
+    }
+    for card_id, text in texts.items():
+        name = f"架空のエネルギー{card_id}"
+        card = {"kind": "special_energy", "id": card_id, "name": name, "text": text}
+        data["cards"].append(card | {"expansion": "SV1S", "regulations": [], "tags": []})
+    decks = []
+    for deck in DECKS:
+        energies = [i for i, card in enumerate(deck) if card in (101, 102)]
+        deck = list(deck)
+        for i, card in zip(energies, [401, 402] * 4):
+            deck[i] = card
+        decks.append(deck)
+    return ptcg_py.CardDb.from_json(json.dumps(data)), decks
 
 
 def edited(game, change, cards=CARDS):
@@ -161,14 +200,14 @@ class SameAsTheDictionary(unittest.TestCase):
                 for player in state["players"]
                 for pokemon in (player["active"], *player["bench"])
             ]
-            sources = ("Attack", "Ability", "Trainer", "Tool")
+            sources = ("Attack", "Ability", "Trainer", "Tool", "Energy")
             for i, kind in enumerate(kinds):
                 state["effects"].append(
                     {
                         "pokemon": ids[i % len(ids)],
                         "kind": kind,
                         "span": spans[i % 3],
-                        "origin": {sources[i % 4]: active},
+                        "origin": {sources[i % 5]: active},
                         "user": ("P0", "P1")[i % 2],
                     }
                 )
@@ -206,6 +245,11 @@ class SameAsTheDictionary(unittest.TestCase):
                 (0, False, "owner:シロナ", None),
             ],
             "NoCondition": [(0, False, None, None), (0, False, "condition:Asleep", None)],
+            "NegateSpecialEnergy": [(1, False, None, None)],
+            "RecoversFrom": [(0, False, None, None), (0, False, "condition:Confused", None)],
+            "PrizesTakenOncePerGame": [(-1, False, None, "opponents_attack_damage")],
+            "on:AttachedFromHand": [(0, False, None, None), (0, False, "benched", None)] * 2,
+            "on:DiscardedByHoldersAttack": [(0, False, "type:fire", None)] * 2,
             "DamageToOpponentsActiveWithTag": [(30, False, "tag:ex", None)],
             "ConditionCounters": [
                 (3, True, "condition:Poisoned", None),
@@ -213,7 +257,12 @@ class SameAsTheDictionary(unittest.TestCase):
             ],
             "SurviveAttack": [(0, False, "full_hp", None)],
             "PrizesTaken": [(-1, False, None, "opponents_attack_damage")],
-            "NoPrizesTaken": [(0, False, None, "attack_damage")],
+            "NoPrizesTaken": [
+                (0, False, None, "attack_damage"),
+                (0, False, None, "attack_damage_in_active"),
+                (0, False, None, "opponents_attack_damage_in_active"),
+            ],
+            "MorePrizes": [(1, False, "active", None), (2, False, "stage1", None)],
             "on:EndOfTurn": [(0, False, "pokemon_of:Opponent", None)] * 2,
             "on:KnockedOut": [(0, False, "pokemon_of:Own", None)] * 2,
         }.items():
@@ -222,6 +271,62 @@ class SameAsTheDictionary(unittest.TestCase):
         player_rows = {(e["effect"], e["recipients"], e["conditional"]) for e in found if e["pokemon"] < 0}
         self.assertIn(("CannotPlay", "own_player", False), player_rows)
         self.assertIn(("MaxHp", "both_pokemon", True), player_rows)
+
+    def test_knock_outs_and_played_cards(self):
+        game = self.main_phase()
+        turn, me = game.turn, game.player
+        by_damage = {"user": "P0", "in_active": True, "more_prizes": 0}
+
+        def change(state):
+            own, rival = state["players"][me], state["players"][1 - me]
+            own["bench"][0]["knocked_out"] = True
+            names = ("P0", "P1") if me == 0 else ("P1", "P0")
+            cards = [player["deck"][0] for player in (own, rival)]
+            for card in cards:
+                state["cards"][card]["known"] = [True, True]
+            fields = ("turn", "owner", "card", "types", "attack")
+            state["history"]["knock_outs"] = [
+                dict(zip(fields, values))
+                for values in (
+                    (turn - 1, names[0], cards[0], ["fire", "dragon"], by_damage),
+                    (turn, names[0], cards[0], ["water"], None),
+                    (turn, names[1], cards[1], [], by_damage),
+                )
+            ]
+            state["history"]["played"] = [{"turn": turn, "player": names[1], "card": cards[1]}]
+            state["history"]["once_per_game"][1 - me] = [state["cards"][cards[1]]["id"]]
+
+        other = edited(game, change)
+        self.check(other)
+        found = rows(other.encode(me))
+        waiting = [e["slot"] for e in found["entities"] if e["knocked_out"]]
+        self.assertEqual(waiting, [0])
+        columns = ("record", "side", "turn", "by_attack_damage", "type_fire", "type_water", "type_dragon")
+        self.assertEqual(
+            [tuple(h[c] for c in columns) for h in found["history"]],
+            [
+                ("knocked_out", "own", turn - 1, True, True, False, True),
+                ("knocked_out", "own", turn, False, False, True, False),
+                ("knocked_out", "opponent", turn, True, False, False, False),
+                ("played", "opponent", turn, False, False, False, False),
+                ("once_per_game", "opponent", 0, False, False, False, False),
+            ],
+        )
+
+    def test_special_energies_in_random_games(self):
+        cards, decks = with_special_energies()
+        seen = set()
+        for seed in range(6):
+            game, chooser = ptcg_py.Game(cards, decks, seed), ptcg_py.RandomChooser(seed)
+            while not game.done:
+                self.check(game, cards)
+                for e in rows(game.encode())["entities"]:
+                    if e["energy_total"]:
+                        seen |= {name for name in ("any", "colorless") if e[f"energy_{name}"]}
+                game.step(chooser.choose(game.num_actions))
+        self.assertEqual(seen, {"any", "colorless"})
+        kinds = {cards.card(card)["kind"] for card in (101, 401)}
+        self.assertEqual(kinds, {"basic_energy", "special_energy"})
 
     def test_conditions_stadium_and_tools(self):
         cards = with_trainers()

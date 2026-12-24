@@ -6,7 +6,7 @@ use ptcg_cards::CardDb;
 use ptcg_engine::{
     AttachedTo, AttackerKind, CardId, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, EffectPeriod, EffectSource, KnockOutCondition,
-    PassiveCondition, PlayerEffectView, PokemonEffect, PokemonEffectView, Recipients,
+    PassiveCondition, PlayerEffectView, PokemonEffect, PokemonEffectView, PrizeSource, Recipients,
     SpecialCondition, TriggerPokemon, TriggerWhen,
 };
 use serde::Serialize;
@@ -121,6 +121,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::NegateAbilities
         | E::NegateTools
         | E::CannotAttachSpecialEnergy
+        | E::NegateSelfKnockOutAbilities
+        | E::EvolveAnyTurn
+        | E::AttackOnFirstTurn
         | E::NoWeakness
         | E::NoResistance
         | E::NoAttackCost
@@ -195,6 +198,13 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::KnockedOutToHand(condition) | E::NoPrizesTaken(condition) => {
             when(knock_out_condition(condition))
         }
+        E::MorePrizes { count, from } => Detail {
+            argument: match from {
+                PrizeSource::Active => Argument::Active,
+                PrizeSource::OfStage(stage) => Argument::Stage(stage),
+            },
+            ..amount(count)
+        },
         E::PrizesTaken {
             amount: change,
             when: condition,
@@ -259,6 +269,8 @@ fn knock_out_condition(condition: KnockOutCondition) -> i32 {
         KnockOutCondition::Any => 0,
         KnockOutCondition::AttackDamage(DamageCondition::Always) => 2,
         KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon) => 3,
+        KnockOutCondition::AttackDamageInActive(DamageCondition::Always) => 4,
+        KnockOutCondition::AttackDamageInActive(DamageCondition::OpponentsPokemon) => 5,
     }
 }
 

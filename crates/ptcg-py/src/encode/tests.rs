@@ -4,8 +4,8 @@ use std::fmt::Debug;
 use ptcg_engine::{
     AbilityIndex, AttachedTo, AttackIndex, AttackerKind, CardTag, CardTags, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, EnergyType,
-    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, Stage, TrainerKind,
-    TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, PrizeSource, Stage,
+    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -191,6 +191,7 @@ fn vocabulary_names_match_the_dictionary() {
             E::NegateAbilities,
             E::NegateTools,
             E::NegateSpecialEnergy(1),
+            E::NegateSelfKnockOutAbilities,
             E::AddType(T::Fire),
             E::MaxHp(10),
             E::NoWeakness,
@@ -202,6 +203,8 @@ fn vocabulary_names_match_the_dictionary() {
             E::Cannot(PokemonAction::Attack),
             E::Can(PokemonAction::Attack),
             E::EvolveOnEnteredTurn(T::Grass),
+            E::EvolveAnyTurn,
+            E::AttackOnFirstTurn,
             E::CannotUseAttack(AttackIndex(0)),
             E::AttackNeedsHeads,
             E::NoAttackDamage(always),
@@ -246,6 +249,10 @@ fn vocabulary_names_match_the_dictionary() {
                 when: KnockOutCondition::Any,
             },
             E::NoPrizesTaken(KnockOutCondition::Any),
+            E::MorePrizes {
+                count: 1,
+                from: PrizeSource::Active,
+            },
             E::RetreatEnergyToHand,
         ],
     );
@@ -284,6 +291,14 @@ fn every_tag_has_its_own_code() {
     assert_eq!(name(v::Argument::None), "none");
     assert_eq!(name(v::Argument::WithAbility), "with_ability");
     assert_eq!(name(v::Argument::Benched), "benched");
+    assert_eq!(name(v::Argument::Active), "active");
+    for (stage, expected) in [
+        (Stage::Basic, "basic"),
+        (Stage::Stage1, "stage1"),
+        (Stage::Stage2, "stage2"),
+    ] {
+        assert_eq!(name(v::Argument::Stage(stage)), expected);
+    }
     assert_eq!(
         name(v::Argument::Type(EnergyType::Colorless)),
         "type:colorless"

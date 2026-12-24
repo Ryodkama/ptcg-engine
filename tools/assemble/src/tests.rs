@@ -1,6 +1,7 @@
 //! 句の型ごと、つなぎの規則ごとのテスト（docs/design-cards.md 10.4）。効果文ごとには書かない。
 
 mod groups;
+mod mechanisms;
 mod phrases;
 mod special_energy;
 mod usage;
@@ -30,6 +31,15 @@ const ATTACKS: [&str; 2] = ["ジャブ", "かそくづき"];
 /// 名前で指すカード。
 const FLAMIGO: CardId = CardId(70);
 const LUNATONE: CardId = CardId(71);
+/// [`card_of`] で引けるカード。名前を 6 つ並べる効果文にも足りる数にする。
+const NAMED_CARDS: [(&str, CardId); 6] = [
+    ("カラミンゴ", FLAMIGO),
+    ("ルナトーン", LUNATONE),
+    ("ソルロック", CardId(72)),
+    ("ポッポ", CardId(73)),
+    ("ヤドン", CardId(74)),
+    ("イーブイ", CardId(75)),
+];
 
 /// 句の型の表の展開は重いので、1 回だけ行って使い回す。
 fn assembler() -> &'static Assembler {
@@ -38,11 +48,8 @@ fn assembler() -> &'static Assembler {
 }
 
 fn card_of(name: &str) -> Option<CardId> {
-    match name {
-        "カラミンゴ" => Some(FLAMIGO),
-        "ルナトーン" => Some(LUNATONE),
-        _ => None,
-    }
+    let mut cards = NAMED_CARDS.into_iter();
+    cards.find_map(|(named, card)| (named == name).then_some(card))
 }
 
 fn attack_names() -> Vec<String> {
@@ -468,10 +475,17 @@ const EXAMPLES: &[(&str, Option<Damage>)] = &[
     ),
 ];
 
+fn examples() -> impl Iterator<Item = &'static (&'static str, Option<Damage>)> {
+    EXAMPLES
+        .iter()
+        .chain(phrases::EXAMPLES)
+        .chain(mechanisms::EXAMPLES)
+}
+
 #[test]
 fn every_phrase_type_has_an_example() {
     let mut used = BTreeSet::new();
-    for &(text, printed) in EXAMPLES.iter().chain(phrases::EXAMPLES) {
+    for &(text, printed) in examples() {
         let assembly = try_assemble(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         for step in &assembly.steps {
             used.extend(step.phrase.iter().map(|p| p.key));
@@ -1772,7 +1786,7 @@ fn assert_wholes_are_listed(
 #[test]
 fn every_phrase_can_be_written_as_code() {
     let attacks = attack_names();
-    for (text, _) in EXAMPLES.iter().chain(phrases::EXAMPLES) {
+    for (text, _) in examples() {
         let assembly = try_assemble(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         let names: Vec<String> = assembly
             .steps

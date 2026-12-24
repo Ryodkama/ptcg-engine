@@ -6,7 +6,9 @@
 
 use std::fmt;
 
-use ptcg_engine::{AttackDef, Damage, DamageMark, DamageSpec, Effect, Expr, Target, WeaknessRule};
+use ptcg_engine::{
+    AttackDef, Cond, Damage, DamageMark, DamageSpec, Effect, Expr, FirstTurn, Target, WeaknessRule,
+};
 
 /// ワザの効果文 1 つから作った部品の集まり。[`AttackText::and`] でつなぐ。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,6 +24,10 @@ pub struct AttackText {
     ignores_effects: bool,
     /// ダメージの表記の無いワザにだけ使える。
     unprinted: bool,
+    /// 使える条件。すべてを満たすときだけ使える。
+    conditions: Vec<Cond>,
+    /// 先攻プレイヤーの最初の番に使えるか。
+    first_turn: FirstTurn,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
@@ -62,6 +68,10 @@ pub enum TextPart<'a> {
     IgnoringEffects,
     /// [`unprinted`]
     Unprinted,
+    /// [`usable_when`]
+    UsableWhen(&'a Cond),
+    /// [`usable_on_first_turn`]
+    UsableOnFirstTurn,
     /// [`effects`]
     Effects(&'a Effect),
 }
@@ -79,7 +89,15 @@ impl AttackText {
         let extra = self.extra_damage.iter().map(TextPart::AlsoDamage);
         let ignoring = self.ignores_effects.then_some(TextPart::IgnoringEffects);
         let unprinted = self.unprinted.then_some(TextPart::Unprinted);
-        before
+        let first_turn = match self.first_turn {
+            FirstTurn::Allowed => Some(TextPart::UsableOnFirstTurn),
+            FirstTurn::Forbidden => None,
+        };
+        let conditions = self.conditions.iter().map(TextPart::UsableWhen);
+        first_turn
+            .into_iter()
+            .chain(conditions)
+            .chain(before)
             .chain(modifiers)
             .chain(extra)
             .chain(unprinted)
@@ -99,6 +117,11 @@ impl AttackText {
         self.weakness = other.weakness.or(self.weakness);
         self.ignores_effects |= other.ignores_effects;
         self.unprinted |= other.unprinted;
+        self.conditions.extend(other.conditions);
+        self.first_turn = match self.first_turn {
+            FirstTurn::Allowed => FirstTurn::Allowed,
+            FirstTurn::Forbidden => other.first_turn,
+        };
         self
     }
 
@@ -166,6 +189,8 @@ impl AttackText {
             before_damage: seq(self.before_damage),
             damage,
             effects: seq(self.effects),
+            condition: all_of(self.conditions),
+            first_turn: self.first_turn,
             ..AttackDef::default()
         })
     }
@@ -176,6 +201,13 @@ fn seq(mut effects: Vec<Effect>) -> Option<Effect> {
         0 => None,
         1 => effects.pop(),
         _ => Some(Effect::seq(effects)),
+    }
+}
+
+fn all_of(mut conditions: Vec<Cond>) -> Option<Cond> {
+    match conditions.len() {
+        0 | 1 => conditions.pop(),
+        _ => Some(Cond::And(conditions)),
     }
 }
 
@@ -253,6 +285,24 @@ pub fn also_damage_by(target: Target, amount: Expr) -> AttackText {
 pub fn unprinted() -> AttackText {
     AttackText {
         unprinted: true,
+        ..AttackText::default()
+    }
+}
+
+/// 「このワザは、〜なら（でなければ）使えない。」。`condition` を満たすときだけワザを使える。
+#[must_use]
+pub fn usable_when(condition: Cond) -> AttackText {
+    AttackText {
+        conditions: vec![condition],
+        ..AttackText::default()
+    }
+}
+
+/// 「このワザは、先攻プレイヤーの最初の番でも使える。」
+#[must_use]
+pub fn usable_on_first_turn() -> AttackText {
+    AttackText {
+        first_turn: FirstTurn::Allowed,
         ..AttackText::default()
     }
 }

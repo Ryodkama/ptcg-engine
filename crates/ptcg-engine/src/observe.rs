@@ -9,7 +9,7 @@ use std::num::NonZeroU8;
 use serde::Serialize;
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
-use crate::catalog::{ContinuousEffect, Passive, Provides, Trigger};
+use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -79,6 +79,9 @@ pub struct PlayerView {
     playing: Vec<CardView>,
     setup: SetupReport,
     effects: Vec<PlayerEffectView>,
+    knock_outs: Vec<KnockOutView>,
+    played: Vec<CardId>,
+    once_per_game: Vec<CardId>,
 }
 
 impl PlayerView {
@@ -147,6 +150,64 @@ impl PlayerView {
     pub fn effects(&self) -> &[PlayerEffectView] {
         &self.effects
     }
+
+    /// 今の番と 1 つ前の番にきぜつした、このプレイヤーのポケモン。きぜつした順。番の後のポケモンチェックでの
+    /// きぜつは、どの番にも数えないので含まない。公開の情報で、「前の相手の番に、自分のポケモンが
+    /// きぜつしていたなら」の判定に使われる。
+    #[must_use]
+    pub fn knock_outs(&self) -> &[KnockOutView] {
+        &self.knock_outs
+    }
+
+    /// 今の番に、このプレイヤーが手札から出して使ったグッズ、サポート、スタジアム。使った順。公開の情報で、
+    /// 「この番、手札からサポートを出して使っていたなら」の判定に使われる。使ったあとに山札や手札へ動く
+    /// ことがあるので、添字は出さない。
+    #[must_use]
+    pub fn played(&self) -> &[CardId] {
+        &self.played
+    }
+
+    /// このプレイヤーの、「対戦中、1回しかはたらかない」効果がもう働いたカード。名前が同じカードは、最初に
+    /// 働いた 1 枚だけを出す。公開の情報。
+    #[must_use]
+    pub fn once_per_game(&self) -> &[CardId] {
+        &self.once_per_game
+    }
+}
+
+/// きぜつしたポケモン 1 匹の見え方。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnockOutView {
+    turn: u32,
+    card: CardId,
+    types: Vec<EnergyType>,
+    by_attack_damage: bool,
+}
+
+impl KnockOutView {
+    /// きぜつした番の数（[`TurnInfo::number`]）。
+    #[must_use]
+    pub fn turn(&self) -> u32 {
+        self.turn
+    }
+
+    /// きぜつしたときの、いちばん上のカード。きぜつしたあとに動くことがあるので、添字は出さない。
+    #[must_use]
+    pub fn card(&self) -> CardId {
+        self.card
+    }
+
+    /// きぜつしたときのタイプ。タイプを足す効果を反映したもの。
+    #[must_use]
+    pub fn types(&self) -> &[EnergyType] {
+        &self.types
+    }
+
+    /// ワザのダメージを受けてきぜつしたか。ワザや特性の効果、ダメカンによるきぜつなら `false`。
+    #[must_use]
+    pub fn by_attack_damage(&self) -> bool {
+        self.by_attack_damage
+    }
 }
 
 /// 場のポケモンの見え方。
@@ -161,6 +222,7 @@ pub struct PokemonView {
     entered_turn: Option<u32>,
     conditions: SpecialConditions,
     effects: Vec<PokemonEffectView>,
+    knocked_out: bool,
 }
 
 /// 付いているエネルギー 1 枚が働くタイプと個数。
@@ -240,6 +302,14 @@ impl PokemonView {
     #[must_use]
     pub fn effects(&self) -> &[PokemonEffectView] {
         &self.effects
+    }
+
+    /// 効果できぜつさせられ、きぜつの処理を待っているか。きぜつさせた効果の中の判断で `true` になる
+    /// （「使ったなら、このポケモンをきぜつさせる」特性で、エネルギーをつけるポケモンを選ぶときなど）。
+    /// 両者に公開する。
+    #[must_use]
+    pub fn knocked_out(&self) -> bool {
+        self.knocked_out
     }
 }
 
@@ -478,6 +548,7 @@ impl GameState {
             entered_turn: pokemon.entered_turn(),
             conditions: *pokemon.conditions(),
             effects: self.pokemon_effect_views(pokemon),
+            knocked_out: pokemon.is_knocked_out_by_effect(),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
@@ -509,6 +580,13 @@ impl GameState {
                     source: self.effect_source(source),
                 })
                 .collect(),
+            knock_outs: self.knock_out_views(owner),
+            played: self
+                .history()
+                .played_this_turn(self.turn(), owner)
+                .filter_map(|card| Some(self.card(card)?.id()))
+                .collect(),
+            once_per_game: self.history().once_per_game(owner).to_vec(),
         }
     }
 
@@ -526,6 +604,20 @@ impl GameState {
             .map(|unit| ProvidedEnergy {
                 provides: unit.provides,
                 units: unit.count,
+            })
+            .collect()
+    }
+
+    fn knock_out_views(&self, owner: PlayerId) -> Vec<KnockOutView> {
+        let records = self.history().recent_knock_outs(self.turn(), owner);
+        records
+            .filter_map(|record| {
+                Some(KnockOutView {
+                    turn: record.turn.get(),
+                    card: self.card(record.card)?.id(),
+                    types: record.types.clone(),
+                    by_attack_damage: record.attack.is_some(),
+                })
             })
             .collect()
     }

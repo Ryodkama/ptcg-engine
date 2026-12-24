@@ -20,6 +20,7 @@ use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
 use crate::effect::{Effect, field_pokemon};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::turn::TurnInfo;
@@ -109,12 +110,13 @@ pub(crate) enum TriggerEvent {
     /// ワザを使ったポケモン `pokemon` に付いていた特殊エネルギーが、そのワザの効果でトラッシュされ、ワザの
     /// あとの効果が働く。働くかは、トラッシュするときに決めておく。
     EnergyDiscardedByAttack { energy: CardIdx, pokemon: PokemonId },
-    /// 場のポケモンがきぜつした。`attacker` は、ワザのダメージを受けてきぜつしたなら、
-    /// そのワザを使ったプレイヤー。
+    /// 場のポケモンがきぜつした。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
     KnockedOut {
         pokemon: PokemonId,
         owner: PlayerId,
-        attacker: Option<PlayerId>,
+        // 前の版の保存データは、ワザを使ったプレイヤーだけを持つ。黙って「なし」と読まず、エラーにする。
+        #[serde(alias = "attacker")]
+        attack: Option<AttackKnockOut>,
     },
 }
 
@@ -280,8 +282,8 @@ struct Listener<'a> {
 }
 
 /// 今聞いているもの。番のプレイヤー、相手の順に、バトル場、ベンチの順で、特性（表記の順）、
-/// 付いているどうぐ（つけた順）、付いている特殊エネルギー（つけた順）、受けたリスナー（受けた順）と並べる。並びは順番を選ぶ判断の
-/// 選択肢の並びにだけ使う。
+/// 付いているどうぐ（つけた順）、付いている特殊エネルギー（つけた順）、受けたリスナー（受けた順）と並べる。
+/// 並びは順番を選ぶ判断の選択肢の並びにだけ使う。
 fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     let phase = state.phase();
     let mut listeners = Vec::new();
@@ -422,7 +424,7 @@ impl Listener<'_> {
                 let Occasion::Event(TriggerEvent::KnockedOut {
                     pokemon,
                     owner,
-                    attacker,
+                    attack,
                 }) = occasion
                 else {
                     return false;
@@ -431,7 +433,7 @@ impl Listener<'_> {
                     TriggerPokemon::This => pokemon == self.holder,
                     TriggerPokemon::Field(whose) => is_whose(whose, self.user, owner),
                 };
-                whose && when.holds(attacker, owner)
+                whose && when.holds(attack, owner)
             }
         }
     }

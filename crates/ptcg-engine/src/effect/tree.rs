@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    CardTag, ContinuousEffect, EnergyType, Hp, Recipients, Stage, TrainerKind, Trigger,
+    CardTag, ContinuousEffect, EnergyType, Hp, KnockOutCondition, Recipients, Stage, TrainerKind,
+    Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
@@ -57,6 +58,17 @@ pub enum Effect {
         /// 回数。
         times: Expr,
         /// 繰り返す効果。
+        body: Box<Effect>,
+    },
+    /// `pokemon` のポケモンそれぞれについて、並びの順に、その 1 匹を `each` に入れて `body` を行う
+    /// （「ベンチポケモン全員からそれぞれ進化するカードを〜1枚ずつ選び」）。もう場にいないポケモンの
+    /// ぶんは飛ばす。
+    ForEachPokemon {
+        /// 順に行うポケモン。
+        pokemon: Var,
+        /// 今行っている 1 匹を入れる変数。
+        each: Var,
+        /// 1 匹ごとに行う効果。
         body: Box<Effect>,
     },
     /// コインを投げ、結果を `store` に入れる。
@@ -254,6 +266,14 @@ pub enum Effect {
         /// 取り除いた数を入れる変数。
         store: Var,
     },
+    /// `target` のポケモンそれぞれをきぜつさせる。ダメージもダメカンも使わないので、「ワザのダメージを
+    /// 受けてきぜつしたとき」の効果は働かず、「きぜつせず、残りHPが「10」の状態で場に残る」でも残らない
+    /// （公式 Q&A のトドロクツキex「くるいえぐる」、メガアブソルex「デスピリオド」）。サイドはとられる。
+    /// きぜつの処理は、効果を解決し終えたあとの確認で行う（公式 Q&A のレアコイル「かじょうほうでん」）。
+    KnockOut {
+        /// きぜつさせるポケモン。
+        target: Target,
+    },
     /// `target` のポケモンそれぞれの HP を `amount` 回復する。のっているダメカンより多くは取り除かない。
     Heal {
         /// 回復するポケモン。
@@ -353,12 +373,13 @@ pub enum Effect {
         /// 回復するポケモン。
         target: Target,
     },
-    /// 手札の `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
-    /// できるか、1 進化をとばして進化できるときだけ行う。手札から出して進化させたことになり
-    /// （上級ガイド p.53）、「進化させたとき」の特性を使える。進化の時期の制限は、効果文に
-    /// 書かれていれば選ぶ元の条件で表す（上級ガイド p.31）。
+    /// 手札か山札の `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
+    /// できるか、1 進化をとばして進化できるときだけ行う。手札からなら、手札から出して進化させたことに
+    /// なり（上級ガイド p.53）、「進化させたとき」の特性を使える。山札からなら使えない（公式 Q&A の
+    /// ハハコモリ「こそだて」とモロバレル）。進化の時期の制限は、効果文に書かれていれば選ぶ元の条件で
+    /// 表す（上級ガイド p.31）。
     Evolve {
-        /// 進化先のカード。効果を使ったプレイヤーの手札にあるもの。
+        /// 進化先のカード。効果を使ったプレイヤーの手札か山札にあるもの。
         card: Var,
         /// 進化させる、効果を使ったプレイヤーの場のポケモン。
         pokemon: Var,
@@ -412,6 +433,17 @@ pub enum PokemonGroup {
     Bench(PlayerSpec),
     /// 場のポケモン全員。
     Field(PlayerSpec),
+    /// おたがいの場のポケモン全員。自分、相手の順。
+    BothFields,
+}
+
+/// 進化の時期の制限（上級ガイド p.8）を守るか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EvolveTiming {
+    /// 効果での進化は、書かれていなければ守らない（上級ガイド p.31）。
+    AnyTime,
+    /// おたがいの最初の番と、この番に場に出たか進化したポケモンは除く。
+    ByRule,
 }
 
 /// 選べる場のポケモン。
@@ -443,6 +475,19 @@ pub enum PokemonFilter {
     /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
     /// この番に場に出たポケモンは除く（「ふしぎなアメ」の括弧書き）。
     SkipsStage1Into(Var),
+    /// 変数に入れたカード（最初の 1 枚）へ、そのまま進化できるポケモン。
+    EvolvesInto(Var, EvolveTiming),
+    /// 今、進化の時期の制限（[`EvolveTiming::ByRule`]）にかからない、この進化段階のポケモン。進化先が
+    /// あるかは見ない。
+    EvolvableOfStage(Stage),
+    /// ダメカンがちょうどこの数のっているポケモン（「ダメカンが6個のっている相手のポケモン」。
+    /// 公式 Q&A のグレイシアex「ユークレース」）。
+    WithDamageCounters(u16),
+    /// 残り HP がこの値以下のポケモン（「残りHPが「50」以下の相手のポケモン」）。
+    RemainingHpAtMost(Hp),
+    /// 選ぶ元から「このポケモン」を除いた中で、残り HP が一番少ないポケモン。同じ値なら、どれも選べる
+    /// （公式 Q&A のインテレオン「しとめる」）。
+    LeastRemainingHpExceptThis,
 }
 
 /// カードを選ぶ元。
@@ -527,6 +572,10 @@ pub enum CardFilter {
     /// 基本エネルギー」）。タイプはポケモンのタイプか、基本エネルギーのタイプ。タイプの無いカードは
     /// どのカードとも違うとする。選んでいる途中でなければ、どのカードも満たす。
     DifferentTypeFromPicked,
+    /// 特性を持つポケモン（「（特性を持つポケモンをのぞく）」）。
+    PokemonWithAbility,
+    /// 対象のポケモンのどれかから、そのまま進化するカード（「このポケモンから進化するカード」）。
+    EvolvesFrom(Target, EvolveTiming),
     /// すべてを満たす。
     AllOf(Vec<CardFilter>),
     /// どれかを満たす（「ポケモンまたは基本エネルギー」）。
@@ -692,10 +741,46 @@ pub enum Cond {
     /// 前の番に、`player` のポケモンがきぜつしていた（「前の相手の番に、自分のポケモンが
     /// きぜつしていたなら」）。何匹きぜつしても 1 度だけ働く（上級ガイド p.55〜56）。
     KnockedOutLastTurn(PlayerSpec),
+    /// 前の番に、`player` の `pokemon` を満たすポケモンが、`when` のとおりにきぜつしていた（「前の相手の
+    /// 番に、ワザのダメージで、自分の闘ポケモンがきぜつしていたなら」）。ポケモンは、きぜつしたときの
+    /// カードとタイプで判定する。ポケモンチェックでのきぜつは数えない（公式 Q&A のルカリオ
+    /// 「アベンジナックル」、テラキオン「かたきうち」）。
+    KnockedOutLastTurnWhere {
+        /// きぜつしたポケモンの持ち主。
+        player: PlayerSpec,
+        /// きぜつしたポケモン。今の盤面で決まる条件（のっているダメカンなど）は満たさない。
+        pokemon: PokemonFilter,
+        /// きぜつのしかた。
+        when: KnockOutCondition,
+    },
+    /// 解決しているワザのダメージで、`player` のポケモンがきぜつする（「このワザのダメージで、相手の
+    /// ポケモンがきぜつしたなら」）。ワザの効果できぜつしたポケモンは数えない。
+    KnockedOutByThisAttack(PlayerSpec),
     /// `player` の最初の番の中（「最初の自分の番にだけ1回使える」）。
     FirstTurnOf(PlayerSpec),
+    /// 後攻プレイヤーの最初の番の中。
+    SecondPlayersFirstTurn,
+    /// この番に、`player` が手札からこのトレーナーズを出して使っていた（「この番、手札からサポートを出して
+    /// 使っていたなら」）。
+    PlayedThisTurn(PlayerSpec, CardFilter),
+    /// 前の `player` の番に、`user` のポケモンがワザを使っていた。こんらんなどで使ったことにならなかった
+    /// ワザは数えない（上級ガイド p.39、公式 Q&A のコライドン「はじょうもうこう」）。
+    AttackedLastTurn {
+        /// ワザを使ったプレイヤー。
+        player: PlayerSpec,
+        /// ワザを使ったポケモン。
+        user: LastAttacker,
+        /// ワザの名前。`None` ならどのワザでもよい。
+        attack: Option<String>,
+    },
     /// この番に、対象のどれかが進化していた（上級ガイド p.64）。
     Evolved(Target),
+    /// この番に、対象のどれかが、このカードと同じ名前のポケモンから進化していた（「この番、このポケモンが
+    /// 「●●」から進化していたなら」）。
+    EvolvedFrom(Target, CardId),
+    /// この番に、対象のどれかに、手札から「ポケモンのどうぐ」をつけていた。もう付いていなくてもよい
+    /// （公式 Q&A のコジョンド「たつじんのムチ」）。
+    ToolAttachedFromHand(Target),
     /// この番に、対象のどれかがベンチからバトル場に出ていた（上級ガイド p.63〜64）。
     MovedFromBench(Target),
     /// この番に、対象のどれかが HP を回復していた。10 以上の回復だけを数える（上級ガイド p.65）。
@@ -708,6 +793,17 @@ pub enum Cond {
     /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
     /// つく特性を使っていたなら」）。宣言して使う特性も数え、使ったポケモンが場を離れても数える。
     UsedAbilityNamed(PlayerSpec, String),
+}
+
+/// [`Cond::AttackedLastTurn`] の、ワザを使ったポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LastAttacker {
+    /// どのポケモンでも。
+    Any,
+    /// このポケモン。ベンチにもどっていても同じポケモン（公式 Q&A のバチンウニ「ついげきバリバリ」）。
+    This,
+    /// このポケモン以外の、このタグを持つポケモン。使ったときのいちばん上のカードで判定する。
+    OtherWithTag(CardTag),
 }
 
 /// 効果を受ける側（docs/design-effects.md 4.1）。防ぐ効果は、受ける側について判定する。
@@ -736,6 +832,7 @@ impl Effect {
             | Effect::Optional { .. }
             | Effect::AndThen { .. }
             | Effect::Repeat { .. }
+            | Effect::ForEachPokemon { .. }
             | Effect::Custom(_)
             | Effect::FailAttack
             | Effect::Clear(_)
@@ -762,6 +859,7 @@ impl Effect {
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::PlaceDamageCounters { target, .. }
+            | Effect::KnockOut { target }
             | Effect::Heal { target, .. }
             | Effect::AttachEnergy { to: target, .. }
             | Effect::Listen { target, .. }
@@ -1398,6 +1496,8 @@ impl CardFilter {
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
+            | CardFilter::PokemonWithAbility
+            | CardFilter::EvolvesFrom(..)
             | CardFilter::SkipsStage1 => false,
         }
     }
@@ -1425,6 +1525,8 @@ impl CardFilter {
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
+            | CardFilter::PokemonWithAbility
+            | CardFilter::EvolvesFrom(..)
             | CardFilter::SkipsStage1 => false,
         }
     }

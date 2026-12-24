@@ -11,7 +11,9 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::EnergyType;
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
+use crate::knockout::AttackKnockOut;
 use crate::turn::TurnInfo;
 
 /// 場のポケモンに、この番に起きたこと。
@@ -21,6 +23,8 @@ pub(crate) enum Happening {
     MovedFromBench,
     /// HP を回復した。ダメカンを 1 個（10）以上取り除いたときだけ（上級ガイド p.65）。
     Healed,
+    /// 手札から「ポケモンのどうぐ」をつけた。
+    ToolAttachedFromHand,
 }
 
 /// 場のポケモン 1 匹に、ある番に起きたこと。
@@ -46,6 +50,35 @@ pub(crate) struct History {
     /// 記録する。
     #[serde(default)]
     once_per_game: [Vec<CardId>; 2],
+    /// 今の番と前の番にきぜつしたポケモン。
+    #[serde(default)]
+    knock_outs: Vec<KnockOutRecord>,
+    /// 今の番に、手札から出して使ったトレーナーズ。前の番の記録は、次に記録するときに捨てる。
+    #[serde(default)]
+    played: Vec<Played>,
+}
+
+/// ポケモン 1 匹が、番の中できぜつしたことの記録。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KnockOutRecord {
+    /// きぜつした番。
+    pub(crate) turn: NonZeroU32,
+    /// ポケモンの持ち主。
+    pub(crate) owner: PlayerId,
+    /// きぜつしたときの、いちばん上のカード。
+    pub(crate) card: CardIdx,
+    /// きぜつしたときのタイプ。タイプを足す効果を反映したもの。
+    pub(crate) types: Vec<EnergyType>,
+    /// ワザのダメージを受けてきぜつしたときの記録。
+    pub(crate) attack: Option<AttackKnockOut>,
+}
+
+/// 手札から出して使ったトレーナーズ 1 枚。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Played {
+    turn: NonZeroU32,
+    player: PlayerId,
+    card: CardIdx,
 }
 
 /// ワザを使ったことの記録。
@@ -116,6 +149,82 @@ impl History {
             PlayerId::P0 => self.once_per_game[0].push(card),
             PlayerId::P1 => self.once_per_game[1].push(card),
         }
+    }
+
+    /// 記録が指すカード。どれも、両者が見たことがある。
+    pub(crate) fn public_cards(&self) -> impl Iterator<Item = CardIdx> {
+        // フィールドを足したときに、カードを指すかを決め忘れないよう、すべて書き出す。
+        let Self {
+            knocked_out: _,
+            records: _,
+            attacks,
+            knock_outs,
+            played,
+            // カードの種類だけで、どのカードかは指さない。
+            once_per_game: _,
+        } = self;
+        let attacks = attacks.iter().flatten().filter_map(|used| used.card);
+        attacks
+            .chain(knock_outs.iter().map(|record| record.card))
+            .chain(played.iter().map(|played| played.card))
+    }
+
+    /// 今の番 `turn` と 1 つ前の番にきぜつした、`player` のポケモン。きぜつした順。
+    pub(crate) fn recent_knock_outs(
+        &self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+    ) -> impl Iterator<Item = &KnockOutRecord> {
+        self.knock_outs.iter().filter(move |record| {
+            let oldest = turn.map(|turn| turn.number().saturating_sub(1));
+            record.owner == player && oldest.is_some_and(|oldest| record.turn.get() >= oldest)
+        })
+    }
+
+    /// きぜつしたポケモンを記録する。前の番より古い記録は捨てる。
+    pub(crate) fn record_knocked_out_pokemon(&mut self, record: KnockOutRecord) {
+        let oldest = record.turn.get().saturating_sub(1);
+        self.knock_outs.retain(|old| old.turn.get() >= oldest);
+        self.knock_outs.push(record);
+    }
+
+    /// 今の番 `turn` の 1 つ前の番にきぜつした、`player` のポケモン。
+    pub(crate) fn knock_outs_last_turn(
+        &self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+    ) -> impl Iterator<Item = &KnockOutRecord> {
+        let previous = turn.and_then(|turn| turn.number().checked_sub(1));
+        self.knock_outs
+            .iter()
+            .filter(move |record| record.owner == player && Some(record.turn.get()) == previous)
+    }
+
+    /// 今の番 `turn` に、`player` が手札から `card` を出して使ったと記録する。
+    pub(crate) fn record_played(
+        &mut self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+        card: CardIdx,
+    ) {
+        let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
+            return;
+        };
+        self.played.retain(|played| played.turn == turn);
+        self.played.push(Played { turn, player, card });
+    }
+
+    /// 今の番 `turn` に、`player` が手札から出して使ったトレーナーズ。
+    pub(crate) fn played_this_turn(
+        &self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+    ) -> impl Iterator<Item = CardIdx> {
+        let turn = turn.map(TurnInfo::number_nonzero);
+        self.played
+            .iter()
+            .filter(move |played| played.player == player && Some(played.turn) == turn)
+            .map(|played| played.card)
     }
 
     /// 今の番 `turn` に、`pokemon` に `happening` が起きたか。

@@ -122,7 +122,7 @@ class EncodingSchema(TypedDict):
     version: int
     """`ENCODING_VERSION`。"""
     dtype: Literal["int32"]
-    tables: dict[Literal["globals", "entities", "effects", "actions", "cards"], list[Column]]
+    tables: dict[Literal["globals", "entities", "effects", "history", "actions", "cards"], list[Column]]
     """列の順の一覧。`"cards"` は `CardDb.features`。"""
     vocabularies: dict[str, list[str]]
     """番号の順の名前。0 番は `"none"`。"""
@@ -345,7 +345,7 @@ class Encoded:
     """1 つ以上の観測と、それぞれの選べる行動の配列。
 
     列の意味は `encoding_schema` にある。自分と相手は、観測するプレイヤーから見る。
-    行の数が観測ごとに違う 3 つの配列は続けて並べ、`i` 番目の観測の行は、
+    行の数が観測ごとに違う 4 つの配列は続けて並べ、`i` 番目の観測の行は、
     `entities[entity_offsets[i]:entity_offsets[i + 1]]` のように取り出す。
 
     pickle できない。別のプロセスに渡すか保存するときは、`numpy.array(encoded.entities)` のように
@@ -373,6 +373,18 @@ class Encoded:
         """int64[n + 1]。"""
 
     @property
+    def history(self) -> memoryview:
+        """前の番と今の番のきぜつ、今の番に手札から出して使ったトレーナーズ、対戦中に 1 回の効果がもう
+        働いたカード。int32[行, 列]。
+
+        「前の相手の番に、自分のポケモンがきぜつしていたなら」などの条件を決める。
+        """
+
+    @property
+    def history_offsets(self) -> memoryview:
+        """int64[n + 1]。"""
+
+    @property
     def actions(self) -> memoryview:
         """選べる行動。観測の中の行の番号を `step` に渡す。int32[行, 列]。"""
 
@@ -381,7 +393,7 @@ class Encoded:
         """int64[n + 1]。"""
 
     def padded(
-        self, table: Literal["entities", "effects", "actions"], width: int | None = None
+        self, table: Literal["entities", "effects", "history", "actions"], width: int | None = None
     ) -> tuple[memoryview, memoryview]:
         """行の数をそろえた int32[n, width, 列] と、行があるかの bool[n, width]。
 

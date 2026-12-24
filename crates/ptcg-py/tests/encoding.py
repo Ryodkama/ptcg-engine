@@ -9,7 +9,12 @@ import ptcg_py
 
 SCHEMA = ptcg_py.encoding_schema()
 VOCABULARIES = SCHEMA["vocabularies"]
-RAGGED = {"entities": "entity_offsets", "effects": "effect_offsets", "actions": "action_offsets"}
+RAGGED = {
+    "entities": "entity_offsets",
+    "effects": "effect_offsets",
+    "history": "history_offsets",
+    "actions": "action_offsets",
+}
 
 
 def tables(encoded):
@@ -97,9 +102,10 @@ def decode(cards, encoded, index=0):
             "poisoned": (e["poisoned"], e["poison_counters"]),
             "burned": (e["burned"], e["burn_counters"]),
             "exclusive": (*exclusive, e["paralyzed_turn"]),
+            "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
-                for name in (*VOCABULARIES["energy_type"][1:], "any")
+                for name in (*VOCABULARIES["energy_type"][1:], "any", "total")
                 if e[f"energy_{name}"]
             },
             "effects": effects(e["side"], row),
@@ -123,6 +129,17 @@ def decode(cards, encoded, index=0):
             "playing": inside(side, "playing"),
             "setup": (top[f"{side}_has_basic"], top[f"{side}_mulligans"]),
             "effects": effects(side, -1),
+            "history": [
+                {
+                    "record": h["record"],
+                    "card": ids[h["card"]],
+                    "turn": h["turn"],
+                    "by_attack_damage": h["by_attack_damage"],
+                    "types": {t for t in VOCABULARIES["energy_type"][1:] if h[f"type_{t}"]},
+                }
+                for h in found["history"]
+                if h["side"] == side
+            ],
         }
 
     used = ("energy_attached", "retreated", "supporter_played", "stadium_played")
@@ -157,6 +174,14 @@ def decode(cards, encoded, index=0):
     }
 
 
+def provided_types(provides):
+    """`Provides` が数えられる列。"""
+    if provides == "all_types":
+        return ["any"]
+    types = next(iter(provides.values()))
+    return types if isinstance(types, list) else [types]
+
+
 def expected(cards, observation):
     """辞書の観測から、`decode` が返すはずの形を作る。"""
     me = observation["me"]
@@ -182,7 +207,7 @@ def expected(cards, observation):
         else:
             inner, prefix = content["Continuous"], ""
         name, detail = split(inner)
-        amount = detail.get("amount", detail.get("value", 0))
+        amount = next((detail[key] for key in ("amount", "count", "value") if key in detail), 0)
         if name == "ConditionCounters":
             amount = next(iter(detail["change"].values()))
         kind, period = split(view["period"])
@@ -209,9 +234,10 @@ def expected(cards, observation):
             counters[name] = (conditions[name] is not None, -1 if count is None else count)
         exclusive, detail = split(conditions["exclusive"]) if conditions["exclusive"] else (None, {})
         counts = {}
-        for energy in view["energies"]:
-            kind = cards.card(energy["id"])["type"]
-            counts[kind] = counts.get(kind, 0) + 1
+        for energy in view["provided"]:
+            for kind in provided_types(energy["provides"]):
+                counts[kind] = counts.get(kind, 0) + energy["units"]
+            counts["total"] = counts.get("total", 0) + energy["units"]
         entered = view["entered_turn"]
         return {
             "id": card and card["id"],
@@ -223,6 +249,7 @@ def expected(cards, observation):
             "entered": (entered or 0, entered is not None and entered == number),
             **counters,
             "exclusive": (*([exclusive.lower()] if exclusive else []), detail.get("since", 0)),
+            "knocked_out": view["knocked_out"],
             "energy_counts": counts,
             "effects": [effect(e) for e in view["effects"]],
         }
@@ -258,6 +285,36 @@ def expected(cards, observation):
             "playing": place(view["playing"], where, "playing"),
             "setup": ({None: None, False: "no", True: "yes"}[setup["has_basic"]], setup["mulligans"]),
             "effects": [effect(e) for e in view["effects"]],
+            "history": [
+                {
+                    "record": "knocked_out",
+                    "card": k["card"],
+                    "turn": k["turn"],
+                    "by_attack_damage": k["by_attack_damage"],
+                    "types": set(k["types"]),
+                }
+                for k in view["knock_outs"]
+            ]
+            + [
+                {
+                    "record": "played",
+                    "card": card,
+                    "turn": number,
+                    "by_attack_damage": False,
+                    "types": set(),
+                }
+                for card in view["played"]
+            ]
+            + [
+                {
+                    "record": "once_per_game",
+                    "card": card,
+                    "turn": 0,
+                    "by_attack_damage": False,
+                    "types": set(),
+                }
+                for card in view["once_per_game"]
+            ],
         }
 
     first, second = observation["players"]
