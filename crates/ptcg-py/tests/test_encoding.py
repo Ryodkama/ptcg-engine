@@ -249,6 +249,10 @@ class SameAsTheDictionary(unittest.TestCase):
             # 相手の手札と、自分のサイドの一部を知っている。
             for card in (*rival["hand"][-2:], *own["prizes"][1:3]):
                 state["cards"][card]["known"][me] = True
+            # 自分の山札の、いちばん上と上から 3 枚目の位置を知っている。
+            for card in (own["deck"][-1], own["deck"][-3]):
+                state["cards"][card]["known"][me] = True
+                state["cards"][card]["placed"] = [player == me for player in (0, 1)]
             state["turn"]["used"] |= {"retreat": True, "supporter": True, "stadium_effect": stadium}
 
         other = edited(game, change, cards)
@@ -257,6 +261,8 @@ class SameAsTheDictionary(unittest.TestCase):
         known = [(e["side"], e["slot"]) for e in entities if e["zone"] in ("hand", "prizes")]
         self.assertEqual(known.count(("opponent", -1)), 2)
         self.assertEqual(known.count(("own", -1)), 2)
+        deck = {e["slot"] for e in entities if (e["side"], e["zone"]) == ("own", "deck")}
+        self.assertLessEqual({0, 2}, deck)
         active = entities[0]
         self.assertEqual((active["damage"], active["poison_counters"]), (30, 2))
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))

@@ -62,6 +62,12 @@ def decode(cards, encoded, index=0):
             if (e["side"], e["zone"], e["holder"]) == (side, zone, holder)
         ]
 
+    def hidden(side, zone):
+        if (side, zone) == ("own", "hand"):
+            return inside(side, zone)
+        here = [e for e in entities if (e["side"], e["zone"]) == (side, zone)]
+        return [(e["slot"], ids[e["card"]]) for e in here]
+
     def effects(side, pokemon):
         return [
             {
@@ -112,10 +118,7 @@ def decode(cards, encoded, index=0):
             **field,
             "bench_capacity": top[f"{side}_bench_capacity"],
             "discard": discard,
-            **{
-                zone: (top[f"{side}_{zone}"], inside(side, zone))
-                for zone in ("hand", "deck", "prizes")
-            },
+            **{zone: (top[f"{side}_{zone}"], hidden(side, zone)) for zone in ("hand", "deck", "prizes")},
             "stadium": inside(side, "stadium"),
             "playing": inside(side, "playing"),
             "setup": (top[f"{side}_has_basic"], top[f"{side}_mulligans"]),
@@ -164,9 +167,10 @@ def expected(cards, observation):
     def side(player):
         return None if player is None else "own" if player == me else "opponent"
 
-    def place(cards, where, zone, ordered=True):
+    def place(cards, where, zone, slots=None):
         for slot, card in enumerate(cards):
-            paths[card["idx"]] = (where, zone, slot if ordered else -1, card["id"])
+            slot = slots[card["idx"]] if slots else slot
+            paths[card["idx"]] = (where, zone, slot, card["id"])
         return [card["id"] for card in cards]
 
     def effect(view):
@@ -225,11 +229,16 @@ def expected(cards, observation):
 
     def player(view, where):
         def hidden(zone):
-            known = view[zone]["known"]
-            ordered = (where, zone) == ("own", "hand")
-            if not ordered:
-                known = sorted(known, key=lambda card: card["id"])
-            return view[zone]["count"], place(known, where, zone, ordered)
+            known, count = view[zone]["known"], view[zone]["count"]
+            if (where, zone) == ("own", "hand"):
+                return count, place(known, where, zone)
+            slots = {card["idx"]: -1 for card in known}
+            slots |= {p["card"]["idx"]: p["from_top"] for p in view[zone]["positions"]}
+            known = sorted(known, key=lambda card: (card["id"], slots[card["idx"]]))
+            return count, [
+                (slots[card["idx"]], card_id)
+                for card, card_id in zip(known, place(known, where, zone, slots))
+            ]
 
         active = [view["active"]] if view["active"] else []
         setup = view["setup"]

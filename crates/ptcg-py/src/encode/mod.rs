@@ -89,8 +89,8 @@ pub struct Encoding {
     entity_count: i32,
     /// `CardIdx` ごとの `entities` の行と、カードの番号。書いている間だけ使う。
     places: Vec<Place>,
-    /// 並べ替えるための置き場。
-    sorted: Vec<(i32, CardView)>,
+    /// 並べ替えるための置き場。カードの番号、領域の中の順、カード。
+    sorted: Vec<(i32, i32, CardView)>,
 }
 
 /// 見えているカードの、行とカードの番号。
@@ -260,16 +260,20 @@ impl Encoding {
         }
     }
 
-    /// 領域の中の順を知らないカード。観測の並びは `CardIdx` の順、つまりデッキの順なので、カードの番号の
-    /// 順に並べ直す。
+    /// 領域の中の順を、すべては知らないカード。観測の並びは `CardIdx` の順、つまりデッキの順なので、
+    /// カードの番号の順に並べ直す。位置を知っている山札のカードは、上から何枚目かを `slot` に入れる。
     fn add_unordered(&mut self, db: &CardDb, side: i32, zone: Zone, cards: &HiddenZone) {
         let mut sorted = std::mem::take(&mut self.sorted);
         sorted.clear();
-        let numbered = cards.known().iter();
-        sorted.extend(numbered.map(|&card| (card_number(db, card.id()), card)));
-        sorted.sort_by_key(|&(number, _)| number);
-        for &(_, card) in &sorted {
-            self.add_entity(db, Some(card), plain_row(side, zone, UNKNOWN_SLOT, NO_ROW));
+        sorted.extend(cards.known().iter().map(|&card| {
+            let mut positions = cards.positions().iter();
+            let position = positions.find(|position| position.card() == card);
+            let slot = position.map_or(UNKNOWN_SLOT, |position| number(position.from_top()));
+            (card_number(db, card.id()), slot, card)
+        }));
+        sorted.sort_by_key(|&(number, slot, _)| (number, slot));
+        for &(_, slot, card) in &sorted {
+            self.add_entity(db, Some(card), plain_row(side, zone, slot, NO_ROW));
         }
         self.sorted = sorted;
     }
