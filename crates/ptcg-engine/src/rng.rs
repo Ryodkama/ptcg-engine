@@ -73,6 +73,13 @@ impl GameRng {
         }
     }
 
+    /// この乱数から決めたシードで、別の列を出す乱数を作る。
+    pub(crate) fn fork(&mut self) -> Self {
+        let mut seed = [0; 32];
+        self.rng.fill_bytes(&mut seed);
+        Self::from_seed(seed)
+    }
+
     /// `0..=max` から一様に 1 つ選ぶ。
     fn index_at_most(&mut self, max: usize) -> usize {
         // usize は Rust が対応するどの環境でも 64 ビット以下なので、u64 へ失わずに移せる。

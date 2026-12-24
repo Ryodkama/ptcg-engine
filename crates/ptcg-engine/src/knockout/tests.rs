@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{CardCatalog, EnergyType, Stage};
-use crate::config::{GameConfig, RuleSet};
+use crate::config::{ChanceMode, GameConfig, RuleSet};
 use crate::decision::{NewActiveReason, StepResult};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardId};
@@ -426,6 +426,7 @@ const TIEBREAK: GameConfig = GameConfig {
     max_decisions: None,
     tiebreak: true,
     rules: RuleSet::Official,
+    chance: ChanceMode::Internal,
 };
 
 /// タイブレークを有効にした対戦。`in_tiebreak` なら、もうタイブレークの中にいる。

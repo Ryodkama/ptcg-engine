@@ -680,6 +680,7 @@ fn hidden_moves_do_not_leak_cards_to_the_player_who_did_not_see_them() {
 #[test]
 fn which_card_was_drawn_is_not_told_to_the_opponent() {
     // 相手が山札にあると知っているカードを引いても、知らないカードを引いても、同じ列になる。
+    // 何枚目かを知っていれば引いたと分かるので、知らない場面にする。
     let mut views = Vec::new();
     for draw_known in [true, false] {
         let mut state =
@@ -694,6 +695,9 @@ fn which_card_was_drawn_is_not_told_to_the_opponent() {
             state
                 .move_card(card, loc(P0, from), loc(P0, Zone::Deck))
                 .unwrap();
+        }
+        for card in state.cards_and_zones_mut().0 {
+            card.set_placed(P1, false);
         }
         state.take_events();
         state.move_deck_top(P0, loc(P0, Zone::Hand)).unwrap();
