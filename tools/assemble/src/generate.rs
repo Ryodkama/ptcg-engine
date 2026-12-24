@@ -743,7 +743,7 @@ mod tests {
     /// 型が当てはまる効果文の「」がカードの名前でなければ、登録があると読み込みのエラーになる。
     #[test]
     fn a_named_key_is_skipped_when_it_covers_a_group_of_cards() {
-        let group = TAKE.replace("カラミンゴ", "マグマ団のポケモン");
+        let group = TAKE.replace("カラミンゴ", "ギンガ団のポケモン");
         let generated = generated_abilities(&[("A", TAKE), ("B", &group)]);
         assert_eq!(generated.entries, 0);
         assert!(generated.skipped[0].0.contains("{card_name}"));

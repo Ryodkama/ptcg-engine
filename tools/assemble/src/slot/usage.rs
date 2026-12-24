@@ -1,7 +1,7 @@
 //! 特性とトレーナーズの句の型が使う変数の言い回し。
 
 use ptcg_engine::{
-    AttackerKind, CardFilter, EnergyFilter, FieldFilter, PokemonFilter, PokemonGroup, PokemonTag,
+    AttackerKind, CardFilter, CardTag, EnergyFilter, FieldFilter, PokemonFilter, PokemonGroup,
     Position, Stage, TagFilter, TrainerKind, Whose,
 };
 
@@ -145,7 +145,7 @@ pub(super) fn sum() -> Vec<(String, Vec<CardFilter>)> {
 fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
     let any = FieldFilter::new(Whose::Own, Position::Any);
     let bench = FieldFilter::new(Whose::Own, Position::Bench);
-    let no_rule = TagFilter::Without(PokemonTag::RuleBox);
+    let no_rule = TagFilter::Without(CardTag::RuleBox);
     let mut kinds: Vec<(String, FieldFilter)> = vec![
         ("ポケモン".to_owned(), any),
         ("ベンチポケモン".to_owned(), bench),
@@ -158,7 +158,7 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
         ("2進化ポケモン".to_owned(), any.of_stage(Stage::Stage2)),
         (
             "「ルールを持つポケモン」".to_owned(),
-            any.tagged(TagFilter::With(PokemonTag::RuleBox)),
+            any.tagged(TagFilter::With(CardTag::RuleBox)),
         ),
         (format!("ポケモン{NO_RULE}"), any.tagged(no_rule)),
         (format!("ベンチポケモン{NO_RULE}"), bench.tagged(no_rule)),
@@ -169,8 +169,8 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
     kinds.push((
         "「ルールを持つポケモン」（「未来」のポケモンをのぞく）".to_owned(),
         any.tagged(TagFilter::WithExcept {
-            with: PokemonTag::RuleBox,
-            except: PokemonTag::Future,
+            with: CardTag::RuleBox,
+            except: CardTag::Future,
         }),
     ));
     for (label, tag) in groups() {
@@ -238,11 +238,11 @@ pub(super) fn attackers() -> Vec<(String, AttackerKind)> {
     let mut attackers = vec![
         (
             "「ポケモンex」".to_owned(),
-            AttackerKind::WithTag(PokemonTag::Ex),
+            AttackerKind::WithTag(CardTag::Ex),
         ),
         (
             "「メガシンカex」".to_owned(),
-            AttackerKind::WithTag(PokemonTag::MegaEx),
+            AttackerKind::WithTag(CardTag::MegaEx),
         ),
         ("特性を持つポケモン".to_owned(), AttackerKind::WithAbility),
     ];

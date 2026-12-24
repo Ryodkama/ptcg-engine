@@ -65,7 +65,7 @@ fn describe(db: &CardDb, problem: &DeckProblem) -> String {
         },
         DeckProblem::WrongSize(_)
         | DeckProblem::NoBasicPokemon
-        | DeckProblem::TooManyAceSpecs(_)
+        | DeckProblem::MoreThanOneInGroup { .. }
         | DeckProblem::TooManyCopies { .. }
         | DeckProblem::UnknownCard(_) => problem.to_string(),
     }

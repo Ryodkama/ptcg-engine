@@ -11,7 +11,7 @@ use ptcg_engine::{CardId, NameId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 
-use crate::deck::{DECK_SIZE, MAX_COPIES_PER_NAME, energy_ids, pick};
+use crate::deck::{DECK_SIZE, energy_ids, pick};
 
 /// 狙うポケモンの数。
 const MIN_TARGETS: u64 = 2;
@@ -109,7 +109,6 @@ impl<'a> CardPool<'a> {
         let mut deck = DeckBuilder {
             db: self.db,
             cards: Vec::with_capacity(DECK_SIZE),
-            copies: BTreeMap::new(),
         };
         let mut chosen: Vec<&Pokemon> = Vec::new();
         let targets = MIN_TARGETS + rng.next_u64() % (MAX_TARGETS - MIN_TARGETS + 1);
@@ -182,20 +181,14 @@ impl<'a> CardPool<'a> {
         line
     }
 
-    /// エネルギーの分を残して、無作為な順のトレーナーズで埋める。ACE SPEC は 1 枚まで。
+    /// エネルギーの分を残して、無作為な順のトレーナーズで埋める。
     fn add_trainers(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>) {
         let mut rest = self.trainers.clone();
-        let mut has_ace = false;
         while deck.cards.len() < DECK_SIZE - ENERGIES && !rest.is_empty() {
             let at = usize::try_from(rng.next_u64() % u64::try_from(rest.len()).unwrap_or(1));
             let trainer = rest.swap_remove(at.unwrap_or(0));
             let room = (DECK_SIZE - ENERGIES).saturating_sub(deck.cards.len());
-            if !trainer.ace_spec {
-                deck.add(trainer.id, TRAINER_COPIES.min(room));
-            } else if !has_ace {
-                has_ace = true;
-                deck.add(trainer.id, 1);
-            }
+            deck.add(trainer.id, TRAINER_COPIES.min(room));
         }
     }
 }
@@ -204,19 +197,12 @@ impl<'a> CardPool<'a> {
 struct DeckBuilder<'a> {
     db: &'a CardDb,
     cards: Vec<CardId>,
-    /// 名前ごとの枚数。
-    copies: BTreeMap<NameId, usize>,
 }
 
 impl DeckBuilder<'_> {
-    /// `card` を、同じ名前の上限を超えない範囲で `count` 枚まで足す。
+    /// `card` を、デッキの枚数の決まりを守って `count` 枚まで足す。
     fn add(&mut self, card: CardId, count: usize) {
-        let Some(name) = self.db.name_id(card) else {
-            return;
-        };
-        let copies = self.copies.entry(name).or_default();
-        let count = count.min(MAX_COPIES_PER_NAME.saturating_sub(*copies));
-        *copies += count;
+        let count = count.min(self.db.copies_left(&self.cards, card).unwrap_or(0));
         self.cards.extend(std::iter::repeat_n(card, count));
     }
 }
@@ -226,7 +212,7 @@ mod tests {
     use rand_chacha::rand_core::SeedableRng;
 
     use super::*;
-    use crate::testing::{all_ids, sample_db};
+    use crate::testing::{all_ids, db_with_one_per_deck_cards, sample_db};
 
     fn deck(pool: &CardPool<'_>, seed: u8) -> Vec<CardId> {
         pool.build(&mut ChaCha8Rng::from_seed([seed; 32]))
@@ -252,6 +238,22 @@ mod tests {
         }
         assert_eq!(seen, pool.cards().collect());
         assert!(pool.without_line().is_empty());
+    }
+
+    /// かがやくポケモンと ACE SPEC は、それぞれ合わせて 1 枚まで入れる。
+    #[test]
+    fn one_per_deck_cards_are_added_once() {
+        let db = db_with_one_per_deck_cards();
+        let pool = CardPool::new(&db, &all_ids(&db)).unwrap();
+        let mut seen = BTreeSet::new();
+        for seed in 0..50 {
+            let deck = deck(&pool, seed);
+            db.check_deck(&deck).unwrap();
+            seen.extend(deck);
+        }
+        for id in [12, 13, 205].map(CardId) {
+            assert!(seen.contains(&id), "{id:?}");
+        }
     }
 
     /// ワザのコストのタイプのエネルギーを入れる。

@@ -49,7 +49,7 @@ enum Command {
 #[derive(Subcommand)]
 enum DeckCommand {
     /// デッキが対戦に使えるかを確かめる（60 枚、たねポケモン、同じ名前は 4 枚まで、
-    /// ACE SPEC は 1 枚まで、効果を書いていないカードを含まない）。
+    /// ACE SPEC やかがやくポケモンは 1 枚まで、効果を書いていないカードを含まない）。
     ///
     /// 受け付けないデッキが 1 つでもあれば、失敗の終了コードで終わる。
     Check(DeckCheckArgs),

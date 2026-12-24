@@ -52,7 +52,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 }),
         );
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
-        if kind.is_energy() && can_attach {
+        if kind.is_energy() && can_attach && derived.may_play_tagged(state, player, card) {
             choices.extend(
                 zones
                     .field()

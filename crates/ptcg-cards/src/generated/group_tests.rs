@@ -4,9 +4,9 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, CardIdx, CardLabel, Choice, CoinFace::Heads, CoinFace::Tails,
-    DamageCounters, DamageMark, DecisionKind, EnergyType, PokemonTag, PokemonTags,
-    SpecialCondition, Stage, TrainerKind, Zone,
+    AbilityIndex, CardId, CardIdx, CardTag, CardTags, Choice, CoinFace::Heads, CoinFace::Tails,
+    DamageCounters, DamageMark, DecisionKind, EnergyType, SpecialCondition, Stage, TrainerKind,
+    Zone,
 };
 
 use crate::data::{BasicEnergy, CardData, Pokemon};
@@ -44,18 +44,18 @@ const LARRY: CardId = CardId(23);
 
 const HOLDER_NAME: &str = "ナンジャモのテツノカシラex";
 
-fn fighter(id: CardId, name: &str, tags: &[PokemonTag]) -> Pokemon {
+fn fighter(id: CardId, name: &str, tags: &[CardTag]) -> Pokemon {
     let mut pokemon = basic(id.0, name, 200);
     pokemon.attacks.push(attack(Some((50, None)), ""));
-    pokemon.tags = PokemonTags::new(tags.iter().copied()).unwrap();
+    pokemon.tags = CardTags::new(tags.iter().copied()).unwrap();
     pokemon
 }
 
-fn named_trainer(id: CardId, name: &str, kind: TrainerKind, label: Option<CardLabel>) -> CardData {
+fn named_trainer(id: CardId, name: &str, kind: TrainerKind, tags: &[CardTag]) -> CardData {
     let mut card = trainer(id.0, kind, "");
     if let CardData::Trainer(trainer) = &mut card {
         name.clone_into(&mut trainer.name);
-        trainer.label = label;
+        trainer.tags = CardTags::new(tags.iter().copied()).unwrap();
     }
     card
 }
@@ -79,10 +79,10 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
         fighter(PLAIN, "コラッタ", &[]),
         fighter(ROCKET, "ロケット団のコラッタ", &[]),
         stage1,
-        fighter(ANCIENT, "むかしのポケモン", &[PokemonTag::Ancient]),
-        fighter(FUTURE, "みらいのポケモン", &[PokemonTag::Future]),
-        fighter(EX, "コラッタex", &[PokemonTag::Ex, PokemonTag::RuleBox]),
-        fighter(V, "コラッタV", &[PokemonTag::V, PokemonTag::RuleBox]),
+        fighter(ANCIENT, "むかしのポケモン", &[CardTag::Ancient]),
+        fighter(FUTURE, "みらいのポケモン", &[CardTag::Future]),
+        fighter(EX, "コラッタex", &[CardTag::Ex, CardTag::RuleBox]),
+        fighter(V, "コラッタV", &[CardTag::V, CardTag::RuleBox]),
         fighter(TAUROS, "ケンタロス", &[]),
         fighter(PALDEAN_TAUROS, "パルデア ケンタロス", &[]),
         fighter(ARVEN, "ペパーのコラッタ", &[]),
@@ -104,9 +104,9 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
             FUTURE_ITEM,
             "みらいのグッズ",
             TrainerKind::Item,
-            Some(CardLabel::Future),
+            &[CardTag::Future],
         ),
-        named_trainer(BOOSTER, "ブーストエナジー 古代", TrainerKind::Tool, None),
+        named_trainer(BOOSTER, "ブーストエナジー 古代", TrainerKind::Tool, &[]),
     ]);
     let deck = |side: Side| side.prizes([FIRE; 3]);
     Scenario::new(db(cards))
@@ -115,7 +115,7 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
 }
 
 fn holder() -> Pokemon {
-    fighter(HOLDER, HOLDER_NAME, &[PokemonTag::Future])
+    fighter(HOLDER, HOLDER_NAME, &[CardTag::Future])
 }
 
 fn plain_card() -> CardData {
@@ -875,4 +875,28 @@ fn evolved_pokemon_with_the_name_can_be_benched() {
     game.done();
     assert_attack_done(&mut game);
     assert_eq!(game.id_of(game.bench(YOU, 0).card()), HOLDER);
+}
+
+/// どうぐがついていなければ、「ACE SPEC」のカードも使える。「ACE SPEC」でないカードは、いつも使える。
+#[effect_test(
+    "このポケモンに「ポケモンのどうぐ」がついているなら、相手は手札から「ACE SPEC」のカードを出して使えない。"
+)]
+fn a_tool_on_the_holder_stops_the_opponents_ace_specs() {
+    let text = "このポケモンに「ポケモンのどうぐ」がついているなら、相手は手札から「ACE SPEC」のカードを出して使えない。";
+    let switch = "自分のバトルポケモンをベンチポケモンと入れ替える。";
+    let game = |tags: &[CardTag], tools: Vec<CardId>| {
+        let mut locker = fighter(HOLDER, "ゲノセクト", &[]);
+        locker.abilities.push(ability(text));
+        let mut item = trainer(CARD.0, TrainerKind::Item, switch);
+        if let CardData::Trainer(item) = &mut item {
+            item.tags = CardTags::new(tags.iter().copied()).unwrap();
+        }
+        let you = active(PLAIN).bench(PLAIN).hand([CARD]);
+        let opponent = active(pokemon(HOLDER).tools(tools));
+        scenario(locker, item, you, opponent).build()
+    };
+    let ace = [CardTag::AceSpec];
+    assert!(!can_play(&mut game(&ace, vec![BOOSTER])));
+    assert!(can_play(&mut game(&ace, vec![])));
+    assert!(can_play(&mut game(&[], vec![BOOSTER])));
 }

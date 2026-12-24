@@ -35,13 +35,13 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind, CardLabel,
-    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition,
-    DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FirstTurn, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, PokemonTag,
-    PokemonTags, PokemonTagsError, Position, PrizeCount, Provides, Recipients, Resistance,
-    RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind, CardTag,
+    CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    Damage, DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType,
+    FieldFilter, FirstTurn, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction,
+    PokemonStats, Position, PrizeCount, Provides, Recipients, Resistance, RetreatCost, Stacking,
+    Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

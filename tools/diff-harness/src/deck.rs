@@ -19,8 +19,6 @@ use crate::pool::CardPool;
 pub(crate) const DECK_SIZE: usize = 60;
 /// 系統の段ごとに入れる枚数。
 const COPIES: [usize; 3] = [4, 3, 2];
-/// 同じ名前のカードをデッキに入れられる枚数（基本エネルギーを除く）。名前は [`NameId`] で比べる。
-pub(crate) const MAX_COPIES_PER_NAME: usize = 4;
 const MIN_LINES: u64 = 2;
 const MAX_LINES: u64 = 4;
 
@@ -141,22 +139,18 @@ impl<'a> DeckPool<'a> {
     pub(crate) fn build(&self, rng: &mut ChaCha8Rng) -> Vec<CardId> {
         let mut deck = Vec::with_capacity(DECK_SIZE);
         let mut chosen: Vec<&Pokemon> = Vec::new();
-        let mut copies_by_name: BTreeMap<NameId, usize> = BTreeMap::new();
         let lines = MIN_LINES + rng.next_u64() % (MAX_LINES - MIN_LINES + 1);
         for _ in 0..lines {
             let Some(&basic) = pick(rng, &self.basics) else {
                 break;
             };
             for (pokemon, copies) in self.line(rng, basic).into_iter().zip(COPIES) {
-                // プールのカードは `db` から集めたので、名前の ID は必ずある。
-                let Some(name) = self.db.name_id(pokemon.id) else {
-                    break;
-                };
-                let count = copies_by_name.entry(name).or_default();
-                if *count + copies > MAX_COPIES_PER_NAME {
+                let left = |deck: &[CardId]| self.db.copies_left(deck, pokemon.id).unwrap_or(0);
+                // デッキに 1 枚しか入れられないポケモンは 1 枚だけ入れる。
+                let copies = copies.min(left(&[]));
+                if copies > left(&deck) {
                     break;
                 }
-                *count += copies;
                 deck.extend(std::iter::repeat_n(pokemon.id, copies));
                 chosen.push(pokemon);
             }
@@ -242,7 +236,7 @@ mod tests {
     use rand_chacha::rand_core::SeedableRng;
 
     use super::*;
-    use crate::testing::{all_ids, sample_db};
+    use crate::testing::{all_ids, db_with_one_per_deck_cards, sample_db};
 
     #[test]
     fn decks_have_60_allowed_cards_and_a_basic() {
@@ -264,8 +258,26 @@ mod tests {
                     *names.entry(db.name_id(*id).unwrap()).or_default() += 1;
                 }
             }
-            assert!(names.values().all(|&n| n <= MAX_COPIES_PER_NAME));
+            assert!(
+                names
+                    .values()
+                    .all(|&n| n <= ptcg_cards::MAX_COPIES_PER_NAME)
+            );
         }
+    }
+
+    /// かがやくポケモンは、合わせて 1 枚まで入れる。
+    #[test]
+    fn one_per_deck_pokemon_are_added_once() {
+        let db = db_with_one_per_deck_cards();
+        let pool = DeckPool::new(&db, &all_ids(&db)).unwrap();
+        let mut seen = false;
+        for seed in 0..50 {
+            let deck = pool.build(&mut ChaCha8Rng::from_seed([seed; 32]));
+            db.check_deck(&deck).unwrap();
+            seen |= deck.contains(&CardId(12));
+        }
+        assert!(seen);
     }
 
     #[test]

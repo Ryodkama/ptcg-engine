@@ -3,7 +3,7 @@
 use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{
-    AttackerKind, ContinuousEffect, DamageCondition, Passive, PokemonTag, Recipients,
+    AttackerKind, CardTag, ContinuousEffect, DamageCondition, Passive, Recipients,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{
@@ -387,10 +387,10 @@ fn damage_can_be_blocked_by_the_kind_of_attacker() {
 fn damage_can_be_blocked_by_the_tag_type_or_ability_of_attacker() {
     let harmless = Passive::new(Recipients::This, ContinuousEffect::NoWeakness);
     let fire = || TestPokemon::basic(FIRE, 100).attack(&[], 30);
-    let ex = || fire().tags([PokemonTag::RuleBox, PokemonTag::Ex]);
+    let ex = || fire().tags([CardTag::RuleBox, CardTag::Ex]);
     let with_ability = || fire().ability([harmless.clone()]);
     let water = || TestPokemon::basic(EnergyType::Water, 100).attack(&[], 30);
-    let is_ex = AttackerKind::WithTag(PokemonTag::Ex);
+    let is_ex = AttackerKind::WithTag(CardTag::Ex);
     let is_fire = AttackerKind::OfType(FIRE);
     for (user, negated, kind, blocked) in [
         (ex(), false, is_ex, true),
@@ -424,23 +424,23 @@ fn damage_can_be_blocked_by_the_tag_type_or_ability_of_attacker() {
 fn damage_can_be_blocked_by_the_group_of_attacker() {
     const ROCKET: OwnerId = OwnerId(0);
     let fire = || TestPokemon::basic(FIRE, 100).attack(&[], 30);
-    let ex = || fire().tags([PokemonTag::RuleBox, PokemonTag::Ex]);
-    let v = || fire().tags([PokemonTag::RuleBox, PokemonTag::V]);
-    let other_rule = || fire().tags([PokemonTag::RuleBox]);
-    let ancient = || fire().tags([PokemonTag::Ancient]);
-    let future = || fire().tags([PokemonTag::Future]);
+    let ex = || fire().tags([CardTag::RuleBox, CardTag::Ex]);
+    let v = || fire().tags([CardTag::RuleBox, CardTag::V]);
+    let other_rule = || fire().tags([CardTag::RuleBox]);
+    let ancient = || fire().tags([CardTag::Ancient]);
+    let future = || fire().tags([CardTag::Future]);
     let owned = |owner| fire().owned_by(owner);
     for (user, tag, blocked) in [
-        (ex(), PokemonTag::ExOrV, true),
-        (v(), PokemonTag::ExOrV, true),
-        (other_rule(), PokemonTag::ExOrV, false),
-        (v(), PokemonTag::V, true),
-        (ex(), PokemonTag::V, false),
-        (ancient(), PokemonTag::Ancient, true),
-        (future(), PokemonTag::Ancient, false),
-        (owned(ROCKET), PokemonTag::OwnedBy(ROCKET), true),
-        (owned(OwnerId(1)), PokemonTag::OwnedBy(ROCKET), false),
-        (fire(), PokemonTag::OwnedBy(ROCKET), false),
+        (ex(), CardTag::ExOrV, true),
+        (v(), CardTag::ExOrV, true),
+        (other_rule(), CardTag::ExOrV, false),
+        (v(), CardTag::V, true),
+        (ex(), CardTag::V, false),
+        (ancient(), CardTag::Ancient, true),
+        (future(), CardTag::Ancient, false),
+        (owned(ROCKET), CardTag::OwnedBy(ROCKET), true),
+        (owned(OwnerId(1)), CardTag::OwnedBy(ROCKET), false),
+        (fire(), CardTag::OwnedBy(ROCKET), false),
     ] {
         let mut game = game_with(user, Side::new().active(TARGET));
         let defender = game.active(OPPONENT).card();
