@@ -578,4 +578,5 @@ fn a_tiebreak_survives_save_and_restore() {
     assert_eq!(restored.step(), StepResult::Finished(Outcome::Win(P0)));
 }
 
+mod by_effect;
 mod effects;

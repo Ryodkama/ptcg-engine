@@ -216,6 +216,7 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
         UseCost::DiscardFromHand { filter, count } => {
             cost_cards(state, user.player, filter, user.playing).len() >= usize::from(*count)
         }
+        UseCost::KnockOutThis => user.pokemon.is_some(),
     }
 }
 
@@ -246,15 +247,21 @@ fn start(
 ) -> Result<(), InternalError> {
     // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
     let effect = EffectFrame::new(state, usage.effect.clone(), origin)?.used_by(player);
-    let cost = usage.cost.clone().map(|cost| match cost {
-        UseCost::DiscardFromHand { filter, count } => PlayFrame::PayCost {
+    let cost = match usage.cost.clone() {
+        Some(UseCost::DiscardFromHand { filter, count }) => Some(PlayFrame::PayCost {
             source: origin.card(),
             player,
             filter,
             count,
             paid: 0,
-        },
-    });
+        }),
+        // きぜつの処理は、効果のあとに積む確認で行う。
+        Some(UseCost::KnockOutThis) => {
+            state.knock_out(origin.card())?;
+            None
+        }
+        None => None,
+    };
     let frames = cost
         .map(Frame::Play)
         .into_iter()

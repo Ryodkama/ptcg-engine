@@ -38,9 +38,9 @@ pub use catalog::{
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition,
     DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FirstTurn, Hp,
     KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, PokemonTag,
-    PokemonTags, PokemonTagsError, Position, PrizeCount, Provides, Recipients, Resistance,
-    RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
+    PokemonTags, PokemonTagsError, Position, PrizeCount, PrizeSource, Provides, Recipients,
+    Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{GameConfig, RuleSet};
@@ -51,8 +51,8 @@ pub use decision::{
 };
 pub use effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
-    CustomStep, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup,
-    Recipient, Selection, SwitchReceiver, Target, Var,
+    CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec,
+    PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{

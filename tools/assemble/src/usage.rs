@@ -1121,7 +1121,7 @@ impl Choices {
                 self.started = true;
                 self.visit(effect);
             }
-            Effect::Repeat { body, .. } => {
+            Effect::Repeat { body, .. } | Effect::ForEachPokemon { body, .. } => {
                 self.started = true;
                 self.visit(body);
             }
@@ -1161,6 +1161,7 @@ impl Choices {
             | Effect::CollectPokemonMatching { .. }
             | Effect::PlaceDamageCounters { .. }
             | Effect::RemoveDamageCounters { .. }
+            | Effect::KnockOut { .. }
             | Effect::Heal { .. }
             | Effect::Switch { .. }
             | Effect::Damage(_)

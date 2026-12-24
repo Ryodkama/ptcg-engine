@@ -5,6 +5,7 @@ use crate::catalog::{CardKind, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::event::Event;
+use crate::history::Happening;
 use crate::ids::{CardIdx, PlayerId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::Frame;
@@ -144,6 +145,8 @@ pub(crate) fn play(
             }
             state.move_card(card, hand, Location::new(player, Zone::Stadium))?;
             state.mark_used(OncePerTurn::PlayStadium)?;
+            let turn = state.turn();
+            state.history_mut().record_played(turn, player, card);
             // 出どころが変わって、残り HP がなくなることがある。きぜつを確かめてから次の行動を選ぶ。
             state.push_frame(Frame::Turn(TurnFrame::Main));
             state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
@@ -156,6 +159,8 @@ pub(crate) fn play(
                 .cloned()
                 .ok_or(InternalError::NoTrainerEffect(id))?;
             state.move_card(card, hand, Location::new(player, Zone::Playing))?;
+            let turn = state.turn();
+            state.history_mut().record_played(turn, player, card);
             if kind == TrainerKind::Supporter {
                 state.mark_used(OncePerTurn::PlaySupporter)?;
             }
@@ -214,5 +219,10 @@ pub(crate) fn attach_tool(
     pokemon: CardIdx,
 ) -> Result<(), InternalError> {
     state.attach_tool(tool, Location::new(player, Zone::Hand), pokemon)?;
+    let (turn, holder) = (state.turn(), state.pokemon_id(pokemon));
+    if let Some(holder) = holder {
+        let happening = Happening::ToolAttachedFromHand;
+        state.history_mut().record(turn, holder, happening);
+    }
     Ok(())
 }

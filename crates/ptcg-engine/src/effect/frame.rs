@@ -14,10 +14,10 @@ use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::PokemonDerived;
+use crate::derived::{Derived, PokemonDerived};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
-use crate::knockout;
+use crate::knockout::{self, AttackKnockOut};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -48,7 +48,7 @@ pub(crate) struct EffectFrame {
     attack_failed: bool,
     /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
     /// きぜつかを決める。
-    knocked_out_by_damage: Vec<PokemonId>,
+    knocked_out_by_damage: Vec<(PokemonId, AttackKnockOut)>,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
 }
@@ -69,6 +69,12 @@ enum Task {
     Run(Effect),
     /// `body` をあと `remaining` 回行う。
     Repeat { remaining: u32, body: Effect },
+    /// `remaining` のポケモンそれぞれを `each` に入れて `body` を行う。
+    ForEach {
+        remaining: Vec<PokemonId>,
+        each: Var,
+        body: Effect,
+    },
     /// 行えた命令の数が `since` から増えていれば `then` を行う。
     AndThen { since: u32, then: Effect },
     /// 選択を待つ。
@@ -178,7 +184,7 @@ impl EffectFrame {
     }
 
     /// ワザのダメージをのせて残り HP がなくなったポケモン。
-    pub(crate) fn knocked_out_by_damage(&self) -> &[PokemonId] {
+    pub(crate) fn knocked_out_by_damage(&self) -> &[(PokemonId, AttackKnockOut)] {
         &self.knocked_out_by_damage
     }
 
@@ -197,6 +203,7 @@ impl EffectFrame {
             pokemon: self.pokemon,
             vars: &self.vars,
             playing: None,
+            knocked_out: &self.knocked_out_by_damage,
         }
     }
 
@@ -204,7 +211,11 @@ impl EffectFrame {
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match self.tasks.last()? {
             Task::Ask(ask) => self.ask_decision(state, ask),
-            Task::Run(_) | Task::Repeat { .. } | Task::AndThen { .. } | Task::Custom { .. } => None,
+            Task::Run(_)
+            | Task::Repeat { .. }
+            | Task::ForEach { .. }
+            | Task::AndThen { .. }
+            | Task::Custom { .. } => None,
         }
     }
 
@@ -242,6 +253,25 @@ impl EffectFrame {
                         });
                     }
                     self.tasks.push(Task::Run(body));
+                }
+                Task::ForEach {
+                    mut remaining,
+                    each,
+                    body,
+                } => {
+                    if remaining.is_empty() {
+                        continue;
+                    }
+                    let id = remaining.remove(0);
+                    self.tasks.push(Task::ForEach {
+                        remaining,
+                        each,
+                        body: body.clone(),
+                    });
+                    if field_pokemon(state, id).is_some() {
+                        self.vars.set(each, Value::Pokemon(vec![id]));
+                        self.tasks.push(Task::Run(body));
+                    }
                 }
                 Task::AndThen { since, then } => {
                     if self.performed > since {
@@ -446,6 +476,15 @@ impl EffectFrame {
                     });
                 }
             }
+            Effect::ForEachPokemon {
+                pokemon,
+                each,
+                body,
+            } => self.tasks.push(Task::ForEach {
+                remaining: self.vars.pokemon(pokemon).to_vec(),
+                each,
+                body: *body,
+            }),
             Effect::FlipCoins { flips, store } => self.flip_coins(state, &flips, store),
             Effect::FlipCoinForEach { pokemon, heads } => {
                 self.flip_coin_for_each(state, pokemon, heads);
@@ -631,6 +670,13 @@ impl EffectFrame {
                     }
                 }
                 self.vars.set(store, Value::Counters(removed));
+            }
+            Effect::KnockOut { target } => {
+                for card in self.target_cards(state, target) {
+                    if !shielded.contains(&card) && state.knock_out(card)? {
+                        self.mark_performed();
+                    }
+                }
             }
             Effect::Heal { target, amount } => {
                 let counters = counters(self.scope(state).eval(&amount) / 10);
@@ -830,9 +876,8 @@ impl EffectFrame {
             .collect()
     }
 
-    /// 効果を使ったプレイヤーの手札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
-    /// 進化させたら `true`。手札から出して進化させたので、「進化させたとき」の特性を使える
-    /// （上級ガイド p.53）。
+    /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
+    /// 進化させたら `true`。手札からなら、「進化させたとき」の特性を使える（上級ガイド p.53）。
     fn evolve(
         &self,
         state: &mut GameState,
@@ -840,7 +885,9 @@ impl EffectFrame {
         target: CardIdx,
     ) -> Result<bool, InternalError> {
         let owner = self.owner;
-        let in_hand = state.zones(owner).contains(Zone::Hand, card);
+        let from = [Zone::Hand, Zone::Deck]
+            .into_iter()
+            .find(|&zone| state.zones(owner).contains(zone, card));
         let own = state
             .find_pokemon(target)
             .is_some_and(|at| at.player == owner);
@@ -852,11 +899,13 @@ impl EffectFrame {
             }
             (None, _) | (_, None) => false,
         };
-        if !(in_hand && own && evolves) {
+        let Some(from) = from.filter(|_| own && evolves) else {
             return Ok(false);
+        };
+        state.evolve(card, Location::new(owner, from), target)?;
+        if from == Zone::Hand {
+            trigger::open_opportunities(state, card, DeclaredWhen::Evolved);
         }
-        state.evolve(card, Location::new(owner, Zone::Hand), target)?;
-        trigger::open_opportunities(state, card, DeclaredWhen::Evolved);
         Ok(true)
     }
 
@@ -906,8 +955,10 @@ impl EffectFrame {
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
                 let lethal = alive_before && knocked_out(state);
-                if result.received && lethal && !self.knocked_out_by_damage.contains(&pokemon) {
-                    self.knocked_out_by_damage.push(pokemon);
+                let mut known = self.knocked_out_by_damage.iter();
+                if result.received && lethal && !known.any(|&(known, _)| known == pokemon) {
+                    let attack = self.attack_knock_out(state, &derived, attacker, target);
+                    self.knocked_out_by_damage.push((pokemon, attack));
                 }
             }
             if result.received {
@@ -915,6 +966,32 @@ impl EffectFrame {
             }
         }
         Ok(())
+    }
+
+    /// `attacker` のワザのダメージで、場の `target` がきぜつするときの記録。`derived` は、ダメカンをのせる
+    /// 前の派生値。
+    fn attack_knock_out(
+        &self,
+        state: &GameState,
+        derived: &Derived,
+        attacker: CardIdx,
+        target: CardIdx,
+    ) -> AttackKnockOut {
+        let at = state.find_pokemon(target);
+        let in_active = at.is_some_and(|at| at.zone == Zone::Active);
+        let stage = state
+            .card(target)
+            .and_then(|card| state.catalog().stage(card.id()));
+        // 多くとるのは、相手のポケモンがきぜつしたときだけ。
+        let more_prizes = derived
+            .pokemon(attacker)
+            .filter(|_| at.is_some_and(|at| at.player != self.owner))
+            .map_or(0, |attacker| attacker.more_prizes(stage, in_active));
+        AttackKnockOut {
+            user: self.owner,
+            in_active,
+            more_prizes,
+        }
     }
 
     /// 選択を待つ。
@@ -1153,7 +1230,7 @@ impl EffectFrame {
                 Task::Repeat { body, .. } => rest.push(body.clone()),
                 // 前の文を何も行わないので、後の文も行わない。
                 Task::AndThen { .. } => {}
-                Task::Ask(_) | Task::Custom { .. } => return false,
+                Task::Ask(_) | Task::Custom { .. } | Task::ForEach { .. } => return false,
             }
         }
         !may_change(

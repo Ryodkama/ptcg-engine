@@ -127,6 +127,9 @@ pub struct FieldPokemon {
     /// 特殊状態。バトル場にいるときだけ持つ。
     #[serde(default)]
     conditions: SpecialConditions,
+    /// 効果できぜつさせられ、きぜつの処理を待っているか。
+    #[serde(default)]
+    knocked_out: bool,
 }
 
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
@@ -146,6 +149,7 @@ impl FieldPokemon {
             entered_turn,
             damage: DamageCounters::default(),
             conditions: SpecialConditions::default(),
+            knocked_out: false,
         }
     }
 
@@ -189,6 +193,16 @@ impl FieldPokemon {
     #[must_use]
     pub fn conditions(&self) -> &SpecialConditions {
         &self.conditions
+    }
+
+    /// 効果できぜつさせられ、きぜつの処理を待っているか。両者に見えている。
+    #[must_use]
+    pub fn is_knocked_out_by_effect(&self) -> bool {
+        self.knocked_out
+    }
+
+    pub(crate) fn knock_out(&mut self) {
+        self.knocked_out = true;
     }
 
     pub(crate) fn conditions_mut(&mut self) -> &mut SpecialConditions {

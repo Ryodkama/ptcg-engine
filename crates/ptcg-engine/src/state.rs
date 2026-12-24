@@ -1223,6 +1223,25 @@ impl GameState {
         ))
     }
 
+    /// 場のポケモン `pokemon`（いちばん上のカード）を、効果できぜつさせる。きぜつの処理は、次の確認
+    /// （`knockout`）で行う。すでに同じ状態なら `false`。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が、どちらのプレイヤーの場のポケモンでもない：[`ZoneError::NotInPlay`]
+    pub(crate) fn knock_out(&mut self, pokemon: CardIdx) -> Result<bool, ZoneError> {
+        let location = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let target = self
+            .zones_mut(location.player)
+            .pokemon_mut(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let newly = !target.is_knocked_out_by_effect();
+        target.knock_out();
+        Ok(newly)
+    }
+
     /// 場のポケモン `pokemon`（いちばん上のカード）のダメカンを、多くても `counters` 個取り除く
     /// （HP を回復する）。取り除いた数を返す。1 個以上取り除いたら、この番に回復したと記録する
     /// （上級ガイド p.65、10 以上の回復）。

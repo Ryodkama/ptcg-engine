@@ -121,6 +121,12 @@ impl TurnInfo {
         self.number == NonZeroU32::MIN
     }
 
+    /// 後攻の最初の番か。
+    #[must_use]
+    pub fn is_second_players_first_turn(self) -> bool {
+        self.number() == 2
+    }
+
     /// この番に `action` をもう使ったか。
     #[must_use]
     pub fn has_used(self, action: OncePerTurn) -> bool {

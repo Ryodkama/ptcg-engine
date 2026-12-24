@@ -523,6 +523,8 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
+        | CardFilter::PokemonWithAbility
+        | CardFilter::EvolvesFrom(..)
         | CardFilter::SkipsStage1 => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
@@ -573,6 +575,8 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
+        | CardFilter::PokemonWithAbility
+        | CardFilter::EvolvesFrom(..)
         | CardFilter::SameName(_)
         | CardFilter::WithLabel(_)
         | CardFilter::NameContains(_)
@@ -2593,7 +2597,14 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         Cond::And(_)
         | Cond::Or(_)
         | Cond::KnockedOutLastTurn(_)
+        | Cond::KnockedOutLastTurnWhere { .. }
+        | Cond::KnockedOutByThisAttack(_)
         | Cond::FirstTurnOf(_)
+        | Cond::SecondPlayersFirstTurn
+        | Cond::PlayedThisTurn(..)
+        | Cond::AttackedLastTurn { .. }
+        | Cond::EvolvedFrom(..)
+        | Cond::ToolAttachedFromHand(_)
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)

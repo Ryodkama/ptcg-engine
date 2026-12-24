@@ -1450,9 +1450,9 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         Effect::AndThen { first, then } => {
             any_instruction(first, pred) || any_instruction(then, pred)
         }
-        Effect::Optional { effect: body, .. } | Effect::Repeat { body, .. } => {
-            any_instruction(body, pred)
-        }
+        Effect::Optional { effect: body, .. }
+        | Effect::Repeat { body, .. }
+        | Effect::ForEachPokemon { body, .. } => any_instruction(body, pred),
         Effect::Switch { .. }
         | Effect::CollectPokemon { .. }
         | Effect::CollectPokemonMatching { .. }
@@ -1477,6 +1477,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::PickUnseen { .. }
         | Effect::PlaceDamageCounters { .. }
         | Effect::RemoveDamageCounters { .. }
+        | Effect::KnockOut { .. }
         | Effect::Heal { .. }
         | Effect::Damage(_)
         | Effect::FailAttack

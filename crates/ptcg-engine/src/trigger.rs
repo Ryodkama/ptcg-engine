@@ -20,6 +20,7 @@ use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
 use crate::effect::Effect;
 use crate::ids::{PlayerId, PokemonId};
+use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::turn::TurnInfo;
@@ -97,12 +98,11 @@ pub(crate) enum TriggerEvent {
     },
     /// 場のポケモンにエネルギーを 1 枚つけた。1 枚で複数個ぶんのエネルギーでも 1 つ（p.29、54）。
     EnergyAttached { pokemon: PokemonId, owner: PlayerId },
-    /// 場のポケモンがきぜつした。`attacker` は、ワザのダメージを受けてきぜつしたなら、
-    /// そのワザを使ったプレイヤー。
+    /// 場のポケモンがきぜつした。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
     KnockedOut {
         pokemon: PokemonId,
         owner: PlayerId,
-        attacker: Option<PlayerId>,
+        attack: Option<AttackKnockOut>,
     },
 }
 
@@ -328,7 +328,7 @@ impl Listener<'_> {
                 let Occasion::Event(TriggerEvent::KnockedOut {
                     pokemon,
                     owner,
-                    attacker,
+                    attack,
                 }) = occasion
                 else {
                     return false;
@@ -337,7 +337,7 @@ impl Listener<'_> {
                     TriggerPokemon::This => pokemon == self.holder,
                     TriggerPokemon::Field(whose) => is_whose(whose, self.user, owner),
                 };
-                whose && when.holds(attacker, owner)
+                whose && when.holds(attack, owner)
             }
         }
     }

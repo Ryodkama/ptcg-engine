@@ -9,13 +9,15 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
-use crate::catalog::{Damage, DamageMark, PokemonAction};
+use crate::catalog::{Damage, DamageMark, FirstTurn, PokemonAction};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, Derived};
-use crate::effect::{Advance, Effect, EffectFrame, cabt_attack_may_change, field_pokemon};
+use crate::effect::{
+    Advance, Cond, Effect, EffectFrame, cabt_attack_may_change, field_pokemon, holds_now,
+};
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -38,6 +40,10 @@ pub struct AttackDef {
     pub effects: Option<Effect>,
     /// 段階 3〜5 を行う順。
     pub order: AttackOrder,
+    /// 使える条件（「このワザは、後攻プレイヤーの最初の番には使えない」）。`None` ならいつでも使える。
+    pub condition: Option<Cond>,
+    /// 先攻プレイヤーの最初の番に使えるか。
+    pub first_turn: FirstTurn,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -119,6 +125,7 @@ fn attack_def(state: &GameState, card: CardIdx, attack: AttackIndex) -> Option<C
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並び。
 ///
 /// 先攻の最初の番と、ねむり・マヒのときは、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
+/// 「先攻プレイヤーの最初の番でも使える」は、先攻の最初の番の制限だけを外す。
 /// ワザを使える効果があれば使え、使えない効果があれば使えない（上級ガイド p.4、17）。
 /// 効果を最後まで解決できないワザも宣言できる（上級ガイド p.7、9〜11、docs/design.md 7 章）。
 /// 互換モードでは、C++ 版が選ばせないワザを除く（[`cabt_allows`]）。
@@ -128,8 +135,8 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
         return Vec::new();
     };
     // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
-    let by_rule = !turn.is_first_players_first_turn()
-        && !active.conditions().restricts(PokemonAction::Attack);
+    let able = !active.conditions().restricts(PokemonAction::Attack);
+    let first_turn = turn.is_first_players_first_turn();
     let card = active.card();
     let Some(stats) = state
         .card(card)
@@ -140,9 +147,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
     let Some(derived) = derived.pokemon(card) else {
         return Vec::new();
     };
-    if !derived.may(PokemonAction::Attack, by_rule) {
-        return Vec::new();
-    }
+    let pokemon = active.id();
     stats
         .attacks
         .iter()
@@ -152,8 +157,17 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
             let cost = derived.attack_cost(&attack.cost, CostBasis::Printed);
             derived.may_use_attack(index)
                 && derived.energy().pays(&cost)
-                && attack_def(state, card, index)
-                    .is_some_and(|def| rule_allows(state, player, card, attack.damage, &def))
+                && attack_def(state, card, index).is_some_and(|def| {
+                    let by_rule = able
+                        && (!first_turn
+                            || def.first_turn == FirstTurn::Allowed
+                            || derived.may_attack_on_first_turn());
+                    let condition = def.condition.as_ref();
+                    derived.may(PokemonAction::Attack, by_rule)
+                        && condition
+                            .is_none_or(|cond| holds_now(state, cond, player, Some(pokemon)))
+                        && rule_allows(state, player, card, attack.damage, &def)
+                })
         })
         .map(|(attack, _)| Choice::Attack { attack })
         .collect()

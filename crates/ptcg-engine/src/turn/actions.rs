@@ -92,6 +92,9 @@ fn can_evolve(
         return false;
     };
     let timing = evolution_timing_allows(turn, pokemon)
+        || derived
+            .pokemon(pokemon.card())
+            .is_some_and(PokemonDerived::may_evolve_any_turn)
         || (is_past_first_turns(turn)
             && state.catalog().pokemon(evolution).is_some_and(|stats| {
                 derived
