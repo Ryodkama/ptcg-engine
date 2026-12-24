@@ -23,6 +23,10 @@ pub(super) struct Encoded {
     effects: Py<PyAny>,
     /// `effects` の区切り。`int64[n + 1]`。
     effect_offsets: Py<PyAny>,
+    /// きぜつと、使ったトレーナーズ。`int32[行, 列]`。
+    history: Py<PyAny>,
+    /// `history` の区切り。`int64[n + 1]`。
+    history_offsets: Py<PyAny>,
     /// 選べる行動。`int32[行, 列]`。
     actions: Py<PyAny>,
     /// `actions` の区切り。`int64[n + 1]`。
@@ -52,6 +56,8 @@ impl Encoded {
             entity_offsets: offsets(Table::Entities)?,
             effects: rows(Table::Effects)?,
             effect_offsets: offsets(Table::Effects)?,
+            history: rows(Table::History)?,
+            history_offsets: offsets(Table::History)?,
             actions: rows(Table::Actions)?,
             action_offsets: offsets(Table::Actions)?,
         })
@@ -62,7 +68,7 @@ impl Encoded {
 impl Encoded {
     /// 観測ごとの行の数をそろえた配列 `int32[n, width, 列]` と、行があるかの `bool[n, width]`。
     ///
-    /// `table` は `"entities"`、`"effects"`、`"actions"`。足りない行は、ほかの行を指す列を -1、
+    /// `table` は `"entities"`、`"effects"`、`"history"`、`"actions"`。足りない行は、ほかの行を指す列を -1、
     /// ほかの列を 0 で埋める。`width` を省くと、最も多い観測に合わせる。`width` に収まらない観測があれば ValueError。
     #[pyo3(signature = (table, width = None))]
     fn padded(
@@ -74,10 +80,11 @@ impl Encoded {
         let (rows, offsets, table) = match table {
             "entities" => (&self.entities, &self.entity_offsets, Table::Entities),
             "effects" => (&self.effects, &self.effect_offsets, Table::Effects),
+            "history" => (&self.history, &self.history_offsets, Table::History),
             "actions" => (&self.actions, &self.action_offsets, Table::Actions),
             _ => {
                 return Err(PyValueError::new_err(
-                    "table は \"entities\"、\"effects\"、\"actions\" のどれかにする",
+                    "table は \"entities\"、\"effects\"、\"history\"、\"actions\" のどれかにする",
                 ));
             }
         };

@@ -10,6 +10,7 @@ from test_ptcg_py import CARDS, DATA, DECKS, HERE, numpy
 EFFECTS = [
     "NegateAbilities",
     "NegateTools",
+    "NegateSelfKnockOutAbilities",
     {"AddType": "fire"},
     {"MaxHp": 30},
     "NoWeakness",
@@ -21,6 +22,8 @@ EFFECTS = [
     {"Cannot": "Retreat"},
     {"Can": "Attack"},
     {"EvolveOnEnteredTurn": "grass"},
+    "EvolveAnyTurn",
+    "AttackOnFirstTurn",
     {"CannotUseAttack": 1},
     "AttackNeedsHeads",
     {"NoAttackDamage": "OpponentsPokemon"},
@@ -43,6 +46,10 @@ EFFECTS = [
     {"KnockedOutToHand": "Any"},
     {"PrizesTaken": {"amount": -1, "when": {"AttackDamage": "OpponentsPokemon"}}},
     {"NoPrizesTaken": {"AttackDamage": "Always"}},
+    {"NoPrizesTaken": {"AttackDamageInActive": "Always"}},
+    {"NoPrizesTaken": {"AttackDamageInActive": "OpponentsPokemon"}},
+    {"MorePrizes": {"count": 1, "from": "Active"}},
+    {"MorePrizes": {"count": 2, "from": {"OfStage": "stage1"}}},
     "RetreatEnergyToHand",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
@@ -213,7 +220,12 @@ class SameAsTheDictionary(unittest.TestCase):
             ],
             "SurviveAttack": [(0, False, "full_hp", None)],
             "PrizesTaken": [(-1, False, None, "opponents_attack_damage")],
-            "NoPrizesTaken": [(0, False, None, "attack_damage")],
+            "NoPrizesTaken": [
+                (0, False, None, "attack_damage"),
+                (0, False, None, "attack_damage_in_active"),
+                (0, False, None, "opponents_attack_damage_in_active"),
+            ],
+            "MorePrizes": [(1, False, "active", None), (2, False, "stage1", None)],
             "on:EndOfTurn": [(0, False, "pokemon_of:Opponent", None)] * 2,
             "on:KnockedOut": [(0, False, "pokemon_of:Own", None)] * 2,
         }.items():
@@ -222,6 +234,45 @@ class SameAsTheDictionary(unittest.TestCase):
         player_rows = {(e["effect"], e["recipients"], e["conditional"]) for e in found if e["pokemon"] < 0}
         self.assertIn(("CannotPlay", "own_player", False), player_rows)
         self.assertIn(("MaxHp", "both_pokemon", True), player_rows)
+
+    def test_knock_outs_and_played_cards(self):
+        game = self.main_phase()
+        turn, me = game.turn, game.player
+        by_damage = {"user": "P0", "in_active": True, "more_prizes": 0}
+
+        def change(state):
+            own, rival = state["players"][me], state["players"][1 - me]
+            own["bench"][0]["knocked_out"] = True
+            names = ("P0", "P1") if me == 0 else ("P1", "P0")
+            cards = [player["deck"][0] for player in (own, rival)]
+            for card in cards:
+                state["cards"][card]["known"] = [True, True]
+            fields = ("turn", "owner", "card", "types", "attack")
+            state["history"]["knock_outs"] = [
+                dict(zip(fields, values))
+                for values in (
+                    (turn - 1, names[0], cards[0], ["fire", "dragon"], by_damage),
+                    (turn, names[0], cards[0], ["water"], None),
+                    (turn, names[1], cards[1], [], by_damage),
+                )
+            ]
+            state["history"]["played"] = [{"turn": turn, "player": names[1], "card": cards[1]}]
+
+        other = edited(game, change)
+        self.check(other)
+        found = rows(other.encode(me))
+        waiting = [e["slot"] for e in found["entities"] if e["knocked_out"]]
+        self.assertEqual(waiting, [0])
+        columns = ("record", "side", "turn", "by_attack_damage", "type_fire", "type_water", "type_dragon")
+        self.assertEqual(
+            [tuple(h[c] for c in columns) for h in found["history"]],
+            [
+                ("knocked_out", "own", turn - 1, True, True, False, True),
+                ("knocked_out", "own", turn, False, False, True, False),
+                ("knocked_out", "opponent", turn, True, False, False, False),
+                ("played", "opponent", turn, False, False, False, False),
+            ],
+        )
 
     def test_conditions_stadium_and_tools(self):
         cards = with_trainers()

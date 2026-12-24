@@ -22,7 +22,7 @@ use ptcg_engine::{
 pub use cards::{card_features, card_number};
 pub use schema::{SCHEMA_VERSION, Schema, schema};
 
-use rows::{ActionRow, EntityRow, GlobalRow};
+use rows::{ActionRow, EntityRow, GlobalRow, HistoryRow};
 use schema::Column;
 use vocabulary::{self as v, Zone};
 
@@ -38,16 +38,19 @@ pub enum Table {
     Entities,
     /// 受けている効果。
     Effects,
+    /// きぜつと、使ったトレーナーズ。
+    History,
     /// 選べる行動。
     Actions,
 }
 
 impl Table {
     /// すべての配列。
-    pub const ALL: [Table; 4] = [
+    pub const ALL: [Table; 5] = [
         Table::Globals,
         Table::Entities,
         Table::Effects,
+        Table::History,
         Table::Actions,
     ];
 
@@ -58,6 +61,7 @@ impl Table {
             Table::Globals => "globals",
             Table::Entities => "entities",
             Table::Effects => "effects",
+            Table::History => "history",
             Table::Actions => "actions",
         }
     }
@@ -80,6 +84,7 @@ impl Table {
             Table::Globals => GlobalRow::COLUMNS,
             Table::Entities => EntityRow::COLUMNS,
             Table::Effects => rows::EffectRow::COLUMNS,
+            Table::History => HistoryRow::COLUMNS,
             Table::Actions => ActionRow::COLUMNS,
         }
     }
@@ -91,6 +96,7 @@ pub struct Encoding {
     globals: Vec<i32>,
     entities: Vec<i32>,
     effects: Vec<i32>,
+    history: Vec<i32>,
     actions: Vec<i32>,
     /// 書いた `entities` の行の数。
     entity_count: i32,
@@ -121,6 +127,7 @@ impl Encoding {
             Table::Globals => &self.globals,
             Table::Entities => &self.entities,
             Table::Effects => &self.effects,
+            Table::History => &self.history,
             Table::Actions => &self.actions,
         }
     }
@@ -136,6 +143,7 @@ impl Encoding {
             &mut self.globals,
             &mut self.entities,
             &mut self.effects,
+            &mut self.history,
             &mut self.actions,
         ] {
             values.clear();
@@ -181,6 +189,7 @@ impl Encoding {
                 };
                 row.write(&mut self.effects);
             }
+            self.add_history(db, turn, side);
         }
         self.add_globals(observation, decision);
         if let Some(decision) = decision {
@@ -219,6 +228,7 @@ impl Encoding {
             asleep: has(SpecialCondition::Asleep),
             paralyzed: has(SpecialCondition::Paralyzed),
             confused: has(SpecialCondition::Confused),
+            knocked_out: i32::from(pokemon.knocked_out()),
             poison_counters: counters(CounterCondition::Poisoned),
             burn_counters: counters(CounterCondition::Burned),
             paralyzed_turn: conditions.paralyzed_since().map_or(0, |t| number(t.get())),
@@ -259,6 +269,34 @@ impl Encoding {
         self.add_ordered(db, side.code, Zone::Discard, view.discard());
         self.add_unordered(db, side.code, Zone::Deck, view.deck());
         self.add_unordered(db, side.code, Zone::Prizes, view.prizes());
+    }
+
+    /// カードは動いていることがあり、観測にも添字が無いので、`entities` の行は指さない。
+    fn add_history(&mut self, db: &CardDb, turn: i32, side: &Side<'_>) {
+        for knock_out in side.view.knock_outs() {
+            let mut row = HistoryRow {
+                record: KNOCKED_OUT,
+                side: side.code,
+                card: card_number(db, knock_out.card()),
+                turn: number(knock_out.turn()),
+                by_attack_damage: i32::from(knock_out.by_attack_damage()),
+                ..HistoryRow::default()
+            };
+            for &energy_type in knock_out.types() {
+                row.add_type(energy_type);
+            }
+            row.write(&mut self.history);
+        }
+        for &card in side.view.played() {
+            let row = HistoryRow {
+                record: PLAYED,
+                side: side.code,
+                card: card_number(db, card),
+                turn,
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
     }
 
     fn add_ordered(&mut self, db: &CardDb, side: i32, zone: Zone, cards: &[CardView]) {
@@ -502,6 +540,10 @@ const OPPONENT: i32 = 2;
 fn side(me: PlayerId, player: PlayerId) -> i32 {
     if player == me { OWN } else { OPPONENT }
 }
+
+/// 語彙 [`v::HISTORY`] の番号。
+const KNOCKED_OUT: i32 = 1;
+const PLAYED: i32 = 2;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {
