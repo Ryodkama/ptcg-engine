@@ -50,7 +50,8 @@ const SAMPLE_JSON: &str = r#"{"v": 9, "cards": [
   {"kind": "basic_energy", "id": 102, "name": "基本水エネルギー", "expansion": "SV1S", "regulations": [], "type": "water"}
 ]}"#;
 
-/// デッキに 1 枚しか入れられないカード：かがやくポケモン（ID 12、13）と ACE SPEC（ID 205）。
+/// デッキに 1 枚しか入れられないカード：かがやくポケモン（ID 12、13）と ACE SPEC（ID 205、301）。
+/// 4 枚まで入れられる特殊エネルギー（ID 302）も入れる。
 const ONE_PER_DECK_JSON: &str = r#"
   {"kind": "pokemon", "id": 12, "name": "かがやくマルトリ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 90, "type": "colorless",
    "weakness": null, "resistance": null, "retreat": 1,
@@ -62,6 +63,10 @@ const ONE_PER_DECK_JSON: &str = r#"
    "evolves_from": null, "prizes": 1, "tags": ["rule_box", "radiant"]},
   {"kind": "trainer", "id": 205, "name": "とくべつないれかえ", "expansion": "SV1S", "regulations": [], "trainer": "item", "tags": ["ace_spec"],
    "text": "自分のバトルポケモンをベンチポケモンと入れ替える。"},
+  {"kind": "special_energy", "id": 301, "name": "とくべつなエネルギー", "expansion": "SV1S", "regulations": [], "tags": ["ace_spec"],
+   "text": "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードを手札からポケモンにつけたとき、自分の山札を4枚引く。"},
+  {"kind": "special_energy", "id": 302, "name": "ふつうのエネルギー", "expansion": "SV1S", "regulations": [], "tags": [],
+   "text": "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードを手札からポケモンにつけたとき、そのポケモンのHPを「30」回復する。"},
 "#;
 
 /// 架空のカードのデータベース。

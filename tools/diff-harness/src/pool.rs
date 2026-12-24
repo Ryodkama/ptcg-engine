@@ -134,8 +134,9 @@ impl<'a> CardPool<'a> {
                 chosen.push(pokemon);
             }
         }
-        self.add_trainers(rng, &mut deck);
-        self.add_special_energies(rng, &mut deck);
+        // ACE SPEC の特殊エネルギーも入るよう、トレーナーズより先に選ぶ。
+        let special = self.add_special_energies(rng, &mut deck);
+        self.add_trainers(rng, &mut deck, ENERGIES.saturating_sub(special));
         let mut cards = deck.cards;
         let mut energies = energy_ids(rng, &self.energies, &chosen);
         for id in self.energies_in_texts(&chosen) {
@@ -190,22 +191,24 @@ impl<'a> CardPool<'a> {
         line
     }
 
-    /// 無作為な特殊エネルギーを足す。使えるものが無ければ、乱数を進めない。
-    fn add_special_energies(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>) {
+    /// 無作為な特殊エネルギーを足す。使えるものが無ければ、乱数を進めない。足した枚数を返す。
+    fn add_special_energies(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>) -> usize {
+        let before = deck.cards.len();
         for _ in 0..SPECIAL_ENERGY_KINDS {
             if let Some(&id) = pick(rng, &self.special_energies) {
                 deck.add(id, SPECIAL_ENERGY_COPIES);
             }
         }
+        deck.cards.len() - before
     }
 
-    /// エネルギーの分を残して、無作為な順のトレーナーズで埋める。
-    fn add_trainers(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>) {
+    /// 基本エネルギーの分 `energies` を残して、無作為な順のトレーナーズで埋める。
+    fn add_trainers(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>, energies: usize) {
         let mut rest = self.trainers.clone();
-        while deck.cards.len() < DECK_SIZE - ENERGIES && !rest.is_empty() {
+        while deck.cards.len() < DECK_SIZE - energies && !rest.is_empty() {
             let at = usize::try_from(rng.next_u64() % u64::try_from(rest.len()).unwrap_or(1));
             let trainer = rest.swap_remove(at.unwrap_or(0));
-            let room = (DECK_SIZE - ENERGIES).saturating_sub(deck.cards.len());
+            let room = (DECK_SIZE - energies).saturating_sub(deck.cards.len());
             deck.add(trainer.id, TRAINER_COPIES.min(room));
         }
     }
@@ -258,7 +261,7 @@ mod tests {
         assert!(pool.without_line().is_empty());
     }
 
-    /// かがやくポケモンと ACE SPEC は、それぞれ合わせて 1 枚まで入れる。
+    /// かがやくポケモンと、特殊エネルギーも合わせた ACE SPEC は、それぞれ 1 枚まで入れる。
     #[test]
     fn one_per_deck_cards_are_added_once() {
         let db = db_with_one_per_deck_cards();
@@ -269,7 +272,7 @@ mod tests {
             db.check_deck(&deck).unwrap();
             seen.extend(deck);
         }
-        for id in [12, 13, 205].map(CardId) {
+        for id in [12, 13, 205, 301, 302].map(CardId) {
             assert!(seen.contains(&id), "{id:?}");
         }
     }
