@@ -695,6 +695,186 @@ fn setup_reports_limit_the_opponents_hidden_cards() {
     assert!(without > 0 && face_down > 0, "{without} {face_down}");
 }
 
+/// `player` が知っている、自分のサイドのカード。
+fn known_prizes(state: &GameState, player: PlayerId) -> Vec<CardId> {
+    let view = state.observe(player);
+    let known = view.player(player).prizes().known().iter();
+    known.map(|card| card.id()).collect()
+}
+
+/// 自分の山札から 1 枚を選び、手札に加えて切る。
+fn search_own_deck() -> Effect {
+    Effect::search_deck(
+        CardFilter::Any,
+        Selection::Exactly(Expr::Const(1)),
+        Destination::Hand,
+        V0,
+    )
+}
+
+/// 自分の山札をすべて見れば、デッキのほかのカードがサイドにあると分かる。切っても、サイドをとっても
+/// 変わらない。並びと、相手の知識は変わらない（docs/design-decisions.md 7.1）。
+#[test]
+fn seeing_the_whole_deck_tells_which_cards_are_prizes() {
+    let mut game = game();
+    game.resolve(search_own_deck());
+    assert_eq!(known_prizes(game.state(), YOU), []);
+    let choice = game.decision().choices()[0];
+    let prizes: Vec<CardId> = energies(FIRST_ENERGY + 20, 6).collect();
+    assert_eq!(known_prizes(game.state(), YOU), prizes);
+    game.apply(choice);
+    game.decision();
+    assert_eq!(game.state().observe(YOU).player(YOU).deck().known(), []);
+    assert_eq!(known_prizes(game.state(), YOU), prizes);
+    let theirs = game.state().observe(OPPONENT);
+    assert_eq!(theirs.player(YOU).prizes().known(), []);
+
+    let mut firsts = BTreeSet::new();
+    let mut decks = BTreeSet::new();
+    for seed in 0..60 {
+        let built = rebuilt(game.state(), YOU, seed);
+        assert_eq!(built.check_invariants(), Ok(()));
+        assert_eq!(built.observe(YOU), game.state().observe(YOU));
+        let mut placed = ids(&built, YOU, Zone::Prizes);
+        firsts.insert(placed[0]);
+        placed.sort_unstable();
+        assert_eq!(placed, prizes);
+        decks.insert(ids(&built, YOU, Zone::Deck));
+        // 相手から作り直すと、自分のサイドの中身は決まらない。
+        let theirs = rebuilt(game.state(), OPPONENT, seed);
+        assert_eq!(known_prizes(&theirs, YOU), []);
+    }
+    assert_eq!(firsts.len(), 6);
+    assert!(decks.len() > 50);
+
+    // 1 枚とって、山札を切っても、残りは分かっている。
+    let state = game.state_mut();
+    let taken = state.zones(YOU).prizes()[2];
+    let at = |zone| Location::new(YOU, zone);
+    state
+        .move_card(taken, at(Zone::Prizes), at(Zone::Hand))
+        .unwrap();
+    state.shuffle_deck(YOU);
+    let taken = state.card(taken).unwrap().id();
+    let rest: Vec<CardId> = prizes.into_iter().filter(|&id| id != taken).collect();
+    assert_eq!(known_prizes(state, YOU), rest);
+}
+
+/// サイドの中身が分かっていれば、作り直した状態の並びは、どれも同じ確率になる。
+#[test]
+fn known_prizes_are_dealt_to_every_slot_evenly() {
+    const TRIALS: usize = 3000;
+    let mut game = game();
+    game.resolve(search_own_deck());
+    game.decision();
+    let info = game.state().information_set(YOU).unwrap();
+    let deck = deck_of(game.state(), OPPONENT);
+    let mut sampler = rng(2);
+    let mut counts = [[0_usize; 6]; 6];
+    for _ in 0..TRIALS {
+        let built = info.determinize(&deck, &mut sampler).unwrap();
+        for (slot, id) in ids(&built, YOU, Zone::Prizes).into_iter().enumerate() {
+            let card = usize::try_from(id.0 - FIRST_ENERGY - 20).unwrap();
+            counts[slot][card] += 1;
+        }
+    }
+    // 期待は 500 で、標準偏差は約 20。
+    for count in counts.into_iter().flatten() {
+        assert!(count.abs_diff(TRIALS / 6) < 110, "{counts:?}");
+    }
+}
+
+/// 山札の一部だけを見ても、サイドは分からない。残りがサイドか山札かは決まらないため。
+#[test]
+fn seeing_part_of_the_deck_does_not_tell_the_prizes() {
+    let mut game = game();
+    game.decision();
+    let state = game.state_mut();
+    let deck = state.zones(YOU).deck().to_vec();
+    let (&last, others) = deck.split_first().unwrap();
+    for &card in others {
+        state.reveal_in_place(card, YOU).unwrap();
+        assert_eq!(known_prizes(state, YOU), []);
+    }
+    // 相手が山札をすべて見ても、持ち主のサイドは分からない。相手はデッキの中身を知らない。
+    for &card in &deck {
+        state.reveal(card, OPPONENT).unwrap();
+    }
+    assert_eq!(known_prizes(state, YOU), []);
+    let theirs = state.observe(OPPONENT);
+    assert_eq!(theirs.player(YOU).prizes().known(), []);
+    // 残りの 1 枚を引けば、山札がすべて分かる。
+    state.reveal(last, YOU).unwrap();
+    assert_eq!(known_prizes(state, YOU).len(), 6);
+}
+
+/// 山札をすべて引けば、見えていないカードはサイドだけになる。
+#[test]
+fn drawing_the_last_card_tells_the_prizes() {
+    let mut game = game();
+    game.decision();
+    let state = game.state_mut();
+    for left in (0..8).rev() {
+        state
+            .move_deck_top(YOU, Location::new(YOU, Zone::Hand))
+            .unwrap();
+        let known = if left == 0 { 6 } else { 0 };
+        assert_eq!(known_prizes(state, YOU).len(), known, "{left}");
+    }
+}
+
+/// サイドを伏せたまま動かすと、どれが動いたか分からないので、サイドの知識は消える。山札から伏せて
+/// 足したカードが何かは分からない。
+#[test]
+fn hidden_moves_of_prizes_forget_what_is_no_longer_certain() {
+    let at = |zone| Location::new(YOU, zone);
+    let searched = || {
+        let mut game = game();
+        game.resolve(search_own_deck());
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+        game.decision();
+        game.state().clone()
+    };
+    // 1 枚を山札の下に置く。どのカードかは、持ち主にも分からない。
+    let mut views = Vec::new();
+    for slot in 0..6 {
+        let mut state = searched();
+        state.take_events();
+        let card = state.zones(YOU).prizes()[slot];
+        state
+            .move_to_deck(card, at(Zone::Prizes), DeckEnd::Bottom, Watchers::NOBODY)
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        assert_eq!(known_prizes(&state, YOU), []);
+        views.push((state.observe(YOU), state.information_set(YOU).unwrap()));
+    }
+    // 観測には出ないので、残した情報の中の位置で比べる。
+    assert!(views.iter().all(|view| view.0 == views[0].0));
+    assert!(views.iter().all(|view| view.1 == views[0].1));
+
+    // 山札の上から 1 枚を足す。前からある 6 枚は分かったままで、足した 1 枚は分からない。
+    let mut state = searched();
+    let added = state.move_deck_top(YOU, at(Zone::Prizes)).unwrap();
+    let prizes: Vec<CardId> = energies(FIRST_ENERGY + 20, 6).collect();
+    assert_eq!(known_prizes(&state, YOU), prizes);
+    let mut slots = BTreeSet::new();
+    let mut extras = BTreeSet::new();
+    for seed in 0..60 {
+        let built = rebuilt(&state, YOU, seed);
+        assert_eq!(built.observe(YOU), state.observe(YOU));
+        let placed = ids(&built, YOU, Zone::Prizes);
+        assert!(prizes.iter().all(|id| placed.contains(id)));
+        let extra = placed.iter().position(|id| !prizes.contains(id)).unwrap();
+        slots.insert(extra);
+        extras.insert(placed[extra]);
+    }
+    assert_eq!(slots.len(), 7);
+    // 足す前の山札 7 枚のどれでもありうる。
+    assert_eq!(extras.len(), 7);
+    assert!(extras.contains(&state.card(added).unwrap().id()));
+}
+
 /// 切って山札の下にもどしたカードは、その枚数のどこかにある。作り直しても、組の中だけで入れ替わる。
 #[test]
 fn cards_shuffled_to_the_bottom_stay_in_their_places_as_a_group() {
@@ -745,6 +925,27 @@ fn cards_shuffled_to_the_bottom_stay_in_their_places_as_a_group() {
     assert_eq!(positions[0].from_top(), 0);
     let built = rebuilt(state, YOU, 0);
     assert_eq!(built.zones(YOU).deck(), state.zones(YOU).deck());
+}
+
+/// 新しい記録の無い、前の版の保存データも読める。
+#[test]
+fn saves_without_the_new_knowledge_can_be_read() {
+    let mut game = game();
+    game.resolve(search_own_deck());
+    game.decision();
+    let saved = serde_json::to_value(game.state()).unwrap();
+    let restored = GameState::restore(saved.clone(), cards()).unwrap();
+    assert_eq!(known_prizes(&restored, YOU).len(), 6);
+    let mut old = saved;
+    for card in old["cards"].as_array_mut().unwrap() {
+        let card = card.as_object_mut().unwrap();
+        assert!(!card.contains_key("group"));
+    }
+    for card in game.state().zones(YOU).prizes() {
+        old["cards"][card.as_usize()]["known"] = serde_json::json!([false, false]);
+    }
+    let restored = GameState::restore(old, cards()).unwrap();
+    assert_eq!(known_prizes(&restored, YOU), []);
 }
 
 /// 位置の組のどれか 1 枚が伏せて動くと、どれが動いたか分からないので、組の知識は消える。

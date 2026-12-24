@@ -1664,6 +1664,7 @@ impl GameState {
     ) {
         self.update_known_cards(card, from, watchers.or_seeing(to, facing), blind);
         self.settle_position(card, to, blind);
+        self.deduce_prizes(from.player);
     }
 
     /// 山札の上か下に置いた `card` の位置を、移動が見えて、そのカードを知っている側が知る。
@@ -1674,6 +1675,33 @@ impl GameState {
                     to.zone == Zone::Deck && moved.is_known_by(viewer) && !blind.contains(&viewer);
                 moved.forget_position(viewer);
                 moved.set_placed(viewer, placed);
+            }
+        }
+    }
+
+    /// `player` が自分の山札のカードをすべて知っていれば、サイドに何があるかも知る。
+    ///
+    /// 自分のデッキのカードのうち、自分に見えないのは山札とサイドだけなので、デッキリストから見えている
+    /// カードを引いた残りがサイドになる。並びは分からない。知ったことは、山札を切っても変わらない。
+    fn deduce_prizes(&mut self, player: PlayerId) {
+        let zones = self.zones(player);
+        // 山札は下から順に見せるので、上から確かめれば、見せている途中ではすぐに終わる。
+        let knows_deck = zones
+            .deck()
+            .iter()
+            .rev()
+            .all(|&card| self.is_known(card, player));
+        if !knows_deck
+            || zones
+                .prizes()
+                .iter()
+                .all(|&card| self.is_known(card, player))
+        {
+            return;
+        }
+        for card in zones.prizes().to_vec() {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                instance.set_known(player, true);
             }
         }
     }
@@ -1807,6 +1835,9 @@ impl GameState {
                 },
                 blind,
             );
+        }
+        if viewer == owner {
+            self.deduce_prizes(owner);
         }
         Ok(())
     }
