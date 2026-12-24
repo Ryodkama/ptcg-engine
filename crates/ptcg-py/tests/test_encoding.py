@@ -1,0 +1,432 @@
+"""観測と選べる行動の、数の配列のテスト。架空のカードだけを使う。"""
+
+import json
+import unittest
+
+import ptcg_py
+from encoding import RAGGED, SCHEMA, decode, expected, rows, tables
+from test_ptcg_py import CARDS, DATA, DECKS, HERE, numpy
+
+EFFECTS = [
+    "NegateAbilities",
+    "NegateTools",
+    {"AddType": "fire"},
+    {"MaxHp": 30},
+    "NoWeakness",
+    "NoResistance",
+    {"AttackCost": -1},
+    "NoAttackCost",
+    {"RetreatCost": 2},
+    "NoRetreatCost",
+    {"Cannot": "Retreat"},
+    {"Can": "Attack"},
+    {"EvolveOnEnteredTurn": "grass"},
+    {"CannotUseAttack": 1},
+    "AttackNeedsHeads",
+    {"NoAttackDamage": "OpponentsPokemon"},
+    {"NoAttackDamageFrom": "Basic"},
+    {"NoAttackDamageFrom": {"OfType": "water"}},
+    {"NoAttackDamageFromOpponents": {"WithTag": "ex"}},
+    {"NoAttackDamageFromOpponents": {"WithTag": {"owned_by": 3}}},
+    {"NoAttackEffects": "Always"},
+    {"NoTrainerEffects": "supporter"},
+    {"NoCondition": "All"},
+    {"NoCondition": {"Only": "Asleep"}},
+    {"DamageDealt": {"amount": -20, "when": "Always"}},
+    {"DamageToOpponentsActive": 30},
+    {"DamageToOpponentsActiveWithTag": {"amount": 30, "tag": "ex"}},
+    "IgnoresOpponentsActiveEffects",
+    {"DamageTaken": {"amount": -30, "when": "OpponentsPokemon"}},
+    {"ConditionCounters": {"condition": "Poisoned", "change": {"Become": 3}}},
+    {"ConditionCounters": {"condition": "Poisoned", "change": {"More": 3}}},
+    {"SurviveAttack": {"full_hp": True, "when": "Always"}},
+    {"KnockedOutToHand": "Any"},
+    {"PrizesTaken": {"amount": -1, "when": {"AttackDamage": "OpponentsPokemon"}}},
+    {"NoPrizesTaken": {"AttackDamage": "Always"}},
+    "RetreatEnergyToHand",
+]
+"""ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
+
+LISTENERS = [
+    "Damaged",
+    "DamagedInActiveByOpponent",
+    {"EnergyAttached": "This"},
+    {"EndOfTurn": "Opponent"},
+    "Checkup",
+    {"KnockedOut": {"pokemon": {"Field": "Own"}, "when": "Any"}},
+]
+
+FIELD = {
+    "whose": "Own",
+    "position": "Any",
+    "with_ability": False,
+    "exclude_this": False,
+    "pokemon_type": None,
+    "stage": None,
+    "tag": None,
+    "energy": None,
+    "except_name": None,
+}
+
+
+def passive(effect, recipients="This", condition="Always"):
+    return {
+        "recipients": recipients,
+        "effect": effect,
+        "stacking": "Stacks",
+        "condition": condition,
+    }
+
+
+def new_game(seed, cards=CARDS):
+    return ptcg_py.Game(cards, DECKS, seed)
+
+
+def states(seeds, cards=CARDS):
+    """無作為な対戦の、すべての判断と終わりの状態。"""
+    for seed in seeds:
+        game, chooser = new_game(seed, cards), ptcg_py.RandomChooser(seed)
+        while not game.done:
+            yield game
+            game.step(chooser.choose(game.num_actions))
+        yield game
+
+
+def with_trainers():
+    """場に残るトレーナーズ（ID は 301 と 302）を足したカード。"""
+    data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+    item = next(card for card in data["cards"] if card.get("trainer") == "item")
+    for card_id, kind in ((301, "stadium"), (302, "tool")):
+        card = {"id": card_id, "name": f"架空の{kind}", "trainer": kind, "text": "架空の効果。"}
+        data["cards"].append(item | card)
+    return ptcg_py.CardDb.from_json(json.dumps(data))
+
+
+def edited(game, change, cards=CARDS):
+    """保存した状態を `change` で書き換えて読む。"""
+    header, body = game.save().split(b"\n", 1)
+    state = json.loads(body)
+    change(state)
+    return ptcg_py.Game.load(cards, header + b"\n" + json.dumps(state, ensure_ascii=False).encode())
+
+
+class SameAsTheDictionary(unittest.TestCase):
+    maxDiff = None
+
+    def check(self, game, cards=CARDS):
+        for player in (0, 1):
+            decoded = decode(cards, game.encode(player))
+            self.assertEqual(decoded, expected(cards, game.observe(player)))
+
+    def test_random_games(self):
+        for game in states(range(8)):
+            self.check(game)
+            if not game.done:
+                self.assertEqual(tables(game.encode()), tables(game.encode(game.player)))
+        with self.assertRaises(ptcg_py.GameFinishedError):
+            game.encode()
+        with self.assertRaises(ValueError):
+            game.encode(2)
+
+    def main_phase(self, cards=CARDS):
+        """両者の場にポケモンがいる、番の中の行動の判断。"""
+        for game in states(range(20), cards):
+            if game.turn > 3 and game.decision()["kind"] == "MainAction":
+                view = game.observe(game.player)["players"]
+                if all(p["bench"] for p in view) and len(view[game.player]["hand"]["known"]) > 2:
+                    return game
+        self.fail("条件に合う場面が無い")
+
+    def test_every_effect(self):
+        game = self.main_phase()
+        turn = game.turn
+        active = game.observe(0)["players"][0]["active"]["card"]["idx"]
+        spans = [{"During": turn}, {"Through": turn + 2}, "WhileInPlay"]
+        kinds = [{"Continuous": effect} for effect in EFFECTS]
+        draw = [{"Draw": {"player": "You", "count": {"Const": n}}} for n in (1, 2)]
+        kinds += [
+            {"Listener": {"when": when, "effect": effect}} for when in LISTENERS for effect in draw
+        ]
+        players = [
+            passive({"CannotPlay": "item"}, {"Players": "Own"}),
+            passive({"CannotPlayWithTag": "ace_spec"}, {"Players": "Own"}),
+            passive({"DamageTaken": {"amount": -30, "when": "Always"}}, {"Field": FIELD}),
+            passive({"DamageTaken": {"amount": -30, "when": "Always"}}, {"Field": FIELD | {"stage": "basic"}}),
+            passive({"MaxHp": 10}, {"Field": FIELD | {"whose": "Both"}}, "MorePrizesRemaining"),
+        ]
+
+        def change(state):
+            ids = [
+                pokemon["id"]
+                for player in state["players"]
+                for pokemon in (player["active"], *player["bench"])
+            ]
+            sources = ("Attack", "Ability", "Trainer", "Tool")
+            for i, kind in enumerate(kinds):
+                state["effects"].append(
+                    {
+                        "pokemon": ids[i % len(ids)],
+                        "kind": kind,
+                        "span": spans[i % 3],
+                        "origin": {sources[i % 4]: active},
+                        "user": ("P0", "P1")[i % 2],
+                    }
+                )
+            for i, effect in enumerate(players):
+                state["player_effects"].append(
+                    {
+                        "player": ("P0", "P1")[i % 2],
+                        "effect": effect,
+                        "span": spans[i % 2],
+                        "origin": {"Trainer": active},
+                    }
+                )
+
+        other = edited(game, change)
+        self.check(other)
+        found = rows(other.encode())["effects"]
+        self.assertEqual(len(found), len(kinds) + len(players))
+        self.assertEqual({e["effect"] for e in found} - {None}, set(SCHEMA["vocabularies"]["effect"][1:]))
+        signatures = {e["signature"] for e in found}
+        self.assertEqual(len(signatures), len(found), "中身の違う効果が見分けられない")
+
+        by_name = {}
+        for e in found:
+            if e["pokemon"] >= 0:
+                by_name.setdefault(e["effect"], []).append(e)
+        columns = ("amount", "sets_amount", "argument", "when")
+        for name, values in {
+            "AddType": [(0, False, "type:fire", None)],
+            "Cannot": [(0, False, "retreat", None)],
+            "CannotUseAttack": [(1, False, None, None)],
+            "NoAttackDamage": [(0, False, None, "opponents_pokemon")],
+            "NoAttackDamageFrom": [(0, False, "basic", None), (0, False, "type:water", None)],
+            "NoAttackDamageFromOpponents": [
+                (0, False, "tag:ex", None),
+                (0, False, "owner:シロナ", None),
+            ],
+            "NoCondition": [(0, False, None, None), (0, False, "condition:Asleep", None)],
+            "DamageToOpponentsActiveWithTag": [(30, False, "tag:ex", None)],
+            "ConditionCounters": [
+                (3, True, "condition:Poisoned", None),
+                (3, False, "condition:Poisoned", None),
+            ],
+            "SurviveAttack": [(0, False, "full_hp", None)],
+            "PrizesTaken": [(-1, False, None, "opponents_attack_damage")],
+            "NoPrizesTaken": [(0, False, None, "attack_damage")],
+            "on:EndOfTurn": [(0, False, "pokemon_of:Opponent", None)] * 2,
+            "on:KnockedOut": [(0, False, "pokemon_of:Own", None)] * 2,
+        }.items():
+            actual = [tuple(e[c] for c in columns) for e in by_name[name]]
+            self.assertCountEqual(actual, values, name)
+        player_rows = {(e["effect"], e["recipients"], e["conditional"]) for e in found if e["pokemon"] < 0}
+        self.assertIn(("CannotPlay", "own_player", False), player_rows)
+        self.assertIn(("MaxHp", "both_pokemon", True), player_rows)
+
+    def test_conditions_stadium_and_tools(self):
+        cards = with_trainers()
+        game = self.main_phase(cards)
+        turn, me = game.turn, game.player
+
+        def change(state):
+            own, rival = state["players"][me], state["players"][1 - me]
+            own["active"]["damage"] = 3
+            own["active"]["conditions"] = {
+                "poisoned": {"counters": 2},
+                "burned": {"counters": None},
+                "exclusive": {"Paralyzed": {"since": turn - 1}},
+            }
+            rival["active"]["conditions"]["exclusive"] = "Confused"
+            rival["bench"][0]["damage"] = 1
+            stadium, tool, playing = (own["hand"].pop() for _ in range(3))
+            own["stadium"] = stadium
+            own["bench"][0]["tools"].append(tool)
+            own["playing"].append(playing)
+            state["cards"][stadium]["id"] = 301
+            state["cards"][tool]["id"] = 302
+            for card in (stadium, tool, playing):
+                state["cards"][card]["known"] = [True, True]
+            # 相手の手札と、自分のサイドの一部を知っている。
+            for card in (*rival["hand"][-2:], *own["prizes"][1:3]):
+                state["cards"][card]["known"][me] = True
+            # 自分の山札の、いちばん上と上から 3 枚目の位置を知っている。
+            for card in (own["deck"][-1], own["deck"][-3]):
+                state["cards"][card]["known"][me] = True
+                state["cards"][card]["placed"] = [player == me for player in (0, 1)]
+            rival["bench_capacity"] = 8
+            state["turn"]["checkup"] = True
+            state["turn"]["used"] |= {"retreat": True, "supporter": True, "stadium_effect": stadium}
+
+        other = edited(game, change, cards)
+        self.check(other, cards)
+        found = rows(other.encode(me))
+        entities, top = found["entities"], found["globals"]
+        self.assertTrue(top["in_checkup"])
+        self.assertEqual((top["own_bench_capacity"], top["opponent_bench_capacity"]), (5, 8))
+        known = [(e["side"], e["slot"]) for e in entities if e["zone"] in ("hand", "prizes")]
+        self.assertEqual(known.count(("opponent", -1)), 2)
+        self.assertEqual(known.count(("own", -1)), 2)
+        deck = {e["slot"] for e in entities if (e["side"], e["zone"]) == ("own", "deck")}
+        self.assertLessEqual({0, 2}, deck)
+        active = entities[0]
+        self.assertEqual((active["damage"], active["poison_counters"]), (30, 2))
+        self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
+
+
+class Cards(unittest.TestCase):
+    def test_the_table_matches_the_card_data(self):
+        table = CARDS.features()
+        names = [column["name"] for column in SCHEMA["tables"]["cards"]]
+        ids = CARDS.card_ids().tolist()
+        self.assertEqual(table.shape, (len(CARDS) + 1, len(names)))
+        self.assertEqual(ids, [0, *sorted(ids[1:])])
+        self.assertEqual(set(table.tolist()[0]), {0})
+        self.assertIsNone(CARDS.card_number(999))
+        words = SCHEMA["vocabularies"]
+        by_id = {}
+        for number, row in enumerate(table.tolist()[1:], 1):
+            self.assertEqual(CARDS.card_number(ids[number]), number)
+            card, row = CARDS.card(ids[number]), dict(zip(names, row))
+            by_id[card["id"]] = row
+            self.assertEqual(words["card_kind"][row["kind"]], card["kind"])
+            self.assertEqual(words["trainer"][row["trainer"]], card.get("trainer", "none"))
+            self.assertEqual(words["stage"][row["stage"]], card.get("stage", "none"))
+            self.assertEqual(words["energy_type"][row["type"]], card.get("type", "none"))
+            for name in ("hp", "retreat", "prizes"):
+                self.assertEqual(row[name], card.get(name, 0))
+            for name in ("weakness", "resistance"):
+                printed = card.get(name) or {"type": "none"}
+                self.assertEqual(words["energy_type"][row[f"{name}_type"]], printed["type"])
+                for part in ("times", "plus", "minus"):
+                    self.assertEqual(row.get(f"{name}_{part}", 0), printed.get(part, 0))
+            attacks = card.get("attacks", [])
+            self.assertEqual(row["attack_count"], len(attacks))
+            for i, attack in enumerate(attacks):
+                cost = {
+                    kind: row[f"attack{i}_cost_{kind}"]
+                    for kind in words["energy_type"][1:]
+                    if row[f"attack{i}_cost_{kind}"]
+                }
+                self.assertEqual(cost, {k: attack["cost"].count(k) for k in attack["cost"]})
+                self.assertEqual(row[f"attack{i}_damage"], attack["damage"]["base"])
+                mark = words["damage_mark"][row[f"attack{i}_damage_mark"]]
+                self.assertEqual(mark, attack["damage"]["mark"] or "none")
+            self.assertEqual(row["supported"], CARDS.is_supported(card["id"]))
+            self.assertEqual(row["has_text"], bool(card.get("text")))
+        self.assertEqual(by_id[2]["evolves_from"], by_id[1]["name"])
+        self.assertEqual(by_id[1]["evolves_from"], 0)
+
+    def test_tags_owners_and_abilities(self):
+        data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+        data["cards"][0] |= {"name": "Nのヒノコグマ", "tags": ["ex", "rule_box"]}
+        data["cards"][0]["abilities"] = [{"name": "架空の特性", "text": "架空の効果。"}]
+        data["cards"][1]["evolves_from"] = "Nのヒノコグマ"
+        cards = ptcg_py.CardDb.from_json(json.dumps(data))
+        names = [column["name"] for column in SCHEMA["tables"]["cards"]]
+        row = dict(zip(names, cards.features().tolist()[1]))
+        tags = {name for name, value in row.items() if name.startswith("tag_") and value}
+        self.assertEqual(tags, {"tag_ex", "tag_rule_box"})
+        self.assertEqual(SCHEMA["vocabularies"]["owner"][row["owner"]], "N")
+        self.assertEqual((row["ability_count"], row["attack_count"]), (1, 2))
+        self.assertTrue(row["has_text"])
+
+
+class Batches(unittest.TestCase):
+    def test_rows_of_each_game_are_between_the_offsets(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 5, 3, encode=True)
+        batches = [env.current(), env.reset(4)]
+        batches += [env.step(env.random_actions()) for _ in range(150)]
+        self.assertTrue(any(batch.finished for batch in batches))
+        for batch in batches[-60:]:
+            batch = env.step(env.random_actions())
+            encoded = batch.encoded
+            self.assertEqual(encoded.globals.shape, (5, len(SCHEMA["tables"]["globals"])))
+            for i in range(5):
+                game = env.game(i)
+                self.assertEqual(rows(encoded, i), rows(game.encode()))
+                self.assertEqual(len(rows(encoded, i)["actions"]), batch.num_actions[i])
+            for table, offsets in RAGGED.items():
+                values, offsets = getattr(encoded, table), getattr(encoded, offsets).tolist()
+                self.assertEqual((offsets[0], offsets[-1]), (0, len(values)))
+                self.assertEqual(values.shape[1], len(SCHEMA["tables"][table]))
+                counts = [end - start for start, end in zip(offsets, offsets[1:])]
+                for width in (None, max(counts) + 3):
+                    padded, mask = encoded.padded(table, width)
+                    width = width or max(*counts, 1)
+                    self.assertEqual(padded.shape, (5, width, values.shape[1]))
+                    self.assertEqual(
+                        mask.tolist(), [[j < count for j in range(width)] for count in counts]
+                    )
+                    # 行を指す列は、0 番の行と取り違えないよう -1 で埋める。
+                    filler = [c["padding"] for c in SCHEMA["tables"][table]]
+                    flat, padded = values.tolist(), padded.tolist()
+                    for i, count in enumerate(counts):
+                        empty = [filler] * (width - count)
+                        self.assertEqual(padded[i], flat[offsets[i] : offsets[i + 1]] + empty)
+
+    def test_a_width_that_is_too_small_is_an_error(self):
+        encoded = new_game(1).encode()
+        for call in (
+            lambda: encoded.padded("actions", 1),
+            lambda: encoded.padded("actions", 0),
+            lambda: encoded.padded("actions", 2**62),
+            lambda: encoded.padded("globals"),
+        ):
+            with self.assertRaises(ValueError):
+                call()
+        encoded.action_offsets[1] = 99
+        with self.assertRaises(ValueError):
+            encoded.padded("actions")
+
+    def test_encoding_is_off_unless_asked_for(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 2, 0)
+        self.assertIsNone(env.current().encoded)
+        self.assertIsNone(env.step(env.random_actions()).encoded)
+
+    def test_arrays_do_not_depend_on_the_thread_count(self):
+        def run(num_threads):
+            env = ptcg_py.VecEnv(CARDS, DECKS, 7, 5, num_threads=num_threads, encode=True)
+            return [tables(env.step(env.random_actions()).encoded) for _ in range(120)]
+
+        expected = run(1)
+        for num_threads in (2, 4):
+            self.assertEqual(run(num_threads), expected)
+
+    @unittest.skipIf(numpy is None, "numpy が無い")
+    def test_arrays_work_with_numpy(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 3, 0, encode=True)
+        encoded = env.current().encoded
+        for table, offsets in RAGGED.items():
+            array = numpy.asarray(getattr(encoded, table))
+            # 受けている効果のように 0 行でも、列の数は変わらない。
+            self.assertEqual((array.dtype.name, array.shape[1:]), ("int32", (len(SCHEMA["tables"][table]),)))
+            self.assertEqual(numpy.asarray(getattr(encoded, offsets)).dtype.name, "int64")
+        padded, mask = map(numpy.asarray, encoded.padded("effects"))
+        self.assertEqual((padded.shape[:2], mask.dtype.name, mask.any()), ((3, 1), "bool", False))
+
+
+class Example(unittest.TestCase):
+    @unittest.skipIf(numpy is None, "numpy が無い")
+    def test_the_example_plays_with_a_scoring_function(self):
+        import importlib.util
+
+        path = HERE.parent / "examples" / "score_actions.py"
+        spec = importlib.util.spec_from_file_location("score_actions", path)
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        self.assertEqual(len(example.play(CARDS, DECKS, seed=0, num_envs=4, steps=50)), 4)
+
+
+class Schema(unittest.TestCase):
+    def test_the_schema_describes_every_column(self):
+        self.assertEqual(SCHEMA["version"], ptcg_py.ENCODING_VERSION)
+        self.assertEqual(set(SCHEMA["tables"]), {"globals", "cards", *RAGGED})
+        for columns in SCHEMA["tables"].values():
+            for column in columns:
+                self.assertTrue(column["description"])
+                self.assertEqual(column["padding"], -1 if column["meaning"] == "entity" else 0)
+                self.assertEqual(column["vocabulary"] is not None, column["meaning"] == "category")
+
+
+if __name__ == "__main__":
+    unittest.main()

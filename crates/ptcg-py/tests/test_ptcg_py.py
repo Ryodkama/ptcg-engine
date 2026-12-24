@@ -13,6 +13,7 @@ from pathlib import Path
 
 import ptcg_py
 from digest import digest, play_games, play_vec
+from encoding import tables
 
 try:
     import numpy
@@ -236,6 +237,7 @@ class HiddenInformation(unittest.TestCase):
             other = ptcg_py.Game.load(CARDS, header + b"\n" + body)
             self.assertEqual(other.observe(me), game.observe(me))
             self.assertEqual(other.decision(), game.decision())
+            self.assertEqual(tables(other.encode()), tables(game.encode()))
         self.assertGreater(changed, 1000)
 
 
