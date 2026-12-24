@@ -15,6 +15,10 @@ const MINUS: Option<Damage> = printed(90, Some(DamageMark::Minus));
 
 /// 足した句の型、条件、「〜し、」の型のすべてを使う効果文とダメージの表記。
 pub(super) const EXAMPLES: &[(&str, Option<Damage>)] = &[
+    (
+        "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。",
+        None,
+    ),
     // ポケモンのまとまり、名前に含まれる言葉（#173、#168）
     (
         "相手のベンチの「ポケモンex・V」1匹に、60ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
@@ -1076,7 +1080,11 @@ fn energy_can_be_attached_to_one_pokemon() {
         ),
         (
             "自分の手札からエネルギーを1枚選び、このポケモンにつける。",
-            to_this(hand, energy(), exactly(1)),
+            to_this(
+                hand,
+                energy().and(CardFilter::AttachableFromHand),
+                exactly(1),
+            ),
         ),
         (
             "自分の手札から基本エネルギーを好きなだけ選び、自分のポケモンに好きなようにつける。",

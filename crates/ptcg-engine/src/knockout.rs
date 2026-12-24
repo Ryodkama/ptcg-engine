@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
 use crate::attachment;
+use crate::card::CardInstance;
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -91,6 +92,7 @@ fn begin(
     state.report_mutual_negation();
     // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
     attachment::discard_unattachable_energy(state)?;
+    recover_immune(state);
     let order = next_turn_order(state)?;
     let batch = knocked_out_now(state, order)?;
     if batch.is_empty() {
@@ -125,6 +127,28 @@ fn begin(
     // 決める（上級ガイド p.12、52）。
     trigger::queue(state, TriggerTiming::OnKnockOut);
     Ok(())
+}
+
+/// 「受けている特殊状態は、すべて回復する」効果を受けているバトルポケモンの、その特殊状態を回復する。
+fn recover_immune(state: &mut GameState) {
+    let mut recovered = Vec::new();
+    for player in PlayerId::ALL {
+        let Some(active) = state.zones(player).active() else {
+            continue;
+        };
+        if active.conditions().is_empty() {
+            continue;
+        }
+        let Some(derived) = state.derived().pokemon(active.card()) else {
+            continue;
+        };
+        let conditions = active.conditions().iter();
+        let recovers = conditions.filter(|&condition| derived.recovers_from(condition));
+        recovered.extend(recovers.map(|condition| (active.card(), condition)));
+    }
+    for (card, condition) in recovered {
+        state.recover_condition(card, condition);
+    }
 }
 
 /// サイドをとる段と勝敗の判定の段を積む。`owed` が `None` ならきぜつしたポケモンはいない。
@@ -210,6 +234,8 @@ fn trash(
         let pokemon = derived.pokemon(card);
         // 4. とられる枚数を変える効果は、ここで決めた枚数をとるときに使う（上級ガイド p.12）。
         let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attacker, owner));
+        let once = pokemon.map(|p| p.prizes_taken_once(ko.attacker, owner));
+        let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
         owed.add(owner.opponent(), prizes);
         let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attacker, owner));
         moves.push((owner, card, to_hand));
@@ -235,6 +261,33 @@ fn trash(
         }
     }
     Ok(())
+}
+
+/// `owner` のポケモンのきぜつに、対戦中に 1 回だけ働く `effects`（効果を持つカードと、増減する枚数）を使い、
+/// とられるサイドの枚数 `prizes` を変える。もう 0 枚でも、働いたことになる（公式 Q&A のメガゲンガーex
+/// 「かげかくし」とレガシーエネルギー）。
+fn change_once(
+    state: &mut GameState,
+    owner: PlayerId,
+    effects: Vec<(CardIdx, i8)>,
+    mut prizes: u8,
+) -> u8 {
+    for (card, amount) in effects {
+        let Some(id) = state.card(card).map(CardInstance::id) else {
+            continue;
+        };
+        let name = state.catalog().name_id(id);
+        let used = state.history().once_per_game(owner).iter();
+        if used
+            .copied()
+            .any(|used| state.catalog().name_id(used) == name)
+        {
+            continue;
+        }
+        state.history_mut().record_once_per_game(owner, id);
+        prizes = prizes.saturating_add_signed(amount);
+    }
+    prizes
 }
 
 /// ワザのダメージで場のポケモン `target`（いちばん上のカード）にのせるダメカンの数。

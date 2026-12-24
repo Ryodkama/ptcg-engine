@@ -1220,10 +1220,13 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 player: PlayerSpec::You,
                                 zone: CardZone::Hand,
                             },
-                            filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                                CardFilter::Pokemon,
-                                CardFilter::AnyTrainer,
-                            ]))),
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                    CardFilter::Pokemon,
+                                    CardFilter::AnyTrainer,
+                                ]))),
+                                CardFilter::AttachableFromHand,
+                            ]),
                             selection: Selection::Exactly(n(1)),
                             store: Var(0),
                         },
@@ -1507,6 +1510,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 count: 1,
                             },
                         ),
+                    ),
+                ),
+            ]))
+        },
+    },
+    // 規則 〜なら、：このポケモンに特殊エネルギーがついている ＋ 句 このポケモンの最大HPは「＋{n}」される。（値 100）
+    Entry {
+        key: "このポケモンに特殊エネルギーがついているなら、\
+              このポケモンの最大HPは「＋100」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(100)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .with_energy(EnergyFilter::Special),
                     ),
                 ),
             ]))

@@ -40,6 +40,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
+        source: None,
     };
     Walker::new(scope, cost, Reading::Guide).walk(effect)
 }
@@ -59,6 +60,7 @@ pub(crate) fn cabt_attack_may_change(
         pokemon,
         vars: &vars,
         playing: None,
+        source: None,
     };
     let mut walker = Walker::new(scope, None, Reading::CabtAttack);
     !parts.iter().any(|part| walker.lacks_pokemon(part))
@@ -79,6 +81,7 @@ pub(crate) fn holds_now(
         pokemon,
         vars: &vars,
         playing: None,
+        source: None,
     }
     .holds(cond)
 }
@@ -532,6 +535,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium
             | CardSource::Chosen(_) => false,
         };
@@ -566,6 +570,7 @@ impl<'a> Walker<'a> {
             | CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium
             | CardSource::Chosen(_) => self.available(from, filter),
         };
@@ -599,6 +604,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium => Some(self.scope.source_cards(from, filter).len()),
         }
     }
@@ -766,7 +772,7 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
             CardSource::Attached(target) | CardSource::Tools(target) => {
                 matches!(target, Target::Chosen(_))
             }
-            CardSource::Zone { .. } | CardSource::Stadium => false,
+            CardSource::Zone { .. } | CardSource::ThisEnergy | CardSource::Stadium => false,
         },
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_)

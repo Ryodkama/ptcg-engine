@@ -4,6 +4,7 @@
 //! engine が `ptcg-cards` に依存せずに定義を使えるよう、形だけをここで決める（依存性の逆転）。
 //! 引ける内容は、ルールの処理が要るようになった Issue で足す。
 
+mod energy;
 mod passive;
 mod pokemon;
 mod tag;
@@ -19,6 +20,7 @@ use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
 use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId};
 
+pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub(crate) use passive::AttackerTraits;
 pub use passive::{
     Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
@@ -29,7 +31,7 @@ pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
 pub use tag::{CardTag, CardTags, CardTagsError};
-pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
+pub use trigger::{AttachedTo, Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
@@ -107,9 +109,20 @@ pub trait CardCatalog: Send + Sync {
     }
 
     /// どうぐか特殊エネルギー `card` を、ポケモン `pokemon`（いちばん上のカード）につけられるか。
-    /// 既定では、どのポケモンにもつけられる。
-    fn can_attach(&self, _card: CardId, _pokemon: CardId) -> bool {
-        true
+    /// 既定では、特殊エネルギーの定義がつけられるポケモンを限っていなければ、どのポケモンにもつけられる。
+    fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+        match self.special_energy(card).and_then(|def| def.attach_to) {
+            None => true,
+            Some(AttachTo::Tagged(tag)) => self.tags(pokemon).contains(tag),
+            Some(AttachTo::OfType(wanted)) => self
+                .pokemon(pokemon)
+                .is_some_and(|stats| stats.pokemon_type == wanted),
+        }
+    }
+
+    /// `id` の特殊エネルギーの定義。特殊エネルギーでないか、知らない ID なら `None`。
+    fn special_energy(&self, _id: CardId) -> Option<&SpecialEnergyDef> {
+        None
     }
 }
 
@@ -128,13 +141,8 @@ pub enum CardKind {
         /// 出すエネルギーのタイプ。
         energy_type: EnergyType,
     },
-    /// 特殊エネルギー。
-    SpecialEnergy {
-        /// 働くタイプ。
-        provides: Provides,
-        /// 何個ぶんとして働くか（上級ガイド p.24、30）。
-        units: u8,
-    },
+    /// 特殊エネルギー。働くタイプと個数は、ついているポケモンで決まる（[`CardCatalog::special_energy`]）。
+    SpecialEnergy,
     /// トレーナーズ。
     Trainer(TrainerKind),
 }
@@ -145,9 +153,7 @@ impl CardKind {
     pub fn is_basic_pokemon(self) -> bool {
         match self {
             CardKind::Pokemon { stage, .. } => stage == Stage::Basic,
-            CardKind::BasicEnergy { .. }
-            | CardKind::SpecialEnergy { .. }
-            | CardKind::Trainer(_) => false,
+            CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
         }
     }
 
@@ -156,9 +162,7 @@ impl CardKind {
     pub(crate) fn is_pokemon(self) -> bool {
         match self {
             CardKind::Pokemon { .. } => true,
-            CardKind::BasicEnergy { .. }
-            | CardKind::SpecialEnergy { .. }
-            | CardKind::Trainer(_) => false,
+            CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
         }
     }
 
@@ -167,16 +171,17 @@ impl CardKind {
     pub fn is_basic_energy(self) -> bool {
         match self {
             CardKind::BasicEnergy { .. } => true,
-            CardKind::Pokemon { .. } | CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => {
-                false
-            }
+            CardKind::Pokemon { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
         }
     }
 
     /// エネルギー（基本エネルギーか特殊エネルギー）か。
     #[must_use]
     pub fn is_energy(self) -> bool {
-        self.energy().is_some()
+        match self {
+            CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy => true,
+            CardKind::Pokemon { .. } | CardKind::Trainer(_) => false,
+        }
     }
 
     /// トレーナーズなら、その種類。
@@ -184,19 +189,9 @@ impl CardKind {
     pub fn trainer(self) -> Option<TrainerKind> {
         match self {
             CardKind::Trainer(kind) => Some(kind),
-            CardKind::Pokemon { .. }
-            | CardKind::BasicEnergy { .. }
-            | CardKind::SpecialEnergy { .. } => None,
-        }
-    }
-
-    /// エネルギーなら、働くタイプと何個ぶんか。基本エネルギーはそのタイプの 1 個ぶん。
-    #[must_use]
-    pub fn energy(self) -> Option<(Provides, u8)> {
-        match self {
-            CardKind::BasicEnergy { energy_type } => Some((Provides::Type(energy_type), 1)),
-            CardKind::SpecialEnergy { provides, units } => Some((provides, units)),
-            CardKind::Pokemon { .. } | CardKind::Trainer(_) => None,
+            CardKind::Pokemon { .. } | CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy => {
+                None
+            }
         }
     }
 }
@@ -213,26 +208,6 @@ pub enum TrainerKind {
     Stadium,
     /// ポケモンのどうぐ。ポケモンにつける。
     Tool,
-}
-
-/// エネルギー 1 枚が働くタイプ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Provides {
-    /// 1 つのタイプ。
-    Type(EnergyType),
-    /// すべてのタイプ。一部のタイプだけを働かせることはできない（上級ガイド p.43）。
-    AllTypes,
-}
-
-impl Provides {
-    /// `energy_type` のエネルギーとして働くか。
-    pub(crate) fn includes(self, energy_type: EnergyType) -> bool {
-        match self {
-            Provides::Type(own) => own == energy_type,
-            Provides::AllTypes => true,
-        }
-    }
 }
 
 /// 進化段階。
@@ -316,9 +291,7 @@ impl Catalog {
     pub(crate) fn pokemon_kind(&self, id: CardId) -> Option<(Stage, RetreatCost)> {
         match self.kind(id)? {
             CardKind::Pokemon { stage, retreat } => Some((stage, retreat)),
-            CardKind::BasicEnergy { .. }
-            | CardKind::SpecialEnergy { .. }
-            | CardKind::Trainer(_) => None,
+            CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => None,
         }
     }
 
@@ -340,6 +313,11 @@ impl Catalog {
     /// `id` のカードの名前に、言葉 `part` がつくか。
     pub(crate) fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
         self.0.name_contains(id, part)
+    }
+
+    /// `id` の特殊エネルギーの定義。
+    pub(crate) fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
+        self.0.special_energy(id)
     }
 
     /// `id` の定義の ID。

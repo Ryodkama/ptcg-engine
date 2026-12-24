@@ -1,6 +1,6 @@
 //! 組み立てられる割合を基本データで数える。句の型を足すときの手がかりにする。
 //!
-//! ワザ、特性、トレーナーズを分けて、件数と異なる文の数で数え、組み立てられなかった文を、当てはまらなかった句の
+//! ワザ、特性、トレーナーズ、特殊エネルギーを分けて、件数と異なる文の数で数え、組み立てられなかった文を、当てはまらなかった句の
 //! 多い順に並べる。
 
 use std::collections::BTreeMap;
@@ -39,16 +39,24 @@ enum Kind {
     Ability,
     /// トレーナーズ
     Trainer,
+    /// 特殊エネルギー
+    SpecialEnergy,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Attack, Kind::Ability, Kind::Trainer];
+    const ALL: [Kind; 4] = [
+        Kind::Attack,
+        Kind::Ability,
+        Kind::Trainer,
+        Kind::SpecialEnergy,
+    ];
 
     fn title(self) -> &'static str {
         match self {
             Kind::Attack => "効果文のあるワザ",
             Kind::Ability => "特性",
             Kind::Trainer => "トレーナーズ",
+            Kind::SpecialEnergy => "特殊エネルギー",
         }
     }
 }
@@ -112,7 +120,7 @@ pub(crate) fn run(args: &CoverageArgs, db: &CardDb, assembler: &Assembler) -> Re
     for kind in kinds {
         let tally = match kind {
             Kind::Attack => attacks(db, assembler),
-            Kind::Ability | Kind::Trainer => usages(kind, db, assembler),
+            Kind::Ability | Kind::Trainer | Kind::SpecialEnergy => usages(kind, db, assembler),
         };
         report(args, kind, &tally)?;
     }
@@ -134,13 +142,14 @@ fn attacks(db: &CardDb, assembler: &Assembler) -> Tally {
     tally
 }
 
-/// 特性かトレーナーズ。
+/// 特性、トレーナーズ、特殊エネルギーのどれか。
 fn usages(kind: Kind, db: &CardDb, assembler: &Assembler) -> Tally {
     let usages = UsageCases::new(db);
     let mut tally = Tally::default();
     let of_kind = |case: &&UsageCase| match case.holder {
         UsageHolder::Ability { .. } => kind == Kind::Ability,
         UsageHolder::Trainer(_) => kind == Kind::Trainer,
+        UsageHolder::SpecialEnergy { .. } => kind == Kind::SpecialEnergy,
     };
     for case in usages.cases.iter().filter(of_kind) {
         let result = usages.assemble(assembler, case);

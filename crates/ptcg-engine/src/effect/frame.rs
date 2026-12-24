@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
-use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind};
+use crate::catalog::{CardKind, DeclaredWhen, Passive, TrainerKind, TriggerWhen};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, DamageCounters, DamageSpec};
@@ -248,7 +248,7 @@ impl EffectFrame {
             .owner();
         let pokemon = match origin {
             Origin::Attack(card) | Origin::Ability(card) => state.pokemon_id(card),
-            Origin::Trainer(_) | Origin::Tool(_) => None,
+            Origin::Trainer(_) | Origin::Tool(_) | Origin::Energy(_) => None,
         };
         Ok(Self {
             origin,
@@ -316,6 +316,7 @@ impl EffectFrame {
             pokemon: self.pokemon,
             vars: &self.vars,
             playing: None,
+            source: Some(self.origin.card()),
         }
     }
 
@@ -696,6 +697,7 @@ impl EffectFrame {
             }
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium => Watchers::EVERYONE,
         }
     }
@@ -1148,7 +1150,7 @@ impl EffectFrame {
                     Some(TrainerKind::Stadium | TrainerKind::Tool) | None => return Vec::new(),
                 }
             }
-            Origin::Ability(_) | Origin::Tool(_) => return Vec::new(),
+            Origin::Ability(_) | Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
         };
         let receivers: Vec<CardIdx> = match effect.recipient() {
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
@@ -1418,7 +1420,12 @@ impl EffectFrame {
                 watchers,
                 among: among.as_deref(),
             };
+            let returns = !blocked && to == Destination::Discard && self.returns(state, card);
             let moved = !blocked && move_card(state, card, to, reveal, sight)?;
+            if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {
+                let energy = card;
+                state.push_trigger_event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon });
+            }
             self.moved(card);
             if moved {
                 self.mark_performed();
@@ -1435,6 +1442,41 @@ impl EffectFrame {
             self.watchers.insert(cards, Watchers::EVERYONE);
         }
         Ok(())
+    }
+
+    /// トラッシュしようとしている `card` が、「このカードをつけているポケモンが使うワザの効果で、このカードが
+    /// トラッシュされたなら」の効果を持ち、それが働くか。つけているポケモンのタイプと、特殊エネルギーの効果が
+    /// なくなっているかは、トラッシュする前に見る。
+    fn returns(&self, state: &GameState, card: CardIdx) -> bool {
+        let Origin::Attack(_) = self.origin else {
+            return false;
+        };
+        let Some(def) = state
+            .card(card)
+            .and_then(|card| state.catalog().special_energy(card.id()))
+        else {
+            return false;
+        };
+        let mut triggers = def.triggers.iter().filter_map(|trigger| {
+            if let TriggerWhen::DiscardedByHoldersAttack(of_type) = trigger.when {
+                Some(of_type)
+            } else {
+                None
+            }
+        });
+        let Some(of_type) = triggers.next() else {
+            return false;
+        };
+        let holder = holder(state, card);
+        let is_user = holder.is_some_and(|holder| state.pokemon_id(holder) == self.pokemon);
+        let derived = state.derived();
+        is_user
+            && holder
+                .and_then(|holder| derived.pokemon(holder))
+                .is_some_and(|values| {
+                    !values.special_energy_negated()
+                        && of_type.is_none_or(|wanted| values.types().contains(&wanted))
+                })
     }
 
     /// コインを投げる順番を決める。公式では `chooser` が全員を 1 匹ずつ選んで並べる。互換モードでは
@@ -1580,7 +1622,9 @@ impl EffectFrame {
             RuleSet::Official => true,
             RuleSet::CabtCompatible => match self.origin {
                 Origin::Attack(_) => false,
-                Origin::Trainer(_) | Origin::Ability(_) | Origin::Tool(_) => true,
+                Origin::Trainer(_) | Origin::Ability(_) | Origin::Tool(_) | Origin::Energy(_) => {
+                    true
+                }
             },
         }
     }
@@ -1597,7 +1641,7 @@ impl EffectFrame {
     ) -> bool {
         match self.origin {
             Origin::Trainer(_) | Origin::Ability(_) => {}
-            Origin::Attack(_) | Origin::Tool(_) => return false,
+            Origin::Attack(_) | Origin::Tool(_) | Origin::Energy(_) => return false,
         }
         if self.player(chooser) != self.owner || self.performed > 0 || self.vars != Vars::default()
         {
@@ -1650,7 +1694,10 @@ impl EffectFrame {
                 self.scope(state).source_cards(from, &CardFilter::Any)
             }
             // 場のカードは、どれも誰にも見えている。
-            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => Vec::new(),
+            CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisEnergy
+            | CardSource::Stadium => Vec::new(),
         };
         cards
             .into_iter()
@@ -1675,7 +1722,10 @@ impl EffectFrame {
                 }
             }
             CardSource::Looked(_) => true,
-            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => false,
+            CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisEnergy
+            | CardSource::Stadium => false,
             // 選んだカードのどれかが山札か選ぶ側の手札にあれば、ほかのプレイヤーには見えない。
             CardSource::Chosen(var) => self.vars.cards(var).iter().any(|&card| {
                 state.card(card).is_some_and(|instance| {
@@ -1794,6 +1844,7 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         CardSource::Looked(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
+        | CardSource::ThisEnergy
         | CardSource::Stadium
         | CardSource::Chosen(_) => false,
     };
@@ -1807,7 +1858,10 @@ fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardI
         CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
             state.distinct_cards(cards, |_| true)
         }
-        CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => cards.to_vec(),
+        CardSource::Attached(_)
+        | CardSource::Tools(_)
+        | CardSource::ThisEnergy
+        | CardSource::Stadium => cards.to_vec(),
     }
 }
 
@@ -1949,10 +2003,14 @@ fn attach_energy(
     if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
         return Ok(false);
     }
+    let owner = energy.owner();
     let allowed = catalog.can_attach(id, target);
     match locate(state, card) {
         Some(Place::Pile(from)) => {
-            if !allowed {
+            // 選んだあとで、手札から出せなくなっていることもある。
+            let blocked =
+                from.zone == Zone::Hand && !state.derived().may_play_card(state, owner, card);
+            if !allowed || blocked {
                 return Ok(false);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;

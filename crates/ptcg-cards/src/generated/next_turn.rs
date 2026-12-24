@@ -498,6 +498,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 句 次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。
+    Entry {
+        key: "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、\
+              スタジアムも出せない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::CannotAttachSpecialEnergy,
+                    duration: Duration::OpponentsNextTurn,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::CannotPlay(TrainerKind::Stadium),
+                    duration: Duration::OpponentsNextTurn,
+                },
+            ])))
+        },
+    },
     // 句 次の自分の番、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 120）
     Entry {
         key: "次の自分の番、このポケモンが使うワザの、\

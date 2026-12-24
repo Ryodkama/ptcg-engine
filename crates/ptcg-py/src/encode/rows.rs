@@ -83,6 +83,7 @@ row! {
         energy_fairy: Number, "付いているフェアリーエネルギーの数";
         energy_colorless: Number, "付いている無色エネルギーの数";
         energy_any: Number, "付いている、すべてのタイプとして働くエネルギーの数";
+        energy_total: Number, "付いているエネルギーの数。2 つのタイプとして働くものは、両方のタイプの列に入るが、ここでは 1 度だけ数える";
     }
 }
 
@@ -122,22 +123,32 @@ row! {
 impl EntityRow {
     /// 1 枚が 1 個ぶんでないエネルギーもあるので、数は `units` 個ぶん。
     pub(super) fn add_energy(&mut self, provides: Provides, units: u8) {
-        let count = match provides {
-            Provides::AllTypes => &mut self.energy_any,
-            Provides::Type(energy_type) => match energy_type {
-                EnergyType::Grass => &mut self.energy_grass,
-                EnergyType::Fire => &mut self.energy_fire,
-                EnergyType::Water => &mut self.energy_water,
-                EnergyType::Lightning => &mut self.energy_lightning,
-                EnergyType::Psychic => &mut self.energy_psychic,
-                EnergyType::Fighting => &mut self.energy_fighting,
-                EnergyType::Darkness => &mut self.energy_darkness,
-                EnergyType::Metal => &mut self.energy_metal,
-                EnergyType::Dragon => &mut self.energy_dragon,
-                EnergyType::Fairy => &mut self.energy_fairy,
-                EnergyType::Colorless => &mut self.energy_colorless,
-            },
-        };
-        *count = count.saturating_add(i32::from(units));
+        let units = i32::from(units);
+        let add = |count: &mut i32| *count = count.saturating_add(units);
+        add(&mut self.energy_total);
+        match provides {
+            Provides::AllTypes => add(&mut self.energy_any),
+            Provides::Type(energy_type) => add(self.energy_of(energy_type)),
+            Provides::TwoTypes(a, b) => {
+                add(self.energy_of(a));
+                add(self.energy_of(b));
+            }
+        }
+    }
+
+    fn energy_of(&mut self, energy_type: EnergyType) -> &mut i32 {
+        match energy_type {
+            EnergyType::Grass => &mut self.energy_grass,
+            EnergyType::Fire => &mut self.energy_fire,
+            EnergyType::Water => &mut self.energy_water,
+            EnergyType::Lightning => &mut self.energy_lightning,
+            EnergyType::Psychic => &mut self.energy_psychic,
+            EnergyType::Fighting => &mut self.energy_fighting,
+            EnergyType::Darkness => &mut self.energy_darkness,
+            EnergyType::Metal => &mut self.energy_metal,
+            EnergyType::Dragon => &mut self.energy_dragon,
+            EnergyType::Fairy => &mut self.energy_fairy,
+            EnergyType::Colorless => &mut self.energy_colorless,
+        }
     }
 }

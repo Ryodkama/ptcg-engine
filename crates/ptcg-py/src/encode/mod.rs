@@ -14,9 +14,8 @@ mod tests;
 
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
-    CardCatalog, CardIdx, CardKind, CardView, Choice, CounterCondition, DecisionKind, EffectPrompt,
-    HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonView,
-    SpecialCondition,
+    CardIdx, CardView, Choice, CounterCondition, DecisionKind, EffectPrompt, HiddenZone,
+    Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonView, SpecialCondition,
 };
 
 pub use cards::{card_features, card_number};
@@ -246,10 +245,8 @@ impl Encoding {
             paralyzed_turn: conditions.paralyzed_since().map_or(0, |t| number(t.get())),
             ..EntityRow::default()
         };
-        for energy in pokemon.energies() {
-            if let Some((provides, units)) = db.kind(energy.id()).and_then(CardKind::energy) {
-                row.add_energy(provides, units);
-            }
+        for energy in pokemon.provided() {
+            row.add_energy(energy.provides(), energy.units());
         }
         self.add_entity(db, pokemon.card(), row);
     }
@@ -535,7 +532,8 @@ fn plain_row(side: i32, zone: Zone, slot: Slot, holder: i32) -> EntityRow {
 fn printed_hp(db: &CardDb, card: CardView) -> i32 {
     match db.get(card.id()) {
         Some(CardData::Pokemon(pokemon)) => i32::from(pokemon.hp.0),
-        Some(CardData::BasicEnergy(_) | CardData::Trainer(_)) | None => 0,
+        Some(CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_))
+        | None => 0,
     }
 }
 

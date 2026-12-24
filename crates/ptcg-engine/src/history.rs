@@ -11,7 +11,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::turn::TurnInfo;
 
 /// 場のポケモンに、この番に起きたこと。
@@ -42,6 +42,10 @@ pub(crate) struct History {
     /// プレイヤー 0 と 1 が、最後にワザを使った番と、使ったポケモンとワザ。ワザを使ったことに
     /// ならなかった宣言は数えない（上級ガイド p.39）。
     attacks: [Option<UsedAttack>; 2],
+    /// プレイヤー 0 と 1 の、「対戦中、1回しかはたらかない」効果が働いたカード。名前が同じカードは、1 枚だけ
+    /// 記録する。
+    #[serde(default)]
+    once_per_game: [Vec<CardId>; 2],
 }
 
 /// ワザを使ったことの記録。
@@ -95,6 +99,22 @@ impl History {
         let turns = self.knocked_out_mut(player);
         if turns[0] != Some(turn) {
             *turns = [Some(turn), turns[0]];
+        }
+    }
+
+    /// `player` の、「対戦中、1回しかはたらかない」効果が働いたカード。
+    pub(crate) fn once_per_game(&self, player: PlayerId) -> &[CardId] {
+        match player {
+            PlayerId::P0 => &self.once_per_game[0],
+            PlayerId::P1 => &self.once_per_game[1],
+        }
+    }
+
+    /// `player` の `card` の、「対戦中、1回しかはたらかない」効果が働いたと記録する。
+    pub(crate) fn record_once_per_game(&mut self, player: PlayerId, card: CardId) {
+        match player {
+            PlayerId::P0 => self.once_per_game[0].push(card),
+            PlayerId::P1 => self.once_per_game[1].push(card),
         }
     }
 

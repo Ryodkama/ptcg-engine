@@ -32,7 +32,7 @@ use crate::play::UsedAbilities;
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::stack::{Frame, Stack};
-use crate::trigger::{TriggerEvent, Triggers};
+use crate::trigger::{AttachedFromHand, TriggerEvent, Triggers};
 use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::{
     DeckEnd, FieldPokemon, Location, MAX_BENCH, Pile, PlayerZones, Removed, UncheckedPlayerZones,
@@ -1010,6 +1010,10 @@ impl GameState {
             self.push_trigger_event(TriggerEvent::EnergyAttached {
                 pokemon: id,
                 owner: to.player,
+                from_hand: (from.zone == Zone::Hand).then_some(AttachedFromHand {
+                    energy,
+                    benched: to.zone == Zone::Bench,
+                }),
             });
         }
         if let (Some(energy), Some(pokemon)) = (self.card_view(energy), self.pokemon_ref(pokemon)) {

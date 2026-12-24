@@ -9,7 +9,7 @@ use std::num::NonZeroU8;
 use serde::Serialize;
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
-use crate::catalog::{ContinuousEffect, Passive, Trigger};
+use crate::catalog::{ContinuousEffect, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -155,11 +155,33 @@ pub struct PokemonView {
     card: Option<CardView>,
     evolved_from: Vec<CardView>,
     energies: Vec<CardView>,
+    provided: Vec<ProvidedEnergy>,
     tools: Vec<CardView>,
     damage_counters: DamageCounters,
     entered_turn: Option<u32>,
     conditions: SpecialConditions,
     effects: Vec<PokemonEffectView>,
+}
+
+/// 付いているエネルギー 1 枚が働くタイプと個数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ProvidedEnergy {
+    provides: Provides,
+    units: u8,
+}
+
+impl ProvidedEnergy {
+    /// 働くタイプ。
+    #[must_use]
+    pub fn provides(self) -> Provides {
+        self.provides
+    }
+
+    /// 何個ぶんとして働くか。
+    #[must_use]
+    pub fn units(self) -> u8 {
+        self.units
+    }
 }
 
 impl PokemonView {
@@ -180,6 +202,13 @@ impl PokemonView {
     #[must_use]
     pub fn energies(&self) -> &[CardView] {
         &self.energies
+    }
+
+    /// 付いているエネルギーが、今どのタイプの何個ぶんとして働くか。並びは [`PokemonView::energies`] と
+    /// 同じ。特殊エネルギーは、ついているポケモンや場の様子で変わる。
+    #[must_use]
+    pub fn provided(&self) -> &[ProvidedEnergy] {
+        &self.provided
     }
 
     /// 付いているポケモンのどうぐ。並びはつけた順。
@@ -234,6 +263,8 @@ pub enum EffectSource {
     Trainer(CardId),
     /// ポケモンのどうぐ。
     Tool(CardId),
+    /// 特殊エネルギー。
+    Energy(CardId),
 }
 
 /// 場のポケモンが受けている効果の中身。
@@ -441,6 +472,7 @@ impl GameState {
                 .flatten(),
             evolved_from: known(pokemon.evolved_from()),
             energies: known(pokemon.energies()),
+            provided: self.provided_energies(pokemon, me),
             tools: known(pokemon.tools()),
             damage_counters: pokemon.damage_counters(),
             entered_turn: pokemon.entered_turn(),
@@ -480,6 +512,24 @@ impl GameState {
         }
     }
 
+    fn provided_energies(&self, pokemon: &FieldPokemon, me: PlayerId) -> Vec<ProvidedEnergy> {
+        if pokemon.energies().is_empty() {
+            return Vec::new();
+        }
+        let Some(derived) = self.derived().pokemon(pokemon.card()) else {
+            return Vec::new();
+        };
+        let energies = pokemon.energies().iter();
+        energies
+            .filter(|&&card| self.is_known(card, me))
+            .filter_map(|&card| derived.energy().unit(card))
+            .map(|unit| ProvidedEnergy {
+                provides: unit.provides,
+                units: unit.count,
+            })
+            .collect()
+    }
+
     fn effect_source(&self, origin: Origin) -> Option<EffectSource> {
         let card = self.card(origin.card())?.id();
         Some(match origin {
@@ -487,6 +537,7 @@ impl GameState {
             Origin::Ability(_) => EffectSource::Ability(card),
             Origin::Trainer(_) => EffectSource::Trainer(card),
             Origin::Tool(_) => EffectSource::Tool(card),
+            Origin::Energy(_) => EffectSource::Energy(card),
         })
     }
 

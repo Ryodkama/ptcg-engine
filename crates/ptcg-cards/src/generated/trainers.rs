@@ -380,6 +380,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、無色エネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、\
+              無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::NegateSpecialEnergy(1),
+            )]
+            .into())
+        },
+    },
     // 句 {field}の特性は、すべてなくなる。（値 おたがいの場の無色ポケモン全員）
     Entry {
         key: "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。",

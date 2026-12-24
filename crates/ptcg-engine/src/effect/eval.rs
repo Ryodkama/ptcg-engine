@@ -123,6 +123,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) vars: &'a Vars,
     /// 手札から使おうとしているトレーナーズ。使うと手札を離れるので、手札のカードに数えない。
     pub(crate) playing: Option<CardIdx>,
+    /// 効果を持つカード。使う前の判定では `None`。
+    pub(crate) source: Option<CardIdx>,
 }
 
 impl<'a> Scope<'a> {
@@ -277,6 +279,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .flat_map(|pokemon| pokemon.tools().iter().copied())
                 .collect(),
+            CardSource::ThisEnergy => self.source.into_iter().collect(),
             CardSource::Stadium => PlayerId::ALL
                 .into_iter()
                 .filter_map(|player| state.zones(player).stadium())
@@ -547,13 +550,19 @@ fn matches_after(
         CardFilter::BasicEnergy => kind.is_basic_energy(),
         CardFilter::BasicEnergyOf(wanted) => match kind {
             CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
-            CardKind::Pokemon { .. } | CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => {
-                false
-            }
+            CardKind::Pokemon { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
         },
-        CardFilter::EnergyOf(wanted) => kind
-            .energy()
-            .is_some_and(|(provides, _)| provides.includes(*wanted)),
+        CardFilter::EnergyOf(wanted) => match kind {
+            CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+            CardKind::SpecialEnergy => {
+                attached_unit(state, card).is_some_and(|unit| unit.provides.includes(*wanted))
+            }
+            CardKind::Pokemon { .. } | CardKind::Trainer(_) => false,
+        },
+        CardFilter::AttachableFromHand => state.card(card).is_some_and(|instance| {
+            let derived = state.derived();
+            derived.may_play_card(state, instance.owner(), card)
+        }),
         CardFilter::PokemonOfStage(wanted) => {
             matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
         }
@@ -592,6 +601,6 @@ fn card_type(state: &GameState, id: CardId) -> Option<EnergyType> {
     match catalog.kind(id)? {
         CardKind::Pokemon { .. } => catalog.pokemon(id).map(|stats| stats.pokemon_type),
         CardKind::BasicEnergy { energy_type } => Some(energy_type),
-        CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => None,
+        CardKind::SpecialEnergy | CardKind::Trainer(_) => None,
     }
 }

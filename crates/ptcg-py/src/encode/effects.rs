@@ -4,10 +4,10 @@
 
 use ptcg_cards::CardDb;
 use ptcg_engine::{
-    AttackerKind, CardId, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EffectPeriod, EffectSource, KnockOutCondition, PassiveCondition,
-    PlayerEffectView, PokemonEffect, PokemonEffectView, Recipients, SpecialCondition,
-    TriggerPokemon, TriggerWhen,
+    AttachedTo, AttackerKind, CardId, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EffectPeriod, EffectSource, KnockOutCondition,
+    PassiveCondition, PlayerEffectView, PokemonEffect, PokemonEffectView, Recipients,
+    SpecialCondition, TriggerPokemon, TriggerWhen,
 };
 use serde::Serialize;
 
@@ -77,7 +77,8 @@ fn source_card(source: EffectSource) -> CardId {
         EffectSource::Attack(card)
         | EffectSource::Ability(card)
         | EffectSource::Trainer(card)
-        | EffectSource::Tool(card) => card,
+        | EffectSource::Tool(card)
+        | EffectSource::Energy(card) => card,
     }
 }
 
@@ -119,6 +120,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
     match effect {
         E::NegateAbilities
         | E::NegateTools
+        | E::CannotAttachSpecialEnergy
         | E::NoWeakness
         | E::NoResistance
         | E::NoAttackCost
@@ -131,6 +133,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         }
         E::MaxHp(change) | E::DamageToOpponentsActive(change) => amount(change),
         E::AttackCost(change) | E::RetreatCost(change) => amount(change),
+        E::NegateSpecialEnergy(units) => amount(units),
         E::Cannot(action) | E::Can(action) => argument(Argument::Action(action)),
         E::CannotUseAttack(attack) => amount(attack.0),
         E::NoAttackDamage(condition) | E::NoAttackEffects(condition) => {
@@ -140,8 +143,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             argument(attacker_kind(attacker))
         }
         E::NoTrainerEffects(kind) | E::CannotPlay(kind) => argument(Argument::Trainer(kind)),
-        E::NoCondition(ConditionImmunity::All) => NOTHING,
-        E::NoCondition(ConditionImmunity::Only(condition)) => {
+        E::NoCondition(ConditionImmunity::All) | E::RecoversFrom(ConditionImmunity::All) => NOTHING,
+        E::NoCondition(ConditionImmunity::Only(condition))
+        | E::RecoversFrom(ConditionImmunity::Only(condition)) => {
             argument(Argument::Condition(condition))
         }
         E::DamageDealt {
@@ -194,6 +198,10 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::PrizesTaken {
             amount: change,
             when: condition,
+        }
+        | E::PrizesTakenOncePerGame {
+            amount: change,
+            when: condition,
         } => Detail {
             when: knock_out_condition(condition),
             ..amount(change)
@@ -207,8 +215,15 @@ fn listener(when: TriggerWhen) -> Detail {
         TriggerPokemon::Field(whose) => Argument::PokemonOf(whose),
     };
     match when {
-        TriggerWhen::Damaged | TriggerWhen::DamagedInActiveByOpponent | TriggerWhen::Checkup => {
-            NOTHING
+        TriggerWhen::Damaged
+        | TriggerWhen::DamagedInActiveByOpponent
+        | TriggerWhen::Checkup
+        | TriggerWhen::AttachedFromHand(AttachedTo::Any)
+        | TriggerWhen::DiscardedByHoldersAttack(None) => NOTHING,
+        TriggerWhen::AttachedFromHand(AttachedTo::Bench) => argument(Argument::Benched),
+        TriggerWhen::AttachedFromHand(AttachedTo::OfType(energy_type))
+        | TriggerWhen::DiscardedByHoldersAttack(Some(energy_type)) => {
+            argument(Argument::Type(energy_type))
         }
         TriggerWhen::EnergyAttached(to) => argument(pokemon(to)),
         TriggerWhen::EndOfTurn(whose) => argument(Argument::PokemonOf(whose)),

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, TrainerKind, Trigger,
-    UseEffect,
+    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
+    TrainerKind, Trigger, UseEffect,
 };
 
 use super::CardDbError;
@@ -28,6 +28,8 @@ pub(crate) struct CardEffects {
     pub(crate) abilities: Vec<Ability>,
     /// トレーナーズの定義。
     pub(crate) trainer: Option<TrainerText>,
+    /// 特殊エネルギーの定義。未対応なら `None` で、デッキに入れられない。
+    pub(crate) energy: Option<SpecialEnergyDef>,
     /// 未対応の効果。
     pub(crate) missing: Vec<EffectSlot>,
     /// 効果文ごとに当てた登録。ワザ、特性、トレーナーズの順。
@@ -68,6 +70,8 @@ pub enum EffectSlot {
     Ability(AbilityIndex),
     /// トレーナーズの効果。
     Trainer,
+    /// 特殊エネルギーの効果。
+    SpecialEnergy,
 }
 
 impl fmt::Display for EffectSlot {
@@ -76,6 +80,7 @@ impl fmt::Display for EffectSlot {
             EffectSlot::Attack(i) => write!(f, "{} 番目のワザ", i.0),
             EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
             EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
+            EffectSlot::SpecialEnergy => f.write_str("特殊エネルギーの効果"),
         }
     }
 }
@@ -117,12 +122,23 @@ impl CardData {
                 Some(&p.abilities.get(usize::from(i.0))?.text)
             }
             (CardData::Trainer(t), EffectSlot::Trainer) => Some(&t.text),
-            (CardData::Pokemon(_), EffectSlot::Trainer)
+            (CardData::SpecialEnergy(e), EffectSlot::SpecialEnergy) => Some(&e.text),
+            (CardData::Pokemon(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
             | (
                 CardData::BasicEnergy(_),
+                EffectSlot::Attack(_)
+                | EffectSlot::Ability(_)
+                | EffectSlot::Trainer
+                | EffectSlot::SpecialEnergy,
+            )
+            | (
+                CardData::SpecialEnergy(_),
                 EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
             )
-            | (CardData::Trainer(_), EffectSlot::Attack(_) | EffectSlot::Ability(_)) => None,
+            | (
+                CardData::Trainer(_),
+                EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::SpecialEnergy,
+            ) => None,
         }
     }
 }
@@ -182,6 +198,7 @@ pub(crate) fn resolve(
         .map(|card| match card {
             CardData::Pokemon(p) => pokemon(p, registry, &names),
             CardData::BasicEnergy(_) => Ok(CardEffects::default()),
+            CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
             CardData::Trainer(t) => trainer(t, registry, &names),
         })
         .collect()
@@ -300,6 +317,30 @@ fn attack_names(p: &Pokemon) -> impl Iterator<Item = &str> {
     p.attacks.iter().map(|attack| attack.name.as_str())
 }
 
+fn special_energy(
+    e: &crate::data::SpecialEnergy,
+    registry: &Registry,
+    names: &Names,
+) -> Result<CardEffects, CardDbError> {
+    let slot = EffectSlot::SpecialEnergy;
+    let built = names
+        .build(&registry.energies, &e.text, [])
+        .map_err(|error| CardDbError::Effect {
+            id: e.id,
+            slot,
+            error,
+        })?;
+    let (energy, source) = built.map_or((None, EffectSource::Missing), |(energy, source)| {
+        (Some(energy), source)
+    });
+    Ok(CardEffects {
+        missing: energy.is_none().then_some(slot).into_iter().collect(),
+        energy,
+        sources: vec![(slot, source)],
+        ..CardEffects::default()
+    })
+}
+
 fn trainer(t: &Trainer, registry: &Registry, names: &Names) -> Result<CardEffects, CardDbError> {
     let fail = |error| CardDbError::Effect {
         id: t.id,
@@ -362,6 +403,7 @@ mod tests {
         attacks: GeneratedEntries::NONE,
         abilities: GeneratedEntries::NONE,
         trainers: GeneratedEntries::NONE,
+        energies: GeneratedEntries::NONE,
     };
 
     const fn attacks_only(attacks: &'static [&'static [Entry<AttackText>]]) -> Registrations {

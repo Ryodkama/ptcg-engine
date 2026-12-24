@@ -461,6 +461,8 @@ pub enum CardSource {
     Attached(Target),
     /// `target` のポケモンに付いている「ポケモンのどうぐ」。
     Tools(Target),
+    /// この効果を持つ特殊エネルギー（「このカード」）。付いているか、トラッシュにある。
+    ThisEnergy,
     /// 場に出ているスタジアム。どちらのプレイヤーが出したものでもよい。
     Stadium,
     /// 変数に入れたカードのうち、まだ場に出ていないもの。選んだカードを 1 枚ずつ
@@ -510,8 +512,13 @@ pub enum CardFilter {
     BasicEnergy,
     /// このタイプの基本エネルギー。
     BasicEnergyOf(EnergyType),
-    /// このタイプのエネルギー（「炎エネルギー」）。すべてのタイプとして働くものも含む（上級ガイド p.43）。
+    /// このタイプのエネルギー（「炎エネルギー」）。ポケモンについているなら、すべてのタイプとして働くものも
+    /// 含む（上級ガイド p.43）。場の外にある特殊エネルギーは、どのタイプでもない（「ポケモンについている
+    /// かぎり」。公式 Q&A のビリジオンEX「エメラルドスラッシュ」とプリズムエネルギー）。
     EnergyOf(EnergyType),
+    /// 手札から出してつけられるエネルギー。「手札から「ACE SPEC」のカードを出して使えない」などの効果を
+    /// 受けていると、選べない（公式 Q&A のポリゴンZ「クレイジーコード」とレガシーエネルギー）。
+    AttachableFromHand,
     /// この種類のトレーナーズ（「サポート」「グッズ」）。
     Trainer(TrainerKind),
     /// トレーナーズ（「トレーナーズを1枚選び」）。
@@ -1344,7 +1351,10 @@ impl CardSource {
     pub(crate) fn is_public(self) -> bool {
         match self {
             CardSource::Zone { zone, .. } => zone == CardZone::Discard,
-            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => true,
+            CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisEnergy
+            | CardSource::Stadium => true,
             CardSource::Looked(_) | CardSource::Chosen(_) => false,
         }
     }
@@ -1384,6 +1394,7 @@ impl CardFilter {
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
+            | CardFilter::AttachableFromHand
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
@@ -1410,6 +1421,7 @@ impl CardFilter {
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
+            | CardFilter::AttachableFromHand
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked

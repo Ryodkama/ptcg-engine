@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,8 @@ pub enum CardData {
     Pokemon(Pokemon),
     /// 基本エネルギー
     BasicEnergy(BasicEnergy),
+    /// 特殊エネルギー
+    SpecialEnergy(SpecialEnergy),
     /// トレーナーズ
     Trainer(Trainer),
 }
@@ -41,6 +43,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => p.id,
             CardData::BasicEnergy(e) => e.id,
+            CardData::SpecialEnergy(e) => e.id,
             CardData::Trainer(t) => t.id,
         }
     }
@@ -51,6 +54,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => &p.name,
             CardData::BasicEnergy(e) => &e.name,
+            CardData::SpecialEnergy(e) => &e.name,
             CardData::Trainer(t) => &t.name,
         }
     }
@@ -61,6 +65,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => &p.expansion,
             CardData::BasicEnergy(e) => &e.expansion,
+            CardData::SpecialEnergy(e) => &e.expansion,
             CardData::Trainer(t) => &t.expansion,
         }
     }
@@ -71,6 +76,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => &p.regulations,
             CardData::BasicEnergy(e) => &e.regulations,
+            CardData::SpecialEnergy(e) => &e.regulations,
             CardData::Trainer(t) => &t.regulations,
         }
     }
@@ -81,6 +87,7 @@ impl CardData {
         match self {
             CardData::Pokemon(p) => p.tags,
             CardData::BasicEnergy(_) => CardTags::default(),
+            CardData::SpecialEnergy(e) => e.tags,
             CardData::Trainer(t) => t.tags,
         }
     }
@@ -186,6 +193,25 @@ pub struct BasicEnergy {
     /// 出すエネルギーのタイプ。
     #[serde(rename = "type")]
     pub energy_type: EnergyType,
+}
+
+/// 特殊エネルギー。働くタイプと個数、つけられるポケモン、ついているあいだの効果は、どれも効果文から決まる
+/// ので、効果文だけを持つ（docs/design-cards.md 4 章）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecialEnergy {
+    /// 公式のカード ID。
+    pub id: CardId,
+    /// カードの表記の名前。
+    pub name: String,
+    /// エキスパンションの記号（`SV1S`、`M1L` など）。
+    pub expansion: String,
+    /// 使えるレギュレーション。昇順で重複は無い。
+    pub regulations: Vec<Regulation>,
+    /// ACE SPEC などの、印刷された区分のタグ。
+    #[serde(default)]
+    pub tags: CardTags,
+    /// 効果文。公式の表記のまま。
+    pub text: String,
 }
 
 /// トレーナーズ。

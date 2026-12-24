@@ -3130,10 +3130,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             player: PlayerSpec::You,
                             zone: CardZone::Hand,
                         },
-                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                            CardFilter::Pokemon,
-                            CardFilter::AnyTrainer,
-                        ]))),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::AttachableFromHand,
+                        ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
@@ -3162,10 +3165,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             player: PlayerSpec::You,
                             zone: CardZone::Hand,
                         },
-                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                            CardFilter::Pokemon,
-                            CardFilter::AnyTrainer,
-                        ]))),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::AttachableFromHand,
+                        ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },

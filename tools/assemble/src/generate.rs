@@ -34,11 +34,13 @@ pub enum Module {
     Abilities,
     /// トレーナーズ。
     Trainers,
+    /// 特殊エネルギー。
+    SpecialEnergies,
 }
 
 impl Module {
     /// すべてのファイル。登録が無くても書く。
-    pub const ALL: [Module; 8] = [
+    pub const ALL: [Module; 9] = [
         Module::Cards,
         Module::Damage,
         Module::Energy,
@@ -47,6 +49,7 @@ impl Module {
         Module::Status,
         Module::Abilities,
         Module::Trainers,
+        Module::SpecialEnergies,
     ];
 
     /// ファイルの名前。`crates/ptcg-cards/src/generated.rs` の `mod` と合わせる。
@@ -61,6 +64,7 @@ impl Module {
             Module::Status => "status.rs",
             Module::Abilities => "abilities.rs",
             Module::Trainers => "trainers.rs",
+            Module::SpecialEnergies => "special_energy.rs",
         }
     }
 
@@ -74,6 +78,7 @@ impl Module {
             Module::Status => "特殊状態、回復、ダメカンの句",
             Module::Abilities => "特性",
             Module::Trainers => "トレーナーズ",
+            Module::SpecialEnergies => "特殊エネルギー",
         }
     }
 
@@ -88,6 +93,7 @@ impl Module {
             | Module::Status => ("ATTACKS", "AttackText", Home::Registry),
             Module::Abilities => ("ABILITIES", "Ability", Home::Engine),
             Module::Trainers => ("TRAINERS", "TrainerText", Home::Registry),
+            Module::SpecialEnergies => ("ENERGIES", "SpecialEnergyDef", Home::Engine),
         }
     }
 
@@ -102,6 +108,7 @@ impl Module {
             | Module::Status => "Attack",
             Module::Abilities => "Ability",
             Module::Trainers => "Trainer",
+            Module::SpecialEnergies => "SpecialEnergy",
         }
     }
 
@@ -226,14 +233,21 @@ pub fn generate(
         usages.cases.iter().filter_map(move |case| {
             let attacks: &[String] = match (&case.holder, kind) {
                 (UsageHolder::Ability { attacks, .. }, Module::Abilities) => attacks,
-                (UsageHolder::Trainer(_), Module::Trainers) => &[],
-                (UsageHolder::Ability { .. } | UsageHolder::Trainer(_), _) => return None,
+                (UsageHolder::Trainer(_), Module::Trainers)
+                | (UsageHolder::SpecialEnergy { .. }, Module::SpecialEnergies) => &[],
+                (
+                    UsageHolder::Ability { .. }
+                    | UsageHolder::Trainer(_)
+                    | UsageHolder::SpecialEnergy { .. },
+                    _,
+                ) => return None,
             };
             let assembled = usages.assemble(assembler, case).map(|(steps, def)| {
                 let card_of = |name: &str| usages.card(name);
                 read(kind, &steps, card_of, attacks, |w| match &def {
                     UsageDef::Ability(ability) => w.ability(ability),
                     UsageDef::Trainer(text) => w.trainer(text),
+                    UsageDef::SpecialEnergy(def) => w.special_energy(def),
                 })
             });
             Some(Read {
@@ -248,6 +262,7 @@ pub fn generate(
         merge(attacks, &mut twice),
         merge(usage(Module::Abilities), &mut twice),
         merge(usage(Module::Trainers), &mut twice),
+        merge(usage(Module::SpecialEnergies), &mut twice),
     ];
     if !twice.is_empty() {
         return Err(DoubleDefinitions(twice));

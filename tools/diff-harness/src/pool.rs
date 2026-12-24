@@ -21,8 +21,11 @@ const BASIC_COPIES: usize = 4;
 const EVOLUTION_COPIES: usize = 3;
 /// トレーナーズを、1 種類につき入れる枚数。
 const TRAINER_COPIES: usize = 3;
-/// デッキに入れる基本エネルギーの枚数。残りはトレーナーズで埋める。
+/// デッキに入れるエネルギーの枚数。残りはトレーナーズで埋める。
 const ENERGIES: usize = 19;
+/// エネルギーのうち、特殊エネルギーの種類の数と、1 種類につき入れる枚数。
+const SPECIAL_ENERGY_KINDS: usize = 2;
+const SPECIAL_ENERGY_COPIES: usize = 4;
 
 /// デッキに使えるカード。
 pub(crate) struct CardPool<'a> {
@@ -34,6 +37,7 @@ pub(crate) struct CardPool<'a> {
     trainers: Vec<&'a Trainer>,
     /// タイプごとの基本エネルギー。タイプごとに 1 つ。
     energies: Vec<(EnergyType, CardId)>,
+    special_energies: Vec<CardId>,
     /// 使えるが、系統がそろわないポケモン。
     without_line: Vec<&'a Pokemon>,
 }
@@ -48,11 +52,13 @@ impl<'a> CardPool<'a> {
         let mut candidates: Vec<&Pokemon> = Vec::new();
         let mut trainers = Vec::new();
         let mut energies: Vec<(EnergyType, CardId)> = Vec::new();
+        let mut special_energies = Vec::new();
         let usable = |card: &&CardData| allowed.contains(&card.id()) && db.is_supported(card.id());
         for card in db.cards().iter().filter(usable) {
             match card {
                 CardData::Pokemon(pokemon) => candidates.push(pokemon),
                 CardData::Trainer(trainer) => trainers.push(trainer),
+                CardData::SpecialEnergy(energy) => special_energies.push(energy.id),
                 CardData::BasicEnergy(energy) => {
                     if !energies.iter().any(|(t, _)| *t == energy.energy_type) {
                         energies.push((energy.energy_type, energy.id));
@@ -86,6 +92,7 @@ impl<'a> CardPool<'a> {
             by_name,
             trainers,
             energies,
+            special_energies,
             without_line,
         })
     }
@@ -97,6 +104,7 @@ impl<'a> CardPool<'a> {
         pokemon
             .chain(trainers)
             .chain(self.energies.iter().map(|&(_, id)| id))
+            .chain(self.special_energies.iter().copied())
     }
 
     /// 使えるが、進化の系統がそろわないのでデッキに入れないポケモン。
@@ -127,6 +135,7 @@ impl<'a> CardPool<'a> {
             }
         }
         self.add_trainers(rng, &mut deck);
+        self.add_special_energies(rng, &mut deck);
         let mut cards = deck.cards;
         let mut energies = energy_ids(rng, &self.energies, &chosen);
         for id in self.energies_in_texts(&chosen) {
@@ -179,6 +188,15 @@ impl<'a> CardPool<'a> {
         }
         line.reverse();
         line
+    }
+
+    /// 無作為な特殊エネルギーを足す。使えるものが無ければ、乱数を進めない。
+    fn add_special_energies(&self, rng: &mut ChaCha8Rng, deck: &mut DeckBuilder<'_>) {
+        for _ in 0..SPECIAL_ENERGY_KINDS {
+            if let Some(&id) = pick(rng, &self.special_energies) {
+                deck.add(id, SPECIAL_ENERGY_COPIES);
+            }
+        }
     }
 
     /// エネルギーの分を残して、無作為な順のトレーナーズで埋める。

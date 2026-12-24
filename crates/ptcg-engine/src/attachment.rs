@@ -1,9 +1,10 @@
-//! 付いているポケモンにつけられないエネルギーのトラッシュ。
+//! 付いているポケモンにつけられないエネルギーと、番の終わりにトラッシュするエネルギーのトラッシュ。
 //!
 //! 「ロケット団のエネルギー」は、「ロケット団のポケモン」以外に付いているならトラッシュする。進化などで
 //! 付いている先が変わったときに、きぜつを確かめるのと同じ時点で確かめる。つけられないポケモンに
 //! つけ替えたときにトラッシュする扱い（上級ガイド p.30）と合わせる。
 
+use crate::derived::PokemonDerived;
 use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
 use crate::zones::Pile;
@@ -29,6 +30,35 @@ pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), Z
         state.detach_energy(energy, Pile::Discard)?;
     }
     Ok(())
+}
+
+/// `player` の場のポケモンに付いている、「自分の番の終わりにトラッシュする」エネルギーを、すべてトラッシュする。
+/// 1 枚でもトラッシュしたら `true`。効果のなくなった特殊エネルギーは残る。
+pub(crate) fn discard_at_end_of_turn(
+    state: &mut GameState,
+    player: PlayerId,
+) -> Result<bool, ZoneError> {
+    let catalog = state.catalog();
+    let ends = |&&energy: &&CardIdx| {
+        let def = state.card(energy).map(|card| card.id());
+        def.and_then(|id| catalog.special_energy(id))
+            .is_some_and(|def| def.discarded_at_end_of_turn)
+    };
+    let mut discard: Vec<CardIdx> = Vec::new();
+    for pokemon in state.zones(player).field() {
+        let found: Vec<CardIdx> = pokemon.energies().iter().filter(ends).copied().collect();
+        // 派生値は重いので、あるときだけ求める。
+        let negated = !found.is_empty()
+            && (state.derived().pokemon(pokemon.card()))
+                .is_some_and(PokemonDerived::special_energy_negated);
+        if !negated {
+            discard.extend(found);
+        }
+    }
+    for &energy in &discard {
+        state.detach_energy(energy, Pile::Discard)?;
+    }
+    Ok(!discard.is_empty())
 }
 
 #[cfg(test)]

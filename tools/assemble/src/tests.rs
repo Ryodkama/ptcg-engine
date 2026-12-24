@@ -2,6 +2,7 @@
 
 mod groups;
 mod phrases;
+mod special_energy;
 mod usage;
 
 use std::collections::{BTreeMap, BTreeSet};

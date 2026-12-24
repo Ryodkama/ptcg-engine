@@ -145,30 +145,24 @@ impl EnergyUnits {
             .count()
     }
 
-    /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、
-    /// 【無】は残りのどのエネルギーでも満たす。
+    /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、【無】は残りの
+    /// どのエネルギーでも満たす。複数のタイプとして働くエネルギーは、1 個ごとに 1 つの指定だけを満たす。
     pub(crate) fn pays(&self, cost: &Cost) -> bool {
-        // 1 つのタイプのエネルギーは、そのタイプの指定に先に当てるのがいちばんよい。
-        // すべてのタイプとして働くものは、足りない指定に回す。
-        let mut shortfall: u32 = 0;
-        for energy_type in distinct(&cost.typed) {
-            let need = count(&cost.typed, energy_type);
-            let exact: u32 = self
-                .0
-                .iter()
-                .filter(|unit| unit.provides == Provides::Type(energy_type))
+        let types: SmallVec<[(EnergyType, u32); 4]> = distinct(&cost.typed)
+            .map(|energy_type| (energy_type, count(&cost.typed, energy_type)))
+            .collect();
+        // 指定のどの組み合わせにも、そのどれかを満たす個数が足りれば、すべての指定に当てられる（ホールの定理）。
+        let enough = (1_u32..1 << types.len()).all(|set| {
+            let chosen = || (0..).zip(&types).filter(move |(i, _)| set & (1 << i) != 0);
+            let need: u32 = chosen().map(|(_, (_, count))| count).sum();
+            let fits = |unit: &&EnergyUnit| chosen().any(|(_, &(t, _))| unit.provides.includes(t));
+            let supply: u32 = (self.0.iter().filter(fits))
                 .map(|unit| u32::from(unit.count))
                 .sum();
-            shortfall += need.saturating_sub(exact);
-        }
-        let any: u32 = self
-            .0
-            .iter()
-            .filter(|unit| unit.provides == Provides::AllTypes)
-            .map(|unit| u32::from(unit.count))
-            .sum();
+            supply >= need
+        });
         let typed = u32::try_from(cost.typed.len()).unwrap_or(u32::MAX);
-        shortfall <= any && self.total() >= typed.saturating_add(u32::from(cost.colorless))
+        enough && self.total() >= typed.saturating_add(u32::from(cost.colorless))
     }
 }
 

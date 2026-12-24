@@ -22,6 +22,7 @@ use crate::slot::{
     Coins, Count, Held, SlotValue, Who, any_energy, has_kind, name_part, special_energy,
 };
 
+pub(crate) mod energy;
 pub(crate) mod passive;
 pub(crate) mod usage;
 
@@ -538,6 +539,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
+        | CardFilter::AttachableFromHand
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
@@ -584,10 +586,21 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
+        | CardFilter::AttachableFromHand
         | CardFilter::AllOf(_)
         | CardFilter::AnyOf(_)
         | CardFilter::Not(_)
         | CardFilter::SkipsStage1 => Err(BuildError::Unsupported("つけられるのはエネルギーだけ")),
+    }
+}
+
+/// `zone` から選んでつけるエネルギー。手札からつけるなら、手札から出せるものだけを選べる。基本エネルギーを
+/// 出せなくする効果は無い。
+pub(crate) fn attachable(zone: CardZone, filter: CardFilter) -> CardFilter {
+    if zone == CardZone::Hand && filter == any_energy() {
+        filter.and(CardFilter::AttachableFromHand)
+    } else {
+        filter
     }
 }
 
@@ -603,7 +616,7 @@ fn attach_to_this(
         Effect::ChooseCards {
             chooser: YOU,
             from: CardSource::Zone { player: YOU, zone },
-            filter: energy_filter(p, 0)?,
+            filter: attachable(zone, energy_filter(p, 0)?),
             selection,
             store,
         },
@@ -641,7 +654,7 @@ fn attach_freely_among(
             Effect::ChooseCards {
                 chooser: YOU,
                 from: CardSource::Zone { player: YOU, zone },
-                filter: energy_filter(p, 0)?,
+                filter: attachable(zone, energy_filter(p, 0)?),
                 selection,
                 store: chosen,
             },
@@ -707,6 +720,15 @@ pub(crate) fn attach_chosen_among(
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
     let store = vars.fresh()?;
+    let filter = match from {
+        CardSource::Zone { zone, .. } => attachable(zone, filter),
+        CardSource::Attached(_)
+        | CardSource::Tools(_)
+        | CardSource::Looked(_)
+        | CardSource::Chosen(_)
+        | CardSource::ThisEnergy
+        | CardSource::Stadium => filter,
+    };
     let choose = Effect::ChooseCards {
         chooser: YOU,
         from,
@@ -1731,6 +1753,23 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
                 duration: Duration::OpponentsNextTurn,
             })
+        },
+        follow: Follow::Nothing,
+    },
+    // スタジアムも手札からしか出せないので、「出せない」は、手札から使えないことと同じ。
+    Phrase {
+        key: "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。",
+        build: |_, _| {
+            let forbid = |effect| Effect::ApplyContinuousToPlayer {
+                player: OPPONENT,
+                recipients: Recipients::Players(Whose::Own),
+                effect,
+                duration: Duration::OpponentsNextTurn,
+            };
+            effect(Effect::seq([
+                forbid(ContinuousEffect::CannotAttachSpecialEnergy),
+                forbid(ContinuousEffect::CannotPlay(TrainerKind::Stadium)),
+            ]))
         },
         follow: Follow::Nothing,
     },

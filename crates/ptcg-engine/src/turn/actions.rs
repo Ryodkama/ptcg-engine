@@ -10,6 +10,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
 use crate::derived::{Derived, PokemonDerived};
+use crate::effect::attached_unit;
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
@@ -52,7 +53,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 }),
         );
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
-        if kind.is_energy() && can_attach && derived.may_play_tagged(state, player, card) {
+        if kind.is_energy() && can_attach && derived.may_play_card(state, player, card) {
             choices.extend(
                 zones
                     .field()
@@ -275,11 +276,8 @@ pub(super) fn answer_retreat_energy(
     let Choice::Card(energy) = choice else {
         return Err(InternalError::UnexpectedChoice(choice));
     };
-    let units = state
-        .card(energy)
-        .and_then(|instance| state.catalog().kind(instance.id()))
-        .and_then(CardKind::energy)
-        .map_or(1, |(_, units)| units);
+    // 外すと働く個数が分からなくなるので、先に数える。
+    let units = attached_unit(state, energy).map_or(1, |unit| unit.count);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     state.detach_energy(energy, retreat_energy_pile(state, player))?;
     let smallest = if discarded == 0 {
