@@ -8,7 +8,8 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 
 use super::random_battle::{catalog, deck};
 use super::{
-    Checked, Game, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set, pokemon,
+    Checked, Game, PokemonSpec, Scenario, Side, TestCatalog, TestPokemon, YOU,
+    check_information_set, pokemon,
 };
 use crate::applied::Duration;
 use crate::catalog::{CardCatalog, ContinuousEffect, EnergyType};
@@ -115,7 +116,7 @@ const V0: Var = Var(0);
 /// 両者のバトル場に、コインを投げるワザを持つポケモンがいる盤面。コインは外から決める。
 /// 1 つ目のワザは、ウラが出るまで投げ、オモテの数だけ相手にダメカンをのせる。
 /// 2 つ目は 2 回投げ、オモテの数だけのせる。
-fn flipping_game(condition: Option<SpecialCondition>) -> Game {
+fn flipping_game(conditions: [Option<SpecialCondition>; 2]) -> Game {
     let counters = |flips| {
         Effect::seq([
             Effect::FlipCoins { flips, store: V0 },
@@ -136,10 +137,10 @@ fn flipping_game(condition: Option<SpecialCondition>) -> Game {
         )
         .add_energy(ENERGY, EnergyType::Fire)
         .build();
-    let mut active = pokemon(FLIPPER);
-    if let Some(condition) = condition {
-        active = active.condition(condition);
-    }
+    let [yours, theirs] = conditions.map(|condition| {
+        let active = pokemon(FLIPPER);
+        condition.into_iter().fold(active, PokemonSpec::condition)
+    });
     let side = || {
         Side::new()
             .bench(FLIPPER)
@@ -147,8 +148,8 @@ fn flipping_game(condition: Option<SpecialCondition>) -> Game {
             .prizes([ENERGY; 6])
     };
     Scenario::new(catalog)
-        .you(side().active(active))
-        .opponent(side().active(FLIPPER))
+        .you(side().active(yours))
+        .opponent(side().active(theirs))
         .config(external(RuleSet::Official))
         .build()
 }
@@ -176,7 +177,7 @@ fn opponents_counters(state: &GameState) -> DamageCounters {
 #[test]
 fn both_branches_of_a_coin_can_be_explored_from_the_same_state() {
     use ChanceOutcome::{Heads, Tails};
-    let mut game = flipping_game(None);
+    let mut game = flipping_game([None; 2]);
     let state = game.state_mut();
     declare(state, 1);
     let StepResult::Chance(node) = state.step() else {
@@ -200,7 +201,7 @@ fn both_branches_of_a_coin_can_be_explored_from_the_same_state() {
 #[test]
 fn flipping_until_tails_stops_at_the_tails_given_from_outside() {
     use ChanceOutcome::{Heads, Tails};
-    let mut game = flipping_game(None);
+    let mut game = flipping_game([None; 2]);
     declare(game.state_mut(), 0);
     give(game.state_mut(), &[Heads, Heads, Heads, Tails]);
     assert_eq!(opponents_counters(game.state()), DamageCounters(3));
@@ -211,7 +212,7 @@ fn flipping_until_tails_stops_at_the_tails_given_from_outside() {
 #[test]
 fn coins_before_the_attack_are_given_one_at_a_time() {
     use ChanceOutcome::{Heads, Tails};
-    let mut game = flipping_game(Some(SpecialCondition::Confused));
+    let mut game = flipping_game([Some(SpecialCondition::Confused), None]);
     for _ in 0..2 {
         game.resolve(Effect::ApplyContinuous {
             target: Target::Active(PlayerSpec::You),
@@ -232,9 +233,36 @@ fn coins_before_the_attack_are_given_one_at_a_time() {
     }
 }
 
+/// ポケモンチェックでは、番を行ったプレイヤー、相手の順にコインを投げる。待ったあとの続きで、もう
+/// 確かめたプレイヤーを確かめ直さない（docs/design-effects.md 7.1）。
+#[test]
+fn waiting_for_a_checkup_coin_does_not_check_the_first_player_again() {
+    use ChanceOutcome::{Heads, Tails};
+    // やけどは、コインの前にダメカンを 2 個のせる。
+    for (condition, burned) in [(SpecialCondition::Burned, 2), (SpecialCondition::Asleep, 0)] {
+        for outcomes in [
+            [Heads, Heads],
+            [Heads, Tails],
+            [Tails, Heads],
+            [Tails, Tails],
+        ] {
+            let mut game = flipping_game([Some(condition); 2]);
+            game.decision();
+            game.apply(Choice::EndTurn);
+            // ちょうど 2 回で足りる。
+            give(game.state_mut(), &outcomes);
+            for (player, outcome) in [YOU, YOU.opponent()].into_iter().zip(outcomes) {
+                let active = game.active(player);
+                assert_eq!(active.damage_counters(), DamageCounters(burned));
+                assert_eq!(active.conditions().has(condition), outcome == Tails);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_chance_is_answered_only_while_waiting_for_it() {
-    let mut game = flipping_game(None);
+    let mut game = flipping_game([None; 2]);
     let state = game.state_mut();
     declare(state, 1);
     let not_waiting = Err(ChoiceError::NotWaiting);
