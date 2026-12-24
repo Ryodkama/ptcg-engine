@@ -139,6 +139,18 @@ impl fmt::Display for DeterminizeError {
 
 impl std::error::Error for DeterminizeError {}
 
+/// 探索用に作り直した状態でないので、乱数を決め直せない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotRebuilt;
+
+impl fmt::Display for NotRebuilt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("探索用に作った状態ではない")
+    }
+}
+
+impl std::error::Error for NotRebuilt {}
+
 impl GameState {
     /// `me` に見えるものだけを残した対戦の様子を作る。
     ///
@@ -201,6 +213,7 @@ impl GameState {
             .and_then(|decision| ShownOrder::find(self, &decision));
 
         *base.rng_mut() = GameRng::from_seed([0; 32]);
+        base.stack_mut().set_rebuilt(false);
         let (cards, zones) = base.cards_and_zones_mut();
         for card in &mut *cards {
             // 相手が位置を知っていることは、自分も位置を知っているカードについてだけ分かる。
@@ -238,6 +251,21 @@ impl GameState {
             hand_rule: self.hand_rule(opponent),
             shown,
         })
+    }
+
+    /// これから出るコインと、山札の切り方を、`seed` で決め直す。同じ状態の複製から、別々の続きを試すのに
+    /// 使う。盤面と判断は変えない。
+    ///
+    /// # Errors
+    ///
+    /// [`InformationSet::determinize`] で作った状態か、その続きでないとき。本物の対戦の偶然は、始めたときの
+    /// シードだけで決まるようにする。
+    pub fn reseed(&mut self, seed: [u8; 32]) -> Result<(), NotRebuilt> {
+        if !self.stack().is_rebuilt() {
+            return Err(NotRebuilt);
+        }
+        *self.rng_mut() = GameRng::from_seed(seed);
+        Ok(())
     }
 
     /// 今は見えない領域にあっても、記録か処理の途中から指されているので、何のカードか分かるカード。
@@ -321,6 +349,7 @@ impl InformationSet {
         let assumed = self.assumed_cards(opponent_deck)?;
         let mut state = self.base.clone();
         *state.rng_mut() = rng.fork();
+        state.stack_mut().set_rebuilt(true);
         let catalog = self.base.catalog();
         let (cards, zones) = state.cards_and_zones_mut();
         for (&card, id) in of(&self.hidden, opponent).unidentified.iter().zip(assumed) {

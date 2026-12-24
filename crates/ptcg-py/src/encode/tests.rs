@@ -577,3 +577,63 @@ fn a_reused_encoding_equals_a_new_one() {
         game.step(i64::try_from(action).unwrap()).unwrap();
     }
 }
+
+/// 行動の値は、同じカードでも、付いているポケモンか、持ち主が違えば違う。
+#[test]
+fn action_keys_tell_holders_and_sides_apart() {
+    let cards = testing::cards();
+    let game = game_in_progress();
+    let me = game.player().unwrap();
+    let mut attached = [[0; 2]; 2];
+    let game = edited(&cards, &game, |state| {
+        for (side, attached) in attached.iter_mut().enumerate() {
+            let hand = state["players"][side]["hand"].as_array_mut().unwrap();
+            for card in &mut *attached {
+                *card = hand.pop().unwrap().as_u64().unwrap();
+            }
+            for &card in &*attached {
+                let card = &mut state["cards"][usize::try_from(card).unwrap()];
+                card["id"] = json!(101);
+                card["known"] = json!([true, true]);
+            }
+            let energies = &mut state["players"][side]["active"]["energies"];
+            let energies = energies.as_array_mut().unwrap();
+            energies.extend(attached.iter().map(|card| json!(card)));
+        }
+    });
+    let observation = game.observe(me).unwrap();
+    let attached = attached.as_flattened();
+    let choices = attached
+        .iter()
+        .map(|&card| Choice::Card(CardIdx(u16::try_from(card).unwrap())));
+    let choices: Vec<Choice> = choices.collect();
+    let decision: PendingDecision = serde_json::from_value(json!({
+        "player": me,
+        "kind": {"EffectChoice": {"source": attached[0], "prompt": "Cards"}},
+        "choices": choices,
+        "picks": Picks::ONE,
+    }))
+    .unwrap();
+    let mut encoding = Encoding::default();
+    encoding.fill(cards.db(), &observation, Some(&decision));
+    let keys = |encoding: &Encoding| encoding.action_keys().collect::<Vec<_>>();
+    let [a, b, c, d] = keys(&encoding)[..] else {
+        panic!("行動は 4 つ")
+    };
+    // 同じポケモンに付いた 2 枚は、区別が要らない。
+    assert_eq!((a, c), (b, d));
+    assert_ne!(a, c);
+
+    // 付いているポケモンの場所だけを変える。
+    let slot = EntityRow::COLUMNS.iter().position(|c| c.name == "slot");
+    let row = usize::try_from(
+        encoding
+            .place(CardIdx(u16::try_from(attached[0]).unwrap()))
+            .row,
+    );
+    let holder = EntityRow::read(&encoding.entities.as_chunks().0[row.unwrap()]).holder;
+    let at = usize::try_from(holder).unwrap() * EntityRow::COLUMNS.len() + slot.unwrap();
+    encoding.entities[at] += 1;
+    assert_ne!(keys(&encoding)[0], a);
+    assert_eq!(keys(&encoding)[2], c);
+}

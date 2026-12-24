@@ -6,6 +6,7 @@ mod convert;
 mod encoded;
 mod errors;
 mod game;
+mod search;
 mod vec_env;
 
 use pyo3::prelude::*;
@@ -19,11 +20,14 @@ mod ptcg_py {
     use super::encoded::{Encoded, encoding_schema};
     #[pymodule_export]
     use super::errors::{
-        CardDataError, DeckError, EngineError, GameFinishedError, InvalidActionError, PtcgError,
-        SaveError,
+        CardDataError, ChanceError, DeckError, DeckMismatchError, DeterminizeError, EngineError,
+        GameFinishedError, HiddenCardInEffectError, HiddenChoiceError, InvalidActionError,
+        PtcgError, SaveError,
     };
     #[pymodule_export]
     use super::game::{Game, Matchup, Outcome, RandomChooser};
+    #[pymodule_export]
+    use super::search::{GameBatch, InformationSet};
     #[pymodule_export]
     use super::vec_env::{Batch, FinishedGame, VecEnv};
 

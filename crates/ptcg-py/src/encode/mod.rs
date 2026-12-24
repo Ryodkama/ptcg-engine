@@ -18,6 +18,8 @@ use ptcg_engine::{
     Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonView, SpecialCondition,
 };
 
+use crate::hash::Fnv1a;
+
 pub use cards::{card_features, card_number};
 pub use schema::{SCHEMA_VERSION, Schema, schema};
 
@@ -149,6 +151,45 @@ impl Encoding {
             Table::History => &self.history,
             Table::Actions => &self.actions,
         }
+    }
+
+    /// 選べる行動ごとの、内容から決まる値。並びの順の番号と違い、見えないカードの置き方だけが違う対戦の
+    /// 間で比べられる。同じ値の行動は、同じカードの別の 1 枚を選ぶだけで、区別が要らない。
+    pub(crate) fn action_keys(&self) -> impl Iterator<Item = i64> {
+        let (rows, _) = self.actions.as_chunks();
+        rows.iter().map(ActionRow::read).map(|action| {
+            let mut hash = Fnv1a::new();
+            for value in [action.action, action.number] {
+                hash.add(&value.to_le_bytes());
+            }
+            for row in [action.source, action.target] {
+                for value in self.whereabouts(row) {
+                    hash.add(&value.to_le_bytes());
+                }
+            }
+            i64::try_from(hash.finish() >> 1).unwrap_or(i64::MAX)
+        })
+    }
+
+    /// `entities` の `row` 行目のカードと、その場所。手札などの中の順は、選ぶ意味を変えないので含めない。
+    fn whereabouts(&self, row: i32) -> [i32; 6] {
+        let (rows, _) = self.entities.as_chunks();
+        let read = |row: i32| rows.get(usize::try_from(row).ok()?).map(EntityRow::read);
+        let Some(card) = read(row) else {
+            return [NO_ROW; 6];
+        };
+        // 場のポケモンだけは、同じカードでも別のもの。
+        let field = [Zone::Active, Zone::Bench].map(v::zone_code);
+        let pokemon = |row: &EntityRow| {
+            if field.contains(&row.zone) {
+                row.slot
+            } else {
+                NO_ROW
+            }
+        };
+        let holder = read(card.holder);
+        let (zone, slot) = holder.map_or((0, NO_ROW), |row| (row.zone, pokemon(&row)));
+        [card.card, card.side, card.zone, pokemon(&card), zone, slot]
     }
 
     /// `observation` と、観測するプレイヤーが答える `decision` を書く。前の中身は消す。

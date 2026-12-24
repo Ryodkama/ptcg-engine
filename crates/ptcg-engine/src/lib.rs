@@ -51,7 +51,7 @@ pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
     EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
 };
-pub use determinize::{DeterminizeError, InformationSet};
+pub use determinize::{DeterminizeError, InformationSet, NotRebuilt};
 pub use effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
     CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec,

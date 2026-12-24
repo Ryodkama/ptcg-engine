@@ -1252,3 +1252,35 @@ fn the_looked_range_is_not_used_after_the_deck_may_have_moved() {
     game.decision();
     assert_eq!(positions_seen_by(game.state(), OPPONENT), []);
 }
+
+/// 乱数を決め直せるのは探索用の状態だけで、変わるのは、これから出るコインと切り方だけ。
+#[test]
+fn only_rebuilt_states_can_be_reseeded() {
+    let game = game();
+    let mut real = game.state().clone();
+    assert_eq!(real.reseed([9; 32]), Err(NotRebuilt));
+    assert_eq!(&real, game.state());
+    assert!(!serde_json::to_string(&real).unwrap().contains("rebuilt"));
+    real.step();
+
+    let mut built = rebuilt(&real, YOU, 1);
+    let decision = built.step();
+    let before = built.clone();
+    built.reseed([9; 32]).unwrap();
+    assert_ne!(built, before);
+    assert_eq!(built.step(), decision);
+    for player in PlayerId::ALL {
+        assert_eq!(built.observe(player), before.observe(player));
+    }
+    // 同じシードなら、前にどれだけ乱数を使っていても同じになる。
+    let mut used = before.clone();
+    used.rng_mut().flip_coin();
+    used.reseed([9; 32]).unwrap();
+    assert_eq!(used, built);
+    // 保存して読み込んでも、探索用のまま。
+    let saved = serde_json::to_value(&before).unwrap();
+    let mut restored = GameState::restore(saved, cards()).unwrap();
+    assert_eq!(restored.reseed([9; 32]), Ok(()));
+    // 見えるものの記録には、元が探索用かどうかを残さない。
+    assert_eq!(before.information_set(YOU), real.information_set(YOU));
+}
