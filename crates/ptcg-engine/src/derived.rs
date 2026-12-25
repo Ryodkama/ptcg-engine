@@ -15,15 +15,15 @@ use smallvec::SmallVec;
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::catalog::{
-    Ability, AttackerKind, AttackerTraits, CardTag, CardTags, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, EnergyFilter, EnergyType, FieldFilter, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats, Position,
-    PrizeSource, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind,
-    UseCost, Weakness, Whose,
+    Ability, AttackLender, AttackerKind, AttackerTraits, CardTag, CardTags, ConditionImmunity,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, EnergyFilter, EnergyType,
+    FieldFilter, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats,
+    Position, PrizeSource, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter,
+    TrainerKind, UseCost, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
-use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
+use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::turn::TurnInfo;
@@ -81,6 +81,15 @@ pub(crate) enum ModifierStep {
     Attacker,
     /// 手順 5。ダメージを受けるポケモンが受けている効果。
     Defender,
+}
+
+/// 2 回連続で使えるワザ。どちらの効果も受けていれば、広いほう。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TwiceWith {
+    /// 自分のカードに書かれているワザだけ。
+    OwnAttacks,
+    /// 使えるワザのどれでも。
+    AnyAttack,
 }
 
 /// ワザに必要なエネルギーの決まり方。
@@ -215,9 +224,25 @@ impl PokemonDerived {
         }
     }
 
-    /// `attack` 番目のワザを使えるか。「【ワザ名】が使えない」はそのワザだけを禁じる（p.33）。
-    pub(crate) fn may_use_attack(&self, attack: AttackIndex) -> bool {
-        !self.receives(|received| received.forbidden_attacks.contains(&attack))
+    /// 「【ワザ名】が使えない」効果で使えないワザ（p.33）。`card` は、このポケモンのいちばん上のカード。
+    pub(crate) fn forbidden_attacks(&self, card: CardId) -> Vec<AttackRef> {
+        let Some(received) = self.received.as_deref() else {
+            return Vec::new();
+        };
+        let own = received.forbidden_attacks.iter();
+        own.map(|&attack| AttackRef { card, attack })
+            .chain(received.forbidden_borrowed_attacks.iter().copied())
+            .collect()
+    }
+
+    /// `lender` のカードに書かれているワザも使えるか。
+    pub(crate) fn may_use_attacks_of(&self, lender: AttackLender) -> bool {
+        self.receives(|received| received.attack_lenders.contains(&lender))
+    }
+
+    /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
+    pub(crate) fn attacks_twice(&self) -> Option<TwiceWith> {
+        self.received.as_deref()?.attacks_twice
     }
 
     /// 場に出したか進化したその番でも、おたがいの最初の番でも、進化できるか。
@@ -294,6 +319,11 @@ impl PokemonDerived {
             let mut immunities = received.no_conditions.iter();
             immunities.any(|immunity| immunity.covers(condition))
         })
+    }
+
+    /// 受けている特殊状態が、すべて回復するか。
+    pub(crate) fn recovers_conditions(&self) -> bool {
+        self.receives(|received| received.recovers_conditions)
     }
 
     /// ポケモンチェックで `condition` でのせるダメカンの数。`inflicted` は、特殊状態にした効果が
@@ -769,6 +799,11 @@ fn holds(
                 .filter(|pokemon| matches(state, filter, entry, pokemon, ability_active, types));
             matching.count() < usize::from(count)
         }
+        PassiveCondition::StadiumInPlay(named) => PlayerId::ALL.into_iter().any(|player| {
+            let stadium = state.zones(player).stadium();
+            let stadium = stadium.and_then(|card| state.card(card));
+            stadium.is_some_and(|stadium| same_name(state, stadium.id(), named))
+        }),
         PassiveCondition::SecondPlayersFirstTurn => state
             .turn()
             .is_some_and(TurnInfo::is_second_players_first_turn),
@@ -1007,6 +1042,9 @@ struct Received {
     cannot: BTreeSet<PokemonAction>,
     can: BTreeSet<PokemonAction>,
     forbidden_attacks: BTreeSet<AttackIndex>,
+    forbidden_borrowed_attacks: BTreeSet<AttackRef>,
+    attack_lenders: BTreeSet<AttackLender>,
+    attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
     attack_on_first_turn: bool,
@@ -1017,6 +1055,7 @@ struct Received {
     no_attack_effects: Vec<DamageCondition>,
     no_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
+    recovers_conditions: bool,
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
     ignores_opponents_active_effects: bool,
@@ -1061,6 +1100,20 @@ impl Received {
             ContinuousEffect::CannotUseAttack(attack) => {
                 self.forbidden_attacks.insert(attack);
             }
+            ContinuousEffect::CannotUseAttackOf(attack) => {
+                self.forbidden_borrowed_attacks.insert(attack);
+            }
+            ContinuousEffect::UseAttacksOf(lender) => {
+                self.attack_lenders.insert(lender);
+            }
+            ContinuousEffect::AttackTwice { own_only } => {
+                let with = if own_only {
+                    TwiceWith::OwnAttacks
+                } else {
+                    TwiceWith::AnyAttack
+                };
+                self.attacks_twice = self.attacks_twice.max(Some(with));
+            }
             ContinuousEffect::EvolveOnEnteredTurn(into) => {
                 if !self.evolve_on_entered_turn.contains(&into) {
                     self.evolve_on_entered_turn.push(into);
@@ -1082,6 +1135,7 @@ impl Received {
             ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
             ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
+            ContinuousEffect::RecoversConditions => self.recovers_conditions = true,
             ContinuousEffect::DamageDealt { amount, when } => {
                 return Some(modifier(ModifierStep::Attacker, amount, when));
             }

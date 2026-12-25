@@ -4,9 +4,9 @@
 
 use ptcg_cards::OWNERS;
 use ptcg_engine::{
-    CardTag, Choice, ContinuousEffect, DamageMark, DecisionKind, EffectPeriod, EffectPrompt,
-    EffectSource, EnergyType, FieldFilter, NewActiveReason, OwnerId, PokemonAction, Recipients,
-    SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
+    AttackLender, CardTag, Choice, ContinuousEffect, DamageMark, DecisionKind, EffectPeriod,
+    EffectPrompt, EffectSource, EnergyType, FieldFilter, NewActiveReason, OwnerId, PokemonAction,
+    Recipients, SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
 };
 
 use super::number;
@@ -150,6 +150,9 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "active",
     "stage1",
     "stage2",
+    "evolved_from",
+    "own_bench",
+    "own_attacks",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -165,6 +168,8 @@ pub(super) enum Argument {
     WithAbility,
     Active,
     Stage(Stage),
+    AttacksOf(AttackLender),
+    OwnAttacks,
     Type(EnergyType),
     Condition(SpecialCondition),
     Trainer(TrainerKind),
@@ -193,6 +198,9 @@ impl Argument {
             Argument::Active => 9,
             Argument::Stage(Stage::Stage1) => 10,
             Argument::Stage(Stage::Stage2) => 11,
+            Argument::AttacksOf(AttackLender::EvolvedFrom) => 12,
+            Argument::AttacksOf(AttackLender::OwnBench) => 13,
+            Argument::OwnAttacks => 14,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -253,6 +261,8 @@ names! {
         UseCost "UseCost" = DecisionKind::UseCost { .. },
         TriggerOrder "TriggerOrder" = DecisionKind::TriggerOrder { .. },
         CheckupBefore "CheckupBefore" = DecisionKind::CheckupBefore,
+        DeclaredAbility "DeclaredAbility" = DecisionKind::DeclaredAbility,
+        SecondAttack "SecondAttack" = DecisionKind::SecondAttack,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
     }
 }
@@ -262,6 +272,7 @@ names! {
         Cards "Cards" = EffectPrompt::Cards,
         Pokemon "Pokemon" = EffectPrompt::Pokemon,
         Order "Order" = EffectPrompt::Order,
+        Attack "Attack" = EffectPrompt::Attack,
         YesNo "YesNo" = EffectPrompt::YesNo,
         Option "Option" = EffectPrompt::Option { .. },
     }
@@ -298,6 +309,7 @@ names! {
         AttachTool "AttachTool" = Choice::AttachTool { .. },
         Retreat "Retreat" = Choice::Retreat,
         Attack "Attack" = Choice::Attack { .. },
+        AttackOf "AttackOf" = Choice::AttackOf { .. },
         UseAbility "UseAbility" = Choice::UseAbility { .. },
         UseStadium "UseStadium" = Choice::UseStadium,
         EndTurn "EndTurn" = Choice::EndTurn,
@@ -328,6 +340,9 @@ names! {
         EvolveAnyTurn "EvolveAnyTurn" = ContinuousEffect::EvolveAnyTurn,
         AttackOnFirstTurn "AttackOnFirstTurn" = ContinuousEffect::AttackOnFirstTurn,
         CannotUseAttack "CannotUseAttack" = ContinuousEffect::CannotUseAttack(_),
+        CannotUseAttackOf "CannotUseAttackOf" = ContinuousEffect::CannotUseAttackOf(_),
+        UseAttacksOf "UseAttacksOf" = ContinuousEffect::UseAttacksOf(_),
+        AttackTwice "AttackTwice" = ContinuousEffect::AttackTwice { .. },
         AttackNeedsHeads "AttackNeedsHeads" = ContinuousEffect::AttackNeedsHeads,
         NoAttackDamage "NoAttackDamage" = ContinuousEffect::NoAttackDamage(_),
         NoAttackDamageFrom "NoAttackDamageFrom" = ContinuousEffect::NoAttackDamageFrom(_),
@@ -336,6 +351,7 @@ names! {
         NoAttackEffects "NoAttackEffects" = ContinuousEffect::NoAttackEffects(_),
         NoTrainerEffects "NoTrainerEffects" = ContinuousEffect::NoTrainerEffects(_),
         NoCondition "NoCondition" = ContinuousEffect::NoCondition(_),
+        RecoversConditions "RecoversConditions" = ContinuousEffect::RecoversConditions,
         DamageDealt "DamageDealt" = ContinuousEffect::DamageDealt { .. },
         DamageToOpponentsActive "DamageToOpponentsActive" =
             ContinuousEffect::DamageToOpponentsActive(_),

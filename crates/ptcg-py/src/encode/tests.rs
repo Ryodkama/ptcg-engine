@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use ptcg_engine::{
-    AbilityIndex, AttackIndex, AttackerKind, CardTag, CardTags, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, EnergyType,
-    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, PrizeSource, Stage,
-    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    AbilityIndex, AttackIndex, AttackLender, AttackRef, AttackerKind, CardId, CardTag, CardTags,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    DamageMark, EnergyType, GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction,
+    PrizeSource, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -52,6 +52,8 @@ fn decision_kinds() -> Vec<DecisionKind> {
             count: 2,
         },
         DecisionKind::CheckupBefore,
+        DecisionKind::DeclaredAbility,
+        DecisionKind::SecondAttack,
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -63,10 +65,11 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 5] = [
+const PROMPTS: [EffectPrompt; 6] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
+    EffectPrompt::Attack,
     EffectPrompt::YesNo,
     EffectPrompt::Option { count: 3 },
 ];
@@ -99,6 +102,10 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         },
         Choice::Retreat,
         Choice::Attack {
+            attack: AttackIndex(1),
+        },
+        Choice::AttackOf {
+            card,
             attack: AttackIndex(1),
         },
         Choice::UseAbility {
@@ -204,6 +211,12 @@ fn vocabulary_names_match_the_dictionary() {
             E::EvolveAnyTurn,
             E::AttackOnFirstTurn,
             E::CannotUseAttack(AttackIndex(0)),
+            E::CannotUseAttackOf(AttackRef {
+                card: CardId(1),
+                attack: AttackIndex(0),
+            }),
+            E::UseAttacksOf(AttackLender::OwnBench),
+            E::AttackTwice { own_only: true },
             E::AttackNeedsHeads,
             E::NoAttackDamage(always),
             E::NoAttackDamageFrom(AttackerKind::Basic),
@@ -211,6 +224,7 @@ fn vocabulary_names_match_the_dictionary() {
             E::NoAttackEffects(always),
             E::NoTrainerEffects(TrainerKind::Item),
             E::NoCondition(ConditionImmunity::All),
+            E::RecoversConditions,
             E::DamageDealt {
                 amount: 10,
                 when: always,
@@ -390,6 +404,7 @@ fn every_decision_and_action_is_encoded() {
             }
             Choice::Retreat => [0, NO_ROW, active_card, 0, -1],
             Choice::Attack { .. } => [0, NO_ROW, active_card, 0, 1],
+            Choice::AttackOf { .. } => [hand_row, NO_ROW, hand_card, 0, 1],
             Choice::UseAbility { .. } => [0, NO_ROW, active_card, 0, 0],
             Choice::Count(n) | Choice::PrizeSlot(n) | Choice::Option(n) => {
                 [NO_ROW, NO_ROW, 0, 0, i32::from(n)]

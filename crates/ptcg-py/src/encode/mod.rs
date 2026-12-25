@@ -472,7 +472,9 @@ impl Encoding {
             | DecisionKind::SetupActive
             | DecisionKind::SetupBench
             | DecisionKind::MainAction
-            | DecisionKind::CheckupBefore => return,
+            | DecisionKind::CheckupBefore
+            | DecisionKind::DeclaredAbility
+            | DecisionKind::SecondAttack => return,
             DecisionKind::MulliganExtraDraw { max: count }
             | DecisionKind::RetreatEnergy { cost: count }
             | DecisionKind::TakePrize { count } => {
@@ -498,6 +500,7 @@ impl Encoding {
                     EffectPrompt::Cards
                     | EffectPrompt::Pokemon
                     | EffectPrompt::Order
+                    | EffectPrompt::Attack
                     | EffectPrompt::YesNo => 0,
                 };
                 source
@@ -540,6 +543,7 @@ impl Encoding {
                 } => (self.place(card), self.place(target), None),
                 Choice::Retreat => (active, NOWHERE, None),
                 Choice::Attack { attack } => (active, NOWHERE, Some(attack.0)),
+                Choice::AttackOf { card, attack } => (self.place(card), NOWHERE, Some(attack.0)),
                 Choice::UseAbility { pokemon, ability } => {
                     (self.place(pokemon), NOWHERE, Some(ability.0))
                 }

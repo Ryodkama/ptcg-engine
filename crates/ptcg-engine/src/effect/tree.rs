@@ -216,6 +216,31 @@ pub enum Effect {
         /// もどすカード。
         cards: Var,
     },
+    /// `chooser` が、`from` のカードに書かれているワザを 1 つ選び、`store` に入れる（「〜が持つワザを1つ
+    /// 選び」）。効果で使えるようになっているワザは、持っているワザではないので選べない（公式 Q&A の
+    /// カラマネロ「スキルコントロール」）。
+    ChooseAttack {
+        /// 選ぶプレイヤー。
+        chooser: PlayerSpec,
+        /// 選ぶ元。
+        from: AttackSource,
+        /// 選ばなくてもよいか（「のぞむなら」）。
+        optional: bool,
+        /// 選んだワザを入れる変数。
+        store: Var,
+    },
+    /// 変数に入れたワザを、解決しているワザとして使う（「このワザとして使う」）。ここから先の手順は、選んだ
+    /// ワザの定義で行い、この命令のあとの命令は行わない。「このポケモン」は、ワザを使っているポケモンのまま。
+    /// 選んだワザに必要なエネルギーはいらない（公式 Q&A のピッピ「ゆびをふる」）。
+    UseAttack(Var),
+    /// `pokemon` のいちばん上のカードを `card` の山札のカードと入れ替え、もとのカードを山札の上に置く。
+    /// 付いているカード、ダメカン、特殊状態、受けている効果、場に出た番は、そのまま引きつぐ。
+    ReplaceCard {
+        /// 新しいカード。
+        card: Var,
+        /// 入れ替えるポケモン。
+        pokemon: Target,
+    },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
     /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
@@ -416,6 +441,8 @@ pub enum Target {
     Bench(PlayerSpec),
     /// 場のポケモン全員。バトル場、ベンチの順。
     Field(PlayerSpec),
+    /// このポケモンを除く、場のポケモン全員。
+    FieldExceptThis(PlayerSpec),
     /// 変数に入れたポケモン。もう場にいないポケモンは除く。
     Chosen(Var),
     /// 「ワザを使ったポケモン」。この番に最後にワザを使った、番のプレイヤーのポケモン。ワザのあとに
@@ -435,6 +462,15 @@ pub enum PokemonGroup {
     Field(PlayerSpec),
     /// おたがいの場のポケモン全員。自分、相手の順。
     BothFields,
+}
+
+/// ワザを選ぶ元（[`Effect::ChooseAttack`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackSource {
+    /// 場のポケモン。いちばん上のカードのワザだけ。
+    Pokemon(PokemonGroup, PokemonFilter),
+    /// 変数に入れたカードのうち、条件に合うもの。
+    Cards(Var, CardFilter),
 }
 
 /// 進化の時期の制限（上級ガイド p.8）を守るか。
@@ -832,6 +868,8 @@ impl Effect {
             | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
             | Effect::OrderForCoins { .. }
+            | Effect::ChooseAttack { .. }
+            | Effect::UseAttack(_)
             | Effect::PickUnseen { .. }
             // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
             | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
@@ -850,6 +888,7 @@ impl Effect {
             | Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
             | Effect::RecoverConditions { target }
+            | Effect::ReplaceCard { pokemon: target, .. }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
                 Recipient::Pokemon(Target::Chosen(*pokemon))

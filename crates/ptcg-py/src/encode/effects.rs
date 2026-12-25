@@ -122,6 +122,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NegateSelfKnockOutAbilities
         | E::EvolveAnyTurn
         | E::AttackOnFirstTurn
+        | E::RecoversConditions
         | E::NoWeakness
         | E::NoResistance
         | E::NoAttackCost
@@ -136,6 +137,10 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::AttackCost(change) | E::RetreatCost(change) => amount(change),
         E::Cannot(action) | E::Can(action) => argument(Argument::Action(action)),
         E::CannotUseAttack(attack) => amount(attack.0),
+        E::CannotUseAttackOf(attack) => amount(attack.attack.0),
+        E::UseAttacksOf(lender) => argument(Argument::AttacksOf(lender)),
+        E::AttackTwice { own_only: true } => argument(Argument::OwnAttacks),
+        E::AttackTwice { own_only: false } => NOTHING,
         E::NoAttackDamage(condition) | E::NoAttackEffects(condition) => {
             when(damage_condition(condition))
         }

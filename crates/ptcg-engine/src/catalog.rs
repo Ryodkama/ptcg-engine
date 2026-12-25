@@ -21,15 +21,15 @@ use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId};
 
 pub(crate) use passive::AttackerTraits;
 pub use passive::{
-    Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    Ability, AttackLender, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive,
+    PassiveCondition, PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
 pub use tag::{CardTag, CardTags, CardTagsError};
-pub use trigger::{Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
+pub use trigger::{Declared, DeclaredWhen, MovedPokemon, Trigger, TriggerPokemon, TriggerWhen};
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
@@ -379,12 +379,19 @@ impl Catalog {
 
     /// `evolution` を `base` に重ねて進化できるか。
     pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
-        self.0.can_evolve_from(evolution, base)
+        self.0.can_evolve_from(evolution, base) && !self.enters_only_by_replacing(evolution)
+    }
+
+    /// `id` のポケモンを、進化では場に出せないか。
+    fn enters_only_by_replacing(&self, id: CardId) -> bool {
+        let mut abilities = self.abilities(id).iter();
+        abilities.any(|ability| ability.enters_only_by_replacing)
     }
 
     /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。
     pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_skipping_stage1(evolution, base)
+            && !self.enters_only_by_replacing(evolution)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。

@@ -1,25 +1,30 @@
 //! 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3、上級ガイド p.53〜54）。
 //!
-//! 進化させる、ベンチに出す、エネルギーをつける、の行動のあと、その特性を使う行動を番の中の行動の
-//! 一覧に出す。ほかの行動を選んだら、使わなかった機会は消える。
+//! 進化させる、ベンチに出す、エネルギーをつける、バトル場とベンチを入れ替わる、の行動のあと、その特性を使う
+//! 行動を番の中の行動の一覧に出す。ほかの行動を選んだら、使わなかった機会は消える。ワザや番の終わりの効果で
+//! 入れ替わったときは、番の中の行動を選ばないので、使うかだけを選ぶ（`TurnFrame::DeclaredAbilities`）。
 
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
-use crate::catalog::{Ability, DeclaredWhen};
+use crate::catalog::{Ability, DeclaredWhen, MovedPokemon};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::{EffectFrame, holds_now, may_change};
+use crate::effect::{EffectFrame, holds_now, may_change, same_name};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
+use crate::zones::FieldPokemon;
 
 /// 宣言して使う特性を、使える機会 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Opportunity {
     pokemon: PokemonId,
     ability: AbilityIndex,
+    /// 機会を得たときの、いちばん上のカード。カードが変われば、特性も別のものになる。
+    #[serde(default)]
+    card: Option<CardIdx>,
 }
 
 /// 前の行動で得た機会を消す。番の中の行動を選ぶたびに、その行動を行う前に呼ぶ。
@@ -29,21 +34,79 @@ pub(crate) fn clear_opportunities(state: &mut GameState) {
 
 /// 場のポケモン `pokemon`（いちばん上のカード）に `when` の行動をしたので使えるようになった特性を記録する。
 pub(crate) fn open_opportunities(state: &mut GameState, pokemon: CardIdx, when: DeclaredWhen) {
-    let Some(id) = state.pokemon_id(pokemon) else {
+    let opened = matching(state, pokemon, |ability| ability == when);
+    add(state, opened);
+}
+
+/// `player` のポケモン `promoted` がベンチからバトル場に出て、`benched` がバトル場からベンチにもどったので
+/// 使えるようになった特性を記録する。自分の番の中だけ（ポケモンチェックは含まない。公式 Q&A のテツノブジンex
+/// 「タキオンビット」）。
+pub(crate) fn open_move_opportunities(
+    state: &mut GameState,
+    player: PlayerId,
+    promoted: CardIdx,
+    benched: Option<CardIdx>,
+) {
+    let in_own_turn = state
+        .turn()
+        .is_some_and(|turn| turn.player() == player && !turn.is_checkup());
+    if !in_own_turn {
         return;
+    }
+    let field: Vec<CardIdx> = state
+        .zones(player)
+        .field()
+        .map(FieldPokemon::card)
+        .collect();
+    let mut opened = Vec::new();
+    for holder in field {
+        opened.extend(matching(state, holder, |when| match when {
+            DeclaredWhen::MovedToActive(MovedPokemon::This) => holder == promoted,
+            DeclaredWhen::MovedToActive(MovedPokemon::OwnNamed(name)) => {
+                same_name(state, promoted, name)
+            }
+            DeclaredWhen::MovedToBench => benched == Some(holder),
+            DeclaredWhen::Evolved | DeclaredWhen::PlayedToBench | DeclaredWhen::EnergyAttached => {
+                false
+            }
+        }));
+    }
+    add(state, opened);
+}
+
+/// 場のポケモン `pokemon`（いちばん上のカード）の、使えるようになる出来事が `when` を満たす特性。
+fn matching(
+    state: &GameState,
+    pokemon: CardIdx,
+    when: impl Fn(DeclaredWhen) -> bool,
+) -> Vec<Opportunity> {
+    let (Some(id), Some(card)) = (state.pokemon_id(pokemon), state.card(pokemon)) else {
+        return Vec::new();
     };
-    let Some(card) = state.card(pokemon) else {
-        return;
-    };
-    let opened: Vec<Opportunity> = (0..=u8::MAX)
+    (0..=u8::MAX)
         .zip(state.catalog().abilities(card.id()))
-        .filter(|(_, ability)| declared_when(ability) == Some(when))
+        .filter(|(_, ability)| declared_when(ability).is_some_and(&when))
         .map(|(index, _)| Opportunity {
             pokemon: id,
             ability: AbilityIndex(index),
+            card: Some(pokemon),
         })
-        .collect();
-    state.triggers_mut().opportunities = opened;
+        .collect()
+}
+
+fn add(state: &mut GameState, opened: Vec<Opportunity>) {
+    let opportunities = &mut state.triggers_mut().opportunities;
+    for opportunity in opened {
+        if !opportunities.contains(&opportunity) {
+            opportunities.push(opportunity);
+        }
+    }
+}
+
+/// 使う特性の機会だけを消す。同じ行動で得たほかの特性は、続けて使える。
+fn close(state: &mut GameState, pokemon: PokemonId, ability: AbilityIndex) {
+    let opportunities = &mut state.triggers_mut().opportunities;
+    opportunities.retain(|open| open.pokemon != pokemon || open.ability != ability);
 }
 
 fn declared_when(ability: &Ability) -> Option<DeclaredWhen> {
@@ -69,6 +132,9 @@ pub(crate) fn declared_choices(
                 .field()
                 .find(|pokemon| pokemon.id() == opportunity.pokemon)?
                 .card();
+            if opportunity.card.is_some_and(|card| card != pokemon) {
+                return None;
+            }
             let declared = state.card(pokemon).is_some_and(|card| {
                 state
                     .catalog()
@@ -76,6 +142,22 @@ pub(crate) fn declared_choices(
                     .get(usize::from(opportunity.ability.0))
                     .and_then(|ability| ability.declared.as_ref())
                     .is_some_and(|declared| {
+                        // 「〜出たとき、1回使える」は、同じ番にもう一度出ても使えない。
+                        let once = match declared.when {
+                            DeclaredWhen::MovedToActive(_) | DeclaredWhen::MovedToBench => true,
+                            DeclaredWhen::Evolved
+                            | DeclaredWhen::PlayedToBench
+                            | DeclaredWhen::EnergyAttached => false,
+                        };
+                        if once
+                            && state.used_abilities().used(
+                                opportunity.pokemon,
+                                pokemon,
+                                opportunity.ability,
+                            )
+                        {
+                            return false;
+                        }
                         let pokemon = Some(opportunity.pokemon);
                         // 起動の特性と同じく、何も変わらないと分かっているなら使えない。
                         holds_now(state, &declared.condition, player, pokemon)
@@ -127,6 +209,7 @@ pub(crate) fn use_declared(
     ) else {
         return Err(ZoneError::NotInPlay(pokemon).into());
     };
+    close(state, id, ability);
     state
         .used_abilities_mut()
         .record(player, id, pokemon, ability);

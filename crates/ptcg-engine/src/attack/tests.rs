@@ -256,6 +256,7 @@ fn attack_frame(state: &GameState, card: CardIdx, index: u8) -> AttackFrame {
         attacker: state.pokemon_id(card).unwrap(),
         card,
         attack: AttackIndex(index),
+        of: None,
         stage: AttackStage::FailCoin,
         ctx: AttackCtx {
             used: false,

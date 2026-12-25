@@ -11,7 +11,7 @@ use ptcg_cards::parts::{
 };
 use ptcg_engine::{
     Ability, AbilityLimit, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, Passive,
+    Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, MovedPokemon, Passive,
     PassiveCondition, PlayerSpec, Recipients, Selection, Target, TrainerKind, Trigger,
     TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
@@ -19,7 +19,8 @@ use ptcg_engine::{
 use crate::assemble::{State, Words, find, rule, unsupported, use_of};
 use crate::matcher::{Matched, Matcher};
 use crate::phrase::passive::{
-    KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, WHILES, While,
+    COST_NOTE, KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, TWICE_NOTE,
+    WHILES, While,
 };
 use crate::phrase::{
     AFTER, AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, any_kind,
@@ -258,6 +259,25 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
     Frame {
         key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。",
         build: |_| Ok(vec![Part::Declared(DeclaredWhen::PlayedToBench)]),
+    },
+    Frame {
+        key: "自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。",
+        build: |_| {
+            let moved = DeclaredWhen::MovedToActive(MovedPokemon::This);
+            Ok(vec![Part::Declared(moved)])
+        },
+    },
+    // この特性を持つポケモンは、バトル場とベンチのどちらにいてもよい（公式 Q&A のラティオス「ラスターアシスト」）。
+    Frame {
+        key: "自分の番に、自分の「{card_name}」がベンチからバトル場に出たとき、1回使える。",
+        build: |p| {
+            let named = MovedPokemon::OwnNamed(p.params.card(0)?);
+            Ok(vec![Part::Declared(DeclaredWhen::MovedToActive(named))])
+        },
+    },
+    Frame {
+        key: "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。",
+        build: |_| Ok(vec![Part::Declared(DeclaredWhen::MovedToBench)]),
     },
 ];
 
@@ -1067,15 +1087,27 @@ impl Assembler {
             phrase: Some(use_of(matched.phrase.key, &matched)),
         }];
         for unit in rest {
-            let Unit::Sentence(note) = unit else {
-                return Err(rule(first, "前の句に付けられない注記"));
+            let borrows = |p: &Passive| matches!(p.effect, ContinuousEffect::UseAttacksOf(_));
+            let note = match unit {
+                Unit::Sentence(note) => note,
+                // ほかのカードのワザも、いつもの手順で必要なエネルギーを確かめる。
+                Unit::Note(note) if *note == COST_NOTE && passives.iter().any(borrows) => {
+                    steps.push(framed(
+                        &format!("［{note}］"),
+                        vec![Rule::Note((*note).to_owned())],
+                    ));
+                    continue;
+                }
+                Unit::Note(_) => return Err(rule(first, "前の句に付けられない注記")),
             };
             let blocks_effects = passives
                 .iter()
                 .any(|p| matches!(p.effect, ContinuousEffect::NoAttackEffects(_)));
             if ONCE_NOTES.contains(note) {
                 passives = passives.into_iter().map(Passive::once).collect();
-            } else if !(*note == KEPT_NOTE && blocks_effects) {
+            } else if !(*note == KEPT_NOTE && blocks_effects
+                || *note == TWICE_NOTE && passives.iter().any(attacks_twice))
+            {
                 return Err(Rejection::NoPhrase((*note).to_owned()));
             }
             steps.push(framed(note, vec![Rule::Note((*note).to_owned())]));
@@ -1108,6 +1140,10 @@ impl Assembler {
             after: &[AFTER, usage::AFTER],
         }
     }
+}
+
+fn attacks_twice(passive: &Passive) -> bool {
+    matches!(passive.effect, ContinuousEffect::AttackTwice { .. })
 }
 
 /// `sentence` の始めの出来事と、残り。
@@ -1222,6 +1258,9 @@ impl Choices {
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
+            | Effect::ChooseAttack { .. }
+            | Effect::UseAttack(_)
+            | Effect::ReplaceCard { .. }
             | Effect::PlaceDamageCounters { .. }
             | Effect::RemoveDamageCounters { .. }
             | Effect::KnockOut { .. }

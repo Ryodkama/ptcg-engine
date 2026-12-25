@@ -104,6 +104,7 @@ fn begin(
     state.report_mutual_negation();
     // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
     attachment::discard_unattachable_energy(state)?;
+    recover_conditions(state);
     let order = next_turn_order(state)?;
     let batch = knocked_out_now(state, order)?;
     if batch.is_empty() {
@@ -198,6 +199,22 @@ pub(crate) fn fill_empty_active(state: &mut GameState) -> Result<(), InternalErr
         .collect();
     state.push_frames(frames.into_iter());
     Ok(())
+}
+
+/// 「受けている特殊状態は、すべて回復する」効果を受けているバトルポケモンを、特殊状態から回復させる。
+fn recover_conditions(state: &mut GameState) {
+    let recovering: Vec<(PokemonId, CardIdx)> = PlayerId::ALL
+        .into_iter()
+        .filter_map(|player| state.zones(player).active())
+        .filter(|active| !active.conditions().is_empty())
+        .map(|active| (active.id(), active.card()))
+        .collect();
+    for (id, card) in recovering {
+        let recovers = |derived: &PokemonDerived| derived.recovers_conditions();
+        if state.derived().pokemon(card).is_some_and(recovers) {
+            state.clear_conditions(id, card);
+        }
+    }
 }
 
 /// 残り HP がなくなった場のポケモンがいるか。

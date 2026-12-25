@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::trigger::{Declared, Trigger};
 use super::{Activated, CardTag, CardTags, EnergyType, Stage, TrainerKind};
 use crate::condition::SpecialCondition;
-use crate::ids::{AttackIndex, CardId, PlayerId};
+use crate::ids::{AttackIndex, AttackRef, CardId, PlayerId};
 use crate::knockout::AttackKnockOut;
 
 /// ポケモンの特性 1 つ。
@@ -24,6 +24,10 @@ pub struct Ability {
     pub triggers: Vec<Trigger>,
     /// 宣言して使う「〜したとき、1 回使える」効果。
     pub declared: Option<Declared>,
+    /// 「このカードは、〜の効果によってしか場に出せない」。[`Effect::ReplaceCard`](crate::Effect::ReplaceCard)
+    /// でだけ場に出せ、進化では場に出せない。
+    #[serde(default)]
+    pub enters_only_by_replacing: bool,
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。
@@ -92,6 +96,8 @@ pub enum PassiveCondition {
     ToolAttached(CardId),
     /// 後攻プレイヤーの最初の番のあいだ。
     SecondPlayersFirstTurn,
+    /// 場に、このカードと同じ名前のスタジアムが出ているあいだ。
+    StadiumInPlay(CardId),
     /// 特性を持つポケモンに、どうぐがついているあいだ（「このポケモンに「ポケモンのどうぐ」がついている
     /// なら」）。どうぐの効果がなくなっていても、ついていれば満たす。
     AnyToolAttached,
@@ -305,6 +311,18 @@ pub enum ContinuousEffect {
     AttackOnFirstTurn,
     /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
     CannotUseAttack(AttackIndex),
+    /// 層 4：このワザと同じ名前のワザが使えない。ほかのカードに書かれているワザの
+    /// [`ContinuousEffect::CannotUseAttack`] は、かけるときにこの形にする。
+    CannotUseAttackOf(AttackRef),
+    /// 層 4：ほかのカードに書かれているワザも使える（「進化前に持っていたワザを、すべて使える」）。必要な
+    /// エネルギーは、そのワザのもの。
+    UseAttacksOf(AttackLender),
+    /// 層 4：ワザを 2 回連続で使える。
+    AttackTwice {
+        /// 自分のカードに書かれているワザだけか（「持っているワザを2回連続で使える」、公式 Q&A の
+        /// カミッチュ「おまつりおんど」）。
+        own_only: bool,
+    },
     /// 層 4：ワザを使うとき、コインを 1 回投げ、ウラならそのワザは失敗（上級ガイド p.4〜5）。
     AttackNeedsHeads,
     /// 層 4：ワザのダメージを受けない（ダメージ計算の手順 6、上級ガイド p.6、34）。
@@ -322,6 +340,8 @@ pub enum ContinuousEffect {
     NoTrainerEffects(TrainerKind),
     /// 層 4：特殊状態にならない。すでになっている特殊状態は回復しない。
     NoCondition(ConditionImmunity),
+    /// 層 4：受けている特殊状態が、すべて回復する。きぜつを確かめる時点ごとに回復する。
+    RecoversConditions,
     /// 層 5：与えるワザのダメージを増減する（ダメージ計算の手順 2）。
     DamageDealt {
         /// 増減する量。
@@ -402,6 +422,15 @@ pub enum PrizeSource {
     Active,
     /// この進化段階のポケモン（「相手のたねポケモン」）。
     OfStage(Stage),
+}
+
+/// [`ContinuousEffect::UseAttacksOf`] で、ワザを使えるようになるカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AttackLender {
+    /// このポケモンの進化前のカード。
+    EvolvedFrom,
+    /// 自分のベンチポケモン。
+    OwnBench,
 }
 
 /// [`ContinuousEffect::NoCondition`] でならない特殊状態。

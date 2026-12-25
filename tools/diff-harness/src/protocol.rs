@@ -45,6 +45,8 @@ pub(crate) enum Action {
     Stadium,
     /// バトルポケモンの何番目のワザを使う。
     Attack(AttackIndex),
+    /// ほかのカードの何番目のワザを使う。
+    AttackOf(CardId, AttackIndex),
     /// にげる。
     Retreat,
     /// 番を終える。
@@ -61,6 +63,7 @@ impl fmt::Display for Action {
             Action::Ability(pos) => write!(f, "ability:{pos}"),
             Action::Stadium => write!(f, "stadium"),
             Action::Attack(index) => write!(f, "attack:{}", index.0),
+            Action::AttackOf(id, index) => write!(f, "attackof:{}:{}", id.0, index.0),
             Action::Retreat => write!(f, "retreat"),
             Action::End => write!(f, "end"),
         }
@@ -115,6 +118,12 @@ pub(crate) enum Event {
     /// 山札にもどして切らなかったときの、もどした直後の並び。下から上の順。判断ではなく、C++ 版が
     /// 乱数で並べて山札の下にもどすときに、同じ並びにするのに使う。
     PutBack(PlayerId, Vec<CardId>),
+    /// 番の中の行動のほかで、宣言して使う特性を使うか。使わなければ `None`。
+    Declare(PlayerId, Option<Action>),
+    /// 2 回目のワザ。使わなければ `None`。
+    Second(PlayerId, Option<Action>),
+    /// このワザとして使うワザ。選ばなければ `None`。
+    PickAttack(PlayerId, Option<Action>),
     /// 対戦の終わり。
     End,
 }
@@ -153,8 +162,23 @@ impl fmt::Display for Event {
             Event::Coin(face) => write!(f, "coin {}", coin(*face)),
             Event::LeftHand(player, ids) => write!(f, "left_hand {} {}", p(*player), spaced(ids)),
             Event::PutBack(player, ids) => write!(f, "put_back {} {}", p(*player), spaced(ids)),
+            Event::Declare(player, choice) => optional(f, "declare", *player, *choice),
+            Event::Second(player, choice) => optional(f, "second", *player, *choice),
+            Event::PickAttack(player, choice) => optional(f, "pick_attack", *player, *choice),
             Event::End => write!(f, "end"),
         }
+    }
+}
+
+fn optional(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    player: PlayerId,
+    choice: Option<Action>,
+) -> fmt::Result {
+    match choice {
+        Some(action) => write!(f, "{name} {} {action}", p(player)),
+        None => write!(f, "{name} {} done", p(player)),
     }
 }
 

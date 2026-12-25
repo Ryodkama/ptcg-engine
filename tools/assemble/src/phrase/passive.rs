@@ -1,9 +1,10 @@
 //! 場にあるかぎり働く効果（継続効果）の句の型。1 文が 1 つ以上の [`Passive`] になる。
 
 use ptcg_engine::{
-    AttackerKind, CardTag, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, Position, PrizeSource, Recipients, Stage, TagFilter, TrainerKind, Whose,
+    AttackLender, AttackerKind, CardTag, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive,
+    PassiveCondition, PokemonAction, Position, PrizeSource, Recipients, Stage, TagFilter,
+    TrainerKind, Whose,
 };
 
 use super::{Bound, BuildError, Keyed, condition};
@@ -107,6 +108,10 @@ pub(crate) const WHILES: &[While] = &[
         },
     },
     While {
+        key: "場に「{card_name}」が出ている",
+        build: |p| Ok(PassiveCondition::StadiumInPlay(p.params.card(0)?)),
+    },
+    While {
         key: "自分のサイドの残り枚数が、相手のサイドの残り枚数より多い",
         build: |_| Ok(PassiveCondition::MorePrizesRemaining),
     },
@@ -116,10 +121,22 @@ pub(crate) const WHILES: &[While] = &[
 /// 防ぐので、この注記で部品は変わらない。
 pub(crate) const KEPT_NOTE: &str = "（すでに受けている効果は、なくならない。）";
 
+/// 使えるようになったほかのカードのワザの、いつもどおりの決まり。
+pub(crate) const COST_NOTE: &str = "ワザを使うためのエネルギーは必要。";
+
+/// 2 回連続で使うワザの、いつもどおりの順番。
+pub(crate) const TWICE_NOTE: &str = "（1回目のワザで相手のバトルポケモンがきぜつしたなら、次のバトルポケモンが出たあと、2回目のワザを使う。）";
+
 /// 重ならない効果にする文。
 pub(crate) const ONCE_NOTES: [&str; 2] = [
     "この効果は、この特性を持つポケモンが何匹いても、重ならない。",
     "この特性の効果は重ならない。",
+];
+
+/// 「特殊状態にならず、受けている特殊状態は、すべて回復する。」
+const NO_CONDITIONS: [ContinuousEffect; 2] = [
+    ContinuousEffect::NoCondition(ConditionImmunity::All),
+    ContinuousEffect::RecoversConditions,
 ];
 
 fn small(n: u16) -> Result<u8, BuildError> {
@@ -261,6 +278,29 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         key: "{field}は、そのポケモン自身をきぜつさせる効果の特性が、すべてなくなる。",
         build: |p| field(p, ContinuousEffect::NegateSelfKnockOutAbilities),
     },
+    // 進化していなければ、進化前のカードが無いので働かない。
+    PassivePhrase {
+        key: "自分の進化しているポケモン全員は、進化前に持っていたワザを、すべて使える。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::UseAttacksOf(AttackLender::EvolvedFrom),
+            )])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、自分のベンチポケモンが持つワザを、すべて使える。",
+        build: |_| this(ContinuousEffect::UseAttacksOf(AttackLender::OwnBench)),
+    },
+    PassivePhrase {
+        key: "このポケモンは、持っているワザを2回連続で使える。",
+        build: |_| this(ContinuousEffect::AttackTwice { own_only: true }),
+    },
+    // 効果で使えるようになったワザも、2 回連続で使える（公式 Q&A のパーモット「にれんげき」）。
+    PassivePhrase {
+        key: "このポケモンは、ワザを2回連続で使える。",
+        build: |_| this(ContinuousEffect::AttackTwice { own_only: false }),
+    },
     PassivePhrase {
         key: "このポケモンはワザが使えない。",
         build: |_| this(ContinuousEffect::Cannot(PokemonAction::Attack)),
@@ -278,6 +318,16 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
                 count: small(p.n(0)?)?,
             };
             Ok(vec![Passive::new(Recipients::This, cannot).only_while(few)])
+        },
+    },
+    PassivePhrase {
+        key: "エネルギーがついているおたがいのポケモン全員は、特殊状態にならず、受けている特殊状態は、すべて回復する。",
+        build: |_| {
+            let field = FieldFilter::new(Whose::Both, Position::Any);
+            let recipients = Recipients::Field(field.with_energy(EnergyFilter::Attached));
+            Ok(NO_CONDITIONS
+                .map(|effect| Passive::new(recipients, effect))
+                .to_vec())
         },
     },
     PassivePhrase {
@@ -578,6 +628,16 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
                 when: KnockOutCondition::AttackDamage(FROM_OPPONENT),
             };
             holder(p, prizes)
+        },
+    },
+    PassivePhrase {
+        key: "このカードをつけている{holder}は、最大HPが「＋{n}」され、そのポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
+        build: |p| {
+            let mut passives = holder(p, ContinuousEffect::MaxHp(p.params.signed(0)?))?;
+            for effect in NO_CONDITIONS {
+                passives.extend(holder(p, effect)?);
+            }
+            Ok(passives)
         },
     },
     PassivePhrase {

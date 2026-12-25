@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{KnockOutCondition, Whose};
 use crate::effect::{Cond, Effect};
+use crate::ids::CardId;
 
 /// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +88,7 @@ fn always() -> Cond {
     Cond::And(Vec::new())
 }
 
-/// 宣言して使う特性を使えるようになる、番の中の行動。どれも手札から行ったときだけ。
+/// 宣言して使う特性を使えるようになる出来事。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeclaredWhen {
     /// 手札から出して、このポケモンに進化させたとき。
@@ -96,4 +97,18 @@ pub enum DeclaredWhen {
     PlayedToBench,
     /// 手札からこのポケモンにエネルギーをつけたとき。
     EnergyAttached,
+    /// 自分の番に、ポケモンがベンチからバトル場に出たとき。にげる、入れ替え、きぜつのあとに出したときの
+    /// どれでも。番に 1 回だけ使える（公式 Q&A のテツノブジンex「タキオンビット」）。
+    MovedToActive(MovedPokemon),
+    /// 自分の番に、このポケモンがバトル場からベンチにもどったとき。番に 1 回だけ使える。
+    MovedToBench,
+}
+
+/// [`DeclaredWhen::MovedToActive`] の、バトル場に出たポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MovedPokemon {
+    /// このポケモン。
+    This,
+    /// このカードと同じ名前の、自分のポケモン。
+    OwnNamed(CardId),
 }

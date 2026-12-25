@@ -11,14 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::applied::Duration;
 use crate::catalog::UseCost;
-use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::zones::{FieldPokemon, Zone};
 
-use super::eval::{Scope, Vars, matches_filter};
+use super::eval::{Scope, UsedAttacks, Vars, matches_filter};
 use super::tree::{
-    CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
-    PokemonFilter, Selection, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips,
+    PlayerSpec, PokemonFilter, Selection, Target, Var,
 };
 
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
@@ -41,17 +41,20 @@ pub(crate) fn may_change(
         vars: &vars,
         playing,
         knocked_out: &[],
+        attacks: UsedAttacks::default(),
     };
     Walker::new(scope, cost, Reading::Guide).walk(effect)
 }
 
 /// C++ 版が、ダメージの表記の無いワザ `parts`（行う順）を選ばせるかの近似（docs/design.md 7 章
 /// 「C++ 版との互換モード」）。[`may_change`] との違いは [`Reading::CabtAttack`]。
+/// `attacks` は、解決するワザまでに選んだワザ。
 pub(crate) fn cabt_attack_may_change(
     state: &GameState,
     parts: &[Effect],
     owner: PlayerId,
     pokemon: Option<PokemonId>,
+    attacks: &[AttackRef],
 ) -> bool {
     let vars = Vars::default();
     let scope = Scope {
@@ -61,6 +64,10 @@ pub(crate) fn cabt_attack_may_change(
         vars: &vars,
         playing: None,
         knocked_out: &[],
+        attacks: UsedAttacks {
+            used: attacks,
+            before_change: 0,
+        },
     };
     let mut walker = Walker::new(scope, None, Reading::CabtAttack);
     !parts.iter().any(|part| walker.lacks_pokemon(part))
@@ -82,6 +89,7 @@ pub(crate) fn holds_now(
         vars: &vars,
         playing: None,
         knocked_out: &[],
+        attacks: UsedAttacks::default(),
     }
     .holds(cond)
 }
@@ -391,6 +399,7 @@ impl<'a> Walker<'a> {
                     | Target::Active(_)
                     | Target::Bench(_)
                     | Target::Field(_)
+                    | Target::FieldExceptThis(_)
                     | Target::AttackUser => self
                         .scope
                         .targets(*target)
@@ -493,6 +502,24 @@ impl<'a> Walker<'a> {
             Effect::RecoverConditions { target } => {
                 self.any_target(*target, |pokemon| !pokemon.conditions().is_empty())
             }
+            Effect::ReplaceCard { card, pokemon } => {
+                self.filled.contains(card) && self.any_target(*pokemon, |_| true)
+            }
+            // 選ぶだけでは何も変わらない。C++ 版は、選んだワザがさらに選ぶワザなら、選べるかを見ない。
+            Effect::ChooseAttack { from, store, .. } => {
+                let nested =
+                    self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
+                let known = match from {
+                    AttackSource::Pokemon(..) if nested => return true,
+                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from).len()),
+                    AttackSource::Cards(var, _) => (!self.filled.contains(var)).then_some(0),
+                };
+                self.chosen.remove(store);
+                self.owners.remove(store);
+                self.fill(*store, known, &Selection::Exactly(Expr::Const(1)));
+                false
+            }
+            Effect::UseAttack(attack) => self.filled.contains(attack),
             Effect::Evolve { card, pokemon } => {
                 self.filled.contains(card) && self.filled.contains(pokemon)
             }
@@ -695,6 +722,7 @@ impl<'a> Walker<'a> {
             | Target::Active(_)
             | Target::Bench(_)
             | Target::Field(_)
+            | Target::FieldExceptThis(_)
             | Target::AttackUser => self.scope.targets(target).into_iter().any(pred),
         }
     }
