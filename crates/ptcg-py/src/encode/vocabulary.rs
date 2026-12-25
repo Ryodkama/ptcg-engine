@@ -90,7 +90,7 @@ vocabularies! {
     TIMING "trigger_timing" = TIMINGS;
     ACTION "action" = ACTIONS;
     RECIPIENTS "recipients" = RECIPIENT_NAMES;
-    HISTORY "history" = &["knocked_out", "played", "ability_used", "attack_used"];
+    HISTORY "history" = &["knocked_out", "played", "ability_used", "attack_used", "once_per_game"];
     WHEN "when" = &[
         "opponents_pokemon",
         "attack_damage",
@@ -100,7 +100,7 @@ vocabularies! {
     ];
     PERIOD "period" = PERIODS;
     SOURCE "source" = SOURCES;
-    CARD_KIND "card_kind" = &["pokemon", "basic_energy", "trainer"];
+    CARD_KIND "card_kind" = &["pokemon", "basic_energy", "trainer", "special_energy"];
     TRAINER "trainer" = TRAINERS;
     STAGE "stage" = STAGES;
     ENERGY_TYPE "energy_type" = ENERGY_TYPES;
@@ -150,6 +150,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "active",
     "stage1",
     "stage2",
+    "benched",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -165,6 +166,7 @@ pub(super) enum Argument {
     WithAbility,
     Active,
     Stage(Stage),
+    Benched,
     Type(EnergyType),
     Condition(SpecialCondition),
     Trainer(TrainerKind),
@@ -193,6 +195,7 @@ impl Argument {
             Argument::Active => 9,
             Argument::Stage(Stage::Stage1) => 10,
             Argument::Stage(Stage::Stage2) => 11,
+            Argument::Benched => 12,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -280,6 +283,7 @@ names! {
         OnKnockOut "OnKnockOut" = TriggerTiming::OnKnockOut,
         OnAttachEnergy "OnAttachEnergy" = TriggerTiming::OnAttachEnergy,
         EndOfTurn "EndOfTurn" = TriggerTiming::EndOfTurn,
+        AfterAttack "AfterAttack" = TriggerTiming::AfterAttack,
         Checkup "Checkup" = TriggerTiming::Checkup,
     }
 }
@@ -312,6 +316,7 @@ names! {
     CONTINUOUS, continuous_code(ContinuousEffect) {
         NegateAbilities "NegateAbilities" = ContinuousEffect::NegateAbilities,
         NegateTools "NegateTools" = ContinuousEffect::NegateTools,
+        NegateSpecialEnergy "NegateSpecialEnergy" = ContinuousEffect::NegateSpecialEnergy(_),
         NegateSelfKnockOutAbilities "NegateSelfKnockOutAbilities" =
             ContinuousEffect::NegateSelfKnockOutAbilities,
         AddType "AddType" = ContinuousEffect::AddType(_),
@@ -336,6 +341,7 @@ names! {
         NoAttackEffects "NoAttackEffects" = ContinuousEffect::NoAttackEffects(_),
         NoTrainerEffects "NoTrainerEffects" = ContinuousEffect::NoTrainerEffects(_),
         NoCondition "NoCondition" = ContinuousEffect::NoCondition(_),
+        RecoversFrom "RecoversFrom" = ContinuousEffect::RecoversFrom(_),
         DamageDealt "DamageDealt" = ContinuousEffect::DamageDealt { .. },
         DamageToOpponentsActive "DamageToOpponentsActive" =
             ContinuousEffect::DamageToOpponentsActive(_),
@@ -346,10 +352,14 @@ names! {
         DamageTaken "DamageTaken" = ContinuousEffect::DamageTaken { .. },
         CannotPlay "CannotPlay" = ContinuousEffect::CannotPlay(_),
         CannotPlayWithTag "CannotPlayWithTag" = ContinuousEffect::CannotPlayWithTag(_),
+        CannotAttachSpecialEnergy "CannotAttachSpecialEnergy" =
+            ContinuousEffect::CannotAttachSpecialEnergy,
         ConditionCounters "ConditionCounters" = ContinuousEffect::ConditionCounters { .. },
         SurviveAttack "SurviveAttack" = ContinuousEffect::SurviveAttack { .. },
         KnockedOutToHand "KnockedOutToHand" = ContinuousEffect::KnockedOutToHand(_),
         PrizesTaken "PrizesTaken" = ContinuousEffect::PrizesTaken { .. },
+        PrizesTakenOncePerGame "PrizesTakenOncePerGame" =
+            ContinuousEffect::PrizesTakenOncePerGame { .. },
         NoPrizesTaken "NoPrizesTaken" = ContinuousEffect::NoPrizesTaken(_),
         MorePrizes "MorePrizes" = ContinuousEffect::MorePrizes { .. },
         RetreatEnergyToHand "RetreatEnergyToHand" = ContinuousEffect::RetreatEnergyToHand,
@@ -362,6 +372,9 @@ names! {
         DamagedInActiveByOpponent "DamagedInActiveByOpponent" =
             TriggerWhen::DamagedInActiveByOpponent,
         EnergyAttached "EnergyAttached" = TriggerWhen::EnergyAttached(_),
+        AttachedFromHand "AttachedFromHand" = TriggerWhen::AttachedFromHand(_),
+        DiscardedByHoldersAttack "DiscardedByHoldersAttack" =
+            TriggerWhen::DiscardedByHoldersAttack(_),
         EndOfTurn "EndOfTurn" = TriggerWhen::EndOfTurn(_),
         Checkup "Checkup" = TriggerWhen::Checkup,
         KnockedOut "KnockedOut" = TriggerWhen::KnockedOut { .. },
@@ -396,6 +409,7 @@ names! {
         Ability "Ability" = EffectSource::Ability(_),
         Trainer "Trainer" = EffectSource::Trainer(_),
         Tool "Tool" = EffectSource::Tool(_),
+        Energy "Energy" = EffectSource::Energy(_),
     }
 }
 

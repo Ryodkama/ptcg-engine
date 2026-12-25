@@ -109,7 +109,7 @@ impl<'a> DeckPool<'a> {
             match card {
                 // 効果を書いたワザは C++ 版と効果まで比べることになるので、M1 の範囲に限る
                 CardData::Pokemon(pokemon) if has_times_attack(pokemon) || has_text(pokemon) => {}
-                CardData::Trainer(_) => {}
+                CardData::Trainer(_) | CardData::SpecialEnergy(_) => {}
                 CardData::Pokemon(pokemon) => match db.evolves_from(pokemon.id) {
                     None => basics.push(pokemon),
                     Some(name) => evolutions.entry(name).or_default().push(pokemon),

@@ -10,6 +10,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
 use crate::derived::{Derived, PokemonDerived};
+use crate::effect::attached_unit;
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
@@ -52,7 +53,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 }),
         );
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
-        if kind.is_energy() && can_attach && derived.may_play_tagged(state, player, card) {
+        if kind.is_energy() && can_attach && derived.may_play_card(state, player, card) {
             choices.extend(
                 zones
                     .field()
@@ -189,6 +190,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
             let frames = [
                 TurnFrame::RetreatEnergy {
+                    cost: retreat_cost(state, player).ok_or(unexpected)?,
                     discarded: 0,
                     smallest: 0,
                 },
@@ -228,12 +230,13 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
 /// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、同じカードは
 /// まとめる（付属物の無い 1 枚なので、docs/design-decisions.md 5 章の考えでまとめる）。
 ///
-/// これまでに `discarded` 個（最も少ない 1 枚は `smallest` 個）をトラッシュしたあと、選び終えたときに
+/// `cost` 個のうち、これまでに `discarded` 個（最も少ない 1 枚は `smallest` 個）をトラッシュしたあと、選び終えたときに
 /// どの 1 枚を除いても足りなくなる選び方に入るカードだけを出す。2 個ぶんのカード 1 枚で
 /// 残りの 1 個を払ってもよい（p.24、30）。
 pub(super) fn retreat_energy_choices(
     state: &GameState,
     player: PlayerId,
+    cost: u8,
     discarded: u8,
     smallest: u8,
 ) -> Vec<Choice> {
@@ -243,14 +246,11 @@ pub(super) fn retreat_energy_choices(
     let Some(derived) = state.derived().pokemon(active.card()) else {
         return Vec::new();
     };
-    let Some(cost) = derived.retreat_cost() else {
-        return Vec::new();
-    };
     let smallest = (discarded > 0).then_some(u32::from(smallest));
     let candidates =
         derived
             .energy()
-            .cover_candidates(u32::from(discarded), smallest, u32::from(cost.0));
+            .cover_candidates(u32::from(discarded), smallest, u32::from(cost));
     state
         .distinct_cards(&candidates, CardKind::is_energy)
         .into_iter()
@@ -271,6 +271,7 @@ fn retreat_energy_pile(state: &GameState, player: PlayerId) -> Pile {
 
 pub(super) fn answer_retreat_energy(
     state: &mut GameState,
+    cost: u8,
     discarded: u8,
     smallest: u8,
     choice: Choice,
@@ -278,11 +279,8 @@ pub(super) fn answer_retreat_energy(
     let Choice::Card(energy) = choice else {
         return Err(InternalError::UnexpectedChoice(choice));
     };
-    let units = state
-        .card(energy)
-        .and_then(|instance| state.catalog().kind(instance.id()))
-        .and_then(CardKind::energy)
-        .map_or(1, |(_, units)| units);
+    // 外すと働く個数が分からなくなるので、先に数える。
+    let units = attached_unit(state, energy).map_or(1, |unit| unit.count);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     state.detach_energy(energy, retreat_energy_pile(state, player))?;
     let smallest = if discarded == 0 {
@@ -291,6 +289,7 @@ pub(super) fn answer_retreat_energy(
         smallest.min(units)
     };
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
+        cost,
         discarded: discarded.saturating_add(units),
         smallest,
     }));

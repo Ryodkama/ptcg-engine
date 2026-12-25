@@ -75,6 +75,10 @@ pub(crate) const WHILES: &[While] = &[
         build: |_| Ok(with_energy(EnergyFilter::NotAttached)),
     },
     While {
+        key: "このポケモンに特殊エネルギーがついている",
+        build: |_| Ok(with_energy(EnergyFilter::Special)),
+    },
+    While {
         key: "このポケモンに{type}エネルギーがついている",
         build: |p| {
             Ok(with_energy(EnergyFilter::AtLeast {
@@ -150,7 +154,7 @@ fn field(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError
 }
 
 /// どうぐをつけている `{holder}` が受ける。
-fn holder(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
+pub(super) fn holder(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
     let SlotValue::Holder(filter) = p.slot(0)? else {
         return Err(BuildError::Unsupported("{holder} ではない変数を引いた"));
     };
@@ -509,9 +513,19 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             )])
         },
     },
+    // つけられるポケモンの制限が残るかは、公式の資料に無い。
+    PassivePhrase {
+        key: "おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、無色エネルギー{n}個ぶんとしてはたらく。",
+        build: |p| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::NegateSpecialEnergy(small(p.n(0)?)?),
+            )])
+        },
+    },
 ];
 
-/// どうぐの継続効果の句の型。
+/// どうぐの継続効果の句の型。特殊エネルギーの同じ文にも使う。
 pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
     PassivePhrase {
         key: "このカードをつけている{holder}は、にげるためのエネルギーが{n}個ぶん少なくなる。",

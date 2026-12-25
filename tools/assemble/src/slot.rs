@@ -416,7 +416,7 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
 pub(crate) enum Count {
     /// 対象のポケモンにのっているダメカンの数。
     DamageCounters(Target),
-    /// 対象のポケモンについているエネルギーの数。今は枚数で数える（#133）。
+    /// 対象のポケモンについているエネルギーの数。個数で数える。
     Energies(Target),
     /// おたがいのバトルポケモンについているエネルギーの数。
     EnergiesOnBothActive,

@@ -10,12 +10,13 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS};
 use ptcg_engine::{
-    Ability, AttackIndex, AttackerKind, CardFilter, CardId, CardSource, CardTag, CardZone, Cond,
-    ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd, Destination, Effect,
-    EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition, LastAttacker, NamePartId,
-    Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PrizeSource, Recipients,
-    Selection, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, WeaknessRule,
+    Ability, AttachTo, AttachedTo, AttackIndex, AttackerKind, CardFilter, CardId, CardSource,
+    CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd,
+    Destination, Effect, EnergyFilter, Expr, FieldFilter, FirstTurn, Flips, KnockOutCondition,
+    LastAttacker, NamePartId, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
+    PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, SpecialEnergyDef,
+    Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
+    WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -277,6 +278,20 @@ impl<'a> Writer<'a> {
                 self.engine("TriggerPokemon"),
                 self.knock_out_condition(when)
             ),
+            TriggerWhen::AttachedFromHand(to) => {
+                let to = match to {
+                    AttachedTo::OfType(t) => format!("OfType({})", self.name("EnergyType", &t)),
+                    AttachedTo::Any | AttachedTo::Bench => format!("{to:?}"),
+                };
+                format!("AttachedFromHand({}::{to})", self.engine("AttachedTo"))
+            }
+            TriggerWhen::DiscardedByHoldersAttack(of_type) => {
+                let of_type = match of_type {
+                    Some(t) => format!("Some({})", self.name("EnergyType", &t)),
+                    None => "None".to_owned(),
+                };
+                format!("DiscardedByHoldersAttack({of_type})")
+            }
             TriggerWhen::EnergyAttached(_) | TriggerWhen::KnockedOut { .. } => {
                 return Err(unsupported(trigger));
             }
@@ -1046,16 +1061,24 @@ impl<'a> Writer<'a> {
                 self.name("TrainerKind", &kind)
             ),
             ContinuousEffect::NoCondition(immunity) => {
-                self.engine("ConditionImmunity");
-                let immunity = match immunity {
-                    ConditionImmunity::All => "ConditionImmunity::All".to_owned(),
-                    ConditionImmunity::Only(condition) => format!(
-                        "ConditionImmunity::Only({})",
-                        self.name("SpecialCondition", &condition)
-                    ),
-                };
-                format!("ContinuousEffect::NoCondition({immunity})")
+                format!("ContinuousEffect::NoCondition({})", self.immunity(immunity))
             }
+            ContinuousEffect::RecoversFrom(immunity) => {
+                format!(
+                    "ContinuousEffect::RecoversFrom({})",
+                    self.immunity(immunity)
+                )
+            }
+            ContinuousEffect::NegateSpecialEnergy(units) => {
+                format!("ContinuousEffect::NegateSpecialEnergy({units})")
+            }
+            ContinuousEffect::CannotAttachSpecialEnergy => {
+                "ContinuousEffect::CannotAttachSpecialEnergy".to_owned()
+            }
+            ContinuousEffect::PrizesTakenOncePerGame { amount, when } => format!(
+                "ContinuousEffect::PrizesTakenOncePerGame {{ amount: {amount}, when: {} }}",
+                self.knock_out_condition(when)
+            ),
             ContinuousEffect::ConditionCounters { condition, change } => format!(
                 "ContinuousEffect::ConditionCounters {{ condition: {}, change: {} }}",
                 self.name("CounterCondition", &condition),
@@ -1100,6 +1123,99 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoPrizesTaken(_)
             | ContinuousEffect::RetreatEnergyToHand => return Err(unsupported(&effect)),
         })
+    }
+
+    fn immunity(&mut self, immunity: ConditionImmunity) -> String {
+        self.engine("ConditionImmunity");
+        match immunity {
+            ConditionImmunity::All => "ConditionImmunity::All".to_owned(),
+            ConditionImmunity::Only(condition) => format!(
+                "ConditionImmunity::Only({})",
+                self.name("SpecialCondition", &condition)
+            ),
+        }
+    }
+
+    /// 特殊エネルギーの定義。
+    pub(crate) fn special_energy(&mut self, def: &SpecialEnergyDef) -> Code {
+        let SpecialEnergyDef {
+            provisions,
+            attach_to,
+            passives,
+            triggers,
+            discarded_at_end_of_turn,
+        } = def;
+        let provisions = provisions
+            .iter()
+            .map(|provision| self.provision(provision))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut fields = vec![format!("provisions: vec![{}]", provisions.join(", "))];
+        if let Some(to) = attach_to {
+            let to = match to {
+                AttachTo::Tagged(tag) => format!("Tagged({})", self.tag(*tag)?),
+                AttachTo::OfType(t) => format!("OfType({})", self.name("EnergyType", t)),
+            };
+            fields.push(format!(
+                "attach_to: Some({}::{to})",
+                self.engine("AttachTo")
+            ));
+        }
+        if !passives.is_empty() {
+            fields.push(format!("passives: {}", self.passives(passives)?));
+        }
+        if !triggers.is_empty() {
+            let triggers = triggers
+                .iter()
+                .map(|trigger| self.trigger(trigger))
+                .collect::<Result<Vec<_>, _>>()?;
+            fields.push(format!("triggers: vec![{}]", triggers.join(", ")));
+        }
+        if *discarded_at_end_of_turn {
+            fields.push("discarded_at_end_of_turn: true".to_owned());
+        }
+        let name = self.engine("SpecialEnergyDef");
+        fields.push(format!("..{name}::default()"));
+        Ok(format!("{name} {{ {} }}", fields.join(", ")))
+    }
+
+    fn provision(&mut self, provision: &Provision) -> Code {
+        let Provision {
+            provides,
+            units,
+            when,
+        } = provision;
+        let provides = match provides {
+            Provides::Type(t) => format!("Type({})", self.name("EnergyType", t)),
+            Provides::AllTypes => "AllTypes".to_owned(),
+            Provides::TwoTypes(a, b) => format!(
+                "TwoTypes({}, {})",
+                self.name("EnergyType", a),
+                self.name("EnergyType", b)
+            ),
+        };
+        let mut code = format!(
+            "{}::new({}::{provides}, {units})",
+            self.engine("Provision"),
+            self.engine("Provides")
+        );
+        if !when.is_empty() {
+            let mut whens = Vec::new();
+            for when in when {
+                let name = match when {
+                    ProvidesWhen::OnPokemonWithout(tag) => {
+                        format!("OnPokemonWithout({})", self.tag(*tag)?)
+                    }
+                    ProvidesWhen::OnBasic
+                    | ProvidesWhen::OnEvolved
+                    | ProvidesWhen::OnStage2
+                    | ProvidesWhen::MorePrizesRemaining
+                    | ProvidesWhen::WithOtherSpecialEnergy => format!("{when:?}"),
+                };
+                whens.push(format!("{}::{name}", self.engine("ProvidesWhen")));
+            }
+            let _ = write!(code, ".only_when([{}])", whens.join(", "));
+        }
+        Ok(code)
     }
 
     fn attacker_kind(&mut self, kind: AttackerKind) -> Code {
@@ -1186,7 +1302,9 @@ impl<'a> Writer<'a> {
         if let Some(energy) = energy {
             self.engine("EnergyFilter");
             let energy = match energy {
-                EnergyFilter::Attached | EnergyFilter::NotAttached => format!("{energy:?}"),
+                EnergyFilter::Attached | EnergyFilter::NotAttached | EnergyFilter::Special => {
+                    format!("{energy:?}")
+                }
                 EnergyFilter::AtLeast { energy_type, count } => format!(
                     "AtLeast {{ energy_type: {}, count: {count} }}",
                     self.name("EnergyType", &energy_type)
@@ -1213,6 +1331,8 @@ impl<'a> Writer<'a> {
             Selection::UpTo(count) => format!("Selection::UpTo({})", self.expr(count)?),
             Selection::AnyNumber => "Selection::AnyNumber".to_owned(),
             Selection::All => "Selection::All".to_owned(),
+            Selection::Units(count) => format!("Selection::Units({})", self.expr(count)?),
+            Selection::UpToUnits(count) => format!("Selection::UpToUnits({})", self.expr(count)?),
         })
     }
 
@@ -1243,6 +1363,7 @@ impl<'a> Writer<'a> {
                 "CardFilter::BasicEnergyOf({})",
                 self.name("EnergyType", energy)
             ),
+            CardFilter::AttachableFromHand => "CardFilter::AttachableFromHand".to_owned(),
             CardFilter::EnergyOf(energy) => {
                 format!("CardFilter::EnergyOf({})", self.name("EnergyType", energy))
             }
@@ -1353,6 +1474,7 @@ impl<'a> Writer<'a> {
             }
             CardSource::Tools(target) => format!("CardSource::Tools({})", self.target(target)),
             CardSource::Stadium => "CardSource::Stadium".to_owned(),
+            CardSource::ThisEnergy => "CardSource::ThisEnergy".to_owned(),
             CardSource::Chosen(var) => format!("CardSource::Chosen({})", self.var(var)),
         }
     }
@@ -1638,6 +1760,7 @@ impl Call {
                     }],
                     CardSource::Looked(_)
                     | CardSource::Tools(_)
+                    | CardSource::ThisEnergy
                     | CardSource::Stadium
                     | CardSource::Chosen(_) => Vec::new(),
                 }
@@ -1778,7 +1901,9 @@ fn without_bench_room(selection: &Selection) -> Selection {
         // 「好きなだけ」は、ベンチの空きまでになる
         Selection::UpTo(Expr::BenchRoom(PlayerSpec::You)) => Some(Selection::AnyNumber),
         Selection::UpTo(count) => inner(count).map(Selection::UpTo),
-        Selection::AnyNumber | Selection::All => None,
+        Selection::AnyNumber | Selection::All | Selection::Units(_) | Selection::UpToUnits(_) => {
+            None
+        }
     };
     bare.unwrap_or_else(|| selection.clone())
 }

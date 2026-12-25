@@ -1,7 +1,7 @@
 //! 対戦のデッキ。デッキのファイルを読むか、カードのデータベースから乱数で組む。
 //!
 //! 乱数で組むときは、効果を書いていないカード（`CardDb::is_supported` が偽）は使わない。
-//! トレーナーズはまだ入れない。たねから進化の系統を 2〜4 つ選び、ワザのコストのタイプの
+//! トレーナーズと特殊エネルギーは入れない。たねから進化の系統を 2〜4 つ選び、ワザのコストのタイプの
 //! 基本エネルギーで 60 枚にする。
 
 use std::collections::BTreeMap;
@@ -170,7 +170,7 @@ impl<'a> DeckPool<'a> {
                     None => basics.push(p),
                     Some(name) => evolutions.entry(name).or_default().push(p),
                 },
-                CardData::Pokemon(_) | CardData::Trainer(_) => {}
+                CardData::Pokemon(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_) => {}
                 CardData::BasicEnergy(e) => {
                     match energies.iter_mut().find(|(t, _)| *t == e.energy_type) {
                         Some((_, ids)) => ids.push(e.id),
@@ -382,7 +382,9 @@ pub(crate) mod tests {
                 assert!(db.is_supported(*id), "{id:?} は未対応");
                 match db.get(*id).unwrap() {
                     CardData::Pokemon(p) => has_basic |= p.stage == Stage::Basic,
-                    CardData::BasicEnergy(_) | CardData::Trainer(_) => {}
+                    CardData::BasicEnergy(_)
+                    | CardData::Trainer(_)
+                    | CardData::SpecialEnergy(_) => {}
                 }
             }
             assert!(has_basic);
@@ -448,7 +450,9 @@ pub(crate) mod tests {
         let water = pool.energy_ids(EnergyType::Water).unwrap();
         let p = |id| match db.get(CardId(id)).unwrap() {
             CardData::Pokemon(p) => p,
-            CardData::BasicEnergy(_) | CardData::Trainer(_) => unreachable!(),
+            CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_) => {
+                unreachable!()
+            }
         };
         // ドラゴ（炎と水のコスト）とマルトリ（【無】だけ）
         let types = pool.energy_types(&mut rng(0), &[p(9), p(7)]);
@@ -465,7 +469,7 @@ pub(crate) mod tests {
     #[test]
     fn same_name_cards_with_different_ids_are_limited_to_four() {
         let db = CardDb::from_json(
-            r#"{"v": 8, "cards": [
+            r#"{"v": 9, "cards": [
               {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 1,
                "attacks": [{"name": "ひっかく", "cost": ["fire"], "damage": {"base": 10, "mark": null}}],

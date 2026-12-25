@@ -2,7 +2,7 @@
 //!
 //! 最大 HP、弱点、抵抗力、にげるためのエネルギー、ワザに必要なエネルギー、できること・
 //! できないこと、ダメージの修正、特殊状態でのせるダメカンの数を、継続効果を反映して求める。状態は書き換えない。
-//! 継続効果の出どころは、場のポケモンの特性、付いているどうぐ、場のスタジアム、受けている効果。
+//! 継続効果の出どころは、場のポケモンの特性、付いているどうぐと特殊エネルギー、場のスタジアム、受けている効果。
 //!
 //! 層の順に求め、どの層も前の層の結果だけを使う。同じ層の中は合計、最大、論理和だけなので、
 //! 効果を適用する順番を決める必要がない（8.2）。
@@ -17,12 +17,13 @@ use smallvec::SmallVec;
 
 use crate::applied::{Origin, Phase};
 use crate::cached::Forget;
+use crate::card::CardInstance;
 use crate::catalog::{
-    Ability, AttackerKind, AttackerTraits, CardTag, CardTags, Catalog, ConditionImmunity,
+    Ability, AttackerKind, AttackerTraits, CardKind, CardTag, CardTags, Catalog, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, EnergyFilter, EnergyType,
     FieldFilter, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats,
-    Position, PrizeSource, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter,
-    TrainerKind, UseCost, Weakness, Whose,
+    Position, PrizeSource, Provides, ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking,
+    Stage, TagFilter, TrainerKind, UseCost, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -42,6 +43,8 @@ pub(crate) enum Source {
     Ability { pokemon: CardIdx },
     /// 場のポケモン `pokemon` に付いているどうぐ。
     Tool { pokemon: CardIdx },
+    /// 場のポケモン `pokemon` に付いている特殊エネルギー `card`。
+    Energy { pokemon: CardIdx, card: CardIdx },
     /// 場のスタジアム `card`。
     Stadium { card: CardIdx },
     /// ポケモンが受けている効果（`AppliedEffects`）。
@@ -49,10 +52,12 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    /// 効果を持つカード。どうぐは付いているポケモン。
+    /// 効果を持つカード。どうぐと特殊エネルギーは付いているポケモン。
     pub(crate) fn card(self) -> CardIdx {
         match self {
-            Source::Ability { pokemon } | Source::Tool { pokemon } => pokemon,
+            Source::Ability { pokemon }
+            | Source::Tool { pokemon }
+            | Source::Energy { pokemon, .. } => pokemon,
             Source::Stadium { card } => card,
             Source::Applied(origin) => origin.card(),
         }
@@ -114,6 +119,8 @@ pub(crate) struct PokemonDerived {
     resistance: Option<Resistance>,
     retreat_cost: Option<RetreatCost>,
     energy: EnergyUnits,
+    /// 付いている特殊エネルギーの効果がなくなっているか。
+    special_energy_negated: bool,
     /// テラスタルの注記で、ワザのダメージを受けないか。
     no_attack_damage: bool,
     /// 受けている継続効果。受けていないポケモンがほとんどで、大きいので、あるときだけ持つ。
@@ -126,6 +133,8 @@ struct Replacements {
     survive_attack: Vec<(bool, DamageCondition)>,
     to_hand: Vec<KnockOutCondition>,
     prizes: Vec<(i8, KnockOutCondition)>,
+    /// 対戦中に 1 回だけ働くもの。効果を持つカードと、増減する枚数、働く条件。
+    prizes_once: Vec<(CardIdx, i8, KnockOutCondition)>,
     no_prizes: Vec<KnockOutCondition>,
     retreat_energy_to_hand: bool,
 }
@@ -334,6 +343,19 @@ impl PokemonDerived {
         DamageCounters(u16::from(base).saturating_add(changes.more))
     }
 
+    /// 付いている特殊エネルギーの効果がなくなっているか。
+    pub(crate) fn special_energy_negated(&self) -> bool {
+        self.special_energy_negated
+    }
+
+    /// 受けている特殊状態 `condition` を回復する効果を受けているか。
+    pub(crate) fn recovers_from(&self, condition: SpecialCondition) -> bool {
+        self.receives(|received| {
+            let mut recovers = received.recovers.iter();
+            recovers.any(|immunity| immunity.covers(condition))
+        })
+    }
+
     /// 付いているエネルギー。
     pub(crate) fn energy(&self) -> &EnergyUnits {
         &self.energy
@@ -393,6 +415,22 @@ impl PokemonDerived {
         u8::try_from(count.max(0)).unwrap_or(u8::MAX)
     }
 
+    /// 対戦中に 1 回だけ働く、とられるサイドの枚数を変える効果のうち、このきぜつに働くもの。効果を持つカードと、
+    /// 増減する枚数。
+    pub(crate) fn prizes_taken_once(
+        &self,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> Vec<(CardIdx, i8)> {
+        let Some(received) = &self.received else {
+            return Vec::new();
+        };
+        let once = received.replacements.prizes_once.iter();
+        once.filter(|(_, _, when)| when.holds(attack, owner))
+            .map(|&(card, amount, _)| (card, amount))
+            .collect()
+    }
+
     /// このポケモンのワザのダメージで、`stage` の相手のポケモンがきぜつしたとき、多くとるサイドの枚数。
     /// `in_active` は、そのポケモンがバトル場でダメージを受けたか。
     pub(crate) fn more_prizes(&self, stage: Option<Stage>, in_active: bool) -> u8 {
@@ -424,11 +462,20 @@ pub(crate) struct Derived {
     cannot_play: [BTreeSet<TrainerKind>; 2],
     /// プレイヤー 0 と 1 が、手札から出して使えないカードのタグ。
     cannot_play_tags: [BTreeSet<CardTag>; 2],
+    /// プレイヤー 0 と 1 が、手札から特殊エネルギーをつけられないか。
+    no_special_energy: [bool; 2],
+    /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
+    special_energy_in_play: bool,
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
     mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Derived {
+    /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。
+    pub(crate) fn special_energy_in_play(&self) -> bool {
+        self.special_energy_in_play
+    }
+
     /// `player` が、手札から `kind` のトレーナーズを出して使えるか（上級ガイド p.37）。
     pub(crate) fn may_play(&self, player: PlayerId, kind: TrainerKind) -> bool {
         let cannot = match player {
@@ -438,23 +485,23 @@ impl Derived {
         !cannot.contains(&kind)
     }
 
-    /// `player` が、手札の `card` を、そのタグによって出して使えなくなっていないか（上級ガイド p.37）。
-    pub(crate) fn may_play_tagged(
-        &self,
-        state: &GameState,
-        player: PlayerId,
-        card: CardIdx,
-    ) -> bool {
-        let cannot = match player {
-            PlayerId::P0 => &self.cannot_play_tags[0],
-            PlayerId::P1 => &self.cannot_play_tags[1],
+    /// `player` が、手札の `card` を、カードの種類やタグによって出して使えなくなっていないか（上級ガイド
+    /// p.37）。トレーナーズの種類は [`Derived::may_play`] で見る。
+    pub(crate) fn may_play_card(&self, state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+        let (cannot, no_special_energy) = match player {
+            PlayerId::P0 => (&self.cannot_play_tags[0], self.no_special_energy[0]),
+            PlayerId::P1 => (&self.cannot_play_tags[1], self.no_special_energy[1]),
         };
-        // ほとんどの盤面では空なので、カードの定義を引く前に見る。
-        cannot.is_empty()
-            || state.card(card).is_none_or(|instance| {
-                let tags = state.catalog().tags(instance.id());
-                !cannot.iter().any(|&tag| tags.contains(tag))
-            })
+        // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。
+        if cannot.is_empty() && !no_special_energy {
+            return true;
+        }
+        let Some(id) = state.card(card).map(CardInstance::id) else {
+            return true;
+        };
+        let tags = state.catalog().tags(id);
+        let is_special = state.catalog().kind(id) == Some(CardKind::SpecialEnergy);
+        !(cannot.iter().any(|&tag| tags.contains(tag)) || (no_special_energy && is_special))
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の派生値。場にいなければ `None`。
@@ -546,8 +593,12 @@ struct Board<'a> {
 }
 
 fn derive(board: Board<'_>) -> Derived {
-    let field = field_pokemon(board);
-    let entries = entries(board, &field);
+    let mut field = field_pokemon(board);
+    let (mut entries, special_energy_in_play) = entries(board, &field);
+    // なくす効果はスタジアムだけが持つ。
+    if !board.inputs.stadiums.is_empty() {
+        negate_special_energy(board, &mut field, &mut entries);
+    }
     let mut negation = Negation::resolve(board, &field, &entries);
     let types = layer_two_types(board, &field, &entries, &negation);
     // `field` と同じ並び。
@@ -556,18 +607,23 @@ fn derive(board: Board<'_>) -> Derived {
     let mut applied_once = BTreeSet::new();
     let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
     let mut cannot_play_tags: [BTreeSet<CardTag>; 2] = Default::default();
+    let mut no_special_energy = [false; 2];
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
         if let (
             Recipients::Players(whose),
-            ContinuousEffect::CannotPlay(_) | ContinuousEffect::CannotPlayWithTag(_),
+            ContinuousEffect::CannotPlay(_)
+            | ContinuousEffect::CannotPlayWithTag(_)
+            | ContinuousEffect::CannotAttachSpecialEnergy,
         ) = (entry.recipients, entry.effect)
         {
             if !holds(board, entry, &field, &ability_active, Some(&types)) {
                 continue;
             }
             let sets = cannot_play.iter_mut().zip(&mut cannot_play_tags);
-            for (player, (kinds, tags)) in PlayerId::ALL.into_iter().zip(sets) {
+            let sets = sets.zip(&mut no_special_energy);
+            for (player, ((kinds, tags), no_special_energy)) in PlayerId::ALL.into_iter().zip(sets)
+            {
                 if !whose_matches(whose, entry.owner, player) {
                     continue;
                 }
@@ -575,6 +631,8 @@ fn derive(board: Board<'_>) -> Derived {
                     kinds.insert(kind);
                 } else if let ContinuousEffect::CannotPlayWithTag(tag) = entry.effect {
                     tags.insert(tag);
+                } else {
+                    *no_special_energy = true;
                 }
             }
             continue;
@@ -612,8 +670,44 @@ fn derive(board: Board<'_>) -> Derived {
         damage_modifiers,
         cannot_play,
         cannot_play_tags,
+        no_special_energy,
+        special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
+}
+
+/// 層 1：特殊エネルギーの効果をなくす。なくす効果はスタジアムだけが持つので、ほかの無効化より先に決まる。
+fn negate_special_energy(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<Entry>) {
+    let negates = |entry: &Entry| {
+        if let ContinuousEffect::NegateSpecialEnergy(units) = entry.effect {
+            Some(units)
+        } else {
+            None
+        }
+    };
+    let targets: Vec<(CardIdx, u8)> = entries
+        .iter()
+        .filter_map(|entry| Some((entry, negates(entry)?)))
+        .flat_map(|(entry, units)| {
+            let cards = recipients(board, entry, field, |_| true, None);
+            cards.into_iter().map(move |card| (card, units))
+        })
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    for &(card, units) in &targets {
+        for pokemon in field.iter_mut().filter(|pokemon| pokemon.card == card) {
+            pokemon.special_energy_as = Some(units);
+        }
+    }
+    entries.retain(|entry| match entry.source {
+        Source::Energy { pokemon, .. } => !targets.iter().any(|&(card, _)| card == pokemon),
+        Source::Ability { .. }
+        | Source::Tool { .. }
+        | Source::Stadium { .. }
+        | Source::Applied(_) => true,
+    });
 }
 
 /// `whose` が、出どころの持ち主 `owner` から見て `player` を含むか。
@@ -672,6 +766,8 @@ struct OnField<'a> {
     abilities: &'a [Ability],
     energies: &'a [Placed],
     tools: &'a [Placed],
+    /// 付いている特殊エネルギーの効果がなくなっているなら、1 枚が働く無色エネルギーの個数。
+    special_energy_as: Option<u8>,
 }
 
 impl OnField<'_> {
@@ -713,6 +809,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             abilities: catalog.abilities(id),
             energies,
             tools,
+            special_energy_as: None,
         }
     };
     board.inputs.field.iter().map(on_field).collect()
@@ -734,8 +831,10 @@ struct Entry {
     condition: PassiveCondition,
 }
 
-fn entries(board: Board<'_>, field: &[OnField<'_>]) -> Vec<Entry> {
+/// 働くかもしれない継続効果と、定義のある特殊エネルギーが付いているか。
+fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
     let catalog = board.catalog;
+    let mut special_energy_in_play = false;
     let mut entries = Vec::new();
     // `index` は、カードの何番目の特性か。どうぐとスタジアムは 0。
     let mut push_passives = |source, owner, anchor, id, index, passives: &[Passive]| {
@@ -781,6 +880,20 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> Vec<Entry> {
             push_passives(source, pokemon.player, anchor, tool.id, 0, passives);
         }
     }
+    for pokemon in field {
+        for &Placed { card, id } in pokemon.energies {
+            let Some(def) = catalog.special_energy(id) else {
+                continue;
+            };
+            special_energy_in_play = true;
+            let source = Source::Energy {
+                pokemon: pokemon.card,
+                card,
+            };
+            let anchor = Some(pokemon.card);
+            push_passives(source, pokemon.player, anchor, id, 0, &def.passives);
+        }
+    }
     for &(owner, Placed { card, id }) in &board.inputs.stadiums {
         let passives = catalog.trainer_passives(id);
         push_passives(Source::Stadium { card }, owner, None, id, 0, passives);
@@ -812,7 +925,7 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> Vec<Entry> {
             condition: passive.condition,
         });
     }
-    entries
+    (entries, special_energy_in_play)
 }
 
 /// `entry` の働く条件を、今の盤面で満たすか。`ability_active` と `types` は [`recipients`] と同じ。
@@ -919,6 +1032,7 @@ fn matches(
         && filter.energy.is_none_or(|energy| match energy {
             EnergyFilter::Attached => !pokemon.energies.is_empty(),
             EnergyFilter::NotAttached => pokemon.energies.is_empty(),
+            EnergyFilter::Special => special_energies(board, pokemon) > 0,
             EnergyFilter::AtLeast { energy_type, count } => {
                 attached_energy(board, pokemon).count_of(energy_type) >= u32::from(count)
             }
@@ -1000,14 +1114,17 @@ impl Negation {
         let tool_active = |entry: &Entry| match entry.source {
             Source::Tool { pokemon } => !tools.contains(&pokemon),
             Source::Stadium { .. } | Source::Applied(_) => true,
-            Source::Ability { .. } => false,
+            Source::Ability { .. } | Source::Energy { .. } => false,
         };
         let first = targets(&negates_abilities, &tool_active, &printed);
         // 3.
         let survived = |card: CardIdx| printed(card) && !first.contains(&card);
         let by_ability = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => survived(pokemon),
-            Source::Tool { .. } | Source::Stadium { .. } | Source::Applied(_) => false,
+            Source::Tool { .. }
+            | Source::Energy { .. }
+            | Source::Stadium { .. }
+            | Source::Applied(_) => false,
         };
         // 3. の無効化を、なくす側となくされる側の組で持ち、互いになくしあう組を見つける。
         let negates: BTreeSet<(CardIdx, CardIdx)> = entries
@@ -1034,7 +1151,7 @@ impl Negation {
         let from_cards = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => active(pokemon),
             Source::Tool { pokemon } => !tools.contains(&pokemon),
-            Source::Stadium { .. } | Source::Applied(_) => false,
+            Source::Energy { .. } | Source::Stadium { .. } | Source::Applied(_) => false,
         };
         let later = targets(&negates_tools, &from_cards, &active);
         tools.extend(later);
@@ -1054,7 +1171,8 @@ impl Negation {
         match entry.source {
             Source::Ability { pokemon } => self.ability_active(pokemon),
             Source::Tool { pokemon } => !self.tools.contains(&pokemon),
-            Source::Stadium { .. } | Source::Applied(_) => true,
+            // 効果のなくなった特殊エネルギーは、[`negate_special_energy`] で除いてある。
+            Source::Energy { .. } | Source::Stadium { .. } | Source::Applied(_) => true,
         }
     }
 }
@@ -1082,6 +1200,7 @@ struct Received {
     no_attack_effects: Vec<DamageCondition>,
     no_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
+    recovers: Vec<ConditionImmunity>,
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
     ignores_opponents_active_effects: bool,
@@ -1105,6 +1224,7 @@ impl Received {
             ContinuousEffect::NegateAbilities
             | ContinuousEffect::NegateSelfKnockOutAbilities
             | ContinuousEffect::NegateTools
+            | ContinuousEffect::NegateSpecialEnergy(_)
             | ContinuousEffect::AddType(_) => {}
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
@@ -1147,6 +1267,7 @@ impl Received {
             ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
             ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
+            ContinuousEffect::RecoversFrom(immunity) => self.recovers.push(immunity),
             ContinuousEffect::DamageDealt { amount, when } => {
                 return Some(modifier(ModifierStep::Attacker, amount, when));
             }
@@ -1178,7 +1299,9 @@ impl Received {
                 return Some(modifier(ModifierStep::Defender, amount, when));
             }
             // プレイヤーにかかる効果で、ポケモンは受けない。
-            ContinuousEffect::CannotPlay(_) | ContinuousEffect::CannotPlayWithTag(_) => {}
+            ContinuousEffect::CannotPlay(_)
+            | ContinuousEffect::CannotPlayWithTag(_)
+            | ContinuousEffect::CannotAttachSpecialEnergy => {}
             ContinuousEffect::ConditionCounters { condition, change } => match condition {
                 CounterCondition::Poisoned => self.poison_counters.add(change),
                 CounterCondition::Burned => self.burn_counters.add(change),
@@ -1189,6 +1312,12 @@ impl Received {
             ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
             ContinuousEffect::PrizesTaken { amount, when } => {
                 self.replacements.prizes.push((amount, when));
+            }
+            ContinuousEffect::PrizesTakenOncePerGame { amount, when } => {
+                // 使ったことをカードの名前で覚えるので、カードから働くものだけが持てる。
+                if let Source::Energy { card, .. } = entry.source {
+                    self.replacements.prizes_once.push((card, amount, when));
+                }
             }
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
             ContinuousEffect::RetreatEnergyToHand => {
@@ -1238,6 +1367,7 @@ impl PokemonDerived {
             resistance,
             retreat_cost,
             energy: attached_energy(board, pokemon),
+            special_energy_negated: pokemon.special_energy_as.is_some(),
             // テラスタルの注記「このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。」。
             // 特性ではないので、特性がなくなっても働く。自分のワザのダメージも受けない。
             no_attack_damage: pokemon.zone == Zone::Bench
@@ -1249,11 +1379,26 @@ impl PokemonDerived {
 
 /// 付いているエネルギー。基本エネルギーは、そのタイプの 1 個ぶん。
 fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
+    let catalog = board.catalog;
     pokemon
         .energies
         .iter()
         .filter_map(|&Placed { card, id }| {
-            let (provides, count) = board.catalog.kind(id)?.energy()?;
+            let (provides, count) = match (catalog.kind(id)?, pokemon.special_energy_as) {
+                (CardKind::BasicEnergy { energy_type }, _) => (Provides::Type(energy_type), 1),
+                (CardKind::SpecialEnergy, Some(units)) => {
+                    (Provides::Type(EnergyType::Colorless), units)
+                }
+                (CardKind::SpecialEnergy, None) => {
+                    let mut provisions = catalog.special_energy(id)?.provisions.iter().rev();
+                    let provision = provisions.find(|provision| {
+                        let mut when = provision.when.iter();
+                        when.all(|&when| provides_when(board, pokemon, when))
+                    })?;
+                    (provision.provides, provision.units)
+                }
+                (CardKind::Pokemon { .. } | CardKind::Trainer(_), _) => return None,
+            };
             Some(EnergyUnit {
                 card,
                 provides,
@@ -1261,6 +1406,26 @@ fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
             })
         })
         .collect()
+}
+
+/// `pokemon` に付いている特殊エネルギーが働く条件を満たすか。
+fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) -> bool {
+    let stage = pokemon.printed.map(|(stage, _)| stage);
+    match when {
+        ProvidesWhen::OnBasic => stage == Some(Stage::Basic),
+        ProvidesWhen::OnEvolved => stage.is_some_and(|stage| stage != Stage::Basic),
+        ProvidesWhen::OnStage2 => stage == Some(Stage::Stage2),
+        ProvidesWhen::OnPokemonWithout(tag) => !pokemon.tags().contains(tag),
+        ProvidesWhen::MorePrizesRemaining => board.inputs.more_prizes == Some(pokemon.player),
+        ProvidesWhen::WithOtherSpecialEnergy => special_energies(board, pokemon) > 1,
+    }
+}
+
+/// `pokemon` に付いている特殊エネルギーの枚数。
+fn special_energies(board: Board<'_>, pokemon: &OnField<'_>) -> usize {
+    let is_special =
+        |energy: &&Placed| board.catalog.kind(energy.id) == Some(CardKind::SpecialEnergy);
+    pokemon.energies.iter().filter(is_special).count()
 }
 
 #[cfg(test)]

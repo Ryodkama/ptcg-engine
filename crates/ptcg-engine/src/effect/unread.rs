@@ -209,7 +209,7 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
     match from {
         CardSource::Looked(cards) | CardSource::Chosen(cards) => cards == var,
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
-        CardSource::Zone { .. } | CardSource::Stadium => false,
+        CardSource::Zone { .. } | CardSource::ThisEnergy | CardSource::Stadium => false,
     }
 }
 
@@ -254,6 +254,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
+        | CardFilter::AttachableFromHand
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
@@ -264,7 +265,10 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
 
 fn in_selection(selection: &Selection, var: Var) -> bool {
     match selection {
-        Selection::Exactly(count) | Selection::UpTo(count) => in_expr(count, var),
+        Selection::Exactly(count)
+        | Selection::UpTo(count)
+        | Selection::Units(count)
+        | Selection::UpToUnits(count) => in_expr(count, var),
         Selection::AnyNumber | Selection::All => false,
     }
 }

@@ -37,7 +37,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               相手のバトルポケモンをマヒにする。",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Paralyzed,
@@ -302,7 +302,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                        selection: Selection::Exactly(n(2)),
+                        selection: Selection::Units(n(2)),
                         store: Var(0),
                     },
                     Effect::MoveCards {

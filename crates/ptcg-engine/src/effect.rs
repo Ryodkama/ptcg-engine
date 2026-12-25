@@ -19,7 +19,7 @@ mod var_table;
 
 pub(crate) use change::{cabt_attack_may_change, holds_now, may_change};
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
-pub(crate) use eval::{field_pokemon, matches_filter};
+pub(crate) use eval::{attached_unit, field_pokemon, matches_filter};
 pub(crate) use frame::{Advance, EffectFrame};
 pub use tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, EvolveTiming, Expr,
