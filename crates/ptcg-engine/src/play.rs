@@ -314,6 +314,17 @@ impl UsedAbilities {
         self.0.clear();
     }
 
+    /// `player` が使った特性の、ポケモン、特性を持っていたカード、特性の並び順。使った順。
+    pub(crate) fn by_player(
+        &self,
+        player: PlayerId,
+    ) -> impl Iterator<Item = (PokemonId, CardIdx, AbilityIndex)> + '_ {
+        self.0
+            .iter()
+            .filter(move |used| used.player == player)
+            .map(|used| (used.pokemon, used.card, used.ability))
+    }
+
     /// 使った特性を持っていたカード。
     pub(crate) fn cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
         self.0.iter().map(|used| used.card)

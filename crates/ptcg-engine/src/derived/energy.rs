@@ -169,8 +169,8 @@ impl EnergyUnits {
 /// ワザに必要なエネルギー。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Cost {
-    /// 【無】以外の指定。
-    pub(crate) typed: Vec<EnergyType>,
+    /// 【無】以外の指定。ほとんどのワザで、ヒープを確保せずに済む数。
+    pub(crate) typed: SmallVec<[EnergyType; 4]>,
     /// 【無】の数。
     pub(crate) colorless: u8,
 }
@@ -178,7 +178,7 @@ pub(crate) struct Cost {
 impl Cost {
     /// カードの表記どおりの必要なエネルギー。
     pub(crate) fn printed(cost: &[EnergyType]) -> Self {
-        let typed: Vec<EnergyType> = cost
+        let typed: SmallVec<[EnergyType; 4]> = cost
             .iter()
             .copied()
             .filter(|&t| t != EnergyType::Colorless)

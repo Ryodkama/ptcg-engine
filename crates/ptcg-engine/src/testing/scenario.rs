@@ -373,6 +373,12 @@ impl std::fmt::Debug for Game {
 }
 
 impl Game {
+    /// 途中の状態 `state` から続ける。
+    #[cfg(test)]
+    pub(crate) fn from_state(state: GameState, catalog: Arc<dyn CardCatalog>) -> Self {
+        Self { state, catalog }
+    }
+
     /// 今の状態。
     #[must_use]
     pub fn state(&self) -> &GameState {

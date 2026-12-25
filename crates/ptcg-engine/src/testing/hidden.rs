@@ -14,23 +14,20 @@ use std::num::NonZeroU8;
 
 use crate::card::CardInstance;
 use crate::config::{ChanceMode, GameConfig};
-use crate::decision::{ChanceOutcome, Choice, StepResult};
+use crate::decision::{ChanceOutcome, StepResult};
 use crate::determinize::DeterminizeError;
-use crate::event::EventRecording;
+use crate::event::{Event, EventRecording};
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::observe::PickedView;
 use crate::rng::{CoinFace, GameRng};
 use crate::state::GameState;
-use crate::zones::Zone;
+use crate::zones::{PlayerZones, Zone};
 
 /// 確かめた結果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checked {
-    /// 作り直した状態は正しく、見えないものは漏れていない。`compared` は、見えないものだけが違う状態を
-    /// 作れて、比べられたか。
-    Ok {
-        /// 比べられたか。
-        compared: bool,
-    },
+    /// 作り直した状態は正しく、見えないものは漏れていない。
+    Ok,
     /// 作り直しを扱わない場面。
     Unsupported(DeterminizeError),
 }
@@ -68,16 +65,16 @@ pub fn check_information_set(
     }
 
     let other = scramble(state, viewer, Rival::Random, rng);
-    if other.observe(viewer) != observation {
-        // 選択肢に出ている山札のカードの間に、位置を知っているカードがあるときは、並びを変えると
-        // 選択肢も変わることがある。
-        return Checked::Ok { compared: false };
-    }
+    assert_eq!(
+        other.observe(viewer),
+        observation,
+        "見えないものが観測に漏れている"
+    );
     let other = other.information_set(viewer).expect("見えるものは同じ");
     assert_eq!(other, info, "見えないものが漏れている");
     let from_other = other.determinize(opponent_deck, &mut sampler.clone());
     assert_eq!(from_other.as_ref(), Ok(&built), "見えないものが漏れている");
-    Checked::Ok { compared: true }
+    Checked::Ok
 }
 
 /// `state` と、`viewer` に見えないものだけが違う状態を、`viewer` に見える出来事が同じである間、並べて
@@ -114,13 +111,18 @@ pub fn check_lockstep(
     if mixed || state.information_set(viewer).is_err() {
         return 0;
     }
-    let other = scramble(state, viewer, Rival::KeepsPositions, rng);
+    let rival = match rng.flip_coin() {
+        CoinFace::Heads => Rival::KeepsPositions,
+        CoinFace::Tails => Rival::OnlyOrder,
+    };
+    let other = scramble(state, viewer, rival, rng);
     let mut pair = [state.clone(), other].map(|state| {
         let mut state = state.with_config(config);
         state.set_event_recording(EventRecording::On);
         state
     });
     for compared in 0..steps {
+        let before = pair.each_ref().map(|state| HiddenHands::of(state, viewer));
         let [one, other] = pair.each_mut().map(|state| {
             let result = state.step();
             let seen = state.take_events().view(viewer);
@@ -131,22 +133,14 @@ pub fn check_lockstep(
             StepResult::Decision(decision) => Some((decision.player(), decision.kind())),
             StepResult::Chance(_) | StepResult::Finished(_) => None,
         };
-        if one.1 != other.1 || asked(&one.0) != asked(&other.0) {
-            return compared;
-        }
-        // 山札から選ぶときの選択肢は、山札の並びの順に出る。並びの違いは、ここで初めて見える。
-        let in_order = |result: &StepResult| match result {
-            StepResult::Decision(decision) if decision.player() == viewer => {
-                let mut choices = decision.choices().to_vec();
-                choices.sort_unstable_by_key(|choice| format!("{choice:?}"));
-                (decision.choices().to_vec(), choices)
-            }
-            StepResult::Decision(_) | StepResult::Chance(_) | StepResult::Finished(_) => {
-                (Vec::new(), Vec::new())
-            }
-        };
-        let (shown, other_shown) = (in_order(&one.0), in_order(&other.0));
-        if shown.0 != other_shown.0 && shown.1 == other_shown.1 {
+        // 相手が伏せて選んでいるときも、いくつ選んだかは見える。
+        let picked = pair.each_ref().map(|state| {
+            let seen = state.observe(viewer);
+            seen.picked().map(PickedView::count)
+        });
+        let same_question = asked(&one.0) == asked(&other.0) && picked[0] == picked[1];
+        if one.1 != other.1 || !same_question {
+            assert_no_order_leak(&before, &one.1, &other.1);
             return compared;
         }
         let [first, second] = pair.each_ref();
@@ -189,6 +183,50 @@ pub fn check_lockstep(
     steps
 }
 
+/// 進める前に、`viewer` に見えない手札にあったカード。
+struct HiddenHands(Vec<CardIdx>);
+
+impl HiddenHands {
+    fn of(state: &GameState, viewer: PlayerId) -> Self {
+        Self(state.zones(viewer.opponent()).hand().to_vec())
+    }
+
+    /// `events` のうち、手札にあったカードを見せるか、手札から動かす出来事。順は、どの手札を見せるかだけで
+    /// 決まらなければならない。
+    fn shown<'a>(&self, events: &'a [Event]) -> Vec<&'a Event> {
+        let shows = |event: &&Event| {
+            let card = if let Event::CardRevealed { card, .. } = event {
+                card
+            } else if let Event::CardMoved { card, from, .. } = event
+                && from.zone == Zone::Hand
+            {
+                card
+            } else {
+                return false;
+            };
+            self.0.contains(&card.idx())
+        };
+        events.iter().filter(shows).collect()
+    }
+}
+
+/// 見えない手札の、同じカードを見せる出来事の順だけが違えば、手札の並びが漏れている。
+///
+/// 山札の上から引く、見る順は、並びそのものが見えるので比べない。
+fn assert_no_order_leak(hands: &[HiddenHands; 2], one: &[Event], other: &[Event]) {
+    let [first, second] = hands;
+    let (one, other) = (first.shown(one), second.shown(other));
+    let sorted = |events: &[&Event]| {
+        let mut texts: Vec<String> = events.iter().map(|event| format!("{event:?}")).collect();
+        texts.sort_unstable();
+        texts
+    };
+    assert!(
+        one == other || sorted(&one) != sorted(&other),
+        "出来事の順だけが違う：{one:?} と {other:?}"
+    );
+}
+
 /// 相手の知識を、どう変えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rival {
@@ -197,80 +235,22 @@ enum Rival {
     /// 山札のどの位置を知っているかは変えない。相手が山札の上から何枚を見たかなどは、`viewer` にも
     /// 見えているので、進めたあとの違いを比べるときに使う。
     KeepsPositions,
+    /// [`Rival::KeepsPositions`] と同じで、領域の中の並びだけを変え、どの領域に何があるかは変えない。同じ
+    /// カードを違う順に見せていないかを比べられる。
+    OnlyOrder,
 }
 
 /// `viewer` に見えないものだけを変えた状態を作る。
 ///
 /// 見えないカードを領域の間で入れ替え、相手の見えないカードの中身を入れ替え、位置を知らない山札の
-/// カードを、選択肢に出ているカードどうしの順は変えずに並べ替え、乱数と、`viewer` の知らないカードについての相手の知識を変える。
+/// カードを並べ替え、乱数と、`viewer` の知らないカードについての相手の知識を変える。
 fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng) -> GameState {
     let mut state = state.clone();
     let opponent = viewer.opponent();
     // 記録や処理の途中から指されているカードは、中身が見えている。
     let saved = state.identified_cards();
-    let offered: Vec<CardIdx> = state
-        .observe(viewer)
-        .decision()
-        .map(|decision| {
-            let choices = decision.choices().iter();
-            choices
-                .filter_map(|&choice| {
-                    let Choice::Card(card) = choice else {
-                        return None;
-                    };
-                    Some(card)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let (cards, zones) = state.cards_and_zones_mut();
-    let known = |cards: &[CardInstance], card: CardIdx| cards[card.as_usize()].is_known_by(viewer);
     for (owner, zones) in PlayerId::ALL.into_iter().zip(zones.iter_mut()) {
-        // 見えないカードのある場所を集め、入れるカードを切り直す。
-        let mut hidden: Vec<CardIdx> = Zone::ALL
-            .into_iter()
-            .flat_map(|zone| zones.cards(zone))
-            .filter(|&card| !known(cards, card))
-            .collect();
-        if owner == opponent {
-            let swappable: Vec<CardIdx> = hidden
-                .iter()
-                .copied()
-                .filter(|card| !saved.contains(card))
-                .collect();
-            let mut ids: Vec<CardId> = swappable
-                .iter()
-                .map(|card| cards[card.as_usize()].id())
-                .collect();
-            rng.shuffle(&mut ids);
-            for (card, id) in swappable.iter().zip(ids) {
-                cards[card.as_usize()].assume(id);
-            }
-        }
-        rng.shuffle(&mut hidden);
-        let mut hidden = hidden.into_iter();
-        for slot in zones.field_cards_mut() {
-            if !known(cards, *slot) {
-                *slot = hidden.next().unwrap();
-                let card = &mut cards[slot.as_usize()];
-                card.set_known(owner, true);
-            }
-        }
-        for slot in zones.hand_mut() {
-            if !known(cards, *slot) {
-                *slot = hidden.next().unwrap();
-                let card = &mut cards[slot.as_usize()];
-                card.set_known(owner, true);
-                card.forget_position(opponent);
-            }
-        }
-        for slot in zones.prizes_mut() {
-            if !known(cards, *slot) {
-                *slot = hidden.next().unwrap();
-                let knows = rng.flip_coin() == CoinFace::Heads;
-                cards[slot.as_usize()].set_known(opponent, knows);
-            }
-        }
         let anchors: Vec<_> = zones
             .deck()
             .iter()
@@ -279,21 +259,13 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
                 (card.is_placed_by(opponent), card.group_of(opponent))
             })
             .collect();
-        for slot in zones.deck_mut() {
-            if !known(cards, *slot) {
-                *slot = hidden.next().unwrap();
-                let knows = rival == Rival::Random && rng.flip_coin() == CoinFace::Heads;
-                let card = &mut cards[slot.as_usize()];
-                card.forget_position(opponent);
-                card.set_known(opponent, knows);
-                card.set_placed(opponent, knows);
-            }
+        if rival != Rival::OnlyOrder {
+            swap_hidden(cards, zones, owner, [viewer, opponent], &saved, rival, rng);
         }
-        assert_eq!(hidden.next(), None);
         // サイドの、どの位置に何があるかは、だれも知らない。
         rng.shuffle(zones.prizes_mut());
-        // 相手の手札のどこにあるかは、手札から選ぶときのほかは見えない。
-        if owner == opponent && !zones.hand().iter().any(|card| offered.contains(card)) {
+        // 相手の手札のどこにあるかは見えない。
+        if owner == opponent {
             rng.shuffle(zones.hand_mut());
         }
         // 位置を知らないカードどうしは、山札の中で並べ替えられる。
@@ -301,13 +273,7 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
             .filter(|&i| !cards[zones.deck()[i].as_usize()].is_anchored_by(viewer))
             .collect();
         let mut pile: Vec<CardIdx> = slots.iter().map(|&i| zones.deck()[i]).collect();
-        let is_offered = |card: &CardIdx| offered.contains(card);
-        let in_order: Vec<CardIdx> = pile.iter().copied().filter(is_offered).collect();
         rng.shuffle(&mut pile);
-        let shuffled = pile.iter_mut().filter(|card| is_offered(card));
-        for (card, ordered) in shuffled.zip(in_order) {
-            *card = ordered;
-        }
         for (slot, card) in slots.into_iter().zip(pile) {
             zones.deck_mut()[slot] = card;
         }
@@ -325,7 +291,7 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
                 zones.deck_mut()[slot] = card;
             }
         }
-        if rival == Rival::KeepsPositions {
+        if rival != Rival::Random {
             for (slot, (placed, group)) in zones.deck().iter().zip(anchors) {
                 let card = &mut cards[slot.as_usize()];
                 if !card.is_known_by(viewer) {
@@ -340,4 +306,74 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
     }
     *state.rng_mut() = rng.fork();
     state
+}
+
+/// `owner` の見えないカードを領域の間で入れ替え、相手のものなら中身も入れ替える。`saved` のカードは、中身を
+/// 変えない。
+fn swap_hidden(
+    cards: &mut [CardInstance],
+    zones: &mut PlayerZones,
+    owner: PlayerId,
+    [viewer, opponent]: [PlayerId; 2],
+    saved: &[CardIdx],
+    rival: Rival,
+    rng: &mut GameRng,
+) {
+    let known = |cards: &[CardInstance], card: CardIdx| cards[card.as_usize()].is_known_by(viewer);
+    // 見えないカードのある場所を集め、入れるカードを切り直す。
+    let mut hidden: Vec<CardIdx> = Zone::ALL
+        .into_iter()
+        .flat_map(|zone| zones.cards(zone))
+        .filter(|&card| !known(cards, card))
+        .collect();
+    if owner == opponent {
+        let swappable: Vec<CardIdx> = hidden
+            .iter()
+            .copied()
+            .filter(|card| !saved.contains(card))
+            .collect();
+        let mut ids: Vec<CardId> = swappable
+            .iter()
+            .map(|card| cards[card.as_usize()].id())
+            .collect();
+        rng.shuffle(&mut ids);
+        for (card, id) in swappable.iter().zip(ids) {
+            cards[card.as_usize()].assume(id);
+        }
+    }
+    rng.shuffle(&mut hidden);
+    let mut hidden = hidden.into_iter();
+    for slot in zones.field_cards_mut() {
+        if !known(cards, *slot) {
+            *slot = hidden.next().unwrap();
+            let card = &mut cards[slot.as_usize()];
+            card.set_known(owner, true);
+        }
+    }
+    for slot in zones.hand_mut() {
+        if !known(cards, *slot) {
+            *slot = hidden.next().unwrap();
+            let card = &mut cards[slot.as_usize()];
+            card.set_known(owner, true);
+            card.forget_position(opponent);
+        }
+    }
+    for slot in zones.prizes_mut() {
+        if !known(cards, *slot) {
+            *slot = hidden.next().unwrap();
+            let knows = rng.flip_coin() == CoinFace::Heads;
+            cards[slot.as_usize()].set_known(opponent, knows);
+        }
+    }
+    for slot in zones.deck_mut() {
+        if !known(cards, *slot) {
+            *slot = hidden.next().unwrap();
+            let knows = rival == Rival::Random && rng.flip_coin() == CoinFace::Heads;
+            let card = &mut cards[slot.as_usize()];
+            card.forget_position(opponent);
+            card.set_known(opponent, knows);
+            card.set_placed(opponent, knows);
+        }
+    }
+    assert_eq!(hidden.next(), None);
 }

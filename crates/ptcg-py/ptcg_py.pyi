@@ -5,8 +5,6 @@
     結果まで含む。複製を進めて手を選ぶ探索は、見えない情報を使う「ずる」になる。探索は、
     `Game.information_set` から作った対戦で行う（`InformationSet`）。
     方策に渡してよいのは、`observe`、`decision`、`encode`（`Batch.encoded`）の結果と、`information_set` だけ。
-    ただし、選べる行動の並びは、相手の手札や山札の実際の並びの順になることがあり、その手がかりになる。
-    engine の側で直す（#210）。
 
 スレッド:
     `Game.step`、`VecEnv` の `step` と `reset`、`InformationSet.determinize_many`、`GameBatch` の処理は
@@ -156,7 +154,10 @@ class EncodingSchema(TypedDict):
     version: int
     """`ENCODING_VERSION`。"""
     dtype: Literal["int32"]
-    tables: dict[Literal["globals", "entities", "effects", "history", "actions", "cards"], list[Column]]
+    tables: dict[
+        Literal["globals", "entities", "pokemon", "effects", "resolving", "history", "actions", "cards"],
+        list[Column],
+    ]
     """列の順の一覧。`"cards"` は `CardDb.features`。"""
     vocabularies: dict[str, list[str]]
     """番号の順の名前。0 番は `"none"`。"""
@@ -301,8 +302,7 @@ class Game:
     def decision(self) -> Decision:
         """今の判断と、選べる行動の説明。答えるプレイヤーの手札などを含むので、相手には見せない。
 
-        カードは、答えるプレイヤーに見えるものだけを出す。行動の並びは、見えない手札や山札の並びの
-        手がかりになる（#210 で直す）。
+        カードは、答えるプレイヤーに見えるものだけを出す。
         """
 
     def observe(self, player: int) -> dict[str, Any]:
@@ -320,7 +320,7 @@ class Game:
 
         `player` を省くと、今答えるプレイヤーで、終わった対戦なら GameFinishedError。
         ほかのプレイヤーか、終わった対戦では、`decision` は 0 で、行動は 0 行。
-        見えないカードは出さないが、行動の並びについては `decision` と同じ（#210）。
+        見えないカードは出さない。
         """
 
     def action_keys(self) -> memoryview:
@@ -408,7 +408,7 @@ class Encoded:
     """1 つ以上の観測と、それぞれの選べる行動の配列。
 
     列の意味は `encoding_schema` にある。自分と相手は、観測するプレイヤーから見る。
-    行の数が観測ごとに違う 4 つの配列は続けて並べ、`i` 番目の観測の行は、
+    行の数が観測ごとに違う 6 つの配列は続けて並べ、`i` 番目の観測の行は、
     `entities[entity_offsets[i]:entity_offsets[i + 1]]` のように取り出す。
 
     pickle できない。別のプロセスに渡すか保存するときは、`numpy.array(encoded.entities)` のように
@@ -428,6 +428,17 @@ class Encoded:
         """int64[n + 1]。"""
 
     @property
+    def pokemon(self) -> memoryview:
+        """場のポケモンの、継続効果を反映した今の値と、この番に起きたこと。int32[行, 列]。
+
+        観測の中の `k` 番目の行は、`entities` の `k` 番目の行のポケモン。
+        """
+
+    @property
+    def pokemon_offsets(self) -> memoryview:
+        """int64[n + 1]。"""
+
+    @property
     def effects(self) -> memoryview:
         """ポケモンとプレイヤーが受けている効果。int32[行, 列]。"""
 
@@ -436,9 +447,17 @@ class Encoded:
         """int64[n + 1]。"""
 
     @property
+    def resolving(self) -> memoryview:
+        """解決している途中のワザ、特性、トレーナーズ、どうぐの効果。内側（次に進むもの）が先。int32[行, 列]。"""
+
+    @property
+    def resolving_offsets(self) -> memoryview:
+        """int64[n + 1]。"""
+
+    @property
     def history(self) -> memoryview:
-        """前の番と今の番のきぜつ、今の番に手札から出して使ったトレーナーズ、対戦中に 1 回の効果がもう
-        働いたカード。int32[行, 列]。
+        """前の番と今の番のきぜつ、今の番に使ったトレーナーズと特性、最後に使ったワザ、対戦中に 1 回の効果が
+        もう働いたカード。int32[行, 列]。
 
         「前の相手の番に、自分のポケモンがきぜつしていたなら」などの条件を決める。
         """
@@ -456,7 +475,9 @@ class Encoded:
         """int64[n + 1]。"""
 
     def padded(
-        self, table: Literal["entities", "effects", "history", "actions"], width: int | None = None
+        self,
+        table: Literal["entities", "pokemon", "effects", "resolving", "history", "actions"],
+        width: int | None = None,
     ) -> tuple[memoryview, memoryview]:
         """行の数をそろえた int32[n, width, 列] と、行があるかの bool[n, width]。
 
@@ -470,7 +491,7 @@ class InformationSet:
     """1 人のプレイヤーに見えるものだけを残した対戦の様子。
 
     元の `Game` とはつながっておらず、相手の手札、山札の並び、これからのコインは持たない。探索する AI には、
-    `Game` でなくこれを渡す。行動の並びが見えない並びの手がかりになる問題（#210）だけは残る。
+    `Game` でなくこれを渡す。
 
     見えないカードを仮定で埋めた対戦を、何度でも作れる。作った対戦では、見ているプレイヤーの観測が元と同じで、
     自分の判断なら、選べる行動も番号の順まで同じ。選んだ番号を、そのまま元の `Game.step` に渡せる。

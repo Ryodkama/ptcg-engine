@@ -227,6 +227,19 @@ impl History {
             .map(|played| played.card)
     }
 
+    /// 今の番 `turn` に、`pokemon` に起きたこと。
+    pub(crate) fn happenings(
+        &self,
+        turn: Option<TurnInfo>,
+        pokemon: PokemonId,
+    ) -> impl Iterator<Item = Happening> + '_ {
+        let turn = turn.map(TurnInfo::number_nonzero);
+        self.records
+            .iter()
+            .filter(move |record| record.pokemon == pokemon && Some(record.turn) == turn)
+            .map(|record| record.happening)
+    }
+
     /// 今の番 `turn` に、`pokemon` に `happening` が起きたか。
     pub(crate) fn happened(
         &self,

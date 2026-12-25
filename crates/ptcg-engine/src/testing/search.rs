@@ -339,8 +339,7 @@ fn rebuilt_states_keep_what_is_seen_and_leak_nothing() {
                 for viewer in PlayerId::ALL {
                     let theirs = deck_of(&state, viewer.opponent());
                     match check_information_set(&state, viewer, &theirs, &mut sampler) {
-                        Checked::Ok { compared: true } => compared += 1,
-                        Checked::Ok { compared: false } => {}
+                        Checked::Ok => compared += 1,
                         Checked::Unsupported(error) => {
                             assert_eq!(state.observe(viewer).decision(), None, "{error}");
                             unsupported += 1;

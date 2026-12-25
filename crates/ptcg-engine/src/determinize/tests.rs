@@ -10,7 +10,7 @@ use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
 use crate::catalog::{
     CardCatalog, ContinuousEffect, EnergyType, Passive, Recipients, TriggerWhen, Whose,
 };
-use crate::decision::{DecisionKind, StepResult};
+use crate::decision::{Choice, DecisionKind, StepResult};
 use crate::effect::{
     CardFilter, CardSource, CardZone, Destination, Effect, EffectFrame, Expr, PlayerSpec,
     PokemonFilter, PokemonGroup, Selection, Target, Var,
@@ -22,7 +22,7 @@ use crate::state::{Sight, Watchers};
 use crate::testing::{
     Checked, Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set,
 };
-use crate::zones::DeckEnd;
+use crate::zones::{DeckEnd, Location, Zone};
 
 const MON: CardId = CardId(1);
 /// 基本エネルギーの ID の始まり。1 枚ずつ違う ID にして見分ける。
@@ -372,36 +372,89 @@ fn the_rest_is_dealt_evenly_after_the_front_is_fixed() {
     }
 }
 
-/// 山札から選ぶ間は、選択肢の並びに山札の並びが出る。位置を知っているカードがその間にあっても、
-/// 選択肢の並びも位置も変わらない。
+/// 山札からも、相手の手札からも、選択肢はカード ID の順に並ぶ。領域の中の並びは、選択肢から分からない。
 #[test]
-fn the_order_shown_while_searching_the_deck_is_kept() {
+fn the_order_of_a_hidden_zone_does_not_show_in_the_choices() {
+    let from = |player, zone| Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from: CardSource::Zone { player, zone },
+        filter: CardFilter::Any,
+        selection: Selection::UpTo(Expr::Const(2)),
+        store: V0,
+    };
+    for (player, zone) in [
+        (PlayerSpec::You, CardZone::Deck),
+        (PlayerSpec::Opponent, CardZone::Hand),
+    ] {
+        let mut game = game();
+        let mut orders = BTreeSet::new();
+        game.decision();
+        let mut seen = Vec::new();
+        for seed in 0..10 {
+            let state = game.state_mut();
+            let mut sampler = rng(seed);
+            let (_, zones) = state.cards_and_zones_mut();
+            sampler.shuffle(zones[0].deck_mut());
+            sampler.shuffle(zones[1].hand_mut());
+            orders.insert((zones[0].deck().to_vec(), zones[1].hand().to_vec()));
+            let mut branch = Game::from_state(state.clone(), cards());
+            branch.resolve(from(player, zone));
+            let decision = branch.decision();
+            // 1 枚ずつ見せる出来事の順にも出ない。
+            let events = branch.state_mut().take_events().view(YOU);
+            assert!(events.len() > 1);
+            let ids: Vec<CardId> = decision
+                .choices()
+                .iter()
+                .filter_map(|&choice| {
+                    let Choice::Card(card) = choice else {
+                        return None;
+                    };
+                    Some(branch.id_of(card))
+                })
+                .collect();
+            assert!(ids.is_sorted());
+            // 1 枚選んだあとも同じ。
+            branch.apply(decision.choices()[1]);
+            let next = branch.decision();
+            seen.push((decision, events, next, branch.state().observe(YOU)));
+        }
+        assert!(orders.len() > 1);
+        assert!(seen.iter().all(|view| *view == seen[0]));
+    }
+}
+
+/// 手札をまとめてトラッシュするときも、出来事とトラッシュの順に、手札の並びを残さない。
+#[test]
+fn discarding_a_hidden_hand_does_not_show_its_order() {
     let mut game = game();
-    let state = game.state_mut();
-    let hand = Location::new(YOU, Zone::Hand);
-    // 上に置いた 1 枚の上に、もう 1 枚を裏向きのまま置いて、上から 2 枚目だけを知っている場面にする。
-    for card in state.zones(YOU).hand().to_vec() {
-        state
-            .move_to_deck(card, hand, DeckEnd::Top, Watchers::NOBODY)
-            .unwrap();
-    }
-    let top = *state.zones(YOU).deck().last().unwrap();
-    let (cards, _) = state.cards_and_zones_mut();
-    cards[top.as_usize()].set_placed(YOU, false);
-    game.resolve(choose(
-        PlayerSpec::You,
-        CardZone::Deck,
-        Selection::UpTo(Expr::Const(2)),
-        V0,
-    ));
     game.decision();
-    let state = game.state();
-    assert_eq!(state.observe(YOU).player(YOU).deck().positions().len(), 1);
-    for seed in 0..40 {
-        let built = rebuilt(state, YOU, seed);
-        assert_eq!(built.observe(YOU), state.observe(YOU));
-        assert_eq!(built.zones(YOU).deck(), state.zones(YOU).deck());
+    let mut seen = Vec::new();
+    for seed in 0..10 {
+        let state = game.state_mut();
+        let (_, zones) = state.cards_and_zones_mut();
+        rng(seed).shuffle(zones[1].hand_mut());
+        let mut branch = Game::from_state(state.clone(), cards());
+        branch.resolve(Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                filter: CardFilter::BasicEnergy,
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]));
+        branch.decision();
+        let events = branch.state_mut().take_events().view(YOU);
+        assert_eq!(events.len(), 4);
+        seen.push((events, branch.state().observe(YOU)));
     }
+    assert!(seen.iter().all(|view| *view == seen[0]));
 }
 
 #[test]
@@ -646,7 +699,7 @@ fn variables_that_are_no_longer_read_do_not_stop_rebuilding() {
         for viewer in PlayerId::ALL {
             let theirs = deck_of(game.state(), viewer.opponent());
             let checked = check_information_set(game.state(), viewer, &theirs, &mut sampler);
-            assert_eq!(checked, Checked::Ok { compared: true });
+            assert_eq!(checked, Checked::Ok);
         }
         // もどしたカードは、切ったあとの山札かサイドのどこにでもある。
         let places: BTreeSet<_> = (0..40)
@@ -685,7 +738,7 @@ fn setup_reports_limit_the_opponents_hidden_cards() {
             let me = decision.player();
             let them = me.opponent();
             let checked = check_information_set(&state, me, &deck, &mut sampler);
-            assert_eq!(checked, Checked::Ok { compared: true });
+            assert_eq!(checked, Checked::Ok);
             let info = state.information_set(me).unwrap();
             assert_eq!(
                 info.determinize(&only_energy, &mut sampler),
@@ -1044,7 +1097,7 @@ fn cards_the_opponent_is_looking_at_are_not_told() {
     assert_eq!(game.decision().player(), OPPONENT);
     let deck = deck_of(game.state(), YOU);
     let checked = check_information_set(game.state(), OPPONENT, &deck, &mut rng(7));
-    assert_eq!(checked, Checked::Ok { compared: true });
+    assert_eq!(checked, Checked::Ok);
 }
 
 /// 相手に見えている、`YOU` の山札の位置。
@@ -1133,9 +1186,9 @@ fn cards_put_back_with_an_unseen_one_do_not_form_a_group() {
     assert_eq!((deck.groups(), deck.positions()), (&[][..], &[][..]));
 }
 
-/// 山札をすべて見て選ぶ間は、選択肢の並びに山札の並びが出るので、位置の組は使わない。
+/// 山札をすべて見て選ぶ間も、下にもどした組の知識は残る。切ると消える。
 #[test]
-fn searching_the_deck_drops_the_groups() {
+fn searching_the_deck_keeps_the_groups_until_it_is_shuffled() {
     let mut game = game();
     game.decision();
     let hand = game.state().zones(YOU).hand().to_vec();
@@ -1145,15 +1198,22 @@ fn searching_the_deck_drops_the_groups() {
         let seen = state.observe(YOU);
         seen.player(YOU).deck().groups().len()
     };
-    assert_eq!(groups(state), 1);
     game.resolve(search_own_deck());
-    game.decision();
+    let choice = game.decision().choices()[0];
     let state = game.state();
-    assert_eq!(groups(state), 0);
-    for seed in 0..10 {
+    assert_eq!(groups(state), 1);
+    let mut bottoms = BTreeSet::new();
+    for seed in 0..20 {
         let built = rebuilt(state, YOU, seed);
         assert_eq!(built.observe(YOU), state.observe(YOU));
+        let bottom: BTreeSet<CardIdx> = built.zones(YOU).deck()[..2].iter().copied().collect();
+        assert_eq!(bottom, hand.iter().copied().collect());
+        bottoms.insert(built.zones(YOU).deck()[0]);
     }
+    assert_eq!(bottoms.len(), 2);
+    game.apply(choice);
+    game.decision();
+    assert_eq!(groups(game.state()), 0);
 }
 
 /// 自分がサイドの中身を推理できても、相手がそれを知っているかは分からない。
@@ -1251,6 +1311,25 @@ fn the_looked_range_is_not_used_after_the_deck_may_have_moved() {
     }
     game.decision();
     assert_eq!(positions_seen_by(game.state(), OPPONENT), []);
+}
+
+/// 作り直した状態でも、相手のカードの番号から、カードの並びは分からない。
+#[test]
+fn numbers_in_rebuilt_states_do_not_follow_the_card_order() {
+    let mut game = game();
+    game.decision();
+    let mut firsts = BTreeSet::new();
+    let mut sorted = 0;
+    for seed in 0..30 {
+        let built = rebuilt(game.state(), YOU, seed);
+        let hidden: Vec<CardId> = deck_of(&built, OPPONENT)
+            .into_iter()
+            .filter(|&id| id != MON)
+            .collect();
+        firsts.insert(hidden[0]);
+        sorted += u32::from(hidden.is_sorted());
+    }
+    assert!(firsts.len() > 5 && sorted == 0, "{firsts:?}");
 }
 
 /// 乱数を決め直せるのは探索用の状態だけで、変わるのは、これから出るコインと切り方だけ。

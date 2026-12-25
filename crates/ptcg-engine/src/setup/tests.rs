@@ -946,3 +946,76 @@ fn mulligan_keeps_the_procedure_chosen_when_it_started() {
         ]
     );
 }
+
+/// デッキの中の並びを変えても、対戦は何も変わらない。相手から見た観測も変わらない（#210）。
+#[test]
+fn the_order_written_in_the_deck_does_not_matter() {
+    let deck: Vec<CardId> = [vec![BASIC; 12], vec![STAGE1; 8], vec![OTHER_BASIC; 10]].concat();
+    let mut reversed = deck.clone();
+    reversed.reverse();
+    let new =
+        |own: &[CardId]| GameState::new(sample(), [own.to_vec(), deck.clone()], [3; 32]).unwrap();
+    let (mut one, mut other) = (new(&deck), new(&reversed));
+    assert_eq!(one, other);
+    while let StepResult::Decision(decision) = one.step() {
+        assert_eq!(other.step(), StepResult::Decision(decision.clone()));
+        assert_eq!(one.observe(PlayerId::P1), other.observe(PlayerId::P1));
+        if !one.in_setup() {
+            break;
+        }
+        for state in [&mut one, &mut other] {
+            state.apply(decision.choices()[0]).unwrap();
+        }
+    }
+}
+
+/// カードの番号は無作為で、近い番号が同じカードだとは限らない。番号を振り直しても、対戦の中身は
+/// 変わらない。
+#[test]
+fn card_numbers_tell_nothing_about_the_deck() {
+    let deck: Vec<CardId> = [vec![BASIC; 15], vec![STAGE1; 15]].concat();
+    let contents = |state: &GameState| {
+        PlayerId::ALL.map(|player| {
+            let cards = state.zones(player).deck().iter();
+            cards
+                .map(|&card| state.card(card).unwrap().id())
+                .collect::<Vec<_>>()
+        })
+    };
+    let mut same_as_next = 0;
+    let mut first = std::collections::BTreeMap::new();
+    for seed in 0..100 {
+        let seed = [seed; 32];
+        let decks = [deck.clone(), deck.clone()];
+        let plain = GameState::with_decks(sample(), decks.clone(), seed).unwrap();
+        let mut numbered = GameState::new(sample(), decks, seed).unwrap();
+        assert_eq!(contents(&plain), contents(&numbered));
+        // 対戦の中の偶然は、番号の振り方に影響されない。
+        assert_eq!(plain.clone().rng_mut().fork(), numbered.rng_mut().fork());
+        let own = &numbered.cards()[..30];
+        assert!(own.iter().all(|card| card.owner() == PlayerId::P0));
+        same_as_next += own.windows(2).filter(|w| w[0].id() == w[1].id()).count();
+        *first.entry(own[0].id()).or_insert(0) += 1;
+    }
+    // 並びの順なら 29 組のうち 28 組。無作為なら 14 組。
+    assert!((1200..1600).contains(&same_as_next), "{same_as_next}");
+    assert!(first.values().all(|&count| count > 30), "{first:?}");
+}
+
+/// 引き直しで見せる手札の順から、引いた順は分からない。
+#[test]
+fn a_mulligan_shows_the_hand_in_an_order_that_tells_nothing() {
+    let deck: Vec<CardId> = [vec![STAGE1; 4], vec![ENERGY; 4]].concat();
+    let mut state = GameState::with_decks(sample(), [deck.clone(), deck], [0; 32]).unwrap();
+    draw(&mut state, P0, 7).unwrap();
+    let mut seen = Vec::new();
+    for seed in 0..10 {
+        let (_, zones) = state.cards_and_zones_mut();
+        GameRng::from_seed([seed; 32]).shuffle(zones[0].hand_mut());
+        let mut branch = state.clone();
+        branch.take_events();
+        return_hand_revealed(&mut branch, P0).unwrap();
+        seen.push(branch.take_events().view(P1));
+    }
+    assert!(seen.iter().all(|view| *view == seen[0]));
+}
