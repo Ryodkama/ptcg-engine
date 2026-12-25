@@ -39,20 +39,14 @@ pub(crate) fn open_opportunities(state: &mut GameState, pokemon: CardIdx, when: 
 }
 
 /// `player` のポケモン `promoted` がベンチからバトル場に出て、`benched` がバトル場からベンチにもどったので
-/// 使えるようになった特性を記録する。自分の番の中だけ（ポケモンチェックは含まない。公式 Q&A のテツノブジンex
-/// 「タキオンビット」）。
+/// 使えるようになった特性を記録する。相手の番とポケモンチェックで得た機会は、使うかを聞く前に次の番の始まりで
+/// 消える（公式 Q&A のテツノブジンex「タキオンビット」）。
 pub(crate) fn open_move_opportunities(
     state: &mut GameState,
     player: PlayerId,
     promoted: CardIdx,
     benched: Option<CardIdx>,
 ) {
-    let in_own_turn = state
-        .turn()
-        .is_some_and(|turn| turn.player() == player && !turn.is_checkup());
-    if !in_own_turn {
-        return;
-    }
     let field: Vec<CardIdx> = state
         .zones(player)
         .field()

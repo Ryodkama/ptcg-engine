@@ -36,6 +36,8 @@ const BORROWER: CardId = CardId(10);
 const FILLER: CardId = CardId(11);
 /// 前の自分の番に「まね」を使っていたなら使えないワザを持つ。
 const ONCE: CardId = CardId(12);
+/// 変数 V0 に入れたものの数だけ、相手のバトルポケモンにダメカンをのせる。V0 には何も入れない。
+const COUNTER: CardId = CardId(13);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -240,6 +242,15 @@ fn cards() -> Arc<dyn CardCatalog> {
             basic(100)
                 .attack(&[], 30)
                 .usable_when(Cond::Not(Box::new(used))),
+        )
+        .add_pokemon(
+            COUNTER,
+            basic(100)
+                .attack_without_damage(&[])
+                .effect(Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::Count(V0),
+                }),
         )
         .add_energy(FIRE_ENERGY, FIRE)
         .add_energy(WATER_ENERGY, WATER)
@@ -450,6 +461,19 @@ fn a_changed_board_allows_the_same_attack_again() {
     pick(&mut game, DISCARDER, 0);
     assert_eq!(offered(&mut game), [(COPIER, 0), (COPIER, 1)]);
     assert_eq!(game.ids(YOU, Zone::Discard), [COPIER; 2]);
+}
+
+/// 選んだワザは、選ぶまでの効果が変数に入れたものを引き継がない。
+#[test]
+fn a_copied_attack_starts_with_empty_variables() {
+    let mut game = game(
+        Side::new().active(DISCARDER).deck([COUNTER, FILLER]),
+        FILLER,
+    );
+    game.use_attack(0);
+    pick(&mut game, COUNTER, 0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 }
 
 /// オモテにしたカードは両者に見え、山札にもどして切ってからワザを使う。選ばなくてもよい（公式 Q&A の

@@ -642,6 +642,21 @@ fn replacing_the_top_card_keeps_everything_else() {
         assert!(deck.positions().is_empty(), "{viewer:?}");
     }
 
+    // 切る前なら、もとのカードが山札の上にあることが両者に見える。
+    let mut unshuffled = start();
+    let Effect::Seq(mut steps) = effect(CardFilter::SameName(OTHER_STAGE1)) else {
+        panic!("効果の並びでない");
+    };
+    steps.pop();
+    unshuffled.resolve(Effect::Seq(steps));
+    let card = card_in(&unshuffled, YOU, Zone::Deck, OTHER_STAGE1);
+    unshuffled.choose(card);
+    assert_resolved(&mut unshuffled);
+    for viewer in PlayerId::ALL {
+        let view = unshuffled.state().observe(viewer);
+        assert_eq!(view.player(YOU).deck().positions().len(), 1, "{viewer:?}");
+    }
+
     // 選ばなければ、何も替わらない。
     let mut none = start();
     none.resolve(effect(CardFilter::SameName(OTHER_STAGE1)));

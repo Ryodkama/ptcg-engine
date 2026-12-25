@@ -196,7 +196,7 @@ fn a_move_in_the_opponents_turn_opens_nothing() {
     assert!(usable(&mut game).is_empty());
 }
 
-/// ワザの効果で入れ替わったときは、きぜつの処理の前に使う。
+/// ワザの効果で入れ替わったときは、きぜつの処理の前に使う。相手がすでにきぜつするダメージでも同じ。
 #[test]
 fn an_attack_that_switches_lets_the_ability_be_used() {
     let you = || Side::new().active(ATTACKER).bench(ENTERS);
@@ -213,6 +213,15 @@ fn an_attack_that_switches_lets_the_ability_be_used() {
 
     declined.done();
     assert_eq!(declined.waiting(), (OPPONENT, DecisionKind::MainAction));
+
+    let hurt = pokemon(PLAIN).counters(1);
+    let mut fatal = self::game(you(), Side::new().active(hurt).bench(PLAIN));
+    fatal.use_attack(HIT_AND_SWITCH);
+    let benched = fatal.bench(YOU, 0).card();
+    fatal.choose(benched);
+    assert_eq!(fatal.waiting(), (YOU, DecisionKind::DeclaredAbility));
+    fatal.done();
+    assert_eq!(fatal.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
 }
 
 /// ワザできぜつしたあとに出したときも、番を終える前に使える（公式 Q&A のテツノブジンexとバケッチャ
@@ -253,6 +262,21 @@ fn the_end_of_the_turn_counts_but_the_checkup_does_not() {
         };
         assert_eq!(game.waiting(), expected, "{active:?}");
     }
+}
+
+/// 自分の番が始まる前のポケモンチェックで出したポケモンの特性は、始まった番でも使えない。
+#[test]
+fn a_move_in_the_checkup_before_the_own_turn_opens_nothing() {
+    let you = Side::new().active(PLAIN);
+    let mut game = game(you, Side::new().active(FAINTS_IN_CHECKUP).bench(ENTERS));
+    game.end_turn();
+    while game.waiting().1 != DecisionKind::MainAction {
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+    }
+    assert_eq!(game.waiting().0, OPPONENT);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), ENTERS);
+    assert!(usable(&mut game).is_empty());
 }
 
 /// 番の中の行動として使う特性は、これまでどおり番に 1 回。
