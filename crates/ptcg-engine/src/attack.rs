@@ -512,10 +512,8 @@ impl AttackFrame {
                     }
                     if let Some(attack) = self.ctx.resolver.take_next_attack() {
                         self.copy(state, attack)?;
-                        continue;
-                    }
                     // 失敗しても、それまでに与えたダメージの「受けたとき」は段階 6 で照合する。
-                    if self.ctx.resolver.attack_failed() {
+                    } else if self.ctx.resolver.attack_failed() {
                         self.stage = AttackStage::AfterEffects;
                     } else {
                         self.enter_next_part(state)?;
@@ -672,7 +670,7 @@ impl AttackFrame {
         if usable {
             self.enter_next_part(state)
         } else {
-            self.stage = AttackStage::OnDamaged;
+            self.stage = AttackStage::AfterEffects;
             Ok(())
         }
     }
