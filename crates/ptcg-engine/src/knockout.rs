@@ -73,9 +73,11 @@ pub(crate) struct AttackKnockOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnockedOut {
     pokemon: PokemonId,
-    /// ワザのダメージを受けてきぜつしたときの記録。効果やダメカンできぜつしたなら `None`。
-    #[serde(alias = "attacker")]
-    attack: Option<AttackKnockOut>,
+    /// 相手がとるサイドの枚数。きぜつしたときに決まるので、きぜつしたときの効果でどうぐやエネルギーが
+    /// 動いても変わらない。
+    prizes: u8,
+    /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
+    to_hand: bool,
 }
 
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
@@ -111,6 +113,8 @@ fn begin(
     if batch.is_empty() {
         return finish(state, owed);
     }
+    // 同時のきぜつは、どれも同じ場の様子で決める。
+    let derived = Arc::clone(state.derived());
     // きぜつは同時なので、きぜつの出来事をすべて出してから、効果とトラッシュへの移動を行う。
     let mut knocked_out = Vec::with_capacity(batch.len());
     for (owner, card) in batch {
@@ -124,7 +128,7 @@ fn begin(
             .find_map(|&(damaged, attack)| (damaged == pokemon).then_some(attack));
         // ポケモンチェックはどちらの番にも含まないので、「前の番にきぜつしていた」に数えない（#142）。
         if turn.phase() == Phase::Turn {
-            let types = state.derived().pokemon(card).map(|p| p.types().to_vec());
+            let types = derived.pokemon(card).map(|p| p.types().to_vec());
             let history = state.history_mut();
             history.record_knock_out(Some(turn), owner);
             history.record_knocked_out_pokemon(KnockOutRecord {
@@ -140,7 +144,25 @@ fn begin(
             owner,
             attack,
         });
-        knocked_out.push(KnockedOut { pokemon, attack });
+        let id = state
+            .card(card)
+            .map(CardInstance::id)
+            .ok_or(ZoneError::UnknownCard(card))?;
+        let printed = state
+            .catalog()
+            .pokemon(id)
+            .ok_or(InternalError::NoPokemonStats(id))?
+            .prizes
+            .0;
+        let values = derived.pokemon(card);
+        let prizes = values.map_or(printed, |p| p.prizes_taken(printed, attack, owner));
+        let once = values.map(|p| p.prizes_taken_once(attack, owner));
+        let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
+        knocked_out.push(KnockedOut {
+            pokemon,
+            prizes,
+            to_hand: values.is_some_and(|p| p.knocked_out_to_hand(attack, owner)),
+        });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
         knocked_out,
@@ -232,36 +254,25 @@ pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> 
 
 /// 3. きぜつしたポケモンを同時にトラッシュし、相手がとるサイドの枚数を `owed` に足す。
 ///
-/// とられる枚数と置き換える効果は、トラッシュする直前の派生値で決める。2. の効果で場を離れた
-/// ポケモンは、トラッシュせず、サイドもとられない（ガイドに記述なし）。
+/// とられる枚数と置き換える効果は、きぜつしたときに決めてある。2. の効果で場を離れたポケモンは、
+/// トラッシュせず、サイドもとられない（ガイドに記述なし）。
 fn trash(
     state: &mut GameState,
     knocked_out: &[KnockedOut],
     owed: &mut Owed,
 ) -> Result<(), InternalError> {
-    let derived = Arc::clone(state.derived());
     let mut moves = Vec::with_capacity(knocked_out.len());
     for ko in knocked_out {
         let Some(card) = field_card(state, ko.pokemon) else {
             continue;
         };
         // 持ち主は保存した値ではなくカードから引く。
-        let instance = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
-        let (id, owner) = (instance.id(), instance.owner());
-        let printed = state
-            .catalog()
-            .pokemon(id)
-            .ok_or(InternalError::NoPokemonStats(id))?
-            .prizes
-            .0;
-        let pokemon = derived.pokemon(card);
-        // 4. とられる枚数を変える効果は、ここで決めた枚数をとるときに使う（上級ガイド p.12）。
-        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attack, owner));
-        let once = pokemon.map(|p| p.prizes_taken_once(ko.attack, owner));
-        let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
-        owed.add(owner.opponent(), prizes);
-        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attack, owner));
-        moves.push((owner, card, to_hand));
+        let owner = state
+            .card(card)
+            .ok_or(ZoneError::UnknownCard(card))?
+            .owner();
+        owed.add(owner.opponent(), ko.prizes);
+        moves.push((owner, card, ko.to_hand));
     }
     for (owner, card, to_hand) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
