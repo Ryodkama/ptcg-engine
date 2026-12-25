@@ -160,6 +160,8 @@ pub enum EnergyFilter {
     Attached,
     /// エネルギーがついていない。
     NotAttached,
+    /// 特殊エネルギーがついている。
+    Special,
     /// このタイプとして働くエネルギーが、`count` 個以上ついている。すべてのタイプとして働くものも
     /// 数える（上級ガイド p.43）。
     AtLeast {
@@ -274,6 +276,9 @@ pub enum ContinuousEffect {
     NegateSelfKnockOutAbilities,
     /// 層 1：付いているどうぐの効果がなくなる。
     NegateTools,
+    /// 層 1：ついている特殊エネルギーの効果がなくなり、無色エネルギーこの個数ぶんとして働く。スタジアムだけが
+    /// 持つ。つけられるポケモンの制限は残る（公式の資料に記述なし）。
+    NegateSpecialEnergy(u8),
     /// 層 2：タイプに `EnergyType` を足す。
     AddType(EnergyType),
     /// 層 2：最大 HP を増減する。
@@ -322,6 +327,9 @@ pub enum ContinuousEffect {
     NoTrainerEffects(TrainerKind),
     /// 層 4：特殊状態にならない。すでになっている特殊状態は回復しない。
     NoCondition(ConditionImmunity),
+    /// 層 4：受けている特殊状態は、すべて回復する。[`ContinuousEffect::NoCondition`] と組み合わせる。
+    /// きぜつを確かめるのと同じ時点で回復する。
+    RecoversFrom(ConditionImmunity),
     /// 層 5：与えるワザのダメージを増減する（ダメージ計算の手順 2）。
     DamageDealt {
         /// 増減する量。
@@ -354,8 +362,13 @@ pub enum ContinuousEffect {
     /// [`Recipients::Players`] と組み合わせる。
     CannotPlay(TrainerKind),
     /// 層 4：プレイヤーが、手札からこのタグのカードを出して使えない（「「ACE SPEC」のカードを出して
-    /// 使えない」）。トレーナーズと、番の中でつけるエネルギーに働く。[`Recipients::Players`] と組み合わせる。
+    /// 使えない」）。トレーナーズと、手札からつけるエネルギーに働く。効果でつけるときも同じ（公式 Q&A の
+    /// ポリゴンZ「クレイジーコード」とレガシーエネルギー）。[`Recipients::Players`] と組み合わせる。
     CannotPlayWithTag(CardTag),
+    /// 層 4：プレイヤーが、手札から特殊エネルギーを出してつけられない。効果で手札からつけることもできない
+    /// （公式 Q&A のルリリ「ぴょんぴょんチャージ」とメガアブソルZex「ブラッディフィアー」は、山札からなら
+    /// つけられるとする）。[`Recipients::Players`] と組み合わせる。
+    CannotAttachSpecialEnergy,
     /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
     ConditionCounters {
         /// 数を変える特殊状態。
@@ -376,6 +389,15 @@ pub enum ContinuousEffect {
     KnockedOutToHand(KnockOutCondition),
     /// とられるサイドの枚数を増減する（きぜつの処理の手順 4）。
     PrizesTaken {
+        /// 増減する枚数。
+        amount: i8,
+        /// 働く条件。
+        when: KnockOutCondition,
+    },
+    /// [`ContinuousEffect::PrizesTaken`] と同じだが、対戦中、受けるポケモンの持ち主につき 1 回だけ働く
+    /// （「対戦中、自分の「レガシーエネルギー」のこの効果は、1回しかはたらかない」）。特殊エネルギーだけが
+    /// 持ち、名前が同じカードは合わせて 1 回と数える。
+    PrizesTakenOncePerGame {
         /// 増減する枚数。
         amount: i8,
         /// 働く条件。

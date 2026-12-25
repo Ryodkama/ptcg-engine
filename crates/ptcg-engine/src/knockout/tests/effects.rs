@@ -517,7 +517,8 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         .unwrap();
     let ko = KnockedOut {
         pokemon,
-        attack: None,
+        prizes: 1,
+        to_hand: false,
     };
     let frame = |knocked_out: Vec<KnockedOut>| KnockOutFrame::Trash {
         knocked_out,
@@ -540,7 +541,7 @@ fn a_knock_out_before_the_damage_is_not_by_attack_damage() {
     assert!(game.ids(OPPONENT, Zone::Hand).is_empty());
 }
 
-/// どうぐの「とられるサイドは 1 枚少なくなる」も、トラッシュの直前に読んで使う。
+/// どうぐの「とられるサイドは 1 枚少なくなる」も使う。
 #[test]
 fn a_tool_changes_the_prizes_taken() {
     let mut game = game(

@@ -10,14 +10,17 @@ use ptcg_cards::parts::{
     TrainerText, activated_when, declared, normalize, passives, stadium_use, triggered,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, Passive,
-    PassiveCondition, PlayerSpec, Recipients, Selection, Target, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    Ability, AbilityLimit, AttachedTo, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
+    DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, Passive,
+    PassiveCondition, PlayerSpec, Recipients, Selection, SpecialEnergyDef, Target, TrainerKind,
+    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use crate::assemble::{State, Words, find, rule, unsupported, use_of};
 use crate::matcher::{Matched, Matcher};
+use crate::phrase::energy::{
+    ENERGIES, ENERGY_PASSIVES, ENERGY_PHRASES, EnergyParts, EnergyPhrase, typed_pokemon,
+};
 use crate::phrase::passive::{
     KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, WHILES, While,
 };
@@ -51,6 +54,9 @@ pub(crate) struct UsageTables {
     stadium_costs: Matcher<Frame>,
     passives: Matcher<PassivePhrase>,
     tool_passives: Matcher<PassivePhrase>,
+    energies: Matcher<EnergyPhrase>,
+    energy_passives: Matcher<PassivePhrase>,
+    energy_phrases: Matcher<Phrase>,
     whiles: Matcher<While>,
 }
 
@@ -68,6 +74,9 @@ impl UsageTables {
             stadium_costs: Matcher::new(STADIUM_COSTS)?,
             passives: Matcher::new(PASSIVES)?,
             tool_passives: Matcher::new(TOOL_PASSIVES)?,
+            energies: Matcher::new(ENERGIES)?,
+            energy_passives: Matcher::of_tables(&[TOOL_PASSIVES, ENERGY_PASSIVES])?,
+            energy_phrases: Matcher::new(ENERGY_PHRASES)?,
             whiles: Matcher::new(WHILES)?,
         })
     }
@@ -429,6 +438,35 @@ const TOOL_OCCASIONS: [Occasion; 3] = [
     },
 ];
 
+/// 前の句の効果が、対戦中に 1 回だけ働くとする文。間はこのカードの名前。
+const ONCE_PER_GAME: (&str, &str) = ("対戦中、自分の「", "」のこの効果は、1回しかはたらかない。");
+
+/// 読んでいる途中の特殊エネルギー。
+#[derive(Default)]
+struct EnergyReading {
+    steps: Vec<Step>,
+    def: SpecialEnergyDef,
+}
+
+impl EnergyReading {
+    fn add(&mut self, sentence: &str, parts: EnergyParts) -> Result<(), Rejection> {
+        let EnergyParts {
+            provision,
+            attach_to,
+            discarded_at_end_of_turn,
+        } = parts;
+        self.def.provisions.extend(provision);
+        self.def.discarded_at_end_of_turn |= discarded_at_end_of_turn;
+        if attach_to.is_some() {
+            if self.def.attach_to.is_some() && self.def.attach_to != attach_to {
+                return Err(rule(sentence, "つけられるポケモンが 2 つある"));
+            }
+            self.def.attach_to = attach_to;
+        }
+        Ok(())
+    }
+}
+
 /// 使う条件などを集めたもの。
 #[derive(Default, Clone)]
 struct Usage {
@@ -711,6 +749,179 @@ impl Assembler {
         only_reading(text, readings)
     }
 
+    /// 特殊エネルギーの効果文を組み立てる。`name` はそのカードの名前。
+    ///
+    /// # Errors
+    ///
+    /// [`Assembler::attack`] と同じとき。
+    pub fn special_energy(
+        &self,
+        text: &str,
+        name: &str,
+        card: CardContext<'_>,
+    ) -> Result<UsageAssembly<SpecialEnergyDef>, Rejection> {
+        let text = normalize(text);
+        let units = split(&text).ok_or(Rejection::Malformed)?;
+        let mut made = EnergyReading::default();
+        let mut rest = units.as_slice();
+        while let Some((unit, tail)) = rest.split_first() {
+            let Unit::Sentence(sentence) = unit else {
+                return Err(rule(&text, "特殊エネルギーに注記がある"));
+            };
+            if self.energy_sentence(&mut made, sentence, name, card)? {
+                rest = tail;
+                continue;
+            }
+            // 出来事の文は、残りの文まで含めて 1 つの効果にする
+            let (steps, trigger) = self.energy_trigger(sentence, tail, card)?;
+            made.steps.extend(steps);
+            made.def.triggers.push(trigger);
+            rest = &[];
+        }
+        let always = made.def.provisions.first();
+        if !always.is_some_and(|provision| provision.when.is_empty()) {
+            return Err(rule(&text, "いつも働くタイプと個数の文が最初に無い"));
+        }
+        Ok(UsageAssembly {
+            steps: made.steps,
+            definition: made.def,
+        })
+    }
+
+    /// `sentence` が、働くタイプと個数などの文か、ついているあいだの効果の文なら、`made` に足して `true`。
+    fn energy_sentence(
+        &self,
+        made: &mut EnergyReading,
+        sentence: &str,
+        name: &str,
+        card: CardContext<'_>,
+    ) -> Result<bool, Rejection> {
+        let last = made.def.passives.last_mut();
+        if sentence == KEPT_NOTE {
+            if !last.is_some_and(|p| matches!(p.effect, ContinuousEffect::NoAttackEffects(_))) {
+                return Err(rule(sentence, "前の句に付けられない注記"));
+            }
+            let note = vec![Rule::Note(sentence.to_owned())];
+            made.steps.push(framed(sentence, note));
+            return Ok(true);
+        }
+        let (before, after) = ONCE_PER_GAME;
+        if let Some(named) = sentence
+            .strip_prefix(before)
+            .and_then(|tail| tail.strip_suffix(after))
+        {
+            if named != normalize(name) {
+                return Err(rule(sentence, "「」がこのカードの名前ではない"));
+            }
+            let Some(Passive {
+                effect: effect @ ContinuousEffect::PrizesTaken { .. },
+                ..
+            }) = last
+            else {
+                return Err(rule(sentence, "前の句に付けられない回数"));
+            };
+            if let ContinuousEffect::PrizesTaken { amount, when } = *effect {
+                *effect = ContinuousEffect::PrizesTakenOncePerGame { amount, when };
+            }
+            let note = vec![Rule::Note(sentence.to_owned())];
+            made.steps.push(framed(sentence, note));
+            return Ok(true);
+        }
+        let parts = find(&self.usage.energies, sentence, sentence, card)?;
+        let passives = find(&self.usage.energy_passives, sentence, sentence, card)?;
+        let used = match (parts, passives) {
+            (Some(_), Some(_)) => {
+                return Err(Rejection::ReadTwice {
+                    text: sentence.to_owned(),
+                    readings: vec!["働くタイプと個数".to_owned(), "継続効果".to_owned()],
+                });
+            }
+            (Some(matched), None) => {
+                let parts = (matched.phrase.build)(&matched.bound)
+                    .map_err(|error| unsupported(sentence, &error))?;
+                made.add(sentence, parts)?;
+                use_of(matched.phrase.key, &matched)
+            }
+            (None, Some(matched)) => {
+                let passives = (matched.phrase.build)(&matched.bound)
+                    .map_err(|error| unsupported(sentence, &error))?;
+                made.def.passives.extend(passives);
+                use_of(matched.phrase.key, &matched)
+            }
+            (None, None) => return Ok(false),
+        };
+        made.steps.push(Step {
+            text: sentence.to_owned(),
+            rules: Vec::new(),
+            phrase: Some(used),
+        });
+        Ok(true)
+    }
+
+    /// 出来事に合わせて働く特殊エネルギーの効果。
+    fn energy_trigger(
+        &self,
+        sentence: &str,
+        rest: &[Unit<'_>],
+        card: CardContext<'_>,
+    ) -> Result<(Vec<Step>, Trigger), Rejection> {
+        let mut occasions: Vec<(String, TriggerWhen)> = TOOL_OCCASIONS
+            .iter()
+            .filter(|occasion| !occasion.in_active)
+            .map(|occasion| (occasion.text.to_owned(), occasion.when))
+            .collect();
+        occasions.push((
+            "このカードを手札からベンチポケモンにつけたとき、".to_owned(),
+            TriggerWhen::AttachedFromHand(AttachedTo::Bench),
+        ));
+        for (pokemon, of_type) in typed_pokemon() {
+            let to = of_type.map_or(AttachedTo::Any, AttachedTo::OfType);
+            occasions.push((
+                format!("このカードを手札から{pokemon}につけたとき、"),
+                TriggerWhen::AttachedFromHand(to),
+            ));
+            occasions.push((
+                format!(
+                    "このカードをつけている{pokemon}が使うワザの効果で、このカードがトラッシュされたなら、\
+                     ワザのダメージや効果のあとに、"
+                ),
+                TriggerWhen::DiscardedByHoldersAttack(of_type),
+            ));
+        }
+        let mut readings = Vec::new();
+        for (text, when) in occasions {
+            let Some(tail) = sentence.strip_prefix(text.as_str()) else {
+                continue;
+            };
+            let occasion = Occasion {
+                text: "",
+                when,
+                in_active: false,
+            };
+            let more = [&self.usage.on_holder, &self.usage.energy_phrases];
+            let read = self.trigger_on(&occasion, tail, rest, &more, card);
+            readings.push(read.and_then(|(mut steps, trigger)| {
+                // 1 枚以上を選ばせるかをエンジンが決めないので、どうぐと同じく扱わない（#164）
+                if !visible_choices(std::slice::from_ref(&trigger.effect)).is_empty() {
+                    return Err(rule(
+                        sentence,
+                        "「●●まで」で 1 つ以上を選ばせられない（#164）",
+                    ));
+                }
+                let note = vec![Rule::Note(text.clone())];
+                steps.insert(0, framed(&text, note));
+                Ok(UsageAssembly {
+                    steps,
+                    definition: trigger,
+                })
+            }));
+        }
+        if readings.is_empty() {
+            return Err(Rejection::NoPhrase(sentence.to_owned()));
+        }
+        only_reading(sentence, readings).map(|read| (read.steps, read.definition))
+    }
+
     /// 特性の始めの文が使える回数などを決めるなら、それと読み方。
     fn ability_frame(
         &self,
@@ -979,6 +1190,20 @@ impl Assembler {
         more: &[&Matcher<Phrase>],
         card: CardContext<'_>,
     ) -> Result<(Vec<Step>, Trigger), Rejection> {
+        let (mut steps, trigger) = self.trigger_on(occasion, tail, rest, more, card)?;
+        steps.insert(0, framed(occasion.text, vec![fixed(occasion.text)]));
+        Ok((steps, trigger))
+    }
+
+    /// [`Assembler::trigger`] と同じだが、出来事の読み方は返さない。
+    fn trigger_on(
+        &self,
+        occasion: &Occasion,
+        tail: &str,
+        rest: &[Unit<'_>],
+        more: &[&Matcher<Phrase>],
+        card: CardContext<'_>,
+    ) -> Result<(Vec<Step>, Trigger), Rejection> {
         let mut body = vec![Unit::Sentence(tail)];
         body.extend(rest);
         let mut tables = more.to_vec();
@@ -988,11 +1213,12 @@ impl Assembler {
             }
             TriggerWhen::Damaged
             | TriggerWhen::EnergyAttached(_)
+            | TriggerWhen::AttachedFromHand(_)
+            | TriggerWhen::DiscardedByHoldersAttack(_)
             | TriggerWhen::EndOfTurn(_)
             | TriggerWhen::Checkup => {}
         }
-        let (mut steps, effect) = self.effect(&body, &tables, card)?;
-        steps.insert(0, framed(occasion.text, vec![fixed(occasion.text)]));
+        let (steps, effect) = self.effect(&body, &tables, card)?;
         let effect = if occasion.in_active {
             Effect::when(Cond::IsActive(Target::This), effect)
         } else {
@@ -1191,7 +1417,7 @@ impl Choices {
             Effect::ChooseCards {
                 chooser: PlayerSpec::You,
                 from,
-                selection: Selection::UpTo(_) | Selection::AnyNumber,
+                selection: Selection::UpTo(_) | Selection::UpToUnits(_) | Selection::AnyNumber,
                 ..
             } if is_visible(*from) => self.found_one(),
             Effect::ChoosePokemon {
@@ -1252,7 +1478,10 @@ fn is_visible(from: CardSource) -> bool {
     match from {
         CardSource::Zone { zone, .. } => zone == CardZone::Discard,
         CardSource::Looked(_) | CardSource::Chosen(_) => false,
-        CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => true,
+        CardSource::Attached(_)
+        | CardSource::Tools(_)
+        | CardSource::ThisEnergy
+        | CardSource::Stadium => true,
     }
 }
 

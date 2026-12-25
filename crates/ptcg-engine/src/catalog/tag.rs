@@ -208,6 +208,20 @@ impl CardTag {
         !matches!(self, Self::FlareGear | Self::AceSpec)
     }
 
+    /// 特殊エネルギーに付く区分か。
+    #[must_use]
+    pub fn fits_energies(self) -> bool {
+        matches!(
+            self,
+            Self::SingleStrike
+                | Self::RapidStrike
+                | Self::FusionStrike
+                | Self::PrismStar
+                | Self::TeamPlasma
+                | Self::AceSpec
+        )
+    }
+
     /// トレーナーズに付く区分か。
     #[must_use]
     pub fn fits_trainers(self) -> bool {

@@ -67,14 +67,16 @@ fn describe(
         Some(CardData::Pokemon(_)) => 1,
         Some(CardData::BasicEnergy(_)) => 2,
         Some(CardData::Trainer(_)) => 3,
+        Some(CardData::SpecialEnergy(_)) => 4,
     };
     let energy_type = match data {
         Some(CardData::Pokemon(p)) => v::energy_type_code(p.pokemon_type),
         Some(CardData::BasicEnergy(e)) => v::energy_type_code(e.energy_type),
-        Some(CardData::Trainer(_)) | None => 0,
+        Some(CardData::Trainer(_) | CardData::SpecialEnergy(_)) | None => 0,
     };
     let tags = card.map_or_else(CardTags::default, |(db, data)| db.tags(data.id()));
     let has_text = trainer.is_some_and(|t| !t.text.is_empty())
+        || matches!(data, Some(CardData::SpecialEnergy(e)) if !e.text.is_empty())
         || pokemon.is_some_and(|p| {
             !p.abilities.is_empty() || p.attacks.iter().any(|attack| !attack.text.is_empty())
         });
@@ -188,13 +190,13 @@ fn describe_attack(
 fn as_pokemon(card: &CardData) -> Option<&Pokemon> {
     match card {
         CardData::Pokemon(pokemon) => Some(pokemon),
-        CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+        CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_) => None,
     }
 }
 
 fn as_trainer(card: &CardData) -> Option<&Trainer> {
     match card {
         CardData::Trainer(trainer) => Some(trainer),
-        CardData::Pokemon(_) | CardData::BasicEnergy(_) => None,
+        CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
     }
 }

@@ -7,8 +7,8 @@ use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
     DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, Passive, PokemonStats,
-    PrizeCount, Provides, Resistance, RetreatCost, Stage, TrainerKind, Trigger, TriggerWhen,
-    UseEffect, Weakness, WeaknessModifier,
+    PrizeCount, Provides, Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger,
+    TriggerWhen, UseEffect, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
@@ -33,10 +33,7 @@ pub struct TestCatalog {
 enum TestCard {
     Pokemon(TestPokemon),
     Energy(EnergyType),
-    SpecialEnergy {
-        provides: Provides,
-        units: u8,
-    },
+    SpecialEnergy(SpecialEnergyDef),
     Trainer {
         kind: TrainerKind,
         /// どうぐとスタジアムが、場にあるかぎり働く効果。
@@ -96,7 +93,17 @@ impl TestCatalog {
     /// `id` をもう登録しているとき。
     #[must_use]
     pub fn add_special_energy(self, id: CardId, provides: Provides, units: u8) -> Self {
-        self.register(id, TestCard::SpecialEnergy { provides, units })
+        self.add_special_energy_def(id, SpecialEnergyDef::new(provides, units))
+    }
+
+    /// `id` に、定義が `def` の特殊エネルギーを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_special_energy_def(self, id: CardId, def: SpecialEnergyDef) -> Self {
+        self.register(id, TestCard::SpecialEnergy(def))
     }
 
     /// `id` に、使うと `usage` を行うグッズを登録する。
@@ -237,7 +244,7 @@ impl TestCatalog {
     fn pokemon_def(&self, id: CardId) -> Option<&TestPokemon> {
         match self.cards.get(&id)? {
             TestCard::Pokemon(pokemon) => Some(pokemon),
-            TestCard::Energy(_) | TestCard::SpecialEnergy { .. } | TestCard::Trainer { .. } => None,
+            TestCard::Energy(_) | TestCard::SpecialEnergy(_) | TestCard::Trainer { .. } => None,
         }
     }
 }
@@ -250,9 +257,7 @@ impl CardCatalog for TestCatalog {
                 retreat: pokemon.retreat,
             },
             &TestCard::Energy(energy_type) => CardKind::BasicEnergy { energy_type },
-            &TestCard::SpecialEnergy { provides, units } => {
-                CardKind::SpecialEnergy { provides, units }
-            }
+            TestCard::SpecialEnergy(_) => CardKind::SpecialEnergy,
             &TestCard::Trainer { kind, .. } => CardKind::Trainer(kind),
         })
     }
@@ -300,7 +305,7 @@ impl CardCatalog for TestCatalog {
     fn trainer_passives(&self, id: CardId) -> &[Passive] {
         match self.cards.get(&id) {
             Some(TestCard::Trainer { passives, .. }) => passives,
-            Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. })
+            Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_))
             | None => &[],
         }
     }
@@ -308,7 +313,7 @@ impl CardCatalog for TestCatalog {
     fn tool_triggers(&self, id: CardId) -> &[Trigger] {
         match self.cards.get(&id) {
             Some(TestCard::Trainer { triggers, .. }) => triggers,
-            Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. })
+            Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_))
             | None => &[],
         }
     }
@@ -316,7 +321,14 @@ impl CardCatalog for TestCatalog {
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         match self.cards.get(&id)? {
             TestCard::Trainer { usage, .. } => usage.as_ref(),
-            TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy { .. } => None,
+            TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_) => None,
+        }
+    }
+
+    fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
+        match self.cards.get(&id)? {
+            TestCard::SpecialEnergy(def) => Some(def),
+            TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::Trainer { .. } => None,
         }
     }
 
@@ -352,9 +364,7 @@ impl CardCatalog for TestCatalog {
                     && self.name_id(id) == Some(stage1_name)
                     && p.evolves_from.and_then(|from| self.name_id(from)) == self.name_id(base)
             }
-            TestCard::Energy(_) | TestCard::SpecialEnergy { .. } | TestCard::Trainer { .. } => {
-                false
-            }
+            TestCard::Energy(_) | TestCard::SpecialEnergy(_) | TestCard::Trainer { .. } => false,
         })
     }
 

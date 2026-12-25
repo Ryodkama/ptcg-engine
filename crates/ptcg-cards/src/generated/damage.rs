@@ -332,7 +332,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -354,7 +354,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -376,7 +376,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -398,7 +398,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -420,7 +420,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -442,7 +442,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -477,7 +477,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(3)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(3)), Var(0)),
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -823,7 +823,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Fire),
-                        selection: Selection::Exactly(n(2)),
+                        selection: Selection::Units(n(2)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -1042,7 +1042,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                        selection: Selection::Exactly(n(2)),
+                        selection: Selection::Units(n(2)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -3131,7 +3131,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
             .and(effects(Effect::discard_energy(
                 Target::This,
-                Selection::Exactly(n(1)),
+                Selection::Units(n(1)),
                 Var(0),
             ))))
         },

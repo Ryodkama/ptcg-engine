@@ -1134,6 +1134,43 @@ mod energy_units {
         assert!(!energy.pays(&Cost::printed(&[FIRE, FIRE])));
     }
 
+    /// 個数の多いカードから数える。つけた順にはよらない。
+    #[test]
+    fn fewest_cards_takes_the_largest_first() {
+        let colorless = of_type(COLORLESS);
+        let energy = units(&[(colorless, 1), (colorless, 1), (colorless, 3)]);
+        for (need, cards) in [(0, 0), (1, 1), (3, 1), (4, 2), (5, 3), (9, 3)] {
+            assert_eq!(energy.fewest_cards(need), cards, "{need}");
+        }
+    }
+
+    /// 「超悪の2つのタイプのエネルギー2個ぶん」は、1 個ごとに超か悪のどちらかとして使う。
+    #[test]
+    fn two_types_energy_pays_one_type_per_unit() {
+        const PSYCHIC: EnergyType = EnergyType::Psychic;
+        const DARK: EnergyType = EnergyType::Darkness;
+        let both = Provides::TwoTypes(PSYCHIC, DARK);
+        let energy = units(&[(both, 2)]);
+        assert_eq!((energy.count_of(PSYCHIC), energy.count_of(DARK)), (2, 2));
+        assert_eq!((energy.count_of(FIRE), energy.total()), (0, 2));
+        for cost in [[PSYCHIC, DARK], [PSYCHIC, PSYCHIC], [DARK, COLORLESS]] {
+            assert!(energy.pays(&Cost::printed(&cost)), "{cost:?}");
+        }
+        assert!(!energy.pays(&Cost::printed(&[PSYCHIC, FIRE])));
+        assert!(!energy.pays(&Cost::printed(&[PSYCHIC, DARK, DARK])));
+        // 1 個を、超と悪の両方には使えない。すべてのタイプとして働くものも同じ。
+        for provides in [both, ALL] {
+            let one = units(&[(provides, 1), (of_type(FIRE), 1)]);
+            assert!(!one.pays(&Cost::printed(&[PSYCHIC, DARK])), "{provides:?}");
+            assert!(one.pays(&Cost::printed(&[PSYCHIC, FIRE])), "{provides:?}");
+        }
+        // 基本超エネルギーを超に使えば、残りの 2 個で悪を満たせる。
+        let more = units(&[(both, 2), (of_type(PSYCHIC), 1)]);
+        assert!(more.pays(&Cost::printed(&[DARK, DARK, PSYCHIC])));
+        assert!(!more.pays(&Cost::printed(&[DARK, DARK, DARK])));
+        assert!(!more.pays(&Cost::printed(&[DARK, DARK, COLORLESS, COLORLESS])));
+    }
+
     #[test]
     fn one_unit_may_be_paid_with_a_two_unit_card() {
         // 上級ガイド p.24、30：1 個をトラッシュするとき、2 個ぶんのカード 1 枚を選んでもよい。

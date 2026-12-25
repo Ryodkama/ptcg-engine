@@ -1,7 +1,7 @@
 //! 効果文を鍵にした効果の登録（docs/design-cards.md 4〜5 章）。
 //!
 //! 効果はカードごとではなく効果文ごとに 1 回だけ定義し、同じ文を持つカードに当てる。
-//! ワザ、特性、トレーナーズで鍵の空間を分ける。
+//! ワザ、特性、トレーナーズ、特殊エネルギーで鍵の空間を分ける。
 //!
 //! 登録は、`tools/assemble` が書き出したもの（[`crate::generated`]）だけで、1 つの効果文の定義は
 //! 1 か所にしか無い。どのカードにどの登録を当てるかと、その検証は [`crate::CardDb`] の読み込みが行う。
@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityLimit, Activated, Declared, Effect, Passive, Trigger, UseEffect,
+    Ability, AbilityLimit, Activated, Declared, Effect, Passive, SpecialEnergyDef, Trigger,
+    UseEffect,
 };
 
 use crate::generated::GeneratedEntries;
@@ -34,6 +35,8 @@ pub enum TextKind {
     Ability,
     /// トレーナーズ
     Trainer,
+    /// 特殊エネルギー
+    SpecialEnergy,
 }
 
 impl fmt::Display for TextKind {
@@ -42,6 +45,7 @@ impl fmt::Display for TextKind {
             TextKind::Attack => "ワザ",
             TextKind::Ability => "特性",
             TextKind::Trainer => "トレーナーズ",
+            TextKind::SpecialEnergy => "特殊エネルギー",
         })
     }
 }
@@ -154,6 +158,7 @@ pub(crate) struct Registrations {
     pub(crate) attacks: GeneratedEntries<AttackText>,
     pub(crate) abilities: GeneratedEntries<Ability>,
     pub(crate) trainers: GeneratedEntries<TrainerText>,
+    pub(crate) energies: GeneratedEntries<SpecialEnergyDef>,
 }
 
 /// 効果文を引ける形にした登録。
@@ -162,6 +167,7 @@ pub(crate) struct Registry {
     pub(crate) attacks: Space<AttackText>,
     pub(crate) abilities: Space<Ability>,
     pub(crate) trainers: Space<TrainerText>,
+    pub(crate) energies: Space<SpecialEnergyDef>,
 }
 
 impl Registry {
@@ -176,6 +182,7 @@ impl Registry {
             attacks: GeneratedEntries::NONE,
             abilities: GeneratedEntries::NONE,
             trainers: GeneratedEntries::NONE,
+            energies: GeneratedEntries::NONE,
         })
     }
 
@@ -185,6 +192,7 @@ impl Registry {
             attacks: Space::new(TextKind::Attack, &r.attacks)?,
             abilities: Space::new(TextKind::Ability, &r.abilities)?,
             trainers: Space::new(TextKind::Trainer, &r.trainers)?,
+            energies: Space::new(TextKind::SpecialEnergy, &r.energies)?,
         })
     }
 
@@ -206,6 +214,10 @@ impl Registry {
             (
                 TextKind::Trainer,
                 self.trainers.resolve(text)?.map(|(e, _)| e.key),
+            ),
+            (
+                TextKind::SpecialEnergy,
+                self.energies.resolve(text)?.map(|(e, _)| e.key),
             ),
         ];
         Ok(found
