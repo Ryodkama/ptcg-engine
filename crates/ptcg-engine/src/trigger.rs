@@ -286,6 +286,7 @@ struct Listener<'a> {
 /// 並びは順番を選ぶ判断の選択肢の並びにだけ使う。
 fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     let phase = state.phase();
+    let special_energy = state.derived().special_energy_in_play();
     let mut listeners = Vec::new();
     for player in [turn.player(), turn.player().opponent()] {
         for pokemon in state.zones(player).field() {
@@ -331,7 +332,12 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     trigger,
                 }));
             }
-            for &energy in pokemon.energies() {
+            let energies = if special_energy {
+                pokemon.energies()
+            } else {
+                &[]
+            };
+            for &energy in energies {
                 let def =
                     (state.card(energy)).and_then(|card| state.catalog().special_energy(card.id()));
                 let Some(def) = def.filter(|def| !def.triggers.is_empty()) else {

@@ -458,11 +458,18 @@ pub(crate) struct Derived {
     cannot_play_tags: [BTreeSet<CardTag>; 2],
     /// プレイヤー 0 と 1 が、手札から特殊エネルギーをつけられないか。
     no_special_energy: [bool; 2],
+    /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
+    special_energy_in_play: bool,
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
     mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Derived {
+    /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。
+    pub(crate) fn special_energy_in_play(&self) -> bool {
+        self.special_energy_in_play
+    }
+
     /// `player` が、手札から `kind` のトレーナーズを出して使えるか（上級ガイド p.37）。
     pub(crate) fn may_play(&self, player: PlayerId, kind: TrainerKind) -> bool {
         let cannot = match player {
@@ -516,8 +523,14 @@ fn find<T>(list: &[(CardIdx, T)], card: CardIdx) -> Option<&T> {
 /// 今の盤面の派生値。`phase` は、受けている効果のうち働くものを決める。
 pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
     let mut field = field_pokemon(state);
-    let mut entries = entries(state, phase, &field);
-    negate_special_energy(state, &mut field, &mut entries);
+    let (mut entries, special_energy_in_play) = entries(state, phase, &field);
+    // なくす効果はスタジアムだけが持つ。
+    if PlayerId::ALL
+        .iter()
+        .any(|&player| state.zones(player).stadium().is_some())
+    {
+        negate_special_energy(state, &mut field, &mut entries);
+    }
     let mut negation = Negation::resolve(state, &field, &entries);
     let types = layer_two_types(state, &field, &entries, &negation);
     // `field` と同じ並び。
@@ -589,6 +602,7 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
         cannot_play,
         cannot_play_tags,
         no_special_energy,
+        special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
 }
@@ -751,8 +765,10 @@ struct Entry {
     condition: PassiveCondition,
 }
 
-fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry> {
+/// 働くかもしれない継続効果と、定義のある特殊エネルギーが付いているか。
+fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
     let catalog = state.catalog();
+    let mut special_energy_in_play = false;
     let mut entries = Vec::new();
     // `index` は、カードの何番目の特性か。どうぐとスタジアムは 0。
     let mut push_passives = |source, owner, anchor, id, index, passives: &[Passive]| {
@@ -806,6 +822,7 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
             let Some(def) = catalog.special_energy(id) else {
                 continue;
             };
+            special_energy_in_play = true;
             let source = Source::Energy {
                 pokemon: pokemon.card,
                 card: energy,
@@ -860,7 +877,7 @@ fn entries(state: &GameState, phase: Phase, field: &[OnField<'_>]) -> Vec<Entry>
             });
         }
     }
-    entries
+    (entries, special_energy_in_play)
 }
 
 /// `entry` の働く条件を、今の盤面で満たすか。`ability_active` と `types` は [`recipients`] と同じ。
