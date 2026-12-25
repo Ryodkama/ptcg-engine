@@ -98,6 +98,11 @@ impl EnergyUnits {
         if paid >= count {
             return Vec::new();
         }
+        // どれも 1 個ぶんなら、どの選び方でも余らない。特殊エネルギーが無ければ、いつもこうなる。
+        let all_single = self.0.iter().all(|unit| unit.count == 1);
+        if all_single && smallest.is_none_or(|smallest| smallest == 1) {
+            return self.0.iter().map(|unit| unit.card).collect();
+        }
         let need = count - paid;
         let units: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
         let usable: Vec<bool> = (0..units.len())
@@ -148,11 +153,16 @@ impl EnergyUnits {
     /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、【無】は残りの
     /// どのエネルギーでも満たす。複数のタイプとして働くエネルギーは、1 個ごとに 1 つの指定だけを満たす。
     pub(crate) fn pays(&self, cost: &Cost) -> bool {
+        // 個数が足りないことが多いので、先に見る。
+        let typed = u32::try_from(cost.typed.len()).unwrap_or(u32::MAX);
+        if self.total() < typed.saturating_add(u32::from(cost.colorless)) {
+            return false;
+        }
         let types: SmallVec<[(EnergyType, u32); 4]> = distinct(&cost.typed)
             .map(|energy_type| (energy_type, count(&cost.typed, energy_type)))
             .collect();
         // 指定のどの組み合わせにも、そのどれかを満たす個数が足りれば、すべての指定に当てられる（ホールの定理）。
-        let enough = (1_u32..1 << types.len()).all(|set| {
+        (1_u32..1 << types.len()).all(|set| {
             let chosen = || (0..).zip(&types).filter(move |(i, _)| set & (1 << i) != 0);
             let need: u32 = chosen().map(|(_, (_, count))| count).sum();
             let fits = |unit: &&EnergyUnit| chosen().any(|(_, &(t, _))| unit.provides.includes(t));
@@ -160,9 +170,7 @@ impl EnergyUnits {
                 .map(|unit| u32::from(unit.count))
                 .sum();
             supply >= need
-        });
-        let typed = u32::try_from(cost.typed.len()).unwrap_or(u32::MAX);
-        enough && self.total() >= typed.saturating_add(u32::from(cost.colorless))
+        })
     }
 }
 

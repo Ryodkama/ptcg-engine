@@ -1204,6 +1204,35 @@ mod energy_units {
         assert!(!energy.pays(&Cost::printed(&[FIRE, FIRE])));
     }
 
+    /// 選べるカードを、選び方を総当たりして求めたものと比べる。どれも 1 個ぶんのときの近道も含む。
+    #[test]
+    fn cover_candidates_match_every_minimal_cover() {
+        for list in [&[1][..], &[1, 1, 1], &[2, 1], &[2, 1, 1], &[2, 2, 3]] {
+            let provides: Vec<(Provides, u8)> =
+                list.iter().map(|&n| (of_type(COLORLESS), n)).collect();
+            let energy = units(&provides);
+            let cards: Vec<CardIdx> = (0..).map(CardIdx).take(list.len()).collect();
+            for need in 1..=u32::from(list.iter().sum::<u8>()) {
+                let covers = (0_u32..1 << cards.len()).map(|set| {
+                    let chosen = cards.iter().filter(|card| set & (1 << card.0) != 0);
+                    chosen.copied().collect::<Vec<_>>()
+                });
+                let covers: Vec<_> = covers
+                    .filter(|cover| energy.is_minimal_cover(cover, need))
+                    .collect();
+                let expected: Vec<CardIdx> = cards
+                    .iter()
+                    .copied()
+                    .filter(|card| covers.iter().any(|cover| cover.contains(card)))
+                    .collect();
+                let candidates = energy.cover_candidates(0, None, need);
+                assert_eq!(candidates, expected, "{list:?} から {need} 個");
+            }
+            // 足りなければ、すべてを返す。
+            assert_eq!(energy.cover_candidates(0, None, 99), cards);
+        }
+    }
+
     /// 個数の多いカードから数える。つけた順にはよらない。
     #[test]
     fn fewest_cards_takes_the_largest_first() {
