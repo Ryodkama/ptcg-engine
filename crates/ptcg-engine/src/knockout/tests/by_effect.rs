@@ -883,5 +883,5 @@ fn what_decides_conditions_is_observed() {
     let mut sampler = GameRng::from_seed([5; 32]);
     let theirs = [PLAIN; 16];
     let checked = check_information_set(bomb.state(), YOU, &theirs, &mut sampler);
-    assert_eq!(checked, Checked::Ok { compared: true });
+    assert_eq!(checked, Checked::Ok);
 }

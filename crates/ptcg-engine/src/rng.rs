@@ -73,6 +73,14 @@ impl GameRng {
         }
     }
 
+    /// 対戦のシードから、カードの番号を決める乱数を作る。対戦の中の偶然とは別の列なので、番号の決め方を
+    /// 変えても、対戦の内容は変わらない。
+    pub(crate) fn for_numbering(seed: [u8; 32]) -> Self {
+        let mut rng = Self::from_seed(seed);
+        rng.rng.set_stream(1);
+        rng
+    }
+
     /// この乱数から決めたシードで、別の列を出す乱数を作る。
     pub(crate) fn fork(&mut self) -> Self {
         let mut seed = [0; 32];
@@ -127,6 +135,16 @@ mod tests {
 
     fn seed(byte: u8) -> [u8; 32] {
         [byte; 32]
+    }
+
+    /// 番号を決める列から、対戦の中の偶然が分かってはならない。
+    #[test]
+    fn numbering_does_not_share_the_stream_of_the_game() {
+        for byte in 0..20 {
+            let mut game = GameRng::from_seed(seed(byte));
+            let mut numbering = GameRng::for_numbering(seed(byte));
+            assert_ne!(shuffled(&mut game, 60), shuffled(&mut numbering, 60));
+        }
     }
 
     fn shuffled(rng: &mut GameRng, len: u32) -> Vec<u32> {

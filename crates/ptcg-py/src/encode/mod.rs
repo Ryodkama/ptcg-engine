@@ -1,7 +1,7 @@
 //! 観測と選べる行動を、数の配列にする（docs/design-runtime.md 4.5）。
 //!
 //! 答えるプレイヤーの観測と、そのプレイヤーの判断だけから作り、対戦の状態は受け取らない。カードの
-//! 添字（`CardIdx`）はデッキの並びの順なので、配列には出さず、同じ対戦の中の行で指す。
+//! 添字（`CardIdx`）は意味の無い番号なので、配列には出さず、同じ観測の中の行で指す。
 
 mod cards;
 mod effects;
@@ -15,8 +15,8 @@ mod tests;
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
     CardCatalog, CardIdx, CardKind, CardView, Choice, CounterCondition, DecisionKind, EffectPrompt,
-    HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonView,
-    SpecialCondition,
+    HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonStatsView,
+    PokemonView, SpecialCondition, WeaknessModifier,
 };
 
 use crate::hash::Fnv1a;
@@ -24,7 +24,7 @@ use crate::hash::Fnv1a;
 pub use cards::{card_features, card_number};
 pub use schema::{SCHEMA_VERSION, Schema, schema};
 
-use rows::{ActionRow, EntityRow, GlobalRow, HistoryRow};
+use rows::{ActionRow, EntityRow, GlobalRow, HistoryRow, PokemonRow, ResolvingRow};
 use schema::Column;
 use vocabulary::{self as v, Zone};
 
@@ -38,9 +38,13 @@ pub enum Table {
     Globals,
     /// 見えているカード。場のポケモンが先頭に並ぶ。
     Entities,
+    /// 場のポケモンの今の値。`entities` の先頭の行と、同じ順に並ぶ。
+    Pokemon,
     /// 受けている効果。
     Effects,
-    /// きぜつと、使ったトレーナーズ。
+    /// 解決している途中の効果。
+    Resolving,
+    /// きぜつ、使ったトレーナーズ、特性、ワザ。
     History,
     /// 選べる行動。
     Actions,
@@ -48,10 +52,12 @@ pub enum Table {
 
 impl Table {
     /// すべての配列。
-    pub const ALL: [Table; 5] = [
+    pub const ALL: [Table; 7] = [
         Table::Globals,
         Table::Entities,
+        Table::Pokemon,
         Table::Effects,
+        Table::Resolving,
         Table::History,
         Table::Actions,
     ];
@@ -62,7 +68,9 @@ impl Table {
         match self {
             Table::Globals => "globals",
             Table::Entities => "entities",
+            Table::Pokemon => "pokemon",
             Table::Effects => "effects",
+            Table::Resolving => "resolving",
             Table::History => "history",
             Table::Actions => "actions",
         }
@@ -85,7 +93,9 @@ impl Table {
         match self {
             Table::Globals => GlobalRow::COLUMNS,
             Table::Entities => EntityRow::COLUMNS,
+            Table::Pokemon => PokemonRow::COLUMNS,
             Table::Effects => rows::EffectRow::COLUMNS,
+            Table::Resolving => ResolvingRow::COLUMNS,
             Table::History => HistoryRow::COLUMNS,
             Table::Actions => ActionRow::COLUMNS,
         }
@@ -97,7 +107,9 @@ impl Table {
 pub struct Encoding {
     globals: Vec<i32>,
     entities: Vec<i32>,
+    pokemon: Vec<i32>,
     effects: Vec<i32>,
+    resolving: Vec<i32>,
     history: Vec<i32>,
     actions: Vec<i32>,
     /// 書いた `entities` の行の数。
@@ -106,6 +118,9 @@ pub struct Encoding {
     places: Vec<Place>,
     /// 並べ替えるための置き場。カードの番号、領域の中の順、カード。
     sorted: Vec<(i32, Slot, CardView)>,
+    /// もう選んだカードと、解決中の効果が持っているカード。書いている間だけ使う。
+    picked: Vec<CardIdx>,
+    held: Vec<CardIdx>,
 }
 
 /// 見えているカードの、行とカードの番号。
@@ -148,7 +163,9 @@ impl Encoding {
         match table {
             Table::Globals => &self.globals,
             Table::Entities => &self.entities,
+            Table::Pokemon => &self.pokemon,
             Table::Effects => &self.effects,
+            Table::Resolving => &self.resolving,
             Table::History => &self.history,
             Table::Actions => &self.actions,
         }
@@ -203,7 +220,9 @@ impl Encoding {
         for values in [
             &mut self.globals,
             &mut self.entities,
+            &mut self.pokemon,
             &mut self.effects,
+            &mut self.resolving,
             &mut self.history,
             &mut self.actions,
         ] {
@@ -211,6 +230,15 @@ impl Encoding {
         }
         self.entity_count = 0;
         self.places.clear();
+        let index = |card: &CardView| card.idx();
+        self.picked.clear();
+        let picked = observation.picked().into_iter();
+        self.picked
+            .extend(picked.flat_map(|picked| picked.cards().iter().map(index)));
+        self.held.clear();
+        let resolving = observation.resolving().iter();
+        self.held
+            .extend(resolving.flat_map(|effect| effect.held().iter().map(index)));
 
         let turn = turn_number(observation);
         let me = observation.me();
@@ -252,6 +280,7 @@ impl Encoding {
             }
             self.add_history(db, turn, side);
         }
+        self.add_resolving(db, observation);
         self.add_globals(observation, decision);
         if let Some(decision) = decision {
             self.add_actions(observation, decision);
@@ -303,6 +332,7 @@ impl Encoding {
             }
         }
         self.add_entity(db, pokemon.card(), row);
+        pokemon_row(pokemon).write(&mut self.pokemon);
     }
 
     /// ポケモンに重なっているカードと、付いているカード。
@@ -335,7 +365,8 @@ impl Encoding {
         self.add_unordered(db, side.code, Zone::Prizes, view.prizes());
     }
 
-    /// カードは動いていることがあり、観測にも添字が無いので、`entities` の行は指さない。
+    /// カードは動いていることがあり、観測にも添字が無いので、`entities` の行は指さない。ワザと特性を使った
+    /// ポケモンがまだ場にいるときだけ、その行を指す。
     fn add_history(&mut self, db: &CardDb, turn: i32, side: &Side<'_>) {
         for knock_out in side.view.knock_outs() {
             let mut row = HistoryRow {
@@ -344,6 +375,8 @@ impl Encoding {
                 card: card_number(db, knock_out.card()),
                 turn: number(knock_out.turn()),
                 by_attack_damage: i32::from(knock_out.by_attack_damage()),
+                pokemon: NO_ROW,
+                index: -1,
                 ..HistoryRow::default()
             };
             for &energy_type in knock_out.types() {
@@ -357,9 +390,49 @@ impl Encoding {
                 side: side.code,
                 card: card_number(db, card),
                 turn,
+                pokemon: NO_ROW,
+                index: -1,
                 ..HistoryRow::default()
             };
             row.write(&mut self.history);
+        }
+        for used in side.view.used_abilities() {
+            let row = HistoryRow {
+                record: ABILITY_USED,
+                side: side.code,
+                card: card_number(db, used.card()),
+                turn,
+                pokemon: self.row_of(used.pokemon()),
+                index: i32::from(used.ability().0),
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
+        if let Some(used) = side.view.last_attack() {
+            let row = HistoryRow {
+                record: ATTACK_USED,
+                side: side.code,
+                card: card_number(db, used.card()),
+                turn: number(used.turn()),
+                pokemon: self.row_of(used.pokemon()),
+                index: i32::from(used.attack().0),
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
+    }
+
+    fn add_resolving(&mut self, db: &CardDb, observation: &Observation) {
+        for effect in observation.resolving() {
+            let (source, source_card) = effects::source(db, effect.source());
+            let row = ResolvingRow {
+                source,
+                source_card,
+                card: self.row_of(effect.card().map(CardView::idx)),
+                attack: effect.attack().map_or(-1, |attack| i32::from(attack.0)),
+                user: side(observation.me(), effect.user()),
+            };
+            row.write(&mut self.resolving);
         }
     }
 
@@ -370,8 +443,8 @@ impl Encoding {
         }
     }
 
-    /// 領域の中の順を、すべては知らないカード。観測の並びは `CardIdx` の順、つまりデッキの順なので、
-    /// カードの番号の順に並べ直す。位置を知っている山札のカードは、上から何枚目かを `slot` に入れる。
+    /// 領域の中の順を、すべては知らないカード。観測の並びは、意味の無い `CardIdx` の順
+    /// なので、カードの番号の順に並べ直す。位置を知っている山札のカードは、上から何枚目かを `slot` に入れる。
     /// 位置の組だけを知っているカードは、組の位置の範囲を入れる。
     fn add_unordered(&mut self, db: &CardDb, side: i32, zone: Zone, cards: &HiddenZone) {
         let mut sorted = std::mem::take(&mut self.sorted);
@@ -403,10 +476,17 @@ impl Encoding {
             if let Some(slot) = self.places.get_mut(index) {
                 *slot = place;
             }
+            row.picked = i32::from(self.picked.contains(&card.idx()));
+            row.held = i32::from(self.held.contains(&card.idx()));
         }
         row.card = number;
         row.write(&mut self.entities);
         self.entity_count += 1;
+    }
+
+    /// `card` の行の番号。無いか、見えていなければ [`NO_ROW`]。
+    fn row_of(&self, card: Option<CardIdx>) -> i32 {
+        card.map_or(NO_ROW, |card| self.place(card).row)
     }
 
     /// `card` の行。見えていなければ [`NOWHERE`]。
@@ -453,6 +533,10 @@ impl Encoding {
             row.stadium_played = used(OncePerTurn::PlayStadium);
             row.stadium_effect_used = i32::from(stadium.is_some());
             row.stadium_effect_card = stadium.map_or(0, |card| self.place(card).card);
+        }
+        if let Some(picked) = observation.picked() {
+            row.effect_picker = side(me, picked.player());
+            row.effect_picked = number(picked.count());
         }
         if let Some(decision) = decision {
             self.add_decision(&mut row, decision);
@@ -615,6 +699,56 @@ fn plain_row(side: i32, zone: Zone, slot: Slot, holder: i32) -> EntityRow {
     }
 }
 
+/// 場のポケモンの今の値。準備の間は 0 で、行はある。
+fn pokemon_row(pokemon: &PokemonView) -> PokemonRow {
+    let turn = pokemon.this_turn();
+    let mut row = PokemonRow {
+        healed: i32::from(turn.healed()),
+        moved_from_bench: i32::from(turn.moved_from_bench()),
+        tool_attached_from_hand: i32::from(turn.tool_attached_from_hand()),
+        attack0_cost: -1,
+        attack1_cost: -1,
+        attack2_cost: -1,
+        attack3_cost: -1,
+        ..PokemonRow::default()
+    };
+    if let Some(stats) = pokemon.stats() {
+        add_stats(&mut row, stats);
+    }
+    row
+}
+
+fn add_stats(row: &mut PokemonRow, stats: &PokemonStatsView) {
+    row.known = 1;
+    row.max_hp = stats.max_hp().map_or(0, |hp| i32::from(hp.0));
+    row.retreat = stats.retreat_cost().map_or(0, |cost| i32::from(cost.0));
+    if let Some(weakness) = stats.weakness() {
+        row.weakness_type = v::energy_type_code(weakness.energy_type);
+        match weakness.modifier {
+            WeaknessModifier::Times(times) => row.weakness_times = i32::from(times),
+            WeaknessModifier::Plus(plus) => row.weakness_plus = i32::from(plus),
+        }
+    }
+    if let Some(resistance) = stats.resistance() {
+        row.resistance_type = v::energy_type_code(resistance.energy_type);
+        row.resistance_minus = i32::from(resistance.minus);
+    }
+    row.abilities_active = i32::from(stats.abilities_active());
+    row.tools_active = i32::from(stats.tools_active());
+    for &energy_type in stats.types() {
+        row.add_type(energy_type);
+    }
+    let costs = [
+        &mut row.attack0_cost,
+        &mut row.attack1_cost,
+        &mut row.attack2_cost,
+        &mut row.attack3_cost,
+    ];
+    for (cost, &count) in costs.into_iter().zip(stats.attack_costs()) {
+        *cost = i32::from(count);
+    }
+}
+
 fn printed_hp(db: &CardDb, card: CardView) -> i32 {
     match db.get(card.id()) {
         Some(CardData::Pokemon(pokemon)) => i32::from(pokemon.hp.0),
@@ -633,6 +767,8 @@ fn side(me: PlayerId, player: PlayerId) -> i32 {
 /// 語彙 [`v::HISTORY`] の番号。
 const KNOCKED_OUT: i32 = 1;
 const PLAYED: i32 = 2;
+const ABILITY_USED: i32 = 3;
+const ATTACK_USED: i32 = 4;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

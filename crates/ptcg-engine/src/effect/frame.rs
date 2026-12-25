@@ -310,6 +310,47 @@ impl EffectFrame {
         self.origin
     }
 
+    /// 効果を使ったプレイヤー。
+    pub(crate) fn user(&self) -> PlayerId {
+        self.owner
+    }
+
+    /// 変数に入っているカードとポケモン（いちばん上のカード）のうち、`viewer` に分かるもの。
+    pub(crate) fn held_cards(&self, state: &GameState, viewer: PlayerId) -> Vec<CardIdx> {
+        let vars = self.vars.card_vars().into_iter();
+        let mut held: Vec<CardIdx> = vars
+            .filter(|&var| !self.hides_var_from(state, viewer, var))
+            .flat_map(|var| self.vars.cards(var).iter().copied())
+            .collect();
+        let pokemon = self.vars.all_pokemon();
+        held.extend(pokemon.filter_map(|id| field_pokemon(state, id).map(FieldPokemon::card)));
+        held
+    }
+
+    /// 1 つずつ選んでいる途中なら、選ぶプレイヤーと、もう選んだ数と、そのうち `viewer` に分かるもの。
+    /// 伏せて選んでいれば、相手には数だけが分かる。
+    pub(crate) fn picked_so_far(
+        &self,
+        state: &GameState,
+        viewer: PlayerId,
+    ) -> Option<(PlayerId, usize, Vec<CardIdx>)> {
+        let Task::Ask(ask) = self.tasks.last()? else {
+            return None;
+        };
+        let (count, cards) = match &ask.kind {
+            AskKind::Cards { picked, from, .. } => {
+                let seen = ask.chooser == viewer || from.is_public();
+                (picked.len(), if seen { picked.clone() } else { Vec::new() })
+            }
+            AskKind::Pokemon { picked, .. } => {
+                let tops = picked.iter().filter_map(|&id| field_pokemon(state, id));
+                (picked.len(), tops.map(FieldPokemon::card).collect())
+            }
+            AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
+        };
+        Some((ask.chooser, count, cards))
+    }
+
     /// 効果の出どころのポケモン（「このポケモン」）。
     pub(crate) fn pokemon(&self) -> Option<PokemonId> {
         self.pokemon
@@ -613,27 +654,6 @@ impl EffectFrame {
         }
     }
 
-    /// 待っている選択が、選択肢に領域の並びのまま出しているカードの領域。トラッシュは並びも公開なので
-    /// 含めない。
-    pub(crate) fn asked_zone(&self) -> Option<Location> {
-        let Some(Task::Ask(ask)) = self.tasks.last() else {
-            return None;
-        };
-        let AskKind::Cards {
-            from: CardSource::Zone { player, zone },
-            ..
-        } = ask.kind
-        else {
-            return None;
-        };
-        let zone = match zone {
-            CardZone::Deck => Zone::Deck,
-            CardZone::Hand => Zone::Hand,
-            CardZone::Discard => return None,
-        };
-        Some(Location::new(self.player(player), zone))
-    }
-
     /// 待っている選択の判断。
     fn ask_decision(&self, state: &GameState, ask: &Ask) -> Option<PendingDecision> {
         let scope = self.scope(state);
@@ -883,7 +903,11 @@ impl EffectFrame {
                 filter,
                 store,
             } => {
-                let cards = self.scope(state).source_cards(from, &filter);
+                let mut cards = self.scope(state).source_cards(from, &filter);
+                // 続けて動かすので、見えない領域の並びを出来事とトラッシュの順に残さない。
+                if !from.is_public() {
+                    state.sort_for_showing(&mut cards);
+                }
                 let watchers = self.watchers_of_all(from);
                 if matches!(
                     from,
@@ -982,6 +1006,7 @@ impl EffectFrame {
                 let mut hand = state.zones(self.player(player)).hand().to_vec();
                 state.rng_mut().shuffle(&mut hand);
                 hand.truncate(count);
+                state.sort_for_showing(&mut hand);
                 self.set_cards(store, hand, Watchers::NOBODY);
             }
             Effect::ShuffleDeck { player } => {
@@ -1699,12 +1724,13 @@ impl EffectFrame {
         store: Var,
     ) -> Result<(), InternalError> {
         let chooser_id = self.player(chooser);
-        if let CardSource::Zone {
-            player,
-            zone: CardZone::Deck,
-        } = from
-        {
-            state.forget_groups(self.player(player), chooser_id);
+        if matches!(
+            from,
+            CardSource::Zone {
+                zone: CardZone::Deck,
+                ..
+            }
+        ) {
             // 山札のどこからでも選べるので、前に見た範囲の中から動くとは限らない。
             self.looked = None;
         }
@@ -1825,14 +1851,16 @@ impl EffectFrame {
             // 場のカードは、どれも誰にも見えている。
             CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => Vec::new(),
         };
-        cards
+        let mut unseen: Vec<CardIdx> = cards
             .into_iter()
             .filter(|&card| {
                 state
                     .card(card)
                     .is_some_and(|instance| !instance.is_known_by(chooser))
             })
-            .collect()
+            .collect();
+        state.sort_for_showing(&mut unseen);
+        unseen
     }
 
     /// `from` が、選ぶ側のほかには見えない領域か。山札（見たカードを含む）と、選ぶ側の手札
@@ -1970,10 +1998,14 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
 
 /// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる
 /// （docs/design-decisions.md 5 章）。付いているカードは場のポケモンのものなので、まとめない。
+///
+/// まとめたカードはカード ID の順に並べる。領域の並びのままだと、見えない山札や手札の並びが分かる。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
     match from {
         CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
-            state.distinct_cards(cards, |_| true)
+            let mut distinct = state.distinct_cards(cards, |_| true);
+            state.sort_for_showing(&mut distinct);
+            distinct
         }
         CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => cards.to_vec(),
     }

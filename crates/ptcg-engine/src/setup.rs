@@ -525,7 +525,9 @@ fn draw(state: &mut GameState, player: PlayerId, count: usize) -> Result<(), Zon
 /// 手札を相手に見せてから、山札にもどす。切るのは呼ぶ側。
 fn return_hand_revealed(state: &mut GameState, player: PlayerId) -> Result<(), ZoneError> {
     let hand: Vec<CardIdx> = state.zones(player).hand().to_vec();
-    for &card in &hand {
+    let mut shown = hand.clone();
+    state.sort_for_showing(&mut shown);
+    for card in shown {
         state.reveal(card, player.opponent())?;
     }
     for card in hand {
@@ -542,6 +544,8 @@ impl GameState {
     /// 対戦を始める。両プレイヤーのデッキを山札に置き、最初の `step` から準備を進める。
     ///
     /// `decks` は `[プレイヤー 0, プレイヤー 1]` の順。対戦の中の偶然は、すべて `seed` から決まる。
+    /// デッキの中の並びは結果に影響しない。カードの番号（[`CardIdx`]）も `seed` から振るので、番号から
+    /// デッキの並びは分からない。
     /// デッキの枚数（60 枚）は確かめず、準備を最後まで進められるかだけを確かめる。
     ///
     /// # Errors
@@ -573,9 +577,14 @@ impl GameState {
                 return Err(NewGameError::NoBasicPokemon(player));
             }
         }
+        let decks = decks.map(|mut deck| {
+            deck.sort_unstable();
+            deck
+        });
         // 山札に置くときの失敗は、カードの数が多すぎることだけ。
         let mut state =
             Self::with_decks(catalog, decks, seed).map_err(|_| NewGameError::TooManyCards)?;
+        state.renumber_cards(seed);
         state.push_frame(Frame::Setup(SetupFrame::Start));
         Ok(state)
     }

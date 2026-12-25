@@ -44,6 +44,7 @@ pub(super) fn on_player(db: &CardDb, turn: i32, view: &PlayerEffectView) -> Effe
 }
 
 fn common(db: &CardDb, turn: i32, period: EffectPeriod, source: Option<EffectSource>) -> EffectRow {
+    let (source, source_card) = self::source(db, source);
     let turns_left = match period {
         EffectPeriod::DuringTurn(last) | EffectPeriod::ThroughTurn(last) => {
             number(last).saturating_sub(turn)
@@ -53,8 +54,8 @@ fn common(db: &CardDb, turn: i32, period: EffectPeriod, source: Option<EffectSou
     EffectRow {
         period: v::period_code(period),
         turns_left,
-        source: source.map_or(0, v::source_code),
-        source_card: source.map_or(0, |source| card_number(db, source_card(source))),
+        source,
+        source_card,
         ..EffectRow::default()
     }
 }
@@ -70,6 +71,13 @@ impl EffectRow {
             ..self
         }
     }
+}
+
+/// 効果を持つカードの種類と、カードの番号。
+pub(super) fn source(db: &CardDb, source: Option<EffectSource>) -> (i32, i32) {
+    source.map_or((0, 0), |source| {
+        (v::source_code(source), card_number(db, source_card(source)))
+    })
 }
 
 fn source_card(source: EffectSource) -> CardId {

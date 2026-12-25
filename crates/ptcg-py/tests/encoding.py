@@ -11,10 +11,15 @@ SCHEMA = ptcg_py.encoding_schema()
 VOCABULARIES = SCHEMA["vocabularies"]
 RAGGED = {
     "entities": "entity_offsets",
+    "pokemon": "pokemon_offsets",
     "effects": "effect_offsets",
+    "resolving": "resolving_offsets",
     "history": "history_offsets",
     "actions": "action_offsets",
 }
+
+
+THIS_TURN = ("healed", "moved_from_bench", "tool_attached_from_hand")
 
 
 def tables(encoded):
@@ -87,6 +92,25 @@ def decode(cards, encoded, index=0):
             if (e["side"], e["pokemon"]) == (side, pokemon)
         ]
 
+    def marked(name):
+        return sorted(path(row) for row, e in enumerate(entities) if e[name])
+
+    def stats(row):
+        now = found["pokemon"][row]
+        return {
+            "this_turn": tuple(now[name] for name in THIS_TURN),
+            "stats": now["known"]
+            and {
+                "max_hp": now["max_hp"],
+                "retreat": now["retreat"],
+                "attack_costs": [now[f"attack{i}_cost"] for i in range(4)],
+                "weakness": tuple(now[f"weakness_{k}"] for k in ("type", "times", "plus")),
+                "resistance": tuple(now[f"resistance_{k}"] for k in ("type", "minus")),
+                "types": {t for t in VOCABULARIES["energy_type"][1:] if now[f"type_{t}"]},
+                "active": (now["abilities_active"], now["tools_active"]),
+            },
+        }
+
     def pokemon(row):
         e = entities[row]
         exclusive = [name for name in ("asleep", "paralyzed", "confused") if e[name]]
@@ -109,6 +133,7 @@ def decode(cards, encoded, index=0):
                 if e[f"energy_{name}"]
             },
             "effects": effects(e["side"], row),
+            **stats(row),
         }
 
     def player(side):
@@ -136,6 +161,7 @@ def decode(cards, encoded, index=0):
                     "turn": h["turn"],
                     "by_attack_damage": h["by_attack_damage"],
                     "types": {t for t in VOCABULARIES["energy_type"][1:] if h[f"type_{t}"]},
+                    "used": (path(h["pokemon"]), h["index"]),
                 }
                 for h in found["history"]
                 if h["side"] == side
@@ -163,6 +189,7 @@ def decode(cards, encoded, index=0):
         }
     else:
         assert not found["actions"]
+    assert len(found["pokemon"]) == sum(e["zone"] in ("active", "bench") for e in entities)
     return {
         "turn": (top["turn"], top["turn_side"], top["first_side"], top["in_checkup"]),
         "used": [top[name] for name in used],
@@ -171,6 +198,13 @@ def decode(cards, encoded, index=0):
         "own": player("own"),
         "opponent": player("opponent"),
         "decision": decision,
+        "resolving": [
+            (r["source"], ids[r["source_card"]], path(r["card"]), r["attack"], r["user"])
+            for r in found["resolving"]
+        ],
+        "picking": (top["effect_picker"], top["effect_picked"]),
+        "picked": marked("picked"),
+        "held": marked("held"),
     }
 
 
@@ -213,6 +247,24 @@ def expected(cards, observation):
             "user": side(view.get("user")),
         }
 
+    def now(view):
+        turn, stats = view["this_turn"], view["stats"]
+        result = {"this_turn": tuple(turn[name] for name in THIS_TURN), "stats": False}
+        if stats:
+            weakness = stats["weakness"] or {"type": None}
+            resistance = stats["resistance"] or {"type": None, "minus": 0}
+            costs = list(stats["attack_costs"])
+            result["stats"] = {
+                "max_hp": stats["max_hp"],
+                "retreat": stats["retreat_cost"],
+                "attack_costs": costs + [-1] * (4 - len(costs)),
+                "weakness": (weakness["type"], weakness.get("times", 0), weakness.get("plus", 0)),
+                "resistance": (resistance["type"], resistance["minus"]),
+                "types": set(stats["types"]),
+                "active": (stats["abilities_active"], stats["tools_active"]),
+            }
+        return result
+
     def pokemon(view, where, zone, slot):
         card = view["card"]
         path = (where, zone, slot, card["id"] if card else 0)
@@ -243,6 +295,7 @@ def expected(cards, observation):
             "knocked_out": view["knocked_out"],
             "energy_counts": counts,
             "effects": [effect(e) for e in view["effects"]],
+            **now(view),
         }
 
     def player(view, where):
@@ -261,6 +314,16 @@ def expected(cards, observation):
                 (ranges[card["idx"]], card_id)
                 for card, card_id in zip(known, place(known, where, zone, slots))
             ]
+
+        def used(record, turn, use, index):
+            return {
+                "record": record,
+                "card": use["card"],
+                "turn": turn,
+                "by_attack_damage": False,
+                "types": set(),
+                "used": (paths.get(use["pokemon"]), index),
+            }
 
         active = [view["active"]] if view["active"] else []
         setup = view["setup"]
@@ -283,6 +346,7 @@ def expected(cards, observation):
                     "turn": k["turn"],
                     "by_attack_damage": k["by_attack_damage"],
                     "types": set(k["types"]),
+                    "used": (None, -1),
                 }
                 for k in view["knock_outs"]
             ]
@@ -293,9 +357,12 @@ def expected(cards, observation):
                     "turn": number,
                     "by_attack_damage": False,
                     "types": set(),
+                    "used": (None, -1),
                 }
                 for card in view["played"]
-            ],
+            ]
+            + [used("ability_used", number, u, u["ability"]) for u in view["used_abilities"]]
+            + [used("attack_used", u["turn"], u, u["attack"]) for u in [view["last_attack"]] if u],
         }
 
     first, second = observation["players"]
@@ -311,7 +378,23 @@ def expected(cards, observation):
         "own": own,
         "opponent": opponent,
         "decision": None,
+        "resolving": [
+            (
+                *next(iter(r["source"].items())),
+                r["card"] and paths[r["card"]["idx"]],
+                -1 if r["attack"] is None else r["attack"],
+                side(r["user"]),
+            )
+            for r in observation["resolving"]
+        ],
+        "picking": (None, 0),
+        "picked": [],
+        "held": sorted({paths[c["idx"]] for r in observation["resolving"] for c in r["held"]}),
     }
+    if observation["picked"]:
+        picked = observation["picked"]
+        result["picking"] = (side(picked["player"]), picked["count"])
+        result["picked"] = sorted(paths[c["idx"]] for c in picked["cards"])
     if turn:
         rival = {"P0": "P1", "P1": "P0"}[turn["first"]]
         current = turn["first"] if number % 2 else rival
