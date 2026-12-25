@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use ptcg_engine::{
-    AbilityIndex, AttackIndex, AttackLender, AttackRef, AttackerKind, CardId, CardTag, CardTags,
-    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
-    DamageMark, EnergyType, GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction,
-    PrizeSource, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, CardId, CardTag,
+    CardTags, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    DamageCondition, DamageMark, EnergyType, GameConfig, KnockOutCondition, NewActiveReason, Picks,
+    PokemonAction, PrizeSource, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen,
+    Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -74,11 +75,12 @@ const PROMPTS: [EffectPrompt; 6] = [
     EffectPrompt::Option { count: 3 },
 ];
 
-const TIMINGS: [TriggerTiming; 5] = [
+const TIMINGS: [TriggerTiming; 6] = [
     TriggerTiming::OnDamaged,
     TriggerTiming::OnKnockOut,
     TriggerTiming::OnAttachEnergy,
     TriggerTiming::EndOfTurn,
+    TriggerTiming::AfterAttack,
     TriggerTiming::Checkup,
 ];
 
@@ -196,6 +198,7 @@ fn vocabulary_names_match_the_dictionary() {
         &[
             E::NegateAbilities,
             E::NegateTools,
+            E::NegateSpecialEnergy(1),
             E::NegateSelfKnockOutAbilities,
             E::AddType(T::Fire),
             E::MaxHp(10),
@@ -224,7 +227,7 @@ fn vocabulary_names_match_the_dictionary() {
             E::NoAttackEffects(always),
             E::NoTrainerEffects(TrainerKind::Item),
             E::NoCondition(ConditionImmunity::All),
-            E::RecoversConditions,
+            E::RecoversFrom(ConditionImmunity::All),
             E::DamageDealt {
                 amount: 10,
                 when: always,
@@ -241,6 +244,7 @@ fn vocabulary_names_match_the_dictionary() {
             },
             E::CannotPlay(TrainerKind::Item),
             E::CannotPlayWithTag(CardTag::AceSpec),
+            E::CannotAttachSpecialEnergy,
             E::ConditionCounters {
                 condition: CounterCondition::Poisoned,
                 change: CounterChange::More(1),
@@ -251,6 +255,10 @@ fn vocabulary_names_match_the_dictionary() {
             },
             E::KnockedOutToHand(KnockOutCondition::Any),
             E::PrizesTaken {
+                amount: -1,
+                when: KnockOutCondition::Any,
+            },
+            E::PrizesTakenOncePerGame {
                 amount: -1,
                 when: KnockOutCondition::Any,
             },
@@ -269,6 +277,8 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::Damaged,
             TriggerWhen::DamagedInActiveByOpponent,
             TriggerWhen::EnergyAttached(TriggerPokemon::This),
+            TriggerWhen::AttachedFromHand(AttachedTo::Any),
+            TriggerWhen::DiscardedByHoldersAttack(None),
             TriggerWhen::EndOfTurn(Whose::Own),
             TriggerWhen::Checkup,
             TriggerWhen::KnockedOut {
@@ -294,6 +304,7 @@ fn every_tag_has_its_own_code() {
     let name = |argument: v::Argument| entries[usize::try_from(argument.code()).unwrap()].as_str();
     assert_eq!(name(v::Argument::None), "none");
     assert_eq!(name(v::Argument::WithAbility), "with_ability");
+    assert_eq!(name(v::Argument::Benched), "benched");
     assert_eq!(name(v::Argument::Active), "active");
     for (stage, expected) in [
         (Stage::Basic, "basic"),
@@ -495,6 +506,53 @@ fn use_stadium_points_at_the_stadium_of_either_player() {
         assert_eq!(column(&encoding, Table::Actions, "source"), [row]);
         let number = card_number(cards.db(), ptcg_engine::CardId(301));
         assert_eq!(column(&encoding, Table::Actions, "source_card"), [number]);
+    }
+}
+
+/// 特殊エネルギーは、今働くタイプと個数で数える。2 つのタイプとして働くものは、両方に数える。
+#[test]
+fn special_energies_are_counted_as_what_they_provide() {
+    let two_types = "このカードは「ロケット団のポケモン」にしかつけられず、「ロケット団のポケモン」以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、超悪の2つのタイプのエネルギー2個ぶんとしてはたらく。";
+    let double = "このカードは、ポケモンについているかぎり、無色エネルギー2個ぶんとしてはたらく。このカードをつけているポケモンが使うワザの、相手のポケモンへのダメージは「-20」される。";
+    let mut data: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/cards.json")).unwrap();
+    for (id, text) in [(401, two_types), (402, double)] {
+        data["cards"].as_array_mut().unwrap().push(json!({
+            "kind": "special_energy", "id": id, "name": format!("架空のエネルギー{id}"),
+            "expansion": "SV1S", "regulations": [], "tags": [], "text": text,
+        }));
+    }
+    let cards = Cards::from_json(&data.to_string()).unwrap();
+    let game = game_in_progress_with(&cards);
+    let me = game.player().unwrap();
+    let owner = usize::from(me == PlayerId::P1);
+    let mut attached = Vec::new();
+    let game = edited(&cards, &game, |state| {
+        let own = &mut state["players"][owner];
+        let before = own["active"]["energies"].take();
+        let discard = own["discard"].as_array_mut().unwrap();
+        discard.extend(before.as_array().unwrap().iter().cloned());
+        for id in [401, 402] {
+            let deck = state["players"][owner]["deck"].as_array_mut().unwrap();
+            let card = deck.pop().unwrap();
+            state["cards"][usize::try_from(card.as_u64().unwrap()).unwrap()]["id"] = json!(id);
+            state["cards"][usize::try_from(card.as_u64().unwrap()).unwrap()]["known"] =
+                json!([true, true]);
+            attached.push(card);
+        }
+        state["players"][owner]["active"]["energies"] = json!(attached);
+    });
+    let mut encoding = Encoding::default();
+    game.encode(me, &mut encoding).unwrap();
+    let count = |name: &str| column(&encoding, Table::Entities, name)[0];
+    for (name, units) in [
+        ("energy_psychic", 2),
+        ("energy_darkness", 2),
+        ("energy_colorless", 2),
+        ("energy_any", 0),
+        ("energy_total", 4),
+    ] {
+        assert_eq!(count(name), units, "{name}");
     }
 }
 

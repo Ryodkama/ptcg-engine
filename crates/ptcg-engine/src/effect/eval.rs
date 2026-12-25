@@ -8,6 +8,7 @@ use crate::attack::{AttackDef, attack_def, cabt_allows};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyType, Hp, Stage};
 use crate::config::RuleSet;
+use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
@@ -159,6 +160,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) vars: &'a Vars,
     /// 手札から使おうとしているトレーナーズ。使うと手札を離れるので、手札のカードに数えない。
     pub(crate) playing: Option<CardIdx>,
+    /// 効果を持つカード。使う前の判定では `None`。
+    pub(crate) source: Option<CardIdx>,
     /// 解決しているワザのダメージできぜつするポケモン。
     pub(crate) knocked_out: &'a [(PokemonId, AttackKnockOut)],
     /// 解決しているワザまでに使ったワザ。
@@ -481,6 +484,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .flat_map(|pokemon| pokemon.tools().iter().copied())
                 .collect(),
+            CardSource::ThisEnergy => self.source.into_iter().collect(),
             CardSource::Stadium => PlayerId::ALL
                 .into_iter()
                 .filter_map(|player| state.zones(player).stadium())
@@ -548,25 +552,9 @@ impl<'a> Scope<'a> {
                     .map(|pokemon| u32::from(pokemon.damage_counters().0))
                     .collect(),
             ),
-            &Expr::Energies(target) => total(
-                self.targets(target)
-                    .iter()
-                    .map(|pokemon| len(pokemon.energies().len()))
-                    .collect(),
-            ),
+            &Expr::Energies(target) => self.energies(target, |values| values.energy().total()),
             &Expr::EnergiesOf(target, energy_type) => {
-                let targets = self.targets(target);
-                if targets.is_empty() {
-                    return 0;
-                }
-                let derived = self.state.derived();
-                total(
-                    targets
-                        .iter()
-                        .filter_map(|pokemon| derived.pokemon(pokemon.card()))
-                        .map(|values| values.energy().count_of(energy_type))
-                        .collect(),
-                )
+                self.energies(target, |values| values.energy().count_of(energy_type))
             }
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
@@ -584,6 +572,20 @@ impl<'a> Scope<'a> {
             Expr::Mul(a, b) => self.eval(a).saturating_mul(self.eval(b)),
             Expr::Min(a, b) => self.eval(a).min(self.eval(b)),
         }
+    }
+
+    /// 対象のポケモンごとに `count` で数えたエネルギーの合計。
+    fn energies(&self, target: Target, count: impl Fn(&PokemonDerived) -> u32) -> u32 {
+        let targets = self.targets(target);
+        // 派生値は重いので、エネルギーの付いたポケモンがいるときだけ求める。
+        if targets.iter().all(|pokemon| pokemon.energies().is_empty()) {
+            return 0;
+        }
+        let derived = self.state.derived();
+        targets
+            .iter()
+            .filter_map(|pokemon| derived.pokemon(pokemon.card()))
+            .fold(0, |sum, values| sum.saturating_add(count(values)))
     }
 
     pub(crate) fn holds(&self, cond: &Cond) -> bool {
@@ -671,6 +673,14 @@ impl<'a> Scope<'a> {
             }
         }
     }
+}
+
+/// 場のポケモンに付いているエネルギー `card` の、働くタイプと個数。付いていなければ `None`。
+pub(crate) fn attached_unit(state: &GameState, card: CardIdx) -> Option<EnergyUnit> {
+    let (_, holder) = PlayerId::ALL
+        .into_iter()
+        .find_map(|player| state.zones(player).holder_of_energy(card))?;
+    state.derived().pokemon(holder)?.energy().unit(card)
 }
 
 impl Scope<'_> {
@@ -819,6 +829,7 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilt
         pokemon: None,
         vars: &Vars::default(),
         playing: None,
+        source: None,
         knocked_out: &[],
         attacks: UsedAttacks::default(),
     };
@@ -852,13 +863,19 @@ impl Scope<'_> {
             CardFilter::BasicEnergy => kind.is_basic_energy(),
             CardFilter::BasicEnergyOf(wanted) => match kind {
                 CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
-                CardKind::Pokemon { .. }
-                | CardKind::SpecialEnergy { .. }
-                | CardKind::Trainer(_) => false,
+                CardKind::Pokemon { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
             },
-            CardFilter::EnergyOf(wanted) => kind
-                .energy()
-                .is_some_and(|(provides, _)| provides.includes(*wanted)),
+            CardFilter::EnergyOf(wanted) => match kind {
+                CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+                CardKind::SpecialEnergy => {
+                    attached_unit(state, card).is_some_and(|unit| unit.provides.includes(*wanted))
+                }
+                CardKind::Pokemon { .. } | CardKind::Trainer(_) => false,
+            },
+            CardFilter::AttachableFromHand => state.card(card).is_some_and(|instance| {
+                let derived = state.derived();
+                derived.may_play_card(state, instance.owner(), card)
+            }),
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }
@@ -905,6 +922,6 @@ fn card_type(state: &GameState, id: CardId) -> Option<EnergyType> {
     match catalog.kind(id)? {
         CardKind::Pokemon { .. } => catalog.pokemon(id).map(|stats| stats.pokemon_type),
         CardKind::BasicEnergy { energy_type } => Some(energy_type),
-        CardKind::SpecialEnergy { .. } | CardKind::Trainer(_) => None,
+        CardKind::SpecialEnergy | CardKind::Trainer(_) => None,
     }
 }

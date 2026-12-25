@@ -40,6 +40,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
+        source: None,
         knocked_out: &[],
         attacks: UsedAttacks::default(),
     };
@@ -63,6 +64,7 @@ pub(crate) fn cabt_attack_may_change(
         pokemon,
         vars: &vars,
         playing: None,
+        source: None,
         knocked_out: &[],
         attacks: UsedAttacks {
             used: attacks,
@@ -88,6 +90,7 @@ pub(crate) fn holds_now(
         pokemon,
         vars: &vars,
         playing: None,
+        source: None,
         knocked_out: &[],
         attacks: UsedAttacks::default(),
     }
@@ -608,6 +611,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium
             | CardSource::Chosen(_) => false,
         };
@@ -648,6 +652,7 @@ impl<'a> Walker<'a> {
             | CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium
             | CardSource::Chosen(_) => self.available(from, filter),
         };
@@ -681,6 +686,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::ThisEnergy
             | CardSource::Stadium => Some(self.scope.source_cards(from, filter).len()),
         }
     }
@@ -688,7 +694,10 @@ impl<'a> Walker<'a> {
     /// 選んだものを `store` に入れる選択の結果。`available` は選べる数で、分からなければ `None`。
     fn fill(&mut self, store: Var, available: Option<usize>, selection: &Selection) {
         let limit = match selection {
-            Selection::Exactly(count) | Selection::UpTo(count) => self.count(count),
+            Selection::Exactly(count)
+            | Selection::UpTo(count)
+            | Selection::Units(count)
+            | Selection::UpToUnits(count) => self.count(count),
             Selection::AnyNumber | Selection::All => None,
         };
         if available == Some(0) || limit == Some(0) {
@@ -868,6 +877,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
+        | CardFilter::AttachableFromHand
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
@@ -892,7 +902,7 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
             CardSource::Attached(target) | CardSource::Tools(target) => {
                 matches!(target, Target::Chosen(_))
             }
-            CardSource::Zone { .. } | CardSource::Stadium => false,
+            CardSource::Zone { .. } | CardSource::ThisEnergy | CardSource::Stadium => false,
         },
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_)

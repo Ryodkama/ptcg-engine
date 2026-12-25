@@ -15,7 +15,7 @@ use clap::{Parser, Subcommand};
 use ptcg_cards::parts::normalize;
 use ptcg_cards::{CardData, CardDb, TrainerKind};
 
-/// ワザ、特性、トレーナーズの効果文を組み立てる。
+/// ワザ、特性、トレーナーズ、特殊エネルギーの効果文を組み立てる。
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
@@ -52,8 +52,11 @@ struct ExplainArgs {
     #[arg(long = "attack")]
     attacks: Vec<String>,
     /// 特性の効果文として読む。値は特性の名前。
-    #[arg(long, value_name = "名前", conflicts_with_all = ["attacks", "trainer"])]
+    #[arg(long, value_name = "名前", conflicts_with_all = ["attacks", "trainer", "energy"])]
     ability: Option<String>,
+    /// 特殊エネルギーの効果文として読む。値はカードの名前。
+    #[arg(long, value_name = "名前", conflicts_with_all = ["attacks", "trainer"])]
+    energy: Option<String>,
     /// この種類のトレーナーズの効果文として読む。
     #[arg(long, value_enum)]
     trainer: Option<Trainer>,
@@ -161,6 +164,9 @@ fn explain(args: &ExplainArgs, assembler: &Assembler) -> Result<()> {
     };
     let (steps, parts) = if let Some(name) = &args.ability {
         let made = assembler.ability(&args.text, name, context);
+        made.map(|a| (a.steps, format!("{:#?}", a.definition)))
+    } else if let Some(name) = &args.energy {
+        let made = assembler.special_energy(&args.text, name, context);
         made.map(|a| (a.steps, format!("{:#?}", a.definition)))
     } else if let Some(kind) = args.trainer {
         let made = assembler.trainer(&args.text, kind.into(), context);

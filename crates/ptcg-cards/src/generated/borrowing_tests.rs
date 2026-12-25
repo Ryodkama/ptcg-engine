@@ -214,7 +214,9 @@ fn an_attack_is_used_twice_at_the_festival() {
                 "お祭り会場".clone_into(&mut stadium.name);
                 CardData::Trainer(stadium)
             }
-            other @ (CardData::Pokemon(_) | CardData::BasicEnergy(_)) => other,
+            other @ (CardData::Pokemon(_)
+            | CardData::BasicEnergy(_)
+            | CardData::SpecialEnergy(_)) => other,
         };
         let you = Side::new().active(HOLDER);
         let you = if festival { you.stadium(NAMED) } else { you };

@@ -11,6 +11,7 @@ EFFECTS = [
     "NegateAbilities",
     "NegateTools",
     "NegateSelfKnockOutAbilities",
+    {"NegateSpecialEnergy": 1},
     {"AddType": "fire"},
     {"MaxHp": 30},
     "NoWeakness",
@@ -41,6 +42,9 @@ EFFECTS = [
     {"NoTrainerEffects": "supporter"},
     {"NoCondition": "All"},
     {"NoCondition": {"Only": "Asleep"}},
+    {"RecoversFrom": "All"},
+    {"RecoversFrom": {"Only": "Confused"}},
+    "CannotAttachSpecialEnergy",
     {"DamageDealt": {"amount": -20, "when": "Always"}},
     {"DamageToOpponentsActive": 30},
     {"DamageToOpponentsActiveWithTag": {"amount": 30, "tag": "ex"}},
@@ -51,6 +55,7 @@ EFFECTS = [
     {"SurviveAttack": {"full_hp": True, "when": "Always"}},
     {"KnockedOutToHand": "Any"},
     {"PrizesTaken": {"amount": -1, "when": {"AttackDamage": "OpponentsPokemon"}}},
+    {"PrizesTakenOncePerGame": {"amount": -1, "when": {"AttackDamage": "OpponentsPokemon"}}},
     {"NoPrizesTaken": {"AttackDamage": "Always"}},
     {"NoPrizesTaken": {"AttackDamageInActive": "Always"}},
     {"NoPrizesTaken": {"AttackDamageInActive": "OpponentsPokemon"}},
@@ -64,6 +69,9 @@ LISTENERS = [
     "Damaged",
     "DamagedInActiveByOpponent",
     {"EnergyAttached": "This"},
+    {"AttachedFromHand": "Any"},
+    {"AttachedFromHand": "Bench"},
+    {"DiscardedByHoldersAttack": "fire"},
     {"EndOfTurn": "Opponent"},
     "Checkup",
     {"KnockedOut": {"pokemon": {"Field": "Own"}, "when": "Any"}},
@@ -113,6 +121,30 @@ def with_trainers():
         card = {"id": card_id, "name": f"架空の{kind}", "trainer": kind, "text": "架空の効果。"}
         data["cards"].append(item | card)
     return ptcg_py.CardDb.from_json(json.dumps(data))
+
+
+def with_special_energies():
+    """特殊エネルギー（ID は 401 と 402）を足したカードと、それを入れたデッキ。"""
+    data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+    colorless = "このカードは、ポケモンについているかぎり、無色エネルギー"
+    texts = {
+        401: f"{colorless}1個ぶんとしてはたらく。たねポケモンについているなら、すべてのタイプの"
+        "エネルギー1個ぶんとしてはたらく。",
+        402: f"{colorless}2個ぶんとしてはたらく。このカードをつけているポケモンが使うワザの、"
+        "相手のポケモンへのダメージは「-20」される。",
+    }
+    for card_id, text in texts.items():
+        name = f"架空のエネルギー{card_id}"
+        card = {"kind": "special_energy", "id": card_id, "name": name, "text": text}
+        data["cards"].append(card | {"expansion": "SV1S", "regulations": [], "tags": []})
+    decks = []
+    for deck in DECKS:
+        energies = [i for i, card in enumerate(deck) if card in (101, 102)]
+        deck = list(deck)
+        for i, card in zip(energies, [401, 402] * 4):
+            deck[i] = card
+        decks.append(deck)
+    return ptcg_py.CardDb.from_json(json.dumps(data)), decks
 
 
 def edited(game, change, cards=CARDS):
@@ -174,14 +206,14 @@ class SameAsTheDictionary(unittest.TestCase):
                 for player in state["players"]
                 for pokemon in (player["active"], *player["bench"])
             ]
-            sources = ("Attack", "Ability", "Trainer", "Tool")
+            sources = ("Attack", "Ability", "Trainer", "Tool", "Energy")
             for i, kind in enumerate(kinds):
                 state["effects"].append(
                     {
                         "pokemon": ids[i % len(ids)],
                         "kind": kind,
                         "span": spans[i % 3],
-                        "origin": {sources[i % 4]: active},
+                        "origin": {sources[i % 5]: active},
                         "user": ("P0", "P1")[i % 2],
                     }
                 )
@@ -222,6 +254,11 @@ class SameAsTheDictionary(unittest.TestCase):
                 (0, False, "owner:シロナ", None),
             ],
             "NoCondition": [(0, False, None, None), (0, False, "condition:Asleep", None)],
+            "NegateSpecialEnergy": [(1, False, None, None)],
+            "RecoversFrom": [(0, False, None, None), (0, False, "condition:Confused", None)],
+            "PrizesTakenOncePerGame": [(-1, False, None, "opponents_attack_damage")],
+            "on:AttachedFromHand": [(0, False, None, None), (0, False, "benched", None)] * 2,
+            "on:DiscardedByHoldersAttack": [(0, False, "type:fire", None)] * 2,
             "DamageToOpponentsActiveWithTag": [(30, False, "tag:ex", None)],
             "ConditionCounters": [
                 (3, True, "condition:Poisoned", None),
@@ -266,6 +303,7 @@ class SameAsTheDictionary(unittest.TestCase):
                 )
             ]
             state["history"]["played"] = [{"turn": turn, "player": names[1], "card": cards[1]}]
+            state["history"]["once_per_game"][1 - me] = [state["cards"][cards[1]]["id"]]
 
         other = edited(game, change)
         self.check(other)
@@ -277,15 +315,31 @@ class SameAsTheDictionary(unittest.TestCase):
             [
                 tuple(h[c] for c in columns)
                 for h in found["history"]
-                if h["record"] in ("knocked_out", "played")
+                if h["record"] in ("knocked_out", "played", "once_per_game")
             ],
             [
                 ("knocked_out", "own", turn - 1, True, True, False, True),
                 ("knocked_out", "own", turn, False, False, True, False),
                 ("knocked_out", "opponent", turn, True, False, False, False),
                 ("played", "opponent", turn, False, False, False, False),
+                ("once_per_game", "opponent", 0, False, False, False, False),
             ],
         )
+
+    def test_special_energies_in_random_games(self):
+        cards, decks = with_special_energies()
+        seen = set()
+        for seed in range(6):
+            game, chooser = ptcg_py.Game(cards, decks, seed), ptcg_py.RandomChooser(seed)
+            while not game.done:
+                self.check(game, cards)
+                for e in rows(game.encode())["entities"]:
+                    if e["energy_total"]:
+                        seen |= {name for name in ("any", "colorless") if e[f"energy_{name}"]}
+                game.step(chooser.choose(game.num_actions))
+        self.assertEqual(seen, {"any", "colorless"})
+        kinds = {cards.card(card)["kind"] for card in (101, 401)}
+        self.assertEqual(kinds, {"basic_energy", "special_energy"})
 
     def test_the_present_and_this_turn(self):
         """無作為な対戦の中で、足した配列の列がどれも使われ、辞書と同じになる（中身は `check` で比べる）。"""

@@ -20,6 +20,9 @@ mod group_tests;
 #[cfg(test)]
 mod mechanism_tests;
 mod next_turn;
+mod special_energy;
+#[cfg(test)]
+mod special_energy_tests;
 mod status;
 #[cfg(test)]
 mod trainer_tests;
@@ -29,7 +32,8 @@ mod usage_tests;
 mod wholes;
 
 use ptcg_engine::{
-    Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, Target,
+    Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec,
+    SpecialEnergyDef, Target,
 };
 
 use crate::name_part::name_part_id;
@@ -74,6 +78,7 @@ pub(crate) const REGISTRATIONS: Registrations = Registrations {
     ]),
     abilities: GeneratedEntries(&[abilities::ABILITIES]),
     trainers: GeneratedEntries(&[trainers::TRAINERS]),
+    energies: GeneratedEntries(&[special_energy::ENERGIES]),
 };
 
 /// 自動で組み立てた登録 1 つ。今の句の型で組み立てた結果と同じかを、`tools/assemble` のテストが
@@ -111,6 +116,11 @@ pub fn generated_abilities() -> impl Iterator<Item = Generated<Ability>> {
 /// 自動で組み立てたトレーナーズの登録のすべて。
 pub fn generated_trainers() -> impl Iterator<Item = Generated<TrainerText>> {
     REGISTRATIONS.trainers.entries().map(Generated)
+}
+
+/// 自動で組み立てた特殊エネルギーの登録のすべて。
+pub fn generated_energies() -> impl Iterator<Item = Generated<SpecialEnergyDef>> {
+    REGISTRATIONS.energies.entries().map(Generated)
 }
 
 /// 効果文の全体の型と、その型で組み立てた登録の鍵の一覧。型ごとに対戦のテストがあるかをこのクレートの

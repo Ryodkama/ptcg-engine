@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{KnockOutCondition, Whose};
+use super::{EnergyType, KnockOutCondition, Whose};
 use crate::effect::{Cond, Effect};
 use crate::ids::CardId;
 
@@ -29,6 +29,13 @@ pub enum TriggerWhen {
     DamagedInActiveByOpponent,
     /// ポケモンにエネルギーをつけるたび。効果でつけたときも働き、つけた枚数ぶん働く（p.29、54）。
     EnergyAttached(TriggerPokemon),
+    /// この特殊エネルギーを、手札からポケモンにつけたとき。特殊エネルギーだけが持つ。効果で手札からつけた
+    /// ときも働く（公式 Q&A のイーブイ「おうえん」とジェットエネルギー）。
+    AttachedFromHand(AttachedTo),
+    /// この特殊エネルギーをつけているポケモンが使うワザの効果で、この特殊エネルギーがトラッシュされた
+    /// とき。ワザのダメージと効果のあとに働く。特殊エネルギーだけが持つ。値があれば、つけているポケモンが
+    /// このタイプのときだけ。
+    DiscardedByHoldersAttack(Option<EnergyType>),
     /// `Whose` の番の終わり（p.62）。
     EndOfTurn(Whose),
     /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。
@@ -40,6 +47,17 @@ pub enum TriggerWhen {
         /// 働く条件。
         when: KnockOutCondition,
     },
+}
+
+/// [`TriggerWhen::AttachedFromHand`] で、つけたポケモンの条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttachedTo {
+    /// どのポケモンでも。
+    Any,
+    /// ベンチポケモン。
+    Bench,
+    /// このタイプのポケモン。
+    OfType(EnergyType),
 }
 
 /// 出来事が起きたポケモン。

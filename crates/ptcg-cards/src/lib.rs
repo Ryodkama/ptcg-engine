@@ -11,7 +11,7 @@ mod testing;
 
 pub use data::{
     BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
-    Regulation, Trainer,
+    Regulation, SpecialEnergy, Trainer,
 };
 pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
@@ -30,7 +30,8 @@ pub use registry::{
 /// （[`parts::Template`]）と、ワザ、特性、トレーナーズの部品だけを置く。
 pub mod parts {
     pub use crate::generated::{
-        Generated, generated_abilities, generated_attacks, generated_trainers, generated_wholes,
+        Generated, generated_abilities, generated_attacks, generated_energies, generated_trainers,
+        generated_wholes,
     };
     pub use crate::registry::{
         AttackText, Params, Template, TextPart, TrainerText, activated_when, also_damage,

@@ -538,6 +538,7 @@ fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
     state.apply(Choice::EndTurn).unwrap();
     let energy = active(&state).energies()[0];
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
+        cost: 2,
         discarded: 0,
         smallest: 0,
     }));
@@ -554,9 +555,8 @@ fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
 }
 
 #[test]
-fn retreat_cost_and_player_are_derived_not_saved() {
-    // にげる途中のフレームは、トラッシュした数と最も少ない 1 枚の個数だけを保存する。必要な数はバトルポケモンのにげるコストから、
-    // にげるプレイヤーは手番から導くので、保存データを書き換えても少なくにげたり、相手がにげたりできない。
+fn a_saved_retreat_must_match_its_cost() {
+    // にげるプレイヤーは手番から導く。必要な数は、トラッシュし始めるまでは今の数と同じでなければならない。
     let mut state = start(Board {
         active: vec![STAGE1],
         active_energies: vec![ENERGY, OTHER_ENERGY],
@@ -575,13 +575,19 @@ fn retreat_cost_and_player_are_derived_not_saved() {
         .unwrap();
     assert_eq!(
         frames[retreat]["Turn"]["RetreatEnergy"],
-        serde_json::json!({ "discarded": 0, "smallest": 0 })
+        serde_json::json!({ "cost": 2, "discarded": 0, "smallest": 0 })
     );
     assert!(frames.iter().any(|frame| frame["Turn"] == "RetreatSwitch"));
     assert!(restore(value.clone()).is_ok());
     // トラッシュした数がコスト（2）を超える。
     let mut broken = value;
     broken["stack"]["frames"][retreat]["Turn"]["RetreatEnergy"]["discarded"] = serde_json::json!(3);
+    let error = restore(broken).unwrap_err();
+    assert!(error.to_string().contains("InconsistentFrame"), "{error}");
+
+    // 必要な数を減らす。
+    let mut broken = serde_json::to_value(&state).unwrap();
+    broken["stack"]["frames"][retreat]["Turn"]["RetreatEnergy"]["cost"] = serde_json::json!(1);
     let error = restore(broken).unwrap_err();
     assert!(error.to_string().contains("InconsistentFrame"), "{error}");
 
@@ -592,7 +598,7 @@ fn retreat_cost_and_player_are_derived_not_saved() {
     let set = |value: &serde_json::Value, discarded: u8, smallest: u8| {
         let mut value = value.clone();
         value["stack"]["progress"]["Waiting"]["Turn"]["RetreatEnergy"] =
-            serde_json::json!({ "discarded": discarded, "smallest": smallest });
+            serde_json::json!({ "cost": 2, "discarded": discarded, "smallest": smallest });
         value
     };
     assert_eq!(restore(set(&value, 0, 0)).unwrap(), state);

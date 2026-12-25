@@ -276,6 +276,7 @@ fn pad_kind(kind: TextKind) -> &'static str {
         TextKind::Attack => "ワザ        ",
         TextKind::Ability => "特性        ",
         TextKind::Trainer => "トレーナーズ",
+        TextKind::SpecialEnergy => "特殊エネ    ",
     }
 }
 
@@ -365,6 +366,7 @@ fn explain(out: &mut impl Write, db: &CardDb, id: CardId) -> Result<()> {
         CardData::Pokemon(p) => write_pokemon(out, p)?,
         CardData::BasicEnergy(e) => writeln!(out, "  {}を出す", type_name(e.energy_type))?,
         CardData::Trainer(t) => write_trainer_kind(out, t)?,
+        CardData::SpecialEnergy(_) => writeln!(out, "  特殊エネルギー")?,
     }
     // カードの表記と同じく、特性をワザより先に
     let mut sources: Vec<_> = db.effect_sources(id).unwrap_or_default().iter().collect();
@@ -452,12 +454,28 @@ fn write_effect(
             };
             ("効果".to_owned(), tree.filter(|_| has_tree(source)))
         }
-        (CardData::Pokemon(_), EffectSlot::Trainer)
+        (CardData::SpecialEnergy(_), EffectSlot::SpecialEnergy) => (
+            "効果".to_owned(),
+            db.special_energy(id)
+                .filter(|_| has_tree(source))
+                .map(|def| format!("{def:#?}")),
+        ),
+        (CardData::Pokemon(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
         | (
             CardData::BasicEnergy(_),
-            EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
+            EffectSlot::Attack(_)
+            | EffectSlot::Ability(_)
+            | EffectSlot::Trainer
+            | EffectSlot::SpecialEnergy,
         )
-        | (CardData::Trainer(_), EffectSlot::Attack(_) | EffectSlot::Ability(_)) => {
+        | (
+            CardData::Trainer(_),
+            EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::SpecialEnergy,
+        )
+        | (
+            CardData::SpecialEnergy(_),
+            EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
+        ) => {
             bail!("カード ID {} に {slot} が無い", id.0)
         }
     };
@@ -514,6 +532,7 @@ fn kind_name(card: &CardData) -> &'static str {
         CardData::Pokemon(_) => "ポケモン",
         CardData::BasicEnergy(_) => "基本エネルギー",
         CardData::Trainer(_) => "トレーナーズ",
+        CardData::SpecialEnergy(_) => "特殊エネルギー",
     }
 }
 

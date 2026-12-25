@@ -1,7 +1,7 @@
 //! 公式データから基本データを作る。
 //!
 //! 対象は SV 期とメガ期のカードのうち、M1 で使う進化段階（たね、1 進化、2 進化）の
-//! ポケモン、基本エネルギー、トレーナーズ。対象外のカードは理由ごとに数え、対象のカードで項目が
+//! ポケモン、エネルギー、トレーナーズ。対象外のカードは理由ごとに数え、対象のカードで項目が
 //! 足りないか矛盾するものはエラーにする。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,8 +10,8 @@ use std::fmt;
 use ptcg_engine::CardId;
 
 use crate::groups::{
-    SearchGroups, Searched, missing_from_name, pokemon_tags, rule_groups, split_search_only,
-    trainer_tags,
+    SearchGroups, Searched, energy_tags, missing_from_name, pokemon_tags, rule_groups,
+    split_search_only, trainer_tags,
 };
 use crate::input::{
     CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, Regulations, TextAbility,
@@ -19,8 +19,8 @@ use crate::input::{
 };
 use ptcg_cards::{
     BasicEnergy, CardData, CardTag, CardTags, CardTagsError, Damage, DamageMark, EnergyType, Hp,
-    Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation, Resistance, RetreatCost, Stage,
-    Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
+    Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation, Resistance, RetreatCost,
+    SpecialEnergy, Stage, Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
 };
 
 /// 読める `evolutions.json` の版。
@@ -51,6 +51,10 @@ const TRAINER_KIND_CODES: [(&str, TrainerKind); 4] = [
 /// 索引の `tk` の、ACE SPEC のトレーナーズのコード。
 const ACE_SPEC_CODE: &str = "ace";
 
+/// 索引の `tk` の、特殊エネルギーのコードと、そのうちの ACE SPEC のコード。
+const SPECIAL_ENERGY_CODE: &str = "esp";
+const ACE_SPEC_ENERGY_CODE: &str = "eace";
+
 /// 種類ごとのルールの文が始まる言葉。効果文がこれで始まることは無い。
 const KIND_RULE_PREFIXES: [&str; 4] = [
     "グッズは、",
@@ -77,7 +81,6 @@ pub(crate) enum SkipReason {
     OlderEra,
     /// 化石、ワザマシンなど、ワザや特性を持つトレーナーズ
     TrainerWithAttacksOrAbilities,
-    SpecialEnergy,
     /// V 進化、レベルアップなど、M1 で扱わない進化段階
     UnsupportedStage,
 }
@@ -87,7 +90,6 @@ impl fmt::Display for SkipReason {
         let text = match self {
             SkipReason::OlderEra => "SV 期とメガ期より前",
             SkipReason::TrainerWithAttacksOrAbilities => "ワザや特性を持つトレーナーズ",
-            SkipReason::SpecialEnergy => "特殊エネルギー",
             SkipReason::UnsupportedStage => "M1 で扱わない進化段階",
         };
         f.write_str(text)
@@ -231,6 +233,12 @@ pub(crate) enum CardErrorKind {
     ConflictingLabels,
     /// 同じエキスパンションの同じカードなのに、カード検索の区分が違う
     SearchMismatch(CardId),
+    /// 索引の `tk` に、特殊エネルギーとして載っていない
+    NotListedAsSpecialEnergy,
+    /// ワザか特性を持つエネルギー
+    EnergyWithAttacksOrAbilities,
+    /// 特殊エネルギーの効果文が、何個ぶんのエネルギーとして働くかを決めていない
+    NoEnergyInText(String),
     /// 効果文の「●●のポケモン」の持ち主が、知らない持ち主
     UnknownOwner(String),
 }
@@ -318,6 +326,15 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::ConflictingLabels => f.write_str("「古代」と「未来」の両方に入っている"),
             CardErrorKind::SearchMismatch(other) => {
                 write!(f, "同じカードの ID {} とカード検索の区分が違う", other.0)
+            }
+            CardErrorKind::NotListedAsSpecialEnergy => {
+                f.write_str("索引に特殊エネルギーとして載っていない")
+            }
+            CardErrorKind::EnergyWithAttacksOrAbilities => {
+                f.write_str("エネルギーなのにワザか特性がある")
+            }
+            CardErrorKind::NoEnergyInText(text) => {
+                write!(f, "何個ぶんのエネルギーとして働くか分からない {text:?}")
             }
             CardErrorKind::UnknownOwner(owner) => {
                 write!(
@@ -445,6 +462,7 @@ fn set_tags(card: &mut CardData, tags: impl IntoIterator<Item = CardTag>) {
     match card {
         CardData::Pokemon(p) => p.tags = tags,
         CardData::Trainer(t) => t.tags = tags,
+        CardData::SpecialEnergy(e) => e.tags = tags,
         CardData::BasicEnergy(_) => {}
     }
 }
@@ -479,14 +497,18 @@ fn drop_unresolved_evolutions(report: &mut Report) {
             .iter()
             .filter_map(|c| match c {
                 CardData::Pokemon(p) => Some(p.name.clone()),
-                CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+                CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => {
+                    None
+                }
             })
             .collect();
         let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut report.cards)
             .into_iter()
             .partition(|card| match card {
                 CardData::Pokemon(p) => p.evolves_from.as_ref().is_none_or(|n| names.contains(n)),
-                CardData::BasicEnergy(_) | CardData::Trainer(_) => true,
+                CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => {
+                    true
+                }
             });
         report.cards = kept;
         if dropped.is_empty() {
@@ -551,6 +573,7 @@ fn regulations_mut(card: &mut CardData) -> &mut Vec<Regulation> {
     match card {
         CardData::Pokemon(p) => &mut p.regulations,
         CardData::BasicEnergy(e) => &mut e.regulations,
+        CardData::SpecialEnergy(e) => &mut e.regulations,
         CardData::Trainer(t) => &mut t.regulations,
     }
 }
@@ -562,6 +585,7 @@ fn without_printing_fields(card: &CardData) -> CardData {
     match &mut card {
         CardData::Pokemon(p) => p.id = CardId(0),
         CardData::BasicEnergy(e) => e.id = CardId(0),
+        CardData::SpecialEnergy(e) => e.id = CardId(0),
         CardData::Trainer(t) => t.id = CardId(0),
     }
     card
@@ -652,7 +676,7 @@ impl Sources<'_> {
                     printing,
                     &searched,
                 )?)),
-                None => Ok(Outcome::Skipped(SkipReason::SpecialEnergy)),
+                None => self.special_energy(id, &key, raw_name, printing, &searched),
             };
         }
         if !file.contains("_P_") {
@@ -738,7 +762,7 @@ impl Sources<'_> {
             [kind] => *kind,
             kinds => return Err(CardErrorKind::ConflictingTrainerKinds(kinds.to_vec())),
         };
-        let (text, printed) = trainer_text(trainer_kind, &text)?;
+        let (text, printed) = effect_text(kind_rules(trainer_kind), &text)?;
         check_owners([&text])?;
         if printed.contains(&CardTag::AceSpec) != tags.ace_spec {
             return Err(CardErrorKind::AceSpecMismatch);
@@ -750,6 +774,53 @@ impl Sources<'_> {
             regulations: printing.regulations,
             trainer_kind,
             tags: trainer_tags(printed, searched)?,
+            text,
+        })))
+    }
+
+    /// 特殊エネルギー。働くタイプや個数などは効果文から決まるので、効果文だけを写す。索引の `tk` と
+    /// 特別なルールの文が合い、効果文が働くエネルギーを決めていることを確かめる。
+    fn special_energy(
+        &self,
+        id: CardId,
+        key: &str,
+        raw_name: &str,
+        printing: Printing,
+        searched: &Searched,
+    ) -> Result<Outcome, CardErrorKind> {
+        let text: CardText = record(self.texts, key)
+            .ok_or(CardErrorKind::MissingText)?
+            .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
+        if !text.attacks.is_empty() || !text.abilities.is_empty() {
+            return Err(CardErrorKind::EnergyWithAttacksOrAbilities);
+        }
+        // 別の刷りには tk が無いので、代表のカードで見る
+        let listed = |code: &str| {
+            let has = |id: u32| self.index.tk.get(code).is_some_and(|ids| ids.contains(&id));
+            Ok(has(id.0)
+                || match record::<u32>(&self.index.alt, key) {
+                    Some(Ok(representative)) => has(representative),
+                    Some(Err(e)) => return Err(CardErrorKind::InvalidAlt(e.to_string())),
+                    None => false,
+                })
+        };
+        if !listed(SPECIAL_ENERGY_CODE)? {
+            return Err(CardErrorKind::NotListedAsSpecialEnergy);
+        }
+        let (text, printed) = effect_text(&[], &text)?;
+        if printed.contains(&CardTag::AceSpec) != listed(ACE_SPEC_ENERGY_CODE)? {
+            return Err(CardErrorKind::AceSpecMismatch);
+        }
+        check_owners([&text])?;
+        if !text.contains("エネルギー") || !text.contains("個ぶんとしてはたらく") {
+            return Err(CardErrorKind::NoEnergyInText(text));
+        }
+        Ok(Outcome::Card(CardData::SpecialEnergy(SpecialEnergy {
+            id,
+            name: clean_name(raw_name)?,
+            expansion: printing.expansion,
+            regulations: printing.regulations,
+            tags: energy_tags(printed, searched)?,
             text,
         })))
     }
@@ -829,16 +900,15 @@ fn kind_rules(kind: TrainerKind) -> &'static [&'static str] {
     }
 }
 
-/// 効果文と、特別なルールの文が表す区分。
+/// トレーナーズか特殊エネルギーの効果文と、特別なルールの文が表す区分。`own_rules` は、その種類のルールの文。
 ///
 /// 公式データでは、種類のルールの文が `texts` の後か前にあるもの、2 回あるもの、`rules` に
 /// あるもの、無いものがある。どこにあっても除き、残りがちょうど 1 つの文であることを確かめる。
 /// ルールの文に見える知らない文と、`rules` の知らない文はエラーにする。効果を読み落とさないため。
-fn trainer_text(
-    kind: TrainerKind,
+fn effect_text(
+    own_rules: &[&str],
     text: &CardText,
 ) -> Result<(String, BTreeSet<CardTag>), CardErrorKind> {
-    let own_rules = kind_rules(kind);
     let mut printed = BTreeSet::new();
     let mut effects = Vec::new();
     let sentences = text
@@ -1238,7 +1308,17 @@ mod tests {
 
         /// 索引の `tk` の `codes` に入れて、トレーナーズを 1 枚足す。
         fn add_trainer(&mut self, id: u32, name: &str, codes: &[&str], texts: Value) {
-            self.add_card(id, name, "SV1S", &format!("{id:06}_T_X.jpg"));
+            self.add_listed(id, name, &format!("{id:06}_T_X.jpg"), codes, texts);
+        }
+
+        fn add_special_energy(&mut self, id: u32, codes: &[&str], texts: Value) {
+            let file = format!("{id:06}_E_X.jpg");
+            self.add_listed(id, "ヒカリエネルギー", &file, codes, texts);
+        }
+
+        /// 索引の `tk` の `codes` に載るカードを足す。
+        fn add_listed(&mut self, id: u32, name: &str, file: &str, codes: &[&str], texts: Value) {
+            self.add_card(id, name, "SV1S", file);
             for code in codes {
                 let list = self.index["tk"][*code].take();
                 let mut list: Vec<Value> = serde_json::from_value(list).unwrap_or_default();
@@ -1277,7 +1357,10 @@ mod tests {
             .iter()
             .find_map(|c| match c {
                 CardData::Pokemon(p) if p.id == CardId(id) => Some(p),
-                CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+                CardData::Pokemon(_)
+                | CardData::BasicEnergy(_)
+                | CardData::SpecialEnergy(_)
+                | CardData::Trainer(_) => None,
             })
             .unwrap()
     }
@@ -1351,7 +1434,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 8, "cards": [
+            json!({"v": 9, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -1467,7 +1550,7 @@ mod tests {
             .iter()
             .filter_map(|c| match c {
                 CardData::BasicEnergy(e) => Some((e.id, e.energy_type, e.expansion.as_str())),
-                CardData::Pokemon(_) | CardData::Trainer(_) => None,
+                CardData::Pokemon(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_) => None,
             })
             .collect();
         assert_eq!(
@@ -1491,7 +1574,6 @@ mod tests {
             json!({"abilities": [{"name": "こうらのよろい", "text": "効果文。"}],
                    "texts": ["効果文。", ITEM_RULE]}),
         );
-        f.add_card(13, "ジェットエネルギー", "SV2P", "000013_E_H.jpg");
         f.add_card(14, "リザードンVSTAR", "SVJL", "000014_P_I.jpg");
         f.index["det"]["14"] = json!(["fire", "V進化", 280, 6, "", [], []]);
         let report = f.report();
@@ -1502,7 +1584,6 @@ mod tests {
             BTreeMap::from([
                 (SkipReason::OlderEra, 2),
                 (SkipReason::TrainerWithAttacksOrAbilities, 1),
-                (SkipReason::SpecialEnergy, 1),
                 (SkipReason::UnsupportedStage, 1),
             ])
         );
@@ -1891,13 +1972,10 @@ mod tests {
     #[test]
     fn skipped_card_name_is_not_cleaned() {
         let mut f = Fixture::new();
-        f.add_card(9, "<b>ボール</b>", "SV1S", "000009_E_N.jpg");
+        f.add_card(9, "<b>ボール</b>", "XY1", "000009_E_N.jpg");
         let report = f.report();
         assert!(report.errors.is_empty());
-        assert_eq!(
-            report.skipped,
-            BTreeMap::from([(SkipReason::SpecialEnergy, 1)])
-        );
+        assert_eq!(report.skipped, BTreeMap::from([(SkipReason::OlderEra, 1)]));
     }
 
     #[test]
@@ -2287,7 +2365,10 @@ mod tests {
             .iter()
             .find_map(|c| match c {
                 CardData::Trainer(t) if t.id == CardId(id) => Some(t),
-                CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+                CardData::Pokemon(_)
+                | CardData::BasicEnergy(_)
+                | CardData::SpecialEnergy(_)
+                | CardData::Trainer(_) => None,
             })
             .unwrap()
     }
@@ -2626,5 +2707,83 @@ mod tests {
         );
         let db = ptcg_cards::CardDb::from_json(&json).unwrap();
         assert_eq!(db.cards(), file.cards.as_slice());
+    }
+
+    const ENERGY_TEXT: &str =
+        "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。";
+
+    fn special_energy(report: &Report, id: u32) -> &SpecialEnergy {
+        let mut cards = report.cards.iter();
+        let found = cards.find_map(|card| match card {
+            CardData::SpecialEnergy(e) if e.id == CardId(id) => Some(e),
+            CardData::SpecialEnergy(_)
+            | CardData::Pokemon(_)
+            | CardData::BasicEnergy(_)
+            | CardData::Trainer(_) => None,
+        });
+        found.unwrap()
+    }
+
+    /// 特別なルールの文は、効果文に入れずにタグにする。別の刷りは、代表のカードの種類で見る。
+    #[test]
+    fn generates_special_energies() {
+        let mut f = Fixture::new();
+        f.add_special_energy(40, &["esp"], json!({"texts": [ENERGY_TEXT]}));
+        let ace = json!({"rules": [crate::groups::ACE_SPEC_RULE], "texts": [ENERGY_TEXT]});
+        f.add_special_energy(41, &["esp", "eace"], ace.clone());
+        f.add_special_energy(42, &[], ace);
+        f.index["alt"] = json!({"42": 41});
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let energy = special_energy(&report, 40);
+        assert_eq!(energy.text, ENERGY_TEXT);
+        assert!(energy.tags.is_empty());
+        for id in [41, 42] {
+            let energy = special_energy(&report, id);
+            assert_eq!(energy.text, ENERGY_TEXT);
+            assert!(energy.tags.contains(CardTag::AceSpec));
+        }
+        let file = ptcg_cards::CardDataFile {
+            v: ptcg_cards::FORMAT_VERSION,
+            cards: report.cards,
+        };
+        let value = serde_json::to_value(&file).unwrap();
+        assert_eq!(
+            value["cards"][3],
+            json!({"kind": "special_energy", "id": 41, "name": "ヒカリエネルギー",
+                   "expansion": "SV1S", "regulations": [], "tags": ["ace_spec"],
+                   "text": ENERGY_TEXT})
+        );
+        let db = ptcg_cards::CardDb::from_json(&value.to_string()).unwrap();
+        assert_eq!(db.cards(), file.cards.as_slice());
+    }
+
+    #[test]
+    fn special_energies_that_are_not_understood_are_errors() {
+        let error = |codes: &[&str], texts: Value| {
+            let mut f = Fixture::new();
+            f.add_special_energy(40, codes, texts);
+            only_error(&f, 40)
+        };
+        assert_eq!(
+            error(&[], json!({"texts": [ENERGY_TEXT]})),
+            CardErrorKind::NotListedAsSpecialEnergy
+        );
+        assert_eq!(
+            error(&["esp", "eace"], json!({"texts": [ENERGY_TEXT]})),
+            CardErrorKind::AceSpecMismatch
+        );
+        // 働くエネルギーが書かれていない効果文は、黙って通さない
+        let text = "このカードは、ポケモンについているかぎり、にげるためのエネルギーをなくす。";
+        assert_eq!(
+            error(&["esp"], json!({"texts": [text]})),
+            CardErrorKind::NoEnergyInText(text.to_owned())
+        );
+        let ability = json!({"abilities": [{"name": "ひかる", "text": "効果文。"}],
+                             "texts": [ENERGY_TEXT]});
+        assert_eq!(
+            error(&["esp"], ability),
+            CardErrorKind::EnergyWithAttacksOrAbilities
+        );
     }
 }

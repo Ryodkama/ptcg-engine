@@ -148,24 +148,30 @@ fn kind_of(slot: EffectSlot) -> TextKind {
         EffectSlot::Attack(_) => TextKind::Attack,
         EffectSlot::Ability(_) => TextKind::Ability,
         EffectSlot::Trainer => TextKind::Trainer,
+        EffectSlot::SpecialEnergy => TextKind::SpecialEnergy,
     }
 }
 
 /// 効果文の無い「×」のワザ（鍵の文が空）は、効果文として数えない。
 fn count_texts(texts: &BTreeMap<(TextKind, String), TextState>) -> Vec<(TextKind, TextCount)> {
-    [TextKind::Attack, TextKind::Ability, TextKind::Trainer]
-        .into_iter()
-        .map(|kind| {
-            let mut count = TextCount::default();
-            for ((k, key), state) in texts {
-                if *k == kind && !key.is_empty() {
-                    count.total += 1;
-                    count.implemented += usize::from(!state.missing);
-                }
+    [
+        TextKind::Attack,
+        TextKind::Ability,
+        TextKind::Trainer,
+        TextKind::SpecialEnergy,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let mut count = TextCount::default();
+        for ((k, key), state) in texts {
+            if *k == kind && !key.is_empty() {
+                count.total += 1;
+                count.implemented += usize::from(!state.missing);
             }
-            (kind, count)
-        })
-        .collect()
+        }
+        (kind, count)
+    })
+    .collect()
 }
 
 fn missing_texts(texts: &BTreeMap<(TextKind, String), TextState>) -> Vec<MissingText> {
@@ -220,6 +226,7 @@ mod tests {
             attacks: GeneratedEntries::of_test(&[ATTACKS]),
             abilities: GeneratedEntries::NONE,
             trainers: GeneratedEntries::NONE,
+            energies: GeneratedEntries::NONE,
         })
         .unwrap();
         CardDb::with_registry(
@@ -294,6 +301,13 @@ mod tests {
                     TextKind::Trainer,
                     TextCount {
                         total: 1,
+                        implemented: 0,
+                    }
+                ),
+                (
+                    TextKind::SpecialEnergy,
+                    TextCount {
+                        total: 0,
                         implemented: 0,
                     }
                 ),

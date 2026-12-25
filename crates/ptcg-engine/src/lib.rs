@@ -35,13 +35,14 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, Attack, AttackLender, AttackerKind, CardCatalog, CardKind,
-    CardTag, CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyFilter,
-    EnergyType, FieldFilter, FirstTurn, Hp, KnockOutCondition, MovedPokemon, Passive,
+    Ability, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender, AttackerKind,
+    CardCatalog, CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity, ContinuousEffect,
+    CounterChange, CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen,
+    EnergyFilter, EnergyType, FieldFilter, FirstTurn, Hp, KnockOutCondition, MovedPokemon, Passive,
     PassiveCondition, PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource, Provides,
-    Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
+    ProvidesWhen, Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stacking,
+    Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};
@@ -64,7 +65,7 @@ pub use ids::{
 pub use observe::{
     CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, KnockOutView, LastAttackView,
     Observation, PickedView, PlayerEffectView, PlayerView, PokemonEffect, PokemonEffectView,
-    PokemonStatsView, PokemonView, ResolvingView, ThisTurnView, UsedAbilityView,
+    PokemonStatsView, PokemonView, ProvidedEnergy, ResolvingView, ThisTurnView, UsedAbilityView,
 };
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};

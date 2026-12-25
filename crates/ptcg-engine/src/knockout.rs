@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
 use crate::attachment;
+use crate::card::CardInstance;
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -72,9 +73,11 @@ pub(crate) struct AttackKnockOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnockedOut {
     pokemon: PokemonId,
-    /// ワザのダメージを受けてきぜつしたときの記録。効果やダメカンできぜつしたなら `None`。
-    #[serde(alias = "attacker")]
-    attack: Option<AttackKnockOut>,
+    /// 相手がとるサイドの枚数。きぜつしたときに決まるので、きぜつしたときの効果でどうぐやエネルギーが
+    /// 動いても変わらない。
+    prizes: u8,
+    /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
+    to_hand: bool,
 }
 
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
@@ -104,12 +107,14 @@ fn begin(
     state.report_mutual_negation();
     // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
     attachment::discard_unattachable_energy(state)?;
-    recover_conditions(state);
+    recover_immune(state);
     let order = next_turn_order(state)?;
     let batch = knocked_out_now(state, order)?;
     if batch.is_empty() {
         return finish(state, owed);
     }
+    // 同時のきぜつは、どれも同じ場の様子で決める。
+    let derived = Arc::clone(state.derived());
     // きぜつは同時なので、きぜつの出来事をすべて出してから、効果とトラッシュへの移動を行う。
     let mut knocked_out = Vec::with_capacity(batch.len());
     for (owner, card) in batch {
@@ -123,7 +128,7 @@ fn begin(
             .find_map(|&(damaged, attack)| (damaged == pokemon).then_some(attack));
         // ポケモンチェックはどちらの番にも含まないので、「前の番にきぜつしていた」に数えない（#142）。
         if turn.phase() == Phase::Turn {
-            let types = state.derived().pokemon(card).map(|p| p.types().to_vec());
+            let types = derived.pokemon(card).map(|p| p.types().to_vec());
             let history = state.history_mut();
             history.record_knock_out(Some(turn), owner);
             history.record_knocked_out_pokemon(KnockOutRecord {
@@ -139,7 +144,25 @@ fn begin(
             owner,
             attack,
         });
-        knocked_out.push(KnockedOut { pokemon, attack });
+        let id = state
+            .card(card)
+            .map(CardInstance::id)
+            .ok_or(ZoneError::UnknownCard(card))?;
+        let printed = state
+            .catalog()
+            .pokemon(id)
+            .ok_or(InternalError::NoPokemonStats(id))?
+            .prizes
+            .0;
+        let values = derived.pokemon(card);
+        let prizes = values.map_or(printed, |p| p.prizes_taken(printed, attack, owner));
+        let once = values.map(|p| p.prizes_taken_once(attack, owner));
+        let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
+        knocked_out.push(KnockedOut {
+            pokemon,
+            prizes,
+            to_hand: values.is_some_and(|p| p.knocked_out_to_hand(attack, owner)),
+        });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
         knocked_out,
@@ -149,6 +172,28 @@ fn begin(
     // 決める（上級ガイド p.12、52）。
     trigger::queue(state, TriggerTiming::OnKnockOut);
     Ok(())
+}
+
+/// 「受けている特殊状態は、すべて回復する」効果を受けているバトルポケモンの、その特殊状態を回復する。
+fn recover_immune(state: &mut GameState) {
+    let mut recovered = Vec::new();
+    for player in PlayerId::ALL {
+        let Some(active) = state.zones(player).active() else {
+            continue;
+        };
+        if active.conditions().is_empty() {
+            continue;
+        }
+        let Some(derived) = state.derived().pokemon(active.card()) else {
+            continue;
+        };
+        let conditions = active.conditions().iter();
+        let recovers = conditions.filter(|&condition| derived.recovers_from(condition));
+        recovered.extend(recovers.map(|condition| (active.card(), condition)));
+    }
+    for (card, condition) in recovered {
+        state.recover_condition(card, condition);
+    }
 }
 
 /// サイドをとる段と勝敗の判定の段を積む。`owed` が `None` ならきぜつしたポケモンはいない。
@@ -201,22 +246,6 @@ pub(crate) fn fill_empty_active(state: &mut GameState) -> Result<(), InternalErr
     Ok(())
 }
 
-/// 「受けている特殊状態は、すべて回復する」効果を受けているバトルポケモンを、特殊状態から回復させる。
-fn recover_conditions(state: &mut GameState) {
-    let recovering: Vec<(PokemonId, CardIdx)> = PlayerId::ALL
-        .into_iter()
-        .filter_map(|player| state.zones(player).active())
-        .filter(|active| !active.conditions().is_empty())
-        .map(|active| (active.id(), active.card()))
-        .collect();
-    for (id, card) in recovering {
-        let recovers = |derived: &PokemonDerived| derived.recovers_conditions();
-        if state.derived().pokemon(card).is_some_and(recovers) {
-            state.clear_conditions(id, card);
-        }
-    }
-}
-
 /// 残り HP がなくなった場のポケモンがいるか。
 pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> {
     let order = next_turn_order(state)?;
@@ -225,34 +254,25 @@ pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> 
 
 /// 3. きぜつしたポケモンを同時にトラッシュし、相手がとるサイドの枚数を `owed` に足す。
 ///
-/// とられる枚数と置き換える効果は、トラッシュする直前の派生値で決める。2. の効果で場を離れた
-/// ポケモンは、トラッシュせず、サイドもとられない（ガイドに記述なし）。
+/// とられる枚数と置き換える効果は、きぜつしたときに決めてある。2. の効果で場を離れたポケモンは、
+/// トラッシュせず、サイドもとられない（ガイドに記述なし）。
 fn trash(
     state: &mut GameState,
     knocked_out: &[KnockedOut],
     owed: &mut Owed,
 ) -> Result<(), InternalError> {
-    let derived = Arc::clone(state.derived());
     let mut moves = Vec::with_capacity(knocked_out.len());
     for ko in knocked_out {
         let Some(card) = field_card(state, ko.pokemon) else {
             continue;
         };
         // 持ち主は保存した値ではなくカードから引く。
-        let instance = state.card(card).ok_or(ZoneError::UnknownCard(card))?;
-        let (id, owner) = (instance.id(), instance.owner());
-        let printed = state
-            .catalog()
-            .pokemon(id)
-            .ok_or(InternalError::NoPokemonStats(id))?
-            .prizes
-            .0;
-        let pokemon = derived.pokemon(card);
-        // 4. とられる枚数を変える効果は、ここで決めた枚数をとるときに使う（上級ガイド p.12）。
-        let prizes = pokemon.map_or(printed, |p| p.prizes_taken(printed, ko.attack, owner));
-        owed.add(owner.opponent(), prizes);
-        let to_hand = pokemon.is_some_and(|p| p.knocked_out_to_hand(ko.attack, owner));
-        moves.push((owner, card, to_hand));
+        let owner = state
+            .card(card)
+            .ok_or(ZoneError::UnknownCard(card))?
+            .owner();
+        owed.add(owner.opponent(), ko.prizes);
+        moves.push((owner, card, ko.to_hand));
     }
     for (owner, card, to_hand) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
@@ -275,6 +295,33 @@ fn trash(
         }
     }
     Ok(())
+}
+
+/// `owner` のポケモンのきぜつに、対戦中に 1 回だけ働く `effects`（効果を持つカードと、増減する枚数）を使い、
+/// とられるサイドの枚数 `prizes` を変える。もう 0 枚でも、働いたことになる（公式 Q&A のメガゲンガーex
+/// 「かげかくし」とレガシーエネルギー）。
+fn change_once(
+    state: &mut GameState,
+    owner: PlayerId,
+    effects: Vec<(CardIdx, i8)>,
+    mut prizes: u8,
+) -> u8 {
+    for (card, amount) in effects {
+        let Some(id) = state.card(card).map(CardInstance::id) else {
+            continue;
+        };
+        let name = state.catalog().name_id(id);
+        let used = state.history().once_per_game(owner).iter();
+        if used
+            .copied()
+            .any(|used| state.catalog().name_id(used) == name)
+        {
+            continue;
+        }
+        state.history_mut().record_once_per_game(owner, id);
+        prizes = prizes.saturating_add_signed(amount);
+    }
+    prizes
 }
 
 /// ワザのダメージで場のポケモン `target`（いちばん上のカード）にのせるダメカンの数。

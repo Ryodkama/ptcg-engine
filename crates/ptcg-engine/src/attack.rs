@@ -445,6 +445,8 @@ pub(crate) enum AttackStage {
     Damage,
     /// 5. ダメージ以外の効果。
     Effects,
+    /// ワザのダメージと効果のあと。ワザの効果でトラッシュした特殊エネルギーの効果を行う。
+    AfterEffects,
     /// 6. ダメージを受けたときの効果。
     OnDamaged,
     /// ワザの効果で空いたバトル場に、次のバトルポケモンを出す。きぜつの処理より先に行う
@@ -473,6 +475,7 @@ impl AttackFrame {
             }
             AttackStage::FailCoin
             | AttackStage::Confusion
+            | AttackStage::AfterEffects
             | AttackStage::OnDamaged
             | AttackStage::FillActive
             | AttackStage::KnockOut => None,
@@ -513,7 +516,7 @@ impl AttackFrame {
                     }
                     // 失敗しても、それまでに与えたダメージの「受けたとき」は段階 6 で照合する。
                     if self.ctx.resolver.attack_failed() {
-                        self.stage = AttackStage::OnDamaged;
+                        self.stage = AttackStage::AfterEffects;
                     } else {
                         self.enter_next_part(state)?;
                     }
@@ -521,6 +524,12 @@ impl AttackFrame {
                     // （上級ガイド p.54）。
                     state.push_frame(Frame::Attack(self));
                     trigger::queue(state, TriggerTiming::OnAttachEnergy);
+                    return Ok(Progress::Running);
+                }
+                AttackStage::AfterEffects => {
+                    self.stage = AttackStage::OnDamaged;
+                    state.push_frame(Frame::Attack(self));
+                    trigger::queue(state, TriggerTiming::AfterAttack);
                     return Ok(Progress::Running);
                 }
                 AttackStage::OnDamaged => {
@@ -574,6 +583,7 @@ impl AttackFrame {
             }
             AttackStage::FailCoin
             | AttackStage::Confusion
+            | AttackStage::AfterEffects
             | AttackStage::OnDamaged
             | AttackStage::FillActive
             | AttackStage::KnockOut => Err(InternalError::UnexpectedChoice(choice)),
@@ -681,7 +691,7 @@ impl AttackFrame {
                 return Ok(());
             }
         }
-        self.stage = AttackStage::OnDamaged;
+        self.stage = AttackStage::AfterEffects;
         Ok(())
     }
 
@@ -730,10 +740,12 @@ impl AttackFrame {
                 .zones(player)
                 .active()
                 .is_some_and(|active| active.id() == self.attacker && active.card() == self.card),
-            AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => on_field
-                .is_none_or(|pokemon| {
-                    pokemon.card() == self.card || pokemon.evolved_from().contains(&self.card)
-                }),
+            AttackStage::BeforeDamage
+            | AttackStage::Damage
+            | AttackStage::Effects
+            | AttackStage::AfterEffects => on_field.is_none_or(|pokemon| {
+                pokemon.card() == self.card || pokemon.evolved_from().contains(&self.card)
+            }),
             // 「このカードと入れ替える」特性で、いちばん上のカードが変わることがある。
             AttackStage::OnDamaged | AttackStage::FillActive | AttackStage::KnockOut => true,
         };

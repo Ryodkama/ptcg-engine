@@ -542,6 +542,8 @@ pub enum CardSource {
     Attached(Target),
     /// `target` のポケモンに付いている「ポケモンのどうぐ」。
     Tools(Target),
+    /// この効果を持つ特殊エネルギー（「このカード」）。付いているか、トラッシュにある。
+    ThisEnergy,
     /// 場に出ているスタジアム。どちらのプレイヤーが出したものでもよい。
     Stadium,
     /// 変数に入れたカードのうち、まだ場に出ていないもの。選んだカードを 1 枚ずつ
@@ -591,8 +593,13 @@ pub enum CardFilter {
     BasicEnergy,
     /// このタイプの基本エネルギー。
     BasicEnergyOf(EnergyType),
-    /// このタイプのエネルギー（「炎エネルギー」）。すべてのタイプとして働くものも含む（上級ガイド p.43）。
+    /// このタイプのエネルギー（「炎エネルギー」）。ポケモンについているなら、すべてのタイプとして働くものも
+    /// 含む（上級ガイド p.43）。場の外にある特殊エネルギーは、どのタイプでもない（「ポケモンについている
+    /// かぎり」。公式 Q&A のビリジオンEX「エメラルドスラッシュ」とプリズムエネルギー）。
     EnergyOf(EnergyType),
+    /// 手札から出してつけられるエネルギー。「手札から「ACE SPEC」のカードを出して使えない」などの効果を
+    /// 受けていると、選べない（公式 Q&A のポリゴンZ「クレイジーコード」とレガシーエネルギー）。
+    AttachableFromHand,
     /// この種類のトレーナーズ（「サポート」「グッズ」）。
     Trainer(TrainerKind),
     /// トレーナーズ（「トレーナーズを1枚選び」）。
@@ -632,6 +639,13 @@ pub enum Selection {
     AnyNumber,
     /// すべてを、1 つずつ選んだ順に。並べる順番を決めるのに使う。
     All,
+    /// ついているエネルギーを、合わせてこの個数（「エネルギーを2個選び」）。1 枚で複数個ぶんのエネルギーは
+    /// 個数で数え、どの 1 枚を除いても足りなくなるように選ぶ。2 個ぶんの 1 枚で 1 個を選んでもよい
+    /// （上級ガイド p.24、30）。足りなければ、すべてを選ぶ。
+    Units(Expr),
+    /// ついているエネルギーを、合わせてこの個数まで（「エネルギーを2個まで選び」）。数え方は
+    /// [`Selection::Units`] と同じで、途中でやめてよい。
+    UpToUnits(Expr),
 }
 
 /// 動かす先。どのカードも、そのカードの持ち主の領域へ動く。
@@ -712,7 +726,8 @@ pub enum Expr {
     PrizesRemaining(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
     DamageCounters(Target),
-    /// 対象のポケモンに付いているエネルギーの枚数の合計。
+    /// 対象のポケモンに付いているエネルギーの個数の合計（「エネルギーの数」）。1 枚で複数個ぶんの
+    /// エネルギーは個数で数える（公式 Q&A のスナノケガワ「じばさくれつ」、クエスパトラ「サイコキネシス」）。
     Energies(Target),
     /// 対象のポケモンに付いている、このタイプとして働くエネルギーの個数の合計（「悪エネルギーが
     /// ついているなら」）。すべてのタイプとして働くものも数える（上級ガイド p.43）。
@@ -1259,13 +1274,12 @@ impl Effect {
         // 同じ変数だと、つけ替える先を選んだときに選んだエネルギーが消える。
         debug_assert_ne!(energy, to, "エネルギーとつけ替える先は別の変数にする");
         let field = Target::Field(PlayerSpec::You);
-        let one = Selection::Exactly(Expr::Const(1));
         let attach = Effect::seq([
             Effect::ChoosePokemon {
                 chooser: PlayerSpec::You,
                 from: PokemonGroup::Field(PlayerSpec::You),
                 filter: PokemonFilter::Other(energy),
-                selection: one.clone(),
+                selection: Selection::Exactly(Expr::Const(1)),
                 store: to,
             },
             Effect::AttachEnergy {
@@ -1280,7 +1294,7 @@ impl Effect {
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(field),
                     filter,
-                    selection: one,
+                    selection: Selection::Units(Expr::Const(1)),
                     store: energy,
                 },
                 Effect::If {
@@ -1462,6 +1476,8 @@ impl Selection {
             Selection::AnyNumber => Selection::UpTo(limit),
             // 順番は決めず、上限までを選ぶ。
             Selection::All => Selection::Exactly(limit),
+            Selection::Units(count) => Selection::Units(min(count)),
+            Selection::UpToUnits(count) => Selection::UpToUnits(min(count)),
         }
     }
 }
@@ -1471,7 +1487,10 @@ impl CardSource {
     pub(crate) fn is_public(self) -> bool {
         match self {
             CardSource::Zone { zone, .. } => zone == CardZone::Discard,
-            CardSource::Attached(_) | CardSource::Tools(_) | CardSource::Stadium => true,
+            CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisEnergy
+            | CardSource::Stadium => true,
             CardSource::Looked(_) | CardSource::Chosen(_) => false,
         }
     }
@@ -1511,6 +1530,7 @@ impl CardFilter {
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
+            | CardFilter::AttachableFromHand
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
@@ -1539,6 +1559,7 @@ impl CardFilter {
             | CardFilter::BasicEnergy
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
+            | CardFilter::AttachableFromHand
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked

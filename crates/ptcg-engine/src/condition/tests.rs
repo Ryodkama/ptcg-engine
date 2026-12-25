@@ -354,7 +354,7 @@ fn conditions_are_recovered_while_an_effect_says_so() {
     let recipients = Recipients::Field(field.with_energy(EnergyFilter::Attached));
     let effects = [
         ContinuousEffect::NoCondition(ConditionImmunity::All),
-        ContinuousEffect::RecoversConditions,
+        ContinuousEffect::RecoversFrom(ConditionImmunity::All),
     ];
     let catalog = TestCatalog::new()
         .add_pokemon(MON, TestPokemon::basic(EnergyType::Colorless, 100))

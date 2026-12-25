@@ -104,7 +104,7 @@ pub(crate) fn wanted(db: &CardDb, id: CardId) -> Vec<Use> {
             uses.extend(used_from_field.then_some(Use::Stadium(id)));
             uses
         }
-        Some(CardData::BasicEnergy(_)) | None => Vec::new(),
+        Some(CardData::BasicEnergy(_) | CardData::SpecialEnergy(_)) | None => Vec::new(),
     }
 }
 

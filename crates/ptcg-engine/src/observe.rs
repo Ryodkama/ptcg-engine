@@ -11,7 +11,8 @@ use std::num::NonZeroU8;
 use serde::Serialize;
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
-use crate::catalog::{ContinuousEffect, EnergyType, Passive, Trigger};
+use crate::card::CardInstance;
+use crate::catalog::{CardKind, ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -110,6 +111,7 @@ pub struct PlayerView {
     effects: Vec<PlayerEffectView>,
     knock_outs: Vec<KnockOutView>,
     played: Vec<CardId>,
+    once_per_game: Vec<CardId>,
     last_attack: Option<LastAttackView>,
     used_abilities: Vec<UsedAbilityView>,
 }
@@ -197,6 +199,13 @@ impl PlayerView {
         &self.played
     }
 
+    /// このプレイヤーの、「対戦中、1回しかはたらかない」効果がもう働いたカード。名前が同じカードは、最初に
+    /// 働いた 1 枚だけを出す。公開の情報。
+    #[must_use]
+    pub fn once_per_game(&self) -> &[CardId] {
+        &self.once_per_game
+    }
+
     /// 最後に使ったワザ。前の番のものも含む。公開の情報。
     #[must_use]
     pub fn last_attack(&self) -> Option<LastAttackView> {
@@ -251,6 +260,7 @@ pub struct PokemonView {
     card: Option<CardView>,
     evolved_from: Vec<CardView>,
     energies: Vec<CardView>,
+    provided: Vec<ProvidedEnergy>,
     tools: Vec<CardView>,
     damage_counters: DamageCounters,
     entered_turn: Option<u32>,
@@ -259,6 +269,27 @@ pub struct PokemonView {
     knocked_out: bool,
     this_turn: ThisTurnView,
     stats: Option<PokemonStatsView>,
+}
+
+/// 付いているエネルギー 1 枚が働くタイプと個数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ProvidedEnergy {
+    provides: Provides,
+    units: u8,
+}
+
+impl ProvidedEnergy {
+    /// 働くタイプ。
+    #[must_use]
+    pub fn provides(self) -> Provides {
+        self.provides
+    }
+
+    /// 何個ぶんとして働くか。
+    #[must_use]
+    pub fn units(self) -> u8 {
+        self.units
+    }
 }
 
 impl PokemonView {
@@ -279,6 +310,13 @@ impl PokemonView {
     #[must_use]
     pub fn energies(&self) -> &[CardView] {
         &self.energies
+    }
+
+    /// 付いているエネルギーが、今どのタイプの何個ぶんとして働くか。並びは [`PokemonView::energies`] と
+    /// 同じ。特殊エネルギーは、ついているポケモンや場の様子で変わる。
+    #[must_use]
+    pub fn provided(&self) -> &[ProvidedEnergy] {
+        &self.provided
     }
 
     /// 付いているポケモンのどうぐ。並びはつけた順。
@@ -353,6 +391,8 @@ pub enum EffectSource {
     Trainer(CardId),
     /// ポケモンのどうぐ。
     Tool(CardId),
+    /// 特殊エネルギー。
+    Energy(CardId),
 }
 
 /// 場のポケモンが受けている効果の中身。
@@ -563,6 +603,7 @@ impl GameState {
                 .flatten(),
             evolved_from: known(pokemon.evolved_from()),
             energies: known(pokemon.energies()),
+            provided: self.provided_energies(pokemon, me),
             tools: known(pokemon.tools()),
             damage_counters: pokemon.damage_counters(),
             entered_turn: pokemon.entered_turn(),
@@ -608,9 +649,35 @@ impl GameState {
                 .played_this_turn(self.turn(), owner)
                 .filter_map(|card| Some(self.card(card)?.id()))
                 .collect(),
+            once_per_game: self.history().once_per_game(owner).to_vec(),
             last_attack: self.last_attack_view(owner),
             used_abilities: self.used_ability_views(owner),
         }
+    }
+
+    fn provided_energies(&self, pokemon: &FieldPokemon, me: PlayerId) -> Vec<ProvidedEnergy> {
+        let mut provided = Vec::with_capacity(pokemon.energies().len());
+        for &card in pokemon.energies() {
+            let Some(id) = self.card(card).map(CardInstance::id) else {
+                continue;
+            };
+            // 基本エネルギーだけなら、派生値を引かずに決まる。
+            let (provides, units) = match self.catalog().kind(id) {
+                Some(CardKind::BasicEnergy { energy_type }) => (Provides::Type(energy_type), 1),
+                Some(CardKind::SpecialEnergy) => {
+                    let derived = self.derived().pokemon(pokemon.card());
+                    let Some(unit) = derived.and_then(|values| values.energy().unit(card)) else {
+                        continue;
+                    };
+                    (unit.provides, unit.count)
+                }
+                Some(CardKind::Pokemon { .. } | CardKind::Trainer(_)) | None => continue,
+            };
+            if self.is_known(card, me) {
+                provided.push(ProvidedEnergy { provides, units });
+            }
+        }
+        provided
     }
 
     fn knock_out_views(&self, owner: PlayerId) -> Vec<KnockOutView> {
@@ -634,6 +701,7 @@ impl GameState {
             Origin::Ability(_) => EffectSource::Ability(card),
             Origin::Trainer(_) => EffectSource::Trainer(card),
             Origin::Tool(_) => EffectSource::Tool(card),
+            Origin::Energy(_) => EffectSource::Energy(card),
         })
     }
 

@@ -14,9 +14,9 @@ mod tests;
 
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
-    CardCatalog, CardIdx, CardKind, CardView, Choice, CounterCondition, DecisionKind, EffectPrompt,
-    HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonStatsView,
-    PokemonView, SpecialCondition, WeaknessModifier,
+    CardIdx, CardView, Choice, CounterCondition, DecisionKind, EffectPrompt, HiddenZone,
+    Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonStatsView, PokemonView,
+    SpecialCondition, WeaknessModifier,
 };
 
 use crate::hash::Fnv1a;
@@ -326,10 +326,8 @@ impl Encoding {
             paralyzed_turn: conditions.paralyzed_since().map_or(0, |t| number(t.get())),
             ..EntityRow::default()
         };
-        for energy in pokemon.energies() {
-            if let Some((provides, units)) = db.kind(energy.id()).and_then(CardKind::energy) {
-                row.add_energy(provides, units);
-            }
+        for energy in pokemon.provided() {
+            row.add_energy(energy.provides(), energy.units());
         }
         self.add_entity(db, pokemon.card(), row);
         pokemon_row(pokemon).write(&mut self.pokemon);
@@ -417,6 +415,17 @@ impl Encoding {
                 pokemon: self.row_of(used.pokemon()),
                 index: i32::from(used.attack().0),
                 attack_card: card_number(db, used.of()),
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
+        for &card in side.view.once_per_game() {
+            let row = HistoryRow {
+                record: ONCE_PER_GAME,
+                side: side.code,
+                card: card_number(db, card),
+                pokemon: NO_ROW,
+                index: -1,
                 ..HistoryRow::default()
             };
             row.write(&mut self.history);
@@ -760,7 +769,8 @@ fn add_stats(row: &mut PokemonRow, stats: &PokemonStatsView) {
 fn printed_hp(db: &CardDb, card: CardView) -> i32 {
     match db.get(card.id()) {
         Some(CardData::Pokemon(pokemon)) => i32::from(pokemon.hp.0),
-        Some(CardData::BasicEnergy(_) | CardData::Trainer(_)) | None => 0,
+        Some(CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_))
+        | None => 0,
     }
 }
 
@@ -777,6 +787,7 @@ const KNOCKED_OUT: i32 = 1;
 const PLAYED: i32 = 2;
 const ABILITY_USED: i32 = 3;
 const ATTACK_USED: i32 = 4;
+const ONCE_PER_GAME: i32 = 5;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

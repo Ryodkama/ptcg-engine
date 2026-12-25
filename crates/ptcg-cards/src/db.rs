@@ -12,11 +12,14 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags, DefId, Hp,
-    NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Stage, Trigger, UseEffect,
+    NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, SpecialEnergyDef, Stage,
+    Trigger, UseEffect,
 };
 use serde::Deserialize;
 
-use crate::data::{BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, Trainer};
+use crate::data::{
+    BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, SpecialEnergy, Trainer,
+};
 use crate::name_part::NameParts;
 use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError};
@@ -256,7 +259,7 @@ impl CardDb {
     fn pokemon(&self, id: CardId) -> Option<&Pokemon> {
         match self.get(id)? {
             CardData::Pokemon(p) => Some(p),
-            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
         }
     }
 }
@@ -271,6 +274,7 @@ impl CardCatalog for CardDb {
             CardData::BasicEnergy(e) => CardKind::BasicEnergy {
                 energy_type: e.energy_type,
             },
+            CardData::SpecialEnergy(_) => CardKind::SpecialEnergy,
             CardData::Trainer(t) => CardKind::Trainer(t.trainer_kind),
         })
     }
@@ -342,6 +346,10 @@ impl CardCatalog for CardDb {
             .map_or(&[], CardEffects::tool_triggers)
     }
 
+    fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
+        self.card_effects(id)?.energy.as_ref()
+    }
+
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         self.card_effects(id)?.trainer_effect()
     }
@@ -377,6 +385,7 @@ fn check_tags(cards: &[CardData]) -> Result<(), CardDbError> {
         let fits = match card {
             CardData::Pokemon(_) => CardTag::fits_pokemon,
             CardData::Trainer(_) => CardTag::fits_trainers,
+            CardData::SpecialEnergy(_) => CardTag::fits_energies,
             // タグを持たない
             CardData::BasicEnergy(_) => continue,
         };
@@ -394,7 +403,7 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
         .iter()
         .filter_map(|card| match card {
             CardData::Pokemon(p) => Some(p),
-            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
         })
         .collect();
     let names: BTreeSet<&str> = pokemon.iter().map(|p| p.name.as_str()).collect();
@@ -459,11 +468,14 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
                     name: from.clone(),
                 }
             })?),
-            CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            CardData::Pokemon(_)
+            | CardData::BasicEnergy(_)
+            | CardData::SpecialEnergy(_)
+            | CardData::Trainer(_) => None,
         };
         let owner = match card {
             CardData::Pokemon(p) => owner_of(&p.name),
-            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
         };
         groups.push(Groups {
             name,
@@ -490,13 +502,14 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
 }
 
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
-/// 基本エネルギーでは出すタイプ、トレーナーズでは種類と効果文。
+/// 基本エネルギーでは出すタイプ、特殊エネルギーでは効果文、トレーナーズでは種類と効果文。
 ///
 /// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に関わらないので
 /// 比べない（docs/design-cards.md 3 章）。ACE SPEC だけは、同じ効果文でもデッキの決まりが違うので分ける。
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
 fn same_effects(a: &CardData, b: &CardData) -> bool {
+    let ace_spec = |tags: CardTags| tags.contains(CardTag::AceSpec);
     match (a, b) {
         (CardData::Pokemon(a), CardData::Pokemon(b)) => {
             let Pokemon {
@@ -538,14 +551,28 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 tags,
                 text,
             } = a;
-            let ace_spec = |tags: CardTags| tags.contains(CardTag::AceSpec);
             *trainer_kind == b.trainer_kind
                 && ace_spec(*tags) == ace_spec(b.tags)
                 && *text == b.text
         }
-        (CardData::Pokemon(_), CardData::BasicEnergy(_) | CardData::Trainer(_))
-        | (CardData::BasicEnergy(_), CardData::Pokemon(_) | CardData::Trainer(_))
-        | (CardData::Trainer(_), CardData::Pokemon(_) | CardData::BasicEnergy(_)) => false,
+        (CardData::SpecialEnergy(a), CardData::SpecialEnergy(b)) => {
+            let SpecialEnergy {
+                id: _,
+                name: _,
+                expansion: _,
+                regulations: _,
+                tags,
+                text,
+            } = a;
+            ace_spec(*tags) == ace_spec(b.tags) && *text == b.text
+        }
+        (
+            CardData::Pokemon(_)
+            | CardData::BasicEnergy(_)
+            | CardData::SpecialEnergy(_)
+            | CardData::Trainer(_),
+            _,
+        ) => false,
     }
 }
 
@@ -668,7 +695,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 8, "cards": [
+        json!({"v": 9, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -1087,20 +1114,30 @@ mod tests {
     }
 
     #[test]
-    fn ace_spec_splits_def_id_of_trainers() {
-        let trainer = |id: u32, tags: &[&str]| {
-            json!({"kind": "trainer", "id": id, "name": "ボール", "expansion": "SV1S",
-                   "regulations": [], "trainer": "item", "tags": tags, "text": "効果文。"})
-        };
+    fn ace_spec_splits_def_id() {
         let mut f = file();
-        f["cards"].as_array_mut().unwrap().extend([
-            trainer(40, &[]),
-            trainer(41, &["ancient"]),
-            trainer(42, &["ace_spec"]),
-        ]);
+        let kinds = [
+            json!({"kind": "trainer", "name": "ボール", "trainer": "item", "text": "効果文。"}),
+            json!({"kind": "special_energy", "name": "エネルギー", "text": "効果文。"}),
+        ];
+        for (kind, card) in (4..).zip(&kinds) {
+            for (i, tags) in (0..).zip([vec![], vec!["ancient"], vec!["ace_spec"]]) {
+                // 「古代」の特殊エネルギーは無い。
+                let tags = if kind == 5 && i == 1 { vec![] } else { tags };
+                let mut card = card.clone();
+                card["id"] = json!(kind * 10 + i);
+                card["expansion"] = json!("SV1S");
+                card["regulations"] = json!([]);
+                card["tags"] = json!(tags);
+                f["cards"].as_array_mut().unwrap().push(card);
+            }
+        }
         let db = load(&f).unwrap();
-        assert_eq!(db.def_id(CardId(40)), db.def_id(CardId(41)));
-        assert_ne!(db.def_id(CardId(40)), db.def_id(CardId(42)));
+        for first in [40_u32, 50] {
+            let def = |i: u32| db.def_id(CardId(first + i));
+            assert_eq!(def(0), def(1));
+            assert_ne!(def(0), def(2));
+        }
     }
 
     #[test]

@@ -452,6 +452,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、無色エネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、\
+              無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::NegateSpecialEnergy(1),
+            )]
+            .into())
+        },
+    },
     // 句 {field}の特性は、すべてなくなる。（値 おたがいの場の無色ポケモン全員）
     Entry {
         key: "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。",
@@ -839,7 +851,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::discard_energy(
                 Target::Field(PlayerSpec::Opponent),
-                Selection::Exactly(n(1)),
+                Selection::Units(n(1)),
                 Var(0),
             ))
             .when(Cond::KnockedOutLastTurn(PlayerSpec::You))
@@ -1021,7 +1033,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -1617,12 +1629,14 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     FieldFilter::new(Whose::Own, Position::Any)
                         .tagged(TagFilter::With(CardTag::Ancient)),
                 )),
-                Passive::new(Recipients::This, ContinuousEffect::RecoversConditions).only_while(
-                    PassiveCondition::Holder(
-                        FieldFilter::new(Whose::Own, Position::Any)
-                            .tagged(TagFilter::With(CardTag::Ancient)),
-                    ),
-                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::All),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::Ancient)),
+                )),
             ]
             .into())
         },
@@ -2006,7 +2020,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         FieldFilter::new(Whose::Both, Position::Any)
                             .with_energy(EnergyFilter::Attached),
                     ),
-                    ContinuousEffect::RecoversConditions,
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::All),
                 ),
             ]
             .into())
@@ -2144,7 +2158,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Cond::heads(Var(1)),
                     Effect::discard_energy(
                         Target::Field(PlayerSpec::Opponent),
-                        Selection::Exactly(n(1)),
+                        Selection::Units(n(1)),
                         Var(0),
                     ),
                 ),
@@ -2356,7 +2370,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -2380,7 +2394,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -2395,10 +2409,13 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             player: PlayerSpec::You,
                             zone: CardZone::Hand,
                         },
-                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                            CardFilter::Pokemon,
-                            CardFilter::AnyTrainer,
-                        ]))),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::AttachableFromHand,
+                        ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(1),
                     },
@@ -2510,7 +2527,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         ]))),
                         CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
                     ]),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -3396,7 +3413,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
                     filter: CardFilter::Any,
-                    selection: Selection::UpTo(n(2)),
+                    selection: Selection::UpToUnits(n(2)),
                     store: Var(0),
                 },
                 Effect::AttachEnergy {
