@@ -1134,6 +1134,16 @@ mod energy_units {
         assert!(!energy.pays(&Cost::printed(&[FIRE, FIRE])));
     }
 
+    /// 個数の多いカードから数える。つけた順にはよらない。
+    #[test]
+    fn fewest_cards_takes_the_largest_first() {
+        let colorless = of_type(COLORLESS);
+        let energy = units(&[(colorless, 1), (colorless, 1), (colorless, 3)]);
+        for (need, cards) in [(0, 0), (1, 1), (3, 1), (4, 2), (5, 3), (9, 3)] {
+            assert_eq!(energy.fewest_cards(need), cards, "{need}");
+        }
+    }
+
     /// 「超悪の2つのタイプのエネルギー2個ぶん」は、1 個ごとに超か悪のどちらかとして使う。
     #[test]
     fn two_types_energy_pays_one_type_per_unit() {

@@ -1405,3 +1405,84 @@ fn energy_discarded_by_a_listener_does_not_come_back() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [RETURNS]);
 }
+
+/// ワザが失敗しても、それまでの効果でトラッシュしたものは、つけなおす。
+#[test]
+fn energy_comes_back_even_when_the_attack_fails() {
+    let failing = Effect::seq([discard_energies(Target::This), Effect::FailAttack]);
+    let you = Side::new().active(pokemon(PLAIN).energies([RETURNS]));
+    let mut game = returning_energy(failing, you, Side::new().active(PLAIN));
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).energies().len(), 1);
+    assert!(game.ids(YOU, Zone::Discard).is_empty());
+}
+
+/// 選ぶ条件が見ていなくても、手札からつけられない特殊エネルギーは、つける時点でつけない。
+#[test]
+fn special_energy_that_cannot_be_attached_stays_in_the_hand() {
+    let attach = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::Any,
+            store: Var(0),
+        },
+        Effect::AttachEnergy {
+            cards: Var(0),
+            to: Target::This,
+        },
+    ]);
+    let forbid = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::You,
+        recipients: Recipients::Players(Whose::Own),
+        effect: ContinuousEffect::CannotAttachSpecialEnergy,
+        duration: Duration::ThisTurn,
+    };
+    for forbidden in [false, true] {
+        let you = Side::new().active(PLAIN).hand([RETURNS]);
+        let nothing = Effect::seq([]);
+        let mut game = returning_energy(nothing, you, Side::new().active(PLAIN));
+        if forbidden {
+            game.resolve(forbid.clone());
+            game.decision();
+        }
+        game.resolve(attach.clone());
+        game.decision();
+        let attached = game.active(YOU).energies().len();
+        assert_eq!(attached, usize::from(!forbidden));
+        let hand = game.ids(YOU, Zone::Hand).len();
+        assert_eq!(hand, usize::from(forbidden));
+    }
+}
+
+/// 番の終わりにトラッシュしたエネルギーで残り HP がなくなったら、ポケモンチェックの前に、番の中のきぜつとして
+/// 処理する。
+#[test]
+fn losing_the_energy_at_the_end_of_the_turn_can_knock_out() {
+    const ENDS: CardId = CardId(3);
+    let energy = SpecialEnergyDef {
+        passives: vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(50))],
+        discarded_at_end_of_turn: true,
+        ..SpecialEnergyDef::new(Provides::Type(EnergyType::Colorless), 1)
+    };
+    let catalog = TestCatalog::new()
+        .add_pokemon(PLAIN, TestPokemon::basic(EnergyType::Colorless, 100))
+        .add_special_energy_def(ENDS, energy)
+        .build();
+    let side = |side: Side| side.prizes([PLAIN; 6]).deck([PLAIN; 9]);
+    let holder = pokemon(PLAIN).energies([ENDS]).counters(12);
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(side(Side::new().active(holder).bench(PLAIN)))
+        .opponent(side(Side::new().active(PLAIN)))
+        .build();
+    game.end_turn();
+    let prize = DecisionKind::TakePrize { count: 1 };
+    assert_eq!(game.waiting(), (OPPONENT, prize));
+    // ポケモンチェックのきぜつなら、番の記録に入らない。
+    let view = game.state().observe(OPPONENT);
+    assert_eq!(view.player(YOU).knock_outs().len(), 1);
+}

@@ -638,6 +638,7 @@ fn energy_discarded_by_a_fire_pokemon_returns_to_the_hand() {
 }
 
 /// 相手のワザのダメージできぜつしたとき、対戦中に 1 回だけ、とられるサイドが少なくなる。
+/// 別の刷りも、名前が同じなら合わせて 1 回。
 #[effect_test(
     "このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー1個ぶんとしてはたらく。このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは1枚少なくなる。対戦中、自分の「レガシーエネルギー」のこの効果は、1回しかはたらかない。"
 )]
@@ -645,8 +646,13 @@ fn fewer_prizes_once_per_game() {
     let mut table = Table::new(FEWER_PRIZES);
     table.special.name = "レガシーエネルギー".to_owned();
     table.holder.prizes = PrizeCount(2);
-    let holder = || pokemon(HOLDER).energies([SPECIAL]);
-    let you = Side::new().active(holder()).bench(holder());
+    // OTHER は、同じカードの別の刷り。
+    table.other = SpecialEnergy {
+        id: OTHER,
+        ..table.special.clone()
+    };
+    let holder = |energy| pokemon(HOLDER).energies([energy]);
+    let you = Side::new().active(holder(SPECIAL)).bench(holder(OTHER));
     let mut game = table.game(you, Side::new().active(FIGHTER));
     assert!(
         game.state()
@@ -665,6 +671,27 @@ fn fewer_prizes_once_per_game() {
     game.end_turn();
     game.use_attack(0);
     assert_eq!(game.waiting().1, DecisionKind::TakePrize { count: 2 });
+}
+
+/// とられるサイドの枚数は、きぜつしたときに決まる。きぜつしたときの特性でエネルギーをつけ替えても変わらない。
+#[effect_test(
+    "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、このポケモンについている水エネルギーを2枚まで選び、ベンチポケモン1匹につけ替える。"
+)]
+fn prizes_are_decided_before_the_energy_moves() {
+    let moves = "このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、このポケモンについている水エネルギーを2枚まで選び、ベンチポケモン1匹につけ替える。";
+    let mut table = Table::new(FEWER_PRIZES);
+    table.special.name = "レガシーエネルギー".to_owned();
+    table.holder.prizes = PrizeCount(2);
+    table.holder.abilities.push(ability(moves));
+    let mut game = table.attached([SPECIAL]);
+    game.end_turn();
+    game.use_attack(0);
+    choose(&mut game, SPECIAL);
+    choose(&mut game, FIGHTER);
+    assert_eq!(game.waiting().1, DecisionKind::TakePrize { count: 1 });
+    assert_eq!(game.bench(YOU, 0).energies().len(), 1);
+    let view = game.state().observe(OPPONENT);
+    assert_eq!(view.player(YOU).once_per_game(), [SPECIAL]);
 }
 
 /// 自分の番の終わりにだけトラッシュする。
@@ -884,4 +911,51 @@ fn typed_energies_include_special_energies_that_provide_the_type() {
         };
         assert_eq!(game.offers(choice), usable);
     }
+}
+
+/// にげるためのエネルギーの数は、にげると決めたときに決まる。セラピーエネルギーを先にトラッシュして
+/// ルミナスエネルギーがすべてのタイプにもどり、「げつめんゾーン」が働いても、残りを払う。
+#[effect_test(
+    "このポケモンがいるかぎり、超エネルギーがついている自分のポケモン全員のにげるためのエネルギーは、すべてなくなる。"
+)]
+fn the_retreat_cost_is_decided_when_retreating() {
+    let zone = "このポケモンがいるかぎり、超エネルギーがついている自分のポケモン全員のにげるためのエネルギーは、すべてなくなる。";
+    for first in [SPECIAL, OTHER] {
+        let mut table = Table::new(LUMINOUS);
+        table.other = special(OTHER, AWAKE);
+        table.holder.retreat = RetreatCost(2);
+        table.fighter.abilities.push(ability(zone));
+        let mut game = table.attached([SPECIAL, OTHER]);
+        game.apply(Choice::Retreat);
+        choose(&mut game, first);
+        let paying = (YOU, DecisionKind::RetreatEnergy { cost: 2 });
+        assert_eq!(game.waiting(), paying, "{first:?}");
+        let rest = offered(&mut game);
+        choose(&mut game, rest[0]);
+        choose(&mut game, FIGHTER);
+        assert_eq!(game.ids(YOU, Zone::Discard).len(), 2);
+    }
+}
+
+/// 手札からつけられないエネルギーは、相手のエネルギーをもどしたあとも選べない（公式 Q&A のポリゴンZ
+/// 「クレイジーコード」とレガシーエネルギー）。
+#[effect_test(
+    "相手のバトルポケモンについているエネルギーを1個選び、相手の手札にもどす。その後、自分の手札からエネルギーを1枚選び、バトルポケモンにつける。"
+)]
+fn supporters_only_offer_energies_that_can_be_attached() {
+    let supporter = "相手のバトルポケモンについているエネルギーを1個選び、相手の手札にもどす。その後、自分の手札からエネルギーを1枚選び、バトルポケモンにつける。";
+    let forbid =
+        "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。";
+    let you = Side::new().active(HOLDER).hand([SPECIAL, FIRE, CARD]);
+    let theirs = Side::new().active(pokemon(FIGHTER).energies([FIRE]));
+    let mut game = Table::new(AWAKE)
+        .card(TrainerKind::Supporter, supporter)
+        .fighter(forbid)
+        .game(you, theirs);
+    game.end_turn();
+    game.use_attack(0);
+    game.play(CARD);
+    choose(&mut game, FIRE);
+    let hand = offered(&mut game);
+    assert!(hand.contains(&FIRE) && !hand.contains(&SPECIAL));
 }
