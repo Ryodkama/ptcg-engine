@@ -1,9 +1,11 @@
 //! ワザのテスト。根拠は上級ガイド p.4〜6（ワザを使う手順、ダメージ計算の手順）。
 //! カードは架空のもの。
 
+mod borrowed;
 mod prevention;
 mod procedure;
 mod terastal;
+mod twice;
 
 use std::sync::Arc;
 

@@ -25,6 +25,12 @@ EFFECTS = [
     "EvolveAnyTurn",
     "AttackOnFirstTurn",
     {"CannotUseAttack": 1},
+    {"CannotUseAttackOf": {"card": 1, "attack": 1}},
+    {"UseAttacksOf": "EvolvedFrom"},
+    {"UseAttacksOf": "OwnBench"},
+    {"AttackTwice": {"own_only": True}},
+    {"AttackTwice": {"own_only": False}},
+    "RecoversConditions",
     "AttackNeedsHeads",
     {"NoAttackDamage": "OpponentsPokemon"},
     {"NoAttackDamageFrom": "Basic"},
@@ -206,6 +212,9 @@ class SameAsTheDictionary(unittest.TestCase):
             "AddType": [(0, False, "type:fire", None)],
             "Cannot": [(0, False, "retreat", None)],
             "CannotUseAttack": [(1, False, None, None)],
+            "CannotUseAttackOf": [(1, False, None, None)],
+            "UseAttacksOf": [(0, False, "evolved_from", None), (0, False, "own_bench", None)],
+            "AttackTwice": [(0, False, "own_attacks", None), (0, False, None, None)],
             "NoAttackDamage": [(0, False, None, "opponents_pokemon")],
             "NoAttackDamageFrom": [(0, False, "basic", None), (0, False, "type:water", None)],
             "NoAttackDamageFromOpponents": [
@@ -310,11 +319,16 @@ class SameAsTheDictionary(unittest.TestCase):
             ask["picked"] = [choices[0]]
             ask["picks"] = {"picked": 1, "min": 0, "max": 3}
             effect["vars"]["7"] = {"Pokemon": [state["players"][me]["active"]["id"]]}
+            borrowed = {"card": 1, "attack": 1}
+            effect["using"] = {"used": [borrowed], "before_change": 0, "next": None}
 
         other = edited(game, change)
         self.check(other)
         self.assertEqual(other.observe(me)["picked"]["cards"][0]["idx"], choices[0])
         self.assertEqual([c["idx"] for c in other.observe(me)["resolving"][0]["held"]], [active])
+        [resolving] = rows(other.encode(me))["resolving"]
+        using = (resolving["using_card"], resolving["using_attack"])
+        self.assertEqual(using, (CARDS.card_number(1), 1))
         for player, picker, zones in ((me, "own", ["deck"]), (1 - me, "opponent", [])):
             found = rows(other.encode(player))
             top = found["globals"]

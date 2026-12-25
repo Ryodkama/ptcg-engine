@@ -416,6 +416,7 @@ impl Encoding {
                 turn: number(used.turn()),
                 pokemon: self.row_of(used.pokemon()),
                 index: i32::from(used.attack().0),
+                attack_card: card_number(db, used.of()),
                 ..HistoryRow::default()
             };
             row.write(&mut self.history);
@@ -430,6 +431,12 @@ impl Encoding {
                 source_card,
                 card: self.row_of(effect.card().map(CardView::idx)),
                 attack: effect.attack().map_or(-1, |attack| i32::from(attack.0)),
+                using_card: effect
+                    .using()
+                    .map_or(0, |attack| card_number(db, attack.card)),
+                using_attack: effect
+                    .using()
+                    .map_or(-1, |attack| i32::from(attack.attack.0)),
                 user: side(observation.me(), effect.user()),
             };
             row.write(&mut self.resolving);
@@ -534,6 +541,7 @@ impl Encoding {
             row.stadium_effect_used = i32::from(stadium.is_some());
             row.stadium_effect_card = stadium.map_or(0, |card| self.place(card).card);
         }
+        row.first_attack = i32::from(observation.first_attack());
         if let Some(picked) = observation.picked() {
             row.effect_picker = side(me, picked.player());
             row.effect_picked = number(picked.count());

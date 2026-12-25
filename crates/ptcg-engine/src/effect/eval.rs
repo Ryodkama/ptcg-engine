@@ -85,7 +85,9 @@ impl Vars {
             .values()
             .flat_map(|value| match value {
                 Value::Pokemon(pokemon) => pokemon.as_slice(),
-                Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } => &[],
+                Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => {
+                    &[]
+                }
             })
             .copied()
     }

@@ -48,6 +48,7 @@ row! {
         max_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最大";
         effect_picker: Category(v::SIDE), "効果の中で 1 つずつ選んでいる途中のプレイヤー。相手のこともある";
         effect_picked: Number, "effect_picker がもう選んだ数。何を選んだかは entities の picked。相手が伏せて選んでいれば、数だけが分かる";
+        first_attack: Flag, "この番の 1 回目のワザの途中か。ワザを 2 回連続で使えるポケモンなら、このあとにもう 1 回使える";
     }
 }
 
@@ -131,7 +132,9 @@ row! {
         source: Category(v::SOURCE), "効果を持つカードの種類";
         source_card: Card, "効果を持つカード";
         card: Entity, "そのカードが今どこにあるか分かれば、その行";
-        attack: Number, "ワザなら、カードの中の並び順。ほかは -1";
+        attack: Number, "ワザなら、宣言したワザの、カードの中の並び順。ほかは -1";
+        using_card: Card, "ワザなら、今解決しているワザが書かれているカード。効果で選んだワザを使っていれば、そのカード";
+        using_attack: Number, "using_card の中の、今解決しているワザの並び順。ほかは -1";
         user: Category(v::SIDE), "使っているプレイヤー";
     }
 }
@@ -167,6 +170,7 @@ row! {
         turn: Number, "その番の数";
         pokemon: Entity, "ワザか特性を使ったポケモンが、まだ場にいれば、その行";
         index: Number, "ワザか特性の、カードの中の並び順。ほかは -1";
+        attack_card: Card, "使ったワザが書かれているカード。ワザでなければ 0";
         by_attack_damage: Flag, "ワザのダメージできぜつしたか";
         type_grass: Flag, "きぜつしたとき、草タイプだったか";
         type_fire: Flag, "きぜつしたとき、炎タイプだったか";

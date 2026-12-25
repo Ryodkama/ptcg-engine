@@ -566,3 +566,86 @@ fn a_loop_skips_a_pokemon_that_has_left_play() {
     assert!(game.state().zones(YOU).bench().is_empty());
     assert_eq!(game.ids(YOU, Zone::Hand), [STAGE1]);
 }
+
+/// 「このカードと入れ替える」。いちばん上のカードだけが替わり、もとのカードは山札にもどる。進化前のカード、
+/// ダメカン、受けている効果、場に出た番は残る（公式 Q&A のイルカマン「マイティチェンジ」）。
+#[test]
+fn replacing_the_top_card_keeps_everything_else() {
+    let effect = |choose_from: CardFilter| {
+        Effect::seq([
+            Effect::ApplyContinuous {
+                target: Target::This,
+                effect: ContinuousEffect::MaxHp(30),
+                duration: crate::applied::Duration::WhileInPlay,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                filter: choose_from,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::ReplaceCard {
+                card: V0,
+                pokemon: Target::This,
+            },
+            Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            },
+        ])
+    };
+    let start = || {
+        let active = pokemon(BASIC)
+            .counters(3)
+            .condition(SpecialCondition::Poisoned);
+        let you = Side::new().active(active).hand([STAGE1]);
+        let mut game = game(3, you.deck([OTHER_STAGE1, BASIC]));
+        let choice = Choice::Evolve {
+            card: game.in_hand(YOU, STAGE1),
+            target: game.active(YOU).card(),
+        };
+        game.apply(choice);
+        game.decision();
+        let evolved = game.active(YOU).card();
+        let poisoned = SpecialCondition::Poisoned;
+        game.state_mut()
+            .apply_condition(evolved, poisoned, None)
+            .unwrap();
+        game
+    };
+    let mut game = start();
+    let before = game.active(YOU).clone();
+    game.resolve(effect(CardFilter::SameName(OTHER_STAGE1)));
+    let card = card_in(&game, YOU, Zone::Deck, OTHER_STAGE1);
+    game.choose(card);
+    assert_resolved(&mut game);
+    let after = game.active(YOU);
+    assert_eq!(after.card(), card);
+    assert_eq!(after.id(), before.id());
+    assert_eq!(after.evolved_from(), before.evolved_from());
+    assert_eq!(after.damage_counters(), DamageCounters(3));
+    assert_eq!(after.conditions(), before.conditions());
+    assert_eq!(after.entered_turn(), before.entered_turn());
+    let derived = game.state().derived().pokemon(card).unwrap();
+    assert_eq!(derived.max_hp(), Some(crate::catalog::Hp(130)));
+    let mut deck = game.ids(YOU, Zone::Deck);
+    deck.sort();
+    assert_eq!(deck, [BASIC, STAGE1]);
+    assert_can_be_saved(&game);
+    // もとのカードが山札にもどったことは両者に分かり、どこにあるかは分からない。
+    for viewer in PlayerId::ALL {
+        let view = game.state().observe(viewer);
+        let deck = view.player(YOU).deck();
+        assert!(deck.positions().is_empty(), "{viewer:?}");
+    }
+
+    // 選ばなければ、何も替わらない。
+    let mut none = start();
+    none.resolve(effect(CardFilter::SameName(OTHER_STAGE1)));
+    none.done();
+    assert_resolved(&mut none);
+    assert_eq!(none.id_of(none.active(YOU).card()), STAGE1);
+}

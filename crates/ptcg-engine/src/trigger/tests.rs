@@ -1,5 +1,7 @@
 //! トリガーと順番を決める人のテスト。カードは架空のもの。
 
+mod moves;
+
 use std::num::NonZeroU32;
 use std::sync::Arc;
 

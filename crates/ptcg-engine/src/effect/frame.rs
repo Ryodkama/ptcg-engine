@@ -346,7 +346,7 @@ impl EffectFrame {
                 let tops = picked.iter().filter_map(|&id| field_pokemon(state, id));
                 (picked.len(), tops.map(FieldPokemon::card).collect())
             }
-            AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
+            AskKind::Attack { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
         };
         Some((ask.chooser, count, cards))
     }
