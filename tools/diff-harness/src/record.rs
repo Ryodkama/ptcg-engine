@@ -530,9 +530,11 @@ impl Recorder {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(unexpected)?;
+        // 使うワザは、C++ 版では宣言と合わせて選ぶことがあるので、盤面を比べない。
+        let shown = (name != "pick_attack").then_some(state);
         self.observe(
             format!("{name} {} {}", p(player), option_set(options)),
-            None,
+            shown,
         );
         let taken = if choice == Choice::Done {
             None

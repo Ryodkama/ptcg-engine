@@ -22,6 +22,8 @@ const PULL: CardId = CardId(6);
 const FAINTS: CardId = CardId(7);
 /// ポケモンチェックのたび、このポケモンはきぜつする。
 const FAINTS_IN_CHECKUP: CardId = CardId(8);
+/// バトル場で相手のワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを 3 個のせる。
+const RETALIATES: CardId = CardId(9);
 
 const HIT_AND_SWITCH: u8 = 0;
 const FAINT: u8 = 1;
@@ -85,6 +87,16 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_item(
             PULL,
             UseEffect::new(choose_and_switch(PlayerSpec::Opponent)),
+        )
+        .add_pokemon(
+            RETALIATES,
+            basic(200).trigger(
+                TriggerWhen::DamagedInActiveByOpponent,
+                Effect::PlaceDamageCounters {
+                    target: Target::AttackUser,
+                    count: Expr::Const(3),
+                },
+            ),
         )
         .add_pokemon(
             FAINTS,
@@ -222,6 +234,22 @@ fn an_attack_that_switches_lets_the_ability_be_used() {
     assert_eq!(fatal.waiting(), (YOU, DecisionKind::DeclaredAbility));
     fatal.done();
     assert_eq!(fatal.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+}
+
+/// 相手の「ワザのダメージを受けたとき」の効果より先に使う（ガイドと Q&A に記述なし。C++ 版と同じ）。
+#[test]
+fn the_ability_is_used_before_effects_of_receiving_damage() {
+    let you = Side::new().active(ATTACKER).bench(ENTERS);
+    let mut game = game(you, Side::new().active(RETALIATES));
+    game.use_attack(HIT_AND_SWITCH);
+    let benched = game.bench(YOU, 0).card();
+    game.choose(benched);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+    assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(0));
+    use_ability(&mut game, ENTERS);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(3));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(10));
 }
 
 /// ワザできぜつしたあとに出したときも、番を終える前に使える（公式 Q&A のテツノブジンexとバケッチャ

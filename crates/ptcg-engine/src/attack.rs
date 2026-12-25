@@ -547,10 +547,10 @@ impl AttackFrame {
                     // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
                     self.stage = AttackStage::FillActive;
                     state.push_frame(Frame::Attack(self));
-                    // ワザの効果で入れ替わったポケモンの特性は、効果のあと、きぜつの確認の前に使う。ガイドに
-                    // 記述が無く、C++ 版に合わせる。
-                    state.push_frame(Frame::Turn(TurnFrame::DeclaredAbilities));
                     trigger::queue(state, TriggerTiming::OnDamaged);
+                    // ワザの効果で入れ替わったポケモンの特性は、効果のあと、ダメージを受けたときの効果より先に
+                    // 使う。ガイドに記述が無く、C++ 版に合わせる。
+                    state.push_frame(Frame::Turn(TurnFrame::DeclaredAbilities));
                     return Ok(Progress::Running);
                 }
                 AttackStage::FillActive => {
