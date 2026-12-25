@@ -196,9 +196,12 @@ pub(crate) enum TurnFrame {
     Main,
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
-    /// にげるプレイヤーと必要な数は保存せず、手番とバトルポケモンのにげるコストから毎回導く
-    /// （判断を保存せず作り直すのと同じ考え。保存データを書き換えても、少なくにげられない）。
+    /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
+    /// 決めたときの数を持つ（ルミナスエネルギーは、ほかの特殊エネルギーがなくなるとすべてのタイプにもどり、
+    /// ピクシーex「げつめんゾーン」でにげるためのエネルギーがなくなる）。
     RetreatEnergy {
+        /// 必要な個数。
+        cost: u8,
         /// これまでにトラッシュした個数。
         discarded: u8,
         /// トラッシュしたエネルギーのうち、最も少ない 1 枚の個数。まだトラッシュしていなければ 0。
@@ -233,15 +236,15 @@ impl TurnFrame {
                 )
             }
             TurnFrame::RetreatEnergy {
+                cost,
                 discarded,
                 smallest,
             } => {
                 let player = state.turn()?.player();
-                let cost = actions::retreat_cost(state, player)?;
                 // 2 個ぶんのカードで払うと、コストを超えることがある。
                 let picks = Picks::exactly(cost).with_picked(discarded.min(cost))?;
                 let choices = picks.choices(actions::retreat_energy_choices(
-                    state, player, discarded, smallest,
+                    state, player, cost, discarded, smallest,
                 ))?;
                 PendingDecision::new(player, DecisionKind::RetreatEnergy { cost }, choices, picks)
             }
@@ -280,9 +283,10 @@ impl TurnFrame {
             }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
-            TurnFrame::RetreatEnergy { discarded, .. } => {
-                let cost = actions::retreat_cost(state, turn.player());
-                if cost.is_none_or(|cost| discarded < cost) {
+            TurnFrame::RetreatEnergy {
+                cost, discarded, ..
+            } => {
+                if discarded < cost {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
                 }
             }
@@ -314,9 +318,10 @@ impl TurnFrame {
         match self {
             TurnFrame::Main => actions::answer_main(state, choice),
             TurnFrame::RetreatEnergy {
+                cost,
                 discarded,
                 smallest,
-            } => actions::answer_retreat_energy(state, discarded, smallest, choice),
+            } => actions::answer_retreat_energy(state, cost, discarded, smallest, choice),
             TurnFrame::RetreatSwitch => {
                 let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
                 actions::answer_new_active(state, player, NewActiveReason::Retreat, choice)
@@ -351,22 +356,20 @@ impl TurnFrame {
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         match *self {
             TurnFrame::RetreatEnergy {
+                cost,
                 discarded,
                 smallest,
-            } => state.turn().is_some_and(|turn| {
-                let player = turn.player();
-                // 「エネルギーがついていないなら、にげるためのエネルギーはなくなる」ポケモンは、すべて
-                // トラッシュすると 0 個になる。
-                let all_discarded = state
-                    .zones(player)
-                    .active()
-                    .is_some_and(|active| active.energies().is_empty());
-                actions::retreat_cost(state, player).is_some_and(|cost| {
-                    discarded == 0
-                        || discarded.saturating_sub(smallest) < cost
-                        || (cost == 0 && all_discarded)
-                })
-            }),
+            } => {
+                if discarded > 0 {
+                    // トラッシュし始めたあとは、今の必要な数と比べられない。
+                    discarded.saturating_sub(smallest) < cost
+                } else {
+                    let turn = state.turn();
+                    turn.is_some_and(|turn| {
+                        actions::retreat_cost(state, turn.player()) == Some(cost)
+                    })
+                }
+            }
             TurnFrame::Draw
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch
