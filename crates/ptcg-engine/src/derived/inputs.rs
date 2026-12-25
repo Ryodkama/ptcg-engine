@@ -87,15 +87,19 @@ impl Inputs {
                 });
                 inputs
                     .on_pokemon
-                    .extend(state.effects_on(top.card, phase).filter_map(
-                        |(kind, origin)| match kind {
-                            AppliedKind::Continuous(effect) => Some((top.card, *effect, origin)),
-                            // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
-                            AppliedKind::Listener(_) => None,
-                            #[cfg(test)]
-                            AppliedKind::Test(_) => None,
-                        },
-                    ));
+                    .extend(
+                        state.effects_on(pokemon.id(), phase).filter_map(
+                            |(kind, origin)| match kind {
+                                AppliedKind::Continuous(effect) => {
+                                    Some((top.card, *effect, origin))
+                                }
+                                // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
+                                AppliedKind::Listener(_) => None,
+                                #[cfg(test)]
+                                AppliedKind::Test(_) => None,
+                            },
+                        ),
+                    );
             }
             let stadium = zones.stadium().and_then(placed);
             inputs

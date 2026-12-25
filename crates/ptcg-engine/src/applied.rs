@@ -335,11 +335,11 @@ impl GameState {
         self.apply_effect(pokemon, kind, duration, origin, owner)
     }
 
-    /// 場のポケモン `pokemon`（いちばん上のカード）が、今の番の `phase` に受けて働いている効果。
+    /// 場のポケモン `pokemon` が、今の番の `phase` に受けて働いている効果。
     /// 受けた順。場にいないときと、番の進行の間でないときは空。
     pub(crate) fn effects_on(
         &self,
-        pokemon: CardIdx,
+        pokemon: PokemonId,
         phase: Phase,
     ) -> impl Iterator<Item = (&AppliedKind, Origin)> + '_ {
         self.active_effects(pokemon, phase)
@@ -348,13 +348,12 @@ impl GameState {
 
     fn active_effects(
         &self,
-        pokemon: CardIdx,
+        pokemon: PokemonId,
         phase: Phase,
     ) -> impl Iterator<Item = &AppliedEffect> + '_ {
-        let target = self.pokemon_id(pokemon);
         let turn = self.turn().map(TurnInfo::number_nonzero);
         self.effects().0.iter().filter(move |effect| {
-            Some(effect.pokemon) == target
+            effect.pokemon == pokemon
                 && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase))
         })
     }
@@ -396,7 +395,7 @@ impl GameState {
     /// と同じ。
     pub(crate) fn listeners_on(
         &self,
-        pokemon: CardIdx,
+        pokemon: PokemonId,
         phase: Phase,
     ) -> impl Iterator<Item = (&Trigger, Origin, PlayerId)> + '_ {
         self.active_effects(pokemon, phase).filter_map(|effect| {
