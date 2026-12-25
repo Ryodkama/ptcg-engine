@@ -1033,7 +1033,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -2353,10 +2353,13 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             player: PlayerSpec::You,
                             zone: CardZone::Hand,
                         },
-                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                            CardFilter::Pokemon,
-                            CardFilter::AnyTrainer,
-                        ]))),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::AttachableFromHand,
+                        ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(1),
                     },

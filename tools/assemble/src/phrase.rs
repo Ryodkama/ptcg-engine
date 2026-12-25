@@ -642,7 +642,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
 /// `zone` から選んでつけるエネルギー。手札からつけるなら、手札から出せるものだけを選べる。基本エネルギーを
 /// 出せなくする効果は無い。
 pub(crate) fn attachable(zone: CardZone, filter: CardFilter) -> CardFilter {
-    if zone == CardZone::Hand && filter == any_energy() {
+    if zone == CardZone::Hand && [any_energy(), special_energy()].contains(&filter) {
         filter.and(CardFilter::AttachableFromHand)
     } else {
         filter

@@ -1235,13 +1235,12 @@ impl Effect {
         // 同じ変数だと、つけ替える先を選んだときに選んだエネルギーが消える。
         debug_assert_ne!(energy, to, "エネルギーとつけ替える先は別の変数にする");
         let field = Target::Field(PlayerSpec::You);
-        let one = Selection::Exactly(Expr::Const(1));
         let attach = Effect::seq([
             Effect::ChoosePokemon {
                 chooser: PlayerSpec::You,
                 from: PokemonGroup::Field(PlayerSpec::You),
                 filter: PokemonFilter::Other(energy),
-                selection: one.clone(),
+                selection: Selection::Exactly(Expr::Const(1)),
                 store: to,
             },
             Effect::AttachEnergy {
@@ -1256,7 +1255,7 @@ impl Effect {
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(field),
                     filter,
-                    selection: one,
+                    selection: Selection::Units(Expr::Const(1)),
                     store: energy,
                 },
                 Effect::If {

@@ -509,6 +509,7 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
 /// 基本データに項目を足したら、ここで比べるかを決める（フィールドをすべて書いてあるので、
 /// 足すとコンパイルが通らなくなる）。
 fn same_effects(a: &CardData, b: &CardData) -> bool {
+    let ace_spec = |tags: CardTags| tags.contains(CardTag::AceSpec);
     match (a, b) {
         (CardData::Pokemon(a), CardData::Pokemon(b)) => {
             let Pokemon {
@@ -550,7 +551,6 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 tags,
                 text,
             } = a;
-            let ace_spec = |tags: CardTags| tags.contains(CardTag::AceSpec);
             *trainer_kind == b.trainer_kind
                 && ace_spec(*tags) == ace_spec(b.tags)
                 && *text == b.text
@@ -561,10 +561,10 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 name: _,
                 expansion: _,
                 regulations: _,
-                tags: _,
+                tags,
                 text,
             } = a;
-            *text == b.text
+            ace_spec(*tags) == ace_spec(b.tags) && *text == b.text
         }
         (
             CardData::Pokemon(_)
@@ -1114,20 +1114,30 @@ mod tests {
     }
 
     #[test]
-    fn ace_spec_splits_def_id_of_trainers() {
-        let trainer = |id: u32, tags: &[&str]| {
-            json!({"kind": "trainer", "id": id, "name": "ボール", "expansion": "SV1S",
-                   "regulations": [], "trainer": "item", "tags": tags, "text": "効果文。"})
-        };
+    fn ace_spec_splits_def_id() {
         let mut f = file();
-        f["cards"].as_array_mut().unwrap().extend([
-            trainer(40, &[]),
-            trainer(41, &["ancient"]),
-            trainer(42, &["ace_spec"]),
-        ]);
+        let kinds = [
+            json!({"kind": "trainer", "name": "ボール", "trainer": "item", "text": "効果文。"}),
+            json!({"kind": "special_energy", "name": "エネルギー", "text": "効果文。"}),
+        ];
+        for (kind, card) in (4..).zip(&kinds) {
+            for (i, tags) in (0..).zip([vec![], vec!["ancient"], vec!["ace_spec"]]) {
+                // 「古代」の特殊エネルギーは無い。
+                let tags = if kind == 5 && i == 1 { vec![] } else { tags };
+                let mut card = card.clone();
+                card["id"] = json!(kind * 10 + i);
+                card["expansion"] = json!("SV1S");
+                card["regulations"] = json!([]);
+                card["tags"] = json!(tags);
+                f["cards"].as_array_mut().unwrap().push(card);
+            }
+        }
         let db = load(&f).unwrap();
-        assert_eq!(db.def_id(CardId(40)), db.def_id(CardId(41)));
-        assert_ne!(db.def_id(CardId(40)), db.def_id(CardId(42)));
+        for first in [40_u32, 50] {
+            let def = |i: u32| db.def_id(CardId(first + i));
+            assert_eq!(def(0), def(1));
+            assert_ne!(def(0), def(2));
+        }
     }
 
     #[test]

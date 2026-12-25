@@ -9,7 +9,7 @@ use ptcg_engine::{
 
 use super::{
     Bound, BuildError, Condition, Follow, Phrase, Piece, Vars, at_least_one, attach_chosen_among,
-    attach_to_one_of, choose_pokemon, condition, discard_all, effect, energy_filter,
+    attach_to_one_of, attachable, choose_pokemon, condition, discard_all, effect, energy_filter,
     evolve_own_field, evolve_this, exactly, hand, hand_of, look_at_hand, move_chosen, mul, not,
     on_who, only_one, own_deck, shuffle_if_any, units, up_to,
 };
@@ -724,7 +724,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 Effect::ChooseCards {
                     chooser: YOU,
                     from: hand_of(YOU),
-                    filter: energy_filter(p, 0)?,
+                    filter: attachable(CardZone::Hand, energy_filter(p, 0)?),
                     selection: up_to(p.n(0)?),
                     store,
                 },
@@ -744,7 +744,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 Effect::ChooseCards {
                     chooser: YOU,
                     from: hand_of(YOU),
-                    filter: energy_filter(p, 0)?,
+                    filter: attachable(CardZone::Hand, energy_filter(p, 0)?),
                     selection: exactly(p.n(0)?),
                     store,
                 },
@@ -799,7 +799,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     Effect::ChooseCards {
                         chooser: YOU,
                         from: pile(p)?,
-                        filter: energy_filter(p, 1)?,
+                        filter: attachable(p.pile(0)?, energy_filter(p, 1)?),
                         selection: up_to(p.n(0)?),
                         store: chosen,
                     },
@@ -938,7 +938,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             only_one(p.n(0)?)?;
             let from = CardSource::Attached(Target::Field(OPPONENT));
             let hand = Destination::Hand;
-            effect(move_chosen(from, CardFilter::Any, exactly(1), hand, v)?)
+            effect(move_chosen(from, CardFilter::Any, units(1), hand, v)?)
         },
         follow: Follow::Nothing,
     },

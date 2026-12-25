@@ -1434,7 +1434,12 @@ fn moving_energy() {
     assert_item_effects([
         (
             "自分の手札からエネルギーを1枚選び、バトルポケモンにつける。",
-            attach(hand(), energy(), exactly(1), Target::Active(YOU)),
+            attach(
+                hand(),
+                energy().and(CardFilter::AttachableFromHand),
+                exactly(1),
+                Target::Active(YOU),
+            ),
         ),
         (
             "自分のトラッシュから「基本鋼エネルギー」を1枚選び、自分の鋼ポケモンにつける。",
