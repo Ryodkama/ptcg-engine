@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::applied::Duration;
+use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, StepResult};
@@ -12,7 +12,7 @@ use crate::effect::{Expr, PlayerSpec, Target};
 use crate::event::Event;
 use crate::ids::OwnerId;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
-use crate::zones::Zone;
+use crate::zones::{Location, Zone};
 
 const FIRE: EnergyType = EnergyType::Fire;
 const WATER: EnergyType = EnergyType::Water;
@@ -285,18 +285,88 @@ fn derived_values_are_remembered_until_the_board_changes() {
     assert!(Arc::ptr_eq(&before, state.derived()));
 
     let active = state.zones(YOU).active().unwrap().card();
+    // ダメカンと番の区切りは盤面を変えるが、派生値が決まるものは同じなので、確かめてから使い直す。
     state
         .put_damage_counters(active, DamageCounters(1))
         .unwrap();
-    assert!(!Arc::ptr_eq(&before, state.derived()));
-    assert_eq!(**state.derived(), compute_derived(&state, Phase::Turn));
-
-    // ポケモンチェックでは、働く効果が変わる。
-    let before = Arc::clone(state.derived());
     let mut turn = state.turn().unwrap();
     turn.begin_checkup();
     state.set_turn(turn);
+    assert!(Arc::ptr_eq(&before, state.derived()));
+
+    let retreat = AppliedKind::Continuous(ContinuousEffect::RetreatCost(1));
+    let origin = Origin::Attack(active);
+    state
+        .apply_owners_effect(active, retreat, Duration::WhileInPlay, origin)
+        .unwrap();
     assert!(!Arc::ptr_eq(&before, state.derived()));
+    assert_eq!(**state.derived(), compute_derived(&state, Phase::Checkup));
+}
+
+/// 派生値が決まるものを 1 つずつ変え、覚えているものを使い続けないことを確かめる。
+#[test]
+fn every_input_change_is_noticed() {
+    let catalog = catalog_with(|catalog| {
+        catalog
+            .add_tool(TOOL, [this(ContinuousEffect::MaxHp(30))])
+            .add_stadium(STADIUM, [])
+    });
+    let side = || Side::new().prizes([FIRE_ENERGY, FIRE_ENERGY]);
+    let game = Scenario::new(catalog)
+        .you(
+            side()
+                .active(PLAIN)
+                .bench(PLAIN)
+                .hand([FIRE_ENERGY, TOOL, STADIUM, WATER_MON]),
+        )
+        .opponent(side().active(WATER_MON))
+        .build();
+    let start = game.state();
+    let hand = Location::new(YOU, Zone::Hand);
+    let in_hand = |id| {
+        let hand = start.zones(YOU).hand().iter().copied();
+        hand.into_iter()
+            .find(|&card| start.card(card).unwrap().id() == id)
+            .unwrap()
+    };
+    let active = start.zones(YOU).active().unwrap().card();
+    let bench = start.zones(YOU).bench()[0].card();
+    let prize = start.zones(YOU).prizes()[0];
+    let changes: [&dyn Fn(&mut GameState); 7] = [
+        &|state| {
+            state
+                .attach_energy(in_hand(FIRE_ENERGY), hand, active)
+                .unwrap()
+        },
+        &|state| state.attach_tool(in_hand(TOOL), hand, active).unwrap(),
+        &|state| {
+            let to = Location::new(YOU, Zone::Stadium);
+            state.move_card(in_hand(STADIUM), hand, to).unwrap();
+        },
+        &|state| {
+            let to = Location::new(YOU, Zone::Bench);
+            state.move_card(in_hand(WATER_MON), hand, to).unwrap();
+        },
+        &|state| state.switch_active(YOU, bench).unwrap(),
+        &|state| {
+            let from = Location::new(YOU, Zone::Prizes);
+            state.move_card(prize, from, hand).unwrap();
+        },
+        &|state| {
+            let origin = Origin::Attack(active);
+            let weaker = Passive::new(own(Position::Any), ContinuousEffect::MaxHp(-10));
+            state
+                .apply_player_effect(YOU, weaker, Duration::ThisTurn, origin, YOU)
+                .unwrap();
+        },
+    ];
+    for (i, change) in changes.iter().enumerate() {
+        let mut state = start.clone();
+        let before = Arc::clone(state.derived());
+        change(&mut state);
+        assert!(!Arc::ptr_eq(&before, state.derived()), "{i} 番目の変更");
+        assert_eq!(**state.derived(), compute_derived(&state, Phase::Turn));
+    }
 }
 
 #[test]

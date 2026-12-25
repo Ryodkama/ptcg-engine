@@ -16,7 +16,7 @@ use arrayvec::ArrayVec;
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::applied::{AppliedEffects, Origin, PlayerEffects};
 use crate::cached::Cached;
@@ -24,7 +24,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
-use crate::derived::{Derived, PokemonDerived, compute_derived};
+use crate::derived::{Derived, DerivedCache, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::history::{Happening, History};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
@@ -59,7 +59,7 @@ pub struct GameState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Core {
     /// 盤面と、そこから求めた派生値。複製は派生値を共有する。
-    board: Cached<Board, OnceLock<Arc<Derived>>>,
+    board: Cached<Board, DerivedCache>,
     /// 処理のスタックと、判断待ちなどの進み具合。
     stack: Stack,
     /// 対戦の中の偶然に使う、ただ 1 つの乱数。
@@ -432,14 +432,13 @@ impl GameState {
 
     /// 今の派生値。盤面が変わるまで、求めたものを使い直す。
     pub(crate) fn derived(&self) -> &Arc<Derived> {
-        let cache = self.core.board.cache();
-        cache.get_or_init(|| Arc::new(compute_derived(self, self.phase())))
+        self.core.board.cache().get_or_compute(self)
     }
 
     /// 覚えている派生値が、今の盤面から求め直した値と同じか。覚えていなければ `true`。
     fn derived_is_current(&self) -> bool {
-        let cached = self.core.board.cache().get();
-        cached.is_none_or(|derived| **derived == compute_derived(self, self.phase()))
+        let remembered = self.core.board.cache().now();
+        remembered.is_none_or(|derived| *derived == compute_derived(self, self.phase()))
     }
 
     pub(crate) fn set_turn(&mut self, turn: TurnInfo) {
@@ -2699,7 +2698,7 @@ mod tests {
         state.move_deck_top(p0, loc(p0, Zone::Active)).unwrap();
         state.derived();
         assert_eq!(state.check_invariants(), Ok(()));
-        let stale = OnceLock::from(Arc::new(Derived::default()));
+        let stale = DerivedCache::holding(Derived::default());
         state.core.board.remember(stale);
         assert_eq!(
             state.check_invariants(),

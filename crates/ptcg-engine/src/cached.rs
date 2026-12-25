@@ -5,6 +5,17 @@
 
 use std::ops::{Deref, DerefMut};
 
+/// 覚えた結果を、使えないものにする。
+pub(crate) trait Forget: Default {
+    fn forget(&mut self);
+}
+
+impl<T> Forget for Option<T> {
+    fn forget(&mut self) {
+        *self = None;
+    }
+}
+
 /// 値 `T` と、それから求めた結果 `C`。`C` の既定値は「覚えていない」を表す。
 ///
 /// 覚えた結果は値の一部ではないので、比べるときは見ない。
@@ -41,9 +52,9 @@ impl<T, C> Deref for Cached<T, C> {
     }
 }
 
-impl<T, C: Default> DerefMut for Cached<T, C> {
+impl<T, C: Forget> DerefMut for Cached<T, C> {
     fn deref_mut(&mut self) -> &mut T {
-        self.cache = C::default();
+        self.cache.forget();
         &mut self.value
     }
 }
