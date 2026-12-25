@@ -33,6 +33,7 @@ use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::play::UsedAbilities;
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
+use crate::shared::Shared;
 use crate::stack::{Frame, Stack};
 use crate::trigger::{TriggerEvent, Triggers};
 use crate::turn::{TurnFrame, TurnInfo};
@@ -74,13 +75,13 @@ struct Core {
     triggers: Triggers,
 }
 
-/// 盤面。派生値は、ここにあるものだけから決まる。
+/// 盤面。派生値は、ここにあるものだけから決まる。大きいものは、複製した状態と共有する。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Board {
     /// カードの置き場。添字が [`CardIdx`]。
-    cards: Vec<CardInstance>,
+    cards: Shared<Vec<CardInstance>>,
     /// プレイヤー 0 と 1 の領域。
-    players: [PlayerZones; 2],
+    players: [Shared<PlayerZones>; 2],
     /// 今の番。準備の間は `None`。
     turn: Option<TurnInfo>,
     /// 場のポケモンが受けている効果。
@@ -99,7 +100,7 @@ struct Board {
 #[serde(rename = "GameState")]
 struct SavedGameState<'a> {
     cards: &'a [CardInstance],
-    players: &'a [PlayerZones; 2],
+    players: [&'a PlayerZones; 2],
     stack: &'a Stack,
     rng: &'a GameRng,
     setup_reports: &'a [SetupReport; 2],
@@ -125,7 +126,7 @@ impl Serialize for GameState {
         } = &*self.core;
         let Board {
             cards,
-            players,
+            players: [p0, p1],
             turn,
             effects,
             player_effects,
@@ -134,7 +135,7 @@ impl Serialize for GameState {
         } = &**board;
         SavedGameState {
             cards,
-            players,
+            players: [p0, p1],
             stack,
             rng,
             setup_reports,
@@ -235,8 +236,8 @@ impl GameState {
             triggers,
         } = UncheckedGameState::deserialize(deserializer)?;
         let board = Board {
-            cards,
-            players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
+            cards: Shared::new(cards),
+            players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
             turn,
             effects,
             player_effects,
@@ -277,8 +278,8 @@ impl GameState {
         seed: [u8; 32],
     ) -> Result<Self, ZoneError> {
         let board = Board {
-            cards: Vec::new(),
-            players: [PlayerZones::default(), PlayerZones::default()],
+            cards: Shared::default(),
+            players: Default::default(),
             turn: None,
             effects: AppliedEffects::default(),
             player_effects: PlayerEffects::default(),
@@ -363,7 +364,9 @@ impl GameState {
     }
 
     /// アリーナのカードと、両者の領域。見えないカードを置き直すのに使う。
-    pub(crate) fn cards_and_zones_mut(&mut self) -> (&mut [CardInstance], &mut [PlayerZones; 2]) {
+    pub(crate) fn cards_and_zones_mut(
+        &mut self,
+    ) -> (&mut [CardInstance], &mut [Shared<PlayerZones>; 2]) {
         let Board { cards, players, .. } = &mut *self.core.board;
         (cards, players)
     }
@@ -590,7 +593,7 @@ impl GameState {
             history,
             used_abilities,
         } = &mut **board;
-        *players = [PlayerZones::default(), PlayerZones::default()];
+        *players = Default::default();
         *setup_reports = [SetupReport::default(); 2];
         *turn = None;
         *effects = AppliedEffects::default();
@@ -1640,6 +1643,8 @@ impl GameState {
     /// どれが抜けたかは分からない。
     fn leave_deck(&mut self, card: CardIdx, owner: PlayerId, sight: Sight<'_>, blind: &[PlayerId]) {
         let Board { cards, players, .. } = &mut *self.core.board;
+        // 1 枚ごとに共有を確かめないよう、先に借りる。
+        let cards = cards.as_mut_slice();
         let zones = match owner {
             PlayerId::P0 => &players[0],
             PlayerId::P1 => &players[1],
@@ -1762,6 +1767,8 @@ impl GameState {
         blind: &[PlayerId],
     ) {
         let Board { cards, players, .. } = &mut *self.core.board;
+        // 1 枚ごとに共有を確かめないよう、先に借りる。
+        let cards = cards.as_mut_slice();
         let Some(moved) = cards.get(card.as_usize()) else {
             return;
         };
@@ -1829,6 +1836,8 @@ impl GameState {
     pub(crate) fn shuffle_deck(&mut self, player: PlayerId) {
         let Core { board, rng, .. } = &mut *self.core;
         let Board { cards, players, .. } = &mut **board;
+        // 1 枚ごとに共有を確かめないよう、先に借りる。
+        let cards = cards.as_mut_slice();
         let zones = match player {
             PlayerId::P0 => &mut players[0],
             PlayerId::P1 => &mut players[1],
@@ -3015,7 +3024,7 @@ mod tests {
         let mut state =
             GameState::with_decks(all_basic(), [deck(&[]), deck(&[])], [0; 32]).unwrap();
         let len = usize::from(u16::MAX) + 2;
-        state.core.board.cards = vec![CardInstance::new(CardId(1), p0); len];
+        *state.core.board.cards = vec![CardInstance::new(CardId(1), p0); len];
         for raw in 0..=u16::MAX {
             assert!(state.zones_mut(p0).insert(Zone::Deck, CardIdx(raw)));
         }
