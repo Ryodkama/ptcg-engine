@@ -625,11 +625,19 @@ fn shuffled_orders(
     }
     let mut orders = Vec::with_capacity(ends.len());
     for (k, &(start, ref shuffled)) in ends.iter().enumerate() {
-        let (stop, mut order) = match ends.get(k + 1) {
-            Some((stop, next)) => (*stop, next.clone()),
-            None => (events.len(), after.to_vec()),
+        let (stop, mut order, cut_again) = match ends.get(k + 1) {
+            Some((stop, next)) => (*stop, next.clone(), true),
+            None => (events.len(), after.to_vec(), false),
         };
         for event in events.get(start + 1..stop).unwrap_or_default().iter().rev() {
+            // もう一度切ると並びが分からなくなるので、上から見たカードを上に置く。
+            if let EngineEvent::CardRevealed { card, owner, .. } = event
+                && cut_again
+                && *owner == player
+                && remove(&mut order, card.idx()).is_ok()
+            {
+                order.push(card.idx());
+            }
             for (card, from, to) in deck_moves(event).into_iter().rev() {
                 if to == Some(deck) {
                     remove(&mut order, card)?;
@@ -1154,6 +1162,16 @@ mod tests {
         ];
         let orders = shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events).unwrap();
         assert_eq!(orders, [idx(&[a, b, c]), idx(&[a, b])]);
+        // 2 回切る間に上から見たカードも、上に置く。
+        let seen = |card: ptcg_engine::CardView| EngineEvent::CardRevealed {
+            card,
+            owner: PlayerId::P0,
+            to: PlayerId::P1,
+        };
+        let events = [shuffle, seen(b), seen(a), shuffle];
+        let deck = idx(&[a, b, c]);
+        let orders = shuffled_orders(PlayerId::P0, &deck, &deck, &events).unwrap();
+        assert_eq!(orders, [idx(&[c, a, b]), deck]);
         // 切らずにもどしたあとの並びも、引いたカードを上に置いて組み立てる。
         let events = [
             moved(d, Zone::Hand, Zone::Deck),
