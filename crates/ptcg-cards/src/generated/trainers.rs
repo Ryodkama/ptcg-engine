@@ -3,12 +3,12 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    DeckEnd, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr, FieldFilter, Flips, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
-    Position, PrizeSource, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver,
-    TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
-    Whose,
+    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ConditionImmunity, ContinuousEffect,
+    DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter, EnergyType,
+    EvolveTiming, Expr, FieldFilter, Flips, Hp, KnockOutCondition, Passive, PassiveCondition,
+    PlayerSpec, PokemonFilter, PokemonGroup, Position, PrizeSource, Recipients, Selection,
+    SpecialCondition, Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
 use super::{add, mul, n, name_part, owned_by, sub};
@@ -1597,6 +1597,36 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 このカードをつけている{holder}は、最大HPが「＋{n}」され、そのポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。（値 60、「古代」のポケモン）
+    Entry {
+        key: "このカードをつけている「古代」のポケモンは、最大HPが「＋60」され、\
+              そのポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(60)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::Ancient)),
+                    ),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoCondition(ConditionImmunity::All),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::Ancient)),
+                )),
+                Passive::new(Recipients::This, ContinuousEffect::RecoversConditions).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::Ancient)),
+                    ),
+                ),
+            ]
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}は、にげるためのエネルギーがすべてなくなり、そのポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、「未来」のポケモン）
     Entry {
         key: "このカードをつけている「未来」のポケモンは、\
@@ -1956,6 +1986,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ]),
                 )),
             ))
+        },
+    },
+    // 句 エネルギーがついているおたがいのポケモン全員は、特殊状態にならず、受けている特殊状態は、すべて回復する。
+    Entry {
+        key: "エネルギーがついているおたがいのポケモン全員は、特殊状態にならず、\
+              受けている特殊状態は、すべて回復する。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .with_energy(EnergyFilter::Attached),
+                    ),
+                    ContinuousEffect::NoCondition(ConditionImmunity::All),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .with_energy(EnergyFilter::Attached),
+                    ),
+                    ContinuousEffect::RecoversConditions,
+                ),
+            ]
+            .into())
         },
     },
     // 全体 コインを1回投げる。オモテなら進化ポケモンの「ロケット団のポケモン」、ウラならたねポケモンの「ロケット団のポケモン」を自分の山札から1枚選び、相手に見せて、手札に加える。そして山札を切る。

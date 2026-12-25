@@ -12,11 +12,11 @@ use ptcg_cards::parts::{
     times_damage, usable_on_first_turn, usable_when, without_weakness,
 };
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    DamageCondition, DamageSpec, Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter,
-    Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter,
-    PokemonGroup, Position, Recipients, Selection, SpecialCondition, Target, TrainerKind, Trigger,
-    TriggerWhen, Var, WeaknessRule, Whose,
+    AttackSource, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
+    ContinuousEffect, DamageCondition, DamageSpec, Destination, Duration, Effect, EvolveTiming,
+    Expr, FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction,
+    PokemonFilter, PokemonGroup, Position, Recipients, Selection, SpecialCondition, Target,
+    TrainerKind, Trigger, TriggerWhen, Var, WeaknessRule, Whose,
 };
 
 use crate::slot::{
@@ -949,6 +949,26 @@ fn attach_from_pile(
 fn move_to_bench(p: &Bound, selection: Selection, vars: &mut Vars) -> Result<Effect, BuildError> {
     let from = CardSource::Attached(Target::This);
     attach_chosen(from, p.cards(0)?, selection, PokemonGroup::Bench(YOU), vars)
+}
+
+/// `from` の `filter` のポケモンが持つワザを 1 つ選び、このワザとして使う。
+fn copy_attack(
+    p: &Bound,
+    from: PokemonGroup,
+    filter: PokemonFilter,
+    vars: &mut Vars,
+) -> Result<Piece, BuildError> {
+    only_one(p.n(0)?)?;
+    let attack = vars.fresh()?;
+    effect(Effect::seq([
+        Effect::ChooseAttack {
+            chooser: YOU,
+            from: AttackSource::Pokemon(from, filter),
+            optional: false,
+            store: attack,
+        },
+        Effect::UseAttack(attack),
+    ]))
 }
 
 /// 相手の山札を上から `count` 枚トラッシュする。
@@ -2697,6 +2717,43 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    // --- ほかのポケモンのワザを使う ---
+    Phrase {
+        key: "相手のバトルポケモンが持っているワザを{n}つ選び、このワザとして使う。",
+        build: |p, v| copy_attack(p, PokemonGroup::Active(OPPONENT), PokemonFilter::Any, v),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のバトルポケモンが持つワザを{n}つ選び、このワザとして使う。",
+        build: |p, v| copy_attack(p, PokemonGroup::Active(OPPONENT), PokemonFilter::Any, v),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のバトル場の{kind}が持つワザを{n}つ選び、このワザとして使う。",
+        build: |p, v| {
+            let kind = PokemonFilter::WithTag(p.tag(0)?);
+            copy_attack(p, PokemonGroup::Active(OPPONENT), kind, v)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の場のポケモンが持っているワザを{n}つ選び、このワザとして使う。",
+        build: |p, v| copy_attack(p, PokemonGroup::Field(OPPONENT), PokemonFilter::Any, v),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の場のポケモンが持つワザを{n}つ選び、このワザとして使う。",
+        build: |p, v| copy_attack(p, PokemonGroup::Field(OPPONENT), PokemonFilter::Any, v),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のベンチの{kind}が持つワザを{n}つ選び、このワザとして使う。",
+        build: |p, v| {
+            let kind = PokemonFilter::WithTag(p.tag(0)?);
+            copy_attack(p, PokemonGroup::Bench(YOU), kind, v)
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "このポケモンについている{energy}を{n}個選び、ベンチポケモンにつけ替える。",
         build: |p, v| {
@@ -3113,6 +3170,10 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     Condition {
         key: "場にスタジアムが出ていない",
         build: |_| Ok(not(at_least_one(all_cards(CardSource::Stadium)))),
+    },
+    Condition {
+        key: "自分の手札が1枚もない",
+        build: |_| Ok(not(at_least_one(hand(YOU)))),
     },
     Condition {
         key: "自分の手札が{n}枚でない",

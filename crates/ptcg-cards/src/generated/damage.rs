@@ -3398,6 +3398,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 規則 〜なら、：相手のバトルポケモンが{kind}（値 「テラスタル」のポケモン） ＋ 句 {n}ダメージ追加。（値 230）
+    Entry {
+        key: "相手のバトルポケモンが「テラスタル」のポケモンなら、230ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::PokemonMatching {
+                                from: PokemonGroup::Active(PlayerSpec::Opponent),
+                                filter: PokemonFilter::WithTag(CardTag::Terastal),
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(230),
+            )))
+        },
+    },
     // 規則 〜なら、：相手のバトルポケモンが{kind}でない（値 「ポケモンex」） ＋ 句 このワザは失敗。
     // 句 このワザのダメージは弱点・抵抗力を計算しない。
     Entry {
@@ -5819,6 +5841,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(without_weakness()))
         },
     },
+    // 規則 〜なら、：自分のベンチに{kind}がいる（値 「テラスタル」のポケモン） ＋ 句 {n}ダメージ追加。（値 100）
+    Entry {
+        key: "自分のベンチに「テラスタル」のポケモンがいるなら、100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::PokemonMatching {
+                                from: PokemonGroup::Bench(PlayerSpec::You),
+                                filter: PokemonFilter::WithTag(CardTag::Terastal),
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(100),
+            )))
+        },
+    },
     // 規則 〜なら、：自分のベンチに{kind}がいる（値 鋼ポケモン） ＋ 句 {n}ダメージ追加。（値 80）
     Entry {
         key: "自分のベンチに鋼ポケモンがいるなら、80ダメージ追加。",
@@ -6633,6 +6677,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Var(0),
             ))
             .and(times_damage(Expr::Count(Var(0)), 50)))
+        },
+    },
+    // 規則 〜なら、：自分の手札が1枚もない ＋ 句 {n}ダメージ追加。（値 160）
+    Entry {
+        key: "自分の手札が1枚もないなら、160ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                sub(
+                    n(1),
+                    min(
+                        sub(
+                            add(
+                                Expr::CardsIn {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Hand,
+                                },
+                                n(1),
+                            ),
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                ),
+                n(160),
+            )))
         },
     },
     // 規則 〜なら、：自分の手札が{n}枚でない（値 3） ＋ 句 このワザは失敗。
