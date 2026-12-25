@@ -513,7 +513,10 @@ fn special_energies_are_counted_as_what_they_provide() {
     let owner = usize::from(me == PlayerId::P1);
     let mut attached = Vec::new();
     let game = edited(&cards, &game, |state| {
-        state["players"][owner]["active"]["energies"] = json!([]);
+        let own = &mut state["players"][owner];
+        let before = own["active"]["energies"].take();
+        let discard = own["discard"].as_array_mut().unwrap();
+        discard.extend(before.as_array().unwrap().iter().cloned());
         for id in [401, 402] {
             let deck = state["players"][owner]["deck"].as_array_mut().unwrap();
             let card = deck.pop().unwrap();
