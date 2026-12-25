@@ -13,6 +13,8 @@ use std::num::{NonZeroU8, NonZeroU32};
 
 use arrayvec::ArrayVec;
 
+use smallvec::{SmallVec, smallvec};
+
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -766,13 +768,20 @@ impl GameState {
         if is_field(to.zone) && !is_field(from.zone) {
             self.unissued_pokemon_id()?;
         }
-        let moving: Vec<(CardIdx, ArrayVec<PlayerId, 2>)> = match zones.find_pokemon(card) {
-            Some((_, pokemon)) if is_field(from.zone) => pokemon.cards().collect(),
-            Some(_) | None => vec![card],
-        }
-        .into_iter()
-        .map(|moved| (moved, self.blind_viewers(moved, from, to, facing, sight)))
-        .collect();
+        let with_viewers = |moved| (moved, self.blind_viewers(moved, from, to, facing, sight));
+        // ほとんどは 1 枚だけ動く。
+        let moving: SmallVec<[(CardIdx, ArrayVec<PlayerId, 2>); 1]> = match from.zone {
+            Zone::Active | Zone::Bench => match zones.find_pokemon(card) {
+                Some((_, pokemon)) => pokemon.cards().map(with_viewers).collect(),
+                None => smallvec![with_viewers(card)],
+            },
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Stadium
+            | Zone::Playing => smallvec![with_viewers(card)],
+        };
         // 上で、from にあることと to に空きがあることを確かめたので、取り除くのも置くのも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         let turn_number = self.turn_number();
@@ -1508,26 +1517,22 @@ impl GameState {
             });
             (Reverse(knowers), card)
         };
-        let mut kept: BTreeMap<CardId, CardIdx> = BTreeMap::new();
-        for &card in cards {
-            if let Some(instance) = self.card(card)
-                && self.catalog.kind(instance.id()).is_some_and(&keep)
-            {
-                let entry = kept.entry(instance.id()).or_insert(card);
-                if rank(card) < rank(*entry) {
-                    *entry = card;
+        // 種類は少ないので、並びのまま探す。`usize` は、残す 1 枚の `cards` での位置。
+        let mut kept: SmallVec<[(CardId, CardIdx, usize); 16]> = SmallVec::new();
+        for (i, &card) in cards.iter().enumerate() {
+            let Some(id) = self.card(card).map(CardInstance::id) else {
+                continue;
+            };
+            if let Some((_, best, position)) = kept.iter_mut().find(|(kept, ..)| *kept == id) {
+                if rank(card) < rank(*best) {
+                    (*best, *position) = (card, i);
                 }
+            } else if self.catalog.kind(id).is_some_and(&keep) {
+                kept.push((id, card, i));
             }
         }
-        cards
-            .iter()
-            .copied()
-            .filter(|&card| {
-                self.card(card)
-                    .and_then(|instance| kept.get(&instance.id()))
-                    .is_some_and(|&kept| kept == card)
-            })
-            .collect()
+        kept.sort_unstable_by_key(|&(.., position)| position);
+        kept.into_iter().map(|(_, card, _)| card).collect()
     }
 
     /// `player` の山札の上のカードを `to` へ動かし、そのカードを返す。

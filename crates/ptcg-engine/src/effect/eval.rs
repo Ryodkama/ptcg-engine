@@ -321,15 +321,17 @@ impl<'a> Scope<'a> {
         picked: &[CardIdx],
     ) -> Vec<CardIdx> {
         let state = self.state;
+        let keep = |card: &CardIdx| self.matches(*card, filter, picked);
         let cards: Vec<CardIdx> = match from {
+            // 枚数が多いので、写す前に絞る。
             CardSource::Zone { player, zone } => {
                 let zones = state.zones(self.player(player));
-                match zone {
+                return match zone {
                     // 山札は上から順にする。
-                    CardZone::Deck => zones.deck().iter().rev().copied().collect(),
-                    CardZone::Hand => self.hand(player).collect(),
-                    CardZone::Discard => zones.discard().to_vec(),
-                }
+                    CardZone::Deck => zones.deck().iter().rev().copied().filter(keep).collect(),
+                    CardZone::Hand => self.hand(player).filter(keep).collect(),
+                    CardZone::Discard => zones.discard().iter().copied().filter(keep).collect(),
+                };
             }
             CardSource::Looked(var) => self
                 .vars
@@ -360,10 +362,7 @@ impl<'a> Scope<'a> {
                 .filter(|&card| !on_field(state, card))
                 .collect(),
         };
-        cards
-            .into_iter()
-            .filter(|&card| self.matches(card, filter, picked))
-            .collect()
+        cards.into_iter().filter(keep).collect()
     }
 
     /// 変数に入れた、動かすカード。ポケモンを入れていれば、場にいるもののいちばん上のカード。
