@@ -26,8 +26,11 @@ fn rule_text(rule: &Rule, hidden: &[String]) -> String {
         Rule::If(phrase) => format!("〜なら、：{}", phrase_text(phrase, hidden)),
         Rule::Lead(phrase) | Rule::Frame(phrase) => phrase_text(phrase, hidden),
         Rule::AllCoins(count, _) => format!("{}（値 {count}）", rule.name()),
+        Rule::AlsoBonus(n) => format!("{}（値 {n}）", rule.name()),
         Rule::Then
         | Rule::IfDone
+        | Rule::InCase(_)
+        | Rule::CoinCount(_)
         | Rule::Wish
         | Rule::BeforeDamage
         | Rule::Coin(_)
@@ -66,6 +69,9 @@ impl Rule {
             Rule::AllCoins(_, face) => {
                 format!("コインを{{n}}回投げ、すべて{}なら、", face_name(*face))
             }
+            Rule::CoinCount(word) => format!("（同じコインの）{word}"),
+            Rule::AlsoBonus(_) => "{n}ダメージ追加し、".to_owned(),
+            Rule::InCase(word) => (*word).to_owned(),
             Rule::Lead(phrase) | Rule::Frame(phrase) => phrase.key.to_owned(),
             Rule::If(phrase) => format!("{}なら、", phrase.key),
             Rule::Shuffle => "そして山札を切る。".to_owned(),

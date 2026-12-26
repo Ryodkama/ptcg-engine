@@ -6,9 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, CardTag, CardTags, EnergyType, Stage, TrainerKind};
-use crate::condition::SpecialCondition;
-use crate::ids::{AttackIndex, AttackRef, CardId, PlayerId};
+use super::{Activated, CardTag, CardTags, EnergyType, Hp, Stage, TrainerKind};
+use crate::condition::{SpecialCondition, SpecialConditions};
+use crate::ids::{AttackIndex, AttackRef, CardId, PlayerId, Skill};
 use crate::knockout::AttackKnockOut;
 
 /// ポケモンの特性 1 つ。
@@ -42,9 +42,59 @@ pub struct Passive {
     /// 働く条件。前の版の保存データには無いので、無ければいつも働く。
     #[serde(default)]
     pub condition: PassiveCondition,
+    /// 「〜1つにつき」「〜の数ぶん」。あれば、効果の量にこの数を掛ける。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per: Option<PassiveCount>,
+}
+
+/// 継続効果が、場のカードのほかに読むもの。無ければ、それが変わっても派生値を使い直せる。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// 場のポケモンのダメカンと特殊状態。
+    pub(crate) field_state: bool,
+    /// サイドの残り枚数。
+    pub(crate) prizes: bool,
+    /// 手札の枚数。
+    pub(crate) hands: bool,
+    /// トラッシュにある、この名前のカードの枚数。
+    pub(crate) discarded: Option<CardId>,
 }
 
 impl Passive {
+    /// 場のカードのほかに、ダメカン、特殊状態、サイドの残り枚数、手札やトラッシュの枚数を読むか。
+    #[must_use]
+    pub fn reads_counts(&self) -> bool {
+        self.reads() != Reads::default()
+    }
+
+    pub(crate) fn reads(&self) -> Reads {
+        let mut reads = Reads::default();
+        let mut filter = |filter: FieldFilter| reads.field_state |= filter.state.is_some();
+        if let Recipients::Field(recipients) = self.recipients {
+            filter(recipients);
+        }
+        match self.condition {
+            PassiveCondition::Holder(wanted)
+            | PassiveCondition::FewerThan { filter: wanted, .. }
+            | PassiveCondition::AtLeast { filter: wanted, .. } => filter(wanted),
+            PassiveCondition::Hand(_) => reads.hands = true,
+            PassiveCondition::Always
+            | PassiveCondition::MorePrizesRemaining
+            | PassiveCondition::StadiumInPlay(_)
+            | PassiveCondition::ToolAttached(_)
+            | PassiveCondition::SecondPlayersFirstTurn
+            | PassiveCondition::AnyToolAttached
+            | PassiveCondition::AllInPlay(_) => {}
+        }
+        match self.per {
+            Some(PassiveCount::Pokemon(wanted)) => reads.field_state |= wanted.state.is_some(),
+            Some(PassiveCount::PrizesTaken(_)) => reads.prizes = true,
+            Some(PassiveCount::Discarded(named)) => reads.discarded = Some(named),
+            Some(PassiveCount::EnergiesOnThis(_)) | None => {}
+        }
+        reads
+    }
+
     /// `recipients` が受ける、重なる効果。
     #[must_use]
     pub fn new(recipients: Recipients, effect: ContinuousEffect) -> Self {
@@ -53,6 +103,16 @@ impl Passive {
             effect,
             stacking: Stacking::Stacks,
             condition: PassiveCondition::Always,
+            per: None,
+        }
+    }
+
+    /// 効果の量に `count` の数を掛ける。
+    #[must_use]
+    pub fn per(self, count: PassiveCount) -> Self {
+        Self {
+            per: Some(count),
+            ..self
         }
     }
 
@@ -70,6 +130,19 @@ impl Passive {
             ..self
         }
     }
+}
+
+/// [`Passive::per`] で数えるもの。「自分」「相手」は出どころの持ち主から見る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PassiveCount {
+    /// このプレイヤーがすでにとったサイド。
+    PrizesTaken(Whose),
+    /// 条件に合う場のポケモン。
+    Pokemon(FieldFilter),
+    /// 特性を持つポケモンについている、このタイプとして働くエネルギー。
+    EnergiesOnThis(EnergyType),
+    /// 自分のトラッシュにある、このカードと同じ名前のカード。
+    Discarded(CardId),
 }
 
 /// 場にある継続効果が働く条件。派生値を求めるたびに判定する。
@@ -101,6 +174,29 @@ pub enum PassiveCondition {
     /// 特性を持つポケモンに、どうぐがついているあいだ（「このポケモンに「ポケモンのどうぐ」がついている
     /// なら」）。どうぐの効果がなくなっていても、ついていれば満たす。
     AnyToolAttached,
+    /// 条件に合う場のポケモンが、`count` 匹以上いるあいだ（「自分の別の「●●」がいるかぎり」）。
+    AtLeast {
+        /// 数える場のポケモン。
+        filter: FieldFilter,
+        /// 匹数。
+        count: u8,
+    },
+    /// 出どころの持ち主の場に、これらのカードと同じ名前のポケモンがすべているあいだ（「自分の場に「●●」
+    /// 「●●」がいるなら」）。
+    AllInPlay([Option<CardId>; 4]),
+    /// 手札の枚数の条件を満たすあいだ。
+    Hand(HandCondition),
+}
+
+/// [`PassiveCondition::Hand`] の、手札の枚数の条件。枚数は両者に見える。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HandCondition {
+    /// 自分の手札が、この枚数より少ない（「自分の手札が10枚以上のときにしか、〜使えない」）。
+    OwnFewerThan(u8),
+    /// 相手の手札が、ちょうどこの枚数。
+    OpponentsExactly(u8),
+    /// 自分の手札と相手の手札が同じ枚数。
+    Same,
 }
 
 /// 継続効果を受けるもの。「自分」「相手」は出どころの持ち主から見る。
@@ -141,6 +237,28 @@ pub struct FieldFilter {
     /// 比べる。
     #[serde(default)]
     pub except_name: Option<CardId>,
+    /// 「自分の「●●」」のように、このカードと同じ名前のポケモンに限るか。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<CardId>,
+    /// 「特性（「●●」をのぞく）は、すべてなくなる」のように、このワザか特性が書かれたポケモンを除くか。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub except_skill: Option<Skill>,
+    /// 「ダメカンがのっている」「どくの」のように、ポケモンの状態で限るか。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<FieldState>,
+}
+
+/// [`FieldFilter::state`] の、ポケモンの状態の条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FieldState {
+    /// HP がまんたん。ダメカンが 1 個ものっていない。
+    Undamaged,
+    /// ダメカンが、この数以上のっている。
+    CountersAtLeast(u8),
+    /// 残り HP がこの値以下。最大 HP（層 2）を増減する効果には使わない。
+    RemainingHpAtMost(Hp),
+    /// この特殊状態になっている。
+    InCondition(SpecialCondition),
 }
 
 /// [`FieldFilter::tag`] の、タグの条件。
@@ -192,6 +310,45 @@ impl FieldFilter {
             tag: None,
             energy: None,
             except_name: None,
+            name: None,
+            except_skill: None,
+            state: None,
+        }
+    }
+
+    /// `card` と同じ名前のポケモンに限る。
+    #[must_use]
+    pub fn named(self, card: CardId) -> Self {
+        Self {
+            name: Some(card),
+            ..self
+        }
+    }
+
+    /// 出どころのポケモン自身を除く。
+    #[must_use]
+    pub fn except_this(self) -> Self {
+        Self {
+            exclude_this: true,
+            ..self
+        }
+    }
+
+    /// `skill` が書かれたポケモンを除く。
+    #[must_use]
+    pub fn except_skill(self, skill: Skill) -> Self {
+        Self {
+            except_skill: Some(skill),
+            ..self
+        }
+    }
+
+    /// `state` のポケモンに限る。
+    #[must_use]
+    pub fn in_state(self, state: FieldState) -> Self {
+        Self {
+            state: Some(state),
+            ..self
         }
     }
 
@@ -291,12 +448,25 @@ pub enum ContinuousEffect {
     MaxHp(i16),
     /// 層 2：弱点がなくなる。
     NoWeakness,
+    /// 層 2：弱点がこのタイプだけになる。弱点の計算のしかたはカードのまま（公式 Q&A のポリゴン
+    /// 「テクスチャー4」：「+30」なら「+30」）。弱点の無いポケモンは「×2」で計算する。2 つ以上あれば、
+    /// 受けている効果が特性より優先する（公式 Q&A のポリゴンとリーリエのピッピex）。
+    WeaknessType(EnergyType),
     /// 層 2：抵抗力がなくなる。
     NoResistance,
     /// 層 3：ワザに必要な【無】エネルギーを増減する。
     AttackCost(i8),
+    /// 層 3：この並び順のワザに必要な【無】エネルギーを増減する。
+    AttackCostOf {
+        /// ワザの並び順。
+        attack: AttackIndex,
+        /// 増減する個数。
+        amount: i8,
+    },
     /// 層 3：ワザに必要なエネルギーがなくなる。
     NoAttackCost,
+    /// 層 3：ワザに必要な【無】エネルギーがなくなる。
+    NoColorlessAttackCost,
     /// 層 3：にげるためのエネルギーを増減する。
     RetreatCost(i8),
     /// 層 3：にげるためのエネルギーがなくなる。
@@ -340,6 +510,11 @@ pub enum ContinuousEffect {
     NoAttackDamageFromOpponents(AttackerKind),
     /// 層 4：ワザの効果を受けない（ワザの手順の段階 3 と 5 の命令ごと、上級ガイド p.34〜35）。
     NoAttackEffects(DamageCondition),
+    /// 層 4：相手のこの種類のポケモンが使うワザの効果を受けない（「相手の「ポケモンex」からワザのダメージや
+    /// 効果を受けない」）。
+    NoAttackEffectsFromOpponents(AttackerKind),
+    /// 層 4：HP が回復しない。
+    NoHeal,
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
     /// ほかのポケモンやプレイヤーへの部分は行う（上級ガイド p.65〜66）。
     NoTrainerEffects(TrainerKind),
@@ -375,6 +550,28 @@ pub enum ContinuousEffect {
         amount: i16,
         /// 働く条件。
         when: DamageCondition,
+    },
+    /// 層 5：[`ContinuousEffect::DamageTaken`] のうち、相手のこの種類のポケモンから受けるときだけのもの。
+    DamageTakenFromOpponents {
+        /// 増減する量。
+        amount: i16,
+        /// ワザを使うポケモン。
+        from: AttackerKind,
+    },
+    /// 層 5：この並び順のワザの、相手のバトルポケモンへのダメージの素点を変える（「このポケモンの「●●」の
+    /// ダメージは「+50」される」）。
+    AttackDamage {
+        /// ワザの並び順。
+        attack: AttackIndex,
+        /// 変え方。
+        change: BaseDamageChange,
+    },
+    /// 段階 4：ほかのカードに書かれているワザで受けた [`ContinuousEffect::AttackDamage`]。同じ名前のワザに働く。
+    AttackDamageOf {
+        /// そのワザ。
+        attack: AttackRef,
+        /// 変え方。
+        change: BaseDamageChange,
     },
     /// 層 4：プレイヤーが、手札からこの種類のトレーナーズを出して使えない。
     /// [`Recipients::Players`] と組み合わせる。
@@ -433,6 +630,15 @@ pub enum ContinuousEffect {
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+}
+
+/// [`ContinuousEffect::AttackDamage`] の変え方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BaseDamageChange {
+    /// 「「●●」になる」。
+    Become(u16),
+    /// 「「+●●」される」。
+    More(u16),
 }
 
 /// [`ContinuousEffect::MorePrizes`] で、サイドを多くとる、きぜつした相手のポケモン。
@@ -550,6 +756,10 @@ pub enum AttackerKind {
     OfType(EnergyType),
     /// このタグを持つポケモン（「ポケモンex」）。
     WithTag(CardTag),
+    /// たねポケモンの、このタグを持つポケモン（「たねポケモンの「ポケモンex」」）。
+    BasicWithTag(CardTag),
+    /// この特殊状態のポケモン（「やけどのポケモン」）。
+    InCondition(SpecialCondition),
     /// 特性を持つポケモン。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     WithAbility,
 }
@@ -561,6 +771,7 @@ pub(crate) struct AttackerTraits<'a> {
     pub(crate) types: &'a [EnergyType],
     pub(crate) tags: CardTags,
     pub(crate) has_ability: bool,
+    pub(crate) conditions: &'a SpecialConditions,
 }
 
 impl AttackerKind {
@@ -575,6 +786,8 @@ impl AttackerKind {
             AttackerKind::Evolved => attacker.stage.is_some() && !basic,
             AttackerKind::OfType(wanted) => attacker.types.contains(&wanted),
             AttackerKind::WithTag(tag) => attacker.tags.contains(tag),
+            AttackerKind::BasicWithTag(tag) => basic && attacker.tags.contains(tag),
+            AttackerKind::InCondition(condition) => attacker.conditions.has(condition),
             AttackerKind::WithAbility => attacker.has_ability,
         }
     }

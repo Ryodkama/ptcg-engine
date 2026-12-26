@@ -87,7 +87,10 @@ fn groups_select_cards() {
         let text = format!(
             "自分の山札から{text}を1枚選び、相手に見せて、手札に加える。そして山札を切る。"
         );
-        assert!(matches!(rejected(&text), Rejection::NoPhrase(_)), "{text}");
+        // 「」だけの指定は、その名前のカードが無いので組み立てない
+        let rejected = rejected(&text);
+        let unknown = matches!(rejected, Rejection::NoPhrase(_)) || is_unsupported(&rejected);
+        assert!(unknown, "{text}: {rejected}");
     }
 }
 

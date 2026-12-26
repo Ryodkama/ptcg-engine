@@ -424,9 +424,10 @@ fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
             .skip(1)
             .map(|(end, _)| end)
             .chain(std::iter::once(text.len()))
+            // 「（『ポケモンex』をふくむ）」は、1 つの名前ではなく 2 つの名前を指す。
             .take_while(|&end| {
                 text.get(..end)
-                    .is_some_and(|name| !name.contains(['「', '」']))
+                    .is_some_and(|name| !name.contains(['「', '」', '『']))
             })
             .filter(|&end| end > 0)
             .filter_map(|end| Some((Value::CardName(text.get(..end)?.to_owned()), end)))

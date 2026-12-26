@@ -10,14 +10,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
 use crate::card::CardInstance;
-use crate::catalog::{Attack, AttackLender, Damage, DamageMark, FirstTurn, PokemonAction};
+use crate::catalog::{
+    Attack, AttackLender, BaseDamageChange, Damage, DamageMark, FirstTurn, PokemonAction,
+};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
-    Advance, Cond, Effect, EffectFrame, cabt_attack_may_change, field_pokemon, holds_now,
+    Advance, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target, cabt_attack_may_change,
+    field_pokemon, holds_now,
 };
 use crate::event::Event;
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -128,6 +131,17 @@ fn printed_attack(state: &GameState, attack: AttackRef) -> Option<&Attack> {
     stats.attacks.get(usize::from(attack.attack.0))
 }
 
+/// カード `own` に書かれているワザのうち、`attack` か、それと同じ名前のもの。
+fn own_attack(state: &GameState, own: CardId, attack: AttackRef) -> Option<AttackIndex> {
+    if own == attack.card {
+        return Some(attack.attack);
+    }
+    let name = &printed_attack(state, attack)?.name;
+    let attacks = state.catalog().pokemon(own)?.attacks;
+    let index = attacks.iter().position(|attack| attack.name == *name)?;
+    u8::try_from(index).ok().map(AttackIndex)
+}
+
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザが
 /// 続く。
 ///
@@ -215,7 +229,10 @@ impl Declaring<'_> {
         let Some(printed) = printed_attack(self.state, attack) else {
             return false;
         };
-        let cost = self.derived.attack_cost(&printed.cost, CostBasis::Printed);
+        // 「このポケモンが「●●」を使うための」効果は、同じ名前のワザに働く。
+        let own = self.state.card(self.active.card()).map(CardInstance::id);
+        let own = own.and_then(|own| own_attack(self.state, own, attack));
+        let cost = (self.derived).attack_cost(own, &printed.cost, CostBasis::Printed);
         if !self.derived.energy().pays(&cost) {
             return false;
         }
@@ -683,7 +700,10 @@ impl AttackFrame {
             .ok_or(InternalError::NoAttack(self.attack))?;
         while let Some(&part) = def.parts().get(self.ctx.next_part) {
             self.ctx.next_part = self.ctx.next_part.saturating_add(1);
-            if let Some(effect) = def.effect(part) {
+            if let Some(mut effect) = def.effect(part) {
+                if part == AttackPart::Damage {
+                    self.change_base(state, &mut effect);
+                }
                 self.ctx.resolver.start(effect);
                 self.stage = part.stage();
                 return Ok(());
@@ -691,6 +711,63 @@ impl AttackFrame {
         }
         self.stage = AttackStage::AfterEffects;
         Ok(())
+    }
+
+    /// 「このポケモンの「●●」のダメージは「+50」される」を受けていれば、相手のバトルポケモンへのダメージの素点に
+    /// 反映する。
+    ///
+    /// 「●●」は、宣言したワザの名前で比べる。効果で使えるようになったほかのカードのワザにも働くが、「このワザとして
+    /// 使う」で選んだワザには働かない（公式 Q&A のミュウex「オールマイティー」とピクシー「ゆびをふる」が使う
+    /// 「コメットパンチ」）。
+    fn change_base(&self, state: &GameState, damage: &mut Effect) {
+        let changes = field_pokemon(state, self.attacker).and_then(|pokemon| {
+            let id = state.card(pokemon.card())?.id();
+            let values = state.derived().pokemon(pokemon.card())?;
+            Some(values.attack_damage_changes(id))
+        });
+        let own = state.card(self.card).map(CardInstance::id);
+        let declared = own.map(|own| AttackRef {
+            card: self.of.unwrap_or(own),
+            attack: self.attack,
+        });
+        let used = declared.filter(|_| self.current(state) == declared);
+        let (Some(changes), Some(used)) = (changes, used) else {
+            return;
+        };
+        let name = |attack| printed_attack(state, attack).map(|attack| &attack.name);
+        // 「●●になる」は最も大きい値、「＋●●」は合計。
+        let mut change = None;
+        for (changed, next) in changes {
+            if changed == used || name(changed) == name(used) {
+                let (becomes, more): (Option<u16>, u16) = change.unwrap_or_default();
+                change = Some(match next {
+                    BaseDamageChange::Become(damage) => (becomes.max(Some(damage)), more),
+                    BaseDamageChange::More(added) => (becomes, more.saturating_add(added)),
+                });
+            }
+        }
+        let Some((becomes, more)) = change else {
+            return;
+        };
+        let specs = if let Effect::Seq(specs) = damage {
+            specs.as_mut_slice()
+        } else {
+            std::slice::from_mut(damage)
+        };
+        let main = specs.iter_mut().find_map(|spec| {
+            if let Effect::Damage(spec) = spec
+                && spec.target == Target::Active(PlayerSpec::Opponent)
+            {
+                Some(&mut spec.base)
+            } else {
+                None
+            }
+        });
+        if let Some(base) = main {
+            let printed = std::mem::replace(base, Expr::Const(0));
+            let changed = becomes.map_or(printed, Expr::Const);
+            *base = Expr::Add(Box::new(changed), Box::new(Expr::Const(more)));
+        }
     }
 
     /// 宣言したカード。両者が見ている。

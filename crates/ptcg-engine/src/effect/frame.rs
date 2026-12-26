@@ -56,11 +56,17 @@ pub(crate) struct EffectFrame {
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
     /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
+    /// 選ぶ前に、まだ知らないカードを見たか。見ただけでも状況は変わる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    saw_unseen: bool,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
     /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
     /// きぜつかを決める。
     knocked_out_by_damage: Vec<(PokemonId, AttackKnockOut)>,
+    /// ワザが相手のバトルポケモンに与えたダメージの合計。
+    #[serde(default)]
+    damage_dealt: u32,
     /// ワザの効果なら、使っているワザ。ほとんどのフレームには無く、大きいので分けて持つ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     using: Option<Box<AttackChain>>,
@@ -317,11 +323,13 @@ impl EffectFrame {
             pokemon,
             listened: false,
             vars: Vars::default(),
+            saw_unseen: false,
             watchers: BTreeMap::new(),
             looked: None,
             performed: 0,
             attack_failed: false,
             knocked_out_by_damage: Vec::new(),
+            damage_dealt: 0,
             using: None,
             tasks: vec![Task::Run(effect)],
         })
@@ -442,6 +450,7 @@ impl EffectFrame {
             playing: None,
             source: Some(self.origin.card()),
             knocked_out: &self.knocked_out_by_damage,
+            damage_dealt: self.damage_dealt,
             attacks: match &self.using {
                 Some(using) => UsedAttacks {
                     used: &using.used,
@@ -997,6 +1006,15 @@ impl EffectFrame {
             } => {
                 let available = self.scope(state).pokemon_group(from, filter).len();
                 let picks = self.picks(state, &selection, available, Strictness::Exact);
+                // 「●●匹まで」は、トレーナーズと特性の始めの選択なら 1 匹以上（上級ガイド p.41）。ワザは 0 匹でもよい。
+                let picks = if picks.min() == 0
+                    && matches!(selection, Selection::UpTo(_))
+                    && self.is_first_choice_of_user(chooser)
+                {
+                    Picks::new(1, picks.max()).unwrap_or(picks)
+                } else {
+                    picks
+                };
                 self.ask(
                     chooser,
                     AskKind::Pokemon {
@@ -1172,8 +1190,12 @@ impl EffectFrame {
             }
             Effect::Heal { target, amount } => {
                 let counters = counters(self.scope(state).eval(&amount) / 10);
+                let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
-                    if shielded.contains(&card) {
+                    let blocked = derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::cannot_heal);
+                    if blocked || shielded.contains(&card) {
                         continue;
                     }
                     if state.heal(card, counters)? != DamageCounters::default() {
@@ -1196,12 +1218,9 @@ impl EffectFrame {
                 let Some(&pokemon) = self.target_cards(state, to).first() else {
                     return Ok(());
                 };
-                if shielded.contains(&pokemon) {
-                    return Ok(());
-                }
                 let mut attached_all = true;
                 for card in self.vars.cards(cards).to_vec() {
-                    if self.attach_energy(state, card, pokemon)? {
+                    if self.attach_energy(state, card, pokemon, &shielded)? {
                         self.mark_performed();
                     } else {
                         attached_all = false;
@@ -1216,7 +1235,7 @@ impl EffectFrame {
                 let pokemon = self.target_cards(state, Target::Chosen(to));
                 let cards = self.vars.cards(cards).to_vec();
                 for (card, pokemon) in cards.into_iter().zip(pokemon) {
-                    if !shielded.contains(&pokemon) && self.attach_energy(state, card, pokemon)? {
+                    if self.attach_energy(state, card, pokemon, &shielded)? {
                         self.mark_performed();
                     }
                 }
@@ -1341,6 +1360,12 @@ impl EffectFrame {
                 self.attack_failed = true;
                 self.tasks.clear();
             }
+            Effect::EndTurn => match self.origin {
+                Origin::Attack(_) => {}
+                Origin::Ability(_) | Origin::Trainer(_) | Origin::Tool(_) | Origin::Energy(_) => {
+                    state.end_turn_early()?
+                }
+            },
             Effect::Custom(id) => self.tasks.push(Task::Custom {
                 id,
                 stage: CustomStage(0),
@@ -1349,7 +1374,7 @@ impl EffectFrame {
         Ok(())
     }
 
-    /// `card` のポケモンにかける形の `effect`。「【ワザ名】が使えない」の並び順は、ワザが書かれているカードの
+    /// `card` のポケモンにかける形の `effect`。「【ワザ名】が使えない」などの並び順は、ワザが書かれているカードの
     /// ものなので、ほかのカードに書かれているワザなら、どのカードのワザかを入れる。
     fn for_receiver(
         &self,
@@ -1357,14 +1382,22 @@ impl EffectFrame {
         effect: ContinuousEffect,
         card: CardIdx,
     ) -> ContinuousEffect {
-        if let ContinuousEffect::CannotUseAttack(attack) = effect
-            && let Some(resolving) = self.attack()
-            && state.card(card).map(CardInstance::id) != Some(resolving.card)
-        {
-            return ContinuousEffect::CannotUseAttackOf(AttackRef {
-                attack,
-                ..resolving
-            });
+        let borrowed = self
+            .attack()
+            .filter(|resolving| state.card(card).map(CardInstance::id) != Some(resolving.card));
+        let Some(resolving) = borrowed else {
+            return effect;
+        };
+        let of = |attack| AttackRef {
+            attack,
+            ..resolving
+        };
+        if let ContinuousEffect::CannotUseAttack(attack) = effect {
+            return ContinuousEffect::CannotUseAttackOf(of(attack));
+        }
+        if let ContinuousEffect::AttackDamage { attack, change } = effect {
+            let attack = of(attack);
+            return ContinuousEffect::AttackDamageOf { attack, change };
         }
         effect
     }
@@ -1393,7 +1426,7 @@ impl EffectFrame {
             }
             Origin::Ability(_) | Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
         };
-        let receivers: Vec<CardIdx> = match effect.recipient() {
+        let mut receivers: Vec<CardIdx> = match effect.recipient() {
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
             Recipient::Pokemon(target) => self.target_cards(state, target),
             Recipient::HoldersOf(var) => self
@@ -1403,10 +1436,22 @@ impl EffectFrame {
                 .filter_map(|card| holder(state, card))
                 .collect(),
         };
+        // つけ替えるエネルギーがついているポケモンも、エネルギーを失う効果を受ける。
+        if let Effect::AttachEnergy { cards, .. } | Effect::AttachEnergyToEach { cards, .. } =
+            effect
+        {
+            let attached = self.vars.cards(*cards).iter();
+            receivers.extend(attached.filter_map(|&card| holder(state, card)));
+        }
         if receivers.is_empty() {
             return receivers;
         }
         let derived = state.derived();
+        // ワザを使ったポケモンが、効果で場を離れていれば、種類は分からない。
+        let attacker = self
+            .pokemon
+            .and_then(|id| field_pokemon(state, id))
+            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card()));
         receivers
             .into_iter()
             // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。
@@ -1417,7 +1462,12 @@ impl EffectFrame {
                 owner
                     .zip(values)
                     .is_some_and(|(owner, values)| match guard {
-                        Guard::Attack => values.blocks_attack_effects(self.owner, owner),
+                        Guard::Attack => {
+                            values.blocks_attack_effects(self.owner, owner)
+                                || attacker.is_some_and(|attacker| {
+                                    values.blocks_attack_effects_from(attacker, self.owner, owner)
+                                })
+                        }
                         Guard::Trainer(kind) => {
                             values.blocks_trainer_effects(kind, self.owner, owner)
                         }
@@ -1493,14 +1543,19 @@ impl EffectFrame {
             };
             let alive_before = !knocked_out(state);
             state.place_damage_counters(target, amount)?;
+            // 残り HP より多くても、計算したダメージの全部を与えたとする。
+            let to_opponents_active = state
+                .find_pokemon(target)
+                .is_some_and(|at| at.zone == Zone::Active && at.player != self.owner);
+            if to_opponents_active {
+                let damage = u32::from(result.amount.0).saturating_mul(10);
+                self.damage_dealt = self.damage_dealt.saturating_add(damage);
+            }
             if let Some(pokemon) = state.pokemon_id(target) {
-                let in_active_by_opponent = state
-                    .find_pokemon(target)
-                    .is_some_and(|at| at.zone == Zone::Active && at.player != self.owner);
                 state.push_trigger_event(TriggerEvent::Damaged {
                     pokemon,
                     received: result.received,
-                    in_active_by_opponent,
+                    in_active_by_opponent: to_opponents_active,
                 });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
@@ -1660,7 +1715,20 @@ impl EffectFrame {
         state: &mut GameState,
         card: CardIdx,
         pokemon: CardIdx,
+        shielded: &[CardIdx],
     ) -> Result<bool, ZoneError> {
+        let from = holder(state, card);
+        if from.is_some_and(|from| shielded.contains(&from)) {
+            return Ok(false);
+        }
+        if shielded.contains(&pokemon) {
+            let moving = from.is_some_and(|from| from != pokemon);
+            if moving {
+                state.detach_energy(card, Pile::Discard)?;
+                self.moved(card);
+            }
+            return Ok(moving);
+        }
         let among = self.range_of(&[card]);
         let sight = Sight {
             watchers: Watchers::NOBODY,
@@ -1846,7 +1914,9 @@ impl EffectFrame {
             self.looked = None;
         }
         // 見えないカードから選ぶときは、選ぶ前に選ぶ側に見せる。
-        for card in self.unseen_cards(state, from, chooser_id) {
+        let unseen = self.unseen_cards(state, from, chooser_id);
+        let sees = !unseen.is_empty();
+        for card in unseen {
             state.reveal(card, chooser_id)?;
         }
         if let CardSource::Looked(var) | CardSource::Chosen(var) = from {
@@ -1871,12 +1941,13 @@ impl EffectFrame {
         };
         let picks = if picks.min() == 0
             && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
-                || self.choosing_none_is_futile(state, chooser, from, store))
+                || self.choosing_none_is_futile(state, chooser, from, selection, store))
         {
             Picks::new(1, picks.max()).unwrap_or(picks)
         } else {
             picks
         };
+        self.saw_unseen |= sees;
         self.ask(
             chooser,
             AskKind::Cards {
@@ -1906,6 +1977,18 @@ impl EffectFrame {
         }
     }
 
+    /// トレーナーズか特性を使ったプレイヤーの、最初の選択か。
+    fn is_first_choice_of_user(&self, chooser: PlayerSpec) -> bool {
+        let used = match self.origin {
+            Origin::Trainer(_) | Origin::Ability(_) => true,
+            Origin::Attack(_) | Origin::Tool(_) | Origin::Energy(_) => false,
+        };
+        used && self.player(chooser) == self.owner
+            && self.performed == 0
+            && !self.saw_unseen
+            && self.vars.nothing_chosen()
+    }
+
     /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。
     /// 何も変わらない使い方はできないので、このときは 1 枚以上を選ぶ（上級ガイド p.40〜41、公式 Q&A の
     /// カメックス「みずびたし」）。ワザは 0 枚を選べる。使う人の制限なので、相手が選ぶときは当てはめない。
@@ -1914,15 +1997,21 @@ impl EffectFrame {
         state: &GameState,
         chooser: PlayerSpec,
         from: CardSource,
+        selection: &Selection,
         store: Var,
     ) -> bool {
-        match self.origin {
-            Origin::Trainer(_) | Origin::Ability(_) => {}
-            Origin::Attack(_) | Origin::Tool(_) | Origin::Energy(_) => return false,
-        }
-        if self.player(chooser) != self.owner || self.performed > 0 || self.vars != Vars::default()
-        {
+        if !self.is_first_choice_of_user(chooser) {
             return false;
+        }
+        // 相手の手札を見たことは変化だが、「●●枚まで」は 1 枚以上を選ぶ（公式 Q&A の「ビワ」）。
+        // 「好きなだけ選び、ベンチに出す」は、ベンチの空きまで。
+        if let CardSource::Zone {
+            player,
+            zone: CardZone::Hand,
+        } = from
+            && player != chooser
+        {
+            return matches!(selection, Selection::UpTo(count) if !matches!(count, Expr::BenchRoom(_)));
         }
         let none = Effect::ChooseCards {
             chooser,
