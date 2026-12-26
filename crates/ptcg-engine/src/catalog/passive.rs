@@ -25,7 +25,7 @@ pub struct Ability {
     /// 宣言して使う「〜したとき、1 回使える」効果。
     pub declared: Option<Declared>,
     /// 「このカードは、〜の効果によってしか場に出せない」。[`Effect::ReplaceCard`](crate::Effect::ReplaceCard)
-    /// でだけ場に出せ、進化では場に出せない。
+    /// でだけ場に出せ、進化でも、ベンチに出す効果でも場に出せない。
     #[serde(default)]
     pub enters_only_by_replacing: bool,
 }

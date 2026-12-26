@@ -2158,7 +2158,7 @@ fn counters(count: u32) -> DamageCounters {
 }
 
 /// `card` を持ち主の `to` へ動かす。動かせないとき（もう `to` にある、ベンチに空きが無い、
-/// たねポケモンでないのにベンチに出す、進化前のカード）は何もせず `false` を返す。
+/// ベンチに出せないカードをベンチに出す、進化前のカード）は何もせず `false` を返す。
 /// `reveal` なら全員に見せて動かす。場のカードと付いているカードは公開なので、見せても変わらない。
 fn move_card(
     state: &mut GameState,
@@ -2195,12 +2195,10 @@ fn move_card(
                 move_pile(state, card, from, target, DeckEnd::Top, reveal, sight)?;
             }
             Destination::Bench => {
-                let kind = state
+                let benchable = state
                     .card(card)
-                    .and_then(|instance| state.catalog().kind(instance.id()));
-                if !kind.is_some_and(CardKind::is_pokemon)
-                    || !state.zones(owner).has_room(Zone::Bench)
-                {
+                    .is_some_and(|instance| state.catalog().can_be_benched(instance.id()));
+                if !benchable || !state.zones(owner).has_room(Zone::Bench) {
                     return Ok(false);
                 }
                 move_pile(state, card, from, target, DeckEnd::Top, reveal, sight)?;

@@ -292,3 +292,33 @@ fn the_stadium_must_be_in_play() {
     game.use_attack(HIT);
     assert_eq!(next(&mut game), OVER);
 }
+
+/// 「持っているワザ」だけの効果と、使えるワザのどれでもよい効果を両方受けていれば、広いほうが働く。
+#[test]
+fn the_wider_of_two_effects_applies() {
+    for own_only in [[true, false], [false, true]] {
+        let you = Side::new().active(dancer()).hand([EVOLVED]);
+        let mut game = scenario(you, Side::new().active(TOUGH)).build();
+        let evolve = Choice::Evolve {
+            card: game.in_hand(YOU, EVOLVED),
+            target: game.active(YOU).card(),
+        };
+        game.apply(evolve);
+        game.decision();
+        for own_only in own_only {
+            game.resolve(Effect::ApplyContinuous {
+                target: Target::Active(PlayerSpec::You),
+                effect: ContinuousEffect::AttackTwice { own_only },
+                duration: crate::applied::Duration::WhileInPlay,
+            });
+            game.decision();
+        }
+        let borrowed = Choice::AttackOf {
+            card: game.active(YOU).evolved_from()[0],
+            attack: AttackIndex(HIT),
+        };
+        game.apply(borrowed);
+        assert_eq!(next(&mut game), SECOND, "{own_only:?}");
+        assert!(game.offers(borrowed));
+    }
+}

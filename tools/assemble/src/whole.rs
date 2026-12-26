@@ -257,7 +257,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
 
 /// 特性の効果文の全体の型。
 pub(crate) const ABILITIES: &[Whole<Ability>] = &[
-    // 進化でも、ほかの入れ替える効果でも場に出せない（公式 Q&A のイルカマンex「マイティソウル」）。
+    // 進化でも、ベンチに出す効果でも場に出せない（公式 Q&A のイルカマンexとスリーパー、キングドラex）。
     Whole {
         key: "このカードは、「{card_name}」の特性「{card_name}」の効果によってしか場に出せない。",
         build: |_, _| Ok(only_by_replacing()),

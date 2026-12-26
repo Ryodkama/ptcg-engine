@@ -600,6 +600,9 @@ pub enum CardFilter {
     /// 手札から出してつけられるエネルギー。「手札から「ACE SPEC」のカードを出して使えない」などの効果を
     /// 受けていると、選べない（公式 Q&A のポリゴンZ「クレイジーコード」とレガシーエネルギー）。
     AttachableFromHand,
+    /// ベンチに出せるポケモン。「〜の効果によってしか場に出せない」ポケモンは、選べない（公式 Q&A の
+    /// イルカマンex）。
+    CanBeBenched,
     /// この種類のトレーナーズ（「サポート」「グッズ」）。
     Trainer(TrainerKind),
     /// トレーナーズ（「トレーナーズを1枚選び」）。
@@ -1000,7 +1003,7 @@ impl Effect {
                     player: PlayerSpec::You,
                     zone: CardZone::Deck,
                 },
-                filter,
+                filter: only_benchable(filter, to),
                 selection: limit_to_bench_room(selection, to),
                 store,
             },
@@ -1059,7 +1062,7 @@ impl Effect {
                     player: PlayerSpec::You,
                     zone: from,
                 },
-                filter,
+                filter: only_benchable(filter, to),
                 selection: limit_to_bench_room(selection, to),
                 store,
             },
@@ -1140,7 +1143,7 @@ impl Effect {
             Effect::ChooseCards {
                 chooser: player,
                 from: CardSource::Looked(looked),
-                filter,
+                filter: only_benchable(filter, to),
                 selection: limit_to_bench_room(selection, to),
                 store: chosen,
             },
@@ -1437,6 +1440,17 @@ impl Effect {
     }
 }
 
+/// ベンチに出すなら、出せるポケモンだけを選ばせる。
+fn only_benchable(filter: CardFilter, to: Destination) -> CardFilter {
+    match to {
+        Destination::Bench => filter.and(CardFilter::CanBeBenched),
+        Destination::Hand
+        | Destination::Discard
+        | Destination::DeckTop
+        | Destination::DeckBottom => filter,
+    }
+}
+
 /// ベンチに出すなら、空きより多くは選ばせない。
 fn limit_to_bench_room(selection: Selection, to: Destination) -> Selection {
     match to {
@@ -1531,6 +1545,7 @@ impl CardFilter {
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
             | CardFilter::AttachableFromHand
+            | CardFilter::CanBeBenched
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
@@ -1560,6 +1575,7 @@ impl CardFilter {
             | CardFilter::BasicEnergyOf(_)
             | CardFilter::EnergyOf(_)
             | CardFilter::AttachableFromHand
+            | CardFilter::CanBeBenched
             | CardFilter::Trainer(_)
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked

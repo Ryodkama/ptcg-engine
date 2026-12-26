@@ -23,7 +23,14 @@ pub(super) fn on_pokemon(db: &CardDb, turn: i32, view: &PokemonEffectView) -> Ef
         &PokemonEffect::Continuous(effect) => (v::continuous(effect), continuous(effect)),
         PokemonEffect::Listener(trigger) => (v::trigger(trigger.when), listener(trigger.when)),
     };
+    let attack_card = match view.effect() {
+        PokemonEffect::Continuous(ContinuousEffect::CannotUseAttackOf(attack)) => {
+            card_number(db, attack.card)
+        }
+        PokemonEffect::Continuous(_) | PokemonEffect::Listener(_) => 0,
+    };
     EffectRow {
+        attack_card,
         recipients: v::recipients_code(Recipients::This),
         signature: signature(view.effect()),
         ..common(db, turn, view.period(), view.source())

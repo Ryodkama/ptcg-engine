@@ -875,6 +875,7 @@ impl Scope<'_> {
                 let derived = state.derived();
                 derived.may_play_card(state, instance.owner(), card)
             }),
+            CardFilter::CanBeBenched => catalog.can_be_benched(id),
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }

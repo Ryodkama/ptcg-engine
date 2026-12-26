@@ -232,8 +232,20 @@ fn an_attack_that_switches_lets_the_ability_be_used() {
     let benched = fatal.bench(YOU, 0).card();
     fatal.choose(benched);
     assert_eq!(fatal.waiting(), (YOU, DecisionKind::DeclaredAbility));
-    fatal.done();
-    assert_eq!(fatal.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    let mut used = Game::clone(&fatal);
+    use_ability(&mut used, ENTERS);
+    for mut game in [fatal, used] {
+        if game.waiting().1 == DecisionKind::DeclaredAbility {
+            game.done();
+        }
+        assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+        // 特性を使っても、きぜつは、ワザのダメージによるものとしてまとめて確かめる。
+        let view = game.state().observe(YOU);
+        let [record] = view.player(OPPONENT).knock_outs() else {
+            panic!("きぜつの記録が 1 つでない");
+        };
+        assert!(record.by_attack_damage());
+    }
 }
 
 /// 相手の「ワザのダメージを受けたとき」の効果より先に使う（ガイドと Q&A に記述なし。C++ 版と同じ）。
@@ -333,4 +345,53 @@ fn the_limit_of_activated_abilities_is_unchanged() {
     assert_eq!(usable(&mut game), [ACTIVE]);
     use_ability(&mut game, ACTIVE);
     assert!(usable(&mut game).is_empty());
+}
+
+/// いちばん上のカードが替わったら、前のカードで得た機会は使えない。新しいカードの同じ番号の特性は、別のもの。
+#[test]
+fn an_opportunity_belongs_to_the_card_that_got_it() {
+    const REPLACED: CardId = CardId(20);
+    const REPLACING: CardId = CardId(21);
+    let basic = || TestPokemon::basic(EnergyType::Colorless, 100);
+    let replace = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Deck,
+            },
+            filter: CardFilter::SameName(REPLACING),
+            store: Var(0),
+        },
+        Effect::ReplaceCard {
+            card: Var(0),
+            pokemon: Target::This,
+        },
+    ]);
+    let to_bench = DeclaredWhen::MovedToBench;
+    let catalog = TestCatalog::new()
+        .add_pokemon(
+            REPLACED,
+            basic()
+                .declared(to_bench, replace)
+                .declared(to_bench, hurt(1)),
+        )
+        .add_pokemon(
+            REPLACING,
+            basic()
+                .declared(to_bench, hurt(2))
+                .declared(to_bench, hurt(3)),
+        )
+        .add_pokemon(PLAIN, basic())
+        .build();
+    let side = |side: Side| side.prizes([PLAIN]).deck([PLAIN, REPLACING, PLAIN]);
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(side(Side::new().active(REPLACED).bench(PLAIN)))
+        .opponent(side(Side::new().active(PLAIN)))
+        .build();
+    switch(&mut game);
+    assert_eq!(usable(&mut game), [REPLACED; 2]);
+    use_ability(&mut game, REPLACED);
+    assert!(usable(&mut game).is_empty());
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), REPLACING);
 }

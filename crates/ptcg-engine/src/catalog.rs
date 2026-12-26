@@ -284,9 +284,14 @@ impl Catalog {
         self.0.kind(id)
     }
 
-    /// `id` がたねポケモンか。知らない ID は、たねポケモンとして扱わない。
+    /// `id` が、場に出せるたねポケモンか。知らない ID は、たねポケモンとして扱わない。
     pub(crate) fn is_basic_pokemon(&self, id: CardId) -> bool {
-        self.kind(id).is_some_and(CardKind::is_basic_pokemon)
+        self.kind(id).is_some_and(CardKind::is_basic_pokemon) && !self.enters_only_by_replacing(id)
+    }
+
+    /// `id` が、効果でベンチに出せるポケモンか。
+    pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
+        self.kind(id).is_some_and(CardKind::is_pokemon) && !self.enters_only_by_replacing(id)
     }
 
     /// `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。
@@ -362,7 +367,7 @@ impl Catalog {
         self.0.can_evolve_from(evolution, base) && !self.enters_only_by_replacing(evolution)
     }
 
-    /// `id` のポケモンを、進化では場に出せないか。
+    /// `id` のポケモンを、入れ替える効果でしか場に出せないか。
     fn enters_only_by_replacing(&self, id: CardId) -> bool {
         let mut abilities = self.abilities(id).iter();
         abilities.any(|ability| ability.enters_only_by_replacing)

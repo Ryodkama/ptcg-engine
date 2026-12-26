@@ -150,6 +150,7 @@ row! {
         amount: Number, "増減する量、数、ワザの並び順";
         sets_amount: Flag, "amount だけ増減するのではなく、amount にするか";
         argument: Category(v::ARGUMENT), "効果の対象のタイプ、タグ、行動など。意味は効果の種類による";
+        attack_card: Card, "ほかのカードに書かれているワザが使えないなら、そのカード。ほかは 0";
         when: Category(v::WHEN), "働く条件。0 はいつも";
         recipients: Category(v::RECIPIENTS), "効果を受けるもの";
         conditional: Flag, "場の様子による条件があるか";

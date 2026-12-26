@@ -268,6 +268,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
         | CardFilter::AttachableFromHand
+        | CardFilter::CanBeBenched
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked

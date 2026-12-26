@@ -670,3 +670,29 @@ fn the_compatible_mode_offers_only_attacks_that_can_be_declared() {
     let mut official = game(you(), FILLER);
     assert_eq!(official.offered_attacks(), [0, 1]);
 }
+
+/// 「「●●」が使えない」は、ワザの名前で禁じるので、ほかのカードに書かれている同じ名前のワザも使えない（上級ガイド
+/// p.33）。
+#[test]
+fn a_ban_covers_borrowed_attacks_of_the_same_name() {
+    let borrowed = AttackRef {
+        card: COPIER,
+        attack: AttackIndex(1),
+    };
+    for ban in [
+        ContinuousEffect::CannotUseAttack(AttackIndex(0)),
+        ContinuousEffect::CannotUseAttackOf(borrowed),
+    ] {
+        let you = Side::new().active(with_fire(BORROWER)).bench(COPIER);
+        let mut game = game(you, FILLER);
+        assert_eq!(game.offered_attacks(), [0]);
+        assert_eq!(offered(&mut game), [(COPIER, 0), (COPIER, 1)]);
+        game.resolve(Effect::ApplyContinuous {
+            target: Target::Active(PlayerSpec::You),
+            effect: ban,
+            duration: Duration::WhileInPlay,
+        });
+        assert!(game.offered_attacks().is_empty(), "{ban:?}");
+        assert_eq!(offered(&mut game), [(COPIER, 0)], "{ban:?}");
+    }
+}

@@ -867,6 +867,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
         | CardFilter::AttachableFromHand
+        | CardFilter::CanBeBenched
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked

@@ -39,7 +39,8 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
             continue;
         };
-        if kind.is_basic_pokemon() && can_play_basic {
+        let is_basic = |id| state.catalog().is_basic_pokemon(id);
+        if can_play_basic && state.card(card).is_some_and(|card| is_basic(card.id())) {
             choices.push(Choice::PlayBasic { card });
         }
         // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。

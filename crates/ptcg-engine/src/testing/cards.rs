@@ -657,6 +657,16 @@ impl TestPokemon {
         self
     }
 
+    /// 「〜の効果によってしか場に出せない」特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn enters_only_by_replacing(mut self) -> Self {
+        self.abilities.push(Ability {
+            enters_only_by_replacing: true,
+            ..Ability::default()
+        });
+        self
+    }
+
     fn add_attack(mut self, cost: &[EnergyType], damage: Option<Damage>) -> Self {
         self.attacks.push(Attack {
             name: format!("ワザ{}", self.attacks.len()),

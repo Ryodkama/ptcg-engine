@@ -1418,6 +1418,7 @@ impl<'a> Writer<'a> {
                 self.name("EnergyType", energy)
             ),
             CardFilter::AttachableFromHand => "CardFilter::AttachableFromHand".to_owned(),
+            CardFilter::CanBeBenched => "CardFilter::CanBeBenched".to_owned(),
             CardFilter::EnergyOf(energy) => {
                 format!("CardFilter::EnergyOf({})", self.name("EnergyType", energy))
             }
@@ -1802,7 +1803,7 @@ impl Call {
                 Effect::MoveCards { to, .. } | Effect::MoveCardsRevealed { to, .. },
                 ..,
             ] => {
-                let (filter, to, store) = (filter.clone(), *to, *store);
+                let (filter, to, store) = (without_benchable(filter, *to), *to, *store);
                 let selection = without_bench_room(selection);
                 match from {
                     CardSource::Zone {
@@ -1958,6 +1959,17 @@ const SWITCHES: [(&str, SwitchPart); 3] = [
     ("switch_opponent_active", Effect::switch_opponent_active),
     ("gust_opponent", Effect::gust_opponent),
 ];
+
+/// 部品の関数が、ベンチに出すときに足した「ベンチに出せる」の条件を外したもの。
+fn without_benchable(filter: &CardFilter, to: Destination) -> CardFilter {
+    if to == Destination::Bench
+        && let CardFilter::AllOf(filters) = filter
+        && let [filter, CardFilter::CanBeBenched] = filters.as_slice()
+    {
+        return filter.clone();
+    }
+    filter.clone()
+}
 
 /// 部品の関数が足す「ベンチの空きまで」を外した選び方。
 fn without_bench_room(selection: &Selection) -> Selection {

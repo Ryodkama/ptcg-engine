@@ -83,6 +83,7 @@ def decode(cards, encoded, index=0):
             {
                 "name": e["effect"],
                 "amount": e["amount"],
+                "attack_card": ids[e["attack_card"]],
                 "signature": e["signature"],
                 "period": (e["period"], e["turns_left"]),
                 "source": (e["source"], ids[e["source_card"]]),
@@ -257,6 +258,7 @@ def expected(cards, observation):
         return {
             "name": prefix + name,
             "amount": amount if isinstance(amount, int) else 0,
+            "attack_card": detail["card"] if name == "CannotUseAttackOf" else 0,
             "signature": signature(content),
             "period": (kind, period["value"] - number if period else 0),
             "source": (source, card["value"]),
