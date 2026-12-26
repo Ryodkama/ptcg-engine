@@ -13,6 +13,7 @@ mod change;
 mod custom;
 mod eval;
 mod frame;
+mod purpose;
 mod tree;
 mod unread;
 mod var_table;
@@ -21,6 +22,7 @@ pub(crate) use change::{cabt_attack_may_change, holds_now, may_change};
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{attached_unit, field_pokemon, matches_filter, same_name};
 pub(crate) use frame::{Advance, EffectFrame};
+pub use purpose::{ChoicePurpose, ChosenUse, Purpose};
 pub use tree::{
     AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect,
     EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Recipient,

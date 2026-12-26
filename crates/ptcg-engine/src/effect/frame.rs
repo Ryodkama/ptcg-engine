@@ -29,6 +29,7 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, field_pokemon};
+use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::tree::{
     AttackSource, CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
@@ -189,6 +190,17 @@ struct Units {
 }
 
 impl Units {
+    fn counts(state: &GameState, picked: &[CardIdx]) -> impl Iterator<Item = u32> {
+        picked
+            .iter()
+            .map(|&card| attached_unit(state, card).map_or(1, |unit| u32::from(unit.count)))
+    }
+
+    /// もう選んだ個数。
+    fn paid(state: &GameState, picked: &[CardIdx]) -> u32 {
+        Self::counts(state, picked).fold(0, u32::saturating_add)
+    }
+
     /// `picked` を選んだあとに続けて選べる `remaining` の中のカードと、進み具合。`picks` は、枚数で
     /// 数えた選ぶ数。
     fn narrow(
@@ -198,11 +210,8 @@ impl Units {
         picked: &[CardIdx],
         remaining: &[CardIdx],
     ) -> (Vec<CardIdx>, Picks) {
-        let counts = picked
-            .iter()
-            .map(|&card| attached_unit(state, card).map_or(1, |unit| u32::from(unit.count)));
-        let paid = counts.clone().fold(0, u32::saturating_add);
-        let smallest = counts.min();
+        let paid = Self::paid(state, picked);
+        let smallest = Self::counts(state, picked).min();
         let rest: EnergyUnits = remaining
             .iter()
             .filter_map(|&card| attached_unit(state, card))
@@ -406,6 +415,92 @@ impl EffectFrame {
             AskKind::Attack { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
         };
         Some((ask.chooser, count, cards))
+    }
+
+    /// 待っている選択の目的。`later` は、このあとワザの手順で行う効果。カードかポケモンかワザを選ぶ
+    /// 判断でなければ `None`。
+    ///
+    /// これから行う効果からは、まだ聞かれていない相手の選択も分かる。選ぶプレイヤーだけに見せる。
+    pub(crate) fn choice_purpose(
+        &self,
+        state: &GameState,
+        later: &[Effect],
+    ) -> Option<ChoicePurpose> {
+        let (last, tasks) = self.tasks.split_last()?;
+        let Task::Ask(ask) = last else { return None };
+        let (store, attached) = match &ask.kind {
+            AskKind::Cards { store, from, .. } => {
+                let attached = match from {
+                    CardSource::Attached(_) => true,
+                    CardSource::Chosen(var) | CardSource::Looked(var) => {
+                        let mut cards = self.vars.cards(*var).iter();
+                        cards.any(|&card| attached_unit(state, card).is_some())
+                    }
+                    CardSource::Zone { .. }
+                    | CardSource::Tools(_)
+                    | CardSource::ThisEnergy
+                    | CardSource::Stadium => false,
+                };
+                (*store, attached)
+            }
+            AskKind::Pokemon { store, .. } | AskKind::Attack { store, .. } => (*store, false),
+            AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
+        };
+        let scope = self.scope(state);
+        let eval = |expr: &Expr| scope.eval(expr);
+        let mut tracer = Tracer::new(store, attached, &eval);
+        for task in tasks.iter().rev() {
+            match task {
+                Task::Run(effect) => tracer.run(effect),
+                Task::Repeat { body, .. } => tracer.maybe(body),
+                Task::ForEach {
+                    remaining,
+                    each,
+                    body,
+                } => {
+                    if !remaining.is_empty() {
+                        tracer.each(false, *each, body);
+                    }
+                }
+                Task::AndThen { then, .. } => tracer.maybe(then),
+                Task::Custom { .. } => tracer.unknown(),
+                Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
+                    tracer.store(*store, false);
+                }
+                // 選択を待つのは、いつも末尾の 1 つだけ。
+                Task::Ask(_) => {}
+            }
+        }
+        tracer.run_all(later);
+        let uses = tracer.finish();
+        let counters = uses.first().and_then(|first| {
+            let places = first.purpose() == Purpose::PlaceDamageCounters;
+            first.amount().filter(|_| places)
+        });
+        let remaining = match &ask.kind {
+            AskKind::Cards { units, picked, .. } => {
+                units.map(|units| units.count.saturating_sub(Units::paid(state, picked)))
+            }
+            AskKind::Pokemon { picks, .. } => counters.map(|each| {
+                // 「好きなようにのせる」は、1 個ずつ選ぶことをくり返す。
+                let again = tasks.iter().rev().find_map(|task| match task {
+                    Task::Repeat { remaining, .. } => Some(*remaining),
+                    Task::Run(_)
+                    | Task::ForEach { .. }
+                    | Task::AndThen { .. }
+                    | Task::Ask(_)
+                    | Task::Custom { .. }
+                    | Task::Flip { .. }
+                    | Task::FlipForEach { .. } => None,
+                });
+                let max = u32::from(picks.max());
+                let left = max.saturating_sub(u32::from(picks.picked()));
+                let again = again.unwrap_or(0).saturating_mul(max);
+                each.saturating_mul(left.saturating_add(again))
+            }),
+            AskKind::Attack { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => None,
+        };
+        Some(ChoicePurpose::new(uses, remaining))
     }
 
     /// 効果の出どころのポケモン（「このポケモン」）。

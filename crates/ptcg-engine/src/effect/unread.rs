@@ -287,7 +287,7 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
     }
 }
 
-fn in_expr(expr: &Expr, var: Var) -> bool {
+pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
     match expr {
         Expr::Heads(read) | Expr::Tails(read) | Expr::Count(read) => *read == var,
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
@@ -310,7 +310,7 @@ fn in_expr(expr: &Expr, var: Var) -> bool {
     }
 }
 
-fn in_cond(cond: &Cond, var: Var) -> bool {
+pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
     match cond {
         Cond::And(conds) | Cond::Or(conds) => conds.iter().any(|cond| in_cond(cond, var)),
         Cond::Not(cond) => in_cond(cond, var),
