@@ -159,7 +159,8 @@ fn tool_game(text: &str, user: PokemonSpec, active: PokemonSpec, bench: &[Pokemo
     let opponent = bench
         .iter()
         .fold(opponent, |side, spec| side.bench(spec.clone()));
-    let you = Side::new().active(user).bench(PLAIN).deck([FIRE; 3]);
+    let you = Side::new().active(user).bench(PLAIN).bench(LEAF);
+    let you = you.deck([FIRE; 3]);
     scenario(holder(), card, you, opponent).build()
 }
 
@@ -182,8 +183,19 @@ fn on_bench(game: &Game, player: PlayerId) -> Vec<u16> {
     bench.map(|pokemon| pokemon.damage_counters().0).collect()
 }
 
-/// 判断の選択肢のうち、`id` の最初の 1 枚を選ぶ。
+/// 自分が、選択肢のうち `id` の最初の 1 枚を選ぶ。
 fn pick(game: &mut Game, id: CardId) {
+    pick_by(game, YOU, id);
+}
+
+/// 選ばずに終えられない選択で、自分が `id` を選ぶ。
+fn must_pick(game: &mut Game, id: CardId) {
+    assert!(!game.offers(Choice::Done));
+    pick(game, id);
+}
+
+fn pick_by(game: &mut Game, player: PlayerId, id: CardId) {
+    assert_eq!(game.decision().player(), player);
     let choices = game.decision().choices().to_vec();
     let found = choices
         .iter()
@@ -245,10 +257,8 @@ fn a_stadium_adds_damage_and_is_discarded() {
         let mut game = holder_game(holder, HOLDER.into(), Side::new(), opponent);
         hit(&mut game);
         assert_eq!(counters(&game, OPPONENT), damage);
-        assert_eq!(
-            game.ids(OPPONENT, Zone::Discard).len(),
-            usize::from(stadium)
-        );
+        let discarded = if stadium { vec![FIELD] } else { Vec::new() };
+        assert_eq!(game.ids(OPPONENT, Zone::Discard), discarded);
     }
 }
 
@@ -271,9 +281,13 @@ fn energies_beyond_the_cost_add_damage() {
 #[effect_test("このポケモンに「ロケット団エネルギー」がついているなら、60ダメージ追加。")]
 fn a_named_card_attached_adds_damage() {
     const TEXT: &str = "このポケモンに「ロケット団エネルギー」がついているなら、60ダメージ追加。";
-    for (energy, damage) in [(FIRE, 6), (ROCKET, 12)] {
+    for (energies, damage) in [
+        ([FIRE, FIRE], 6),
+        ([ROCKET, FIRE], 12),
+        ([ROCKET, ROCKET], 12),
+    ] {
         let holder = with_text(Some((60, PLUS)), TEXT);
-        let active = pokemon(HOLDER).energies([energy]);
+        let active = pokemon(HOLDER).energies(energies);
         let mut game = holder_game(holder, active, Side::new(), plain());
         hit(&mut game);
         assert_eq!(counters(&game, OPPONENT), damage);
@@ -301,13 +315,24 @@ fn damage_taken_last_turn_is_added() {
 )]
 fn the_chosen_attack_is_forbidden() {
     const TEXT: &str = "相手のバトルポケモンが持つワザを1つ選ぶ。次の相手の番、このワザを受けたポケモンは、選ばれたワザが使えない。";
-    let holder = with_text(Some((30, None)), TEXT);
-    let mut game = holder_game(holder, HOLDER.into(), Side::new(), plain());
+    let mut holder = with_text(Some((30, None)), TEXT);
+    holder.attacks.push(PokemonAttack {
+        name: "ほかのワザ".to_owned(),
+        ..attack(Some((10, None)), "")
+    });
+    let you = Side::new().deck([FIRE; 3]);
+    let opponent = Side::new().active(HOLDER);
+    let mut game = holder_game(holder, HOLDER.into(), you, opponent);
     game.use_attack(0);
-    let only = game.decision().choices()[0];
-    game.apply(only);
+    assert_eq!(game.decision().player(), YOU);
+    assert_eq!(game.decision().choices().len(), 2);
+    let second = game.decision().choices()[1];
+    game.apply(second);
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
-    assert!(game.offered_attacks().is_empty());
+    assert_eq!(game.offered_attacks(), [0]);
+    game.end_turn();
+    game.end_turn();
+    assert_eq!(game.offered_attacks(), [0, 1]);
 }
 
 #[effect_test(
@@ -342,9 +367,9 @@ fn both_players_discard_a_card_of_their_choice() {
     let you = Side::new().hand([FIRE, GRASS]);
     let mut game = holder_game(holder(), HOLDER.into(), you, plain().hand([LEAF, EX]));
     game.use_attack(0);
-    pick(&mut game, GRASS);
-    assert_eq!(game.decision().player(), OPPONENT);
-    pick(&mut game, EX);
+    must_pick(&mut game, GRASS);
+    assert!(!game.offers(Choice::Done));
+    pick_by(&mut game, OPPONENT, EX);
     game.decision();
     assert_eq!(game.ids(YOU, Zone::Discard), [GRASS]);
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [EX]);
@@ -364,6 +389,7 @@ fn grass_pokemon_and_stadiums_are_searched_together() {
     let mut game = holder_game(holder, HOLDER.into(), you, plain());
     game.use_attack(0);
     assert_eq!(offered(&mut game), [FIELD, LEAF]);
+    assert!(game.offers(Choice::Done));
     for id in [LEAF, FIELD, LEAF] {
         pick(&mut game, id);
     }
@@ -446,7 +472,7 @@ fn a_card_in_the_opponents_hand_goes_under_the_deck() {
     game.decision();
     let view = game.state().observe(YOU);
     assert_eq!(view.player(OPPONENT).hand().known().len(), 2);
-    pick(&mut game, EX);
+    must_pick(&mut game, EX);
     game.decision();
     // もどしたあと、相手の番のはじめに山札の上を 1 枚引いている。
     let hand = game.ids(OPPONENT, Zone::Hand);
@@ -487,7 +513,7 @@ fn the_opponents_active_pokemon_is_discarded_without_prizes() {
     let active = pokemon(HOLDER).energies([ROCKET, ROCKET, FIRE]);
     let mut game = holder_game(holder(), active, Side::new(), opponent());
     game.use_attack(0);
-    pick(&mut game, ROCKET);
+    must_pick(&mut game, ROCKET);
     let (player, kind) = game.waiting();
     assert!(player == OPPONENT && matches!(kind, DecisionKind::NewActive { .. }));
     assert_eq!(sorted(game.ids(OPPONENT, Zone::Discard)), [PLAIN, FIRE]);
@@ -516,8 +542,9 @@ fn damage_becomes_smaller_against_a_damaged_pokemon() {
 #[effect_test("自分の場の「スピアー（『ポケモンex』をふくむ）」の数×110ダメージ。")]
 fn both_forms_of_a_pokemon_are_counted() {
     const TEXT: &str = "自分の場の「スピアー（『ポケモンex』をふくむ）」の数×110ダメージ。";
-    let holder = with_text(Some((110, TIMES)), TEXT);
-    let you = Side::new().bench(BEE).bench(BEE_EX).bench(PLAIN);
+    let mut holder = with_text(Some((110, TIMES)), TEXT);
+    holder.name = "スピアー".to_owned();
+    let you = Side::new().bench(BEE_EX).bench(PLAIN);
     let mut game = holder_game(holder, HOLDER.into(), you, plain());
     hit(&mut game);
     assert_eq!(counters(&game, OPPONENT), 22);
@@ -747,13 +774,18 @@ fn a_dangerous_place_to_enter() {
 fn a_wider_bench_for_terastal_players() {
     const TEXT: &str = "自分の場に「テラスタル」のポケモンがいるプレイヤーが、ベンチに出せるポケモンの数は8匹になる。（このカードがトラッシュされたときか、自分の場に「テラスタル」のポケモンがいなくなったとき、ベンチが5匹になるまでトラッシュする。おたがいにトラッシュするなら、このカードの持ち主から行う。）";
     let you = (0..5).fold(Side::new().active(TERA), |side, _| side.bench(PLAIN));
-    let you = you.hand([CARD, PLAIN]);
+    let you = you.hand([CARD, PLAIN]).deck([FIRE; 3]);
+    let opponent = (0..5).fold(Side::new().active(TERA), |side, _| side.bench(PLAIN));
+    let opponent = opponent.hand([PLAIN]);
     let card = trainer(CARD.0, TrainerKind::Stadium, TEXT);
-    let mut game = scenario(holder(), card, you, plain()).build();
+    let mut game = scenario(holder(), card, you, opponent).build();
     let basic = game.in_hand(YOU, PLAIN);
     assert!(!game.offers(Choice::PlayBasic { card: basic }));
     play(&mut game);
     assert!(game.offers(Choice::PlayBasic { card: basic }));
+    game.end_turn();
+    let card = game.in_hand(OPPONENT, PLAIN);
+    assert!(game.offers(Choice::PlayBasic { card }));
 }
 
 #[effect_test(
@@ -798,11 +830,17 @@ fn a_card_in_hand_can_go_on_top_of_the_deck() {
     const TEXT: &str =
         "おたがいのプレイヤーは、自分の番ごとに1回、自分の手札を1枚選び、山札の上にもどしてよい。";
     let kind = TrainerKind::Stadium;
-    let mut game = card_game(kind, TEXT, plain().hand([LEAF, FIRE]), plain());
+    let mut game = card_game(
+        kind,
+        TEXT,
+        plain().hand([LEAF, FIRE]).deck([GRASS; 2]),
+        plain(),
+    );
     use_stadium(&mut game);
-    pick(&mut game, LEAF);
+    must_pick(&mut game, LEAF);
     main_phase(&mut game);
-    assert_eq!(game.ids(YOU, Zone::Deck), [LEAF]);
+    let deck = game.state().zones(YOU).deck();
+    assert_eq!(game.id_of(*deck.last().unwrap()), LEAF);
     assert!(!game.offers(Choice::UseStadium));
 }
 
@@ -812,9 +850,10 @@ fn a_card_in_hand_can_go_on_top_of_the_deck() {
 fn a_search_that_ends_the_turn() {
     const TEXT: &str = "おたがいのプレイヤーは、自分の番ごとに1回、自分の山札からたねポケモンを1枚選び、ベンチに出してよい。そして山札を切る。この効果を使ったなら、自分の番は終わる。";
     for found in [true, false] {
-        let you = plain().deck([FIRE, LEAF, STAGE1]);
+        let you = plain().deck([FIRE, LEAF, LEAF, STAGE1]);
         let mut game = card_game(TrainerKind::Stadium, TEXT, you, plain());
         use_stadium(&mut game);
+        assert_eq!(offered(&mut game), [LEAF]);
         if found {
             pick(&mut game, LEAF);
         } else {
@@ -836,8 +875,8 @@ fn hands_are_trimmed_to_five() {
     let mut game = card_game(TrainerKind::Item, TEXT, you(), plain().hand([FIRE; 7]));
     game.play(CARD);
     for player in [OPPONENT, OPPONENT, YOU] {
-        assert_eq!(game.decision().player(), player);
-        pick(&mut game, FIRE);
+        assert!(!game.offers(Choice::Done));
+        pick_by(&mut game, player, FIRE);
     }
     main_phase(&mut game);
     assert_eq!(game.ids(YOU, Zone::Hand).len(), 5);
@@ -855,14 +894,18 @@ fn hands_are_trimmed_to_five() {
 fn healing_costs_an_energy() {
     const TEXT: &str = "自分のポケモン1匹のHPを「60」回復する。その後、回復したポケモンについているエネルギーを1個選び、トラッシュする。";
     let active = pokemon(PLAIN).counters(8).energies([FIRE, GRASS]);
-    let you = || Side::new().active(active.clone()).bench(EX);
+    let you = || {
+        Side::new()
+            .active(active.clone())
+            .bench(pokemon(EX).counters(1))
+    };
     let mut game = card_game(TrainerKind::Item, TEXT, you(), plain());
     game.play(CARD);
-    assert_eq!(offered(&mut game), [PLAIN]);
-    pick(&mut game, PLAIN);
-    pick(&mut game, GRASS);
+    assert_eq!(offered(&mut game), [PLAIN, EX]);
+    must_pick(&mut game, PLAIN);
+    must_pick(&mut game, GRASS);
     main_phase(&mut game);
-    assert_eq!(counters(&game, YOU), 2);
+    assert_eq!((counters(&game, YOU), on_bench(&game, YOU)), (2, vec![1]));
     assert_eq!(game.active(YOU).energies().len(), 1);
 }
 
@@ -885,7 +928,7 @@ fn a_pokemon_can_be_devolved_once_or_twice() {
         }
         game.play(CARD);
         assert_eq!(offered(&mut game), [STAGE2]);
-        pick(&mut game, STAGE2);
+        must_pick(&mut game, STAGE2);
         if twice {
             game.yes();
         } else {
@@ -970,18 +1013,33 @@ fn a_large_hand_draws_more() {
 fn a_chosen_pokemon_is_safe_from_ex_for_a_turn() {
     const TEXT: &str = "このカードは、相手のサイドの残り枚数が2枚以下のときにしか使えない。自分の場のポケモンを1匹選ぶ。次の相手の番、そのポケモンは相手の「ポケモンex」からワザのダメージや効果を受けない。";
     let kind = TrainerKind::Supporter;
-    let mut early = card_game(kind, TEXT, plain(), Side::new().active(EX));
+    let game_of = |user: Pokemon, active, prizes: usize| {
+        let card = trainer(CARD.0, kind, TEXT);
+        let you = plain().bench(LEAF).hand([CARD]).deck([FIRE; 3]);
+        let opponent = Side::new().active(active).hand([FIRE]);
+        let opponent = opponent.prizes(vec![FIRE; prizes]).deck([FIRE; 3]);
+        scenario(user, card, you, Side::new())
+            .opponent(opponent)
+            .build()
+    };
+    let mut early = game_of(holder(), EX, 3);
     let card = early.in_hand(YOU, CARD);
     assert!(!early.offers(Choice::Play { card }));
 
-    for (user, damage) in [(EX, 0), (PLAIN, 10)] {
-        let card = trainer(CARD.0, kind, TEXT);
-        let you = plain().hand([CARD]).deck([FIRE; 3]);
-        let scenario = scenario(holder(), card, you, Side::new());
-        let opponent = Side::new().active(user).prizes([FIRE; 2]).deck([FIRE; 3]);
-        let mut game = scenario.opponent(opponent).build();
+    let text = "自分の手札の枚数×2個ぶんのダメカンを、相手のバトルポケモンにのせる。";
+    let effect = with_text(None, text);
+    let effect_of_ex = tagged(effect.clone(), [CardTag::Ex, CardTag::RuleBox]);
+    // 手札は、番のはじめに引いて 2 枚。
+    for (user, active, damage) in [
+        (holder(), EX, 0),
+        (holder(), PLAIN, 10),
+        (effect_of_ex, HOLDER, 0),
+        (effect, HOLDER, 4),
+    ] {
+        let mut game = game_of(user, active, 2);
         game.play(CARD);
-        pick(&mut game, PLAIN);
+        must_pick(&mut game, PLAIN);
+        main_phase(&mut game);
         game.end_turn();
         hit(&mut game);
         assert_eq!(counters(&game, YOU), damage);
@@ -1022,7 +1080,10 @@ fn a_hand_is_refilled_after_an_optional_discard() {
     game.done();
     main_phase(&mut game);
     assert_eq!(game.ids(YOU, Zone::Hand).len(), 5);
-    // 山札が無ければ使えない。
+    // 山札が 1 枚でもあれば使えて、無ければ使えない。
+    let mut game = card_game(kind, TEXT, plain().hand([FIRE; 6]).deck([GRASS]), plain());
+    let card = game.in_hand(YOU, CARD);
+    assert!(game.offers(Choice::Play { card }));
     let mut game = card_game(kind, TEXT, plain().hand([FIRE; 6]), plain());
     let card = game.in_hand(YOU, CARD);
     assert!(!game.offers(Choice::Play { card }));
@@ -1035,16 +1096,20 @@ fn a_hand_is_refilled_after_an_optional_discard() {
 )]
 fn the_attackers_energy_is_blown_to_the_bench() {
     const TEXT: &str = "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンについているエネルギーを1個選び、相手のベンチポケモンにつけ替える。";
-    let user = pokemon(PLAIN).energies([FIRE, GRASS]);
-    let mut game = tool_game(TEXT, user, EX.into(), &[]);
-    game.use_attack(0);
-    assert_eq!(game.decision().player(), OPPONENT);
-    pick(&mut game, GRASS);
-    assert_eq!(offered(&mut game), [PLAIN]);
-    pick(&mut game, PLAIN);
-    game.decision();
-    assert_eq!(game.active(YOU).energies().len(), 1);
-    assert_eq!(game.bench(YOU, 0).energies().len(), 1);
+    for energies in [vec![FIRE, GRASS], vec![GRASS]] {
+        let left = energies.len() - 1;
+        let user = pokemon(PLAIN).energies(energies);
+        let mut game = tool_game(TEXT, user, EX.into(), &[]);
+        game.use_attack(0);
+        assert!(!game.offers(Choice::Done));
+        pick_by(&mut game, OPPONENT, GRASS);
+        assert_eq!(offered(&mut game), [PLAIN, LEAF]);
+        assert!(!game.offers(Choice::Done));
+        pick_by(&mut game, OPPONENT, PLAIN);
+        game.decision();
+        assert_eq!(game.active(YOU).energies().len(), left);
+        assert_eq!(game.bench(YOU, 0).energies().len(), 1);
+    }
 }
 
 #[effect_test(
@@ -1074,17 +1139,16 @@ fn a_heavy_pokemon_passes_its_energies() {
         game.use_attack(0);
         if asked {
             // 1 枚もつけ替えないことはできない（公式 Q&A）。
-            assert_eq!(game.decision().player(), OPPONENT);
             assert!(!game.offers(Choice::Done));
-            pick(&mut game, FIRE);
-            pick(&mut game, GRASS);
+            pick_by(&mut game, OPPONENT, FIRE);
+            pick_by(&mut game, OPPONENT, GRASS);
             game.done();
             for (energy, to) in [(FIRE, EX), (GRASS, LEAF)] {
                 let ids = offered(&mut game);
                 if ids.contains(&energy) {
-                    pick(&mut game, energy);
+                    pick_by(&mut game, OPPONENT, energy);
                 }
-                pick(&mut game, to);
+                pick_by(&mut game, OPPONENT, to);
             }
         }
         assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
@@ -1116,4 +1180,26 @@ fn a_bomb_hurts_the_attacker_and_is_discarded() {
     hit(&mut game);
     assert_eq!(counters(&game, YOU), 12);
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [CARD]);
+}
+
+/// 「バトル場で」受けたときの効果は、ベンチで受けても働かない。
+#[test]
+fn tools_for_the_active_spot_are_silent_on_the_bench() {
+    let bomb = "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを12個のせる。その後、このカードをトラッシュする。";
+    let fan = "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンについているエネルギーを1個選び、相手のベンチポケモンにつけ替える。";
+    let text = "自分の山札の残り枚数が3枚以下なら、相手のベンチポケモン2匹にも、それぞれ120ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    for tool in [bomb, fan] {
+        let card = trainer(CARD.0, TrainerKind::Tool, tool);
+        let active = pokemon(HOLDER).energies([FIRE]);
+        let you = Side::new().active(active).bench(PLAIN);
+        let opponent = plain().bench(pokemon(EX).tools([CARD]));
+        let holder = with_text(Some((20, None)), text);
+        let mut game = scenario(holder, card, you, opponent).build();
+        game.use_attack(0);
+        pick(&mut game, EX);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(on_bench(&game, OPPONENT), [12]);
+        assert_eq!((counters(&game, YOU), on_bench(&game, YOU)), (0, vec![0]));
+        assert_eq!(game.active(YOU).energies().len(), 1);
+    }
 }
