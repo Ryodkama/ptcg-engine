@@ -5,7 +5,8 @@ use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
     AttackIndex, CardId, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails,
     DamageCounters, DecisionKind, EnergyType, GameState, Hp, NewActiveReason, Outcome, PlayerId,
-    SpecialCondition, Stage, StepResult, TrainerKind, Weakness, WeaknessModifier, Zone,
+    RetreatCost, SpecialCondition, Stage, StepResult, TrainerKind, Weakness, WeaknessModifier,
+    Zone,
 };
 
 use super::more_tests::{ability_of, assert_main, basic_energy, card_of, choose, offered};
@@ -676,6 +677,57 @@ fn heads_lets_you_choose_a_condition() {
     assert_main(&mut game, YOU);
     let conditions = game.active(OPPONENT).conditions();
     assert!(!chosen.iter().any(|&condition| conditions.has(condition)));
+}
+
+/// 相手のたねポケモンだけで、化石も数える。ベンチにいれば働かない。
+#[effect_test(
+    "このポケモンがバトル場にいるかぎり、相手のたねポケモンは、ワザを使うためのエネルギーが、無色エネルギー1個ぶん多くなる。"
+)]
+fn basic_pokemon_pay_one_more_energy() {
+    let texts = Texts {
+        user: "このポケモンがバトル場にいるかぎり、相手のたねポケモンは、ワザを使うためのエネルギーが、無色エネルギー1個ぶん多くなる。",
+        ..NOTHING
+    };
+    for (attacker, energies, active, usable) in [
+        (FIGHTER, 0, USER, false),
+        (FIGHTER, 1, USER, true),
+        (STAGE1, 0, USER, true),
+        (FIGHTER, 0, DANCER, true),
+    ] {
+        let you = side().active(pokemon(attacker).energies(vec![FIRE; energies]));
+        let foe = side().active(active).bench(USER);
+        let mut game = scenario(texts, you, foe).build();
+        let attack = Choice::Attack {
+            attack: AttackIndex(0),
+        };
+        assert_eq!(game.offers(attack), usable, "{attacker:?} {active:?}");
+    }
+    for (energies, usable) in [(1, false), (2, true)] {
+        let fossil = pokemon(FOSSIL)
+            .energies(vec![FIRE; energies])
+            .tools([MACHINE]);
+        let you = side().active(fossil);
+        let mut game = scenario(texts, you, side().active(USER)).build();
+        assert_eq!(tool_attack(&mut game).is_some(), usable, "{energies}");
+    }
+}
+
+/// にげるためのエネルギーを持たず、増やす効果も受けない（公式 Q&A の「めずらしい化石」と「ガラル鉱山」）。
+#[test]
+fn a_fossil_has_no_retreat_cost() {
+    for (active, cost) in [(FOSSIL, None), (FIGHTER, Some(RetreatCost(2)))] {
+        let mut game = scenario(NOTHING, side().active(active), foe()).build();
+        game.decision();
+        game.resolve(ptcg_engine::Effect::ApplyContinuous {
+            target: ptcg_engine::Target::Active(ptcg_engine::PlayerSpec::You),
+            effect: ptcg_engine::ContinuousEffect::RetreatCost(1),
+            duration: ptcg_engine::Duration::ThisTurn,
+        });
+        game.decision();
+        let seen = game.state().observe(YOU);
+        let stats = seen.player(YOU).active().unwrap().stats().unwrap();
+        assert_eq!(stats.retreat_cost(), cost, "{active:?}");
+    }
 }
 
 // --- ワザが書かれている「ポケモンのどうぐ」 ---
