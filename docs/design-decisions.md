@@ -518,6 +518,7 @@ struct CardView { idx: CardIdx, id: CardId }
 fn information_set(&self, me: PlayerId) -> Result<InformationSet, DeterminizeError>;
 // InformationSet
 fn determinize(&self, opponent_deck: &[CardId], rng: &mut GameRng) -> Result<GameState, DeterminizeError>;
+fn determinize_with(&self, assumption: &Assumption, rng: &mut GameRng) -> Result<GameState, DeterminizeError>;
 ```
 
 - 観測には解決中の効果の様子が無いので、状態から作ります。`information_set` が `me` に見えないものを落とし、`determinize` が、知らないカードを仮定で埋めた状態を作ります。見えないものを落とすのは `information_set` の 1 か所だけです。1 つの `InformationSet` から、何度でも作り直せます。
@@ -526,6 +527,7 @@ fn determinize(&self, opponent_deck: &[CardId], rng: &mut GameRng) -> Result<Gam
 - 乱数も作り直します。相手が知っているのは、相手自身の手札と、自分も知っているカードだけとします。
 - 次のときは作れず、エラーを返します。相手が、自分に見えないカードから選んでいる途中（`HiddenChoice`）。解決中の効果が、自分に分からないカードを変数に持ち、これから読むかもしれない（`HiddenCardInEffect`）。カードを知っていても、選ばれたことを知らないとき（知られている手札から伏せて選んだときなど）と、相手が伏せて選んでいる途中を含みます。もう読まない変数の中身は捨てるので、使い終わったカードが残っていても作れます。仮定したデッキが、見えているカードと合わない（`MissingCard` など）。
 - サイドにあると分かっているカード（7.1）は、必ずサイドに置き、並びだけを無作為に決めます。位置の組だけが分かっているカードは、組の中だけで並べ替えます（#203）。
+- 見えない所の中身は、`determinize_with` で場所ごとに指定できます（#222）。自分の山札とサイド、相手の山札、サイド、手札、準備の間の裏向きのバトルポケモンとベンチです。その場所のカードを、分かっているものも含めてすべて書きます。山札とサイドは、並びも指定できます（山札は上から）。指定しない所は、残りのカードから無作為に決めます。相手の見えない所をすべて指定すれば、相手のデッキは省けます。知っているサイド、位置、組、見せられたカード、枚数、準備で伝えられたことと合わなければ、場所と理由を持つエラー（`Zone`）にします。指定した中身を、作った状態の自分が知っていることにはならないので、観測は変わりません。
 
 ## 8. 順番を選ぶ判断
 
