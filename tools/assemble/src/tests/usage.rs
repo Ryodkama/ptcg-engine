@@ -1787,7 +1787,8 @@ fn committed_usage_registrations_match_the_phrases() {
         assert_eq!(built, expected.definition, "{key}: generate で生成し直す");
         wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
-    let types = whole::ABILITIES.iter().map(|whole| whole.key);
+    let types = whole::ABILITIES.iter().chain(whole::decks::ABILITIES);
+    let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
 
     wholes.clear();
@@ -1799,7 +1800,8 @@ fn committed_usage_registrations_match_the_phrases() {
         assert_eq!(built, expected.definition, "{key}: generate で生成し直す");
         wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
-    let types = whole::TRAINERS.iter().map(|whole| whole.key);
+    let types = whole::TRAINERS.iter().chain(whole::decks::TRAINERS);
+    let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
     assert!(generated_abilities().next().is_some() && generated_trainers().next().is_some());
 }
@@ -1860,7 +1862,9 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(WHILES.iter().chain(ability::WHILES).map(|w| w.key))
         .chain(ENDINGS.iter().map(|f| f.key))
         .chain(whole::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::decks::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();
     assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");

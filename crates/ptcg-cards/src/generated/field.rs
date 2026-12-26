@@ -63,6 +63,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 このポケモンについている「{card_name}」を1枚選び、トラッシュする。その場合、相手のバトルポケモンと、ついているすべてのカードを、トラッシュする。
+    Entry {
+        key: "このポケモンについている「{card_name}」を1枚選び、\
+              トラッシュする。\
+              その場合、相手のバトルポケモンと、ついているすべてのカードを、\
+              トラッシュする。",
+        build: |p| {
+            Ok(effects(
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::SameName(p.card(0)?),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ])
+                .and_then(Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ])),
+            ))
+        },
+    },
     // 句 このポケモンをベンチの{kind}と入れ替える。（値 雷ポケモン）
     Entry {
         key: "このポケモンをベンチの雷ポケモンと入れ替える。",
@@ -826,6 +860,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     store: Var(0),
                 },
                 Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
+    // 全体 相手のバトルポケモンが持つワザを1つ選ぶ。次の相手の番、このワザを受けたポケモンは、選ばれたワザが使えない。
+    Entry {
+        key: "相手のバトルポケモンが持つワザを1つ選ぶ。\
+              次の相手の番、このワザを受けたポケモンは、選ばれたワザが使えない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::ForbidAttack {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    attack: Var(0),
+                    duration: Duration::OpponentsNextTurn,
+                },
             ])))
         },
     },

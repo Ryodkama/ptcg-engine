@@ -8,7 +8,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
-    TrainerKind, Trigger, UseEffect,
+    TrainerKind, Trigger, TriggerWhen, UseEffect,
 };
 
 use super::CardDbError;
@@ -374,19 +374,22 @@ fn trainer(t: &Trainer, registry: &Registry, names: &Names) -> Result<CardEffect
     let fits = match (&built, t.trainer_kind) {
         (TrainerText::Use(_), TrainerKind::Item | TrainerKind::Supporter)
         | (TrainerText::StadiumUse(_), TrainerKind::Stadium)
-        | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool)
-        | (TrainerText::Triggers(_), TrainerKind::Tool) => true,
+        | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool) => true,
+        // スタジアムが聞く出来事と、付いているポケモンから聞く出来事は別。
+        (TrainerText::Triggers(triggers), TrainerKind::Tool | TrainerKind::Stadium) => {
+            let on_field = t.trainer_kind == TrainerKind::Stadium;
+            let mut triggers = triggers.iter();
+            triggers.all(|trigger| {
+                matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. }) == on_field
+            })
+        }
         (TrainerText::Use(_), TrainerKind::Stadium | TrainerKind::Tool)
         | (
             TrainerText::StadiumUse(_),
             TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Tool,
         )
         | (TrainerText::Passives(_), TrainerKind::Item | TrainerKind::Supporter)
-        // 出来事を聞くのは場のポケモンなので、スタジアムには持たせない。
-        | (
-            TrainerText::Triggers(_),
-            TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Stadium,
-        ) => false,
+        | (TrainerText::Triggers(_), TrainerKind::Item | TrainerKind::Supporter) => false,
     };
     if !fits {
         return Err(fail(EffectError::TrainerKind(t.trainer_kind)));

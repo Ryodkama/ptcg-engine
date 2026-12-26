@@ -336,9 +336,12 @@ impl Assembler {
     pub fn new() -> Result<Self, TableError> {
         let table_error = |(key, error)| TableError { key, error };
         Ok(Self {
-            whole_attacks: Matcher::new(whole::ATTACKS).map_err(table_error)?,
-            whole_abilities: Matcher::new(whole::ABILITIES).map_err(table_error)?,
-            whole_trainers: Matcher::new(whole::TRAINERS).map_err(table_error)?,
+            whole_attacks: Matcher::of_tables(&[whole::ATTACKS, whole::decks::ATTACKS])
+                .map_err(table_error)?,
+            whole_abilities: Matcher::of_tables(&[whole::ABILITIES, whole::decks::ABILITIES])
+                .map_err(table_error)?,
+            whole_trainers: Matcher::of_tables(&[whole::TRAINERS, whole::decks::TRAINERS])
+                .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
             conditions: Matcher::of_tables(phrase::CONDITION_TABLES).map_err(table_error)?,
             leads: Matcher::new(LEADS).map_err(table_error)?,

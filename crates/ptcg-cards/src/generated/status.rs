@@ -907,6 +907,67 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手のバトルポケモンを{condition}にする。相手の場のポケモンにのっているダメカンを好きなだけ選び、相手の場のポケモンに好きなようにのせ替える。（値 こんらん）
+    Entry {
+        key: "相手のバトルポケモンをこんらんにする。\
+              相手の場のポケモンにのっているダメカンを好きなだけ選び、\
+              相手の場のポケモンに好きなようにのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Confused,
+                ),
+                Effect::CollectPokemon {
+                    target: Target::Field(PlayerSpec::Opponent),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(
+                        Expr::PokemonCount(Target::Field(PlayerSpec::Opponent)),
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                    Effect::Repeat {
+                        times: Expr::DamageCounters(Target::Field(PlayerSpec::Opponent)),
+                        body: Box::new(Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                    filter: PokemonFilter::Damaged,
+                                    selection: Selection::UpTo(n(1)),
+                                    store: Var(0),
+                                },
+                                Effect::when(
+                                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                                    Effect::seq([
+                                        Effect::ChoosePokemon {
+                                            chooser: PlayerSpec::You,
+                                            from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                            filter: PokemonFilter::Other(Var(0)),
+                                            selection: Selection::Exactly(n(1)),
+                                            store: Var(1),
+                                        },
+                                        Effect::RemoveDamageCounters {
+                                            target: Target::Chosen(Var(0)),
+                                            count: n(1),
+                                            store: Var(2),
+                                        },
+                                        Effect::PlaceDamageCounters {
+                                            target: Target::Chosen(Var(1)),
+                                            count: Expr::Count(Var(2)),
+                                        },
+                                    ]),
+                                ),
+                            ]),
+                        )),
+                    },
+                ),
+            ])))
+        },
+    },
     // 句 相手のバトルポケモンを{condition}と{condition}にする。（値 どく、こんらん）
     Entry {
         key: "相手のバトルポケモンをどくとこんらんにする。",
@@ -1454,6 +1515,45 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分のトラッシュに、特性「ばけがくれ」を持つポケモンが{n}枚以上あるなら、相手のポケモンを{n}匹選び、それぞれのっているダメカンの数が4倍になるように、ダメカンをのせる。（値 13、2）
+    Entry {
+        key: "自分のトラッシュに、\
+              特性「ばけがくれ」を持つポケモンが13枚以上あるなら、\
+              相手のポケモンを2匹選び、\
+              それぞれのっているダメカンの数が4倍になるように、ダメカンをのせる。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::WithSkill(ability_named("ばけがくれ")?),
+                    },
+                    Cmp::Ge,
+                    n(13),
+                ),
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::ForEachPokemon {
+                        pokemon: Var(0),
+                        each: Var(1),
+                        body: Box::new(Effect::PlaceDamageCounters {
+                            target: Target::Chosen(Var(1)),
+                            count: mul(Expr::DamageCounters(Target::Chosen(Var(1))), n(3)),
+                        }),
+                    },
+                ]),
+            )))
+        },
+    },
     // 規則 〜なら、：自分のトラッシュに{cards}が{n}枚以上ある（値 6、、特性「ばけがくれ」を持つポケモン） ＋ 句 {who}に、それぞれダメカンを{n}個のせる。（値 4、相手のポケモン全員）
     Entry {
         key: "自分のトラッシュに、特性「ばけがくれ」を持つポケモンが6枚以上あるなら、\
@@ -1849,6 +1949,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::Heal {
                 target: Target::Field(PlayerSpec::You),
                 amount: n(50),
+            }))
+        },
+    },
+    // 全体 自分の手札の枚数×{n}個ぶんのダメカンを、相手のバトルポケモンにのせる。（値 2）
+    Entry {
+        key: "自分の手札の枚数×2個ぶんのダメカンを、相手のバトルポケモンにのせる。",
+        build: |_| {
+            Ok(effects(Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: mul(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    n(2),
+                ),
             }))
         },
     },
