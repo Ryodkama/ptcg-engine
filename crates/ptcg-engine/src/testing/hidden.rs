@@ -15,7 +15,7 @@ use std::num::NonZeroU8;
 use crate::card::CardInstance;
 use crate::config::{ChanceMode, GameConfig};
 use crate::decision::{ChanceOutcome, StepResult};
-use crate::determinize::DeterminizeError;
+use crate::determinize::{Assumption, Contents, DeterminizeError, InformationSet};
 use crate::event::{Event, EventRecording};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::observe::PickedView;
@@ -36,6 +36,7 @@ pub enum Checked {
 ///
 /// - 観測と、次の `step` が返すもの（自分の判断のとき）が、元と同じ。不変条件を満たす。
 /// - 見えないものだけが違う状態から、同じ乱数で、同じ状態ができる。
+/// - 見えない所の一部か全部に本当の中身を指定すると、そのとおりの状態ができる。
 ///
 /// `opponent_deck` は相手の本当のデッキ。
 ///
@@ -74,7 +75,95 @@ pub fn check_information_set(
     assert_eq!(other, info, "見えないものが漏れている");
     let from_other = other.determinize(opponent_deck, &mut sampler.clone());
     assert_eq!(from_other.as_ref(), Ok(&built), "見えないものが漏れている");
+    check_true_contents(state, &info, opponent_deck, rng);
     Checked::Ok
+}
+
+/// 見えない所の本当の中身を、無作為に選んだ所だけ指定して作り直し、指定どおりになることを確かめる。
+fn check_true_contents(
+    state: &GameState,
+    info: &InformationSet,
+    opponent_deck: &[CardId],
+    rng: &mut GameRng,
+) {
+    let (me, them) = (info.me(), info.me().opponent());
+    let ids = |state: &GameState, cards: &[CardIdx]| -> Vec<CardId> {
+        let id = |&card| state.card(card).expect("領域のカードはある").id();
+        cards.iter().map(id).collect()
+    };
+    let mut coin = || rng.flip_coin() == CoinFace::Heads;
+    let everything = coin();
+    let mut given = || everything || coin();
+    // どのプレイヤーの、どの領域か。山札は上から順。
+    let piles = |state: &GameState| {
+        [me, them].map(|owner| {
+            let zones = state.zones(owner);
+            let mut deck = ids(state, zones.deck());
+            deck.reverse();
+            [deck, ids(state, zones.prizes())]
+        })
+    };
+    let [own, theirs] = piles(state);
+    let mut contents = |cards| match (given(), given()) {
+        (false, _) => Contents::Sampled,
+        (true, false) => Contents::AnyOrder(cards),
+        (true, true) => Contents::InOrder(cards),
+    };
+    let piles_given = [&own, &theirs].map(|[deck, prizes]| [contents(deck), contents(prizes)]);
+    let hand = ids(state, state.zones(them).hand());
+    let face_down = |state: &GameState, active: bool| {
+        let zones = state.zones(them);
+        let pokemon = if active {
+            zones.active().into_iter().collect::<Vec<_>>()
+        } else {
+            zones.bench().iter().collect()
+        };
+        let cards = pokemon.iter().map(|pokemon| pokemon.card());
+        let cards = cards.filter(|&card| !state.is_known(card, me));
+        ids(state, &cards.collect::<Vec<_>>())
+    };
+    let [active, bench] = [true, false].map(|active| face_down(state, active));
+    let [[own_deck, own_prizes], [their_deck, their_prizes]] = piles_given;
+    let assumption = Assumption {
+        opponent_deck_list: (!everything).then_some(opponent_deck),
+        own_deck,
+        own_prizes,
+        opponent_deck: their_deck,
+        opponent_prizes: their_prizes,
+        opponent_hand: given().then_some(&*hand),
+        opponent_active: given().then_some(&*active),
+        opponent_bench: given().then_some(&*bench),
+    };
+    let built = info
+        .determinize_with(&assumption, rng)
+        .expect("本当の中身は見えているものと合う");
+    assert_eq!(built.observe(me), state.observe(me), "観測が元と違う");
+    assert_eq!(built.check_invariants(), Ok(()));
+    let sorted = |mut cards: Vec<CardId>| {
+        cards.sort_unstable();
+        cards
+    };
+    for (made, given) in piles(&built).into_iter().zip(piles_given) {
+        for (made, given) in made.into_iter().zip(given) {
+            match given {
+                Contents::Sampled => {}
+                Contents::AnyOrder(cards) => assert_eq!(sorted(made), sorted(cards.to_vec())),
+                Contents::InOrder(cards) => assert_eq!(made, cards),
+            }
+        }
+    }
+    if assumption.opponent_hand.is_some() {
+        let made = ids(&built, built.zones(them).hand());
+        assert_eq!(sorted(made), sorted(hand.clone()));
+    }
+    for (given, active) in [
+        (assumption.opponent_active, true),
+        (assumption.opponent_bench, false),
+    ] {
+        if let Some(given) = given {
+            assert_eq!(face_down(&built, active), given);
+        }
+    }
 }
 
 /// `state` と、`viewer` に見えないものだけが違う状態を、`viewer` に見える出来事が同じである間、並べて
