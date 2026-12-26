@@ -13,10 +13,12 @@ use std::num::{NonZeroU8, NonZeroU32};
 
 use arrayvec::ArrayVec;
 
+use smallvec::{SmallVec, smallvec};
+
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::applied::{AppliedEffects, Origin, PlayerEffects};
 use crate::cached::Cached;
@@ -24,13 +26,14 @@ use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
-use crate::derived::{Derived, PokemonDerived, compute_derived};
+use crate::derived::{Derived, DerivedCache, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::history::{Happening, History};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::play::UsedAbilities;
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
+use crate::shared::Shared;
 use crate::stack::{Frame, Stack};
 use crate::trigger::{self, AttachedFromHand, TriggerEvent, Triggers};
 use crate::turn::{TurnFrame, TurnInfo};
@@ -59,7 +62,7 @@ pub struct GameState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Core {
     /// 盤面と、そこから求めた派生値。複製は派生値を共有する。
-    board: Cached<Board, OnceLock<Arc<Derived>>>,
+    board: Cached<Board, DerivedCache>,
     /// 処理のスタックと、判断待ちなどの進み具合。
     stack: Stack,
     /// 対戦の中の偶然に使う、ただ 1 つの乱数。
@@ -72,13 +75,13 @@ struct Core {
     triggers: Triggers,
 }
 
-/// 盤面。派生値は、ここにあるものだけから決まる。
+/// 盤面。派生値は、ここにあるものだけから決まる。大きいものは、複製した状態と共有する。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Board {
     /// カードの置き場。添字が [`CardIdx`]。
-    cards: Vec<CardInstance>,
+    cards: Shared<Vec<CardInstance>>,
     /// プレイヤー 0 と 1 の領域。
-    players: [PlayerZones; 2],
+    players: [Shared<PlayerZones>; 2],
     /// 今の番。準備の間は `None`。
     turn: Option<TurnInfo>,
     /// 場のポケモンが受けている効果。
@@ -97,7 +100,7 @@ struct Board {
 #[serde(rename = "GameState")]
 struct SavedGameState<'a> {
     cards: &'a [CardInstance],
-    players: &'a [PlayerZones; 2],
+    players: [&'a PlayerZones; 2],
     stack: &'a Stack,
     rng: &'a GameRng,
     setup_reports: &'a [SetupReport; 2],
@@ -123,7 +126,7 @@ impl Serialize for GameState {
         } = &*self.core;
         let Board {
             cards,
-            players,
+            players: [p0, p1],
             turn,
             effects,
             player_effects,
@@ -132,7 +135,7 @@ impl Serialize for GameState {
         } = &**board;
         SavedGameState {
             cards,
-            players,
+            players: [p0, p1],
             stack,
             rng,
             setup_reports,
@@ -233,8 +236,8 @@ impl GameState {
             triggers,
         } = UncheckedGameState::deserialize(deserializer)?;
         let board = Board {
-            cards,
-            players: [p0.into_zones_unchecked(), p1.into_zones_unchecked()],
+            cards: Shared::new(cards),
+            players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
             turn,
             effects,
             player_effects,
@@ -275,8 +278,8 @@ impl GameState {
         seed: [u8; 32],
     ) -> Result<Self, ZoneError> {
         let board = Board {
-            cards: Vec::new(),
-            players: [PlayerZones::default(), PlayerZones::default()],
+            cards: Shared::default(),
+            players: Default::default(),
             turn: None,
             effects: AppliedEffects::default(),
             player_effects: PlayerEffects::default(),
@@ -361,7 +364,9 @@ impl GameState {
     }
 
     /// アリーナのカードと、両者の領域。見えないカードを置き直すのに使う。
-    pub(crate) fn cards_and_zones_mut(&mut self) -> (&mut [CardInstance], &mut [PlayerZones; 2]) {
+    pub(crate) fn cards_and_zones_mut(
+        &mut self,
+    ) -> (&mut [CardInstance], &mut [Shared<PlayerZones>; 2]) {
         let Board { cards, players, .. } = &mut *self.core.board;
         (cards, players)
     }
@@ -432,14 +437,13 @@ impl GameState {
 
     /// 今の派生値。盤面が変わるまで、求めたものを使い直す。
     pub(crate) fn derived(&self) -> &Arc<Derived> {
-        let cache = self.core.board.cache();
-        cache.get_or_init(|| Arc::new(compute_derived(self, self.phase())))
+        self.core.board.cache().get_or_compute(self)
     }
 
     /// 覚えている派生値が、今の盤面から求め直した値と同じか。覚えていなければ `true`。
     fn derived_is_current(&self) -> bool {
-        let cached = self.core.board.cache().get();
-        cached.is_none_or(|derived| **derived == compute_derived(self, self.phase()))
+        let remembered = self.core.board.cache().now();
+        remembered.is_none_or(|derived| *derived == compute_derived(self, self.phase()))
     }
 
     pub(crate) fn set_turn(&mut self, turn: TurnInfo) {
@@ -589,7 +593,7 @@ impl GameState {
             history,
             used_abilities,
         } = &mut **board;
-        *players = [PlayerZones::default(), PlayerZones::default()];
+        *players = Default::default();
         *setup_reports = [SetupReport::default(); 2];
         *turn = None;
         *effects = AppliedEffects::default();
@@ -767,13 +771,20 @@ impl GameState {
         if is_field(to.zone) && !is_field(from.zone) {
             self.unissued_pokemon_id()?;
         }
-        let moving: Vec<(CardIdx, ArrayVec<PlayerId, 2>)> = match zones.find_pokemon(card) {
-            Some((_, pokemon)) if is_field(from.zone) => pokemon.cards().collect(),
-            Some(_) | None => vec![card],
-        }
-        .into_iter()
-        .map(|moved| (moved, self.blind_viewers(moved, from, to, facing, sight)))
-        .collect();
+        let with_viewers = |moved| (moved, self.blind_viewers(moved, from, to, facing, sight));
+        // ほとんどは 1 枚だけ動く。
+        let moving: SmallVec<[(CardIdx, ArrayVec<PlayerId, 2>); 1]> = match from.zone {
+            Zone::Active | Zone::Bench => match zones.find_pokemon(card) {
+                Some((_, pokemon)) => pokemon.cards().map(with_viewers).collect(),
+                None => smallvec![with_viewers(card)],
+            },
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Stadium
+            | Zone::Playing => smallvec![with_viewers(card)],
+        };
         // 上で、from にあることと to に空きがあることを確かめたので、取り除くのも置くのも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         let turn_number = self.turn_number();
@@ -1560,26 +1571,22 @@ impl GameState {
             });
             (Reverse(knowers), card)
         };
-        let mut kept: BTreeMap<CardId, CardIdx> = BTreeMap::new();
-        for &card in cards {
-            if let Some(instance) = self.card(card)
-                && self.catalog.kind(instance.id()).is_some_and(&keep)
-            {
-                let entry = kept.entry(instance.id()).or_insert(card);
-                if rank(card) < rank(*entry) {
-                    *entry = card;
+        // 種類は少ないので、並びのまま探す。`usize` は、残す 1 枚の `cards` での位置。
+        let mut kept: SmallVec<[(CardId, CardIdx, usize); 16]> = SmallVec::new();
+        for (i, &card) in cards.iter().enumerate() {
+            let Some(id) = self.card(card).map(CardInstance::id) else {
+                continue;
+            };
+            if let Some((_, best, position)) = kept.iter_mut().find(|(kept, ..)| *kept == id) {
+                if rank(card) < rank(*best) {
+                    (*best, *position) = (card, i);
                 }
+            } else if self.catalog.kind(id).is_some_and(&keep) {
+                kept.push((id, card, i));
             }
         }
-        cards
-            .iter()
-            .copied()
-            .filter(|&card| {
-                self.card(card)
-                    .and_then(|instance| kept.get(&instance.id()))
-                    .is_some_and(|&kept| kept == card)
-            })
-            .collect()
+        kept.sort_unstable_by_key(|&(.., position)| position);
+        kept.into_iter().map(|(_, card, _)| card).collect()
     }
 
     /// `player` の山札の上のカードを `to` へ動かし、そのカードを返す。
@@ -1687,6 +1694,8 @@ impl GameState {
     /// どれが抜けたかは分からない。
     fn leave_deck(&mut self, card: CardIdx, owner: PlayerId, sight: Sight<'_>, blind: &[PlayerId]) {
         let Board { cards, players, .. } = &mut *self.core.board;
+        // 1 枚ごとに共有を確かめないよう、先に借りる。
+        let cards = cards.as_mut_slice();
         let zones = match owner {
             PlayerId::P0 => &players[0],
             PlayerId::P1 => &players[1],
@@ -1809,6 +1818,8 @@ impl GameState {
         blind: &[PlayerId],
     ) {
         let Board { cards, players, .. } = &mut *self.core.board;
+        // 1 枚ごとに共有を確かめないよう、先に借りる。
+        let cards = cards.as_mut_slice();
         let Some(moved) = cards.get(card.as_usize()) else {
             return;
         };
@@ -1876,6 +1887,8 @@ impl GameState {
     pub(crate) fn shuffle_deck(&mut self, player: PlayerId) {
         let Core { board, rng, .. } = &mut *self.core;
         let Board { cards, players, .. } = &mut **board;
+        // 1 枚ごとに共有を確かめないよう、先に借りる。
+        let cards = cards.as_mut_slice();
         let zones = match player {
             PlayerId::P0 => &mut players[0],
             PlayerId::P1 => &mut players[1],
@@ -2750,7 +2763,7 @@ mod tests {
         state.move_deck_top(p0, loc(p0, Zone::Active)).unwrap();
         state.derived();
         assert_eq!(state.check_invariants(), Ok(()));
-        let stale = OnceLock::from(Arc::new(Derived::default()));
+        let stale = DerivedCache::holding(Derived::default());
         state.core.board.remember(stale);
         assert_eq!(
             state.check_invariants(),
@@ -3062,7 +3075,7 @@ mod tests {
         let mut state =
             GameState::with_decks(all_basic(), [deck(&[]), deck(&[])], [0; 32]).unwrap();
         let len = usize::from(u16::MAX) + 2;
-        state.core.board.cards = vec![CardInstance::new(CardId(1), p0); len];
+        *state.core.board.cards = vec![CardInstance::new(CardId(1), p0); len];
         for raw in 0..=u16::MAX {
             assert!(state.zones_mut(p0).insert(Zone::Deck, CardIdx(raw)));
         }

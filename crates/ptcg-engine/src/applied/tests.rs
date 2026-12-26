@@ -79,8 +79,10 @@ fn end_turn(state: &mut GameState) {
 
 /// `pokemon` が受けている試験用の効果の番号。今の番の `phase` に働くものだけ。
 fn working(state: &GameState, pokemon: CardIdx, phase: Phase) -> Vec<u8> {
-    state
-        .effects_on(pokemon, phase)
+    // 場を離れたポケモンは、番号が無い。
+    let pokemon = state.pokemon_id(pokemon).into_iter();
+    pokemon
+        .flat_map(|pokemon| state.effects_on(pokemon, phase))
         .filter_map(|(kind, _)| match kind {
             AppliedKind::Test(n) => Some(*n),
             AppliedKind::Continuous(_) | AppliedKind::Listener(_) => None,
@@ -431,7 +433,7 @@ fn effects_saved_without_a_user_belong_to_the_card_owner() {
         .apply_owners_effect(active, listener, Duration::ThisTurn, origin)
         .unwrap();
     let user = |state: &GameState| {
-        let mut listeners = state.listeners_on(active, Phase::Turn);
+        let mut listeners = state.listeners_on(state.pokemon_id(active).unwrap(), Phase::Turn);
         listeners.next().map(|(_, _, user)| user)
     };
     assert_eq!(user(&state), Some(PlayerId::P0));
