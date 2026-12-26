@@ -258,7 +258,9 @@ class Events(unittest.TestCase):
     def test_many_games_give_the_same_events(self):
         env = ptcg_py.VecEnv(CARDS, DECKS, 3, 7, record_events=True, keep_final=True)
         kinds = []
-        while "GameEnded" not in kinds:
+        for _ in range(2000):
+            if "GameEnded" in kinds:
+                break
             batch = env.step(env.random_actions())
             for finished in batch.finished:
                 if finished.env == 1:
