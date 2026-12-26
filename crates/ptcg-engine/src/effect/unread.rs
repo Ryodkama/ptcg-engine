@@ -144,6 +144,13 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::MoveCardsRevealed { cards, .. }
         | Effect::Reveal { cards }
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
+        Effect::Exclude { cards, from } => {
+            if [*cards, *from].contains(&var) {
+                Use::Reads
+            } else {
+                Use::Leaves
+            }
+        }
         Effect::Clear(cleared) => Use::storing(false, *cleared, var),
         Effect::Draw { count, .. } => Use::reading(in_expr(count, var)),
         Effect::PlaceDamageCounters { target, count } => {

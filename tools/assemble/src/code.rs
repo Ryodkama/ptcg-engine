@@ -783,6 +783,7 @@ impl<'a> Writer<'a> {
             Effect::ChooseOne { .. }
             | Effect::LookAtDeckBottom { .. }
             | Effect::Clear(_)
+            | Effect::Exclude { .. }
             | Effect::Damage(_) => return Err(unsupported(effect)),
         })
     }

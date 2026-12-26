@@ -1132,6 +1132,12 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::Exclude { cards, from } => {
+                let excluded = self.vars.cards(cards).to_vec();
+                let mut left = self.vars.cards(from).to_vec();
+                left.retain(|card| !excluded.contains(card));
+                self.vars.set(from, Value::Cards(left));
+            }
             Effect::Clear(var) => {
                 self.vars.clear(var);
                 self.watchers.remove(&var);

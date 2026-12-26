@@ -1528,6 +1528,7 @@ impl Choices {
             | Effect::ShuffleHandIntoDeck { .. }
             | Effect::ShuffleToDeckBottom { .. }
             | Effect::Clear(_)
+            | Effect::Exclude { .. }
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }

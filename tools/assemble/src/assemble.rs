@@ -1902,6 +1902,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::Clear(_)
+        | Effect::Exclude { .. }
         | Effect::PickUnseen { .. }
         | Effect::PlaceDamageCounters { .. }
         | Effect::RemoveDamageCounters { .. }

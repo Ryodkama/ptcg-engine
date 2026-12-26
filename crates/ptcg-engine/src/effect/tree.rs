@@ -243,6 +243,13 @@ pub enum Effect {
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
+    /// 変数 `from` に入れたカードから、`cards` のカードを除く。カードは動かさない。
+    Exclude {
+        /// 除くカードを入れた変数。
+        cards: Var,
+        /// カードを除かれる変数。
+        from: Var,
+    },
     /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
     /// オモテを見ないで1枚選び」）。どのカードかは選ぶ側に分からないので、状態の乱数で選ぶ。
     PickUnseen {
@@ -923,6 +930,7 @@ impl Effect {
             | Effect::FailAttack
             | Effect::EndTurn
             | Effect::Clear(_)
+            | Effect::Exclude { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
             | Effect::FlipCoins { .. }
@@ -1482,6 +1490,11 @@ impl Effect {
                 Effect::AttachEnergy {
                     cards: card,
                     to: Target::Chosen(pokemon),
+                },
+                // つけられなかったカードを、もう一度選ばせない。
+                Effect::Exclude {
+                    cards: card,
+                    from: chosen,
                 },
             ])),
         }

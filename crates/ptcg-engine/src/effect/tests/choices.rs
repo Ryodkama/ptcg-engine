@@ -601,6 +601,51 @@ fn chosen_energy_is_attached_one_by_one_as_chosen() {
     assert_eq!(game.bench(YOU, 0).energies().len(), 1);
 }
 
+/// 選んだポケモンにつけられないエネルギーは、もう一度選べず、ほかのエネルギーをつけ残さない（#234）。
+#[test]
+fn an_energy_that_cannot_be_attached_is_not_offered_again() {
+    const LIMITED: CardId = CardId(91);
+    let cards = catalog()
+        .add_special_energy(LIMITED, crate::Provides::AllTypes, 1)
+        .attach_only_to(LIMITED, [OTHER]);
+    let you = Side::new()
+        .active(MON)
+        .bench(OTHER)
+        .discard([LIMITED, FIRE_ENERGY]);
+    let mut game = Scenario::new(cards.build())
+        .you(you)
+        .opponent(Side::new().active(MON))
+        .build();
+    game.resolve(Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(2)),
+            store: V0,
+        },
+        Effect::attach_freely(V0, PokemonGroup::Field(PlayerSpec::You), V1, Var(2)),
+    ]));
+    let (limited, fire) = (
+        card_in(&game, YOU, Zone::Discard, LIMITED),
+        card_in(&game, YOU, Zone::Discard, FIRE_ENERGY),
+    );
+    let active = game.active(YOU).card();
+    game.choose(limited);
+    game.choose(fire);
+    game.choose(limited);
+    game.choose(active);
+    assert!(!game.offers(Choice::Card(limited)));
+    game.choose(fire);
+    game.choose(active);
+    assert_resolved(&mut game);
+    assert_eq!(game.active(YOU).energies(), [fire]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [LIMITED]);
+}
+
 /// 選んだカードから選び直すとき、山札のカードは選ぶ側に見せ、条件つきなら 0 枚でもよい
 /// （上級ガイド p.16、68〜69）。
 #[test]
