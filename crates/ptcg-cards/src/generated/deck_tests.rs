@@ -425,7 +425,7 @@ fn discarded_energies_damage_a_chosen_pokemon() {
     pick(&mut game, FIRE);
     pick(&mut game, GRASS);
     game.done();
-    pick(&mut game, EX);
+    must_pick(&mut game, EX);
     game.decision();
     assert_eq!(on_bench(&game, OPPONENT), [12]);
     assert_eq!(sorted(game.ids(YOU, Zone::Hand)), [FIRE, LEAF]);
@@ -530,7 +530,7 @@ fn the_opponents_active_pokemon_is_discarded_without_prizes() {
 fn damage_becomes_smaller_against_a_damaged_pokemon() {
     const TEXT: &str =
         "相手のバトルポケモンにダメカンがのっているなら、このワザのダメージは「30」になる。";
-    for (before, after) in [(0, 26), (2, 5)] {
+    for (before, after) in [(0, 26), (1, 4), (2, 5)] {
         let holder = with_text(Some((260, None)), TEXT);
         let opponent = Side::new().active(pokemon(PLAIN).counters(before));
         let mut game = holder_game(holder, HOLDER.into(), Side::new(), opponent);
@@ -566,8 +566,8 @@ fn enough_hiders_in_the_discard_quadruple_counters() {
         let mut game = holder_game(holder, HOLDER.into(), you, opponent);
         game.use_attack(0);
         if discarded == 13 {
-            pick(&mut game, PLAIN);
-            pick(&mut game, TERA);
+            must_pick(&mut game, PLAIN);
+            must_pick(&mut game, TERA);
             game.decision();
             assert_eq!(counters(&game, OPPONENT), 12);
             assert_eq!(on_bench(&game, OPPONENT), [8, 0]);
@@ -950,6 +950,25 @@ fn a_pokemon_can_be_devolved_once_or_twice() {
     }
 }
 
+#[test]
+fn only_one_pokemon_is_devolved() {
+    const TEXT: &str = "自分の進化している超ポケモンを1匹選び、「進化カード」を好きなだけはがして退化させる。はがしたカードは、手札にもどす。［退化したポケモンは、その番に進化できない。］";
+    let you = plain().bench(PLAIN).hand([STAGE1, STAGE1]).deck([FIRE; 4]);
+    let mut game = card_game(TrainerKind::Item, TEXT, you, plain());
+    game.end_turn();
+    game.end_turn();
+    let bench = game.state().zones(YOU).bench()[0].card();
+    for target in [game.active(YOU).card(), bench] {
+        let card = game.in_hand(YOU, STAGE1);
+        game.apply(Choice::Evolve { card, target });
+    }
+    game.play(CARD);
+    must_pick(&mut game, STAGE1);
+    main_phase(&mut game);
+    let hand = game.ids(YOU, Zone::Hand);
+    assert_eq!(hand.iter().filter(|&&id| id == STAGE1).count(), 1);
+}
+
 #[effect_test(
     "自分の山札から、相手の場のポケモンと同じ名前のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。"
 )]
@@ -1156,6 +1175,67 @@ fn a_heavy_pokemon_passes_its_energies() {
         let energies: Vec<usize> = bench.map(|pokemon| pokemon.energies().len()).collect();
         assert_eq!(energies, if asked { [1, 1] } else { [0, 0] });
     }
+}
+
+/// ワザを使ったポケモンがベンチにもどっていれば、新しいバトルポケモンにはつけ替えられない。
+#[test]
+fn the_energy_is_not_blown_to_the_active_spot() {
+    const TEXT: &str = "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンについているエネルギーを1個選び、相手のベンチポケモンにつけ替える。";
+    let user = with_text(
+        Some((10, None)),
+        "このポケモンをベンチポケモンと入れ替える。",
+    );
+    let card = trainer(CARD.0, TrainerKind::Tool, TEXT);
+    let you = Side::new().active(pokemon(HOLDER).energies([GRASS]));
+    let you = you.bench(PLAIN).bench(LEAF);
+    let opponent = Side::new().active(pokemon(EX).tools([CARD]));
+    let mut game = scenario(user, card, you, opponent).build();
+    game.use_attack(0);
+    pick(&mut game, LEAF);
+    pick_by(&mut game, OPPONENT, GRASS);
+    assert_eq!(offered(&mut game), [PLAIN]);
+}
+
+/// ベンチできぜつしたときは、つけ替えない。
+#[test]
+fn a_heavy_pokemon_on_the_bench_keeps_its_energy() {
+    const TOOL: &str = "このカードをつけているにげるためのエネルギーが4個のポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンについている基本エネルギーを3枚まで選び、自分のベンチポケモンに好きなようにつけ替える。";
+    const ATTACK: &str = "自分の手札からエネルギーを3枚までトラッシュし、その枚数×60ダメージを、相手のポケモン1匹に与える。［ベンチは弱点・抵抗力を計算しない。］";
+    let mut heavy = with_text(None, ATTACK);
+    heavy.retreat = RetreatCost(4);
+    let bench = pokemon(HOLDER).counters(15).tools([CARD]).energies([FIRE]);
+    let opponent = plain().bench(bench).bench(EX);
+    let you = Side::new().active(HOLDER).hand([FIRE]);
+    let card = trainer(CARD.0, TrainerKind::Tool, TOOL);
+    let mut game = scenario(heavy, card, you, opponent).build();
+    game.use_attack(0);
+    pick(&mut game, FIRE);
+    if game.offers(Choice::Done) {
+        game.done();
+    }
+    pick(&mut game, HOLDER);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+}
+
+#[test]
+fn a_heavy_pokemon_passes_its_only_energy() {
+    const TEXT: &str = "このカードをつけているにげるためのエネルギーが4個のポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンについている基本エネルギーを3枚まで選び、自分のベンチポケモンに好きなようにつけ替える。";
+    let card = trainer(CARD.0, TrainerKind::Tool, TEXT);
+    let mut heavy = with_text(Some((10, None)), "");
+    heavy.retreat = RetreatCost(4);
+    let active = pokemon(HOLDER).counters(15).tools([CARD]).energies([FIRE]);
+    let opponent = Side::new().active(active).bench(EX).bench(LEAF);
+    let mut game = scenario(heavy, card, plain(), opponent).build();
+    game.use_attack(0);
+    while game.waiting() != (YOU, DecisionKind::TakePrize { count: 1 }) {
+        let id = if offered(&mut game).contains(&FIRE) {
+            FIRE
+        } else {
+            EX
+        };
+        pick_by(&mut game, OPPONENT, id);
+    }
+    assert_eq!(game.state().zones(OPPONENT).bench()[0].energies().len(), 1);
 }
 
 #[effect_test(
