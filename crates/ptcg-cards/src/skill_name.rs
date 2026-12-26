@@ -3,10 +3,9 @@
 use ptcg_engine::{Skill, SkillNameId};
 
 /// 効果文が指すワザと特性の名前。並び順が [`SkillNameId`] で、保存した対戦にも残るので、足すときは最後に足す。
-pub const SKILL_NAMES: [&str; 7] = [
+pub const SKILL_NAMES: [&str; 6] = [
     "だんけつのつばさ",
     "りんしょう",
-    "ネコにこばん",
     "おまつりおんど",
     "ばけがくれ",
     "あんやのはばたき",
@@ -70,7 +69,7 @@ mod tests {
         assert!(skills.contains(Skill::Attack(id("りんしょう"))));
         assert!(!skills.contains(Skill::Ability(id("りんしょう"))));
         assert!(skills.contains(Skill::Ability(id("ばけがくれ"))));
-        assert!(!skills.contains(Skill::Attack(id("ネコにこばん"))));
+        assert!(!skills.contains(Skill::Attack(id("だんけつのつばさ"))));
         for unknown in [63, 64, u16::MAX] {
             assert!(!skills.contains(Skill::Attack(SkillNameId(unknown))));
         }
@@ -83,7 +82,6 @@ mod tests {
         let known = [
             "だんけつのつばさ",
             "りんしょう",
-            "ネコにこばん",
             "おまつりおんど",
             "ばけがくれ",
             "あんやのはばたき",
