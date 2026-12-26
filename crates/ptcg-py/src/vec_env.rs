@@ -5,7 +5,7 @@
 
 use std::mem;
 
-use ptcg_engine::CardId;
+use ptcg_engine::{CardId, Event, PlayerId};
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
@@ -260,6 +260,18 @@ impl VecEnv {
     #[must_use]
     pub fn slots(&self) -> &[Slot] {
         &self.slots
+    }
+
+    /// `env` 番目の対戦の [`Game::take_events`]。
+    ///
+    /// # Errors
+    ///
+    /// 記録していないとき、対戦の無い番号のとき。
+    pub fn take_events(&mut self, env: usize, player: PlayerId) -> Result<Vec<Event>, GameError> {
+        let slot = self.slots.get_mut(env);
+        slot.ok_or(GameError::Settings("対戦の番号が範囲の外"))?
+            .game
+            .take_events(player)
     }
 }
 

@@ -1,13 +1,15 @@
 //! 1 つの対戦と、その結果。
 
-use ptcg_engine::ChanceOutcome;
+use ptcg_engine::{ChanceOutcome, Event};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 use super::arrays;
 use super::cards::Cards;
-use super::convert::{Int, card_ids, player_from, seed_from, settings_from, to_json, to_python};
+use super::convert::{
+    Int, card_ids, event_recording, player_from, seed_from, settings_from, to_json, to_python,
+};
 use super::encoded::Encoded;
 use super::errors::game_error;
 use super::search::InformationSet;
@@ -15,7 +17,7 @@ use crate::encode::Encoding;
 use crate::error::GameError;
 use crate::game::{self, End};
 use crate::seed;
-use crate::view::player_number;
+use crate::view::{EventView, player_number};
 
 /// 対戦の結果。
 #[pyclass(module = "ptcg_py", frozen, get_all, eq)]
@@ -68,7 +70,9 @@ pub(super) struct Game(pub(super) game::Game);
 impl Game {
     /// 対戦を始める。`decks` はプレイヤー 0 と 1 のカード ID の一覧。
     #[new]
-    #[pyo3(signature = (cards, decks, seed, *, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
+    #[pyo3(signature = (cards, decks, seed, *, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official", record_events = false))]
+    // Python の引数をそのまま受ける。
+    #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
         cards: &Cards,
@@ -77,8 +81,9 @@ impl Game {
         max_decisions: Option<Int<u32>>,
         tiebreak: bool,
         rules: &str,
+        record_events: bool,
     ) -> PyResult<Self> {
-        let settings = settings_from(py, max_decisions, tiebreak, rules)?;
+        let settings = settings_from(py, max_decisions, tiebreak, rules, record_events)?;
         let decks = decks.map(card_ids);
         game::Game::new(&cards.0, decks, seed_from(seed)?, settings)
             .map(Self)
@@ -219,6 +224,26 @@ impl Game {
             .map_err(|error| game_error(py, error))
     }
 
+    /// これからの出来事を記録するか、やめる。やめると、まだ受け取っていないものは捨てる。
+    #[pyo3(signature = (enabled = true))]
+    fn record_events(&mut self, enabled: bool) {
+        self.0.set_event_recording(event_recording(enabled));
+    }
+
+    /// `player` に見える出来事のうち、前に受け取ったあとのもの。
+    fn take_events<'py>(
+        &mut self,
+        py: Python<'py>,
+        player: Int<u8>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        to_python(py, &events(py, self.0.take_events(player_from(player)?))?)
+    }
+
+    /// `take_events` と同じ内容の JSON。
+    fn take_events_json(&mut self, py: Python<'_>, player: Int<u8>) -> PyResult<String> {
+        to_json(&events(py, self.0.take_events(player_from(player)?))?)
+    }
+
     /// 対戦を丸ごと複製する。
     ///
     /// 複製は、相手の手札、山札の並び、これからのコインの結果も持つ。複製を進めて手を選ぶと、
@@ -262,6 +287,15 @@ impl Game {
             (None, None) => format!("Game(turn={}, waiting for a coin)", self.turn()),
         }
     }
+}
+
+/// 受け取った出来事の説明。
+pub(super) fn events(
+    py: Python<'_>,
+    taken: Result<Vec<Event>, GameError>,
+) -> PyResult<Vec<EventView>> {
+    let events = taken.map_err(|error| game_error(py, error))?;
+    Ok(events.iter().map(EventView::new).collect())
 }
 
 impl Game {

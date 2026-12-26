@@ -128,11 +128,35 @@ class Action(TypedDict):
     """人が読むための説明。形は決めない。"""
 
 @type_check_only
+class ChosenUse(TypedDict):
+    purpose: str
+    """`"ToHand"`、`"Discard"`、`"Damage"` など（engine の `Purpose` の名前。`encoding_schema` の語彙にもある）。"""
+    amount: int | None
+    """1 匹ごとの量（ダメージの素点、ダメカンの数、回復する HP）。決まっていないか、量が無ければ None。"""
+
+@type_check_only
+class ChoicePurpose(TypedDict):
+    uses: list[ChosenUse]
+    """使いみち。行う順。条件によって行わないことがあるものも含む。効果から分からなければ `"Unknown"`。"""
+    remaining: int | None
+    """これから選ぶものも含めた、のせるダメカンか、個数で選ぶエネルギーの残りの数。"""
+
+@type_check_only
+class Event(TypedDict):
+    kind: str
+    """種類。`"CardMoved"`、`"AttackUsed"`、`"TurnStarted"` など（engine の `Event` の名前）。"""
+    detail: dict[str, Any]
+    """中身。カードは観測と同じ `idx` と `id` で書く。見えないカードの移動は `"HiddenCardMoved"` になり、
+    カードを出さない。"""
+
+@type_check_only
 class Decision(TypedDict):
     player: int
     kind: str
     """何を決めるか。`"MainAction"`、`"TakePrize"` など（engine の `DecisionKind` の名前）。"""
     detail: dict[str, Any]
+    purpose: ChoicePurpose | None
+    """効果の中でカードかポケモンかワザを選ぶときの、選んだものの使いみち。ほかの判断では None。"""
     picked: int
     """1 つずつ選ぶ判断で、もう選んだ数。"""
     min_picks: int
@@ -254,6 +278,7 @@ class Game:
         max_decisions: int | None = 10_000,
         tiebreak: bool = False,
         rules: _Rules = "official",
+        record_events: bool = False,
     ) -> Game:
         """対戦を始め、最初の判断まで進める。
 
@@ -332,6 +357,23 @@ class Game:
         ほかのプレイヤーか、終わった対戦では、`decision` は 0 で、行動は 0 行。
         見えないカードは出さない。
         """
+
+    def record_events(self, enabled: bool = True) -> None:
+        """これからの出来事を記録するか、やめる。やめると、まだ受け取っていないものは捨てる。
+
+        `Game(record_events=True)` なら、準備から記録する。複製は、まだ受け取っていないものと一緒に引き継ぐ。
+        `save` には入らず、`load` した対戦と `InformationSet` から作った対戦は、始めは記録しない。
+        """
+
+    def take_events(self, player: int) -> list[Event]:
+        """`player` に見える出来事のうち、前に `player` として受け取ったあとのもの。起きた順。
+
+        プレイヤーごとに別々に覚えているので、相手の分を先に受け取っても減らない。記録していなければ
+        ValueError。
+        """
+
+    def take_events_json(self, player: int) -> str:
+        """`take_events` と同じ内容の JSON。"""
 
     def action_keys(self) -> memoryview:
         """選べる行動ごとの、内容から決まる値。int64[num_actions]。
@@ -670,6 +712,12 @@ class GameBatch:
         コインの結果を待っている対戦では 0 と 1、終わった対戦では 0 行。
         """
 
+    def record_events(self, enabled: bool = True) -> None:
+        """すべての対戦で、これからの出来事を記録するか、やめる。始めは記録しない。"""
+
+    def take_events(self, index: int, player: int) -> list[Event]:
+        """`index` 番目の対戦の `Game.take_events`。"""
+
     def game(self, index: int) -> Game:
         """`index` 番目の対戦の複製。"""
 
@@ -733,8 +781,12 @@ class VecEnv:
         max_decisions: int | None = 10_000,
         tiebreak: bool = False,
         rules: _Rules = "official",
+        record_events: bool = False,
     ) -> VecEnv:
         """対戦ごとに、`decks` からプレイヤーそれぞれのデッキを無作為に選ぶ。
+
+        `record_events` を真にすると、`take_events` で出来事を受け取れる。終わった対戦の残りは
+        `keep_final` で残した `FinishedGame.final_game` から受け取る。
 
         `num_threads` を省くと CPU の数。`keep_final` を真にすると、終わった対戦の最後の状態を
         `FinishedGame.final_game` に残す。`encode` を真にすると、`Batch.encoded` を作る。
@@ -767,6 +819,9 @@ class VecEnv:
         """
 
     def decision(self, env: int) -> Decision: ...
+    def take_events(self, env: int, player: int) -> list[Event]:
+        """`Game.take_events` と同じ。対戦が終わると、次の対戦の出来事になる。"""
+
     def game(self, env: int) -> Game:
         """`env` 番目の対戦の複製。見えない情報を含む（モジュールの説明を参照）。"""
 

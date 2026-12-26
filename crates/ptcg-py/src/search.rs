@@ -7,8 +7,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use ptcg_engine::{
-    AssumedZone, Assumption, CardId, CardInstance, ChanceMode, Contents, GameRng, Observation,
-    PlayerId,
+    AssumedZone, Assumption, CardId, CardInstance, ChanceMode, Contents, Event, EventRecording,
+    GameRng, Observation, PlayerId,
 };
 use rayon::prelude::*;
 
@@ -300,6 +300,24 @@ impl GameBatch {
     #[must_use]
     pub fn games(&self) -> &[Game] {
         &self.games
+    }
+
+    /// `index` 番目の対戦の [`Game::take_events`]。
+    ///
+    /// # Errors
+    ///
+    /// 記録していないとき、対戦の無い番号のとき。
+    pub fn take_events(&mut self, index: usize, player: PlayerId) -> Result<Vec<Event>, GameError> {
+        let game = self.games.get_mut(index);
+        game.ok_or(GameError::Settings("対戦の番号が範囲の外"))?
+            .take_events(player)
+    }
+
+    /// すべての対戦で、これからの出来事を記録するか、やめる。
+    pub fn set_event_recording(&mut self, events: EventRecording) {
+        for game in &mut self.games {
+            game.set_event_recording(events);
+        }
     }
 
     /// 対戦ごとに、判断なら行動の番号、コインなら結果の番号で答え、次に止まる所まで進める。

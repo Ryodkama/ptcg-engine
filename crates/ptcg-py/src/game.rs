@@ -4,12 +4,13 @@
 //! 判断、両者に公開の数だけにする。
 
 use std::fmt;
+use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 
 use ptcg_cards::{CardDb, CardDbError};
 use ptcg_engine::{
-    AbortReason, CardId, ChanceMode, ChanceNode, ChoiceError, EventRecording, GameConfig,
+    AbortReason, CardId, ChanceMode, ChanceNode, ChoiceError, Event, EventRecording, GameConfig,
     GameState, Observation, Outcome, PendingDecision, PlayerId, StepResult,
 };
 use serde::{Deserialize, Serialize};
@@ -79,7 +80,10 @@ impl Cards {
 
 /// 確かめ終えた対戦の設定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GameSettings(GameConfig);
+pub struct GameSettings {
+    config: GameConfig,
+    events: EventRecording,
+}
 
 impl GameSettings {
     /// `config` を確かめる。
@@ -91,7 +95,16 @@ impl GameSettings {
         if config.max_decisions == Some(0) {
             return Err(GameError::Settings("max_decisions は 1 以上にする"));
         }
-        Ok(Self(config))
+        Ok(Self {
+            config,
+            events: EventRecording::Off,
+        })
+    }
+
+    /// 出来事を記録するかを変える。始めは記録しない。
+    #[must_use]
+    pub fn with_events(self, events: EventRecording) -> Self {
+        Self { events, ..self }
     }
 }
 
@@ -154,6 +167,8 @@ pub struct Game {
     cards: Cards,
     state: GameState,
     status: Status,
+    /// プレイヤー 0 と 1 がまだ受け取っていない出来事。記録するときだけ持つ。
+    unread: Option<Box<[Vec<Event>; 2]>>,
     /// 次の `step` で panic させる。engine の不具合の扱いを確かめるため。
     #[cfg(test)]
     pub(crate) panics: bool,
@@ -188,8 +203,8 @@ impl Game {
             let catalog: Arc<CardDb> = Arc::clone(&cards.db);
             let state = GameState::new(catalog, decks, seed)
                 .map_err(GameError::NewGame)?
-                .with_config(settings.0);
-            Ok(Self::advance(cards.clone(), state))
+                .with_config(settings.config);
+            Ok(Self::advance(cards.clone(), state, settings.events))
         })
         .unwrap_or_else(|message| Err(GameError::Engine(message)))
     }
@@ -204,7 +219,13 @@ impl Game {
         decks: Option<[Vec<CardId>; 2]>,
         seed: [u8; 32],
     ) -> Result<Self, GameError> {
-        let settings = GameSettings(self.state.config());
+        let settings = GameSettings {
+            config: self.state.config(),
+            events: match self.unread {
+                Some(_) => EventRecording::On,
+                None => EventRecording::Off,
+            },
+        };
         let decks = decks.unwrap_or_else(|| PlayerId::ALL.map(|player| self.deck(player)));
         Self::new(&self.cards, decks, seed, settings)
     }
@@ -219,16 +240,59 @@ impl Game {
     }
 
     /// 始めたか読み込んだ状態を、最初の判断まで進める。
-    fn advance(cards: Cards, mut state: GameState) -> Self {
-        // 取り出さないので、ためるとメモリが増え続ける。
-        state.set_event_recording(EventRecording::Off);
+    fn advance(cards: Cards, mut state: GameState, events: EventRecording) -> Self {
+        // 記録しないときは取り出さないので、ためるとメモリが増え続ける。
+        state.set_event_recording(events);
         let status = status(state.step());
-        Self {
+        let mut game = Self {
             cards,
             state,
             status,
+            unread: None,
             #[cfg(test)]
             panics: false,
+        };
+        if events == EventRecording::On {
+            game.unread = Some(Box::default());
+            game.collect_events();
+        }
+        game
+    }
+
+    /// 出来事を、これから記録するか、やめる。やめると、まだ受け取っていないものは捨てる。
+    pub fn set_event_recording(&mut self, events: EventRecording) {
+        self.state.set_event_recording(events);
+        match events {
+            EventRecording::On => {
+                self.unread.get_or_insert_default();
+            }
+            EventRecording::Off => self.unread = None,
+        }
+    }
+
+    /// `player` に見える出来事のうち、前に受け取ったあとのもの。起きた順。見えないカードは伏せる。
+    ///
+    /// # Errors
+    ///
+    /// 記録していないとき。
+    pub fn take_events(&mut self, player: PlayerId) -> Result<Vec<Event>, GameError> {
+        let [p0, p1] = self.unread.as_deref_mut().ok_or(GameError::Settings(
+            "出来事を記録していない（record_events）",
+        ))?;
+        Ok(mem::take(match player {
+            PlayerId::P0 => p0,
+            PlayerId::P1 => p1,
+        }))
+    }
+
+    /// 状態にたまった出来事を、プレイヤーごとの見え方にして移す。
+    fn collect_events(&mut self) {
+        let Some(unread) = self.unread.as_deref_mut() else {
+            return;
+        };
+        let events = self.state.take_events();
+        for (player, unread) in PlayerId::ALL.into_iter().zip(unread) {
+            unread.extend(events.view(player));
         }
     }
 
@@ -276,6 +340,7 @@ impl Game {
             }
         });
         self.status = next.unwrap_or_else(Status::Broken);
+        self.collect_events();
         match self.end() {
             Some(End::Error(message)) => Err(GameError::Engine(message)),
             Some(End::Win(_) | End::Draw | End::Aborted(_)) | None => Ok(()),
@@ -404,7 +469,11 @@ impl Game {
             chance,
             ..state.config()
         };
-        Self::advance(cards.clone(), state.with_config(config))
+        Self::advance(
+            cards.clone(),
+            state.with_config(config),
+            EventRecording::Off,
+        )
     }
 
     /// 探索用の対戦の、これから出るコインと山札の切り方を、`seed` で決め直す。終わっていれば何もしない。
@@ -465,7 +534,7 @@ impl Game {
             let mut json = serde_json::Deserializer::from_slice(state);
             let state = GameState::restore(&mut json, catalog).map_err(save_error)?;
             json.end().map_err(save_error)?;
-            Ok(Self::advance(cards.clone(), state))
+            Ok(Self::advance(cards.clone(), state, EventRecording::Off))
         })
         .unwrap_or_else(|message| Err(GameError::Save(message)))
     }
