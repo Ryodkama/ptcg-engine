@@ -387,7 +387,7 @@ def expected(cards, observation):
                     "turn": 0,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1),
+                    "used": (None, -1, 0),
                 }
                 for card in view["once_per_game"]
             ],

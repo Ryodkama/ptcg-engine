@@ -31,7 +31,6 @@ EFFECTS = [
     {"UseAttacksOf": "OwnBench"},
     {"AttackTwice": {"own_only": True}},
     {"AttackTwice": {"own_only": False}},
-    "RecoversConditions",
     "AttackNeedsHeads",
     {"NoAttackDamage": "OpponentsPokemon"},
     {"NoAttackDamageFrom": "Basic"},
