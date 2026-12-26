@@ -1342,7 +1342,9 @@ impl EffectFrame {
                 let mut removed = 0_u32;
                 let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
-                    if (derived.pokemon(card)).is_some_and(PokemonDerived::keeps_counters) {
+                    let kept = derived.pokemon(card);
+                    if kept.is_some_and(PokemonDerived::keeps_counters) || shielded.contains(&card)
+                    {
                         continue;
                     }
                     let taken = state.remove_damage_counters(card, counters)?;
