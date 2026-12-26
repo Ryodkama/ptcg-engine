@@ -4,9 +4,9 @@
 
 use ptcg_cards::OWNERS;
 use ptcg_engine::{
-    CardTag, Choice, ContinuousEffect, DamageMark, DecisionKind, EffectPeriod, EffectPrompt,
-    EffectSource, EnergyType, FieldFilter, NewActiveReason, OwnerId, PokemonAction, Recipients,
-    SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
+    AttackLender, CardTag, Choice, ContinuousEffect, DamageMark, DecisionKind, EffectPeriod,
+    EffectPrompt, EffectSource, EnergyType, FieldFilter, NewActiveReason, OwnerId, PokemonAction,
+    Recipients, SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
 };
 
 use super::number;
@@ -151,6 +151,9 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "stage1",
     "stage2",
     "benched",
+    "evolved_from",
+    "own_bench",
+    "own_attacks",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -167,6 +170,8 @@ pub(super) enum Argument {
     Active,
     Stage(Stage),
     Benched,
+    AttacksOf(AttackLender),
+    OwnAttacks,
     Type(EnergyType),
     Condition(SpecialCondition),
     Trainer(TrainerKind),
@@ -196,6 +201,9 @@ impl Argument {
             Argument::Stage(Stage::Stage1) => 10,
             Argument::Stage(Stage::Stage2) => 11,
             Argument::Benched => 12,
+            Argument::AttacksOf(AttackLender::EvolvedFrom) => 13,
+            Argument::AttacksOf(AttackLender::OwnBench) => 14,
+            Argument::OwnAttacks => 15,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -256,6 +264,8 @@ names! {
         UseCost "UseCost" = DecisionKind::UseCost { .. },
         TriggerOrder "TriggerOrder" = DecisionKind::TriggerOrder { .. },
         CheckupBefore "CheckupBefore" = DecisionKind::CheckupBefore,
+        DeclaredAbility "DeclaredAbility" = DecisionKind::DeclaredAbility,
+        SecondAttack "SecondAttack" = DecisionKind::SecondAttack,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
     }
 }
@@ -265,6 +275,7 @@ names! {
         Cards "Cards" = EffectPrompt::Cards,
         Pokemon "Pokemon" = EffectPrompt::Pokemon,
         Order "Order" = EffectPrompt::Order,
+        Attack "Attack" = EffectPrompt::Attack,
         YesNo "YesNo" = EffectPrompt::YesNo,
         Option "Option" = EffectPrompt::Option { .. },
     }
@@ -302,6 +313,7 @@ names! {
         AttachTool "AttachTool" = Choice::AttachTool { .. },
         Retreat "Retreat" = Choice::Retreat,
         Attack "Attack" = Choice::Attack { .. },
+        AttackOf "AttackOf" = Choice::AttackOf { .. },
         UseAbility "UseAbility" = Choice::UseAbility { .. },
         UseStadium "UseStadium" = Choice::UseStadium,
         EndTurn "EndTurn" = Choice::EndTurn,
@@ -333,6 +345,9 @@ names! {
         EvolveAnyTurn "EvolveAnyTurn" = ContinuousEffect::EvolveAnyTurn,
         AttackOnFirstTurn "AttackOnFirstTurn" = ContinuousEffect::AttackOnFirstTurn,
         CannotUseAttack "CannotUseAttack" = ContinuousEffect::CannotUseAttack(_),
+        CannotUseAttackOf "CannotUseAttackOf" = ContinuousEffect::CannotUseAttackOf(_),
+        UseAttacksOf "UseAttacksOf" = ContinuousEffect::UseAttacksOf(_),
+        AttackTwice "AttackTwice" = ContinuousEffect::AttackTwice { .. },
         AttackNeedsHeads "AttackNeedsHeads" = ContinuousEffect::AttackNeedsHeads,
         NoAttackDamage "NoAttackDamage" = ContinuousEffect::NoAttackDamage(_),
         NoAttackDamageFrom "NoAttackDamageFrom" = ContinuousEffect::NoAttackDamageFrom(_),

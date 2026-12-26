@@ -5,7 +5,7 @@ use crate::catalog::{AbilityLimit, Activated};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::event::Event;
-use crate::ids::{AbilityIndex, CardIdx, PlayerId};
+use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
@@ -66,17 +66,20 @@ fn within_limit(
     match activated.limit {
         AbilityLimit::Unlimited => true,
         // 1 匹ごとに数える。場を離れて出直したポケモンは番号が変わるので、また使える（p.56、60）。
-        AbilityLimit::OncePerTurn => !used.0.iter().any(|record| {
-            record.pokemon == pokemon.id()
-                && record.card == pokemon.card()
-                && record.ability == index
-        }),
+        AbilityLimit::OncePerTurn => !used.used(pokemon.id(), pokemon.card(), index),
         // 同じ名前の特性は、どのポケモンのものでも番に 1 回（p.57〜58）。
         AbilityLimit::OncePerTurnByName => !used.used_name(state, player, |used| used == name),
     }
 }
 
 impl UsedAbilities {
+    /// この番に、場のポケモン `pokemon`（いちばん上のカードが `card`）が `ability` 番目の特性を使ったか。
+    pub(crate) fn used(&self, pokemon: PokemonId, card: CardIdx, ability: AbilityIndex) -> bool {
+        self.0.iter().any(|record| {
+            record.pokemon == pokemon && record.card == card && record.ability == ability
+        })
+    }
+
     /// この番に、`player` が名前が `name` を満たす特性を使ったか。使ったポケモンが場を離れていても数える。
     pub(crate) fn used_name(
         &self,

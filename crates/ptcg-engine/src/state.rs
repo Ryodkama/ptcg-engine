@@ -35,7 +35,7 @@ use crate::rng::GameRng;
 use crate::setup::SetupReport;
 use crate::shared::Shared;
 use crate::stack::{Frame, Stack};
-use crate::trigger::{AttachedFromHand, TriggerEvent, Triggers};
+use crate::trigger::{self, AttachedFromHand, TriggerEvent, Triggers};
 use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::{
     DeckEnd, FieldPokemon, Location, MAX_BENCH, Pile, PlayerZones, Removed, UncheckedPlayerZones,
@@ -846,6 +846,9 @@ impl GameState {
                 self.emit_move(moved, from, to, blind);
             }
         }
+        if from.zone == Zone::Bench && to.zone == Zone::Active {
+            trigger::open_move_opportunities(self, to.player, card, None);
+        }
         Ok(())
     }
 
@@ -1350,7 +1353,51 @@ impl GameState {
                 benched,
             });
         }
+        trigger::open_move_opportunities(self, player, bench_card, benched);
         Ok(())
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上のカードを、持ち主の山札の `card` と入れ替え、
+    /// もとのカードを山札の上に置く。ほかはすべてそのまま引きつぐ。`card` が持ち主の山札に無いか、ポケモンで
+    /// なければ、何もせず `false`。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn replace_card(
+        &mut self,
+        card: CardIdx,
+        pokemon: CardIdx,
+    ) -> Result<bool, ZoneError> {
+        let at = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let deck = Location::new(at.player, Zone::Deck);
+        let is_pokemon = self
+            .card(card)
+            .and_then(|instance| self.catalog.kind(instance.id()))
+            .is_some_and(CardKind::is_pokemon);
+        if !is_pokemon || !self.zones(at.player).contains(Zone::Deck, card) {
+            return Ok(false);
+        }
+        let blind = self.blind_viewers(card, deck, at, Facing::Up, Sight::default());
+        self.leave_deck(card, at.player, Sight::default(), &blind);
+        let zones = self.zones_mut(at.player);
+        zones.remove(Zone::Deck, card);
+        if let Some(target) = zones.pokemon_mut(pokemon) {
+            target.replace_card(card);
+        }
+        self.zones_mut(at.player).insert_deck(pokemon, DeckEnd::Top);
+        self.update_knowledge(card, deck, at, Facing::Up, Watchers::NOBODY, &blind);
+        self.update_knowledge(pokemon, at, deck, Facing::Up, Watchers::EVERYONE, &[]);
+        if let (Some(new), Some(old)) = (self.pokemon_ref(card), self.card_view(pokemon)) {
+            self.emit(Event::CardReplaced {
+                pokemon: new,
+                old,
+                deck: at.player,
+            });
+        }
+        Ok(true)
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）に、ダメカンを `counters` 個のせる。

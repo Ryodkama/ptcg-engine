@@ -71,7 +71,7 @@ impl Who {
     /// 2 匹以上になりうる指定か（「全員」）。
     pub(crate) fn is_group(self) -> bool {
         match self {
-            Who::Fixed(Target::Bench(_) | Target::Field(_)) => true,
+            Who::Fixed(Target::Bench(_) | Target::Field(_) | Target::FieldExceptThis(_)) => true,
             Who::Fixed(
                 Target::This | Target::Active(_) | Target::Chosen(_) | Target::AttackUser,
             )
@@ -213,6 +213,10 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
         (
             "「メガシンカex」",
             vec![PokemonFilter::WithTag(CardTag::MegaEx)],
+        ),
+        (
+            "「テラスタル」のポケモン",
+            vec![PokemonFilter::WithTag(CardTag::Terastal)],
         ),
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),

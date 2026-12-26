@@ -26,7 +26,8 @@ use crate::state::GameState;
 use crate::turn::TurnInfo;
 
 pub(crate) use declared::{
-    Opportunity, clear_opportunities, declared_choices, open_opportunities, use_declared,
+    Opportunity, clear_opportunities, declared_choices, open_move_opportunities,
+    open_opportunities, use_declared,
 };
 pub(crate) use frame::TriggerFrame;
 

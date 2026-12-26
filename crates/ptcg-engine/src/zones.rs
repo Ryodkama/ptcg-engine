@@ -249,6 +249,11 @@ impl FieldPokemon {
         self.entered_turn = Some(turn);
     }
 
+    /// いちばん上のカードを `card` に替える。ほかはすべて残る。
+    pub(crate) fn replace_card(&mut self, card: CardIdx) {
+        self.card = card;
+    }
+
     /// このポケモンのすべてのカード。上のカード、進化前（上から順）、エネルギー、どうぐの順。
     /// 場を離れるときは、この順に移る。
     pub(crate) fn cards(&self) -> impl Iterator<Item = CardIdx> + '_ {

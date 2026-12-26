@@ -12,17 +12,17 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    AbilityLimit, CardCatalog, ConditionImmunity, ContinuousEffect, CounterChange,
+    AbilityLimit, AttackLender, CardCatalog, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter, KnockOutCondition,
-    Passive, PokemonAction, Position, Provides, Recipients, Stage, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    MovedPokemon, Passive, PokemonAction, Position, Provides, Recipients, Stage, TrainerKind,
+    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
 use crate::decision::{Outcome, StepResult};
 use crate::effect::{
-    CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, Selection, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips,
+    PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::CardId;
 use crate::state::GameState;
@@ -54,6 +54,13 @@ const KEEPER: CardId = CardId(8);
 /// このポケモンにエネルギーをつけるたび、相手のベンチに 1 匹ずつコインを投げ、オモテならダメカンを
 /// 1 個。ワザはベンチにもダメージ。
 const SPARK: CardId = CardId(9);
+/// ワザを 2 回続けて使え、ベンチポケモンのワザも使える。バトル場に出たとき、山札を 1 枚引ける。ワザは
+/// 相手のバトルポケモンのワザを使う。
+const MIMIC: CardId = CardId(10);
+/// ベンチにもどったとき、[`DIVER`] と入れ替えられる。ワザは自分を入れ替える。
+const SWIMMER: CardId = CardId(11);
+/// [`SWIMMER`] から進化するが、入れ替える効果でしか場に出せない。
+const DIVER: CardId = CardId(12);
 
 const ENERGY: CardId = CardId(20);
 const WATER_ENERGY: CardId = CardId(22);
@@ -86,7 +93,7 @@ const STADIUM: CardId = CardId(40);
 const TOOL: CardId = CardId(41);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 20] = [
+const POOL: [CardId; 23] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -96,6 +103,9 @@ const POOL: [CardId; 20] = [
     GUARD,
     KEEPER,
     SPARK,
+    MIMIC,
+    SWIMMER,
+    DIVER,
     DOUBLE,
     DRAW_ITEM,
     HEAL_ITEM,
@@ -108,7 +118,9 @@ const POOL: [CardId; 20] = [
     STADIUM,
     TOOL,
 ];
-const BASICS: [CardId; 7] = [EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK];
+const BASICS: [CardId; 9] = [
+    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER,
+];
 
 fn counters_on(target: Target, count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -387,6 +399,68 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
     ]
 }
 
+/// ほかのポケモンのワザを使う、2 回続けて使う、場の出入りで使える特性のポケモン。
+fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
+    use EnergyType::{Colorless, Water};
+    let mon = |energy_type, hp| TestPokemon::basic(energy_type, hp).retreat(1);
+    let copy = Effect::seq([
+        Effect::ChooseAttack {
+            chooser: PlayerSpec::You,
+            from: AttackSource::Pokemon(
+                PokemonGroup::Active(PlayerSpec::Opponent),
+                PokemonFilter::Any,
+            ),
+            optional: false,
+            store: V1,
+        },
+        Effect::UseAttack(V1),
+    ]);
+    let replace = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Deck),
+            filter: CardFilter::SameName(DIVER),
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::ReplaceCard {
+            card: V0,
+            pokemon: Target::This,
+        },
+        Effect::ShuffleDeck {
+            player: PlayerSpec::You,
+        },
+    ]);
+    let this = |effect| Passive::new(Recipients::This, effect);
+    [
+        (
+            MIMIC,
+            mon(Colorless, 80)
+                .ability([
+                    this(ContinuousEffect::AttackTwice { own_only: false }),
+                    this(ContinuousEffect::UseAttacksOf(AttackLender::OwnBench)),
+                ])
+                .declared(DeclaredWhen::MovedToActive(MovedPokemon::This), draw(1))
+                .attack_without_damage(&[Colorless])
+                .effect(copy),
+        ),
+        (
+            SWIMMER,
+            mon(Water, 80)
+                .declared(DeclaredWhen::MovedToBench, replace)
+                .attack(&[Colorless], 10)
+                .effect(Effect::switch_own_active(V0)),
+        ),
+        (
+            DIVER,
+            mon(Water, 150)
+                .evolves_from(Stage::Stage1, SWIMMER)
+                .enters_only_by_replacing()
+                .attack(&[Water], 60),
+        ),
+    ]
+}
+
 /// 相手の手札 1 枚（オモテを見ない）、相手のバトルポケモンのどうぐ、スタジアムをトラッシュし、
 /// このポケモンの特殊状態を回復する。
 fn discard_from_opponent() -> Effect {
@@ -418,7 +492,7 @@ fn discard_from_opponent() -> Effect {
 
 pub(super) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
-    for (id, pokemon) in pokemon() {
+    for (id, pokemon) in pokemon().into_iter().chain(moving_pokemon()) {
         catalog = catalog.add_pokemon(id, pokemon);
     }
     let cost_one = UseCost::DiscardFromHand {

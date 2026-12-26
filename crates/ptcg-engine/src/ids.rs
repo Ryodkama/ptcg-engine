@@ -63,6 +63,16 @@ pub struct PokemonId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AttackIndex(pub u8);
 
+/// カードに書かれているワザ 1 つ。場のポケモンが、ほかのカードに書かれているワザを使うときに、どのワザかを
+/// 表す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AttackRef {
+    /// ワザが書かれているカード。
+    pub card: CardId,
+    /// そのカードの中の並び順。
+    pub attack: AttackIndex,
+}
+
 /// ポケモンの特性の並び順（0 から）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AbilityIndex(pub u8);

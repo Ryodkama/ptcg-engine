@@ -133,6 +133,8 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::TakePrize { .. }
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
+        | DecisionKind::DeclaredAbility
+        | DecisionKind::SecondAttack
         | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }
 }
@@ -393,6 +395,7 @@ fn an_attack_that_knocks_out_is_followed_by_prizes_and_a_new_active() {
             Event::AttackUsed {
                 pokemon: pokemon[&active0],
                 attack: AttackIndex(0),
+                of: None,
             },
             Event::Damaged {
                 pokemon: pokemon[&active1],
@@ -512,6 +515,8 @@ fn shape(event: Event) -> String {
         | Event::StadiumUsed { .. }
         | Event::Retreat { .. }
         | Event::AttackUsed { .. }
+        | Event::AttackCopied { .. }
+        | Event::CardReplaced { .. }
         | Event::Damaged { .. }
         | Event::DamageCountersPlaced { .. }
         | Event::Healed { .. }

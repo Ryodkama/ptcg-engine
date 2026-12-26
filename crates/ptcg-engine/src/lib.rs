@@ -36,14 +36,14 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackerKind, CardCatalog,
-    CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyFilter,
-    EnergyType, FieldFilter, FirstTurn, Hp, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource, Provides, ProvidesWhen,
-    Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter,
-    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness,
-    WeaknessModifier, Whose,
+    Ability, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender, AttackerKind,
+    CardCatalog, CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity, ContinuousEffect,
+    CounterChange, CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen,
+    EnergyFilter, EnergyType, FieldFilter, FirstTurn, Hp, KnockOutCondition, MovedPokemon, Passive,
+    PassiveCondition, PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource, Provides,
+    ProvidesWhen, Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stacking,
+    Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};
@@ -56,14 +56,14 @@ pub use determinize::{
     AssumedZone, Assumption, Contents, DeterminizeError, InformationSet, NotRebuilt, ZoneProblem,
 };
 pub use effect::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
-    CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec,
-    PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId,
+    CustomStage, CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker,
+    PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{
-    AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, NamePartId, OwnerId, PlayerId,
-    PokemonId,
+    AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, DefId, NameId, NamePartId, OwnerId,
+    PlayerId, PokemonId,
 };
 pub use observe::{
     CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, KnockOutView, LastAttackView,

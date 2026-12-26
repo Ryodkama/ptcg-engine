@@ -80,6 +80,8 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             | DecisionKind::TakePrize { .. }
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
+            | DecisionKind::DeclaredAbility
+            | DecisionKind::SecondAttack
             | DecisionKind::EffectChoice { .. } => choices[0],
         };
         state.apply(choice).unwrap();

@@ -253,7 +253,7 @@ fn every_public_reference_keeps_its_card_identified() {
         ("最後に使ったワザ", |state, card| {
             let turn = state.turn();
             let history = state.history_mut();
-            history.record_attack(turn, OPPONENT, PokemonId(0), card, AttackIndex(0));
+            history.record_attack(turn, OPPONENT, PokemonId(0), card, AttackIndex(0), None);
         }),
         ("前の番にきぜつしたポケモン", |state, card| {
             let history = state.history_mut();

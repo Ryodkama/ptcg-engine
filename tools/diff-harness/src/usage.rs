@@ -63,6 +63,7 @@ pub(crate) fn collect(
             .active()
             .and_then(|active| id(active.card()))
             .map(|c| Use::Attack(c, attack)),
+        Choice::AttackOf { card, attack } => id(card).map(|c| Use::Attack(c, attack)),
         Choice::PlayBasic { .. }
         | Choice::Evolve { .. }
         | Choice::Attach { .. }

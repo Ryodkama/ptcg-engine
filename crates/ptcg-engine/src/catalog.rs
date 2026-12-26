@@ -23,15 +23,17 @@ use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId};
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub(crate) use passive::AttackerTraits;
 pub use passive::{
-    Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    Ability, AttackLender, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive,
+    PassiveCondition, PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
 pub use tag::{CardTag, CardTags, CardTagsError};
-pub use trigger::{AttachedTo, Declared, DeclaredWhen, Trigger, TriggerPokemon, TriggerWhen};
+pub use trigger::{
+    AttachedTo, Declared, DeclaredWhen, MovedPokemon, Trigger, TriggerPokemon, TriggerWhen,
+};
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
@@ -282,9 +284,14 @@ impl Catalog {
         self.0.kind(id)
     }
 
-    /// `id` がたねポケモンか。知らない ID は、たねポケモンとして扱わない。
+    /// `id` が、場に出せるたねポケモンか。知らない ID は、たねポケモンとして扱わない。
     pub(crate) fn is_basic_pokemon(&self, id: CardId) -> bool {
-        self.kind(id).is_some_and(CardKind::is_basic_pokemon)
+        self.kind(id).is_some_and(CardKind::is_basic_pokemon) && !self.enters_only_by_replacing(id)
+    }
+
+    /// `id` が、効果でベンチに出せるポケモンか。
+    pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
+        self.kind(id).is_some_and(CardKind::is_pokemon) && !self.enters_only_by_replacing(id)
     }
 
     /// `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。
@@ -357,12 +364,19 @@ impl Catalog {
 
     /// `evolution` を `base` に重ねて進化できるか。
     pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
-        self.0.can_evolve_from(evolution, base)
+        self.0.can_evolve_from(evolution, base) && !self.enters_only_by_replacing(evolution)
+    }
+
+    /// `id` のポケモンを、入れ替える効果でしか場に出せないか。
+    fn enters_only_by_replacing(&self, id: CardId) -> bool {
+        let mut abilities = self.abilities(id).iter();
+        abilities.any(|ability| ability.enters_only_by_replacing)
     }
 
     /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。
     pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_skipping_stage1(evolution, base)
+            && !self.enters_only_by_replacing(evolution)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。
