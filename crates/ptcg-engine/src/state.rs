@@ -552,9 +552,21 @@ impl GameState {
     /// （docs/design-effects.md 9.3）。特殊状態も回復する（あそびかた「特殊状態」）。
     fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
         self.clear_conditions(pokemon, card);
-        if self.core.board.effects.remove_pokemon(pokemon)
-            && let Some(card) = self.card_view(card)
-        {
+        let cleared = self.core.board.effects.remove_pokemon(pokemon);
+        self.report_cleared(cleared, pokemon, card);
+    }
+
+    /// ベンチにもどった場のポケモン `pokemon`（いちばん上のカード `card`）の、特殊状態と、受けているワザの効果を
+    /// 解除する。トレーナーズや特性の効果は、ベンチにもどっても残る（公式 Q&A のアセロラのいたずら、クエスパトラ
+    /// 「みきわめ」）。
+    fn clear_attack_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
+        self.clear_conditions(pokemon, card);
+        let cleared = self.core.board.effects.remove_attack_effects(pokemon);
+        self.report_cleared(cleared, pokemon, card);
+    }
+
+    fn report_cleared(&mut self, cleared: bool, pokemon: PokemonId, card: CardIdx) {
+        if cleared && let Some(card) = self.card_view(card) {
             self.emit(Event::EffectsCleared {
                 pokemon: PokemonRef::new(pokemon, card),
             });
@@ -801,14 +813,16 @@ impl GameState {
         };
         match removed {
             Removed::Pokemon(mut pokemon) => {
-                // ベンチにもどるか場を離れると、受けていた効果を解除する。場を離れたポケモンの
+                // ベンチにもどるとワザの効果を、場を離れるとすべての効果を解除する。場を離れたポケモンの
                 // 番号はもう使わない（上級ガイド p.8、24、docs/design-effects.md 9.3）。
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
                 if returns_to_bench {
                     // 領域から取り除いたあとなので、特殊状態はここで回復させる。
                     self.recover_all(&mut pokemon);
                 }
-                if returns_to_bench || !is_field(to.zone) {
+                if returns_to_bench {
+                    self.clear_attack_effects(pokemon.id(), pokemon.card());
+                } else if !is_field(to.zone) {
                     self.clear_effects(pokemon.id(), pokemon.card());
                 }
                 if from.zone == Zone::Bench && to.zone == Zone::Active {
@@ -1332,9 +1346,9 @@ impl GameState {
             .map(|(_, pokemon)| pokemon.id());
         // 両方とも場に残り、表向きのまま位置が変わるだけなので、知識は変わらない。
         self.zones_mut(player).switch_active(bench_card);
-        // ベンチにもどるポケモンだけが、受けていた効果を解除する（上級ガイド p.8、25〜26）。
+        // ベンチにもどるポケモンだけが、受けていたワザの効果を解除する（上級ガイド p.8、25〜26）。
         if let Some(benched) = benched {
-            self.clear_effects(active, benched);
+            self.clear_attack_effects(active, benched);
         }
         if let Some(promoted) = promoted {
             let turn = self.core.board.turn;
