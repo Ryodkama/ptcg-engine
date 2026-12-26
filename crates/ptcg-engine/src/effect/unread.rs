@@ -404,6 +404,10 @@ mod tests {
         assert_eq!(used(search(Target::This)), Use::Leaves);
         let into = PokemonFilter::EvolvesInto(V0, EvolveTiming::AnyTime);
         assert!(in_pokemon_filter(into, V0) && !in_pokemon_filter(into, V1));
+        let others = CardFilter::BasicEnergy.and(CardFilter::NotChosen(V0));
+        assert!(in_card_filter(&others, V0) && !in_card_filter(&others, V1));
+        let remaining = Expr::RemainingCounters(Target::Chosen(V0));
+        assert!(in_expr(&remaining, V0) && !in_expr(&remaining, V1));
         let knock_out = Effect::KnockOut {
             target: Target::Chosen(V0),
         };

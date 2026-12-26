@@ -4136,12 +4136,12 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(
-                    Effect::seq([
-                        Effect::when(
-                            Cond::has_pokemon(
-                                PokemonGroup::Bench(PlayerSpec::You),
-                                PokemonFilter::OfType(EnergyType::Darkness),
-                            ),
+                    Effect::when(
+                        Cond::has_pokemon(
+                            PokemonGroup::Bench(PlayerSpec::You),
+                            PokemonFilter::OfType(EnergyType::Darkness),
+                        ),
+                        Effect::seq([
                             Effect::seq([
                                 Effect::ChooseCards {
                                     chooser: PlayerSpec::You,
@@ -4170,11 +4170,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                     ]),
                                 ),
                             ]),
-                        ),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ])
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::You,
+                            },
+                        ]),
+                    )
                     .and_then(Effect::PlaceDamageCounters {
                         target: Target::Chosen(Var(1)),
                         count: n(2),

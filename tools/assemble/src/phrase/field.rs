@@ -167,6 +167,21 @@ fn attach_one_to_up_to(
     ))
 }
 
+/// 山札からつける `attach` のあとに山札を切る。つける先がいなければ、切りもしない（公式の記述に無いので、
+/// C++ 版に合わせる）。
+fn shuffled_if_attached(attach: Effect) -> Effect {
+    if let Effect::If {
+        cond,
+        then,
+        otherwise: None,
+    } = attach
+    {
+        Effect::when(cond, shuffled(*then))
+    } else {
+        shuffled(attach)
+    }
+}
+
 fn own_discard() -> CardSource {
     CardSource::Zone {
         player: YOU,
@@ -602,7 +617,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             let (bench, any) = (PokemonGroup::Bench(YOU), PokemonFilter::Any);
             let (energy, most) = (energy_filter(p, 0)?, p.n(0)?);
-            effect(shuffled(attach_one_to_up_to(
+            effect(shuffled_if_attached(attach_one_to_up_to(
                 own_deck(),
                 energy,
                 bench,
@@ -636,7 +651,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             only_one(p.n(0)?)?;
             let (group, among) = to(p, 1)?;
             let filter = energy_filter(p, 0)?;
-            effect(shuffled(attach_chosen_among(
+            effect(shuffled_if_attached(attach_chosen_among(
                 own_deck(),
                 filter,
                 exactly(1),

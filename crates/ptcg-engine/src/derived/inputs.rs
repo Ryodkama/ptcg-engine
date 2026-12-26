@@ -267,4 +267,69 @@ mod tests {
         assert_ne!(inputs, field(placed(0, 1), placed(2, 10)));
         assert_ne!(inputs, field(placed(0, 1), placed(1, 11)));
     }
+
+    /// ダメカンや手札の枚数は、読む効果が場にあるときだけ区別する。
+    #[test]
+    fn counts_are_copied_only_when_an_effect_reads_them() {
+        use crate::catalog::{
+            EnergyType, FieldFilter, FieldState, HandCondition, PassiveCondition, PassiveCount,
+            Position, Recipients, Whose,
+        };
+        use crate::testing::{Side, TestCatalog, TestPokemon, pokemon};
+
+        let (plain, tool, fire) = (CardId(1), CardId(2), CardId(3));
+        let boost = || Passive::new(Recipients::This, ContinuousEffect::MaxHp(10));
+        let undamaged = FieldFilter::new(Whose::Own, Position::Any).in_state(FieldState::Undamaged);
+        let inputs = |passive: Passive, counters, hand: usize, prizes: usize, discard: usize| {
+            let cards = TestCatalog::new()
+                .add_pokemon(plain, TestPokemon::basic(EnergyType::Fire, 100))
+                .add_energy(fire, EnergyType::Fire)
+                .add_tool(tool, [passive]);
+            let active = pokemon(plain).tools([tool]).counters(counters);
+            let you = Side::new().active(active).hand(vec![fire; hand]);
+            let you = you.prizes(vec![fire; prizes]).discard(vec![fire; discard]);
+            let opponent = Side::new().active(plain).prizes([fire]);
+            let game = crate::testing::Scenario::new(cards.build());
+            let game = game.you(you).opponent(opponent).build();
+            let inputs = Inputs::new(game.state(), game.state().phase());
+            let state: Vec<_> = inputs
+                .field
+                .iter()
+                .map(|pokemon| pokemon.condition)
+                .collect();
+            (state, inputs.counts)
+        };
+        let base = |passive| inputs(passive, 0, 1, 3, 1);
+        let changed = |passive| {
+            [
+                inputs(Passive::clone(&passive), 1, 1, 3, 1),
+                inputs(Passive::clone(&passive), 0, 2, 3, 1),
+                inputs(Passive::clone(&passive), 0, 1, 4, 1),
+                inputs(passive, 0, 1, 3, 2),
+            ]
+        };
+        let same_name = PassiveCount::Discarded(fire);
+        let passives = [
+            (boost(), [false; 4]),
+            (
+                boost().only_while(PassiveCondition::Holder(undamaged)),
+                [true, false, false, false],
+            ),
+            (
+                boost().only_while(PassiveCondition::Hand(HandCondition::Same)),
+                [false, true, false, false],
+            ),
+            (
+                boost().per(PassiveCount::PrizesTaken(Whose::Own)),
+                [false, false, true, false],
+            ),
+            (boost().per(same_name), [false, false, false, true]),
+        ];
+        for (passive, differs) in passives {
+            let before = base(passive.clone());
+            let found = changed(passive.clone()).map(|after| after != before);
+            assert_eq!(found, differs, "{passive:?}");
+        }
+        assert_eq!(base(boost()).1, Counts::default());
+    }
 }

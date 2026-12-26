@@ -68,3 +68,40 @@ fn every_new_phrase_is_used() {
         .collect();
     assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");
 }
+
+/// 前の文が無いか、指すものが違えば読まない。
+#[test]
+fn words_that_point_back_need_what_they_point_to() {
+    let attacks = attack_names();
+    let context = CardContext {
+        card_of: &|_| Some(FLAMIGO),
+        attacks: &attacks,
+    };
+    let reads = |text: &str| assembler().attack(&normalize(text), context).is_ok();
+    let paralyze = "相手のバトルポケモンをマヒにする。";
+    for (read, rejected) in [
+        // 「その場合、」
+        (
+            "のぞむなら、100ダメージ追加。その場合、次の自分の番、このポケモンはワザが使えない。"
+                .to_owned(),
+            "その場合、次の自分の番、このポケモンはワザが使えない。".to_owned(),
+        ),
+        // コインの数の条件は、投げ方に合うものだけ。
+        (
+            format!("コインを2回投げ、オモテの数×90ダメージ。1回でもオモテなら、{paralyze}"),
+            format!("1回でもオモテなら、{paralyze}"),
+        ),
+        (
+            format!("コインを2回投げ、オモテの数×90ダメージ。すべてウラなら、{paralyze}"),
+            format!("コインを2回投げ、オモテの数×90ダメージ。最初のコインがウラなら、{paralyze}"),
+        ),
+        // 「回復したポケモン」
+        (
+            "自分のベンチポケモン1匹のHPを、すべて回復する。".to_owned(),
+            "回復したポケモンについているエネルギーを、すべてトラッシュする。".to_owned(),
+        ),
+    ] {
+        assert!(reads(&read), "{read}");
+        assert!(!reads(&rejected), "{rejected}");
+    }
+}

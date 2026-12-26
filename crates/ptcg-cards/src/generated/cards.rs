@@ -2229,9 +2229,9 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分のベンチポケモンを3匹まで選び、\
               山札から「基本炎エネルギー」を1枚ずつつける。そして山札を切る。",
         build: |_| {
-            Ok(effects(Effect::seq([
-                Effect::when(
-                    Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
                     Effect::seq([
                         Effect::ChoosePokemon {
                             chooser: PlayerSpec::You,
@@ -2255,11 +2255,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             to: Var(0),
                         },
                     ]),
-                ),
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::You,
-                },
-            ])))
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
         },
     },
     // 句 自分のベンチポケモン全員からそれぞれ進化するカードを、自分の山札から{n}枚ずつ選び、それぞれにのせて進化させる。（値 1）
@@ -3390,12 +3390,12 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の山札からエネルギーを1枚選び、ベンチの草ポケモンにつける。\
               そして山札を切る。",
         build: |_| {
-            Ok(effects(Effect::seq([
-                Effect::when(
-                    Cond::has_pokemon(
-                        PokemonGroup::Bench(PlayerSpec::You),
-                        PokemonFilter::OfType(EnergyType::Grass),
-                    ),
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Bench(PlayerSpec::You),
+                    PokemonFilter::OfType(EnergyType::Grass),
+                ),
+                Effect::seq([
                     Effect::seq([
                         Effect::ChooseCards {
                             chooser: PlayerSpec::You,
@@ -3427,11 +3427,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             ]),
                         ),
                     ]),
-                ),
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::You,
-                },
-            ])))
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
         },
     },
     // 句 自分の山札から{cards}を{n}枚選び、{mine}につける。（値 1、エネルギー、ベンチポケモン）
@@ -3676,12 +3676,12 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の山札から基本エネルギーを1枚選び、自分のドラゴンポケモンにつける。\
               そして山札を切る。",
         build: |_| {
-            Ok(effects(Effect::seq([
-                Effect::when(
-                    Cond::has_pokemon(
-                        PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::OfType(EnergyType::Dragon),
-                    ),
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::OfType(EnergyType::Dragon),
+                ),
+                Effect::seq([
                     Effect::seq([
                         Effect::ChooseCards {
                             chooser: PlayerSpec::You,
@@ -3710,11 +3710,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             ]),
                         ),
                     ]),
-                ),
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::You,
-                },
-            ])))
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
         },
     },
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 2、基本エネルギー）

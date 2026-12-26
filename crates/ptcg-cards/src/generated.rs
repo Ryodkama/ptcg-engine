@@ -17,6 +17,8 @@ mod field;
 mod group_tests;
 #[cfg(test)]
 mod mechanism_tests;
+#[cfg(test)]
+mod more_tests;
 mod next_turn;
 mod special_energy;
 #[cfg(test)]

@@ -1761,7 +1761,7 @@ impl EffectFrame {
         };
         let picks = if picks.min() == 0
             && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
-                || self.choosing_none_is_futile(state, chooser, from, store))
+                || self.choosing_none_is_futile(state, chooser, from, selection, store))
         {
             Picks::new(1, picks.max()).unwrap_or(picks)
         } else {
@@ -1815,19 +1815,21 @@ impl EffectFrame {
         state: &GameState,
         chooser: PlayerSpec,
         from: CardSource,
+        selection: &Selection,
         store: Var,
     ) -> bool {
         if !self.is_first_choice_of_user(chooser) {
             return false;
         }
-        // 相手の手札は、選ぶ前に見せるので、見たことを変化に数えない（公式 Q&A の「ビワ」）。
+        // 相手の手札を見たことは変化だが、「●●枚まで」は 1 枚以上を選ぶ（公式 Q&A の「ビワ」）。
+        // 「好きなだけ選び、ベンチに出す」は、ベンチの空きまで。
         if let CardSource::Zone {
             player,
             zone: CardZone::Hand,
         } = from
             && player != chooser
         {
-            return true;
+            return matches!(selection, Selection::UpTo(count) if !matches!(count, Expr::BenchRoom(_)));
         }
         let none = Effect::ChooseCards {
             chooser,
