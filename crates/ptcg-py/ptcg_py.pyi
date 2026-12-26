@@ -20,6 +20,8 @@ from typing import Any, Final, Literal, TypedDict, final, type_check_only
 
 from typing_extensions import Buffer
 
+_CardRows = Buffer | Sequence[int] | Sequence[Sequence[int]] | Sequence[Buffer]
+
 # 型の確認だけに使う名前。実行時には無い。
 _Rules = Literal["official", "cabt_compatible"]
 
@@ -92,6 +94,14 @@ class DeckMismatchError(DeterminizeError):
 
     card_id: int | None
     """見えているのに足りないか、定義に無いカードの ID。枚数か、たねポケモンが合わないときは None。"""
+
+class AssumptionError(DeterminizeError):
+    """`determinize_worlds` で指定した所の中身が、分かっていることか、ほかの指定と合わない。"""
+
+    zone: str
+    """合わない所。`determinize_worlds` の引数の名前。"""
+    card_id: int | None
+    """足りないか、定義に無いカードの ID。枚数、位置、たねポケモンが合わないときと、指定が足りないときは None。"""
 
 class SaveError(PtcgError):
     """保存と読み込みに失敗した。"""
@@ -548,6 +558,45 @@ class InformationSet:
 
         `num_threads` は、作った `GameBatch` の処理でも同時に使うスレッドの数の上限。省くと CPU の数。結果は
         スレッドの数によらない。
+        """
+
+    def determinize_worlds(
+        self,
+        seed: int,
+        *,
+        opponent_deck_list: _CardRows | None = None,
+        own_deck: _CardRows | None = None,
+        own_prizes: _CardRows | None = None,
+        opponent_deck: _CardRows | None = None,
+        opponent_prizes: _CardRows | None = None,
+        opponent_hand: _CardRows | None = None,
+        opponent_active: _CardRows | None = None,
+        opponent_bench: _CardRows | None = None,
+        ordered: Sequence[
+            Literal["own_deck", "own_prizes", "opponent_deck", "opponent_prizes"]
+        ] = (),
+        count: int | None = None,
+        chance: Literal["internal", "external"] = "internal",
+        num_threads: int | None = None,
+    ) -> GameBatch:
+        """見えない所の中身を指定して、対戦を並列に作る。相手の手札などを予測するモデルの標本を、そのまま渡せる。
+
+        どの引数も、カードの ID の表 `[n, 枚数]` で、`i` 行目を合わせたものが `i` 番目の対戦の仮定。1 行だけか
+        1 次元なら、すべての対戦に使う。int64 か int32 の numpy の配列が速い。対戦の数は行の数で、`count` は
+        どの表も 1 行のときに使う（省くと 1）。
+
+        - `opponent_deck_list`：相手のデッキの 60 枚。相手の見えない所をすべて指定するなら、省ける。
+        - `own_deck`、`own_prizes`、`opponent_deck`、`opponent_prizes`、`opponent_hand`：その所にあるカードの
+          すべて。もう分かっているカードも含める。枚数は `observe` で分かる。
+        - `opponent_active`、`opponent_bench`：準備の間の、裏向きのポケモン。いなければ省く。
+
+        省いた所は、残りのカードから無作為に決まる。並びも無作為で、`ordered` に書いた所だけは行の順にする
+        （山札は上から）。山札の上に戻したカードのように、位置を知っているカードとは合わせる。`opponent_bench` は
+        いつも並びの順。`seed` と `chance` は `determinize` と同じ。
+
+        合わない仮定が 1 つでもあれば、対戦は作らない。例外は先頭の仮定のもので、`worlds` に、合わない仮定の
+        番号の一覧がある。指定した所が合わなければ AssumptionError、`opponent_deck_list` が見えているものと
+        合わなければ DeckMismatchError、相手のデッキが決まりに合わなければ DeckError。
         """
 
 @final

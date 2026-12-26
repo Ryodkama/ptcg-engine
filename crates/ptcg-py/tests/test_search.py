@@ -49,6 +49,161 @@ def asleep():
     return game, kinds.index("EndTurn")
 
 
+def contents(game):
+    """対戦の本当の中身。山札は上から。"""
+    state = json.loads(game.save().split(b"\n", 1)[1])
+    me = game.player
+    found = {}
+    for side, zones in (("own", state["players"][me]), ("opponent", state["players"][1 - me])):
+        for zone in ("deck", "prizes", "hand"):
+            found[f"{side}_{zone}"] = [state["cards"][i]["id"] for i in zones[zone]]
+        found[f"{side}_deck"].reverse()
+    del found["own_hand"]
+    return found
+
+
+class GivenContents(unittest.TestCase):
+    def test_the_true_contents_make_the_true_game(self):
+        for game in positions(range(3), every=5):
+            if game.turn == 0:
+                continue
+            truth = contents(game)
+            try:
+                info = game.information_set()
+            except ptcg_py.DeterminizeError:
+                continue
+            ordered = ("own_deck", "own_prizes", "opponent_deck", "opponent_prizes")
+            batch = info.determinize_worlds(1, **truth, ordered=ordered)
+            self.assertEqual(len(batch), 1)
+            built = batch.game(0)
+            made = contents(built)
+            made["opponent_hand"].sort()
+            truth["opponent_hand"].sort()
+            self.assertEqual(made, truth)
+            self.assertEqual(built.observe(game.player), game.observe(game.player))
+            self.assertEqual(built.decision(), game.decision())
+
+    def test_each_row_is_one_world(self):
+        game = main_phase()
+        info = game.information_set()
+        deck = DECKS[1 - game.player]
+        # 相手の手札の仮定。1 つの仮定で決まった手札を、別の仮定に使う。
+        sampled = info.determinize_many([deck], 8, 5)
+        hands = [sorted(contents(sampled.game(i))["opponent_hand"]) for i in range(8)]
+        self.assertGreater(len(set(map(tuple, hands))), 1)
+        given = info.determinize_worlds(2, opponent_deck_list=deck, opponent_hand=hands)
+        made = [sorted(contents(given.game(i))["opponent_hand"]) for i in range(8)]
+        self.assertEqual(made, hands)
+        one = info.determinize_worlds(2, opponent_deck_list=[deck] * 8, opponent_hand=hands)
+        self.assertEqual(saves(one), saves(given))
+        for threads in (1, 3):
+            same = info.determinize_worlds(
+                2, opponent_deck_list=deck, opponent_hand=hands, num_threads=threads
+            )
+            self.assertEqual(saves(same), saves(given))
+        # 1 行だけなら、同じ手札で、ほかが違う対戦。
+        same_hand = info.determinize_worlds(
+            2, opponent_deck_list=deck, opponent_hand=hands[0], count=5
+        )
+        made = {tuple(sorted(contents(same_hand.game(i))["opponent_hand"])) for i in range(5)}
+        self.assertEqual(made, {tuple(hands[0])})
+        self.assertEqual(len(set(saves(same_hand))), 5)
+        # デッキだけなら、`determinize_many` と同じ。
+        plain = info.determinize_worlds(5, opponent_deck_list=deck, count=8)
+        self.assertEqual(saves(plain), saves(sampled))
+        given.rollout(1)
+        self.assertTrue(all(given.dones))
+        coins = info.determinize_worlds(1, opponent_deck_list=deck, chance="external")
+        self.assertEqual(len(coins), 1)
+
+    @unittest.skipIf(numpy is None, "numpy が無い")
+    def test_arrays_are_the_same_as_lists(self):
+        game = main_phase()
+        info = game.information_set()
+        deck = DECKS[1 - game.player]
+        sampled = info.determinize_many([deck], 4, 5)
+        hands = [contents(sampled.game(i))["opponent_hand"] for i in range(4)]
+        expected = saves(info.determinize_worlds(2, opponent_deck_list=deck, opponent_hand=hands))
+        for dtype in (numpy.int64, numpy.int32, numpy.uint16):
+            table = numpy.array(hands, dtype)
+            for given in (table, table.T.copy().T, list(table)):
+                batch = info.determinize_worlds(
+                    2, opponent_deck_list=numpy.array(deck), opponent_hand=given
+                )
+                self.assertEqual(saves(batch), expected)
+        empty = numpy.zeros((0, len(hands[0])), numpy.int64)
+        self.assertEqual(
+            len(info.determinize_worlds(2, opponent_deck_list=deck, opponent_hand=empty)), 0
+        )
+        with self.assertRaises(ValueError):
+            info.determinize_worlds(2, opponent_hand=numpy.zeros((1, 2, 3), numpy.int64))
+        with self.assertRaises(ValueError):
+            info.determinize_worlds(2, opponent_hand=table.astype(">i8"))
+
+    def test_misfits_name_the_zone_and_every_bad_world(self):
+        game = main_phase()
+        info = game.information_set()
+        deck = DECKS[1 - game.player]
+        truth = contents(game)
+        hand = truth["opponent_hand"]
+        with self.assertRaises(ptcg_py.AssumptionError) as caught:
+            info.determinize_worlds(
+                0,
+                opponent_deck_list=deck,
+                opponent_hand=[hand, [9999] * len(hand), hand, [5] * len(hand)],
+            )
+        error = caught.exception
+        self.assertIsInstance(error, ptcg_py.DeterminizeError)
+        self.assertEqual((error.zone, error.card_id), ("opponent_hand", 9999))
+        self.assertEqual(error.worlds, [1, 3])
+        self.assertIn("1 番目の仮定", str(error))
+        with self.assertRaises(ptcg_py.AssumptionError) as caught:
+            info.determinize_worlds(0, opponent_deck_list=deck, own_prizes=[1])
+        self.assertEqual((caught.exception.zone, caught.exception.card_id), ("own_prizes", None))
+        # 相手のデッキが決まらない。
+        with self.assertRaises(ptcg_py.AssumptionError) as caught:
+            info.determinize_worlds(0, opponent_hand=hand)
+        self.assertEqual(caught.exception.zone, "opponent_prizes")
+        # 見えているカードと、指定した所のカードを合わせたデッキも確かめる。
+        with self.assertRaises(ptcg_py.DeckError) as caught:
+            limited = next(i for i in deck if deck.count(i) == 4)
+            many = [limited] * len(truth["opponent_deck"])
+            info.determinize_worlds(0, **truth | {"opponent_deck": many})
+        self.assertTrue(caught.exception.problems)
+        self.assertEqual(caught.exception.worlds, [0])
+        with self.assertRaises(ptcg_py.DeckMismatchError):
+            info.determinize_worlds(0, opponent_deck_list=[DECKS[game.player], deck])
+        with self.assertRaises(ptcg_py.DeckError):
+            info.determinize_worlds(0, opponent_deck_list=deck[:-1])
+        for bad in (
+            {"opponent_hand": [hand, hand], "own_prizes": [truth["own_prizes"]] * 3},
+            {"opponent_hand": [hand, hand], "count": 3},
+            {"opponent_hand": [hand, hand[1:]]},
+            {"opponent_hand": [-1] * len(hand)},
+            {"ordered": ["opponent_hand"]},
+            {"ordered": ["x"]},
+            {"chance": "x"},
+            {"num_threads": 0},
+        ):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                info.determinize_worlds(0, opponent_deck_list=deck, **bad)
+
+    def test_hidden_information_does_not_reach_the_worlds(self):
+        """元の対戦の見えない所が違っても、同じ仮定からは同じ対戦ができる。"""
+        game = main_phase()
+        deck = DECKS[1 - game.player]
+        truth = contents(game)
+        info = game.information_set()
+        other = info.determinize(deck, 9)
+        self.assertNotEqual(contents(other), truth)
+        given = {"opponent_deck_list": deck, "opponent_hand": truth["opponent_hand"]}
+        results = [
+            saves(source.determinize_worlds(4, **given, own_deck=truth["own_deck"], count=3))
+            for source in (info, other.information_set())
+        ]
+        self.assertEqual(*results)
+
+
 class Rebuilding(unittest.TestCase):
     def test_the_viewer_sees_the_same_game(self):
         refused = 0

@@ -23,7 +23,7 @@ pub use deck::{deck_problems, parse_deck, read_deck};
 pub use encode::{Encoding, SCHEMA_VERSION, Schema, Table, card_features, card_number, schema};
 pub use error::{DeckFileError, GameError};
 pub use game::{Cards, End, Game, GameSettings};
-pub use search::{GameBatch, InformationSet};
+pub use search::{CardRows, GameBatch, InformationSet, Worlds};
 pub use seed::{Matchup, RandomChooser};
 pub use vec_env::{Encodings, FinalGames, FinishedGame, Slot, VecEnv, VecEnvSettings};
 pub use view::{ActionField, ActionView, CardRef, DecisionView};
