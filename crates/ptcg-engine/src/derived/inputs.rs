@@ -113,3 +113,34 @@ impl Inputs {
         inputs
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use smallvec::smallvec;
+
+    use super::*;
+
+    /// 同じ枚数で中身だけが違うときと、同じ添字で ID だけが違うとき（作り直した裏向きのポケモン）も区別する。
+    #[test]
+    fn inputs_differ_when_only_a_card_differs() {
+        let placed = |card, id| Placed {
+            card: CardIdx(card),
+            id: CardId(id),
+        };
+        let field = |top, energy| Inputs {
+            field: smallvec![FieldInput {
+                player: PlayerId::P0,
+                top,
+                zone: Zone::Active,
+                energies: smallvec![energy],
+                tools: smallvec![],
+            }],
+            ..Inputs::default()
+        };
+        let inputs = field(placed(0, 1), placed(1, 10));
+        assert_eq!(inputs, inputs.clone());
+        assert_ne!(inputs, field(placed(0, 2), placed(1, 10)));
+        assert_ne!(inputs, field(placed(0, 1), placed(2, 10)));
+        assert_ne!(inputs, field(placed(0, 1), placed(1, 11)));
+    }
+}
