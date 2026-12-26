@@ -758,8 +758,8 @@ pub enum Selection {
     UpTo(Expr),
     /// 好きなだけ。0 でもよい。
     AnyNumber,
-    /// この数以上を、好きなだけ。
-    AtLeast(Expr),
+    /// 1 つ目の数以上、2 つ目の数以下。
+    Between(Expr, Expr),
     /// 同じポケモンを何度選んでもよく、合わせてちょうどこの回数（「1匹を2回以上選べる」）。ポケモンを選ぶ
     /// ときだけ使い、変数には選んだ回数だけ入る。
     Repeated(Expr),
@@ -1647,8 +1647,7 @@ impl Selection {
             Selection::All => Selection::Exactly(limit),
             Selection::Units(count) => Selection::Units(min(count)),
             Selection::UpToUnits(count) => Selection::UpToUnits(min(count)),
-            // 上限と下限を一緒には持てないので、上限だけにする。
-            Selection::AtLeast(_) => Selection::UpTo(limit),
+            Selection::Between(low, high) => Selection::Between(min(low), min(high)),
             Selection::Repeated(count) => Selection::Repeated(min(count)),
         }
     }

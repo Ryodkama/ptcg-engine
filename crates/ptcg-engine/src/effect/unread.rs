@@ -300,10 +300,10 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
     match selection {
         Selection::Exactly(count)
         | Selection::UpTo(count)
-        | Selection::AtLeast(count)
         | Selection::Repeated(count)
         | Selection::Units(count)
         | Selection::UpToUnits(count) => in_expr(count, var),
+        Selection::Between(min, max) => in_expr(min, var) || in_expr(max, var),
         Selection::AnyNumber | Selection::All => false,
     }
 }

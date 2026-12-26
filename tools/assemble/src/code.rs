@@ -713,6 +713,20 @@ impl<'a> Writer<'a> {
                     self.expr(&spec.base)?
                 )
             }
+            Effect::Damage(spec)
+                if *spec
+                    == (DamageSpec {
+                        weakness: WeaknessRule::Never,
+                        ..DamageSpec::new(spec.target, spec.base.clone())
+                    }) =>
+            {
+                self.engine("DamageSpec");
+                self.engine("WeaknessRule");
+                let (target, base) = (self.target(spec.target), self.expr(&spec.base)?);
+                format!(
+                    "Effect::Damage(DamageSpec {{ weakness: WeaknessRule::Never, ..DamageSpec::new({target}, {base}) }})"
+                )
+            }
             Effect::PlaceDamageCounters { target, count } => format!(
                 "Effect::PlaceDamageCounters {{ target: {}, count: {} }}",
                 self.target(*target),
@@ -1719,7 +1733,10 @@ impl<'a> Writer<'a> {
             Selection::UpTo(count) => format!("Selection::UpTo({})", self.expr(count)?),
             Selection::AnyNumber => "Selection::AnyNumber".to_owned(),
             Selection::All => "Selection::All".to_owned(),
-            Selection::AtLeast(count) => format!("Selection::AtLeast({})", self.expr(count)?),
+            Selection::Between(min, max) => {
+                let (min, max) = (self.expr(min)?, self.expr(max)?);
+                format!("Selection::Between({min}, {max})")
+            }
             Selection::Repeated(count) => format!("Selection::Repeated({})", self.expr(count)?),
             Selection::Units(count) => format!("Selection::Units({})", self.expr(count)?),
             Selection::UpToUnits(count) => format!("Selection::UpToUnits({})", self.expr(count)?),
@@ -2343,7 +2360,7 @@ fn without_bench_room(selection: &Selection) -> Selection {
         Selection::UpTo(Expr::BenchRoom(PlayerSpec::You)) => Some(Selection::AnyNumber),
         Selection::UpTo(count) => inner(count).map(Selection::UpTo),
         Selection::AnyNumber
-        | Selection::AtLeast(_)
+        | Selection::Between(..)
         | Selection::Repeated(_)
         | Selection::All
         | Selection::Units(_)

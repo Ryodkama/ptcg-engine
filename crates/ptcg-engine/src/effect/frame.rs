@@ -2199,7 +2199,7 @@ impl EffectFrame {
             Selection::Exactly(_)
             | Selection::UpTo(_)
             | Selection::AnyNumber
-            | Selection::AtLeast(_)
+            | Selection::Between(..)
             | Selection::Repeated(_)
             | Selection::All => None,
         };
@@ -2397,7 +2397,10 @@ impl EffectFrame {
                 (max, max)
             }
             Selection::AnyNumber => (0, available),
-            Selection::AtLeast(expr) => (count(expr).min(available), available),
+            Selection::Between(min, max) => {
+                let max = count(max).min(available);
+                (count(min).min(max), max)
+            }
             Selection::Repeated(expr) => {
                 let count = if available == 0 { 0 } else { count(expr) };
                 (count, count)

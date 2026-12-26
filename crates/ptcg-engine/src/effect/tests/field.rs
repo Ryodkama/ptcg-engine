@@ -314,7 +314,7 @@ fn the_same_pokemon_can_be_picked_repeatedly() {
             store: V0,
         },
         Effect::CollectPokemon {
-            target: Target::Field(THEIRS),
+            target: Target::Chosen(V0),
             store: V1,
         },
         Effect::ForEachPokemon {
@@ -345,7 +345,11 @@ fn the_same_pokemon_can_be_picked_repeatedly() {
 fn at_least_a_number_of_cards_must_be_chosen() {
     let mut game = resolving(
         Side::new().active(MON).hand([MON, OTHER, EVOLVED]),
-        choose_from_hand(CardFilter::Any, Selection::AtLeast(Expr::Const(2)), V0),
+        choose_from_hand(
+            CardFilter::Any,
+            Selection::Between(Expr::Const(2), Expr::Const(4)),
+            V0,
+        ),
     );
     for done in [false, false, true] {
         assert_eq!(game.offers(Choice::Done), done);

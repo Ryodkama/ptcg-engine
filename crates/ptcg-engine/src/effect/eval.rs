@@ -325,12 +325,17 @@ impl<'a> Scope<'a> {
                     .filter(|pokemon| Some(pokemon.id()) != self.pokemon)
                     .collect()
             }
-            Target::Chosen(var) => self
-                .vars
-                .pokemon(var)
-                .iter()
-                .filter_map(|&id| field_pokemon(state, id))
-                .collect(),
+            // 何度選んだポケモンも、1 匹として数える。
+            Target::Chosen(var) => {
+                let chosen = self.vars.pokemon(var);
+                let first = |&(at, id): &(usize, &PokemonId)| {
+                    !chosen.iter().take(at).any(|before| before == id)
+                };
+                let chosen = chosen.iter().enumerate().filter(first);
+                chosen
+                    .filter_map(|(_, &id)| field_pokemon(state, id))
+                    .collect()
+            }
             Target::EventPokemon => {
                 let pokemon = self.event.pokemon;
                 pokemon

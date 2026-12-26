@@ -722,7 +722,8 @@ impl<'a> Walker<'a> {
             | Selection::Repeated(count)
             | Selection::Units(count)
             | Selection::UpToUnits(count) => self.count(count),
-            Selection::AnyNumber | Selection::AtLeast(_) | Selection::All => None,
+            Selection::Between(_, max) => self.count(max),
+            Selection::AnyNumber | Selection::All => None,
         };
         if available == Some(0) || limit == Some(0) {
             self.known.filled.remove(store);
