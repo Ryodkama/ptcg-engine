@@ -4933,26 +4933,52 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         key: "自分の山札からたねポケモンを2枚まで、または進化ポケモンを1枚選び、\
               相手に見せて、手札に加える。そして山札を切る。",
         build: |_| {
-            Ok(UseEffect::new(Effect::ChooseOne {
-                chooser: PlayerSpec::You,
-                options: vec![
-                    Effect::search_deck_revealed(
-                        CardFilter::BasicPokemon,
-                        Selection::UpTo(n(2)),
-                        Destination::Hand,
-                        Var(0),
-                    ),
-                    Effect::search_deck_revealed(
-                        CardFilter::AnyOf(vec![
-                            CardFilter::PokemonOfStage(Stage::Stage1),
-                            CardFilter::PokemonOfStage(Stage::Stage2),
+            Ok(UseEffect::new(Effect::seq([
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::Pokemon,
+                            selection: Selection::UpTo(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::MoveCardsRevealed {
+                            cards: Var(0),
+                            to: Destination::Hand,
+                        },
+                    ]),
+                    Effect::when(
+                        Cond::Compare(
+                            Expr::CountOf(Var(0), CardFilter::BasicPokemon),
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Deck,
+                                },
+                                filter: CardFilter::BasicPokemon,
+                                selection: Selection::UpTo(n(1)),
+                                store: Var(1),
+                            },
+                            Effect::MoveCardsRevealed {
+                                cards: Var(1),
+                                to: Destination::Hand,
+                            },
                         ]),
-                        Selection::Exactly(n(1)),
-                        Destination::Hand,
-                        Var(1),
                     ),
-                ],
-            })
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]))
             .into())
         },
     },
@@ -6298,54 +6324,39 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::CollectPokemonMatching {
                         from: PokemonGroup::Field(PlayerSpec::You),
                         filter: PokemonFilter::AllOf(PokemonTraits {
-                            stage: Some(Stage::Stage1),
+                            evolved: true,
                             damaged: true,
                             ..PokemonTraits::default()
                         }),
                         store: Var(0),
                     },
-                    Effect::CollectPokemonMatching {
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::AllOf(PokemonTraits {
-                            stage: Some(Stage::Stage2),
-                            damaged: true,
-                            ..PokemonTraits::default()
-                        }),
-                        store: Var(1),
-                    },
                     Effect::Heal {
                         target: Target::Chosen(Var(0)),
                         amount: mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(10)),
                     },
-                    Effect::Heal {
-                        target: Target::Chosen(Var(1)),
-                        amount: mul(Expr::DamageCounters(Target::Chosen(Var(1))), n(10)),
-                    },
                 ])
-                .and_then(Effect::seq([
-                    Effect::seq([
-                        Effect::CollectCards {
-                            from: CardSource::Attached(Target::Chosen(Var(0))),
-                            filter: CardFilter::Any,
-                            store: Var(2),
-                        },
-                        Effect::MoveCards {
-                            cards: Var(2),
-                            to: Destination::Discard,
-                        },
-                    ]),
-                    Effect::seq([
-                        Effect::CollectCards {
-                            from: CardSource::Attached(Target::Chosen(Var(1))),
-                            filter: CardFilter::Any,
-                            store: Var(3),
-                        },
-                        Effect::MoveCards {
-                            cards: Var(3),
-                            to: Destination::Discard,
-                        },
-                    ]),
-                ])),
+                .and_then(Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::when(
+                        Cond::Not(Box::new(Cond::Compare(
+                            Expr::DamageCounters(Target::Chosen(Var(1))),
+                            Cmp::Ge,
+                            n(1),
+                        ))),
+                        Effect::seq([
+                            Effect::CollectCards {
+                                from: CardSource::Attached(Target::Chosen(Var(1))),
+                                filter: CardFilter::Any,
+                                store: Var(2),
+                            },
+                            Effect::MoveCards {
+                                cards: Var(2),
+                                to: Destination::Discard,
+                            },
+                        ]),
+                    )),
+                }),
             )
             .into())
         },

@@ -5639,17 +5639,28 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         amount: mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(10)),
                     },
                 ])
-                .and_then(Effect::seq([Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::Chosen(Var(0))),
-                        filter: CardFilter::Any,
-                        store: Var(1),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(1),
-                        to: Destination::Discard,
-                    },
-                ])])),
+                .and_then(Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::when(
+                        Cond::Not(Box::new(Cond::Compare(
+                            Expr::DamageCounters(Target::Chosen(Var(1))),
+                            Cmp::Ge,
+                            n(1),
+                        ))),
+                        Effect::seq([
+                            Effect::CollectCards {
+                                from: CardSource::Attached(Target::Chosen(Var(1))),
+                                filter: CardFilter::Any,
+                                store: Var(2),
+                            },
+                            Effect::MoveCards {
+                                cards: Var(2),
+                                to: Destination::Discard,
+                            },
+                        ]),
+                    )),
+                }),
             )))
         },
     },
@@ -5952,54 +5963,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::CollectPokemonMatching {
                         from: PokemonGroup::Field(PlayerSpec::You),
                         filter: PokemonFilter::AllOf(PokemonTraits {
-                            stage: Some(Stage::Stage1),
+                            evolved: true,
                             damaged: true,
                             ..PokemonTraits::default()
                         }),
                         store: Var(0),
                     },
-                    Effect::CollectPokemonMatching {
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::AllOf(PokemonTraits {
-                            stage: Some(Stage::Stage2),
-                            damaged: true,
-                            ..PokemonTraits::default()
-                        }),
-                        store: Var(1),
-                    },
                     Effect::Heal {
                         target: Target::Chosen(Var(0)),
                         amount: mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(10)),
                     },
-                    Effect::Heal {
-                        target: Target::Chosen(Var(1)),
-                        amount: mul(Expr::DamageCounters(Target::Chosen(Var(1))), n(10)),
-                    },
                 ])
-                .and_then(Effect::seq([
-                    Effect::seq([
-                        Effect::CollectCards {
-                            from: CardSource::Attached(Target::Chosen(Var(0))),
-                            filter: CardFilter::Any,
-                            store: Var(2),
-                        },
-                        Effect::MoveCards {
-                            cards: Var(2),
-                            to: Destination::Discard,
-                        },
-                    ]),
-                    Effect::seq([
-                        Effect::CollectCards {
-                            from: CardSource::Attached(Target::Chosen(Var(1))),
-                            filter: CardFilter::Any,
-                            store: Var(3),
-                        },
-                        Effect::MoveCards {
-                            cards: Var(3),
-                            to: Destination::Discard,
-                        },
-                    ]),
-                ])),
+                .and_then(Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::when(
+                        Cond::Not(Box::new(Cond::Compare(
+                            Expr::DamageCounters(Target::Chosen(Var(1))),
+                            Cmp::Ge,
+                            n(1),
+                        ))),
+                        Effect::seq([
+                            Effect::CollectCards {
+                                from: CardSource::Attached(Target::Chosen(Var(1))),
+                                filter: CardFilter::Any,
+                                store: Var(2),
+                            },
+                            Effect::MoveCards {
+                                cards: Var(2),
+                                to: Destination::Discard,
+                            },
+                        ]),
+                    )),
+                }),
             )))
         },
     },
