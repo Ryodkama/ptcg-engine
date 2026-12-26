@@ -1066,6 +1066,72 @@ fn retreat_counts_energy_in_units() {
     assert_eq!(game.ids(YOU, Zone::Discard), [DOUBLE]);
 }
 
+/// 選ぶエネルギー（付いている並びの位置。`None` なら「やめる」）と、そのとき選べる位置。
+type Pick = (Option<usize>, &'static [usize]);
+
+/// 効果で「エネルギーを{n}個選び」も、にげるときと同じ数え方（上級ガイド p.24、30、G75）。
+#[test]
+fn effects_choose_energy_in_units() {
+    let discard = |selection| Effect::discard_energy(Target::This, selection, V0);
+    let exactly = |n| discard(Selection::Units(Expr::Const(n)));
+    let up_to = |n| discard(Selection::UpToUnits(Expr::Const(n)));
+    let (one, two) = ([ENERGY, ENERGY], [ENERGY, DOUBLE, ENERGY]);
+    // 付いているエネルギー、効果、選ぶ順。
+    let cases: [(&[CardId], Effect, &[Pick]); 9] = [
+        // 2 個ぶんの 1 枚だけで済む。
+        (&two, exactly(2), &[(Some(1), &[0, 1, 2])]),
+        // 1 個のあとは、もう 1 個だけ。2 個ぶんを選ぶと、先の 1 枚が余る。
+        (&two, exactly(2), &[(Some(0), &[0, 1, 2]), (Some(2), &[2])]),
+        // 1 個のときに、2 個ぶんの 1 枚を選べる。
+        (&two, exactly(1), &[(Some(1), &[0, 1, 2])]),
+        // 3 個には、2 個ぶんと 1 個。
+        (&two, exactly(3), &[(Some(0), &[0, 1, 2]), (Some(1), &[1])]),
+        // 足りなければ、すべてを選ぶ。
+        (&one, exactly(3), &[(Some(1), &[0, 1]), (Some(0), &[0])]),
+        // 「まで」は途中でやめてよい。
+        (&two, up_to(2), &[(None, &[0, 1, 2])]),
+        (&two, up_to(2), &[(Some(0), &[0, 1, 2]), (None, &[2])]),
+        (&two, up_to(2), &[(Some(1), &[0, 1, 2])]),
+        (&two, up_to(3), &[(Some(1), &[0, 1, 2]), (None, &[0, 2])]),
+    ];
+    for (attached, effect, picks) in cases {
+        let you = Side::new().active(pokemon(MON).energies(attached.iter().copied()));
+        let mut game = game(you);
+        let energies = game.active(YOU).energies().to_vec();
+        game.resolve(Effect::seq([effect.clone(), draw(0)]));
+        for &(pick, offered) in picks {
+            let decision = game.decision();
+            let choices: Vec<Choice> = decision.choices().to_vec();
+            let expected: Vec<Choice> =
+                offered.iter().map(|&i| Choice::Card(energies[i])).collect();
+            let cards = |choice: &&Choice| **choice != Choice::Done;
+            assert_eq!(
+                choices.iter().filter(cards).copied().collect::<Vec<_>>(),
+                expected,
+                "{effect:?} {picks:?}"
+            );
+            let can_stop =
+                matches!(effect, Effect::Seq(ref e) if format!("{e:?}").contains("UpToUnits"));
+            assert_eq!(
+                choices.contains(&Choice::Done),
+                can_stop,
+                "{effect:?} {picks:?}"
+            );
+            match pick {
+                Some(i) => game.choose(energies[i]),
+                None => game.done(),
+            }
+        }
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction), "{picks:?}");
+        let gone: Vec<usize> = picks.iter().filter_map(|&(pick, _)| pick).collect();
+        let left: Vec<_> = (0..energies.len())
+            .filter(|i| !gone.contains(i))
+            .map(|i| energies[i])
+            .collect();
+        assert_eq!(game.active(YOU).energies(), left, "{picks:?}");
+    }
+}
+
 #[test]
 fn healing_a_chosen_pokemon_needs_a_damaged_one() {
     // 上級ガイド p.27：選んだポケモンを回復するときも、ダメカンののったポケモンがいなければ使えない。

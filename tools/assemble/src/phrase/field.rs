@@ -13,7 +13,7 @@ use super::{
     BENCH_NOTE, Bound, BuildError, Condition, Follow, Hit, Phrase, Piece, Vars, at_least_one,
     attach_chosen_among, choose_pokemon, condition, continuous, discard_all, discard_held, effect,
     energy_filter, exactly, lasting, move_chosen, mul, not, only_one, own_deck, shuffled, times,
-    up_to,
+    units, up_to,
 };
 use crate::slot::{Who, has_kind, special_energy, traits};
 
@@ -197,7 +197,7 @@ fn move_opponents_energy(
                 chooser: YOU,
                 from: CardSource::Attached(from),
                 filter: CardFilter::Any,
-                selection: exactly(1),
+                selection: units(1),
                 store: energy,
             },
             Effect::when(
@@ -699,7 +699,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "相手のポケモン全員についている特殊エネルギーをそれぞれ{n}個ずつ選び、トラッシュする。",
         build: |p, v| {
-            let selection = exactly(p.n(0)?);
+            let selection = units(p.n(0)?);
             let field = PokemonGroup::Field(OPPONENT);
             effect(for_each(field, PokemonFilter::Any, v, |each, v| {
                 let from = CardSource::Attached(each);

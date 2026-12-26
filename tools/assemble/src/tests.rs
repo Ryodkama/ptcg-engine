@@ -4,6 +4,7 @@ mod groups;
 mod mechanisms;
 mod more;
 mod phrases;
+mod special_energy;
 mod usage;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1211,7 +1212,7 @@ fn energy_removal() {
         ),
         only_effects(Effect::discard_energy(
             Target::Active(OPP),
-            Selection::Exactly(c(1)),
+            Selection::Units(c(1)),
             Var(0)
         ))
     );
@@ -1242,7 +1243,7 @@ fn energy_removal() {
                 chooser: YOU,
                 from: CardSource::Attached(Target::This),
                 filter: CardFilter::Any,
-                selection: Selection::Exactly(c(1)),
+                selection: Selection::Units(c(1)),
                 store: Var(0),
             },
             Effect::MoveCards {

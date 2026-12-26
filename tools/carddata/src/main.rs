@@ -124,16 +124,17 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, RunError> {
 }
 
 fn print_report(report: &Report) {
-    let (mut pokemon, mut energy, mut trainers) = (0_usize, 0_usize, 0_usize);
+    let (mut pokemon, mut energy, mut special, mut trainers) = (0_usize, 0_usize, 0_usize, 0_usize);
     for card in &report.cards {
         match card {
             CardData::Pokemon(_) => pokemon += 1,
             CardData::BasicEnergy(_) => energy += 1,
+            CardData::SpecialEnergy(_) => special += 1,
             CardData::Trainer(_) => trainers += 1,
         }
     }
     eprintln!(
-        "生成: {} 枚（ポケモン {pokemon}、基本エネルギー {energy}、トレーナーズ {trainers}）",
+        "生成: {} 枚（ポケモン {pokemon}、基本エネルギー {energy}、特殊エネルギー {special}、トレーナーズ {trainers}）",
         report.cards.len()
     );
     let mut prizes = std::collections::BTreeMap::new();
@@ -148,22 +149,26 @@ fn print_report(report: &Report) {
     let mut tags = std::collections::BTreeMap::new();
     for card in &report.cards {
         for tag in card.tags().iter() {
-            let (pokemon, trainers) = tags.entry(tag).or_insert((0_usize, 0_usize));
+            let (pokemon, trainers, energies) =
+                tags.entry(tag).or_insert((0_usize, 0_usize, 0_usize));
             match card {
                 CardData::Pokemon(_) => *pokemon += 1,
                 CardData::Trainer(_) => *trainers += 1,
+                CardData::SpecialEnergy(_) => *energies += 1,
                 CardData::BasicEnergy(_) => {}
             }
         }
     }
-    for (tag, (pokemon, trainers)) in &tags {
-        eprintln!("タグ {tag:?}: ポケモン {pokemon} 枚、トレーナーズ {trainers} 枚");
+    for (tag, (pokemon, trainers, energies)) in &tags {
+        eprintln!(
+            "タグ {tag:?}: ポケモン {pokemon} 枚、トレーナーズ {trainers} 枚、特殊エネルギー {energies} 枚"
+        );
     }
     for owner in OWNERS {
         let id = owner_id(owner);
         let owned = |card: &&CardData| match card {
             CardData::Pokemon(p) => owner_of(&p.name) == id,
-            CardData::BasicEnergy(_) | CardData::Trainer(_) => false,
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => false,
         };
         let cards = report.cards.iter().filter(owned).count();
         eprintln!("{owner}のポケモン: {cards} 枚");

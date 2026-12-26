@@ -15,6 +15,10 @@ const MINUS: Option<Damage> = printed(90, Some(DamageMark::Minus));
 
 /// 足した句の型、条件、「〜し、」の型のすべてを使う効果文とダメージの表記。
 pub(super) const EXAMPLES: &[(&str, Option<Damage>)] = &[
+    (
+        "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。",
+        None,
+    ),
     // ポケモンのまとまり、名前に含まれる言葉（#173、#168）
     (
         "相手のベンチの「ポケモンex・V」1匹に、60ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
@@ -429,6 +433,11 @@ pub(super) fn shuffle_if_any(player: PlayerSpec, store: u8) -> Effect {
 
 pub(super) fn exactly(n: u16) -> Selection {
     Selection::Exactly(c(n))
+}
+
+/// ついているエネルギーの「{n}個」。
+pub(super) fn units(n: u16) -> Selection {
+    Selection::Units(c(n))
 }
 
 pub(super) fn up_to(n: u16) -> Selection {
@@ -1071,7 +1080,11 @@ fn energy_can_be_attached_to_one_pokemon() {
         ),
         (
             "自分の手札からエネルギーを1枚選び、このポケモンにつける。",
-            to_this(hand, energy(), exactly(1)),
+            to_this(
+                hand,
+                energy().and(CardFilter::AttachableFromHand),
+                exactly(1),
+            ),
         ),
         (
             "自分の手札から基本エネルギーを好きなだけ選び、自分のポケモンに好きなようにつける。",
@@ -1207,7 +1220,7 @@ fn heads_decide_how_much_is_done() {
             "コインを2回投げ、オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。",
             Effect::seq([
                 times(2),
-                Effect::discard_energy(Target::Active(OPP), Selection::Exactly(heads()), Var(1)),
+                Effect::discard_energy(Target::Active(OPP), Selection::Units(heads()), Var(1)),
             ]),
         ),
         (
@@ -1257,24 +1270,24 @@ fn tools_stadiums_and_energies_leave_the_field() {
         (
             "このポケモンについている炎エネルギーを2個選び、トラッシュする。",
             Effect::seq([
-                cards(this, CardFilter::EnergyOf(EnergyType::Fire), exactly(2), 0),
+                cards(this, CardFilter::EnergyOf(EnergyType::Fire), units(2), 0),
                 discard(),
             ]),
         ),
         (
             "相手のバトルポケモンについている特殊エネルギーを1個選び、トラッシュする。",
-            Effect::seq([cards(theirs, special_energy(), exactly(1), 0), discard()]),
+            Effect::seq([cards(theirs, special_energy(), units(1), 0), discard()]),
         ),
         (
             "このポケモンについているエネルギーを1個選び、ベンチポケモンにつけ替える。",
-            attach_chosen(this, CardFilter::Any, exactly(1), bench),
+            attach_chosen(this, CardFilter::Any, units(1), bench),
         ),
         (
             "このポケモンについている悪エネルギーを2個選び、ベンチポケモン1匹につけ替える。",
             attach_chosen(
                 this,
                 CardFilter::EnergyOf(EnergyType::Darkness),
-                exactly(2),
+                units(2),
                 bench,
             ),
         ),
@@ -1285,7 +1298,7 @@ fn tools_stadiums_and_energies_leave_the_field() {
         (
             "このポケモンについているエネルギーを2個選び、山札にもどして切る。",
             Effect::seq([
-                cards(this, CardFilter::Any, exactly(2), 0),
+                cards(this, CardFilter::Any, units(2), 0),
                 move_to(0, Destination::DeckTop),
                 shuffle_if_any(YOU, 0),
             ]),
@@ -1293,7 +1306,7 @@ fn tools_stadiums_and_energies_leave_the_field() {
         (
             "相手のバトルポケモンについているエネルギーを1個選び、相手の手札にもどす。",
             Effect::seq([
-                cards(theirs, CardFilter::Any, exactly(1), 0),
+                cards(theirs, CardFilter::Any, units(1), 0),
                 move_to(0, Destination::Hand),
             ]),
         ),
@@ -1535,7 +1548,7 @@ fn damage_to_a_pokemon_can_have_a_condition() {
 #[test]
 fn a_lead_runs_before_the_rest_of_the_sentence() {
     let this = CardSource::Attached(Target::This);
-    let discard_two = Effect::discard_energy(Target::This, exactly(2), Var(0));
+    let discard_two = Effect::discard_energy(Target::This, units(2), Var(0));
     let discard_all = Effect::seq([
         collect(this, CardFilter::Any, 0),
         move_to(0, Destination::Discard),
@@ -1551,7 +1564,7 @@ fn a_lead_runs_before_the_rest_of_the_sentence() {
         cards(
             this,
             CardFilter::EnergyOf(EnergyType::Lightning),
-            exactly(2),
+            units(2),
             0,
         ),
         move_to(0, Destination::Discard),
@@ -1613,7 +1626,7 @@ fn if_done_follows_only_a_wish() {
     let discard = Effect::Optional {
         chooser: YOU,
         effect: Box::new(Effect::seq([
-            cards(CardSource::Attached(Target::This), water, exactly(1), 0),
+            cards(CardSource::Attached(Target::This), water, units(1), 0),
             move_to(0, Destination::Discard),
         ])),
     };

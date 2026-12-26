@@ -18,7 +18,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::discard_energy(
                 Target::This,
-                Selection::Exactly(n(1)),
+                Selection::Units(n(1)),
                 Var(0),
             )))
         },
@@ -30,7 +30,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その後、このポケモンをベンチポケモンと入れ替える。",
         build: |_| {
             Ok(effects(
-                Effect::discard_energy(Target::This, Selection::Exactly(n(1)), Var(0))
+                Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(0))
                     .and_then(Effect::switch_own_active(Var(1))),
             ))
         },
@@ -42,7 +42,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               次の相手の番、このワザを受けたポケモンは、ワザが使えない。",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(1)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(0)),
                 continuous(
                     Target::Active(PlayerSpec::Opponent),
                     ContinuousEffect::Cannot(PokemonAction::Attack),
@@ -63,7 +63,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::when(
@@ -95,7 +95,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -111,7 +111,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::discard_energy(
                 Target::This,
-                Selection::Exactly(n(2)),
+                Selection::Units(n(2)),
                 Var(0),
             )))
         },
@@ -123,7 +123,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               次の相手の番、このポケモンが受けるワザのダメージは「-100」される。",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Exactly(n(2)), Var(0)),
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
                 continuous(
                     Target::This,
                     ContinuousEffect::DamageTaken {
@@ -144,7 +144,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(2)),
+                    selection: Selection::Units(n(2)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -160,7 +160,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::discard_energy(
                 Target::This,
-                Selection::Exactly(n(3)),
+                Selection::Units(n(3)),
                 Var(0),
             )))
         },
@@ -177,7 +177,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(3)),
+                        selection: Selection::Units(n(3)),
                         store: Var(0),
                     },
                     Effect::when(
@@ -416,7 +416,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::BasicEnergy,
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::when(
@@ -451,7 +451,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Darkness),
-                        selection: Selection::Exactly(n(2)),
+                        selection: Selection::Units(n(2)),
                         store: Var(0),
                     },
                     Effect::when(
@@ -486,7 +486,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Water),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::when(
@@ -518,7 +518,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Fire),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -537,7 +537,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Fire),
-                    selection: Selection::Exactly(n(2)),
+                    selection: Selection::Units(n(2)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -556,7 +556,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Grass),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -575,7 +575,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Fighting),
-                    selection: Selection::Exactly(n(2)),
+                    selection: Selection::Units(n(2)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -594,7 +594,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -613,7 +613,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                    selection: Selection::Exactly(n(2)),
+                    selection: Selection::Units(n(2)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -638,7 +638,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(3)),
+                        selection: Selection::Units(n(3)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -693,7 +693,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Darkness),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -719,7 +719,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Water),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -762,7 +762,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Fighting),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -789,7 +789,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::when(
@@ -822,7 +822,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -842,7 +842,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                     filter: CardFilter::Any,
-                    selection: Selection::Exactly(n(2)),
+                    selection: Selection::Units(n(2)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -864,7 +864,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::discard_energy(
                     Target::Active(PlayerSpec::Opponent),
-                    Selection::Exactly(Expr::Heads(Var(0))),
+                    Selection::Units(Expr::Heads(Var(0))),
                     Var(1),
                 ),
             ])))
@@ -911,7 +911,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::heads(Var(1)),
                     Effect::discard_energy(
                         Target::Active(PlayerSpec::Opponent),
-                        Selection::Exactly(n(1)),
+                        Selection::Units(n(1)),
                         Var(0),
                     ),
                 ),
@@ -942,7 +942,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                                 chooser: PlayerSpec::You,
                                 from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                                 filter: CardFilter::Any,
-                                selection: Selection::Exactly(n(1)),
+                                selection: Selection::Units(n(1)),
                                 store: Var(0),
                             },
                             Effect::when(
@@ -979,7 +979,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::discard_energy(
                     Target::Active(PlayerSpec::Opponent),
-                    Selection::Exactly(Expr::Heads(Var(0))),
+                    Selection::Units(Expr::Heads(Var(0))),
                     Var(1),
                 ),
             ])))
@@ -997,7 +997,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::discard_energy(
                     Target::Active(PlayerSpec::Opponent),
-                    Selection::Exactly(Expr::Heads(Var(0))),
+                    Selection::Units(Expr::Heads(Var(0))),
                     Var(1),
                 ),
             ])))
@@ -1009,7 +1009,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::discard_energy(
                 Target::Active(PlayerSpec::Opponent),
-                Selection::Exactly(n(1)),
+                Selection::Units(n(1)),
                 Var(0),
             )))
         },
@@ -1023,7 +1023,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                     filter: CardFilter::EnergyOf(EnergyType::Water),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -1042,7 +1042,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                     filter: CardFilter::EnergyOf(EnergyType::Fire),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -1068,7 +1068,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         ]))),
                         CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
                     ]),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
                 Effect::MoveCards {
@@ -1094,7 +1094,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
                         filter: CardFilter::Any,
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::when(

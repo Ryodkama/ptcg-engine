@@ -15,11 +15,11 @@ mod frame;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{Origin, Phase};
-use crate::catalog::{Trigger, TriggerPokemon, TriggerWhen, Whose};
+use crate::catalog::{AttachedTo, Trigger, TriggerPokemon, TriggerWhen, Whose};
 use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
-use crate::effect::Effect;
-use crate::ids::{PlayerId, PokemonId};
+use crate::effect::{Effect, field_pokemon};
+use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
 use crate::state::GameState;
@@ -33,6 +33,8 @@ pub(crate) use frame::TriggerFrame;
 /// 同時に働く効果をまとめて照合する時期。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TriggerTiming {
+    /// ワザのダメージと効果のあと。ワザの効果でトラッシュした特殊エネルギーをつけなおすか、手札にもどす。
+    AfterAttack,
     /// ワザの手順の段階 6。ワザのダメージを受けたとき。
     OnDamaged,
     /// きぜつの処理の手順 2。きぜつしたとき。
@@ -58,6 +60,7 @@ impl TriggerTiming {
             TriggerTiming::OnDamaged => current.opponent(),
             // 番を行っているプレイヤー（p.52、54、62）。
             TriggerTiming::OnKnockOut
+            | TriggerTiming::AfterAttack
             | TriggerTiming::OnAttachEnergy
             | TriggerTiming::EndOfTurn => current,
             // 次の番を行うプレイヤー（p.14、54）。
@@ -97,7 +100,16 @@ pub(crate) enum TriggerEvent {
         in_active_by_opponent: bool,
     },
     /// 場のポケモンにエネルギーを 1 枚つけた。1 枚で複数個ぶんのエネルギーでも 1 つ（p.29、54）。
-    EnergyAttached { pokemon: PokemonId, owner: PlayerId },
+    EnergyAttached {
+        pokemon: PokemonId,
+        owner: PlayerId,
+        /// 手札からつけたなら、そのエネルギー。
+        #[serde(default)]
+        from_hand: Option<AttachedFromHand>,
+    },
+    /// ワザを使ったポケモン `pokemon` に付いていた特殊エネルギーが、そのワザの効果でトラッシュされ、ワザの
+    /// あとの効果が働く。働くかは、トラッシュするときに決めておく。
+    EnergyDiscardedByAttack { energy: CardIdx, pokemon: PokemonId },
     /// 場のポケモンがきぜつした。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
     KnockedOut {
         pokemon: PokemonId,
@@ -108,11 +120,20 @@ pub(crate) enum TriggerEvent {
     },
 }
 
+/// 手札からつけたエネルギー。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AttachedFromHand {
+    pub(crate) energy: CardIdx,
+    /// つけたときに、つけたポケモンがベンチにいたか。
+    pub(crate) benched: bool,
+}
+
 impl TriggerEvent {
     fn timing(self) -> TriggerTiming {
         match self {
             TriggerEvent::Damaged { .. } => TriggerTiming::OnDamaged,
             TriggerEvent::EnergyAttached { .. } => TriggerTiming::OnAttachEnergy,
+            TriggerEvent::EnergyDiscardedByAttack { .. } => TriggerTiming::AfterAttack,
             TriggerEvent::KnockedOut { .. } => TriggerTiming::OnKnockOut,
         }
     }
@@ -182,14 +203,15 @@ pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Opti
     let occasions: Vec<Occasion> = match timing {
         TriggerTiming::EndOfTurn => vec![Occasion::EndOfTurn],
         TriggerTiming::Checkup => vec![Occasion::Checkup],
-        TriggerTiming::OnDamaged | TriggerTiming::OnKnockOut | TriggerTiming::OnAttachEnergy => {
-            state
-                .triggers_mut()
-                .take(timing)
-                .into_iter()
-                .map(Occasion::Event)
-                .collect()
-        }
+        TriggerTiming::OnDamaged
+        | TriggerTiming::AfterAttack
+        | TriggerTiming::OnKnockOut
+        | TriggerTiming::OnAttachEnergy => state
+            .triggers_mut()
+            .take(timing)
+            .into_iter()
+            .map(Occasion::Event)
+            .collect(),
     };
     if occasions.is_empty() {
         return None;
@@ -208,15 +230,43 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
     occasions
         .iter()
         .flat_map(|&occasion| {
-            listeners
+            let heard = listeners
                 .iter()
-                .filter(move |listener| listener.hears(occasion, turn))
+                .filter(|listener| listener.hears(state, occasion, turn))
                 .map(|listener| Pending {
                     origin: listener.origin,
                     holder: listener.holder,
                     effect: listener.trigger.effect.clone(),
                     user: Some(listener.user),
-                })
+                });
+            heard
+                .chain(of_discarded_energy(state, occasion))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// ワザの効果でトラッシュした特殊エネルギーの、ワザのあとに働く効果。もう付いていないので、聞いているものの
+/// 中には無い。
+fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
+    let Occasion::Event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon }) = occasion
+    else {
+        return Vec::new();
+    };
+    let Some(card) = state.card(energy) else {
+        return Vec::new();
+    };
+    let catalog = state.catalog();
+    let triggers = catalog.special_energy(card.id()).map(|def| &def.triggers);
+    triggers
+        .into_iter()
+        .flatten()
+        .filter(|trigger| matches!(trigger.when, TriggerWhen::DiscardedByHoldersAttack(_)))
+        .map(|trigger| Pending {
+            origin: Origin::Energy(energy),
+            holder: pokemon,
+            effect: trigger.effect.clone(),
+            user: Some(card.owner()),
         })
         .collect()
 }
@@ -232,10 +282,11 @@ struct Listener<'a> {
 }
 
 /// 今聞いているもの。番のプレイヤー、相手の順に、バトル場、ベンチの順で、特性（表記の順）、
-/// 付いているどうぐ（つけた順）、受けたリスナー（受けた順）と並べる。並びは順番を選ぶ判断の
-/// 選択肢の並びにだけ使う。
+/// 付いているどうぐ（つけた順）、付いている特殊エネルギー（つけた順）、受けたリスナー（受けた順）と並べる。
+/// 並びは順番を選ぶ判断の選択肢の並びにだけ使う。
 fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     let phase = state.phase();
+    let special_energy = state.derived().special_energy_in_play();
     let mut listeners = Vec::new();
     for player in [turn.player(), turn.player().opponent()] {
         for pokemon in state.zones(player).field() {
@@ -281,6 +332,31 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     trigger,
                 }));
             }
+            let energies = if special_energy {
+                pokemon.energies()
+            } else {
+                &[]
+            };
+            for &energy in energies {
+                let def =
+                    (state.card(energy)).and_then(|card| state.catalog().special_energy(card.id()));
+                let Some(def) = def.filter(|def| !def.triggers.is_empty()) else {
+                    continue;
+                };
+                let is_negated = state
+                    .derived()
+                    .pokemon(card)
+                    .is_some_and(PokemonDerived::special_energy_negated);
+                if is_negated {
+                    continue;
+                }
+                listeners.extend(def.triggers.iter().map(|trigger| Listener {
+                    holder,
+                    user: player,
+                    origin: Origin::Energy(energy),
+                    trigger,
+                }));
+            }
             listeners.extend(
                 state
                     .listeners_on(card, phase)
@@ -297,7 +373,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
 }
 
 impl Listener<'_> {
-    fn hears(&self, occasion: Occasion, turn: TurnInfo) -> bool {
+    fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
                 occasion,
@@ -313,7 +389,7 @@ impl Listener<'_> {
                 }) if pokemon == self.holder
             ),
             TriggerWhen::EnergyAttached(to) => {
-                let Occasion::Event(TriggerEvent::EnergyAttached { pokemon, owner }) = occasion
+                let Occasion::Event(TriggerEvent::EnergyAttached { pokemon, owner, .. }) = occasion
                 else {
                     return false;
                 };
@@ -322,6 +398,30 @@ impl Listener<'_> {
                     TriggerPokemon::Field(whose) => is_whose(whose, self.user, owner),
                 }
             }
+            TriggerWhen::AttachedFromHand(to) => {
+                let Occasion::Event(TriggerEvent::EnergyAttached {
+                    pokemon,
+                    from_hand: Some(attached),
+                    ..
+                }) = occasion
+                else {
+                    return false;
+                };
+                let of_type = |wanted| {
+                    field_pokemon(state, pokemon)
+                        .and_then(|pokemon| state.derived().pokemon(pokemon.card()))
+                        .is_some_and(|values| values.types().contains(&wanted))
+                };
+                pokemon == self.holder
+                    && attached.energy == self.origin.card()
+                    && match to {
+                        AttachedTo::Any => true,
+                        AttachedTo::Bench => attached.benched,
+                        AttachedTo::OfType(wanted) => of_type(wanted),
+                    }
+            }
+            // もう付いていないので、[`of_discarded_energy`] で照合する。
+            TriggerWhen::DiscardedByHoldersAttack(_) => false,
             TriggerWhen::EndOfTurn(whose) => {
                 matches!(occasion, Occasion::EndOfTurn) && is_whose(whose, self.user, turn.player())
             }

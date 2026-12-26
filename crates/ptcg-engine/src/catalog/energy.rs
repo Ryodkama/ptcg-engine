@@ -1,0 +1,118 @@
+//! 特殊エネルギーの定義：ついているあいだに働くタイプと個数、つけられるポケモン、ついているあいだの効果。
+//!
+//! どれもポケモンについているあいだだけ働く（「ポケモンについているかぎり」）。場の外にある特殊エネルギーは、
+//! どのタイプのエネルギーでもない（公式 Q&A のビリジオンEX「エメラルドスラッシュ」とプリズムエネルギー）。
+
+use serde::{Deserialize, Serialize};
+
+use super::{CardTag, EnergyType, Passive, Trigger};
+
+/// 特殊エネルギー 1 枚の定義。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecialEnergyDef {
+    /// 働くタイプと個数。条件を満たすもののうち、最後のものが働く。
+    pub provisions: Vec<Provision>,
+    /// つけられるポケモン。`None` ならどのポケモンにもつけられる。ほかのポケモンについているなら、
+    /// トラッシュする。
+    pub attach_to: Option<AttachTo>,
+    /// ついているあいだ働く効果。「このカードをつけているポケモン」が [`super::Recipients::This`]。
+    pub passives: Vec<Passive>,
+    /// 出来事に合わせて働く効果。「このポケモン」は、ついているポケモン。
+    pub triggers: Vec<Trigger>,
+    /// 自分の番の終わりにトラッシュするか。
+    pub discarded_at_end_of_turn: bool,
+}
+
+impl SpecialEnergyDef {
+    /// いつも `provides` の `units` 個ぶんとして働くだけの特殊エネルギー。
+    #[must_use]
+    pub fn new(provides: Provides, units: u8) -> Self {
+        Self {
+            provisions: vec![Provision::new(provides, units)],
+            ..Self::default()
+        }
+    }
+}
+
+/// 働くタイプと個数。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provision {
+    /// 働くタイプ。
+    pub provides: Provides,
+    /// 何個ぶんとして働くか（上級ガイド p.24、30）。
+    pub units: u8,
+    /// 働く条件。すべて満たすときに働く。空なら、いつも働く。
+    pub when: Vec<ProvidesWhen>,
+}
+
+impl Provision {
+    /// いつも働くもの。
+    #[must_use]
+    pub fn new(provides: Provides, units: u8) -> Self {
+        Self {
+            provides,
+            units,
+            when: Vec::new(),
+        }
+    }
+
+    /// `when` をすべて満たすときだけ働くようにする。
+    #[must_use]
+    pub fn only_when(self, when: impl IntoIterator<Item = ProvidesWhen>) -> Self {
+        Self {
+            when: when.into_iter().collect(),
+            ..self
+        }
+    }
+}
+
+/// エネルギーが働くタイプ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provides {
+    /// 1 つのタイプ。
+    Type(EnergyType),
+    /// すべてのタイプ。一部のタイプだけを働かせることはできない（上級ガイド p.43）。
+    AllTypes,
+    /// 2 つのタイプ（「超悪の2つのタイプのエネルギー」）。どちらのタイプのエネルギーとしても数え、ワザを使う
+    /// ときは、1 個ごとにどちらかとして使う。
+    TwoTypes(EnergyType, EnergyType),
+}
+
+impl Provides {
+    /// `energy_type` のエネルギーとして働くか。
+    #[must_use]
+    pub fn includes(self, energy_type: EnergyType) -> bool {
+        match self {
+            Provides::Type(own) => own == energy_type,
+            Provides::AllTypes => true,
+            Provides::TwoTypes(a, b) => a == energy_type || b == energy_type,
+        }
+    }
+}
+
+/// [`Provision`] が働く条件。ついているポケモンは、いちばん上のカードで見る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProvidesWhen {
+    /// たねポケモンについている。
+    OnBasic,
+    /// 進化ポケモンについている。
+    OnEvolved,
+    /// 2 進化ポケモンについている。
+    OnStage2,
+    /// このタグを持たないポケモンについている（「「ルールを持つポケモン」をのぞく」）。
+    OnPokemonWithout(CardTag),
+    /// ついているポケモンの持ち主のサイドの残り枚数が、相手のサイドの残り枚数より多い。
+    MorePrizesRemaining,
+    /// ついているポケモンに、このカード以外の特殊エネルギーもついている。
+    WithOtherSpecialEnergy,
+}
+
+/// 特殊エネルギーをつけられるポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttachTo {
+    /// このタグを持つポケモン（「「ロケット団のポケモン」にしかつけられず」）。
+    Tagged(CardTag),
+    /// カードのタイプがこのタイプのポケモン（「ドラゴンポケモンにしかつけられず」）。
+    OfType(EnergyType),
+}

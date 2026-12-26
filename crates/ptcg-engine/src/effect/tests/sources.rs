@@ -470,14 +470,6 @@ fn every_printed_group_filters_pokemon_trainers_and_energies() {
     const NOT_IN_GROUP: CardId = CardId(26);
     const SPECIAL: CardId = CardId(27);
     const PLAIN_SPECIAL: CardId = CardId(28);
-    const ENERGY_GROUPS: [CardTag; 6] = [
-        CardTag::SingleStrike,
-        CardTag::RapidStrike,
-        CardTag::FusionStrike,
-        CardTag::PrismStar,
-        CardTag::TeamPlasma,
-        CardTag::AceSpec,
-    ];
     let containing = |tag: CardTag| {
         let mut tags = vec![tag];
         while let Some(&(_, wider)) = CardTag::IMPLIES
@@ -514,7 +506,7 @@ fn every_printed_group_filters_pokemon_trainers_and_energies() {
         if trainer {
             cards = cards.tagged(TOOL, own.clone());
         }
-        let energy = ENERGY_GROUPS.contains(&tag);
+        let energy = tag.fits_energies();
         if energy {
             cards = cards.tagged(SPECIAL, own);
         }

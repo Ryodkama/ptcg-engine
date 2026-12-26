@@ -132,6 +132,8 @@ pub(crate) enum Origin {
     Trainer(CardIdx),
     /// ポケモンのどうぐ。付いているどうぐのカード。
     Tool(CardIdx),
+    /// 特殊エネルギー。付いている（いた）特殊エネルギーのカード。
+    Energy(CardIdx),
 }
 
 impl Origin {
@@ -141,7 +143,8 @@ impl Origin {
             Origin::Attack(card)
             | Origin::Ability(card)
             | Origin::Trainer(card)
-            | Origin::Tool(card) => card,
+            | Origin::Tool(card)
+            | Origin::Energy(card) => card,
         }
     }
 }

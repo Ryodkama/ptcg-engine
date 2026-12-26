@@ -51,11 +51,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(triggered(Trigger {
                 when: TriggerWhen::DamagedInActiveByOpponent,
-                effect: Effect::discard_energy(
-                    Target::AttackUser,
-                    Selection::Exactly(n(1)),
-                    Var(0),
-                ),
+                effect: Effect::discard_energy(Target::AttackUser, Selection::Units(n(1)), Var(0)),
             }))
         },
     },
@@ -1599,10 +1595,13 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 player: PlayerSpec::You,
                                 zone: CardZone::Hand,
                             },
-                            filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
-                                CardFilter::Pokemon,
-                                CardFilter::AnyTrainer,
-                            ]))),
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                    CardFilter::Pokemon,
+                                    CardFilter::AnyTrainer,
+                                ]))),
+                                CardFilter::AttachableFromHand,
+                            ]),
                             selection: Selection::Exactly(n(1)),
                             store: Var(0),
                         },
@@ -1975,6 +1974,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 count: 1,
                             },
                         ),
+                    ),
+                ),
+            ]))
+        },
+    },
+    // 規則 〜なら、：このポケモンに特殊エネルギーがついている ＋ 句 このポケモンの最大HPは「＋{n}」される。（値 100）
+    Entry {
+        key: "このポケモンに特殊エネルギーがついているなら、\
+              このポケモンの最大HPは「＋100」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(100)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .with_energy(EnergyFilter::Special),
                     ),
                 ),
             ]))
@@ -5023,7 +5037,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             ]))),
                             CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
                         ]),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -5241,7 +5255,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Cond::heads(Var(1)),
                         Effect::discard_energy(
                             Target::Active(PlayerSpec::Opponent),
-                            Selection::Exactly(n(1)),
+                            Selection::Units(n(1)),
                             Var(0),
                         ),
                     ),
@@ -5305,7 +5319,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             chooser: PlayerSpec::You,
                             from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
                             filter: CardFilter::Any,
-                            selection: Selection::Exactly(n(1)),
+                            selection: Selection::Units(n(1)),
                             store: Var(0),
                         },
                         Effect::when(
@@ -5961,7 +5975,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             chooser: PlayerSpec::You,
                             from: CardSource::Attached(Target::This),
                             filter: CardFilter::BasicEnergyOf(EnergyType::Lightning),
-                            selection: Selection::Exactly(n(1)),
+                            selection: Selection::Units(n(1)),
                             store: Var(0),
                         },
                         Effect::MoveCards {
@@ -6332,7 +6346,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
                         filter: CardFilter::EnergyOf(EnergyType::Water),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::AttachEnergy {
@@ -6357,7 +6371,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
                         filter: CardFilter::EnergyOf(EnergyType::Fire),
-                        selection: Selection::Exactly(n(1)),
+                        selection: Selection::Units(n(1)),
                         store: Var(0),
                     },
                     Effect::AttachEnergy {

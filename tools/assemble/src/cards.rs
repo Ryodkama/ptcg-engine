@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use ptcg_cards::parts::{TrainerText, normalize};
 use ptcg_cards::{CardData, CardDb, Damage, EffectSlot};
-use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, TrainerKind};
+use ptcg_engine::{Ability, AbilityIndex, AttackIndex, CardId, SpecialEnergyDef, TrainerKind};
 
 use crate::{Assembler, Assembly, CardContext, Rejection, Step, UsageAssembly};
 
@@ -106,7 +106,7 @@ fn names(cards: &[CardData]) -> BTreeMap<String, Option<CardId>> {
     seen.into_iter().map(|(k, (_, id))| (k, id)).collect()
 }
 
-/// 特性かトレーナーズの効果文 1 つ。
+/// 特性、トレーナーズ、特殊エネルギーの効果文 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageCase {
     /// 効果文を持つカード。
@@ -119,7 +119,7 @@ pub struct UsageCase {
     pub holder: UsageHolder,
 }
 
-/// 特性かトレーナーズ。
+/// 特性、トレーナーズ、特殊エネルギー。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsageHolder {
     /// 特性。
@@ -131,18 +131,25 @@ pub enum UsageHolder {
     },
     /// トレーナーズ。
     Trainer(TrainerKind),
+    /// 特殊エネルギー。
+    SpecialEnergy {
+        /// カードの名前。
+        name: String,
+    },
 }
 
-/// 特性かトレーナーズの、組み立てた定義。
+/// 特性、トレーナーズ、特殊エネルギーの、組み立てた定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsageDef {
     /// 特性。名前は空。
     Ability(Box<Ability>),
     /// トレーナーズ。
     Trainer(TrainerText),
+    /// 特殊エネルギー。
+    SpecialEnergy(Box<SpecialEnergyDef>),
 }
 
-/// 基本データの特性とトレーナーズと、名前からカードを引く表。
+/// 基本データの特性、トレーナーズ、特殊エネルギーと、名前からカードを引く表。
 #[derive(Debug)]
 pub struct UsageCases {
     /// 効果文。カード ID、並び順の順。
@@ -151,7 +158,7 @@ pub struct UsageCases {
 }
 
 impl UsageCases {
-    /// `db` の特性とトレーナーズ。
+    /// `db` の特性、トレーナーズ、特殊エネルギー。
     #[must_use]
     pub fn new(db: &CardDb) -> Self {
         let mut cases = Vec::new();
@@ -179,6 +186,14 @@ impl UsageCases {
                     slot: EffectSlot::Trainer,
                     text: normalize(&trainer.text),
                     holder: UsageHolder::Trainer(trainer.trainer_kind),
+                }),
+                CardData::SpecialEnergy(energy) => cases.push(UsageCase {
+                    card: energy.id,
+                    slot: EffectSlot::SpecialEnergy,
+                    text: normalize(&energy.text),
+                    holder: UsageHolder::SpecialEnergy {
+                        name: energy.name.clone(),
+                    },
                 }),
                 CardData::BasicEnergy(_) => {}
             }
@@ -214,6 +229,11 @@ impl UsageCases {
                 let UsageAssembly { steps, definition } =
                     assembler.trainer(&case.text, *kind, context(&[]))?;
                 Ok((steps, UsageDef::Trainer(definition)))
+            }
+            UsageHolder::SpecialEnergy { name } => {
+                let UsageAssembly { steps, definition } =
+                    assembler.special_energy(&case.text, name, context(&[]))?;
+                Ok((steps, UsageDef::SpecialEnergy(Box::new(definition))))
             }
         }
     }

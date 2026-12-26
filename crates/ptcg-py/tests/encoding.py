@@ -129,7 +129,7 @@ def decode(cards, encoded, index=0):
             "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
-                for name in (*VOCABULARIES["energy_type"][1:], "any")
+                for name in (*VOCABULARIES["energy_type"][1:], "any", "total")
                 if e[f"energy_{name}"]
             },
             "effects": effects(e["side"], row),
@@ -208,6 +208,14 @@ def decode(cards, encoded, index=0):
     }
 
 
+def provided_types(provides):
+    """`Provides` が数えられる列。"""
+    if provides == "all_types":
+        return ["any"]
+    types = next(iter(provides.values()))
+    return types if isinstance(types, list) else [types]
+
+
 def expected(cards, observation):
     """辞書の観測から、`decode` が返すはずの形を作る。"""
     me = observation["me"]
@@ -278,9 +286,10 @@ def expected(cards, observation):
             counters[name] = (conditions[name] is not None, -1 if count is None else count)
         exclusive, detail = split(conditions["exclusive"]) if conditions["exclusive"] else (None, {})
         counts = {}
-        for energy in view["energies"]:
-            kind = cards.card(energy["id"])["type"]
-            counts[kind] = counts.get(kind, 0) + 1
+        for energy in view["provided"]:
+            for kind in provided_types(energy["provides"]):
+                counts[kind] = counts.get(kind, 0) + energy["units"]
+            counts["total"] = counts.get("total", 0) + energy["units"]
         entered = view["entered_turn"]
         return {
             "id": card and card["id"],
@@ -362,7 +371,18 @@ def expected(cards, observation):
                 for card in view["played"]
             ]
             + [used("ability_used", number, u, u["ability"]) for u in view["used_abilities"]]
-            + [used("attack_used", u["turn"], u, u["attack"]) for u in [view["last_attack"]] if u],
+            + [used("attack_used", u["turn"], u, u["attack"]) for u in [view["last_attack"]] if u]
+            + [
+                {
+                    "record": "once_per_game",
+                    "card": card,
+                    "turn": 0,
+                    "by_attack_damage": False,
+                    "types": set(),
+                    "used": (None, -1),
+                }
+                for card in view["once_per_game"]
+            ],
         }
 
     first, second = observation["players"]

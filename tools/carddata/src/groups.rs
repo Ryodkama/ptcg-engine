@@ -233,6 +233,14 @@ pub(crate) fn trainer_tags(
     build(reconcile(printed, searched)?, CardTag::fits_trainers)
 }
 
+/// 特殊エネルギーのタグ。`printed` は、特別なルールの文が表す区分。
+pub(crate) fn energy_tags(
+    printed: BTreeSet<CardTag>,
+    searched: &Searched,
+) -> Result<CardTags, CardErrorKind> {
+    build(reconcile(printed, searched)?, CardTag::fits_energies)
+}
+
 /// 印刷された文の区分 `printed` と検索の区分を、食い違わないことを確かめて合わせる。
 fn reconcile(
     printed: BTreeSet<CardTag>,

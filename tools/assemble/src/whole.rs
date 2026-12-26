@@ -14,10 +14,10 @@ use ptcg_cards::parts::{
 };
 use ptcg_engine::{
     Ability, AbilityLimit, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    DeckEnd, Destination, Duration, Effect, EnergyFilter, EvolveTiming, Expr, FieldFilter,
-    FieldState, Flips, Hp, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Position, Recipients, Selection, Stage, SwitchReceiver, Target, TrainerKind,
-    Trigger, TriggerWhen, UseEffect, Var, Whose,
+    DeckEnd, Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter, FieldState, Flips, Hp,
+    Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Position,
+    Recipients, Selection, Stage, SwitchReceiver, Target, TrainerKind, Trigger, TriggerWhen,
+    UseEffect, Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
@@ -25,7 +25,7 @@ use crate::matcher::Matcher;
 use crate::phrase::cards::{draw_by_coin, invite};
 use crate::phrase::{
     Bound, BuildError, Keyed, Vars, at_least_one, attach_chosen_among, choose_pokemon, discard_all,
-    exactly, hand, hand_of, indicator, move_chosen, mul, own_deck, up_to,
+    exactly, hand, hand_of, indicator, move_chosen, mul, own_deck, units, up_to,
 };
 use crate::slot::{evolved, name_part};
 use crate::{CardContext, PhraseUse, Rejection, Scope, Step};
@@ -281,7 +281,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
                     zone: CardZone::Deck,
                 }),
             ]);
-            let discard = move_chosen(attached, energy, exactly(cost), Destination::Discard, v)?;
+            let discard = move_chosen(attached, energy, units(cost), Destination::Discard, v)?;
             let usage = UseEffect::new(Effect::seq([discard, draw_up_to(full)]));
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
@@ -786,43 +786,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             Ok(Effect::when(Cond::has_pokemon(field, among), effect).into())
         },
     },
-    // 「2個まで」は 1 個以上（上級ガイド p.40〜41）。つけ替える先がいなければ使えない。
-    Whole {
-        key: "自分の場のポケモン1匹についているエネルギーを2個まで選び、自分の別のポケモン1匹につけ替える。",
-        build: |_, v| {
-            let (from, first, second, to) = (v.fresh()?, v.fresh()?, v.fresh()?, v.fresh()?);
-            let field = PokemonGroup::Field(PlayerSpec::You);
-            let with_energy = PokemonFilter::AllOf(PokemonTraits {
-                energy: Some(EnergyFilter::Attached),
-                ..PokemonTraits::default()
-            });
-            let choose = |selection, filter, store| Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Chosen(from)),
-                filter,
-                selection,
-                store,
-            };
-            let attach = |cards| Effect::AttachEnergy {
-                cards,
-                to: Target::Chosen(to),
-            };
-            let another = Cond::Compare(
-                Expr::PokemonCount(Target::Field(PlayerSpec::You)),
-                Cmp::Ge,
-                Expr::Const(2),
-            );
-            let effect = Effect::seq([
-                choose_pokemon(field, with_energy, 1, from),
-                choose(exactly(1), CardFilter::Any, first),
-                choose(up_to(1), CardFilter::NotChosen(first), second),
-                choose_pokemon(field, PokemonFilter::Other(from), 1, to),
-                attach(first),
-                attach(second),
-            ]);
-            Ok(Effect::when(another, effect).into())
-        },
-    },
     Whole {
         key: "自分の手札を1枚選び、山札の下にもどす。その後、自分の手札が{n}枚になるように、山札を引く。\
               （自分の手札がこのカード1枚だけなら、このカードは使えない。）",
@@ -944,7 +907,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     Whole {
         key: "自分のバトルポケモンをベンチポケモンと入れ替える。その後、ベンチに入れ替えたポケモンについている\
               エネルギーを1個選び、新しいバトルポケモンにつけ替える。",
-        build: |_, v| Ok(switch_out(v, |out, v| move_to_new_active(out, exactly(1), v))?.into()),
+        build: |_, v| Ok(switch_out(v, |out, v| move_to_new_active(out, units(1), v))?.into()),
     },
     Whole {
         key: "自分のバトルポケモンをベンチポケモンと入れ替える。その後、ベンチに入れ替えたポケモンについている\

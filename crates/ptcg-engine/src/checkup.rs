@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attachment;
 use crate::catalog::CounterCondition;
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
@@ -38,6 +39,9 @@ pub(crate) struct CheckupFrame {
 enum CheckupStage {
     /// 番の終わりの効果。順番は番を行っているプレイヤーが決める。ポケモンチェックには含まない（p.62）。
     EndOfTurnEffects,
+    /// 「自分の番の終わりにトラッシュする」エネルギーのトラッシュ。ほかの効果との順番は公式の資料に無く、
+    /// C++ 版と同じく、番の終わりの効果のあとに、まとめて行う。
+    DiscardEnergy,
     /// 番の終わりの効果を終えたあと。期限が「この番」までの効果を消し、ポケモンチェックで働く効果を照合する。
     Start,
     /// 特殊状態の確認の前に行う効果。
@@ -101,12 +105,20 @@ impl CheckupFrame {
         loop {
             match self.stage {
                 CheckupStage::EndOfTurnEffects => {
-                    self.stage = CheckupStage::Start;
+                    self.stage = CheckupStage::DiscardEnergy;
                     if let Some(frame) = trigger::take_matches(state, TriggerTiming::EndOfTurn) {
                         // 番の終わりの効果できぜつしたら、ポケモンチェックの前に処理する（p.12）。
                         state.push_frame(Frame::Checkup(self));
                         state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
                         state.push_frame(Frame::Trigger(frame));
+                        return Ok(Progress::Running);
+                    }
+                }
+                CheckupStage::DiscardEnergy => {
+                    self.stage = CheckupStage::Start;
+                    if attachment::discard_at_end_of_turn(state, turn.player())? {
+                        state.push_frame(Frame::Checkup(self));
+                        state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
                         return Ok(Progress::Running);
                     }
                 }

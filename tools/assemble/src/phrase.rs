@@ -25,6 +25,7 @@ use crate::slot::{
 
 pub(crate) mod ability;
 pub(crate) mod cards;
+pub(crate) mod energy;
 pub(crate) mod field;
 pub(crate) mod passive;
 pub(crate) mod usage;
@@ -489,6 +490,11 @@ pub(crate) fn up_to(n: u16) -> Selection {
     Selection::UpTo(Expr::Const(n))
 }
 
+/// ついているエネルギーの「{n}個」。1 枚で複数個ぶんのエネルギーは、個数で数える。
+pub(crate) fn units(n: u16) -> Selection {
+    Selection::Units(Expr::Const(n))
+}
+
 pub(crate) fn mul(count: Expr, n: u16) -> Expr {
     Expr::Mul(Box::new(count), Box::new(Expr::Const(n)))
 }
@@ -616,6 +622,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
+        | CardFilter::AttachableFromHand
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
@@ -669,10 +676,21 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
+        | CardFilter::AttachableFromHand
         | CardFilter::AllOf(_)
         | CardFilter::AnyOf(_)
         | CardFilter::Not(_)
         | CardFilter::SkipsStage1 => Err(BuildError::Unsupported("つけられるのはエネルギーだけ")),
+    }
+}
+
+/// `zone` から選んでつけるエネルギー。手札からつけるなら、手札から出せるものだけを選べる。基本エネルギーを
+/// 出せなくする効果は無い。
+pub(crate) fn attachable(zone: CardZone, filter: CardFilter) -> CardFilter {
+    if zone == CardZone::Hand && [any_energy(), special_energy()].contains(&filter) {
+        filter.and(CardFilter::AttachableFromHand)
+    } else {
+        filter
     }
 }
 
@@ -688,7 +706,7 @@ fn attach_to_this(
         Effect::ChooseCards {
             chooser: YOU,
             from: CardSource::Zone { player: YOU, zone },
-            filter: energy_filter(p, 0)?,
+            filter: attachable(zone, energy_filter(p, 0)?),
             selection,
             store,
         },
@@ -726,7 +744,7 @@ fn attach_freely_among(
             Effect::ChooseCards {
                 chooser: YOU,
                 from: CardSource::Zone { player: YOU, zone },
-                filter: energy_filter(p, 0)?,
+                filter: attachable(zone, energy_filter(p, 0)?),
                 selection,
                 store: chosen,
             },
@@ -792,6 +810,15 @@ pub(crate) fn attach_chosen_among(
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
     let store = vars.fresh()?;
+    let filter = match from {
+        CardSource::Zone { zone, .. } => attachable(zone, filter),
+        CardSource::Attached(_)
+        | CardSource::Tools(_)
+        | CardSource::Looked(_)
+        | CardSource::Chosen(_)
+        | CardSource::ThisEnergy
+        | CardSource::Stadium => filter,
+    };
     let choose = Effect::ChooseCards {
         chooser: YOU,
         from,
@@ -1201,6 +1228,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::BasicEnergy
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
+        | CardFilter::AttachableFromHand
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::WithSkill(_)
         | CardFilter::NotChosen(_)
@@ -1237,7 +1265,7 @@ pub(crate) const LEADS: &[Lead] = &[
         key: "このポケモンについている{energy}を{n}個トラッシュし、",
         build: |p, v| {
             let this = CardSource::Attached(Target::This);
-            let selection = exactly(p.n(0)?);
+            let selection = units(p.n(0)?);
             move_chosen(this, p.cards(0)?, selection, Destination::Discard, v)
         },
     },
@@ -1252,7 +1280,7 @@ pub(crate) const LEADS: &[Lead] = &[
         key: "このポケモンについている{energy}を{n}個手札にもどし、",
         build: |p, v| {
             let this = CardSource::Attached(Target::This);
-            let selection = exactly(p.n(0)?);
+            let selection = units(p.n(0)?);
             move_chosen(this, p.cards(0)?, selection, Destination::Hand, v)
         },
     },
@@ -2292,6 +2320,23 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    // スタジアムも手札からしか出せないので、「出せない」は、手札から使えないことと同じ。
+    Phrase {
+        key: "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。",
+        build: |_, _| {
+            let forbid = |effect| Effect::ApplyContinuousToPlayer {
+                player: OPPONENT,
+                recipients: Recipients::Players(Whose::Own),
+                effect,
+                duration: Duration::OpponentsNextTurn,
+            };
+            effect(Effect::seq([
+                forbid(ContinuousEffect::CannotAttachSpecialEnergy),
+                forbid(ContinuousEffect::CannotPlay(TrainerKind::Stadium)),
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "次の相手の番、相手は手札からサポートを出して使えない。",
         build: |_, _| {
@@ -2711,7 +2756,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             by_heads(p, v, |count, v| {
                 let target = Target::Active(OPPONENT);
-                let selection = Selection::Exactly(count);
+                let selection = Selection::Units(count);
                 Ok(Effect::discard_energy(target, selection, v.fresh()?))
             })
         },
@@ -2759,7 +2804,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "{who}についているエネルギーを{n}個選び、トラッシュする。",
         build: |p, v| match p.who(0)? {
             Who::Fixed(target @ (Target::This | Target::Active(_))) => {
-                effect(Effect::discard_energy(target, exactly(p.n(0)?), v.fresh()?))
+                effect(Effect::discard_energy(target, units(p.n(0)?), v.fresh()?))
             }
             Who::Fixed(_) | Who::ChooseOne(_) => {
                 Err(BuildError::Unsupported("1 匹に決まるポケモンだけ"))
@@ -2772,7 +2817,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| match p.who(0)? {
             Who::Fixed(target @ (Target::This | Target::Active(_))) => {
                 let from = CardSource::Attached(target);
-                let selection = exactly(p.n(0)?);
+                let selection = units(p.n(0)?);
                 let discard = Destination::Discard;
                 effect(move_chosen(from, p.cards(1)?, selection, discard, v)?)
             }
@@ -2786,7 +2831,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "このポケモンについている{energy}を{n}個選び、ベンチポケモンにつけ替える。",
         build: |p, v| {
             only_one(p.n(0)?)?;
-            effect(move_to_bench(p, exactly(1), v)?)
+            effect(move_to_bench(p, units(1), v)?)
         },
         follow: Follow::Nothing,
     },
@@ -2794,7 +2839,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "このポケモンについている{energy}を{n}個選び、ベンチポケモン{n}匹につけ替える。",
         build: |p, v| {
             only_one(p.n(1)?)?;
-            effect(move_to_bench(p, exactly(p.n(0)?), v)?)
+            effect(move_to_bench(p, units(p.n(0)?), v)?)
         },
         follow: Follow::Nothing,
     },
@@ -2823,7 +2868,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     chooser: YOU,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::Any,
-                    selection: exactly(p.n(0)?),
+                    selection: units(p.n(0)?),
                     store,
                 },
                 Effect::MoveCards {
@@ -2839,7 +2884,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。",
         build: |p, v| {
             let from = CardSource::Attached(Target::Active(OPPONENT));
-            let selection = exactly(p.n(0)?);
+            let selection = units(p.n(0)?);
             effect(move_chosen(
                 from,
                 CardFilter::Any,
@@ -2882,7 +2927,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     chooser: YOU,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::Any,
-                    selection: exactly(p.n(0)?),
+                    selection: units(p.n(0)?),
                     store,
                 },
                 Effect::MoveCards {

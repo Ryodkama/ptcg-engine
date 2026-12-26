@@ -168,7 +168,7 @@ impl<'a> Visible<'a> {
     fn pokemon(&self, idx: CardIdx) -> Option<&ptcg_cards::Pokemon> {
         match self.db.get(*self.ids.get(&idx)?)? {
             CardData::Pokemon(pokemon) => Some(pokemon),
-            CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_) => None,
         }
     }
 

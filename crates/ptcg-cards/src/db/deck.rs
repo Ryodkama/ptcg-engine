@@ -27,10 +27,14 @@ fn copies_per_name(card: &CardData) -> Option<usize> {
         CardData::BasicEnergy(_) => None,
         // 「同じ名前の◇のカードは、デッキに1枚しか入れられない」。別の名前なら、それぞれ 1 枚ずつ
         // 入れられる（公式 Q&A のアルセウス◇）。
-        CardData::Pokemon(_) | CardData::Trainer(_) if card.tags().contains(CardTag::PrismStar) => {
+        CardData::Pokemon(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_)
+            if card.tags().contains(CardTag::PrismStar) =>
+        {
             Some(1)
         }
-        CardData::Pokemon(_) | CardData::Trainer(_) => Some(MAX_COPIES_PER_NAME),
+        CardData::Pokemon(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => {
+            Some(MAX_COPIES_PER_NAME)
+        }
     }
 }
 
@@ -240,7 +244,9 @@ mod tests {
                 t.tags = tags(own);
                 CardData::Trainer(t)
             }
-            other @ (CardData::Pokemon(_) | CardData::BasicEnergy(_)) => other,
+            other @ (CardData::Pokemon(_)
+            | CardData::BasicEnergy(_)
+            | CardData::SpecialEnergy(_)) => other,
         };
         let radiant = [CardTag::Radiant, CardTag::RuleBox];
         let prism = [CardTag::PrismStar, CardTag::RuleBox];
