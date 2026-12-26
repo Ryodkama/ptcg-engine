@@ -715,13 +715,23 @@ impl AttackFrame {
 
     /// 「このポケモンの「●●」のダメージは「+50」される」を受けていれば、相手のバトルポケモンへのダメージの素点に
     /// 反映する。
+    ///
+    /// 「●●」は、宣言したワザの名前で比べる。効果で使えるようになったほかのカードのワザにも働くが、「このワザとして
+    /// 使う」で選んだワザには働かない（公式 Q&A のミュウex「オールマイティー」とピクシー「ゆびをふる」が使う
+    /// 「コメットパンチ」）。
     fn change_base(&self, state: &GameState, damage: &mut Effect) {
         let changes = field_pokemon(state, self.attacker).and_then(|pokemon| {
             let id = state.card(pokemon.card())?.id();
             let values = state.derived().pokemon(pokemon.card())?;
             Some(values.attack_damage_changes(id))
         });
-        let (Some(changes), Some(used)) = (changes, self.current(state)) else {
+        let own = state.card(self.card).map(CardInstance::id);
+        let declared = own.map(|own| AttackRef {
+            card: self.of.unwrap_or(own),
+            attack: self.attack,
+        });
+        let used = declared.filter(|_| self.current(state) == declared);
+        let (Some(changes), Some(used)) = (changes, used) else {
             return;
         };
         let name = |attack| printed_attack(state, attack).map(|attack| &attack.name);
