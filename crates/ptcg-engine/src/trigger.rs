@@ -151,6 +151,9 @@ pub(crate) struct Triggers {
 impl Triggers {
     /// `timing` の出来事を、起きた順に取り出す。
     fn take(&mut self, timing: TriggerTiming) -> Vec<TriggerEvent> {
+        if self.events.is_empty() {
+            return Vec::new();
+        }
         let (taken, rest) = self
             .events
             .iter()
@@ -359,7 +362,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
             }
             listeners.extend(
                 state
-                    .listeners_on(card, phase)
+                    .listeners_on(holder, phase)
                     .map(|(trigger, origin, user)| Listener {
                         holder,
                         user,

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{CardId, PlayerId};
 
 /// 対戦に使われている 1 枚のカード。アリーナに置かれ、[`crate::CardIdx`] で指す。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardInstance {
     id: CardId,
     owner: PlayerId,

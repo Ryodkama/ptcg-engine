@@ -358,6 +358,11 @@ impl CardCatalog for CardDb {
         self.card_effects(id)?.energy.as_ref()
     }
 
+    fn reads_counts(&self, id: CardId) -> bool {
+        self.card_effects(id)
+            .is_some_and(|effects| effects.reads_counts)
+    }
+
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         self.card_effects(id)?.trainer_effect()
     }

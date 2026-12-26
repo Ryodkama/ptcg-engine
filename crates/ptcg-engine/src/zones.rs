@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use arrayvec::ArrayVec;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use smallvec::SmallVec;
+use smallvec::{Array, SmallVec};
 
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
@@ -109,7 +109,7 @@ impl Pile {
 ///
 /// 場を離れるときは、付いているカードも一緒に動く。にげる・入れ替えではまとめて動き、
 /// 付いているカードとダメカンは残る（上級ガイド p.7〜9、docs/design-effects.md 9.3）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldPokemon {
     card: CardIdx,
     id: PokemonId,
@@ -136,6 +136,22 @@ pub struct FieldPokemon {
 type EvolvedFrom = SmallVec<[CardIdx; 2]>;
 type AttachedEnergies = SmallVec<[CardIdx; 4]>;
 type AttachedTools = SmallVec<[CardIdx; 1]>;
+
+/// カードの列をまとめて写す。`SmallVec` の `clone` は 1 枚ずつ写すので、状態の複製の時間の多くを占める。
+fn copy_cards<A: Array<Item = CardIdx>>(cards: &SmallVec<A>) -> SmallVec<A> {
+    SmallVec::from_slice(cards)
+}
+
+impl Clone for FieldPokemon {
+    fn clone(&self) -> Self {
+        Self {
+            evolved_from: copy_cards(&self.evolved_from),
+            energies: copy_cards(&self.energies),
+            tools: copy_cards(&self.tools),
+            ..*self
+        }
+    }
+}
 
 impl FieldPokemon {
     /// `card` だけの、何も付いていないポケモン。`id` は新しく振った番号、`entered_turn` は場に出した番。
@@ -301,7 +317,7 @@ type PlayingCards = SmallVec<[CardIdx; 1]>;
 /// ベンチの枚数が枠の数以下）を確かめ、違反があれば復元のエラーにする。
 /// アリーナとの整合は `GameState` の復元で確かめる（`GameState` の復元では、
 /// 領域の条件もそこでまとめて確かめる）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct PlayerZones {
     /// 末尾が山札の上。
     deck: DeckCards,
@@ -317,6 +333,21 @@ pub struct PlayerZones {
     stadium: Option<CardIdx>,
     /// 使っている途中のグッズとサポート。
     playing: PlayingCards,
+}
+
+impl Clone for PlayerZones {
+    fn clone(&self) -> Self {
+        Self {
+            deck: copy_cards(&self.deck),
+            hand: copy_cards(&self.hand),
+            discard: copy_cards(&self.discard),
+            prizes: copy_cards(&self.prizes),
+            playing: copy_cards(&self.playing),
+            active: self.active.clone(),
+            bench: self.bench.clone(),
+            ..*self
+        }
+    }
 }
 
 /// 復元の途中の形。`PlayerZones` と同じフィールドを持ち、条件を確かめる前の値を受け取る。

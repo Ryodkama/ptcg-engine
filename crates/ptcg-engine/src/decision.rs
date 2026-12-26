@@ -5,7 +5,9 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::effect::CustomId;
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
@@ -31,8 +33,18 @@ pub enum StepResult {
 pub struct PendingDecision {
     player: PlayerId,
     kind: DecisionKind,
-    choices: Vec<Choice>,
+    /// 状態が覚えておき、返すたびと状態の複製のたびに写すので、共有する。
+    #[serde(serialize_with = "serialize_choices")]
+    choices: Arc<[Choice]>,
     picks: Picks,
+}
+
+/// serde の `rc` の機能を使わずに、共有した列を中身のまま保存する。
+fn serialize_choices<S: Serializer>(
+    choices: &Arc<[Choice]>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    choices.as_ref().serialize(serializer)
 }
 
 /// 復元の途中の形。名前を `PendingDecision` にそろえ、保存と復元で同じ形にする。
@@ -67,7 +79,7 @@ impl PendingDecision {
         Some(Self {
             player,
             kind,
-            choices,
+            choices: choices.into(),
             picks,
         })
     }

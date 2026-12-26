@@ -43,7 +43,53 @@ pub struct Passive {
     pub per: Option<PassiveCount>,
 }
 
+/// 継続効果が、場のカードのほかに読むもの。無ければ、それが変わっても派生値を使い直せる。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// 場のポケモンのダメカンと特殊状態。
+    pub(crate) field_state: bool,
+    /// サイドの残り枚数。
+    pub(crate) prizes: bool,
+    /// 手札の枚数。
+    pub(crate) hands: bool,
+    /// トラッシュにある、この名前のカードの枚数。
+    pub(crate) discarded: Option<CardId>,
+}
+
 impl Passive {
+    /// 場のカードのほかに、ダメカン、特殊状態、サイドの残り枚数、手札やトラッシュの枚数を読むか。
+    #[must_use]
+    pub fn reads_counts(&self) -> bool {
+        self.reads() != Reads::default()
+    }
+
+    pub(crate) fn reads(&self) -> Reads {
+        let mut reads = Reads::default();
+        let mut filter = |filter: FieldFilter| reads.field_state |= filter.state.is_some();
+        if let Recipients::Field(recipients) = self.recipients {
+            filter(recipients);
+        }
+        match self.condition {
+            PassiveCondition::Holder(wanted)
+            | PassiveCondition::FewerThan { filter: wanted, .. }
+            | PassiveCondition::AtLeast { filter: wanted, .. } => filter(wanted),
+            PassiveCondition::Hand(_) => reads.hands = true,
+            PassiveCondition::Always
+            | PassiveCondition::MorePrizesRemaining
+            | PassiveCondition::ToolAttached(_)
+            | PassiveCondition::SecondPlayersFirstTurn
+            | PassiveCondition::AnyToolAttached
+            | PassiveCondition::AllInPlay(_) => {}
+        }
+        match self.per {
+            Some(PassiveCount::Pokemon(wanted)) => reads.field_state |= wanted.state.is_some(),
+            Some(PassiveCount::PrizesTaken(_)) => reads.prizes = true,
+            Some(PassiveCount::Discarded(named)) => reads.discarded = Some(named),
+            Some(PassiveCount::EnergiesOnThis(_)) | None => {}
+        }
+        reads
+    }
+
     /// `recipients` が受ける、重なる効果。
     #[must_use]
     pub fn new(recipients: Recipients, effect: ContinuousEffect) -> Self {

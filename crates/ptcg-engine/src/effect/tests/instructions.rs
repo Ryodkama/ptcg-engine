@@ -668,7 +668,7 @@ fn continuous_effect_is_applied_for_the_duration() {
         },
     );
     assert_resolved(&mut game);
-    let active = game.active(YOU).card();
+    let active = game.active(YOU).id();
     let applied: Vec<AppliedKind> = game
         .state()
         .effects_on(active, Phase::Turn)

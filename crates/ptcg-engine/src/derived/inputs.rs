@@ -1,0 +1,270 @@
+//! 派生値が決まるもの。
+//!
+//! 派生値の計算は状態を直接読まず、ここに写したものだけを読む。写したものが前と同じなら、
+//! 計算し直さなくても派生値は同じになる。ダメカン、手札の枚数などは、読む効果が場にあるときだけ写す。
+//! ここに無いものは派生値に影響しない。
+
+use smallvec::SmallVec;
+
+use crate::applied::{AppliedKind, Origin, Phase};
+use crate::card::CardInstance;
+use crate::catalog::{ContinuousEffect, Passive, Reads};
+use crate::condition::SpecialConditions;
+use crate::damage::DamageCounters;
+use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::state::GameState;
+use crate::turn::TurnInfo;
+use crate::zones::Zone;
+
+/// 場の 1 枚のカード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Placed {
+    pub(super) card: CardIdx,
+    pub(super) id: CardId,
+}
+
+/// 場のポケモン 1 匹。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FieldInput {
+    pub(super) player: PlayerId,
+    pub(super) top: Placed,
+    pub(super) zone: Zone,
+    /// つけた順。
+    pub(super) energies: SmallVec<[Placed; 2]>,
+    /// つけた順。
+    pub(super) tools: SmallVec<[Placed; 1]>,
+    /// ダメカンと特殊状態。読む効果があるときだけ写す。
+    pub(super) condition: Option<(DamageCounters, SpecialConditions)>,
+}
+
+/// 効果が数えるもの。並びはプレイヤー 0、1 の順。読む効果があるときだけ写し、無ければ 0。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Counts {
+    prizes_taken: [usize; 2],
+    hands: [usize; 2],
+    /// トラッシュにある、この名前のカードの枚数。
+    discarded: Vec<(PlayerId, CardId, usize)>,
+}
+
+/// 対戦の始めのサイドの枚数（あそびかた「対戦の準備」）。
+const PRIZE_COUNT: usize = 6;
+
+impl Counts {
+    fn of(counts: [usize; 2], player: PlayerId) -> usize {
+        let [first, second] = counts;
+        match player {
+            PlayerId::P0 => first,
+            PlayerId::P1 => second,
+        }
+    }
+
+    /// `player` がとったサイドの枚数。
+    pub(super) fn prizes_taken(&self, player: PlayerId) -> usize {
+        Self::of(self.prizes_taken, player)
+    }
+
+    /// `player` の手札の枚数。
+    pub(super) fn hand(&self, player: PlayerId) -> usize {
+        Self::of(self.hands, player)
+    }
+
+    /// `player` のトラッシュにある、`named` と同じ名前のカードの枚数。
+    pub(super) fn discarded(&self, player: PlayerId, named: CardId) -> usize {
+        self.discarded
+            .iter()
+            .find(|&&(owner, id, _)| (owner, id) == (player, named))
+            .map_or(0, |&(_, _, count)| count)
+    }
+}
+
+/// 派生値が決まるもの。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Inputs {
+    /// プレイヤー 0、1 の順に、バトル場、ベンチの順。
+    pub(super) field: SmallVec<[FieldInput; 12]>,
+    /// 場のスタジアムと、出したプレイヤー。
+    pub(super) stadiums: SmallVec<[(PlayerId, Placed); 1]>,
+    /// ポケモンが受けて働いている継続効果。`field` の順に、受けた順。
+    pub(super) on_pokemon: Vec<(CardIdx, ContinuousEffect, Origin)>,
+    /// プレイヤーが受けて働いている継続効果。プレイヤー 0、1 の順に、受けた順。
+    pub(super) on_players: Vec<(PlayerId, Passive, Origin)>,
+    /// サイドの残り枚数が、相手より多いプレイヤー。
+    pub(super) more_prizes: Option<PlayerId>,
+    /// 後攻プレイヤーの最初の番か。
+    pub(super) second_players_first_turn: bool,
+    pub(super) counts: Counts,
+}
+
+impl Inputs {
+    /// 今の盤面のもの。`phase` は、受けている効果のうち働くものを決める。
+    pub(crate) fn new(state: &GameState, phase: Phase) -> Self {
+        let placed = |card| {
+            state.card(card).map(|instance| Placed {
+                card,
+                id: instance.id(),
+            })
+        };
+        let mut inputs = Self {
+            second_players_first_turn: state
+                .turn()
+                .is_some_and(TurnInfo::is_second_players_first_turn),
+            more_prizes: PlayerId::ALL.into_iter().find(|&player| {
+                let prizes = |player| state.zones(player).prizes().len();
+                prizes(player) > prizes(player.opponent())
+            }),
+            ..Self::default()
+        };
+        for player in PlayerId::ALL {
+            let zones = state.zones(player);
+            let active = zones.active().map(|pokemon| (Zone::Active, pokemon));
+            let bench = zones.bench().iter().map(|pokemon| (Zone::Bench, pokemon));
+            for (zone, pokemon) in active.into_iter().chain(bench) {
+                let Some(top) = placed(pokemon.card()) else {
+                    continue;
+                };
+                let energies = pokemon.energies().iter().copied();
+                let tools = pokemon.tools().iter().copied();
+                inputs.field.push(FieldInput {
+                    player,
+                    top,
+                    zone,
+                    energies: energies.filter_map(placed).collect(),
+                    tools: tools.filter_map(placed).collect(),
+                    condition: None,
+                });
+                inputs
+                    .on_pokemon
+                    .extend(
+                        state.effects_on(pokemon.id(), phase).filter_map(
+                            |(kind, origin)| match kind {
+                                AppliedKind::Continuous(effect) => {
+                                    Some((top.card, *effect, origin))
+                                }
+                                // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
+                                AppliedKind::Listener(_) => None,
+                                #[cfg(test)]
+                                AppliedKind::Test(_) => None,
+                            },
+                        ),
+                    );
+            }
+            let stadium = zones.stadium().and_then(placed);
+            inputs
+                .stadiums
+                .extend(stadium.map(|stadium| (player, stadium)));
+            let effects = state.effects_on_player(player, phase);
+            inputs
+                .on_players
+                .extend(effects.map(|(passive, origin)| (player, passive.clone(), origin)));
+        }
+        inputs.read_more(state);
+        inputs
+    }
+
+    /// 場の継続効果が読む、ダメカンや手札の枚数などを写す。働かない効果のぶんも写してよい。
+    fn read_more(&mut self, state: &GameState) {
+        let catalog = state.catalog();
+        // ほとんどの盤面には無いので、先に確かめる。
+        let any = |placed: &[Placed]| placed.iter().any(|card| catalog.reads_counts(card.id));
+        let on_field = self.field.iter().any(|pokemon| {
+            catalog.reads_counts(pokemon.top.id) || any(&pokemon.energies) || any(&pokemon.tools)
+        });
+        let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
+        let on_player = |(_, passive, _): &(_, Passive, _)| passive.reads_counts();
+        if !on_field && !self.stadiums.iter().any(stadium) && !self.on_players.iter().any(on_player)
+        {
+            return;
+        }
+        let mut reads = Reads::default();
+        let mut discarded: SmallVec<[(PlayerId, CardId); 2]> = SmallVec::new();
+        let mut add = |player, passive: &Passive| {
+            let more = passive.reads();
+            reads.field_state |= more.field_state;
+            reads.prizes |= more.prizes;
+            reads.hands |= more.hands;
+            if let Some(named) = more.discarded
+                && !discarded.contains(&(player, named))
+            {
+                discarded.push((player, named));
+            }
+        };
+        for pokemon in &self.field {
+            let player = pokemon.player;
+            let abilities = catalog.abilities(pokemon.top.id).iter();
+            for passive in abilities.flat_map(|ability| &ability.passives) {
+                add(player, passive);
+            }
+            for tool in &pokemon.tools {
+                let passives = catalog.trainer_passives(tool.id).iter();
+                passives.for_each(|passive| add(player, passive));
+            }
+            for energy in &pokemon.energies {
+                let def = catalog.special_energy(energy.id);
+                let passives = def.into_iter().flat_map(|def| &def.passives);
+                passives.for_each(|passive| add(player, passive));
+            }
+        }
+        for &(player, stadium) in &self.stadiums {
+            let passives = catalog.trainer_passives(stadium.id).iter();
+            passives.for_each(|passive| add(player, passive));
+        }
+        for (player, passive, _) in &self.on_players {
+            add(*player, passive);
+        }
+        if reads.field_state {
+            for pokemon in &mut self.field {
+                let found = state.zones(pokemon.player).find_pokemon(pokemon.top.card);
+                pokemon.condition =
+                    found.map(|(_, found)| (found.damage_counters(), *found.conditions()));
+            }
+        }
+        if reads.prizes {
+            self.counts.prizes_taken = PlayerId::ALL
+                .map(|player| PRIZE_COUNT.saturating_sub(state.zones(player).prizes().len()));
+        }
+        if reads.hands {
+            self.counts.hands = PlayerId::ALL.map(|player| state.zones(player).hand().len());
+        }
+        for (player, named) in discarded {
+            let name = catalog.name_id(named);
+            let same = |&&card: &&CardIdx| {
+                let id = state.card(card).map(CardInstance::id);
+                name.is_some() && id.and_then(|id| catalog.name_id(id)) == name
+            };
+            let count = state.zones(player).discard().iter().filter(same).count();
+            self.counts.discarded.push((player, named, count));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use smallvec::smallvec;
+
+    use super::*;
+
+    /// 同じ枚数で中身だけが違うときと、同じ添字で ID だけが違うとき（作り直した裏向きのポケモン）も区別する。
+    #[test]
+    fn inputs_differ_when_only_a_card_differs() {
+        let placed = |card, id| Placed {
+            card: CardIdx(card),
+            id: CardId(id),
+        };
+        let field = |top, energy| Inputs {
+            field: smallvec![FieldInput {
+                player: PlayerId::P0,
+                top,
+                zone: Zone::Active,
+                energies: smallvec![energy],
+                tools: smallvec![],
+                condition: None,
+            }],
+            ..Inputs::default()
+        };
+        let inputs = field(placed(0, 1), placed(1, 10));
+        assert_eq!(inputs, inputs.clone());
+        assert_ne!(inputs, field(placed(0, 2), placed(1, 10)));
+        assert_ne!(inputs, field(placed(0, 1), placed(2, 10)));
+        assert_ne!(inputs, field(placed(0, 1), placed(1, 11)));
+    }
+}

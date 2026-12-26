@@ -34,9 +34,24 @@ pub(crate) struct CardEffects {
     pub(crate) missing: Vec<EffectSlot>,
     /// 効果文ごとに当てた登録。ワザ、特性、トレーナーズの順。
     pub(crate) sources: Vec<(EffectSlot, EffectSource)>,
+    /// 場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。
+    pub(crate) reads_counts: bool,
 }
 
 impl CardEffects {
+    fn with_reads_counts(self) -> Self {
+        let abilities = self.abilities.iter();
+        let reads_counts = abilities
+            .flat_map(|ability| &ability.passives)
+            .chain(self.trainer_passives())
+            .chain(self.energy.iter().flat_map(|def| &def.passives))
+            .any(Passive::reads_counts);
+        Self {
+            reads_counts,
+            ..self
+        }
+    }
+
     pub(crate) fn trainer_effect(&self) -> Option<&UseEffect> {
         match self.trainer.as_ref()? {
             TrainerText::Use(usage) | TrainerText::StadiumUse(usage) => Some(usage),
@@ -201,6 +216,7 @@ pub(crate) fn resolve(
             CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
             CardData::Trainer(t) => trainer(t, registry, &names),
         })
+        .map(|effects| effects.map(CardEffects::with_reads_counts))
         .collect()
 }
 
