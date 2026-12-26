@@ -603,7 +603,10 @@ fn a_knocked_out_pokemon_flips_a_coin() {
 fn used(kind: TrainerKind, text: &str) -> UseEffect {
     match trainer(kind, text) {
         TrainerText::Use(usage) | TrainerText::StadiumUse(usage) => *usage,
-        TrainerText::Passives(_) | TrainerText::Triggers(_) => panic!("使わない：{text}"),
+        TrainerText::Passives(_)
+        | TrainerText::Triggers(_)
+        | TrainerText::Fossil(_)
+        | TrainerText::Machine { .. } => panic!("使わない：{text}"),
     }
 }
 

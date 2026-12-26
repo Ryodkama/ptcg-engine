@@ -225,6 +225,11 @@ def provided_types(provides):
     return types if isinstance(types, list) else [types]
 
 
+def printed_hp(card):
+    """ポケモンか、場に出した化石の HP。"""
+    return card.get("fossil", card)["hp"]
+
+
 def expected(cards, observation):
     """辞書の観測から、`decode` が返すはずの形を作る。"""
     me = observation["me"]
@@ -279,7 +284,8 @@ def expected(cards, observation):
             costs = list(stats["attack_costs"])
             result["stats"] = {
                 "max_hp": stats["max_hp"],
-                "retreat": stats["retreat_cost"],
+                # 化石は、にげるためのエネルギーを持たない。
+                "retreat": stats["retreat_cost"] or 0,
                 "attack_costs": costs + [-1] * (4 - len(costs)),
                 "weakness": (weakness["type"], weakness.get("times", 0), weakness.get("plus", 0)),
                 "resistance": (resistance["type"], resistance["minus"]),
@@ -311,7 +317,7 @@ def expected(cards, observation):
             "evolved_from": place(view["evolved_from"], path, "evolved_from"),
             "energies": place(view["energies"], path, "energy"),
             "tools": place(view["tools"], path, "tool"),
-            "hp": cards.card(card["id"])["hp"] if card else 0,
+            "hp": printed_hp(cards.card(card["id"])) if card else 0,
             "damage": view["damage_counters"] * 10,
             "entered": (entered or 0, entered is not None and entered == number),
             **counters,

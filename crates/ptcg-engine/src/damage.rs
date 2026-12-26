@@ -8,14 +8,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{
-    AttackerTraits, CardTags, EnergyType, Hp, Resistance, Weakness, WeaknessModifier,
+    AttackerTraits, CardKind, CardTags, EnergyType, Hp, Resistance, Stage, Weakness,
+    WeaknessModifier,
 };
 use crate::config::RuleSet;
 use crate::derived::{Derived, ModifierStep};
 use crate::effect::{Expr, PlayerSpec, Target};
 use crate::ids::CardIdx;
 use crate::state::{GameState, ZoneError};
-use crate::zones::Zone;
+use crate::zones::{FieldPokemon, Zone};
 
 /// ダメカン 1 個のダメージ（上級ガイド p.5）。
 const DAMAGE_PER_COUNTER: u32 = 10;
@@ -259,6 +260,10 @@ pub(crate) fn attack_damage(
     let active = at.zone == Zone::Active;
     let traits = attacker_traits(state, derived, attacker).ok_or(ZoneError::NotInPlay(attacker))?;
     let receiver_tags = pokemon_tags(state, target);
+    let receiver_evolved = state
+        .card(target)
+        .and_then(|card| state.catalog().stage(card.id()))
+        .is_some_and(|stage| stage != Stage::Basic);
     let total = |holder: CardIdx, step: ModifierStep| {
         derived
             .damage_modifiers()
@@ -268,6 +273,7 @@ pub(crate) fn attack_damage(
                     && m.step == step
                     && m.when.holds(user, at.player)
                     && (active || !m.active_only)
+                    && (receiver_evolved || !m.receiver_evolved)
                     && m.receiver_tag.is_none_or(|tag| receiver_tags.contains(tag))
                     && m.from.is_none_or(|from| from.matches(traits))
             })
@@ -310,7 +316,20 @@ pub(crate) fn attacker_traits<'a>(
         types: values.types(),
         tags: pokemon_tags(state, attacker),
         has_ability: values.abilities_active(),
+        has_special_energy: has_special_energy(state, pokemon),
+        energies: values.energy().total(),
         conditions: pokemon.conditions(),
+    })
+}
+
+/// `pokemon` に、特殊エネルギーがついているか。
+fn has_special_energy(state: &GameState, pokemon: &FieldPokemon) -> bool {
+    let mut energies = pokemon.energies().iter();
+    energies.any(|&energy| {
+        state
+            .card(energy)
+            .and_then(|card| state.catalog().kind(card.id()))
+            == Some(CardKind::SpecialEnergy)
     })
 }
 

@@ -445,6 +445,10 @@ impl<'a> Scope<'a> {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
                 }
             })
+            && traits.tool.is_none_or(|tool| {
+                let mut tools = pokemon.tools().iter();
+                tools.any(|&card| self.matches(card, &CardFilter::SameName(tool), &[]))
+            })
             && traits.remaining_hp.is_none_or(|(cmp, hp)| {
                 self.remaining_hp(pokemon)
                     .is_some_and(|remaining| cmp.holds(remaining.0.into(), hp.0.into()))
@@ -873,7 +877,7 @@ pub(crate) fn can_skip_stage1(state: &GameState, card: CardIdx, base: CardIdx) -
                         ..
                     }
                 )
-            }) && catalog.is_basic_pokemon(base)
+            }) && catalog.stage(base) == Some(Stage::Basic)
                 && catalog.can_evolve_skipping_stage1(evolution, base)
         }
         (None, _) | (_, None) => false,
@@ -949,16 +953,23 @@ impl Scope<'_> {
             return false;
         };
         let catalog = state.catalog();
-        let Some(kind) = catalog.kind(id) else {
+        // 化石は、場に出ているときだけポケモン。
+        let kind = if catalog.is_fossil(id) && state.find_pokemon(card).is_some() {
+            catalog.kind_in_play(id)
+        } else {
+            catalog.kind(id)
+        };
+        let Some(kind) = kind else {
             return false;
         };
         match filter {
             CardFilter::Any => true,
             CardFilter::Pokemon => kind.is_pokemon(),
             CardFilter::BasicPokemon => kind.is_basic_pokemon(),
-            CardFilter::PokemonOfType(wanted) => catalog
-                .pokemon(id)
-                .is_some_and(|stats| stats.pokemon_type == *wanted),
+            CardFilter::PokemonOfType(wanted) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| stats.pokemon_type == *wanted)
+            }
             CardFilter::PokemonWithTag(tag) => kind.is_pokemon() && catalog.tags(id).contains(*tag),
             CardFilter::WithTag(tag) => catalog.tags(id).contains(*tag),
             CardFilter::NameContains(part) => catalog.name_contains(id, *part),
@@ -985,9 +996,10 @@ impl Scope<'_> {
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }
-            CardFilter::HpAtMost(most) => catalog
-                .pokemon(id)
-                .is_some_and(|stats| stats.hp.0 <= most.0),
+            CardFilter::HpAtMost(most) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| stats.hp.0 <= most.0)
+            }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),
             CardFilter::DifferentTypeFromPicked => card_type(state, id).is_none_or(|wanted| {

@@ -418,7 +418,15 @@ fn write_trainer_kind(out: &mut impl Write, t: &Trainer) -> io::Result<()> {
         TrainerKind::Stadium => "スタジアム",
         TrainerKind::Tool => "ポケモンのどうぐ",
     };
-    writeln!(out, "  {kind}")
+    match &t.fossil {
+        Some(fossil) => writeln!(
+            out,
+            "  {kind}、{}タイプ、HP {} のたねポケモンとして場に出せる",
+            type_name(fossil.pokemon_type),
+            fossil.hp.0
+        ),
+        None => writeln!(out, "  {kind}"),
+    }
 }
 
 /// 効果文 1 つの、見出し、効果文、当てた登録、効果の木。
@@ -431,8 +439,8 @@ fn write_effect(
 ) -> Result<()> {
     let id = card.id();
     let (heading, tree) = match (card, slot) {
-        (CardData::Pokemon(p), EffectSlot::Attack(i)) => {
-            let attack = p.attacks.get(usize::from(i.0)).context("ワザが無い")?;
+        (_, EffectSlot::Attack(i)) => {
+            let attack = card.attacks().get(usize::from(i.0)).context("ワザが無い")?;
             let cost: String = attack.cost.iter().map(|t| type_symbol(*t)).collect();
             let damage = attack.damage.map_or_else(String::new, damage_text);
             (
@@ -440,8 +448,11 @@ fn write_effect(
                 db.attack_def(id, i).map(|def| format!("{def:#?}")),
             )
         }
-        (CardData::Pokemon(p), EffectSlot::Ability(i)) => {
-            let ability = p.abilities.get(usize::from(i.0)).context("特性が無い")?;
+        (_, EffectSlot::Ability(i)) => {
+            let ability = card
+                .abilities()
+                .get(usize::from(i.0))
+                .context("特性が無い")?;
             (
                 format!("特性 {}", ability.name),
                 ability_tree(db, id, i, source),
@@ -461,21 +472,9 @@ fn write_effect(
                 .map(|def| format!("{def:#?}")),
         ),
         (CardData::Pokemon(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
-        | (
-            CardData::BasicEnergy(_),
-            EffectSlot::Attack(_)
-            | EffectSlot::Ability(_)
-            | EffectSlot::Trainer
-            | EffectSlot::SpecialEnergy,
-        )
-        | (
-            CardData::Trainer(_),
-            EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::SpecialEnergy,
-        )
-        | (
-            CardData::SpecialEnergy(_),
-            EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
-        ) => {
+        | (CardData::BasicEnergy(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
+        | (CardData::Trainer(_), EffectSlot::SpecialEnergy)
+        | (CardData::SpecialEnergy(_), EffectSlot::Trainer) => {
             bail!("カード ID {} に {slot} が無い", id.0)
         }
     };

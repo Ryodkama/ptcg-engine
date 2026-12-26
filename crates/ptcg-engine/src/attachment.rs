@@ -1,4 +1,4 @@
-//! 付いているポケモンにつけられないエネルギーと、番の終わりにトラッシュするエネルギーのトラッシュ。
+//! 付いているポケモンにつけられないエネルギーと、番の終わりにトラッシュするエネルギーとどうぐのトラッシュ。
 //!
 //! 「ロケット団のエネルギー」は、「ロケット団のポケモン」以外に付いているならトラッシュする。進化などで
 //! 付いている先が変わったときに、きぜつを確かめるのと同じ時点で確かめる。つけられないポケモンに
@@ -36,12 +36,41 @@ pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), Z
     Ok(())
 }
 
-/// `player` の場のポケモンに付いている、「自分の番の終わりにトラッシュする」エネルギーを、すべてトラッシュする。
-/// 1 枚でもトラッシュしたら `true`。効果のなくなった特殊エネルギーは残る。
+/// `player` の場のポケモンに付いている、「自分の番の終わりにトラッシュする」エネルギーとどうぐを、すべて
+/// トラッシュする。1 枚でもトラッシュしたら `true`。効果のなくなったカードは残る（どうぐは公式 Q&A の
+/// 「ワザマシン デヴォリューション」と「ジャミングタワー」）。
 pub(crate) fn discard_at_end_of_turn(
     state: &mut GameState,
     player: PlayerId,
 ) -> Result<bool, ZoneError> {
+    let energies = discard_energies(state, player)?;
+    let tools = discard_tools(state, player)?;
+    Ok(energies || tools)
+}
+
+fn discard_tools(state: &mut GameState, player: PlayerId) -> Result<bool, ZoneError> {
+    let mut discard: Vec<(CardIdx, CardIdx)> = Vec::new();
+    for pokemon in state.zones(player).field() {
+        let ends = |&&tool: &&CardIdx| {
+            let id = state.card(tool).map(|card| card.id());
+            id.is_some_and(|id| state.catalog().tool_discarded_at_end_of_turn(id))
+        };
+        let holder = pokemon.card();
+        let mut found = pokemon.tools().iter().filter(ends).peekable();
+        // 派生値は重いので、あるときだけ求める。
+        let negated = found.peek().is_some()
+            && (state.derived().pokemon(holder)).is_some_and(PokemonDerived::tools_negated);
+        if !negated {
+            discard.extend(found.map(|&tool| (holder, tool)));
+        }
+    }
+    for &(holder, tool) in &discard {
+        state.detach_tool(holder, tool, Pile::Discard)?;
+    }
+    Ok(!discard.is_empty())
+}
+
+fn discard_energies(state: &mut GameState, player: PlayerId) -> Result<bool, ZoneError> {
     if !state.derived().special_energy_in_play() {
         return Ok(false);
     }

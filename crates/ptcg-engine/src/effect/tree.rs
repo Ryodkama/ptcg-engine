@@ -565,6 +565,9 @@ pub struct PokemonTraits {
     pub with_ability: bool,
     /// ついているエネルギー。
     pub energy: Option<EnergyFilter>,
+    /// このカードと同じ名前の「ポケモンのどうぐ」がついている。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<CardId>,
     /// ダメカンがのっている。
     pub damaged: bool,
     /// 残り HP。

@@ -168,6 +168,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 自分の{kind}全員のHPを、すべて回復する。（値 「テラスタル」のポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーをすべてトラッシュし、\
+              自分の「テラスタル」のポケモン全員のHPを、すべて回復する。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::DamagedWithTag(CardTag::Terastal),
+                        store: Var(1),
+                    },
+                    Effect::Heal {
+                        target: Target::Chosen(Var(1)),
+                        amount: mul(Expr::DamageCounters(Target::Chosen(Var(1))), n(10)),
+                    },
+                ]),
+            ])))
+        },
+    },
     // 句 {who}のHPを「{n}」回復する。（値 10、このポケモン）
     Entry {
         key: "このポケモンのHPを「10」回復する。",

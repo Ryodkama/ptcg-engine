@@ -41,7 +41,7 @@ enum TestCard {
         /// どうぐが、付いているかぎり出来事に合わせて働く効果。
         triggers: Vec<Trigger>,
         /// グッズとサポートを使うときの定義。
-        usage: Option<UseEffect>,
+        usage: Option<Box<UseEffect>>,
     },
 }
 
@@ -207,7 +207,7 @@ impl TestCatalog {
             kind,
             passives: Vec::new(),
             triggers: Vec::new(),
-            usage: Some(usage),
+            usage: Some(Box::new(usage)),
         };
         self.register(id, card)
     }
@@ -320,7 +320,7 @@ impl CardCatalog for TestCatalog {
 
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         match self.cards.get(&id)? {
-            TestCard::Trainer { usage, .. } => usage.as_ref(),
+            TestCard::Trainer { usage, .. } => usage.as_deref(),
             TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_) => None,
         }
     }

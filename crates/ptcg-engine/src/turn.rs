@@ -207,6 +207,11 @@ pub(crate) enum TurnFrame {
     Draw,
     /// 番の中の行動を選ぶ。行動のあとは、番を終えるまでこのフレームをもう一度積む。
     Main,
+    /// 手番のプレイヤーがにげるときに、コインを投げる。オモテなら、エネルギーのトラッシュへ進む。
+    RetreatCoin {
+        /// にげるためのエネルギーの数。
+        cost: u8,
+    },
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
     /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
@@ -287,7 +292,9 @@ impl TurnFrame {
                 let choices = attack::second_attack_choices(state, turn, attacker, own);
                 or_done(turn.player(), DecisionKind::SecondAttack, choices)
             }
-            TurnFrame::Draw | TurnFrame::End | TurnFrame::Ended => None,
+            TurnFrame::Draw | TurnFrame::RetreatCoin { .. } | TurnFrame::End | TurnFrame::Ended => {
+                None
+            }
         }
     }
 
@@ -313,6 +320,7 @@ impl TurnFrame {
                 state.move_deck_top(player, Location::new(player, Zone::Hand))?;
                 state.push_frame(Frame::Turn(TurnFrame::Main));
             }
+            TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
             TurnFrame::RetreatEnergy {
@@ -367,7 +375,7 @@ impl TurnFrame {
             }
             TurnFrame::DeclaredAbilities => actions::answer_declared(state, choice),
             TurnFrame::SecondAttack { .. } => actions::answer_second_attack(state, choice),
-            TurnFrame::Draw | TurnFrame::End | TurnFrame::Ended => {
+            TurnFrame::Draw | TurnFrame::RetreatCoin { .. } | TurnFrame::End | TurnFrame::Ended => {
                 Err(InternalError::UnexpectedChoice(choice))
             }
         }
@@ -413,6 +421,10 @@ impl TurnFrame {
                         actions::retreat_cost(state, turn.player()) == Some(cost)
                     })
                 }
+            }
+            TurnFrame::RetreatCoin { cost } => {
+                let turn = state.turn();
+                turn.is_some_and(|turn| actions::retreat_cost(state, turn.player()) == Some(cost))
             }
             TurnFrame::Draw
             | TurnFrame::Main

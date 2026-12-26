@@ -154,6 +154,9 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "evolved_from",
     "own_bench",
     "own_attacks",
+    "this_tool",
+    "with_special_energy",
+    "energies_at_most",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -167,6 +170,8 @@ pub(super) enum Argument {
     BasicExceptColorless,
     Evolved,
     WithAbility,
+    WithSpecialEnergy,
+    EnergiesAtMost,
     Active,
     Stage(Stage),
     Benched,
@@ -204,6 +209,9 @@ impl Argument {
             Argument::AttacksOf(AttackLender::EvolvedFrom) => 13,
             Argument::AttacksOf(AttackLender::OwnBench) => 14,
             Argument::OwnAttacks => 15,
+            Argument::AttacksOf(AttackLender::ThisTool) => 16,
+            Argument::WithSpecialEnergy => 17,
+            Argument::EnergiesAtMost => 18,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -316,6 +324,7 @@ names! {
         AttackOf "AttackOf" = Choice::AttackOf { .. },
         UseAbility "UseAbility" = Choice::UseAbility { .. },
         UseStadium "UseStadium" = Choice::UseStadium,
+        DiscardFossil "DiscardFossil" = Choice::DiscardFossil { .. },
         EndTurn "EndTurn" = Choice::EndTurn,
         Done "Done" = Choice::Done,
         Yes "Yes" = Choice::Yes,
@@ -388,6 +397,10 @@ names! {
             ContinuousEffect::DamageTakenFromOpponents { .. },
         AttackDamage "AttackDamage" = ContinuousEffect::AttackDamage { .. },
         AttackDamageOf "AttackDamageOf" = ContinuousEffect::AttackDamageOf { .. },
+        WeaknessTimes "WeaknessTimes" = ContinuousEffect::WeaknessTimes(_),
+        RetreatNeedsHeads "RetreatNeedsHeads" = ContinuousEffect::RetreatNeedsHeads,
+        DamageToOpponentsActiveEvolved "DamageToOpponentsActiveEvolved" =
+            ContinuousEffect::DamageToOpponentsActiveEvolved(_),
     }
 }
 

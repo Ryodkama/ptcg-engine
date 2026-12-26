@@ -60,6 +60,16 @@ pub enum TrainerText {
     StadiumUse(Box<UseEffect>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
+    /// 化石：場に出ているかぎりの決まり（「特殊状態にならず、にげられない」）。自分の番にトラッシュできることは、
+    /// どの化石でも同じなので、エンジンが持つ。
+    Fossil(Vec<Passive>),
+    /// ワザを持つポケモンのどうぐ：そのワザを使えるようにする効果。
+    Machine {
+        /// 付いているかぎり働く効果。
+        passives: Vec<Passive>,
+        /// 「自分の番の終わりにトラッシュする」か。
+        discarded_at_end_of_turn: bool,
+    },
     /// ポケモンのどうぐ：付いているかぎり、出来事に合わせて働く効果（「自分の番の終わりに」）。
     Triggers(Vec<Trigger>),
 }

@@ -206,6 +206,7 @@ impl CheckupFrame {
             | Choice::AttackOf { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
+            | Choice::DiscardFossil { .. }
             | Choice::EndTurn
             | Choice::Yes
             | Choice::No
