@@ -225,6 +225,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - `history` には、対戦中に 1 回だけの効果を使った記録も並べます（#147）。2 つのタイプとして働くエネルギーは、`energy_total` では 1 個と数えます。
 - `history` のカードは、記録のあとに動くことがあるので、`entities` の行ではなくカードの番号だけで表します（#204）。ワザと特性を使ったポケモンは、まだ場にいれば行を指します（#210）。
 - 版 7 で、`resolving` に `using_card` と `using_attack`（今解決しているワザ）、`history` に `attack_card`（使ったワザが書かれているカード）、`globals` に `first_attack`（1 回目のワザの途中か）、`effects` に `attack_card`（使えないワザが書かれているカード）を足しました（#215）。
+- 版 9 で、`globals` に `decision_purpose`（選んだものの使いみち）、`decision_purpose_amount`、`decision_purpose_second`、`decision_purpose_third`、`decision_remaining` を足しました（#232）。`action_keys` にも使いみちを入れます。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。
 - 観測と判断だけから作ります。`CardIdx` は意味の無い番号なので出さず、同じ観測の中の行で指します。

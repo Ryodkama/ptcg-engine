@@ -6,7 +6,7 @@ use ptcg_cards::OWNERS;
 use ptcg_engine::{
     AttackLender, CardTag, Choice, ContinuousEffect, DamageMark, DecisionKind, EffectPeriod,
     EffectPrompt, EffectSource, EnergyType, FieldFilter, NewActiveReason, OwnerId, PokemonAction,
-    Recipients, SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
+    Purpose, Recipients, SpecialCondition, Stage, TrainerKind, TriggerTiming, TriggerWhen, Whose,
 };
 
 use super::number;
@@ -31,12 +31,13 @@ impl Vocabulary {
 }
 
 /// すべての語彙。
-pub(super) const ALL: [Vocabulary; 21] = [
+pub(super) const ALL: [Vocabulary; 22] = [
     SIDE,
     ZONE,
     ANSWER,
     DECISION,
     PROMPT,
+    PURPOSE,
     NEW_ACTIVE,
     TIMING,
     ACTION,
@@ -86,6 +87,7 @@ vocabularies! {
     ANSWER "answer" = &["no", "yes"];
     DECISION "decision" = DECISIONS;
     PROMPT "prompt" = PROMPTS;
+    PURPOSE "purpose" = PURPOSES;
     NEW_ACTIVE "new_active_reason" = NEW_ACTIVE_REASONS;
     TIMING "trigger_timing" = TIMINGS;
     ACTION "action" = ACTIONS;
@@ -286,6 +288,40 @@ names! {
         Attack "Attack" = EffectPrompt::Attack,
         YesNo "YesNo" = EffectPrompt::YesNo,
         Option "Option" = EffectPrompt::Option { .. },
+    }
+}
+
+names! {
+    PURPOSES, purpose_code(Purpose) {
+        Unknown "Unknown" = Purpose::Unknown,
+        ToHand "ToHand" = Purpose::ToHand,
+        ShuffleIntoDeck "ShuffleIntoDeck" = Purpose::ShuffleIntoDeck,
+        ToDeckTop "ToDeckTop" = Purpose::ToDeckTop,
+        ToDeckBottom "ToDeckBottom" = Purpose::ToDeckBottom,
+        Discard "Discard" = Purpose::Discard,
+        ToBench "ToBench" = Purpose::ToBench,
+        Reveal "Reveal" = Purpose::Reveal,
+        Attach "Attach" = Purpose::Attach,
+        MoveEnergy "MoveEnergy" = Purpose::MoveEnergy,
+        ReceiveEnergy "ReceiveEnergy" = Purpose::ReceiveEnergy,
+        UseAttached "UseAttached" = Purpose::UseAttached,
+        SwitchIn "SwitchIn" = Purpose::SwitchIn,
+        Damage "Damage" = Purpose::Damage,
+        PlaceDamageCounters "PlaceDamageCounters" = Purpose::PlaceDamageCounters,
+        RemoveDamageCounters "RemoveDamageCounters" = Purpose::RemoveDamageCounters,
+        Heal "Heal" = Purpose::Heal,
+        KnockOut "KnockOut" = Purpose::KnockOut,
+        Evolve "Evolve" = Purpose::Evolve,
+        EvolveInto "EvolveInto" = Purpose::EvolveInto,
+        Replace "Replace" = Purpose::Replace,
+        ReplaceWith "ReplaceWith" = Purpose::ReplaceWith,
+        ReceiveEffect "ReceiveEffect" = Purpose::ReceiveEffect,
+        ApplyCondition "ApplyCondition" = Purpose::ApplyCondition,
+        RecoverConditions "RecoverConditions" = Purpose::RecoverConditions,
+        AttackSource "AttackSource" = Purpose::AttackSource,
+        UseAttack "UseAttack" = Purpose::UseAttack,
+        FlipCoin "FlipCoin" = Purpose::FlipCoin,
+        Amount "Amount" = Purpose::Amount,
     }
 }
 

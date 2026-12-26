@@ -8,7 +8,7 @@ use super::cards::Cards;
 use super::convert::{Int, card_ids, player_from, settings_from, to_python};
 use super::encoded::Encoded;
 use super::errors::game_error;
-use super::game::{Game, Outcome};
+use super::game::{Game, Outcome, events};
 use crate::game::End;
 use crate::vec_env::{self, Encodings, FinalGames, Slot, VecEnvSettings};
 use crate::view::player_number;
@@ -165,7 +165,7 @@ pub(super) struct VecEnv(vec_env::VecEnv);
 impl VecEnv {
     /// `decks` から、対戦ごとにプレイヤーそれぞれのデッキを無作為に選ぶ。
     #[new]
-    #[pyo3(signature = (cards, decks, num_envs, seed, *, num_threads = None, keep_final = false, encode = false, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official"))]
+    #[pyo3(signature = (cards, decks, num_envs, seed, *, num_threads = None, keep_final = false, encode = false, max_decisions = Some(Int(10_000)), tiebreak = false, rules = "official", record_events = false))]
     // Python の引数をそのまま受ける。
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -180,6 +180,7 @@ impl VecEnv {
         max_decisions: Option<Int<u32>>,
         tiebreak: bool,
         rules: &str,
+        record_events: bool,
     ) -> PyResult<Self> {
         let settings = VecEnvSettings {
             num_envs: num_envs.0,
@@ -195,7 +196,7 @@ impl VecEnv {
             } else {
                 Encodings::Off
             },
-            game: settings_from(py, max_decisions, tiebreak, rules)?,
+            game: settings_from(py, max_decisions, tiebreak, rules, record_events)?,
         };
         let cards = cards.0.clone();
         let decks = decks.into_iter().map(card_ids).collect();
@@ -261,6 +262,18 @@ impl VecEnv {
         to_python(py, &decision.map_err(|error| game_error(py, error))?)
     }
 
+    /// `env` 番目の対戦の、`player` に見える出来事のうち、前に受け取ったあとのもの。
+    fn take_events<'py>(
+        &mut self,
+        py: Python<'py>,
+        env: &Bound<'py, PyAny>,
+        player: Int<u8>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let index = self.index(env)?;
+        let events = events(py, self.0.take_events(index, player_from(player)?))?;
+        to_python(py, &events)
+    }
+
     /// `env` 番目の対戦の複製。`Game.copy` と同じく、見えない情報を持つ。
     fn game(&self, env: &Bound<'_, PyAny>) -> PyResult<Game> {
         Ok(Game(self.slot(env)?.game().clone()))
@@ -288,16 +301,24 @@ impl VecEnv {
 }
 
 impl VecEnv {
-    fn slot(&self, env: &Bound<'_, PyAny>) -> PyResult<&Slot> {
+    fn index(&self, env: &Bound<'_, PyAny>) -> PyResult<usize> {
         // 型に収まらない番号も、無い対戦として扱う。
         let index = match env.extract::<usize>() {
             Ok(index) => Some(index),
             Err(error) if error.is_instance_of::<PyOverflowError>(env.py()) => None,
             Err(error) => return Err(error),
         };
-        let slot = index.and_then(|index| self.0.slots().get(index));
-        slot.ok_or_else(|| {
-            PyIndexError::new_err(format!("{env} 番目の対戦は無い（{} 個）", self.num_envs()))
-        })
+        index
+            .filter(|&index| index < self.num_envs())
+            .ok_or_else(|| self.no_game(env))
+    }
+
+    fn no_game(&self, env: &Bound<'_, PyAny>) -> PyErr {
+        PyIndexError::new_err(format!("{env} 番目の対戦は無い（{} 個）", self.num_envs()))
+    }
+
+    fn slot(&self, env: &Bound<'_, PyAny>) -> PyResult<&Slot> {
+        let slot = self.0.slots().get(self.index(env)?);
+        slot.ok_or_else(|| self.no_game(env))
     }
 }

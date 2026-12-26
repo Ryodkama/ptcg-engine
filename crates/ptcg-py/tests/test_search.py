@@ -140,6 +140,20 @@ class GivenContents(unittest.TestCase):
         with self.assertRaises(ValueError):
             info.determinize_worlds(2, opponent_hand=table.astype(">i8"))
 
+    def test_a_batch_records_events_on_request(self):
+        game = main_phase()
+        batch = game.information_set().determinize_many([DECKS[1 - game.player]], 2, 1)
+        with self.assertRaises(ValueError):
+            batch.take_events(0, 0)
+        batch.record_events()
+        batch.step([game.num_actions - 1] * 2)
+        events = batch.take_events(1, game.player)
+        self.assertTrue(events)
+        self.assertEqual(batch.take_events(1, game.player), [])
+        self.assertTrue(batch.select([0, 0]).take_events(1, game.player))
+        with self.assertRaises(IndexError):
+            batch.take_events(2, 0)
+
     def test_misfits_name_the_zone_and_every_bad_world(self):
         game = main_phase()
         info = game.information_set()

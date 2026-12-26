@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
-    CardId, CardIdx, CardView, Choice, Observation, PendingDecision, PlayerId, PokemonView,
+    CardId, CardIdx, CardView, Choice, ChoicePurpose, Event, Observation, PendingDecision,
+    PlayerId, PokemonView,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -21,6 +22,8 @@ pub struct DecisionView {
     pub kind: String,
     /// `kind` ごとの細かい情報。無ければ空。
     pub detail: Map<String, Value>,
+    /// 効果の中で選ぶものが、このあとどうなるか。カードかポケモンかワザを選ぶ判断のほかでは `None`。
+    pub purpose: Option<ChoicePurpose>,
     /// 1 つずつ選ぶ判断で、もう選んだ数。
     pub picked: u8,
     /// 1 つずつ選ぶ判断で、選ぶ数の最小。
@@ -84,6 +87,7 @@ impl DecisionView {
             player: player_number(decision.player()),
             kind,
             detail,
+            purpose: observation.purpose().cloned(),
             picked: picks.picked(),
             min_picks: picks.min(),
             max_picks: picks.max(),
@@ -94,6 +98,24 @@ impl DecisionView {
                 .map(|(index, &choice)| visible.action(index, choice))
                 .collect(),
         }
+    }
+}
+
+/// 出来事 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EventView {
+    /// 出来事の種類。engine の `Event` の名前。
+    pub kind: String,
+    /// `kind` ごとの中身。
+    pub detail: Map<String, Value>,
+}
+
+impl EventView {
+    /// `event` の説明。
+    #[must_use]
+    pub fn new(event: &Event) -> Self {
+        let (kind, detail) = name_and_detail(event);
+        Self { kind, detail }
     }
 }
 
