@@ -943,9 +943,9 @@ fn only_an_undamaged_pokemon_takes_less() {
 )]
 fn equal_hands_add_damage() {
     let text = "自分の手札と相手の手札が同じ枚数なら、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+80」される。";
-    for (attach, counters) in [(false, 13), (true, 5)] {
+    for (attach, opponents, counters) in [(false, 2, 13), (true, 2, 5), (false, 1, 5)] {
         let you = side().active(USER).hand([FIRE; 2]);
-        let mut game = with_ability(text, you, foe().hand([FIRE; 2])).build();
+        let mut game = with_ability(text, you, foe().hand(vec![FIRE; opponents])).build();
         // 派生値を覚えさせてから、手札を減らす。
         assert_eq!(game.offered_attacks(), [0]);
         if attach {
