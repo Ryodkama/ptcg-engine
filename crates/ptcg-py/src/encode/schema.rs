@@ -9,7 +9,7 @@ use super::vocabulary::{self, Vocabulary};
 use super::{NO_ROW, Table, cards};
 
 /// 並びと意味の版。列、列の順、値の意味、語彙のどれかを変えたら上げる。
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 10;
 
 /// 列の値の意味。
 #[derive(Debug, Clone, Copy)]
@@ -168,7 +168,7 @@ mod tests {
             column.description = "";
         }
         let layout = Fnv1a::of(&serde_json::to_vec(&schema).unwrap()).finish();
-        assert_eq!((SCHEMA_VERSION, layout), (8, 13_777_070_471_421_998_732));
+        assert_eq!((SCHEMA_VERSION, layout), (10, 15_100_199_349_867_420_641));
     }
 
     #[test]

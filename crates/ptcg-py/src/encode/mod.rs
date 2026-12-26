@@ -14,9 +14,9 @@ mod tests;
 
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
-    CardIdx, CardView, Choice, CounterCondition, DecisionKind, EffectPrompt, HiddenZone,
-    Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonStatsView, PokemonView,
-    SpecialCondition, WeaknessModifier,
+    CardIdx, CardView, Choice, ChoicePurpose, CounterCondition, DecisionKind, EffectPrompt,
+    HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonStatsView,
+    PokemonView, SpecialCondition, WeaknessModifier,
 };
 
 use crate::hash::Fnv1a;
@@ -174,10 +174,13 @@ impl Encoding {
     /// 選べる行動ごとの、内容から決まる値。並びの順の番号と違い、見えないカードの置き方だけが違う対戦の
     /// 間で比べられる。同じ値の行動は、同じカードの別の 1 枚を選ぶだけで、区別が要らない。
     pub(crate) fn action_keys(&self) -> impl Iterator<Item = i64> {
+        let (globals, _) = self.globals.as_chunks();
+        let purpose = globals.first().map(GlobalRow::read);
+        let purpose = purpose.map_or(0, |row| row.decision_purpose);
         let (rows, _) = self.actions.as_chunks();
-        rows.iter().map(ActionRow::read).map(|action| {
+        rows.iter().map(ActionRow::read).map(move |action| {
             let mut hash = Fnv1a::new();
-            for value in [action.action, action.number] {
+            for value in [action.action, action.number, purpose] {
                 hash.add(&value.to_le_bytes());
             }
             for row in [action.source, action.target] {
@@ -535,6 +538,8 @@ impl Encoding {
             opponent_has_basic: answer(opponent.setup().has_basic()),
             opponent_mulligans: i32::from(opponent.setup().mulligans()),
             decision_source: NO_ROW,
+            decision_purpose_amount: -1,
+            decision_remaining: -1,
             ..GlobalRow::default()
         };
         if let Some(turn) = observation.turn() {
@@ -557,6 +562,9 @@ impl Encoding {
         }
         if let Some(decision) = decision {
             self.add_decision(&mut row, decision);
+        }
+        if let Some(purpose) = observation.purpose() {
+            add_purpose(&mut row, purpose);
         }
         row.write(&mut self.globals);
     }
@@ -663,6 +671,21 @@ impl Encoding {
             row.write(&mut self.actions);
         }
     }
+}
+
+fn add_purpose(row: &mut GlobalRow, purpose: &ChoicePurpose) {
+    let mut uses = purpose.uses().iter();
+    if let Some(first) = uses.next() {
+        row.decision_purpose = v::purpose_code(first.purpose());
+        row.decision_purpose_amount = first.amount().map_or(-1, number);
+    }
+    let mut next = || {
+        uses.next()
+            .map_or(0, |used| v::purpose_code(used.purpose()))
+    };
+    row.decision_purpose_second = next();
+    row.decision_purpose_third = next();
+    row.decision_remaining = purpose.remaining().map_or(-1, number);
 }
 
 /// 領域の中の順を知らない。

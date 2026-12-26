@@ -26,4 +26,4 @@ pub use game::{Cards, End, Game, GameSettings};
 pub use search::{CardRows, GameBatch, InformationSet, Worlds};
 pub use seed::{Matchup, RandomChooser};
 pub use vec_env::{Encodings, FinalGames, FinishedGame, Slot, VecEnv, VecEnvSettings};
-pub use view::{ActionField, ActionView, CardRef, DecisionView};
+pub use view::{ActionField, ActionView, CardRef, DecisionView, EventView};

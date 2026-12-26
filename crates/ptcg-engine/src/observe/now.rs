@@ -6,7 +6,7 @@ use smallvec::SmallVec;
 
 use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
 use crate::damage::DamageCounters;
-use crate::effect::{EffectFrame, field_pokemon};
+use crate::effect::{ChoicePurpose, EffectFrame, field_pokemon};
 use crate::history::Happening;
 use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -337,6 +337,22 @@ impl GameState {
             count: u32::try_from(count).unwrap_or(u32::MAX),
             cards: self.card_views(&cards),
         })
+    }
+
+    /// 待っている効果の中の選択の、選んだものの使いみち。選ぶプレイヤーだけに見せる。
+    pub(super) fn choice_purpose(&self) -> Option<ChoicePurpose> {
+        match self.frames_inside_out().next()? {
+            Frame::Effect(effect) => effect.choice_purpose(self, &[]),
+            Frame::Attack(attack) => attack.choice_purpose(self),
+            Frame::Setup(_)
+            | Frame::Turn(_)
+            | Frame::KnockOut(_)
+            | Frame::Play(_)
+            | Frame::Trigger(_)
+            | Frame::Checkup(_) => None,
+            #[cfg(test)]
+            Frame::Test(_) => None,
+        }
     }
 
     pub(super) fn last_attack_view(&self, player: PlayerId) -> Option<LastAttackView> {

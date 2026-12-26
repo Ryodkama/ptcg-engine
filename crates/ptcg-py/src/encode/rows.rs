@@ -38,6 +38,11 @@ row! {
         opponent_mulligans: Number, "相手が手札を引き直した回数";
         decision: Category(v::DECISION), "何を決める判断か。答える判断が無ければ 0";
         decision_prompt: Category(v::PROMPT), "EffectChoice で、何を選ぶか";
+        decision_purpose: Category(v::PURPOSE), "EffectChoice でカードかポケモンかワザを選ぶとき、選んだものの使いみち。効果から分からなければ Unknown";
+        decision_purpose_amount: Number, "使いみちの、1 匹ごとの量（ダメージの素点、ダメカンの数、回復する HP）。決まっていないか、量が無ければ -1";
+        decision_purpose_second: Category(v::PURPOSE), "2 つ目の使いみち。無ければ 0";
+        decision_purpose_third: Category(v::PURPOSE), "3 つ目の使いみち。無ければ 0";
+        decision_remaining: Number, "これから選ぶものも含めた、のせるダメカンか、個数で選ぶエネルギーの残りの数。ほかでは -1";
         decision_reason: Category(v::NEW_ACTIVE), "NewActive で、出す理由";
         decision_timing: Category(v::TIMING), "TriggerOrder で、効果が働く時期";
         decision_number: Number, "判断に付く数（引ける枚数、エネルギーの数、とる枚数、トラッシュする枚数、効果の数）";

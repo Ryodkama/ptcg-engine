@@ -196,6 +196,88 @@ def card_refs(value):
         yield from card_refs(item)
 
 
+class Events(unittest.TestCase):
+    def test_events_tell_what_happened_since_the_last_time(self):
+        game = new_game(3, record_events=True)
+        chooser = ptcg_py.RandomChooser(3)
+        seen = ([], [])
+        while not game.done:
+            for player in (0, 1):
+                seen[player].extend(game.take_events(player))
+                self.assertEqual(game.take_events(player), [])
+            game.step(chooser.choose(game.num_actions))
+        for player in (0, 1):
+            seen[player].extend(json.loads(game.take_events_json(player)))
+        kinds = [[event["kind"] for event in events] for events in seen]
+        self.assertEqual(kinds[0][0], "CoinFlipped")
+        self.assertEqual([k[-1] for k in kinds], ["GameEnded"] * 2)
+        self.assertEqual([k.count("TurnStarted") for k in kinds], [game.turn] * 2)
+        # 番の始めに引いたカードは、引いた人だけに見える。
+        for player, events in enumerate(seen):
+            drawn = {"moved": set(), "hidden": set()}
+            for event in events:
+                detail = event["detail"]
+                if detail.get("from", {}).get("zone") != "Deck":
+                    continue
+                if detail["to"]["zone"] == "Hand":
+                    name = "moved" if event["kind"] == "CardMoved" else "hidden"
+                    drawn[name].add(detail["from"]["player"])
+                    self.assertEqual("card" in detail, name == "moved")
+            self.assertIn(f"P{player}", drawn["moved"])
+            self.assertEqual(drawn["hidden"], {f"P{1 - player}"})
+
+    def test_recording_is_off_unless_asked(self):
+        game = new_game()
+        with self.assertRaisesRegex(ValueError, "record_events"):
+            game.take_events(0)
+        recorded = new_game(record_events=True)
+        chooser = ptcg_py.RandomChooser(0)
+        for _ in range(20):
+            self.assertEqual(recorded.observe(0), game.observe(0))
+            action = chooser.choose(game.num_actions)
+            game.step(action)
+            recorded.step(action)
+        self.assertEqual(recorded.save(), game.save())
+        copied = recorded.copy()
+        self.assertEqual(copied.take_events(1), recorded.take_events(1))
+        with self.assertRaises(ValueError):
+            ptcg_py.Game.load(CARDS, recorded.save()).take_events(0)
+        # 途中から記録すると、そのあとのものだけ。
+        game.record_events()
+        self.assertEqual(game.take_events(0), [])
+        recorded.take_events(0)
+        for each in (game, recorded):
+            each.step(0)
+        self.assertEqual(game.take_events(0), recorded.take_events(0))
+        game.record_events(False)
+        with self.assertRaises(ValueError):
+            game.take_events(0)
+        recorded.reset(5)
+        self.assertEqual(recorded.take_events(0)[0]["kind"], "CoinFlipped")
+
+    def test_many_games_give_the_same_events(self):
+        env = ptcg_py.VecEnv(CARDS, DECKS, 3, 7, record_events=True, keep_final=True)
+        kinds = []
+        for _ in range(2000):
+            if "GameEnded" in kinds:
+                break
+            batch = env.step(env.random_actions())
+            for finished in batch.finished:
+                if finished.env == 1:
+                    kinds += [e["kind"] for e in finished.final_game.take_events(0)]
+            if "GameEnded" not in kinds:
+                kinds += [e["kind"] for e in env.take_events(1, 0)]
+        match = ptcg_py.Matchup(7, 1, 2)
+        decks = [DECKS[i] for i in match.decks]
+        game = ptcg_py.Game(CARDS, decks, match.seed, record_events=True)
+        play(game, ptcg_py.RandomChooser(7, 1))
+        self.assertEqual(kinds, [e["kind"] for e in game.take_events(0)])
+        with self.assertRaises(IndexError):
+            env.take_events(3, 0)
+        with self.assertRaises(ValueError):
+            ptcg_py.VecEnv(CARDS, DECKS, 1, 0).take_events(0, 0)
+
+
 class HiddenInformation(unittest.TestCase):
     """答えるプレイヤーに見えないものは、観測にも行動の説明にも出ない。"""
 

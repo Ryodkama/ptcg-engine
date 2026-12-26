@@ -4,10 +4,10 @@ use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 
 use super::arrays;
-use super::convert::{Int, card_ids, chance_from, player_from, to_python};
+use super::convert::{Int, card_ids, chance_from, event_recording, player_from, to_python};
 use super::encoded::Encoded;
 use super::errors::{ZONE_NAMES, game_error};
-use super::game::Game;
+use super::game::{Game, events};
 use super::vec_env::{OUTCOME_NONE, outcome_code};
 use crate::encode::Encoding;
 use crate::search;
@@ -288,6 +288,27 @@ impl GameBatch {
             arrays::i64s(py, &keys.concat())?,
             arrays::i64s(py, &offsets)?,
         ))
+    }
+
+    /// すべての対戦で、これからの出来事を記録するか、やめる。
+    #[pyo3(signature = (enabled = true))]
+    fn record_events(&mut self, enabled: bool) {
+        self.0.set_event_recording(event_recording(enabled));
+    }
+
+    /// `index` 番目の対戦の、`player` に見える出来事のうち、前に受け取ったあとのもの。
+    fn take_events<'py>(
+        &mut self,
+        py: Python<'py>,
+        index: Int<usize>,
+        player: Int<u8>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let Int(index) = index;
+        if index >= self.0.games().len() {
+            return Err(PyIndexError::new_err(format!("対戦 {index} は無い")));
+        }
+        let taken = self.0.take_events(index, player_from(player)?);
+        to_python(py, &events(py, taken)?)
     }
 
     /// `index` 番目の対戦の複製。

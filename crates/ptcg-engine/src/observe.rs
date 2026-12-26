@@ -15,6 +15,7 @@ use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
+use crate::effect::ChoicePurpose;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::setup::SetupReport;
 use crate::state::GameState;
@@ -33,6 +34,7 @@ pub struct Observation {
     tiebreaks: u16,
     players: [PlayerView; 2],
     decision: Option<PendingDecision>,
+    purpose: Option<ChoicePurpose>,
     resolving: Vec<ResolvingView>,
     picked: Option<PickedView>,
     first_attack: bool,
@@ -71,6 +73,15 @@ impl Observation {
     #[must_use]
     pub fn decision(&self) -> Option<&PendingDecision> {
         self.decision.as_ref()
+    }
+
+    /// 自分が答える、効果の中でカードかポケモンかワザを選ぶ判断の、選んだものの使いみち。ほかのときは
+    /// `None`。
+    ///
+    /// 相手が選んでいるときは出さない。伏せて選んだカードを何に使うかが、行う前に分かってしまうため。
+    #[must_use]
+    pub fn purpose(&self) -> Option<&ChoicePurpose> {
+        self.purpose.as_ref()
     }
 
     /// 解決している途中のワザ、特性、トレーナーズ、どうぐの効果。いちばん内側（次に進むもの）が先。
@@ -573,12 +584,14 @@ impl GameState {
         let decision = self
             .pending_decision()
             .filter(|decision| decision.player() == me);
+        let purpose = decision.as_ref().and_then(|_| self.choice_purpose());
         Observation {
             me,
             turn: self.turn(),
             tiebreaks: self.tiebreaks(),
             players: PlayerId::ALL.map(|owner| self.player_view(me, owner)),
             decision,
+            purpose,
             resolving: self.resolving_views(me),
             picked: self.picked_view(me),
             first_attack: self.in_first_attack(),

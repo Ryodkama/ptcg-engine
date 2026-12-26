@@ -1,6 +1,6 @@
 //! 引数と戻り値の変換。
 
-use ptcg_engine::{CardId, ChanceMode, GameConfig, PlayerId, RuleSet};
+use ptcg_engine::{CardId, ChanceMode, EventRecording, GameConfig, PlayerId, RuleSet};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -65,6 +65,7 @@ pub(super) fn settings_from(
     max_decisions: Option<Int<u32>>,
     tiebreak: bool,
     rules: &str,
+    record_events: bool,
 ) -> PyResult<GameSettings> {
     let rules = match rules {
         "official" => RuleSet::Official,
@@ -82,7 +83,16 @@ pub(super) fn settings_from(
         // コインを外から決めるのは、探索用に作る対戦だけ。
         chance: ChanceMode::Internal,
     })
+    .map(|settings| settings.with_events(event_recording(record_events)))
     .map_err(|error| game_error(py, error))
+}
+
+pub(super) fn event_recording(record: bool) -> EventRecording {
+    if record {
+        EventRecording::On
+    } else {
+        EventRecording::Off
+    }
 }
 
 pub(super) fn chance_from(chance: &str) -> PyResult<ChanceMode> {

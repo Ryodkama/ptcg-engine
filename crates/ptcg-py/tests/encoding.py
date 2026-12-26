@@ -19,6 +19,13 @@ RAGGED = {
 }
 
 
+PURPOSE = (
+    "decision_purpose",
+    "decision_purpose_amount",
+    "decision_purpose_second",
+    "decision_purpose_third",
+    "decision_remaining",
+)
 THIS_TURN = ("healed", "moved_from_bench", "tool_attached_from_hand")
 
 
@@ -179,6 +186,7 @@ def decode(cards, encoded, index=0):
             "detail": (top["decision_prompt"], top["decision_reason"], top["decision_timing"]),
             "numbers": tuple(top[name] for name in numbers),
             "source": (path(top["decision_source"]), ids[top["decision_source_card"]]),
+            "purpose": tuple(top[name] for name in PURPOSE),
             "actions": [
                 {
                     "kind": a["action"],
@@ -445,7 +453,17 @@ def expected(cards, observation):
         active = next((p for p in paths.values() if p[:2] == ("own", "active")), None)
         stadium = next((p for p in paths.values() if p[1] == "stadium"), None)
         result["decision"] = decision(observation["decision"], paths, active, stadium)
+        result["decision"]["purpose"] = purpose(observation["purpose"])
     return result
+
+
+def purpose(view):
+    if view is None:
+        return (None, -1, None, None, -1)
+    first = view["uses"][0]
+    names = [used["purpose"] for used in view["uses"]] + [None] * 2
+    amount, remaining = (-1 if n is None else n for n in (first["amount"], view["remaining"]))
+    return (names[0], amount, names[1], names[2], remaining)
 
 
 def decision(view, paths, active, stadium):

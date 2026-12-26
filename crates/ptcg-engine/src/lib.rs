@@ -57,10 +57,10 @@ pub use determinize::{
     AssumedZone, Assumption, Contents, DeterminizeError, InformationSet, NotRebuilt, ZoneProblem,
 };
 pub use effect::{
-    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId,
-    CustomStage, CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker,
-    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, PrizeChange, Recipient, Selection,
-    SwitchReceiver, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, ChoicePurpose, ChosenUse, Cmp, Cond, CustomCtx,
+    CustomFn, CustomId, CustomStage, CustomStep, Destination, Effect, EvolveTiming, Expr, Flips,
+    LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, PrizeChange, Purpose,
+    Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{
