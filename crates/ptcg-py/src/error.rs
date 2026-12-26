@@ -32,6 +32,13 @@ pub enum GameError {
     NoChance,
     /// 見えないカードを仮定で埋めた対戦を作れない。
     Determinize(DeterminizeError),
+    /// たくさんの仮定のうちに、対戦を作れないものがある。
+    Worlds {
+        /// 作れない仮定の番号。小さい順で、1 つ以上ある。
+        worlds: Vec<usize>,
+        /// 先頭の仮定で作れない理由。
+        first: Box<GameError>,
+    },
     /// デッキが検証を通らない。
     Deck {
         /// どのデッキか（「プレイヤー 0 のデッキ」など）。
@@ -69,6 +76,15 @@ impl fmt::Display for GameError {
             }
             GameError::NoChance => f.write_str("コインの結果を待っていない"),
             GameError::Determinize(error) => error.fmt(f),
+            GameError::Worlds { worlds, first } => {
+                if let Some(world) = worlds.first() {
+                    write!(f, "{world} 番目の仮定")?;
+                }
+                if worlds.len() > 1 {
+                    write!(f, "（ほかに {} 個）", worlds.len().saturating_sub(1))?;
+                }
+                write!(f, "：{first}")
+            }
             GameError::Deck { deck, problems } => {
                 write!(f, "{deck}を受け付けない: {}", problems.join("、"))
             }

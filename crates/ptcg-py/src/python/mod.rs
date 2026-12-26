@@ -20,9 +20,9 @@ mod ptcg_py {
     use super::encoded::{Encoded, encoding_schema};
     #[pymodule_export]
     use super::errors::{
-        CardDataError, ChanceError, DeckError, DeckMismatchError, DeterminizeError, EngineError,
-        GameFinishedError, HiddenCardInEffectError, HiddenChoiceError, InvalidActionError,
-        PtcgError, SaveError,
+        AssumptionError, CardDataError, ChanceError, DeckError, DeckMismatchError,
+        DeterminizeError, EngineError, GameFinishedError, HiddenCardInEffectError,
+        HiddenChoiceError, InvalidActionError, PtcgError, SaveError,
     };
     #[pymodule_export]
     use super::game::{Game, Matchup, Outcome, RandomChooser};

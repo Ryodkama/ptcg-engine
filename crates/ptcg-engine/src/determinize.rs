@@ -4,7 +4,12 @@
 //! 埋めた状態を何度でも作る。情報を落とすのは [`GameState::information_set`] だけで、状態を作る側は
 //! 元の状態を見ない。見えるものが同じ 2 つの状態からは、同じ [`InformationSet`] ができる。
 
+mod assumption;
+
 use std::fmt;
+
+use assumption::subtract;
+pub use assumption::{AssumedZone, Assumption, Contents, ZoneProblem};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
@@ -83,6 +88,13 @@ pub enum DeterminizeError {
     /// 準備で相手が出したか、手札にあると伝えたたねポケモンを、仮定したデッキからは用意できない。
     /// 手札に無いと伝えたのに、たねポケモンでないカードが足りないときも含む。
     BasicPokemonMismatch,
+    /// 指定した所の中身が、分かっていることと合わない。
+    Zone {
+        /// 指定した所。
+        zone: AssumedZone,
+        /// 合わない理由。
+        problem: ZoneProblem,
+    },
     /// 解決中の効果が、このプレイヤーに分からないカードを選んで持っている。カードを知っていても、選ばれた
     /// ことを知らないときを含む。作り直すと効果の対象が変わるか、選んだカードが漏れるので扱わない。
     HiddenCardInEffect,
@@ -116,6 +128,7 @@ impl fmt::Display for DeterminizeError {
                     "準備で相手が伝えたことと、仮定したデッキのたねポケモンが合わない"
                 )
             }
+            DeterminizeError::Zone { zone, problem } => write!(f, "{zone}：{problem}"),
             DeterminizeError::HiddenCardInEffect => {
                 write!(f, "解決中の効果が、見えないカードを持っている")
             }
@@ -325,14 +338,40 @@ impl InformationSet {
         opponent_deck: &[CardId],
         rng: &mut GameRng,
     ) -> Result<GameState, DeterminizeError> {
+        self.determinize_with(
+            &Assumption {
+                opponent_deck_list: Some(opponent_deck),
+                ..Assumption::default()
+            },
+            rng,
+        )
+    }
+
+    /// 見えない所の中身を `assumption` のとおりにした状態を作る。指定しない所は、残りのカードから
+    /// [`InformationSet::determinize`] と同じように無作為に決める。
+    ///
+    /// 指定した中身を、作った状態の `me` が知っていることにはならない。観測は元と同じになる。
+    ///
+    /// # Errors
+    ///
+    /// 指定が、カードの定義か、分かっていることか、ほかの指定と合わないとき。
+    pub fn determinize_with(
+        &self,
+        assumption: &Assumption<'_>,
+        rng: &mut GameRng,
+    ) -> Result<GameState, DeterminizeError> {
         let opponent = self.me.opponent();
-        let mut assumed = self.assumed_cards(opponent_deck)?;
+        let needs = self.needs(assumption)?;
+        let mut assumed = match assumption.opponent_deck_list {
+            Some(deck) => self.assumed_cards(deck)?,
+            None => self.cards_in_needs(of(&needs, opponent))?,
+        };
+        self.check_supply(&needs, &assumed)?;
         // 番号の順が、カードの順にならないようにする（[`GameState::renumber_cards`] と同じ理由）。
         rng.shuffle(&mut assumed);
         let mut state = self.base.clone();
         *state.rng_mut() = rng.fork();
         state.stack_mut().set_rebuilt(true);
-        let catalog = self.base.catalog();
         let (cards, zones) = state.cards_and_zones_mut();
         for (&card, id) in of(&self.hidden, opponent).unidentified.iter().zip(assumed) {
             if let Some(card) = cards.get_mut(card.as_usize()) {
@@ -342,16 +381,15 @@ impl InformationSet {
         for (owner, hidden) in PlayerId::ALL.into_iter().zip(&self.hidden) {
             let mut order = hidden.cards.clone();
             rng.shuffle(&mut order);
-            if owner == opponent {
-                let is_basic = |card: CardIdx| {
-                    cards
-                        .get(card.as_usize())
-                        .is_some_and(|card| catalog.is_basic_pokemon(card.id()))
-                };
-                self.follow_setup(&mut order, &is_basic, rng)?;
-            }
+            let order = self.deal(owner, of(&needs, owner), order, cards, rng)?;
             let zones = of_mut(zones, owner);
             hidden.place(cards, zones, owner, &order, &mut |cards| rng.shuffle(cards));
+            let (deck, prizes) = if owner == opponent {
+                (assumption.opponent_deck, assumption.opponent_prizes)
+            } else {
+                (assumption.own_deck, assumption.own_prizes)
+            };
+            hidden.arrange(cards, zones, deck, prizes);
         }
         Ok(state)
     }
@@ -374,32 +412,22 @@ impl InformationSet {
         }
         let mut deck = deck.to_vec();
         deck.sort_unstable();
-        let mut rest = Vec::with_capacity(theirs.unidentified.len());
-        let mut seen = self.seen.iter().copied().peekable();
-        for id in deck {
-            if seen.next_if_eq(&id).is_none() {
-                rest.push(id);
-            }
-        }
-        match seen.next() {
-            Some(missing) => Err(DeterminizeError::MissingCard(missing)),
-            None => Ok(rest),
-        }
+        subtract(deck, self.seen.iter().copied()).map_err(DeterminizeError::MissingCard)
     }
 
     /// 無作為に並べた相手のカード `order` を、準備で分かっていることに合わせる。先頭から、裏向きの場の
-    /// ポケモン、手札の順に使う。
+    /// ポケモン、手札の順に使う。`face_down` と `hand` は、`order` から使う枚数。手札が指定してあれば `None`。
     fn follow_setup(
         &self,
         order: &mut [CardIdx],
+        face_down: usize,
+        hand: Option<usize>,
         is_basic: &impl Fn(CardIdx) -> bool,
         rng: &mut GameRng,
     ) -> Result<(), DeterminizeError> {
-        let theirs = of(&self.hidden, self.me.opponent());
-        bring_forward(order, theirs.face_down.len(), is_basic, rng)?;
+        bring_forward(order, face_down, is_basic, rng)?;
         // 裏向きのポケモンがいるのはバトル場に出したあとなので、手札の条件とは重ならない。
-        let hand = self.base.zones(self.me.opponent()).hand().len();
-        let hand = hand.saturating_sub(theirs.known_in_hand);
+        let Some(hand) = hand else { return Ok(()) };
         match self.hand_rule {
             HandRule::Any => Ok(()),
             HandRule::NoBasic => bring_forward(order, hand, &|card| !is_basic(card), rng),

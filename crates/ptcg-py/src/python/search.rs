@@ -1,12 +1,12 @@
 //! 見えない情報を使わない探索。
 
-use pyo3::exceptions::PyIndexError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 
 use super::arrays;
 use super::convert::{Int, card_ids, chance_from, player_from, to_python};
 use super::encoded::Encoded;
-use super::errors::game_error;
+use super::errors::{ZONE_NAMES, game_error};
 use super::game::Game;
 use super::vec_env::{OUTCOME_NONE, outcome_code};
 use crate::encode::Encoding;
@@ -88,6 +88,67 @@ impl InformationSet {
         let threads = num_threads.map(|Int(threads)| threads);
         let info = &self.0;
         py.detach(|| info.determinize_many(&decks, count.0, seed.0, chance, threads))
+            .map(GameBatch)
+            .map_err(|error| game_error(py, error))
+    }
+
+    /// 見えない所の中身を指定して、仮定 1 つから 1 つずつ、GIL を離して並列に作る。
+    #[pyo3(signature = (
+        seed, *, opponent_deck_list = None, own_deck = None, own_prizes = None, opponent_deck = None,
+        opponent_prizes = None, opponent_hand = None, opponent_active = None, opponent_bench = None,
+        ordered = Vec::new(), count = None, chance = "internal", num_threads = None,
+    ))]
+    #[expect(clippy::too_many_arguments, reason = "Python のキーワード引数")]
+    fn determinize_worlds(
+        &self,
+        py: Python<'_>,
+        seed: Int<u64>,
+        opponent_deck_list: Option<&Bound<'_, PyAny>>,
+        own_deck: Option<&Bound<'_, PyAny>>,
+        own_prizes: Option<&Bound<'_, PyAny>>,
+        opponent_deck: Option<&Bound<'_, PyAny>>,
+        opponent_prizes: Option<&Bound<'_, PyAny>>,
+        opponent_hand: Option<&Bound<'_, PyAny>>,
+        opponent_active: Option<&Bound<'_, PyAny>>,
+        opponent_bench: Option<&Bound<'_, PyAny>>,
+        ordered: Vec<String>,
+        count: Option<Int<usize>>,
+        chance: &str,
+        num_threads: Option<Int<usize>>,
+    ) -> PyResult<GameBatch> {
+        let chance = chance_from(chance)?;
+        let given = [
+            own_deck,
+            own_prizes,
+            opponent_deck,
+            opponent_prizes,
+            opponent_hand,
+            opponent_active,
+            opponent_bench,
+        ];
+        let mut worlds = search::Worlds {
+            opponent_deck_list: opponent_deck_list.map(arrays::card_rows).transpose()?,
+            ..search::Worlds::default()
+        };
+        for ((_, zone), cards) in ZONE_NAMES.into_iter().zip(given) {
+            if let Some(cards) = cards {
+                worlds.zones.push((zone, arrays::card_rows(cards)?));
+            }
+        }
+        for name in ordered {
+            // 山札とサイドだけ。手札には順が無く、裏向きのポケモンは初めから並びの順。
+            let zone = ZONE_NAMES.iter().take(4).find(|(zone, _)| *zone == name);
+            let Some(&(_, zone)) = zone else {
+                return Err(PyValueError::new_err(format!(
+                    "ordered には、山札とサイドの引数の名前だけを書く（{name} がある）"
+                )));
+            };
+            worlds.ordered.push(zone);
+        }
+        let threads = num_threads.map(|Int(threads)| threads);
+        let count = count.map(|Int(count)| count);
+        let info = &self.0;
+        py.detach(|| info.determinize_worlds(&worlds, count, seed.0, chance, threads))
             .map(GameBatch)
             .map_err(|error| game_error(py, error))
     }
