@@ -3,6 +3,7 @@
 mod choices;
 mod conditions;
 mod evolution;
+mod field;
 mod flow;
 mod instructions;
 mod sources;
@@ -93,6 +94,7 @@ fn prompt(game: &mut Game) -> EffectPrompt {
         DecisionKind::EffectChoice { prompt, .. } => prompt,
         other @ (DecisionKind::ChooseTurnOrder
         | DecisionKind::MulliganExtraDraw { .. }
+        | DecisionKind::Mulligan
         | DecisionKind::SetupActive
         | DecisionKind::SetupBench
         | DecisionKind::MainAction
@@ -100,6 +102,7 @@ fn prompt(game: &mut Game) -> EffectPrompt {
         | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
+        | DecisionKind::TrimBench { .. }
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility

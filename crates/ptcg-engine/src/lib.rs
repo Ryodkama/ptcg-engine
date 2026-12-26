@@ -57,8 +57,8 @@ pub use determinize::{DeterminizeError, InformationSet, NotRebuilt};
 pub use effect::{
     AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId,
     CustomStage, CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker,
-    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Recipient, Selection, SwitchReceiver,
-    Target, Var,
+    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, PrizeChange, Recipient, Selection,
+    SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{

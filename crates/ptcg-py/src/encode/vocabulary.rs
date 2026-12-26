@@ -97,6 +97,7 @@ vocabularies! {
         "opponents_attack_damage",
         "attack_damage_in_active",
         "opponents_attack_damage_in_active",
+        "tagged_opponents_attack_damage",
     ];
     PERIOD "period" = PERIODS;
     SOURCE "source" = SOURCES;
@@ -266,6 +267,8 @@ names! {
         CheckupBefore "CheckupBefore" = DecisionKind::CheckupBefore,
         DeclaredAbility "DeclaredAbility" = DecisionKind::DeclaredAbility,
         SecondAttack "SecondAttack" = DecisionKind::SecondAttack,
+        TrimBench "TrimBench" = DecisionKind::TrimBench { .. },
+        Mulligan "Mulligan" = DecisionKind::Mulligan,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
     }
 }
@@ -296,6 +299,7 @@ names! {
         EndOfTurn "EndOfTurn" = TriggerTiming::EndOfTurn,
         AfterAttack "AfterAttack" = TriggerTiming::AfterAttack,
         Checkup "Checkup" = TriggerTiming::Checkup,
+        OnBenched "OnBenched" = TriggerTiming::OnBenched,
     }
 }
 
@@ -388,6 +392,20 @@ names! {
             ContinuousEffect::DamageTakenFromOpponents { .. },
         AttackDamage "AttackDamage" = ContinuousEffect::AttackDamage { .. },
         AttackDamageOf "AttackDamageOf" = ContinuousEffect::AttackDamageOf { .. },
+        BenchCapacity "BenchCapacity" = ContinuousEffect::BenchCapacity(_),
+        AvoidAttackDamageOnHeads "AvoidAttackDamageOnHeads" =
+            ContinuousEffect::AvoidAttackDamageOnHeads,
+        SurviveAttackOnHeads "SurviveAttackOnHeads" = ContinuousEffect::SurviveAttackOnHeads,
+        AttackCostBecomes "AttackCostBecomes" = ContinuousEffect::AttackCostBecomes { .. },
+        AttackCostLess "AttackCostLess" = ContinuousEffect::AttackCostLess(_),
+        SurviveAttackThenDiscard "SurviveAttackThenDiscard" =
+            ContinuousEffect::SurviveAttackThenDiscard,
+        NoCountersFromOpponents "NoCountersFromOpponents" =
+            ContinuousEffect::NoCountersFromOpponents,
+        NoOpponentsEffects "NoOpponentsEffects" = ContinuousEffect::NoOpponentsEffects,
+        CountersCannotMove "CountersCannotMove" = ContinuousEffect::CountersCannotMove,
+        BasicEnergyUnits "BasicEnergyUnits" = ContinuousEffect::BasicEnergyUnits { .. },
+        StaysInDiscard "StaysInDiscard" = ContinuousEffect::StaysInDiscard,
     }
 }
 
@@ -403,6 +421,12 @@ names! {
         EndOfTurn "EndOfTurn" = TriggerWhen::EndOfTurn(_),
         Checkup "Checkup" = TriggerWhen::Checkup,
         KnockedOut "KnockedOut" = TriggerWhen::KnockedOut { .. },
+        DamagedByOpponent "DamagedByOpponent" = TriggerWhen::DamagedByOpponent,
+        OwnDamagedInActiveByOpponent "OwnDamagedInActiveByOpponent" =
+            TriggerWhen::OwnDamagedInActiveByOpponent(_),
+        BasicPutOnBench "BasicPutOnBench" = TriggerWhen::BasicPutOnBench { .. },
+        OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched,
+        EnergyAttachedFromHand "EnergyAttachedFromHand" = TriggerWhen::EnergyAttachedFromHand(_),
     }
 }
 
@@ -417,6 +441,7 @@ names! {
         OwnPlayer "own_player" = Recipients::Players(Whose::Own),
         OpponentPlayer "opponent_player" = Recipients::Players(Whose::Opponent),
         BothPlayers "both_players" = Recipients::Players(Whose::Both),
+        PlayersWith "players_with" = Recipients::PlayersWith(..),
     }
 }
 

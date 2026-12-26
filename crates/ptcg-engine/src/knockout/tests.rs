@@ -514,10 +514,12 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             DecisionKind::ChooseTurnOrder
             | DecisionKind::SetupActive
             | DecisionKind::MulliganExtraDraw { .. }
+            | DecisionKind::Mulligan
             | DecisionKind::RetreatEnergy { .. }
             | DecisionKind::UseCost { .. }
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
+            | DecisionKind::TrimBench { .. }
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility
@@ -581,5 +583,6 @@ fn a_tiebreak_survives_save_and_restore() {
     assert_eq!(restored.step(), StepResult::Finished(Outcome::Win(P0)));
 }
 
+mod bench;
 mod by_effect;
 mod effects;

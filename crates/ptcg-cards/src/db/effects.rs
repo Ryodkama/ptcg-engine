@@ -67,7 +67,7 @@ impl CardEffects {
         }
     }
 
-    pub(crate) fn tool_triggers(&self) -> &[Trigger] {
+    pub(crate) fn trainer_triggers(&self) -> &[Trigger] {
         match &self.trainer {
             Some(TrainerText::Triggers(triggers)) => triggers,
             Some(TrainerText::Use(_) | TrainerText::StadiumUse(_) | TrainerText::Passives(_))

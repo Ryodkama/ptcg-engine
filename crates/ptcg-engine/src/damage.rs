@@ -11,11 +11,11 @@ use crate::catalog::{
     AttackerTraits, CardTags, EnergyType, Hp, Resistance, Weakness, WeaknessModifier,
 };
 use crate::config::RuleSet;
-use crate::derived::{Derived, ModifierStep};
+use crate::derived::{Derived, ModifierStep, PokemonDerived};
 use crate::effect::{Expr, PlayerSpec, Target};
-use crate::ids::CardIdx;
+use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
-use crate::zones::Zone;
+use crate::zones::{Location, Zone};
 
 /// ダメカン 1 個のダメージ（上級ガイド p.5）。
 const DAMAGE_PER_COUNTER: u32 = 10;
@@ -273,8 +273,7 @@ pub(crate) fn attack_damage(
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
-    let ignores_effects = spec.ignores_effects
-        || (attacker_values.ignores_opponents_active_effects() && active && user != at.player);
+    let ignores_effects = ignores_effects(attacker_values, spec, user, at);
     let (defender_effects, blocked) = if ignores_effects {
         (0, false)
     } else {
@@ -314,8 +313,35 @@ pub(crate) fn attacker_traits<'a>(
     })
 }
 
+/// 場の `attacker` のワザのダメージが、場の `target` にかかっている効果を計算しないか。
+pub(crate) fn ignores_effects_of(
+    state: &GameState,
+    derived: &Derived,
+    attacker: CardIdx,
+    target: CardIdx,
+    spec: &DamageSpec,
+) -> bool {
+    let places = state.find_pokemon(attacker).zip(state.find_pokemon(target));
+    places
+        .zip(derived.pokemon(attacker))
+        .is_some_and(|((user, at), values)| ignores_effects(values, spec, user.player, at))
+}
+
+/// `user` のポケモン `attacker` のワザのダメージが、`at` のポケモンにかかっている効果を計算しないか。
+fn ignores_effects(
+    attacker: &PokemonDerived,
+    spec: &DamageSpec,
+    user: PlayerId,
+    at: Location,
+) -> bool {
+    spec.ignores_effects
+        || (attacker.ignores_opponents_active_effects()
+            && at.zone == Zone::Active
+            && user != at.player)
+}
+
 /// 場のポケモンのいちばん上のカード `pokemon` のタグ。
-fn pokemon_tags(state: &GameState, pokemon: CardIdx) -> CardTags {
+pub(crate) fn pokemon_tags(state: &GameState, pokemon: CardIdx) -> CardTags {
     state
         .card(pokemon)
         .and_then(|card| state.catalog().pokemon(card.id()))

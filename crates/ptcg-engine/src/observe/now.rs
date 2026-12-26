@@ -5,6 +5,7 @@ use serde::Serialize;
 use smallvec::SmallVec;
 
 use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
+use crate::damage::DamageCounters;
 use crate::effect::{EffectFrame, field_pokemon};
 use crate::history::Happening;
 use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -235,6 +236,7 @@ pub struct ThisTurnView {
     healed: bool,
     moved_from_bench: bool,
     tool_attached_from_hand: bool,
+    attack_damage_taken: DamageCounters,
 }
 
 impl ThisTurnView {
@@ -254,6 +256,13 @@ impl ThisTurnView {
     #[must_use]
     pub fn tool_attached_from_hand(self) -> bool {
         self.tool_attached_from_hand
+    }
+
+    /// 最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージぶんのダメカン。回復しても
+    /// 減らず、残り HP より多いこともある。
+    #[must_use]
+    pub fn attack_damage_taken(self) -> DamageCounters {
+        self.attack_damage_taken
     }
 }
 
@@ -359,8 +368,10 @@ impl GameState {
         field_pokemon(self, pokemon).map(FieldPokemon::card)
     }
 
-    pub(super) fn this_turn_view(&self, pokemon: PokemonId) -> ThisTurnView {
+    pub(super) fn this_turn_view(&self, owner: PlayerId, pokemon: PokemonId) -> ThisTurnView {
+        let turn = self.turn();
         let mut view = ThisTurnView {
+            attack_damage_taken: self.history().attack_damage_taken(turn, owner, pokemon),
             healed: false,
             moved_from_bench: false,
             tool_attached_from_hand: false,

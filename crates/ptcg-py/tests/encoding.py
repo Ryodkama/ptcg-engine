@@ -100,6 +100,7 @@ def decode(cards, encoded, index=0):
         now = found["pokemon"][row]
         return {
             "this_turn": tuple(now[name] for name in THIS_TURN),
+            "attack_damage_taken": now["attack_damage_taken"],
             "stats": now["known"]
             and {
                 "max_hp": now["max_hp"],
@@ -250,7 +251,7 @@ def expected(cards, observation):
         else:
             inner, prefix = content["Continuous"], ""
         name, detail = split(inner)
-        amount = next((detail[key] for key in ("amount", "count", "value", "attack") if key in detail), 0)
+        amount = next((detail[key] for key in ("amount", "count", "value", "colorless", "units", "attack") if key in detail), 0)
         if name in ("ConditionCounters", "AttackDamage", "AttackDamageOf"):
             amount = next(iter(detail["change"].values()))
         attack_card = 0
@@ -272,7 +273,11 @@ def expected(cards, observation):
 
     def now(view):
         turn, stats = view["this_turn"], view["stats"]
-        result = {"this_turn": tuple(turn[name] for name in THIS_TURN), "stats": False}
+        result = {
+            "this_turn": tuple(turn[name] for name in THIS_TURN),
+            "attack_damage_taken": turn["attack_damage_taken"] * 10,
+            "stats": False,
+        }
         if stats:
             weakness = stats["weakness"] or {"type": None}
             resistance = stats["resistance"] or {"type": None, "minus": 0}

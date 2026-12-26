@@ -1835,10 +1835,12 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::KnockedOutByThisAttack(_)
         | Cond::Evolved(_)
         | Cond::EvolvedFrom(..)
+        | Cond::HasPreEvolution(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)
+        | Cond::EnergiesOverCost(_)
         | Cond::IsActive(_) => false,
     }
 }
@@ -1917,7 +1919,14 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }
-        | Effect::Evolve { .. } => pred(effect),
+        | Effect::Evolve { .. }
+        | Effect::Devolve { .. }
+        | Effect::ReturnToHand { .. }
+        | Effect::PutInActive { .. }
+        | Effect::ChangePrizes { .. }
+        | Effect::ReplacePrizes { .. }
+        | Effect::ForbidAttack { .. }
+        | Effect::TakePrizes { .. } => pred(effect),
     }
 }
 

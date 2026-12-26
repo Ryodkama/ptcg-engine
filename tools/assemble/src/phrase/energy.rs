@@ -294,7 +294,7 @@ pub(crate) const ENERGY_PHRASES: &[Phrase] = &[
 /// この特殊エネルギーを `store` に入れる。
 fn this_energy(store: ptcg_engine::Var) -> Effect {
     Effect::CollectCards {
-        from: CardSource::ThisEnergy,
+        from: CardSource::ThisCard,
         filter: CardFilter::Any,
         store,
     }

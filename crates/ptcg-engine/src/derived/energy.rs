@@ -155,13 +155,16 @@ impl EnergyUnits {
     pub(crate) fn pays(&self, cost: &Cost) -> bool {
         // 個数が足りないことが多いので、先に見る。
         let typed = u32::try_from(cost.typed.len()).unwrap_or(u32::MAX);
-        if self.total() < typed.saturating_add(u32::from(cost.colorless)) {
+        let less = u32::from(cost.less);
+        let count_needed = typed.saturating_add(u32::from(cost.colorless));
+        if self.total().saturating_add(less) < count_needed {
             return false;
         }
         let types: SmallVec<[(EnergyType, u32); 4]> = distinct(&cost.typed)
             .map(|energy_type| (energy_type, count(&cost.typed, energy_type)))
             .collect();
         // 指定のどの組み合わせにも、そのどれかを満たす個数が足りれば、すべての指定に当てられる（ホールの定理）。
+        // 足りない個数がどれも `less` までなら、その個数を除いて当てられる。
         (1_u32..1 << types.len()).all(|set| {
             let chosen = || (0..).zip(&types).filter(move |(i, _)| set & (1 << i) != 0);
             let need: u32 = chosen().map(|(_, (_, count))| count).sum();
@@ -169,7 +172,7 @@ impl EnergyUnits {
             let supply: u32 = (self.0.iter().filter(fits))
                 .map(|unit| u32::from(unit.count))
                 .sum();
-            supply >= need
+            supply.saturating_add(less) >= need
         })
     }
 }
@@ -181,9 +184,19 @@ pub(crate) struct Cost {
     pub(crate) typed: SmallVec<[EnergyType; 4]>,
     /// 【無】の数。
     pub(crate) colorless: u8,
+    /// 少なくなる個数。どの指定から減らしてもよい。
+    pub(crate) less: u8,
 }
 
 impl Cost {
+    /// 要るエネルギーの数。
+    pub(crate) fn total(&self) -> u32 {
+        let typed = u32::try_from(self.typed.len()).unwrap_or(u32::MAX);
+        typed
+            .saturating_add(u32::from(self.colorless))
+            .saturating_sub(u32::from(self.less))
+    }
+
     /// カードの表記どおりの必要なエネルギー。
     pub(crate) fn printed(cost: &[EnergyType]) -> Self {
         let typed: SmallVec<[EnergyType; 4]> = cost
@@ -195,6 +208,7 @@ impl Cost {
         Self {
             typed,
             colorless: u8::try_from(colorless).unwrap_or(u8::MAX),
+            less: 0,
         }
     }
 }

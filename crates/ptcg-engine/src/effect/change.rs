@@ -9,8 +9,10 @@
 
 use crate::applied::Duration;
 use crate::catalog::UseCost;
+use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
+use crate::trigger::EventFacts;
 use crate::zones::{FieldPokemon, Zone};
 
 use super::eval::{Scope, UsedAttacks, Vars, matches_filter};
@@ -43,6 +45,7 @@ pub(crate) fn may_change(
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
+        event: EventFacts::default(),
     };
     Walker::new(scope, cost, Reading::Guide).walk(effect)
 }
@@ -71,6 +74,7 @@ pub(crate) fn cabt_attack_may_change(
             used: attacks,
             before_change: 0,
         },
+        event: EventFacts::default(),
     };
     let mut walker = Walker::new(scope, None, Reading::CabtAttack);
     !parts.iter().any(|part| walker.lacks_pokemon(part))
@@ -95,6 +99,7 @@ pub(crate) fn holds_now(
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
+        event: EventFacts::default(),
     }
     .holds(cond)
 }
@@ -422,6 +427,7 @@ impl<'a> Walker<'a> {
                     | Target::Field(_)
                     | Target::BothFields
                     | Target::FieldExceptThis(_)
+                    | Target::EventPokemon
                     | Target::AttackUser => self
                         .scope
                         .targets(*target)
@@ -462,6 +468,24 @@ impl<'a> Walker<'a> {
             Effect::KnockOut { target } => {
                 self.any_target(*target, |pokemon| !pokemon.is_knocked_out_by_effect())
             }
+            // きぜつしたときの効果だけが使うので、使えるかの判定では変わらない。
+            Effect::ChangePrizes { .. } => false,
+            Effect::TakePrizes { player, count } => {
+                let zones = self.scope.state.zones(self.scope.player(*player));
+                *count > 0 && !zones.prizes().is_empty()
+            }
+            Effect::Devolve { target, .. } => {
+                self.any_target(*target, |pokemon| !pokemon.evolved_from().is_empty())
+            }
+            Effect::ReplacePrizes { player } => {
+                let zones = self.scope.state.zones(self.scope.player(*player));
+                !zones.prizes().is_empty()
+            }
+            Effect::ForbidAttack { target, attack, .. } => {
+                self.known.filled.contains(*attack) && self.any_target(*target, |_| true)
+            }
+            Effect::ReturnToHand { target } => self.any_target(*target, |_| true),
+            Effect::PutInActive { card } => self.known.filled.contains(*card),
             Effect::RemoveDamageCounters {
                 target,
                 count,
@@ -469,7 +493,11 @@ impl<'a> Walker<'a> {
             } => {
                 // 取り除けないなら、取り除いた数は 0 と分かる。対象を決めてから結果を入れる。
                 let removes = self.count(count) != Some(0)
-                    && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0);
+                    && self.any_target(*target, |pokemon| {
+                        let values = self.scope.state.derived().pokemon(pokemon.card());
+                        pokemon.damage_counters().0 > 0
+                            && !values.is_some_and(PokemonDerived::keeps_counters)
+                    });
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
                 self.known.filled.insert(*store);
@@ -606,7 +634,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium
             | CardSource::Chosen(_) => false,
         };
@@ -647,7 +675,7 @@ impl<'a> Walker<'a> {
             | CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium
             | CardSource::Chosen(_) => self.available(from, filter),
         };
@@ -681,7 +709,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium => Some(self.scope.source_cards(from, filter).len()),
         }
     }
@@ -691,9 +719,10 @@ impl<'a> Walker<'a> {
         let limit = match selection {
             Selection::Exactly(count)
             | Selection::UpTo(count)
+            | Selection::Repeated(count)
             | Selection::Units(count)
             | Selection::UpToUnits(count) => self.count(count),
-            Selection::AnyNumber | Selection::All => None,
+            Selection::AnyNumber | Selection::AtLeast(_) | Selection::All => None,
         };
         if available == Some(0) || limit == Some(0) {
             self.known.filled.remove(store);
@@ -728,6 +757,7 @@ impl<'a> Walker<'a> {
             | Target::Field(_)
             | Target::BothFields
             | Target::FieldExceptThis(_)
+            | Target::EventPokemon
             | Target::AttackUser => self.scope.targets(target).into_iter().any(pred),
         }
     }
@@ -790,6 +820,9 @@ impl<'a> Walker<'a> {
             Expr::DamageDealt => None,
             Expr::CardsMatching { .. }
             | Expr::Const(_)
+            | Expr::CountersReceived
+            | Expr::AttackDamageTaken(_)
+            | Expr::TimesPicked { .. }
             | Expr::Heads(_)
             | Expr::Tails(_)
             | Expr::Count(_)
@@ -821,11 +854,13 @@ impl<'a> Walker<'a> {
             | Cond::SecondPlayersFirstTurn
             | Cond::PlayedThisTurn(..)
             | Cond::AttackedLastTurn { .. }
+            | Cond::EnergiesOverCost(_)
             | Cond::UsedAbilityNamed(..) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
             Cond::Evolved(target)
             | Cond::EvolvedFrom(target, _)
+            | Cond::HasPreEvolution(target)
             | Cond::ToolAttachedFromHand(target)
             | Cond::MovedFromBench(target)
             | Cond::Healed(target)
@@ -884,6 +919,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
+        | CardFilter::SameNameAsField(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -894,8 +930,10 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) => true,
         Expr::Count(var) | Expr::CountOf(var, _) => !emptied.contains(*var),
+        Expr::TimesPicked { .. } => true,
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
+        | Expr::AttackDamageTaken(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _)
         | Expr::RetreatCost(target)
@@ -905,7 +943,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
             CardSource::Attached(target) | CardSource::Tools(target) => {
                 matches!(target, Target::Chosen(_))
             }
-            CardSource::Zone { .. } | CardSource::ThisEnergy | CardSource::Stadium => false,
+            CardSource::Zone { .. } | CardSource::ThisCard | CardSource::Stadium => false,
         },
         Expr::PokemonMatching { filter, .. } => match filter {
             PokemonFilter::Other(_)
@@ -914,6 +952,8 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
             | PokemonFilter::EvolvesInto(..) => true,
             PokemonFilter::Any
             | PokemonFilter::EvolvableOfStage(_)
+            | PokemonFilter::Evolved
+            | PokemonFilter::EvolvedOfType(_)
             | PokemonFilter::WithDamageCounters(_)
             | PokemonFilter::RemainingHpAtMost(_)
             | PokemonFilter::LeastRemainingHpExceptThis
@@ -933,6 +973,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
         | Expr::DamageDealt
+        | Expr::CountersReceived
         | Expr::Holds(_)
         | Expr::Add(..)
         | Expr::Sub(..)

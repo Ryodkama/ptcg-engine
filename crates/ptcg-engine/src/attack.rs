@@ -142,6 +142,21 @@ fn own_attack(state: &GameState, own: CardId, attack: AttackRef) -> Option<Attac
     u8::try_from(index).ok().map(AttackIndex)
 }
 
+/// 場のポケモン `pokemon` が、ワザ `attack` を使うのに要るエネルギーの数。増減する効果を反映する。
+pub(crate) fn energies_needed(
+    state: &GameState,
+    pokemon: PokemonId,
+    attack: AttackRef,
+) -> Option<u32> {
+    let card = field_pokemon(state, pokemon)?.card();
+    let own = state.card(card)?.id();
+    let printed = printed_attack(state, attack)?;
+    let own = own_attack(state, own, attack);
+    let derived = state.derived().pokemon(card)?;
+    let cost = derived.attack_cost(own, &printed.cost, CostBasis::Printed);
+    Some(cost.total())
+}
+
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザが
 /// 続く。
 ///
@@ -440,12 +455,12 @@ struct AttackCtx {
     /// ワザ自身の条件による失敗では使ったことになる（上級ガイド p.39）。
     used: bool,
     /// 次に行う部分の、[`AttackDef`] の部分の並びでの位置。
-    next_part: usize,
+    next_part: u8,
     /// 段階 3〜5 の効果とダメージを解決するフレーム。変数と、ダメージを受けたポケモンを持つ。
     resolver: EffectFrame,
     /// 段階 2a で、オモテが出たコインの数。次のコインから続けるのに使う。
     #[serde(default)]
-    fail_coins: usize,
+    fail_coins: u8,
 }
 
 /// ワザの手順の段階（docs/design-effects.md 2.1）。段階 1 の宣言は、選べる行動
@@ -525,6 +540,11 @@ impl AttackFrame {
                             return Ok(Progress::Running);
                         }
                         Advance::Flipping => return Ok(self.wait_for_coin(state)),
+                        taking @ Advance::TakingPrizes { .. } => {
+                            state.push_frame(Frame::Attack(self));
+                            taking.push_prizes(state);
+                            return Ok(Progress::Running);
+                        }
                         Advance::Done => {}
                     }
                     if let Some(attack) = self.ctx.resolver.take_next_attack() {
@@ -538,7 +558,7 @@ impl AttackFrame {
                     // 部分の効果でつけたエネルギーの「エネルギーをつけるたび」は、次の部分の前に行う
                     // （上級ガイド p.54）。
                     state.push_frame(Frame::Attack(self));
-                    trigger::queue(state, TriggerTiming::OnAttachEnergy);
+                    trigger::queue_moves(state);
                     return Ok(Progress::Running);
                 }
                 AttackStage::AfterEffects => {
@@ -622,7 +642,7 @@ impl AttackFrame {
             .pokemon(card)
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();
-        for source in sources.into_iter().skip(self.ctx.fail_coins) {
+        for source in sources.into_iter().skip(self.ctx.fail_coins.into()) {
             let face = state.flip_coin()?;
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
@@ -698,7 +718,7 @@ impl AttackFrame {
             .current(state)
             .and_then(|attack| attack_def(state, attack))
             .ok_or(InternalError::NoAttack(self.attack))?;
-        while let Some(&part) = def.parts().get(self.ctx.next_part) {
+        while let Some(&part) = def.parts().get(usize::from(self.ctx.next_part)) {
             self.ctx.next_part = self.ctx.next_part.saturating_add(1);
             if let Some(mut effect) = def.effect(part) {
                 if part == AttackPart::Damage {
@@ -793,7 +813,7 @@ impl AttackFrame {
         let later: Vec<Effect> = def
             .iter()
             .flat_map(|def| {
-                let parts = def.parts().iter().skip(self.ctx.next_part);
+                let parts = def.parts().iter().skip(self.ctx.next_part.into());
                 parts.filter_map(|&part| def.effect(part))
             })
             .collect();

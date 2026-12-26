@@ -141,11 +141,15 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             store,
         } => Use::storing(in_target(*target, var) || in_expr(count, var), *store, var),
         Effect::MoveCards { cards, .. }
+        | Effect::PutInActive { card: cards }
         | Effect::MoveCardsRevealed { cards, .. }
         | Effect::Reveal { cards }
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
         Effect::Clear(cleared) => Use::storing(false, *cleared, var),
         Effect::Draw { count, .. } => Use::reading(in_expr(count, var)),
+        Effect::ForbidAttack { target, attack, .. } => {
+            Use::reading(*attack == var || in_target(*target, var))
+        }
         Effect::PlaceDamageCounters { target, count } => {
             Use::reading(in_target(*target, var) || in_expr(count, var))
         }
@@ -163,6 +167,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ApplyContinuous { target, .. }
         | Effect::ApplyCondition { target, .. }
         | Effect::KnockOut { target }
+        | Effect::ChangePrizes { target, .. }
+        | Effect::Devolve { target, .. }
+        | Effect::ReturnToHand { target }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {
             let reads = match from {
@@ -180,6 +187,8 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::EndTurn
+        | Effect::TakePrizes { .. }
+        | Effect::ReplacePrizes { .. }
         | Effect::FailAttack => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
         Effect::Custom(_) => Use::Reads,
@@ -216,6 +225,7 @@ fn in_target(target: Target, var: Var) -> bool {
         | Target::Field(_)
         | Target::BothFields
         | Target::FieldExceptThis(_)
+        | Target::EventPokemon
         | Target::AttackUser => false,
     }
 }
@@ -224,7 +234,7 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
     match from {
         CardSource::Looked(cards) | CardSource::Chosen(cards) => cards == var,
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
-        CardSource::Zone { .. } | CardSource::ThisEnergy | CardSource::Stadium => false,
+        CardSource::Zone { .. } | CardSource::ThisCard | CardSource::Stadium => false,
     }
 }
 
@@ -235,6 +245,8 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::EvolvesInto(read, _)
         | PokemonFilter::SkipsStage1Into(read) => read == var,
         PokemonFilter::Any
+        | PokemonFilter::Evolved
+        | PokemonFilter::EvolvedOfType(_)
         | PokemonFilter::Damaged
         | PokemonFilter::SameName(_)
         | PokemonFilter::DamagedWithTag(_)
@@ -279,6 +291,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
+        | CardFilter::SameNameAsField(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -287,6 +300,8 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
     match selection {
         Selection::Exactly(count)
         | Selection::UpTo(count)
+        | Selection::AtLeast(count)
+        | Selection::Repeated(count)
         | Selection::Units(count)
         | Selection::UpToUnits(count) => in_expr(count, var),
         Selection::AnyNumber | Selection::All => false,
@@ -302,10 +317,12 @@ fn in_expr(expr: &Expr, var: Var) -> bool {
         }
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
+        | Expr::AttackDamageTaken(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _)
         | Expr::RetreatCost(target)
         | Expr::RemainingCounters(target) => in_target(*target, var),
+        Expr::TimesPicked { picked, pokemon } => *picked == var || *pokemon == var,
         Expr::PokemonMatching { filter, .. } => in_pokemon_filter(*filter, var),
         Expr::Holds(cond) => in_cond(cond, var),
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
@@ -316,6 +333,7 @@ fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::CountersReceived
         | Expr::DamageDealt => false,
     }
 }
@@ -329,6 +347,7 @@ fn in_cond(cond: &Cond, var: Var) -> bool {
         Cond::PlayedThisTurn(_, filter) => in_card_filter(filter, var),
         Cond::Evolved(target)
         | Cond::EvolvedFrom(target, _)
+        | Cond::HasPreEvolution(target)
         | Cond::ToolAttachedFromHand(target)
         | Cond::MovedFromBench(target)
         | Cond::Healed(target)
@@ -340,6 +359,7 @@ fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::FirstTurnOf(_)
         | Cond::SecondPlayersFirstTurn
         | Cond::AttackedLastTurn { .. }
+        | Cond::EnergiesOverCost(_)
         | Cond::UsedAbilityNamed(..) => false,
     }
 }

@@ -73,11 +73,13 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             DecisionKind::SetupBench => Choice::Done,
             DecisionKind::MulliganExtraDraw { .. } => *choices.last().unwrap(),
             DecisionKind::ChooseTurnOrder
+            | DecisionKind::Mulligan
             | DecisionKind::SetupActive
             | DecisionKind::RetreatEnergy { .. }
             | DecisionKind::UseCost { .. }
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
+            | DecisionKind::TrimBench { .. }
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility

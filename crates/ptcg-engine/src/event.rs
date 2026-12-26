@@ -188,14 +188,24 @@ pub enum Event {
         /// ほかのカードに書かれているワザなら、そのカード。
         of: Option<CardId>,
     },
-    /// 場のポケモンのいちばん上のカードを山札のカードと入れ替え、もとのカードを山札の上に置いた。
+    /// 場のポケモンのいちばん上のカードを山札かトラッシュのカードと入れ替え、もとのカードを、そのカードが
+    /// あった領域（山札なら上）に置いた。
     CardReplaced {
         /// 入れ替えたあとのポケモン。
         pokemon: PokemonRef,
         /// もとのカード。
         old: CardView,
-        /// 山札の持ち主。
-        deck: PlayerId,
+        /// 新しいカードがあり、もとのカードを置いた領域。
+        with: Location,
+    },
+    /// 場のポケモンを退化させた。
+    Devolved {
+        /// はがしたカード。
+        card: CardView,
+        /// はがしたカードを置いた領域。
+        to: Location,
+        /// 退化したポケモン。カードは、退化したあとのいちばん上のカード。
+        pokemon: PokemonRef,
     },
     /// ワザの効果で選んだワザを、そのワザとして使った。
     AttackCopied {
@@ -356,6 +366,7 @@ impl Event {
             | Event::AttackUsed { .. }
             | Event::AttackCopied { .. }
             | Event::CardReplaced { .. }
+            | Event::Devolved { .. }
             | Event::Damaged { .. }
             | Event::DamageCountersPlaced { .. }
             | Event::Healed { .. }

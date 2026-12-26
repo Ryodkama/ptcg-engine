@@ -610,7 +610,7 @@ impl GameState {
             conditions: *pokemon.conditions(),
             effects: self.pokemon_effect_views(pokemon),
             knocked_out: pokemon.is_knocked_out_by_effect(),
-            this_turn: self.this_turn_view(pokemon.id()),
+            this_turn: self.this_turn_view(owner, pokemon.id()),
             stats: self.stats_view(pokemon.card()),
         };
         let hand = if me == owner {

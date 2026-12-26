@@ -13,6 +13,7 @@ use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
+use crate::trigger::EventFacts;
 use crate::turn::{TurnInfo, evolution_timing_allows};
 use crate::zones::{FieldPokemon, Zone};
 
@@ -168,6 +169,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) damage_dealt: u32,
     /// 解決しているワザまでに使ったワザ。
     pub(crate) attacks: UsedAttacks<'a>,
+    /// 効果が働いた出来事。
+    pub(crate) event: EventFacts,
 }
 
 /// 宣言したワザと、その効果で使ったワザ。
@@ -319,6 +322,13 @@ impl<'a> Scope<'a> {
                 .iter()
                 .filter_map(|&id| field_pokemon(state, id))
                 .collect(),
+            Target::EventPokemon => {
+                let pokemon = self.event.pokemon;
+                pokemon
+                    .and_then(|id| field_pokemon(state, id))
+                    .into_iter()
+                    .collect()
+            }
             Target::AttackUser => state
                 .turn()
                 .and_then(|turn| {
@@ -355,7 +365,17 @@ impl<'a> Scope<'a> {
             others.filter_map(|p| self.remaining_hp(p)).min()
         });
         // 派生値は重いので、タイプで絞るときだけ求める。
-        let derived = matches!(filter, PokemonFilter::OfType(_)).then(|| self.state.derived());
+        let reads_type = matches!(
+            filter,
+            PokemonFilter::OfType(_) | PokemonFilter::EvolvedOfType(_)
+        );
+        let derived = reads_type.then(|| self.state.derived());
+        let is_of_type = |pokemon: &FieldPokemon, wanted| {
+            derived
+                .as_ref()
+                .and_then(|derived| derived.pokemon(pokemon.card()))
+                .is_some_and(|values| values.types().contains(&wanted))
+        };
         pokemon
             .into_iter()
             .filter(|pokemon| match filter {
@@ -370,10 +390,7 @@ impl<'a> Scope<'a> {
                     .card(pokemon.card())
                     .is_some_and(|card| self.state.catalog().name_contains(card.id(), part)),
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
-                PokemonFilter::OfType(wanted) => derived
-                    .as_ref()
-                    .and_then(|derived| derived.pokemon(pokemon.card()))
-                    .is_some_and(|values| values.types().contains(&wanted)),
+                PokemonFilter::OfType(wanted) => is_of_type(pokemon, wanted),
                 PokemonFilter::WithTag(tag) => has_tag(self.state, pokemon.card(), tag),
                 PokemonFilter::OfStage(wanted) => self
                     .state
@@ -397,6 +414,10 @@ impl<'a> Scope<'a> {
                     .cards(var)
                     .first()
                     .is_some_and(|&card| evolves_into(self.state, card, pokemon, timing)),
+                PokemonFilter::Evolved => !pokemon.evolved_from().is_empty(),
+                PokemonFilter::EvolvedOfType(wanted) => {
+                    !pokemon.evolved_from().is_empty() && is_of_type(pokemon, wanted)
+                }
                 PokemonFilter::WithDamageCounters(count) => pokemon.damage_counters().0 == count,
                 PokemonFilter::RemainingHpAtMost(most) => {
                     self.remaining_hp(pokemon).is_some_and(|hp| hp <= most)
@@ -516,6 +537,8 @@ impl<'a> Scope<'a> {
             | PokemonFilter::SkipsStage1Into(_)
             | PokemonFilter::EvolvesInto(..)
             | PokemonFilter::EvolvableOfStage(_)
+            | PokemonFilter::Evolved
+            | PokemonFilter::EvolvedOfType(_)
             | PokemonFilter::WithDamageCounters(_)
             | PokemonFilter::RemainingHpAtMost(_)
             | PokemonFilter::LeastRemainingHpExceptThis => false,
@@ -552,7 +575,15 @@ impl<'a> Scope<'a> {
                     // 山札は上から順にする。
                     CardZone::Deck => zones.deck().iter().rev().copied().filter(keep).collect(),
                     CardZone::Hand => self.hand(player).filter(keep).collect(),
-                    CardZone::Discard => zones.discard().iter().copied().filter(keep).collect(),
+                    // 動かせないカードは、選べない。
+                    CardZone::Discard => {
+                        let id = |card| state.card(card).map(CardInstance::id);
+                        let stays = |&card: &CardIdx| {
+                            id(card).is_some_and(|id| state.catalog().stays_in_discard(id))
+                        };
+                        let cards = zones.discard().iter().copied().filter(keep);
+                        cards.filter(|card| !stays(card)).collect()
+                    }
                 };
             }
             CardSource::Looked(var) => self
@@ -572,7 +603,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .flat_map(|pokemon| pokemon.tools().iter().copied())
                 .collect(),
-            CardSource::ThisEnergy => self.source.into_iter().collect(),
+            CardSource::ThisCard => self.source.into_iter().collect(),
             CardSource::Stadium => PlayerId::ALL
                 .into_iter()
                 .filter_map(|player| state.zones(player).stadium())
@@ -637,6 +668,23 @@ impl<'a> Scope<'a> {
                     .map(|pokemon| u32::from(pokemon.damage_counters().0))
                     .collect(),
             ),
+            Expr::CountersReceived => u32::from(self.event.counters.0),
+            &Expr::AttackDamageTaken(target) => {
+                let (state, turn) = (self.state, self.state.turn());
+                let taken = |pokemon: &&FieldPokemon| {
+                    let owner = state.find_pokemon(pokemon.card())?.player;
+                    let taken = state
+                        .history()
+                        .attack_damage_taken(turn, owner, pokemon.id());
+                    Some(u32::from(taken.0))
+                };
+                total(self.targets(target).iter().filter_map(taken).collect())
+            }
+            &Expr::TimesPicked { picked, pokemon } => {
+                let counted = self.vars.pokemon(pokemon).first();
+                let picked = self.vars.pokemon(picked).iter();
+                len(picked.filter(|&id| Some(id) == counted).count())
+            }
             &Expr::Energies(target) => self.energies(target, |values| values.energy().total()),
             &Expr::EnergiesOf(target, energy_type) => {
                 self.energies(target, |values| values.energy().count_of(energy_type))
@@ -726,12 +774,17 @@ impl<'a> Scope<'a> {
                 attack,
             } => self.attacked_last_turn(*player, *user, attack.as_deref()),
             &Cond::EvolvedFrom(target, card) => self.targets(target).iter().any(|pokemon| {
-                turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
+                pokemon.was_evolved()
+                    && turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
                     && pokemon
                         .evolved_from()
                         .last()
                         .is_some_and(|&base| same_name(self.state, base, card))
             }),
+            &Cond::HasPreEvolution(target) => {
+                let mut targets = self.targets(target).into_iter();
+                targets.any(|pokemon| !pokemon.evolved_from().is_empty())
+            }
             &Cond::ToolAttachedFromHand(target) => {
                 any_happened(target, Happening::ToolAttachedFromHand)
             }
@@ -741,7 +794,7 @@ impl<'a> Scope<'a> {
             // 進化した番は場のポケモンが持つ。下にカードが重なっていて、それが今の番なら、
             // この番に進化した。
             &Cond::Evolved(target) => self.targets(target).iter().any(|pokemon| {
-                !pokemon.evolved_from().is_empty()
+                pokemon.was_evolved()
                     && turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
             }),
             &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
@@ -757,6 +810,14 @@ impl<'a> Scope<'a> {
                     .find_pokemon(pokemon.card())
                     .is_some_and(|at| at.zone == Zone::Active)
             }),
+            &Cond::EnergiesOverCost(more) => {
+                let declared = self.attacks.used.first();
+                let cost = declared.and_then(|&attack| {
+                    crate::attack::energies_needed(self.state, self.pokemon?, attack)
+                });
+                let attached = self.eval(&Expr::Energies(Target::This));
+                cost.is_some_and(|cost| attached >= cost.saturating_add(more.into()))
+            }
             Cond::UsedAbilityNamed(player, part) => {
                 self.state
                     .used_abilities()
@@ -926,6 +987,7 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilt
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
+        event: EventFacts::default(),
     };
     scope.matches(card, filter, &[])
 }
@@ -998,6 +1060,10 @@ impl Scope<'_> {
                 kind.is_pokemon() && !catalog.abilities(id).is_empty()
             }
             CardFilter::WithSkill(skill) => catalog.has_skill(id, *skill),
+            CardFilter::SameNameAsField(player) => {
+                let mut field = state.zones(self.player(*player)).field();
+                kind.is_pokemon() && field.any(|pokemon| same_name(state, pokemon.card(), id))
+            }
             CardFilter::NotChosen(var) => !self.vars.cards(*var).contains(&card),
             CardFilter::EvolvesFrom(target, timing) => self
                 .targets(*target)

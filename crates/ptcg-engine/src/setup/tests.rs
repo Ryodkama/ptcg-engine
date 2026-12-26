@@ -35,12 +35,14 @@ fn simple(decision: &PendingDecision) -> Choice {
         DecisionKind::SetupBench => Choice::Done,
         DecisionKind::MulliganExtraDraw { .. } => *choices.last().unwrap(),
         DecisionKind::ChooseTurnOrder
+        | DecisionKind::Mulligan
         | DecisionKind::SetupActive
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
+        | DecisionKind::TrimBench { .. }
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility
@@ -1020,4 +1022,143 @@ fn a_mulligan_shows_the_hand_in_an_order_that_tells_nothing() {
         seen.push(branch.take_events().view(P1));
     }
     assert!(seen.iter().all(|view| *view == seen[0]));
+}
+
+/// 対戦準備でバトル場にだけ出せる 1 進化ポケモン。
+const STARTER: CardId = CardId(900);
+/// たねポケモン。
+const SEED: CardId = CardId(901);
+const FIRE: CardId = CardId(902);
+
+fn starter_cards() -> Arc<dyn CardCatalog> {
+    let basic = crate::testing::TestPokemon::basic;
+    let kind = crate::catalog::EnergyType::Fire;
+    crate::testing::TestCatalog::new()
+        .add_pokemon(SEED, basic(kind, 60))
+        .add_pokemon(
+            STARTER,
+            basic(kind, 90)
+                .stage(crate::catalog::Stage::Stage1)
+                .active_in_setup(),
+        )
+        .add_energy(FIRE, kind)
+        .build()
+}
+
+/// [`dealt`] と同じ。手札の残りは [`FIRE`]。
+fn starter_dealt(hands: [&[CardId]; 2]) -> GameState {
+    let decks = hands.map(|hand| {
+        let mut deck = vec![SEED; 13];
+        deck.resize(20 - hand.len(), FIRE);
+        deck.extend(hand);
+        deck
+    });
+    let mut state = GameState::with_decks(starter_cards(), decks, seed(3)).unwrap();
+    for player in PlayerId::ALL {
+        draw(&mut state, player, HAND_SIZE).unwrap();
+    }
+    state.push_frame(Frame::Setup(SetupFrame::CheckBasics { first: P0 }));
+    state
+}
+
+/// しゅんぱつりょく：手札にたねポケモンが無くても、出して始めるか、引き直すかを選べる（公式 Q&A の
+/// エースバーンとレントラー）。
+#[test]
+fn a_starter_without_basics_may_start_or_mulligan() {
+    let only = [STARTER, FIRE, FIRE, FIRE, FIRE, FIRE, FIRE];
+    let with_basic = [SEED, STARTER, FIRE, FIRE, FIRE, FIRE, FIRE];
+    // 出して始める。
+    let mut state = starter_dealt([&only, &with_basic]);
+    let mulligan = decision(&mut state);
+    assert_eq!(
+        (mulligan.player(), mulligan.kind()),
+        (P0, DecisionKind::Mulligan)
+    );
+    // 相手には、まだ何も伝えていない。判断の中身は、たねポケモンが無いと教えるので、仮定できない。
+    assert_eq!(state.setup_report(P0).has_basic(), None);
+    assert!(state.information_set(P1).is_err());
+    assert!(state.information_set(P0).is_ok());
+    let saved = serde_json::to_value(&state).unwrap();
+    assert_eq!(GameState::restore(saved, starter_cards()).unwrap(), state);
+    state.apply(Choice::No).unwrap();
+    let active = decision(&mut state);
+    assert_eq!(
+        (active.player(), active.kind()),
+        (P0, DecisionKind::SetupActive)
+    );
+    assert_eq!(active.choices().len(), 1);
+    for player in PlayerId::ALL {
+        assert_eq!(state.setup_report(player).has_basic(), Some(true));
+    }
+    state.apply(active.choices()[0]).unwrap();
+    // たねポケモンがあっても、バトル場にはどちらも出せる。ベンチには、たねポケモンだけを出せる。
+    let active = decision(&mut state);
+    assert_eq!(
+        (active.player(), active.kind()),
+        (P1, DecisionKind::SetupActive)
+    );
+    assert_eq!(active.choices().len(), 2);
+    let id = |state: &GameState, choice| {
+        let Choice::Card(card) = choice else {
+            panic!("カードではない：{choice:?}");
+        };
+        state.card(card).unwrap().id()
+    };
+    let starter = active.choices().iter().copied();
+    let starter = starter.filter(|&choice| id(&state, choice) == STARTER);
+    state.apply(starter.last().unwrap()).unwrap();
+    let bench = decision(&mut state);
+    assert_eq!(
+        (bench.player(), bench.kind()),
+        (P1, DecisionKind::SetupBench)
+    );
+    let mut cards = bench
+        .choices()
+        .iter()
+        .filter(|c| matches!(c, Choice::Card(_)));
+    assert!(cards.all(|&choice| id(&state, choice) == SEED));
+
+    // 引き直す。引き直したあとの手札については、もう一度伝える。
+    let mut state = starter_dealt([&only, &with_basic]);
+    decision(&mut state);
+    state.apply(Choice::Yes).unwrap();
+    let next = decision(&mut state);
+    assert_eq!(
+        (next.player(), next.kind()),
+        (P1, DecisionKind::SetupActive)
+    );
+    assert_eq!(state.setup_report(P0).has_basic(), Some(false));
+    let trace = play(&mut state, |_, decision| simple(decision));
+    assert!(trace.contains(&(P1, DecisionKind::MulliganExtraDraw { max: 1 })));
+    assert!(state.setup_report(P0).mulligans() >= 1);
+}
+
+/// 裏向きのバトルポケモンは、たねポケモンでないかもしれない。ベンチは、たねポケモンだけ。
+#[test]
+fn a_face_down_active_pokemon_may_be_a_starter() {
+    let hand = [SEED, SEED, STARTER, FIRE, FIRE, FIRE, FIRE];
+    let mut state = starter_dealt([&hand, &hand]);
+    for _ in 0..3 {
+        let decision = decision(&mut state);
+        state.apply(simple(&decision)).unwrap();
+    }
+    decision(&mut state);
+    let zones = state.zones(P0);
+    let mut deck: Vec<CardId> = state
+        .cards()
+        .iter()
+        .filter(|c| c.owner() == P0)
+        .map(|c| c.id())
+        .collect();
+    deck.sort_unstable();
+    assert_eq!(zones.field().count(), 1);
+    let info = state.information_set(P1).unwrap();
+    let mut rng = GameRng::from_seed(seed(5));
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        let built = info.determinize(&deck, &mut rng).unwrap();
+        let active = built.zones(P0).active().unwrap().card();
+        seen.insert(built.card(active).unwrap().id());
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [STARTER, SEED]);
 }

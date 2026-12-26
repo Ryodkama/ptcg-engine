@@ -148,12 +148,30 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::IgnoresOpponentsActiveEffects
         | E::NoColorlessAttackCost
         | E::NoHeal
-        | E::RetreatEnergyToHand => NOTHING,
+        | E::RetreatEnergyToHand
+        | E::AvoidAttackDamageOnHeads
+        | E::SurviveAttackOnHeads
+        | E::SurviveAttackThenDiscard
+        | E::NoCountersFromOpponents
+        | E::NoOpponentsEffects
+        | E::CountersCannotMove
+        | E::StaysInDiscard => NOTHING,
         E::AddType(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
         | E::WeaknessType(energy_type) => argument(Argument::Type(energy_type)),
         E::MaxHp(change) | E::DamageToOpponentsActive(change) => amount(change),
         E::NegateSpecialEnergy(units) => amount(units),
+        // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
+        E::BenchCapacity(count)
+        | E::AttackCostLess(count)
+        | E::AttackCostBecomes {
+            attack: _,
+            colorless: count,
+        } => amount(count),
+        E::BasicEnergyUnits { energy_type, units } => Detail {
+            argument: Argument::Type(energy_type),
+            ..amount(units)
+        },
         // `AttackCostOf` がどのワザかは `signature` で見分ける。
         E::AttackCost(change)
         | E::RetreatCost(change)
@@ -268,21 +286,34 @@ fn continuous(effect: ContinuousEffect) -> Detail {
 fn listener(when: TriggerWhen) -> Detail {
     let pokemon = |pokemon| match pokemon {
         TriggerPokemon::This => Argument::ThisPokemon,
-        TriggerPokemon::Field(whose) => Argument::PokemonOf(whose),
+        // どのポケモンに限るかは `signature` で見分ける。
+        TriggerPokemon::Field(whose)
+        | TriggerPokemon::Active(whose)
+        | TriggerPokemon::OfType(whose, _) => Argument::PokemonOf(whose),
     };
     match when {
         TriggerWhen::Damaged
         | TriggerWhen::DamagedInActiveByOpponent
+        | TriggerWhen::DamagedByOpponent
+        | TriggerWhen::OpponentsActiveBenched
         | TriggerWhen::Checkup
+        | TriggerWhen::BasicPutOnBench { except: None }
         | TriggerWhen::AttachedFromHand(AttachedTo::Any)
         | TriggerWhen::DiscardedByHoldersAttack(None) => NOTHING,
         TriggerWhen::AttachedFromHand(AttachedTo::Bench) => argument(Argument::Benched),
         TriggerWhen::AttachedFromHand(AttachedTo::OfType(energy_type))
-        | TriggerWhen::DiscardedByHoldersAttack(Some(energy_type)) => {
+        | TriggerWhen::DiscardedByHoldersAttack(Some(energy_type))
+        | TriggerWhen::OwnDamagedInActiveByOpponent(energy_type)
+        // のぞくタイプ。
+        | TriggerWhen::BasicPutOnBench {
+            except: Some(energy_type),
+        } => {
             argument(Argument::Type(energy_type))
         }
         TriggerWhen::EnergyAttached(to) => argument(pokemon(to)),
-        TriggerWhen::EndOfTurn(whose) => argument(Argument::PokemonOf(whose)),
+        TriggerWhen::EndOfTurn(whose) | TriggerWhen::EnergyAttachedFromHand(whose) => {
+            argument(Argument::PokemonOf(whose))
+        }
         TriggerWhen::KnockedOut { pokemon: of, when } => Detail {
             when: knock_out_condition(when),
             ..argument(pokemon(of))
@@ -319,6 +350,8 @@ fn knock_out_condition(condition: KnockOutCondition) -> i32 {
         KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon) => 3,
         KnockOutCondition::AttackDamageInActive(DamageCondition::Always) => 4,
         KnockOutCondition::AttackDamageInActive(DamageCondition::OpponentsPokemon) => 5,
+        // どのタグかは `signature` で見分ける。
+        KnockOutCondition::AttackDamageFromOpponentsWithTag(_) => 6,
     }
 }
 

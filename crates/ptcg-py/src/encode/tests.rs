@@ -55,6 +55,8 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::CheckupBefore,
         DecisionKind::DeclaredAbility,
         DecisionKind::SecondAttack,
+        DecisionKind::TrimBench { count: 2 },
+        DecisionKind::Mulligan,
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -75,13 +77,14 @@ const PROMPTS: [EffectPrompt; 6] = [
     EffectPrompt::Option { count: 3 },
 ];
 
-const TIMINGS: [TriggerTiming; 6] = [
+const TIMINGS: [TriggerTiming; 7] = [
     TriggerTiming::OnDamaged,
     TriggerTiming::OnKnockOut,
     TriggerTiming::OnAttachEnergy,
     TriggerTiming::EndOfTurn,
     TriggerTiming::AfterAttack,
     TriggerTiming::Checkup,
+    TriggerTiming::OnBenched,
 ];
 
 fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
@@ -291,6 +294,23 @@ fn vocabulary_names_match_the_dictionary() {
                 },
                 change: BaseDamageChange::More(50),
             },
+            E::BenchCapacity(3),
+            E::AvoidAttackDamageOnHeads,
+            E::SurviveAttackOnHeads,
+            E::AttackCostBecomes {
+                attack: AttackIndex(0),
+                colorless: 1,
+            },
+            E::AttackCostLess(1),
+            E::SurviveAttackThenDiscard,
+            E::NoCountersFromOpponents,
+            E::NoOpponentsEffects,
+            E::CountersCannotMove,
+            E::BasicEnergyUnits {
+                energy_type: T::Grass,
+                units: 2,
+            },
+            E::StaysInDiscard,
         ],
     );
     check_names(
@@ -308,6 +328,11 @@ fn vocabulary_names_match_the_dictionary() {
                 pokemon: TriggerPokemon::This,
                 when: KnockOutCondition::Any,
             },
+            TriggerWhen::DamagedByOpponent,
+            TriggerWhen::OwnDamagedInActiveByOpponent(T::Fire),
+            TriggerWhen::BasicPutOnBench { except: None },
+            TriggerWhen::OpponentsActiveBenched,
+            TriggerWhen::EnergyAttachedFromHand(Whose::Opponent),
         ],
     );
 }

@@ -27,6 +27,23 @@ pub enum TriggerWhen {
     /// このポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき。バトル場にいたかは、
     /// ダメージを受けた時点で見る。10 以上のダメージを受けたときだけなのは同じ（p.51）。
     DamagedInActiveByOpponent,
+    /// このポケモンが、相手のポケモンからワザのダメージを受けたとき。ベンチでもよい。
+    DamagedByOpponent,
+    /// 自分のバトル場のこのタイプのポケモンが、相手のポケモンからワザのダメージを受けたとき。場所は、
+    /// [`TriggerWhen::DamagedInActiveByOpponent`] と同じく、ダメージを受けた時点で見る。
+    OwnDamagedInActiveByOpponent(EnergyType),
+    /// 相手の番に、相手のバトルポケモンがベンチにもどるたび。入れ替えでも、にげるでも働き、場を離れたときは
+    /// 働かない（公式 Q&A のムウマージex「うずまくことだま」とフトゥー博士のシナリオ）。
+    OpponentsActiveBenched,
+    /// 手札からエネルギーをポケモンにつけるたび。つけたのが `Whose` のプレイヤーのとき。効果で手札から
+    /// つけたときも働く。
+    EnergyAttachedFromHand(Whose),
+    /// 番のプレイヤーが、たねポケモン（このタイプをのぞく）をベンチに出すたび。手札からでも、効果でほかの
+    /// 領域からでも働く。スタジアムだけが持つ。
+    BasicPutOnBench {
+        /// のぞくタイプ。
+        except: Option<EnergyType>,
+    },
     /// ポケモンにエネルギーをつけるたび。効果でつけたときも働き、つけた枚数ぶん働く（p.29、54）。
     EnergyAttached(TriggerPokemon),
     /// この特殊エネルギーを、手札からポケモンにつけたとき。特殊エネルギーだけが持つ。効果で手札からつけた
@@ -67,6 +84,10 @@ pub enum TriggerPokemon {
     This,
     /// `Whose` の場のポケモンのどれか。
     Field(Whose),
+    /// `Whose` のバトルポケモン。
+    Active(Whose),
+    /// `Whose` の場の、このタイプのポケモンのどれか。
+    OfType(Whose, EnergyType),
 }
 
 /// 宣言して使う「〜したとき、1 回使える」特性（p.53〜54）。

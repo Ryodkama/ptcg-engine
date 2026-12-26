@@ -277,10 +277,15 @@ impl GameState {
                 return Err(DeterminizeError::HiddenCardInEffect);
             }
         }
-        // 準備のベンチは、手札にたねポケモンが残っているときだけ聞かれる。
-        let benching = self.is_waiting()
-            && matches!(self.frames().next(), Some(Frame::Setup(SetupFrame::Bench { player, .. })) if *player != me);
-        if benching {
+        // 準備のベンチは、手札にたねポケモンが残っているときだけ聞かれる。引き直すかは、バトル場にだけ出せる
+        // カードがあって、たねポケモンが無いときだけ聞かれる。
+        let asked = self.is_waiting()
+            && matches!(
+                self.frames().next(),
+                Some(Frame::Setup(SetupFrame::Bench { player, .. } | SetupFrame::Announce { player }))
+                    if *player != me
+            );
+        if asked {
             return Err(DeterminizeError::HiddenChoice);
         }
         Ok(())
@@ -348,7 +353,11 @@ impl InformationSet {
                         .get(card.as_usize())
                         .is_some_and(|card| catalog.is_basic_pokemon(card.id()))
                 };
-                self.follow_setup(&mut order, &is_basic, rng)?;
+                let is_starter = |card: CardIdx| {
+                    let card = cards.get(card.as_usize());
+                    card.is_some_and(|card| catalog.may_start_in_active(card.id()))
+                };
+                self.follow_setup(&mut order, &is_basic, &is_starter, rng)?;
             }
             let zones = of_mut(zones, owner);
             hidden.place(cards, zones, owner, &order, &mut |cards| rng.shuffle(cards));
@@ -393,10 +402,18 @@ impl InformationSet {
         &self,
         order: &mut [CardIdx],
         is_basic: &impl Fn(CardIdx) -> bool,
+        is_starter: &impl Fn(CardIdx) -> bool,
         rng: &mut GameRng,
     ) -> Result<(), DeterminizeError> {
         let theirs = of(&self.hidden, self.me.opponent());
-        bring_forward(order, theirs.face_down.len(), is_basic, rng)?;
+        let may_start = |card| is_basic(card) || is_starter(card);
+        // 裏向きのポケモンは、バトル場、ベンチの順に並ぶ。
+        let active = theirs.face_down.len().min(1);
+        bring_forward(order, active, &may_start, rng)?;
+        if let Some(benched) = order.get_mut(active..) {
+            let count = theirs.face_down.len().saturating_sub(active);
+            bring_forward(benched, count, is_basic, rng)?;
+        }
         // 裏向きのポケモンがいるのはバトル場に出したあとなので、手札の条件とは重ならない。
         let hand = self.base.zones(self.me.opponent()).hand().len();
         let hand = hand.saturating_sub(theirs.known_in_hand);
@@ -405,12 +422,12 @@ impl InformationSet {
             HandRule::NoBasic => bring_forward(order, hand, &|card| !is_basic(card), rng),
             HandRule::HasBasic => {
                 for _ in 0..MAX_REDEALS {
-                    if order.iter().take(hand).any(|&card| is_basic(card)) {
+                    if order.iter().take(hand).any(|&card| may_start(card)) {
                         return Ok(());
                     }
                     rng.shuffle(order);
                 }
-                bring_forward(order, 1, is_basic, rng)
+                bring_forward(order, 1, &may_start, rng)
             }
         }
     }

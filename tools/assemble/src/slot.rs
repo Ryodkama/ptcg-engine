@@ -79,7 +79,11 @@ impl Who {
                 | Target::FieldExceptThis(_),
             ) => true,
             Who::Fixed(
-                Target::This | Target::Active(_) | Target::Chosen(_) | Target::AttackUser,
+                Target::This
+                | Target::Active(_)
+                | Target::Chosen(_)
+                | Target::AttackUser
+                | Target::EventPokemon,
             )
             | Who::ChooseOne(_) => false,
         }

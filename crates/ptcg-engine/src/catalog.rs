@@ -105,9 +105,9 @@ pub trait CardCatalog: Send + Sync {
         &[]
     }
 
-    /// `id` のどうぐが、付いているかぎり出来事に合わせて働く効果。「このポケモン」は、どうぐが
-    /// 付いているポケモン。無いか、知らない ID なら空。
-    fn tool_triggers(&self, _id: CardId) -> &[Trigger] {
+    /// `id` のどうぐかスタジアムが、場にあるかぎり出来事に合わせて働く効果。「このポケモン」は、どうぐが
+    /// 付いているポケモンか、スタジアムなら出来事のポケモン。無いか、知らない ID なら空。
+    fn trainer_triggers(&self, _id: CardId) -> &[Trigger] {
         &[]
     }
 
@@ -308,6 +308,18 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon) && !self.enters_only_by_replacing(id)
     }
 
+    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるポケモンか。
+    pub(crate) fn may_start_in_active(&self, id: CardId) -> bool {
+        self.kind(id).is_some_and(CardKind::is_pokemon)
+            && self.abilities(id).iter().any(|a| a.active_in_setup)
+    }
+
+    /// `id` が、トラッシュにあるかぎり、手札に加えられず、山札にもどせないカードか。
+    pub(crate) fn stays_in_discard(&self, id: CardId) -> bool {
+        let stays = |passive: &Passive| passive.effect == ContinuousEffect::StaysInDiscard;
+        self.trainer_passives(id).iter().any(stays)
+    }
+
     /// `id` が、効果でベンチに出せるポケモンか。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         self.kind(id).is_some_and(CardKind::is_pokemon) && !self.enters_only_by_replacing(id)
@@ -371,9 +383,9 @@ impl Catalog {
         self.0.trainer_passives(id)
     }
 
-    /// `id` のどうぐの、出来事に合わせて働く効果。
-    pub(crate) fn tool_triggers(&self, id: CardId) -> &[Trigger] {
-        self.0.tool_triggers(id)
+    /// `id` のどうぐかスタジアムの、出来事に合わせて働く効果。
+    pub(crate) fn trainer_triggers(&self, id: CardId) -> &[Trigger] {
+        self.0.trainer_triggers(id)
     }
 
     /// `id` の名前の ID。

@@ -612,6 +612,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::EvolvesFrom(..)
         | CardFilter::WithSkill(_)
+        | CardFilter::SameNameAsField(_)
         | CardFilter::CanBeBenched
         | CardFilter::SkipsStage1 => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
@@ -669,6 +670,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonWithTag(_)
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
+        | CardFilter::SameNameAsField(_)
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
         | CardFilter::SameName(_)
@@ -818,7 +820,7 @@ pub(crate) fn attach_chosen_among(
         | CardSource::Tools(_)
         | CardSource::Looked(_)
         | CardSource::Chosen(_)
-        | CardSource::ThisEnergy
+        | CardSource::ThisCard
         | CardSource::Stadium => filter,
     };
     let choose = Effect::ChooseCards {
@@ -1254,6 +1256,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::CanBeBenched
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::WithSkill(_)
+        | CardFilter::SameNameAsField(_)
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
         | CardFilter::SkipsStage1 => false,
@@ -3432,11 +3435,13 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::PlayedThisTurn(..)
         | Cond::AttackedLastTurn { .. }
         | Cond::EvolvedFrom(..)
+        | Cond::HasPreEvolution(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::Evolved(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)
+        | Cond::EnergiesOverCost(_)
         | Cond::IsActive(_)
         | Cond::UsedAbilityNamed(..) => Expr::Holds(Box::new(cond.clone())),
     }

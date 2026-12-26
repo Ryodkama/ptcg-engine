@@ -1403,6 +1403,9 @@ fn eval(e: &Expr) -> u16 {
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
+        | Expr::CountersReceived
+        | Expr::AttackDamageTaken(_)
+        | Expr::TimesPicked { .. }
         | Expr::Holds(_)
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }

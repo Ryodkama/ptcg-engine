@@ -99,7 +99,7 @@ row! {
         known: Flag, "今の値があるか。準備の間は 0 で、下の値も 0";
         max_hp: Number, "最大 HP";
         retreat: Number, "にげるためのエネルギーの数";
-        attack0_cost: Number, "1 つ目のワザに必要なエネルギーの数。効果で変わるのは無色の数だけなので、カードの表と比べれば内訳も分かる。0 ならエネルギーは要らない。ワザが無ければ -1";
+        attack0_cost: Number, "1 つ目のワザに必要なエネルギーの数。効果で増えたり減ったりしたあとの数。0 ならエネルギーは要らない。ワザが無ければ -1";
         attack1_cost: Number, "2 つ目のワザ。attack0_cost と同じ";
         attack2_cost: Number, "3 つ目のワザ。attack0_cost と同じ";
         attack3_cost: Number, "4 つ目のワザ。attack0_cost と同じ";
@@ -124,6 +124,7 @@ row! {
         healed: Flag, "この番に、HP を回復したか";
         moved_from_bench: Flag, "この番に、ベンチからバトル場に出たか";
         tool_attached_from_hand: Flag, "この番に、手札からどうぐをつけたか";
+        attack_damage_taken: Number, "最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージ。回復しても減らない";
     }
 }
 

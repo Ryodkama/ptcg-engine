@@ -52,6 +52,8 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
         | PokemonFilter::LeastRemainingHpExceptThis
+        | PokemonFilter::Evolved
+        | PokemonFilter::EvolvedOfType(_)
         | PokemonFilter::WithSkill(_) => {
             return Err(BuildError::Unsupported("ダメカンの条件を足せない種類"));
         }

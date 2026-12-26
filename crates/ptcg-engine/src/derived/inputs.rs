@@ -11,10 +11,12 @@ use crate::card::CardInstance;
 use crate::catalog::{ContinuousEffect, Passive, Reads};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
-use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::ids::{CardId, CardIdx, NamePartId, PlayerId};
 use crate::state::GameState;
 use crate::turn::TurnInfo;
 use crate::zones::Zone;
+
+use super::whose_matches;
 
 /// 場の 1 枚のカード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,8 @@ pub(super) struct Counts {
     hands: [usize; 2],
     /// トラッシュにある、この名前のカードの枚数。
     discarded: Vec<(PlayerId, CardId, usize)>,
+    /// トラッシュに、名前にこの言葉がつくカードがあるプレイヤー。
+    discarded_parts: Vec<(PlayerId, NamePartId)>,
 }
 
 /// 対戦の始めのサイドの枚数（あそびかた「対戦の準備」）。
@@ -74,6 +78,11 @@ impl Counts {
             .iter()
             .find(|&&(owner, id, _)| (owner, id) == (player, named))
             .map_or(0, |&(_, _, count)| count)
+    }
+
+    /// `player` のトラッシュに、名前に `part` がつくカードがあるか。
+    pub(super) fn has_discarded_part(&self, player: PlayerId, part: NamePartId) -> bool {
+        self.discarded_parts.contains(&(player, part))
     }
 }
 
@@ -177,6 +186,7 @@ impl Inputs {
         }
         let mut reads = Reads::default();
         let mut discarded: SmallVec<[(PlayerId, CardId); 2]> = SmallVec::new();
+        let mut parts: SmallVec<[(PlayerId, NamePartId); 2]> = SmallVec::new();
         let mut add = |player, passive: &Passive| {
             let more = passive.reads();
             reads.field_state |= more.field_state;
@@ -186,6 +196,11 @@ impl Inputs {
                 && !discarded.contains(&(player, named))
             {
                 discarded.push((player, named));
+            }
+            if let Some((whose, part)) = more.discarded_part {
+                let players = PlayerId::ALL.into_iter();
+                let read = players.filter(|&read| whose_matches(whose, player, read));
+                parts.extend(read.map(|read| (read, part)));
             }
         };
         for pokemon in &self.field {
@@ -233,6 +248,13 @@ impl Inputs {
             };
             let count = state.zones(player).discard().iter().filter(same).count();
             self.counts.discarded.push((player, named, count));
+        }
+        for (player, part) in parts {
+            let id = |&card: &CardIdx| state.card(card).map(CardInstance::id);
+            let mut ids = state.zones(player).discard().iter().filter_map(id);
+            if ids.any(|id| catalog.name_contains(id, part)) {
+                self.counts.discarded_parts.push((player, part));
+            }
         }
     }
 }

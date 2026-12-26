@@ -570,6 +570,7 @@ impl Encoding {
         row.max_picks = i32::from(picks.max());
         let source = match kind {
             DecisionKind::ChooseTurnOrder
+            | DecisionKind::Mulligan
             | DecisionKind::SetupActive
             | DecisionKind::SetupBench
             | DecisionKind::MainAction
@@ -578,7 +579,8 @@ impl Encoding {
             | DecisionKind::SecondAttack => return,
             DecisionKind::MulliganExtraDraw { max: count }
             | DecisionKind::RetreatEnergy { cost: count }
-            | DecisionKind::TakePrize { count } => {
+            | DecisionKind::TakePrize { count }
+            | DecisionKind::TrimBench { count } => {
                 row.decision_number = i32::from(count);
                 return;
             }
@@ -723,6 +725,7 @@ fn pokemon_row(pokemon: &PokemonView) -> PokemonRow {
         healed: i32::from(turn.healed()),
         moved_from_bench: i32::from(turn.moved_from_bench()),
         tool_attached_from_hand: i32::from(turn.tool_attached_from_hand()),
+        attack_damage_taken: i32::from(turn.attack_damage_taken().0).saturating_mul(10),
         attack0_cost: -1,
         attack1_cost: -1,
         attack2_cost: -1,

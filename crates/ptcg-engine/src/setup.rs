@@ -42,7 +42,8 @@ pub struct SetupReport {
 }
 
 impl SetupReport {
-    /// 最後に伝えた、手札にたねポケモンがあるか。まだ伝えていなければ `None`。
+    /// 今の手札について伝えた、バトル場に出せるポケモンがあるか。まだ伝えていなければ `None`。たねポケモンが
+    /// 無くても、バトル場にだけ出せるカードを出すと決めれば `true`。
     ///
     /// 上級ガイド p.14 の 5.：ポケモンを出す前に伝える。
     #[must_use]
@@ -59,6 +60,10 @@ impl SetupReport {
 
     fn declare(&mut self, has_basic: bool) {
         self.has_basic = Some(has_basic);
+    }
+
+    fn retract(&mut self) {
+        self.has_basic = None;
     }
 
     fn count_mulligan(&mut self) {
@@ -86,6 +91,17 @@ pub(crate) enum SetupFrame {
         /// 先攻のプレイヤー。
         first: PlayerId,
     },
+    /// `player` が、手札からバトル場に出せるポケモンがあるかを相手に伝える。バトル場にだけ出せるカード
+    /// （[`Ability::active_in_setup`](crate::Ability::active_in_setup)）しか無ければ、引き直すかを先に選ぶ。
+    Announce {
+        /// 伝えるプレイヤー。
+        player: PlayerId,
+    },
+    /// 両者が伝えたことから、次の手順を決める。
+    Announced {
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+    },
     /// `player` だけが、手札を見せて山札にもどし、切って 7 枚引き直す。
     Mulligan {
         /// 引き直すプレイヤー。
@@ -97,6 +113,17 @@ pub(crate) enum SetupFrame {
         /// C++ 版の手順で進めるか。準備の途中で設定が変わっても、積んだ手順と食い違わないよう、
         /// 引き直しを始めるときに決める。
         #[serde(default)]
+        cabt: bool,
+    },
+    /// 引き直した `player` が伝えたことから、次の手順を決める。
+    Redealt {
+        /// 引き直したプレイヤー。
+        player: PlayerId,
+        /// `player` だけで引き直した回数。
+        mulligans: u16,
+        /// 先攻のプレイヤー。
+        first: PlayerId,
+        /// [`SetupFrame::Mulligan`] と同じ。
         cabt: bool,
     },
     /// バトル場に裏向きで出すたねポケモンを選ぶ。
@@ -143,16 +170,27 @@ impl SetupFrame {
                 vec![Choice::GoFirst, Choice::GoSecond],
                 Picks::ONE,
             ),
+            SetupFrame::Announce { player } if has_only_starters(state, player) => {
+                PendingDecision::new(
+                    player,
+                    DecisionKind::Mulligan,
+                    vec![Choice::Yes, Choice::No],
+                    Picks::ONE,
+                )
+            }
             SetupFrame::Active { player } => PendingDecision::new(
                 player,
                 DecisionKind::SetupActive,
-                basic_choices(state, player),
+                hand_choices(state, player, |card| {
+                    is_basic(state, card) || is_starter(state, card)
+                }),
                 Picks::ONE,
             ),
             SetupFrame::Bench { player, picks } => {
                 // 保存データでベンチの枠が減っていても、満杯のベンチに出す選択肢は出さない。
                 let picks = picks.capped(bench_room(state, player));
-                let choices = picks.choices(basic_choices(state, player))?;
+                let basics = hand_choices(state, player, |card| is_basic(state, card));
+                let choices = picks.choices(basics)?;
                 PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
             }
             SetupFrame::ExtraDraw {
@@ -169,7 +207,10 @@ impl SetupFrame {
             SetupFrame::Start
             | SetupFrame::Deal { .. }
             | SetupFrame::CheckBasics { .. }
+            | SetupFrame::Announce { .. }
+            | SetupFrame::Announced { .. }
             | SetupFrame::Mulligan { .. }
+            | SetupFrame::Redealt { .. }
             | SetupFrame::Prizes { .. }
             | SetupFrame::Reveal { .. } => None,
         }
@@ -200,13 +241,31 @@ impl SetupFrame {
                 }
                 state.push_frame(Frame::Setup(SetupFrame::CheckBasics { first }));
             }
-            SetupFrame::CheckBasics { first } => check_basics(state, first)?,
+            // 上級ガイド p.14 の 5.：先攻、後攻の順に伝える。
+            SetupFrame::CheckBasics { first } => {
+                let announce = turn_order(first).map(|player| SetupFrame::Announce { player });
+                let frames = announce
+                    .into_iter()
+                    .chain([SetupFrame::Announced { first }]);
+                state.push_frames(frames.map(Frame::Setup));
+            }
+            SetupFrame::Announce { player } => {
+                let found = has_basic(state, player);
+                announce_basic(state, player, found);
+            }
+            SetupFrame::Announced { first } => place_or_mulligan(state, first)?,
             SetupFrame::Mulligan {
                 player,
                 before,
                 first,
                 cabt,
             } => mulligan(state, player, before, first, cabt)?,
+            SetupFrame::Redealt {
+                player,
+                mulligans,
+                first,
+                cabt,
+            } => after_mulligan(state, player, mulligans, first, cabt),
             SetupFrame::Prizes { player } => {
                 for _ in 0..PRIZE_COUNT {
                     state.move_deck_top(player, Location::new(player, Zone::Prizes))?;
@@ -250,6 +309,13 @@ impl SetupFrame {
                 };
                 state.emit(Event::TurnOrderChosen { chooser, first });
                 state.push_frame(Frame::Setup(SetupFrame::Deal { first }));
+            }
+            SetupFrame::Announce { player } => {
+                let mulligan = choice == Choice::Yes;
+                if !mulligan && choice != Choice::No {
+                    return Err(unexpected);
+                }
+                announce_basic(state, player, !mulligan);
             }
             SetupFrame::Active { player } => {
                 let Choice::Card(card) = choice else {
@@ -295,7 +361,9 @@ impl SetupFrame {
             SetupFrame::Start
             | SetupFrame::Deal { .. }
             | SetupFrame::CheckBasics { .. }
+            | SetupFrame::Announced { .. }
             | SetupFrame::Mulligan { .. }
+            | SetupFrame::Redealt { .. }
             | SetupFrame::Prizes { .. }
             | SetupFrame::Reveal { .. } => return Err(unexpected),
         }
@@ -316,13 +384,11 @@ pub(crate) fn start_tiebreak(state: &mut GameState) -> Result<(), InternalError>
     Ok(())
 }
 
-/// 上級ガイド p.14〜15 の 5.：先攻、後攻の順に、手札にたねポケモンがあるかを伝える。
-fn check_basics(state: &mut GameState, first: PlayerId) -> Result<(), InternalError> {
+/// 上級ガイド p.14〜15 の 5.：両者が伝えたことから、ポケモンを出すか、引き直す。
+fn place_or_mulligan(state: &mut GameState, first: PlayerId) -> Result<(), InternalError> {
     let second = first.opponent();
-    let (has_first, has_second) = (has_basic(state, first), has_basic(state, second));
-    // 配置の前に、たねポケモンがあるかを相手に伝える（上級ガイド p.14 の 5.）。
-    announce_basic(state, first, has_first);
-    announce_basic(state, second, has_second);
+    let announced = |player| state.setup_report(player).has_basic() == Some(true);
+    let (has_first, has_second) = (announced(first), announced(second));
     match (has_first, has_second) {
         (true, true) => {
             let active = [first, second].map(|player| SetupFrame::Active { player });
@@ -386,17 +452,33 @@ fn mulligan(
     return_hand_revealed(state, player)?;
     state.shuffle_deck(player);
     draw(state, player, HAND_SIZE)?;
-    let mulligans = before.saturating_add(1);
-    let found = has_basic(state, player);
-    announce_basic(state, player, found);
-    if !found {
+    let redealt = SetupFrame::Redealt {
+        player,
+        mulligans: before.saturating_add(1),
+        first,
+        cabt,
+    };
+    let frames = [SetupFrame::Announce { player }, redealt];
+    state.push_frames(frames.into_iter().map(Frame::Setup));
+    Ok(())
+}
+
+/// 引き直した `player` が、ポケモンを出すか、もう一度引き直す。
+fn after_mulligan(
+    state: &mut GameState,
+    player: PlayerId,
+    mulligans: u16,
+    first: PlayerId,
+    cabt: bool,
+) {
+    if state.setup_report(player).has_basic() != Some(true) {
         state.push_frame(Frame::Setup(SetupFrame::Mulligan {
             player,
             before: mulligans,
             first,
             cabt,
         }));
-        return Ok(());
+        return;
     }
     let extra_draw = SetupFrame::ExtraDraw {
         player: player.opponent(),
@@ -413,7 +495,6 @@ fn mulligan(
     }
     frames.push(SetupFrame::Reveal { first });
     state.push_frames(frames.into_iter().map(Frame::Setup));
-    Ok(())
 }
 
 /// 準備の手順を C++ 版に合わせるか。準備で設定のルールを見るのは、ここだけ。
@@ -487,12 +568,29 @@ fn is_basic(state: &GameState, card: CardIdx) -> bool {
         .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()))
 }
 
-/// 手札のたねポケモンの選択肢。同じカードはまとめる（docs/design-decisions.md 5 章）。
-fn basic_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+/// 対戦準備でバトル場にだけ出せるカードか。
+fn is_starter(state: &GameState, card: CardIdx) -> bool {
     state
-        .distinct_cards(state.zones(player).hand(), CardKind::is_basic_pokemon)
+        .card(card)
+        .is_some_and(|instance| state.catalog().may_start_in_active(instance.id()))
+}
+
+/// 手札に、たねポケモンは無いが、対戦準備でバトル場にだけ出せるカードがあるか。
+fn has_only_starters(state: &GameState, player: PlayerId) -> bool {
+    let mut hand = state.zones(player).hand().iter();
+    !has_basic(state, player) && hand.any(|&card| is_starter(state, card))
+}
+
+/// 手札のカードのうち、`may_place` のものの選択肢。同じカードはまとめる（docs/design-decisions.md 5 章）。
+fn hand_choices(
+    state: &GameState,
+    player: PlayerId,
+    may_place: impl Fn(CardIdx) -> bool,
+) -> Vec<Choice> {
+    state
+        .distinct_cards(state.zones(player).hand(), CardKind::is_pokemon)
         .into_iter()
-        .filter(|&card| is_basic(state, card))
+        .filter(|&card| may_place(card))
         .map(Choice::Card)
         .collect()
 }
@@ -531,6 +629,8 @@ fn return_hand_revealed(state: &mut GameState, player: PlayerId) -> Result<(), Z
     for card in shown {
         state.reveal(card, player.opponent())?;
     }
+    // 引き直したあとの手札については、まだ伝えていない。
+    state.setup_report_mut(player).retract();
     for card in hand {
         state.move_card(
             card,

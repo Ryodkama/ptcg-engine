@@ -1,5 +1,6 @@
 //! トリガーと順番を決める人のテスト。カードは架空のもの。
 
+mod entering;
 mod moves;
 
 use std::num::NonZeroU32;
@@ -279,6 +280,8 @@ fn damaged(game: &Game, pokemon: CardIdx, received: bool) -> TriggerEvent {
         pokemon,
         received,
         in_active_by_opponent: received,
+        by_opponent: false,
+        counters: DamageCounters::default(),
     }
 }
 
@@ -1345,7 +1348,7 @@ fn returning_energy_with(
 ) -> Game {
     let attach_again = Effect::seq([
         Effect::CollectCards {
-            from: CardSource::ThisEnergy,
+            from: CardSource::ThisCard,
             filter: CardFilter::Any,
             store: Var(0),
         },

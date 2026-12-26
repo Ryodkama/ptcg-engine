@@ -1,0 +1,280 @@
+//! ベンチの数を変える効果と、サイドの枚数を変えるきぜつしたときの効果のテスト。
+
+use std::sync::Arc;
+
+use crate::catalog::{
+    CardCatalog, CardTag, ContinuousEffect, EnergyType, KnockOutCondition, Passive, Recipients,
+    TriggerPokemon, TriggerWhen, Whose,
+};
+use crate::decision::{Choice, DecisionKind, NewActiveReason, Outcome};
+use crate::effect::{Cond, Effect, Expr, Flips, PlayerSpec, PrizeChange, Target, Var};
+use crate::ids::CardId;
+use crate::rng::CoinFace::{Heads, Tails};
+use crate::state::GameState;
+use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use crate::zones::Zone;
+
+/// HP 200。ワザは 100 ダメージ。
+const ATTACKER: CardId = CardId(1);
+/// HP 100。
+const PLAIN: CardId = CardId(2);
+/// HP 100 のテラスタル。
+const TERA: CardId = CardId(3);
+/// 相手のバトルポケモンがきぜつするたび、コインを投げ、オモテならサイドを 1 枚多くとる。重ならない。
+const KISS: CardId = CardId(4);
+/// きぜつしたとき、相手はサイドをとれない。
+const DENIES: CardId = CardId(5);
+/// 場にテラスタルのいるプレイヤーは、ベンチを 8 匹まで出せるスタジアム。
+const WIDE: CardId = CardId(10);
+/// おたがいのベンチは 3 匹まで。
+const NARROW: CardId = CardId(11);
+/// 何もしないスタジアム。
+const EMPTY: CardId = CardId(12);
+
+const V0: Var = Var(0);
+
+fn cards() -> Arc<dyn CardCatalog> {
+    let basic = |hp| TestPokemon::basic(EnergyType::Colorless, hp).attack(&[], 100);
+    let change = |change| Effect::ChangePrizes {
+        target: Target::EventPokemon,
+        change,
+    };
+    let kiss = Effect::seq([
+        Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(Cond::heads(V0), change(PrizeChange::More(1))),
+    ]);
+    let when = |pokemon| TriggerWhen::KnockedOut {
+        pokemon,
+        when: KnockOutCondition::Any,
+    };
+    let capacity = |recipients, count| {
+        [Passive::new(
+            recipients,
+            ContinuousEffect::BenchCapacity(count),
+        )]
+    };
+    let tera = Recipients::PlayersWith(Whose::Both, CardTag::Terastal);
+    TestCatalog::new()
+        .add_pokemon(ATTACKER, basic(200))
+        .add_pokemon(PLAIN, basic(100))
+        .add_pokemon(TERA, basic(100).tags([CardTag::Terastal]))
+        .add_pokemon(
+            KISS,
+            basic(100)
+                .trigger(when(TriggerPokemon::Active(Whose::Opponent)), kiss)
+                .triggers_once(),
+        )
+        .add_pokemon(
+            DENIES,
+            basic(100).trigger(when(TriggerPokemon::This), change(PrizeChange::NoPrizes)),
+        )
+        .add_stadium(WIDE, capacity(tera, 8))
+        .add_stadium(NARROW, capacity(Recipients::Players(Whose::Both), 3))
+        .add_stadium(EMPTY, [])
+        .build()
+}
+
+fn side(active: CardId, bench: &[CardId]) -> Side {
+    let side = Side::new()
+        .active(active)
+        .deck([PLAIN; 8])
+        .prizes([PLAIN; 6]);
+    bench.iter().fold(side, |side, &id| side.bench(id))
+}
+
+fn game(you: Side, opponent: Side) -> Game {
+    let scenario = Scenario::new(cards()).turn(3).you(you).opponent(opponent);
+    scenario.build()
+}
+
+/// 状態が壊れておらず、保存してもどせる。
+fn check_saved(game: &mut Game) {
+    game.decision();
+    let state = game.state();
+    assert_eq!(state.check_invariants(), Ok(()));
+    let saved = serde_json::to_value(state).unwrap();
+    assert_eq!(&GameState::restore(saved, game.catalog()).unwrap(), state);
+}
+
+fn benches(game: &Game) -> [usize; 2] {
+    [YOU, OPPONENT].map(|player| game.state().zones(player).bench().len())
+}
+
+/// ゼロの大空洞：テラスタルのいるプレイヤーだけ、ベンチを 8 匹まで出せる。
+#[test]
+fn a_stadium_widens_the_bench_of_players_with_a_tagged_pokemon() {
+    let full = [PLAIN; 5];
+    let you = side(TERA, &full).hand([WIDE, PLAIN, PLAIN, PLAIN, PLAIN]);
+    let mut game = game(you, side(PLAIN, &full).hand([PLAIN]));
+    let playable = |game: &mut Game| {
+        let decision = game.decision();
+        let mut choices = decision.choices().iter();
+        choices.any(|choice| matches!(choice, Choice::PlayBasic { .. }))
+    };
+    assert!(!playable(&mut game));
+    game.play(WIDE);
+    for _ in 0..3 {
+        assert!(playable(&mut game));
+        let card = game.in_hand(YOU, PLAIN);
+        game.apply(Choice::PlayBasic { card });
+    }
+    assert!(!playable(&mut game));
+    assert_eq!(benches(&game), [8, 5]);
+    check_saved(&mut game);
+    game.end_turn();
+    assert!(!playable(&mut game));
+}
+
+/// スタジアムがなくなると、出していたプレイヤーから、5 匹になるまでトラッシュする。選ぶのは持ち主。
+#[test]
+fn losing_the_stadium_trims_both_benches_from_its_owner() {
+    let wide = [PLAIN, TERA, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN];
+    for owner in [YOU, OPPONENT] {
+        let [you, opponent] = [YOU, OPPONENT].map(|player| {
+            let side = side(PLAIN, &[]).hand([EMPTY]);
+            if player == owner {
+                side.stadium(WIDE)
+            } else {
+                side
+            }
+        });
+        let add = |side: Side| wide.iter().fold(side, |side, &id| side.bench(id));
+        let mut game = game(add(you), add(opponent));
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(benches(&game), [7, 7]);
+        game.play(EMPTY);
+        for player in [owner, owner.opponent()] {
+            for _ in 0..2 {
+                check_saved(&mut game);
+                let trim = DecisionKind::TrimBench { count: 2 };
+                assert_eq!(game.waiting(), (player, trim));
+                let last = *game.decision().choices().last().unwrap();
+                game.apply(last);
+            }
+        }
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(benches(&game), [5, 5]);
+        // トラッシュされたのは、きぜつではない。
+        assert_eq!(game.state().zones(YOU).prizes().len(), 6);
+    }
+}
+
+/// テラスタルがいなくなったプレイヤーだけが減らす。きぜつしたポケモンのサイドと、次のバトルポケモンより先に行う。
+#[test]
+fn losing_the_tagged_pokemon_trims_before_choosing_the_new_active() {
+    let opponent = side(TERA, &[PLAIN; 6]);
+    let mut game = game(side(ATTACKER, &[]).stadium(WIDE), opponent);
+    game.use_attack(0);
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let (player, kind) = game.waiting();
+        seen.push((player, kind));
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
+    let reason = NewActiveReason::KnockedOut;
+    assert_eq!(
+        seen,
+        [
+            (OPPONENT, DecisionKind::TrimBench { count: 1 }),
+            (YOU, DecisionKind::TakePrize { count: 1 }),
+            (OPPONENT, DecisionKind::NewActive { reason }),
+        ]
+    );
+}
+
+/// 少ない数を優先する。
+#[test]
+fn the_smallest_capacity_wins() {
+    let mut game = game(
+        side(TERA, &[PLAIN; 5]).hand([NARROW]),
+        side(PLAIN, &[PLAIN; 2]),
+    );
+    game.play(NARROW);
+    let trim = DecisionKind::TrimBench { count: 2 };
+    assert_eq!(game.waiting(), (YOU, trim));
+}
+
+/// ワンダーキッス：何匹いてもコインは 1 回。ベンチのきぜつでは働かない。
+#[test]
+fn an_ability_that_does_not_stack_works_once_for_each_knock_out() {
+    for (coin, prizes) in [(Heads, 2), (Tails, 1)] {
+        let you = side(ATTACKER, &[KISS, KISS]);
+        let scenario = Scenario::new(cards()).turn(3).you(you);
+        let mut game = scenario
+            .opponent(side(PLAIN, &[PLAIN]))
+            .coins([coin])
+            .build();
+        game.use_attack(0);
+        let take = DecisionKind::TakePrize { count: prizes };
+        assert_eq!(game.waiting(), (YOU, take));
+        assert_eq!(game.coins_left(), 0);
+    }
+    let mut game = game(side(ATTACKER, &[KISS]), side(PLAIN, &[PLAIN]));
+    let benched = game.bench(OPPONENT, 0).card();
+    game.place_damage_counters(benched, 10);
+    game.resolve(Effect::seq([]));
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+}
+
+/// サイドをとれないきぜつでは、多くとる効果も働かない。どちらを先に行っても同じ。
+#[test]
+fn no_prizes_wins_over_more_prizes() {
+    for first in [0, 1] {
+        let you = side(ATTACKER, &[KISS]);
+        let scenario = Scenario::new(cards()).turn(3).you(you);
+        let mut game = scenario
+            .opponent(side(DENIES, &[PLAIN]))
+            .coins([Heads])
+            .build();
+        game.use_attack(0);
+        let order = game.decision();
+        assert!(matches!(order.kind(), DecisionKind::TriggerOrder { .. }));
+        game.apply(order.choices()[first]);
+        let reason = NewActiveReason::KnockedOut;
+        assert_eq!(
+            game.waiting(),
+            (OPPONENT, DecisionKind::NewActive { reason })
+        );
+        assert_eq!(game.state().zones(YOU).prizes().len(), 6);
+    }
+}
+
+/// 効果でサイドをとる。とったあとの命令は続けて行い、最後の 1 枚なら勝つ。
+#[test]
+fn an_effect_can_take_prizes() {
+    let take = |count| {
+        Effect::seq([
+            Effect::TakePrizes {
+                player: PlayerSpec::You,
+                count,
+            },
+            Effect::PlaceDamageCounters {
+                target: Target::This,
+                count: Expr::Const(1),
+            },
+        ])
+    };
+    let mut resolved = game(side(ATTACKER, &[]), side(PLAIN, &[]));
+    resolved.resolve(take(2));
+    check_saved(&mut resolved);
+    assert_eq!(
+        resolved.waiting(),
+        (YOU, DecisionKind::TakePrize { count: 2 })
+    );
+    resolved.take_prize(5);
+    resolved.take_prize(0);
+    assert_eq!(resolved.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(resolved.ids(YOU, Zone::Hand), [PLAIN; 2]);
+    assert_eq!(resolved.damage_counters(YOU).0, 1);
+
+    let last = Side::new().active(pokemon(ATTACKER)).prizes([PLAIN]);
+    let mut won = game(last, side(PLAIN, &[]));
+    won.resolve(take(3));
+    assert_eq!(won.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    won.take_prize(0);
+    assert_eq!(won.outcome(), Outcome::Win(YOU));
+}

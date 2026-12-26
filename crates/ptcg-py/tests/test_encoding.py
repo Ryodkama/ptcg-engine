@@ -71,6 +71,18 @@ EFFECTS = [
     {"AttackDamage": {"attack": 0, "change": {"Become": 120}}},
     {"AttackDamage": {"attack": 0, "change": {"More": 120}}},
     {"AttackDamageOf": {"attack": {"card": 2, "attack": 1}, "change": {"More": 50}}},
+    {"BenchCapacity": 3},
+    "AvoidAttackDamageOnHeads",
+    "SurviveAttackOnHeads",
+    {"AttackCostBecomes": {"attack": 1, "colorless": 2}},
+    {"AttackCostLess": 1},
+    "SurviveAttackThenDiscard",
+    "NoCountersFromOpponents",
+    "NoOpponentsEffects",
+    "CountersCannotMove",
+    {"BasicEnergyUnits": {"energy_type": "grass", "units": 2}},
+    "StaysInDiscard",
+    {"NoPrizesTaken": {"AttackDamageFromOpponentsWithTag": "ex"}},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -84,6 +96,12 @@ LISTENERS = [
     {"EndOfTurn": "Opponent"},
     "Checkup",
     {"KnockedOut": {"pokemon": {"Field": "Own"}, "when": "Any"}},
+    {"KnockedOut": {"pokemon": {"Active": "Opponent"}, "when": "Any"}},
+    "DamagedByOpponent",
+    {"OwnDamagedInActiveByOpponent": "fire"},
+    {"BasicPutOnBench": {"except": "darkness"}},
+    "OpponentsActiveBenched",
+    {"EnergyAttachedFromHand": "Opponent"},
 ]
 
 FIELD = {
@@ -207,6 +225,7 @@ class SameAsTheDictionary(unittest.TestCase):
             passive({"DamageTaken": {"amount": -30, "when": "Always"}}, {"Field": FIELD}),
             passive({"DamageTaken": {"amount": -30, "when": "Always"}}, {"Field": FIELD | {"stage": "basic"}}),
             passive({"MaxHp": 10}, {"Field": FIELD | {"whose": "Both"}}, "MorePrizesRemaining"),
+            passive({"BenchCapacity": 8}, {"PlayersWith": ["Both", "terastal"]}),
         ]
 
         def change(state):
@@ -279,7 +298,15 @@ class SameAsTheDictionary(unittest.TestCase):
                 (0, False, None, "attack_damage"),
                 (0, False, None, "attack_damage_in_active"),
                 (0, False, None, "opponents_attack_damage_in_active"),
+                (0, False, None, "tagged_opponents_attack_damage"),
             ],
+            "BenchCapacity": [(3, False, None, None)],
+            "AttackCostBecomes": [(2, False, None, None)],
+            "AttackCostLess": [(1, False, None, None)],
+            "BasicEnergyUnits": [(2, False, "type:grass", None)],
+            "on:OwnDamagedInActiveByOpponent": [(0, False, "type:fire", None)] * 2,
+            "on:BasicPutOnBench": [(0, False, "type:darkness", None)] * 2,
+            "on:EnergyAttachedFromHand": [(0, False, "pokemon_of:Opponent", None)] * 2,
             "MorePrizes": [(1, False, "active", None), (2, False, "stage1", None)],
             "WeaknessType": [(0, False, "type:psychic", None)],
             "NoAttackEffectsFromOpponents": [(0, False, "tag:ex", None)],
@@ -288,13 +315,18 @@ class SameAsTheDictionary(unittest.TestCase):
             "AttackDamageOf": [(50, False, None, None)],
             "AttackDamage": [(120, True, None, None), (120, False, None, None)],
             "on:EndOfTurn": [(0, False, "pokemon_of:Opponent", None)] * 2,
-            "on:KnockedOut": [(0, False, "pokemon_of:Own", None)] * 2,
+            "on:KnockedOut": [
+                (0, False, "pokemon_of:Own", None),
+                (0, False, "pokemon_of:Opponent", None),
+            ]
+            * 2,
         }.items():
             actual = [tuple(e[c] for c in columns) for e in by_name[name]]
             self.assertCountEqual(actual, values, name)
         player_rows = {(e["effect"], e["recipients"], e["conditional"]) for e in found if e["pokemon"] < 0}
         self.assertIn(("CannotPlay", "own_player", False), player_rows)
         self.assertIn(("MaxHp", "both_pokemon", True), player_rows)
+        self.assertIn(("BenchCapacity", "players_with", False), player_rows)
 
     def test_knock_outs_and_played_cards(self):
         game = self.main_phase()

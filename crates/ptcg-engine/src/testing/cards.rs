@@ -162,6 +162,22 @@ impl TestCatalog {
         self.register(id, card)
     }
 
+    /// `id` に、出来事 `when` に合わせて `effect` が働くスタジアムを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_stadium_trigger(self, id: CardId, when: TriggerWhen, effect: Effect) -> Self {
+        let card = TestCard::Trainer {
+            kind: TrainerKind::Stadium,
+            passives: Vec::new(),
+            triggers: vec![Trigger { when, effect }],
+            usage: None,
+        };
+        self.register(id, card)
+    }
+
     /// `id` に、場にあるかぎり `passives` が働くスタジアムを登録する。
     ///
     /// # Panics
@@ -310,7 +326,7 @@ impl CardCatalog for TestCatalog {
         }
     }
 
-    fn tool_triggers(&self, id: CardId) -> &[Trigger] {
+    fn trainer_triggers(&self, id: CardId) -> &[Trigger] {
         match self.cards.get(&id) {
             Some(TestCard::Trainer { triggers, .. }) => triggers,
             Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_))
@@ -654,6 +670,27 @@ impl TestPokemon {
             declared: Some(Declared::new(when, effect)),
             ..Ability::default()
         });
+        self
+    }
+
+    /// 最後に足した特性を、「何匹いても、重ならない」にする。
+    #[must_use]
+    pub fn triggers_once(mut self) -> Self {
+        if let Some(ability) = self.abilities.last_mut() {
+            ability.name = "重ならない".to_owned();
+            ability.triggers_once = true;
+        }
+        self
+    }
+
+    /// 対戦準備でバトル場に出せる特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn active_in_setup(mut self) -> Self {
+        let ability = Ability {
+            active_in_setup: true,
+            ..Ability::default()
+        };
+        self.abilities.push(ability);
         self
     }
 

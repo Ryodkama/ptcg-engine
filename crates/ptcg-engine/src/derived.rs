@@ -31,7 +31,7 @@ use crate::damage::DamageCounters;
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
-use crate::zones::Zone;
+use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
 
 use inputs::{FieldInput, Inputs, Placed};
 
@@ -233,6 +233,12 @@ impl PokemonDerived {
         if received.is_some_and(|received| received.no_attack_cost) {
             return Cost::default();
         }
+        if let Some(colorless) = self.replaced_cost(attack) {
+            return Cost {
+                colorless,
+                ..Cost::default()
+            };
+        }
         let mut cost = Cost::printed(cost);
         match basis {
             CostBasis::Printed => {
@@ -240,6 +246,7 @@ impl PokemonDerived {
                     i32::from(cost.colorless).saturating_add(change).max(0)
                 });
                 cost.colorless = u8::try_from(colorless).unwrap_or(u8::MAX);
+                cost.less = received.map_or(0, |received| received.attack_cost_less);
             }
             CostBasis::Conditional => {}
         }
@@ -253,15 +260,27 @@ impl PokemonDerived {
         if received.is_some_and(|received| received.no_attack_cost) {
             return 0;
         }
+        if let Some(colorless) = self.replaced_cost(Some(attack)) {
+            return colorless;
+        }
         let colorless = cost.iter().filter(|&&t| t == EnergyType::Colorless).count();
         let typed = cost.len().saturating_sub(colorless);
+        let less = received.map_or(0, |received| received.attack_cost_less);
         let colorless = self.colorless_change(Some(attack)).map_or(0, |change| {
             i32::try_from(colorless)
                 .unwrap_or(i32::MAX)
                 .saturating_add(change)
         });
         let total = usize::try_from(colorless.max(0)).unwrap_or(usize::MAX);
-        u8::try_from(total.saturating_add(typed)).unwrap_or(u8::MAX)
+        let total = total.saturating_add(typed).saturating_sub(less.into());
+        u8::try_from(total).unwrap_or(u8::MAX)
+    }
+
+    /// `attack` 番目のワザに必要なエネルギーが、決まった個数の【無】エネルギーになっていれば、その個数。
+    fn replaced_cost(&self, attack: Option<AttackIndex>) -> Option<u8> {
+        let changes = &self.received.as_deref()?.attack_cost_becomes;
+        let of_this = changes.iter().filter(|&&(of, _)| Some(of) == attack);
+        of_this.map(|&(_, colorless)| colorless).min()
     }
 
     /// `action` をできるか。`by_rule` はルール（特殊状態など）でできるか。
@@ -334,6 +353,18 @@ impl PokemonDerived {
             .map_or(&[], |received| &received.attack_coins)
     }
 
+    /// 「ワザのダメージを受けるとき、コインを投げ、オモテなら受けない」の効果の出どころ。効果ごとに 1 回投げる。
+    pub(crate) fn avoid_damage_coins(&self) -> &[Source] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.avoid_damage_coins)
+    }
+
+    /// 「ワザのダメージを受けてきぜつするとき、コインを投げ、オモテなら残る」の効果の出どころ。
+    pub(crate) fn survive_coins(&self) -> &[Source] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.survive_coins)
+    }
+
     /// `user` のワザのダメージを、`owner` のこのポケモンが受けないか。
     pub(crate) fn blocks_attack_damage(&self, user: PlayerId, owner: PlayerId) -> bool {
         self.no_attack_damage
@@ -360,7 +391,8 @@ impl PokemonDerived {
     pub(crate) fn blocks_attack_effects(&self, user: PlayerId, owner: PlayerId) -> bool {
         self.receives(|received| {
             let mut conditions = received.no_attack_effects.iter();
-            conditions.any(|when| when.holds(user, owner))
+            user != owner && received.no_opponents_effects
+                || conditions.any(|when| when.holds(user, owner))
         })
     }
 
@@ -376,6 +408,26 @@ impl PokemonDerived {
                 let mut kinds = received.no_attack_effects_from.iter();
                 kinds.any(|kind| kind.matches(attacker))
             })
+    }
+
+    /// `user` の特性の効果を、`owner` のこのポケモンが受けないか。
+    pub(crate) fn blocks_ability_effects(&self, user: PlayerId, owner: PlayerId) -> bool {
+        user != owner && self.receives(|received| received.no_opponents_effects)
+    }
+
+    /// 相手のワザと特性の効果で、ダメカンがのらないか。
+    pub(crate) fn blocks_opponents_counters(&self) -> bool {
+        self.receives(|received| received.no_opponents_counters)
+    }
+
+    /// のっているダメカンを、別のポケモンにのせ替えられないか。
+    pub(crate) fn keeps_counters(&self) -> bool {
+        self.receives(|received| received.counters_cannot_move)
+    }
+
+    /// 「残り HP が 10 で残り、このカードをトラッシュする」どうぐを持つか。
+    pub(crate) fn has_survival_tool(&self) -> bool {
+        self.receives(|received| received.survives_with_tool)
     }
 
     /// `user` が手札から出して使った `kind` のトレーナーズの効果を、`owner` のこのポケモンが
@@ -473,11 +525,7 @@ impl PokemonDerived {
             return printed.saturating_add(more);
         };
         let replacements = &received.replacements;
-        if replacements
-            .no_prizes
-            .iter()
-            .any(|when| when.holds(attack, owner))
-        {
+        if self.takes_no_prizes(attack, owner) {
             return 0;
         }
         let change: i32 = replacements
@@ -490,6 +538,14 @@ impl PokemonDerived {
             .saturating_add(i32::from(more))
             .saturating_add(change);
         u8::try_from(count.max(0)).unwrap_or(u8::MAX)
+    }
+
+    /// `owner` のこのポケモンがきぜつしても、相手がサイドをとれないか。
+    pub(crate) fn takes_no_prizes(&self, attack: Option<AttackKnockOut>, owner: PlayerId) -> bool {
+        self.receives(|received| {
+            let mut conditions = received.replacements.no_prizes.iter();
+            conditions.any(|when| when.holds(attack, owner))
+        })
     }
 
     /// 対戦中に 1 回だけ働く、とられるサイドの枚数を変える効果のうち、このきぜつに働くもの。効果を持つカードと、
@@ -541,6 +597,7 @@ pub(crate) struct Derived {
     cannot_play_tags: [BTreeSet<CardTag>; 2],
     /// プレイヤー 0 と 1 が、手札から特殊エネルギーをつけられないか。
     no_special_energy: [bool; 2],
+    bench: BenchCapacities,
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
     special_energy_in_play: bool,
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
@@ -548,6 +605,20 @@ pub(crate) struct Derived {
 }
 
 impl Derived {
+    /// `player` がベンチに出せるポケモンの数。
+    pub(crate) fn bench_capacity(&self, player: PlayerId) -> u8 {
+        let least = match player {
+            PlayerId::P0 => self.bench.least[0],
+            PlayerId::P1 => self.bench.least[1],
+        };
+        least.unwrap_or(DEFAULT_BENCH_CAPACITY)
+    }
+
+    /// ベンチの数を変えているスタジアムの持ち主。
+    pub(crate) fn bench_stadium_owner(&self) -> Option<PlayerId> {
+        self.bench.stadium_owner
+    }
+
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。
     pub(crate) fn special_energy_in_play(&self) -> bool {
         self.special_energy_in_play
@@ -669,6 +740,37 @@ struct Board<'a> {
     inputs: &'a Inputs,
 }
 
+/// ベンチに出せるポケモンの数を変える効果（層 4）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BenchCapacities {
+    /// プレイヤー 0 と 1 の、受けている効果のうち最も少ない数。
+    least: [Option<u8>; 2],
+    /// スタジアムの効果なら、その持ち主。
+    stadium_owner: Option<PlayerId>,
+}
+
+impl BenchCapacities {
+    fn add(&mut self, board: Board<'_>, entry: &Entry, field: &[OnField<'_>], capacity: u8) {
+        if let Source::Stadium { .. } = entry.source {
+            self.stadium_owner = Some(entry.owner);
+        }
+        for (player, least) in PlayerId::ALL.into_iter().zip(&mut self.least) {
+            let receives = match entry.recipients {
+                Recipients::Players(whose) => whose_matches(whose, entry.owner, player),
+                Recipients::PlayersWith(whose, tag) => {
+                    let mut own = field.iter().filter(|pokemon| pokemon.player == player);
+                    whose_matches(whose, entry.owner, player)
+                        && own.any(|pokemon| board.catalog.tags(pokemon.id).contains(tag))
+                }
+                Recipients::This | Recipients::Field(_) => false,
+            };
+            if receives {
+                *least = Some(least.map_or(capacity, |least| least.min(capacity)));
+            }
+        }
+    }
+}
+
 fn derive(board: Board<'_>) -> Derived {
     let mut field = field_pokemon(board);
     let (mut entries, special_energy_in_play) = entries(board, &field);
@@ -677,6 +779,7 @@ fn derive(board: Board<'_>) -> Derived {
         negate_special_energy(board, &mut field, &mut entries);
     }
     let mut negation = Negation::resolve(board, &field, &entries);
+    multiply_basic_energy(board, &mut field, &entries, &negation);
     let types = layer_two_types(board, &field, &entries, &negation);
     let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
     let known = LayerTwo {
@@ -690,8 +793,15 @@ fn derive(board: Board<'_>) -> Derived {
     let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
     let mut cannot_play_tags: [BTreeSet<CardTag>; 2] = Default::default();
     let mut no_special_energy = [false; 2];
+    let mut bench = BenchCapacities::default();
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
+        if let ContinuousEffect::BenchCapacity(capacity) = entry.effect {
+            if holds(board, entry, &field, &ability_active, Some(known)) {
+                bench.add(board, entry, &field, capacity);
+            }
+            continue;
+        }
         if let (
             Recipients::Players(whose),
             ContinuousEffect::CannotPlay(_)
@@ -754,6 +864,7 @@ fn derive(board: Board<'_>) -> Derived {
         cannot_play,
         cannot_play_tags,
         no_special_energy,
+        bench,
         special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
@@ -791,6 +902,28 @@ fn negate_special_energy(board: Board<'_>, field: &mut [OnField<'_>], entries: &
         | Source::Stadium { .. }
         | Source::Applied(_) => true,
     });
+}
+
+/// 層 1：基本エネルギーが、何個ぶんとして働くかを決める。
+fn multiply_basic_energy(
+    board: Board<'_>,
+    field: &mut [OnField<'_>],
+    entries: &[Entry],
+    negation: &Negation,
+) {
+    for entry in entries {
+        let ContinuousEffect::BasicEnergyUnits { energy_type, units } = entry.effect else {
+            continue;
+        };
+        if !negation.is_active(entry) {
+            continue;
+        }
+        let ability_active = |card| negation.ability_active(card);
+        let receivers = recipients(board, entry, field, ability_active, None);
+        for pokemon in field.iter_mut().filter(|p| receivers.contains(&p.card)) {
+            pokemon.basic_energy_units.push((energy_type, units));
+        }
+    }
 }
 
 /// `whose` が、出どころの持ち主 `owner` から見て `player` を含むか。
@@ -882,6 +1015,7 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
         | PassiveCondition::SecondPlayersFirstTurn
         | PassiveCondition::AnyToolAttached
         | PassiveCondition::AllInPlay(_)
+        | PassiveCondition::Discarded(..)
         | PassiveCondition::Hand(_) => false,
     };
     condition || matches!(entry.recipients, Recipients::Field(filter) if by_hp(filter))
@@ -969,7 +1103,7 @@ fn layer_two_types(
 }
 
 /// 場のポケモン 1 匹。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct OnField<'a> {
     player: PlayerId,
     card: CardIdx,
@@ -986,6 +1120,8 @@ struct OnField<'a> {
     condition: Option<&'a (DamageCounters, SpecialConditions)>,
     /// 付いている特殊エネルギーの効果がなくなっているなら、1 枚が働く無色エネルギーの個数。
     special_energy_as: Option<u8>,
+    /// 1 枚が 2 個ぶん以上として働く基本エネルギーのタイプと、その個数。
+    basic_energy_units: SmallVec<[(EnergyType, u8); 1]>,
 }
 
 impl OnField<'_> {
@@ -1030,6 +1166,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             tools,
             condition: condition.as_ref(),
             special_energy_as: None,
+            basic_energy_units: SmallVec::new(),
         }
     };
     board.inputs.field.iter().map(on_field).collect()
@@ -1199,6 +1336,10 @@ fn holds(
             let mut own = field.iter().filter(|pokemon| pokemon.player == entry.owner);
             own.any(|pokemon| same_name(board, pokemon.id, named))
         }),
+        PassiveCondition::Discarded(whose, part) => PlayerId::ALL.into_iter().any(|player| {
+            whose_matches(whose, entry.owner, player)
+                && board.inputs.counts.has_discarded_part(player, part)
+        }),
         PassiveCondition::Hand(condition) => {
             let hand = |player| board.inputs.counts.hand(player);
             let (own, opponents) = (hand(entry.owner), hand(entry.owner.opponent()));
@@ -1225,13 +1366,33 @@ fn recipients(
     }
     match entry.recipients {
         Recipients::This => entry.anchor.into_iter().collect(),
-        Recipients::Players(_) => SmallVec::new(),
+        Recipients::Players(_) | Recipients::PlayersWith(..) => SmallVec::new(),
         Recipients::Field(filter) => field
             .iter()
             .filter(|pokemon| matches(board, filter, entry, pokemon, &ability_active, known))
+            .filter(|pokemon| !blocks_entry(entry, pokemon, &ability_active))
             .map(|pokemon| pokemon.card)
             .collect(),
     }
+}
+
+/// `pokemon` が、相手の特性の効果を受けない効果を持っていて、`entry` を受けないか。
+fn blocks_entry(
+    entry: &Entry,
+    pokemon: &OnField<'_>,
+    ability_active: impl Fn(CardIdx) -> bool,
+) -> bool {
+    let from_opponents_ability = match entry.source {
+        Source::Ability { .. } => pokemon.player != entry.owner,
+        Source::Tool { .. }
+        | Source::Energy { .. }
+        | Source::Stadium { .. }
+        | Source::Applied(_) => false,
+    };
+    let mut passives = pokemon.abilities.iter().flat_map(|a| &a.passives);
+    from_opponents_ability
+        && passives.any(|passive| passive.effect == ContinuousEffect::NoOpponentsEffects)
+        && ability_active(pokemon.card)
 }
 
 /// 2 枚のカードの名前が同じか。
@@ -1460,6 +1621,10 @@ struct Received {
     no_colorless_cost: bool,
     /// ワザごとの【無】エネルギーの増減。
     attack_cost_of: Vec<(AttackIndex, i32)>,
+    /// ワザごとの、変わったあとの【無】エネルギーの個数。
+    attack_cost_becomes: Vec<(AttackIndex, u8)>,
+    /// どのタイプでも減らせる個数。
+    attack_cost_less: u8,
     retreat_cost: i32,
     no_retreat_cost: bool,
     cannot: BTreeSet<PokemonAction>,
@@ -1473,6 +1638,8 @@ struct Received {
     attack_on_first_turn: bool,
     more_prizes: Vec<(u8, PrizeSource)>,
     attack_coins: Vec<Source>,
+    avoid_damage_coins: Vec<Source>,
+    survive_coins: Vec<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
     no_attack_effects: Vec<DamageCondition>,
@@ -1486,6 +1653,10 @@ struct Received {
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
     ignores_opponents_active_effects: bool,
+    no_opponents_counters: bool,
+    no_opponents_effects: bool,
+    counters_cannot_move: bool,
+    survives_with_tool: bool,
     replacements: Replacements,
 }
 
@@ -1503,11 +1674,12 @@ impl Received {
             source: entry.source,
         };
         match entry.effect {
-            // 層 1 は `Negation` で、層 2 のタイプは `layer_two_types` で済ませた。
+            // 層 1 は `Negation` と `multiply_basic_energy` で、層 2 のタイプは `layer_two_types` で済ませた。
             ContinuousEffect::NegateAbilities
             | ContinuousEffect::NegateSelfKnockOutAbilities
             | ContinuousEffect::NegateTools
             | ContinuousEffect::NegateSpecialEnergy(_)
+            | ContinuousEffect::BasicEnergyUnits { .. }
             | ContinuousEffect::AddType(_) => {}
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
@@ -1519,7 +1691,17 @@ impl Received {
             ContinuousEffect::AttackCostOf { attack, amount } => {
                 self.attack_cost_of.push((attack, i32::from(amount)));
             }
+            ContinuousEffect::AttackCostBecomes { attack, colorless } => {
+                self.attack_cost_becomes.push((attack, colorless));
+            }
+            ContinuousEffect::AttackCostLess(n) => {
+                self.attack_cost_less = self.attack_cost_less.saturating_add(n);
+            }
             ContinuousEffect::NoAttackCost => self.no_attack_cost = true,
+            ContinuousEffect::NoCountersFromOpponents => self.no_opponents_counters = true,
+            ContinuousEffect::NoOpponentsEffects => self.no_opponents_effects = true,
+            ContinuousEffect::CountersCannotMove => self.counters_cannot_move = true,
+            ContinuousEffect::SurviveAttackThenDiscard => self.survives_with_tool = true,
             ContinuousEffect::NoColorlessAttackCost => self.no_colorless_cost = true,
             ContinuousEffect::NoHeal => self.no_heal = true,
             ContinuousEffect::AttackDamage { attack, change } => {
@@ -1574,6 +1756,10 @@ impl Received {
             ContinuousEffect::AttackOnFirstTurn => self.attack_on_first_turn = true,
             ContinuousEffect::MorePrizes { count, from } => self.more_prizes.push((count, from)),
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
+            ContinuousEffect::AvoidAttackDamageOnHeads => {
+                self.avoid_damage_coins.push(entry.source);
+            }
+            ContinuousEffect::SurviveAttackOnHeads => self.survive_coins.push(entry.source),
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
             ContinuousEffect::NoAttackDamageFrom(kind) => {
                 self.no_attack_damage_from
@@ -1639,6 +1825,10 @@ impl Received {
                 }
             }
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
+            // プレイヤーが受ける。
+            ContinuousEffect::BenchCapacity(_) => {}
+            // トラッシュで働く。
+            ContinuousEffect::StaysInDiscard => {}
             ContinuousEffect::RetreatEnergyToHand => {
                 self.replacements.retreat_energy_to_hand = true;
             }
@@ -1701,7 +1891,7 @@ impl PokemonDerived {
     }
 }
 
-/// 付いているエネルギー。基本エネルギーは、そのタイプの 1 個ぶん。
+/// 付いているエネルギー。基本エネルギーは、増やす効果を受けていなければ、そのタイプの 1 個ぶん。
 fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
     let catalog = board.catalog;
     pokemon
@@ -1709,7 +1899,12 @@ fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
         .iter()
         .filter_map(|&Placed { card, id }| {
             let (provides, count) = match (catalog.kind(id)?, pokemon.special_energy_as) {
-                (CardKind::BasicEnergy { energy_type }, _) => (Provides::Type(energy_type), 1),
+                (CardKind::BasicEnergy { energy_type }, _) => {
+                    let units = pokemon.basic_energy_units.iter();
+                    let units = units.filter(|&&(of, _)| of == energy_type);
+                    let units = units.map(|&(_, units)| units).max();
+                    (Provides::Type(energy_type), units.unwrap_or(1))
+                }
                 (CardKind::SpecialEnergy, Some(units)) => {
                     (Provides::Type(EnergyType::Colorless), units)
                 }
