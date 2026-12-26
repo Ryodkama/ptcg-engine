@@ -6,7 +6,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use ptcg_engine::{CardId, ChanceMode, GameRng, Observation, PlayerId};
+use ptcg_engine::{
+    AssumedZone, Assumption, CardId, CardInstance, ChanceMode, Contents, GameRng, Observation,
+    PlayerId,
+};
 use rayon::prelude::*;
 
 use crate::encode::Encoding;
@@ -14,6 +17,89 @@ use crate::error::GameError;
 use crate::game::{Cards, Game, catch};
 use crate::seed::{RandomChooser, determinize_seed, rollout_seed, select_seed};
 use crate::view::DecisionView;
+
+/// カードの表。行が 1 つの仮定で、行の幅は同じ。1 行だけなら、どの仮定にも使う。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardRows {
+    rows: usize,
+    width: usize,
+    cards: Vec<CardId>,
+}
+
+impl CardRows {
+    /// 行を続けた `cards` から作る。`cards` の長さが `rows * width` でなければ `None`。
+    #[must_use]
+    pub fn new(rows: usize, width: usize, cards: Vec<CardId>) -> Option<Self> {
+        (rows.checked_mul(width) == Some(cards.len())).then_some(Self { rows, width, cards })
+    }
+
+    fn row(&self, world: usize) -> &[CardId] {
+        let row = if self.rows == 1 { 0 } else { world };
+        let start = row.saturating_mul(self.width);
+        let end = start.saturating_add(self.width);
+        self.cards.get(start..end).unwrap_or_default()
+    }
+}
+
+/// たくさんの仮定。見えない所ごとの表の `i` 行目を合わせたものが、`i` 番目の仮定。
+///
+/// 指定しない所は `None` にする。無作為に決まる。
+#[derive(Debug, Clone, Default)]
+pub struct Worlds {
+    /// 相手のデッキのすべてのカード。
+    pub opponent_deck_list: Option<CardRows>,
+    /// 見えない所の中身。同じ所を 2 度書けば、あとのもの。
+    pub zones: Vec<(AssumedZone, CardRows)>,
+    /// 並びも指定どおりにする所。山札とサイドのほかでは意味が無い。
+    pub ordered: Vec<AssumedZone>,
+}
+
+impl Worlds {
+    fn tables(&self) -> impl Iterator<Item = &CardRows> {
+        let zones = self.zones.iter().map(|(_, rows)| rows);
+        self.opponent_deck_list.iter().chain(zones)
+    }
+
+    /// 仮定の数。
+    fn count(&self, asked: Option<usize>) -> Result<usize, GameError> {
+        let mut rows = self.tables().map(|table| table.rows);
+        let count = asked.or_else(|| rows.find(|&rows| rows != 1)).unwrap_or(1);
+        if self
+            .tables()
+            .any(|table| table.rows != 1 && table.rows != count)
+        {
+            return Err(GameError::Settings(
+                "仮定の行の数は、1 か、作る対戦の数にそろえる",
+            ));
+        }
+        Ok(count)
+    }
+
+    fn assumption(&self, world: usize) -> Assumption<'_> {
+        let mut assumption = Assumption {
+            opponent_deck_list: self.opponent_deck_list.as_ref().map(|list| list.row(world)),
+            ..Assumption::default()
+        };
+        for (zone, rows) in &self.zones {
+            let cards = rows.row(world);
+            let contents = if self.ordered.contains(zone) {
+                Contents::InOrder(cards)
+            } else {
+                Contents::AnyOrder(cards)
+            };
+            match zone {
+                AssumedZone::OwnDeck => assumption.own_deck = contents,
+                AssumedZone::OwnPrizes => assumption.own_prizes = contents,
+                AssumedZone::OpponentDeck => assumption.opponent_deck = contents,
+                AssumedZone::OpponentPrizes => assumption.opponent_prizes = contents,
+                AssumedZone::OpponentHand => assumption.opponent_hand = Some(cards),
+                AssumedZone::OpponentActive => assumption.opponent_active = Some(cards),
+                AssumedZone::OpponentBench => assumption.opponent_bench = Some(cards),
+            }
+        }
+        assumption
+    }
+}
 
 /// 1 人のプレイヤーに見えるものだけを残した対戦の様子。
 #[derive(Debug, Clone)]
@@ -110,6 +196,58 @@ impl InformationSet {
         })
     }
 
+    /// 仮定 1 つから 1 つずつ、対戦を作る。`count` を省くと、表の行の数。
+    ///
+    /// 相手のデッキは、渡しても、指定した所から決まっても、検証を通す。
+    ///
+    /// # Errors
+    ///
+    /// 表の行の数がそろわないか、スレッドの数が 0 のとき。作れない仮定があるとき（[`GameError::Worlds`]）。
+    pub fn determinize_worlds(
+        &self,
+        worlds: &Worlds,
+        count: Option<usize>,
+        seed: u64,
+        chance: ChanceMode,
+        num_threads: Option<usize>,
+    ) -> Result<GameBatch, GameError> {
+        let threads = Threads::new(num_threads)?;
+        let count = worlds.count(count)?;
+        // どの仮定でも同じデッキなら、1 回だけ確かめる。
+        let shared = worlds.opponent_deck_list.as_ref();
+        let shared = shared.filter(|list| list.rows == 1);
+        if let Some(list) = shared {
+            self.cards.check_deck("仮定したデッキ", list.row(0))?;
+        }
+        let made = threads.collect(count, |world| {
+            let check = shared.is_none();
+            Ok(self.build_with(&worlds.assumption(world), check, seed, world, chance))
+        })?;
+        let mut games = Vec::with_capacity(count);
+        let mut failed = Vec::new();
+        let mut first = None;
+        for (world, game) in made.into_iter().enumerate() {
+            match game {
+                Ok(game) => games.push(game),
+                Err(error) => {
+                    failed.push(world);
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(first) = first {
+            return Err(GameError::Worlds {
+                worlds: failed,
+                first: Box::new(first),
+            });
+        }
+        Ok(GameBatch {
+            games,
+            viewer: self.hidden.me(),
+            threads,
+        })
+    }
+
     fn build(
         &self,
         deck: &[CardId],
@@ -117,10 +255,32 @@ impl InformationSet {
         index: usize,
         chance: ChanceMode,
     ) -> Result<Game, GameError> {
+        let assumption = Assumption {
+            opponent_deck_list: Some(deck),
+            ..Assumption::default()
+        };
+        self.build_with(&assumption, false, seed, index, chance)
+    }
+
+    /// `check` なら、作った状態の相手のデッキも確かめる。
+    fn build_with(
+        &self,
+        assumption: &Assumption<'_>,
+        check: bool,
+        seed: u64,
+        index: usize,
+        chance: ChanceMode,
+    ) -> Result<Game, GameError> {
         let mut rng = GameRng::from_seed(determinize_seed(seed, as_u64(index)));
         catch(|| {
-            let state = self.hidden.determinize(deck, &mut rng);
+            let state = self.hidden.determinize_with(assumption, &mut rng);
             let state = state.map_err(GameError::Determinize)?;
+            if check {
+                let opponent = self.hidden.me().opponent();
+                let theirs = state.cards().iter().filter(|card| card.owner() == opponent);
+                let deck: Vec<CardId> = theirs.map(CardInstance::id).collect();
+                self.cards.check_deck("仮定したデッキ", &deck)?;
+            }
             Ok(Game::from_state(&self.cards, state, chance))
         })
         .unwrap_or_else(|message| Err(GameError::Engine(message)))

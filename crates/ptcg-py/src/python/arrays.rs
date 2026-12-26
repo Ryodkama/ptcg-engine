@@ -8,7 +8,11 @@ use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyMemoryView, PySlice};
 
+use ptcg_engine::CardId;
+
+use super::convert::{Int, card_ids};
 use super::errors::InvalidActionError;
+use crate::search::CardRows;
 
 /// `format` は `struct` の型の文字で、`bytes` はその型のこの機械での並び。
 fn view<'py>(
@@ -131,12 +135,9 @@ pub(super) fn f32_pairs(py: Python<'_>, values: &[[f32; 2]]) -> PyResult<Py<PyAn
     Ok(view(py, &bytes, "f", &[values.len(), 2])?.unbind())
 }
 
-/// 行動の番号の列。64 ビットか 32 ビットの整数の配列はそのまま写し、ほかは 1 つずつ読む。
-pub(super) fn actions(values: &Bound<'_, PyAny>) -> PyResult<Vec<i64>> {
+/// 64 ビットか 32 ビットの整数の配列の、中身と形。ほかのものは `None`。
+fn int_buffer(values: &Bound<'_, PyAny>) -> PyResult<Option<(Vec<i64>, Vec<usize>)>> {
     if let Ok(buffer) = PyUntypedBuffer::get(values) {
-        if buffer.dimensions() != 1 {
-            return Err(PyValueError::new_err("行動は 1 次元の配列にする"));
-        }
         // PyO3 0.30 は、リトルエンディアンの機械で `>` を機械と同じ順番とみなし、逆に読む。
         let foreign: &[u8] = if cfg!(target_endian = "little") {
             b">!"
@@ -146,16 +147,81 @@ pub(super) fn actions(values: &Bound<'_, PyAny>) -> PyResult<Vec<i64>> {
         let order = buffer.format().to_bytes().first();
         if order.is_some_and(|order| foreign.contains(order)) {
             return Err(PyValueError::new_err(
-                "行動の配列のバイトの順番が、この機械と違う",
+                "配列のバイトの順番が、この機械と違う",
             ));
         }
     }
     if let Ok(buffer) = PyBuffer::<i64>::get(values) {
-        return buffer.to_vec(values.py());
+        return Ok(Some((buffer.to_vec(values.py())?, buffer.shape().to_vec())));
     }
     if let Ok(buffer) = PyBuffer::<i32>::get(values) {
-        let actions = buffer.to_vec(values.py())?;
-        return Ok(actions.into_iter().map(i64::from).collect());
+        let ints = buffer.to_vec(values.py())?;
+        let ints = ints.into_iter().map(i64::from).collect();
+        return Ok(Some((ints, buffer.shape().to_vec())));
+    }
+    Ok(None)
+}
+
+/// カードの ID の表。`[行, 列]` の整数の配列か、行の列。1 次元なら 1 行とする。
+pub(super) fn card_rows(values: &Bound<'_, PyAny>) -> PyResult<CardRows> {
+    let uneven = || PyValueError::new_err("カードの表の行の長さがそろっていない");
+    let card = |id: i64| match u32::try_from(id) {
+        Ok(id) => Ok(CardId(id)),
+        Err(_) => Err(PyValueError::new_err(format!("{id} はカードの ID でない"))),
+    };
+    if let Some((ids, shape)) = int_buffer(values)? {
+        let (rows, width) = match *shape {
+            [width] => (1, width),
+            [rows, width] => (rows, width),
+            _ => {
+                return Err(PyValueError::new_err("カードの表は 2 次元の配列にする"));
+            }
+        };
+        let cards = ids.into_iter().map(card).collect::<PyResult<Vec<_>>>()?;
+        return CardRows::new(rows, width, cards).ok_or_else(uneven);
+    }
+    let items = values.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+    // 数が並んでいれば、それが 1 行。
+    if items
+        .first()
+        .is_none_or(|item| item.extract::<Int<i64>>().is_ok())
+    {
+        let cards = items
+            .iter()
+            .map(|item| Ok(CardId(item.extract::<Int<u32>>()?.0)));
+        let cards = cards.collect::<PyResult<Vec<_>>>()?;
+        return CardRows::new(1, items.len(), cards).ok_or_else(uneven);
+    }
+    let mut cards = Vec::new();
+    let mut width = None;
+    for item in &items {
+        let before = cards.len();
+        match int_buffer(item)? {
+            Some((ids, shape)) if shape.len() == 1 => {
+                for id in ids {
+                    cards.push(card(id)?);
+                }
+            }
+            _ => cards.extend(card_ids(item.extract::<Vec<Int<u32>>>()?)),
+        }
+        let len = cards.len() - before;
+        if *width.get_or_insert(len) != len {
+            return Err(uneven());
+        }
+    }
+    CardRows::new(items.len(), width.unwrap_or(0), cards).ok_or_else(uneven)
+}
+
+/// 行動の番号の列。64 ビットか 32 ビットの整数の配列はそのまま写し、ほかは 1 つずつ読む。
+pub(super) fn actions(values: &Bound<'_, PyAny>) -> PyResult<Vec<i64>> {
+    let one_dimension = || PyValueError::new_err("行動は 1 次元の配列にする");
+    if let Ok(buffer) = PyUntypedBuffer::get(values)
+        && buffer.dimensions() != 1
+    {
+        return Err(one_dimension());
+    }
+    if let Some((actions, _)) = int_buffer(values)? {
+        return Ok(actions);
     }
     values.try_iter()?.map(|value| action(&value?)).collect()
 }
