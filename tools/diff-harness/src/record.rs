@@ -466,6 +466,16 @@ impl Recorder {
                 };
                 self.events.push(Event::YesNo(player, yes));
             }
+            DecisionKind::DeclaredAbility => {
+                self.optional(state, "declare", decision, choice, Event::Declare)?;
+            }
+            DecisionKind::SecondAttack => {
+                self.optional(state, "second", decision, choice, Event::Second)?;
+            }
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::Attack,
+                ..
+            } => self.optional(state, "pick_attack", decision, choice, Event::PickAttack)?,
             DecisionKind::TriggerOrder { .. } => self.order(state, decision, choice)?,
             // 選択肢の並びが C++ 版と同じ効果だけを比べている（README の既知の違い）。
             DecisionKind::EffectChoice {
@@ -497,6 +507,45 @@ impl Recorder {
 }
 
 impl Recorder {
+    /// 1 つを選ぶか、選ばずに進む判断。
+    fn optional(
+        &mut self,
+        state: &GameState,
+        name: &str,
+        decision: &PendingDecision,
+        choice: Choice,
+        event: impl Fn(PlayerId, Option<Action>) -> Event,
+    ) -> Result<(), Skip> {
+        let unexpected = || Skip::Failed(format!("{:?} に {choice:?} は訳せない", decision.kind()));
+        let player = decision.player();
+        let options = decision
+            .choices()
+            .iter()
+            .map(|&c| {
+                if c == Choice::Done {
+                    Some("done".to_owned())
+                } else {
+                    action(state, player, c).map(|a| a.to_string())
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(unexpected)?;
+        // 使うワザは、C++ 版では宣言と合わせて選ぶことがあるので、盤面を比べない。
+        let shown = (name != "pick_attack").then_some(state);
+        self.observe(
+            format!("{name} {} {}", p(player), option_set(options)),
+            shown,
+        );
+        let taken = if choice == Choice::Done {
+            None
+        } else {
+            Some(action(state, player, choice).ok_or_else(unexpected)?)
+        };
+        self.events.push(event(player, taken));
+        usage::collect(state, player, choice, &mut self.uses);
+        Ok(())
+    }
+
     /// 同じ時期に働く効果の順番。Rust 版は 1 つ行うたびに次を選び、C++ 版は始めにすべての順番を
     /// 選ぶので、最初の判断の位置に、選んだ順の出どころを 1 行にまとめる。最後の 1 つは選ばない。
     /// 選択肢が残りに含まれる間は、同じ順番の続きとみなす（途中で出どころが場を離れることがある）。
@@ -564,14 +613,13 @@ fn shuffled_orders(
             ends.push((i, current.clone()));
             continue;
         }
-        let Some((card, from, to)) = deck_move(event) else {
-            continue;
-        };
-        if from == deck {
-            remove(&mut current, card)?;
-        }
-        if to == Some(deck) {
-            current.push(card);
+        for (card, from, to) in deck_moves(event) {
+            if from == deck {
+                remove(&mut current, card)?;
+            }
+            if to == Some(deck) {
+                current.push(card);
+            }
         }
     }
     if !same_cards(&current, after) {
@@ -579,19 +627,26 @@ fn shuffled_orders(
     }
     let mut orders = Vec::with_capacity(ends.len());
     for (k, &(start, ref shuffled)) in ends.iter().enumerate() {
-        let (stop, mut order) = match ends.get(k + 1) {
-            Some((stop, next)) => (*stop, next.clone()),
-            None => (events.len(), after.to_vec()),
+        let (stop, mut order, cut_again) = match ends.get(k + 1) {
+            Some((stop, next)) => (*stop, next.clone(), true),
+            None => (events.len(), after.to_vec(), false),
         };
         for event in events.get(start + 1..stop).unwrap_or_default().iter().rev() {
-            let Some((card, from, to)) = deck_move(event) else {
-                continue;
-            };
-            if to == Some(deck) {
-                remove(&mut order, card)?;
+            // もう一度切ると並びが分からなくなるので、上から見たカードを上に置く。
+            if let EngineEvent::CardRevealed { card, owner, .. } = event
+                && cut_again
+                && *owner == player
+                && remove(&mut order, card.idx()).is_ok()
+            {
+                order.push(card.idx());
             }
-            if from == deck {
-                order.push(card);
+            for (card, from, to) in deck_moves(event).into_iter().rev() {
+                if to == Some(deck) {
+                    remove(&mut order, card)?;
+                }
+                if from == deck {
+                    order.push(card);
+                }
             }
         }
         if !same_cards(&order, shuffled) {
@@ -608,7 +663,7 @@ fn left_hand(player: PlayerId, events: &[EngineEvent]) -> Vec<CardIdx> {
     let away = [Zone::Deck, Zone::Discard].map(|zone| Location::new(player, zone));
     events
         .iter()
-        .filter_map(deck_move)
+        .flat_map(deck_moves)
         .filter(|(_, from, to)| *from == hand && to.is_some_and(|to| away.contains(&to)))
         .map(|(card, _, _)| card)
         .collect()
@@ -628,14 +683,13 @@ fn put_back_order(
         if matches!(event, EngineEvent::DeckShuffled { player: p } if *p == player) {
             return None;
         }
-        let Some((card, from, to)) = deck_move(event) else {
-            continue;
-        };
-        if to == Some(deck) {
-            return Some(order);
-        }
-        if from == deck {
-            order.push(card);
+        for (card, from, to) in deck_moves(event).into_iter().rev() {
+            if to == Some(deck) {
+                return Some(order);
+            }
+            if from == deck {
+                order.push(card);
+            }
         }
     }
     None
@@ -643,16 +697,25 @@ fn put_back_order(
 
 /// カードを領域の間で動かす出来事の、カードと移動元と、分かれば移動先（場のポケモンに付けたものは
 /// `None`）。出来事が増えたときに見落とさないよう、すべてを並べる。
-fn deck_move(event: &EngineEvent) -> Option<(CardIdx, Location, Option<Location>)> {
+fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)> {
     match *event {
-        EngineEvent::CardMoved { card, from, to } => Some((card.idx(), from, Some(to))),
+        EngineEvent::CardMoved { card, from, to } => vec![(card.idx(), from, Some(to))],
+        // 山札のカードを場に出し、もとのカードを山札にもどす。どちらのバトル場かは、山札を追うのに要らない。
+        EngineEvent::CardReplaced { pokemon, old, deck } => vec![
+            (pokemon.card().idx(), Location::new(deck, Zone::Deck), None),
+            (
+                old.idx(),
+                Location::new(deck, Zone::Active),
+                Some(Location::new(deck, Zone::Deck)),
+            ),
+        ],
         EngineEvent::EnergyAttached {
             energy: card, from, ..
         }
         | EngineEvent::ToolAttached {
             tool: card, from, ..
         }
-        | EngineEvent::Evolved { card, from, .. } => Some((card.idx(), from, None)),
+        | EngineEvent::Evolved { card, from, .. } => vec![(card.idx(), from, None)],
         // 見えないカードの移動はプレイヤーごとの列にだけ出て、`events()` には出ない。
         EngineEvent::HiddenCardMoved { .. }
         | EngineEvent::CoinFlipped { .. }
@@ -672,6 +735,7 @@ fn deck_move(event: &EngineEvent) -> Option<(CardIdx, Location, Option<Location>
         | EngineEvent::StadiumUsed { .. }
         | EngineEvent::Retreat { .. }
         | EngineEvent::AttackUsed { .. }
+        | EngineEvent::AttackCopied { .. }
         | EngineEvent::Damaged { .. }
         | EngineEvent::DamageCountersPlaced { .. }
         | EngineEvent::Healed { .. }
@@ -684,7 +748,7 @@ fn deck_move(event: &EngineEvent) -> Option<(CardIdx, Location, Option<Location>
         | EngineEvent::KnockedOut { .. }
         | EngineEvent::TurnEnded { .. }
         | EngineEvent::TiebreakStarted { .. }
-        | EngineEvent::GameEnded { .. } => None,
+        | EngineEvent::GameEnded { .. } => Vec::new(),
     }
 }
 
@@ -809,6 +873,7 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         Choice::UseAbility { pokemon, .. } => Action::Ability(pos_of(state, player, pokemon)?),
         Choice::UseStadium => Action::Stadium,
         Choice::Attack { attack } => Action::Attack(attack),
+        Choice::AttackOf { card, attack } => Action::AttackOf(id(card)?, attack),
         Choice::Retreat => Action::Retreat,
         Choice::EndTurn => Action::End,
         Choice::GoFirst
@@ -1099,6 +1164,16 @@ mod tests {
         ];
         let orders = shuffled_orders(PlayerId::P0, &idx(&[a, b, c]), &idx(&[a]), &events).unwrap();
         assert_eq!(orders, [idx(&[a, b, c]), idx(&[a, b])]);
+        // 2 回切る間に上から見たカードも、上に置く。
+        let seen = |card: ptcg_engine::CardView| EngineEvent::CardRevealed {
+            card,
+            owner: PlayerId::P0,
+            to: PlayerId::P1,
+        };
+        let events = [shuffle, seen(b), seen(a), shuffle];
+        let deck = idx(&[a, b, c]);
+        let orders = shuffled_orders(PlayerId::P0, &deck, &deck, &events).unwrap();
+        assert_eq!(orders, [idx(&[c, a, b]), deck]);
         // 切らずにもどしたあとの並びも、引いたカードを上に置いて組み立てる。
         let events = [
             moved(d, Zone::Hand, Zone::Deck),

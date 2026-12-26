@@ -206,6 +206,7 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | マリガンの手順 | バトル場 → ベンチ → サイド → オモテにする。相手は、引き直しの回数ぶんまで追加で引き、引いた分をベンチに出せる | バトル場 → サイド → 相手が追加で引く枚数を選ぶ → 先攻、後攻の順にベンチ → オモテにする | 公式の手順とログの順にする |
 | 抵抗力 | カードに書かれた値 | −30 を固定で計算 | データの値で計算する |
 | ワザの「好きなカードを●●枚まで」 | 山札から選ぶときは 1 枚以上を選ぶ（公式 Q&A のジャローダex「グラスオーダー」） | 0 枚を選べる | 1 枚以上を選ぶ |
+| 2 回連続で使えるワザの 1 回目が、こんらんなどで失敗したとき | ワザを使ったことにならず（上級ガイド p.5、39）、2 回目は使えない | 2 回目を使える | 2 回目を選ばせない。互換モードでは選ばせる |
 
 「ムニキスゼロ」は、主催者の発表では英語名（Nullifying Zero）から「ナリファイングゼロ」と書かれています。カードの効果文は「相手のポケモン全員に対して、それぞれ 1 回ずつコインを投げ、オモテが出たポケモン全員に、それぞれ 150 ダメージ」です。
 
@@ -224,6 +225,7 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | マリガンの手順 | `setup/tests.rs` の `setup_without_mulligan_follows_the_official_order`、`one_players_mulligan_lets_the_opponent_draw_after_prizes` | `setup/tests.rs` の `compat_setup_without_mulligan_sets_prizes_before_bench`、`compat_mulligan_lets_the_opponent_draw_before_both_benches` |
 | 抵抗力 | `damage.rs` の `resistance_uses_the_value_on_the_card`、`attack/tests.rs` の `weakness_and_resistance_use_the_values_on_the_card` | `attack/tests.rs` の `resistance_is_fixed_at_minus_30_in_compat_mode` |
 | ワザの「好きなカードを●●枚まで」 | `attack/tests/procedure.rs` の `attacks_taking_up_to_any_cards_need_at_least_one_unless_in_compat_mode` | 同じテスト |
+| 2 回連続で使えるワザの 1 回目が、こんらんなどで失敗したとき | `attack/tests/twice.rs` の `confusion_is_checked_for_each_attack` | 同じテスト |
 
 公式の上級プレイヤー用のルールガイド（Ver.3.4）を読んで、上の表を確かめました（analysis/05-advanced-guide.md）。最初の版の表にあった次の 2 行は、ガイドを読んだ結果、誤りと分かったので改めました。
 

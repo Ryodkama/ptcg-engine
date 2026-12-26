@@ -3,12 +3,13 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr,
-    FieldFilter, FieldState, Flips, Hp, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients,
-    Selection, SpecialCondition, Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
+    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ConditionImmunity,
+    ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter,
+    EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips, Hp, KnockOutCondition, Passive,
+    PassiveCondition, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits,
+    Position, PrizeSource, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver,
+    TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
+    Whose,
 };
 
 use super::{add, min, mul, n, name_part, owned_by, sub};
@@ -2046,6 +2047,38 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 このカードをつけている{holder}は、最大HPが「＋{n}」され、そのポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。（値 60、「古代」のポケモン）
+    Entry {
+        key: "このカードをつけている「古代」のポケモンは、最大HPが「＋60」され、\
+              そのポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(60)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::Ancient)),
+                    ),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoCondition(ConditionImmunity::All),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::Ancient)),
+                )),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::All),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::Ancient)),
+                )),
+            ]
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}は、にげるためのエネルギーがすべてなくなり、そのポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、「未来」のポケモン）
     Entry {
         key: "このカードをつけている「未来」のポケモンは、\
@@ -2643,6 +2676,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     amount: n(80),
                 },
             ))
+            .into())
+        },
+    },
+    // 句 エネルギーがついているおたがいのポケモン全員は、特殊状態にならず、受けている特殊状態は、すべて回復する。
+    Entry {
+        key: "エネルギーがついているおたがいのポケモン全員は、特殊状態にならず、\
+              受けている特殊状態は、すべて回復する。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .with_energy(EnergyFilter::Attached),
+                    ),
+                    ContinuousEffect::NoCondition(ConditionImmunity::All),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .with_energy(EnergyFilter::Attached),
+                    ),
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::All),
+                ),
+            ]
             .into())
         },
     },
@@ -3277,7 +3334,10 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 player: PlayerSpec::Opponent,
                                 zone: CardZone::Hand,
                             },
-                            filter: CardFilter::BasicPokemon,
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::BasicPokemon,
+                                CardFilter::CanBeBenched,
+                            ]),
                             selection: Selection::Exactly(min(
                                 n(1),
                                 Expr::BenchRoom(PlayerSpec::Opponent),

@@ -959,3 +959,119 @@ fn supporters_only_offer_energies_that_can_be_attached() {
     let hand = offered(&mut game);
     assert!(hand.contains(&FIRE) && !hand.contains(&SPECIAL));
 }
+
+// --- ワザを 2 回使う、ほかのワザを使う、場の出入りで使える特性との組み合わせ（#215） ---
+
+const TWICE: &str = "このポケモンは、ワザを2回連続で使える。（1回目のワザで相手のバトルポケモンがきぜつしたなら、次のバトルポケモンが出たあと、2回目のワザを使う。）";
+const COPY: &str = "相手のバトルポケモンが持っているワザを1つ選び、このワザとして使う。";
+const ENTERS: &str = "自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。相手のポケモン1匹に、ダメカンを2個のせる。";
+const DISCARD_AND_SWITCH: &str = "このポケモンについているエネルギーを1個選び、トラッシュする。その後、このポケモンをベンチポケモンと入れ替える。";
+
+const SECOND: (PlayerId, DecisionKind) = (YOU, DecisionKind::SecondAttack);
+const OVER: (PlayerId, DecisionKind) = (OPPONENT, DecisionKind::MainAction);
+
+/// トラッシュしたエネルギーは、ワザ 1 回ごとに、そのワザのあとにもどる。つけなおしたエネルギーは 2 回目に
+/// 使え、手札にもどしたエネルギーは使えない。
+#[test]
+fn energy_comes_back_before_the_second_attack() {
+    for (text, energy_type, again) in [(RETURNS, Colorless, true), (TO_HAND, Fire, false)] {
+        let mut table = Table::new(text).attack(&[energy_type], 10, DISCARD_ALL);
+        table.holder.abilities.push(ability(TWICE));
+        let mut game = table.attached([SPECIAL]);
+        game.use_attack(0);
+        if again {
+            assert_eq!(game.waiting(), SECOND);
+            assert_eq!(energies(&game, YOU), [SPECIAL]);
+            game.use_attack(0);
+        }
+        assert_eq!(game.waiting(), OVER);
+        assert_eq!(energies(&game, YOU).len(), usize::from(again));
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), usize::from(!again));
+        let hits = if again { 2 } else { 1 };
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(hits));
+    }
+}
+
+/// 選んだワザの効果でトラッシュしたエネルギーも、このポケモンが使うワザの効果なので、もどる。
+#[test]
+fn energy_discarded_by_a_copied_attack_comes_back() {
+    let mut game = Table::new(RETURNS)
+        .attack(&[], 0, COPY)
+        .fighter(DISCARD_ALL)
+        .attached([SPECIAL, FIRE]);
+    game.use_attack(0);
+    let copied = game.decision().choices()[0];
+    game.apply(copied);
+    assert_eq!(game.waiting(), OVER);
+    assert_eq!(energies(&game, YOU), [SPECIAL]);
+}
+
+/// 進化しているときだけ 3 個ぶんのエネルギーは、2 回目のワザのあとの、番の終わりにトラッシュする。
+#[test]
+fn energy_discarded_at_the_end_of_the_turn_pays_for_both_attacks() {
+    let mut table =
+        Table::new(IGNITION)
+            .holder(Fire, Stage::Stage1)
+            .attack(&[Colorless; 3], 10, "");
+    table.holder.abilities.push(ability(TWICE));
+    let mut game = table.attached([SPECIAL]);
+    game.use_attack(0);
+    assert_eq!(game.waiting(), SECOND);
+    game.use_attack(0);
+    assert_eq!(game.waiting(), OVER);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(2));
+    assert_eq!(game.ids(YOU, Zone::Discard), [SPECIAL]);
+}
+
+/// 1 回目と 2 回目のワザで続けてきぜつさせても、とられるサイドが少なくなるのは 1 回だけ。
+#[test]
+fn fewer_prizes_apply_to_one_of_two_attacks() {
+    let mut table = Table::new(FEWER_PRIZES);
+    table.special.name = "レガシーエネルギー".to_owned();
+    table.holder.prizes = PrizeCount(2);
+    table.fighter.abilities.push(ability(TWICE));
+    let holder = || pokemon(HOLDER).energies([SPECIAL]);
+    let you = Side::new().active(FIGHTER);
+    let opponent = Side::new().active(holder()).bench(holder()).bench(FIGHTER);
+    let mut game = table.game(you, opponent);
+    game.use_attack(0);
+    assert_eq!(game.waiting().1, DecisionKind::TakePrize { count: 1 });
+    game.take_prize(0);
+    choose(&mut game, HOLDER);
+    assert_eq!(game.waiting(), SECOND);
+    game.use_attack(0);
+    assert_eq!(game.waiting().1, DecisionKind::TakePrize { count: 2 });
+}
+
+/// エネルギーの効果で入れ替わったときも、バトル場に出たときの特性を使える。
+#[test]
+fn switching_by_an_energy_opens_the_ability() {
+    let mut table = Table::new(JET);
+    table.holder.abilities.push(ability(ENTERS));
+    let you = Side::new().active(FIGHTER).bench(HOLDER).hand([SPECIAL]);
+    let mut game = table.game(you, Side::new().active(FIGHTER));
+    attach(SPECIAL, Some(0), &mut game);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(active(&game, YOU), HOLDER);
+    let pokemon = game.active(YOU).card();
+    assert!(game.offers(Choice::UseAbility {
+        pokemon,
+        ability: AbilityIndex(0),
+    }));
+}
+
+/// ワザの効果でトラッシュしたエネルギーをベンチに下がったポケモンにつけなおしてから、出たポケモンの特性を
+/// 使うかを選ぶ。
+#[test]
+fn energy_comes_back_before_the_abilities_of_a_switch() {
+    let mut table = Table::new(RETURNS).attack(&[], 10, DISCARD_AND_SWITCH);
+    table.fighter.abilities.push(ability(ENTERS));
+    let mut game = table.attached([SPECIAL]);
+    game.use_attack(0);
+    choose(&mut game, SPECIAL);
+    choose(&mut game, FIGHTER);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+    let benched = game.bench(YOU, 0);
+    assert_eq!(game.id_of(benched.card()), HOLDER);
+    assert_eq!(benched.energies().len(), 1);
+}

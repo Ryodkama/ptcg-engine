@@ -295,6 +295,13 @@ pub enum DecisionKind {
     /// [`Choice::Card`] で 1 つずつ選ぶ。[`Choice::Done`] で特殊状態の確認に進み、残りはそのあとに
     /// 行う（上級ガイド p.14、docs/design-effects.md 7.1）。
     CheckupBefore,
+    /// 番の中の行動のほかで得た機会の、宣言して使う特性を使うか。ワザの効果か、きぜつのあとに、
+    /// ポケモンがベンチからバトル場に出たときなど。[`Choice::UseAbility`] で使い、[`Choice::Done`] で
+    /// 使わずに進む。
+    DeclaredAbility,
+    /// ワザを 2 回連続で使えるポケモンが、2 回目のワザを使うか。[`Choice::Attack`] か
+    /// [`Choice::AttackOf`] で使い、[`Choice::Done`] で番を終える。
+    SecondAttack,
     /// 効果の中の判断。
     EffectChoice {
         /// 効果の出どころのカード（ワザを使うポケモン、使ったトレーナーズなど）。
@@ -314,6 +321,9 @@ pub enum EffectPrompt {
     /// 順番を、すべてを 1 つずつ選んで決める。先に選んだものから行う（カードなら置き、ポケモンなら
     /// コインを投げる）。[`Choice::Card`] で答え、ポケモンはいちばん上のカードで答える。
     Order,
+    /// このワザとして使うワザを 1 つ選ぶ。[`Choice::AttackOf`] で答え、選ばなくてもよければ
+    /// [`Choice::Done`] でも答える。
+    Attack,
     /// 「のぞむなら」の部分を行うか。[`Choice::Yes`] か [`Choice::No`] で答える。
     YesNo,
     /// 効果の中から 1 つを選ぶ。[`Choice::Option`] で答える。
@@ -381,6 +391,14 @@ pub enum Choice {
     /// ワザを使う。
     Attack {
         /// バトルポケモンのワザの並び順。
+        attack: AttackIndex,
+    },
+    /// `card` に書かれているワザを使う。バトルポケモンが、効果でほかのカードのワザも使えるときと、効果の中で
+    /// 「〜が持つワザを1つ選び、このワザとして使う」とき。
+    AttackOf {
+        /// ワザが書かれているカード。
+        card: CardIdx,
+        /// そのカードの中の並び順。
         attack: AttackIndex,
     },
     /// 場のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、

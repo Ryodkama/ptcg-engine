@@ -3,13 +3,14 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition, DamageSpec,
-    Destination, Duration, Effect, EnergyType, EvolveTiming, Expr, FieldFilter, Flips,
-    KnockOutCondition, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Position, Recipients,
-    Selection, SpecialCondition, Stage, SwitchReceiver, Target, TrainerKind, Var, Whose,
+    AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
+    DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr,
+    FieldFilter, Flips, KnockOutCondition, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup,
+    Position, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver, Target, TrainerKind,
+    Var, Whose,
 };
 
-use super::{continuous, mul, n, optional};
+use super::{continuous, mul, n, optional, owned_by};
 use crate::registry::{
     AttackText, Entry, before_damage, bonus_damage, effects, times_damage, unprinted,
     usable_on_first_turn, usable_when,
@@ -568,6 +569,34 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手のバトルポケモンが持つワザを{n}つ選び、このワザとして使う。（値 1）
+    Entry {
+        key: "コインを1回投げオモテなら、相手のバトルポケモンが持つワザを1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::seq([
+                        Effect::ChooseAttack {
+                            chooser: PlayerSpec::You,
+                            from: AttackSource::Pokemon(
+                                PokemonGroup::Active(PlayerSpec::Opponent),
+                                PokemonFilter::Any,
+                            ),
+                            optional: false,
+                            store: Var(0),
+                        },
+                        Effect::UseAttack(Var(0)),
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 規則 コインを1回投げオモテなら、 ＋ 句 相手のバトル場の{kind}をきぜつさせる。（値 たねポケモン）
     // 規則 （同じコインの）ウラなら、 ＋ 句 相手のベンチの{kind}を{n}匹選び、きぜつさせる。（値 1、たねポケモン）
     Entry {
@@ -622,6 +651,34 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     store: Var(1),
                 },
                 Effect::when(Cond::heads(Var(1)), Effect::gust_opponent(Var(0))),
+            ])))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手の場のポケモンが持っているワザを{n}つ選び、このワザとして使う。（値 1）
+    Entry {
+        key: "コインを1回投げオモテなら、\
+              相手の場のポケモンが持っているワザを1つ選び、このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::seq([
+                        Effect::ChooseAttack {
+                            chooser: PlayerSpec::You,
+                            from: AttackSource::Pokemon(
+                                PokemonGroup::Field(PlayerSpec::Opponent),
+                                PokemonFilter::Any,
+                            ),
+                            optional: false,
+                            store: Var(0),
+                        },
+                        Effect::UseAttack(Var(0)),
+                    ]),
+                ),
             ])))
         },
     },
@@ -734,6 +791,42 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     target: Target::Active(PlayerSpec::Opponent),
                 },
             ))))
+        },
+    },
+    // 句 相手のバトルポケモンが持っているワザを{n}つ選び、このワザとして使う。（値 1）
+    Entry {
+        key: "相手のバトルポケモンが持っているワザを1つ選び、このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
+    // 句 相手のバトルポケモンが持つワザを{n}つ選び、このワザとして使う。（値 1）
+    Entry {
+        key: "相手のバトルポケモンが持つワザを1つ選び、このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
         },
     },
     // 規則 〜なら、：{who}が特殊状態（値 相手のバトルポケモン） ＋ 句 そのポケモンをきぜつさせる。
@@ -851,6 +944,44 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手のバトルポケモンをベンチポケモンと入れ替える。\
               ［バトル場に出すポケモンは相手が選ぶ。］",
         build: |_| Ok(effects(Effect::switch_opponent_active(Var(0)))),
+    },
+    // 句 相手のバトル場の{kind}が持つワザを{n}つ選び、このワザとして使う。（値 1、「テラスタル」のポケモン）
+    Entry {
+        key: "相手のバトル場の「テラスタル」のポケモンが持つワザを1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::WithTag(CardTag::Terastal),
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
+    // 句 相手のバトル場の{kind}が持つワザを{n}つ選び、このワザとして使う。（値 1、「メガシンカex」）
+    Entry {
+        key: "相手のバトル場の「メガシンカex」が持つワザを1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::WithTag(CardTag::MegaEx),
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
     Entry {
@@ -985,6 +1116,43 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。選ばれたワザをこのワザとして使う。
+    Entry {
+        key: "相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。\
+              選ばれたワザをこのワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::Opponent,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Field(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
+    // 句 自分のベンチの{kind}が持つワザを{n}つ選び、このワザとして使う。（値 1、「Nのポケモン」）
+    Entry {
+        key: "自分のベンチの「Nのポケモン」が持つワザを1つ選び、このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::WithTag(owned_by("N")?),
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
     // 句 自分のベンチポケモンを{n}匹選び、そのポケモンと、ついているすべてのカードを、手札にもどす。（値 1）
     Entry {
         key: "自分のベンチポケモンを1匹選び、そのポケモンと、\
@@ -1003,6 +1171,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Hand,
                 },
             ])))
+        },
+    },
+    // 規則 〜なら、：自分の手札が1枚もない ＋ 句 相手の場のポケモンが持つワザを{n}つ選び、このワザとして使う。（値 1）
+    Entry {
+        key: "自分の手札が1枚もないなら、相手の場のポケモンが持つワザを1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Not(Box::new(Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ))),
+                Effect::seq([
+                    Effect::ChooseAttack {
+                        chooser: PlayerSpec::You,
+                        from: AttackSource::Pokemon(
+                            PokemonGroup::Field(PlayerSpec::Opponent),
+                            PokemonFilter::Any,
+                        ),
+                        optional: false,
+                        store: Var(0),
+                    },
+                    Effect::UseAttack(Var(0)),
+                ]),
+            )))
         },
     },
 ];

@@ -492,6 +492,7 @@ fn basic_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
     state
         .distinct_cards(state.zones(player).hand(), CardKind::is_basic_pokemon)
         .into_iter()
+        .filter(|&card| is_basic(state, card))
         .map(Choice::Card)
         .collect()
 }

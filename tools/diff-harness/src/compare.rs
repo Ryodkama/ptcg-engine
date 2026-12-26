@@ -135,7 +135,10 @@ pub(crate) fn is_decision(event: &Event) -> bool {
         | Event::YesNo(..)
         | Event::Order(..)
         | Event::DrawCount(..)
-        | Event::Option(..) => true,
+        | Event::Option(..)
+        | Event::Declare(..)
+        | Event::Second(..)
+        | Event::PickAttack(..) => true,
         Event::Game(_)
         | Event::Deck(..)
         | Event::Shuffle(..)

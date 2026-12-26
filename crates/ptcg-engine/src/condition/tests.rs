@@ -6,7 +6,8 @@ use std::sync::Arc;
 use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::{
-    CardCatalog, ConditionImmunity, ContinuousEffect, DamageCondition, EnergyType, Stage,
+    CardCatalog, ConditionImmunity, ContinuousEffect, DamageCondition, EnergyFilter, EnergyType,
+    FieldFilter, Passive, Position, Recipients, Stage, Whose,
 };
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind};
@@ -341,4 +342,51 @@ fn paralysis_from_a_later_turn_violates_the_invariants() {
     assert!(
         violations.contains(&crate::state::InvariantViolation::ConditionLater { pokemon: active })
     );
+}
+
+/// 「エネルギーがついているおたがいのポケモン全員は、特殊状態にならず、受けている特殊状態は、すべて回復する」。
+/// 場に出したときと、あとからエネルギーをつけたときに回復する。
+#[test]
+fn conditions_are_recovered_while_an_effect_says_so() {
+    const FESTIVAL: CardId = CardId(10);
+    const ENERGY: CardId = CardId(11);
+    let field = FieldFilter::new(Whose::Both, Position::Any);
+    let recipients = Recipients::Field(field.with_energy(EnergyFilter::Attached));
+    let effects = [
+        ContinuousEffect::NoCondition(ConditionImmunity::All),
+        ContinuousEffect::RecoversFrom(ConditionImmunity::All),
+    ];
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Colorless, 100))
+        .add_stadium(
+            FESTIVAL,
+            effects.map(|effect| Passive::new(recipients, effect)),
+        )
+        .add_energy(ENERGY, EnergyType::Fire)
+        .build();
+    let ill = || pokemon(MON).condition(Poisoned).condition(Confused);
+    let side = |side: Side| side.deck([MON; 3]).prizes([MON; 2]);
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(side(Side::new().active(ill()).hand([FESTIVAL, ENERGY])))
+        .opponent(side(Side::new().active(ill().energies([ENERGY]))))
+        .build();
+    game.play(FESTIVAL);
+    game.decision();
+    assert!(conditions(&game, OPPONENT).is_empty());
+    assert_eq!(conditions(&game, YOU).len(), 2);
+    let attach = Choice::Attach {
+        energy: game.in_hand(YOU, ENERGY),
+        to: game.active(YOU).card(),
+    };
+    game.apply(attach);
+    game.decision();
+    assert!(conditions(&game, YOU).is_empty());
+    let recovered = game
+        .state_mut()
+        .take_events()
+        .events()
+        .filter(|event| matches!(event, Event::ConditionRecovered { .. }))
+        .count();
+    assert_eq!(recovered, 4);
 }

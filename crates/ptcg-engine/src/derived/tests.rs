@@ -176,13 +176,13 @@ fn increases_and_decreases_add_up() {
     assert_eq!(a.retreat_cost(), Some(RetreatCost(3)));
     assert_eq!(a.max_hp(), Some(Hp(80)));
     assert_eq!(game.state().max_hp(game.active(YOU).card()), Some(Hp(80)));
-    let cost = a.attack_cost(AttackIndex(0), &[FIRE, COLORLESS], CostBasis::Printed);
+    let cost = a.attack_cost(Some(AttackIndex(0)), &[FIRE, COLORLESS], CostBasis::Printed);
     assert_eq!(cost.typed.as_slice(), [FIRE]);
     assert_eq!(cost.colorless, 2);
     // 0 より少なくはならず、タイプの指定は減らない。
     let b = of(&d, game.bench(YOU, 0).card());
     assert_eq!(b.retreat_cost(), Some(RetreatCost(0)));
-    let cost = b.attack_cost(AttackIndex(0), &[FIRE, COLORLESS], CostBasis::Printed);
+    let cost = b.attack_cost(Some(AttackIndex(0)), &[FIRE, COLORLESS], CostBasis::Printed);
     assert_eq!(cost.typed.as_slice(), [FIRE]);
     assert_eq!(cost.colorless, 0);
 }
@@ -208,7 +208,7 @@ fn removal_wins_over_increases() {
     let a = of(&d, active);
     assert_eq!(a.retreat_cost(), Some(RetreatCost(0)));
     assert_eq!(
-        a.attack_cost(AttackIndex(0), &[FIRE, COLORLESS], CostBasis::Printed),
+        a.attack_cost(Some(AttackIndex(0)), &[FIRE, COLORLESS], CostBasis::Printed),
         Cost::default()
     );
     assert_eq!(a.weakness(), None);
@@ -455,11 +455,11 @@ fn conditional_cost_ignores_increases_and_decreases() {
     let d = derived(&game);
     let a = of(&d, game.active(YOU).card());
     assert_eq!(
-        a.attack_cost(AttackIndex(0), &[FIRE], CostBasis::Conditional),
+        a.attack_cost(Some(AttackIndex(0)), &[FIRE], CostBasis::Conditional),
         Cost::printed(&[FIRE])
     );
     assert_eq!(
-        a.attack_cost(AttackIndex(0), &[FIRE], CostBasis::Printed),
+        a.attack_cost(Some(AttackIndex(0)), &[FIRE], CostBasis::Printed),
         Cost::printed(&[FIRE, COLORLESS])
     );
 }
@@ -1575,7 +1575,7 @@ fn a_passive_can_depend_on_the_prizes_remaining() {
             .build();
         let d = derived(&game);
         let cost = of(&d, game.active(YOU).card()).attack_cost(
-            AttackIndex(0),
+            Some(AttackIndex(0)),
             &[FIRE, COLORLESS],
             CostBasis::Printed,
         );

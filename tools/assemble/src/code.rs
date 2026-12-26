@@ -10,13 +10,14 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES};
 use ptcg_engine::{
-    Ability, AttachTo, AttachedTo, AttackIndex, AttackerKind, CardFilter, CardId, CardSource,
-    CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageSpec, DeckEnd,
-    Destination, Effect, EnergyFilter, Expr, FieldFilter, FieldState, FirstTurn, Flips,
-    KnockOutCondition, LastAttacker, NamePartId, Passive, PassiveCondition, PassiveCount,
-    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, PrizeSource, Provides, ProvidesWhen,
-    Provision, Recipients, Selection, Skill, SpecialEnergyDef, Stacking, TagFilter, Target,
-    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
+    Ability, AttachTo, AttachedTo, AttackIndex, AttackSource, AttackerKind, CardFilter, CardId,
+    CardSource, CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageSpec,
+    DeckEnd, DeclaredWhen, Destination, Effect, EnergyFilter, Expr, FieldFilter, FieldState,
+    FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId, Passive,
+    PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits,
+    PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill, SpecialEnergyDef,
+    Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
+    WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -114,7 +115,11 @@ impl<'a> Writer<'a> {
             activated,
             triggers,
             declared,
+            enters_only_by_replacing,
         } = ability;
+        if *enters_only_by_replacing {
+            return Ok(format!("{}()", self.registry("only_by_replacing")));
+        }
         match (
             passives.as_slice(),
             activated,
@@ -136,7 +141,7 @@ impl<'a> Writer<'a> {
                 Ok(format!("{}({trigger})", self.registry("triggered")))
             }
             ([], None, [], Some(declared)) => {
-                let when = self.name("DeclaredWhen", &declared.when);
+                let when = self.declared_when(declared.when)?;
                 let effect = self.effect(&declared.effect)?;
                 let mut code = format!("{}::new({when}, {effect})", self.engine("Declared"));
                 if declared.condition != Cond::And(Vec::new()) {
@@ -146,6 +151,26 @@ impl<'a> Writer<'a> {
             }
             _ => Err(unsupported(ability)),
         }
+    }
+
+    fn declared_when(&mut self, when: DeclaredWhen) -> Code {
+        Ok(match when {
+            DeclaredWhen::Evolved
+            | DeclaredWhen::PlayedToBench
+            | DeclaredWhen::EnergyAttached
+            | DeclaredWhen::MovedToBench => self.name("DeclaredWhen", &when),
+            DeclaredWhen::MovedToActive(moved) => {
+                self.engine("DeclaredWhen");
+                self.engine("MovedPokemon");
+                let moved = match moved {
+                    MovedPokemon::This => "MovedPokemon::This".to_owned(),
+                    MovedPokemon::OwnNamed(card) => {
+                        format!("MovedPokemon::OwnNamed({})", self.card(card)?)
+                    }
+                };
+                format!("DeclaredWhen::MovedToActive({moved})")
+            }
+        })
     }
 
     /// `text` と同じ値を作る式。
@@ -248,6 +273,11 @@ impl<'a> Writer<'a> {
                 let condition = self.engine("PassiveCondition");
                 let card = self.card(card)?;
                 let _ = write!(code, ".only_while({condition}::ToolAttached({card}))");
+            }
+            PassiveCondition::StadiumInPlay(card) => {
+                let condition = self.engine("PassiveCondition");
+                let card = self.card(card)?;
+                let _ = write!(code, ".only_while({condition}::StadiumInPlay({card}))");
             }
             PassiveCondition::AnyToolAttached => {
                 let condition = self.engine("PassiveCondition");
@@ -603,6 +633,23 @@ impl<'a> Writer<'a> {
             Effect::Reveal { cards } => {
                 format!("Effect::Reveal {{ cards: {} }}", self.var(*cards))
             }
+            Effect::ChooseAttack {
+                chooser,
+                from,
+                optional,
+                store,
+            } => format!(
+                "Effect::ChooseAttack {{ chooser: {}, from: {}, optional: {optional}, store: {} }}",
+                self.name("PlayerSpec", chooser),
+                self.attack_source(from)?,
+                self.var(*store)
+            ),
+            Effect::UseAttack(attack) => format!("Effect::UseAttack({})", self.var(*attack)),
+            Effect::ReplaceCard { card, pokemon } => format!(
+                "Effect::ReplaceCard {{ card: {}, pokemon: {} }}",
+                self.var(*card),
+                self.target(*pokemon)
+            ),
             Effect::RecoverConditions { target } => format!(
                 "Effect::RecoverConditions {{ target: {} }}",
                 self.target(*target)
@@ -1088,6 +1135,13 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::DamageToOpponentsActiveWithTag {{ amount: {amount}, tag: {} }}",
                 self.tag(tag)?
             ),
+            ContinuousEffect::UseAttacksOf(lender) => format!(
+                "ContinuousEffect::UseAttacksOf({})",
+                self.name("AttackLender", &lender)
+            ),
+            ContinuousEffect::AttackTwice { own_only } => {
+                format!("ContinuousEffect::AttackTwice {{ own_only: {own_only} }}")
+            }
             ContinuousEffect::NoWeakness => "ContinuousEffect::NoWeakness".to_owned(),
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
                 "ContinuousEffect::IgnoresOpponentsActiveEffects".to_owned()
@@ -1206,7 +1260,10 @@ impl<'a> Writer<'a> {
                 self.attack(attack)?,
                 self.name("BaseDamageChange", &change)
             ),
-            ContinuousEffect::NoResistance
+            // ほかのカードのワザの形は、かけるときにエンジンが作る。
+            ContinuousEffect::CannotUseAttackOf(_)
+            | ContinuousEffect::AttackDamageOf { .. }
+            | ContinuousEffect::NoResistance
             | ContinuousEffect::Can(_)
             | ContinuousEffect::KnockedOutToHand(_)
             | ContinuousEffect::NoPrizesTaken(_)
@@ -1564,6 +1621,7 @@ impl<'a> Writer<'a> {
                 self.name("EnergyType", energy)
             ),
             CardFilter::AttachableFromHand => "CardFilter::AttachableFromHand".to_owned(),
+            CardFilter::CanBeBenched => "CardFilter::CanBeBenched".to_owned(),
             CardFilter::EnergyOf(energy) => {
                 format!("CardFilter::EnergyOf({})", self.name("EnergyType", energy))
             }
@@ -1690,6 +1748,22 @@ impl<'a> Writer<'a> {
         }
     }
 
+    fn attack_source(&mut self, source: &AttackSource) -> Code {
+        self.engine("AttackSource");
+        Ok(match source {
+            AttackSource::Pokemon(group, filter) => format!(
+                "AttackSource::Pokemon({}, {})",
+                self.group(*group),
+                self.pokemon_filter(*filter)?
+            ),
+            AttackSource::Cards(cards, filter) => format!(
+                "AttackSource::Cards({}, {})",
+                self.var(*cards),
+                self.card_filter(filter)?
+            ),
+        })
+    }
+
     fn group(&mut self, group: PokemonGroup) -> String {
         self.engine("PokemonGroup");
         let (name, player) = match group {
@@ -1711,6 +1785,7 @@ impl<'a> Writer<'a> {
             Target::Active(player) => ("Active", player),
             Target::Bench(player) => ("Bench", player),
             Target::Field(player) => ("Field", player),
+            Target::FieldExceptThis(player) => ("FieldExceptThis", player),
         };
         format!("Target::{name}({})", self.name("PlayerSpec", &player))
     }
@@ -1943,7 +2018,7 @@ impl Call {
                 Effect::MoveCards { to, .. } | Effect::MoveCardsRevealed { to, .. },
                 ..,
             ] => {
-                let (filter, to, store) = (filter.clone(), *to, *store);
+                let (filter, to, store) = (without_benchable(filter, *to), *to, *store);
                 let selection = without_bench_room(selection);
                 match from {
                     CardSource::Zone {
@@ -2099,6 +2174,17 @@ const SWITCHES: [(&str, SwitchPart); 3] = [
     ("switch_opponent_active", Effect::switch_opponent_active),
     ("gust_opponent", Effect::gust_opponent),
 ];
+
+/// 部品の関数が、ベンチに出すときに足した「ベンチに出せる」の条件を外したもの。
+fn without_benchable(filter: &CardFilter, to: Destination) -> CardFilter {
+    if to == Destination::Bench
+        && let CardFilter::AllOf(filters) = filter
+        && let [filter, CardFilter::CanBeBenched] = filters.as_slice()
+    {
+        return filter.clone();
+    }
+    filter.clone()
+}
 
 /// 部品の関数が足す「ベンチの空きまで」を外した選び方。
 fn without_bench_room(selection: &Selection) -> Selection {

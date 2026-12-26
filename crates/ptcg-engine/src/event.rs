@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
-use crate::ids::{AbilityIndex, AttackIndex, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
 use crate::state::GameState;
@@ -185,6 +185,24 @@ pub enum Event {
         pokemon: PokemonRef,
         /// ワザの並び順。
         attack: AttackIndex,
+        /// ほかのカードに書かれているワザなら、そのカード。
+        of: Option<CardId>,
+    },
+    /// 場のポケモンのいちばん上のカードを山札のカードと入れ替え、もとのカードを山札の上に置いた。
+    CardReplaced {
+        /// 入れ替えたあとのポケモン。
+        pokemon: PokemonRef,
+        /// もとのカード。
+        old: CardView,
+        /// 山札の持ち主。
+        deck: PlayerId,
+    },
+    /// ワザの効果で選んだワザを、そのワザとして使った。
+    AttackCopied {
+        /// ワザを使っているポケモン。
+        pokemon: PokemonRef,
+        /// 選んだワザ。
+        attack: AttackRef,
     },
     /// ワザのダメージで、ダメカンをのせた。0 個のときは出さない。
     Damaged {
@@ -336,6 +354,8 @@ impl Event {
             | Event::StadiumUsed { .. }
             | Event::Retreat { .. }
             | Event::AttackUsed { .. }
+            | Event::AttackCopied { .. }
+            | Event::CardReplaced { .. }
             | Event::Damaged { .. }
             | Event::DamageCountersPlaced { .. }
             | Event::Healed { .. }

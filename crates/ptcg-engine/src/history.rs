@@ -93,6 +93,9 @@ pub(crate) struct UsedAttack {
     /// 使ったときの、いちばん上のカード。前の版の保存データには無い。
     #[serde(default)]
     pub(crate) card: Option<CardIdx>,
+    /// ほかのカードに書かれているワザなら、そのカード。
+    #[serde(default)]
+    pub(crate) of: Option<CardId>,
 }
 
 impl History {
@@ -280,6 +283,7 @@ impl History {
         pokemon: PokemonId,
         card: CardIdx,
         attack: AttackIndex,
+        of: Option<CardId>,
     ) {
         let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
             return;
@@ -293,6 +297,7 @@ impl History {
             pokemon,
             attack,
             card: Some(card),
+            of,
         });
     }
 

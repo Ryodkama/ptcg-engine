@@ -309,7 +309,7 @@ fn stats_reflect_the_effects_in_play() {
         let derived = game.state().derived().pokemon(active).unwrap().clone();
         let printed = [EnergyType::Fire, EnergyType::Colorless];
         let cost = derived.attack_cost(
-            crate::ids::AttackIndex(0),
+            Some(crate::ids::AttackIndex(0)),
             &printed,
             crate::derived::CostBasis::Printed,
         );

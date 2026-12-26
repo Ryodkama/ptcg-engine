@@ -23,7 +23,15 @@ pub(super) fn on_pokemon(db: &CardDb, turn: i32, view: &PokemonEffectView) -> Ef
         &PokemonEffect::Continuous(effect) => (v::continuous(effect), continuous(effect)),
         PokemonEffect::Listener(trigger) => (v::trigger(trigger.when), listener(trigger.when)),
     };
+    let attack_card = match view.effect() {
+        PokemonEffect::Continuous(
+            ContinuousEffect::CannotUseAttackOf(attack)
+            | ContinuousEffect::AttackDamageOf { attack, change: _ },
+        ) => card_number(db, attack.card),
+        PokemonEffect::Continuous(_) | PokemonEffect::Listener(_) => 0,
+    };
     EffectRow {
+        attack_card,
         recipients: v::recipients_code(Recipients::This),
         signature: signature(view.effect()),
         ..common(db, turn, view.period(), view.source())
@@ -155,6 +163,10 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         } => amount(change),
         E::Cannot(action) | E::Can(action) => argument(Argument::Action(action)),
         E::CannotUseAttack(attack) => amount(attack.0),
+        E::CannotUseAttackOf(attack) => amount(attack.attack.0),
+        E::UseAttacksOf(lender) => argument(Argument::AttacksOf(lender)),
+        E::AttackTwice { own_only: true } => argument(Argument::OwnAttacks),
+        E::AttackTwice { own_only: false } => NOTHING,
         E::NoAttackDamage(condition) | E::NoAttackEffects(condition) => {
             when(damage_condition(condition))
         }
@@ -169,7 +181,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             ..amount(change)
         },
         // どのワザかは `signature` で見分ける。
-        E::AttackDamage { attack: _, change } => {
+        E::AttackDamage { attack: _, change } | E::AttackDamageOf { attack: _, change } => {
             let (damage, sets_amount) = match change {
                 BaseDamageChange::Become(damage) => (damage, true),
                 BaseDamageChange::More(damage) => (damage, false),

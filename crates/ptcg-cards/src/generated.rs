@@ -9,6 +9,8 @@ mod abilities;
 mod ability_tests;
 #[cfg(test)]
 mod attack_tests;
+#[cfg(test)]
+mod borrowing_tests;
 mod cards;
 mod damage;
 mod energy;

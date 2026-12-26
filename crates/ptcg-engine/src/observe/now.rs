@@ -7,9 +7,10 @@ use smallvec::SmallVec;
 use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
 use crate::effect::{EffectFrame, field_pokemon};
 use crate::history::Happening;
-use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::GameState;
+use crate::turn::TurnFrame;
 use crate::zones::FieldPokemon;
 
 use super::{CardView, EffectSource};
@@ -20,6 +21,7 @@ pub struct ResolvingView {
     source: Option<EffectSource>,
     card: Option<CardView>,
     attack: Option<AttackIndex>,
+    using: Option<AttackRef>,
     user: PlayerId,
     held: Vec<CardView>,
 }
@@ -37,10 +39,17 @@ impl ResolvingView {
         self.card
     }
 
-    /// ワザなら、カードの中の並び順。
+    /// ワザなら、宣言したワザの、カードの中の並び順。
     #[must_use]
     pub fn attack(&self) -> Option<AttackIndex> {
         self.attack
+    }
+
+    /// ワザなら、今解決しているワザ。ほかのカードに書かれているワザを使ったときと、ワザの効果で選んだワザを
+    /// 使っているときは、[`ResolvingView::source`] のカードのワザではない。
+    #[must_use]
+    pub fn using(&self) -> Option<AttackRef> {
+        self.using
     }
 
     /// 使っているプレイヤー。
@@ -92,6 +101,7 @@ pub struct LastAttackView {
     turn: u32,
     card: CardId,
     attack: AttackIndex,
+    of: CardId,
     pokemon: Option<CardIdx>,
 }
 
@@ -112,6 +122,12 @@ impl LastAttackView {
     #[must_use]
     pub fn attack(self) -> AttackIndex {
         self.attack
+    }
+
+    /// 使ったワザが書かれているカード。効果で使えるほかのカードのワザでなければ、[`LastAttackView::card`]。
+    #[must_use]
+    pub fn of(self) -> CardId {
+        self.of
     }
 
     /// 使ったポケモンがまだ場にいれば、今のいちばん上のカード。
@@ -278,9 +294,15 @@ impl GameState {
                 .then(|| self.card_view(card))
                 .flatten(),
             attack,
+            using: effect.attack(),
             user: effect.user(),
             held: self.card_views(&held),
         }
+    }
+
+    /// この番の 1 回目のワザの途中か。
+    pub(super) fn in_first_attack(&self) -> bool {
+        self.has_frame(|frame| matches!(frame, Frame::Turn(TurnFrame::SecondAttack { .. })))
     }
 
     /// 効果の中で 1 つずつ選んでいる途中なら、もう選んだもの。
@@ -310,9 +332,11 @@ impl GameState {
 
     pub(super) fn last_attack_view(&self, player: PlayerId) -> Option<LastAttackView> {
         let used = self.history().last_attack(player)?;
+        let card = self.card(used.card?)?.id();
         Some(LastAttackView {
             turn: used.turn.get(),
-            card: self.card(used.card?)?.id(),
+            card,
+            of: used.of.unwrap_or(card),
             attack: used.attack,
             pokemon: self.top_card(used.pokemon),
         })

@@ -11,9 +11,9 @@ use ptcg_cards::parts::{
 };
 use ptcg_engine::{
     Ability, AbilityLimit, AttachedTo, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
-    DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, Passive,
-    PassiveCondition, PlayerSpec, Recipients, Selection, SpecialEnergyDef, Target, TrainerKind,
-    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition,
+    MovedPokemon, Passive, PassiveCondition, PlayerSpec, Recipients, Selection, SpecialEnergyDef,
+    Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use crate::assemble::{State, Words, find, rule, unsupported, use_of};
@@ -22,7 +22,8 @@ use crate::phrase::energy::{
     ENERGIES, ENERGY_PASSIVES, ENERGY_PHRASES, EnergyParts, EnergyPhrase, typed_pokemon,
 };
 use crate::phrase::passive::{
-    KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, WHILES, While,
+    COST_NOTE, KEPT_NOTE, ONCE_NOTES, PASSIVES, PLACES, PassivePhrase, TOOL_PASSIVES, TWICE_NOTE,
+    WHILES, While,
 };
 use crate::phrase::{
     self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind, not,
@@ -275,6 +276,25 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
     Frame {
         key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。",
         build: |_| Ok(vec![Part::Declared(DeclaredWhen::PlayedToBench)]),
+    },
+    Frame {
+        key: "自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。",
+        build: |_| {
+            let moved = DeclaredWhen::MovedToActive(MovedPokemon::This);
+            Ok(vec![Part::Declared(moved)])
+        },
+    },
+    // この特性を持つポケモンは、バトル場とベンチのどちらにいてもよい（公式 Q&A のラティオス「ラスターアシスト」）。
+    Frame {
+        key: "自分の番に、自分の「{card_name}」がベンチからバトル場に出たとき、1回使える。",
+        build: |p| {
+            let named = MovedPokemon::OwnNamed(p.params.card(0)?);
+            Ok(vec![Part::Declared(DeclaredWhen::MovedToActive(named))])
+        },
+    },
+    Frame {
+        key: "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。",
+        build: |_| Ok(vec![Part::Declared(DeclaredWhen::MovedToBench)]),
     },
 ];
 
@@ -1321,13 +1341,15 @@ impl Assembler {
             phrase: Some(use_of(matched.phrase.key, &matched)),
         }];
         for unit in rest {
+            let borrows = |p: &Passive| matches!(p.effect, ContinuousEffect::UseAttacksOf(_));
+            let changes = |p: &Passive| matches!(p.effect, ContinuousEffect::WeaknessType(_));
             let note = match unit {
                 Unit::Sentence(note) => note,
                 Unit::Note(note) => {
-                    let changes_weakness = passives
-                        .iter()
-                        .any(|p| matches!(p.effect, ContinuousEffect::WeaknessType(_)));
-                    if *note != ability::WEAKNESS_NOTE || !changes_weakness {
+                    // ほかのカードのワザも、いつもの手順で必要なエネルギーを確かめる。
+                    let fits = (*note == COST_NOTE && passives.iter().any(borrows))
+                        || (*note == ability::WEAKNESS_NOTE && passives.iter().any(changes));
+                    if !fits {
                         return Err(rule(first, "前の句に付けられない注記"));
                     }
                     steps.push(framed(
@@ -1342,7 +1364,9 @@ impl Assembler {
                 .any(|p| matches!(p.effect, ContinuousEffect::NoAttackEffects(_)));
             if ONCE_NOTES.contains(note) {
                 passives = passives.into_iter().map(Passive::once).collect();
-            } else if !(*note == KEPT_NOTE && blocks_effects) {
+            } else if !(*note == KEPT_NOTE && blocks_effects
+                || *note == TWICE_NOTE && passives.iter().any(attacks_twice))
+            {
                 return Err(Rejection::NoPhrase((*note).to_owned()));
             }
             steps.push(framed(note, vec![Rule::Note((*note).to_owned())]));
@@ -1386,6 +1410,10 @@ impl Assembler {
             after: &[AFTER, usage::AFTER],
         }
     }
+}
+
+fn attacks_twice(passive: &Passive) -> bool {
+    matches!(passive.effect, ContinuousEffect::AttackTwice { .. })
 }
 
 /// `sentence` の始めの出来事と、残り。
@@ -1503,6 +1531,9 @@ impl Choices {
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
+            | Effect::ChooseAttack { .. }
+            | Effect::UseAttack(_)
+            | Effect::ReplaceCard { .. }
             | Effect::PlaceDamageCounters { .. }
             | Effect::RemoveDamageCounters { .. }
             | Effect::KnockOut { .. }

@@ -566,3 +566,220 @@ fn a_loop_skips_a_pokemon_that_has_left_play() {
     assert!(game.state().zones(YOU).bench().is_empty());
     assert_eq!(game.ids(YOU, Zone::Hand), [STAGE1]);
 }
+
+/// 「このカードと入れ替える」。いちばん上のカードだけが替わり、もとのカードは山札にもどる。進化前のカード、
+/// ダメカン、受けている効果、場に出た番は残る（公式 Q&A のイルカマン「マイティチェンジ」）。
+#[test]
+fn replacing_the_top_card_keeps_everything_else() {
+    let effect = |choose_from: CardFilter| {
+        Effect::seq([
+            Effect::ApplyContinuous {
+                target: Target::This,
+                effect: ContinuousEffect::MaxHp(30),
+                duration: crate::applied::Duration::WhileInPlay,
+            },
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Deck,
+                },
+                filter: choose_from,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::ReplaceCard {
+                card: V0,
+                pokemon: Target::This,
+            },
+            Effect::ShuffleDeck {
+                player: PlayerSpec::You,
+            },
+        ])
+    };
+    let start = || {
+        let active = pokemon(BASIC)
+            .counters(3)
+            .condition(SpecialCondition::Poisoned);
+        let you = Side::new().active(active).hand([STAGE1]);
+        let mut game = game(3, you.deck([OTHER_STAGE1, BASIC]));
+        let choice = Choice::Evolve {
+            card: game.in_hand(YOU, STAGE1),
+            target: game.active(YOU).card(),
+        };
+        game.apply(choice);
+        game.decision();
+        let evolved = game.active(YOU).card();
+        let poisoned = SpecialCondition::Poisoned;
+        game.state_mut()
+            .apply_condition(evolved, poisoned, None)
+            .unwrap();
+        game
+    };
+    let mut game = start();
+    let before = game.active(YOU).clone();
+    game.resolve(effect(CardFilter::SameName(OTHER_STAGE1)));
+    let card = card_in(&game, YOU, Zone::Deck, OTHER_STAGE1);
+    game.choose(card);
+    assert_resolved(&mut game);
+    let after = game.active(YOU);
+    assert_eq!(after.card(), card);
+    assert_eq!(after.id(), before.id());
+    assert_eq!(after.evolved_from(), before.evolved_from());
+    assert_eq!(after.damage_counters(), DamageCounters(3));
+    assert_eq!(after.conditions(), before.conditions());
+    assert_eq!(after.entered_turn(), before.entered_turn());
+    let derived = game.state().derived().pokemon(card).unwrap();
+    assert_eq!(derived.max_hp(), Some(crate::catalog::Hp(130)));
+    let mut deck = game.ids(YOU, Zone::Deck);
+    deck.sort();
+    assert_eq!(deck, [BASIC, STAGE1]);
+    assert_can_be_saved(&game);
+    // もとのカードが山札にもどったことは両者に分かり、どこにあるかは分からない。
+    for viewer in PlayerId::ALL {
+        let view = game.state().observe(viewer);
+        let deck = view.player(YOU).deck();
+        assert!(deck.positions().is_empty(), "{viewer:?}");
+    }
+
+    // 切る前なら、もとのカードが山札の上にあることが両者に見える。
+    let mut unshuffled = start();
+    let Effect::Seq(mut steps) = effect(CardFilter::SameName(OTHER_STAGE1)) else {
+        panic!("効果の並びでない");
+    };
+    steps.pop();
+    unshuffled.resolve(Effect::Seq(steps));
+    let card = card_in(&unshuffled, YOU, Zone::Deck, OTHER_STAGE1);
+    unshuffled.choose(card);
+    assert_resolved(&mut unshuffled);
+    for viewer in PlayerId::ALL {
+        let view = unshuffled.state().observe(viewer);
+        assert_eq!(view.player(YOU).deck().positions().len(), 1, "{viewer:?}");
+    }
+
+    // 選ばなければ、何も替わらない。
+    let mut none = start();
+    none.resolve(effect(CardFilter::SameName(OTHER_STAGE1)));
+    none.done();
+    assert_resolved(&mut none);
+    assert_eq!(none.id_of(none.active(YOU).card()), STAGE1);
+}
+
+/// 入れ替える効果でしか場に出せないポケモンは、1 進化でもふしぎなアメでも進化できず、効果でベンチに出すために
+/// 選べず、選んだカードがそれでもベンチに出ない（公式 Q&A のイルカマンexとスリーパー、キングドラex）。
+#[test]
+fn a_card_that_enters_only_by_replacing_enters_no_other_way() {
+    const BANNED_STAGE1: CardId = CardId(11);
+    const BANNED_STAGE2: CardId = CardId(12);
+    const BANNED_BASIC: CardId = CardId(13);
+    const BANNED: [CardId; 3] = [BANNED_STAGE1, BANNED_STAGE2, BANNED_BASIC];
+    let basic = || TestPokemon::basic(EnergyType::Grass, 100);
+    let stage = |stage, base| basic().evolves_from(stage, base);
+    let cards = TestCatalog::new()
+        .add_pokemon(BASIC, basic())
+        .add_pokemon(STAGE1, stage(Stage::Stage1, BASIC))
+        .add_pokemon(STAGE2, stage(Stage::Stage2, STAGE1))
+        .add_pokemon(
+            BANNED_STAGE1,
+            stage(Stage::Stage1, BASIC).enters_only_by_replacing(),
+        )
+        .add_pokemon(
+            BANNED_STAGE2,
+            stage(Stage::Stage2, STAGE1).enters_only_by_replacing(),
+        )
+        .add_pokemon(BANNED_BASIC, basic().enters_only_by_replacing())
+        .build();
+    let start = |you: Side| {
+        let opponent = Side::new().active(BASIC).prizes([BASIC]).deck([BASIC; 3]);
+        let you = you.active(BASIC).prizes([BASIC]);
+        Scenario::new(Arc::clone(&cards))
+            .turn(3)
+            .you(you)
+            .opponent(opponent)
+            .build()
+    };
+    let ids = |game: &mut Game| {
+        let choices = game.decision().choices().to_vec();
+        let cards = choices.into_iter().filter_map(|choice| {
+            if let Choice::Card(card) = choice {
+                Some(game.id_of(card))
+            } else {
+                None
+            }
+        });
+        cards.collect::<Vec<_>>()
+    };
+
+    // 手札から。
+    let mut hand = start(Side::new().hand(BANNED).hand([STAGE1]));
+    let decision = hand.decision();
+    let plays = decision
+        .choices()
+        .iter()
+        .filter(|choice| matches!(choice, Choice::PlayBasic { .. } | Choice::Evolve { .. }));
+    assert_eq!(plays.count(), 1);
+    hand.resolve(Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from: CardSource::Zone {
+            player: PlayerSpec::You,
+            zone: CardZone::Hand,
+        },
+        filter: CardFilter::SkipsStage1,
+        selection: Selection::UpTo(Expr::Const(1)),
+        store: V0,
+    });
+    assert_resolved(&mut hand);
+
+    // 山札、トラッシュ、手札からベンチに出す効果。
+    let any = || Selection::UpTo(Expr::Const(5));
+    let bench = Destination::Bench;
+    let mut deck = start(Side::new().deck(BANNED).deck([STAGE2]));
+    deck.resolve(Effect::search_deck(CardFilter::Pokemon, any(), bench, V0));
+    assert_eq!(ids(&mut deck), [STAGE2]);
+    let mut looked = start(Side::new().deck(BANNED).deck([STAGE2]));
+    looked.resolve(Effect::look_and_take(
+        Expr::Const(4),
+        CardFilter::Pokemon,
+        any(),
+        bench,
+        V0,
+        V1,
+    ));
+    assert_eq!(ids(&mut looked), [STAGE2]);
+    for zone in [CardZone::Hand, CardZone::Discard] {
+        let side = |cards: Vec<CardId>| {
+            if zone == CardZone::Hand {
+                Side::new().hand(cards)
+            } else {
+                Side::new().discard(cards)
+            }
+        };
+        let take = || Effect::take_cards(zone, CardFilter::Pokemon, any(), bench, V0);
+        let mut some = start(side([&BANNED[..], &[STAGE2]].concat()));
+        some.resolve(take());
+        assert_eq!(ids(&mut some), [STAGE2]);
+        // ほかに出せるポケモンがいなければ、使っても何も変わらない。
+        let none = start(side(BANNED.to_vec()));
+        assert!(!may_change(none.state(), &take(), YOU, None, None, None));
+    }
+
+    // 選ばせ方によらず、ベンチには出ない。
+    let mut forced = start(Side::new().discard(BANNED));
+    forced.resolve(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: bench,
+        },
+    ]));
+    assert_resolved(&mut forced);
+    assert!(forced.state().zones(YOU).bench().is_empty());
+    assert_eq!(forced.ids(YOU, Zone::Discard).len(), BANNED.len());
+}

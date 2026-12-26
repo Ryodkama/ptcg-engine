@@ -70,7 +70,7 @@ pub(crate) fn invite(filter: CardFilter, selection: Selection, chosen: Var) -> E
             Effect::ChooseCards {
                 chooser: YOU,
                 from: hand_of(OPPONENT),
-                filter,
+                filter: filter.and(CardFilter::CanBeBenched),
                 selection: selection.at_most(room),
                 store: chosen,
             },
@@ -224,7 +224,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、ベンチに出す。",
         build: |p, v| {
-            let filter = pokemon(p)?;
+            let filter = pokemon(p)?.and(CardFilter::CanBeBenched);
             let selection = Selection::AnyNumber.at_most(Expr::BenchRoom(YOU));
             look(DeckEnd::Top, p.n(0)?, filter, selection, v)?.onto_bench()
         },

@@ -48,6 +48,7 @@ row! {
         max_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最大";
         effect_picker: Category(v::SIDE), "効果の中で 1 つずつ選んでいる途中のプレイヤー。相手のこともある";
         effect_picked: Number, "effect_picker がもう選んだ数。何を選んだかは entities の picked。相手が伏せて選んでいれば、数だけが分かる";
+        first_attack: Flag, "この番の 1 回目のワザの途中か。ワザを 2 回連続で使えるポケモンなら、このあとにもう 1 回使える";
     }
 }
 
@@ -132,7 +133,9 @@ row! {
         source: Category(v::SOURCE), "効果を持つカードの種類";
         source_card: Card, "効果を持つカード";
         card: Entity, "そのカードが今どこにあるか分かれば、その行";
-        attack: Number, "ワザなら、カードの中の並び順。ほかは -1";
+        attack: Number, "ワザなら、宣言したワザの、カードの中の並び順。ほかは -1";
+        using_card: Card, "ワザなら、今解決しているワザが書かれているカード。効果で選んだワザを使っていれば、そのカード";
+        using_attack: Number, "using_card の中の、今解決しているワザの並び順。ほかは -1";
         user: Category(v::SIDE), "使っているプレイヤー";
     }
 }
@@ -147,6 +150,7 @@ row! {
         amount: Number, "増減する量、数、ワザの並び順";
         sets_amount: Flag, "amount だけ増減するのではなく、amount にするか";
         argument: Category(v::ARGUMENT), "効果の対象のタイプ、タグ、行動など。意味は効果の種類による";
+        attack_card: Card, "ほかのカードに書かれているワザが使えないなら、そのカード。ほかは 0";
         when: Category(v::WHEN), "働く条件。0 はいつも";
         recipients: Category(v::RECIPIENTS), "効果を受けるもの";
         conditional: Flag, "場の様子による条件があるか";
@@ -168,6 +172,7 @@ row! {
         turn: Number, "その番の数。対戦中に 1 回の効果では 0";
         pokemon: Entity, "ワザか特性を使ったポケモンが、まだ場にいれば、その行";
         index: Number, "ワザか特性の、カードの中の並び順。ほかは -1";
+        attack_card: Card, "使ったワザが書かれているカード。ワザでなければ 0";
         by_attack_damage: Flag, "ワザのダメージできぜつしたか";
         type_grass: Flag, "きぜつしたとき、草タイプだったか";
         type_fire: Flag, "きぜつしたとき、炎タイプだったか";
@@ -187,7 +192,7 @@ row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
-        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、スタジアムの効果は場のスタジアム";
+        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム";
         target: Entity, "つける先か、進化させるポケモン";
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";

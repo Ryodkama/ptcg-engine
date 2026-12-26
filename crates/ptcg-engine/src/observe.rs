@@ -36,6 +36,7 @@ pub struct Observation {
     decision: Option<PendingDecision>,
     resolving: Vec<ResolvingView>,
     picked: Option<PickedView>,
+    first_attack: bool,
 }
 
 impl Observation {
@@ -84,6 +85,13 @@ impl Observation {
     #[must_use]
     pub fn picked(&self) -> Option<&PickedView> {
         self.picked.as_ref()
+    }
+
+    /// この番の 1 回目のワザの途中か。サイドをとり終えるまでと、2 回目を使うかを選ぶところまで含む。ワザを
+    /// 2 回連続で使えるポケモンなら、このあとにもう 1 回使える。
+    #[must_use]
+    pub fn first_attack(&self) -> bool {
+        self.first_attack
     }
 }
 
@@ -574,6 +582,7 @@ impl GameState {
             decision,
             resolving: self.resolving_views(me),
             picked: self.picked_view(me),
+            first_attack: self.in_first_attack(),
         }
     }
 

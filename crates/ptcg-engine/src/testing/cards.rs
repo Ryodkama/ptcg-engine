@@ -526,6 +526,18 @@ impl TestPokemon {
         self.add_attack(cost, None)
     }
 
+    /// 最後に足したワザの名前を `name` にする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn attack_name(mut self, name: &str) -> Self {
+        let attack = self.attacks.last_mut().expect("先にワザを足す");
+        name.clone_into(&mut attack.name);
+        self
+    }
+
     /// 最後に足したワザに、ダメージ以外の効果（段階 5）を持たせる。
     ///
     /// # Panics
@@ -640,6 +652,16 @@ impl TestPokemon {
     pub fn declared(mut self, when: DeclaredWhen, effect: Effect) -> Self {
         self.abilities.push(Ability {
             declared: Some(Declared::new(when, effect)),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// 「〜の効果によってしか場に出せない」特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn enters_only_by_replacing(mut self) -> Self {
+        self.abilities.push(Ability {
+            enters_only_by_replacing: true,
             ..Ability::default()
         });
         self

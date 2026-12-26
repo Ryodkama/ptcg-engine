@@ -173,8 +173,11 @@ impl<'a> Visible<'a> {
     }
 
     fn attack_name(&self, attack: u8) -> String {
-        self.active
-            .and_then(|idx| self.pokemon(idx)?.attacks.get(usize::from(attack)))
+        self.attack_name_of(self.active, attack)
+    }
+
+    fn attack_name_of(&self, card: Option<CardIdx>, attack: u8) -> String {
+        card.and_then(|idx| self.pokemon(idx)?.attacks.get(usize::from(attack)))
             .map_or_else(|| format!("{attack} 番目"), |a| a.name.clone())
     }
 
@@ -236,6 +239,15 @@ impl<'a> Visible<'a> {
                 "Attack",
                 vec![("attack", number(attack.0))],
                 format!("ワザ「{}」を使う", self.attack_name(attack.0)),
+            ),
+            Choice::AttackOf { card: idx, attack } => (
+                "AttackOf",
+                vec![("attack", number(attack.0)), ("card", card(idx))],
+                format!(
+                    "{} のワザ「{}」を使う",
+                    label(idx),
+                    self.attack_name_of(Some(idx), attack.0)
+                ),
             ),
             Choice::UseAbility { pokemon, ability } => (
                 "UseAbility",

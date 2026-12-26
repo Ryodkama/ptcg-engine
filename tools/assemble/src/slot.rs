@@ -72,7 +72,12 @@ impl Who {
     /// 2 匹以上になりうる指定か（「全員」）。
     pub(crate) fn is_group(self) -> bool {
         match self {
-            Who::Fixed(Target::Bench(_) | Target::Field(_) | Target::BothFields) => true,
+            Who::Fixed(
+                Target::Bench(_)
+                | Target::Field(_)
+                | Target::BothFields
+                | Target::FieldExceptThis(_),
+            ) => true,
             Who::Fixed(
                 Target::This | Target::Active(_) | Target::Chosen(_) | Target::AttackUser,
             )
