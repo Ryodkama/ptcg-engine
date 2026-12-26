@@ -13,7 +13,7 @@ use ptcg_engine::CardId;
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
 use crate::code::{CodeError, Uses, Writer};
 use crate::describe::describe;
-use crate::{Assembler, Rejection, Scope, Step};
+use crate::{Assembler, Rejection, Rule, Scope, Step};
 
 /// 生成するファイル。最初の句の型で分ける。効果文が増えても、ほかの効果文のファイルは変わらない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -119,7 +119,13 @@ impl Module {
             .find_map(|step| step.phrase.as_ref())
             .map_or("", |phrase| phrase.key);
         let has = |words: &[&str]| words.iter().any(|word| key.contains(word));
-        if key.starts_with("次の") {
+        let also_bonus = steps.first().is_some_and(|step| {
+            let mut rules = step.rules.iter();
+            rules.any(|rule| matches!(rule, Rule::AlsoBonus(_)))
+        });
+        if also_bonus {
+            Module::Damage
+        } else if key.starts_with("次の") {
             Module::NextTurn
         } else if has(&["ダメージ", "このワザは失敗"]) {
             Module::Damage

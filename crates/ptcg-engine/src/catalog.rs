@@ -18,15 +18,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
-use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, Skill};
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
-pub(crate) use passive::AttackerTraits;
 pub use passive::{
-    Ability, AttackLender, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive,
-    PassiveCondition, PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    Ability, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity, ContinuousEffect,
+    CounterChange, CounterCondition, DamageCondition, EnergyFilter, FieldFilter, FieldState,
+    HandCondition, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction,
+    Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
+pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
 };
@@ -61,6 +62,12 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のカードの名前に、言葉 `part` がつくか（「名前に「●●」とつく」）。知らない ID なら `false`。
     /// 既定では、どのカードにもつかない。
     fn name_contains(&self, _id: CardId, _part: NamePartId) -> bool {
+        false
+    }
+
+    /// `id` のポケモンのカードに、`skill` が書かれているか（「ワザ「●●」を持つポケモン」）。知らない ID なら
+    /// `false`。既定では、どのカードも持たない。
+    fn has_skill(&self, _id: CardId, _skill: Skill) -> bool {
         false
     }
 
@@ -125,6 +132,18 @@ pub trait CardCatalog: Send + Sync {
     /// `id` の特殊エネルギーの定義。特殊エネルギーでないか、知らない ID なら `None`。
     fn special_energy(&self, _id: CardId) -> Option<&SpecialEnergyDef> {
         None
+    }
+
+    /// `id` のカードの、場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。派生値を求めるたびに
+    /// 聞くので、データベースは始めに求めておくとよい。
+    fn reads_counts(&self, id: CardId) -> bool {
+        let abilities = self.abilities(id).iter();
+        let energy = self.special_energy(id).into_iter();
+        abilities
+            .flat_map(|ability| &ability.passives)
+            .chain(self.trainer_passives(id))
+            .chain(energy.flat_map(|def| &def.passives))
+            .any(Passive::reads_counts)
     }
 }
 
@@ -322,9 +341,19 @@ impl Catalog {
         self.0.name_contains(id, part)
     }
 
+    /// `id` のポケモンのカードに、`skill` が書かれているか。
+    pub(crate) fn has_skill(&self, id: CardId, skill: Skill) -> bool {
+        self.0.has_skill(id, skill)
+    }
+
     /// `id` の特殊エネルギーの定義。
     pub(crate) fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
         self.0.special_energy(id)
+    }
+
+    /// `id` のカードの効果に、[`Passive::reads_counts`] のものがあるか。
+    pub(crate) fn reads_counts(&self, id: CardId) -> bool {
+        self.0.reads_counts(id)
     }
 
     /// `id` の定義の ID。

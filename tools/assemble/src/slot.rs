@@ -6,11 +6,11 @@
 //! から同じ照合にかけるので、表に無い言い回しには当てはまらない。
 
 use ptcg_cards::parts::Params;
-use ptcg_cards::{NAME_PARTS, OWNERS, name_part_id, owner_id};
+use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES, name_part_id, owner_id, skill_name_id};
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, Effect, EnergyType, Expr,
-    FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Stage,
-    Target, TrainerKind, Var,
+    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, Effect, EnergyFilter,
+    EnergyType, Expr, FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup,
+    PokemonTraits, Selection, Skill, SpecialCondition, Stage, Target, TrainerKind, Var,
 };
 
 use crate::phrase::BuildError;
@@ -30,7 +30,7 @@ const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 
 /// `{who}` の言い回し。
-const WHO: [(&str, Who); 11] = [
+const WHO: [(&str, Who); 12] = [
     ("このポケモン", Who::Fixed(Target::This)),
     ("相手のバトルポケモン", Who::Fixed(Target::Active(OPPONENT))),
     ("自分のバトルポケモン", Who::Fixed(Target::Active(YOU))),
@@ -41,6 +41,7 @@ const WHO: [(&str, Who); 11] = [
     ("自分のベンチポケモン全員", Who::Fixed(Target::Bench(YOU))),
     ("相手のポケモン全員", Who::Fixed(Target::Field(OPPONENT))),
     ("自分のポケモン全員", Who::Fixed(Target::Field(YOU))),
+    ("おたがいのポケモン全員", Who::Fixed(Target::BothFields)),
     (
         "相手のポケモン1匹",
         Who::ChooseOne(PokemonGroup::Field(OPPONENT)),
@@ -71,7 +72,12 @@ impl Who {
     /// 2 匹以上になりうる指定か（「全員」）。
     pub(crate) fn is_group(self) -> bool {
         match self {
-            Who::Fixed(Target::Bench(_) | Target::Field(_) | Target::FieldExceptThis(_)) => true,
+            Who::Fixed(
+                Target::Bench(_)
+                | Target::Field(_)
+                | Target::BothFields
+                | Target::FieldExceptThis(_),
+            ) => true,
             Who::Fixed(
                 Target::This | Target::Active(_) | Target::Chosen(_) | Target::AttackUser,
             )
@@ -170,7 +176,22 @@ fn name_parts() -> impl Iterator<Item = (String, NamePartId)> {
         .filter_map(|part| Some((format!("、名前に「{part}」とつく"), name_part_id(part)?)))
 }
 
-/// `{held}`：場のポケモンについているエネルギーか、手札のカード（「このポケモンについている
+/// 効果文が名前で指すワザと特性の、「ワザ「●●」を持つ」「特性「●●」を持つ」。
+pub(crate) fn skills() -> impl Iterator<Item = (String, Skill)> {
+    SKILL_NAMES.into_iter().flat_map(|name| {
+        let id = skill_name_id(name);
+        let attack = id.map(|id| (format!("ワザ「{name}」を持つ"), Skill::Attack(id)));
+        let ability = id.map(|id| (format!("特性「{name}」を持つ"), Skill::Ability(id)));
+        attack.into_iter().chain(ability)
+    })
+}
+
+/// 条件をすべて満たすポケモン。
+pub(crate) fn traits(traits: PokemonTraits) -> PokemonFilter {
+    PokemonFilter::AllOf(traits)
+}
+
+/// `{held}`：場のポケモンについているエネルギーか「ポケモンのどうぐ」、手札のカード（「このポケモンについている
 /// 炎エネルギー」「自分の手札から基本エネルギー」）。
 fn held() -> Vec<(String, Held)> {
     let mut held = Vec::new();
@@ -189,6 +210,13 @@ fn held() -> Vec<(String, Held)> {
             ));
         }
     }
+    held.push((
+        "自分の場のポケモンについている「ポケモンのどうぐ」".to_owned(),
+        Held {
+            from: CardSource::Tools(Target::Field(YOU)),
+            filter: CardFilter::Any,
+        },
+    ));
     for (label, filter) in cards() {
         held.push((
             format!("自分の手札から{label}"),
@@ -218,6 +246,14 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
             "「テラスタル」のポケモン",
             vec![PokemonFilter::WithTag(CardTag::Terastal)],
         ),
+        (
+            "特性を持つポケモン",
+            vec![traits(PokemonTraits {
+                with_ability: true,
+                ..PokemonTraits::default()
+            })],
+        ),
+        ("ダメカンがのっているポケモン", vec![PokemonFilter::Damaged]),
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),
         ("2進化ポケモン", vec![stage(Stage::Stage2)]),
@@ -231,6 +267,42 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
     .collect();
     for (label, t) in TYPES {
         kinds.push((format!("{label}ポケモン"), vec![PokemonFilter::OfType(t)]));
+        let of_type = PokemonTraits {
+            energy_type: Some(t),
+            ..PokemonTraits::default()
+        };
+        for (kind, traits) in [
+            (
+                "たねポケモン",
+                PokemonTraits {
+                    stage: Some(Stage::Basic),
+                    ..of_type
+                },
+            ),
+            (
+                "2進化ポケモン",
+                PokemonTraits {
+                    stage: Some(Stage::Stage2),
+                    ..of_type
+                },
+            ),
+            (
+                "「メガシンカex」",
+                PokemonTraits {
+                    tag: Some(CardTag::MegaEx),
+                    ..of_type
+                },
+            ),
+        ] {
+            kinds.push((
+                format!("{label}タイプの{kind}"),
+                vec![PokemonFilter::AllOf(traits)],
+            ));
+        }
+        kinds.push((
+            format!("{label}エネルギーがついているポケモン"),
+            vec![with_energy(t)],
+        ));
     }
     for (label, tag) in groups() {
         kinds.push((label, vec![PokemonFilter::WithTag(tag)]));
@@ -241,7 +313,25 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
             vec![PokemonFilter::NameContains(part)],
         ));
     }
+    // 場所を指す言葉のあとに続くので、「、」から始まる
+    for (having, skill) in skills() {
+        kinds.push((
+            format!("、{having}ポケモン"),
+            vec![PokemonFilter::WithSkill(skill)],
+        ));
+    }
     kinds
+}
+
+/// このタイプのエネルギーがついているポケモン。
+fn with_energy(energy_type: EnergyType) -> PokemonFilter {
+    traits(PokemonTraits {
+        energy: Some(EnergyFilter::AtLeast {
+            energy_type,
+            count: 1,
+        }),
+        ..PokemonTraits::default()
+    })
 }
 
 /// `from` のポケモンのうち、`kind` のものの数。
@@ -368,6 +458,15 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             CardFilter::Pokemon.or(CardFilter::BasicEnergy),
         ),
         ("好きなカード", CardFilter::Any),
+        // 場所を指す言葉のあとに続くので、「、」から始まる
+        (
+            "、それぞれちがうタイプの基本エネルギー",
+            CardFilter::BasicEnergy.and(CardFilter::DifferentTypeFromPicked),
+        ),
+        (
+            "、それぞれちがうタイプのポケモン",
+            CardFilter::Pokemon.and(CardFilter::DifferentTypeFromPicked),
+        ),
         ("「古代」のカード", CardFilter::WithTag(CardTag::Ancient)),
         ("「未来」のカード", CardFilter::WithTag(CardTag::Future)),
         ("「古代」のサポート", supporter_of(CardTag::Ancient)),
@@ -378,7 +477,12 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
     .collect();
     for (label, t) in TYPES {
         cards.push((format!("{label}ポケモン"), CardFilter::PokemonOfType(t)));
+        cards.push((format!("{label}エネルギー"), CardFilter::EnergyOf(t)));
         cards.push((format!("{label}タイプのたねポケモン"), basic_of(t)));
+        cards.push((
+            format!("{label}タイプのたねポケモンまたは{label}エネルギー"),
+            basic_of(t).or(CardFilter::EnergyOf(t)),
+        ));
         cards.push((
             format!("{label}タイプの進化ポケモン"),
             evolved().and(CardFilter::PokemonOfType(t)),
@@ -399,6 +503,9 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             format!("{named}サポート"),
             of(CardFilter::Trainer(TrainerKind::Supporter)),
         ));
+    }
+    for (having, skill) in skills() {
+        cards.push((format!("、{having}ポケモン"), CardFilter::WithSkill(skill)));
     }
     for label in BASIC_ENERGY_TYPES {
         if let Some(&(_, t)) = TYPES.iter().find(|(l, _)| *l == label) {
@@ -442,15 +549,40 @@ pub(crate) enum Count {
     Kind(PokemonGroup, Vec<PokemonFilter>),
     /// トラッシュにある、この種類のカードの枚数。
     Discarded(PlayerSpec, CardFilter),
+    /// 対象のポケモンについている、この種類のエネルギーの枚数。
+    EnergyCards(Target, CardFilter),
+    /// 対象のポケモンが受けている特殊状態の数。
+    Conditions(Target),
     /// おたがいの場の、名前にこの言葉のどれかがつくポケモンの数。同じ名前が 2 つの言葉を含まないこと。
     NamedOnBothFields(&'static [&'static str]),
 }
 
 /// サイドの枚数（あそびかた「対戦の準備」）。
-const PRIZES: u16 = 6;
+pub(crate) const PRIZES: u16 = 6;
 
 /// `{count}` の、決まった言い回し。
-const COUNTS: [(&str, Count); 22] = [
+const COUNTS: [(&str, Count); 27] = [
+    (
+        "相手のポケモン全員についている{type}エネルギーの数",
+        Count::EnergiesOfType(Target::Field(OPPONENT)),
+    ),
+    (
+        "おたがいのポケモン全員についているエネルギーの数",
+        Count::Energies(Target::BothFields),
+    ),
+    (
+        "おたがいのポケモン全員についている「ポケモンのどうぐ」の数",
+        Count::Tools(Target::BothFields),
+    ),
+    // 基本エネルギーは、どれも 1 個ぶん
+    (
+        "このポケモンについている基本エネルギーの数",
+        Count::EnergyCards(Target::This, CardFilter::BasicEnergy),
+    ),
+    (
+        "相手のバトルポケモンが受けている特殊状態の数",
+        Count::Conditions(Target::Active(OPPONENT)),
+    ),
     (
         "このポケモンにのっているダメカンの数",
         Count::DamageCounters(Target::This),
@@ -542,6 +674,26 @@ fn counts() -> Vec<(String, Count)> {
             counts.push((format!("{place}{label}の数"), Count::Kind(group, kind)));
         }
     }
+    for (place, target) in [
+        ("このポケモン", Target::This),
+        ("相手のポケモン全員", Target::Field(OPPONENT)),
+    ] {
+        counts.push((
+            format!("{place}についている特殊エネルギーの枚数"),
+            Count::EnergyCards(target, special_energy()),
+        ));
+    }
+    let bench = PokemonGroup::Bench(YOU);
+    counts.push((
+        "ダメカンがのっている自分のベンチポケモンの数".to_owned(),
+        Count::Kind(bench, vec![PokemonFilter::Damaged]),
+    ));
+    for (label, t) in TYPES {
+        counts.push((
+            format!("{label}エネルギーがついている自分のベンチポケモンの数"),
+            Count::Kind(bench, vec![with_energy(t)]),
+        ));
+    }
     for (place, player) in [("自分の", YOU), ("相手の", OPPONENT)] {
         for (label, filter) in cards() {
             counts.push((
@@ -578,6 +730,21 @@ impl Count {
                 from: CardSource::Tools(target),
                 filter: CardFilter::Any,
             },
+            Count::EnergyCards(target, ref filter) => Expr::CardsMatching {
+                from: CardSource::Attached(target),
+                filter: filter.clone(),
+            },
+            Count::Conditions(target) => [
+                SpecialCondition::Poisoned,
+                SpecialCondition::Burned,
+                SpecialCondition::Asleep,
+                SpecialCondition::Paralyzed,
+                SpecialCondition::Confused,
+            ]
+            .into_iter()
+            .map(|condition| Expr::Holds(Box::new(Cond::InCondition(target, Some(condition)))))
+            .reduce(|a, b| Expr::Add(Box::new(a), Box::new(b)))
+            .unwrap_or(Expr::Const(0)),
             Count::Kind(group, ref kind) => count_kind(group, kind),
             Count::NamedOnBothFields(parts) => {
                 let kind = parts

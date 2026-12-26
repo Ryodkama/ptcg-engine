@@ -1,13 +1,16 @@
 //! 派生値が決まるもの。
 //!
 //! 派生値の計算は状態を直接読まず、ここに写したものだけを読む。写したものが前と同じなら、
-//! 計算し直さなくても派生値は同じになる。手札や山札、ダメカンなど、ここに無いものは派生値に
-//! 影響しない。
+//! 計算し直さなくても派生値は同じになる。ダメカン、手札の枚数などは、読む効果が場にあるときだけ写す。
+//! ここに無いものは派生値に影響しない。
 
 use smallvec::SmallVec;
 
 use crate::applied::{AppliedKind, Origin, Phase};
-use crate::catalog::{ContinuousEffect, Passive};
+use crate::card::CardInstance;
+use crate::catalog::{ContinuousEffect, Passive, Reads};
+use crate::condition::SpecialConditions;
+use crate::damage::DamageCounters;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::state::GameState;
 use crate::turn::TurnInfo;
@@ -30,6 +33,48 @@ pub(super) struct FieldInput {
     pub(super) energies: SmallVec<[Placed; 2]>,
     /// つけた順。
     pub(super) tools: SmallVec<[Placed; 1]>,
+    /// ダメカンと特殊状態。読む効果があるときだけ写す。
+    pub(super) condition: Option<(DamageCounters, SpecialConditions)>,
+}
+
+/// 効果が数えるもの。並びはプレイヤー 0、1 の順。読む効果があるときだけ写し、無ければ 0。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Counts {
+    prizes_taken: [usize; 2],
+    hands: [usize; 2],
+    /// トラッシュにある、この名前のカードの枚数。
+    discarded: Vec<(PlayerId, CardId, usize)>,
+}
+
+/// 対戦の始めのサイドの枚数（あそびかた「対戦の準備」）。
+const PRIZE_COUNT: usize = 6;
+
+impl Counts {
+    fn of(counts: [usize; 2], player: PlayerId) -> usize {
+        let [first, second] = counts;
+        match player {
+            PlayerId::P0 => first,
+            PlayerId::P1 => second,
+        }
+    }
+
+    /// `player` がとったサイドの枚数。
+    pub(super) fn prizes_taken(&self, player: PlayerId) -> usize {
+        Self::of(self.prizes_taken, player)
+    }
+
+    /// `player` の手札の枚数。
+    pub(super) fn hand(&self, player: PlayerId) -> usize {
+        Self::of(self.hands, player)
+    }
+
+    /// `player` のトラッシュにある、`named` と同じ名前のカードの枚数。
+    pub(super) fn discarded(&self, player: PlayerId, named: CardId) -> usize {
+        self.discarded
+            .iter()
+            .find(|&&(owner, id, _)| (owner, id) == (player, named))
+            .map_or(0, |&(_, _, count)| count)
+    }
 }
 
 /// 派生値が決まるもの。
@@ -47,6 +92,7 @@ pub(crate) struct Inputs {
     pub(super) more_prizes: Option<PlayerId>,
     /// 後攻プレイヤーの最初の番か。
     pub(super) second_players_first_turn: bool,
+    pub(super) counts: Counts,
 }
 
 impl Inputs {
@@ -84,6 +130,7 @@ impl Inputs {
                     zone,
                     energies: energies.filter_map(placed).collect(),
                     tools: tools.filter_map(placed).collect(),
+                    condition: None,
                 });
                 inputs
                     .on_pokemon
@@ -110,7 +157,83 @@ impl Inputs {
                 .on_players
                 .extend(effects.map(|(passive, origin)| (player, passive.clone(), origin)));
         }
+        inputs.read_more(state);
         inputs
+    }
+
+    /// 場の継続効果が読む、ダメカンや手札の枚数などを写す。働かない効果のぶんも写してよい。
+    fn read_more(&mut self, state: &GameState) {
+        let catalog = state.catalog();
+        // ほとんどの盤面には無いので、先に確かめる。
+        let any = |placed: &[Placed]| placed.iter().any(|card| catalog.reads_counts(card.id));
+        let on_field = self.field.iter().any(|pokemon| {
+            catalog.reads_counts(pokemon.top.id) || any(&pokemon.energies) || any(&pokemon.tools)
+        });
+        let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
+        let on_player = |(_, passive, _): &(_, Passive, _)| passive.reads_counts();
+        if !on_field && !self.stadiums.iter().any(stadium) && !self.on_players.iter().any(on_player)
+        {
+            return;
+        }
+        let mut reads = Reads::default();
+        let mut discarded: SmallVec<[(PlayerId, CardId); 2]> = SmallVec::new();
+        let mut add = |player, passive: &Passive| {
+            let more = passive.reads();
+            reads.field_state |= more.field_state;
+            reads.prizes |= more.prizes;
+            reads.hands |= more.hands;
+            if let Some(named) = more.discarded
+                && !discarded.contains(&(player, named))
+            {
+                discarded.push((player, named));
+            }
+        };
+        for pokemon in &self.field {
+            let player = pokemon.player;
+            let abilities = catalog.abilities(pokemon.top.id).iter();
+            for passive in abilities.flat_map(|ability| &ability.passives) {
+                add(player, passive);
+            }
+            for tool in &pokemon.tools {
+                let passives = catalog.trainer_passives(tool.id).iter();
+                passives.for_each(|passive| add(player, passive));
+            }
+            for energy in &pokemon.energies {
+                let def = catalog.special_energy(energy.id);
+                let passives = def.into_iter().flat_map(|def| &def.passives);
+                passives.for_each(|passive| add(player, passive));
+            }
+        }
+        for &(player, stadium) in &self.stadiums {
+            let passives = catalog.trainer_passives(stadium.id).iter();
+            passives.for_each(|passive| add(player, passive));
+        }
+        for (player, passive, _) in &self.on_players {
+            add(*player, passive);
+        }
+        if reads.field_state {
+            for pokemon in &mut self.field {
+                let found = state.zones(pokemon.player).find_pokemon(pokemon.top.card);
+                pokemon.condition =
+                    found.map(|(_, found)| (found.damage_counters(), *found.conditions()));
+            }
+        }
+        if reads.prizes {
+            self.counts.prizes_taken = PlayerId::ALL
+                .map(|player| PRIZE_COUNT.saturating_sub(state.zones(player).prizes().len()));
+        }
+        if reads.hands {
+            self.counts.hands = PlayerId::ALL.map(|player| state.zones(player).hand().len());
+        }
+        for (player, named) in discarded {
+            let name = catalog.name_id(named);
+            let same = |&&card: &&CardIdx| {
+                let id = state.card(card).map(CardInstance::id);
+                name.is_some() && id.and_then(|id| catalog.name_id(id)) == name
+            };
+            let count = state.zones(player).discard().iter().filter(same).count();
+            self.counts.discarded.push((player, named, count));
+        }
     }
 }
 
@@ -134,6 +257,7 @@ mod tests {
                 zone: Zone::Active,
                 energies: smallvec![energy],
                 tools: smallvec![],
+                condition: None,
             }],
             ..Inputs::default()
         };
@@ -142,5 +266,70 @@ mod tests {
         assert_ne!(inputs, field(placed(0, 2), placed(1, 10)));
         assert_ne!(inputs, field(placed(0, 1), placed(2, 10)));
         assert_ne!(inputs, field(placed(0, 1), placed(1, 11)));
+    }
+
+    /// ダメカンや手札の枚数は、読む効果が場にあるときだけ区別する。
+    #[test]
+    fn counts_are_copied_only_when_an_effect_reads_them() {
+        use crate::catalog::{
+            EnergyType, FieldFilter, FieldState, HandCondition, PassiveCondition, PassiveCount,
+            Position, Recipients, Whose,
+        };
+        use crate::testing::{Side, TestCatalog, TestPokemon, pokemon};
+
+        let (plain, tool, fire) = (CardId(1), CardId(2), CardId(3));
+        let boost = || Passive::new(Recipients::This, ContinuousEffect::MaxHp(10));
+        let undamaged = FieldFilter::new(Whose::Own, Position::Any).in_state(FieldState::Undamaged);
+        let inputs = |passive: Passive, counters, hand: usize, prizes: usize, discard: usize| {
+            let cards = TestCatalog::new()
+                .add_pokemon(plain, TestPokemon::basic(EnergyType::Fire, 100))
+                .add_energy(fire, EnergyType::Fire)
+                .add_tool(tool, [passive]);
+            let active = pokemon(plain).tools([tool]).counters(counters);
+            let you = Side::new().active(active).hand(vec![fire; hand]);
+            let you = you.prizes(vec![fire; prizes]).discard(vec![fire; discard]);
+            let opponent = Side::new().active(plain).prizes([fire]);
+            let game = crate::testing::Scenario::new(cards.build());
+            let game = game.you(you).opponent(opponent).build();
+            let inputs = Inputs::new(game.state(), game.state().phase());
+            let state: Vec<_> = inputs
+                .field
+                .iter()
+                .map(|pokemon| pokemon.condition)
+                .collect();
+            (state, inputs.counts)
+        };
+        let base = |passive| inputs(passive, 0, 1, 3, 1);
+        let changed = |passive| {
+            [
+                inputs(Passive::clone(&passive), 1, 1, 3, 1),
+                inputs(Passive::clone(&passive), 0, 2, 3, 1),
+                inputs(Passive::clone(&passive), 0, 1, 4, 1),
+                inputs(passive, 0, 1, 3, 2),
+            ]
+        };
+        let same_name = PassiveCount::Discarded(fire);
+        let passives = [
+            (boost(), [false; 4]),
+            (
+                boost().only_while(PassiveCondition::Holder(undamaged)),
+                [true, false, false, false],
+            ),
+            (
+                boost().only_while(PassiveCondition::Hand(HandCondition::Same)),
+                [false, true, false, false],
+            ),
+            (
+                boost().per(PassiveCount::PrizesTaken(Whose::Own)),
+                [false, false, true, false],
+            ),
+            (boost().per(same_name), [false, false, false, true]),
+        ];
+        for (passive, differs) in passives {
+            let before = base(passive.clone());
+            let found = changed(passive.clone()).map(|after| after != before);
+            assert_eq!(found, differs, "{passive:?}");
+        }
+        assert_eq!(base(boost()).1, Counts::default());
     }
 }

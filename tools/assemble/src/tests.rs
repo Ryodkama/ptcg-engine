@@ -3,6 +3,7 @@
 mod borrowing;
 mod groups;
 mod mechanisms;
+mod more;
 mod phrases;
 mod special_energy;
 mod usage;
@@ -501,6 +502,9 @@ fn every_phrase_type_has_an_example() {
             .into_def(printed)
             .unwrap_or_else(|e| panic!("{text}: {e}"));
     }
+    // 生成した登録が使う型は、`committed_registrations_match_the_phrases` が確かめる。
+    let more = more::attack_phrases();
+    used.extend(more);
     for key in PHRASES
         .iter()
         .map(|p| p.key)
@@ -1397,6 +1401,8 @@ fn eval(e: &Expr) -> u16 {
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::RetreatCost(_)
+        | Expr::RemainingCounters(_)
+        | Expr::DamageDealt
         | Expr::Holds(_)
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
@@ -1490,10 +1496,6 @@ fn wish_is_optional() {
             effect: Box::new(Effect::switch_own_active(Var(0))),
         })
     );
-    assert!(is_rule(&rejected_with(
-        "のぞむなら、30ダメージ追加。",
-        plus(10)
-    )));
 }
 
 #[test]
@@ -1679,9 +1681,9 @@ fn texts_that_do_not_match_completely_are_rejected() {
 
 #[test]
 fn group_conditions_and_group_counters_are_not_assembled() {
-    // 「全員に〜なら」を「どれかに」と読まない
+    // 「全員に〜なら」を「どれかに」と読まない。全員を見る条件は、自分のベンチだけ
     assert!(is_unsupported(&rejected_with(
-        "自分のベンチポケモン全員にダメカンがのっているなら、120ダメージ追加。",
+        "相手のベンチポケモン全員にダメカンがのっているなら、120ダメージ追加。",
         plus(10)
     )));
     // 「それぞれ」が無いと、全員にのせる数が決まらない

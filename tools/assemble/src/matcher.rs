@@ -1,6 +1,8 @@
 //! 句の型を言い回しごとに展開し、文に当てはめる。照合は登録の鍵と同じ
 //! [`Template`] で行い、完全に当てはまったものだけを返す（docs/design-cards.md 10.4）。
 
+use std::collections::BTreeMap;
+
 use ptcg_cards::TemplateError;
 use ptcg_cards::parts::{Params, Template, normalize};
 
@@ -20,6 +22,9 @@ enum Pattern {
 #[derive(Debug)]
 pub(crate) struct Matcher<T: 'static> {
     entries: Vec<(Pattern, &'static T, Vec<SlotValue>, Vec<String>)>,
+    /// 型の、最初の変数より前の文字列ごとの、`entries` の位置。展開した型は数十万あるので、文の始めが合う
+    /// 型だけを調べる。
+    by_prefix: BTreeMap<String, Vec<usize>>,
 }
 
 /// 文に当てはまった句の型と値。
@@ -42,9 +47,15 @@ impl<T: Keyed> Matcher<T> {
         tables: &[&'static [T]],
     ) -> Result<Self, (&'static str, TemplateError)> {
         let mut entries = Vec::new();
+        let mut by_prefix: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for phrase in tables.iter().copied().flatten() {
             for expanded in expand(phrase.key()) {
                 let key = normalize(&expanded.key);
+                let prefix = key.split('{').next().unwrap_or_default();
+                by_prefix
+                    .entry(prefix.to_owned())
+                    .or_default()
+                    .push(entries.len());
                 let pattern = match Template::parse(&key) {
                     Ok(Some(template)) => Pattern::Template(template),
                     Ok(None) => Pattern::Exact(key),
@@ -53,14 +64,21 @@ impl<T: Keyed> Matcher<T> {
                 entries.push((pattern, phrase, expanded.slots, expanded.labels));
             }
         }
-        Ok(Self { entries })
+        Ok(Self { entries, by_prefix })
     }
 
     /// 正規化した文 `text` に当てはまる型。2 つ以上の型に当てはまれば、それらの鍵を `Err` で返す。
     pub(crate) fn find(&self, text: &str) -> Result<Option<Matched<T>>, Vec<&'static str>> {
-        let mut found: Vec<Matched<T>> = self
-            .entries
-            .iter()
+        let ends = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+        let mut candidates: Vec<usize> = ends
+            .filter_map(|end| self.by_prefix.get(text.get(..end)?))
+            .flatten()
+            .copied()
+            .collect();
+        candidates.sort_unstable();
+        let mut found: Vec<Matched<T>> = candidates
+            .into_iter()
+            .filter_map(|index| self.entries.get(index))
             .filter_map(|(pattern, phrase, slots, labels)| {
                 let params = match pattern {
                     Pattern::Exact(key) => (key == text).then(Params::default)?,

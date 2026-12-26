@@ -26,8 +26,8 @@ use crate::phrase::passive::{
     WHILES, While,
 };
 use crate::phrase::{
-    AFTER, AFTER_THEN, Bound, BuildError, CONDITIONS, Condition, Keyed, PHRASES, Phrase, any_kind,
-    not, usage,
+    self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind, not,
+    usage,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -45,7 +45,8 @@ pub struct UsageAssembly<T> {
 #[derive(Debug)]
 pub(crate) struct UsageTables {
     phrases: Matcher<Phrase>,
-    named: Named,
+    named: Named<Phrase>,
+    named_conditions: Named<Condition>,
     against_attacker: Matcher<Phrase>,
     on_holder: Matcher<Phrase>,
     conditions: Matcher<Condition>,
@@ -64,42 +65,43 @@ pub(crate) struct UsageTables {
 impl UsageTables {
     pub(crate) fn new() -> Result<Self, (&'static str, TemplateError)> {
         Ok(Self {
-            phrases: Matcher::of_tables(&[PHRASES, usage::PHRASES])?,
-            named: Named::new(usage::NAMED)?,
+            phrases: Matcher::of_tables(phrase::TABLES)?,
+            named: Named::new(phrase::NAMED_TABLES)?,
+            named_conditions: Named::new(phrase::NAMED_CONDITION_TABLES)?,
             against_attacker: Matcher::new(usage::AGAINST_ATTACKER)?,
             on_holder: Matcher::new(usage::ON_HOLDER)?,
-            conditions: Matcher::of_tables(&[CONDITIONS, usage::CONDITIONS])?,
+            conditions: Matcher::of_tables(phrase::CONDITION_TABLES)?,
             ability_frames: Matcher::new(ABILITY_FRAMES)?,
             endings: Matcher::new(ENDINGS)?,
             trainer_frames: Matcher::new(TRAINER_FRAMES)?,
             stadium_costs: Matcher::new(STADIUM_COSTS)?,
-            passives: Matcher::new(PASSIVES)?,
+            passives: Matcher::of_tables(&[PASSIVES, ability::PASSIVES])?,
             tool_passives: Matcher::new(TOOL_PASSIVES)?,
             energies: Matcher::new(ENERGIES)?,
             energy_passives: Matcher::of_tables(&[TOOL_PASSIVES, ENERGY_PASSIVES])?,
             energy_phrases: Matcher::new(ENERGY_PHRASES)?,
-            whiles: Matcher::new(WHILES)?,
+            whiles: Matcher::of_tables(&[WHILES, ability::WHILES])?,
         })
     }
 }
 
-/// 「」の名前のカードを指す句の型（[`usage::NAMED`]、[`usage::ATTACK_NAMED`]）。
+/// 「」の名前のカードを指す型（[`phrase::NAMED_TABLES`]、[`phrase::NAMED_CONDITION_TABLES`]）。
 #[derive(Debug)]
-pub(crate) struct Named {
-    phrases: Matcher<Phrase>,
+pub(crate) struct Named<T: 'static> {
+    table: Matcher<T>,
     /// 「」に書かれる、カードの種類の言葉（「基本草エネルギー」など）。カードの名前としては読まない。
     kinds: BTreeSet<String>,
 }
 
-impl Named {
-    /// 句の型の表 `table` から作る。
-    pub(crate) fn new(table: &'static [Phrase]) -> Result<Self, (&'static str, TemplateError)> {
+impl<T: Keyed> Named<T> {
+    /// 型の表 `tables` から作る。
+    pub(crate) fn new(tables: &[&'static [T]]) -> Result<Self, (&'static str, TemplateError)> {
         let quoted = |label: &str| Some(label.strip_prefix('「')?.strip_suffix('」')?.to_owned());
         let kinds = slot::cards()
             .into_iter()
             .filter_map(|(label, _)| quoted(&label));
         Ok(Self {
-            phrases: Matcher::new(table)?,
+            table: Matcher::of_tables(tables)?,
             kinds: kinds.collect(),
         })
     }
@@ -109,8 +111,8 @@ impl Named {
         sentence: &str,
         clause: &str,
         card: CardContext<'_>,
-    ) -> Result<Option<Matched<Phrase>>, Rejection> {
-        let found = find(&self.phrases, sentence, clause, card)?;
+    ) -> Result<Option<Matched<T>>, Rejection> {
+        let found = find(&self.table, sentence, clause, card)?;
         Ok(found.filter(|matched| {
             let name = matched.bound.params.card_name(0);
             !name.is_ok_and(|name| self.kinds.contains(name))
@@ -145,6 +147,8 @@ enum Part {
     Cost(UseCost),
     /// 先攻の最初の番にも使えるサポート。
     FirstTurn,
+    /// 使ったあと、番が終わる。
+    EndsTurn,
     /// 同じ名前の特性は番に 1 回だけ（上級ガイド p.57〜58）。値は「」の名前で、この特性の名前。
     OncePerTurnByName(String),
 }
@@ -205,6 +209,10 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
                 Part::Cost(UseCost::KnockOutThis),
             ])
         },
+    },
+    Frame {
+        key: "自分の番に1回使えて、使ったなら、番は終わる。",
+        build: |_| Ok(vec![Part::Limit(AbilityLimit::OncePerTurn), Part::EndsTurn]),
     },
     Frame {
         key: "自分の番に1回使える。",
@@ -352,6 +360,15 @@ pub(crate) const TRAINER_FRAMES: &[Frame] = &[
             ))])
         },
     },
+    // 山札から 1 枚も選ばなくても終わる（公式 Q&A のカスミの元気）。
+    Frame {
+        key: "このカードを使ったなら、自分の番は終わる。",
+        build: |_| Ok(vec![Part::EndsTurn]),
+    },
+    Frame {
+        key: "このカードを使ったら、自分の番は終わる。",
+        build: |_| Ok(vec![Part::EndsTurn]),
+    },
     Frame {
         key: "このカードは、最初の自分の番にしか使えない。",
         build: |_| Ok(vec![Part::When(Cond::FirstTurnOf(YOU))]),
@@ -370,6 +387,10 @@ pub(crate) const STADIUM_COSTS: &[Frame] = &[
     Frame {
         key: "自分の手札を{n}枚トラッシュするなら、",
         build: |p| Ok(vec![discard(p, true)?]),
+    },
+    Frame {
+        key: "手札から{cards}を{n}枚トラッシュするなら、",
+        build: |p| Ok(vec![discard(p, false)?]),
     },
     Frame {
         key: "自分の手札から{cards}を{n}枚トラッシュするなら、",
@@ -495,6 +516,7 @@ struct Usage {
     conditions: Vec<Cond>,
     cost: Option<UseCost>,
     first_turn: bool,
+    ends_turn: bool,
     /// 終わりの文の「」に書かれた、この特性の名前。
     named: Option<String>,
 }
@@ -512,6 +534,7 @@ impl Usage {
                     }
                 }
                 Part::FirstTurn => self.first_turn = true,
+                Part::EndsTurn => self.ends_turn = true,
                 Part::OncePerTurnByName(name) => self.named = Some(name),
             }
         }
@@ -528,6 +551,11 @@ impl Usage {
     }
 
     fn into_use(mut self, effect: Effect) -> UseEffect {
+        let effect = if self.ends_turn {
+            Effect::seq([effect, Effect::EndTurn])
+        } else {
+            effect
+        };
         let mut usage = UseEffect::new(effect);
         if let Some(cond) = self.condition() {
             usage = usage.when(cond);
@@ -1189,7 +1217,7 @@ impl Assembler {
         let done = done.ok_or_else(|| Rejection::NoPhrase(clause.to_owned()))?;
         let mut body = vec![Unit::Sentence(done.as_str())];
         body.extend(rest);
-        let (mut read, effect) = self.effect(&body, &[], card)?;
+        let (mut read, effect) = self.effect_from(State::of_stadium(), &body, &[], card)?;
         if let Some(step) = read.first_mut() {
             clause.clone_into(&mut step.text);
             step.rules.insert(0, Rule::MayDo);
@@ -1314,17 +1342,22 @@ impl Assembler {
         }];
         for unit in rest {
             let borrows = |p: &Passive| matches!(p.effect, ContinuousEffect::UseAttacksOf(_));
+            let changes = |p: &Passive| matches!(p.effect, ContinuousEffect::WeaknessType(_));
             let note = match unit {
                 Unit::Sentence(note) => note,
-                // ほかのカードのワザも、いつもの手順で必要なエネルギーを確かめる。
-                Unit::Note(note) if *note == COST_NOTE && passives.iter().any(borrows) => {
+                Unit::Note(note) => {
+                    // ほかのカードのワザも、いつもの手順で必要なエネルギーを確かめる。
+                    let fits = (*note == COST_NOTE && passives.iter().any(borrows))
+                        || (*note == ability::WEAKNESS_NOTE && passives.iter().any(changes));
+                    if !fits {
+                        return Err(rule(first, "前の句に付けられない注記"));
+                    }
                     steps.push(framed(
                         &format!("［{note}］"),
                         vec![Rule::Note((*note).to_owned())],
                     ));
                     continue;
                 }
-                Unit::Note(_) => return Err(rule(first, "前の句に付けられない注記")),
             };
             let blocks_effects = passives
                 .iter()
@@ -1348,9 +1381,19 @@ impl Assembler {
         more: &[&Matcher<Phrase>],
         card: CardContext<'_>,
     ) -> Result<(Vec<Step>, Effect), Rejection> {
+        self.effect_from(State::of_usage(), units, more, card)
+    }
+
+    /// [`Assembler::effect`] と同じだが、`state` から読み始める。
+    fn effect_from(
+        &self,
+        mut state: State,
+        units: &[Unit<'_>],
+        more: &[&Matcher<Phrase>],
+        card: CardContext<'_>,
+    ) -> Result<(Vec<Step>, Effect), Rejection> {
         let mut phrases = more.to_vec();
         phrases.push(&self.usage.phrases);
-        let mut state = State::of_usage();
         self.usage_words(&phrases).units(&mut state, units, card)?;
         state.finish_usage()
     }
@@ -1361,6 +1404,7 @@ impl Assembler {
             phrases,
             named: Some(&self.usage.named),
             conditions: &self.usage.conditions,
+            named_conditions: Some(&self.usage.named_conditions),
             leads: self.leads(),
             after_then: &[AFTER_THEN, usage::AFTER_THEN],
             after: &[AFTER, usage::AFTER],
@@ -1456,12 +1500,15 @@ impl Choices {
                 selection: Selection::UpTo(_) | Selection::UpToUnits(_) | Selection::AnyNumber,
                 ..
             } if is_visible(*from) => self.found_one(),
+            // 始めの「●●匹まで」は、エンジンがいつも 1 匹以上を選ばせる（上級ガイド p.41）。
             Effect::ChoosePokemon {
                 selection: Selection::UpTo(_) | Selection::AnyNumber,
                 ..
             } => {
+                if self.started {
+                    self.found_one();
+                }
                 self.started = true;
-                self.found_one();
             }
             Effect::ChooseOne { .. }
             | Effect::FlipCoins { .. }
@@ -1494,6 +1541,7 @@ impl Choices {
             | Effect::Switch { .. }
             | Effect::Damage(_)
             | Effect::FailAttack
+            | Effect::EndTurn
             | Effect::AttachEnergy { .. }
             | Effect::AttachEnergyToEach { .. }
             | Effect::Listen { .. }
@@ -1565,7 +1613,7 @@ mod tests {
 
     fn with_phrases(more: &'static [Phrase]) -> Assembler {
         with(|tables| {
-            tables.phrases = Matcher::of_tables(&[PHRASES, usage::PHRASES, more]).unwrap();
+            tables.phrases = Matcher::of_tables(&[phrase::PHRASES, usage::PHRASES, more]).unwrap();
         })
     }
 

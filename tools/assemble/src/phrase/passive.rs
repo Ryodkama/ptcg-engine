@@ -645,6 +645,19 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
         },
     },
     PassivePhrase {
+        key: "このカードをつけている{holder}が、相手の{attacker}から受けるワザのダメージは「-{n}」される。",
+        build: |p| {
+            let SlotValue::Attacker(from) = *p.slot(1)? else {
+                return Err(BuildError::Unsupported("{attacker} ではない変数を引いた"));
+            };
+            let amount = -p.params.signed(0)?;
+            holder(
+                p,
+                ContinuousEffect::DamageTakenFromOpponents { amount, from },
+            )
+        },
+    },
+    PassivePhrase {
         key: "このカードをつけている{holder}は、最大HPが「＋{n}」され、そのポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
         build: |p| {
             let mut passives = holder(p, ContinuousEffect::MaxHp(p.params.signed(0)?))?;

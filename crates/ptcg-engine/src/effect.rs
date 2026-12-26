@@ -25,8 +25,8 @@ pub(crate) use frame::{Advance, EffectFrame};
 pub use purpose::{ChoicePurpose, ChosenUse, Purpose};
 pub use tree::{
     AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect,
-    EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Recipient,
-    Selection, SwitchReceiver, Target, Var,
+    EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup,
+    PokemonTraits, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 
 #[cfg(test)]

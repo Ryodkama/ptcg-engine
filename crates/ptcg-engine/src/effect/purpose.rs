@@ -218,6 +218,8 @@ impl<'a> Tracer<'a> {
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
             | Expr::RetreatCost(_)
+            | Expr::RemainingCounters(_)
+            | Expr::DamageDealt
             | Expr::Holds(_) => false,
         }
     }
@@ -424,7 +426,7 @@ impl<'a> Tracer<'a> {
                     }
                 }
             }
-            Effect::ApplyContinuousToPlayer { .. } => {}
+            Effect::ApplyContinuousToPlayer { .. } | Effect::EndTurn => {}
             Effect::Custom(_) => self.unknown(),
         }
     }

@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    CardTag, ContinuousEffect, EnergyType, Hp, KnockOutCondition, Recipients, Stage, TrainerKind,
-    Trigger,
+    CardTag, ContinuousEffect, EnergyFilter, EnergyType, Hp, KnockOutCondition, Recipients, Stage,
+    TrainerKind, Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
-use crate::ids::{CardId, NamePartId};
+use crate::ids::{CardId, NamePartId, Skill};
 use crate::zones::DeckEnd;
 
 /// 効果の木。命令と、命令を組み合わせるもの。
@@ -409,6 +409,9 @@ pub enum Effect {
         /// 進化させる、効果を使ったプレイヤーの場のポケモン。
         pokemon: Var,
     },
+    /// この番を終える（「使ったなら、番は終わる」）。効果を解決し、きぜつを確かめたあと、ほかの行動をせずに
+    /// 番の終わりに進む。ワザの効果では何もしない。
+    EndTurn,
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
 }
@@ -441,6 +444,8 @@ pub enum Target {
     Bench(PlayerSpec),
     /// 場のポケモン全員。バトル場、ベンチの順。
     Field(PlayerSpec),
+    /// おたがいの場のポケモン全員。自分、相手の順。
+    BothFields,
     /// このポケモンを除く、場のポケモン全員。
     FieldExceptThis(PlayerSpec),
     /// 変数に入れたポケモン。もう場にいないポケモンは除く。
@@ -524,6 +529,39 @@ pub enum PokemonFilter {
     /// 選ぶ元から「このポケモン」を除いた中で、残り HP が一番少ないポケモン。同じ値なら、どれも選べる
     /// （公式 Q&A のインテレオン「しとめる」）。
     LeastRemainingHpExceptThis,
+    /// 書かれた条件をすべて満たすポケモン（「ベンチの炎タイプの「メガシンカex」」）。
+    AllOf(PokemonTraits),
+    /// このワザか特性を持つポケモン（「ワザ「りんしょう」を持つポケモン」）。特性がなくなっているポケモンは、
+    /// 特性を持たない（上級ガイド p.47）。
+    WithSkill(Skill),
+}
+
+/// [`PokemonFilter::AllOf`] の条件。`None` と `false` の条件は見ない。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PokemonTraits {
+    /// このタイプ。タイプを足す効果を反映したタイプで比べる。
+    pub energy_type: Option<EnergyType>,
+    /// この進化段階。いちばん上のカードで判定する。
+    pub stage: Option<Stage>,
+    /// 進化ポケモン（1 進化か 2 進化）。いちばん上のカードで判定する。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub evolved: bool,
+    /// このタグ。いちばん上のカードで判定する。
+    pub tag: Option<CardTag>,
+    /// このカードと同じ名前。
+    pub name: Option<CardId>,
+    /// 「（「●●」をのぞく）」。このカードと同じ名前のポケモンを除く。
+    pub except_name: Option<CardId>,
+    /// 「別のポケモン」。このポケモンを除く。
+    pub except_this: bool,
+    /// 特性を持つ。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
+    pub with_ability: bool,
+    /// ついているエネルギー。
+    pub energy: Option<EnergyFilter>,
+    /// ダメカンがのっている。
+    pub damaged: bool,
+    /// 残り HP。
+    pub remaining_hp: Option<(Cmp, Hp)>,
 }
 
 /// カードを選ぶ元。
@@ -613,6 +651,10 @@ pub enum CardFilter {
     DifferentTypeFromPicked,
     /// 特性を持つポケモン（「（特性を持つポケモンをのぞく）」）。
     PokemonWithAbility,
+    /// このワザか特性が書かれたポケモン（「ワザ「だんけつのつばさ」を持つポケモン」）。
+    WithSkill(Skill),
+    /// 変数に入れたカードではないカード（「（このカードの効果でトラッシュしたエネルギーは選べない。）」）。
+    NotChosen(Var),
     /// 対象のポケモンのどれかから、そのまま進化するカード（「このポケモンから進化するカード」）。
     EvolvesFrom(Target, EvolveTiming),
     /// すべてを満たす。
@@ -737,6 +779,11 @@ pub enum Expr {
     EnergiesOf(Target, EnergyType),
     /// 対象のポケモンの、にげるためのエネルギーの数の合計。増減する効果を反映する。
     RetreatCost(Target),
+    /// 対象のポケモンの残り HP の合計を、ダメカンの数に直したもの（10 につき 1）。
+    RemainingCounters(Target),
+    /// 解決しているワザが、相手のバトルポケモンに与えたダメージの合計（「相手のバトルポケモンに与えたダメージ
+    /// ぶん、このポケモンのHPを回復する」）。
+    DamageDealt,
     /// 条件を満たせば 1、満たさなければ 0（「〜なら、30ダメージ追加」の量に掛ける）。
     Holds(Box<Cond>),
     /// 和。
@@ -874,6 +921,7 @@ impl Effect {
             | Effect::ForEachPokemon { .. }
             | Effect::Custom(_)
             | Effect::FailAttack
+            | Effect::EndTurn
             | Effect::Clear(_)
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
@@ -1550,6 +1598,8 @@ impl CardFilter {
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
             | CardFilter::PokemonWithAbility
+            | CardFilter::WithSkill(_)
+            | CardFilter::NotChosen(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::SkipsStage1 => false,
         }
@@ -1580,6 +1630,8 @@ impl CardFilter {
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
             | CardFilter::PokemonWithAbility
+            | CardFilter::WithSkill(_)
+            | CardFilter::NotChosen(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::SkipsStage1 => false,
         }

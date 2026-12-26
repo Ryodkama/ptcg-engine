@@ -259,14 +259,19 @@ def expected(cards, observation):
             inner, prefix = content["Continuous"], ""
         name, detail = split(inner)
         amount = next((detail[key] for key in ("amount", "count", "value", "attack") if key in detail), 0)
-        if name == "ConditionCounters":
+        if name in ("ConditionCounters", "AttackDamage", "AttackDamageOf"):
             amount = next(iter(detail["change"].values()))
+        attack_card = 0
+        if name == "CannotUseAttackOf":
+            attack_card = detail["card"]
+        elif name == "AttackDamageOf":
+            attack_card = detail["attack"]["card"]
         kind, period = split(view["period"])
         source, card = split(view["source"])
         return {
             "name": prefix + name,
             "amount": amount if isinstance(amount, int) else 0,
-            "attack_card": detail["card"] if name == "CannotUseAttackOf" else 0,
+            "attack_card": attack_card,
             "signature": signature(content),
             "period": (kind, period["value"] - number if period else 0),
             "source": (source, card["value"]),

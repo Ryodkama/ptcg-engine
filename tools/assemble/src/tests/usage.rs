@@ -1,5 +1,7 @@
 //! 特性とトレーナーズの、句の型とつなぎの規則のテスト（#158）。
 
+use std::sync::LazyLock;
+
 use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
 use ptcg_engine::{
     Ability, AbilityLimit, Activated, AttackerKind, CardTag, ConditionImmunity, CounterChange,
@@ -13,6 +15,7 @@ use super::phrases::{
     up_to, zone,
 };
 use super::*;
+use crate::phrase::ability;
 use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
 use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
 use crate::usage::{ABILITY_FRAMES, ENDINGS, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
@@ -22,13 +25,19 @@ const NAME: &str = "テスト";
 
 const FROM_OPPONENT: DamageCondition = DamageCondition::OpponentsPokemon;
 
-const CONTEXT: CardContext<'static> = CardContext {
-    card_of: &card_of,
-    attacks: &[],
-};
+/// 特性を持つポケモンのワザの名前。「」の名前のワザを引けるよう、[`text_of`] の名前にする。
+static ATTACK_NAMES: LazyLock<Vec<String>> =
+    LazyLock::new(|| NAMED_CARDS.map(|(name, _)| name.to_owned()).to_vec());
+
+fn context() -> CardContext<'static> {
+    CardContext {
+        card_of: &card_of,
+        attacks: &ATTACK_NAMES,
+    }
+}
 
 pub(super) fn try_ability(text: &str) -> Result<UsageAssembly<Ability>, Rejection> {
-    assembler().ability(text, NAME, CONTEXT)
+    assembler().ability(text, NAME, context())
 }
 
 pub(super) fn ability(text: &str) -> Ability {
@@ -37,7 +46,7 @@ pub(super) fn ability(text: &str) -> Ability {
 }
 
 fn try_trainer(kind: TrainerKind, text: &str) -> Result<UsageAssembly<TrainerText>, Rejection> {
-    assembler().trainer(text, kind, CONTEXT)
+    assembler().trainer(text, kind, context())
 }
 
 pub(super) fn trainer(kind: TrainerKind, text: &str) -> TrainerText {
@@ -1716,7 +1725,10 @@ fn choosing_up_to_from_visible_zones_must_come_first() {
 /// 生成した登録の鍵を、名前を入れた効果文にする。「別の「●●」」は特性自身の名前。
 fn text_of(key: &str) -> String {
     let mut names = NAMED_CARDS.into_iter().map(|(name, _)| name);
-    let mut text = normalize(key).replace("別の「{card_name}」", &format!("別の「{NAME}」"));
+    let mut text = normalize(key)
+        .replace("別の「{card_name}」を使", &format!("別の「{NAME}」を使"))
+        // 特性の名前
+        .replace("特性（「{card_name}」", "特性（「いたずらロック」");
     while text.contains("{card_name}") {
         text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
     }
@@ -1729,7 +1741,7 @@ fn params_of(key: &str, text: &str) -> Params {
         Some(template) => template.matches(text).unwrap(),
         None => Params::default(),
     };
-    params.locate(card_of, []);
+    params.locate(card_of, ATTACK_NAMES.iter().map(String::as_str));
     params
 }
 
@@ -1749,6 +1761,18 @@ fn trainer_of_any_kind(text: &str) -> UsageAssembly<TrainerText> {
         }
     }
     found.unwrap_or_else(|| panic!("組み立てられない：{text}"))
+}
+
+/// 登録の鍵 `key` の特性の読み方。
+pub(super) fn ability_steps(key: &str) -> Vec<Step> {
+    let text = text_of(key);
+    let assembly = try_ability(&text);
+    assembly.unwrap_or_else(|e| panic!("{text}: {e}")).steps
+}
+
+/// 登録の鍵 `key` のトレーナーズの読み方。
+pub(super) fn trainer_steps(key: &str) -> Vec<Step> {
+    trainer_of_any_kind(&text_of(key)).steps
 }
 
 /// コミットした登録が、今の型で組み立てた結果と同じこと。
@@ -1807,7 +1831,7 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
     let trainers = generated_trainers().map(|r| (Some(TrainerKind::Item), text_of(r.key())));
     let others = NOT_GENERATED.map(|text| (None, text.to_owned()));
     for (kind, text) in abilities.chain(trainers).chain(others) {
-        let mut writer = Writer::new(&names, &named, &[]);
+        let mut writer = Writer::new(&names, &named, &ATTACK_NAMES);
         let code = if kind.is_none() {
             let assembly = try_ability(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
             read(&assembly.steps);
@@ -1819,8 +1843,9 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         };
         code.unwrap_or_else(|e| panic!("{text}: {e}"));
     }
+    // ワザだけが使う型は、`every_new_phrase_is_used` で確かめる。
     let phrases = [usage::PHRASES, NAMED, AGAINST_ATTACKER, ON_HOLDER];
-    let passives = [PASSIVES, TOOL_PASSIVES];
+    let passives = [PASSIVES, TOOL_PASSIVES, ability::PASSIVES];
     let frames = [ABILITY_FRAMES, TRAINER_FRAMES, STADIUM_COSTS];
     let unused: Vec<&str> = phrases
         .iter()
@@ -1832,7 +1857,7 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         )
         .chain(frames.iter().flat_map(|table| table.iter().map(|f| f.key)))
         .chain(usage::CONDITIONS.iter().map(|c| c.key))
-        .chain(WHILES.iter().map(|w| w.key))
+        .chain(WHILES.iter().chain(ability::WHILES).map(|w| w.key))
         .chain(ENDINGS.iter().map(|f| f.key))
         .chain(whole::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))

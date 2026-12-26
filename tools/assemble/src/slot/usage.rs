@@ -1,11 +1,11 @@
 //! 特性とトレーナーズの句の型が使う変数の言い回し。
 
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardTag, EnergyFilter, FieldFilter, PokemonFilter, PokemonGroup,
-    Position, Stage, TagFilter, TrainerKind, Whose,
+    AttackerKind, CardFilter, CardTag, EnergyFilter, FieldFilter, FieldState, PokemonFilter,
+    PokemonGroup, PokemonTraits, Position, SpecialCondition, Stage, TagFilter, TrainerKind, Whose,
 };
 
-use super::{BASIC_ENERGY_TYPES, TYPES, YOU, any_energy, evolved, groups, without_rule};
+use super::{BASIC_ENERGY_TYPES, TYPES, YOU, any_energy, evolved, groups, traits, without_rule};
 
 /// 「（「ルールを持つポケモン」をのぞく）」
 const NO_RULE: &str = "（「ルールを持つポケモン」をのぞく）";
@@ -18,12 +18,38 @@ pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
         for (place, group) in [
             ("自分の", PokemonGroup::Field(YOU)),
             ("ベンチの", PokemonGroup::Bench(YOU)),
+            ("自分のベンチの", PokemonGroup::Bench(YOU)),
         ] {
             to.push((format!("{place}{label}ポケモン"), (group, filter)));
         }
     }
-    let mega = ("「メガシンカex」".to_owned(), CardTag::MegaEx);
-    for (label, tag) in groups().into_iter().chain([mega]) {
+    for (label, stage) in [
+        ("たねポケモン", Stage::Basic),
+        ("2進化ポケモン", Stage::Stage2),
+    ] {
+        for (place, group) in [
+            ("自分の", PokemonGroup::Field(YOU)),
+            ("ベンチの", PokemonGroup::Bench(YOU)),
+        ] {
+            let filter = PokemonFilter::OfStage(stage);
+            to.push((format!("{place}{label}"), (group, filter)));
+        }
+    }
+    for (label, energy_type) in TYPES {
+        let filter = traits(PokemonTraits {
+            energy_type: Some(energy_type),
+            stage: Some(Stage::Basic),
+            ..PokemonTraits::default()
+        });
+        let own = PokemonGroup::Field(YOU);
+        to.push((format!("自分の{label}タイプのたねポケモン"), (own, filter)));
+    }
+    let more = [
+        ("「メガシンカex」", CardTag::MegaEx),
+        ("「テラスタル」のポケモン", CardTag::Terastal),
+    ];
+    let more = more.map(|(label, tag)| (label.to_owned(), tag));
+    for (label, tag) in groups().into_iter().chain(more) {
         for (place, group) in [
             ("自分の", PokemonGroup::Field(YOU)),
             ("ベンチの", PokemonGroup::Bench(YOU)),
@@ -70,6 +96,10 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
             ],
         ),
         ("進化ポケモンとエネルギー", vec![evolved(), any_energy()]),
+        (
+            "ポケモンとトレーナーズ",
+            vec![CardFilter::Pokemon, CardFilter::AnyTrainer],
+        ),
         (
             "スタジアムとエネルギー",
             vec![trainer(TrainerKind::Stadium), any_energy()],
@@ -172,6 +202,14 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
         kinds.push((format!("{label}ポケモン"), any.of_type(t)));
     }
     kinds.push((
+        "ポケモン（「メガシンカex」をのぞく）".to_owned(),
+        any.tagged(TagFilter::Without(CardTag::MegaEx)),
+    ));
+    kinds.push((
+        "どくのポケモン".to_owned(),
+        any.in_state(FieldState::InCondition(SpecialCondition::Poisoned)),
+    ));
+    kinds.push((
         "「ルールを持つポケモン」（「未来」のポケモンをのぞく）".to_owned(),
         any.tagged(TagFilter::WithExcept {
             with: CardTag::RuleBox,
@@ -248,6 +286,18 @@ pub(super) fn attackers() -> Vec<(String, AttackerKind)> {
         (
             "「メガシンカex」".to_owned(),
             AttackerKind::WithTag(CardTag::MegaEx),
+        ),
+        (
+            "「テラスタル」のポケモン".to_owned(),
+            AttackerKind::WithTag(CardTag::Terastal),
+        ),
+        (
+            "たねポケモンの「ポケモンex」".to_owned(),
+            AttackerKind::BasicWithTag(CardTag::Ex),
+        ),
+        (
+            "やけどのポケモン".to_owned(),
+            AttackerKind::InCondition(SpecialCondition::Burned),
         ),
         ("特性を持つポケモン".to_owned(), AttackerKind::WithAbility),
     ];

@@ -308,7 +308,11 @@ fn stats_reflect_the_effects_in_play() {
         let active = game.active(YOU).card();
         let derived = game.state().derived().pokemon(active).unwrap().clone();
         let printed = [EnergyType::Fire, EnergyType::Colorless];
-        let cost = derived.attack_cost(&printed, crate::derived::CostBasis::Printed);
+        let cost = derived.attack_cost(
+            Some(crate::ids::AttackIndex(0)),
+            &printed,
+            crate::derived::CostBasis::Printed,
+        );
         let count = cost.typed.len() + usize::from(cost.colorless);
         assert_eq!(count, usize::from(expected[0]));
     }

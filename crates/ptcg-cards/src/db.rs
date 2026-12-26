@@ -12,7 +12,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags, DefId, Hp,
-    NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, SpecialEnergyDef, Stage,
+    NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill, SpecialEnergyDef, Stage,
     Trigger, UseEffect,
 };
 use serde::Deserialize;
@@ -23,6 +23,7 @@ use crate::data::{
 use crate::name_part::NameParts;
 use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError};
+use crate::skill_name::Skills;
 use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
@@ -55,6 +56,8 @@ struct Groups {
     owner: Option<OwnerId>,
     /// 名前につく言葉。
     name_parts: NameParts,
+    /// 書かれているワザと特性のうち、効果文が名前で指すもの。
+    skills: Skills,
 }
 
 /// ID から位置を引く表。定義は対戦の中で何度も引くので、大きな `CardData` をまたいで探さずに済ませる。
@@ -308,6 +311,11 @@ impl CardCatalog for CardDb {
             .is_some_and(|groups| groups.name_parts.contains(part))
     }
 
+    fn has_skill(&self, id: CardId, skill: Skill) -> bool {
+        self.groups(id)
+            .is_some_and(|groups| groups.skills.contains(skill))
+    }
+
     fn tags(&self, id: CardId) -> CardTags {
         let Some(index) = self.index(id) else {
             return CardTags::default();
@@ -348,6 +356,11 @@ impl CardCatalog for CardDb {
 
     fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
         self.card_effects(id)?.energy.as_ref()
+    }
+
+    fn reads_counts(&self, id: CardId) -> bool {
+        self.card_effects(id)
+            .is_some_and(|effects| effects.reads_counts)
     }
 
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
@@ -483,6 +496,15 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
             evolves_from,
             owner,
             name_parts: NameParts::of(card.name()),
+            skills: match card {
+                CardData::Pokemon(p) => Skills::of(
+                    p.attacks.iter().map(|attack| attack.name.as_str()),
+                    p.abilities.iter().map(|ability| ability.name.as_str()),
+                ),
+                CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => {
+                    Skills::default()
+                }
+            },
         });
     }
     Ok(groups)

@@ -62,6 +62,15 @@ EFFECTS = [
     {"MorePrizes": {"count": 1, "from": "Active"}},
     {"MorePrizes": {"count": 2, "from": {"OfStage": "stage1"}}},
     "RetreatEnergyToHand",
+    {"WeaknessType": "psychic"},
+    "NoColorlessAttackCost",
+    {"NoAttackEffectsFromOpponents": {"BasicWithTag": "ex"}},
+    {"AttackCostOf": {"attack": 1, "amount": -1}},
+    "NoHeal",
+    {"DamageTakenFromOpponents": {"amount": -30, "from": {"InCondition": "Burned"}}},
+    {"AttackDamage": {"attack": 0, "change": {"Become": 120}}},
+    {"AttackDamage": {"attack": 0, "change": {"More": 120}}},
+    {"AttackDamageOf": {"attack": {"card": 2, "attack": 1}, "change": {"More": 50}}},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -272,6 +281,12 @@ class SameAsTheDictionary(unittest.TestCase):
                 (0, False, None, "opponents_attack_damage_in_active"),
             ],
             "MorePrizes": [(1, False, "active", None), (2, False, "stage1", None)],
+            "WeaknessType": [(0, False, "type:psychic", None)],
+            "NoAttackEffectsFromOpponents": [(0, False, "tag:ex", None)],
+            "AttackCostOf": [(-1, False, None, None)],
+            "DamageTakenFromOpponents": [(-30, False, "condition:Burned", None)],
+            "AttackDamageOf": [(50, False, None, None)],
+            "AttackDamage": [(120, True, None, None), (120, False, None, None)],
             "on:EndOfTurn": [(0, False, "pokemon_of:Opponent", None)] * 2,
             "on:KnockedOut": [(0, False, "pokemon_of:Own", None)] * 2,
         }.items():
