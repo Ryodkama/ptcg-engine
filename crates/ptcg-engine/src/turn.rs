@@ -39,6 +39,15 @@ pub struct TurnInfo {
     /// 番の後のポケモンチェックに入ったか。番の終わりの効果は番の中に含める（p.62）。
     #[serde(default)]
     checkup: bool,
+    /// 「使ったなら、番は終わる」の効果を使い、ほかの行動をせずに番を終えるか。
+    #[serde(default, skip_serializing_if = "is_false")]
+    ending: bool,
+}
+
+/// 前の版の保存データと観測の形を変えないよう、`false` は書かない。
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde が参照で呼ぶ")]
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// この番に使った、1 つの番に 1 回だけの行動。
@@ -76,6 +85,7 @@ impl TurnInfo {
             first,
             used: UsedThisTurn::default(),
             checkup: false,
+            ending: false,
         }
     }
 
@@ -163,6 +173,7 @@ impl TurnInfo {
             first: self.first,
             used: UsedThisTurn::default(),
             checkup: false,
+            ending: false,
         })
     }
 
@@ -224,7 +235,7 @@ impl TurnFrame {
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match *self {
             TurnFrame::Main => {
-                let turn = state.turn()?;
+                let turn = state.turn().filter(|turn| !turn.ending)?;
                 PendingDecision::new(
                     turn.player(),
                     DecisionKind::MainAction,
@@ -286,6 +297,7 @@ impl TurnFrame {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
                 }
             }
+            TurnFrame::Main if turn.ending => state.push_frame(Frame::Turn(TurnFrame::End)),
             // 番を終える行動はいつも選べ、ベンチにポケモンがいるときだけ新しいバトルポケモンを
             // 選ばせるので、判断を出せないのはルールの処理の不具合。
             TurnFrame::Main | TurnFrame::RetreatSwitch | TurnFrame::KnockedOutNewActive { .. } => {
@@ -398,6 +410,14 @@ impl GameState {
     pub(crate) fn mark_stadium_effect_used(&mut self, card: CardIdx) -> Result<(), InternalError> {
         let mut turn = self.turn().ok_or(InternalError::NotInTurn)?;
         turn.used.stadium_effect = Some(card);
+        self.set_turn(turn);
+        Ok(())
+    }
+
+    /// 今の番を、ほかの行動をせずに終える。きぜつの確認などを終えてから、番の終わりに進む。
+    pub(crate) fn end_turn_early(&mut self) -> Result<(), InternalError> {
+        let mut turn = self.turn().ok_or(InternalError::NotInTurn)?;
+        turn.ending = true;
         self.set_turn(turn);
         Ok(())
     }

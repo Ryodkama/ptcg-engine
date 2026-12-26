@@ -353,6 +353,15 @@ names! {
         NoPrizesTaken "NoPrizesTaken" = ContinuousEffect::NoPrizesTaken(_),
         MorePrizes "MorePrizes" = ContinuousEffect::MorePrizes { .. },
         RetreatEnergyToHand "RetreatEnergyToHand" = ContinuousEffect::RetreatEnergyToHand,
+        WeaknessType "WeaknessType" = ContinuousEffect::WeaknessType(_),
+        NoColorlessAttackCost "NoColorlessAttackCost" = ContinuousEffect::NoColorlessAttackCost,
+        NoAttackEffectsFromOpponents "NoAttackEffectsFromOpponents" =
+            ContinuousEffect::NoAttackEffectsFromOpponents(_),
+        AttackCostOf "AttackCostOf" = ContinuousEffect::AttackCostOf { .. },
+        NoHeal "NoHeal" = ContinuousEffect::NoHeal,
+        DamageTakenFromOpponents "DamageTakenFromOpponents" =
+            ContinuousEffect::DamageTakenFromOpponents { .. },
+        AttackDamage "AttackDamage" = ContinuousEffect::AttackDamage { .. },
     }
 }
 

@@ -38,6 +38,20 @@ pub struct OwnerId(pub u16);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NamePartId(pub u16);
 
+/// 「ワザ「りんしょう」を持つポケモン」のような、名前で指すワザか特性の ID。[`OwnerId`] と同じく、効果の木に
+/// 書いて保存し、どの名前がどの値かは `ptcg-cards` が決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct SkillNameId(pub u16);
+
+/// 名前で指すワザか特性。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Skill {
+    /// ワザ。
+    Attack(SkillNameId),
+    /// 特性。
+    Ability(SkillNameId),
+}
+
 /// 状態の中の 1 枚のカードを指す、アリーナ（カードの置き場）の添字。
 ///
 /// 対戦の間、同じカードは同じ添字のままで、どの領域に動いても変わらない。

@@ -16,7 +16,8 @@ use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, Derived};
 use crate::effect::{
-    Advance, Cond, Effect, EffectFrame, cabt_attack_may_change, field_pokemon, holds_now,
+    Advance, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target, cabt_attack_may_change,
+    field_pokemon, holds_now,
 };
 use crate::event::Event;
 use crate::ids::{AttackIndex, CardIdx, PlayerId, PokemonId};
@@ -154,7 +155,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
         .enumerate()
         .filter_map(|(i, attack)| Some((AttackIndex(u8::try_from(i).ok()?), attack)))
         .filter(|&(index, attack)| {
-            let cost = derived.attack_cost(&attack.cost, CostBasis::Printed);
+            let cost = derived.attack_cost(index, &attack.cost, CostBasis::Printed);
             derived.may_use_attack(index)
                 && derived.energy().pays(&cost)
                 && attack_def(state, card, index).is_some_and(|def| {
@@ -469,7 +470,10 @@ impl AttackFrame {
             .ok_or(InternalError::NoAttack(self.attack))?;
         while let Some(&part) = def.parts().get(self.ctx.next_part) {
             self.ctx.next_part = self.ctx.next_part.saturating_add(1);
-            if let Some(effect) = def.effect(part) {
+            if let Some(mut effect) = def.effect(part) {
+                if part == AttackPart::Damage {
+                    self.change_base(state, &mut effect);
+                }
                 self.ctx.resolver.start(effect);
                 self.stage = part.stage();
                 return Ok(());
@@ -477,6 +481,37 @@ impl AttackFrame {
         }
         self.stage = AttackStage::OnDamaged;
         Ok(())
+    }
+
+    /// 「このポケモンの「●●」のダメージは「+50」される」を受けていれば、相手のバトルポケモンへのダメージの素点に
+    /// 反映する。
+    fn change_base(&self, state: &GameState, damage: &mut Effect) {
+        let derived = state.derived();
+        let change = field_pokemon(state, self.attacker)
+            .and_then(|pokemon| derived.pokemon(pokemon.card()))
+            .map(|values| values.attack_damage_change(self.attack));
+        let Some((becomes, more)) = change.filter(|&change| change != (None, 0)) else {
+            return;
+        };
+        let specs = if let Effect::Seq(specs) = damage {
+            specs.as_mut_slice()
+        } else {
+            std::slice::from_mut(damage)
+        };
+        let main = specs.iter_mut().find_map(|spec| {
+            if let Effect::Damage(spec) = spec
+                && spec.target == Target::Active(PlayerSpec::Opponent)
+            {
+                Some(&mut spec.base)
+            } else {
+                None
+            }
+        });
+        if let Some(base) = main {
+            let printed = std::mem::replace(base, Expr::Const(0));
+            let changed = becomes.map_or(printed, Expr::Const);
+            *base = Expr::Add(Box::new(changed), Box::new(Expr::Const(more)));
+        }
     }
 
     /// 宣言したカード。両者が見ている。

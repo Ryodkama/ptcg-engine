@@ -83,6 +83,26 @@ pub(crate) const AFTER_THEN: &[(&str, &[&str])] = &[
         &["自分の手札をすべて山札にもどして切る。"],
     ),
     ("つけたポケモンのHPを「{n}」回復する。", ATTACHES_TO_ONE),
+    ("つけたポケモンのHPをすべて回復する。", ATTACHES_TO_ONE),
+    ("つけたポケモンにダメカンを{n}個のせる。", ATTACHES_TO_ONE),
+    (
+        "おたがいのプレイヤーは、それぞれコインを1回投げ、オモテなら{n}枚、ウラなら{n}枚、山札を引く。",
+        BOTH_HANDS,
+    ),
+    ("相手はのぞむなら、山札を{n}枚引く。", &[]),
+    (
+        "回復したポケモンについているエネルギーを、すべてトラッシュする。",
+        &[
+            "自分の{kind}全員のHPを、すべて回復する。",
+            "自分のバトル場の{kind}のHPを、すべて回復する。",
+        ],
+    ),
+    (
+        "新しいバトルポケモンを{condition}にする。",
+        &[
+            "自分のベンチの{type}ポケモン（「{card_name}」をのぞく）を{n}匹選び、バトルポケモンと入れ替える。",
+        ],
+    ),
     (
         "進化させたポケモンに、ダメカンを{n}個のせる。",
         &[
@@ -103,6 +123,7 @@ const BOTH_HANDS: &[&str] = &[
 
 /// エネルギーを 1 匹につける句の型。
 const ATTACHES_TO_ONE: &[&str] = &[
+    "自分の山札から{cards}を{n}枚選び、{to}につける。",
     "{pile}から{cards}を{n}枚選び、{mine}につける。",
     "{pile}から{cards}を{n}枚選び、{to}につける。",
 ];
@@ -111,32 +132,38 @@ const ATTACHES_TO_ONE: &[&str] = &[
 const HEALS_ONE: &[&str] = &["自分の「メガシンカex」{n}匹のHPを、すべて回復する。"];
 
 /// すぐ前の文が、これらの句の型でなければならない句の型。
-pub(crate) const AFTER: &[(&str, &[&str])] = &[("さらに{n}枚引く。", DRAWS)];
+pub(crate) const AFTER: &[(&str, &[&str])] = &[
+    ("さらに{n}枚引く。", DRAWS),
+    (
+        "そのカードをトラッシュする。",
+        &["自分の山札を上から{n}枚見て、もとにもどす。"],
+    ),
+];
 
 /// 自分の山札を引く句の型。
 const DRAWS: &[&str] = &["自分の山札を{n}枚引く。"];
 
-fn draw(player: PlayerSpec, count: Expr) -> Effect {
+pub(crate) fn draw(player: PlayerSpec, count: Expr) -> Effect {
     Effect::Draw { player, count }
 }
 
 /// おたがいのプレイヤーが、自分、相手の順に行う。
-fn both(make: impl Fn(PlayerSpec) -> Effect) -> Result<Piece, BuildError> {
+pub(crate) fn both(make: impl Fn(PlayerSpec) -> Effect) -> Result<Piece, BuildError> {
     effect(Effect::seq([make(YOU), make(OPPONENT)]))
 }
 
 /// 山札を見て選ぶところまで。
-struct Looked {
+pub(crate) struct Looked {
     /// 見る、選ぶ、の順。
     effects: Vec<Effect>,
     looked: Var,
     chosen: Var,
-    /// いなければ、山札を見ずに終えるポケモン。
-    needed: Option<(PokemonGroup, PokemonFilter)>,
+    /// 満たさなければ、山札を見ずに終える条件。
+    needed: Option<Cond>,
 }
 
 /// 山札の `end` から `count` 枚見て、`filter` のカードを `selection` の数だけ選ぶ。
-fn look(
+pub(crate) fn look(
     end: DeckEnd,
     count: u16,
     filter: CardFilter,
@@ -173,7 +200,7 @@ fn look(
 }
 
 impl Looked {
-    fn then(mut self, effect: Effect) -> Result<Piece, BuildError> {
+    pub(crate) fn then(mut self, effect: Effect) -> Result<Piece, BuildError> {
         self.effects.push(effect);
         Ok(Piece::Look {
             effects: self.effects,
@@ -192,6 +219,23 @@ impl Looked {
         })
     }
 
+    /// 選んだポケモンをベンチに出す。空きが無ければ、山札を見ずに終える（上級ガイド p.31）。
+    pub(crate) fn onto_bench(mut self) -> Result<Piece, BuildError> {
+        self.needed = Some(at_least_one(Expr::BenchRoom(YOU)));
+        let (cards, to) = (self.chosen, Destination::Bench);
+        self.then(Effect::MoveCards { cards, to })
+    }
+
+    /// 選んだカード。
+    pub(crate) fn chosen(&self) -> Var {
+        self.chosen
+    }
+
+    /// 見たカード。
+    pub(crate) fn looked(&self) -> Var {
+        self.looked
+    }
+
     /// 選んだエネルギーを、`to` の `among` のポケモンに好きなようにつける。
     fn attach_freely(
         mut self,
@@ -203,7 +247,7 @@ impl Looked {
         let attach = Effect::attach_freely_among(self.chosen, to, among, card, pokemon);
         // 場には必ず自分のポケモンがいるので、「自分のポケモンに」なら確かめない。
         let anyone = (to, among) == (PokemonGroup::Field(YOU), PokemonFilter::Any);
-        self.needed = (!anyone).then_some((to, among));
+        self.needed = (!anyone).then(|| Cond::has_pokemon(to, among));
         self.then(attach)
     }
 }
@@ -223,7 +267,7 @@ fn any_of(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
     Ok(CardFilter::AnyOf(kinds(p, index)?.to_vec()))
 }
 
-fn kinds(p: &Bound, index: usize) -> Result<&[CardFilter], BuildError> {
+pub(crate) fn kinds(p: &Bound, index: usize) -> Result<&[CardFilter], BuildError> {
     let SlotValue::Kinds(kinds) = p.slot(index)? else {
         return Err(BuildError::Unsupported(
             "{each} でも {sum} でもない変数を引いた",
@@ -232,7 +276,7 @@ fn kinds(p: &Bound, index: usize) -> Result<&[CardFilter], BuildError> {
     Ok(kinds)
 }
 
-fn to(p: &Bound, index: usize) -> Result<(PokemonGroup, PokemonFilter), BuildError> {
+pub(crate) fn to(p: &Bound, index: usize) -> Result<(PokemonGroup, PokemonFilter), BuildError> {
     let SlotValue::To(group, filter) = p.slot(index)? else {
         return Err(BuildError::Unsupported("{to} ではない変数を引いた"));
     };
@@ -251,7 +295,7 @@ fn own_field(p: &Bound, index: usize) -> Result<Recipients, BuildError> {
 }
 
 /// 1 つの条件で表せる `{kind}`。
-fn single_kind(p: &Bound, index: usize) -> Result<PokemonFilter, BuildError> {
+pub(crate) fn single_kind(p: &Bound, index: usize) -> Result<PokemonFilter, BuildError> {
     match p.kind(index)? {
         [filter] => Ok(*filter),
         _ => Err(BuildError::Unsupported("1 つの条件で表せる種類だけ")),
@@ -268,7 +312,11 @@ fn search_each(kinds: &[CardFilter], vars: &mut Vars) -> Result<Piece, BuildErro
 }
 
 /// 自分のトラッシュから選び、山札にもどして切る。もどさなければ切らない。
-fn recycle(filter: CardFilter, count: u16, vars: &mut Vars) -> Result<Piece, BuildError> {
+pub(crate) fn recycle(
+    filter: CardFilter,
+    count: u16,
+    vars: &mut Vars,
+) -> Result<Piece, BuildError> {
     let store = vars.fresh()?;
     effect(Effect::seq([
         Effect::ChooseCards {
@@ -317,7 +365,7 @@ fn counters_on_each(
 }
 
 /// 対象の HP を、すべて回復する。
-fn heal_all(target: Target) -> Effect {
+pub(crate) fn heal_all(target: Target) -> Effect {
     Effect::Heal {
         target,
         amount: mul(Expr::DamageCounters(target), 10),
@@ -1322,7 +1370,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
 ];
 
 /// `from` から選んだ `energy` を、`group` の `among` のポケモンに 1 枚ずつつける。
-fn attach_one_to_each(
+pub(crate) fn attach_one_to_each(
     from: CardSource,
     energy: CardFilter,
     group: PokemonGroup,
@@ -1548,23 +1596,6 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     Condition {
         key: "自分の手札が1枚もない",
         build: |_| Ok(not(at_least_one(hand(YOU)))),
-    },
-    Condition {
-        key: "自分の場に「テラスタル」のポケモンがいる",
-        build: |_| {
-            Ok(Cond::has_pokemon(
-                PokemonGroup::Field(YOU),
-                PokemonFilter::WithTag(ptcg_engine::CardTag::Terastal),
-            ))
-        },
-    },
-    Condition {
-        key: "自分の場に「{card_name}」がいる",
-        build: |p| in_play(p, 0),
-    },
-    Condition {
-        key: "自分の場に「{card_name}」「{card_name}」がいる",
-        build: |p| Ok(Cond::And(vec![in_play(p, 0)?, in_play(p, 1)?])),
     },
 ];
 

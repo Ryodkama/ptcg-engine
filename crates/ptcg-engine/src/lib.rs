@@ -35,13 +35,13 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, Attack, AttackerKind, CardCatalog, CardKind, CardTag,
-    CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    Damage, DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyFilter, EnergyType,
-    FieldFilter, FirstTurn, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction,
-    PokemonStats, Position, PrizeCount, PrizeSource, Provides, Recipients, Resistance, RetreatCost,
-    Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityLimit, Activated, Attack, AttackerKind, BaseDamageChange, CardCatalog,
+    CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, Damage, DamageCondition, DamageMark, Declared, DeclaredWhen, EnergyFilter,
+    EnergyType, FieldFilter, FieldState, FirstTurn, HandCondition, Hp, KnockOutCondition, Passive,
+    PassiveCondition, PassiveCount, PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource,
+    Provides, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind,
+    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};
@@ -54,12 +54,12 @@ pub use determinize::{DeterminizeError, InformationSet, NotRebuilt};
 pub use effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomCtx, CustomFn, CustomId, CustomStage,
     CustomStep, Destination, Effect, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec,
-    PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
+    PokemonFilter, PokemonGroup, PokemonTraits, Recipient, Selection, SwitchReceiver, Target, Var,
 };
 pub use event::{Event, EventLog, EventRecording, PokemonRef};
 pub use ids::{
     AbilityIndex, AttackIndex, CardId, CardIdx, DefId, NameId, NamePartId, OwnerId, PlayerId,
-    PokemonId,
+    PokemonId, Skill, SkillNameId,
 };
 pub use observe::{
     CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, KnockOutView, LastAttackView,

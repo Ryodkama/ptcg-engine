@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, CardTag, EnergyType, Hp, Stage};
+use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
+use crate::derived::PokemonDerived;
 use crate::history::{Happening, KnockOutRecord};
-use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::turn::{TurnInfo, evolution_timing_allows};
@@ -15,7 +16,7 @@ use crate::zones::{FieldPokemon, Zone};
 
 use super::tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, EvolveTiming, Expr, LastAttacker, PlayerSpec,
-    PokemonFilter, PokemonGroup, Target, Var,
+    PokemonFilter, PokemonGroup, PokemonTraits, Target, Var,
 };
 
 /// 変数に入れた値。
@@ -136,6 +137,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) playing: Option<CardIdx>,
     /// 解決しているワザのダメージできぜつするポケモン。
     pub(crate) knocked_out: &'a [(PokemonId, AttackKnockOut)],
+    /// 解決しているワザが、相手のバトルポケモンに与えたダメージの合計。
+    pub(crate) damage_dealt: u32,
 }
 
 impl<'a> Scope<'a> {
@@ -171,6 +174,10 @@ impl<'a> Scope<'a> {
                 .collect(),
             Target::Bench(player) => state.zones(self.player(player)).bench().iter().collect(),
             Target::Field(player) => state.zones(self.player(player)).field().collect(),
+            Target::BothFields => [PlayerSpec::You, PlayerSpec::Opponent]
+                .into_iter()
+                .flat_map(|player| state.zones(self.player(player)).field())
+                .collect(),
             Target::Chosen(var) => self
                 .vars
                 .pokemon(var)
@@ -262,8 +269,64 @@ impl<'a> Scope<'a> {
                 PokemonFilter::LeastRemainingHpExceptThis => {
                     Some(pokemon.id()) != self.pokemon && least == Some(self.remaining_hp(pokemon))
                 }
+                PokemonFilter::AllOf(traits) => self.has_traits(pokemon, traits),
+                PokemonFilter::WithSkill(skill) => self.has_skill(pokemon, skill),
             })
             .collect()
+    }
+
+    /// 場のポケモンが、`traits` の条件をすべて満たすか。
+    fn has_traits(&self, pokemon: &FieldPokemon, traits: PokemonTraits) -> bool {
+        let state = self.state;
+        let card = pokemon.card();
+        let values = |matches: &dyn Fn(&PokemonDerived) -> bool| {
+            state.derived().pokemon(card).is_some_and(matches)
+        };
+        // 派生値を使わない条件を先に見る。
+        self.card_has_traits(card, traits)
+            && !(traits.except_this && Some(pokemon.id()) == self.pokemon)
+            && (!traits.damaged || pokemon.damage_counters().0 > 0)
+            && traits
+                .energy_type
+                .is_none_or(|wanted| values(&|values| values.types().contains(&wanted)))
+            && (!traits.with_ability || values(&PokemonDerived::abilities_active))
+            && traits.energy.is_none_or(|energy| match energy {
+                EnergyFilter::Attached => !pokemon.energies().is_empty(),
+                EnergyFilter::NotAttached => pokemon.energies().is_empty(),
+                EnergyFilter::AtLeast { energy_type, count } => {
+                    values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
+                }
+            })
+            && traits.remaining_hp.is_none_or(|(cmp, hp)| {
+                self.remaining_hp(pokemon)
+                    .is_some_and(|remaining| cmp.holds(remaining.0.into(), hp.0.into()))
+            })
+    }
+
+    /// `traits` のうち、カードだけで決まる条件（進化段階、タグ、名前）を `card` が満たすか。
+    fn card_has_traits(&self, card: CardIdx, traits: PokemonTraits) -> bool {
+        let state = self.state;
+        traits
+            .stage
+            .is_none_or(|stage| self.matches(card, &CardFilter::PokemonOfStage(stage), &[]))
+            && traits.tag.is_none_or(|tag| has_tag(state, card, tag))
+            && traits.name.is_none_or(|name| same_name(state, card, name))
+            && traits
+                .except_name
+                .is_none_or(|name| !same_name(state, card, name))
+    }
+
+    /// 場のポケモンが、ワザか特性 `skill` を持つか。
+    fn has_skill(&self, pokemon: &FieldPokemon, skill: Skill) -> bool {
+        let active = match skill {
+            Skill::Attack(_) => true,
+            Skill::Ability(_) => {
+                let derived = self.state.derived();
+                let values = derived.pokemon(pokemon.card());
+                values.is_some_and(PokemonDerived::abilities_active)
+            }
+        };
+        active && self.matches(pokemon.card(), &CardFilter::WithSkill(skill), &[])
     }
 
     /// 残り HP。最大 HP が分からなければ `None`。
@@ -287,7 +350,27 @@ impl<'a> Scope<'a> {
             PokemonFilter::NameContains(part) => {
                 self.matches(record.card, &CardFilter::NameContains(part), &[])
             }
-            PokemonFilter::Damaged
+            // 今の盤面で決まる条件が 1 つでもあれば満たさない。
+            PokemonFilter::AllOf(traits) => {
+                let recorded = PokemonTraits {
+                    energy_type: traits.energy_type,
+                    stage: traits.stage,
+                    tag: traits.tag,
+                    name: traits.name,
+                    except_name: traits.except_name,
+                    ..PokemonTraits::default()
+                };
+                traits == recorded
+                    && self.card_has_traits(record.card, traits)
+                    && traits
+                        .energy_type
+                        .is_none_or(|wanted| record.types.contains(&wanted))
+            }
+            PokemonFilter::WithSkill(skill @ Skill::Attack(_)) => {
+                self.matches(record.card, &CardFilter::WithSkill(skill), &[])
+            }
+            PokemonFilter::WithSkill(Skill::Ability(_))
+            | PokemonFilter::Damaged
             | PokemonFilter::Other(_)
             | PokemonFilter::OtherWithTag(..)
             | PokemonFilter::DamagedWithTag(_)
@@ -445,6 +528,14 @@ impl<'a> Scope<'a> {
                         .collect(),
                 )
             }
+            &Expr::RemainingCounters(target) => total(
+                self.targets(target)
+                    .into_iter()
+                    .filter_map(|pokemon| self.remaining_hp(pokemon))
+                    .map(|hp| u32::from(hp.0 / 10))
+                    .collect(),
+            ),
+            Expr::DamageDealt => self.damage_dealt,
             Expr::Holds(cond) => u32::from(self.holds(cond)),
             Expr::Add(a, b) => self.eval(a).saturating_add(self.eval(b)),
             Expr::Sub(a, b) => self.eval(a).saturating_sub(self.eval(b)),
@@ -688,6 +779,7 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilt
         vars: &Vars::default(),
         playing: None,
         knocked_out: &[],
+        damage_dealt: 0,
     };
     scope.matches(card, filter, &[])
 }
@@ -752,6 +844,8 @@ impl Scope<'_> {
             CardFilter::PokemonWithAbility => {
                 kind.is_pokemon() && !catalog.abilities(id).is_empty()
             }
+            CardFilter::WithSkill(skill) => catalog.has_skill(id, *skill),
+            CardFilter::NotChosen(var) => !self.vars.cards(*var).contains(&card),
             CardFilter::EvolvesFrom(target, timing) => self
                 .targets(*target)
                 .into_iter()

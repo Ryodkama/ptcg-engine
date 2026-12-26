@@ -22,8 +22,8 @@ pub(crate) use eval::{field_pokemon, matches_filter};
 pub(crate) use frame::{Advance, EffectFrame};
 pub use tree::{
     CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect, EvolveTiming, Expr,
-    Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection,
-    SwitchReceiver, Target, Var,
+    Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Recipient,
+    Selection, SwitchReceiver, Target, Var,
 };
 
 #[cfg(test)]

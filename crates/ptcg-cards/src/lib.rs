@@ -6,6 +6,7 @@ mod generated;
 mod name_part;
 mod owner;
 mod registry;
+mod skill_name;
 #[cfg(test)]
 mod testing;
 
@@ -22,6 +23,7 @@ pub use owner::{OWNERS, owner_id, owner_of};
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, TemplateError, TextKind,
 };
+pub use skill_name::{SKILL_NAMES, skill_name_id};
 
 /// 効果文からの組み立て（docs/design-cards.md 10 章）が使う、登録の部品。
 ///

@@ -41,6 +41,7 @@ pub(crate) fn may_change(
         vars: &vars,
         playing,
         knocked_out: &[],
+        damage_dealt: 0,
     };
     Walker::new(scope, cost, Reading::Guide).walk(effect)
 }
@@ -61,6 +62,7 @@ pub(crate) fn cabt_attack_may_change(
         vars: &vars,
         playing: None,
         knocked_out: &[],
+        damage_dealt: 0,
     };
     let mut walker = Walker::new(scope, None, Reading::CabtAttack);
     !parts.iter().any(|part| walker.lacks_pokemon(part))
@@ -82,6 +84,7 @@ pub(crate) fn holds_now(
         vars: &vars,
         playing: None,
         knocked_out: &[],
+        damage_dealt: 0,
     }
     .holds(cond)
 }
@@ -391,6 +394,7 @@ impl<'a> Walker<'a> {
                     | Target::Active(_)
                     | Target::Bench(_)
                     | Target::Field(_)
+                    | Target::BothFields
                     | Target::AttackUser => self
                         .scope
                         .targets(*target)
@@ -500,6 +504,8 @@ impl<'a> Walker<'a> {
             Effect::Damage(spec) => {
                 self.reading == Reading::CabtAttack && self.any_target(spec.target, |_| true)
             }
+            // 番が終わることだけでは、使えるようにならない。
+            Effect::EndTurn => false,
             // C++ 版は、失敗するワザも選ばせる（カミツオロチ「オロチブレス」）。
             Effect::FailAttack => self.reading == Reading::CabtAttack,
             Effect::Custom(_) => true,
@@ -695,6 +701,7 @@ impl<'a> Walker<'a> {
             | Target::Active(_)
             | Target::Bench(_)
             | Target::Field(_)
+            | Target::BothFields
             | Target::AttackUser => self.scope.targets(target).into_iter().any(pred),
         }
     }
@@ -753,6 +760,8 @@ impl<'a> Walker<'a> {
                 from: CardSource::Zone { player, zone },
                 filter,
             } => self.zone_count(*player, *zone, filter),
+            // 与えるダメージは、使う前には求めない。
+            Expr::DamageDealt => None,
             Expr::CardsMatching { .. }
             | Expr::Const(_)
             | Expr::Heads(_)
@@ -766,7 +775,8 @@ impl<'a> Walker<'a> {
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
-            | Expr::RetreatCost(_) => {
+            | Expr::RetreatCost(_)
+            | Expr::RemainingCounters(_) => {
                 (!uses_vars(expr, &self.emptied)).then(|| self.scope.eval(expr))
             }
         }
@@ -819,7 +829,7 @@ fn in_order(effect: &Effect) -> Vec<&Effect> {
     }
 }
 
-/// `filter` が、選んだポケモンで決まるか。
+/// `filter` が、選んだポケモンかカードで決まるか。
 fn depends_on_chosen(filter: &CardFilter) -> bool {
     match filter {
         CardFilter::EvolvesFrom(target, _) => matches!(target, Target::Chosen(_)),
@@ -827,6 +837,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
             filters.iter().any(depends_on_chosen)
         }
         CardFilter::Not(filter) => depends_on_chosen(filter),
+        CardFilter::NotChosen(_) => true,
         CardFilter::Any
         | CardFilter::Pokemon
         | CardFilter::BasicPokemon
@@ -844,6 +855,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::PokemonWithAbility
+        | CardFilter::WithSkill(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -858,7 +870,8 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _)
-        | Expr::RetreatCost(target) => matches!(target, Target::Chosen(_)),
+        | Expr::RetreatCost(target)
+        | Expr::RemainingCounters(target) => matches!(target, Target::Chosen(_)),
         Expr::CardsMatching { from, .. } => match from {
             CardSource::Looked(_) | CardSource::Chosen(_) => true,
             CardSource::Attached(target) | CardSource::Tools(target) => {
@@ -876,6 +889,8 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
             | PokemonFilter::WithDamageCounters(_)
             | PokemonFilter::RemainingHpAtMost(_)
             | PokemonFilter::LeastRemainingHpExceptThis
+            | PokemonFilter::AllOf(_)
+            | PokemonFilter::WithSkill(_)
             | PokemonFilter::NameContains(_)
             | PokemonFilter::Damaged
             | PokemonFilter::SameName(_)
@@ -889,6 +904,7 @@ fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::DamageDealt
         | Expr::Holds(_)
         | Expr::Add(..)
         | Expr::Sub(..)

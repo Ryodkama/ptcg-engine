@@ -17,13 +17,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
-use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId};
+use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, Skill};
 
 pub(crate) use passive::AttackerTraits;
 pub use passive::{
-    Ability, AttackerKind, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive, PassiveCondition,
-    PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    Ability, AttackerKind, BaseDamageChange, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EnergyFilter, FieldFilter, FieldState, HandCondition,
+    KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, Position,
+    PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub use pokemon::{
     Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
@@ -57,6 +58,12 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のカードの名前に、言葉 `part` がつくか（「名前に「●●」とつく」）。知らない ID なら `false`。
     /// 既定では、どのカードにもつかない。
     fn name_contains(&self, _id: CardId, _part: NamePartId) -> bool {
+        false
+    }
+
+    /// `id` のポケモンのカードに、`skill` が書かれているか（「ワザ「●●」を持つポケモン」）。知らない ID なら
+    /// `false`。既定では、どのカードも持たない。
+    fn has_skill(&self, _id: CardId, _skill: Skill) -> bool {
         false
     }
 
@@ -340,6 +347,11 @@ impl Catalog {
     /// `id` のカードの名前に、言葉 `part` がつくか。
     pub(crate) fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
         self.0.name_contains(id, part)
+    }
+
+    /// `id` のポケモンのカードに、`skill` が書かれているか。
+    pub(crate) fn has_skill(&self, id: CardId, skill: Skill) -> bool {
+        self.0.has_skill(id, skill)
     }
 
     /// `id` の定義の ID。

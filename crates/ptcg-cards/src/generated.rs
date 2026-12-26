@@ -27,11 +27,13 @@ mod usage_tests;
 mod wholes;
 
 use ptcg_engine::{
-    Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, Target,
+    Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, Skill,
+    Target,
 };
 
 use crate::name_part::name_part_id;
 use crate::owner::owner_id;
+use crate::skill_name::skill_name_id;
 
 use crate::registry::{
     AttackText, Entry, ParamError, Params, Registrations, TextKind, TrainerText,
@@ -148,6 +150,20 @@ fn owned_by(owner: &'static str) -> Result<CardTag, ParamError> {
 /// 「名前に「●●」とつく」の言葉。
 fn name_part(part: &'static str) -> Result<NamePartId, ParamError> {
     name_part_id(part).ok_or(ParamError::UnknownGroup(part))
+}
+
+/// 名前で指すワザ。
+fn attack_named(name: &str) -> Result<Skill, ParamError> {
+    skill_name_id(name)
+        .map(Skill::Attack)
+        .ok_or_else(|| ParamError::UnknownName(name.to_owned()))
+}
+
+/// 名前で指す特性。
+fn ability_named(name: &str) -> Result<Skill, ParamError> {
+    skill_name_id(name)
+        .map(Skill::Ability)
+        .ok_or_else(|| ParamError::UnknownName(name.to_owned()))
 }
 
 /// 「のぞむなら、」

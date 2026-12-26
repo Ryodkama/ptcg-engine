@@ -23,8 +23,29 @@ use crate::slot::{
     Coins, Count, Held, SlotValue, Who, any_energy, has_kind, name_part, special_energy,
 };
 
+pub(crate) mod ability;
+pub(crate) mod cards;
+pub(crate) mod field;
 pub(crate) mod passive;
 pub(crate) mod usage;
+
+/// 句の型の表。ワザ、特性、トレーナーズのどれでも使う。
+pub(crate) const TABLES: &[&[Phrase]] = &[PHRASES, usage::PHRASES, cards::PHRASES, field::PHRASES];
+
+/// 条件の句の型の表。
+pub(crate) const CONDITION_TABLES: &[&[Condition]] =
+    &[CONDITIONS, usage::CONDITIONS, field::CONDITIONS];
+
+/// 「」の名前のカードを指す条件の句の型の表。
+pub(crate) const NAMED_CONDITION_TABLES: &[&[Condition]] = &[field::NAMED_CONDITIONS];
+
+/// 「」の名前のカードを指す句の型の表。
+pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
+    usage::NAMED,
+    usage::ATTACK_NAMED,
+    cards::NAMED,
+    field::NAMED,
+];
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -70,8 +91,8 @@ pub(crate) enum Piece {
         looked: Var,
         /// 選んだカード。
         chosen: Var,
-        /// 選んだカードをつける先。いなければ、山札を見ずに終える。
-        needed: Option<(PokemonGroup, PokemonFilter)>,
+        /// 選んだカードをつける先がいる、ベンチに空きがある、の条件。満たさなければ、山札を見ずに終える。
+        needed: Option<Cond>,
     },
     /// 「引く枚数は{n}枚になる」。条件と組み合わせてだけ使い、前の文で引く枚数を変える。
     DrawInstead(u16),
@@ -160,6 +181,12 @@ pub(crate) struct Vars {
     pokemon: Option<Var>,
     /// 最後にトラッシュした、相手のカードのあった場所（「さらに{n}枚トラッシュする」）。
     discarded_from: Option<CardZone>,
+    /// 最後に回復したポケモン（「回復したポケモン」）。
+    healed: Vec<Var>,
+    /// 最後に見た、山札のカード（「そのカード」）。
+    looked: Option<Var>,
+    /// 今の文で投げたコイン。
+    coins: Option<Var>,
 }
 
 impl Default for Vars {
@@ -168,6 +195,9 @@ impl Default for Vars {
             next: Some(0),
             pokemon: None,
             discarded_from: None,
+            healed: Vec::new(),
+            looked: None,
+            coins: None,
         }
     }
 }
@@ -177,6 +207,11 @@ impl Vars {
         let var = Var(self.next.ok_or(BuildError::TooManyVars)?);
         self.next = var.0.checked_add(1);
         Ok(var)
+    }
+
+    /// 今の文で投げたコイン。次の文には残さない。
+    pub(crate) fn take_coins(&mut self) -> Option<Var> {
+        self.coins.take()
     }
 
     /// 前の文で選んだポケモン。
@@ -381,6 +416,7 @@ pub(crate) const AFTER: &[(&str, &[&str])] = &[(
 /// 条件が決まっている句の型と、文の始め。句だけでは、どのポケモンか、いつのきぜつかが決まらない。
 pub(crate) const NEEDS_CONDITION: &[(&str, &str)] = &[
     ("そのポケモンをきぜつさせる。", "相手のバトルポケモン"),
+    ("そのポケモンを{condition}にする。", "相手のバトルポケモン"),
     (
         MORE_PRIZES,
         "このワザのダメージで、相手のポケモンがきぜつしたなら、",
@@ -472,7 +508,9 @@ pub(crate) fn on_who(
     vars: &mut Vars,
     make: impl FnOnce(Target) -> Effect,
 ) -> Result<Effect, BuildError> {
-    let (choose, target) = who.resolve(filter, vars.fresh()?);
+    let store = vars.fresh()?;
+    let (choose, target) = who.resolve(filter, store);
+    vars.healed = choose.iter().map(|_| store).collect();
     Ok(match choose {
         Some(choose) => Effect::seq([choose, make(target)]),
         None => make(target),
@@ -525,6 +563,7 @@ pub(crate) fn choose_pokemon(
 
 fn flip(count: Flips, vars: &mut Vars) -> Result<(Effect, Var), BuildError> {
     let store = vars.fresh()?;
+    vars.coins = Some(store);
     Ok((
         Effect::FlipCoins {
             flips: count,
@@ -566,6 +605,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::PokemonWithTag(_)
         | CardFilter::PokemonWithAbility
         | CardFilter::EvolvesFrom(..)
+        | CardFilter::WithSkill(_)
         | CardFilter::SkipsStage1 => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
@@ -579,6 +619,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
+        | CardFilter::NotChosen(_)
         | CardFilter::Not(_) => false,
     }
 }
@@ -609,6 +650,8 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         CardFilter::BasicEnergy | CardFilter::BasicEnergyOf(_) | CardFilter::EnergyOf(_) => {
             Ok(filter)
         }
+        // 「それぞれちがうタイプの基本エネルギー」
+        CardFilter::AllOf(ref filters) if filters.contains(&CardFilter::BasicEnergy) => Ok(filter),
         CardFilter::Any
         | CardFilter::Pokemon
         | CardFilter::BasicPokemon
@@ -617,6 +660,8 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::PokemonWithAbility
+        | CardFilter::WithSkill(_)
+        | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
         | CardFilter::SameName(_)
         | CardFilter::WithTag(_)
@@ -969,7 +1014,7 @@ fn collect_kind(
     let store = vars.fresh()?;
     let collect = Effect::CollectPokemonMatching {
         from: group,
-        filter: PokemonFilter::WithTag(p.tag(0)?),
+        filter: usage::single_kind(p, 0)?,
         store,
     };
     Ok((collect, Target::Chosen(store)))
@@ -1157,6 +1202,8 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
         | CardFilter::DifferentTypeFromPicked
+        | CardFilter::WithSkill(_)
+        | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
         | CardFilter::SkipsStage1 => false,
     }
@@ -1201,7 +1248,45 @@ pub(crate) const LEADS: &[Lead] = &[
             Ok(discard_all(this, p.cards(0)?, v.fresh()?))
         },
     },
+    Lead {
+        key: "このポケモンについている{energy}を{n}個手札にもどし、",
+        build: |p, v| {
+            let this = CardSource::Attached(Target::This);
+            let selection = exactly(p.n(0)?);
+            move_chosen(this, p.cards(0)?, selection, Destination::Hand, v)
+        },
+    },
+    Lead {
+        key: "このポケモンについているエネルギーをすべて手札にもどし、",
+        build: |_, v| {
+            let store = v.fresh()?;
+            Ok(Effect::seq(collect_energies(store, Destination::Hand)))
+        },
+    },
+    // もどすエネルギーが無ければ切らない（上級ガイド p.71）。
+    Lead {
+        key: "このポケモンについているエネルギーをすべて山札にもどして切り、",
+        build: |_, v| {
+            let store = v.fresh()?;
+            let back = collect_energies(store, Destination::DeckTop);
+            Ok(Effect::seq(
+                back.into_iter().chain([shuffle_if_any(YOU, store)]),
+            ))
+        },
+    },
 ];
+
+/// このポケモンについているエネルギーをすべて `store` に入れて、`to` へ動かす。
+fn collect_energies(store: Var, to: Destination) -> [Effect; 2] {
+    [
+        Effect::CollectCards {
+            from: CardSource::Attached(Target::This),
+            filter: CardFilter::Any,
+            store,
+        },
+        Effect::MoveCards { cards: store, to },
+    ]
+}
 
 /// ワザの句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
@@ -1924,7 +2009,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             only_one(p.n(0)?)?;
             let store = v.fresh()?;
-            let damaged = PokemonFilter::DamagedWithTag(p.tag(0)?);
+            let damaged = field::damaged(usage::single_kind(p, 0)?)?;
             effect(Effect::seq([
                 choose_pokemon(PokemonGroup::Bench(YOU), damaged, 1, store),
                 Effect::Heal {
@@ -2969,7 +3054,10 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     },
     Condition {
         key: "{who}にダメカンがのっている",
-        build: |p| Ok(at_least_one(Expr::DamageCounters(fixed(p)?))),
+        build: |p| match p.who(0)? {
+            Who::Fixed(Target::Bench(YOU)) => Ok(every_benched_is_damaged()),
+            Who::Fixed(_) | Who::ChooseOne(_) => Ok(at_least_one(Expr::DamageCounters(fixed(p)?))),
+        },
     },
     Condition {
         key: "{who}にダメカンがのっていない",
@@ -3136,6 +3224,20 @@ pub(crate) const CONDITIONS: &[Condition] = &[
         },
     },
 ];
+
+/// 「自分のベンチポケモン全員にダメカンがのっている」。ベンチに 1 匹もいなければ満たさない（公式 Q&A の
+/// ジジーロン「げきこうほう」）。
+fn every_benched_is_damaged() -> Cond {
+    let bench = Expr::PokemonCount(Target::Bench(YOU));
+    let damaged = Expr::PokemonMatching {
+        from: PokemonGroup::Bench(YOU),
+        filter: PokemonFilter::Damaged,
+    };
+    Cond::And(vec![
+        at_least_one(bench.clone()),
+        Cond::Compare(damaged, Cmp::Eq, bench),
+    ])
+}
 
 /// 1 匹に決まるポケモン。「全員に〜なら」は「どれかに」と読めないので扱わない。
 fn fixed(p: &Bound) -> Result<Target, BuildError> {

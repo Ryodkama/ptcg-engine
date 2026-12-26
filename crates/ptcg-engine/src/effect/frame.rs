@@ -57,6 +57,9 @@ pub(crate) struct EffectFrame {
     /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
     /// きぜつかを決める。
     knocked_out_by_damage: Vec<(PokemonId, AttackKnockOut)>,
+    /// ワザが相手のバトルポケモンに与えたダメージの合計。
+    #[serde(default)]
+    damage_dealt: u32,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
 }
@@ -231,6 +234,7 @@ impl EffectFrame {
             performed: 0,
             attack_failed: false,
             knocked_out_by_damage: Vec::new(),
+            damage_dealt: 0,
             tasks: vec![Task::Run(effect)],
         })
     }
@@ -329,6 +333,7 @@ impl EffectFrame {
             vars: &self.vars,
             playing: None,
             knocked_out: &self.knocked_out_by_damage,
+            damage_dealt: self.damage_dealt,
         }
     }
 
@@ -831,6 +836,15 @@ impl EffectFrame {
             } => {
                 let available = self.scope(state).pokemon_group(from, filter).len();
                 let picks = self.picks(state, &selection, available, Strictness::Exact);
+                // 「●●匹まで」は、トレーナーズと特性の始めの選択なら 1 匹以上（上級ガイド p.41）。ワザは 0 匹でもよい。
+                let picks = if picks.min() == 0
+                    && matches!(selection, Selection::UpTo(_))
+                    && self.is_first_choice_of_user(chooser)
+                {
+                    Picks::new(1, picks.max()).unwrap_or(picks)
+                } else {
+                    picks
+                };
                 self.ask(
                     chooser,
                     AskKind::Pokemon {
@@ -1005,8 +1019,12 @@ impl EffectFrame {
             }
             Effect::Heal { target, amount } => {
                 let counters = counters(self.scope(state).eval(&amount) / 10);
+                let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
-                    if shielded.contains(&card) {
+                    let blocked = derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::cannot_heal);
+                    if blocked || shielded.contains(&card) {
                         continue;
                     }
                     if state.heal(card, counters)? != DamageCounters::default() {
@@ -1145,6 +1163,12 @@ impl EffectFrame {
                 self.attack_failed = true;
                 self.tasks.clear();
             }
+            Effect::EndTurn => match self.origin {
+                Origin::Attack(_) => {}
+                Origin::Ability(_) | Origin::Trainer(_) | Origin::Tool(_) => {
+                    state.end_turn_early()?
+                }
+            },
             Effect::Custom(id) => self.tasks.push(Task::Custom {
                 id,
                 stage: CustomStage(0),
@@ -1191,6 +1215,11 @@ impl EffectFrame {
             return receivers;
         }
         let derived = state.derived();
+        // ワザを使ったポケモンが、効果で場を離れていれば、種類は分からない。
+        let attacker = self
+            .pokemon
+            .and_then(|id| field_pokemon(state, id))
+            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card()));
         receivers
             .into_iter()
             .filter(|&card| {
@@ -1199,7 +1228,12 @@ impl EffectFrame {
                 owner
                     .zip(values)
                     .is_some_and(|(owner, values)| match guard {
-                        Guard::Attack => values.blocks_attack_effects(self.owner, owner),
+                        Guard::Attack => {
+                            values.blocks_attack_effects(self.owner, owner)
+                                || attacker.is_some_and(|attacker| {
+                                    values.blocks_attack_effects_from(attacker, self.owner, owner)
+                                })
+                        }
                         Guard::Trainer(kind) => {
                             values.blocks_trainer_effects(kind, self.owner, owner)
                         }
@@ -1275,14 +1309,19 @@ impl EffectFrame {
             };
             let alive_before = !knocked_out(state);
             state.place_damage_counters(target, amount)?;
+            // 残り HP より多くても、計算したダメージの全部を与えたとする。
+            let to_opponents_active = state
+                .find_pokemon(target)
+                .is_some_and(|at| at.zone == Zone::Active && at.player != self.owner);
+            if to_opponents_active {
+                let damage = u32::from(result.amount.0).saturating_mul(10);
+                self.damage_dealt = self.damage_dealt.saturating_add(damage);
+            }
             if let Some(pokemon) = state.pokemon_id(target) {
-                let in_active_by_opponent = state
-                    .find_pokemon(target)
-                    .is_some_and(|at| at.zone == Zone::Active && at.player != self.owner);
                 state.push_trigger_event(TriggerEvent::Damaged {
                     pokemon,
                     received: result.received,
-                    in_active_by_opponent,
+                    in_active_by_opponent: to_opponents_active,
                 });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
@@ -1634,6 +1673,17 @@ impl EffectFrame {
         }
     }
 
+    /// トレーナーズか特性を使ったプレイヤーの、最初の選択か。
+    fn is_first_choice_of_user(&self, chooser: PlayerSpec) -> bool {
+        let used = match self.origin {
+            Origin::Trainer(_) | Origin::Ability(_) => true,
+            Origin::Attack(_) | Origin::Tool(_) => false,
+        };
+        used && self.player(chooser) == self.owner
+            && self.performed == 0
+            && self.vars == Vars::default()
+    }
+
     /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。
     /// 何も変わらない使い方はできないので、このときは 1 枚以上を選ぶ（上級ガイド p.40〜41、公式 Q&A の
     /// カメックス「みずびたし」）。ワザは 0 枚を選べる。使う人の制限なので、相手が選ぶときは当てはめない。
@@ -1644,13 +1694,17 @@ impl EffectFrame {
         from: CardSource,
         store: Var,
     ) -> bool {
-        match self.origin {
-            Origin::Trainer(_) | Origin::Ability(_) => {}
-            Origin::Attack(_) | Origin::Tool(_) => return false,
-        }
-        if self.player(chooser) != self.owner || self.performed > 0 || self.vars != Vars::default()
-        {
+        if !self.is_first_choice_of_user(chooser) {
             return false;
+        }
+        // 相手の手札は、選ぶ前に見せるので、見たことを変化に数えない（公式 Q&A の「ビワ」）。
+        if let CardSource::Zone {
+            player,
+            zone: CardZone::Hand,
+        } = from
+            && player != chooser
+        {
+            return true;
         }
         let none = Effect::ChooseCards {
             chooser,

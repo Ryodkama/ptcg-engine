@@ -257,6 +257,7 @@ pub(crate) fn attack_damage(
     // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
     let active = at.zone == Zone::Active;
+    let traits = attacker_traits(state, derived, attacker).ok_or(ZoneError::NotInPlay(attacker))?;
     let receiver_tags = pokemon_tags(state, target);
     let total = |holder: CardIdx, step: ModifierStep| {
         derived
@@ -268,6 +269,7 @@ pub(crate) fn attack_damage(
                     && m.when.holds(user, at.player)
                     && (active || !m.active_only)
                     && m.receiver_tag.is_none_or(|tag| receiver_tags.contains(tag))
+                    && m.from.is_none_or(|from| from.matches(traits))
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
@@ -276,14 +278,6 @@ pub(crate) fn attack_damage(
     let (defender_effects, blocked) = if ignores_effects {
         (0, false)
     } else {
-        let traits = AttackerTraits {
-            stage: state
-                .card(attacker)
-                .and_then(|card| state.catalog().stage(card.id())),
-            types: attacker_values.types(),
-            tags: pokemon_tags(state, attacker),
-            has_ability: attacker_values.abilities_active(),
-        };
         (
             total(target, ModifierStep::Defender),
             defender_values.blocks_attack_damage(user, at.player)
@@ -297,6 +291,27 @@ pub(crate) fn attack_damage(
         defender_effects,
         blocked,
     }))
+}
+
+/// ワザを使った場のポケモン `attacker`（いちばん上のカード）の、種類の判定に使う値。場にいなければ `None`。
+pub(crate) fn attacker_traits<'a>(
+    state: &'a GameState,
+    derived: &'a Derived,
+    attacker: CardIdx,
+) -> Option<AttackerTraits<'a>> {
+    let values = derived.pokemon(attacker)?;
+    let at = state.find_pokemon(attacker)?;
+    let (_, pokemon) = state.zones(at.player).find_pokemon(attacker)?;
+    let stage = state
+        .card(attacker)
+        .and_then(|card| state.catalog().stage(card.id()));
+    Some(AttackerTraits {
+        stage,
+        types: values.types(),
+        tags: pokemon_tags(state, attacker),
+        has_ability: values.abilities_active(),
+        conditions: pokemon.conditions(),
+    })
 }
 
 /// 場のポケモンのいちばん上のカード `pokemon` のタグ。

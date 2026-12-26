@@ -167,6 +167,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ApplyContinuousToPlayer { .. }
+        | Effect::EndTurn
         | Effect::FailAttack => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
         Effect::Custom(_) => Use::Reads,
@@ -201,6 +202,7 @@ fn in_target(target: Target, var: Var) -> bool {
         | Target::Active(_)
         | Target::Bench(_)
         | Target::Field(_)
+        | Target::BothFields
         | Target::AttackUser => false,
     }
 }
@@ -230,6 +232,8 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
         | PokemonFilter::LeastRemainingHpExceptThis
+        | PokemonFilter::AllOf(_)
+        | PokemonFilter::WithSkill(_)
         | PokemonFilter::NameContains(_) => false,
     }
 }
@@ -237,6 +241,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
 pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
     match filter {
         CardFilter::EvolvesFrom(target, _) => in_target(*target, var),
+        CardFilter::NotChosen(read) => *read == var,
         CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
             filters.iter().any(|filter| in_card_filter(filter, var))
         }
@@ -258,6 +263,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::PokemonWithAbility
+        | CardFilter::WithSkill(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -280,15 +286,19 @@ fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::DamageCounters(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _)
-        | Expr::RetreatCost(target) => in_target(*target, var),
+        | Expr::RetreatCost(target)
+        | Expr::RemainingCounters(target) => in_target(*target, var),
         Expr::PokemonMatching { filter, .. } => in_pokemon_filter(*filter, var),
         Expr::Holds(cond) => in_cond(cond, var),
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Min(a, b) => {
             in_expr(a, var) || in_expr(b, var)
         }
-        Expr::Const(_) | Expr::CardsIn { .. } | Expr::BenchRoom(_) | Expr::PrizesRemaining(_) => {
-            false
-        }
+        // 与えたダメージは、変数とは別に持つ。
+        Expr::Const(_)
+        | Expr::CardsIn { .. }
+        | Expr::BenchRoom(_)
+        | Expr::PrizesRemaining(_)
+        | Expr::DamageDealt => false,
     }
 }
 

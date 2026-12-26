@@ -581,6 +581,19 @@ pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
         },
     },
     PassivePhrase {
+        key: "このカードをつけている{holder}が、相手の{attacker}から受けるワザのダメージは「-{n}」される。",
+        build: |p| {
+            let SlotValue::Attacker(from) = *p.slot(1)? else {
+                return Err(BuildError::Unsupported("{attacker} ではない変数を引いた"));
+            };
+            let amount = -p.params.signed(0)?;
+            holder(
+                p,
+                ContinuousEffect::DamageTakenFromOpponents { amount, from },
+            )
+        },
+    },
+    PassivePhrase {
         key: "このカードをつけている{holder}の弱点は、すべてなくなる。",
         build: |p| holder(p, ContinuousEffect::NoWeakness),
     },

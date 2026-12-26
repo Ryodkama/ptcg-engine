@@ -367,9 +367,10 @@ impl GameState {
             weakness: derived.weakness(),
             resistance: derived.resistance(),
             retreat_cost: derived.retreat_cost(),
-            attack_costs: attacks
-                .iter()
-                .map(|attack| derived.attack_cost_count(&attack.cost))
+            attack_costs: (0..=u8::MAX)
+                .map(AttackIndex)
+                .zip(attacks)
+                .map(|(index, attack)| derived.attack_cost_count(index, &attack.cost))
                 .collect(),
             abilities_active: derived.abilities_active(),
             tools_active: !derived.tools_negated(),

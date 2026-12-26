@@ -929,7 +929,7 @@ fn poison_can_place_more_counters() {
     for before in [
         "",
         "相手のバトルポケモンをマヒにする。",
-        "コインを1回投げオモテなら、相手のバトルポケモンをどくにする。",
+        "相手のバトルポケモンをどくにする。自分の山札を1枚引く。",
     ] {
         let text = format!("{before}このどくでのせるダメカンの数は8個になる。");
         assert!(is_rule(&rejected(&text)), "{text}");
@@ -1626,8 +1626,6 @@ fn if_done_follows_only_a_wish() {
         "その場合、自分の山札を1枚引く。".to_owned(),
         "自分の手札を1枚トラッシュする。その場合、自分の山札を1枚引く。".to_owned(),
         format!("{wish}自分の山札を1枚引く。その場合、自分の山札を1枚引く。"),
-        // 表記のダメージは、段階 5 で行ったことでは増やせない
-        format!("{wish}その場合、100ダメージ追加。"),
     ] {
         assert!(is_rule(&rejected_with(&text, PLAIN)), "{text}");
     }

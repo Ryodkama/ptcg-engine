@@ -4,10 +4,10 @@
 
 use ptcg_cards::CardDb;
 use ptcg_engine::{
-    AttackerKind, CardId, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EffectPeriod, EffectSource, KnockOutCondition, PassiveCondition,
-    PlayerEffectView, PokemonEffect, PokemonEffectView, PrizeSource, Recipients, SpecialCondition,
-    TriggerPokemon, TriggerWhen,
+    AttackerKind, BaseDamageChange, CardId, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, EffectPeriod, EffectSource, KnockOutCondition,
+    PassiveCondition, PlayerEffectView, PokemonEffect, PokemonEffectView, PrizeSource, Recipients,
+    SpecialCondition, TriggerPokemon, TriggerWhen,
 };
 use serde::Serialize;
 
@@ -136,19 +136,45 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoRetreatCost
         | E::AttackNeedsHeads
         | E::IgnoresOpponentsActiveEffects
+        | E::NoColorlessAttackCost
+        | E::NoHeal
         | E::RetreatEnergyToHand => NOTHING,
-        E::AddType(energy_type) | E::EvolveOnEnteredTurn(energy_type) => {
-            argument(Argument::Type(energy_type))
-        }
+        E::AddType(energy_type)
+        | E::EvolveOnEnteredTurn(energy_type)
+        | E::WeaknessType(energy_type) => argument(Argument::Type(energy_type)),
         E::MaxHp(change) | E::DamageToOpponentsActive(change) => amount(change),
-        E::AttackCost(change) | E::RetreatCost(change) => amount(change),
+        // `AttackCostOf` がどのワザかは `signature` で見分ける。
+        E::AttackCost(change)
+        | E::RetreatCost(change)
+        | E::AttackCostOf {
+            attack: _,
+            amount: change,
+        } => amount(change),
         E::Cannot(action) | E::Can(action) => argument(Argument::Action(action)),
         E::CannotUseAttack(attack) => amount(attack.0),
         E::NoAttackDamage(condition) | E::NoAttackEffects(condition) => {
             when(damage_condition(condition))
         }
-        E::NoAttackDamageFrom(attacker) | E::NoAttackDamageFromOpponents(attacker) => {
-            argument(attacker_kind(attacker))
+        E::NoAttackDamageFrom(attacker)
+        | E::NoAttackDamageFromOpponents(attacker)
+        | E::NoAttackEffectsFromOpponents(attacker) => argument(attacker_kind(attacker)),
+        E::DamageTakenFromOpponents {
+            amount: change,
+            from,
+        } => Detail {
+            argument: attacker_kind(from),
+            ..amount(change)
+        },
+        // どのワザかは `signature` で見分ける。
+        E::AttackDamage { attack: _, change } => {
+            let (damage, sets_amount) = match change {
+                BaseDamageChange::Become(damage) => (damage, true),
+                BaseDamageChange::More(damage) => (damage, false),
+            };
+            Detail {
+                sets_amount,
+                ..amount(damage)
+            }
         }
         E::NoTrainerEffects(kind) | E::CannotPlay(kind) => argument(Argument::Trainer(kind)),
         E::NoCondition(ConditionImmunity::All) => NOTHING,
@@ -243,7 +269,9 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         AttackerKind::BasicExceptColorless => Argument::BasicExceptColorless,
         AttackerKind::Evolved => Argument::Evolved,
         AttackerKind::OfType(energy_type) => Argument::Type(energy_type),
-        AttackerKind::WithTag(tag) => Argument::Tag(tag),
+        // たねポケモンに限るかは `signature` で見分ける。
+        AttackerKind::WithTag(tag) | AttackerKind::BasicWithTag(tag) => Argument::Tag(tag),
+        AttackerKind::InCondition(condition) => Argument::Condition(condition),
         AttackerKind::WithAbility => Argument::WithAbility,
     }
 }
