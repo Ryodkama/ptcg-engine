@@ -696,3 +696,98 @@ fn a_ban_covers_borrowed_attacks_of_the_same_name() {
         assert_eq!(offered(&mut game), [(COPIER, 0)], "{ban:?}");
     }
 }
+
+/// 「次の自分の番、このポケモンの「●●」のダメージは「+●●」」は、効果で使えるようになったほかのカードのワザでも、
+/// 同じ名前なら働き、「このワザとして使う」で選んだワザには働かない（公式 Q&A のミュウex「オールマイティー」と
+/// ピクシー「ゆびをふる」が使う「コメットパンチ」）。
+#[test]
+fn a_stronger_next_attack_is_recognized_by_name() {
+    const PUNCHER: CardId = CardId(20);
+    const SAME_NAME: CardId = CardId(21);
+    const MIMIC: CardId = CardId(22);
+    let basic = || TestPokemon::basic(FIRE, 300);
+    let punch = |pokemon: TestPokemon, damage| {
+        let stronger = Effect::ApplyContinuous {
+            target: Target::This,
+            effect: ContinuousEffect::AttackDamage {
+                attack: AttackIndex(0),
+                change: crate::catalog::BaseDamageChange::More(50),
+            },
+            duration: Duration::OwnNextTurn,
+        };
+        pokemon
+            .attack(&[], damage)
+            .effect(stronger)
+            .attack_name("パンチ")
+    };
+    let lends = Passive::new(
+        Recipients::This,
+        ContinuousEffect::UseAttacksOf(AttackLender::OwnBench),
+    );
+    let copy = use_chosen(PlayerSpec::You, opponents_active());
+    let mimic = basic().ability([lends]).attack_without_damage(&[]);
+    let cards = TestCatalog::new()
+        .add_pokemon(PUNCHER, punch(basic(), 10))
+        .add_pokemon(SAME_NAME, punch(basic(), 20))
+        .add_pokemon(MIMIC, mimic.effect(copy))
+        .build();
+    let start = || {
+        let you = Side::new().active(MIMIC).bench(PUNCHER).bench(SAME_NAME);
+        let side = |side: Side| side.prizes([MIMIC]).deck([MIMIC; 4]);
+        Scenario::new(Arc::clone(&cards))
+            .turn(3)
+            .you(side(you))
+            .opponent(side(Side::new().active(PUNCHER)))
+            .build()
+    };
+    let mut borrowed = start();
+    pick(&mut borrowed, PUNCHER, 0);
+    borrowed.end_turn();
+    pick(&mut borrowed, SAME_NAME, 0);
+    borrowed.decision();
+    assert_eq!(borrowed.damage_counters(OPPONENT), DamageCounters(1 + 7));
+
+    let mut copied = start();
+    for _ in 0..2 {
+        copied.use_attack(0);
+        pick(&mut copied, PUNCHER, 0);
+        copied.end_turn();
+    }
+    assert_eq!(copied.damage_counters(OPPONENT), DamageCounters(2));
+}
+
+/// 「このポケモンが「●●」を使うためのエネルギー」は、使うポケモンにかかる。ほかのポケモンが同じワザを使うときは
+/// 働かず（公式 Q&A のミュウexとガチグマ アカツキex「ろうれんのわざ」）、このポケモンが同じ名前のほかのカードの
+/// ワザを使うときは働く。
+#[test]
+fn a_cheaper_attack_is_cheaper_only_for_its_pokemon() {
+    const CHEAPER: CardId = CardId(20);
+    const SAME_NAME: CardId = CardId(21);
+    const BORROWS: CardId = CardId(22);
+    let basic = || TestPokemon::basic(FIRE, 300);
+    let costly = |pokemon: TestPokemon| pokemon.attack(&[COLORLESS], 10).attack_name("ムーン");
+    let this = |effect| Passive::new(Recipients::This, effect);
+    let lends = || this(ContinuousEffect::UseAttacksOf(AttackLender::OwnBench));
+    let cheaper = this(ContinuousEffect::AttackCostOf {
+        attack: AttackIndex(1),
+        amount: -1,
+    });
+    let first = basic().attack(&[COLORLESS], 20);
+    let cards = TestCatalog::new()
+        .add_pokemon(CHEAPER, costly(first).ability([cheaper, lends()]))
+        .add_pokemon(SAME_NAME, costly(basic()).attack(&[COLORLESS], 30))
+        .add_pokemon(BORROWS, basic().ability([lends()]))
+        .build();
+    let start = |active, bench| {
+        let you = Side::new().active(active).bench(bench);
+        Scenario::new(Arc::clone(&cards))
+            .turn(3)
+            .you(you.prizes([BORROWS]))
+            .opponent(Side::new().active(BORROWS).prizes([BORROWS]))
+            .build()
+    };
+    let mut own = start(CHEAPER, SAME_NAME);
+    assert_eq!(own.offered_attacks(), [1]);
+    assert_eq!(offered(&mut own), [(SAME_NAME, 0)]);
+    assert!(offered(&mut start(BORROWS, CHEAPER)).is_empty());
+}
