@@ -242,7 +242,7 @@ def expected(cards, observation):
             inner, prefix = content["Continuous"], ""
         name, detail = split(inner)
         amount = next((detail[key] for key in ("amount", "count", "value") if key in detail), 0)
-        if name == "ConditionCounters":
+        if name in ("ConditionCounters", "AttackDamage"):
             amount = next(iter(detail["change"].values()))
         kind, period = split(view["period"])
         source, card = split(view["source"])

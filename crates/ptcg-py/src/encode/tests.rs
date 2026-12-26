@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use ptcg_engine::{
-    AbilityIndex, AttachedTo, AttackIndex, AttackerKind, CardTag, CardTags, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, EnergyType,
-    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, PrizeSource, Stage,
-    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    AbilityIndex, AttachedTo, AttackIndex, AttackerKind, BaseDamageChange, CardTag, CardTags,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    DamageMark, EnergyType, GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction,
+    PrizeSource, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -254,6 +254,22 @@ fn vocabulary_names_match_the_dictionary() {
                 from: PrizeSource::Active,
             },
             E::RetreatEnergyToHand,
+            E::WeaknessType(T::Fire),
+            E::NoColorlessAttackCost,
+            E::NoAttackEffectsFromOpponents(AttackerKind::Basic),
+            E::AttackCostOf {
+                attack: AttackIndex(0),
+                amount: -1,
+            },
+            E::NoHeal,
+            E::DamageTakenFromOpponents {
+                amount: -30,
+                from: AttackerKind::Basic,
+            },
+            E::AttackDamage {
+                attack: AttackIndex(0),
+                change: BaseDamageChange::Become(120),
+            },
         ],
     );
     check_names(
