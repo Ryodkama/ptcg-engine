@@ -7,8 +7,6 @@
 //! 分岐は、分岐の前の状態からそれぞれたどって合わせる。判定できないもの（カード固有の処理、
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::applied::Duration;
 use crate::catalog::UseCost;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
@@ -20,6 +18,7 @@ use super::tree::{
     CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, Selection, Target, Var,
 };
+use super::var_table::{VarMap, VarSet};
 
 /// `owner` が `effect` を行うと、状況が変わるかもしれないか。`false` なら、何も変わらないと
 /// 分かっているので、トレーナーズと特性は使えない。`pokemon` は「このポケモン」、`playing` は
@@ -106,14 +105,33 @@ struct Walker<'a> {
     scope: Scope<'a>,
     /// 効果の前に払うコスト。払ったあとの手札とトラッシュの枚数を求めるのに使う。
     cost: Option<&'a UseCost>,
+    known: Known,
+}
+
+/// たどってきた命令から、変数について分かっていること。
+#[derive(Debug, Clone, Default)]
+struct Known {
     /// 中身があるかもしれない変数。
-    filled: BTreeSet<Var>,
+    filled: VarSet,
     /// 何も入っていないと分かっている変数（取り除けなかったダメカンの数）。
-    emptied: BTreeSet<Var>,
+    emptied: VarSet,
     /// 選んだポケモンを入れる変数の、選べるポケモンのいちばん上のカード。
-    chosen: BTreeMap<Var, Vec<CardIdx>>,
+    chosen: VarMap<Vec<CardIdx>>,
     /// 選んだカードを入れる変数の、カードの持ち主。分かるものだけ持つ。
-    owners: BTreeMap<Var, PlayerId>,
+    owners: VarMap<PlayerId>,
+}
+
+impl Known {
+    /// `self` か `other` のどちらかになるときに、分かっていること。
+    fn either(mut self, other: &Self) -> Self {
+        self.filled = self.filled.union(other.filled);
+        // どちらでも空と分かる変数だけを、空とする。
+        self.emptied = self.emptied.intersection(other.emptied);
+        // 候補が違う変数は、候補を持たない（どのポケモンでもありうる）とする。
+        self.chosen.keep_same(&other.chosen);
+        self.owners.keep_same(&other.owners);
+        self
+    }
 }
 
 impl<'a> Walker<'a> {
@@ -122,10 +140,7 @@ impl<'a> Walker<'a> {
             reading,
             scope,
             cost,
-            filled: BTreeSet::new(),
-            emptied: BTreeSet::new(),
-            chosen: BTreeMap::new(),
-            owners: BTreeMap::new(),
+            known: Known::default(),
         }
     }
 
@@ -199,9 +214,9 @@ impl<'a> Walker<'a> {
                 Some(1) => self.walk(body),
                 // 2 回たどっても、3 回目以降に入るものがあるかもしれないので、空と決めない。
                 Some(_) | None => {
-                    self.emptied.clear();
+                    self.known.emptied = VarSet::default();
                     let changes = self.walk(body) || self.walk(body);
-                    self.emptied.clear();
+                    self.known.emptied = VarSet::default();
                     changes
                 }
             },
@@ -211,42 +226,42 @@ impl<'a> Walker<'a> {
                 each,
                 body,
             } => {
-                if !self.filled.contains(pokemon) {
+                if !self.known.filled.contains(*pokemon) {
                     return false;
                 }
-                self.filled.insert(*each);
-                self.owners.remove(each);
-                match self.chosen.get(pokemon).cloned() {
-                    Some(candidates) => self.chosen.insert(*each, candidates),
-                    None => self.chosen.remove(each),
+                self.known.filled.insert(*each);
+                self.known.owners.remove(*each);
+                match self.known.chosen.get(*pokemon).cloned() {
+                    Some(candidates) => self.known.chosen.insert(*each, candidates),
+                    None => self.known.chosen.remove(*each),
                 };
-                self.emptied.clear();
+                self.known.emptied = VarSet::default();
                 let changes = self.walk(body) || self.walk(body);
-                self.emptied.clear();
+                self.known.emptied = VarSet::default();
                 changes
             }
             Effect::FlipCoins { flips, store } => {
                 // コインを投げるだけでは何も変わらない。
-                self.chosen.remove(store);
-                self.owners.remove(store);
-                self.emptied.remove(store);
+                self.known.chosen.remove(*store);
+                self.known.owners.remove(*store);
+                self.known.emptied.remove(*store);
                 if !matches!(flips, Flips::Times(times) if self.count(times) == Some(0)) {
-                    self.filled.insert(*store);
+                    self.known.filled.insert(*store);
                 }
                 false
             }
             // オモテが出たポケモンは、投げる対象の候補のどれか。
             Effect::FlipCoinForEach { pokemon, heads } => {
-                self.owners.remove(heads);
-                self.emptied.remove(heads);
-                match self.chosen.get(pokemon).cloned() {
-                    Some(candidates) => self.chosen.insert(*heads, candidates),
-                    None => self.chosen.remove(heads),
+                self.known.owners.remove(*heads);
+                self.known.emptied.remove(*heads);
+                match self.known.chosen.get(*pokemon).cloned() {
+                    Some(candidates) => self.known.chosen.insert(*heads, candidates),
+                    None => self.known.chosen.remove(*heads),
                 };
-                if self.filled.contains(pokemon) {
-                    self.filled.insert(*heads);
+                if self.known.filled.contains(*pokemon) {
+                    self.known.filled.insert(*heads);
                 } else {
-                    self.filled.remove(heads);
+                    self.known.filled.remove(*heads);
                 }
                 false
             }
@@ -261,7 +276,7 @@ impl<'a> Walker<'a> {
                 count,
                 store,
             } => {
-                self.emptied.remove(store);
+                self.known.emptied.remove(*store);
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
             Effect::ChooseCards {
@@ -290,11 +305,11 @@ impl<'a> Walker<'a> {
                 // 選んだカードで決まる条件は、選ぶカードが分からないので候補を決めない。
                 if let PokemonFilter::SkipsStage1Into(card) | PokemonFilter::EvolvesInto(card, _) =
                     filter
-                    && self.filled.contains(card)
+                    && self.known.filled.contains(*card)
                 {
                     self.fill(*store, None, selection);
-                    self.chosen.remove(store);
-                    self.owners.remove(store);
+                    self.known.chosen.remove(*store);
+                    self.known.owners.remove(*store);
                     return false;
                 }
                 let candidates: Vec<CardIdx> = self
@@ -304,10 +319,10 @@ impl<'a> Walker<'a> {
                     .map(FieldPokemon::card)
                     .collect();
                 self.fill(*store, Some(candidates.len()), selection);
-                if self.filled.contains(store) {
-                    self.chosen.insert(*store, candidates);
+                if self.known.filled.contains(*store) {
+                    self.known.chosen.insert(*store, candidates);
                 }
-                self.owners.remove(store);
+                self.known.owners.remove(*store);
                 false
             }
             Effect::CollectPokemonMatching {
@@ -338,15 +353,15 @@ impl<'a> Walker<'a> {
                 // 持ち主が分からなければ、どちらかに空きがあれば出せるとする。
                 let full = |player: PlayerId| self.scope.state.zones(player).bench_room() == 0;
                 let no_room = *to == Destination::Bench
-                    && match self.owners.get(cards) {
+                    && match self.known.owners.get(*cards) {
                         Some(&owner) => full(owner),
                         None => PlayerId::ALL.into_iter().all(full),
                     };
-                self.filled.contains(cards) && !no_room
+                self.known.filled.contains(*cards) && !no_room
             }
-            Effect::ShuffleToDeckBottom { cards } => self.filled.contains(cards),
+            Effect::ShuffleToDeckBottom { cards } => self.known.filled.contains(*cards),
             // 見せれば、知識が変わる。
-            Effect::Reveal { cards } => self.filled.contains(cards),
+            Effect::Reveal { cards } => self.known.filled.contains(*cards),
             Effect::Draw { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
@@ -356,13 +371,13 @@ impl<'a> Walker<'a> {
                 store,
             } => {
                 let discards = !self.deck(*player).is_empty() && self.count(count) != Some(0);
-                self.chosen.remove(store);
-                self.owners.insert(*store, self.scope.player(*player));
-                self.emptied.remove(store);
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, self.scope.player(*player));
+                self.known.emptied.remove(*store);
                 if discards {
-                    self.filled.insert(*store);
+                    self.known.filled.insert(*store);
                 } else {
-                    self.filled.remove(store);
+                    self.known.filled.remove(*store);
                 }
                 discards
             }
@@ -374,8 +389,8 @@ impl<'a> Walker<'a> {
             } => {
                 let player_id = self.scope.player(*player);
                 let hand = self.scope.state.zones(player_id).hand().len();
-                self.chosen.remove(store);
-                self.owners.insert(*store, player_id);
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, player_id);
                 self.fill(*store, Some(hand), &Selection::Exactly(count.clone()));
                 false
             }
@@ -386,8 +401,8 @@ impl<'a> Walker<'a> {
             Effect::CollectPokemon { target, store } => {
                 // 選んだポケモンは、選ぶときの候補を引き継ぐ。
                 let candidates: Vec<CardIdx> = match target {
-                    Target::Chosen(var) if self.filled.contains(var) => {
-                        self.chosen.get(var).cloned().unwrap_or_default()
+                    Target::Chosen(var) if self.known.filled.contains(*var) => {
+                        self.known.chosen.get(*var).cloned().unwrap_or_default()
                     }
                     Target::Chosen(_)
                     | Target::This
@@ -402,18 +417,18 @@ impl<'a> Walker<'a> {
                         .collect(),
                 };
                 let unknown = matches!(target, Target::Chosen(var)
-                    if self.filled.contains(var) && !self.chosen.contains_key(var));
-                self.owners.remove(store);
-                self.emptied.remove(store);
+                    if self.known.filled.contains(*var) && self.known.chosen.get(*var).is_none());
+                self.known.owners.remove(*store);
+                self.known.emptied.remove(*store);
                 if unknown {
-                    self.filled.insert(*store);
-                    self.chosen.remove(store);
+                    self.known.filled.insert(*store);
+                    self.known.chosen.remove(*store);
                 } else if candidates.is_empty() {
-                    self.filled.remove(store);
-                    self.chosen.remove(store);
+                    self.known.filled.remove(*store);
+                    self.known.chosen.remove(*store);
                 } else {
-                    self.filled.insert(*store);
-                    self.chosen.insert(*store, candidates);
+                    self.known.filled.insert(*store);
+                    self.known.chosen.insert(*store, candidates);
                 }
                 false
             }
@@ -422,10 +437,10 @@ impl<'a> Walker<'a> {
                 !self.deck(*player).is_empty() || self.hand_left(*player)
             }
             Effect::Clear(var) => {
-                self.filled.remove(var);
-                self.emptied.remove(var);
-                self.chosen.remove(var);
-                self.owners.remove(var);
+                self.known.filled.remove(*var);
+                self.known.emptied.remove(*var);
+                self.known.chosen.remove(*var);
+                self.known.owners.remove(*var);
                 false
             }
             Effect::PlaceDamageCounters { target, count } => {
@@ -442,13 +457,13 @@ impl<'a> Walker<'a> {
                 // 取り除けないなら、取り除いた数は 0 と分かる。対象を決めてから結果を入れる。
                 let removes = self.count(count) != Some(0)
                     && self.any_target(*target, |pokemon| pokemon.damage_counters().0 > 0);
-                self.chosen.remove(store);
-                self.owners.remove(store);
-                self.filled.insert(*store);
+                self.known.chosen.remove(*store);
+                self.known.owners.remove(*store);
+                self.known.filled.insert(*store);
                 if removes {
-                    self.emptied.remove(store);
+                    self.known.emptied.remove(*store);
                 } else {
-                    self.emptied.insert(*store);
+                    self.known.emptied.insert(*store);
                 }
                 removes
             }
@@ -463,13 +478,15 @@ impl<'a> Walker<'a> {
             }
             Effect::Switch { player, with, .. } => {
                 let zones = self.scope.state.zones(self.scope.player(*player));
-                self.filled.contains(with) && zones.active().is_some() && !zones.bench().is_empty()
+                self.known.filled.contains(*with)
+                    && zones.active().is_some()
+                    && !zones.bench().is_empty()
             }
             Effect::AttachEnergy { cards, to } => {
-                self.filled.contains(cards) && self.any_target(*to, |_| true)
+                self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
             }
             Effect::AttachEnergyToEach { cards, to } => {
-                self.filled.contains(cards) && self.any_target(Target::Chosen(*to), |_| true)
+                self.known.filled.contains(*cards) && self.any_target(Target::Chosen(*to), |_| true)
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
@@ -497,7 +514,7 @@ impl<'a> Walker<'a> {
                 self.any_target(*target, |pokemon| !pokemon.conditions().is_empty())
             }
             Effect::Evolve { card, pokemon } => {
-                self.filled.contains(card) && self.filled.contains(pokemon)
+                self.known.filled.contains(*card) && self.known.filled.contains(*pokemon)
             }
             // ワザの効果でなければ、ダメージを与えず、失敗もしない。
             Effect::Damage(spec) => {
@@ -512,48 +529,20 @@ impl<'a> Walker<'a> {
     /// 行うかどうか分からない分岐。`None` は何もしない道。どれかの道で変わるかもしれないなら
     /// `true`。どの道でも変わらないなら、変数の状態を道ごとに求めて合わせる。
     fn branches(&mut self, paths: &[Option<&Effect>]) -> bool {
-        let filled = std::mem::take(&mut self.filled);
-        let chosen = std::mem::take(&mut self.chosen);
-        let owners = std::mem::take(&mut self.owners);
-        let emptied = std::mem::take(&mut self.emptied);
-        let mut merged_emptied: Option<BTreeSet<Var>> = None;
-        let mut merged_owners: Option<BTreeMap<Var, PlayerId>> = None;
-        let mut merged_filled = BTreeSet::new();
-        let mut merged_chosen: Option<BTreeMap<Var, Vec<CardIdx>>> = None;
+        let before = std::mem::take(&mut self.known);
+        let mut merged: Option<Known> = None;
         for path in paths {
-            self.filled.clone_from(&filled);
-            self.chosen.clone_from(&chosen);
-            self.owners.clone_from(&owners);
-            self.emptied.clone_from(&emptied);
+            self.known = before.clone();
             if path.is_some_and(|effect| self.walk(effect)) {
                 return true;
             }
-            merged_filled.extend(self.filled.iter().copied());
-            // どの道でも空と分かる変数だけを、空とする。
-            merged_emptied = Some(match merged_emptied {
-                None => self.emptied.clone(),
-                Some(merged) => merged.intersection(&self.emptied).copied().collect(),
-            });
-            // 道によって候補が違う変数は、候補を持たない（どのポケモンでもありうる）とする。
-            merged_owners = Some(match merged_owners {
-                None => self.owners.clone(),
-                Some(merged) => merged
-                    .into_iter()
-                    .filter(|(var, owner)| self.owners.get(var) == Some(owner))
-                    .collect(),
-            });
-            merged_chosen = Some(match merged_chosen {
-                None => self.chosen.clone(),
-                Some(merged) => merged
-                    .into_iter()
-                    .filter(|(var, cards)| self.chosen.get(var) == Some(cards))
-                    .collect(),
+            let after = std::mem::take(&mut self.known);
+            merged = Some(match merged {
+                None => after,
+                Some(merged) => merged.either(&after),
             });
         }
-        self.filled = merged_filled;
-        self.chosen = merged_chosen.unwrap_or_default();
-        self.owners = merged_owners.unwrap_or_default();
-        self.emptied = merged_emptied.unwrap_or_default();
+        self.known = merged.unwrap_or_default();
         false
     }
 
@@ -565,10 +554,10 @@ impl<'a> Walker<'a> {
         selection: &Selection,
         store: Var,
     ) -> bool {
-        self.chosen.remove(&store);
-        self.owners.remove(&store);
+        self.known.chosen.remove(store);
+        self.known.owners.remove(store);
         if let CardSource::Zone { player, .. } = from {
-            self.owners.insert(store, self.scope.player(player));
+            self.known.owners.insert(store, self.scope.player(player));
         }
         let chooser = self.scope.player(chooser);
         let hidden_cards = match from {
@@ -605,10 +594,10 @@ impl<'a> Walker<'a> {
 
     /// すべてを集めて `store` に入れる。
     fn collect_cards(&mut self, from: CardSource, filter: &CardFilter, store: Var) {
-        self.chosen.remove(&store);
-        self.owners.remove(&store);
+        self.known.chosen.remove(store);
+        self.known.owners.remove(store);
         if let CardSource::Zone { player, .. } = from {
-            self.owners.insert(store, self.scope.player(player));
+            self.known.owners.insert(store, self.scope.player(player));
         }
         // 見えない領域なら、合うカードがあるかを使う前に知ることはできない。空かどうかだけで決める。
         let available = match from {
@@ -648,7 +637,7 @@ impl<'a> Walker<'a> {
             | CardSource::Tools(Target::Chosen(var))
             | CardSource::Looked(var)
             | CardSource::Chosen(var)
-                if self.filled.contains(&var) =>
+                if self.known.filled.contains(var) =>
             {
                 None
             }
@@ -674,11 +663,11 @@ impl<'a> Walker<'a> {
             Selection::AnyNumber | Selection::All => None,
         };
         if available == Some(0) || limit == Some(0) {
-            self.filled.remove(&store);
-            self.emptied.insert(store);
+            self.known.filled.remove(store);
+            self.known.emptied.insert(store);
         } else {
-            self.filled.insert(store);
-            self.emptied.remove(&store);
+            self.known.filled.insert(store);
+            self.known.emptied.remove(store);
         }
     }
 
@@ -687,8 +676,8 @@ impl<'a> Walker<'a> {
     fn any_target(&self, target: Target, pred: impl Fn(&FieldPokemon) -> bool) -> bool {
         match target {
             Target::Chosen(var) => {
-                self.filled.contains(&var)
-                    && self.chosen.get(&var).is_none_or(|cards| {
+                self.known.filled.contains(var)
+                    && self.known.chosen.get(var).is_none_or(|cards| {
                         cards.iter().any(|&card| {
                             PlayerId::ALL.into_iter().any(|player| {
                                 self.scope
@@ -776,7 +765,7 @@ impl<'a> Walker<'a> {
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
             | Expr::RetreatCost(_) => {
-                (!uses_vars(expr, &self.emptied)).then(|| self.scope.eval(expr))
+                (!uses_vars(expr, self.known.emptied)).then(|| self.scope.eval(expr))
             }
         }
     }
@@ -860,10 +849,10 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
 
 /// 1 つの値を読む式 `expr` が、中身の分からない変数を使うか。何も入っていないと分かっている変数
 /// `emptied` の数は、0 と分かる（変数を空として求める）。
-fn uses_vars(expr: &Expr, emptied: &BTreeSet<Var>) -> bool {
+fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) => true,
-        Expr::Count(var) | Expr::CountOf(var, _) => !emptied.contains(var),
+        Expr::Count(var) | Expr::CountOf(var, _) => !emptied.contains(*var),
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
         | Expr::Energies(target)

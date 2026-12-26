@@ -22,6 +22,7 @@ mod observe;
 mod play;
 mod rng;
 mod setup;
+mod shared;
 mod stack;
 mod state;
 #[cfg(any(test, feature = "testing"))]
