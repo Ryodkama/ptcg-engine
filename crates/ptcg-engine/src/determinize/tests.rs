@@ -24,6 +24,8 @@ use crate::testing::{
 };
 use crate::zones::{DeckEnd, Location, Zone};
 
+mod assumption;
+
 const MON: CardId = CardId(1);
 /// 基本エネルギーの ID の始まり。1 枚ずつ違う ID にして見分ける。
 const FIRST_ENERGY: u32 = 100;

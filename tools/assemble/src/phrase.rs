@@ -183,7 +183,7 @@ pub(crate) struct Vars {
     /// 最後にトラッシュした、相手のカードのあった場所（「さらに{n}枚トラッシュする」）。
     discarded_from: Option<CardZone>,
     /// 最後に回復したポケモン（「回復したポケモン」）。
-    healed: Vec<Var>,
+    healed: Option<Var>,
     /// 最後に見た、山札のカード（「そのカード」）。
     looked: Option<Var>,
     /// 今の文で投げたコイン。
@@ -196,7 +196,7 @@ impl Default for Vars {
             next: Some(0),
             pokemon: None,
             discarded_from: None,
-            healed: Vec::new(),
+            healed: None,
             looked: None,
             coins: None,
         }
@@ -516,7 +516,7 @@ pub(crate) fn on_who(
 ) -> Result<Effect, BuildError> {
     let store = vars.fresh()?;
     let (choose, target) = who.resolve(filter, store);
-    vars.healed = choose.iter().map(|_| store).collect();
+    vars.healed = choose.is_some().then_some(store);
     Ok(match choose {
         Some(choose) => Effect::seq([choose, make(target)]),
         None => make(target),

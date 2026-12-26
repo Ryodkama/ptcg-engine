@@ -56,6 +56,9 @@ pub(crate) struct EffectFrame {
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
     /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
+    /// 選ぶ前に、まだ知らないカードを見たか。見ただけでも状況は変わる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    saw_unseen: bool,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
     /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
@@ -356,6 +359,7 @@ impl EffectFrame {
             pokemon,
             listened: false,
             vars: Vars::default(),
+            saw_unseen: false,
             watchers: BTreeMap::new(),
             looked: None,
             performed: 0,
@@ -1288,12 +1292,9 @@ impl EffectFrame {
                 let Some(&pokemon) = self.target_cards(state, to).first() else {
                     return Ok(());
                 };
-                if shielded.contains(&pokemon) {
-                    return Ok(());
-                }
                 let mut attached_all = true;
                 for card in self.vars.cards(cards).to_vec() {
-                    if self.attach_energy(state, card, pokemon)? {
+                    if self.attach_energy(state, card, pokemon, &shielded)? {
                         self.mark_performed();
                     } else {
                         attached_all = false;
@@ -1308,7 +1309,7 @@ impl EffectFrame {
                 let pokemon = self.target_cards(state, Target::Chosen(to));
                 let cards = self.vars.cards(cards).to_vec();
                 for (card, pokemon) in cards.into_iter().zip(pokemon) {
-                    if !shielded.contains(&pokemon) && self.attach_energy(state, card, pokemon)? {
+                    if self.attach_energy(state, card, pokemon, &shielded)? {
                         self.mark_performed();
                     }
                 }
@@ -1563,7 +1564,7 @@ impl EffectFrame {
             Origin::Ability(_) => Guard::Ability,
             Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
         };
-        let receivers: Vec<CardIdx> = match effect.recipient() {
+        let mut receivers: Vec<CardIdx> = match effect.recipient() {
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
             Recipient::Pokemon(target) => self.target_cards(state, target),
             Recipient::HoldersOf(var) => self
@@ -1573,6 +1574,13 @@ impl EffectFrame {
                 .filter_map(|card| holder(state, card))
                 .collect(),
         };
+        // つけ替えるエネルギーがついているポケモンも、エネルギーを失う効果を受ける。
+        if let Effect::AttachEnergy { cards, .. } | Effect::AttachEnergyToEach { cards, .. } =
+            effect
+        {
+            let attached = self.vars.cards(*cards).iter();
+            receivers.extend(attached.filter_map(|&card| holder(state, card)));
+        }
         if receivers.is_empty() {
             return receivers;
         }
@@ -1967,7 +1975,20 @@ impl EffectFrame {
         state: &mut GameState,
         card: CardIdx,
         pokemon: CardIdx,
+        shielded: &[CardIdx],
     ) -> Result<bool, ZoneError> {
+        let from = holder(state, card);
+        if from.is_some_and(|from| shielded.contains(&from)) {
+            return Ok(false);
+        }
+        if shielded.contains(&pokemon) {
+            let moving = from.is_some_and(|from| from != pokemon);
+            if moving {
+                state.detach_energy(card, Pile::Discard)?;
+                self.moved(card);
+            }
+            return Ok(moving);
+        }
         let among = self.range_of(&[card]);
         let sight = Sight {
             watchers: Watchers::NOBODY,
@@ -2154,7 +2175,9 @@ impl EffectFrame {
             self.looked = None;
         }
         // 見えないカードから選ぶときは、選ぶ前に選ぶ側に見せる。
-        for card in self.unseen_cards(state, from, chooser_id) {
+        let unseen = self.unseen_cards(state, from, chooser_id);
+        let sees = !unseen.is_empty();
+        for card in unseen {
             state.reveal(card, chooser_id)?;
         }
         if let CardSource::Looked(var) | CardSource::Chosen(var) = from {
@@ -2188,6 +2211,7 @@ impl EffectFrame {
         } else {
             picks
         };
+        self.saw_unseen |= sees;
         self.ask(
             chooser,
             AskKind::Cards {
@@ -2225,7 +2249,8 @@ impl EffectFrame {
         };
         used && self.player(chooser) == self.owner
             && self.performed == 0
-            && self.vars == Vars::default()
+            && !self.saw_unseen
+            && self.vars.nothing_chosen()
     }
 
     /// トレーナーズか特性の最初の選択で、1 枚も選ばなければ状況が何も変わらないと分かっているか。

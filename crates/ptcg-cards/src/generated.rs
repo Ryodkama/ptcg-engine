@@ -22,6 +22,8 @@ mod mechanism_tests;
 #[cfg(test)]
 mod more_tests;
 mod next_turn;
+#[cfg(test)]
+mod phrase_tests;
 mod special_energy;
 #[cfg(test)]
 mod special_energy_tests;

@@ -252,23 +252,31 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "自分の山札からたねポケモンを{n}枚まで、または進化ポケモンを{n}枚選び、相手に見せて、手札に加える。",
         build: |p, v| {
-            let mut search = |filter, selection| {
-                let store = v.fresh()?;
-                Ok::<_, BuildError>(Effect::search_deck_revealed(
-                    filter,
-                    selection,
-                    Destination::Hand,
-                    store,
-                ))
+            // 山札を見ながら 1 枚目を選び、たねポケモンなら続けて選ぶ。
+            if (p.n(0)?, p.n(1)?) != (2, 1) {
+                return Err(BuildError::Unsupported("2 枚までと 1 枚の組だけ"));
+            }
+            let (first, second) = (v.fresh()?, v.fresh()?);
+            let take = |filter, store| {
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: YOU,
+                        from: own_deck(),
+                        filter,
+                        selection: up_to(1),
+                        store,
+                    },
+                    Effect::MoveCardsRevealed {
+                        cards: store,
+                        to: Destination::Hand,
+                    },
+                ])
             };
-            let options = vec![
-                search(CardFilter::BasicPokemon, up_to(p.n(0)?))?,
-                search(crate::slot::evolved(), exactly(p.n(1)?))?,
-            ];
-            effect(Effect::ChooseOne {
-                chooser: YOU,
-                options,
-            })
+            let is_basic = super::at_least_one(Expr::CountOf(first, CardFilter::BasicPokemon));
+            effect(super::shuffled(Effect::seq([
+                take(CardFilter::Pokemon, first),
+                Effect::when(is_basic, take(CardFilter::BasicPokemon, second)),
+            ])))
         },
         follow: Follow::Shuffle,
     },

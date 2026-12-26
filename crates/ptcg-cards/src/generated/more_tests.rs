@@ -9,42 +9,76 @@ use ptcg_engine::{
     SpecialCondition, Stage, TrainerKind, Zone,
 };
 
-use crate::data::{BasicEnergy, CardData, Pokemon};
-use crate::testing::{ability, attack, basic, db, trainer};
+use crate::data::{BasicEnergy, CardData, Pokemon, SpecialEnergy};
+use crate::testing::{NOT_TESTED, ability, attack, basic, db, trainer};
 
 /// 50 ダメージのワザを持つ、HP 200 の炎ポケモン。
-const FIGHTER: CardId = CardId(1);
+pub(super) const FIGHTER: CardId = CardId(1);
 /// 確かめる効果文のワザか特性を持つ、HP 200 の炎ポケモン。
-const USER: CardId = CardId(2);
+pub(super) const USER: CardId = CardId(2);
 /// 確かめる効果文のトレーナーズ。
-const CARD: CardId = CardId(3);
+pub(super) const CARD: CardId = CardId(3);
 /// HP 100 の炎のたねポケモン「ふつう」。
-const PLAIN: CardId = CardId(4);
+pub(super) const PLAIN: CardId = CardId(4);
 /// 「ふつう」から進化する。
-const EVOLVED: CardId = CardId(5);
+pub(super) const EVOLVED: CardId = CardId(5);
 /// HP 100 の悪ポケモン。
-const DARK: CardId = CardId(6);
+pub(super) const DARK: CardId = CardId(6);
 /// HP 100 の超ポケモン。
-const PSYCHIC: CardId = CardId(7);
+pub(super) const PSYCHIC: CardId = CardId(7);
 /// HP 200 の「ポケモンex」。
-const EX: CardId = CardId(8);
+pub(super) const EX: CardId = CardId(8);
 /// グッズ。使わない。
-const ITEM: CardId = CardId(9);
-const FIRE: CardId = CardId(10);
-const GRASS: CardId = CardId(11);
-const LIGHTNING: CardId = CardId(12);
-const DARKNESS: CardId = CardId(13);
-const PSYCHIC_ENERGY: CardId = CardId(14);
+pub(super) const ITEM: CardId = CardId(9);
+pub(super) const FIRE: CardId = CardId(10);
+pub(super) const GRASS: CardId = CardId(11);
+pub(super) const LIGHTNING: CardId = CardId(12);
+pub(super) const DARKNESS: CardId = CardId(13);
+pub(super) const PSYCHIC_ENERGY: CardId = CardId(14);
 
-const PLUS: Option<DamageMark> = Some(DamageMark::Plus);
+pub(super) const WATER: CardId = CardId(15);
+pub(super) const FIGHTING: CardId = CardId(16);
+/// HP 100 のたねポケモン。次の 4 つも同じ。
+pub(super) const DRAGON: CardId = CardId(17);
+pub(super) const LIGHTNING_POKEMON: CardId = CardId(18);
+pub(super) const GRASS_POKEMON: CardId = CardId(19);
+pub(super) const COLORLESS: CardId = CardId(20);
+/// 「テラスタル」のポケモン。
+pub(super) const TERA: CardId = CardId(21);
+/// 「古代」のポケモン。50 ダメージのワザを持つ。次の 3 つも同じ。
+pub(super) const ANCIENT: CardId = CardId(22);
+pub(super) const MEGA_DARK: CardId = CardId(23);
+pub(super) const MEGA_FIRE: CardId = CardId(24);
+/// 特性を持つ、HP 200 のポケモン。
+pub(super) const GIFTED: CardId = CardId(25);
+/// つけているポケモンが、ワザの効果を受けない特殊エネルギー。
+pub(super) const MIST: CardId = CardId(26);
+/// 「ポケモンのどうぐ」。
+pub(super) const TOOL: CardId = CardId(27);
+pub(super) const SUPPORTER: CardId = CardId(28);
+pub(super) const STADIUM: CardId = CardId(29);
 
-fn of_type(id: CardId, name: &str, pokemon_type: EnergyType) -> CardData {
+const MEGA: [CardTag; 3] = [CardTag::MegaEx, CardTag::Ex, CardTag::RuleBox];
+const MIST_TEXT: &str = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードをつけているポケモンは、相手のポケモンが使うワザの効果を受けない。（すでに受けている効果は、なくならない。）";
+const TOOL_TEXT: &str = "このカードをつけているポケモンが、相手の特性を持つポケモンから受けるワザのダメージは「-30」される。";
+
+pub(super) const PLUS: Option<DamageMark> = Some(DamageMark::Plus);
+
+pub(super) fn of_type(id: CardId, name: &str, pokemon_type: EnergyType) -> CardData {
     let mut pokemon = basic(id.0, name, 100);
     pokemon.pokemon_type = pokemon_type;
     CardData::Pokemon(pokemon)
 }
 
-fn basic_energy(id: CardId, name: &str, energy_type: EnergyType) -> CardData {
+fn tagged(id: CardId, name: &str, pokemon_type: EnergyType, tags: &[CardTag]) -> CardData {
+    let mut pokemon = basic(id.0, name, 100);
+    pokemon.pokemon_type = pokemon_type;
+    pokemon.tags = CardTags::new(tags.iter().copied()).unwrap();
+    pokemon.attacks.push(attack(Some((50, None)), ""));
+    CardData::Pokemon(pokemon)
+}
+
+pub(super) fn basic_energy(id: CardId, name: &str, energy_type: EnergyType) -> CardData {
     CardData::BasicEnergy(BasicEnergy {
         id,
         name: format!("基本{name}エネルギー"),
@@ -54,11 +88,11 @@ fn basic_energy(id: CardId, name: &str, energy_type: EnergyType) -> CardData {
     })
 }
 
-fn user() -> Pokemon {
+pub(super) fn user() -> Pokemon {
     basic(USER.0, "ためす", 200)
 }
 
-fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenario {
+pub(super) fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenario {
     use EnergyType as T;
     let mut fighter = basic(FIGHTER.0, "たたかう", 200);
     fighter.attacks.push(attack(Some((50, None)), ""));
@@ -67,6 +101,9 @@ fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenari
     evolved.evolves_from = Some("ふつう".to_owned());
     let mut ex = basic(EX.0, "たねex", 200);
     ex.tags = CardTags::new([CardTag::Ex, CardTag::RuleBox]).unwrap();
+    let mut gifted = basic(GIFTED.0, "とくべつ", 200);
+    gifted.abilities.push(ability(NOT_TESTED));
+    gifted.attacks.push(attack(Some((50, None)), ""));
     let cards = vec![
         CardData::Pokemon(fighter),
         CardData::Pokemon(user),
@@ -82,25 +119,47 @@ fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenari
         basic_energy(LIGHTNING, "雷", T::Lightning),
         basic_energy(DARKNESS, "悪", T::Darkness),
         basic_energy(PSYCHIC_ENERGY, "超", T::Psychic),
+        basic_energy(WATER, "水", T::Water),
+        basic_energy(FIGHTING, "闘", T::Fighting),
+        of_type(DRAGON, "りゅう", T::Dragon),
+        of_type(LIGHTNING_POKEMON, "かみなり", T::Lightning),
+        of_type(GRASS_POKEMON, "くさ", T::Grass),
+        of_type(COLORLESS, "むしょく", T::Colorless),
+        tagged(TERA, "けっしょう", T::Fire, &[CardTag::Terastal]),
+        tagged(ANCIENT, "こだい", T::Fire, &[CardTag::Ancient]),
+        tagged(MEGA_DARK, "メガあく", T::Darkness, &MEGA),
+        tagged(MEGA_FIRE, "メガほのお", T::Fire, &MEGA),
+        CardData::Pokemon(gifted),
+        CardData::SpecialEnergy(SpecialEnergy {
+            id: MIST,
+            name: "まもるエネルギー".to_owned(),
+            expansion: "SV1S".to_owned(),
+            regulations: Vec::new(),
+            tags: CardTags::default(),
+            text: MIST_TEXT.to_owned(),
+        }),
+        trainer(TOOL.0, TrainerKind::Tool, TOOL_TEXT),
+        trainer(SUPPORTER.0, TrainerKind::Supporter, ""),
+        trainer(STADIUM.0, TrainerKind::Stadium, NOT_TESTED),
     ];
     Scenario::new(db(cards)).turn(3).you(you).opponent(opponent)
 }
 
-fn plain_card() -> CardData {
+pub(super) fn plain_card() -> CardData {
     trainer(CARD.0, TrainerKind::Item, "")
 }
 
 /// サイドが 6 枚ある盤面。
-fn side() -> Side {
+pub(super) fn side() -> Side {
     Side::new().prizes([FIRE; 6])
 }
 
-fn foe() -> Side {
+pub(super) fn foe() -> Side {
     side().active(FIGHTER).deck([FIRE; 9])
 }
 
 /// `text` のワザだけを持つ [`USER`] がいる場面。
-fn with_attack(
+pub(super) fn with_attack(
     damage: Option<(u16, Option<DamageMark>)>,
     text: &str,
     you: Side,
@@ -112,26 +171,26 @@ fn with_attack(
 }
 
 /// `text` の特性と、50 ダメージのワザを持つ [`USER`] がいる場面。
-fn with_ability(text: &str, you: Side, opponent: Side) -> Scenario {
+pub(super) fn with_ability(text: &str, you: Side, opponent: Side) -> Scenario {
     let mut user = user();
     user.abilities.push(ability(text));
     user.attacks.push(attack(Some((50, None)), ""));
     scenario(user, plain_card(), you, opponent)
 }
 
-fn with_card(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Scenario {
+pub(super) fn with_card(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Scenario {
     scenario(user(), trainer(CARD.0, kind, text), you, opponent)
 }
 
-fn item(text: &str, you: Side) -> Scenario {
+pub(super) fn item(text: &str, you: Side) -> Scenario {
     with_card(TrainerKind::Item, text, you, foe())
 }
 
-fn supporter(text: &str, you: Side, opponent: Side) -> Scenario {
+pub(super) fn supporter(text: &str, you: Side, opponent: Side) -> Scenario {
     with_card(TrainerKind::Supporter, text, you, opponent)
 }
 
-fn card_of(choice: Choice) -> Option<CardIdx> {
+pub(super) fn card_of(choice: Choice) -> Option<CardIdx> {
     if let Choice::Card(card) = choice {
         Some(card)
     } else {
@@ -140,7 +199,7 @@ fn card_of(choice: Choice) -> Option<CardIdx> {
 }
 
 /// 選べるカードの ID。昇順。
-fn offered(game: &mut Game) -> Vec<CardId> {
+pub(super) fn offered(game: &mut Game) -> Vec<CardId> {
     let choices = game.decision().choices().to_vec();
     let cards = choices.into_iter().filter_map(card_of);
     let mut ids: Vec<CardId> = cards.map(|card| game.id_of(card)).collect();
@@ -149,51 +208,51 @@ fn offered(game: &mut Game) -> Vec<CardId> {
 }
 
 /// 選べるカードのうち、ID が `id` の最初の 1 枚を選ぶ。
-fn choose(game: &mut Game, id: CardId) {
+pub(super) fn choose(game: &mut Game, id: CardId) {
     let choices = game.decision().choices().to_vec();
     let mut cards = choices.into_iter().filter_map(card_of);
     let card = cards.find(|&card| game.id_of(card) == id);
     game.choose(card.unwrap_or_else(|| panic!("{id:?} を選べない")));
 }
 
-fn assert_main(game: &mut Game, player: PlayerId) {
+pub(super) fn assert_main(game: &mut Game, player: PlayerId) {
     assert_eq!(game.waiting(), (player, DecisionKind::MainAction));
 }
 
-fn can_play(game: &mut Game) -> bool {
+pub(super) fn can_play(game: &mut Game) -> bool {
     let card = game.in_hand(YOU, CARD);
     game.offers(Choice::Play { card })
 }
 
-fn ability_of(pokemon: CardIdx) -> Choice {
+pub(super) fn ability_of(pokemon: CardIdx) -> Choice {
     Choice::UseAbility {
         pokemon,
         ability: AbilityIndex(0),
     }
 }
 
-fn active_ability(game: &Game) -> Choice {
+pub(super) fn active_ability(game: &Game) -> Choice {
     ability_of(game.active(YOU).card())
 }
 
-fn active(game: &Game, player: PlayerId) -> CardId {
+pub(super) fn active(game: &Game, player: PlayerId) -> CardId {
     game.id_of(game.active(player).card())
 }
 
-fn bench_counters(game: &Game, player: PlayerId, index: usize) -> u16 {
+pub(super) fn bench_counters(game: &Game, player: PlayerId, index: usize) -> u16 {
     game.bench(player, index).damage_counters().0
 }
 
-fn count(game: &Game, player: PlayerId, zone: Zone) -> usize {
+pub(super) fn count(game: &Game, player: PlayerId, zone: Zone) -> usize {
     game.ids(player, zone).len()
 }
 
-fn energies(game: &Game, player: PlayerId) -> usize {
+pub(super) fn energies(game: &Game, player: PlayerId) -> usize {
     game.active(player).energies().len()
 }
 
 /// 今の番を終え、相手の番も何もせずに終える。
-fn next_own_turn(game: &mut Game) {
+pub(super) fn next_own_turn(game: &mut Game) {
     game.end_turn();
     game.end_turn();
     assert_main(game, YOU);
@@ -747,26 +806,6 @@ fn any_number_from_the_opponents_hand_may_be_none() {
     assert_eq!(count(&game, OPPONENT, Zone::Hand), 2);
 }
 
-/// たねポケモン 2 枚までか、進化ポケモン 1 枚か。
-#[effect_test(
-    "自分の山札からたねポケモンを2枚まで、または進化ポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。"
-)]
-fn two_basics_or_one_evolution() {
-    let text = "自分の山札からたねポケモンを2枚まで、または進化ポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
-    for (option, ids) in [(0, vec![PLAIN, DARK]), (1, vec![EVOLVED])] {
-        let you = side().active(PLAIN).hand([CARD]);
-        let deck = [PLAIN, EVOLVED, DARK, EVOLVED, FIRE];
-        let mut game = supporter(text, you.deck(deck), foe()).build();
-        game.play(CARD);
-        game.choose_option(option);
-        for &id in &ids {
-            choose(&mut game, id);
-        }
-        assert_main(&mut game, YOU);
-        assert_eq!(game.ids(YOU, Zone::Hand), ids);
-    }
-}
-
 /// トレーナーズが最初に選ぶ「2匹まで」は、1 匹以上（上級ガイド p.41）。
 #[effect_test("自分のポケモンを2匹まで選び、HPをそれぞれ「50」回復する。")]
 fn the_first_up_to_two_pokemon_is_at_least_one() {
@@ -1030,7 +1069,7 @@ fn pokemon_with_a_named_ability_are_counted_in_the_discard() {
     for (named, others, counters) in [(4, 0, 15), (3, 3, 1)] {
         let mut attacker = user();
         attacker.attacks.push(attack(Some((10, PLUS)), text));
-        let mut hidden = ability(crate::testing::NOT_TESTED);
+        let mut hidden = ability(NOT_TESTED);
         hidden.name = "ばけがくれ".to_owned();
         attacker.abilities.push(hidden);
         let discard = [vec![USER; named], vec![PLAIN; others]].concat();

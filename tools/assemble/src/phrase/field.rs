@@ -281,27 +281,36 @@ fn bring_up(filter: PokemonFilter, vars: &mut Vars) -> Result<Piece, BuildError>
     ]))
 }
 
-/// 回復して、「回復したポケモン」として覚える。`kinds` はどれか 1 つを満たせばよい条件。
+/// 同時に回復して、「回復したポケモン」として覚える。
 fn heal_kinds(
     group: PokemonGroup,
     kinds: &[PokemonFilter],
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
-    let mut effects = Vec::new();
-    let mut healed = Vec::new();
-    for &filter in kinds {
-        let all = vars.fresh()?;
-        effects.push(Effect::CollectPokemonMatching {
+    let filter = match kinds {
+        [only] => *only,
+        // 先に回復したポケモンの特性で結果が変わるので、分けて回復しない（公式 Q&A のバウッツェルex と
+        // ディンルーex、ユキノオー）。
+        [
+            PokemonFilter::OfStage(ptcg_engine::Stage::Stage1),
+            PokemonFilter::OfStage(ptcg_engine::Stage::Stage2),
+        ] => traits(PokemonTraits {
+            evolved: true,
+            ..PokemonTraits::default()
+        }),
+        _ => return Err(BuildError::Unsupported("一度に集められない種類")),
+    };
+    let all = vars.fresh()?;
+    vars.healed = Some(all);
+    // ダメカンの合計は、どの 1 匹の数よりも少なくない。
+    effect(Effect::seq([
+        Effect::CollectPokemonMatching {
             from: group,
             filter: damaged(filter)?,
             store: all,
-        });
-        healed.push(all);
-    }
-    // ダメカンの合計は、どの 1 匹の数よりも少なくない。
-    effects.extend(healed.iter().map(|&all| heal_all(Target::Chosen(all))));
-    vars.healed = healed;
-    effect(Effect::seq(effects))
+        },
+        heal_all(Target::Chosen(all)),
+    ]))
 }
 
 /// 句の型。
@@ -574,16 +583,18 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "回復したポケモンについているエネルギーを、すべてトラッシュする。",
         build: |_, v| {
-            let healed = v.healed.clone();
-            let mut effects = Vec::new();
-            for pokemon in healed {
-                let attached = CardSource::Attached(Target::Chosen(pokemon));
-                effects.push(discard_all(attached, CardFilter::Any, v.fresh()?));
-            }
-            if effects.is_empty() {
-                return Err(BuildError::Unsupported("前の文で回復していない"));
-            }
-            effect(Effect::Seq(effects))
+            let healed = (v.healed).ok_or(BuildError::Unsupported("前の文で回復していない"))?;
+            let each = v.fresh()?;
+            let on_each = Target::Chosen(each);
+            let discard = discard_all(CardSource::Attached(on_each), CardFilter::Any, v.fresh()?);
+            // 覚えたのはダメカンがのっていたポケモンなので、残っていれば回復していない（公式 Q&A のモミと
+            // ユキノオー）。
+            let recovered = not(at_least_one(Expr::DamageCounters(on_each)));
+            effect(Effect::ForEachPokemon {
+                pokemon: healed,
+                each,
+                body: Box::new(Effect::when(recovered, discard)),
+            })
         },
         follow: Follow::Nothing,
     },

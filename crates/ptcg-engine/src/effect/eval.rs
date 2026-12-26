@@ -81,6 +81,15 @@ impl Vars {
         }
     }
 
+    /// どの選択でも、1 つも選んでいないか。選択のほかの値があれば `false`。
+    pub(crate) fn nothing_chosen(&self) -> bool {
+        self.0.values().all(|value| match value {
+            Value::Cards(cards) => cards.is_empty(),
+            Value::Pokemon(pokemon) => pokemon.is_empty(),
+            Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => false,
+        })
+    }
+
     /// どれかの変数に入っているポケモン。
     pub(crate) fn all_pokemon(&self) -> impl Iterator<Item = PokemonId> + '_ {
         self.0
@@ -469,6 +478,7 @@ impl<'a> Scope<'a> {
         traits
             .stage
             .is_none_or(|stage| self.matches(card, &CardFilter::PokemonOfStage(stage), &[]))
+            && !(traits.evolved && self.matches(card, &CardFilter::BasicPokemon, &[]))
             && traits.tag.is_none_or(|tag| has_tag(state, card, tag))
             && traits.name.is_none_or(|name| same_name(state, card, name))
             && traits
@@ -515,6 +525,7 @@ impl<'a> Scope<'a> {
                 let recorded = PokemonTraits {
                     energy_type: traits.energy_type,
                     stage: traits.stage,
+                    evolved: traits.evolved,
                     tag: traits.tag,
                     name: traits.name,
                     except_name: traits.except_name,
