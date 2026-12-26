@@ -11,7 +11,7 @@ use crate::catalog::{
 use crate::decision::{Choice, StepResult};
 use crate::effect::{
     CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
-    PokemonGroup, Selection, SwitchReceiver, Target, Var,
+    PokemonGroup, Purpose, Selection, SwitchReceiver, Target, Var,
 };
 use crate::observe::{Observation, PokemonView};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -425,4 +425,107 @@ fn the_innermost_effect_comes_first() {
     let seen = game.state().observe(YOU);
     let attacks: Vec<_> = seen.resolving().iter().map(ResolvingView::attack).collect();
     assert_eq!(attacks, [None, None, Some(AttackIndex(0))]);
+}
+
+/// 選ぶ人には、選んだものがどうなるかと、のせるダメカンの残りの数が見える。相手には、伏せて選んだものの
+/// 使いみちを、行うまで知らせない。
+#[test]
+fn only_the_chooser_sees_what_a_choice_is_for() {
+    let mut game = game();
+    game.decision();
+    assert_eq!(game.state().observe(YOU).purpose(), None);
+    game.use_attack(0);
+    let expected = [
+        (Purpose::ToDeckBottom, None, None),
+        (Purpose::ToDeckBottom, None, None),
+        (Purpose::PlaceDamageCounters, Some(1), Some(2)),
+        (Purpose::PlaceDamageCounters, Some(1), Some(1)),
+    ];
+    for (purpose, amount, remaining) in expected {
+        game.decision();
+        let seen = game.state().observe(YOU);
+        let seen = seen.purpose().unwrap();
+        let [used] = seen.uses() else {
+            panic!("使いみちは 1 つ")
+        };
+        assert_eq!((used.purpose(), used.amount()), (purpose, amount));
+        assert_eq!(seen.remaining(), remaining);
+        assert_eq!(game.state().observe(OPPONENT).purpose(), None);
+        pick(&mut game, 0);
+    }
+}
+
+/// ワザの部分をまたいだ使いみちと、くり返しの中の残りの数、個数で選ぶエネルギーの残りの数。
+#[test]
+fn purposes_follow_the_later_parts_and_the_remaining_repeats() {
+    let mut game = game();
+    game.resolve(Effect::seq([
+        Effect::distribute_damage_counters(
+            PokemonGroup::Bench(PlayerSpec::Opponent),
+            Expr::Const(3),
+            V0,
+        ),
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+            filter: CardFilter::Any,
+            selection: Selection::Units(Expr::Const(2)),
+            store: V1,
+        },
+        Effect::AttachEnergy {
+            cards: V1,
+            to: Target::Bench(PlayerSpec::You),
+        },
+    ]));
+    let expected = [
+        (Purpose::PlaceDamageCounters, 3),
+        (Purpose::PlaceDamageCounters, 2),
+        (Purpose::PlaceDamageCounters, 1),
+        (Purpose::MoveEnergy, 2),
+        (Purpose::MoveEnergy, 1),
+    ];
+    for (purpose, remaining) in expected {
+        game.decision();
+        let seen = game.state().observe(YOU);
+        let seen = seen.purpose().unwrap();
+        assert_eq!(seen.uses()[0].purpose(), purpose);
+        assert_eq!(seen.remaining(), Some(remaining));
+        pick(&mut game, 0);
+    }
+}
+
+/// ダメージの前に選んだ枚数で、あとの部分のダメージが決まることも分かる。
+#[test]
+fn the_damage_of_an_attack_counts_as_a_use() {
+    let discard = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Attached(Target::This),
+            filter: CardFilter::Any,
+            selection: Selection::AnyNumber,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ]);
+    let mon = TestPokemon::basic(EnergyType::Fire, 100)
+        .attack(&[], 0)
+        .before_damage(discard)
+        .damage([crate::damage::DamageSpec {
+            base: Expr::Count(V0),
+            ..crate::damage::DamageSpec::to_opponent_active(0)
+        }]);
+    let catalog = TestCatalog::new().add_pokemon(MON, mon);
+    let catalog = catalog.add_energy(ENERGY, EnergyType::Fire).build();
+    let own = side().active(pokemon(MON).energies([ENERGY]));
+    let scenario = Scenario::new(catalog).you(own);
+    let mut game = scenario.opponent(side().active(MON)).build();
+    game.use_attack(0);
+    game.decision();
+    let seen = game.state().observe(YOU);
+    let uses = seen.purpose().unwrap().uses().iter();
+    let uses: Vec<Purpose> = uses.map(|used| used.purpose()).collect();
+    assert_eq!(uses, [Purpose::Discard, Purpose::Amount]);
 }

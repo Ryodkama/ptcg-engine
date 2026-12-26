@@ -19,8 +19,8 @@ use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
-    Advance, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target, cabt_attack_may_change,
-    field_pokemon, holds_now,
+    Advance, ChoicePurpose, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target,
+    cabt_attack_may_change, field_pokemon, holds_now,
 };
 use crate::event::Event;
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -785,18 +785,28 @@ impl AttackFrame {
         &self.ctx.resolver
     }
 
-    /// 効果の変数のうち、`viewer` に見えないカードが入っていて、もう読まないものを空にする。
-    pub(crate) fn drop_unread_cards(&mut self, state: &GameState, viewer: PlayerId) {
+    /// 今の部分のあとに行う部分の効果。
+    fn later_parts(&self, state: &GameState) -> Vec<Effect> {
         let def = self
             .current(state)
             .and_then(|attack| attack_def(state, attack));
-        let later: Vec<Effect> = def
-            .iter()
+        def.iter()
             .flat_map(|def| {
                 let parts = def.parts().iter().skip(self.ctx.next_part);
                 parts.filter_map(|&part| def.effect(part))
             })
-            .collect();
+            .collect()
+    }
+
+    /// 待っている選択の目的。[`EffectFrame::choice_purpose`] を参照。
+    pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
+        let later = self.later_parts(state);
+        self.ctx.resolver.choice_purpose(state, &later)
+    }
+
+    /// 効果の変数のうち、`viewer` に見えないカードが入っていて、もう読まないものを空にする。
+    pub(crate) fn drop_unread_cards(&mut self, state: &GameState, viewer: PlayerId) {
+        let later = self.later_parts(state);
         self.ctx.resolver.drop_unread_cards(state, viewer, &later);
     }
 
