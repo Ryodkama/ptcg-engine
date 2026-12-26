@@ -998,6 +998,8 @@ struct OnField<'a> {
     stats: Option<PokemonStats<'a>>,
     /// 進化段階と、カードの表記のにげるためのエネルギーの数。ポケモンでなければ `None`。
     printed: Option<(Stage, RetreatCost)>,
+    /// 化石か。
+    is_fossil: bool,
     abilities: &'a [Ability],
     energies: &'a [Placed],
     tools: &'a [Placed],
@@ -1037,13 +1039,24 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             ref tools,
             ref condition,
         } = pokemon;
+        let kind = catalog.kind(id);
+        let stats = catalog.pokemon(id);
+        let is_fossil = stats.is_some() && kind.and_then(CardKind::trainer).is_some();
         OnField {
             player,
             card,
             id,
             zone,
-            stats: catalog.pokemon(id),
-            printed: catalog.pokemon_kind(id),
+            stats,
+            printed: match kind {
+                Some(CardKind::Pokemon { stage, retreat }) => Some((stage, retreat)),
+                Some(CardKind::Trainer(_)) if is_fossil => Some((Stage::Basic, RetreatCost(0))),
+                Some(
+                    CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_),
+                )
+                | None => None,
+            },
+            is_fossil,
             abilities: catalog.abilities(id),
             energies,
             tools,
@@ -1112,7 +1125,7 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
         }
     }
     // 化石の「特殊状態にならず、にげられない」。特性ではないので、なくならない。
-    for pokemon in field.iter().filter(|pokemon| catalog.is_fossil(pokemon.id)) {
+    for pokemon in field.iter().filter(|pokemon| pokemon.is_fossil) {
         let passives = catalog.trainer_passives(pokemon.id);
         let source = Source::Fossil {
             pokemon: pokemon.card,
@@ -1749,7 +1762,7 @@ impl PokemonDerived {
             .filter(|_| !has(|received| received.no_resistance));
         // 化石は、にげるためのエネルギーを持たないので、増減もしない（公式 Q&A の「めずらしい化石」と
         // 「ガラル鉱山」）。
-        let has_retreat_cost = !board.catalog.is_fossil(pokemon.id);
+        let has_retreat_cost = !pokemon.is_fossil;
         let printed = pokemon.printed.filter(|_| has_retreat_cost);
         let retreat_cost = printed.map(|(_, printed)| {
             if has(|received| received.no_retreat_cost) {

@@ -333,13 +333,14 @@ impl Catalog {
 
     /// 場のポケモンのいちばん上にある `id` のカードの種類。化石は、にげるためのエネルギーを持たないたねポケモン。
     pub(crate) fn kind_in_play(&self, id: CardId) -> Option<CardKind> {
-        if self.is_fossil(id) {
+        let kind = self.kind(id)?;
+        if kind.trainer().is_some() && self.pokemon(id).is_some() {
             return Some(CardKind::Pokemon {
                 stage: Stage::Basic,
                 retreat: RetreatCost(0),
             });
         }
-        self.kind(id)
+        Some(kind)
     }
 
     /// 場の `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。

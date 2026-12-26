@@ -37,21 +37,21 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let derived = state.derived();
     let mut choices = trigger::declared_choices(state, player, derived);
     for card in state.distinct_cards(zones.hand(), |_| true) {
-        let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
+        let catalog = state.catalog();
+        let Some(id) = state.card(card).map(CardInstance::id) else {
             continue;
         };
-        let is_basic = |id| state.catalog().is_basic_pokemon(id);
+        let Some(kind) = catalog.kind(id) else {
+            continue;
+        };
         // 化石は、手札ではグッズなので、グッズを出せないなら出せない（公式 Q&A のフリージオ「カチカチロック」）。
-        let is_fossil = |id| {
-            state.catalog().is_fossil(id)
-                && kind
-                    .trainer()
-                    .is_some_and(|kind| derived.may_play(player, kind))
+        let is_fossil = || {
+            kind.trainer()
+                .is_some_and(|kind| derived.may_play(player, kind))
+                && catalog.is_fossil(id)
                 && derived.may_play_card(state, player, card)
         };
-        if can_play_basic
-            && (state.card(card)).is_some_and(|card| is_basic(card.id()) || is_fossil(card.id()))
-        {
+        if can_play_basic && (catalog.is_basic_pokemon(id) || is_fossil()) {
             choices.push(Choice::PlayBasic { card });
         }
         // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。
@@ -85,7 +85,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         zones
             .field()
             .map(FieldPokemon::card)
-            .filter(|&pokemon| is_fossil_in_play(state, pokemon))
+            .filter(|&pokemon| is_fossil(state, pokemon))
             .map(|pokemon| Choice::DiscardFossil { pokemon }),
     );
     choices.extend(play::stadium_choice(state, turn));
@@ -97,9 +97,9 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     choices
 }
 
-/// 場のポケモン `pokemon` のいちばん上のカードが化石か。
-fn is_fossil_in_play(state: &GameState, pokemon: CardIdx) -> bool {
-    let id = state.card(pokemon).map(CardInstance::id);
+/// `card` が化石か。
+fn is_fossil(state: &GameState, card: CardIdx) -> bool {
+    let id = state.card(card).map(CardInstance::id);
     id.is_some_and(|id| state.catalog().is_fossil(id))
 }
 

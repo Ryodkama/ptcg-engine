@@ -953,15 +953,16 @@ impl Scope<'_> {
             return false;
         };
         let catalog = state.catalog();
-        // 化石は、場に出ているときだけポケモン。
-        let kind = if catalog.is_fossil(id) && state.find_pokemon(card).is_some() {
-            catalog.kind_in_play(id)
-        } else {
-            catalog.kind(id)
-        };
-        let Some(kind) = kind else {
+        let Some(mut kind) = catalog.kind(id) else {
             return false;
         };
+        // 化石は、場に出ているときだけポケモン。
+        if kind.trainer().is_some()
+            && catalog.pokemon(id).is_some()
+            && state.find_pokemon(card).is_some()
+        {
+            kind = catalog.kind_in_play(id).unwrap_or(kind);
+        }
         match filter {
             CardFilter::Any => true,
             CardFilter::Pokemon => kind.is_pokemon(),
