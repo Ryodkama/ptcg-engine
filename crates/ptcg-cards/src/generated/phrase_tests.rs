@@ -456,6 +456,13 @@ fn counters_double_spread_and_move() {
     assert_eq!(bench(&game, OPPONENT), [(EX, 4, 0)]);
     assert_eq!(bench(&game, YOU), [(PLAIN, 0, 0), (DARK, 1, 0)]);
 
+    // ダメカンがのっていても、バトル場のポケモンは選べない。
+    for text in [to_active, to_one] {
+        let mut game = with_attack(None, text, you(), foe()).build();
+        game.use_attack(0);
+        assert_eq!(offered(&mut game), [PLAIN, DARK]);
+    }
+
     // 特性は、バトル場からもベンチからも 1 個ずつ、何回でも。
     let pull = "自分の番に何回でも使える。自分の場のポケモンにのっているダメカンを1個選び、このポケモンにのせ替える。";
     let you = side().active(USER).bench(hurt(PLAIN, 2));
