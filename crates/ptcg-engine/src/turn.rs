@@ -14,16 +14,18 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
+use crate::attack;
 use crate::checkup::CheckupFrame;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
     Picks,
 };
 use crate::event::Event;
-use crate::ids::{CardIdx, PlayerId};
+use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
+use crate::trigger;
 use crate::victory::conclude;
 use crate::zones::{Location, Zone};
 
@@ -216,6 +218,15 @@ pub(crate) enum TurnFrame {
         /// 選ぶプレイヤー。
         player: PlayerId,
     },
+    /// 番の中の行動のほかで得た機会の、宣言して使う特性を使う。
+    DeclaredAbilities,
+    /// 1 回目のワザのあと、ワザを 2 回連続で使えるポケモンが 2 回目を使うかを選ぶ。使えなければ何もしない。
+    SecondAttack {
+        /// 1 回目のワザを使ったポケモン。
+        attacker: PokemonId,
+        /// 1 回目が、自分のカードに書かれているワザか。
+        own: bool,
+    },
     /// 番を終える。番の終わりの効果とポケモンチェック（`checkup`）を積み、
     /// 終えてから [`TurnFrame::Ended`] へ進む。
     End,
@@ -254,6 +265,16 @@ impl TurnFrame {
             }
             TurnFrame::KnockedOutNewActive { player } => {
                 new_active(state, player, NewActiveReason::KnockedOut)
+            }
+            TurnFrame::DeclaredAbilities => {
+                let player = state.turn()?.player();
+                let choices = trigger::declared_choices(state, player, state.derived());
+                or_done(player, DecisionKind::DeclaredAbility, choices)
+            }
+            TurnFrame::SecondAttack { attacker, own } => {
+                let turn = state.turn()?;
+                let choices = attack::second_attack_choices(state, turn, attacker, own);
+                or_done(turn.player(), DecisionKind::SecondAttack, choices)
             }
             TurnFrame::Draw | TurnFrame::End | TurnFrame::Ended => None,
         }
@@ -295,6 +316,9 @@ impl TurnFrame {
             TurnFrame::Main | TurnFrame::RetreatSwitch | TurnFrame::KnockedOutNewActive { .. } => {
                 return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
             }
+            // 使えるものが無い。
+            TurnFrame::DeclaredAbilities => trigger::clear_opportunities(state),
+            TurnFrame::SecondAttack { .. } => {}
             // 番を終える行動でも、ワザのあとでも、ここを 1 度だけ通る。番の終わりの効果と
             // ポケモンチェックを行ってから、次の番へ進む（上級ガイド p.14、62）。
             TurnFrame::End => {
@@ -329,11 +353,19 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 actions::answer_new_active(state, player, NewActiveReason::KnockedOut, choice)
             }
+            TurnFrame::DeclaredAbilities => actions::answer_declared(state, choice),
+            TurnFrame::SecondAttack { .. } => actions::answer_second_attack(state, choice),
             TurnFrame::Draw | TurnFrame::End | TurnFrame::Ended => {
                 Err(InternalError::UnexpectedChoice(choice))
             }
         }
     }
+}
+
+/// `choices` から 1 つを選ぶか、選ばずに進む判断。`choices` が空なら `None`。
+fn or_done(player: PlayerId, kind: DecisionKind, choices: Vec<Choice>) -> Option<PendingDecision> {
+    let picks = Picks::up_to(1);
+    PendingDecision::new(player, kind, picks.choices(choices)?, picks)
 }
 
 /// `player` がベンチから新しいバトルポケモンを選ぶ判断。
@@ -374,6 +406,8 @@ impl TurnFrame {
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
+            | TurnFrame::DeclaredAbilities
+            | TurnFrame::SecondAttack { .. }
             | TurnFrame::End
             | TurnFrame::Ended => true,
         }
@@ -390,6 +424,7 @@ impl GameState {
     fn begin_turn(&mut self, turn: TurnInfo) {
         self.set_turn(turn);
         self.used_abilities_mut().clear();
+        trigger::clear_opportunities(self);
         self.emit(Event::TurnStarted {
             number: turn.number(),
             player: turn.player(),

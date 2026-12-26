@@ -1545,6 +1545,9 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         Effect::Switch { .. }
         | Effect::CollectPokemon { .. }
         | Effect::CollectPokemonMatching { .. }
+        | Effect::ChooseAttack { .. }
+        | Effect::UseAttack(_)
+        | Effect::ReplaceCard { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }
         | Effect::FlipCoinForEach { .. }

@@ -1,5 +1,6 @@
 //! 句の型ごと、つなぎの規則ごとのテスト（docs/design-cards.md 10.4）。効果文ごとには書かない。
 
+mod borrowing;
 mod groups;
 mod mechanisms;
 mod phrases;
@@ -480,6 +481,7 @@ fn examples() -> impl Iterator<Item = &'static (&'static str, Option<Damage>)> {
         .iter()
         .chain(phrases::EXAMPLES)
         .chain(mechanisms::EXAMPLES)
+        .chain(borrowing::EXAMPLES)
 }
 
 #[test]

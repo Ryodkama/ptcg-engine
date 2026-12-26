@@ -19,15 +19,15 @@ use crate::applied::{Origin, Phase};
 use crate::cached::Forget;
 use crate::card::CardInstance;
 use crate::catalog::{
-    Ability, AttackerKind, AttackerTraits, CardKind, CardTag, CardTags, Catalog, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, EnergyFilter, EnergyType,
-    FieldFilter, Hp, KnockOutCondition, Passive, PassiveCondition, PokemonAction, PokemonStats,
-    Position, PrizeSource, Provides, ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking,
-    Stage, TagFilter, TrainerKind, UseCost, Weakness, Whose,
+    Ability, AttackLender, AttackerKind, AttackerTraits, CardKind, CardTag, CardTags, Catalog,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    EnergyFilter, EnergyType, FieldFilter, Hp, KnockOutCondition, Passive, PassiveCondition,
+    PokemonAction, PokemonStats, Position, PrizeSource, Provides, ProvidesWhen, Recipients,
+    Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, UseCost, Weakness, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
-use crate::ids::{AttackIndex, CardId, CardIdx, DefId, PlayerId};
+use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::zones::Zone;
@@ -90,6 +90,15 @@ pub(crate) enum ModifierStep {
     Attacker,
     /// 手順 5。ダメージを受けるポケモンが受けている効果。
     Defender,
+}
+
+/// 2 回連続で使えるワザ。どちらの効果も受けていれば、広いほう。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TwiceWith {
+    /// 自分のカードに書かれているワザだけ。
+    OwnAttacks,
+    /// 使えるワザのどれでも。
+    AnyAttack,
 }
 
 /// ワザに必要なエネルギーの決まり方。
@@ -244,9 +253,25 @@ impl PokemonDerived {
         }
     }
 
-    /// `attack` 番目のワザを使えるか。「【ワザ名】が使えない」はそのワザだけを禁じる（p.33）。
-    pub(crate) fn may_use_attack(&self, attack: AttackIndex) -> bool {
-        !self.receives(|received| received.forbidden_attacks.contains(&attack))
+    /// 「【ワザ名】が使えない」効果で使えないワザ（p.33）。`card` は、このポケモンのいちばん上のカード。
+    pub(crate) fn forbidden_attacks(&self, card: CardId) -> Vec<AttackRef> {
+        let Some(received) = self.received.as_deref() else {
+            return Vec::new();
+        };
+        let own = received.forbidden_attacks.iter();
+        own.map(|&attack| AttackRef { card, attack })
+            .chain(received.forbidden_borrowed_attacks.iter().copied())
+            .collect()
+    }
+
+    /// `lender` のカードに書かれているワザも使えるか。
+    pub(crate) fn may_use_attacks_of(&self, lender: AttackLender) -> bool {
+        self.receives(|received| received.attack_lenders.contains(&lender))
+    }
+
+    /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
+    pub(crate) fn attacks_twice(&self) -> Option<TwiceWith> {
+        self.received.as_deref()?.attacks_twice
     }
 
     /// 場に出したか進化したその番でも、おたがいの最初の番でも、進化できるか。
@@ -949,6 +974,10 @@ fn holds(
                 .filter(|pokemon| matches(board, filter, entry, pokemon, ability_active, types));
             matching.count() < usize::from(count)
         }
+        PassiveCondition::StadiumInPlay(named) => {
+            let mut stadiums = board.inputs.stadiums.iter();
+            stadiums.any(|(_, stadium)| same_name(board, stadium.id, named))
+        }
         PassiveCondition::SecondPlayersFirstTurn => board.inputs.second_players_first_turn,
         PassiveCondition::ToolAttached(named) => field
             .iter()
@@ -1190,6 +1219,9 @@ struct Received {
     cannot: BTreeSet<PokemonAction>,
     can: BTreeSet<PokemonAction>,
     forbidden_attacks: BTreeSet<AttackIndex>,
+    forbidden_borrowed_attacks: BTreeSet<AttackRef>,
+    attack_lenders: BTreeSet<AttackLender>,
+    attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
     attack_on_first_turn: bool,
@@ -1245,6 +1277,20 @@ impl Received {
             }
             ContinuousEffect::CannotUseAttack(attack) => {
                 self.forbidden_attacks.insert(attack);
+            }
+            ContinuousEffect::CannotUseAttackOf(attack) => {
+                self.forbidden_borrowed_attacks.insert(attack);
+            }
+            ContinuousEffect::UseAttacksOf(lender) => {
+                self.attack_lenders.insert(lender);
+            }
+            ContinuousEffect::AttackTwice { own_only } => {
+                let with = if own_only {
+                    TwiceWith::OwnAttacks
+                } else {
+                    TwiceWith::AnyAttack
+                };
+                self.attacks_twice = self.attacks_twice.max(Some(with));
             }
             ContinuousEffect::EvolveOnEnteredTurn(into) => {
                 if !self.evolve_on_entered_turn.contains(&into) {

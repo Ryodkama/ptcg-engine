@@ -39,7 +39,8 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
             continue;
         };
-        if kind.is_basic_pokemon() && can_play_basic {
+        let is_basic = |id| state.catalog().is_basic_pokemon(id);
+        if can_play_basic && state.card(card).is_some_and(|card| is_basic(card.id())) {
             choices.push(Choice::PlayBasic { card });
         }
         // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。
@@ -156,8 +157,13 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     let unexpected = InternalError::UnexpectedChoice(choice);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let hand = Location::new(player, Zone::Hand);
-    // 宣言して使う特性は、ほかの行動を選んだら使えなくなる（上級ガイド p.53〜54）。
-    trigger::clear_opportunities(state);
+    // 宣言して使う特性は、ほかの行動を選んだら使えなくなる（上級ガイド p.53〜54）。同じ行動で使えるように
+    // なったほかの特性は、続けて使える（公式 Q&A のラティオス「ラスターアシスト」）。
+    if !matches!(choice, Choice::UseAbility { pokemon, ability }
+        if play::is_declared(state, pokemon, ability))
+    {
+        trigger::clear_opportunities(state);
+    }
     match choice {
         Choice::PlayBasic { card } => {
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
@@ -201,7 +207,20 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             return Ok(());
         }
         Choice::Attack { attack: index } => {
-            return attack::declare(state, index);
+            let declaration = attack::Declaration {
+                of: None,
+                attack: index,
+                second: false,
+            };
+            return attack::declare(state, declaration);
+        }
+        Choice::AttackOf { card, attack } => {
+            let declaration = attack::Declaration {
+                of: Some(card),
+                attack,
+                second: false,
+            };
+            return attack::declare(state, declaration);
         }
         Choice::EndTurn => {
             state.push_frame(Frame::Turn(TurnFrame::End));
@@ -225,6 +244,58 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
     trigger::queue(state, TriggerTiming::OnAttachEnergy);
     Ok(())
+}
+
+/// 番の中の行動のほかで得た機会の、宣言して使う特性を使うかを選んだあとの処理。残りの機会を続けて選ぶ。
+pub(super) fn answer_declared(state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+    if choice == Choice::Done {
+        trigger::clear_opportunities(state);
+        return Ok(());
+    }
+    let Choice::UseAbility { pokemon, ability } = choice else {
+        return Err(InternalError::UnexpectedChoice(choice));
+    };
+    state.push_frame(Frame::Turn(TurnFrame::DeclaredAbilities));
+    // ワザの手順の途中なら、きぜつはワザの最後の確認に任せる。
+    if !state.has_frame(|frame| matches!(frame, Frame::Attack(_))) {
+        state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+    }
+    trigger::use_declared(state, pokemon, ability)
+}
+
+/// 2 回目のワザを使うかを選んだあとの処理。
+pub(super) fn answer_second_attack(
+    state: &mut GameState,
+    choice: Choice,
+) -> Result<(), InternalError> {
+    let (of, attack) = match choice {
+        Choice::Attack { attack } => (None, attack),
+        Choice::AttackOf { card, attack } => (Some(card), attack),
+        Choice::Done => return Ok(()),
+        Choice::GoFirst
+        | Choice::GoSecond
+        | Choice::Count(_)
+        | Choice::Card(_)
+        | Choice::PrizeSlot(_)
+        | Choice::PlayBasic { .. }
+        | Choice::Evolve { .. }
+        | Choice::Attach { .. }
+        | Choice::AttachTool { .. }
+        | Choice::Play { .. }
+        | Choice::Retreat
+        | Choice::UseAbility { .. }
+        | Choice::UseStadium
+        | Choice::EndTurn
+        | Choice::Yes
+        | Choice::No
+        | Choice::Option(_) => return Err(InternalError::UnexpectedChoice(choice)),
+    };
+    let declaration = attack::Declaration {
+        of,
+        attack,
+        second: true,
+    };
+    attack::declare(state, declaration)
 }
 
 /// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、同じカードは

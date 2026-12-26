@@ -1,5 +1,7 @@
 //! トリガーと順番を決める人のテスト。カードは架空のもの。
 
+mod moves;
+
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -12,8 +14,8 @@ use crate::catalog::{
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
 use crate::effect::{
-    CardFilter, CardSource, CardZone, Cond, Destination, Expr, PlayerSpec, PokemonFilter,
-    PokemonGroup, Recipient, Selection, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Expr, PlayerSpec,
+    PokemonFilter, PokemonGroup, Recipient, Selection, Target, Var,
 };
 use crate::event::{Event, EventRecording};
 use crate::ids::{AbilityIndex, CardId, CardIdx};
@@ -1331,6 +1333,16 @@ fn discard_energies(target: Target) -> Effect {
 
 /// 効果 `effect` のワザ（0 番目）と、10 ダメージのワザを持つ [`PLAIN`] と、[`RETURNS`] の場面。
 fn returning_energy(effect: Effect, you: Side, opponent: Side) -> Game {
+    returning_energy_with(effect, you, opponent, |catalog| catalog)
+}
+
+/// [`returning_energy`] に、`add` でカードを足したもの。
+fn returning_energy_with(
+    effect: Effect,
+    you: Side,
+    opponent: Side,
+    add: impl FnOnce(TestCatalog) -> TestCatalog,
+) -> Game {
     let attach_again = Effect::seq([
         Effect::CollectCards {
             from: CardSource::ThisEnergy,
@@ -1355,8 +1367,8 @@ fn returning_energy(effect: Effect, you: Side, opponent: Side) -> Game {
         .attack(&[], 10);
     let catalog = TestCatalog::new()
         .add_pokemon(PLAIN, plain)
-        .add_special_energy_def(RETURNS, energy)
-        .build();
+        .add_special_energy_def(RETURNS, energy);
+    let catalog = add(catalog).build();
     let side = |side: Side| side.prizes([PLAIN; 6]).deck([PLAIN; 9]);
     Scenario::new(catalog)
         .turn(3)
@@ -1416,6 +1428,38 @@ fn energy_comes_back_even_when_the_attack_fails() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.active(YOU).energies().len(), 1);
     assert!(game.ids(YOU, Zone::Discard).is_empty());
+}
+
+/// 選んだワザが使える条件を満たさず、何もしないときも、それまでにトラッシュしたものは、つけなおす。
+#[test]
+fn energy_comes_back_even_when_the_copied_attack_does_nothing() {
+    const UNUSABLE: CardId = CardId(40);
+    let copying = Effect::seq([
+        discard_energies(Target::This),
+        Effect::ChooseAttack {
+            chooser: PlayerSpec::You,
+            from: AttackSource::Pokemon(
+                PokemonGroup::Active(PlayerSpec::Opponent),
+                PokemonFilter::Any,
+            ),
+            optional: false,
+            store: Var(1),
+        },
+        Effect::UseAttack(Var(1)),
+    ]);
+    let you = Side::new().active(pokemon(PLAIN).energies([RETURNS]));
+    let mut game = returning_energy_with(copying, you, Side::new().active(UNUSABLE), |catalog| {
+        let unusable = TestPokemon::basic(EnergyType::Colorless, 100)
+            .attack(&[], 10)
+            .usable_when(Cond::Evolved(Target::This));
+        catalog.add_pokemon(UNUSABLE, unusable)
+    });
+    game.use_attack(0);
+    let copied = game.decision().choices()[0];
+    game.apply(copied);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.active(YOU).energies().len(), 1);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 }
 
 /// 選ぶ条件が見ていなくても、手札からつけられない特殊エネルギーは、つける時点でつけない。

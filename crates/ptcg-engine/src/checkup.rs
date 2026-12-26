@@ -20,7 +20,7 @@ use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::trigger::{self, TriggerFrame, TriggerTiming};
-use crate::turn::TurnInfo;
+use crate::turn::{TurnFrame, TurnInfo};
 
 /// 番の終わりとポケモンチェックのフレーム。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +109,8 @@ impl CheckupFrame {
                     if let Some(frame) = trigger::take_matches(state, TriggerTiming::EndOfTurn) {
                         // 番の終わりの効果できぜつしたら、ポケモンチェックの前に処理する（p.12）。
                         state.push_frame(Frame::Checkup(self));
+                        // バトル場に出したポケモンの特性は、まだ番の中なので使える（公式 Q&A のテツノブジンex）。
+                        state.push_frame(Frame::Turn(TurnFrame::DeclaredAbilities));
                         state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
                         state.push_frame(Frame::Trigger(frame));
                         return Ok(Progress::Running);
@@ -201,6 +203,7 @@ impl CheckupFrame {
             | Choice::Play { .. }
             | Choice::Retreat
             | Choice::Attack { .. }
+            | Choice::AttackOf { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
             | Choice::EndTurn

@@ -3,9 +3,9 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, Destination, Effect, EnergyType,
-    EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup, Selection,
-    Target, TrainerKind, Var,
+    AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, Destination, Effect,
+    EnergyType, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup,
+    Selection, Target, TrainerKind, Var,
 };
 
 use super::{mul, n, name_part, optional, owned_by, sub};
@@ -591,6 +591,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                 ),
             ]))))
+        },
+    },
+    // 全体 相手の山札を上から{n}枚オモテにする。のぞむなら、その中にあるポケモンが持つワザを1つ選び、このワザとして使う。オモテにしたカードは山札にもどして切る。（値 10）
+    Entry {
+        key: "相手の山札を上から10枚オモテにする。\
+              のぞむなら、その中にあるポケモンが持つワザを1つ選び、\
+              このワザとして使う。オモテにしたカードは山札にもどして切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::Opponent,
+                    count: n(10),
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Cards(Var(0), CardFilter::Pokemon),
+                    optional: true,
+                    store: Var(1),
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                },
+                Effect::UseAttack(Var(1)),
+            ])))
         },
     },
     // 句 相手の山札を上から{n}枚トラッシュする。（値 1）
@@ -3245,6 +3271,34 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 player: PlayerSpec::You,
                 count: n(4),
             }))
+        },
+    },
+    // 全体 自分の山札を上から1枚トラッシュし、そのカードがポケモン（「ルールを持つポケモン」をのぞく）なら、そのポケモンが持っているワザを1つ選び、このワザとして使う。
+    Entry {
+        key: "自分の山札を上から1枚トラッシュし、\
+              そのカードがポケモン（「ルールを持つポケモン」をのぞく）なら、\
+              そのポケモンが持っているワザを1つ選び、このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::DiscardDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(1),
+                    store: Var(0),
+                },
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Cards(
+                        Var(0),
+                        CardFilter::AllOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::Not(Box::new(CardFilter::WithTag(CardTag::RuleBox))),
+                        ]),
+                    ),
+                    optional: false,
+                    store: Var(1),
+                },
+                Effect::UseAttack(Var(1)),
+            ])))
         },
     },
     // 句 自分の山札を上から{n}枚トラッシュする。（値 1）

@@ -103,6 +103,15 @@ pub fn passives(passives: Vec<Passive>) -> Ability {
     }
 }
 
+/// 「このカードは、〜の効果によってしか場に出せない」特性。
+#[must_use]
+pub fn only_by_replacing() -> Ability {
+    Ability {
+        enters_only_by_replacing: true,
+        ..Ability::default()
+    }
+}
+
 /// 出来事に合わせて働く効果だけを持つ特性。
 #[must_use]
 pub fn triggered(trigger: Trigger) -> Ability {

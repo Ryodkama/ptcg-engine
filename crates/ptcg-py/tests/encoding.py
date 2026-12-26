@@ -83,6 +83,7 @@ def decode(cards, encoded, index=0):
             {
                 "name": e["effect"],
                 "amount": e["amount"],
+                "attack_card": ids[e["attack_card"]],
                 "signature": e["signature"],
                 "period": (e["period"], e["turns_left"]),
                 "source": (e["source"], ids[e["source_card"]]),
@@ -161,7 +162,7 @@ def decode(cards, encoded, index=0):
                     "turn": h["turn"],
                     "by_attack_damage": h["by_attack_damage"],
                     "types": {t for t in VOCABULARIES["energy_type"][1:] if h[f"type_{t}"]},
-                    "used": (path(h["pokemon"]), h["index"]),
+                    "used": (path(h["pokemon"]), h["index"], ids[h["attack_card"]]),
                 }
                 for h in found["history"]
                 if h["side"] == side
@@ -199,10 +200,18 @@ def decode(cards, encoded, index=0):
         "opponent": player("opponent"),
         "decision": decision,
         "resolving": [
-            (r["source"], ids[r["source_card"]], path(r["card"]), r["attack"], r["user"])
+            (
+                r["source"],
+                ids[r["source_card"]],
+                path(r["card"]),
+                r["attack"],
+                (ids[r["using_card"]], r["using_attack"]),
+                r["user"],
+            )
             for r in found["resolving"]
         ],
         "picking": (top["effect_picker"], top["effect_picked"]),
+        "first_attack": top["first_attack"],
         "picked": marked("picked"),
         "held": marked("held"),
     }
@@ -241,7 +250,7 @@ def expected(cards, observation):
         else:
             inner, prefix = content["Continuous"], ""
         name, detail = split(inner)
-        amount = next((detail[key] for key in ("amount", "count", "value") if key in detail), 0)
+        amount = next((detail[key] for key in ("amount", "count", "value", "attack") if key in detail), 0)
         if name == "ConditionCounters":
             amount = next(iter(detail["change"].values()))
         kind, period = split(view["period"])
@@ -249,6 +258,7 @@ def expected(cards, observation):
         return {
             "name": prefix + name,
             "amount": amount if isinstance(amount, int) else 0,
+            "attack_card": detail["card"] if name == "CannotUseAttackOf" else 0,
             "signature": signature(content),
             "period": (kind, period["value"] - number if period else 0),
             "source": (source, card["value"]),
@@ -331,7 +341,7 @@ def expected(cards, observation):
                 "turn": turn,
                 "by_attack_damage": False,
                 "types": set(),
-                "used": (paths.get(use["pokemon"]), index),
+                "used": (paths.get(use["pokemon"]), index, use.get("of", 0)),
             }
 
         active = [view["active"]] if view["active"] else []
@@ -355,7 +365,7 @@ def expected(cards, observation):
                     "turn": k["turn"],
                     "by_attack_damage": k["by_attack_damage"],
                     "types": set(k["types"]),
-                    "used": (None, -1),
+                    "used": (None, -1, 0),
                 }
                 for k in view["knock_outs"]
             ]
@@ -366,7 +376,7 @@ def expected(cards, observation):
                     "turn": number,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1),
+                    "used": (None, -1, 0),
                 }
                 for card in view["played"]
             ]
@@ -379,7 +389,7 @@ def expected(cards, observation):
                     "turn": 0,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1),
+                    "used": (None, -1, 0),
                 }
                 for card in view["once_per_game"]
             ],
@@ -403,11 +413,13 @@ def expected(cards, observation):
                 *next(iter(r["source"].items())),
                 r["card"] and paths[r["card"]["idx"]],
                 -1 if r["attack"] is None else r["attack"],
+                (r["using"]["card"], r["using"]["attack"]) if r["using"] else (0, -1),
                 side(r["user"]),
             )
             for r in observation["resolving"]
         ],
         "picking": (None, 0),
+        "first_attack": observation["first_attack"],
         "picked": [],
         "held": sorted({paths[c["idx"]] for r in observation["resolving"] for c in r["held"]}),
     }

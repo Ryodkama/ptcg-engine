@@ -9,14 +9,14 @@ use std::fmt;
 
 use ptcg_cards::owner_id;
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_when, also_damage_by, before_damage, bonus_damage, effects,
-    stadium_use, times_damage, unprinted,
+    AttackText, TrainerText, activated_when, also_damage_by, before_damage, bonus_damage, declared,
+    effects, only_by_replacing, stadium_use, times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    Destination, Duration, Effect, EvolveTiming, Expr, FieldFilter, Flips, PlayerSpec,
-    PokemonFilter, PokemonGroup, Position, Recipients, Stage, SwitchReceiver, Target, Trigger,
-    TriggerWhen, UseEffect, Var, Whose,
+    Ability, AbilityLimit, AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
+    ContinuousEffect, Declared, DeclaredWhen, Destination, Duration, Effect, EvolveTiming, Expr,
+    FieldFilter, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Position, Recipients, Stage,
+    SwitchReceiver, Target, Trigger, TriggerWhen, UseEffect, Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
@@ -51,6 +51,74 @@ impl<T> Keyed for Whole<T> {
 
 /// ワザの効果文の全体の型。型ごとに、`ptcg-cards` に `#[effect_test]` のテストが要る。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    Whole {
+        key: "相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。選ばれたワザをこのワザとして使う。",
+        build: |_, v| {
+            let attack = v.fresh()?;
+            let field = PokemonGroup::Field(PlayerSpec::Opponent);
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::Opponent,
+                    from: AttackSource::Pokemon(field, PokemonFilter::Any),
+                    optional: false,
+                    store: attack,
+                },
+                Effect::UseAttack(attack),
+            ])))
+        },
+    },
+    // オモテにしたカードを山札にもどして切ってから、選んだワザの処理をする（公式 Q&A のロケット団の
+    // ペルシアンex「こうまんしれい」）。
+    Whole {
+        key: "相手の山札を上から{n}枚オモテにする。\
+              のぞむなら、その中にあるポケモンが持つワザを1つ選び、このワザとして使う。\
+              オモテにしたカードは山札にもどして切る。",
+        build: |p, v| {
+            let (shown, attack) = (v.fresh()?, v.fresh()?);
+            Ok(effects(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::Opponent,
+                    count: Expr::Const(p.n(0)?),
+                    store: shown,
+                },
+                Effect::Reveal { cards: shown },
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Cards(shown, CardFilter::Pokemon),
+                    optional: true,
+                    store: attack,
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                },
+                Effect::UseAttack(attack),
+            ])))
+        },
+    },
+    Whole {
+        key: "自分の山札を上から1枚トラッシュし、\
+              そのカードがポケモン（「ルールを持つポケモン」をのぞく）なら、\
+              そのポケモンが持っているワザを1つ選び、このワザとして使う。",
+        build: |_, v| {
+            let (discarded, attack) = (v.fresh()?, v.fresh()?);
+            let without_rule = CardFilter::Not(Box::new(CardFilter::WithTag(CardTag::RuleBox)));
+            let from = AttackSource::Cards(discarded, CardFilter::Pokemon.and(without_rule));
+            Ok(effects(Effect::seq([
+                Effect::DiscardDeckTop {
+                    player: PlayerSpec::You,
+                    count: Expr::Const(1),
+                    store: discarded,
+                },
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from,
+                    optional: false,
+                    store: attack,
+                },
+                Effect::UseAttack(attack),
+            ])))
+        },
+    },
     // 「見せたエネルギー」は、ダメージを決めるために見せたカードを指す。トラッシュは誰にも見えるので、
     // 「見せ」る命令は要らない。もどすエネルギーが無ければ、山札も切らない（上級ガイド p.61）。
     Whole {
@@ -189,6 +257,38 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
 
 /// 特性の効果文の全体の型。
 pub(crate) const ABILITIES: &[Whole<Ability>] = &[
+    // 進化でも、ベンチに出す効果でも場に出せない（公式 Q&A のイルカマンexとスリーパー、キングドラex）。
+    Whole {
+        key: "このカードは、「{card_name}」の特性「{card_name}」の効果によってしか場に出せない。",
+        build: |_, _| Ok(only_by_replacing()),
+    },
+    // 「このカード」は、いちばん上のカードだけ。進化前のカードは残る（公式 Q&A のイルカマン「マイティチェンジ」）。
+    Whole {
+        key: "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。\
+              自分の山札から「{card_name}」を1枚選び、このカードと入れ替える\
+              （ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。\
+              入れ替えたなら、このカードは山札にもどす。そして山札を切る。",
+        build: |p, v| {
+            let card = v.fresh()?;
+            let effect = Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: own_deck(),
+                    filter: CardFilter::SameName(p.params.card(0)?),
+                    selection: exactly(1),
+                    store: card,
+                },
+                Effect::ReplaceCard {
+                    card,
+                    pokemon: Target::This,
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]);
+            Ok(declared(Declared::new(DeclaredWhen::MovedToBench, effect)))
+        },
+    },
     // 「」は「ポケモンのどうぐ」のような種類の言葉のこともあるので、条件の句の型にはしない。
     Whole {
         key: "このポケモンに「{card_name}」がついているなら、自分の番に1回使える。\

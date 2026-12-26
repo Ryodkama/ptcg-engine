@@ -10,8 +10,8 @@ use ptcg_engine::{
 use super::{
     Bound, BuildError, Condition, Follow, Phrase, Piece, Vars, at_least_one, attach_chosen_among,
     attach_to_one_of, attachable, choose_pokemon, condition, discard_all, effect, energy_filter,
-    evolve_own_field, evolve_this, exactly, hand, hand_of, look_at_hand, move_chosen, mul, not,
-    on_who, only_one, own_deck, shuffle_if_any, units, up_to,
+    evolve_own_field, evolve_this, exactly, hand_of, look_at_hand, move_chosen, mul, not, on_who,
+    only_one, own_deck, shuffle_if_any, units, up_to,
 };
 use crate::slot::{SlotValue, name_part};
 
@@ -1043,6 +1043,32 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
+        key: "自分のベンチポケモンについている{energy}を好きなだけ選び、バトルポケモンにつけ替える。",
+        build: |p, v| effect(move_to_active(p, Selection::AnyNumber, v)?),
+        follow: Follow::Nothing,
+    },
+    // このポケモンについているエネルギーは、つけ替えられないので選べない。
+    Phrase {
+        key: "自分の場のポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替える。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Attached(Target::FieldExceptThis(YOU)),
+                    filter: p.cards(0)?,
+                    selection: Selection::AnyNumber,
+                    store,
+                },
+                Effect::AttachEnergy {
+                    cards: store,
+                    to: Target::This,
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
         key: "相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。",
         build: |p, v| {
             only_one(p.n(0)?)?;
@@ -1550,10 +1576,6 @@ pub(crate) const CONDITIONS: &[Condition] = &[
                 Expr::PokemonCount(Target::Field(YOU)),
             ))
         },
-    },
-    Condition {
-        key: "自分の手札が1枚もない",
-        build: |_| Ok(not(at_least_one(hand(YOU)))),
     },
     Condition {
         key: "自分の場に「テラスタル」のポケモンがいる",

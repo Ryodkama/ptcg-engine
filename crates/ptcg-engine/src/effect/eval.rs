@@ -4,19 +4,21 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attack::{AttackDef, attack_def, cabt_allows};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyType, Hp, Stage};
+use crate::config::RuleSet;
 use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
-use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::turn::{TurnInfo, evolution_timing_allows};
 use crate::zones::{FieldPokemon, Zone};
 
 use super::tree::{
-    CardFilter, CardSource, CardZone, Cmp, Cond, EvolveTiming, Expr, LastAttacker, PlayerSpec,
-    PokemonFilter, PokemonGroup, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, EvolveTiming, Expr, LastAttacker,
+    PlayerSpec, PokemonFilter, PokemonGroup, Target, Var,
 };
 
 /// 変数に入れた値。
@@ -35,6 +37,8 @@ pub(crate) enum Value {
         /// ウラの数。
         tails: u32,
     },
+    /// 選んだワザ。
+    Attack(AttackRef),
 }
 
 impl Cmp {
@@ -69,7 +73,10 @@ impl Vars {
     pub(crate) fn cards(&self, var: Var) -> &[CardIdx] {
         match self.0.get(&var) {
             Some(Value::Cards(cards)) => cards,
-            Some(Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. }) | None => &[],
+            Some(
+                Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_),
+            )
+            | None => &[],
         }
     }
 
@@ -79,7 +86,9 @@ impl Vars {
             .values()
             .flat_map(|value| match value {
                 Value::Pokemon(pokemon) => pokemon.as_slice(),
-                Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } => &[],
+                Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => {
+                    &[]
+                }
             })
             .copied()
     }
@@ -88,7 +97,9 @@ impl Vars {
     pub(crate) fn card_vars(&self) -> Vec<Var> {
         let is_cards = |value: &Value| match value {
             Value::Cards(_) => true,
-            Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } => false,
+            Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => {
+                false
+            }
         };
         self.0
             .iter()
@@ -101,7 +112,8 @@ impl Vars {
     pub(crate) fn pokemon(&self, var: Var) -> &[PokemonId] {
         match self.0.get(&var) {
             Some(Value::Pokemon(pokemon)) => pokemon,
-            Some(Value::Cards(_) | Value::Counters(_) | Value::Coins { .. }) | None => &[],
+            Some(Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_))
+            | None => &[],
         }
     }
 
@@ -109,7 +121,19 @@ impl Vars {
     pub(crate) fn coins(&self, var: Var) -> (u32, u32) {
         match self.0.get(&var) {
             Some(&Value::Coins { heads, tails }) => (heads, tails),
-            Some(Value::Cards(_) | Value::Pokemon(_) | Value::Counters(_)) | None => (0, 0),
+            Some(Value::Cards(_) | Value::Pokemon(_) | Value::Counters(_) | Value::Attack(_))
+            | None => (0, 0),
+        }
+    }
+
+    /// 変数に入れたワザ。
+    pub(crate) fn attack(&self, var: Var) -> Option<AttackRef> {
+        match self.0.get(&var) {
+            Some(&Value::Attack(attack)) => Some(attack),
+            Some(
+                Value::Cards(_) | Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. },
+            )
+            | None => None,
         }
     }
 
@@ -121,6 +145,7 @@ impl Vars {
             Some(Value::Pokemon(pokemon)) => len(pokemon.len()),
             Some(&Value::Coins { heads, tails }) => heads.saturating_add(tails),
             Some(&Value::Counters(counters)) => counters,
+            Some(Value::Attack(_)) => 1,
             None => 0,
         }
     }
@@ -139,6 +164,33 @@ pub(crate) struct Scope<'a> {
     pub(crate) source: Option<CardIdx>,
     /// 解決しているワザのダメージできぜつするポケモン。
     pub(crate) knocked_out: &'a [(PokemonId, AttackKnockOut)],
+    /// 解決しているワザまでに使ったワザ。
+    pub(crate) attacks: UsedAttacks<'a>,
+}
+
+/// 宣言したワザと、その効果で使ったワザ。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct UsedAttacks<'a> {
+    /// 使った順。最後が、解決しているワザ。
+    pub(crate) used: &'a [AttackRef],
+    /// `used` のうち、最後に盤面が変わるか、コインを投げるより前に使ったワザの数。
+    pub(crate) before_change: usize,
+}
+
+impl<'a> UsedAttacks<'a> {
+    /// もう一度選んでも、同じ選択をくり返すだけのワザ。
+    fn repeating(self) -> &'a [AttackRef] {
+        self.used.get(self.before_change..).unwrap_or_default()
+    }
+
+    /// 始めの選択として、宣言したワザの効果で選んでいるなら、そのワザ。C++ 版は、宣言するときに、ここで選ぶ
+    /// ワザまで決める。
+    fn declaring(self) -> Option<AttackRef> {
+        match self.used {
+            &[declared] if self.before_change == 0 => Some(declared),
+            _ => None,
+        }
+    }
 }
 
 impl<'a> Scope<'a> {
@@ -158,6 +210,81 @@ impl<'a> Scope<'a> {
             .filter(move |&card| Some(card) != playing)
     }
 
+    /// `from` のカードに書かれているワザ。カードの並びの順で、同じカードはまとめる。
+    ///
+    /// 場のポケモンから選ぶときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
+    /// くり返すだけになる（ピクシー「ゆびをふる」どうしなど。ガイドと Q&A に記述なし）。C++ 版も、宣言した
+    /// ワザから選ぶときのほかは除く。
+    pub(crate) fn attack_options(&self, from: &AttackSource) -> Vec<(CardIdx, AttackRef)> {
+        let state = self.state;
+        let cards: Vec<CardIdx> = match from {
+            &AttackSource::Pokemon(group, filter) => {
+                let pokemon = self.pokemon_group(group, filter).into_iter();
+                pokemon.map(FieldPokemon::card).collect()
+            }
+            AttackSource::Cards(var, filter) => {
+                let cards = self.vars.cards(*var).iter().copied();
+                cards
+                    .filter(|&card| self.matches(card, filter, &[]))
+                    .collect()
+            }
+        };
+        let repeated = |attack: AttackRef| match from {
+            AttackSource::Pokemon(..) => {
+                if state.config().rules == RuleSet::CabtCompatible
+                    && self.attacks.declaring().is_some()
+                {
+                    return false;
+                }
+                let def = attack_def(state, attack);
+                let mut used = self.attacks.repeating().iter();
+                used.any(|&used| attack_def(state, used) == def)
+            }
+            AttackSource::Cards(..) => false,
+        };
+        let mut seen: Vec<CardId> = Vec::new();
+        let mut options = Vec::new();
+        for card in cards {
+            let Some(id) = state.card(card).map(CardInstance::id) else {
+                continue;
+            };
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let attacks = state.catalog().pokemon(id).map_or(0, |p| p.attacks.len());
+            options.extend(
+                (0..u8::try_from(attacks).unwrap_or(u8::MAX))
+                    .map(|attack| AttackRef {
+                        card: id,
+                        attack: AttackIndex(attack),
+                    })
+                    .filter(|&attack| {
+                        attack_def(state, attack).is_some_and(|def| self.offers(from, attack, &def))
+                            && !repeated(attack)
+                    })
+                    .map(|attack| (card, attack)),
+            );
+        }
+        options
+    }
+
+    /// 設定のルールで、このワザとして使うワザに `attack` を選ばせるか。C++ 版は、宣言するときに選んだワザまで
+    /// 決めるので、宣言させないワザは、このワザとしても選ばせない。
+    fn offers(&self, from: &AttackSource, attack: AttackRef, def: &AttackDef) -> bool {
+        match (
+            self.state.config().rules,
+            from,
+            self.attacks.declaring(),
+            self.pokemon,
+        ) {
+            (RuleSet::CabtCompatible, AttackSource::Pokemon(..), Some(declared), Some(pokemon)) => {
+                cabt_allows(self.state, self.owner, pokemon, &[declared, attack], def)
+            }
+            (RuleSet::Official | RuleSet::CabtCompatible, _, _, _) => true,
+        }
+    }
+
     /// 対象の場のポケモン。今は場にいないものは除く。
     pub(crate) fn targets(&self, target: Target) -> Vec<&'a FieldPokemon> {
         let state = self.state;
@@ -174,6 +301,12 @@ impl<'a> Scope<'a> {
                 .collect(),
             Target::Bench(player) => state.zones(self.player(player)).bench().iter().collect(),
             Target::Field(player) => state.zones(self.player(player)).field().collect(),
+            Target::FieldExceptThis(player) => {
+                let field = state.zones(self.player(player)).field();
+                field
+                    .filter(|pokemon| Some(pokemon.id()) != self.pokemon)
+                    .collect()
+            }
             Target::Chosen(var) => self
                 .vars
                 .pokemon(var)
@@ -579,9 +712,8 @@ impl Scope<'_> {
         };
         by_user
             && attack.is_none_or(|name| {
-                used.card
-                    .and_then(|card| state.card(card))
-                    .and_then(|card| state.catalog().pokemon(card.id()))
+                let card = used.of.or_else(|| Some(state.card(used.card?)?.id()));
+                card.and_then(|card| state.catalog().pokemon(card))
                     .and_then(|stats| stats.attacks.get(usize::from(used.attack.0)))
                     .is_some_and(|attack| attack.name == name)
             })
@@ -600,7 +732,7 @@ pub(crate) fn field_pokemon(state: &GameState, id: PokemonId) -> Option<&FieldPo
 
 /// 場のポケモン `pokemon`（いちばん上のカード）が、カード `card` と同じ名前か。
 /// 名前の分からないカードは、どの名前とも同じとしない。
-fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bool {
+pub(crate) fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bool {
     let catalog = state.catalog();
     let name = state
         .card(pokemon)
@@ -698,6 +830,7 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilt
         playing: None,
         source: None,
         knocked_out: &[],
+        attacks: UsedAttacks::default(),
     };
     scope.matches(card, filter, &[])
 }
@@ -742,6 +875,7 @@ impl Scope<'_> {
                 let derived = state.derived();
                 derived.may_play_card(state, instance.owner(), card)
             }),
+            CardFilter::CanBeBenched => catalog.can_be_benched(id),
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }

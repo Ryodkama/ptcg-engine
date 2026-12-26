@@ -4,7 +4,8 @@
 //! 言い切れなければ、読むとする。
 
 use super::tree::{
-    CardFilter, CardSource, Cond, Effect, Expr, Flips, PokemonFilter, Selection, Target, Var,
+    AttackSource, CardFilter, CardSource, Cond, Effect, Expr, Flips, PokemonFilter, Selection,
+    Target, Var,
 };
 
 /// 効果が、変数の今の値をどうするか。
@@ -163,6 +164,17 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ApplyCondition { target, .. }
         | Effect::KnockOut { target }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
+        Effect::ChooseAttack { from, store, .. } => {
+            let reads = match from {
+                AttackSource::Pokemon(_, filter) => in_pokemon_filter(*filter, var),
+                AttackSource::Cards(cards, filter) => *cards == var || in_card_filter(filter, var),
+            };
+            Use::storing(reads, *store, var)
+        }
+        Effect::UseAttack(attack) => Use::reading(*attack == var),
+        Effect::ReplaceCard { card, pokemon } => {
+            Use::reading(*card == var || in_target(*pokemon, var))
+        }
         Effect::Evolve { card, pokemon } => Use::reading(*card == var || *pokemon == var),
         Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
@@ -201,6 +213,7 @@ fn in_target(target: Target, var: Var) -> bool {
         | Target::Active(_)
         | Target::Bench(_)
         | Target::Field(_)
+        | Target::FieldExceptThis(_)
         | Target::AttackUser => false,
     }
 }
@@ -255,6 +268,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::BasicEnergyOf(_)
         | CardFilter::EnergyOf(_)
         | CardFilter::AttachableFromHand
+        | CardFilter::CanBeBenched
         | CardFilter::Trainer(_)
         | CardFilter::AnyTrainer
         | CardFilter::DifferentTypeFromPicked
