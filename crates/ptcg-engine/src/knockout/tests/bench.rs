@@ -7,7 +7,10 @@ use crate::catalog::{
     TriggerPokemon, TriggerWhen, Whose,
 };
 use crate::decision::{Choice, DecisionKind, NewActiveReason, Outcome};
-use crate::effect::{Cond, Effect, Expr, Flips, PlayerSpec, PrizeChange, Target, Var};
+use crate::effect::{
+    CardFilter, CardSource, Cond, Destination, Effect, Expr, Flips, PlayerSpec, PrizeChange,
+    Target, Var,
+};
 use crate::ids::CardId;
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::state::GameState;
@@ -184,6 +187,36 @@ fn losing_the_tagged_pokemon_trims_before_choosing_the_new_active() {
             (OPPONENT, DecisionKind::NewActive { reason }),
         ]
     );
+}
+
+/// 残り HP の無いポケモンがいても、先にベンチを減らす。きぜつの処理はそのあと。
+#[test]
+fn the_bench_is_trimmed_before_knocked_out_pokemon_leave() {
+    let you = side(ATTACKER, &[]).stadium(WIDE);
+    let mut game = game(you, side(PLAIN, &[TERA, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN]));
+    game.resolve(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Stadium,
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+        Effect::PlaceDamageCounters {
+            target: Target::Active(PlayerSpec::Opponent),
+            count: Expr::Const(10),
+        },
+    ]));
+    check_saved(&mut game);
+    let trim = DecisionKind::TrimBench { count: 1 };
+    assert_eq!(game.waiting(), (OPPONENT, trim));
+    assert_eq!(game.active(OPPONENT).damage_counters().0, 10);
+    let first = game.decision().choices()[0];
+    game.apply(first);
+    let take = DecisionKind::TakePrize { count: 1 };
+    assert_eq!(game.waiting(), (YOU, take));
 }
 
 /// 少ない数を優先する。

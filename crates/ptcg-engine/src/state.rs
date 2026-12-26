@@ -30,6 +30,7 @@ use crate::derived::{Derived, DerivedCache, PokemonDerived, compute_derived};
 use crate::event::{Event, EventQueue, PokemonRef};
 use crate::history::{Happening, History};
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::knockout::KnockOutFrame;
 use crate::play::UsedAbilities;
 use crate::rng::GameRng;
 use crate::setup::SetupReport;
@@ -2170,6 +2171,8 @@ impl GameState {
                     | Frame::Trigger(_)
                     | Frame::Checkup(_)
                     | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
+                    // ベンチを減らしてから、きぜつの処理をする（公式 Q&A のゼロの大空洞）。
+                    | Frame::KnockOut(KnockOutFrame::TrimBench { .. })
             )
         });
         if self.core.board.cards.len() > MAX_CARDS {
