@@ -543,6 +543,9 @@ pub struct PokemonTraits {
     pub energy_type: Option<EnergyType>,
     /// この進化段階。いちばん上のカードで判定する。
     pub stage: Option<Stage>,
+    /// 進化ポケモン（1 進化か 2 進化）。いちばん上のカードで判定する。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub evolved: bool,
     /// このタグ。いちばん上のカードで判定する。
     pub tag: Option<CardTag>,
     /// このカードと同じ名前。

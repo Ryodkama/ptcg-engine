@@ -1534,6 +1534,7 @@ impl<'a> Writer<'a> {
         let PokemonTraits {
             energy_type,
             stage,
+            evolved,
             tag,
             name,
             except_name,
@@ -1561,6 +1562,7 @@ impl<'a> Writer<'a> {
             fields.push(format!("except_name: Some({})", self.card(card)?));
         }
         for (field, set) in [
+            ("evolved", evolved),
             ("except_this", except_this),
             ("with_ability", with_ability),
             ("damaged", damaged),
