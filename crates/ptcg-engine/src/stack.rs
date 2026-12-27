@@ -302,15 +302,28 @@ impl GameState {
     /// デバッグビルドでだけ、選択を受け付けたあとの状態が不変条件を破っていれば panic する
     /// （[`GameState::step`] と同じ）。
     pub fn apply(&mut self, choice: Choice) -> Result<(), ChoiceError> {
+        self.apply_if(choice, |_, decision| decision.offers(choice))
+    }
+
+    /// 待っている判断が `accepts` を満たすときだけ、`choice` で答える。
+    pub(crate) fn apply_if(
+        &mut self,
+        choice: Choice,
+        accepts: impl FnOnce(&GameState, &PendingDecision) -> bool,
+    ) -> Result<(), ChoiceError> {
         #[cfg(debug_assertions)]
         let before = self.baseline();
-        self.apply_unchecked(choice)?;
+        self.apply_unchecked(choice, accepts)?;
         #[cfg(debug_assertions)]
         self.assert_invariants(&before);
         Ok(())
     }
 
-    fn apply_unchecked(&mut self, choice: Choice) -> Result<(), ChoiceError> {
+    fn apply_unchecked(
+        &mut self,
+        choice: Choice,
+        accepts: impl FnOnce(&GameState, &PendingDecision) -> bool,
+    ) -> Result<(), ChoiceError> {
         // `step` を経ずに上限を下げた設定に変えたときも、上限を超えて答えさせない。
         if self.decision_limit_reached() {
             return Err(ChoiceError::NotWaiting);
@@ -319,8 +332,10 @@ impl GameState {
             return Err(ChoiceError::NotWaiting);
         };
         let offers = match self.offered() {
-            Some(decision) => Some(decision.offers(choice)),
-            None => frame.decision(self).map(|decision| decision.offers(choice)),
+            Some(decision) => Some(accepts(self, decision)),
+            None => frame
+                .decision(self)
+                .map(|decision| accepts(self, &decision)),
         };
         match offers {
             Some(true) => {}
@@ -398,6 +413,14 @@ impl GameState {
     fn waiting_decision(&self) -> Option<PendingDecision> {
         match &self.stack().progress {
             Progress::Waiting(frame) => self.offered().cloned().or_else(|| frame.decision(self)),
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
+        }
+    }
+
+    /// 判断を待っているフレーム。
+    pub(crate) fn waiting_frame(&self) -> Option<&Frame> {
+        match &self.stack().progress {
+            Progress::Waiting(frame) => Some(frame),
             Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
         }
     }

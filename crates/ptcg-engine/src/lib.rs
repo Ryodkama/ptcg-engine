@@ -9,6 +9,7 @@ mod catalog;
 mod checkup;
 mod condition;
 mod config;
+mod copies;
 mod damage;
 mod decision;
 mod derived;
@@ -48,6 +49,7 @@ pub use catalog::{
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};
+pub use copies::ChoiceCopies;
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,

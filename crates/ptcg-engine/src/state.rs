@@ -455,6 +455,11 @@ impl GameState {
         &mut self.core.rng
     }
 
+    /// 乱数の状態が `other` と同じか。
+    pub(crate) fn same_rng(&self, other: &GameState) -> bool {
+        self.core.rng == other.core.rng
+    }
+
     pub(crate) fn stack(&self) -> &Stack {
         &self.core.stack
     }
