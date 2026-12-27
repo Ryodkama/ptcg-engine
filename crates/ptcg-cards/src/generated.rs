@@ -13,6 +13,8 @@ mod attack_tests;
 mod borrowing_tests;
 mod cards;
 mod damage;
+#[cfg(test)]
+mod deck_tests;
 mod energy;
 mod field;
 #[cfg(test)]

@@ -6,9 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, CardTag, CardTags, EnergyType, Hp, Stage, TrainerKind};
+use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind};
 use crate::condition::{SpecialCondition, SpecialConditions};
-use crate::ids::{AttackIndex, AttackRef, CardId, PlayerId, Skill};
+use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill};
 use crate::knockout::AttackKnockOut;
 
 /// ポケモンの特性 1 つ。
@@ -28,6 +28,14 @@ pub struct Ability {
     /// でだけ場に出せ、進化でも、ベンチに出す効果でも場に出せない。
     #[serde(default)]
     pub enters_only_by_replacing: bool,
+    /// 「対戦準備でポケモンをバトル場に出すとき、このカードが手札にあるなら、ウラにしてバトル場に出してよい」。
+    /// たねポケモンでなくてもよいが、「手札にたねポケモンがある」ことにはならない。
+    #[serde(default)]
+    pub active_in_setup: bool,
+    /// 「この効果は、この特性を持つポケモンが何匹いても、重ならない」。同じ出来事に合わせて働く
+    /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
+    #[serde(default)]
+    pub triggers_once: bool,
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。
@@ -58,6 +66,8 @@ pub(crate) struct Reads {
     pub(crate) hands: bool,
     /// トラッシュにある、この名前のカードの枚数。
     pub(crate) discarded: Option<CardId>,
+    /// このプレイヤーのトラッシュに、名前にこの言葉がつくカードがあるか。
+    pub(crate) discarded_part: Option<(Whose, NamePartId)>,
 }
 
 impl Passive {
@@ -78,6 +88,7 @@ impl Passive {
             | PassiveCondition::FewerThan { filter: wanted, .. }
             | PassiveCondition::AtLeast { filter: wanted, .. } => filter(wanted),
             PassiveCondition::Hand(_) => reads.hands = true,
+            PassiveCondition::Discarded(whose, part) => reads.discarded_part = Some((whose, part)),
             PassiveCondition::Always
             | PassiveCondition::MorePrizesRemaining
             | PassiveCondition::StadiumInPlay(_)
@@ -186,6 +197,9 @@ pub enum PassiveCondition {
     AllInPlay([Option<CardId>; 4]),
     /// 手札の枚数の条件を満たすあいだ。
     Hand(HandCondition),
+    /// トラッシュに、名前にこの言葉がつくカードがあるあいだ（「相手のトラッシュに、名前に「●●」とつく
+    /// カードがあるなら」）。
+    Discarded(Whose, NamePartId),
 }
 
 /// [`PassiveCondition::Hand`] の、手札の枚数の条件。枚数は両者に見える。
@@ -209,6 +223,9 @@ pub enum Recipients {
     /// プレイヤー。[`ContinuousEffect::CannotPlay`] のようにプレイヤーにかかる効果だけが働き、
     /// ポケモンを守る効果では防げない（上級ガイド p.37）。
     Players(Whose),
+    /// 場にこのタグのポケモンがいるプレイヤー（「自分の場に「テラスタル」のポケモンがいるプレイヤー」）。
+    /// タグはいちばん上のカードで判定する。
+    PlayersWith(Whose, CardTag),
 }
 
 /// 場のポケモンの絞り込み。
@@ -466,6 +483,16 @@ pub enum ContinuousEffect {
         /// 増減する個数。
         amount: i8,
     },
+    /// 層 3：この並び順のワザに必要なエネルギーが、【無】エネルギーこの個数になる。条件で必要なエネルギーが
+    /// 決まるワザ（上級ガイド p.68）と同じく、増減する効果は受けない（ガイドに記述なし）。
+    AttackCostBecomes {
+        /// ワザの並び順。
+        attack: AttackIndex,
+        /// 必要な【無】エネルギーの個数。
+        colorless: u8,
+    },
+    /// 層 3：ワザに必要なエネルギーが、この個数ぶん少なくなる。どのタイプのエネルギーを減らしてもよい。
+    AttackCostLess(u8),
     /// 層 3：ワザに必要なエネルギーがなくなる。
     NoAttackCost,
     /// 層 3：ワザに必要な【無】エネルギーがなくなる。
@@ -593,6 +620,30 @@ pub enum ContinuousEffect {
     /// （公式 Q&A のルリリ「ぴょんぴょんチャージ」とメガアブソルZex「ブラッディフィアー」は、山札からなら
     /// つけられるとする）。[`Recipients::Players`] と組み合わせる。
     CannotAttachSpecialEnergy,
+    /// 層 4：相手のワザと特性の効果で、ダメカンがのらない。ワザのダメージは受け、特殊状態、トレーナーズ、自分の
+    /// 効果のダメカンはのる。のせ替えるダメカンは、取り除いたままなくなる。
+    NoCountersFromOpponents,
+    /// 層 4：相手のワザと特性の効果を受けない。ワザのダメージは受ける。相手の場のポケモンの特性による継続効果も
+    /// 受けない。
+    NoOpponentsEffects,
+    /// 層 4：相手の特性の効果を受けない。ワザの効果は受ける。
+    NoOpponentsAbilityEffects,
+    /// 層 4：のっているダメカンを、別のポケモンにのせ替えられない。
+    CountersCannotMove,
+    /// 層 1：付いているこのタイプの基本エネルギーが、1 枚でこの個数ぶんとして働く。2 つ以上受けても、いちばん
+    /// 多い個数。
+    BasicEnergyUnits {
+        /// 基本エネルギーのタイプ。
+        energy_type: EnergyType,
+        /// 個数。
+        units: u8,
+    },
+    /// 「このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない」。場では何もしない。
+    StaysInDiscard,
+    /// 層 4：プレイヤーがベンチに出せるポケモンの数が、この数になる。2 つ以上なら、少ない数を優先する。今の
+    /// ベンチのほうが多ければ、減るまで持ち主がトラッシュする。[`Recipients::Players`] か
+    /// [`Recipients::PlayersWith`] と組み合わせる。
+    BenchCapacity(u8),
     /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
     ConditionCounters {
         /// 数を変える特殊状態。
@@ -608,6 +659,16 @@ pub enum ContinuousEffect {
         /// 働く条件。
         when: DamageCondition,
     },
+    /// 置き換え：HP がまんたんの状態で、相手のポケモンからワザのダメージを受けてきぜつするとき、きぜつせず、
+    /// 残り HP が 10 で残り、このカードをトラッシュする。どうぐだけが持つ。ほかの効果で残るなら働かない。
+    SurviveAttackThenDiscard,
+    /// 層 4：ワザのダメージを受けるとき、持ち主がコインを 1 回投げ、オモテなら、そのダメージを受けない。
+    /// ダメージ計算のあと、ダメカンをのせる前に投げる。もう受けないと決まっていれば投げず、「相手のバトル
+    /// ポケモンにかかっている効果を計算しない」ワザでも投げない。
+    AvoidAttackDamageOnHeads,
+    /// 置き換え：ワザのダメージを受けてきぜつするとき、持ち主がコインを 1 回投げ、オモテなら、きぜつせず、
+    /// 残り HP が 10 で残る。
+    SurviveAttackOnHeads,
     /// 置き換え：きぜつしたとき、トラッシュせず、ポケモンのカードを手札にもどす。ポケモン以外の
     /// カードはトラッシュする（きぜつの処理の手順 3）。
     KnockedOutToHand(KnockOutCondition),
@@ -699,11 +760,19 @@ pub enum KnockOutCondition {
     /// バトル場で、ワザのダメージを受けてきぜつしたときだけ。ダメージを受けたときの場所で決め、ワザの
     /// 効果でベンチにもどっていてもよい（公式 Q&A のマタドガス「もろともボム」と「マジックウィップ」）。
     AttackDamageInActive(DamageCondition),
+    /// 相手の、このタグを持つポケモンから、ワザのダメージを受けてきぜつしたときだけ（「相手の「ポケモンex」
+    /// から」）。
+    AttackDamageFromOpponentsWithTag(CardTag),
 }
 
 impl KnockOutCondition {
     /// `owner` のポケモンのきぜつに働くか。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
-    pub(crate) fn holds(self, attack: Option<AttackKnockOut>, owner: PlayerId) -> bool {
+    pub(crate) fn holds(
+        self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
         match self {
             KnockOutCondition::Any => true,
             KnockOutCondition::AttackDamage(when) => {
@@ -711,6 +780,11 @@ impl KnockOutCondition {
             }
             KnockOutCondition::AttackDamageInActive(when) => {
                 attack.is_some_and(|attack| attack.in_active && when.holds(attack.user, owner))
+            }
+            KnockOutCondition::AttackDamageFromOpponentsWithTag(tag) => {
+                let from = attack.filter(|attack| attack.user != owner);
+                from.and_then(|attack| catalog.pokemon(attack.user_card?))
+                    .is_some_and(|stats| stats.tags.contains(tag))
             }
         }
     }

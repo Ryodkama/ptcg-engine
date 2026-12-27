@@ -123,6 +123,9 @@ pub struct FieldPokemon {
     /// 場に出した番か、進化した番。準備で置いたポケモンは `None`。
     /// その番には進化できない（あそびかた「ポケモンを進化させる」、上級ガイド p.8）。
     entered_turn: Option<NonZeroU32>,
+    /// 退化してから進化していないか。`entered_turn` は、退化した番も指す。
+    #[serde(default)]
+    devolved: bool,
     damage: DamageCounters,
     /// 特殊状態。バトル場にいるときだけ持つ。
     #[serde(default)]
@@ -163,6 +166,7 @@ impl FieldPokemon {
             energies: SmallVec::new(),
             tools: SmallVec::new(),
             entered_turn,
+            devolved: false,
             damage: DamageCounters::default(),
             conditions: SpecialConditions::default(),
             knocked_out: false,
@@ -262,6 +266,31 @@ impl FieldPokemon {
         self.evolved_from.push(self.card);
         self.card = card;
         self.entered_turn = Some(turn);
+        self.devolved = false;
+    }
+
+    /// いちばん上の進化カードをはがし、下のカードを上にする。その番には進化できない。進化前のカードが無ければ
+    /// `None`。
+    pub(crate) fn devolve(&mut self, turn: NonZeroU32) -> Option<CardIdx> {
+        let base = self.evolved_from.pop()?;
+        self.entered_turn = Some(turn);
+        self.devolved = true;
+        Some(std::mem::replace(&mut self.card, base))
+    }
+
+    /// 進化していて、最後に場に出てから退化していないか。
+    pub(crate) fn was_evolved(&self) -> bool {
+        !self.evolved_from.is_empty() && !self.devolved
+    }
+
+    pub(crate) fn set_devolved(&mut self, devolved: bool) {
+        self.devolved = devolved;
+    }
+
+    /// 退化してから進化していないか。
+    #[must_use]
+    pub fn devolved(&self) -> bool {
+        self.devolved
     }
 
     /// いちばん上のカードを `card` に替える。ほかはすべて残る。
@@ -349,6 +378,10 @@ pub struct PlayerZones {
     bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     /// 今のベンチの枠の数。`MAX_BENCH` 以下。
     bench_capacity: u8,
+    /// ベンチの数を最後に変えたスタジアムが、このプレイヤーのものか。おたがいがベンチを減らすときは、
+    /// このプレイヤーから行う。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    trims_first: bool,
     /// このプレイヤーが出したスタジアム。場のスタジアムは両者を合わせて 1 枚まで。
     stadium: Option<CardIdx>,
     /// 使っている途中のグッズとサポート。
@@ -385,6 +418,8 @@ pub(crate) struct UncheckedPlayerZones {
     active: Option<FieldPokemon>,
     bench: ArrayVec<FieldPokemon, MAX_BENCH>,
     bench_capacity: u8,
+    #[serde(default)]
+    trims_first: bool,
     // スタジアムと使っている途中のカードを持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     stadium: Option<CardIdx>,
@@ -403,6 +438,7 @@ impl UncheckedPlayerZones {
             active,
             bench,
             bench_capacity,
+            trims_first,
             stadium,
             playing,
         } = self;
@@ -414,6 +450,7 @@ impl UncheckedPlayerZones {
             active,
             bench,
             bench_capacity,
+            trims_first,
             stadium,
             playing,
         }
@@ -472,6 +509,7 @@ impl Default for PlayerZones {
             active: None,
             bench: ArrayVec::new(),
             bench_capacity: DEFAULT_BENCH_CAPACITY,
+            trims_first: false,
             stadium: None,
             playing: SmallVec::new(),
         }
@@ -781,6 +819,14 @@ impl PlayerZones {
     /// 山札の上のカードを取り除いて返す。山札が無ければ `None`。
     pub(crate) fn pop_deck_top(&mut self) -> Option<CardIdx> {
         self.deck.pop()
+    }
+
+    pub(crate) fn set_trims_first(&mut self, first: bool) {
+        self.trims_first = first;
+    }
+
+    pub(crate) fn trims_first(&self) -> bool {
+        self.trims_first
     }
 
     /// ベンチの枠の数を変える。呼ぶ側が範囲（`MAX_BENCH` 以下で、今の枚数以上）を確かめる。

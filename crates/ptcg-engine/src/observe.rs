@@ -11,8 +11,7 @@ use std::num::NonZeroU8;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
-use crate::card::CardInstance;
-use crate::catalog::{CardKind, ContinuousEffect, EnergyType, Passive, Provides, Trigger};
+use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -623,7 +622,7 @@ impl GameState {
             conditions: *pokemon.conditions(),
             effects: self.pokemon_effect_views(pokemon),
             knocked_out: pokemon.is_knocked_out_by_effect(),
-            this_turn: self.this_turn_view(pokemon.id()),
+            this_turn: self.this_turn_view(owner, pokemon.id()),
             stats: self.stats_view(pokemon.card()),
         };
         let hand = if me == owner {
@@ -671,23 +670,15 @@ impl GameState {
     fn provided_energies(&self, pokemon: &FieldPokemon, me: PlayerId) -> Vec<ProvidedEnergy> {
         let mut provided = Vec::with_capacity(pokemon.energies().len());
         for &card in pokemon.energies() {
-            let Some(id) = self.card(card).map(CardInstance::id) else {
+            let derived = self.derived().pokemon(pokemon.card());
+            let Some(unit) = derived.and_then(|values| values.energy().unit(card)) else {
                 continue;
             };
-            // 基本エネルギーだけなら、派生値を引かずに決まる。
-            let (provides, units) = match self.catalog().kind(id) {
-                Some(CardKind::BasicEnergy { energy_type }) => (Provides::Type(energy_type), 1),
-                Some(CardKind::SpecialEnergy) => {
-                    let derived = self.derived().pokemon(pokemon.card());
-                    let Some(unit) = derived.and_then(|values| values.energy().unit(card)) else {
-                        continue;
-                    };
-                    (unit.provides, unit.count)
-                }
-                Some(CardKind::Pokemon { .. } | CardKind::Trainer(_)) | None => continue,
-            };
             if self.is_known(card, me) {
-                provided.push(ProvidedEnergy { provides, units });
+                provided.push(ProvidedEnergy {
+                    provides: unit.provides,
+                    units: unit.count,
+                });
             }
         }
         provided

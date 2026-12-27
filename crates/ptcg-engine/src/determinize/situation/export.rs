@@ -224,7 +224,7 @@ impl InformationSet {
         let base = &self.base;
         let zones = base.zones(player);
         let id = |card: CardIdx| base.card(card).map(CardInstance::id);
-        let field = |pokemon| self.pokemon_situation(pokemon);
+        let field = |pokemon| self.pokemon_situation(player, pokemon);
         let history = base.history();
         let effects = base.recorded_player_effects(player);
         let effects = effects.filter_map(|(effect, period, origin)| {
@@ -244,6 +244,7 @@ impl InformationSet {
                     user: attack.user,
                     in_active: attack.in_active,
                     more_prizes: attack.more_prizes,
+                    user_card: attack.user_card,
                 }),
             })
         });
@@ -259,6 +260,7 @@ impl InformationSet {
             active: field(zones.active()?)?,
             bench: zones.bench().iter().filter_map(field).collect(),
             bench_capacity: zones.bench_capacity(),
+            trims_first: zones.trims_first(),
             discard: self.ids_of(zones.discard()),
             stadium: zones.stadium().and_then(id),
             effects: effects.collect(),
@@ -282,8 +284,12 @@ impl InformationSet {
         })
     }
 
-    fn pokemon_situation(&self, pokemon: &FieldPokemon) -> Option<PokemonSituation> {
-        let this_turn = self.base.this_turn_view(pokemon.id());
+    fn pokemon_situation(
+        &self,
+        owner: PlayerId,
+        pokemon: &FieldPokemon,
+    ) -> Option<PokemonSituation> {
+        let this_turn = self.base.this_turn_view(owner, pokemon.id());
         let effects = self.base.recorded_effects(pokemon.id());
         let effects = effects.filter_map(|recorded| {
             Some(PokemonEffectSituation {
@@ -305,11 +311,13 @@ impl InformationSet {
             tools: self.ids_of(pokemon.tools()),
             damage_counters: pokemon.damage_counters(),
             entered_turn: pokemon.entered_turn(),
+            devolved: pokemon.devolved(),
             conditions: *pokemon.conditions(),
             effects: effects.collect(),
             moved_from_bench: this_turn.moved_from_bench(),
             healed: this_turn.healed(),
             tool_attached_from_hand: this_turn.tool_attached_from_hand(),
+            attack_damage_taken: this_turn.attack_damage_taken(),
         })
     }
 

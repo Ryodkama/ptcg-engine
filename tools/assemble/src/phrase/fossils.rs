@@ -1,16 +1,17 @@
 //! 化石とその進化ポケモン、ワザが書かれている「ポケモンのどうぐ」の句の型（#227）。
 
 use ptcg_engine::{
-    AttackerKind, Cond, ContinuousEffect, DamageCondition, Effect, FieldFilter, Passive,
-    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients,
-    TrainerKind, Whose,
+    AttackerKind, Cond, ContinuousEffect, DamageCondition, Destination, Effect, FieldFilter,
+    Passive, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position,
+    Recipients, Target, TrainerKind, Whose,
 };
 
 use super::passive::{PassivePhrase, this_on_bench};
 use super::usage::attach_one_to_each;
 use super::{
-    BENCH_NOTE, BuildError, Follow, Phrase, effect, energy_filter, evolve_each, hit_chosen,
-    only_one, own_deck, prizes_are, shuffled, up_to, usable, without_printed,
+    BENCH_NOTE, BuildError, Follow, Phrase, Vars, choose_pokemon, effect, energy_filter,
+    evolve_each, hit_chosen, only_one, own_deck, prizes_are, shuffled, up_to, usable,
+    without_printed,
 };
 use crate::slot::traits;
 
@@ -70,6 +71,10 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         },
     },
     PassivePhrase {
+        key: "このポケモンは、相手のポケモンから特性の効果を受けない。",
+        build: |_| Ok(vec![this(ContinuousEffect::NoOpponentsAbilityEffects)]),
+    },
+    PassivePhrase {
         key: "このポケモンは、特殊エネルギーがついている相手のポケモンから、ワザのダメージや効果を受けない。",
         build: |_| {
             let from = AttackerKind::WithSpecialEnergy;
@@ -95,6 +100,26 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         },
     },
 ];
+
+/// 「退化させる」に続く文。
+const DEVOLVED_NOTE: &str = "はがしたカードは、相手の手札にもどす。";
+
+fn devolve(target: Target, to: Destination) -> Effect {
+    Effect::Devolve { target, to }
+}
+
+/// 相手の進化しているポケモン全員から、1 枚ずつはがす。
+pub(crate) fn devolve_all(to: Destination, v: &mut Vars) -> Result<Effect, BuildError> {
+    let evolved = v.fresh()?;
+    Ok(Effect::seq([
+        Effect::CollectPokemonMatching {
+            from: PokemonGroup::Field(OPPONENT),
+            filter: PokemonFilter::Evolved,
+            store: evolved,
+        },
+        devolve(Target::Chosen(evolved), to),
+    ]))
+}
 
 /// ワザの句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
@@ -125,6 +150,35 @@ pub(crate) const PHRASES: &[Phrase] = &[
             without_printed(hit_chosen(group, damaged, 1, p.n(1)?, v))
         },
         follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手の進化しているバトルポケモンから、「進化カード」を{n}枚はがして退化させる。",
+        build: |p, _| {
+            only_one(p.n(0)?)?;
+            effect(devolve(Target::Active(OPPONENT), Destination::Hand))
+        },
+        follow: Follow::RequiredNote(DEVOLVED_NOTE),
+    },
+    Phrase {
+        key: "相手の進化しているポケモンを{n}匹選び、「進化カード」を{n}枚はがして退化させる。",
+        build: |p, v| {
+            only_one(p.n(1)?)?;
+            let chosen = v.fresh()?;
+            let field = PokemonGroup::Field(OPPONENT);
+            effect(Effect::seq([
+                choose_pokemon(field, PokemonFilter::Evolved, p.n(0)?, chosen),
+                devolve(Target::Chosen(chosen), Destination::Hand),
+            ]))
+        },
+        follow: Follow::RequiredNote(DEVOLVED_NOTE),
+    },
+    Phrase {
+        key: "相手の進化しているポケモン全員の上から、それぞれ「進化カード」を{n}枚ずつはがして退化させる。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            effect(devolve_all(Destination::Hand, v)?)
+        },
+        follow: Follow::RequiredNote(DEVOLVED_NOTE),
     },
     Phrase {
         key: "このワザは、相手のサイドの残り枚数が{n}枚のときにしか使えない。",

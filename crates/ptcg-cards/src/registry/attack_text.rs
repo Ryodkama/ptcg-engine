@@ -37,14 +37,17 @@ enum Modifier {
     /// 掛ける数と、効果文の「×{n}ダメージ」の `{n}`。
     Times(Expr, u16),
     Minus(Expr),
+    /// 条件を満たせば、この数になる。
+    Become(Cond, u16),
 }
 
 impl Modifier {
-    fn mark(&self) -> DamageMark {
+    fn mark(&self) -> Option<DamageMark> {
         match self {
-            Modifier::Plus(_) => DamageMark::Plus,
-            Modifier::Times(..) => DamageMark::Times,
-            Modifier::Minus(_) => DamageMark::Minus,
+            Modifier::Plus(_) => Some(DamageMark::Plus),
+            Modifier::Times(..) => Some(DamageMark::Times),
+            Modifier::Minus(_) => Some(DamageMark::Minus),
+            Modifier::Become(..) => None,
         }
     }
 }
@@ -60,6 +63,8 @@ pub enum TextPart<'a> {
     Times(&'a Expr, u16),
     /// [`minus_damage`]
     Minus(&'a Expr),
+    /// [`become_damage`]
+    Become(&'a Cond, u16),
     /// [`also_damage`]
     AlsoDamage(&'a DamageSpec),
     /// 相手のバトルポケモンへのダメージの弱点・抵抗力の計算（[`damage_weakness`]）。
@@ -85,6 +90,7 @@ impl AttackText {
             Modifier::Plus(e) => TextPart::Bonus(e),
             Modifier::Times(e, unit) => TextPart::Times(e, *unit),
             Modifier::Minus(e) => TextPart::Minus(e),
+            Modifier::Become(cond, damage) => TextPart::Become(cond, *damage),
         });
         let extra = self.extra_damage.iter().map(TextPart::AlsoDamage);
         let ignoring = self.ignores_effects.then_some(TextPart::IgnoringEffects);
@@ -138,7 +144,7 @@ impl AttackText {
         let main = match (printed, self.modifiers.as_slice()) {
             (None, []) => None,
             (None, [modifier]) => {
-                return Err(AttackTextError::MarkMismatch(None, Some(modifier.mark())));
+                return Err(AttackTextError::MarkMismatch(None, modifier.mark()));
             }
             (Some(damage), []) => match damage.mark {
                 None => Some(Expr::Const(damage.base)),
@@ -158,8 +164,15 @@ impl AttackText {
                         Expr::Mul(base, Box::new(e))
                     }
                     (Some(DamageMark::Minus), Modifier::Minus(e)) => Expr::Sub(base, Box::new(e)),
+                    (None, Modifier::Become(cond, damage)) => {
+                        let holds = Expr::Holds(Box::new(cond.clone()));
+                        let not = Expr::Holds(Box::new(Cond::Not(Box::new(cond))));
+                        let changed = Expr::Mul(Box::new(Expr::Const(damage)), Box::new(holds));
+                        let same = Expr::Mul(base, Box::new(not));
+                        Expr::Add(Box::new(same), Box::new(changed))
+                    }
                     (mark, _) => {
-                        return Err(AttackTextError::MarkMismatch(mark, Some(modifier.mark())));
+                        return Err(AttackTextError::MarkMismatch(mark, modifier.mark()));
                     }
                 };
                 Some(expr)
@@ -252,6 +265,12 @@ pub fn times_damage(count: Expr, unit: u16) -> AttackText {
 #[must_use]
 pub fn minus_damage(amount: Expr) -> AttackText {
     modifier(Modifier::Minus(amount))
+}
+
+/// 「〜なら、このワザのダメージは「{n}」になる」。記号の無い表記の素点を変える。
+#[must_use]
+pub fn become_damage(when: Cond, damage: u16) -> AttackText {
+    modifier(Modifier::Become(when, damage))
 }
 
 fn modifier(modifier: Modifier) -> AttackText {

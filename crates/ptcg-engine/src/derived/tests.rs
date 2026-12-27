@@ -1789,3 +1789,89 @@ fn damage_to_the_opponents_active_can_depend_on_its_tag() {
         assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(1));
     }
 }
+
+/// 「どのタイプのエネルギーでも 1 個ぶん少なくなる」。増えるぶんとは打ち消し合う（公式 Q&A のドラパルトexと
+/// 夜の鉱山）。
+#[test]
+fn a_cost_can_be_less_by_an_energy_of_any_type() {
+    let less = |effects: &[ContinuousEffect]| {
+        let passives: Vec<Passive> = effects.iter().map(|&effect| this(effect)).collect();
+        let pokemon = plain()
+            .attack(&[FIRE, WATER, COLORLESS], 30)
+            .ability(passives);
+        catalog_with(|c| c.add_pokemon(ABILITY_A, pokemon))
+    };
+    let usable = |catalog: &Arc<dyn CardCatalog>, energies: &[CardId]| {
+        let active = pokemon(ABILITY_A).energies(energies.iter().copied());
+        let mut game = Scenario::new(Arc::clone(catalog))
+            .you(Side::new().active(active))
+            .opponent(Side::new().active(WATER_MON))
+            .build();
+        game.offered_attacks().contains(&1)
+    };
+    let (fire, water) = (FIRE_ENERGY, WATER_ENERGY);
+    let once = less(&[ContinuousEffect::AttackCostLess(1)]);
+    assert!(usable(&once, &[fire, water]));
+    assert!(usable(&once, &[fire, fire]));
+    assert!(usable(&once, &[water, water]));
+    assert!(!usable(&once, &[fire]));
+    let twice = less(&[ContinuousEffect::AttackCostLess(1); 2]);
+    assert!(usable(&twice, &[water]));
+    let more = [
+        ContinuousEffect::AttackCostLess(1),
+        ContinuousEffect::AttackCost(1),
+    ];
+    let even = less(&more);
+    assert!(!usable(&even, &[fire, water]));
+    assert!(usable(&even, &[fire, fire, fire]));
+    let game = duel(once, ABILITY_A);
+    let view = game.state().observe(YOU);
+    let stats = view.player(YOU).active().unwrap().stats().unwrap();
+    assert_eq!(stats.attack_costs(), [1, 2]);
+}
+
+/// おいしげる：1 枚が 2 個ぶんになり、重ならない。数える効果にも、選ぶ個数にも働く（公式 Q&A のアローラ
+/// ナッシー「スケールアップ」）。
+#[test]
+fn basic_energy_can_count_as_two() {
+    let double = Passive::new(
+        own(Position::Any),
+        ContinuousEffect::BasicEnergyUnits {
+            energy_type: FIRE,
+            units: 2,
+        },
+    );
+    let grows = this(ContinuousEffect::MaxHp(20)).per(PassiveCount::EnergiesOnThis(FIRE));
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, with_ability([double]))
+            .add_pokemon(ABILITY_B, with_ability([grows]))
+    });
+    let active = pokemon(ABILITY_B).energies([FIRE_ENERGY, WATER_ENERGY]);
+    for (doublers, fire) in [(0, 1), (1, 2), (2, 2)] {
+        let you = (0..doublers).fold(Side::new().active(active.clone()), |side, _| {
+            side.bench(ABILITY_A)
+        });
+        let mut game = Scenario::new(Arc::clone(&catalog))
+            .you(you)
+            .opponent(Side::new().active(pokemon(WATER_MON).energies([FIRE_ENERGY])))
+            .build();
+        let d = derived(&game);
+        let mine = of(&d, game.active(YOU).card());
+        assert_eq!(mine.energy().count_of(FIRE), fire);
+        assert_eq!(mine.energy().total(), fire + 1);
+        let hp = 60 + 20 * u16::try_from(fire).unwrap();
+        assert_eq!(mine.max_hp(), Some(Hp(hp)));
+        let theirs = of(&d, game.active(OPPONENT).card());
+        assert_eq!(theirs.energy().total(), 1);
+        // にげるためのエネルギー 2 個は、2 個ぶんの 1 枚で払える。
+        if doublers > 0 {
+            game.apply(Choice::Retreat);
+            let fire = game.active(YOU).energies()[0];
+            game.choose(fire);
+            assert!(matches!(
+                game.waiting(),
+                (YOU, DecisionKind::NewActive { .. }) | (YOU, DecisionKind::MainAction)
+            ));
+        }
+    }
+}

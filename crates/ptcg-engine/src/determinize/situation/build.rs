@@ -15,6 +15,7 @@ use super::{
 use crate::applied::{AppliedEffects, AppliedKind, Origin, PlayerEffects, Recorded};
 use crate::card::CardInstance;
 use crate::catalog::CardCatalog;
+use crate::damage::DamageCounters;
 use crate::effect::work;
 use crate::history::{Happening, History, KnockOutRecord, UsedAttack};
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
@@ -358,7 +359,9 @@ impl<'a> Table<'a> {
 
     /// 両者に見えるカードを置く。
     fn public(&mut self, player: PlayerId, side: &PublicSide) -> Result<(), SituationError> {
-        of_mut(&mut self.zones, player).set_bench_capacity(side.bench_capacity);
+        let zones = of_mut(&mut self.zones, player);
+        zones.set_bench_capacity(side.bench_capacity);
+        zones.set_trims_first(side.trims_first);
         for (number, pokemon) in side.field().enumerate() {
             let made = self.pokemon(player, pokemon)?;
             let zone = if number == 0 {
@@ -394,6 +397,7 @@ impl<'a> Table<'a> {
         let entered = entered.map(|turn| self.past_turn(turn)).transpose()?;
         let mut made =
             FieldPokemon::new(card, id, entered).with_cards(&evolved_from, &energies, &tools);
+        made.set_devolved(pokemon.devolved);
         made.place_damage_counters(pokemon.damage_counters);
         *made.conditions_mut() = pokemon.conditions;
         of_mut(&mut self.field, player).push((id, made.cards().collect()));
@@ -583,7 +587,7 @@ impl<'a> Table<'a> {
     ) -> Result<(), SituationError> {
         let ids: Vec<PokemonId> = of(&self.field, player).iter().map(|(id, _)| *id).collect();
         for (id, pokemon) in ids.into_iter().zip(side.field()) {
-            self.record_pokemon(id, pokemon, turn, log)?;
+            self.record_pokemon(player, id, pokemon, turn, log)?;
         }
         for effect in &side.effects {
             let origin = self.origin(effect.source)?;
@@ -647,6 +651,7 @@ impl<'a> Table<'a> {
 
     fn record_pokemon(
         &mut self,
+        owner: PlayerId,
         id: PokemonId,
         pokemon: &PokemonSituation,
         turn: TurnInfo,
@@ -663,6 +668,12 @@ impl<'a> Table<'a> {
             if happened {
                 log.history.record(Some(turn), id, happening);
             }
+        }
+        let taken = pokemon.attack_damage_taken;
+        if taken != DamageCounters::default()
+            && !log.history.restore_attack_damage(turn, owner, id, taken)
+        {
+            return Err(SituationError::Turn(0));
         }
         for effect in &pokemon.effects {
             let kind = match &effect.effect {
@@ -709,6 +720,10 @@ impl<'a> Table<'a> {
         owner: PlayerId,
         record: &KnockOutSituation,
     ) -> Result<KnockOutRecord, SituationError> {
+        let user_card = record.attack.and_then(|attack| attack.user_card);
+        if let Some(id) = user_card {
+            self.check_defined(id)?;
+        }
         Ok(KnockOutRecord {
             turn: self.past_turn(record.turn)?,
             owner,
@@ -722,6 +737,7 @@ impl<'a> Table<'a> {
                 user: attack.user,
                 in_active: attack.in_active,
                 more_prizes: attack.more_prizes,
+                user_card,
             }),
         })
     }

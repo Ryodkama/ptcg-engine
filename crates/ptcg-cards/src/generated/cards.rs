@@ -1023,6 +1023,41 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手の手札を見て、その中からカードを1枚選び、相手の山札の下にもどす。
+    Entry {
+        key: "相手の手札を見て、その中からカードを1枚選び、相手の山札の下にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::Reveal { cards: Var(0) },
+                ]),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::DeckBottom,
+                    },
+                ]),
+            ])))
+        },
+    },
     // 句 相手の手札を見て、その中から{cards}を{n}枚選び、相手の山札の下にもどす。（値 1、グッズ）
     Entry {
         key: "相手の手札を見て、その中からグッズを1枚選び、相手の山札の下にもどす。",
@@ -1081,6 +1116,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     store: Var(0),
                 },
                 Effect::Reveal { cards: Var(0) },
+            ])))
+        },
+    },
+    // 全体 相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。はがしたカードは、相手の山札にもどして切る。
+    Entry {
+        key: "相手の進化しているポケモン全員の上から、\
+              それぞれ「進化カード」を1枚ずつはがして退化させる。\
+              はがしたカードは、相手の山札にもどして切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Evolved,
+                        store: Var(0),
+                    },
+                    Effect::Devolve {
+                        target: Target::Chosen(Var(0)),
+                        to: Destination::DeckBottom,
+                    },
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                },
             ])))
         },
     },
@@ -4264,6 +4323,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の山札から{type}ポケモンとスタジアムを合計{n}枚まで選び、相手に見せて、手札に加える。そして山札を切る。（値 草、3）
+    Entry {
+        key: "自分の山札から草ポケモンとスタジアムを合計3枚まで選び、相手に見せて、\
+              手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::AnyOf(vec![
+                    CardFilter::PokemonOfType(EnergyType::Grass),
+                    CardFilter::Trainer(TrainerKind::Stadium),
+                ]),
+                Selection::UpTo(n(3)),
+                Destination::Hand,
+                Var(0),
+            )))
+        },
+    },
     // 句 自分の山札から{cards}を{n}枚まで選び、ベンチに出す。（値 3、超タイプのたねポケモン）
     // 規則 そして山札を切る。
     Entry {
@@ -4989,6 +5064,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     player: PlayerSpec::You,
                     count: n(3),
                 }),
+            ))
+        },
+    },
+    // 全体 自分の手札を1枚選び、トラッシュする。その後、相手は相手自身の手札を1枚選び、トラッシュする。
+    Entry {
+        key: "自分の手札を1枚選び、トラッシュする。\
+              その後、相手は相手自身の手札を1枚選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(
+                Effect::take_cards(
+                    CardZone::Hand,
+                    CardFilter::Any,
+                    Selection::Exactly(n(1)),
+                    Destination::Discard,
+                    Var(0),
+                )
+                .and_then(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::Opponent,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ])),
             ))
         },
     },

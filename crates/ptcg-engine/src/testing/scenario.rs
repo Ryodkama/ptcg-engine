@@ -11,13 +11,13 @@ use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, Outcome, PendingDecision, StepResult};
 use crate::effect::{Effect, EffectFrame};
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId};
-use crate::knockout::KnockOutFrame;
+use crate::knockout::{KnockOutFrame, fit_bench};
 use crate::rng::CoinFace;
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::trigger::Triggers;
 use crate::turn::{TurnFrame, TurnInfo};
-use crate::zones::{FieldPokemon, Location, Zone};
+use crate::zones::{DEFAULT_BENCH_CAPACITY, FieldPokemon, Location, Zone};
 
 /// 番を行う側。[`Scenario`] は、いつもこのプレイヤーの番から始める。
 pub const YOU: PlayerId = PlayerId::P0;
@@ -121,6 +121,11 @@ impl Scenario {
         // 特殊状態は前の番に受けたことにする。
         let since = NonZeroU32::new(self.turn.get().saturating_sub(1)).unwrap_or(NonZeroU32::MIN);
         for (player, side) in PlayerId::ALL.into_iter().zip(&self.sides) {
+            // ベンチを広げるスタジアムは後から置くので、先に広げておく。
+            if side.bench.len() > usize::from(DEFAULT_BENCH_CAPACITY) {
+                let zones = state.zones_mut(player);
+                zones.set_bench_capacity(u8::try_from(side.bench.len()).unwrap_or(u8::MAX));
+            }
             side.place(&mut state, player, since);
         }
         // 盤面はルールを通さずに置いたので、置いたときの出来事は残さず、トリガーにも照合しない。
@@ -132,6 +137,8 @@ impl Scenario {
             OPPONENT
         };
         state.set_turn(TurnInfo::nth(self.turn, first));
+        let trims = fit_bench(&mut state, first);
+        assert!(trims.is_empty(), "ベンチが多すぎる");
         let frame = if self.from_turn_start {
             TurnFrame::Draw
         } else {

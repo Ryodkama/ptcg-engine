@@ -116,7 +116,12 @@ impl<'a> Writer<'a> {
             triggers,
             declared,
             enters_only_by_replacing,
+            triggers_once,
+            active_in_setup,
         } = ability;
+        if *active_in_setup {
+            return Ok(format!("{}()", self.registry("active_in_setup")));
+        }
         if *enters_only_by_replacing {
             return Ok(format!("{}()", self.registry("only_by_replacing")));
         }
@@ -138,7 +143,12 @@ impl<'a> Writer<'a> {
             }
             ([], None, [trigger], None) => {
                 let trigger = self.trigger(trigger)?;
-                Ok(format!("{}({trigger})", self.registry("triggered")))
+                let part = if *triggers_once {
+                    "triggered_once"
+                } else {
+                    "triggered"
+                };
+                Ok(format!("{}({trigger})", self.registry(part)))
             }
             ([], None, [], Some(declared)) => {
                 let when = self.declared_when(declared.when)?;
@@ -317,6 +327,12 @@ impl<'a> Writer<'a> {
                 let named = named.join(", ");
                 let _ = write!(code, ".only_while({condition}::AllInPlay([{named}]))");
             }
+            PassiveCondition::Discarded(whose, part) => {
+                let condition = self.engine("PassiveCondition");
+                let whose = self.name("Whose", &whose);
+                let part = self.name_part(part)?;
+                let _ = write!(code, ".only_while({condition}::Discarded({whose}, {part}))");
+            }
             PassiveCondition::Hand(hand) => {
                 let condition = self.engine("PassiveCondition");
                 let hand = self.name("HandCondition", &hand);
@@ -352,18 +368,31 @@ impl<'a> Writer<'a> {
         let when = match trigger.when {
             TriggerWhen::Damaged
             | TriggerWhen::DamagedInActiveByOpponent
+            | TriggerWhen::DamagedByOpponent
+            | TriggerWhen::OpponentsActiveBenched
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
             }
             TriggerWhen::EndOfTurn(whose) => format!("EndOfTurn({})", self.name("Whose", &whose)),
-            TriggerWhen::KnockedOut {
-                pokemon: TriggerPokemon::This,
-                when,
-            } => format!(
-                "KnockedOut {{ pokemon: {}::This, when: {} }}",
-                self.engine("TriggerPokemon"),
-                self.knock_out_condition(when)
+            TriggerWhen::KnockedOut { pokemon, when } => format!(
+                "KnockedOut {{ pokemon: {}, when: {} }}",
+                self.trigger_pokemon(pokemon),
+                self.knock_out_condition(when)?
             ),
+            TriggerWhen::BasicPutOnBench { except } => {
+                let except = match except {
+                    Some(t) => format!("Some({})", self.name("EnergyType", &t)),
+                    None => "None".to_owned(),
+                };
+                format!("BasicPutOnBench {{ except: {except} }}")
+            }
+            TriggerWhen::OwnDamagedInActiveByOpponent(energy) => format!(
+                "OwnDamagedInActiveByOpponent({})",
+                self.name("EnergyType", &energy)
+            ),
+            TriggerWhen::EnergyAttachedFromHand(whose) => {
+                format!("EnergyAttachedFromHand({})", self.name("Whose", &whose))
+            }
             TriggerWhen::AttachedFromHand(to) => {
                 let to = match to {
                     AttachedTo::OfType(t) => format!("OfType({})", self.name("EnergyType", &t)),
@@ -378,14 +407,32 @@ impl<'a> Writer<'a> {
                 };
                 format!("DiscardedByHoldersAttack({of_type})")
             }
-            TriggerWhen::EnergyAttached(_) | TriggerWhen::KnockedOut { .. } => {
-                return Err(unsupported(trigger));
+            TriggerWhen::EnergyAttached(pokemon) => {
+                format!("EnergyAttached({})", self.trigger_pokemon(pokemon))
             }
         };
         let effect = self.effect(&trigger.effect)?;
         Ok(format!(
             "Trigger {{ when: TriggerWhen::{when}, effect: {effect} }}"
         ))
+    }
+
+    fn trigger_pokemon(&mut self, pokemon: TriggerPokemon) -> String {
+        self.engine("TriggerPokemon");
+        match pokemon {
+            TriggerPokemon::This => "TriggerPokemon::This".to_owned(),
+            TriggerPokemon::Field(whose) => {
+                format!("TriggerPokemon::Field({})", self.name("Whose", &whose))
+            }
+            TriggerPokemon::Active(whose) => {
+                format!("TriggerPokemon::Active({})", self.name("Whose", &whose))
+            }
+            TriggerPokemon::OfType(whose, energy) => format!(
+                "TriggerPokemon::OfType({}, {})",
+                self.name("Whose", &whose),
+                self.name("EnergyType", &energy)
+            ),
+        }
     }
 
     /// カード `card` を、登録の鍵の `{card_name}` から引く式。ID はデータごとに決まるので書かない。
@@ -412,6 +459,10 @@ impl<'a> Writer<'a> {
             }
             TextPart::Minus(e) => {
                 format!("{}({})", self.registry("minus_damage"), self.expr(e)?)
+            }
+            TextPart::Become(cond, damage) => {
+                let cond = self.cond(cond)?;
+                format!("{}({cond}, {damage})", self.registry("become_damage"))
             }
             TextPart::AlsoDamage(spec) => {
                 if *spec != DamageSpec::new(spec.target, spec.base.clone()) {
@@ -675,6 +726,20 @@ impl<'a> Writer<'a> {
                     self.expr(&spec.base)?
                 )
             }
+            Effect::Damage(spec)
+                if *spec
+                    == (DamageSpec {
+                        weakness: WeaknessRule::Never,
+                        ..DamageSpec::new(spec.target, spec.base.clone())
+                    }) =>
+            {
+                self.engine("DamageSpec");
+                self.engine("WeaknessRule");
+                let (target, base) = (self.target(spec.target), self.expr(&spec.base)?);
+                format!(
+                    "Effect::Damage(DamageSpec {{ weakness: WeaknessRule::Never, ..DamageSpec::new({target}, {base}) }})"
+                )
+            }
             Effect::PlaceDamageCounters { target, count } => format!(
                 "Effect::PlaceDamageCounters {{ target: {}, count: {} }}",
                 self.target(*target),
@@ -792,6 +857,43 @@ impl<'a> Writer<'a> {
                 "Effect::Repeat {{ times: {}, body: Box::new({}) }}",
                 self.expr(times)?,
                 self.effect(body)?
+            ),
+            Effect::Devolve { target, to } => format!(
+                "Effect::Devolve {{ target: {}, to: {} }}",
+                self.target(*target),
+                self.name("Destination", to)
+            ),
+            Effect::ReturnToHand { target } => {
+                format!(
+                    "Effect::ReturnToHand {{ target: {} }}",
+                    self.target(*target)
+                )
+            }
+            Effect::PutInActive { card } => {
+                format!("Effect::PutInActive {{ card: {} }}", self.var(*card))
+            }
+            Effect::ChangePrizes { target, change } => format!(
+                "Effect::ChangePrizes {{ target: {}, change: {} }}",
+                self.target(*target),
+                self.name("PrizeChange", change)
+            ),
+            Effect::ReplacePrizes { player } => format!(
+                "Effect::ReplacePrizes {{ player: {} }}",
+                self.name("PlayerSpec", player)
+            ),
+            Effect::ForbidAttack {
+                target,
+                attack,
+                duration,
+            } => format!(
+                "Effect::ForbidAttack {{ target: {}, attack: {}, duration: {} }}",
+                self.target(*target),
+                self.var(*attack),
+                self.name("Duration", duration)
+            ),
+            Effect::TakePrizes { player, count } => format!(
+                "Effect::TakePrizes {{ player: {}, count: {count} }}",
+                self.name("PlayerSpec", player)
             ),
             Effect::ChooseOne { .. }
             | Effect::LookAtDeckBottom { .. }
@@ -982,6 +1084,15 @@ impl<'a> Writer<'a> {
                 format!("Expr::RemainingCounters({})", self.target(*target))
             }
             Expr::DamageDealt => "Expr::DamageDealt".to_owned(),
+            Expr::CountersReceived => "Expr::CountersReceived".to_owned(),
+            Expr::AttackDamageTaken(target) => {
+                format!("Expr::AttackDamageTaken({})", self.target(*target))
+            }
+            Expr::TimesPicked { picked, pokemon } => format!(
+                "Expr::TimesPicked {{ picked: {}, pokemon: {} }}",
+                self.var(*picked),
+                self.var(*pokemon)
+            ),
             Expr::Holds(cond) => format!("Expr::Holds(Box::new({}))", self.cond(cond)?),
             Expr::BenchRoom(player) => {
                 format!("Expr::BenchRoom({})", self.name("PlayerSpec", player))
@@ -1072,7 +1183,7 @@ impl<'a> Writer<'a> {
                 "Cond::KnockedOutLastTurnWhere {{ player: {}, pokemon: {}, when: {} }}",
                 self.name("PlayerSpec", player),
                 self.pokemon_filter(*pokemon)?,
-                self.knock_out_condition(*when)
+                self.knock_out_condition(*when)?
             ),
             Cond::KnockedOutByThisAttack(player) => format!(
                 "Cond::KnockedOutByThisAttack({})",
@@ -1084,6 +1195,16 @@ impl<'a> Writer<'a> {
                 self.name("PlayerSpec", player),
                 self.card_filter(filter)?
             ),
+            Cond::HasPreEvolution(target) => {
+                format!("Cond::HasPreEvolution({})", self.target(*target))
+            }
+            Cond::SameNameMayRemain(player) => {
+                format!(
+                    "Cond::SameNameMayRemain({})",
+                    self.name("PlayerSpec", player)
+                )
+            }
+            Cond::EnergiesOverCost(more) => format!("Cond::EnergiesOverCost({more})"),
             Cond::AttackedLastTurn {
                 player,
                 user,
@@ -1210,7 +1331,7 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::PrizesTakenOncePerGame { amount, when } => format!(
                 "ContinuousEffect::PrizesTakenOncePerGame {{ amount: {amount}, when: {} }}",
-                self.knock_out_condition(when)
+                self.knock_out_condition(when)?
             ),
             ContinuousEffect::ConditionCounters { condition, change } => format!(
                 "ContinuousEffect::ConditionCounters {{ condition: {}, change: {} }}",
@@ -1223,7 +1344,7 @@ impl<'a> Writer<'a> {
             ),
             ContinuousEffect::PrizesTaken { amount, when } => format!(
                 "ContinuousEffect::PrizesTaken {{ amount: {amount}, when: {} }}",
-                self.knock_out_condition(when)
+                self.knock_out_condition(when)?
             ),
             ContinuousEffect::AttackNeedsHeads => "ContinuousEffect::AttackNeedsHeads".to_owned(),
             ContinuousEffect::AttackCost(more) => format!("ContinuousEffect::AttackCost({more})"),
@@ -1261,6 +1382,26 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
+            ContinuousEffect::BenchCapacity(count) => {
+                format!("ContinuousEffect::BenchCapacity({count})")
+            }
+            ContinuousEffect::AvoidAttackDamageOnHeads
+            | ContinuousEffect::SurviveAttackOnHeads
+            | ContinuousEffect::SurviveAttackThenDiscard
+            | ContinuousEffect::NoCountersFromOpponents
+            | ContinuousEffect::NoOpponentsEffects
+            | ContinuousEffect::NoOpponentsAbilityEffects
+            | ContinuousEffect::CountersCannotMove
+            | ContinuousEffect::StaysInDiscard
+            | ContinuousEffect::AttackCostLess(_) => self.name("ContinuousEffect", &effect),
+            ContinuousEffect::AttackCostBecomes { attack, colorless } => format!(
+                "ContinuousEffect::AttackCostBecomes {{ attack: {}, colorless: {colorless} }}",
+                self.attack(attack)?
+            ),
+            ContinuousEffect::BasicEnergyUnits { energy_type, units } => format!(
+                "ContinuousEffect::BasicEnergyUnits {{ energy_type: {}, units: {units} }}",
+                self.name("EnergyType", &energy_type)
+            ),
             ContinuousEffect::WeaknessType(energy) => format!(
                 "ContinuousEffect::WeaknessType({})",
                 self.name("EnergyType", &energy)
@@ -1422,9 +1563,9 @@ impl<'a> Writer<'a> {
         })
     }
 
-    fn knock_out_condition(&mut self, when: KnockOutCondition) -> String {
+    fn knock_out_condition(&mut self, when: KnockOutCondition) -> Code {
         self.engine("KnockOutCondition");
-        match when {
+        Ok(match when {
             KnockOutCondition::Any => "KnockOutCondition::Any".to_owned(),
             KnockOutCondition::AttackDamage(when) => format!(
                 "KnockOutCondition::AttackDamage({})",
@@ -1434,7 +1575,11 @@ impl<'a> Writer<'a> {
                 "KnockOutCondition::AttackDamageInActive({})",
                 self.name("DamageCondition", &when)
             ),
-        }
+            KnockOutCondition::AttackDamageFromOpponentsWithTag(tag) => format!(
+                "KnockOutCondition::AttackDamageFromOpponentsWithTag({})",
+                self.tag(tag)?
+            ),
+        })
     }
 
     fn recipients(&mut self, recipients: Recipients) -> Code {
@@ -1444,6 +1589,11 @@ impl<'a> Writer<'a> {
             Recipients::Players(whose) => {
                 format!("Recipients::Players({})", self.name("Whose", &whose))
             }
+            Recipients::PlayersWith(whose, tag) => format!(
+                "Recipients::PlayersWith({}, {})",
+                self.name("Whose", &whose),
+                self.tag(tag)?
+            ),
             Recipients::Field(filter) => {
                 format!("Recipients::Field({})", self.field_filter(filter)?)
             }
@@ -1618,6 +1768,11 @@ impl<'a> Writer<'a> {
             Selection::UpTo(count) => format!("Selection::UpTo({})", self.expr(count)?),
             Selection::AnyNumber => "Selection::AnyNumber".to_owned(),
             Selection::All => "Selection::All".to_owned(),
+            Selection::Between(min, max) => {
+                let (min, max) = (self.expr(min)?, self.expr(max)?);
+                format!("Selection::Between({min}, {max})")
+            }
+            Selection::Repeated(count) => format!("Selection::Repeated({})", self.expr(count)?),
             Selection::Units(count) => format!("Selection::Units({})", self.expr(count)?),
             Selection::UpToUnits(count) => format!("Selection::UpToUnits({})", self.expr(count)?),
         })
@@ -1679,6 +1834,10 @@ impl<'a> Writer<'a> {
             CardFilter::NameContains(part) => {
                 format!("CardFilter::NameContains({})", self.name_part(*part)?)
             }
+            CardFilter::SameNameAsField(player) => format!(
+                "CardFilter::SameNameAsField({})",
+                self.name("PlayerSpec", player)
+            ),
             CardFilter::SameName(card) => format!("CardFilter::SameName({})", self.card(*card)?),
             CardFilter::WithSkill(skill) => {
                 format!("CardFilter::WithSkill({})", self.skill(*skill)?)
@@ -1700,6 +1859,7 @@ impl<'a> Writer<'a> {
         match filter {
             PokemonFilter::Any
             | PokemonFilter::Damaged
+            | PokemonFilter::Evolved
             | PokemonFilter::LeastRemainingHpExceptThis => Ok(format!("PokemonFilter::{filter:?}")),
             PokemonFilter::EvolvesInto(card, timing) => Ok(format!(
                 "PokemonFilter::EvolvesInto({}, {})",
@@ -1734,6 +1894,10 @@ impl<'a> Writer<'a> {
             )),
             PokemonFilter::OfType(energy) => Ok(format!(
                 "PokemonFilter::OfType({})",
+                self.name("EnergyType", &energy)
+            )),
+            PokemonFilter::EvolvedOfType(energy) => Ok(format!(
+                "PokemonFilter::EvolvedOfType({})",
                 self.name("EnergyType", &energy)
             )),
             PokemonFilter::DamagedWithTag(tag) => {
@@ -1773,7 +1937,7 @@ impl<'a> Writer<'a> {
             }
             CardSource::Tools(target) => format!("CardSource::Tools({})", self.target(target)),
             CardSource::Stadium => "CardSource::Stadium".to_owned(),
-            CardSource::ThisEnergy => "CardSource::ThisEnergy".to_owned(),
+            CardSource::ThisCard => "CardSource::ThisCard".to_owned(),
             CardSource::Chosen(var) => format!("CardSource::Chosen({})", self.var(var)),
         }
     }
@@ -1811,6 +1975,7 @@ impl<'a> Writer<'a> {
             Target::This => return "Target::This".to_owned(),
             Target::AttackUser => return "Target::AttackUser".to_owned(),
             Target::BothFields => return "Target::BothFields".to_owned(),
+            Target::EventPokemon => return "Target::EventPokemon".to_owned(),
             Target::Chosen(var) => return format!("Target::Chosen({})", self.var(var)),
             Target::Active(player) => ("Active", player),
             Target::Bench(player) => ("Bench", player),
@@ -2077,7 +2242,7 @@ impl Call {
                     }],
                     CardSource::Looked(_)
                     | CardSource::Tools(_)
-                    | CardSource::ThisEnergy
+                    | CardSource::ThisCard
                     | CardSource::Stadium
                     | CardSource::Chosen(_) => Vec::new(),
                 }
@@ -2229,9 +2394,12 @@ fn without_bench_room(selection: &Selection) -> Selection {
         // 「好きなだけ」は、ベンチの空きまでになる
         Selection::UpTo(Expr::BenchRoom(PlayerSpec::You)) => Some(Selection::AnyNumber),
         Selection::UpTo(count) => inner(count).map(Selection::UpTo),
-        Selection::AnyNumber | Selection::All | Selection::Units(_) | Selection::UpToUnits(_) => {
-            None
-        }
+        Selection::AnyNumber
+        | Selection::Between(..)
+        | Selection::Repeated(_)
+        | Selection::All
+        | Selection::Units(_)
+        | Selection::UpToUnits(_) => None,
     };
     bare.unwrap_or_else(|| selection.clone())
 }

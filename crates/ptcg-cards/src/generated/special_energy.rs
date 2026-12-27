@@ -126,7 +126,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     when: TriggerWhen::DiscardedByHoldersAttack(Some(EnergyType::Fire)),
                     effect: Effect::seq([
                         Effect::CollectCards {
-                            from: CardSource::ThisEnergy,
+                            from: CardSource::ThisCard,
                             filter: CardFilter::Any,
                             store: Var(0),
                         },
@@ -196,7 +196,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     when: TriggerWhen::DiscardedByHoldersAttack(None),
                     effect: Effect::seq([
                         Effect::CollectCards {
-                            from: CardSource::ThisEnergy,
+                            from: CardSource::ThisCard,
                             filter: CardFilter::Any,
                             store: Var(0),
                         },

@@ -254,6 +254,10 @@ pub struct PublicSide {
     /// ベンチの枠の数。
     #[serde(default = "default_bench_capacity")]
     pub bench_capacity: u8,
+    /// ベンチの枠の数を最後に変えたスタジアムを、このプレイヤーが出したか。もう場に無いスタジアムでもよい。
+    /// おたがいのベンチを減らすときに、どちらから選ぶかが決まる。
+    #[serde(default)]
+    pub trims_first: bool,
     /// トラッシュ。トラッシュした順。
     #[serde(default)]
     pub discard: Vec<CardId>,
@@ -295,6 +299,7 @@ impl PublicSide {
             active,
             bench: Vec::new(),
             bench_capacity: DEFAULT_BENCH_CAPACITY,
+            trims_first: false,
             discard: Vec::new(),
             stadium: None,
             effects: Vec::new(),
@@ -335,6 +340,9 @@ pub struct PokemonSituation {
     /// 読み込むときは `None` も省けない。
     #[serde(deserialize_with = "Option::deserialize")]
     pub entered_turn: Option<u32>,
+    /// 退化してから進化していないか。`entered_turn` は退化した番も指すので、その番に進化したのではないことを表す。
+    #[serde(default)]
+    pub devolved: bool,
     /// 特殊状態。
     #[serde(default, deserialize_with = "StrictConditions::deserialize")]
     pub conditions: SpecialConditions,
@@ -350,6 +358,9 @@ pub struct PokemonSituation {
     /// 今の番に、手札からポケモンのどうぐをつけたか。
     #[serde(default)]
     pub tool_attached_from_hand: bool,
+    /// 最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージぶんのダメカン。回復しても減らない。
+    #[serde(default)]
+    pub attack_damage_taken: DamageCounters,
 }
 
 impl PokemonSituation {
@@ -363,11 +374,13 @@ impl PokemonSituation {
             tools: Vec::new(),
             damage_counters: DamageCounters::default(),
             entered_turn: None,
+            devolved: false,
             conditions: SpecialConditions::default(),
             effects: Vec::new(),
             moved_from_bench: false,
             healed: false,
             tool_attached_from_hand: false,
+            attack_damage_taken: DamageCounters::default(),
         }
     }
 }
@@ -439,6 +452,9 @@ pub struct KnockOutAttack {
     /// ワザを使ったポケモンの効果で、多くとるサイドの枚数。
     #[serde(default)]
     pub more_prizes: u8,
+    /// ワザを使ったポケモンの、いちばん上のカード。
+    #[serde(default)]
+    pub user_card: Option<CardId>,
 }
 
 /// 最後に使ったワザ。

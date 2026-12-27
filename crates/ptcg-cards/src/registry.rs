@@ -20,9 +20,9 @@ use ptcg_engine::{
 use crate::generated::GeneratedEntries;
 
 pub use attack_text::{
-    AttackText, AttackTextError, TextPart, also_damage, also_damage_by, before_damage,
-    bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage, times_damage,
-    unprinted, usable_on_first_turn, usable_when, without_weakness,
+    AttackText, AttackTextError, TextPart, also_damage, also_damage_by, become_damage,
+    before_damage, bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage,
+    times_damage, unprinted, usable_on_first_turn, usable_when, without_weakness,
 };
 pub use text::{ParamError, Params, Placeholder, Template, TemplateError, normalize};
 
@@ -122,12 +122,30 @@ pub fn only_by_replacing() -> Ability {
     }
 }
 
+/// 「対戦準備でポケモンをバトル場に出すとき、〜ウラにしてバトル場に出してよい」特性。
+#[must_use]
+pub fn active_in_setup() -> Ability {
+    Ability {
+        active_in_setup: true,
+        ..Ability::default()
+    }
+}
+
 /// 出来事に合わせて働く効果だけを持つ特性。
 #[must_use]
 pub fn triggered(trigger: Trigger) -> Ability {
     Ability {
         triggers: vec![trigger],
         ..Ability::default()
+    }
+}
+
+/// [`triggered`] のうち、「この効果は、この特性を持つポケモンが何匹いても、重ならない」特性。
+#[must_use]
+pub fn triggered_once(trigger: Trigger) -> Ability {
+    Ability {
+        triggers_once: true,
+        ..triggered(trigger)
     }
 }
 

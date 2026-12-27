@@ -83,6 +83,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::PlaceDamageCounters { count, .. }
         | Effect::RemoveDamageCounters { count, .. }
         | Effect::Heal { amount: count, .. } => total([expr(count)]),
+        Effect::TakePrizes { count, .. } => total([Some(u64::from(*count))]),
         Effect::Damage(spec) => total([expr(&spec.base)]),
         Effect::Listen { trigger, .. } => total([sub(&trigger.effect)]),
         Effect::FlipCoinForEach { .. }
@@ -110,6 +111,12 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }
         | Effect::Evolve { .. }
+        | Effect::Devolve { .. }
+        | Effect::ReturnToHand { .. }
+        | Effect::PutInActive { .. }
+        | Effect::ChangePrizes { .. }
+        | Effect::ReplacePrizes { .. }
+        | Effect::ForbidAttack { .. }
         | Effect::EndTurn
         | Effect::Custom(_) => Some(1),
     }
@@ -121,6 +128,8 @@ fn of_selection(selection: &Selection, depth: u32) -> Option<u64> {
         | Selection::UpTo(count)
         | Selection::Units(count)
         | Selection::UpToUnits(count) => of_expr(count, depth),
+        Selection::Repeated(count) => total([of_expr(count, depth), within(most(count))]),
+        Selection::Between(low, high) => total([of_expr(low, depth), of_expr(high, depth)]),
         Selection::AnyNumber | Selection::All => Some(1),
     }
 }
@@ -149,7 +158,10 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::EnergiesOf(..)
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
-        | Expr::DamageDealt => Some(1),
+        | Expr::DamageDealt
+        | Expr::CountersReceived
+        | Expr::AttackDamageTaken(_)
+        | Expr::TimesPicked { .. } => Some(1),
     }
 }
 
@@ -168,6 +180,9 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::AttackedLastTurn { .. }
         | Cond::Evolved(_)
         | Cond::EvolvedFrom(..)
+        | Cond::HasPreEvolution(_)
+        | Cond::EnergiesOverCost(_)
+        | Cond::SameNameMayRemain(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)
@@ -206,7 +221,8 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::WithSkill(_)
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
-        | CardFilter::SkipsStage1 => Some(1),
+        | CardFilter::SkipsStage1
+        | CardFilter::SameNameAsField(_) => Some(1),
     }
 }
 
@@ -234,6 +250,9 @@ fn most(expr: &Expr) -> u64 {
         | Expr::EnergiesOf(..)
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
-        | Expr::DamageDealt => BOARD_COUNT,
+        | Expr::DamageDealt
+        | Expr::CountersReceived
+        | Expr::AttackDamageTaken(_)
+        | Expr::TimesPicked { .. } => BOARD_COUNT,
     }
 }

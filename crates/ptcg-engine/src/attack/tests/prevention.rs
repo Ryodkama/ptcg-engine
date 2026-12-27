@@ -300,7 +300,8 @@ fn only_the_pokemon_switched_in_decides_whether_switching_is_blocked() {
 #[test]
 fn moving_counters_onto_a_guarded_pokemon_removes_them_but_places_none() {
     // 上級ガイド p.28（G39、R12）：のせ替える先がワザの効果を受けないなら、元からは取り除き、
-    // 先にはのせない。取り除く命令は防がず、のせる命令だけを防ぐ（docs/design-effects.md 4.2）。
+    // 先にはのせない。元のポケモンが受けないなら、のったままになる（公式 Q&A のソーナンスV
+    // 「ふんばりがえし」）。
     let effect = Effect::seq([
         Effect::RemoveDamageCounters {
             target: Target::Active(PlayerSpec::Opponent),
@@ -312,10 +313,10 @@ fn moving_counters_onto_a_guarded_pokemon_removes_them_but_places_none() {
             count: Expr::Count(V0),
         },
     ]);
-    for (active, bench, placed) in [
-        (TARGET, GUARDED, 0),
-        (TARGET, BENCHED, 2),
-        (GUARDED, BENCHED, 2),
+    for (active, bench, left, placed) in [
+        (TARGET, GUARDED, 1, 0),
+        (TARGET, BENCHED, 1, 2),
+        (GUARDED, BENCHED, 3, 0),
     ] {
         let mut game = game_with(
             using(effect.clone()),
@@ -326,7 +327,7 @@ fn moving_counters_onto_a_guarded_pokemon_removes_them_but_places_none() {
         attack_and_pass(&mut game);
         assert_eq!(
             game.active(OPPONENT).damage_counters(),
-            DamageCounters(1),
+            DamageCounters(left),
             "{active:?}"
         );
         assert_eq!(

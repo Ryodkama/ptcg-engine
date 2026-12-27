@@ -511,6 +511,7 @@ fn every_phrase_type_has_an_example() {
         .chain(CONDITIONS.iter().map(|c| c.key))
         .chain(LEADS.iter().map(|l| l.key))
         .chain(whole::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::decks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
         assert!(used.contains(key), "例の無い型：{key}");
@@ -1403,6 +1404,9 @@ fn eval(e: &Expr) -> u16 {
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
+        | Expr::CountersReceived
+        | Expr::AttackDamageTaken(_)
+        | Expr::TimesPicked { .. }
         | Expr::Holds(_)
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
@@ -1746,7 +1750,8 @@ fn committed_registrations_match_the_phrases() {
         wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
     assert!(count > 0);
-    let types = whole::ATTACKS.iter().map(|whole| whole.key);
+    let types = whole::ATTACKS.iter().chain(whole::decks::ATTACKS);
+    let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);
 }
 

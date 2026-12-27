@@ -14,16 +14,16 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, ContinuousEffect, DeclaredWhen, Passive, TrainerKind, TriggerWhen};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{self, AttackerEnergy, DamageCounters, DamageSpec};
+use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
-use crate::derived::{Derived, EnergyUnits, PokemonDerived};
+use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
 use crate::event::Event;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
-use crate::trigger::{self, TriggerEvent, TriggerTiming};
+use crate::trigger::{self, EventFacts, TriggerEvent};
 use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 
 use super::change::may_change;
@@ -72,6 +72,9 @@ pub(crate) struct EffectFrame {
     /// ワザの効果なら、使っているワザ。ほとんどのフレームには無く、大きいので分けて持つ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     using: Option<Box<AttackChain>>,
+    /// 出来事に合わせて働く効果なら、働いた出来事。
+    #[serde(default)]
+    event: EventFacts,
     /// これから行うこと。末尾から行う。
     tasks: Vec<Task>,
 }
@@ -106,8 +109,19 @@ pub(crate) enum Advance {
     Waiting,
     /// コインの結果が外から与えられるのを待っている。
     Flipping,
+    /// `player` がサイドを `count` 枚とってから、続きを行う。
+    TakingPrizes { player: PlayerId, count: u8 },
     /// 解決し終えた。
     Done,
+}
+
+impl Advance {
+    /// 続きのフレームの上に、[`Advance::TakingPrizes`] のサイドをとるフレームを積む。
+    pub(crate) fn push_prizes(self, state: &mut GameState) {
+        if let Advance::TakingPrizes { player, count } = self {
+            knockout::take_prizes(state, player, count);
+        }
+    }
 }
 
 /// これから行うこと 1 つ。
@@ -136,6 +150,13 @@ enum Task {
         tails: u32,
         store: Var,
     },
+    /// ワザのダメージを与える。`coins` は、受けるポケモンの持ち主がもう投げたコイン。
+    Damage {
+        spec: DamageSpec,
+        coins: Vec<DamageCoin>,
+    },
+    /// `player` がサイドを `count` 枚とる。
+    TakePrizes { player: PlayerId, count: u8 },
     /// `waiting` のポケモン 1 匹ずつにコインを投げ、オモテのポケモンを `store` に入れる。
     FlipForEach {
         /// まだ投げていないポケモン。末尾から投げる。
@@ -143,6 +164,16 @@ enum Task {
         landed: Vec<PokemonId>,
         store: Var,
     },
+}
+
+/// ワザのダメージを受けるときに投げたコイン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct DamageCoin {
+    /// ダメージを受けるポケモン。
+    pokemon: PokemonId,
+    /// きぜつせずに残るかを決めるコインか。そうでなければ、受けないかを決めるコイン。
+    survive: bool,
+    heads: bool,
 }
 
 /// 待っている選択。
@@ -178,6 +209,9 @@ enum AskKind {
         /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
         #[serde(default)]
         order: bool,
+        /// 同じポケモンを何度選んでもよいか。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        repeated: bool,
         /// エネルギーをつける先を選ぶなら、つけるカードを入れた変数。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         energy: Option<Var>,
@@ -312,6 +346,8 @@ impl Task {
                 }
             },
             Task::Custom { .. } => Use::Reads,
+            Task::Damage { spec, .. } => unread::of_effect(&Effect::Damage(spec.clone()), var),
+            Task::TakePrizes { .. } => Use::Leaves,
             Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
                 Use::storing(false, *store, var)
             }
@@ -340,6 +376,8 @@ impl EffectFrame {
                         .try_fold(1_u64, |sum, effect| Some(sum.saturating_add(work(effect)?)))?,
                     AskKind::Cards { .. } | AskKind::Pokemon { .. } | AskKind::Attack { .. } => 1,
                 },
+                Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
+                Task::TakePrizes { count, .. } => u64::from(*count),
                 Task::Custom { .. } | Task::FlipForEach { .. } => 1,
             };
             Some(sum.saturating_add(added)).filter(|&sum| sum <= MAX_WORK)
@@ -380,6 +418,7 @@ impl EffectFrame {
             knocked_out_by_damage: Vec::new(),
             damage_dealt: 0,
             using: None,
+            event: EventFacts::default(),
             tasks: vec![Task::Run(effect)],
         })
     }
@@ -495,7 +534,7 @@ impl EffectFrame {
                     }
                     CardSource::Zone { .. }
                     | CardSource::Tools(_)
-                    | CardSource::ThisEnergy
+                    | CardSource::ThisCard
                     | CardSource::Stadium => false,
                 };
                 (*store, attached)
@@ -525,7 +564,8 @@ impl EffectFrame {
                     tracer.store(*store, false);
                 }
                 // 選択を待つのは、いつも末尾の 1 つだけ。
-                Task::Ask(_) => {}
+                // 与えるダメージととるサイドは、もう決まっている。
+                Task::Ask(_) | Task::Damage { .. } | Task::TakePrizes { .. } => {}
             }
         }
         tracer.run_all(later);
@@ -548,7 +588,9 @@ impl EffectFrame {
                     | Task::Ask(_)
                     | Task::Custom { .. }
                     | Task::Flip { .. }
-                    | Task::FlipForEach { .. } => None,
+                    | Task::FlipForEach { .. }
+                    | Task::Damage { .. }
+                    | Task::TakePrizes { .. } => None,
                 });
                 let max = u32::from(picks.max());
                 let left = max.saturating_sub(u32::from(picks.picked()));
@@ -585,6 +627,11 @@ impl EffectFrame {
         }
     }
 
+    /// 出来事 `event` に合わせて働く効果として解決する。
+    pub(crate) fn about(self, event: EventFacts) -> Self {
+        Self { event, ..self }
+    }
+
     fn scope<'a>(&'a self, state: &'a GameState) -> Scope<'a> {
         Scope {
             state,
@@ -602,6 +649,7 @@ impl EffectFrame {
                 },
                 None => UsedAttacks::default(),
             },
+            event: self.event,
         }
     }
 
@@ -614,6 +662,8 @@ impl EffectFrame {
             | Task::ForEach { .. }
             | Task::AndThen { .. }
             | Task::Custom { .. }
+            | Task::Damage { .. }
+            | Task::TakePrizes { .. }
             | Task::Flip { .. }
             | Task::FlipForEach { .. } => None,
         }
@@ -627,8 +677,12 @@ impl EffectFrame {
                 state.push_frame(Frame::Effect(self));
                 return Ok(Progress::Flipping);
             }
+            taking @ Advance::TakingPrizes { .. } => {
+                state.push_frame(Frame::Effect(self));
+                taking.push_prizes(state);
+            }
             // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
-            Advance::Done => trigger::queue(state, TriggerTiming::OnAttachEnergy),
+            Advance::Done => trigger::queue_moves(state),
         }
         Ok(Progress::Running)
     }
@@ -683,6 +737,19 @@ impl EffectFrame {
                     }
                 }
                 Task::Custom { id, stage } => self.custom(state, id, stage)?,
+                Task::Damage { spec, coins } => {
+                    if !self.damage(state, spec, coins)? {
+                        return Ok(Advance::Flipping);
+                    }
+                }
+                Task::TakePrizes { player, count } => {
+                    let left = state.zones(player).prizes().len();
+                    let count = count.min(len_u8(left));
+                    if count > 0 {
+                        self.mark_performed();
+                        return Ok(Advance::TakingPrizes { player, count });
+                    }
+                }
                 Task::Flip {
                     left,
                     heads,
@@ -837,6 +904,8 @@ impl EffectFrame {
                 | Task::ForEach { .. }
                 | Task::AndThen { .. }
                 | Task::Custom { .. }
+                | Task::Damage { .. }
+                | Task::TakePrizes { .. }
                 | Task::Flip { .. }
                 | Task::FlipForEach { .. } => false,
             })
@@ -907,16 +976,21 @@ impl EffectFrame {
                 picks,
                 picked,
                 order,
+                repeated,
                 energy,
                 ..
             } => {
                 let remaining: Vec<Choice> = scope
                     .receivers(*from, *filter, *energy)
                     .into_iter()
-                    .filter(|pokemon| !picked.contains(&pokemon.id()))
+                    .filter(|pokemon| *repeated || !picked.contains(&pokemon.id()))
                     .map(|pokemon| Choice::Card(pokemon.card()))
                     .collect();
-                let picks = picks.capped(len_u8(remaining.len()));
+                let picks = if *repeated {
+                    *picks
+                } else {
+                    picks.capped(len_u8(remaining.len()))
+                };
                 let prompt = if *order {
                     EffectPrompt::Order
                 } else {
@@ -1012,7 +1086,7 @@ impl EffectFrame {
             }
             | CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium => Watchers::EVERYONE,
         }
     }
@@ -1169,6 +1243,7 @@ impl EffectFrame {
                         picked: Vec::new(),
                         store,
                         order: matches!(selection, Selection::All),
+                        repeated: matches!(selection, Selection::Repeated(_)),
                         energy: None,
                     },
                 );
@@ -1191,6 +1266,7 @@ impl EffectFrame {
                         store,
                         order: false,
                         energy,
+                        repeated: false,
                     },
                 );
             }
@@ -1330,7 +1406,7 @@ impl EffectFrame {
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
                 for card in self.target_cards(state, target) {
-                    if shielded.contains(&card) {
+                    if shielded.contains(&card) || self.counters_blocked(state, card) {
                         continue;
                     }
                     if state.put_damage_counters(card, counters)? != DamageCounters::default() {
@@ -1345,7 +1421,13 @@ impl EffectFrame {
             } => {
                 let counters = counters(self.scope(state).eval(&count));
                 let mut removed = 0_u32;
+                let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
+                    let kept = derived.pokemon(card);
+                    if kept.is_some_and(PokemonDerived::keeps_counters) || shielded.contains(&card)
+                    {
+                        continue;
+                    }
                     let taken = state.remove_damage_counters(card, counters)?;
                     if taken != DamageCounters::default() {
                         removed = removed.saturating_add(u32::from(taken.0));
@@ -1528,7 +1610,69 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
-            Effect::Damage(spec) => self.damage(state, &spec)?,
+            Effect::Damage(spec) => self.tasks.push(Task::Damage {
+                spec,
+                coins: Vec::new(),
+            }),
+            Effect::ChangePrizes { target, change } => {
+                for card in self.target_cards(state, target) {
+                    if let Some(pokemon) = state.pokemon_id(card)
+                        && knockout::change_prizes(state, pokemon, change)
+                    {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::ReplacePrizes { player } => {
+                let player = self.player(player);
+                self.looked = None;
+                if state.replace_prizes(player)? {
+                    self.mark_performed();
+                }
+            }
+            Effect::ForbidAttack {
+                target,
+                attack,
+                duration,
+            } => {
+                let Some(attack) = self.vars.attack(attack) else {
+                    return Ok(());
+                };
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let kind = AppliedKind::Continuous(ContinuousEffect::CannotUseAttackOf(attack));
+                    state.apply_effect(card, kind, duration, self.origin, self.owner)?;
+                    self.mark_performed();
+                }
+            }
+            Effect::TakePrizes { player, count } => self.tasks.push(Task::TakePrizes {
+                player: self.player(player),
+                count,
+            }),
+            Effect::Devolve { target, to } => {
+                for card in self.target_cards(state, target) {
+                    if !shielded.contains(&card) && devolve(state, card, to)? {
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::ReturnToHand { target } => {
+                for card in self.target_cards(state, target) {
+                    if !shielded.contains(&card) {
+                        state.return_pokemon_to_hand(card)?;
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::PutInActive { card } => {
+                if let Some(&card) = self.vars.cards(card).first()
+                    && put_in_active(state, card)?
+                {
+                    self.mark_performed();
+                }
+            }
             Effect::FailAttack => {
                 self.attack_failed = true;
                 self.tasks.clear();
@@ -1580,7 +1724,8 @@ impl EffectFrame {
     /// （docs/design-effects.md 4 章、上級ガイド p.34〜36、65〜66）。プレイヤーが受ける効果は
     /// 防げない（p.37）。ワザのダメージはダメージ計算の手順 6 で判定するので、ここでは扱わない。
     fn shielded(&self, state: &GameState, effect: &Effect) -> Vec<CardIdx> {
-        if matches!(effect, Effect::Damage(_)) {
+        // きぜつしたポケモンのサイドの枚数は、ポケモンが受ける効果ではない。
+        if matches!(effect, Effect::Damage(_) | Effect::ChangePrizes { .. }) {
             return Vec::new();
         }
         let guard = match self.origin {
@@ -1597,7 +1742,8 @@ impl EffectFrame {
                     Some(TrainerKind::Stadium | TrainerKind::Tool) | None => return Vec::new(),
                 }
             }
-            Origin::Ability(_) | Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
+            Origin::Ability(_) => Guard::Ability,
+            Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
         };
         let mut receivers: Vec<CardIdx> = match effect.recipient() {
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
@@ -1642,12 +1788,27 @@ impl EffectFrame {
                                     values.blocks_attack_effects_from(attacker, self.owner, owner)
                                 })
                         }
+                        Guard::Ability => values.blocks_ability_effects(self.owner, owner),
                         Guard::Trainer(kind) => {
                             values.blocks_trainer_effects(kind, self.owner, owner)
                         }
                     })
             })
             .collect()
+    }
+
+    /// ワザか特性の効果のダメカンが、場の `card` のポケモンにのらないか。
+    fn counters_blocked(&self, state: &GameState, card: CardIdx) -> bool {
+        let by_pokemon = match self.origin {
+            Origin::Attack(_) | Origin::Ability(_) => true,
+            Origin::Trainer(_) | Origin::Tool(_) | Origin::Energy(_) => false,
+        };
+        by_pokemon
+            && state
+                .find_pokemon(card)
+                .is_some_and(|at| at.player != self.owner)
+            && (state.derived().pokemon(card))
+                .is_some_and(PokemonDerived::blocks_opponents_counters)
     }
 
     /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
@@ -1684,32 +1845,81 @@ impl EffectFrame {
     }
 
     /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが場にいなければ与えない。
-    fn damage(&mut self, state: &mut GameState, spec: &DamageSpec) -> Result<(), InternalError> {
+    /// `coins` は、もう投げた、受けるポケモンのコイン。コインの結果を待つなら、続きを積んで `false` を返す。
+    fn damage(
+        &mut self,
+        state: &mut GameState,
+        spec: DamageSpec,
+        mut coins: Vec<DamageCoin>,
+    ) -> Result<bool, InternalError> {
         let Origin::Attack(_) = self.origin else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(attacker) = self
             .pokemon
             .and_then(|id| field_pokemon(state, id))
             .map(FieldPokemon::card)
         else {
-            return Ok(());
+            return Ok(true);
         };
         let base = self.scope(state).eval(&spec.base);
         let energy = self.attacker_energy();
         let targets = self.target_cards(state, spec.target);
         let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
-        let results = targets
+        let mut results = targets
             .iter()
             .map(|&target| {
-                damage::attack_damage(state, &derived, attacker, target, energy, base, spec)
+                damage::attack_damage(state, &derived, attacker, target, energy, base, &spec)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
-        for (target, result) in targets.into_iter().zip(results) {
+        let mut amounts = Vec::with_capacity(targets.len());
+        let mut tools = Vec::new();
+        for (&target, result) in targets.iter().zip(&mut results) {
+            let ignored = damage::ignores_effects_of(state, &derived, attacker, target, &spec);
+            if result.received && !ignored {
+                let sources = derived
+                    .pokemon(target)
+                    .map(PokemonDerived::avoid_damage_coins);
+                match self.flip_for_damage(state, target, false, sources, &mut coins) {
+                    Some(true) => *result = DamageResult::default(),
+                    Some(false) => {}
+                    None => {
+                        self.tasks.push(Task::Damage { spec, coins });
+                        return Ok(false);
+                    }
+                }
+            }
             // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
-            let amount = knockout::attack_damage_counters(state, &derived, target, result.amount)?;
+            let mut amount =
+                knockout::attack_damage_counters(state, &derived, target, result.amount)?;
+            if knockout::is_lethal(state, &derived, target, amount) {
+                let sources = derived.pokemon(target).map(PokemonDerived::survive_coins);
+                match self.flip_for_damage(state, target, true, sources, &mut coins) {
+                    Some(true) => {
+                        amount = knockout::counters_to_survive(state, &derived, target, amount);
+                    }
+                    Some(false) => {}
+                    None => {
+                        self.tasks.push(Task::Damage { spec, coins });
+                        return Ok(false);
+                    }
+                }
+            }
+            let by_opponent = state
+                .find_pokemon(target)
+                .is_some_and(|at| at.player != self.owner);
+            if by_opponent && knockout::is_lethal(state, &derived, target, amount) {
+                let survival = knockout::survival_tool(state, &derived, target);
+                if survival.is_some() {
+                    amount = knockout::counters_to_survive(state, &derived, target, amount);
+                }
+                tools.extend(survival.map(|tool| (target, tool)));
+            }
+            amounts.push(amount);
+        }
+        // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
+        for ((target, result), amount) in targets.into_iter().zip(results).zip(amounts) {
             let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
             let knocked_out = |state: &GameState| {
                 state.pokemon_id(target).is_some_and(|id| {
@@ -1733,10 +1943,22 @@ impl EffectFrame {
                     pokemon,
                     received: result.received,
                     in_active_by_opponent: to_opponents_active,
+                    by_opponent: state
+                        .find_pokemon(target)
+                        .is_some_and(|at| at.player != self.owner),
+                    counters: result.amount,
                 });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
                 let lethal = alive_before && knocked_out(state);
+                let by_opponent = state
+                    .find_pokemon(target)
+                    .is_some_and(|at| at.player != self.owner);
+                if result.received && by_opponent {
+                    let turn = state.turn();
+                    let history = state.history_mut();
+                    history.record_attack_damage(turn, pokemon, result.amount);
+                }
                 let mut known = self.knocked_out_by_damage.iter();
                 if result.received && lethal && !known.any(|&(known, _)| known == pokemon) {
                     let attack = self.attack_knock_out(state, &derived, attacker, target);
@@ -1747,7 +1969,52 @@ impl EffectFrame {
                 self.mark_performed();
             }
         }
-        Ok(())
+        for (pokemon, tool) in tools {
+            state.discard_tool(pokemon, tool)?;
+        }
+        Ok(true)
+    }
+
+    /// ワザのダメージを受ける `target` の持ち主が、効果 `sources` ごとに 1 回、オモテが出るまでコインを投げる。
+    /// オモテが出たか、投げる効果が無くなったかを返す。`coins` にもう結果があれば、それを使う。結果を待つなら
+    /// `None`。
+    fn flip_for_damage(
+        &mut self,
+        state: &mut GameState,
+        target: CardIdx,
+        survive: bool,
+        sources: Option<&[Source]>,
+        coins: &mut Vec<DamageCoin>,
+    ) -> Option<bool> {
+        let sources = sources.unwrap_or_default();
+        let Some(pokemon) = state.pokemon_id(target) else {
+            return Some(false);
+        };
+        let flipped: Vec<bool> = coins
+            .iter()
+            .filter(|coin| coin.pokemon == pokemon && coin.survive == survive)
+            .map(|coin| coin.heads)
+            .collect();
+        if flipped.contains(&true) {
+            return Some(true);
+        }
+        for source in sources.iter().skip(flipped.len()) {
+            let face = state.flip_coin()?;
+            self.mark_change();
+            if let Some(source) = state.card_view(source.card()) {
+                state.emit(Event::EffectCoinFlipped { source, face });
+            }
+            let heads = face == CoinFace::Heads;
+            coins.push(DamageCoin {
+                pokemon,
+                survive,
+                heads,
+            });
+            if heads {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     /// `attacker` のワザのダメージで、場の `target` がきぜつするときの記録。`derived` は、ダメカンをのせる
@@ -1773,6 +2040,7 @@ impl EffectFrame {
             user: self.owner,
             in_active,
             more_prizes,
+            user_card: state.card(attacker).map(CardInstance::id),
         }
     }
 
@@ -2026,6 +2294,7 @@ impl EffectFrame {
                         picked: Vec::new(),
                         store,
                         order: true,
+                        repeated: false,
                         energy: None,
                     },
                 );
@@ -2113,9 +2382,12 @@ impl EffectFrame {
                 count: self.scope(state).eval(count),
                 up_to: matches!(selection, Selection::UpToUnits(_)),
             }),
-            Selection::Exactly(_) | Selection::UpTo(_) | Selection::AnyNumber | Selection::All => {
-                None
-            }
+            Selection::Exactly(_)
+            | Selection::UpTo(_)
+            | Selection::AnyNumber
+            | Selection::Between(..)
+            | Selection::Repeated(_)
+            | Selection::All => None,
         };
         let picks = if picks.min() == 0
             && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
@@ -2208,6 +2480,8 @@ impl EffectFrame {
                 Task::Ask(_)
                 | Task::Custom { .. }
                 | Task::ForEach { .. }
+                | Task::Damage { .. }
+                | Task::TakePrizes { .. }
                 | Task::Flip { .. }
                 | Task::FlipForEach { .. } => return false,
             }
@@ -2241,7 +2515,7 @@ impl EffectFrame {
             // 場のカードは、どれも誰にも見えている。
             CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium => Vec::new(),
         };
         let mut unseen: Vec<CardIdx> = cards
@@ -2271,7 +2545,7 @@ impl EffectFrame {
             CardSource::Looked(_) => true,
             CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium => false,
             // 選んだカードのどれかが山札か選ぶ側の手札にあれば、ほかのプレイヤーには見えない。
             CardSource::Chosen(var) => self.vars.cards(var).iter().any(|&card| {
@@ -2309,6 +2583,14 @@ impl EffectFrame {
                 (max, max)
             }
             Selection::AnyNumber => (0, available),
+            Selection::Between(min, max) => {
+                let max = count(max).min(available);
+                (count(min).min(max), max)
+            }
+            Selection::Repeated(expr) => {
+                let count = if available == 0 { 0 } else { count(expr) };
+                (count, count)
+            }
             Selection::All => (available, available),
         };
         // min は max 以下に決めている。
@@ -2391,7 +2673,7 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         CardSource::Looked(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
-        | CardSource::ThisEnergy
+        | CardSource::ThisCard
         | CardSource::Stadium
         | CardSource::Chosen(_) => false,
     };
@@ -2411,7 +2693,7 @@ fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardI
         }
         CardSource::Attached(_)
         | CardSource::Tools(_)
-        | CardSource::ThisEnergy
+        | CardSource::ThisCard
         | CardSource::Stadium => cards.to_vec(),
     }
 }
@@ -2447,6 +2729,11 @@ fn move_card(
         Destination::Bench => Zone::Bench,
     };
     let target = Location::new(owner, zone);
+    let from_discard = matches!(&place, Place::Pile(from) if from.zone == Zone::Discard);
+    let stays = |card: &CardInstance| state.catalog().stays_in_discard(card.id());
+    if from_discard && zone != Zone::Bench && state.card(card).is_some_and(stays) {
+        return Ok(false);
+    }
     match place {
         Place::Pile(from) => match to {
             Destination::DeckTop => {
@@ -2493,6 +2780,34 @@ fn move_card(
             }
         }
     }
+    Ok(true)
+}
+
+/// 場のポケモン `pokemon`（いちばん上のカード）を退化させ、はがしたカードを `to` に動かす。進化前のカードが
+/// 無いか、`to` が手札か山札でなければ、何もせず `false`。
+fn devolve(state: &mut GameState, pokemon: CardIdx, to: Destination) -> Result<bool, ZoneError> {
+    match to {
+        Destination::Hand => state.devolve(pokemon, Pile::Hand),
+        Destination::DeckTop => state.devolve(pokemon, Pile::Deck(DeckEnd::Top)),
+        Destination::DeckBottom => state.devolve(pokemon, Pile::Deck(DeckEnd::Bottom)),
+        Destination::Discard => state.devolve(pokemon, Pile::Discard),
+        Destination::Bench => Ok(false),
+    }
+}
+
+/// 山札の `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
+fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError> {
+    let Some(instance) = state.card(card) else {
+        return Err(ZoneError::UnknownCard(card));
+    };
+    let owner = instance.owner();
+    let enters = state.catalog().can_be_benched(instance.id());
+    let zones = state.zones(owner);
+    if !enters || zones.active().is_some() || !zones.contains(Zone::Deck, card) {
+        return Ok(false);
+    }
+    let from = Location::new(owner, Zone::Deck);
+    state.move_card(card, from, Location::new(owner, Zone::Active))?;
     Ok(true)
 }
 
@@ -2625,6 +2940,8 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
 enum Guard {
     /// ワザの効果を受けない。
     Attack,
+    /// 相手の特性の効果を受けない。
+    Ability,
     /// 相手が手札から出したこの種類のトレーナーズの効果を受けない。
     Trainer(TrainerKind),
 }
