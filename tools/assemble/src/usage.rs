@@ -1519,6 +1519,7 @@ impl Choices {
             | Effect::CollectCards { .. }
             | Effect::OrderForCoins { .. }
             | Effect::ChoosePokemon { .. }
+            | Effect::ChooseReceiver { .. }
             | Effect::MoveCards { .. }
             | Effect::MoveCardsRevealed { .. }
             | Effect::Reveal { .. }

@@ -353,6 +353,7 @@ impl<'a> Tracer<'a> {
                 self.store(*store, false);
             }
             Effect::OrderForCoins { store, .. }
+            | Effect::ChooseReceiver { store, .. }
             | Effect::CollectPokemonMatching { store, .. }
             | Effect::Clear(store) => self.store(*store, false),
             Effect::CollectPokemon { target, store } => {

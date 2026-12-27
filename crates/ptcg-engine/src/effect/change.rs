@@ -336,6 +336,19 @@ impl<'a> Walker<'a> {
                 self.known.owners.remove(*store);
                 false
             }
+            // どのカードをつけるかは分からないので、つけられないポケモンも候補に入れる。
+            Effect::ChooseReceiver {
+                from,
+                filter,
+                store,
+                ..
+            } => self.walk(&Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: *from,
+                filter: *filter,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: *store,
+            }),
             Effect::CollectPokemonMatching {
                 from,
                 filter,

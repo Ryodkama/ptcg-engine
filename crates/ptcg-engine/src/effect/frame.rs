@@ -177,6 +177,9 @@ enum AskKind {
         /// すべてを選んで順番を決めるか。前の版の保存データには無いので、無ければ `false`。
         #[serde(default)]
         order: bool,
+        /// エネルギーをつける先を選ぶなら、つけるカードを入れた変数。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        energy: Option<Var>,
     },
     /// ワザを 1 つ選ぶ。
     Attack {
@@ -277,9 +280,16 @@ impl Task {
                         unread::in_source(*from, var) || unread::in_card_filter(filter, var);
                     Use::storing(reads, *store, var)
                 }
-                AskKind::Pokemon { filter, store, .. } => {
-                    Use::storing(unread::in_pokemon_filter(*filter, var), *store, var)
-                }
+                AskKind::Pokemon {
+                    filter,
+                    store,
+                    energy,
+                    ..
+                } => Use::storing(
+                    unread::in_pokemon_filter(*filter, var) || *energy == Some(var),
+                    *store,
+                    var,
+                ),
                 AskKind::Attack {
                     from,
                     optional,
@@ -870,10 +880,11 @@ impl EffectFrame {
                 picks,
                 picked,
                 order,
+                energy,
                 ..
             } => {
                 let remaining: Vec<Choice> = scope
-                    .pokemon_group(*from, *filter)
+                    .receivers(*from, *filter, *energy)
                     .into_iter()
                     .filter(|pokemon| !picked.contains(&pokemon.id()))
                     .map(|pokemon| Choice::Card(pokemon.card()))
@@ -1131,6 +1142,28 @@ impl EffectFrame {
                         picked: Vec::new(),
                         store,
                         order: matches!(selection, Selection::All),
+                        energy: None,
+                    },
+                );
+            }
+            Effect::ChooseReceiver {
+                energy,
+                from,
+                filter,
+                store,
+            } => {
+                let energy = Some(energy);
+                let available = self.scope(state).receivers(from, filter, energy).len();
+                self.ask(
+                    PlayerSpec::You,
+                    AskKind::Pokemon {
+                        from,
+                        filter,
+                        picks: Picks::ONE.capped(len_u8(available)),
+                        picked: Vec::new(),
+                        store,
+                        order: false,
+                        energy,
                     },
                 );
             }
@@ -1966,6 +1999,7 @@ impl EffectFrame {
                         picked: Vec::new(),
                         store,
                         order: true,
+                        energy: None,
                     },
                 );
             }

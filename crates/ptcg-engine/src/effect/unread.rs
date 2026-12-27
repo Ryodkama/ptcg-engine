@@ -129,6 +129,16 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             *store,
             var,
         ),
+        Effect::ChooseReceiver {
+            energy,
+            filter,
+            store,
+            ..
+        } => Use::storing(
+            *energy == var || in_pokemon_filter(*filter, var),
+            *store,
+            var,
+        ),
         Effect::CollectPokemon { target, store } => {
             Use::storing(in_target(*target, var), *store, var)
         }

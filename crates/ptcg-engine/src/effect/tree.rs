@@ -243,6 +243,19 @@ pub enum Effect {
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
+    /// 「自分」が、`energy` のカードをつけるポケモンを 1 匹選び、`store` に入れる。付いていないカードなら、
+    /// つけられるポケモンだけを選べる。付いているカードは、つけられないポケモンへつけ替えるとトラッシュする
+    /// ので（上級ガイド p.30）、どのポケモンも選べる。選べるポケモンがいなければ、`store` は空になる。
+    ChooseReceiver {
+        /// つけるカードを入れた変数。
+        energy: Var,
+        /// 選ぶ元。
+        from: PokemonGroup,
+        /// 条件。
+        filter: PokemonFilter,
+        /// 選んだポケモンを入れる変数。
+        store: Var,
+    },
     /// 変数 `from` に入れたカードから、`cards` のカードを除く。カードは動かさない。
     Exclude {
         /// 除くカードを入れた変数。
@@ -944,6 +957,7 @@ impl Effect {
             | Effect::CollectCards { .. }
             | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
+            | Effect::ChooseReceiver { .. }
             | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
@@ -1472,7 +1486,6 @@ impl Effect {
             chosen != card && chosen != pokemon && card != pokemon,
             "選んだカード、1 枚、つける先は別の変数にする"
         );
-        let one = Selection::Exactly(Expr::Const(1));
         Effect::Repeat {
             times: Expr::Count(chosen),
             body: Box::new(Effect::seq([
@@ -1480,21 +1493,20 @@ impl Effect {
                     chooser: PlayerSpec::You,
                     from: CardSource::Chosen(chosen),
                     filter: CardFilter::Any,
-                    selection: one.clone(),
+                    selection: Selection::Exactly(Expr::Const(1)),
                     store: card,
                 },
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
+                Effect::ChooseReceiver {
+                    energy: card,
                     from: to,
                     filter,
-                    selection: one,
                     store: pokemon,
                 },
                 Effect::AttachEnergy {
                     cards: card,
                     to: Target::Chosen(pokemon),
                 },
-                // つけられなかったカードを、もう一度選ばせない。
+                // つける先が 1 匹もいないカードも、もう一度は選ばせない。
                 Effect::Exclude {
                     cards: card,
                     from: chosen,

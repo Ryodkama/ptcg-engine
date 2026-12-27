@@ -796,6 +796,7 @@ impl<'a> Writer<'a> {
             Effect::ChooseOne { .. }
             | Effect::LookAtDeckBottom { .. }
             | Effect::Clear(_)
+            | Effect::ChooseReceiver { .. }
             | Effect::Exclude { .. }
             | Effect::Damage(_) => return Err(unsupported(effect)),
         })
@@ -1958,7 +1959,7 @@ impl Call {
                 Expr::Count(chosen),
                 [
                     Effect::ChooseCards { store: card, .. },
-                    Effect::ChoosePokemon {
+                    Effect::ChooseReceiver {
                         from,
                         filter,
                         store,
