@@ -32,14 +32,23 @@ fn placing_counters_is_not_damage() {
     let placed: Vec<_> = all
         .into_iter()
         .filter_map(|event| {
-            if let Event::DamageCountersPlaced { pokemon, counters } = event {
-                Some((pokemon.id(), counters))
+            if let Event::DamageCountersPlaced {
+                pokemon,
+                counters,
+                source,
+            } = event
+            {
+                Some((pokemon.id(), counters, source.map(|card| card.idx())))
             } else {
                 None
             }
         })
         .collect();
-    assert_eq!(placed, [(game.active(OPPONENT).id(), DamageCounters(3))]);
+    let source = Some(game.active(YOU).card());
+    assert_eq!(
+        placed,
+        [(game.active(OPPONENT).id(), DamageCounters(3), source)]
+    );
 }
 
 /// 回復は、のっているダメカンより多くは取り除かない。取り除いた数を出来事に出す。

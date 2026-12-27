@@ -943,6 +943,29 @@ impl EffectFrame {
         }
     }
 
+    /// 待っている選択で選べるカード。同じカードをまとめる前のもので、まとめない選択では空。
+    pub(crate) fn merged_cards(&self, state: &GameState) -> Vec<CardIdx> {
+        let Some(Task::Ask(Ask {
+            kind:
+                AskKind::Cards {
+                    from,
+                    filter,
+                    picks,
+                    picked,
+                    units,
+                    ..
+                },
+            ..
+        })) = self.tasks.last()
+        else {
+            return Vec::new();
+        };
+        if !merges_copies(*from) {
+            return Vec::new();
+        }
+        remaining_cards(&self.scope(state), *from, filter, *picks, picked, *units).0
+    }
+
     /// 待っている選択の判断。
     fn ask_decision(&self, state: &GameState, ask: &Ask) -> Option<PendingDecision> {
         let scope = self.scope(state);
@@ -956,18 +979,8 @@ impl EffectFrame {
                 units,
                 ..
             } => {
-                let mut remaining: Vec<CardIdx> = scope
-                    .source_cards_after(*from, filter, picked)
-                    .into_iter()
-                    .filter(|card| !picked.contains(card))
-                    .collect();
-                let picks = if let Some(units) = units {
-                    let (candidates, picks) = units.narrow(state, *picks, picked, &remaining);
-                    remaining = candidates;
-                    picks
-                } else {
-                    picks.capped(len_u8(remaining.len()))
-                };
+                let (remaining, picks) =
+                    remaining_cards(&scope, *from, filter, *picks, picked, *units);
                 let distinct = distinct(state, *from, &remaining);
                 let choices = picks.choices(distinct.into_iter().map(Choice::Card).collect())?;
                 let prompt = if *order {
@@ -1412,11 +1425,14 @@ impl EffectFrame {
             }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
+                let source = Some(self.origin.card());
                 for card in self.target_cards(state, target) {
                     if shielded.contains(&card) || self.counters_blocked(state, card) {
                         continue;
                     }
-                    if state.put_damage_counters(card, counters)? != DamageCounters::default() {
+                    if state.put_damage_counters(card, counters, source)?
+                        != DamageCounters::default()
+                    {
                         self.mark_performed();
                     }
                 }
@@ -1933,7 +1949,7 @@ impl EffectFrame {
                 })
             };
             let alive_before = !knocked_out(state);
-            state.place_damage_counters(target, amount)?;
+            state.place_damage_counters(target, amount, Some(attacker))?;
             // 残り HP より多くても、計算したダメージの全部を与えたとする。
             let to_opponents_active = state
                 .find_pokemon(target)
@@ -2689,17 +2705,41 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
 ///
 /// まとめたカードはカード ID の順に並べる。領域の並びのままだと、見えない山札や手札の並びが分かる。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
+    if !merges_copies(from) {
+        return cards.to_vec();
+    }
+    let mut distinct = state.distinct_cards(cards, |_| true);
+    state.sort_for_showing(&mut distinct);
+    distinct
+}
+
+/// `from` から選ぶとき、同じカードを 1 つの選択肢にまとめるか。
+fn merges_copies(from: CardSource) -> bool {
     match from {
-        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
-            let mut distinct = state.distinct_cards(cards, |_| true);
-            state.sort_for_showing(&mut distinct);
-            distinct
-        }
+        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
-        | CardSource::Stadium => cards.to_vec(),
+        | CardSource::Stadium => false,
     }
+}
+
+/// `from` のカードのうち、`picked` のほかにまだ選べるものと、選べる数。
+fn remaining_cards(
+    scope: &Scope<'_>,
+    from: CardSource,
+    filter: &CardFilter,
+    picks: Picks,
+    picked: &[CardIdx],
+    units: Option<Units>,
+) -> (Vec<CardIdx>, Picks) {
+    let mut remaining = scope.source_cards_after(from, filter, picked);
+    remaining.retain(|card| !picked.contains(card));
+    if let Some(units) = units {
+        return units.narrow(scope.state, picks, picked, &remaining);
+    }
+    let picks = picks.capped(len_u8(remaining.len()));
+    (remaining, picks)
 }
 
 fn len_u8(len: usize) -> u8 {

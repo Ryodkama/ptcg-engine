@@ -555,7 +555,7 @@ impl DeckPosition {
 }
 
 /// 見えている 1 枚のカード。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
     idx: CardIdx,
     id: CardId,

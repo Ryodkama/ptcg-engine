@@ -111,7 +111,10 @@ fn checkup_log(game: &mut Game) -> Vec<String> {
     events
         .into_iter()
         .filter_map(|event| {
-            let line = if let Event::DamageCountersPlaced { pokemon, counters } = event {
+            let line = if let Event::DamageCountersPlaced {
+                pokemon, counters, ..
+            } = event
+            {
                 format!("{} +{}", name(pokemon), counters.0)
             } else if let Event::ConditionCoinFlipped {
                 pokemon,

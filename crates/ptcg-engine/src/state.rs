@@ -507,6 +507,11 @@ impl GameState {
         &mut self.core.rng
     }
 
+    /// 乱数の状態が `other` と同じか。
+    pub(crate) fn same_rng(&self, other: &GameState) -> bool {
+        self.core.rng == other.core.rng
+    }
+
     pub(crate) fn stack(&self) -> &Stack {
         &self.core.stack
     }
@@ -523,6 +528,10 @@ impl GameState {
     /// 今の様子で出した判断を覚える。[`Core`] のどこかを変えると消える。
     pub(crate) fn remember_offered(&mut self, decision: PendingDecision) {
         self.core.remember(Some(decision));
+    }
+
+    pub(crate) fn events(&self) -> &EventQueue {
+        &self.events
     }
 
     pub(crate) fn events_mut(&mut self) -> &mut EventQueue {
@@ -1568,7 +1577,8 @@ impl GameState {
         Ok(!prizes.is_empty())
     }
 
-    /// 場のポケモン `pokemon`（いちばん上のカード）に、ダメカンを `counters` 個のせる。
+    /// 場のポケモン `pokemon`（いちばん上のカード）に、`attacker` のワザのダメージでダメカンを
+    /// `counters` 個のせる。
     ///
     /// # Errors
     ///
@@ -1577,6 +1587,7 @@ impl GameState {
         &mut self,
         pokemon: CardIdx,
         counters: DamageCounters,
+        attacker: Option<CardIdx>,
     ) -> Result<(), ZoneError> {
         let placed = self.add_damage_counters(pokemon, counters)?;
         if placed != DamageCounters::default()
@@ -1585,6 +1596,7 @@ impl GameState {
             self.emit(Event::Damaged {
                 pokemon,
                 counters: placed,
+                attacker: attacker.and_then(|card| self.pokemon_ref(card)),
             });
         }
         Ok(())
@@ -1600,6 +1612,7 @@ impl GameState {
         &mut self,
         pokemon: CardIdx,
         counters: DamageCounters,
+        source: Option<CardIdx>,
     ) -> Result<DamageCounters, ZoneError> {
         let placed = self.add_damage_counters(pokemon, counters)?;
         if placed != DamageCounters::default()
@@ -1608,6 +1621,7 @@ impl GameState {
             self.emit(Event::DamageCountersPlaced {
                 pokemon,
                 counters: placed,
+                source: source.and_then(|card| self.card_view(card)),
             });
         }
         Ok(placed)
