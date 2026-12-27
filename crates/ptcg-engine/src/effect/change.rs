@@ -77,7 +77,7 @@ pub(crate) fn cabt_attack_may_change(
         && parts.iter().any(|part| walker.walk(part))
 }
 
-/// 条件 `cond` を今の盤面で判定する。変数は空とする。
+/// 条件 `cond` を今の盤面で判定する。変数は空とする。`owner` の知らないカードで決まるなら、満たすとする。
 pub(crate) fn holds_now(
     state: &GameState,
     cond: &Cond,
@@ -85,7 +85,7 @@ pub(crate) fn holds_now(
     pokemon: Option<PokemonId>,
 ) -> bool {
     let vars = Vars::default();
-    Scope {
+    let scope = Scope {
         state,
         owner,
         pokemon,
@@ -95,8 +95,10 @@ pub(crate) fn holds_now(
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
-    }
-    .holds(cond)
+    };
+    Walker::new(scope, None, Reading::Guide)
+        .holds(cond)
+        .unwrap_or(true)
 }
 
 /// 何を「変わる」とみなすか。
@@ -751,9 +753,27 @@ impl<'a> Walker<'a> {
         self.zone_count(player, CardZone::Hand, &CardFilter::Any) != Some(0)
     }
 
+    /// `player` の `zone` に、効果を使うプレイヤーの知らないカードがあるか。
+    fn has_unknown_cards(&self, player: PlayerSpec, zone: CardZone) -> bool {
+        let state = self.scope.state;
+        let zones = state.zones(self.scope.player(player));
+        let cards = match zone {
+            CardZone::Deck => zones.deck(),
+            CardZone::Hand => zones.hand(),
+            CardZone::Discard => return false,
+        };
+        cards
+            .iter()
+            .any(|&card| !state.is_known(card, self.scope.owner))
+    }
+
     /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
-    /// トラッシュへ移る。どのカードで払うかで枚数が変わるなら `None`。
+    /// トラッシュへ移る。どのカードで払うかで枚数が変わるときと、使うプレイヤーの知らないカードが
+    /// `filter` を満たすかもしれないときは `None`。知らないカードの中身で、使えるかを変えない。
     fn zone_count(&self, player: PlayerSpec, zone: CardZone, filter: &CardFilter) -> Option<u32> {
+        if *filter != CardFilter::Any && self.has_unknown_cards(player, zone) {
+            return None;
+        }
         let cards_in = |zone, filter: &CardFilter| {
             let from = CardSource::Zone { player, zone };
             self.scope.source_cards(from, filter)

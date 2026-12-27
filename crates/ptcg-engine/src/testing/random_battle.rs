@@ -87,13 +87,17 @@ const RESEARCH: CardId = CardId(35);
 const SWITCH_SUPPORTER: CardId = CardId(36);
 /// 山札の上から 4 枚を見て、基本エネルギーを 1 枚手札に加える。
 const LOOK_ITEM: CardId = CardId(37);
+/// 相手は、手札が 3 枚になるようにトラッシュする。
+const HAND_LIMIT: CardId = CardId(38);
+/// 相手は、手札のトレーナーズを 1 枚トラッシュする。相手の手札は見えないので、あるかは使うまで分からない。
+const DISRUPT_ITEM: CardId = CardId(39);
 /// 場のポケモン全員のにげるためのエネルギーが 1 個少なくなる。
 const STADIUM: CardId = CardId(40);
 /// 最大 HP が 30 多くなり、どくでのせるダメカンが 1 個多くなる。
 const TOOL: CardId = CardId(41);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 23] = [
+const POOL: [CardId; 25] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -115,6 +119,8 @@ const POOL: [CardId; 23] = [
     RESEARCH,
     SWITCH_SUPPORTER,
     LOOK_ITEM,
+    HAND_LIMIT,
+    DISRUPT_ITEM,
     STADIUM,
     TOOL,
 ];
@@ -490,6 +496,26 @@ fn discard_from_opponent() -> Effect {
     ])
 }
 
+/// 相手が、相手自身の手札の `filter` のカードを `count` 枚トラッシュする。
+fn opponent_discards(filter: CardFilter, count: Expr) -> UseEffect {
+    UseEffect::new(Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::Opponent,
+            from: CardSource::Zone {
+                player: PlayerSpec::Opponent,
+                zone: CardZone::Hand,
+            },
+            filter,
+            selection: Selection::Exactly(count),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ]))
+}
+
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
     for (id, pokemon) in pokemon().into_iter().chain(moving_pokemon()) {
@@ -586,6 +612,23 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
                 V0,
                 V1,
             )),
+        )
+        .add_supporter(
+            HAND_LIMIT,
+            opponent_discards(
+                CardFilter::Any,
+                Expr::Sub(
+                    Box::new(Expr::CardsIn {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    }),
+                    Box::new(Expr::Const(3)),
+                ),
+            ),
+        )
+        .add_item(
+            DISRUPT_ITEM,
+            opponent_discards(CardFilter::AnyTrainer, Expr::Const(1)),
         )
         .add_stadium(
             STADIUM,

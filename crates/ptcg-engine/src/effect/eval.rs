@@ -974,6 +974,10 @@ impl Scope<'_> {
         let Some(id) = state.card(card).map(|instance| instance.id()) else {
             return false;
         };
+        // 見えないカードは定義が無い（[`InformationSet`](crate::InformationSet)）が、枚数には数える。
+        if *filter == CardFilter::Any {
+            return true;
+        }
         let catalog = state.catalog();
         let Some(mut kind) = catalog.kind(id) else {
             return false;
