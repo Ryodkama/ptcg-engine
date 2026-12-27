@@ -222,11 +222,9 @@ fn wide_benches() -> Situation {
     own.hand[0].id = STADIUM;
     own.deck.count = 44;
     own.public.bench = bench.clone();
-    own.public.bench_capacity = 8;
     let theirs = &mut situation.opponent;
     theirs.deck.count = 41;
     theirs.public.bench = bench;
-    theirs.public.bench_capacity = 8;
     theirs.public.stadium = Some(WIDE);
     situation
 }
@@ -260,6 +258,41 @@ fn the_owner_of_the_bench_stadium_trims_first_even_if_omitted() {
     }
 }
 
+/// ベンチの枠の数は、省けば場のスタジアムから決まり、書くならそれと同じでなければならない。
+#[test]
+fn bench_capacity_comes_from_the_field() {
+    let build = |stadium, size, own, theirs| {
+        let mut situation = wide_benches();
+        situation.opponent.public.stadium = stadium;
+        situation.opponent.deck.count += u32::from(stadium.is_none());
+        for side in [&mut situation.own.public, &mut situation.opponent.public] {
+            side.bench.truncate(size);
+        }
+        situation.own.deck.count += u32::try_from(6 - size).unwrap();
+        situation.own.public.bench_capacity = own;
+        situation.opponent.public.bench_capacity = theirs;
+        let info = situation.information_set(catalog())?;
+        Ok(PlayerId::ALL.map(|player| info.base.zones(player).bench_capacity()))
+    };
+    let wrong = |player, written, actual| {
+        Err(SituationError::BenchCapacity {
+            player,
+            written,
+            actual,
+        })
+    };
+    // ベンチが 5 匹以下でも、枠は広がっている。
+    assert_eq!(build(Some(WIDE), 5, None, None), Ok([8, 8]));
+    assert_eq!(build(Some(WIDE), 6, Some(8), Some(8)), Ok([8, 8]));
+    assert_eq!(build(None, 5, None, None), Ok([5, 5]));
+    assert_eq!(build(Some(WIDE), 5, Some(5), None), wrong(ME, 5, 8));
+    assert_eq!(build(None, 5, None, Some(8)), wrong(THEM, 8, 5));
+    assert_eq!(
+        build(None, 6, None, None),
+        Err(SituationError::BenchOverCapacity(ME))
+    );
+}
+
 /// 書いた `trims_first` は、場のスタジアムと、もう 1 人のものに合わなければならない。もう場に無いスタジアムの
 /// ことは、書いたとおりにする。
 #[test]
@@ -267,7 +300,13 @@ fn trims_first_must_agree_with_the_stadium() {
     let build = |stadium, own, theirs| {
         let mut situation = wide_benches();
         situation.opponent.public.stadium = stadium;
-        situation.opponent.deck.count += u32::from(stadium.is_none());
+        if stadium.is_none() {
+            // スタジアムが無ければ、枠は 5 匹分。
+            situation.own.public.bench.truncate(5);
+            situation.own.deck.count += 1;
+            situation.opponent.public.bench.truncate(5);
+            situation.opponent.deck.count += 2;
+        }
         situation.own.public.trims_first = own;
         situation.opponent.public.trims_first = theirs;
         let info = situation.information_set(catalog())?;
@@ -598,7 +637,8 @@ fn contradictions_are_told_apart() {
             SituationError::DeckGroups(ME),
         ),
         (
-            |s| s.own.public.bench = vec![PokemonSituation::new(BASIC); 6],
+            // どんな場でも置けない数。
+            |s| s.own.public.bench = vec![PokemonSituation::new(BASIC); 9],
             SituationError::BenchOverCapacity(ME),
         ),
         (
@@ -971,7 +1011,9 @@ fn what_the_opponent_knows_of_my_deck_is_kept() {
             let mut situation = small_situation();
             // 書き出すときは、省かない。
             situation.own.public.trims_first = Some(false);
+            situation.own.public.bench_capacity = Some(5);
             situation.opponent.public.trims_first = Some(false);
+            situation.opponent.public.bench_capacity = Some(5);
             situation.own.deck.unplaced = vec![card];
             situation.own.deck.places = vec![place(0), place(1)];
             situation.own.deck.groups = vec![DeckCardGroup {

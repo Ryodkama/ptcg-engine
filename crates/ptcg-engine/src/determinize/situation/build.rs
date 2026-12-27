@@ -25,7 +25,11 @@ use crate::play::UsedAbilities;
 use crate::state::{MAX_CARDS, MainActionParts};
 use crate::trigger::Triggers;
 use crate::turn::TurnInfo;
-use crate::zones::{FieldPokemon, PlayerZones, Zone};
+use crate::zones::{FieldPokemon, MAX_BENCH, PlayerZones, Zone};
+
+/// 枠の数を決めるまでの、ベンチの枠の数。
+#[expect(clippy::cast_possible_truncation, reason = "8 なので収まる")]
+const MOST_BENCH: u8 = MAX_BENCH as u8;
 
 impl Situation {
     /// 見えるものだけを残した対戦の様子を組み立てる。同じ場面の対戦から [`GameState::information_set`] で
@@ -110,8 +114,33 @@ impl Situation {
             BrokenBase::TooLarge(excess) => SituationError::TooLarge(excess),
             BrokenBase::Hidden(error) => SituationError::Hidden(error),
         })?;
+        self.set_bench_capacities(&mut info)?;
         self.set_trims_first(&mut info)?;
         Ok(info)
+    }
+
+    /// ベンチの枠の数を、場のスタジアムと特性から決める。
+    fn set_bench_capacities(&self, info: &mut InformationSet) -> Result<(), SituationError> {
+        let sides = [
+            (self.me, &self.own.public),
+            (self.me.opponent(), &self.opponent.public),
+        ];
+        for (player, side) in sides {
+            let actual = info.base.derived().bench_capacity(player);
+            if let Some(written) = side.bench_capacity.filter(|&written| written != actual) {
+                return Err(SituationError::BenchCapacity {
+                    player,
+                    written,
+                    actual,
+                });
+            }
+            let zones = info.base.zones_mut(player);
+            if zones.bench().len() > usize::from(actual) {
+                return Err(SituationError::BenchOverCapacity(player));
+            }
+            zones.set_bench_capacity(actual);
+        }
+        Ok(())
     }
 
     /// おたがいのベンチを減らすときに、どちらから選ぶかを決める。
@@ -384,7 +413,8 @@ impl<'a> Table<'a> {
     /// 両者に見えるカードを置く。
     fn public(&mut self, player: PlayerId, side: &PublicSide) -> Result<(), SituationError> {
         let zones = of_mut(&mut self.zones, player);
-        zones.set_bench_capacity(side.bench_capacity);
+        // 枠の数は、両者の場がそろってから決める（`set_bench_capacities`）。
+        zones.set_bench_capacity(MOST_BENCH);
         for (number, pokemon) in side.field().enumerate() {
             let made = self.pokemon(player, pokemon)?;
             let zone = if number == 0 {

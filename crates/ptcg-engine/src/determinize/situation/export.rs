@@ -259,7 +259,7 @@ impl InformationSet {
         Some(PublicSide {
             active: field(zones.active()?)?,
             bench: zones.bench().iter().filter_map(field).collect(),
-            bench_capacity: zones.bench_capacity(),
+            bench_capacity: Some(zones.bench_capacity()),
             trims_first: Some(zones.trims_first()),
             discard: self.ids_of(zones.discard()),
             stadium: zones.stadium().and_then(id),
