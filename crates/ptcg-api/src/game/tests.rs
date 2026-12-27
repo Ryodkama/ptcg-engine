@@ -7,19 +7,19 @@ use serde_json::Value;
 use super::*;
 use crate::{CardIdx, ChanceMode, DecisionKind, Zone};
 
-const BASIC: CardId = CardId(1);
-const FIRE: CardId = CardId(101);
+pub(super) const BASIC: CardId = CardId(1);
+pub(super) const FIRE: CardId = CardId(101);
 const WATER: CardId = CardId(102);
-const CALL: CardId = CardId(201);
-const DRAW: CardId = CardId(202);
+pub(super) const CALL: CardId = CardId(201);
+pub(super) const DRAW: CardId = CardId(202);
 const BALL: CardId = CardId(203);
 
-fn catalog() -> Arc<dyn CardCatalog> {
+pub(super) fn catalog() -> Arc<dyn CardCatalog> {
     let json = include_str!("../../examples/json_table/cards.json");
     Arc::new(CardDb::from_json(json).unwrap())
 }
 
-fn deck(cards: &[(usize, CardId)]) -> Vec<CardId> {
+pub(super) fn deck(cards: &[(usize, CardId)]) -> Vec<CardId> {
     let copies = |&(count, id): &(usize, CardId)| std::iter::repeat_n(id, count);
     cards.iter().flat_map(copies).collect()
 }
@@ -32,11 +32,11 @@ fn new_game(seed: u8, config: GameConfig) -> Game {
 }
 
 /// 今の判断への答え。
-fn answer(game: &Game, me: PlayerId, choices: &[Choice]) -> Answer {
+pub(super) fn answer(game: &Game, me: PlayerId, choices: &[Choice]) -> Answer {
     Answer::new(game.revision(me), choices.to_vec())
 }
 
-fn apply(game: &mut Game, me: PlayerId, choices: &[Choice]) -> Result<(), ApplyError> {
+pub(super) fn apply(game: &mut Game, me: PlayerId, choices: &[Choice]) -> Result<(), ApplyError> {
     game.apply(me, &answer(game, me, choices))
 }
 
@@ -53,17 +53,17 @@ fn not_offered(choice: Choice) -> Refusal {
 }
 
 /// 決まった順で答えを選ぶ。どの環境でも同じになる。
-struct Player(usize);
+pub(super) struct Player(pub(super) usize);
 
 impl Player {
-    fn pick(&mut self, game: &Game, me: PlayerId) -> Choice {
+    pub(super) fn pick(&mut self, game: &Game, me: PlayerId) -> Choice {
         let all = listed(&game.view(me, usize::MAX).choices);
         self.0 = self.0.wrapping_mul(6_364_136_223).wrapping_add(1_013_904);
         all[(self.0 >> 16) % all.len()]
     }
 
     /// 終わりまでか、`limit` 回答えるまで進める。
-    fn play(&mut self, game: &mut Game, limit: usize) {
+    pub(super) fn play(&mut self, game: &mut Game, limit: usize) {
         for _ in 0..limit {
             let Waiting::Decision(me) = game.waiting() else {
                 return;
@@ -97,7 +97,7 @@ fn playable(game: &Game, id: CardId) -> Option<Choice> {
 }
 
 /// プレイヤー 0 の手札にある `id` のカード。
-fn hand(game: &Game, id: CardId) -> Vec<CardIdx> {
+pub(super) fn hand(game: &Game, id: CardId) -> Vec<CardIdx> {
     let seen = game.observe(PlayerId::P0);
     let known = seen.player(PlayerId::P0).hand().known().iter();
     let same = known.filter(|card| card.id() == id);

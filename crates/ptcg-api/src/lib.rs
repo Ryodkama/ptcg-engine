@@ -7,8 +7,9 @@
 mod game;
 
 pub use game::{
-    Answer, ApplyError, End, ForfeitReason, Game, GameSetup, Preview, Refusal, Revision, SaveError,
-    VIEW_FORMAT, View, Waiting,
+    Answer, ApplyError, End, ForfeitReason, Game, GameSetup, Preview, Refusal, Revision, Rewind,
+    SaveError, SoloError, SoloOpponent, SoloSetup, SoloStatus, TurnStart, VIEW_FORMAT, View,
+    Waiting,
 };
 pub use ptcg_engine::{
     AbilityIndex, AbortReason, AttackIndex, AttackRef, CardCatalog, CardId, CardIdx, CardView,

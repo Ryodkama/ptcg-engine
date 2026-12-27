@@ -10,6 +10,8 @@
 //!    外すには、列から除いて渡し直す。
 //! 3. [`Game::apply`] で確定する。
 
+mod solo;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -18,7 +20,11 @@ use ptcg_engine::{
     ChoiceError, Event, EventLog, EventRecording, GameConfig, GameState, NewGameError, Observation,
     Outcome, PlayerId, StepResult,
 };
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
+
+pub use solo::{Rewind, SoloError, SoloOpponent, SoloSetup, SoloStatus, TurnStart};
+use solo::{Solo, Step};
 
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
 pub const VIEW_FORMAT: u32 = 1;
@@ -36,6 +42,8 @@ pub struct GameSetup {
     pub seed: [u8; 32],
     /// ルールの設定。
     pub config: GameConfig,
+    /// 一人回しの設定。`None` なら、ふつうの対戦。
+    pub solo: Option<SoloSetup>,
 }
 
 impl GameSetup {
@@ -46,6 +54,7 @@ impl GameSetup {
             decks,
             seed,
             config: GameConfig::default(),
+            solo: None,
         }
     }
 
@@ -53,6 +62,15 @@ impl GameSetup {
     #[must_use]
     pub fn with_config(self, config: GameConfig) -> Self {
         Self { config, ..self }
+    }
+
+    /// 一人回しにする。対戦のサーバーでは使わない。
+    #[must_use]
+    pub fn with_solo(self, solo: SoloSetup) -> Self {
+        Self {
+            solo: Some(solo),
+            ..self
+        }
     }
 }
 
@@ -99,6 +117,7 @@ pub enum ForfeitReason {
 }
 
 /// 1 人のプレイヤーの判断の番号。本人が答えたとき、コインの結果が出たとき、対戦が終わったときに増える。
+/// 一人回しで [`Game::rewind`] か [`Game::shuffle_unseen`] を行ったときも増える。
 ///
 /// 相手が答えても増えない。選べるものが無い判断は飛ばすので、増えた数で相手の手札が分かってしまうため。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -271,6 +290,9 @@ struct Session {
     forfeit: Option<(PlayerId, ForfeitReason)>,
     /// [`GameState::reported_negations`]。保存するときだけ入れる。
     reported_negations: Vec<(CardIdx, CardIdx)>,
+    /// 一人回しのときだけ持つ。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    solo: Option<Solo>,
 }
 
 /// 1 人に見える出来事の列。
@@ -288,6 +310,8 @@ pub struct Game {
     result: StepResult,
     session: Session,
     cards: Option<u64>,
+    /// 一人回しで、戻すときに使う、始める前の状態。
+    start: Option<GameState>,
 }
 
 // サーバーで、対戦ごとに別のスレッドで動かせるように。
@@ -301,26 +325,38 @@ impl Game {
     ///
     /// # Errors
     ///
-    /// デッキで対戦を始められないとき。枚数などのデッキの決まりは確かめない。
-    pub fn new(catalog: Arc<dyn CardCatalog>, setup: GameSetup) -> Result<Self, NewGameError> {
-        let GameSetup {
-            decks,
-            seed,
-            config,
-        } = setup;
+    /// デッキか、一人回しの最初の手札の指定で、対戦を始められないとき。枚数などのデッキの決まりは
+    /// 確かめない。
+    pub fn new(catalog: Arc<dyn CardCatalog>, mut setup: GameSetup) -> Result<Self, NewGameError> {
         let cards = catalog.fingerprint();
-        let mut state = GameState::new(catalog, decks, seed)?.with_config(config);
+        if let Some(solo) = setup.solo.take() {
+            let solo = Solo::new(&setup, solo);
+            return Ok(Self::begin(solo.start(catalog)?, cards, Some(solo)));
+        }
+        let state = GameState::new(catalog, setup.decks, setup.seed)?;
+        let mut state = state.with_config(setup.config);
         state.set_event_recording(EventRecording::On);
+        Ok(Self::begin(state, cards, None))
+    }
+
+    /// まだ何も進めていない `state` から、最初に待つ所まで進める。
+    fn begin(mut state: GameState, cards: Option<u64>, solo: Option<Solo>) -> Self {
+        let start = solo.is_some().then(|| state.clone());
         let result = state.step();
         let mut game = Self {
             state,
             result,
-            session: Session::default(),
+            session: Session {
+                solo,
+                ..Session::default()
+            },
             cards,
+            start,
         };
         let log = game.state.take_events();
         game.record(&log);
-        Ok(game)
+        game.settle();
+        game
     }
 
     /// 次に待っているもの。
@@ -437,6 +473,7 @@ impl Game {
         self.state = next.state;
         self.result = next.result;
         self.advance(Some(me), &next.logs);
+        self.finish_step(|| Step::Answer(me, answer.choices.clone()));
         Ok(())
     }
 
@@ -505,6 +542,7 @@ impl Game {
         self.result = self.state.step();
         let log = self.state.take_events();
         self.advance(None, &[log]);
+        self.finish_step(|| Step::Chance(outcome));
         Ok(())
     }
 
@@ -518,6 +556,7 @@ impl Game {
         self.result = self.state.step();
         let log = self.state.take_events();
         self.advance(None, &[log]);
+        self.finish_step(|| Step::Forfeit(loser, reason));
         true
     }
 
@@ -599,8 +638,10 @@ impl Game {
         };
         let mut session: Session = serde_json::from_slice(session)?;
         let mut json = serde_json::Deserializer::from_slice(state);
-        let mut state = GameState::restore(&mut json, catalog)?;
+        let mut state = GameState::restore(&mut json, Arc::clone(&catalog))?;
         json.end()?;
+        let start = session.solo.as_ref().map(|solo| solo.start(catalog));
+        let start = start.transpose().map_err(serde_json::Error::custom)?;
         state.set_event_recording(EventRecording::On);
         state.set_reported_negations(std::mem::take(&mut session.reported_negations));
         // 待っている所まで進めてから保存しているので、ここでは進まない。
@@ -610,6 +651,7 @@ impl Game {
             result,
             session,
             cards: header.cards,
+            start,
         })
     }
 }
