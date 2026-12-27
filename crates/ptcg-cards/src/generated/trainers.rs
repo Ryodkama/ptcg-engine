@@ -5210,6 +5210,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Destination::Hand,
                 Var(0),
             ))
+            .when(Cond::SameNameMayRemain(PlayerSpec::Opponent))
             .into())
         },
     },

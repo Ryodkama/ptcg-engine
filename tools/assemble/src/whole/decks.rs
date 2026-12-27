@@ -699,7 +699,8 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
               そして山札を切る。",
         build: |_, v| {
             let same = CardFilter::SameNameAsField(OPPONENT);
-            Ok(UseEffect::new(search(same, exactly(1), v)?).into())
+            let usage = UseEffect::new(search(same, exactly(1), v)?);
+            Ok(usage.when(Cond::SameNameMayRemain(OPPONENT)).into())
         },
     },
     Whole {

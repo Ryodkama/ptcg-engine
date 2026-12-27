@@ -357,6 +357,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         Cond::KnockedOutByThisAttack(_)
         | Cond::KnockedOutLastTurn(_)
         | Cond::FirstTurnOf(_)
+        | Cond::SameNameMayRemain(_)
         | Cond::SecondPlayersFirstTurn
         | Cond::AttackedLastTurn { .. }
         | Cond::EnergiesOverCost(_)

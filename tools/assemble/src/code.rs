@@ -1183,6 +1183,12 @@ impl<'a> Writer<'a> {
             Cond::HasPreEvolution(target) => {
                 format!("Cond::HasPreEvolution({})", self.target(*target))
             }
+            Cond::SameNameMayRemain(player) => {
+                format!(
+                    "Cond::SameNameMayRemain({})",
+                    self.name("PlayerSpec", player)
+                )
+            }
             Cond::EnergiesOverCost(more) => format!("Cond::EnergiesOverCost({more})"),
             Cond::AttackedLastTurn {
                 player,

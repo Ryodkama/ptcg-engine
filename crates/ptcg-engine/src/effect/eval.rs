@@ -801,6 +801,10 @@ impl<'a> Scope<'a> {
                 let mut targets = self.targets(target).into_iter();
                 targets.any(|pokemon| !pokemon.evolved_from().is_empty())
             }
+            &Cond::SameNameMayRemain(player) => {
+                let mut field = self.state.zones(self.player(player)).field();
+                field.any(|pokemon| may_remain(self.state, self.owner, pokemon.card()))
+            }
             &Cond::ToolAttachedFromHand(target) => {
                 any_happened(target, Happening::ToolAttachedFromHand)
             }
@@ -911,7 +915,40 @@ pub(crate) fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bo
     name.is_some_and(|name| catalog.name_id(card) == Some(name))
 }
 
-/// 場のポケモンのいちばん上のカード `pokemon` が、タグ `tag` を持つか。
+/// ポケモンのカード `pokemon` と同じ名前のカードが、`owner` の見えていない領域に残っているかもしれないか。
+/// 場とトラッシュは、相手にも見えている。
+fn may_remain(state: &GameState, owner: PlayerId, pokemon: CardIdx) -> bool {
+    /// 名前が違っても、合わせて 1 枚しかデッキに入れられない区分。
+    const ONE_PER_DECK: [CardTag; 2] = [CardTag::Radiant, CardTag::Star];
+    let zones = state.zones(owner);
+    let visible = || {
+        let field = zones.field();
+        field
+            .flat_map(|pokemon| {
+                pokemon
+                    .evolved_from()
+                    .iter()
+                    .copied()
+                    .chain([pokemon.card()])
+            })
+            .chain(zones.discard().iter().copied())
+    };
+    let one_per_deck = ONE_PER_DECK
+        .into_iter()
+        .any(|tag| has_tag(state, pokemon, tag) && visible().any(|card| has_tag(state, card, tag)));
+    let copies = if has_tag(state, pokemon, CardTag::PrismStar) {
+        1
+    } else {
+        4
+    };
+    let same = visible().filter(|&card| {
+        let id = state.card(card).map(CardInstance::id);
+        id.is_some_and(|id| same_name(state, pokemon, id))
+    });
+    !one_per_deck && same.count() < copies
+}
+
+/// カード `pokemon` が、タグ `tag` を持つか。
 fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
     state
         .card(pokemon)

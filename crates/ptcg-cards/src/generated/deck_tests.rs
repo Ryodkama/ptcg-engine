@@ -39,6 +39,9 @@ const LEAF: CardId = CardId(14);
 /// 「スピアー」と「スピアーex」。
 const BEE: CardId = CardId(15);
 const BEE_EX: CardId = CardId(16);
+/// かがやくポケモン。
+const FIRST: CardId = CardId(17);
+const SECOND: CardId = CardId(18);
 
 const PLUS: Option<DamageMark> = Some(DamageMark::Plus);
 const TIMES: Option<DamageMark> = Some(DamageMark::Times);
@@ -982,6 +985,49 @@ fn a_pokemon_the_opponent_has_in_play_is_searched() {
     pick(&mut game, EX);
     main_phase(&mut game);
     assert_eq!(game.ids(YOU, Zone::Hand), [EX]);
+}
+
+/// デッキに入れられる枚数が、すべて自分の場とトラッシュにあれば使えない（公式 Q&A）。
+#[test]
+fn a_pokemon_that_cannot_be_in_the_deck_is_not_searched() {
+    const TEXT: &str = "自分の山札から、相手の場のポケモンと同じ名前のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    let usable = |bench: usize, discard: usize, other: bool| {
+        let you = (0..bench).fold(plain(), |side, _| side.bench(LEAF));
+        let you = you.discard(vec![LEAF; discard]).deck([FIRE; 3]);
+        let opponent = Side::new().active(LEAF);
+        let opponent = if other { opponent.bench(EX) } else { opponent };
+        let mut game = card_game(TrainerKind::Item, TEXT, you, opponent);
+        let card = game.in_hand(YOU, CARD);
+        game.offers(Choice::Play { card })
+    };
+    assert!(usable(3, 0, false));
+    assert!(!usable(4, 0, false));
+    assert!(!usable(2, 2, false));
+    assert!(usable(4, 0, true));
+}
+
+/// かがやくポケモンは、名前が違っても合わせて 1 枚なので、場に 1 匹いれば残っていない（公式 Q&A）。
+#[test]
+fn another_radiant_pokemon_cannot_be_in_the_deck() {
+    const TEXT: &str = "自分の山札から、相手の場のポケモンと同じ名前のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    let radiant = |id, name| tagged(named(id, name, 100), [CardTag::Radiant, CardTag::RuleBox]);
+    for (active, usable) in [(FIRST, false), (PLAIN, true)] {
+        let cards = db(vec![
+            CardData::Pokemon(radiant(FIRST, "かがやくポケモン")),
+            CardData::Pokemon(radiant(SECOND, "かがやくほかのポケモン")),
+            CardData::Pokemon(named(PLAIN, "ふつうのポケモン", 300)),
+            trainer(CARD.0, TrainerKind::Item, TEXT),
+            energy(FIRE.0),
+        ]);
+        let you = Side::new().active(active).hand([CARD]).deck([FIRE; 3]);
+        let mut game = Scenario::new(cards)
+            .turn(3)
+            .you(you)
+            .opponent(Side::new().active(SECOND))
+            .build();
+        let card = game.in_hand(YOU, CARD);
+        assert_eq!(game.offers(Choice::Play { card }), usable);
+    }
 }
 
 #[effect_test(

@@ -3431,6 +3431,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::KnockedOutLastTurnWhere { .. }
         | Cond::KnockedOutByThisAttack(_)
         | Cond::FirstTurnOf(_)
+        | Cond::SameNameMayRemain(_)
         | Cond::SecondPlayersFirstTurn
         | Cond::PlayedThisTurn(..)
         | Cond::AttackedLastTurn { .. }

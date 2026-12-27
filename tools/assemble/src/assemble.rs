@@ -1839,6 +1839,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::Evolved(_)
         | Cond::EvolvedFrom(..)
         | Cond::HasPreEvolution(_)
+        | Cond::SameNameMayRemain(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)
         | Cond::Healed(_)

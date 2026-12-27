@@ -852,6 +852,7 @@ impl<'a> Walker<'a> {
             Cond::KnockedOutLastTurn(_)
             | Cond::KnockedOutLastTurnWhere { .. }
             | Cond::FirstTurnOf(_)
+            | Cond::SameNameMayRemain(_)
             | Cond::SecondPlayersFirstTurn
             | Cond::PlayedThisTurn(..)
             | Cond::AttackedLastTurn { .. }
