@@ -591,6 +591,14 @@ impl AttackFrame {
                     return Ok(Progress::Running);
                 }
                 AttackStage::FillActive => {
+                    // ベンチを減らすのは、次のバトルポケモンを出すことより先（公式 Q&A のゼロの大空洞）。
+                    let current = state.turn().ok_or(InternalError::NotInTurn)?.player();
+                    let trims = knockout::fit_bench(state, current);
+                    if !trims.is_empty() {
+                        state.push_frame(Frame::Attack(self));
+                        state.push_frames(trims.into_iter());
+                        return Ok(Progress::Running);
+                    }
                     self.stage = AttackStage::KnockOut;
                     state.push_frame(Frame::Attack(self));
                     knockout::fill_empty_active(state)?;

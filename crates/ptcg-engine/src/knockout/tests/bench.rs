@@ -3,15 +3,15 @@
 use std::sync::Arc;
 
 use crate::catalog::{
-    CardCatalog, CardTag, ContinuousEffect, EnergyType, KnockOutCondition, Passive, Recipients,
-    TriggerPokemon, TriggerWhen, Whose,
+    AbilityLimit, CardCatalog, CardTag, ContinuousEffect, EnergyType, KnockOutCondition, Passive,
+    Recipients, TriggerPokemon, TriggerWhen, UseEffect, Whose,
 };
 use crate::decision::{Choice, DecisionKind, NewActiveReason, Outcome};
 use crate::effect::{
     CardFilter, CardSource, Cond, Destination, Effect, Expr, Flips, PlayerSpec, PrizeChange,
     Target, Var,
 };
-use crate::ids::CardId;
+use crate::ids::{CardId, PlayerId};
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::state::GameState;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -33,8 +33,26 @@ const WIDE: CardId = CardId(10);
 const NARROW: CardId = CardId(11);
 /// 何もしないスタジアム。
 const EMPTY: CardId = CardId(12);
+/// ワザの効果で、相手のバトルポケモンを手札にもどす。
+const BOUNCER: CardId = CardId(13);
+/// テラスタルで、ワザの効果で自分を山札にもどす。
+const LEAVER: CardId = CardId(14);
+/// バトルポケモンを手札にもどすグッズ。相手のものと、自分のもの。
+const BOUNCE_ITEM: CardId = CardId(17);
+const LEAVE_ITEM: CardId = CardId(18);
+/// テラスタルで、特性で自分のバトルポケモンを手札にもどす。
+const ESCAPER: CardId = CardId(19);
 
 const V0: Var = Var(0);
+
+/// `player` のバトルポケモンを `to` にもどす。
+fn leaves(player: PlayerSpec, to: Destination) -> Effect {
+    let target = Target::Active(player);
+    Effect::seq([
+        Effect::CollectPokemon { target, store: V0 },
+        Effect::MoveCards { cards: V0, to },
+    ])
+}
 
 fn cards() -> Arc<dyn CardCatalog> {
     let basic = |hp| TestPokemon::basic(EnergyType::Colorless, hp).attack(&[], 100);
@@ -60,7 +78,37 @@ fn cards() -> Arc<dyn CardCatalog> {
         )]
     };
     let tera = Recipients::PlayersWith(Whose::Both, CardTag::Terastal);
+    let effect_attack = |effect| {
+        TestPokemon::basic(EnergyType::Colorless, 100)
+            .attack_without_damage(&[])
+            .effect(effect)
+    };
     TestCatalog::new()
+        .add_pokemon(
+            BOUNCER,
+            effect_attack(leaves(PlayerSpec::Opponent, Destination::Hand)),
+        )
+        .add_pokemon(
+            LEAVER,
+            effect_attack(leaves(PlayerSpec::You, Destination::DeckBottom))
+                .tags([CardTag::Terastal]),
+        )
+        .add_pokemon(
+            ESCAPER,
+            basic(100).tags([CardTag::Terastal]).activated_ability(
+                "もどす",
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(leaves(PlayerSpec::You, Destination::Hand)),
+            ),
+        )
+        .add_item(
+            BOUNCE_ITEM,
+            UseEffect::new(leaves(PlayerSpec::Opponent, Destination::Hand)),
+        )
+        .add_item(
+            LEAVE_ITEM,
+            UseEffect::new(leaves(PlayerSpec::You, Destination::Hand)),
+        )
         .add_pokemon(ATTACKER, basic(200))
         .add_pokemon(PLAIN, basic(100))
         .add_pokemon(TERA, basic(100).tags([CardTag::Terastal]))
@@ -187,6 +235,60 @@ fn losing_the_tagged_pokemon_trims_before_choosing_the_new_active() {
             (OPPONENT, DecisionKind::NewActive { reason }),
         ]
     );
+}
+
+/// `player` が 8 匹のベンチを 5 匹に減らしてから、次のバトルポケモンを出す。
+fn trims_before_the_new_active(game: &mut Game, player: PlayerId) {
+    let trim = DecisionKind::TrimBench { count: 3 };
+    for _ in 0..3 {
+        check_saved(game);
+        assert_eq!(game.waiting(), (player, trim));
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
+    check_saved(game);
+    let reason = NewActiveReason::KnockedOut;
+    assert_eq!(game.waiting(), (player, DecisionKind::NewActive { reason }));
+    let first = game.decision().choices()[0];
+    game.apply(first);
+    game.decision();
+    assert_eq!(game.state().zones(player).bench().len(), 4);
+}
+
+/// ワザの効果で、ただ 1 匹のテラスタルがバトル場を離れても、次のバトルポケモンより先に減らす。
+#[test]
+fn an_attack_removing_the_tagged_active_trims_before_the_new_active() {
+    let you = side(BOUNCER, &[]).stadium(WIDE);
+    let mut bounced = game(you, side(TERA, &[PLAIN; 8]));
+    bounced.use_attack(0);
+    trims_before_the_new_active(&mut bounced, OPPONENT);
+
+    let you = side(LEAVER, &[PLAIN; 8]).stadium(WIDE);
+    let mut left = game(you, side(PLAIN, &[PLAIN]));
+    left.use_attack(0);
+    trims_before_the_new_active(&mut left, YOU);
+}
+
+/// トレーナーズや特性でバトル場が空いたときも、同じ順に行う。
+#[test]
+fn an_item_or_ability_removing_the_tagged_active_trims_before_the_new_active() {
+    let you = side(PLAIN, &[]).stadium(WIDE).hand([BOUNCE_ITEM]);
+    let mut bounced = game(you, side(TERA, &[PLAIN; 8]));
+    bounced.play(BOUNCE_ITEM);
+    trims_before_the_new_active(&mut bounced, OPPONENT);
+
+    let you = side(TERA, &[PLAIN; 8]).stadium(WIDE).hand([LEAVE_ITEM]);
+    let mut left = game(you, side(PLAIN, &[]));
+    left.play(LEAVE_ITEM);
+    trims_before_the_new_active(&mut left, YOU);
+
+    let you = side(ESCAPER, &[PLAIN; 8]).stadium(WIDE);
+    let mut escaped = game(you, side(PLAIN, &[]));
+    let choices = escaped.decision().choices().to_vec();
+    let mut choices = choices.into_iter();
+    let ability = choices.find(|choice| matches!(choice, Choice::UseAbility { .. }));
+    escaped.apply(ability.unwrap());
+    trims_before_the_new_active(&mut escaped, YOU);
 }
 
 /// 残り HP の無いポケモンがいても、先にベンチを減らす。きぜつの処理はそのあと。
