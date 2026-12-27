@@ -18,6 +18,7 @@ use crate::decision::{
 };
 use crate::effect::EffectFrame;
 use crate::event::Event;
+use crate::ids::PlayerId;
 use crate::knockout::KnockOutFrame;
 use crate::play::PlayFrame;
 use crate::rng::CoinFace;
@@ -340,6 +341,16 @@ impl GameState {
             self.set_progress(abort_internal(error));
         }
         Ok(())
+    }
+
+    /// ルールの外の理由（投了、時間切れなど）で、`loser` の負けとして対戦を終える。もう終わっていれば、
+    /// 何も変えずに `false` を返す。
+    pub fn forfeit(&mut self, loser: PlayerId) -> bool {
+        if matches!(self.stack().progress, Progress::Finished(_)) {
+            return false;
+        }
+        self.set_progress(Progress::Finished(Outcome::Win(loser.opponent())));
+        true
     }
 
     /// `step` が返した [`StepResult::Chance`] に、コインの結果を与える。続きは次の `step` で進める。
