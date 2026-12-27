@@ -10,6 +10,9 @@
 //!    外すには、列から除いて渡し直す。
 //! 3. [`Game::apply`] で確定する。
 
+mod replay;
+mod timeline;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -19,6 +22,15 @@ use ptcg_engine::{
     Outcome, PlayerId, StepResult,
 };
 use serde::{Deserialize, Serialize};
+
+use replay::ReplayLog;
+pub use replay::{
+    Checkpoint, Digest, Mismatch, MismatchKind, Played, REPLAY_FORMAT, Replay, ReplayError,
+    ReplayStep, Seed,
+};
+pub use timeline::{
+    CardLabel, FullFrame, FullTimeline, HiddenCards, PlayerFrame, PlayerTimeline, TIMELINE_FORMAT,
+};
 
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
 pub const VIEW_FORMAT: u32 = 1;
@@ -68,7 +80,7 @@ pub enum Waiting {
 }
 
 /// 対戦の終わり方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum End {
     /// ルールで勝敗が決まり、このプレイヤーが勝った。
     Win(PlayerId),
@@ -269,6 +281,8 @@ struct Session {
     /// プレイヤー 0 と 1 の出来事。
     events: [Events; 2],
     forfeit: Option<(PlayerId, ForfeitReason)>,
+    /// [`Game::replay`] のもと。持たない版で保存した対戦では `None`。
+    replay: Option<ReplayLog>,
     /// [`GameState::reported_negations`]。保存するときだけ入れる。
     reported_negations: Vec<(CardIdx, CardIdx)>,
 }
@@ -315,7 +329,10 @@ impl Game {
         let mut game = Self {
             state,
             result,
-            session: Session::default(),
+            session: Session {
+                replay: Some(ReplayLog::new(seed)),
+                ..Session::default()
+            },
             cards,
         };
         let log = game.state.take_events();
@@ -436,6 +453,7 @@ impl Game {
         next.answer(me, before.len(), last)?;
         self.state = next.state;
         self.result = next.result;
+        self.log_steps(answer.choices.iter().copied().map(ReplayStep::Choice));
         self.advance(Some(me), &next.logs);
         Ok(())
     }
@@ -502,6 +520,7 @@ impl Game {
     /// コインの結果を待っていないとき。対戦は変わらない。
     pub fn apply_chance(&mut self, outcome: ChanceOutcome) -> Result<(), ChoiceError> {
         self.state.apply_chance(outcome)?;
+        self.log_steps([ReplayStep::Chance(outcome)]);
         self.result = self.state.step();
         let log = self.state.take_events();
         self.advance(None, &[log]);
@@ -515,6 +534,7 @@ impl Game {
             return false;
         }
         self.session.forfeit = Some((loser, reason));
+        self.log_steps([ReplayStep::Forfeit { loser, reason }]);
         self.result = self.state.step();
         let log = self.state.take_events();
         self.advance(None, &[log]);

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>対戦の記録</title>
+<style>
+:root { color-scheme: light dark; --line: #8886; --dim: #888; --mark: #d9822b; --box: #8881; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 1; padding: 8px 12px; background: Canvas; border-bottom: 1px solid var(--line); }
+header .row { display: flex; gap: 8px; align-items: center; }
+header input { flex: 1; min-width: 60px; }
+button { font: inherit; padding: 2px 12px; }
+#state { margin-top: 4px; }
+#warning { color: #c33; }
+main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 12px; padding: 12px; }
+@media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
+section { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; }
+section.turn { border-color: var(--mark); }
+h2 { font-size: 14px; margin: 0 0 4px; }
+.zone { margin: 4px 0; }
+.zone > b { color: var(--dim); font-weight: normal; margin-right: 6px; }
+.pokemon { display: inline-block; vertical-align: top; margin: 2px 6px 2px 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--box); }
+.pokemon small { display: block; color: var(--dim); }
+.card { display: inline-block; margin: 1px 4px 1px 0; padding: 0 6px; border-radius: 4px; background: var(--box); }
+ol { margin: 0; padding-left: 2em; }
+li.chosen { font-weight: bold; color: var(--mark); }
+details { margin: 4px 0; }
+summary { color: var(--dim); cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <button id="back">前へ</button>
+    <button id="next">次へ</button>
+    <input id="place" type="range" min="0" value="0" aria-label="場面">
+    <span id="count"></span>
+  </div>
+  <div id="state"></div>
+  <div id="warning"></div>
+</header>
+<main>
+  <div id="board"></div>
+  <div>
+    <section><h2>この場面までの出来事</h2><ol id="events"></ol></section>
+    <section><h2 id="asked">選べる行動</h2><ol id="choices"></ol></section>
+  </div>
+</main>
+<script id="data" type="application/json">@DATA@</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("data").textContent);
+const full = !("player" in data);
+const PLAYERS = ["P0", "P1"];
+const PLAYER_NAMES = { P0: "プレイヤー0", P1: "プレイヤー1" };
+const ZONES = { Deck: "山札", Hand: "手札", Discard: "トラッシュ", Prizes: "サイド", Active: "バトル場", Bench: "ベンチ",
+  Stadium: "スタジアム", Playing: "使用中" };
+const CONDITIONS = { Poisoned: "どく", Burned: "やけど", Asleep: "ねむり", Paralyzed: "マヒ", Confused: "こんらん" };
+const DECISIONS = { ChooseTurnOrder: "先攻か後攻か", MulliganExtraDraw: "追加で引く枚数", Mulligan: "引き直すか",
+  SetupActive: "バトル場に出すポケモン", SetupBench: "ベンチに出すポケモン", MainAction: "番の中の行動",
+  RetreatEnergy: "にげるためのエネルギー", NewActive: "新しいバトルポケモン", TrimBench: "トラッシュするベンチポケモン",
+  TakePrize: "とるサイド", UseCost: "使うためにトラッシュするカード", TriggerOrder: "次に行う効果",
+  CheckupBefore: "特殊状態の前に行う効果", DeclaredAbility: "特性を使うか", SecondAttack: "2 回目のワザ",
+  EffectChoice: "効果の中の選択" };
+const REASONS = { Conceded: "投了", TimeOut: "時間切れ", Other: "その他" };
+
+// 場面を戻しても名前が分かるように、すべての場面から先に集める。
+const cardIds = new Map();
+(function collect(value) {
+  if (Array.isArray(value)) value.forEach(collect);
+  else if (value && typeof value === "object") {
+    if ("idx" in value && "id" in value) cardIds.set(value.idx, value.id);
+    Object.values(value).forEach(collect);
+  }
+})(data.frames);
+
+const label = (id) => data.cards[id];
+const idName = (id) => label(id) ? label(id).name : `カード #${id}`;
+const cardName = (card) => card ? idName(card.id) : "裏向きのカード";
+const idxName = (idx) => cardIds.has(idx) ? `${idName(cardIds.get(idx))}[${idx}]` : `カード[${idx}]`;
+const pokemonName = (pokemon) => pokemon ? cardName(pokemon.card) : "不明";
+const attackName = (id, attack) => label(id)?.attacks[attack] ?? `${attack + 1} 番目のワザ`;
+const abilityName = (id, ability) => label(id)?.abilities[ability] ?? `${ability + 1} 番目の特性`;
+const place = (where) => `${PLAYER_NAMES[where.player]}の${ZONES[where.zone] ?? where.zone}`;
+// 中身のある列挙は { 名前: 中身 }、無い列挙は文字列で来る。
+const unpack = (value) => typeof value === "string" ? [value, {}] : Object.entries(value)[0];
+const face = (value) => value === "Heads" ? "オモテ" : "ウラ";
+
+const EVENTS = {
+  CoinFlipped: (e) => `先攻・後攻を決めるコイン：${face(e.face)}`,
+  TurnOrderChosen: (e) => `${PLAYER_NAMES[e.chooser]}が選び、${PLAYER_NAMES[e.first]}が先攻`,
+  BasicPokemonAnnounced: (e) => `${PLAYER_NAMES[e.player]}：たねポケモンが${e.has_basic ? "ある" : "ない"}`,
+  Mulligan: (e) => `${PLAYER_NAMES[e.player]}が手札を引き直す`,
+  DeckShuffled: (e) => `${PLAYER_NAMES[e.player]}の山札を切った`,
+  CardMoved: (e) => `${cardName(e.card)}：${place(e.from)} → ${place(e.to)}`,
+  HiddenCardMoved: (e) => `裏向きのカード：${place(e.from)} → ${place(e.to)}`,
+  CardRevealed: (e) => `${PLAYER_NAMES[e.owner]}の${cardName(e.card)}を${PLAYER_NAMES[e.to]}が見た`,
+  HiddenCardRevealed: (e) => `${PLAYER_NAMES[e.owner]}のカードを${PLAYER_NAMES[e.to]}が見た`,
+  TurnedFaceUp: (e) => `${cardName(e.card)}を表にした`,
+  TurnStarted: (e) => `${e.number} 番目の番（${PLAYER_NAMES[e.player]}）が始まった`,
+  EnergyAttached: (e) => `${pokemonName(e.pokemon)}に${cardName(e.energy)}をつけた`,
+  EnergyMoved: (e) => `${cardName(e.energy)}を${pokemonName(e.from)}から${pokemonName(e.to)}につけ替えた`,
+  ToolAttached: (e) => `${pokemonName(e.pokemon)}に${cardName(e.tool)}をつけた`,
+  AbilityUsed: (e) => `${pokemonName(e.pokemon)}の特性「${abilityName(e.pokemon.card.id, e.ability)}」`,
+  AbilitiesNegatedEachOther: (e) => `${e.pokemon.map(pokemonName).join("と")}が、互いの特性をなくした`,
+  EnergyDiscarded: (e) => `${pokemonName(e.pokemon)}の${cardName(e.energy)}をトラッシュした`,
+  Evolved: (e) => `${pokemonName(e.pokemon)}が${cardName(e.card)}に進化した`,
+  Switched: (e) => `${pokemonName(e.benched)}と${pokemonName(e.active)}を入れ替えた`,
+  StadiumUsed: (e) => `${PLAYER_NAMES[e.player]}がスタジアムの効果を使った`,
+  Retreat: (e) => `${PLAYER_NAMES[e.player]}のバトルポケモンがにげた`,
+  AttackUsed: (e) => `${pokemonName(e.pokemon)}のワザ「${attackName(e.of ?? e.pokemon.card.id, e.attack)}」`,
+  AttackCopied: (e) => `「${attackName(e.attack.card, e.attack.attack)}」をこのワザとして使った`,
+  CardReplaced: (e) => `${cardName(e.old)}を${pokemonName(e.pokemon)}と入れ替えた`,
+  Devolved: (e) => `${cardName(e.card)}をはがし、${pokemonName(e.pokemon)}に退化した`,
+  Damaged: (e) => `${pokemonName(e.pokemon)}に${e.counters * 10} ダメージ`,
+  DamageCountersPlaced: (e) => `${pokemonName(e.pokemon)}にダメカンを ${e.counters} 個のせた`,
+  Healed: (e) => `${pokemonName(e.pokemon)}の HP を ${e.counters * 10} 回復した`,
+  DamageCountersRemoved: (e) => `${pokemonName(e.pokemon)}からダメカンを ${e.counters} 個取り除いた`,
+  EffectsCleared: (e) => `${pokemonName(e.pokemon)}が受けていた効果がなくなった`,
+  EffectCoinFlipped: (e) => `${cardName(e.source)}のコイン：${face(e.face)}`,
+  ConditionApplied: (e) => `${pokemonName(e.pokemon)}が${CONDITIONS[e.condition]}になった`,
+  ConditionRecovered: (e) => `${pokemonName(e.pokemon)}の${CONDITIONS[e.condition]}が回復した`,
+  ConditionCoinFlipped: (e) => `${pokemonName(e.pokemon)}の${CONDITIONS[e.condition]}のコイン：${face(e.face)}`,
+  KnockedOut: (e) => `${pokemonName(e.pokemon)}がきぜつした`,
+  TurnEnded: (e) => `${PLAYER_NAMES[e.player]}が番を終えた`,
+  TiebreakStarted: (e) => `${e.number} 回目のタイブレークを始めた`,
+  GameEnded: () => "対戦が終わった",
+};
+function eventText(event) {
+  const [kind, fields] = unpack(event);
+  return EVENTS[kind] ? EVENTS[kind](fields) : JSON.stringify(event);
+}
+
+const CHOICES = {
+  GoFirst: () => "先攻",
+  GoSecond: () => "後攻",
+  Count: (count) => `${count} 枚`,
+  Card: idxName,
+  PrizeSlot: (slot) => `${slot + 1} 枚目のサイド`,
+  PlayBasic: (c) => `${idxName(c.card)}をベンチに出す`,
+  Evolve: (c) => `${idxName(c.target)}を${idxName(c.card)}に進化させる`,
+  Attach: (c) => `${idxName(c.to)}に${idxName(c.energy)}をつける`,
+  Play: (c) => `${idxName(c.card)}を使う`,
+  AttachTool: (c) => `${idxName(c.to)}に${idxName(c.tool)}をつける`,
+  Retreat: () => "にげる",
+  Attack: (c, id) => `ワザ「${attackName(id, c.attack)}」`,
+  AttackOf: (c) => `${idxName(c.card)}のワザ「${attackName(cardIds.get(c.card), c.attack)}」`,
+  UseAbility: (c) => `${idxName(c.pokemon)}の特性「${abilityName(cardIds.get(c.pokemon), c.ability)}」`,
+  UseStadium: () => "スタジアムの効果を使う",
+  DiscardFossil: (c) => `${idxName(c.pokemon)}をトラッシュする`,
+  EndTurn: () => "番を終える",
+  Done: () => "選び終える",
+  Yes: () => "行う",
+  No: () => "行わない",
+  Option: (option) => `${option + 1} つ目の効果`,
+};
+function choiceText(choice, active) {
+  const [kind, fields] = unpack(choice);
+  return CHOICES[kind] ? CHOICES[kind](fields, active) : JSON.stringify(choice);
+}
+
+function waitingText(waiting) {
+  if (waiting.Decision) return `${PLAYER_NAMES[waiting.Decision]}が選ぶ`;
+  if (waiting.Chance) return "コインの結果を待つ";
+  const [kind, detail] = unpack(waiting.Finished);
+  switch (kind) {
+    case "Win": return `終わり：${PLAYER_NAMES[detail]}の勝ち`;
+    case "Draw": return "終わり：引き分け";
+    case "Forfeit": return `終わり：${PLAYER_NAMES[detail.loser]}の負け（${REASONS[detail.reason]}）`;
+    case "LimitReached": return "終わり：上限で打ち切り";
+    default: return "終わり：不具合で中断";
+  }
+}
+
+function node(tag, text, className) {
+  const made = document.createElement(tag);
+  if (text !== undefined) made.textContent = text;
+  if (className) made.className = className;
+  return made;
+}
+
+function pokemonNode(pokemon) {
+  const box = node("div", pokemonName(pokemon), "pokemon");
+  const lines = [];
+  const damage = pokemon.damage_counters * 10;
+  const hp = pokemon.stats?.max_hp;
+  if (hp != null) lines.push(`HP ${Math.max(0, hp - damage)} / ${hp}`);
+  else if (damage) lines.push(`ダメージ ${damage}`);
+  const { poisoned, burned, exclusive } = pokemon.conditions;
+  const conditions = [poisoned && "どく", burned && "やけど"];
+  if (exclusive) conditions.push(CONDITIONS[unpack(exclusive)[0]]);
+  if (conditions.some(Boolean)) lines.push(conditions.filter(Boolean).join("・"));
+  if (pokemon.energies.length) lines.push(`エネルギー：${pokemon.energies.map(cardName).join("、")}`);
+  if (pokemon.tools.length) lines.push(`どうぐ：${pokemon.tools.map(cardName).join("、")}`);
+  if (pokemon.evolved_from.length) lines.push(`進化前：${pokemon.evolved_from.map(cardName).join("、")}`);
+  lines.forEach((line) => box.append(node("small", line)));
+  return box;
+}
+
+function zoneNode(name, items) {
+  const zone = node("div", undefined, "zone");
+  zone.append(node("b", name), ...items);
+  return zone;
+}
+const cardNode = (card) => node("span", cardName(card), "card");
+
+function hiddenNode(name, zone, actual) {
+  const cards = actual ?? zone.known;
+  if (!cards.length) return zoneNode(name, [`${zone.count} 枚`]);
+  const box = node("details", undefined, "zone");
+  box.open = name === "手札";
+  const note = actual || cards.length === zone.count ? "" : `（分かっているもの ${cards.length} 枚）`;
+  box.append(node("summary", `${name} ${zone.count} 枚${note}`), ...cards.map(cardNode));
+  return box;
+}
+
+function playerNode(frame, player) {
+  const index = PLAYERS.indexOf(player);
+  // 両者が見えるときは、それぞれの本人から見た様子を使う。
+  const seen = (full ? frame.observations[index] : frame.observation).players[index];
+  const hidden = full ? frame.hidden[index] : {};
+  const box = node("section", undefined, frame.waiting.Decision === player ? "turn" : "");
+  box.append(node("h2", PLAYER_NAMES[player] + (data.player === player ? "（見ている人）" : "")));
+  box.append(zoneNode("バトル場", seen.active ? [pokemonNode(seen.active)] : ["なし"]));
+  box.append(zoneNode("ベンチ", seen.bench.length ? seen.bench.map(pokemonNode) : ["なし"]));
+  if (seen.stadium) box.append(zoneNode("スタジアム", [cardNode(seen.stadium)]));
+  if (seen.playing.length) box.append(zoneNode("使用中", seen.playing.map(cardNode)));
+  box.append(hiddenNode("手札", seen.hand));
+  box.append(hiddenNode("サイド", seen.prizes, hidden.prizes));
+  box.append(hiddenNode("山札", seen.deck, hidden.deck));
+  box.append(hiddenNode("トラッシュ", { count: seen.discard.length, known: seen.discard }));
+  return box;
+}
+
+const element = (id) => document.getElementById(id);
+const slider = element("place");
+slider.max = data.frames.length - 1;
+let current = 0;
+
+function show(index) {
+  current = Math.min(Math.max(index, 0), data.frames.length - 1);
+  slider.value = current;
+  element("count").textContent = `${current + 1} / ${data.frames.length}`;
+  const frame = data.frames[current];
+  const asked = PLAYERS.indexOf(frame.waiting.Decision);
+  const observation = full ? frame.observations[Math.max(asked, 0)] : frame.observation;
+  const turn = observation.turn ? `${observation.turn.number} 番目の番` : "準備";
+  element("state").textContent = `${turn}　${waitingText(frame.waiting)}`;
+  const last = current === data.frames.length - 1;
+  element("warning").textContent = last && data.mismatch ? "ここから先は、記録と違う対戦になった" : "";
+
+  const top = data.player === "P1" ? "P0" : "P1";
+  element("board").replaceChildren(playerNode(frame, top), playerNode(frame, top === "P0" ? "P1" : "P0"));
+  element("events").replaceChildren(...frame.events.map((event) => node("li", eventText(event))));
+
+  const decision = observation.decision;
+  const chosen = full ? frame.step?.Choice : frame.choice;
+  const active = asked < 0 ? undefined : observation.players[asked].active?.card?.id;
+  const kind = decision ? unpack(decision.kind)[0] : undefined;
+  element("asked").textContent = decision ? `選べる行動：${DECISIONS[kind] ?? kind}` : "選べる行動";
+  const rows = (decision?.choices ?? []).map((choice) => {
+    const same = chosen !== undefined && JSON.stringify(choice) === JSON.stringify(chosen);
+    return node("li", choiceText(choice, active), same ? "chosen" : "");
+  });
+  // 同じカードの別の 1 枚を選んだときは、選択肢の一覧に無い。
+  if (chosen != null && !rows.some((row) => row.className)) rows.push(node("li", choiceText(chosen, active), "chosen"));
+  if (full && frame.step?.Chance) rows.push(node("li", `コイン：${face(frame.step.Chance)}`, "chosen"));
+  if (full && frame.step?.Forfeit) {
+    const { loser, reason } = frame.step.Forfeit;
+    rows.push(node("li", `${PLAYER_NAMES[loser]}の負けにする（${REASONS[reason]}）`, "chosen"));
+  }
+  element("choices").replaceChildren(...rows);
+}
+
+element("back").onclick = () => show(current - 1);
+element("next").onclick = () => show(current + 1);
+slider.oninput = () => show(Number(slider.value));
+document.onkeydown = (event) => {
+  if (event.target === slider) return;
+  if (event.key === "ArrowLeft") show(current - 1);
+  if (event.key === "ArrowRight") show(current + 1);
+};
+show(0);
+</script>
+</body>
+</html>

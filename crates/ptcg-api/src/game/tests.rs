@@ -14,7 +14,7 @@ const CALL: CardId = CardId(201);
 const DRAW: CardId = CardId(202);
 const BALL: CardId = CardId(203);
 
-fn catalog() -> Arc<dyn CardCatalog> {
+pub(super) fn catalog() -> Arc<dyn CardCatalog> {
     let json = include_str!("../../examples/json_table/cards.json");
     Arc::new(CardDb::from_json(json).unwrap())
 }
@@ -24,7 +24,7 @@ fn deck(cards: &[(usize, CardId)]) -> Vec<CardId> {
     cards.iter().flat_map(copies).collect()
 }
 
-fn new_game(seed: u8, config: GameConfig) -> Game {
+pub(super) fn new_game(seed: u8, config: GameConfig) -> Game {
     let own = deck(&[(16, BASIC), (14, FIRE), (14, WATER), (6, DRAW), (10, BALL)]);
     let other = deck(&[(16, BASIC), (34, FIRE), (6, DRAW), (4, CALL)]);
     let setup = GameSetup::new([own, other], [seed; 32]).with_config(config);
@@ -53,7 +53,7 @@ fn not_offered(choice: Choice) -> Refusal {
 }
 
 /// 決まった順で答えを選ぶ。どの環境でも同じになる。
-struct Player(usize);
+pub(super) struct Player(pub(super) usize);
 
 impl Player {
     fn pick(&mut self, game: &Game, me: PlayerId) -> Choice {
@@ -63,7 +63,7 @@ impl Player {
     }
 
     /// 終わりまでか、`limit` 回答えるまで進める。
-    fn play(&mut self, game: &mut Game, limit: usize) {
+    pub(super) fn play(&mut self, game: &mut Game, limit: usize) {
         for _ in 0..limit {
             let Waiting::Decision(me) = game.waiting() else {
                 return;
