@@ -245,6 +245,29 @@ fn rewinding_by_turns_skips_the_idle_opponent() {
     assert_eq!(game, before);
 }
 
+/// 山札を引けずに終わった番は、判断が出ていないので、番の始めに数えない。
+#[test]
+fn every_listed_turn_can_be_returned_to_after_a_deck_out() {
+    for first in PlayerId::ALL {
+        let mut game = solo_game(5, SoloSetup::new().with_first(first));
+        until_main_action(&mut game);
+        while game.waiting() == Waiting::Decision(ME) {
+            apply(&mut game, ME, &[Choice::EndTurn]).unwrap();
+        }
+        // 先に引くプレイヤーの山札が、先に無くなる。
+        let end = Waiting::Finished(crate::End::Win(first.opponent()));
+        assert_eq!(game.waiting(), end);
+        let last_turn = game.state.turn().unwrap().number();
+        let turns = game.solo().unwrap().turns;
+        assert!(turns.last().unwrap().turn < last_turn);
+        for turn in turns.iter().rev().take(3) {
+            let mut back = game.clone();
+            back.rewind(Rewind::To(turn.step)).unwrap();
+            assert_eq!(back.state.turn().unwrap().number(), turn.turn);
+        }
+    }
+}
+
 /// 戻す前に見た画面からの答えは、同じ判断にもどっても受け付けない。
 #[test]
 fn answers_from_before_a_rewind_are_stale() {

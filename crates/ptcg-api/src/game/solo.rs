@@ -328,6 +328,10 @@ impl Game {
             let log = self.state.take_events();
             self.advance(player, &[log]);
         }
+        // 山札を引けずに終わった番など、判断が出ないまま終わった番には戻れない。
+        if matches!(self.result, StepResult::Finished(_)) {
+            return;
+        }
         let turn = self.state.turn().map(|turn| turn.number());
         if let (Some(solo), Some(turn)) = (&mut self.session.solo, turn)
             && solo.turns.last().is_none_or(|last| last.turn != turn)
