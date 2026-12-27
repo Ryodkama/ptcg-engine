@@ -6,9 +6,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 
+use ptcg_api::{GameSetup, Replay, ReplayStep};
 use ptcg_cards::CardDb;
 use ptcg_engine::{
     AbortReason, EventRecording, GameConfig, GameState, InvariantViolation, NewGameError, Outcome,
@@ -45,6 +47,12 @@ pub(crate) struct Settings {
     pub(crate) check: Check,
     /// 出来事の列を作るか。
     pub(crate) events: EventRecording,
+}
+
+impl Settings {
+    fn indexes(self) -> Range<u64> {
+        self.start..self.start.saturating_add(self.games)
+    }
 }
 
 /// 1 対戦の結果。
@@ -241,18 +249,62 @@ fn derive_seed(seed: u64, index: u64, purpose: Purpose) -> [u8; 32] {
 /// `settings` のとおりに対戦を回す。
 pub(crate) fn run(db: &Arc<CardDb>, decks: &Decks<'_>, settings: Settings) -> Summary {
     let mut summary = Summary::default();
-    let end = settings.start.saturating_add(settings.games);
-    for index in settings.start..end {
-        summary.add(play(db, decks, settings, index));
+    for index in settings.indexes() {
+        summary.add(play(db, decks, settings, index, &mut Progress::default()));
     }
     summary
 }
 
+/// [`run`] と同じで、対戦ごとの記録を `save` に渡す。失敗した対戦も、進めた所までを残す。
+pub(crate) fn run_with_replays(
+    db: &Arc<CardDb>,
+    decks: &Decks<'_>,
+    settings: Settings,
+    mut save: impl FnMut(&Replay) -> anyhow::Result<()>,
+) -> anyhow::Result<Summary> {
+    let mut summary = Summary::default();
+    for index in settings.indexes() {
+        let mut progress = Progress::default();
+        let record = play(db, decks, settings, index, &mut progress);
+        save(&replay(db, decks, settings, &record, progress)?)?;
+        summary.add(record);
+    }
+    Ok(summary)
+}
+
+fn replay(
+    db: &Arc<CardDb>,
+    decks: &Decks<'_>,
+    settings: Settings,
+    record: &GameRecord,
+    progress: Progress,
+) -> anyhow::Result<Replay> {
+    let (setup, _) = setup(decks, settings, record.index);
+    match (&record.end, &progress.state) {
+        (GameEnd::Win(_) | GameEnd::Draw, Some(state)) => {
+            let catalog: Arc<CardDb> = Arc::clone(db);
+            Ok(Replay::of_state(
+                catalog,
+                state,
+                setup.seed,
+                progress.steps,
+            )?)
+        }
+        // 途中で壊れた状態は、確かめながら記録できない。
+        _ => Ok(Replay::new(&**db, setup, progress.steps)),
+    }
+}
+
 /// 1 対戦を回す。panic も結果として返し、どの対戦で起きたかを報告できるようにする。
-fn play(db: &Arc<CardDb>, decks: &Decks<'_>, settings: Settings, index: u64) -> GameRecord {
-    let mut progress = Progress::default();
+fn play(
+    db: &Arc<CardDb>,
+    decks: &Decks<'_>,
+    settings: Settings,
+    index: u64,
+    progress: &mut Progress,
+) -> GameRecord {
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        play_to_end(db, decks, settings, index, &mut progress)
+        play_to_end(db, decks, settings, index, progress)
     }));
     let end = result.unwrap_or_else(|payload| {
         let message = payload
@@ -277,6 +329,10 @@ struct Progress {
     turns: u32,
     decisions: u32,
     decks: Option<[usize; 2]>,
+    /// 行ったこと。
+    steps: Vec<ReplayStep>,
+    /// 最後の状態。
+    state: Option<GameState>,
 }
 
 /// 始めたばかりの対戦。
@@ -288,7 +344,21 @@ pub(crate) struct StartedGame {
     decks: Option<[usize; 2]>,
 }
 
-/// `index` 番の対戦を始める。デッキとシードは、全体のシードと番号だけで決まる。
+/// `index` 番の対戦の始め方と、デッキの番号。全体のシードと番号だけで決まる。
+fn setup(decks: &Decks<'_>, settings: Settings, index: u64) -> (GameSetup, Option<[usize; 2]>) {
+    let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
+    let (p0, p0_cards) = decks.build(&mut deck_rng);
+    let (p1, p1_cards) = decks.build(&mut deck_rng);
+    let config = GameConfig {
+        max_decisions: Some(settings.max_decisions),
+        ..GameConfig::default()
+    };
+    let seed = derive_seed(settings.seed, index, Purpose::Game);
+    let setup = GameSetup::new([p0_cards, p1_cards], seed).with_config(config);
+    (setup, p0.zip(p1).map(|(p0, p1)| [p0, p1]))
+}
+
+/// `index` 番の対戦を始める。
 ///
 /// # Errors
 ///
@@ -299,21 +369,14 @@ pub(crate) fn start(
     settings: Settings,
     index: u64,
 ) -> Result<StartedGame, NewGameError> {
-    let mut deck_rng = ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Decks));
-    let (p0, p0_cards) = decks.build(&mut deck_rng);
-    let (p1, p1_cards) = decks.build(&mut deck_rng);
+    let (setup, decks) = setup(decks, settings, index);
     let catalog: Arc<CardDb> = Arc::clone(db);
-    let game_seed = derive_seed(settings.seed, index, Purpose::Game);
-    let config = GameConfig {
-        max_decisions: Some(settings.max_decisions),
-        ..GameConfig::default()
-    };
-    let mut state = GameState::new(catalog, [p0_cards, p1_cards], game_seed)?.with_config(config);
+    let mut state = GameState::new(catalog, setup.decks, setup.seed)?.with_config(setup.config);
     state.set_event_recording(settings.events);
     Ok(StartedGame {
         state,
         rng: ChaCha8Rng::from_seed(derive_seed(settings.seed, index, Purpose::Choices)),
-        decks: p0.zip(p1).map(|(p0, p1)| [p0, p1]),
+        decks,
     })
 }
 
@@ -325,7 +388,7 @@ fn play_to_end(
     progress: &mut Progress,
 ) -> GameEnd {
     let StartedGame {
-        mut state,
+        state,
         mut rng,
         decks,
     } = match start(db, decks, settings, index) {
@@ -333,12 +396,13 @@ fn play_to_end(
         Err(error) => return GameEnd::Failed(Failure::NewGame(error)),
     };
     progress.decks = decks;
+    let state = progress.state.insert(state);
     loop {
         let result = state.step();
         progress.turns = state.turn().map_or(0, |turn| turn.number());
         // 打ち切ったあとは状態が途中で止まっていることがあるので確かめない（engine と同じ）。
         if !matches!(result, StepResult::Finished(Outcome::Aborted(_)))
-            && let Some(failure) = check(&state, settings.check)
+            && let Some(failure) = check(state, settings.check)
         {
             return GameEnd::Failed(failure);
         }
@@ -360,6 +424,7 @@ fn play_to_end(
         if let Err(error) = state.apply(choice) {
             return GameEnd::Failed(Failure::Rejected(error.to_string()));
         }
+        progress.steps.push(ReplayStep::Choice(choice));
         progress.decisions = progress.decisions.saturating_add(1);
     }
 }
@@ -485,12 +550,41 @@ mod tests {
         assert_eq!(on, off);
     }
 
+    /// 記録しても結果は変わらず、記録から同じ対戦になる。打ち切った対戦は、確かめる値の無い記録が残る。
+    #[test]
+    fn every_game_leaves_a_replay() {
+        let db = Arc::new(sample::card_db().unwrap());
+        let decks = Decks::Random(DeckPool::new(&db).unwrap());
+        for max_decisions in [10_000, 60] {
+            let settings = Settings {
+                max_decisions,
+                ..settings(4, 20)
+            };
+            let mut replays = Vec::new();
+            let save = |replay: &Replay| {
+                replays.push(replay.clone());
+                Ok(())
+            };
+            let summary = run_with_replays(&db, &decks, settings, save).unwrap();
+            assert_eq!(summary, run(&db, &decks, settings));
+            assert_eq!(replays.len(), 20);
+            let steps: usize = replays.iter().map(|replay| replay.steps.len()).sum();
+            assert_eq!(steps as u64, summary.decisions);
+            let checked = replays.iter().filter(|replay| replay.end.is_some());
+            assert_eq!(checked.count(), 20 - summary.failures.len());
+            for replay in &replays {
+                let catalog: Arc<CardDb> = Arc::clone(&db);
+                assert_eq!(replay.play(catalog).unwrap().mismatch, None);
+            }
+        }
+    }
+
     #[test]
     fn a_game_can_be_rerun_alone_by_its_index() {
         let db = Arc::new(sample::card_db().unwrap());
         let decks = Decks::Random(DeckPool::new(&db).unwrap());
         let all: Vec<GameRecord> = (0..5)
-            .map(|i| play(&db, &decks, settings(9, 5), i))
+            .map(|i| play(&db, &decks, settings(9, 5), i, &mut Progress::default()))
             .collect();
         let alone = run(
             &db,
