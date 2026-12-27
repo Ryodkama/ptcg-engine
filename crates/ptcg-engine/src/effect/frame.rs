@@ -30,6 +30,7 @@ use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, field_pokemon};
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
+use super::size::{MAX_WORK, repeated, work};
 use super::tree::{
     AttackSource, CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
@@ -355,6 +356,34 @@ impl Task {
 }
 
 impl EffectFrame {
+    /// これから行うことの手間の見積もり。大きすぎれば `None`（[`size::work`](super::size::work)）。
+    pub(crate) fn work(&self) -> Option<u64> {
+        if !self.vars.are_small() {
+            return None;
+        }
+        self.tasks.iter().try_fold(0_u64, |sum, task| {
+            let added = match task {
+                Task::Run(effect) | Task::AndThen { then: effect, .. } => work(effect)?,
+                Task::Repeat { remaining, body } => repeated(u64::from(*remaining), work(body)?)?,
+                Task::ForEach {
+                    remaining, body, ..
+                } => repeated(u64::try_from(remaining.len()).ok()?, work(body)?)?,
+                Task::Flip { left, .. } => u64::from(left.unwrap_or(1)),
+                Task::Ask(ask) => match &ask.kind {
+                    AskKind::YesNo { effect } => work(effect)?,
+                    AskKind::Option { options } => options
+                        .iter()
+                        .try_fold(1_u64, |sum, effect| Some(sum.saturating_add(work(effect)?)))?,
+                    AskKind::Cards { .. } | AskKind::Pokemon { .. } | AskKind::Attack { .. } => 1,
+                },
+                Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
+                Task::TakePrizes { count, .. } => u64::from(*count),
+                Task::Custom { .. } | Task::FlipForEach { .. } => 1,
+            };
+            Some(sum.saturating_add(added)).filter(|&sum| sum <= MAX_WORK)
+        })
+    }
+
     /// `origin` のカードの効果 `effect` を解決し始めるフレーム。ワザと特性の効果では、
     /// 出どころのカードを上にもつ場のポケモンを「このポケモン」とする。
     ///

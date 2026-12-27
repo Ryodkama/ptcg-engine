@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io;
 
-use ptcg_engine::{DeterminizeError, NewGameError, PlayerId};
+use ptcg_engine::{DeterminizeError, NewGameError, PlayerId, SituationError};
 
 /// 対戦を作る、進める、保存するときのエラー。
 #[derive(Debug)]
@@ -32,6 +32,8 @@ pub enum GameError {
     NoChance,
     /// 見えないカードを仮定で埋めた対戦を作れない。
     Determinize(DeterminizeError),
+    /// 分かっていることの書き出しか、そこからの組み立てができない。
+    Situation(SituationError),
     /// たくさんの仮定のうちに、対戦を作れないものがある。
     Worlds {
         /// 作れない仮定の番号。小さい順で、1 つ以上ある。
@@ -76,6 +78,7 @@ impl fmt::Display for GameError {
             }
             GameError::NoChance => f.write_str("コインの結果を待っていない"),
             GameError::Determinize(error) => error.fmt(f),
+            GameError::Situation(error) => error.fmt(f),
             GameError::Worlds { worlds, first } => {
                 if let Some(world) = worlds.first() {
                     write!(f, "{world} 番目の仮定")?;

@@ -13,17 +13,14 @@ use ptcg_engine::{
     AbortReason, CardId, ChanceMode, ChanceNode, ChoiceError, Event, EventRecording, GameConfig,
     GameState, Observation, Outcome, PendingDecision, PlayerId, StepResult,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::deck::deck_problems;
 use crate::encode::Encoding;
 use crate::error::{GameError, deck_owner};
 use crate::hash::Fnv1a;
+use crate::saved::{self, Saved, save_error};
 use crate::search::InformationSet;
 use crate::view::DecisionView;
-
-/// 保存の形の版。形を変えたら上げる。
-const SAVE_FORMAT: u32 = 1;
 
 /// 読み込んだカードの定義。複製は軽い（共有する）。
 #[derive(Clone)]
@@ -63,6 +60,14 @@ impl Cards {
     #[must_use]
     pub fn db(&self) -> &CardDb {
         &self.db
+    }
+
+    pub(crate) fn shared_db(&self) -> Arc<CardDb> {
+        Arc::clone(&self.db)
+    }
+
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.fingerprint
     }
 
     /// `deck` を対戦に使えるかを確かめる。`name` はエラーに書くデッキの呼び方。
@@ -457,10 +462,9 @@ impl Game {
     /// [`Game::observe`] と同じとき。
     pub fn information_set(&self, player: PlayerId) -> Result<InformationSet, GameError> {
         let state = self.readable()?;
-        let observation = self.observe(player)?;
         let hidden = catch(|| state.information_set(player)).map_err(GameError::Engine)?;
         let hidden = hidden.map_err(GameError::Determinize)?;
-        Ok(InformationSet::new(self.cards.clone(), hidden, observation))
+        InformationSet::new(self.cards.clone(), hidden)
     }
 
     /// 仮定で埋めた状態から、探索用の対戦を作る。コインは `chance` で決める。
@@ -494,16 +498,7 @@ impl Game {
     /// [`Game::observe`] と同じとき、JSON にできないとき。
     pub fn save(&self) -> Result<Vec<u8>, GameError> {
         let state = self.readable()?;
-        let header = SaveHeader {
-            format: SAVE_FORMAT,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            cards: self.cards.fingerprint,
-        };
-        // 状態は `GameState::restore` で読むので、見出しと行を分ける。
-        let mut bytes = serde_json::to_vec(&header).map_err(save_error)?;
-        bytes.push(b'\n');
-        serde_json::to_writer(&mut bytes, state).map_err(save_error)?;
-        Ok(bytes)
+        saved::write(Saved::Game, &self.cards, state)
     }
 
     /// 保存した対戦を読む。
@@ -512,22 +507,7 @@ impl Game {
     ///
     /// 形か版が違うとき、保存したときとカードの定義が違うとき、状態が壊れているとき。
     pub fn load(cards: &Cards, bytes: &[u8]) -> Result<Self, GameError> {
-        let split = bytes.iter().position(|&byte| byte == b'\n');
-        let (header, state) = split
-            .and_then(|at| bytes.split_at_checked(at))
-            .ok_or_else(|| GameError::Save("対戦を保存したものでない".to_owned()))?;
-        let header: SaveHeader = serde_json::from_slice(header).map_err(save_error)?;
-        if header.format != SAVE_FORMAT || header.version != env!("CARGO_PKG_VERSION") {
-            return Err(GameError::Save(format!(
-                "版 {}（形 {}）で保存したものは読めない",
-                header.version, header.format
-            )));
-        }
-        if header.cards != cards.fingerprint {
-            return Err(GameError::Save(
-                "保存したときとカードの定義が違う".to_owned(),
-            ));
-        }
+        let state = saved::read(Saved::Game, cards, bytes)?;
         // 壊れた状態を進めて panic することもありうる。
         catch(|| {
             let catalog: Arc<CardDb> = Arc::clone(&cards.db);
@@ -538,18 +518,6 @@ impl Game {
         })
         .unwrap_or_else(|message| Err(GameError::Save(message)))
     }
-}
-
-/// 保存の見出し。状態の JSON の前の 1 行に書く。
-#[derive(Serialize, Deserialize)]
-struct SaveHeader {
-    format: u32,
-    version: String,
-    cards: u64,
-}
-
-fn save_error(error: serde_json::Error) -> GameError {
-    GameError::Save(error.to_string())
 }
 
 fn status(result: StepResult) -> Status {

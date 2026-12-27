@@ -41,7 +41,26 @@ pub struct SetupReport {
     mulligans: u16,
 }
 
+/// 知らないキーを断って [`SetupReport`] を読む。
+#[derive(Deserialize)]
+#[serde(remote = "SetupReport", deny_unknown_fields)]
+pub(crate) struct StrictSetupReport {
+    #[serde(default)]
+    has_basic: Option<bool>,
+    #[serde(default)]
+    mulligans: u16,
+}
+
 impl SetupReport {
+    /// 最後に伝えた、たねポケモンがあるかと、引き直した回数。
+    #[must_use]
+    pub fn new(has_basic: Option<bool>, mulligans: u16) -> Self {
+        Self {
+            has_basic,
+            mulligans,
+        }
+    }
+
     /// 今の手札について伝えた、バトル場に出せるポケモンがあるか。まだ伝えていなければ `None`。たねポケモンが
     /// 無くても、バトル場にだけ出せるカードを出すと決めれば `true`。
     ///

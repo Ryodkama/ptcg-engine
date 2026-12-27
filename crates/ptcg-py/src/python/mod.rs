@@ -22,7 +22,7 @@ mod ptcg_py {
     use super::errors::{
         AssumptionError, CardDataError, ChanceError, DeckError, DeckMismatchError,
         DeterminizeError, EngineError, GameFinishedError, HiddenCardInEffectError,
-        HiddenChoiceError, InvalidActionError, PtcgError, SaveError,
+        HiddenChoiceError, InvalidActionError, PtcgError, SaveError, SituationError,
     };
     #[pymodule_export]
     use super::game::{Game, Matchup, Outcome, RandomChooser};

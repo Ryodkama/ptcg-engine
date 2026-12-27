@@ -12,13 +12,14 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    AbilityLimit, AttackLender, CardCatalog, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter, KnockOutCondition,
-    MovedPokemon, Passive, PokemonAction, Position, Provides, Recipients, Stage, TrainerKind,
-    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    AbilityLimit, AttackLender, CardCatalog, CardTag, ConditionImmunity, ContinuousEffect,
+    CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
+    KnockOutCondition, MovedPokemon, Passive, PokemonAction, Position, Provides, Recipients, Stage,
+    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
+use crate::damage::DamageSpec;
 use crate::decision::{Outcome, StepResult};
 use crate::effect::{
     AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips,
@@ -61,6 +62,11 @@ const MIMIC: CardId = CardId(10);
 const SWIMMER: CardId = CardId(11);
 /// [`SWIMMER`] から進化するが、入れ替える効果でしか場に出せない。
 const DIVER: CardId = CardId(12);
+/// 最後の相手の番に受けたワザのダメージぶん、ダメージが増える。ワザは、相手のワザを 1 つ使えなくする。テラスタルに
+/// きぜつさせられると、とられるサイドが 1 枚少ない。
+const AVENGER: CardId = CardId(13);
+/// [`EMBER`] から進化するテラスタル。対戦準備でバトル場に出してよい。
+const STARTER: CardId = CardId(14);
 
 const ENERGY: CardId = CardId(20);
 const WATER_ENERGY: CardId = CardId(22);
@@ -87,13 +93,27 @@ const RESEARCH: CardId = CardId(35);
 const SWITCH_SUPPORTER: CardId = CardId(36);
 /// 山札の上から 4 枚を見て、基本エネルギーを 1 枚手札に加える。
 const LOOK_ITEM: CardId = CardId(37);
+/// 相手は、手札が 3 枚になるようにトラッシュする。
+const HAND_LIMIT: CardId = CardId(38);
+/// 相手は、手札のトレーナーズを 1 枚トラッシュする。相手の手札は見えないので、あるかは使うまで分からない。
+const DISRUPT_ITEM: CardId = CardId(39);
 /// 場のポケモン全員のにげるためのエネルギーが 1 個少なくなる。
-const STADIUM: CardId = CardId(40);
+pub(crate) const STADIUM: CardId = CardId(40);
+/// おたがいのベンチは 3 匹まで。
+const NARROW: CardId = CardId(42);
+/// 場のポケモンを 1 匹退化させ、はがしたカードを手札にもどす。
+const DEVOLVE_ITEM: CardId = CardId(43);
+/// 自分のサイドを、山札のカードと入れ替える。
+const PRIZE_ITEM: CardId = CardId(44);
+/// たねポケモンをベンチに出すたび、ダメカンを 1 個のせる。
+const THORNS: CardId = CardId(45);
+/// おたがいのベンチは 8 匹まで。無作為なデッキには入れない。
+pub(crate) const WIDE: CardId = CardId(46);
 /// 最大 HP が 30 多くなり、どくでのせるダメカンが 1 個多くなる。
 const TOOL: CardId = CardId(41);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 23] = [
+const POOL: [CardId; 31] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -115,8 +135,16 @@ const POOL: [CardId; 23] = [
     RESEARCH,
     SWITCH_SUPPORTER,
     LOOK_ITEM,
+    HAND_LIMIT,
+    DISRUPT_ITEM,
     STADIUM,
     TOOL,
+    AVENGER,
+    STARTER,
+    NARROW,
+    DEVOLVE_ITEM,
+    PRIZE_ITEM,
+    THORNS,
 ];
 const BASICS: [CardId; 9] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER,
@@ -461,6 +489,60 @@ fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
     ]
 }
 
+/// 受けたダメージ、退化、対戦準備についての効果のポケモン。
+fn later_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Fire};
+    let forbid = Effect::seq([
+        Effect::ChooseAttack {
+            chooser: PlayerSpec::You,
+            from: AttackSource::Pokemon(
+                PokemonGroup::Active(PlayerSpec::Opponent),
+                PokemonFilter::Any,
+            ),
+            optional: false,
+            store: V1,
+        },
+        Effect::ForbidAttack {
+            target: opponent_active(),
+            attack: V1,
+            duration: Duration::OpponentsNextTurn,
+        },
+    ]);
+    let damage = Expr::Mul(
+        Box::new(Expr::AttackDamageTaken(Target::This)),
+        Box::new(Expr::Const(10)),
+    );
+    let fewer_prizes = Passive::new(
+        Recipients::This,
+        ContinuousEffect::PrizesTaken {
+            amount: -1,
+            when: KnockOutCondition::AttackDamageFromOpponentsWithTag(CardTag::Terastal),
+        },
+    );
+    [
+        (
+            AVENGER,
+            TestPokemon::basic(Colorless, 130)
+                .retreat(1)
+                .prizes(2)
+                .ability([fewer_prizes])
+                .attack(&[Colorless], 10)
+                .effect(Effect::seq([
+                    Effect::Damage(DamageSpec::new(opponent_active(), damage)),
+                    forbid,
+                ])),
+        ),
+        (
+            STARTER,
+            TestPokemon::basic(Fire, 120)
+                .evolves_from(Stage::Stage1, EMBER)
+                .tags([CardTag::Terastal])
+                .active_in_setup()
+                .attack(&[Colorless], 60),
+        ),
+    ]
+}
+
 /// 相手の手札 1 枚（オモテを見ない）、相手のバトルポケモンのどうぐ、スタジアムをトラッシュし、
 /// このポケモンの特殊状態を回復する。
 fn discard_from_opponent() -> Effect {
@@ -490,9 +572,30 @@ fn discard_from_opponent() -> Effect {
     ])
 }
 
-pub(super) fn catalog() -> Arc<dyn CardCatalog> {
+/// 相手が、相手自身の手札の `filter` のカードを `count` 枚トラッシュする。
+fn opponent_discards(filter: CardFilter, count: Expr) -> UseEffect {
+    UseEffect::new(Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::Opponent,
+            from: CardSource::Zone {
+                player: PlayerSpec::Opponent,
+                zone: CardZone::Hand,
+            },
+            filter,
+            selection: Selection::Exactly(count),
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ]))
+}
+
+pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
-    for (id, pokemon) in pokemon().into_iter().chain(moving_pokemon()) {
+    let pokemon = pokemon().into_iter().chain(moving_pokemon());
+    for (id, pokemon) in pokemon.chain(later_pokemon()) {
         catalog = catalog.add_pokemon(id, pokemon);
     }
     let cost_one = UseCost::DiscardFromHand {
@@ -587,9 +690,67 @@ pub(super) fn catalog() -> Arc<dyn CardCatalog> {
                 V1,
             )),
         )
+        .add_supporter(
+            HAND_LIMIT,
+            opponent_discards(
+                CardFilter::Any,
+                Expr::Sub(
+                    Box::new(Expr::CardsIn {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    }),
+                    Box::new(Expr::Const(3)),
+                ),
+            ),
+        )
+        .add_item(
+            DISRUPT_ITEM,
+            opponent_discards(CardFilter::AnyTrainer, Expr::Const(1)),
+        )
         .add_stadium(
             STADIUM,
             [Passive::new(everyone, ContinuousEffect::RetreatCost(-1))],
+        )
+        .add_stadium(
+            NARROW,
+            [Passive::new(
+                Recipients::Players(Whose::Both),
+                ContinuousEffect::BenchCapacity(3),
+            )],
+        )
+        .add_stadium(
+            WIDE,
+            [Passive::new(
+                Recipients::Players(Whose::Both),
+                ContinuousEffect::BenchCapacity(8),
+            )],
+        )
+        .add_stadium_trigger(
+            THORNS,
+            TriggerWhen::BasicPutOnBench { except: None },
+            counters_on(Target::EventPokemon, 1),
+        )
+        .add_item(
+            DEVOLVE_ITEM,
+            UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::BothFields,
+                    filter: PokemonFilter::Evolved,
+                    selection: Selection::Exactly(Expr::Const(1)),
+                    store: V0,
+                },
+                Effect::Devolve {
+                    target: Target::Chosen(V0),
+                    to: Destination::Hand,
+                },
+            ])),
+        )
+        .add_item(
+            PRIZE_ITEM,
+            UseEffect::new(Effect::ReplacePrizes {
+                player: PlayerSpec::You,
+            }),
         )
         .add_tool(
             TOOL,
@@ -613,7 +774,7 @@ pub(super) fn catalog() -> Arc<dyn CardCatalog> {
 
 /// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを 4 つのタイプの
 /// 基本エネルギーにする。
-pub(super) fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
+pub(crate) fn deck(rng: &mut ChaCha8Rng) -> Vec<CardId> {
     let below = |rng: &mut ChaCha8Rng, n: usize| {
         usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
     };

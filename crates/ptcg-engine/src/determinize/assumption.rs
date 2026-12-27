@@ -597,13 +597,16 @@ impl AssumedZone {
 }
 
 impl InformationSet {
-    fn ids(&self, cards: impl IntoIterator<Item = CardIdx>) -> impl Iterator<Item = CardId> {
+    pub(super) fn ids(
+        &self,
+        cards: impl IntoIterator<Item = CardIdx>,
+    ) -> impl Iterator<Item = CardId> {
         let id = |card| self.base.card(card).map(CardInstance::id);
         cards.into_iter().filter_map(id)
     }
 }
 
-fn sorted(cards: impl IntoIterator<Item = CardId>) -> Vec<CardId> {
+pub(super) fn sorted(cards: impl IntoIterator<Item = CardId>) -> Vec<CardId> {
     let mut cards: Vec<CardId> = cards.into_iter().collect();
     cards.sort_unstable();
     cards

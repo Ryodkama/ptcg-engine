@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{ContinuousEffect, Passive, Trigger};
+use crate::effect::Effect;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
@@ -64,7 +65,7 @@ enum Span {
 }
 
 /// 受けている効果が働く期間を、番の数で表したもの。番の数は [`TurnInfo::number`] と同じ数え方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EffectPeriod {
     /// その番の中だけ。前後のポケモンチェックでは働かない。
     DuringTurn(u32),
@@ -81,6 +82,17 @@ impl From<Span> for EffectPeriod {
             Span::Through(turn) => Self::ThroughTurn(turn.get()),
             Span::WhileInPlay => Self::WhileInPlay,
         }
+    }
+}
+
+impl EffectPeriod {
+    /// 番の数が 0 なら `None`。
+    fn span(self) -> Option<Span> {
+        Some(match self {
+            Self::DuringTurn(turn) => Span::During(NonZeroU32::new(turn)?),
+            Self::ThroughTurn(turn) => Span::Through(NonZeroU32::new(turn)?),
+            Self::WhileInPlay => Span::WhileInPlay,
+        })
     }
 }
 
@@ -179,6 +191,35 @@ pub(crate) struct AppliedEffect {
 pub(crate) struct AppliedEffects(Vec<AppliedEffect>);
 
 impl AppliedEffects {
+    /// `pokemon` が `recorded` を受けていたことにする。期間の番の数が 0 なら、何もせず `false`。
+    pub(crate) fn restore(&mut self, pokemon: PokemonId, recorded: Recorded<'_>) -> bool {
+        let Some(span) = recorded.period.span() else {
+            return false;
+        };
+        self.0.push(AppliedEffect {
+            pokemon,
+            kind: recorded.kind.clone(),
+            span,
+            origin: recorded.origin,
+            user: recorded.user,
+        });
+        true
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// 期限付きのリスナーが行う効果。
+    pub(crate) fn listeners(&self) -> impl Iterator<Item = &Effect> {
+        self.0.iter().filter_map(|effect| match &effect.kind {
+            AppliedKind::Listener(trigger) => Some(&trigger.effect),
+            AppliedKind::Continuous(_) => None,
+            #[cfg(test)]
+            AppliedKind::Test(_) => None,
+        })
+    }
+
     /// `pokemon` が受けている効果をすべて消す。1 つでも消したら `true`。
     pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) -> bool {
         let before = self.0.len();
@@ -230,6 +271,30 @@ pub(crate) struct PlayerEffect {
 pub(crate) struct PlayerEffects(Vec<PlayerEffect>);
 
 impl PlayerEffects {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `player` が `effect` を受けていたことにする。期間の番の数が 0 なら、何もせず `false`。
+    pub(crate) fn restore(
+        &mut self,
+        player: PlayerId,
+        effect: Passive,
+        period: EffectPeriod,
+        origin: Origin,
+    ) -> bool {
+        let Some(span) = period.span() else {
+            return false;
+        };
+        self.0.push(PlayerEffect {
+            player,
+            effect,
+            span,
+            origin,
+        });
+        true
+    }
+
     /// 番 `turn` の終わりで期限が切れる効果を消す。
     pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
         self.0

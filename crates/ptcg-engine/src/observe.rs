@@ -8,7 +8,7 @@ mod now;
 
 use std::num::NonZeroU8;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
 use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
@@ -406,7 +406,7 @@ pub enum EffectSource {
 }
 
 /// 場のポケモンが受けている効果の中身。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PokemonEffect {
     /// 期間のあいだ働く継続効果（「にげられない」「ワザのダメージは「-20」される」）。
     Continuous(ContinuousEffect),
