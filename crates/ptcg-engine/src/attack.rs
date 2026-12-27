@@ -422,7 +422,6 @@ pub(crate) fn declare(
         card: of.unwrap_or(own),
         attack,
     });
-    resolver.remember_energy(AttackerEnergy::now(state, state.derived(), card));
     // 2 回目なら、番を終えるフレームは 1 回目に積んである。
     if !second {
         state.push_frame(Frame::Turn(TurnFrame::End));
@@ -705,7 +704,7 @@ impl AttackFrame {
         if face == CoinFace::Heads {
             return Ok(Some(false));
         }
-        state.put_damage_counters(card, CONFUSION_COUNTERS)?;
+        state.put_damage_counters(card, CONFUSION_COUNTERS, None)?;
         Ok(Some(true))
     }
 
@@ -748,8 +747,17 @@ impl AttackFrame {
         while let Some(&part) = def.parts().get(usize::from(self.ctx.next_part)) {
             self.ctx.next_part = self.ctx.next_part.saturating_add(1);
             if let Some(mut effect) = def.effect(part) {
-                if part == AttackPart::Damage {
-                    self.change_base(state, &mut effect);
+                match part {
+                    AttackPart::BeforeDamage => {}
+                    AttackPart::Damage => {
+                        self.change_base(state, &mut effect);
+                        self.ctx.resolver.remember_energy(self.energy(state));
+                    }
+                    AttackPart::Effects => {
+                        if !self.ctx.resolver.remembers_energy() {
+                            self.ctx.resolver.remember_energy(self.energy(state));
+                        }
+                    }
                 }
                 self.ctx.resolver.start(effect);
                 self.stage = part.stage();
@@ -758,6 +766,12 @@ impl AttackFrame {
         }
         self.stage = AttackStage::AfterEffects;
         Ok(())
+    }
+
+    /// ワザを使っているポケモンの、今のエネルギー。
+    fn energy(&self, state: &GameState) -> Option<AttackerEnergy> {
+        let card = field_pokemon(state, self.attacker)?.card();
+        AttackerEnergy::now(state, state.derived(), card)
     }
 
     /// 「このポケモンの「●●」のダメージは「+50」される」を受けていれば、相手のバトルポケモンへのダメージの素点に

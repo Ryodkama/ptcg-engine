@@ -9,3 +9,13 @@ workspace = true
 
 [dependencies]
 ptcg-engine = { path = "../ptcg-engine" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+ptcg-cards = { path = "../ptcg-cards" }
+
+[[example]]
+name = "json_table"
+# 例の中のテストも `cargo test` で動かす。
+test = true

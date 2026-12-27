@@ -9,6 +9,7 @@ mod effects;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io;
 
 use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags,
@@ -276,7 +277,30 @@ impl CardDb {
     }
 }
 
+/// 書いた内容のハッシュ（FNV-1a）。標準の `Hash` は版で結果が変わりうるので使わない。
+struct Fingerprint(u64);
+
+impl io::Write for Fingerprint {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = bytes.iter().fold(self.0, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl CardCatalog for CardDb {
+    /// 基本データのハッシュ。効果の登録はこのクレートの版で決まるので、含めない。
+    fn fingerprint(&self) -> Option<u64> {
+        let mut hash = Fingerprint(0xcbf2_9ce4_8422_2325);
+        serde_json::to_writer(&mut hash, &self.cards).ok()?;
+        Some(hash.0)
+    }
+
     fn kind(&self, id: CardId) -> Option<CardKind> {
         Some(match self.get(id)? {
             CardData::Pokemon(p) => CardKind::Pokemon {

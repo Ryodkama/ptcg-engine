@@ -8,6 +8,7 @@ mod encode;
 mod error;
 mod game;
 mod hash;
+mod saved;
 mod search;
 mod seed;
 mod vec_env;

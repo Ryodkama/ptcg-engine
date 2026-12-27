@@ -103,6 +103,13 @@ class AssumptionError(DeterminizeError):
     card_id: int | None
     """足りないか、定義に無いカードの ID。枚数、位置、たねポケモンが合わないときと、指定が足りないときは None。"""
 
+class SituationError(PtcgError):
+    """`InformationSet.situation` か `from_situation` が使えない場面か、書いたことどうしが合わない。"""
+
+    scene: Literal["Setup", "Resolving", "Finished"] | None
+    """番の中の行動を選ぶ場面でないときの、場面。`"Resolving"` は、ワザ、効果、きぜつなどの処理の途中。
+    合わないことがあるだけなら None。"""
+
 class SaveError(PtcgError):
     """保存と読み込みに失敗した。"""
 
@@ -563,6 +570,71 @@ class InformationSet:
 
     def encode(self) -> Encoded: ...
     def action_keys(self) -> memoryview: ...
+    def save(self) -> bytes:
+        """保存する。見えない情報は含まないので、対戦を進めるプログラムから AI のプログラムに渡せる。
+
+        処理の途中や準備の間も保存できる。同じ版とカードの定義でだけ読める。
+        """
+
+    @staticmethod
+    def load(cards: CardDb, data: bytes) -> InformationSet:
+        """`save` で保存したものを読む。同じ `seed` から、保存する前と同じ対戦ができる。
+
+        版かカードの定義が違うか、壊れていれば SaveError。
+        """
+
+    def situation(self) -> dict[str, Any]:
+        """番の中の行動を選ぶ場面で分かっていることを、`from_situation` に渡せる辞書にする。
+
+        カードはカード ID で、場のポケモンはバトル場を 0、ベンチを 1 からとする番号で表し、観測の `idx` は
+        使わない。ほかの場面では SituationError。
+        """
+
+    @staticmethod
+    def from_situation(cards: CardDb, situation: dict[str, Any]) -> InformationSet:
+        """番の中の行動を選ぶ場面で分かっていることから組み立てる。別のプログラムで進めている対戦から、
+        探索を始めるのに使う。
+
+        形は `situation` が返すものと同じ。次のほかは省ける（何も無いか、起きていないとする）。
+
+        - `me`（`"P0"` か `"P1"`）、`scene`（`"MainAction"`）
+        - `turn`：`number`（先攻の最初の番が 1）、`first`（先攻のプレイヤー）
+        - `own`：`deck_list`（自分のデッキのすべて）、`hand`（`{"id": ...}` の一覧）、`deck` と `prizes`
+          （`count`）、`public`
+        - `opponent`：`hand`、`deck`、`prizes`（`count`）、`public`
+        - `public`：`active`（`card` と `entered_turn`）。サイドや手札のほかの、両者に見えるもの
+
+        次は、選べる行動が変わるので、None のときも書く。
+
+        - ポケモンの `entered_turn`：場に出した番か進化した番。準備で置いて進化していなければ None
+        - `used_abilities` と `last_attack` の `pokemon`：使ったポケモンの番号。もう場にいなければ None
+
+        受けている効果（`effects`）は、カードからは作られないので書く。
+
+        次は両者に見えたことで、あれば書く。省いたときの意味は、それぞれに書いたとおり。
+
+        - ポケモンの `devolved`：退化してから進化していないか。`entered_turn` は退化した番も指す。省くと False で、
+          `entered_turn` が今の番なら、今の番に進化したか場に出たとする
+        - ポケモンの `attack_damage_taken`：最後の相手の番（今が相手の番なら今の番）に受けたワザのダメージぶんの、
+          ダメカンの数。回復しても減らさない。省くと 0
+        - `public` の `trims_first`：ベンチの枠の数を最後に変えたスタジアムを、このプレイヤーが出したか。おたがいの
+          ベンチを減らすとき、出したプレイヤーから選ぶ。省くか None なら、場のスタジアムが枠の数を変えていれば、
+          その持ち主から決める。もう場に無いスタジアムのことは決められないので、False とする。場のスタジアムと
+          合わない値は SituationError
+        - `public` の `prizes_taken`：前の番と今の番の中で、このプレイヤーがとったサイド（`turn` と `count`）。
+          省くと、とっていない
+        - `knock_outs` の `attack` の `user_card`：きぜつさせたポケモンのカード ID。省くか None なら、どのカードか
+          分からないとし、使ったポケモンの種類で決まる条件は満たさない
+
+        観測の `idx` は付け直すので、選べる行動は元の対戦と同じでも、並びは違うことがある。元の対戦の行動とは
+        `action_keys` で突き合わせる。
+
+        処理の途中は、続きの手順が見えるものだけから決まらないので扱わない。書いたことどうしが合わなければ
+        SituationError、自分のデッキが決まりに合わなければ DeckError、辞書の形が違うか、知らないキーがあれば
+        ValueError。効果の入れ子、くり返しとコインの回数、記録の数には、実際の対戦に十分な上限があり、超えれば
+        SituationError になる。
+        """
+
     def determinize(
         self,
         opponent_deck: Sequence[int],
@@ -577,7 +649,8 @@ class InformationSet:
         違う `seed` を渡す。同じ値を使い続けると、似た分け方と同じコインがくり返され、偏りが消えない。
 
         `chance="external"` なら、コインを投げる所で止まり、`Game.apply_chance` を待つ。山札を切ることと
-        無作為に選ぶことは、どちらでも対戦の中の乱数で決まる。判断の数の上限は、元の対戦から引き継ぐ。
+        無作為に選ぶことは、どちらでも対戦の中の乱数で決まる。判断の数の上限は元の対戦と同じ値で、
+        0 から数え直す。
 
         デッキが見えているものと合わなければ DeckMismatchError、デッキの決まりに合わなければ DeckError。
         """
@@ -671,7 +744,7 @@ class GameBatch:
 
     @property
     def decisions(self) -> memoryview:
-        """答えた判断の数。int32[n]。元の対戦で答えた数から続ける。長引く手を避けるのに使う。"""
+        """答えた判断の数。int32[n]。`InformationSet` から作ったときを 0 とする。長引く手を避けるのに使う。"""
 
     def step(self, actions: Buffer | Sequence[int]) -> None:
         """対戦ごとに 1 つの番号で答え、次に止まる所まで進める。

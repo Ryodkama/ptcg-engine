@@ -27,7 +27,7 @@ use crate::zones::Location;
 /// サイドから手札は「サイドをとる」。場のポケモンが場の中で動くとき（ベンチからバトル場）は
 /// いちばん上のカードの 1 件で、付いているカードも一緒に動く。場からほかの領域へ動くときは、
 /// 付いているカードも 1 枚ずつ出す。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     /// コインを投げた。準備で、先攻・後攻を選ぶプレイヤーを決めるとき。効果のコインは
     /// [`Event::EffectCoinFlipped`]。
@@ -220,6 +220,8 @@ pub enum Event {
         pokemon: PokemonRef,
         /// のせたダメカンの数。
         counters: DamageCounters,
+        /// ワザを使ったポケモン。
+        attacker: Option<PokemonRef>,
     },
     /// ワザのダメージではなく、効果でダメカンをのせた。0 個のときは出さない。
     DamageCountersPlaced {
@@ -227,6 +229,8 @@ pub enum Event {
         pokemon: PokemonRef,
         /// のせたダメカンの数。
         counters: DamageCounters,
+        /// のせた効果の出どころのカード。特殊状態でのせたときは `None`。
+        source: Option<CardView>,
     },
     /// 効果で HP を回復した（ダメカンを取り除いた）。0 個のときは出さない。
     Healed {
@@ -306,7 +310,7 @@ pub enum Event {
 
 /// 出来事が指す場のポケモン。場に出たときの番号（docs/design-effects.md 9.1）と、
 /// そのときのいちばん上のカード。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PokemonRef {
     id: PokemonId,
     card: CardView,
@@ -525,6 +529,18 @@ impl GameState {
         EventLog {
             entries: mem::take(&mut self.events_mut().entries),
         }
+    }
+
+    /// 続いているので、もう [`Event::AbilitiesNegatedEachOther`] を出さない組。状態の保存には入らない。
+    /// 復元したあとの出来事も同じにするときは、合わせて保存し、[`GameState::set_reported_negations`] で戻す。
+    #[must_use]
+    pub fn reported_negations(&self) -> &[(CardIdx, CardIdx)] {
+        &self.events().mutual_negation
+    }
+
+    /// [`GameState::reported_negations`] を戻す。
+    pub fn set_reported_negations(&mut self, pairs: Vec<(CardIdx, CardIdx)>) {
+        self.events_mut().mutual_negation = pairs;
     }
 
     /// 出来事をキューに出すかを変える。`Off` にしても、出してある出来事は残る。

@@ -22,6 +22,20 @@ pub struct GameConfig {
     pub chance: ChanceMode,
 }
 
+/// 知らないキーを断って [`GameConfig`] を読む。保存データは、前の版のものも読めるよう、知らないキーを断らない。
+#[derive(Deserialize)]
+#[serde(remote = "GameConfig", deny_unknown_fields)]
+pub(crate) struct StrictConfig {
+    #[serde(default)]
+    max_decisions: Option<u32>,
+    #[serde(default)]
+    tiebreak: bool,
+    #[serde(default)]
+    rules: RuleSet,
+    #[serde(default)]
+    chance: ChanceMode,
+}
+
 /// コインの結果を、エンジンの中と外のどちらで決めるか。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -79,6 +79,15 @@ pub enum OncePerTurn {
     PlayStadium,
 }
 
+impl OncePerTurn {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::AttachEnergy,
+        Self::Retreat,
+        Self::PlaySupporter,
+        Self::PlayStadium,
+    ];
+}
+
 impl TurnInfo {
     /// 対戦の最初の番（先攻の最初の番）。
     pub(crate) fn first_turn(first: PlayerId) -> Self {
@@ -98,6 +107,30 @@ impl TurnInfo {
             number,
             ..Self::first_turn(first)
         }
+    }
+
+    /// `first` が先攻の対戦の `number` 番目の番で、`used` の行動と、スタジアム `stadium_effect` の効果を
+    /// 使ったあと。
+    pub(crate) fn in_progress(
+        number: NonZeroU32,
+        first: PlayerId,
+        used: &[OncePerTurn],
+        stadium_effect: Option<CardIdx>,
+    ) -> Self {
+        let mut turn = Self {
+            number,
+            ..Self::first_turn(first)
+        };
+        for &action in used {
+            turn.mark_used(action);
+        }
+        turn.used.stadium_effect = stadium_effect;
+        turn
+    }
+
+    /// `number` 番目の番が `player` の番か。
+    pub(crate) fn is_turn_of(self, player: PlayerId, number: NonZeroU32) -> bool {
+        Self { number, ..self }.player() == player
     }
 
     /// 何番目の番か。先攻の最初の番が 1 で、番ごとに 1 つ増える。

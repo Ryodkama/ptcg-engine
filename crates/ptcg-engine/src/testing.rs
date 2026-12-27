@@ -13,7 +13,7 @@
 mod cards;
 mod hidden;
 #[cfg(test)]
-mod random_battle;
+pub(crate) mod random_battle;
 mod scenario;
 #[cfg(test)]
 mod search;

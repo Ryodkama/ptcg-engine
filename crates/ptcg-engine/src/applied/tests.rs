@@ -251,7 +251,7 @@ fn retreating_clears_the_attack_effects_of_the_pokemon_going_to_the_bench() {
         .attach_energy(energy, loc(P0, Zone::Hand), active)
         .unwrap();
     state
-        .place_damage_counters(active, DamageCounters(2))
+        .place_damage_counters(active, DamageCounters(2), None)
         .unwrap();
     let id = id_of(&state, active);
 
@@ -323,7 +323,7 @@ fn evolving_keeps_the_pokemon_but_clears_its_effects() {
         .attach_energy(energy, loc(P0, Zone::Hand), bench)
         .unwrap();
     state
-        .place_damage_counters(bench, DamageCounters(1))
+        .place_damage_counters(bench, DamageCounters(1), None)
         .unwrap();
     let id = id_of(&state, bench);
 

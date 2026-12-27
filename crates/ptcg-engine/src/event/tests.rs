@@ -402,6 +402,7 @@ fn an_attack_that_knocks_out_is_followed_by_prizes_and_a_new_active() {
             Event::Damaged {
                 pokemon: pokemon[&active1],
                 counters: DamageCounters(3),
+                attacker: Some(pokemon[&active0]),
             },
             Event::KnockedOut {
                 pokemon: pokemon[&active1],
@@ -902,10 +903,10 @@ fn damage_up_to_the_limit_reports_the_counters_actually_placed() {
         ..
     } = board(2);
     state
-        .place_damage_counters(active1, DamageCounters(1))
+        .place_damage_counters(active1, DamageCounters(1), None)
         .unwrap();
     state
-        .place_damage_counters(active1, DamageCounters(u16::MAX))
+        .place_damage_counters(active1, DamageCounters(u16::MAX), None)
         .unwrap();
     assert_eq!(
         state.take_events().events().collect::<Vec<_>>(),
@@ -913,10 +914,12 @@ fn damage_up_to_the_limit_reports_the_counters_actually_placed() {
             Event::Damaged {
                 pokemon: pokemon[&active1],
                 counters: DamageCounters(1),
+                attacker: None,
             },
             Event::Damaged {
                 pokemon: pokemon[&active1],
                 counters: DamageCounters(u16::MAX - 1),
+                attacker: None,
             },
         ]
     );

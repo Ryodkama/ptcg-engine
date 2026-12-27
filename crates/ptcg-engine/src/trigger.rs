@@ -199,6 +199,11 @@ pub(crate) struct Triggers {
 }
 
 impl Triggers {
+    /// 出来事と機会の数。
+    pub(crate) fn len(&self) -> usize {
+        self.events.len().saturating_add(self.opportunities.len())
+    }
+
     /// `timing` の出来事を、起きた順に取り出す。
     fn take(&mut self, timing: TriggerTiming) -> Vec<TriggerEvent> {
         if self.events.is_empty() {

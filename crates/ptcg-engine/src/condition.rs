@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU32;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::catalog::{CounterCondition, PokemonAction};
 use crate::event::{Event, PokemonRef};
@@ -56,7 +56,63 @@ enum Exclusive {
     Confused,
 }
 
+/// 知らないキーを断って [`SpecialConditions`] を読む。
+#[derive(Deserialize)]
+#[serde(remote = "SpecialConditions", deny_unknown_fields)]
+pub(crate) struct StrictConditions {
+    #[serde(default, deserialize_with = "strict_inflicted")]
+    poisoned: Option<Inflicted>,
+    #[serde(default, deserialize_with = "strict_inflicted")]
+    burned: Option<Inflicted>,
+    #[serde(default, deserialize_with = "strict_exclusive")]
+    exclusive: Option<Exclusive>,
+}
+
+fn strict_inflicted<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Inflicted>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Strict {
+        #[serde(default)]
+        counters: Option<u8>,
+    }
+    let read = Option::<Strict>::deserialize(deserializer)?;
+    Ok(read.map(|Strict { counters }| Inflicted { counters }))
+}
+
+fn strict_exclusive<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Exclusive>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    enum Strict {
+        Asleep,
+        Paralyzed { since: NonZeroU32 },
+        Confused,
+    }
+    let read = Option::<Strict>::deserialize(deserializer)?;
+    Ok(read.map(|read| match read {
+        Strict::Asleep => Exclusive::Asleep,
+        Strict::Paralyzed { since } => Exclusive::Paralyzed { since },
+        Strict::Confused => Exclusive::Confused,
+    }))
+}
+
 impl SpecialConditions {
+    /// `turn` の番に `condition` を受けたあとの特殊状態。`counters` は、どく・やけどにした効果が決めた、
+    /// のせるダメカンの数。ねむり・マヒ・こんらんは、あとから受けたものだけが残る。
+    #[must_use]
+    pub fn with(
+        mut self,
+        condition: SpecialCondition,
+        counters: Option<u8>,
+        turn: NonZeroU32,
+    ) -> Self {
+        self.inflict(condition, counters, turn);
+        self
+    }
+
     /// 特殊状態 `condition` になっているか。
     #[must_use]
     pub fn has(&self, condition: SpecialCondition) -> bool {

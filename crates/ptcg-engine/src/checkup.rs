@@ -309,7 +309,7 @@ fn place_counters(
         return Ok(());
     };
     let counters = values.condition_counters(condition, inflicted);
-    state.put_damage_counters(card, counters)?;
+    state.put_damage_counters(card, counters, None)?;
     Ok(())
 }
 

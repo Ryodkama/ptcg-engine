@@ -35,6 +35,7 @@ use super::eval::{
     may_leave_hand_to_evolve,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
+use super::size::{MAX_WORK, repeated, work};
 use super::tree::{
     AttackSource, CardFilter, CardSource, CardZone, CustomId, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Recipient, Selection, SwitchReceiver, Target, Var,
@@ -101,7 +102,7 @@ struct AttackChain {
     before_change: usize,
     /// 続けて、このワザとして使うワザ。ワザの手順がすぐに取り出す。
     next: Option<AttackRef>,
-    /// ワザを宣言したときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
+    /// ダメージを計算するときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     energy: Option<AttackerEnergy>,
 }
@@ -367,6 +368,34 @@ impl Task {
 }
 
 impl EffectFrame {
+    /// これから行うことの手間の見積もり。大きすぎれば `None`（[`size::work`](super::size::work)）。
+    pub(crate) fn work(&self) -> Option<u64> {
+        if !self.vars.are_small() {
+            return None;
+        }
+        self.tasks.iter().try_fold(0_u64, |sum, task| {
+            let added = match task {
+                Task::Run(effect) | Task::AndThen { then: effect, .. } => work(effect)?,
+                Task::Repeat { remaining, body } => repeated(u64::from(*remaining), work(body)?)?,
+                Task::ForEach {
+                    remaining, body, ..
+                } => repeated(u64::try_from(remaining.len()).ok()?, work(body)?)?,
+                Task::Flip { left, .. } => u64::from(left.unwrap_or(1)),
+                Task::Ask(ask) => match &ask.kind {
+                    AskKind::YesNo { effect } => work(effect)?,
+                    AskKind::Option { options } => options
+                        .iter()
+                        .try_fold(1_u64, |sum, effect| Some(sum.saturating_add(work(effect)?)))?,
+                    AskKind::Cards { .. } | AskKind::Pokemon { .. } | AskKind::Attack { .. } => 1,
+                },
+                Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
+                Task::TakePrizes { count, .. } => u64::from(*count),
+                Task::Custom { .. } | Task::FlipForEach { .. } | Task::Win { .. } => 1,
+            };
+            Some(sum.saturating_add(added)).filter(|&sum| sum <= MAX_WORK)
+        })
+    }
+
     /// `origin` のカードの効果 `effect` を解決し始めるフレーム。ワザと特性の効果では、
     /// 出どころのカードを上にもつ場のポケモンを「このポケモン」とする。
     ///
@@ -425,15 +454,22 @@ impl EffectFrame {
 
     /// ワザ `attack` の解決を始める。ワザの効果で使うワザなら、それまでの変数を捨てる。
     pub(crate) fn use_attack(&mut self, attack: AttackRef) {
-        self.using.get_or_insert_default().used.push(attack);
+        let using = self.using.get_or_insert_default();
+        using.used.push(attack);
+        using.energy = None;
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
     }
 
-    /// ワザを使うポケモンの、宣言したときのエネルギーを覚える。「このワザとして使う」で選んだワザにも使う。
+    /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
     pub(crate) fn remember_energy(&mut self, energy: Option<AttackerEnergy>) {
         self.using.get_or_insert_default().energy = energy;
+    }
+
+    /// 今のワザで、エネルギーを覚えているか。
+    pub(crate) fn remembers_energy(&self) -> bool {
+        self.attacker_energy().is_some()
     }
 
     fn attacker_energy(&self) -> Option<AttackerEnergy> {
@@ -938,6 +974,29 @@ impl EffectFrame {
         }
     }
 
+    /// 待っている選択で選べるカード。同じカードをまとめる前のもので、まとめない選択では空。
+    pub(crate) fn merged_cards(&self, state: &GameState) -> Vec<CardIdx> {
+        let Some(Task::Ask(Ask {
+            kind:
+                AskKind::Cards {
+                    from,
+                    filter,
+                    picks,
+                    picked,
+                    units,
+                    ..
+                },
+            ..
+        })) = self.tasks.last()
+        else {
+            return Vec::new();
+        };
+        if !merges_copies(*from) {
+            return Vec::new();
+        }
+        remaining_cards(&self.scope(state), *from, filter, *picks, picked, *units).0
+    }
+
     /// 待っている選択の判断。
     fn ask_decision(&self, state: &GameState, ask: &Ask) -> Option<PendingDecision> {
         let scope = self.scope(state);
@@ -951,18 +1010,8 @@ impl EffectFrame {
                 units,
                 ..
             } => {
-                let mut remaining: Vec<CardIdx> = scope
-                    .source_cards_after(*from, filter, picked)
-                    .into_iter()
-                    .filter(|card| !picked.contains(card))
-                    .collect();
-                let picks = if let Some(units) = units {
-                    let (candidates, picks) = units.narrow(state, *picks, picked, &remaining);
-                    remaining = candidates;
-                    picks
-                } else {
-                    picks.capped(len_u8(remaining.len()))
-                };
+                let (remaining, picks) =
+                    remaining_cards(&scope, *from, filter, *picks, picked, *units);
                 let distinct = distinct(state, *from, &remaining);
                 let choices = picks.choices(distinct.into_iter().map(Choice::Card).collect())?;
                 let prompt = if *order {
@@ -1415,11 +1464,14 @@ impl EffectFrame {
             }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
+                let source = Some(self.origin.card());
                 for card in self.target_cards(state, target) {
                     if shielded.contains(&card) || self.counters_blocked(state, card) {
                         continue;
                     }
-                    if state.put_damage_counters(card, counters)? != DamageCounters::default() {
+                    if state.put_damage_counters(card, counters, source)?
+                        != DamageCounters::default()
+                    {
                         self.mark_performed();
                     }
                 }
@@ -1928,15 +1980,12 @@ impl EffectFrame {
             return Ok(true);
         };
         let base = self.scope(state).eval(&spec.base);
-        let energy = self.attacker_energy();
         let targets = self.target_cards(state, spec.target);
         let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
         let mut results = targets
             .iter()
-            .map(|&target| {
-                damage::attack_damage(state, &derived, attacker, target, energy, base, &spec)
-            })
+            .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, &spec))
             .collect::<Result<Vec<_>, _>>()?;
         let mut amounts = Vec::with_capacity(targets.len());
         let mut tools = Vec::new();
@@ -1957,7 +2006,7 @@ impl EffectFrame {
             }
             // コインでダメージを受けないなら、トラッシュしない（公式の記述なし）。
             if result.reaches_defender {
-                let used = damage::used_up_tools(state, &derived, attacker, target, energy);
+                let used = damage::used_up_tools(state, &derived, attacker, target);
                 tools.extend(used.into_iter().map(|tool| (target, tool)));
             }
             // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
@@ -1999,7 +2048,7 @@ impl EffectFrame {
                 })
             };
             let alive_before = !knocked_out(state);
-            state.place_damage_counters(target, amount)?;
+            state.place_damage_counters(target, amount, Some(attacker))?;
             // 残り HP より多くても、計算したダメージの全部を与えたとする。
             let to_opponents_active = state
                 .find_pokemon(target)
@@ -2759,18 +2808,42 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
 ///
 /// まとめたカードはカード ID の順に並べる。領域の並びのままだと、見えない山札や手札の並びが分かる。
 fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardIdx> {
+    if !merges_copies(from) {
+        return cards.to_vec();
+    }
+    let mut distinct = state.distinct_cards(cards, |_| true);
+    state.sort_for_showing(&mut distinct);
+    distinct
+}
+
+/// `from` から選ぶとき、同じカードを 1 つの選択肢にまとめるか。
+fn merges_copies(from: CardSource) -> bool {
     match from {
-        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => {
-            let mut distinct = state.distinct_cards(cards, |_| true);
-            state.sort_for_showing(&mut distinct);
-            distinct
-        }
+        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
         | CardSource::Stadium
-        | CardSource::StadiumOf(_) => cards.to_vec(),
+        | CardSource::StadiumOf(_) => false,
     }
+}
+
+/// `from` のカードのうち、`picked` のほかにまだ選べるものと、選べる数。
+fn remaining_cards(
+    scope: &Scope<'_>,
+    from: CardSource,
+    filter: &CardFilter,
+    picks: Picks,
+    picked: &[CardIdx],
+    units: Option<Units>,
+) -> (Vec<CardIdx>, Picks) {
+    let mut remaining = scope.source_cards_after(from, filter, picked);
+    remaining.retain(|card| !picked.contains(card));
+    if let Some(units) = units {
+        return units.narrow(scope.state, picks, picked, &remaining);
+    }
+    let picks = picks.capped(len_u8(remaining.len()));
+    (remaining, picks)
 }
 
 /// `player` が、サイドを `count` 枚とるときの、とる枚数。残っていなければ `None`。

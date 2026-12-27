@@ -15,6 +15,7 @@ use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
+use crate::trigger::Triggers;
 use crate::zones::FieldPokemon;
 
 /// 宣言して使う特性を、使える機会 1 つ。
@@ -25,6 +26,34 @@ pub(crate) struct Opportunity {
     /// 機会を得たときの、いちばん上のカード。カードが変われば、特性も別のものになる。
     #[serde(default)]
     card: Option<CardIdx>,
+}
+
+impl Triggers {
+    /// `opportunities` の機会だけがあり、照合を待つ出来事は無い。ポケモンの番号、いちばん上のカード、特性の
+    /// 並び順で、選べる行動に出る順。
+    pub(crate) fn with_opportunities(
+        opportunities: impl IntoIterator<Item = (PokemonId, CardIdx, AbilityIndex)>,
+    ) -> Self {
+        let opportunities = opportunities.into_iter();
+        Self {
+            opportunities: opportunities
+                .map(|(pokemon, card, ability)| Opportunity {
+                    pokemon,
+                    ability,
+                    card: Some(card),
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// 機会を得たポケモン、そのときいちばん上にあったカード、特性の並び順。
+    pub(crate) fn opportunities(
+        &self,
+    ) -> impl Iterator<Item = (PokemonId, Option<CardIdx>, AbilityIndex)> + '_ {
+        let opportunities = self.opportunities.iter();
+        opportunities.map(|open| (open.pokemon, open.card, open.ability))
+    }
 }
 
 /// 前の行動で得た機会を消す。番の中の行動を選ぶたびに、その行動を行う前に呼ぶ。

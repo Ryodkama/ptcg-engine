@@ -18,6 +18,7 @@ use crate::decision::{
 };
 use crate::effect::EffectFrame;
 use crate::event::Event;
+use crate::ids::PlayerId;
 use crate::knockout::KnockOutFrame;
 use crate::play::PlayFrame;
 use crate::rng::CoinFace;
@@ -168,6 +169,39 @@ impl Stack {
         self.rebuilt = rebuilt;
     }
 
+    /// 番の中の行動の判断を待っているスタック。
+    pub(crate) fn waiting_for_main_action(tiebreaks: u16, config: GameConfig) -> Self {
+        Self {
+            progress: Progress::Waiting(Frame::Turn(TurnFrame::Main)),
+            config,
+            tiebreaks,
+            ..Self::default()
+        }
+    }
+
+    /// 番の中の行動の判断を待っていて、ほかの処理の途中でないか。
+    pub(crate) fn is_waiting_for_main_action(&self) -> bool {
+        self.frames.is_empty()
+            && matches!(
+                self.progress,
+                Progress::Waiting(Frame::Turn(TurnFrame::Main))
+            )
+    }
+
+    pub(crate) fn is_finished(&self) -> bool {
+        matches!(self.progress, Progress::Finished(_))
+    }
+
+    /// 答えた判断の数を 0 にもどす。
+    pub(crate) fn forget_answered(&mut self) {
+        self.answered = 0;
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn add_answered(&mut self, answered: u32) {
+        self.answered = self.answered.saturating_add(answered);
+    }
+
     /// 処理の途中のフレームをすべて捨てる。
     pub(crate) fn clear_frames(&mut self) {
         self.frames.clear();
@@ -301,15 +335,28 @@ impl GameState {
     /// デバッグビルドでだけ、選択を受け付けたあとの状態が不変条件を破っていれば panic する
     /// （[`GameState::step`] と同じ）。
     pub fn apply(&mut self, choice: Choice) -> Result<(), ChoiceError> {
+        self.apply_if(choice, |_, decision| decision.offers(choice))
+    }
+
+    /// 待っている判断が `accepts` を満たすときだけ、`choice` で答える。
+    pub(crate) fn apply_if(
+        &mut self,
+        choice: Choice,
+        accepts: impl FnOnce(&GameState, &PendingDecision) -> bool,
+    ) -> Result<(), ChoiceError> {
         #[cfg(debug_assertions)]
         let before = self.baseline();
-        self.apply_unchecked(choice)?;
+        self.apply_unchecked(choice, accepts)?;
         #[cfg(debug_assertions)]
         self.assert_invariants(&before);
         Ok(())
     }
 
-    fn apply_unchecked(&mut self, choice: Choice) -> Result<(), ChoiceError> {
+    fn apply_unchecked(
+        &mut self,
+        choice: Choice,
+        accepts: impl FnOnce(&GameState, &PendingDecision) -> bool,
+    ) -> Result<(), ChoiceError> {
         // `step` を経ずに上限を下げた設定に変えたときも、上限を超えて答えさせない。
         if self.decision_limit_reached() {
             return Err(ChoiceError::NotWaiting);
@@ -318,8 +365,10 @@ impl GameState {
             return Err(ChoiceError::NotWaiting);
         };
         let offers = match self.offered() {
-            Some(decision) => Some(decision.offers(choice)),
-            None => frame.decision(self).map(|decision| decision.offers(choice)),
+            Some(decision) => Some(accepts(self, decision)),
+            None => frame
+                .decision(self)
+                .map(|decision| accepts(self, &decision)),
         };
         match offers {
             Some(true) => {}
@@ -340,6 +389,16 @@ impl GameState {
             self.set_progress(abort_internal(error));
         }
         Ok(())
+    }
+
+    /// ルールの外の理由（投了、時間切れなど）で、`loser` の負けとして対戦を終える。もう終わっていれば、
+    /// 何も変えずに `false` を返す。
+    pub fn forfeit(&mut self, loser: PlayerId) -> bool {
+        if matches!(self.stack().progress, Progress::Finished(_)) {
+            return false;
+        }
+        self.set_progress(Progress::Finished(Outcome::Win(loser.opponent())));
+        true
     }
 
     /// `step` が返した [`StepResult::Chance`] に、コインの結果を与える。続きは次の `step` で進める。
@@ -387,6 +446,14 @@ impl GameState {
     fn waiting_decision(&self) -> Option<PendingDecision> {
         match &self.stack().progress {
             Progress::Waiting(frame) => self.offered().cloned().or_else(|| frame.decision(self)),
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
+        }
+    }
+
+    /// 判断を待っているフレーム。
+    pub(crate) fn waiting_frame(&self) -> Option<&Frame> {
+        match &self.stack().progress {
+            Progress::Waiting(frame) => Some(frame),
             Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
         }
     }

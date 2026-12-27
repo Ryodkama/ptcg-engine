@@ -223,7 +223,6 @@ pub(crate) fn attack_damage(
     derived: &Derived,
     attacker: CardIdx,
     target: CardIdx,
-    energy: Option<AttackerEnergy>,
     base: u32,
     spec: &DamageSpec,
 ) -> Result<DamageResult, ZoneError> {
@@ -263,7 +262,7 @@ pub(crate) fn attack_damage(
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
     let active = at.zone == Zone::Active;
     let traits =
-        attacker_traits(state, derived, attacker, energy).ok_or(ZoneError::NotInPlay(attacker))?;
+        attacker_traits(state, derived, attacker, None).ok_or(ZoneError::NotInPlay(attacker))?;
     let receiver_tags = pokemon_tags(state, target);
     let receiver_evolved = state
         .card(target)
@@ -323,7 +322,6 @@ pub(crate) fn used_up_tools(
     derived: &Derived,
     attacker: CardIdx,
     target: CardIdx,
-    energy: Option<AttackerEnergy>,
 ) -> Vec<CardIdx> {
     let places = state.find_pokemon(attacker).zip(state.find_pokemon(target));
     let used_up = |modifier: &DamageModifier| {
@@ -331,7 +329,7 @@ pub(crate) fn used_up_tools(
             modifier.holder == target
                 && places.is_some_and(|(user, at)| modifier.when.holds(user.player, at.player))
                 && modifier.from.is_none_or(|from| {
-                    attacker_traits(state, derived, attacker, energy)
+                    attacker_traits(state, derived, attacker, None)
                         .is_some_and(|traits| from.matches(traits))
                 })
         })
@@ -340,9 +338,8 @@ pub(crate) fn used_up_tools(
     modifiers.filter_map(used_up).collect()
 }
 
-/// ワザを使ったときの、ワザを使うポケモンのエネルギー。ワザの途中でエネルギーをトラッシュしたりつけたりしても、
-/// ダメージはその前に計算する（公式 Q&A のトリデプス「たいこのぼうへき」とメガリザードンXex「インフェルノX」、
-/// アバゴーラ「マイティシェル」とレシラムex「ブレイズバースト」）。
+/// ワザのダメージを計算するときの、ワザを使うポケモンのエネルギー。ダメージのあとにトラッシュしたりつけたり
+/// しても、続く効果を受けるかは、この値で判定する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AttackerEnergy {
     /// 特殊エネルギーがついているか。
@@ -364,7 +361,7 @@ impl AttackerEnergy {
 }
 
 /// ワザを使った場のポケモン `attacker`（いちばん上のカード）の、種類の判定に使う値。場にいなければ `None`。
-/// エネルギーは、ワザを使ったときの `energy` で見る。無ければ今の値で見る。
+/// エネルギーは `energy` で見る。無ければ今の値で見る。
 pub(crate) fn attacker_traits<'a>(
     state: &'a GameState,
     derived: &'a Derived,

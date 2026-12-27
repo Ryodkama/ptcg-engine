@@ -14,6 +14,7 @@ mod custom;
 mod eval;
 mod frame;
 mod purpose;
+mod size;
 mod tree;
 mod unread;
 mod var_table;
@@ -23,6 +24,7 @@ pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{attached_unit, field_pokemon, matches_filter, same_name};
 pub(crate) use frame::{Advance, EffectFrame};
 pub use purpose::{ChoicePurpose, ChosenUse, Purpose};
+pub(crate) use size::{MAX_WORK, work};
 pub use tree::{
     AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, CustomId, Destination, Effect,
     EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter, PokemonGroup,

@@ -310,6 +310,10 @@ struct AbilityUse {
 }
 
 impl UsedAbilities {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.0.clear();
     }

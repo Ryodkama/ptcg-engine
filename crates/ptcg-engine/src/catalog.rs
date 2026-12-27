@@ -146,6 +146,12 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
+    /// 定義の全体から決まる値。保存した対戦を、違う定義で読まないようにするのに使う。求めるのに時間が
+    /// かかることがある。分からなければ `None`。
+    fn fingerprint(&self) -> Option<u64> {
+        None
+    }
+
     /// `id` のカードの、場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。派生値を求めるたびに
     /// 聞くので、データベースは始めに求めておくとよい。
     fn reads_counts(&self, id: CardId) -> bool {

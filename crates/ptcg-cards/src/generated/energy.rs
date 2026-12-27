@@ -658,37 +658,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その場合、相手のベンチポケモン1匹にも、120ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(
-                optional(Effect::seq([
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        selection: Selection::Units(n(3)),
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::DeckTop,
-                    },
-                    Effect::when(
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
+            Ok(effects(optional(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(3)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                            filter: PokemonFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
                         },
-                    ),
-                ]))
-                .and_then(Effect::seq([
-                    Effect::ChoosePokemon {
-                        chooser: PlayerSpec::You,
-                        from: PokemonGroup::Bench(PlayerSpec::Opponent),
-                        filter: PokemonFilter::Any,
-                        selection: Selection::Exactly(n(1)),
-                        store: Var(1),
+                        Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
+                    ]),
+                ),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
                     },
-                    Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
-                ])),
-            ))
+                ),
+            ]))))
         },
     },
     // 規則 のぞむなら、 ＋ 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、このポケモン、悪エネルギー）
@@ -739,25 +740,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その場合、相手のベンチポケモン全員にも、それぞれ40ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(effects(
-                optional(Effect::seq([
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::EnergyOf(EnergyType::Water),
-                        selection: Selection::Units(n(1)),
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]))
-                .and_then(Effect::Damage(DamageSpec::new(
-                    Target::Bench(PlayerSpec::Opponent),
-                    n(40),
-                ))),
-            ))
+            Ok(effects(optional(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Water),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::Damage(DamageSpec::new(Target::Bench(PlayerSpec::Opponent), n(40))),
+                ),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ]))))
         },
     },
     // 規則 のぞむなら、 ＋ 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、このポケモン、闘エネルギー）

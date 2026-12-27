@@ -1894,8 +1894,12 @@ fn combined_conditions_are_judged_after_paying_the_cost() {
         Cond::Compare(count, Cmp::Ge, Expr::Const(least))
     };
     let (hand, discard) = (CardZone::Hand, CardZone::Discard);
-    let no = || energies(CardZone::Deck, 99);
-    let yes = || energies(CardZone::Deck, 1);
+    let deck = |least| {
+        let count = cards_matching(CardZone::Deck, CardFilter::Any);
+        Cond::Compare(count, Cmp::Ge, Expr::Const(least))
+    };
+    let no = || deck(99);
+    let yes = || deck(1);
     // 手札がエネルギー 1 枚とほか 1 枚なら、何を払うかで変わる。
     let unknown = || energies(hand, 1);
     for (index, (cond, usable)) in [
@@ -1909,6 +1913,8 @@ fn combined_conditions_are_judged_after_paying_the_cost() {
         (Cond::Not(Box::new(unknown())), true),
         (Cond::Not(Box::new(Cond::And(vec![yes(), unknown()]))), true),
         (Cond::Not(Box::new(energies(discard, 9))), true),
+        // 山札の中身は、使うまで分からない。
+        (energies(CardZone::Deck, 60), true),
     ]
     .into_iter()
     .enumerate()

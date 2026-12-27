@@ -287,7 +287,7 @@ fn derived_values_are_remembered_until_the_board_changes() {
     let active = state.zones(YOU).active().unwrap().card();
     // ダメカンと番の区切りは盤面を変えるが、派生値が決まるものは同じなので、確かめてから使い直す。
     state
-        .put_damage_counters(active, DamageCounters(1))
+        .put_damage_counters(active, DamageCounters(1), None)
         .unwrap();
     let mut turn = state.turn().unwrap();
     turn.begin_checkup();
