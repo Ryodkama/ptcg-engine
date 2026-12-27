@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::config::{ChanceMode, GameConfig, RuleSet};
-use crate::decision::{ChanceOutcome, StepResult};
+use crate::decision::{ChanceOutcome, DecisionKind, PendingDecision, StepResult};
 use crate::determinize::DeterminizeError;
 use crate::ids::CardId;
 use crate::rng::GameRng;
@@ -79,10 +79,16 @@ fn load(saved: Value) -> Result<InformationSet, serde_json::Error> {
 #[test]
 fn a_loaded_set_makes_the_same_states_as_the_original() {
     let mut compared = 0;
-    random_scenes(0..12, |state, rng| {
-        if below(rng, 4) > 0 {
+    let (mut trims, mut mulligans) = (0, 0);
+    random_scenes(0..24, |state, rng| {
+        let kind = state.offered().map(PendingDecision::kind);
+        let is_trim = matches!(kind, Some(DecisionKind::TrimBench { .. }));
+        let is_mulligan = kind == Some(DecisionKind::Mulligan);
+        if !is_trim && !is_mulligan && below(rng, 6) > 0 {
             return;
         }
+        trims += usize::from(is_trim);
+        mulligans += usize::from(is_mulligan);
         for me in PlayerId::ALL {
             let Ok(info) = state.information_set(me) else {
                 continue;
@@ -99,6 +105,7 @@ fn a_loaded_set_makes_the_same_states_as_the_original() {
         }
     });
     assert!(compared > 300, "{compared}");
+    assert!(trims > 0 && mulligans > 0, "{trims} {mulligans}");
 }
 
 /// 保存したものにある相手のカード ID は、見えているか、前に見えたカードのものだけ。自分のカードは、

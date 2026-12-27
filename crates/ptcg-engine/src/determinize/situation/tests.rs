@@ -10,11 +10,12 @@ use crate::condition::SpecialCondition;
 use crate::decision::{DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
 use crate::determinize::{InformationSet, of};
-use crate::effect::{Effect, Expr, Flips, Var};
+use crate::effect::{Cond, Effect, Expr, Flips, Target, Var, holds_now};
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
 use crate::testing::random_battle::catalog;
+use crate::turn::TurnInfo;
 
 /// JSON の値のどこか 1 か所を、無作為に書き換える。
 pub(in crate::determinize) fn mutate(value: &mut Value, rng: &mut ChaCha8Rng) {
@@ -128,8 +129,19 @@ fn main_scenes(
 #[test]
 fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
     let mut compared = 0;
-    main_scenes(0..10, 3, |state, info, _| {
+    let mut seen = [false; 4];
+    main_scenes(0..24, 3, |state, info, _| {
         let situation = info.situation().unwrap();
+        for side in [&situation.own.public, &situation.opponent.public] {
+            seen[0] |= side.trims_first;
+            for pokemon in side.field() {
+                seen[1] |= pokemon.devolved;
+                seen[2] |= pokemon.attack_damage_taken.0 > 0;
+            }
+            for attack in side.knock_outs.iter().filter_map(|record| record.attack) {
+                seen[3] |= attack.user_card.is_some();
+            }
+        }
         let written = serde_json::to_string(&situation).unwrap();
         let read: Situation = serde_json::from_str(&written).unwrap();
         assert_eq!(read, situation);
@@ -145,6 +157,51 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
         compared += 1;
     });
     assert!(compared > 100, "{compared}");
+    assert_eq!(seen, [true; 4]);
+}
+
+/// 受けたワザのダメージは、自分の番なら前の番、相手の番なら今の番のものとして組み立てる。
+#[test]
+fn attack_damage_belongs_to_the_last_opponents_turn() {
+    let taken = DamageCounters(7);
+    let mut situation = small_situation();
+    situation.own.public.active.attack_damage_taken = taken;
+    situation.opponent.public.active.attack_damage_taken = taken;
+    let info = situation.information_set(catalog()).unwrap();
+    let history = info.base.history();
+    let turn = info.base.turn().unwrap();
+    for player in PlayerId::ALL {
+        let pokemon = info.base.zones(player).active().unwrap().id();
+        let found = history.attack_damage_taken(Some(turn), player, pokemon);
+        assert_eq!(found, taken);
+        // 次の番には、相手の番に受けたものだけが残る。
+        let next = TurnInfo::in_progress(NonZeroU32::new(4).unwrap(), ME, &[], None);
+        let kept = history.attack_damage_taken(Some(next), player, pokemon);
+        let expected = if player == ME {
+            DamageCounters::default()
+        } else {
+            taken
+        };
+        assert_eq!(kept, expected);
+    }
+}
+
+/// 今の番に退化したポケモンは、下にカードが重なっていても、今の番に進化したことにならない。
+#[test]
+fn a_devolved_pokemon_does_not_count_as_evolved() {
+    let evolved = Cond::Evolved(Target::This);
+    for devolved in [false, true] {
+        let mut situation = small_situation();
+        let active = &mut situation.opponent.public.active;
+        active.card = EVOLVED;
+        active.evolved_from = vec![BASIC];
+        active.entered_turn = Some(3);
+        active.devolved = devolved;
+        let info = situation.information_set(catalog()).unwrap();
+        let pokemon = info.base.zones(THEM).active().unwrap().id();
+        let holds = holds_now(&info.base, &evolved, THEM, Some(pokemon));
+        assert_eq!(holds, !devolved);
+    }
 }
 
 /// 見えるものに出ない違いも無いことを確かめる。同じ仮定と乱数で最後まで進め、どの時点でも、両者の観測と
@@ -444,6 +501,31 @@ fn contradictions_are_told_apart() {
         (
             |s| s.own.public.bench = vec![PokemonSituation::new(BASIC); 6],
             SituationError::BenchOverCapacity(ME),
+        ),
+        (
+            // 最初の番のプレイヤーのポケモンは、まだワザを受けていない。
+            |s| {
+                s.turn.number = 1;
+                s.own.public.active.attack_damage_taken = DamageCounters(1);
+            },
+            SituationError::Turn(0),
+        ),
+        (
+            |s| {
+                let attack = KnockOutAttack {
+                    user: ME,
+                    in_active: true,
+                    more_prizes: 0,
+                    user_card: Some(CardId(999)),
+                };
+                s.opponent.public.knock_outs.push(KnockOutSituation {
+                    turn: 3,
+                    card: BASIC,
+                    types: Vec::new(),
+                    attack: Some(attack),
+                });
+            },
+            SituationError::UndefinedCard(unknown_card),
         ),
         (
             |s| s.opponent.prizes.count = 0,
