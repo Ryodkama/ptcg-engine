@@ -867,7 +867,7 @@ impl GameState {
         if to.zone == Zone::Bench && !is_field(from.zone) && turn_number.is_some() {
             let basic = self
                 .card(card)
-                .and_then(|card| self.catalog.kind(card.id()));
+                .and_then(|card| self.catalog.kind_in_play(card.id()));
             let pokemon = self.pokemon_id(card);
             if let Some(pokemon) = pokemon.filter(|_| basic.is_some_and(CardKind::is_basic_pokemon))
             {

@@ -982,3 +982,46 @@ fn a_fossil_does_not_get_a_weakness() {
         assert_eq!(counters(&mut game, OPPONENT), taken, "{foe:?}");
     }
 }
+
+/// 場に出た化石は、たねポケモン。
+#[test]
+fn a_fossil_put_on_the_bench_is_a_basic_pokemon() {
+    let texts = Texts {
+        card: (
+            TrainerKind::Stadium,
+            "おたがいのプレイヤーは、それぞれ、自分の番に、たねポケモン（悪ポケモンをのぞく）をベンチに出すたび、そのポケモンにダメカンを2個のせる。",
+        ),
+        ..NOTHING
+    };
+    let you = side().active(FIGHTER).stadium(CARD).hand([FOSSIL]);
+    let mut game = scenario(texts, you, foe()).build();
+    let choice = play_fossil(&game);
+    game.apply(choice);
+    assert_main(&mut game, YOU);
+    assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(2));
+}
+
+/// 相手の場の化石と同じ名前のカードは、山札ではポケモンではない（公式 Q&A のカビゴンドールとラブラブボール）。
+#[test]
+fn a_fossil_is_not_searched_by_the_name_in_play() {
+    let texts = Texts {
+        card: (
+            TrainerKind::Item,
+            "自分の山札から、相手の場のポケモンと同じ名前のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+        ),
+        ..NOTHING
+    };
+    let you = || {
+        Side::new()
+            .prizes([FIRE; 6])
+            .active(DANCER)
+            .hand([CARD])
+            .deck([FOSSIL, FIGHTER, FIRE])
+    };
+    let mut only_fossil = scenario(texts, you(), side().active(FOSSIL)).build();
+    let card = only_fossil.in_hand(YOU, CARD);
+    assert!(!only_fossil.offers(Choice::Play { card }));
+    let mut game = scenario(texts, you(), side().active(FOSSIL).bench(FIGHTER)).build();
+    game.play(CARD);
+    assert_eq!(offered(&mut game), [FIGHTER]);
+}

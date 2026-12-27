@@ -829,7 +829,12 @@ impl<'a> Scope<'a> {
             }
             &Cond::SameNameMayRemain(player) => {
                 let mut field = self.state.zones(self.player(player)).field();
-                field.any(|pokemon| may_remain(self.state, self.owner, pokemon.card()))
+                // 化石は、山札ではポケモンではない（公式 Q&A のカビゴンドール）。
+                field.any(|pokemon| {
+                    let card = self.state.card(pokemon.card());
+                    card.is_some_and(|card| !self.state.catalog().is_fossil(card.id()))
+                        && may_remain(self.state, self.owner, pokemon.card())
+                })
             }
             &Cond::ToolAttachedFromHand(target) => {
                 any_happened(target, Happening::ToolAttachedFromHand)
