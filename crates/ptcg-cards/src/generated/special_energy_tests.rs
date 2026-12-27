@@ -390,6 +390,42 @@ fn damage_is_calculated_before_the_energies_are_discarded() {
     assert_eq!(energies(&game, YOU), []);
 }
 
+/// 選んだ相手のポケモンへのダメージも、エネルギーを動かす前の効果で計算する（公式 Q&A のゲッコウガex
+/// 「ぶんしんれんだ」、ガブリアスex「ソニックダイブ」、オーガポン いどのめんex「げきりゅうポンプ」と
+/// 「ダブルターボエネルギー」）。
+#[test]
+fn damage_to_chosen_pokemon_is_calculated_before_the_energies_move() {
+    let discard = "このポケモンについているエネルギーを2個トラッシュし、相手のポケモン1匹に、120ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let shuffle = "このポケモンについているエネルギーをすべて山札にもどして切り、相手のポケモン1匹に、220ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let wish = "のぞむなら、このポケモンについているエネルギーを3個選び、山札にもどして切る。その場合、相手のベンチポケモン1匹にも、120ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    for (text, damage, counters) in [
+        (discard, None, 10),
+        (shuffle, None, 20),
+        (wish, Some((100, None)), 10),
+    ] {
+        let mut table = Table::new(DOUBLE_WEAKER);
+        table.holder.attacks.push(attack(damage, text));
+        let you = Side::new().active(pokemon(HOLDER).energies([SPECIAL]));
+        let mut game = table.game(you, Side::new().active(FIGHTER).bench(FIGHTER));
+        let target = game.bench(OPPONENT, 0).card();
+        game.use_attack(0);
+        while game.waiting().0 == YOU {
+            let saved = serde_json::to_value(game.state()).unwrap();
+            *game.state_mut() = GameState::restore(saved, game.catalog()).unwrap();
+            let choices = game.decision().choices().to_vec();
+            let next = if choices.contains(&Choice::Card(target)) {
+                Choice::Card(target)
+            } else {
+                choices[0]
+            };
+            game.apply(next);
+        }
+        let damage = game.bench(OPPONENT, 0).damage_counters();
+        assert_eq!(damage, DamageCounters(counters), "{text}");
+        assert_eq!(energies(&game, YOU), []);
+    }
+}
+
 /// 2 回連続で使うワザは、1 回ごとに、残っている特殊エネルギーの効果で計算する。
 #[test]
 fn each_of_two_attacks_uses_the_energies_left() {

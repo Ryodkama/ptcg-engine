@@ -479,7 +479,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -490,6 +496,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ])))
         },
     },
@@ -501,7 +511,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -512,6 +528,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(50))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ])))
         },
     },
@@ -523,7 +543,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -534,6 +560,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -545,7 +575,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -556,6 +592,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -567,7 +607,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -578,6 +624,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(60))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -589,7 +639,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -600,6 +656,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -630,7 +690,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::discard_energy(Target::This, Selection::Units(n(3)), Var(0)),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(3)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -641,6 +707,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(280))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -652,17 +722,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -673,6 +737,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(210))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -684,17 +752,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -705,6 +767,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(100))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ])))
         },
     },
@@ -716,17 +782,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -737,6 +797,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ])))
         },
     },
@@ -748,17 +812,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -769,6 +827,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -780,17 +842,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -801,6 +857,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -812,17 +872,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -833,6 +887,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(110))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -844,23 +902,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::DeckTop,
-                    },
-                    Effect::when(
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ),
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -871,6 +917,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(220))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ),
             ]))))
         },
     },
@@ -1020,19 +1076,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::EnergyOf(EnergyType::Fire),
-                        selection: Selection::Units(n(2)),
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -1043,6 +1093,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -1073,17 +1127,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::EnergyOf(EnergyType::Fire),
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -1094,6 +1142,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(180))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -1252,19 +1304,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                        selection: Selection::Units(n(2)),
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -1275,6 +1321,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(220))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },
@@ -1303,17 +1353,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ］",
         build: |_| {
             Ok(unprinted().and(effects(Effect::seq([
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    store: Var(0),
+                },
                 Effect::seq([
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
@@ -1324,6 +1368,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(90))),
                 ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ]))))
         },
     },

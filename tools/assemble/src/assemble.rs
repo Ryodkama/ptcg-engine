@@ -1167,6 +1167,20 @@ impl State {
                 possible(&effect).ok_or_else(|| rule(text, "行えるかを先に確かめられない効果"))?;
             return self.wished_bonus(text, Some(possible), *effect, bonus.clone());
         }
+        if let ([prefix], true, Piece::Hit(hit), Some(Effect::Optional { effect, .. })) =
+            (prefixes, wished && if_done, &piece, self.effects.last())
+            && !hit.without_printed
+        {
+            let effect = effect.clone();
+            let damage = self.hit_as_effect(hit.clone());
+            if let Some(whole) = hit_before_moving(&effect, true, &damage) {
+                rules.push(prefix.rule());
+                self.effects.pop();
+                self.effects.push(wish(whole));
+                self.then_ok = false;
+                return Ok(());
+            }
+        }
         if let ([prefix], true, Some(done)) = (prefixes, if_done, done) {
             rules.push(prefix.rule());
             return match piece {
@@ -1282,7 +1296,13 @@ impl State {
                 Prefix::Lead(first, _) => {
                     let then = match piece.take() {
                         Some(Piece::Effect(e)) => e,
-                        Some(Piece::Hit(hit)) => self.hit_as_effect(hit),
+                        Some(Piece::Hit(hit)) => {
+                            let damage = self.hit_as_effect(hit);
+                            let whole = hit_before_moving(first, false, &damage)
+                                .unwrap_or_else(|| Effect::seq([first.clone(), damage]));
+                            piece = Some(Piece::Effect(whole));
+                            continue;
+                        }
                         Some(
                             Piece::EffectWithoutPrinted(_)
                             | Piece::Damage { .. }
@@ -1679,8 +1699,8 @@ impl State {
         }))
     }
 
-    /// ダメージを与える句を、段階 5 の効果にする。「〜し、」「その場合、」のあとのダメージは、前の
-    /// 効果のあとに与える（docs/design-effects.md 2.2、2.4）。
+    /// ダメージを与える句を、段階 5 の効果にする。「〜し、」「その場合、」のあとのダメージは、
+    /// 段階 5 で与える（docs/design-effects.md 2.2、2.4）。
     fn hit_as_effect(&mut self, hit: Hit) -> Effect {
         self.mark_unprinted(hit.without_printed);
         let damage = Effect::Damage(DamageSpec::new(hit.target, hit.amount));
@@ -1996,6 +2016,37 @@ fn possible(effect: &Effect) -> Option<Cond> {
         from: *from,
         filter: filter.clone(),
     }))
+}
+
+/// ついているエネルギーを選んで動かす `first` と、続くダメージ `damage` を、選ぶ、ダメージ、動かすの順に
+/// 並べる。ダメージは、動かす前の状態で計算するので（公式 Q&A のゲッコウガex「ぶんしんれんだ」、オーガポン
+/// いどのめんex「げきりゅうポンプ」と「ダブルターボエネルギー」）。`if_done` なら、1 枚以上選んだときだけ
+/// ダメージを与える。ついているエネルギーを動かす効果でなければ `None`。
+fn hit_before_moving(first: &Effect, if_done: bool, damage: &Effect) -> Option<Effect> {
+    let Effect::Seq(steps) = first else {
+        return None;
+    };
+    let (choose, moves) = steps.split_first()?;
+    let (Effect::ChooseCards {
+        from: CardSource::Attached(_),
+        store,
+        ..
+    }
+    | Effect::CollectCards {
+        from: CardSource::Attached(_),
+        store,
+        ..
+    }) = choose
+    else {
+        return None;
+    };
+    let damage = if if_done {
+        Effect::when(at_least_one(Expr::Count(*store)), damage.clone())
+    } else {
+        damage.clone()
+    };
+    let steps = [choose.clone(), damage].into_iter();
+    Some(Effect::seq(steps.chain(moves.iter().cloned())))
 }
 
 /// 「のぞむなら、」
