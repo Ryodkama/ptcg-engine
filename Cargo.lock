@@ -230,6 +230,7 @@ dependencies = [
 name = "ptcg-py"
 version = "0.1.0"
 dependencies = [
+ "ptcg-api",
  "ptcg-cards",
  "ptcg-engine",
  "pyo3",

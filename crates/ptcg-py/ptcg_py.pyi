@@ -113,6 +113,9 @@ class SituationError(PtcgError):
 class SaveError(PtcgError):
     """保存と読み込みに失敗した。"""
 
+class ReplayError(PtcgError):
+    """対戦の記録を作れないか、読めないか、再生すると違う対戦になる。"""
+
 class EngineError(PtcgError):
     """engine の不具合（panic を含む）。その対戦は終わりになり、`outcome.kind` は "error"。"""
 
@@ -401,12 +404,81 @@ class Game:
 
     def __copy__(self) -> Game: ...
     def __deepcopy__(self, memo: Any, /) -> Game: ...
+    def replay(self) -> Replay:
+        """始めから今までの記録。見えない情報を含む。
+
+        `Game` で始めた対戦と、その複製だけが持つ。`load` した対戦と `InformationSet` から作った対戦では ReplayError。
+        engine の不具合で終わった対戦からも、報告のために取り出せる。
+        """
+
     def save(self) -> bytes:
         """対戦を保存する。見えない情報を含む。同じ版とカードの定義でだけ読める。"""
 
     @staticmethod
     def load(cards: CardDb, data: bytes) -> Game:
         """`save` で保存した対戦を読む。読めなければ SaveError。"""
+
+@final
+class Replay:
+    """1 つの対戦の記録。同じ対戦をやり直せる。
+
+    両者のデッキとシードを持つので、プレイヤーに見せない。`save` と違い、版が変わっても読める。カードの効果が変わって
+    違う対戦になるときは、`check` で分かる。
+    """
+
+    def to_json(self) -> str:
+        """1 行の JSON にする。`ptcg-cli replay` でも使える。"""
+
+    @staticmethod
+    def from_json(text: str) -> Replay:
+        """`to_json` で作った JSON を読む。読めなければ ReplayError。"""
+
+    @property
+    def steps(self) -> int:
+        """記録した手の数。"""
+
+    def check(self, cards: CardDb) -> ReplayCheck:
+        """再生し、記録と同じ対戦になるかを確かめる。"""
+
+    def timeline(self, cards: CardDb, player: Literal[0, 1] | None) -> dict[str, Any]:
+        """場面ごとの盤面、出来事、選択の並び。
+
+        `player` が 0 か 1 なら、そのプレイヤーに見えるものだけで、本人に見せてよい。本人の判断、相手が番の中の行動を選ぶ所、
+        終わりを場面にする。違う対戦になる記録では ReplayError。
+
+        `None` なら、両者の手札、山札の並び、サイドを含む。プレイヤーに見せない。違う対戦になったら、そこまでの場面と、
+        その場所を `mismatch` に入れる。
+
+        出来事と選択は engine の JSON の形で、`take_events` と `decision` の形とは違う。
+        """
+
+    def timeline_json(self, cards: CardDb, player: Literal[0, 1] | None) -> str:
+        """`timeline` と同じ内容の JSON。"""
+
+    def html(self, cards: CardDb, player: Literal[0, 1] | None) -> str:
+        """`timeline` を 1 手ずつ見る HTML。1 つのファイルで開け、外と通信しない。"""
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+@final
+class ReplayCheck:
+    """記録を再生して確かめた結果。"""
+
+    @property
+    def same(self) -> bool:
+        """記録と同じ対戦になったか。"""
+
+    @property
+    def mismatch(self) -> str | None:
+        """最初の違いの説明。同じ対戦になれば None。"""
+
+    @property
+    def mismatch_step(self) -> int | None:
+        """違いを見つけるまでに行った手の数。"""
+
+    @property
+    def changed_cards(self) -> list[int]:
+        """記録したときと定義が違うデッキのカードの ID。使われ方が同じなら、同じ対戦になる。"""
 
 @final
 class Matchup:

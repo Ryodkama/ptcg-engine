@@ -6,6 +6,7 @@ mod convert;
 mod encoded;
 mod errors;
 mod game;
+mod replay;
 mod search;
 mod vec_env;
 
@@ -22,10 +23,12 @@ mod ptcg_py {
     use super::errors::{
         AssumptionError, CardDataError, ChanceError, DeckError, DeckMismatchError,
         DeterminizeError, EngineError, GameFinishedError, HiddenCardInEffectError,
-        HiddenChoiceError, InvalidActionError, PtcgError, SaveError, SituationError,
+        HiddenChoiceError, InvalidActionError, PtcgError, ReplayError, SaveError, SituationError,
     };
     #[pymodule_export]
     use super::game::{Game, Matchup, Outcome, RandomChooser};
+    #[pymodule_export]
+    use super::replay::{Replay, ReplayCheck};
     #[pymodule_export]
     use super::search::{GameBatch, InformationSet};
     #[pymodule_export]
