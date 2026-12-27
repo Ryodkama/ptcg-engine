@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    CardTag, ContinuousEffect, EnergyFilter, EnergyType, Hp, KnockOutCondition, Recipients, Stage,
-    TrainerKind, Trigger,
+    CardTag, ContinuousEffect, EnergyFilter, EnergyType, Hp, KnockOutCondition, PassiveCount,
+    Recipients, Stage, TrainerKind, Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
@@ -280,11 +280,11 @@ pub enum Effect {
         /// 選んだポケモンを入れる変数。
         store: Var,
     },
-    /// 変数 `from` に入れたカードから、`cards` のカードを除く。カードは動かさない。
+    /// 変数 `from` に入れたカードかポケモンから、`cards` のものを除く。カードは動かさない。
     Exclude {
-        /// 除くカードを入れた変数。
+        /// 除くカードかポケモンを入れた変数。
         cards: Var,
-        /// カードを除かれる変数。
+        /// 除かれる変数。
         from: Var,
     },
     /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
@@ -440,6 +440,10 @@ pub enum Effect {
         effect: ContinuousEffect,
         /// 働く期間。
         duration: Duration,
+        /// 「〜1枚につき」。あれば、効果の量に、この数を掛ける。数は、使ったときではなく、効果が働くときの
+        /// もの（公式 Q&A の「コルニの本気」）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per: Option<PassiveCount>,
     },
     /// `target` のバトルポケモンを特殊状態 `condition` にする。ベンチのポケモンはならない
     /// （あそびかた「特殊状態」）。
@@ -456,6 +460,35 @@ pub enum Effect {
     RecoverConditions {
         /// 回復するポケモン。
         target: Target,
+    },
+    /// `target` のポケモンの特殊状態を 1 つ回復する。値が無ければ、2 つ以上あるときは自分が選ぶ（「特殊状態も
+    /// 1つ回復する」）。
+    RecoverCondition {
+        /// 回復するポケモン。
+        target: Target,
+        /// 回復する特殊状態。
+        condition: Option<SpecialCondition>,
+    },
+    /// 場の外の「ポケモンのどうぐ」`cards` を、持ち主の場の `to`（最初の 1 匹）につける。もうどうぐがついて
+    /// いるか、つけられなければ、つけない。
+    AttachTool {
+        /// つけるカードを入れた変数。
+        cards: Var,
+        /// つけるポケモン。
+        to: Target,
+    },
+    /// `value` を数えて `store` に入れる。あとの文が、このあと変わる数の、今の値を使うときのもの。
+    /// [`Expr::Count`] で読む。
+    SetNumber {
+        /// 数える式。
+        value: Expr,
+        /// 数を入れる変数。
+        store: Var,
+    },
+    /// `player` がこの対戦に勝つ（「この対戦は自分の勝ちになる」）。残りの処理は行わない。
+    WinGame {
+        /// 勝つプレイヤー。
+        player: PlayerSpec,
     },
     /// 手札か山札の `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
     /// できるか、1 進化をとばして進化できるときだけ行う。手札からなら、手札から出して進化させたことに
@@ -534,7 +567,7 @@ pub enum Target {
     BothFields,
     /// このポケモンを除く、場のポケモン全員。
     FieldExceptThis(PlayerSpec),
-    /// 変数に入れたポケモン。もう場にいないポケモンは除く。
+    /// 変数に入れたポケモンか、変数に入れて場に出したカードのポケモン。もう場にいないポケモンは除く。
     Chosen(Var),
     /// 「ワザを使ったポケモン」。この番に最後にワザを使った、番のプレイヤーのポケモン。ワザのあとに
     /// ベンチにもどっていても指す（公式 Q&A のロズレイド「どくのトゲ」、ノクタス「はんげきばり」）。
@@ -627,6 +660,11 @@ pub enum PokemonFilter {
     /// このワザか特性を持つポケモン（「ワザ「りんしょう」を持つポケモン」）。特性がなくなっているポケモンは、
     /// 特性を持たない（上級ガイド p.47）。
     WithSkill(Skill),
+    /// `PlayerSpec` の場のポケモンのどれかと、同じタイプのポケモン（「相手の場のポケモンと同じタイプの
+    /// ポケモン」）。タイプを足す効果を反映したタイプで比べる。
+    SharesTypeWithField(PlayerSpec),
+    /// 「ポケモンのどうぐ」か特殊エネルギーがついているポケモン。
+    WithToolOrSpecialEnergy,
 }
 
 /// [`PokemonFilter::AllOf`] の条件。`None` と `false` の条件は見ない。
@@ -634,6 +672,15 @@ pub enum PokemonFilter {
 pub struct PokemonTraits {
     /// このタイプ。タイプを足す効果を反映したタイプで比べる。
     pub energy_type: Option<EnergyType>,
+    /// [`PokemonTraits::energy_type`] の代わりに、このタイプでもよい（「超または鋼ポケモン」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_type: Option<EnergyType>,
+    /// 「（悪ポケモンをのぞく）」。このタイプのポケモンを除く。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub except_type: Option<EnergyType>,
+    /// 名前につく言葉。いちばん上のカードで判定する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_part: Option<NamePartId>,
     /// この進化段階。いちばん上のカードで判定する。
     pub stage: Option<Stage>,
     /// 進化ポケモン（1 進化か 2 進化）。いちばん上のカードで判定する。
@@ -681,8 +728,10 @@ pub enum CardSource {
     ThisCard,
     /// 場に出ているスタジアム。どちらのプレイヤーが出したものでもよい。
     Stadium,
-    /// 変数に入れたカードのうち、まだ場に出ていないもの。選んだカードを 1 枚ずつ
-    /// 動かすときに使う（「好きなようにつける」）。
+    /// `PlayerSpec` が出した、場のスタジアム。
+    StadiumOf(PlayerSpec),
+    /// 変数に入れたカード。選んだカードを 1 枚ずつ動かすとき（「好きなようにつける」）に、動かした
+    /// カードを [`Effect::Exclude`] で除きながら使う。
     Chosen(Var),
 }
 
@@ -766,6 +815,8 @@ pub enum CardFilter {
     /// 持ち主の場のたねポケモンのどれかへ、1 進化をとばして進化できる 2 進化ポケモン。
     /// 進化させるたねポケモンの条件は [`PokemonFilter::SkipsStage1Into`] と同じ。
     SkipsStage1,
+    /// 抵抗力がこのタイプのポケモン。
+    ResistsType(EnergyType),
 }
 
 /// 選ぶ数。
@@ -874,6 +925,8 @@ pub enum Expr {
     BenchRoom(PlayerSpec),
     /// `player` のサイドの残り枚数。
     PrizesRemaining(PlayerSpec),
+    /// 前の番に `player` がとったサイドの枚数。番のあとのポケモンチェックでとったものは数えない。
+    PrizesTakenLastTurn(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
     DamageCounters(Target),
     /// 効果が働いた出来事で受けたワザのダメージぶんの、ダメカンの数。残り HP より多くても、受けたダメージの
@@ -895,6 +948,9 @@ pub enum Expr {
     /// 対象のポケモンに付いている、このタイプとして働くエネルギーの個数の合計（「悪エネルギーが
     /// ついているなら」）。すべてのタイプとして働くものも数える（上級ガイド p.43）。
     EnergiesOf(Target, EnergyType),
+    /// 対象のポケモンに付いている、2 つのタイプのどちらかとして働くエネルギーの個数の合計（「炎と雷エネルギーの
+    /// 数」）。両方のタイプとして働くものも 1 個と数える（公式 Q&A のメガレックウザex「ストームエメラルダ」）。
+    EnergiesOfEither(Target, EnergyType, EnergyType),
     /// 対象のポケモンの、にげるためのエネルギーの数の合計。増減する効果を反映する。
     RetreatCost(Target),
     /// 対象のポケモンの残り HP の合計を、ダメカンの数に直したもの（10 につき 1）。
@@ -1000,6 +1056,10 @@ pub enum Cond {
     EnergiesOverCost(u8),
     /// 対象のどれかがバトル場にいる（「このカードをつけているポケモンがバトル場にいるなら」）。
     IsActive(Target),
+    /// 対象のどれかの抵抗力が、このタイプ。抵抗力をなくす効果を反映する（公式 Q&A のガントル「うちおとす」）。
+    Resists(Target, EnergyType),
+    /// 対象のどれかが、この条件を満たす。
+    Matches(Target, PokemonFilter),
     /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
     /// つく特性を使っていたなら」）。宣言して使う特性も数え、使ったポケモンが場を離れても数える。
     UsedAbilityNamed(PlayerSpec, String),
@@ -1067,6 +1127,7 @@ impl Effect {
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
             | Effect::PickUnseen { .. }
+            | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
             | Effect::PutInActive { card: cards }
@@ -1078,6 +1139,7 @@ impl Effect {
             | Effect::ShuffleDeck { player }
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ReplacePrizes { player }
+            | Effect::WinGame { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::PlaceDamageCounters { target, .. }
             | Effect::RemoveDamageCounters { target, .. }
@@ -1088,6 +1150,8 @@ impl Effect {
             | Effect::ApplyContinuous { target, .. }
             | Effect::ForbidAttack { target, .. }
             | Effect::RecoverConditions { target }
+            | Effect::RecoverCondition { target, .. }
+            | Effect::AttachTool { to: target, .. }
             | Effect::ReplaceCard {
                 pokemon: target, ..
             }
@@ -1695,7 +1759,8 @@ impl CardSource {
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
-            | CardSource::Stadium => true,
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_) => true,
             CardSource::Looked(_) | CardSource::Chosen(_) => false,
         }
     }
@@ -1745,6 +1810,7 @@ impl CardFilter {
             | CardFilter::NotChosen(_)
             | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
+            | CardFilter::ResistsType(_)
             | CardFilter::SkipsStage1 => false,
         }
     }
@@ -1778,6 +1844,7 @@ impl CardFilter {
             | CardFilter::NotChosen(_)
             | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
+            | CardFilter::ResistsType(_)
             | CardFilter::SkipsStage1 => false,
         }
     }

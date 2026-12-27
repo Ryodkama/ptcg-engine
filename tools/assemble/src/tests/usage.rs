@@ -1229,7 +1229,7 @@ fn searching_the_deck_for_kinds() {
         ),
     ]);
     // カードの名前ではない「」は、名前として読まない
-    let group = "自分の山札から「ギンガ団のポケモン」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    let group = "自分の山札から「ウルトラビースト」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
     assert!(is_unsupported(
         &try_trainer(TrainerKind::Item, group).unwrap_err()
     ));
@@ -1666,6 +1666,7 @@ fn effects_on_your_field_for_a_while() {
         recipients: Recipients::Field(filter),
         effect,
         duration,
+        per: None,
     };
     assert_item_effects([
         (
@@ -1787,7 +1788,10 @@ fn committed_usage_registrations_match_the_phrases() {
         assert_eq!(built, expected.definition, "{key}: generate で生成し直す");
         wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
-    let types = whole::ABILITIES.iter().chain(whole::decks::ABILITIES);
+    let types = whole::ABILITIES
+        .iter()
+        .chain(whole::decks::ABILITIES)
+        .chain(whole::pool_abilities::ABILITIES);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
 
@@ -1800,7 +1804,10 @@ fn committed_usage_registrations_match_the_phrases() {
         assert_eq!(built, expected.definition, "{key}: generate で生成し直す");
         wholes.extend(whole_of(&expected.steps).map(|whole| (whole, key)));
     }
-    let types = whole::TRAINERS.iter().chain(whole::decks::TRAINERS);
+    let types = whole::TRAINERS
+        .iter()
+        .chain(whole::decks::TRAINERS)
+        .chain(whole::pool_trainers::TRAINERS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
     assert!(generated_abilities().next().is_some() && generated_trainers().next().is_some());
@@ -1868,8 +1875,10 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(ENDINGS.iter().map(|f| f.key))
         .chain(whole::ABILITIES.iter().map(|w| w.key))
         .chain(whole::decks::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::pool_abilities::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))
         .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::pool_trainers::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();
     assert!(unused.is_empty(), "使われていない句の型：{unused:#?}");

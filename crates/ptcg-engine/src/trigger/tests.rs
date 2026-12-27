@@ -1487,6 +1487,7 @@ fn special_energy_that_cannot_be_attached_stays_in_the_hand() {
         recipients: Recipients::Players(Whose::Own),
         effect: ContinuousEffect::CannotAttachSpecialEnergy,
         duration: Duration::ThisTurn,
+        per: None,
     };
     for forbidden in [false, true] {
         let you = Side::new().active(PLAIN).hand([RETURNS]);

@@ -11,13 +11,14 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Origin;
 use crate::card::CardInstance;
 use crate::catalog::{
-    Attack, AttackLender, BaseDamageChange, Damage, DamageMark, FirstTurn, PokemonAction,
+    Attack, AttackLender, BaseDamageChange, Damage, DamageMark, EnergyType, FirstTurn,
+    PokemonAction,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{AttackerEnergy, DamageCounters, DamageSpec};
-use crate::decision::{Choice, InternalError, PendingDecision};
-use crate::derived::{CostBasis, Derived, PokemonDerived, TwiceWith};
+use crate::decision::{Choice, InternalError, Outcome, PendingDecision};
+use crate::derived::{Cost, CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
     Advance, ChoicePurpose, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target,
     cabt_attack_may_change, field_pokemon, holds_now,
@@ -48,6 +49,8 @@ pub struct AttackDef {
     pub condition: Option<Cond>,
     /// 先攻プレイヤーの最初の番に使えるか。
     pub first_turn: FirstTurn,
+    /// 「〜なら、悪エネルギー1個で使える」の、条件と、必要なエネルギー。もとの数でも使える。
+    pub alternate_cost: Option<(Cond, Vec<EnergyType>)>,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -248,7 +251,8 @@ impl Declaring<'_> {
         let own = self.state.card(self.active.card()).map(CardInstance::id);
         let own = own.and_then(|own| own_attack(self.state, own, attack));
         let cost = (self.derived).attack_cost(own, &printed.cost, CostBasis::Printed);
-        if !self.derived.energy().pays(&cost) {
+        let pays = |cost: &Cost| self.derived.energy().pays(cost);
+        if !pays(&cost) && !self.alternate_cost(attack).is_some_and(|cost| pays(&cost)) {
             return false;
         }
         let named = |attack| printed_attack(self.state, attack).map(|attack| &attack.name);
@@ -271,6 +275,17 @@ impl Declaring<'_> {
         self.derived.may(PokemonAction::Attack, by_rule)
             && condition_holds(self.state, &def, player, self.active.id())
             && rule_allows(self.state, player, self.active.id(), attack, &def)
+    }
+}
+
+impl Declaring<'_> {
+    /// 効果文の条件を満たすときの、ワザ `attack` に必要なエネルギー。条件が無いか、満たさなければ `None`。
+    fn alternate_cost(&self, attack: AttackRef) -> Option<Cost> {
+        let def = attack_def(self.state, attack)?;
+        let (cond, cost) = def.alternate_cost.as_ref()?;
+        let (player, pokemon) = (self.turn.player(), Some(self.active.id()));
+        holds_now(self.state, cond, player, pokemon)
+            .then(|| self.derived.attack_cost(None, cost, CostBasis::Conditional))
     }
 }
 
@@ -545,6 +560,9 @@ impl AttackFrame {
                             state.push_frame(Frame::Attack(self));
                             taking.push_prizes(state);
                             return Ok(Progress::Running);
+                        }
+                        Advance::Won(player) => {
+                            return Ok(Progress::Finished(Outcome::Win(player)));
                         }
                         Advance::Done => {}
                     }

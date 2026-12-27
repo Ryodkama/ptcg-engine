@@ -305,6 +305,7 @@ fn more_prizes_need_a_knock_out_by_this_attack() {
             when: BY_DAMAGE,
         },
         duration: Duration::ThisTurn,
+        per: None,
     };
     let text = "このワザのダメージで、相手のポケモンがきぜつしたなら、サイドを1枚多くとる。";
     assert_eq!(
@@ -602,7 +603,9 @@ fn a_knocked_out_pokemon_flips_a_coin() {
 
 fn used(kind: TrainerKind, text: &str) -> UseEffect {
     match trainer(kind, text) {
-        TrainerText::Use(usage) | TrainerText::StadiumUse(usage) => *usage,
+        TrainerText::Use(usage)
+        | TrainerText::StadiumUse(usage)
+        | TrainerText::UseWithPassives(usage, _) => *usage,
         TrainerText::Passives(_)
         | TrainerText::Triggers(_)
         | TrainerText::Fossil(_)

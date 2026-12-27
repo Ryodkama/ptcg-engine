@@ -23,9 +23,9 @@ use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, Skill};
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
     Ability, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, EnergyFilter, FieldFilter, FieldState,
-    HandCondition, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction,
-    Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    CounterChange, CounterCondition, DamageCondition, DamageSize, EnergyFilter, FieldFilter,
+    FieldState, HandCondition, KnockOutCondition, Passive, PassiveCondition, PassiveCount,
+    PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
@@ -332,9 +332,10 @@ impl Catalog {
         self.trainer_passives(id).iter().any(stays)
     }
 
-    /// `id` が、効果でベンチに出せるポケモンか。
+    /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
-        self.kind(id).is_some_and(CardKind::is_pokemon) && !self.enters_only_by_replacing(id)
+        let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
+        pokemon && !self.enters_only_by_replacing(id)
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして

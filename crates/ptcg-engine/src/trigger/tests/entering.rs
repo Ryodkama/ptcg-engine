@@ -30,7 +30,7 @@ fn cards() -> Arc<dyn CardCatalog> {
     let ruins = TriggerWhen::BasicPutOnBench {
         except: Some(EnergyType::Darkness),
     };
-    let toll = TriggerWhen::EnergyAttachedFromHand(Whose::Opponent);
+    let toll = TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(Whose::Opponent));
     let call = Effect::search_deck(
         CardFilter::Pokemon,
         Selection::AnyNumber,

@@ -60,6 +60,17 @@ pub(crate) struct History {
     /// 今の番と前の番に、場のポケモンが相手のワザで受けたダメージ。
     #[serde(default)]
     attack_damage: Vec<AttackDamageTaken>,
+    /// 今の番と前の番に、プレイヤーがとったサイド。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prizes_taken: Vec<PrizesTaken>,
+}
+
+/// ある番に、プレイヤーがとったサイドの枚数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct PrizesTaken {
+    turn: NonZeroU32,
+    player: PlayerId,
+    count: u8,
 }
 
 /// ある番に、場のポケモンが相手のワザで受けたダメージの合計。
@@ -192,6 +203,31 @@ impl History {
             .map_or(DamageCounters::default(), |taken| taken.counters)
     }
 
+    /// 番 `turn` に、`player` がサイドを 1 枚とったと記録する。
+    pub(crate) fn record_prize(&mut self, turn: TurnInfo, player: PlayerId) {
+        let number = turn.number_nonzero();
+        let oldest = number.get().saturating_sub(1);
+        self.prizes_taken.retain(|old| old.turn.get() >= oldest);
+        let mut known = self.prizes_taken.iter_mut();
+        match known.find(|old| old.turn == number && old.player == player) {
+            Some(old) => old.count = old.count.saturating_add(1),
+            None => self.prizes_taken.push(PrizesTaken {
+                turn: number,
+                player,
+                count: 1,
+            }),
+        }
+    }
+
+    /// 今の番 `turn` の 1 つ前の番に、`player` がとったサイドの枚数。
+    pub(crate) fn prizes_taken_last_turn(&self, turn: Option<TurnInfo>, player: PlayerId) -> u8 {
+        let previous = turn.and_then(|turn| turn.number().checked_sub(1));
+        let mut taken = self.prizes_taken.iter();
+        taken
+            .find(|taken| taken.player == player && Some(taken.turn.get()) == previous)
+            .map_or(0, |taken| taken.count)
+    }
+
     /// `player` の、「対戦中、1回しかはたらかない」効果が働いたカード。
     pub(crate) fn once_per_game(&self, player: PlayerId) -> &[CardId] {
         match player {
@@ -218,6 +254,7 @@ impl History {
             knock_outs,
             played,
             attack_damage: _,
+            prizes_taken: _,
             // カードの種類だけで、どのカードかは指さない。
             once_per_game: _,
         } = self;

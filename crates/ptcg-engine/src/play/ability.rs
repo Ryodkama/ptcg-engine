@@ -4,8 +4,9 @@ use crate::applied::Origin;
 use crate::catalog::{AbilityLimit, Activated};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
+use crate::effect::holds_now;
 use crate::event::Event;
-use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
@@ -144,4 +145,13 @@ pub(crate) fn use_ability(
         });
     }
     start(state, &usage, Origin::Ability(pokemon), player, None)
+}
+
+/// 手札のポケモン `id` を、`player` が、その特性でベンチに出せるか。空きは見ない。
+pub(crate) fn benched_from_hand(state: &GameState, player: PlayerId, id: CardId) -> bool {
+    let mut abilities = state.catalog().abilities(id).iter();
+    abilities.any(|ability| {
+        let condition = ability.benched_from_hand.as_ref();
+        condition.is_some_and(|condition| holds_now(state, condition, player, None))
+    })
 }

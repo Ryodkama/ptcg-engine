@@ -21,8 +21,8 @@ use crate::card::CardInstance;
 use crate::catalog::{
     Ability, AttackLender, AttackerKind, AttackerTraits, BaseDamageChange, CardKind, CardTag,
     CardTags, Catalog, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, EnergyFilter, EnergyType, FieldFilter, FieldState, HandCondition, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, PokemonStats,
+    DamageCondition, DamageSize, EnergyFilter, EnergyType, FieldFilter, FieldState, HandCondition,
+    Hp, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, PokemonStats,
     Position, PrizeSource, Provides, ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking,
     Stage, TagFilter, TrainerKind, UseCost, Weakness, WeaknessModifier, Whose,
 };
@@ -85,6 +85,10 @@ pub(crate) struct DamageModifier {
     pub(crate) receiver_tag: Option<CardTag>,
     /// 進化ポケモンへのダメージだけに働くか。
     pub(crate) receiver_evolved: bool,
+    /// 特性を持つポケモンへのダメージだけに働くか。
+    pub(crate) receiver_with_ability: bool,
+    /// 働いたらトラッシュするどうぐ。
+    pub(crate) used_up: Option<CardIdx>,
     /// この種類のポケモンが使うワザだけに働くか。
     pub(crate) from: Option<AttackerKind>,
     /// 出どころ。
@@ -115,13 +119,6 @@ pub(crate) enum CostBasis {
     /// カードの表記どおり。増減の効果を受ける。
     Printed,
     /// 効果文の条件で決まる（「●●なら、▲▲エネルギー■■個で使える」）。増減の効果を受けない（p.68）。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ワザの効果文（#80）ができるまでは、テストからだけ使う"
-        )
-    )]
     Conditional,
 }
 
@@ -238,11 +235,8 @@ impl PokemonDerived {
         if received.is_some_and(|received| received.no_attack_cost) {
             return Cost::default();
         }
-        if let Some(colorless) = self.replaced_cost(attack) {
-            return Cost {
-                colorless,
-                ..Cost::default()
-            };
+        if let Some((energy_type, count)) = self.replaced_cost(attack) {
+            return Cost::printed(&vec![energy_type; count.into()]);
         }
         let mut cost = Cost::printed(cost);
         match basis {
@@ -265,8 +259,8 @@ impl PokemonDerived {
         if received.is_some_and(|received| received.no_attack_cost) {
             return 0;
         }
-        if let Some(colorless) = self.replaced_cost(Some(attack)) {
-            return colorless;
+        if let Some((_, count)) = self.replaced_cost(Some(attack)) {
+            return count;
         }
         let colorless = cost.iter().filter(|&&t| t == EnergyType::Colorless).count();
         let typed = cost.len().saturating_sub(colorless);
@@ -281,11 +275,13 @@ impl PokemonDerived {
         u8::try_from(total).unwrap_or(u8::MAX)
     }
 
-    /// `attack` 番目のワザに必要なエネルギーが、決まった個数の【無】エネルギーになっていれば、その個数。
-    fn replaced_cost(&self, attack: Option<AttackIndex>) -> Option<u8> {
+    /// `attack` 番目のワザに必要なエネルギーが、決まったタイプと個数になっていれば、そのタイプと個数。
+    fn replaced_cost(&self, attack: Option<AttackIndex>) -> Option<(EnergyType, u8)> {
         let changes = &self.received.as_deref()?.attack_cost_becomes;
-        let of_this = changes.iter().filter(|&&(of, _)| Some(of) == attack);
-        of_this.map(|&(_, colorless)| colorless).min()
+        let of_this = changes.iter().filter(|&&(of, ..)| Some(of) == attack);
+        of_this
+            .map(|&(_, energy_type, count)| (energy_type, count))
+            .min_by_key(|&(_, count)| count)
     }
 
     /// `action` をできるか。`by_rule` はルール（特殊状態など）でできるか。
@@ -390,6 +386,36 @@ impl PokemonDerived {
                 let mut conditions = received.no_attack_damage.iter();
                 conditions.any(|when| when.holds(user, owner))
             })
+    }
+
+    /// 大きさが `damage` の `user` のワザのダメージを、`owner` のこのポケモンが受けないか。
+    pub(crate) fn blocks_damage_of(&self, damage: u32, user: PlayerId, owner: PlayerId) -> bool {
+        self.receives(|received| {
+            let mut sizes = received.no_attack_damage_of.iter();
+            sizes.any(|&(size, when)| when.holds(user, owner) && size.covers(damage))
+        })
+    }
+
+    /// 手札から出すエネルギーをつけられないか。
+    pub(crate) fn no_energy_from_hand(&self) -> bool {
+        self.receives(|received| received.no_energy_from_hand)
+    }
+
+    /// このポケモンと、ついているカードを、手札にもどせないか。
+    pub(crate) fn cannot_return_to_hand(&self) -> bool {
+        self.receives(|received| received.cannot_return_to_hand)
+    }
+
+    /// 進化・退化しても回復しない特殊状態。
+    pub(crate) fn kept_conditions(&self) -> &[SpecialCondition] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.keeps_conditions)
+    }
+
+    /// 手札からなら、この名前のポケモンとしても進化できる。名前と、進化先のタグ。
+    pub(crate) fn evolves_from_hand_as(&self) -> &[(CardId, CardTag)] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.evolves_from_hand_as)
     }
 
     /// `user` の `attacker` のポケモンから、`owner` のこのポケモンがワザのダメージを受けないか。
@@ -529,6 +555,10 @@ impl PokemonDerived {
         owner: PlayerId,
     ) -> bool {
         self.receives(|received| {
+            // 手札にもどせないなら、トラッシュする（公式の記述なし）。
+            if received.cannot_return_to_hand {
+                return false;
+            }
             let mut conditions = received.replacements.to_hand.iter();
             conditions.any(|when| when.holds(catalog, attack, owner))
         })
@@ -608,7 +638,64 @@ impl PokemonDerived {
 
     /// にげるためのエネルギーを、トラッシュせず手札にもどすか。
     pub(crate) fn retreat_energy_to_hand(&self) -> bool {
-        self.receives(|received| received.replacements.retreat_energy_to_hand)
+        self.receives(|received| {
+            received.replacements.retreat_energy_to_hand && !received.cannot_return_to_hand
+        })
+    }
+}
+
+/// プレイヤー 1 人が、手札から出せないもの（層 4）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct HandLimits {
+    trainers: BTreeSet<TrainerKind>,
+    tags: BTreeSet<CardTag>,
+    special_energy: bool,
+    /// ポケモンを出して進化させられないか。
+    evolving: bool,
+    /// 特性を持つポケモンを出せない効果ごとの、出せるポケモンのタグ。
+    pokemon_with_ability: Vec<Option<CardTag>>,
+    /// トレーナーズを使う前にコインを投げさせる効果の出どころ。
+    trainer_coin: Option<Source>,
+}
+
+impl HandLimits {
+    /// `effect` を足す。プレイヤーが手札から出せなくなる効果でなければ `false`。
+    fn add(&mut self, effect: ContinuousEffect, source: Source) -> bool {
+        if let ContinuousEffect::CannotPlay(kind) = effect {
+            self.trainers.insert(kind);
+        } else if let ContinuousEffect::CannotPlayWithTag(tag) = effect {
+            self.tags.insert(tag);
+        } else if let ContinuousEffect::CannotPlayPokemonWithAbility { except } = effect {
+            self.pokemon_with_ability.push(except);
+        } else if effect == ContinuousEffect::CannotAttachSpecialEnergy {
+            self.special_energy = true;
+        } else if effect == ContinuousEffect::CannotEvolveFromHand {
+            self.evolving = true;
+        } else if effect == ContinuousEffect::TrainersNeedHeads {
+            self.trainer_coin = self.trainer_coin.or(Some(source));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// カード `id` を、タグ、特殊エネルギー、特性によって出せないか。
+    fn forbids(&self, catalog: &Catalog, id: CardId) -> bool {
+        // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。
+        if self.tags.is_empty() && !self.special_energy && self.pokemon_with_ability.is_empty() {
+            return false;
+        }
+        let tags = catalog.tags(id);
+        let (is_special, is_pokemon) = match catalog.kind(id) {
+            Some(CardKind::SpecialEnergy) => (true, false),
+            Some(CardKind::Pokemon { .. }) => (false, true),
+            Some(CardKind::BasicEnergy { .. } | CardKind::Trainer(_)) | None => (false, false),
+        };
+        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty();
+        let mut excepts = self.pokemon_with_ability.iter();
+        self.tags.iter().any(|&tag| tags.contains(tag))
+            || (self.special_energy && is_special)
+            || (excepts.any(|except| except.is_none_or(|tag| !tags.contains(tag))) && has_ability())
     }
 }
 
@@ -620,12 +707,8 @@ pub(crate) struct Derived {
     /// 場のポケモンのいちばん上のカードと派生値。数が少ないので、並びのまま探す。
     pokemon: Vec<(CardIdx, PokemonDerived)>,
     damage_modifiers: Vec<DamageModifier>,
-    /// プレイヤー 0 と 1 が、手札から出して使えないトレーナーズ。
-    cannot_play: [BTreeSet<TrainerKind>; 2],
-    /// プレイヤー 0 と 1 が、手札から出して使えないカードのタグ。
-    cannot_play_tags: [BTreeSet<CardTag>; 2],
-    /// プレイヤー 0 と 1 が、手札から特殊エネルギーをつけられないか。
-    no_special_energy: [bool; 2],
+    /// プレイヤー 0 と 1 が、手札から出せないもの。
+    hand_limits: [HandLimits; 2],
     bench: BenchCapacities,
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
     special_energy_in_play: bool,
@@ -655,30 +738,32 @@ impl Derived {
 
     /// `player` が、手札から `kind` のトレーナーズを出して使えるか（上級ガイド p.37）。
     pub(crate) fn may_play(&self, player: PlayerId, kind: TrainerKind) -> bool {
-        let cannot = match player {
-            PlayerId::P0 => &self.cannot_play[0],
-            PlayerId::P1 => &self.cannot_play[1],
-        };
-        !cannot.contains(&kind)
+        !self.hand_limits(player).trainers.contains(&kind)
+    }
+
+    /// `player` が、手札からポケモンを出して進化させられるか。
+    pub(crate) fn may_evolve_from_hand(&self, player: PlayerId) -> bool {
+        !self.hand_limits(player).evolving
+    }
+
+    /// `player` が手札のトレーナーズを使う前に、コインを投げさせる効果の出どころ。
+    pub(crate) fn trainer_coin(&self, player: PlayerId) -> Option<Source> {
+        self.hand_limits(player).trainer_coin
+    }
+
+    fn hand_limits(&self, player: PlayerId) -> &HandLimits {
+        match player {
+            PlayerId::P0 => &self.hand_limits[0],
+            PlayerId::P1 => &self.hand_limits[1],
+        }
     }
 
     /// `player` が、手札の `card` を、カードの種類やタグによって出して使えなくなっていないか（上級ガイド
     /// p.37）。トレーナーズの種類は [`Derived::may_play`] で見る。
     pub(crate) fn may_play_card(&self, state: &GameState, player: PlayerId, card: CardIdx) -> bool {
-        let (cannot, no_special_energy) = match player {
-            PlayerId::P0 => (&self.cannot_play_tags[0], self.no_special_energy[0]),
-            PlayerId::P1 => (&self.cannot_play_tags[1], self.no_special_energy[1]),
-        };
-        // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。
-        if cannot.is_empty() && !no_special_energy {
-            return true;
-        }
-        let Some(id) = state.card(card).map(CardInstance::id) else {
-            return true;
-        };
-        let tags = state.catalog().tags(id);
-        let is_special = state.catalog().kind(id) == Some(CardKind::SpecialEnergy);
-        !(cannot.iter().any(|&tag| tags.contains(tag)) || (no_special_energy && is_special))
+        let limits = self.hand_limits(player);
+        let id = state.card(card).map(CardInstance::id);
+        !id.is_some_and(|id| limits.forbids(state.catalog(), id))
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の派生値。場にいなければ `None`。
@@ -819,9 +904,7 @@ fn derive(board: Board<'_>) -> Derived {
     let mut received: Vec<Option<Box<Received>>> = field.iter().map(|_| None).collect();
     let mut damage_modifiers = Vec::new();
     let mut applied_once = BTreeSet::new();
-    let mut cannot_play: [BTreeSet<TrainerKind>; 2] = Default::default();
-    let mut cannot_play_tags: [BTreeSet<CardTag>; 2] = Default::default();
-    let mut no_special_energy = [false; 2];
+    let mut hand_limits: [HandLimits; 2] = Default::default();
     let mut bench = BenchCapacities::default();
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
@@ -831,29 +914,14 @@ fn derive(board: Board<'_>) -> Derived {
             }
             continue;
         }
-        if let (
-            Recipients::Players(whose),
-            ContinuousEffect::CannotPlay(_)
-            | ContinuousEffect::CannotPlayWithTag(_)
-            | ContinuousEffect::CannotAttachSpecialEnergy,
-        ) = (entry.recipients, entry.effect)
+        if let Recipients::Players(whose) = entry.recipients
+            && HandLimits::default().add(entry.effect, entry.source)
         {
-            if !holds(board, entry, &field, &ability_active, Some(known)) {
-                continue;
-            }
-            let sets = cannot_play.iter_mut().zip(&mut cannot_play_tags);
-            let sets = sets.zip(&mut no_special_energy);
-            for (player, ((kinds, tags), no_special_energy)) in PlayerId::ALL.into_iter().zip(sets)
-            {
-                if !whose_matches(whose, entry.owner, player) {
-                    continue;
-                }
-                if let ContinuousEffect::CannotPlay(kind) = entry.effect {
-                    kinds.insert(kind);
-                } else if let ContinuousEffect::CannotPlayWithTag(tag) = entry.effect {
-                    tags.insert(tag);
-                } else {
-                    *no_special_energy = true;
+            if holds(board, entry, &field, &ability_active, Some(known)) {
+                for (player, limits) in PlayerId::ALL.into_iter().zip(&mut hand_limits) {
+                    if whose_matches(whose, entry.owner, player) {
+                        limits.add(entry.effect, entry.source);
+                    }
                 }
             }
             continue;
@@ -890,9 +958,7 @@ fn derive(board: Board<'_>) -> Derived {
         inputs: Inputs::default(),
         pokemon,
         damage_modifiers,
-        cannot_play,
-        cannot_play_tags,
-        no_special_energy,
+        hand_limits,
         bench,
         special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
@@ -1480,17 +1546,20 @@ fn matches(
         Position::Active => pokemon.zone == Zone::Active,
         Position::Bench => pokemon.zone == Zone::Bench,
     };
+    let is_of_type = |wanted: EnergyType| match known {
+        Some(known) => find(known.types, pokemon.card).is_some_and(|types| types.contains(&wanted)),
+        // 層 1 はタイプを足す効果より前なので、カードのタイプで比べる。
+        None => pokemon.pokemon_type() == Some(wanted),
+    };
     whose
         && position
         && (!filter.with_ability || ability_active(pokemon.card))
         && !(filter.exclude_this && entry.anchor == Some(pokemon.card))
-        && filter.pokemon_type.is_none_or(|wanted| match known {
-            Some(known) => {
-                find(known.types, pokemon.card).is_some_and(|types| types.contains(&wanted))
-            }
-            // 層 1 はタイプを足す効果より前なので、カードのタイプで比べる。
-            None => pokemon.pokemon_type() == Some(wanted),
-        })
+        && filter
+            .pokemon_type
+            .is_none_or(|wanted| is_of_type(wanted) || filter.or_type.is_some_and(is_of_type))
+        && !filter.except_type.is_some_and(is_of_type)
+        && !(filter.with_tool && pokemon.tools.is_empty())
         && filter
             .stage
             .is_none_or(|wanted| pokemon.printed.is_some_and(|(stage, _)| stage == wanted))
@@ -1531,6 +1600,9 @@ fn matches(
             EnergyFilter::Special => special_energies(board, pokemon) > 0,
             EnergyFilter::AtLeast { energy_type, count } => {
                 attached_energy(board, pokemon).count_of(energy_type) >= u32::from(count)
+            }
+            EnergyFilter::AtMost(count) => {
+                attached_energy(board, pokemon).total() <= u32::from(count)
             }
         })
 }
@@ -1694,8 +1766,8 @@ struct Received {
     no_colorless_cost: bool,
     /// ワザごとの【無】エネルギーの増減。
     attack_cost_of: Vec<(AttackIndex, i32)>,
-    /// ワザごとの、変わったあとの【無】エネルギーの個数。
-    attack_cost_becomes: Vec<(AttackIndex, u8)>,
+    /// ワザごとの、変わったあとのエネルギーのタイプと個数。
+    attack_cost_becomes: Vec<(AttackIndex, EnergyType, u8)>,
     /// どのタイプでも減らせる個数。
     attack_cost_less: u8,
     retreat_cost: i32,
@@ -1717,6 +1789,7 @@ struct Received {
     retreat_coin: Option<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
+    no_attack_damage_of: Vec<(DamageSize, DamageCondition)>,
     no_attack_effects: Vec<DamageCondition>,
     no_attack_effects_from: Vec<AttackerKind>,
     no_heal: bool,
@@ -1733,6 +1806,10 @@ struct Received {
     no_opponents_ability_effects: bool,
     counters_cannot_move: bool,
     survives_with_tool: bool,
+    no_energy_from_hand: bool,
+    cannot_return_to_hand: bool,
+    keeps_conditions: Vec<SpecialCondition>,
+    evolves_from_hand_as: Vec<(CardId, CardTag)>,
     replacements: Replacements,
 }
 
@@ -1747,6 +1824,8 @@ impl Received {
             active_only: false,
             receiver_tag: None,
             receiver_evolved: false,
+            receiver_with_ability: false,
+            used_up: None,
             from: None,
             source: entry.source,
         };
@@ -1769,9 +1848,11 @@ impl Received {
             ContinuousEffect::AttackCostOf { attack, amount } => {
                 self.attack_cost_of.push((attack, i32::from(amount)));
             }
-            ContinuousEffect::AttackCostBecomes { attack, colorless } => {
-                self.attack_cost_becomes.push((attack, colorless));
-            }
+            ContinuousEffect::AttackCostBecomes {
+                attack,
+                energy_type,
+                count,
+            } => self.attack_cost_becomes.push((attack, energy_type, count)),
             ContinuousEffect::AttackCostLess(n) => {
                 self.attack_cost_less = self.attack_cost_less.saturating_add(n);
             }
@@ -1800,6 +1881,29 @@ impl Received {
                     from: Some(from),
                     ..modifier(ModifierStep::Defender, amount, when)
                 });
+            }
+            ContinuousEffect::DamageTakenThenDiscard { amount, from } => {
+                let when = DamageCondition::OpponentsPokemon;
+                // どうぐだけが持つ。
+                let used_up = if let Source::Tool { tool, .. } = entry.source {
+                    Some(tool)
+                } else {
+                    None
+                };
+                return Some(DamageModifier {
+                    from: Some(from),
+                    used_up,
+                    ..modifier(ModifierStep::Defender, amount, when)
+                });
+            }
+            ContinuousEffect::NoAttackDamageOf { size, when } => {
+                self.no_attack_damage_of.push((size, when));
+            }
+            ContinuousEffect::NoEnergyFromHand => self.no_energy_from_hand = true,
+            ContinuousEffect::CannotReturnToHand => self.cannot_return_to_hand = true,
+            ContinuousEffect::KeepsCondition(condition) => self.keeps_conditions.push(condition),
+            ContinuousEffect::EvolvesFromHandAs { name, into } => {
+                self.evolves_from_hand_as.push((name, into));
             }
             ContinuousEffect::RetreatCost(n) => {
                 self.retreat_cost = self.retreat_cost.saturating_add(i32::from(n));
@@ -1888,6 +1992,17 @@ impl Received {
                     )
                 });
             }
+            ContinuousEffect::DamageToOpponentsActiveWithAbility(amount) => {
+                return Some(DamageModifier {
+                    active_only: true,
+                    receiver_with_ability: true,
+                    ..modifier(
+                        ModifierStep::Attacker,
+                        amount,
+                        DamageCondition::OpponentsPokemon,
+                    )
+                });
+            }
             ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => {
                 return Some(DamageModifier {
                     active_only: true,
@@ -1905,7 +2020,10 @@ impl Received {
             // プレイヤーにかかる効果で、ポケモンは受けない。
             ContinuousEffect::CannotPlay(_)
             | ContinuousEffect::CannotPlayWithTag(_)
-            | ContinuousEffect::CannotAttachSpecialEnergy => {}
+            | ContinuousEffect::CannotAttachSpecialEnergy
+            | ContinuousEffect::CannotEvolveFromHand
+            | ContinuousEffect::TrainersNeedHeads
+            | ContinuousEffect::CannotPlayPokemonWithAbility { .. } => {}
             ContinuousEffect::ConditionCounters { condition, change } => match condition {
                 CounterCondition::Poisoned => self.poison_counters.add(change),
                 CounterCondition::Burned => self.burn_counters.add(change),

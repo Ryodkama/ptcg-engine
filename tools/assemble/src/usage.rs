@@ -1270,6 +1270,7 @@ impl Assembler {
             | TriggerWhen::OpponentsActiveBenched
             | TriggerWhen::BasicPutOnBench { .. }
             | TriggerWhen::EnergyAttachedFromHand(_)
+            | TriggerWhen::EvolvedFromHand(_)
             | TriggerWhen::Checkup => {}
         }
         let (steps, effect) = self.effect(&body, &tables, card)?;
@@ -1557,6 +1558,10 @@ impl Choices {
             | Effect::ApplyContinuousToPlayer { .. }
             | Effect::ApplyCondition { .. }
             | Effect::RecoverConditions { .. }
+            | Effect::RecoverCondition { .. }
+            | Effect::AttachTool { .. }
+            | Effect::SetNumber { .. }
+            | Effect::WinGame { .. }
             | Effect::Evolve { .. }
             | Effect::Devolve { .. }
             | Effect::ReturnToHand { .. }
@@ -1583,7 +1588,8 @@ fn is_visible(from: CardSource) -> bool {
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
-        | CardSource::Stadium => true,
+        | CardSource::Stadium
+        | CardSource::StadiumOf(_) => true,
     }
 }
 

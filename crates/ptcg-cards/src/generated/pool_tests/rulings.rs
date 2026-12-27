@@ -1,0 +1,178 @@
+//! 公式 Q&A と、記述の無いところの扱い。
+
+use super::*;
+
+const RARE_CANDY: &str = "自分の手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる。（最初の自分の番や、出したばかりのポケモンには使えない。）";
+
+fn evolve(game: &mut Game, id: CardId) {
+    let (card, target) = (game.in_hand(YOU, id), game.active(YOU).card());
+    game.apply(Choice::Evolve { card, target });
+}
+
+/// `damage` のワザを、`text` のどうぐをつけた `defender` に使ったあとの、のったダメカンの数とトラッシュした
+/// 枚数。
+fn against_a_berry(damage: u16, defender: Pokemon, coins: &[CoinFace]) -> (u16, usize) {
+    let mut user = named(FIRST, "こうげきするポケモン", 300);
+    user.pokemon_type = EnergyType::Psychic;
+    user.attacks[0] = attack(Some((damage, None)), "");
+    let cards = vec![CardData::Pokemon(user)];
+    let card = trainer(
+        CARD.0,
+        TrainerKind::Tool,
+        "このカードをつけているポケモンが、相手の超ポケモンからワザのダメージを受けるとき、そのダメージは「-60」され、このカードをトラッシュする。",
+    );
+    // ダメージを受けないベンチポケモンのどうぐは、トラッシュしない。
+    let opponent = Side::new().active(pokemon(HOLDER).tools([CARD]));
+    let opponent = opponent.bench(pokemon(LEAF).tools([CARD]));
+    let you = Side::new().active(FIRST);
+    let scenario = place(cards, defender, card, you, opponent);
+    let mut game = scenario.coins(coins.iter().copied()).build();
+    hit(&mut game);
+    let discarded = game.ids(OPPONENT, Zone::Discard).len();
+    (counters(&game, OPPONENT), discarded)
+}
+
+/// ダメージが 0 になってもトラッシュする。もうダメージが無ければ、トラッシュしない（公式 Q&A のウタンのみ）。
+#[test]
+fn a_berry_is_used_only_when_there_is_damage() {
+    assert_eq!(against_a_berry(60, holder(), &[]), (0, 1));
+    assert_eq!(against_a_berry(100, holder(), &[]), (4, 1));
+    let mut resistant = holder();
+    resistant.resistance = Some(Resistance {
+        energy_type: EnergyType::Psychic,
+        minus: 30,
+    });
+    assert_eq!(against_a_berry(30, resistant, &[]), (0, 0));
+    // 公式の記述なし：ダメージを受けないなら、トラッシュしない。
+    let dodging = || {
+        with_ability(
+            "このポケモンがワザのダメージを受けるとき、自分はコインを1回投げる。オモテなら、このポケモンはそのダメージを受けない。",
+        )
+    };
+    assert_eq!(against_a_berry(100, dodging(), &[Heads]), (0, 0));
+    assert_eq!(against_a_berry(100, dodging(), &[Tails]), (4, 1));
+}
+
+/// 進化させたときに使う特性と、進化させたときに働く相手の特性の順番は、進化させたプレイヤーが決める
+/// （公式 Q&A のロケット団のデンリュウ）。
+#[test]
+fn the_evolving_player_orders_the_abilities() {
+    for first in [true, false] {
+        let mut mine = with_ability(
+            "自分の番に、このカードを手札から出して進化させたときと、このポケモンがバトル場で相手のワザのダメージを受けてきぜつしたとき、それぞれ1回使える。相手の山札を上から2枚トラッシュする。",
+        );
+        mine.stage = Stage::Stage1;
+        mine.evolves_from = Some("ふつうのポケモン".to_owned());
+        let mut impulse = named(FIRST, "いたいポケモン", 300);
+        impulse.abilities.push(ability("このポケモンがいるかぎり、相手が手札からポケモンを出して進化させるたび、そのポケモンにダメカンを4個のせる。この効果は、この特性を持つポケモンが何匹いても、重ならない。"));
+        let you = plain().hand([HOLDER]);
+        let opponent = plain().bench(FIRST);
+        let cards = vec![CardData::Pokemon(impulse)];
+        let mut game = place(cards, mine, no_card(), you, opponent).build();
+        evolve(&mut game, HOLDER);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        assert_eq!(counters(&game, YOU), 0);
+        if !first {
+            game.done();
+            main_phase(&mut game);
+            assert_eq!(counters(&game, YOU), 4);
+        }
+        let ability = ability_offered(&mut game).unwrap();
+        game.apply(ability);
+        main_phase(&mut game);
+        assert_eq!(counters(&game, YOU), 4);
+        assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), 4);
+    }
+}
+
+/// 「ふしぎなアメ」での進化も止める（公式 Q&A のドータクン）。
+#[test]
+fn rare_candy_is_stopped_too() {
+    for (text, usable) in [
+        (
+            "次の相手の番、相手は手札からポケモンを出して進化させられない。",
+            false,
+        ),
+        ("", true),
+    ] {
+        let card = trainer(CARD.0, TrainerKind::Item, RARE_CANDY);
+        let you = plain().hand([CARD, STAGE2]).deck([FIRE; 3]);
+        let opponent = Side::new().active(HOLDER);
+        let user = with_text(Some((30, None)), text);
+        let mut game = scenario(user, card, you, opponent).build();
+        game.end_turn();
+        hit(&mut game);
+        let card = game.in_hand(YOU, CARD);
+        assert_eq!(game.offers(Choice::Play { card }), usable);
+    }
+}
+
+/// 手札にもどせないポケモンがきぜつしたら、手札にもどさずにトラッシュする（公式の記述なし）。
+#[test]
+fn a_pokemon_that_cannot_return_is_discarded_when_knocked_out() {
+    for (partner, returned) in [(FIRST, false), (PLAIN, true)] {
+        let mut calm = named(FIRST, "とめるポケモン", 300);
+        calm.abilities.push(ability("このポケモンがいるかぎり、相手の場のポケモンと、そのポケモンについているすべてのカードは、手札にもどせない。"));
+        let you = plain().bench(partner);
+        let opponent = Side::new().active(pokemon(HOLDER).counters(15)).bench(LEAF);
+        let cards = vec![CardData::Pokemon(calm)];
+        let mut game = place(cards, with_ability("このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、トラッシュせず、手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。）"), no_card(), you, opponent).build();
+        hit(&mut game);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+        let hand = game.ids(OPPONENT, Zone::Hand);
+        assert_eq!(hand.contains(&HOLDER), returned);
+        let discard = game.ids(OPPONENT, Zone::Discard);
+        assert_eq!(discard.contains(&HOLDER), !returned);
+    }
+}
+
+/// バトルポケモンが場を離れたときは、「ベンチにもどるたび」ではない（公式 Q&A のムウマージex）。
+#[test]
+fn leaving_the_field_is_not_going_to_the_bench() {
+    let card = trainer(
+        CARD.0,
+        TrainerKind::Supporter,
+        "自分の場のポケモンを1匹選び、手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。）",
+    );
+    let you = plain().bench(LEAF).hand([CARD]);
+    let opponent = Side::new().active(HOLDER);
+    let mut game = scenario(with_ability("このポケモンがバトル場にいるかぎり、相手の番に、相手のバトルポケモンがベンチにもどるたび、新しく出てきたポケモンをこんらんにする。"), card, you, opponent).build();
+    game.play(CARD);
+    must_pick(&mut game, PLAIN);
+    pick(&mut game, LEAF);
+    main_phase(&mut game);
+    let conditions = game.active(YOU).conditions();
+    assert!(!conditions.has(SpecialCondition::Confused));
+}
+
+/// ベンチがいっぱいなら使えない（公式 Q&A のテッカニン）。
+#[test]
+fn a_full_bench_stops_calling_a_pokemon() {
+    for (bench, usable) in [(4, true), (5, false)] {
+        let mut caller = with_ability(
+            "自分の番に、このカードを手札から出して進化させたとき、1回使える。自分の山札から「ヌケニン」を1枚選び、ベンチに出す。そして山札を切る。",
+        );
+        caller.stage = Stage::Stage1;
+        caller.evolves_from = Some("ふつうのポケモン".to_owned());
+        let you = (0..bench).fold(plain(), |side, _| side.bench(LEAF));
+        let you = you.hand([HOLDER]).deck([FIRST, FIRE]);
+        let cards = vec![named_card(FIRST, "ヌケニン")];
+        let mut game = place(cards, caller, no_card(), you, plain()).build();
+        evolve(&mut game, HOLDER);
+        assert_eq!(ability_offered(&mut game).is_some(), usable);
+    }
+}
+
+/// 特性を持つ相手が出せないときも、化石は出せる（公式 Q&A のロケット団のアーボック）。
+#[test]
+fn a_fossil_can_be_played_while_abilities_are_kept_out() {
+    let you = plain().hand([FOSSIL, GIFTED]);
+    let opponent = Side::new().active(HOLDER);
+    let mut game = scenario(with_ability("このポケモンがバトル場にいるかぎり、相手は手札から特性を持つポケモン（「ロケット団のポケモン」をのぞく）を場に出せない。"), no_card(), you, opponent).build();
+    let fossil = game.in_hand(YOU, FOSSIL);
+    let choices = game.decision().choices().to_vec();
+    assert!(choices.iter().any(|choice| matches!(
+        *choice,
+        Choice::PlayBasic { card } | Choice::Play { card } if card == fossil
+    )));
+}

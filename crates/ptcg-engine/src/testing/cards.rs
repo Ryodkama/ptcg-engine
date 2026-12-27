@@ -694,6 +694,16 @@ impl TestPokemon {
         self
     }
 
+    /// 条件を満たせば手札からベンチに出せる特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn benched_from_hand(mut self, condition: Cond) -> Self {
+        self.abilities.push(Ability {
+            benched_from_hand: Some(condition),
+            ..Ability::default()
+        });
+        self
+    }
+
     /// 「〜の効果によってしか場に出せない」特性を、特性の並びの最後に足す。
     #[must_use]
     pub fn enters_only_by_replacing(mut self) -> Self {

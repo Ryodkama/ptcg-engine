@@ -1409,6 +1409,7 @@ fn a_stadium_effect_counts_turns_from_its_user() {
             recipients: Recipients::Players(Whose::Own),
             effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
             duration: Duration::OpponentsNextTurn,
+            per: None,
         },
         Effect::Listen {
             target: your_active,

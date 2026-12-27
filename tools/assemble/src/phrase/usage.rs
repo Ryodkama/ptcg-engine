@@ -53,7 +53,7 @@ pub(crate) const RESTS: &[(&str, Rest)] = &[
     ),
 ];
 
-fn hide_rest(looked: Var, _: Var, vars: &mut Vars) -> Result<Vec<Effect>, BuildError> {
+pub(crate) fn hide_rest(looked: Var, _: Var, vars: &mut Vars) -> Result<Vec<Effect>, BuildError> {
     Ok(hide(CardSource::Looked(looked), vars.fresh()?).to_vec())
 }
 
@@ -1347,6 +1347,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 recipients: own_field(p, 0)?,
                 effect: ContinuousEffect::DamageToOpponentsActive(p.params.signed(0)?),
                 duration: Duration::ThisTurn,
+                per: None,
             })
         },
         follow: Follow::Nothing,
@@ -1365,6 +1366,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     from: PrizeSource::Active,
                 },
                 duration: Duration::ThisTurn,
+                per: None,
             })
         },
         follow: Follow::Nothing,
@@ -1380,6 +1382,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     tag: ptcg_engine::CardTag::Ex,
                 },
                 duration: Duration::ThisTurn,
+                per: None,
             })
         },
         follow: Follow::Nothing,
@@ -1395,6 +1398,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     when: DamageCondition::OpponentsPokemon,
                 },
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             })
         },
         follow: Follow::RequiredNote("（新しく場に出したポケモンもふくむ。）"),

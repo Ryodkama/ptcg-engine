@@ -264,9 +264,11 @@ def expected(cards, observation):
         else:
             inner, prefix = content["Continuous"], ""
         name, detail = split(inner)
-        amount = next((detail[key] for key in ("amount", "count", "value", "colorless", "units", "attack") if key in detail), 0)
+        amount = next((detail[key] for key in ("amount", "count", "value", "units", "attack") if key in detail), 0)
         if name in ("ConditionCounters", "AttackDamage", "AttackDamageOf"):
             amount = next(iter(detail["change"].values()))
+        if "size" in detail:
+            amount = next(iter(detail["size"].values()))
         attack_card = 0
         if name == "CannotUseAttackOf":
             attack_card = detail["card"]

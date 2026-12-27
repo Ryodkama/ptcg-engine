@@ -336,12 +336,24 @@ impl Assembler {
     pub fn new() -> Result<Self, TableError> {
         let table_error = |(key, error)| TableError { key, error };
         Ok(Self {
-            whole_attacks: Matcher::of_tables(&[whole::ATTACKS, whole::decks::ATTACKS])
-                .map_err(table_error)?,
-            whole_abilities: Matcher::of_tables(&[whole::ABILITIES, whole::decks::ABILITIES])
-                .map_err(table_error)?,
-            whole_trainers: Matcher::of_tables(&[whole::TRAINERS, whole::decks::TRAINERS])
-                .map_err(table_error)?,
+            whole_attacks: Matcher::of_tables(&[
+                whole::ATTACKS,
+                whole::decks::ATTACKS,
+                whole::pool_attacks::ATTACKS,
+            ])
+            .map_err(table_error)?,
+            whole_abilities: Matcher::of_tables(&[
+                whole::ABILITIES,
+                whole::decks::ABILITIES,
+                whole::pool_abilities::ABILITIES,
+            ])
+            .map_err(table_error)?,
+            whole_trainers: Matcher::of_tables(&[
+                whole::TRAINERS,
+                whole::decks::TRAINERS,
+                whole::pool_trainers::TRAINERS,
+            ])
+            .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
             conditions: Matcher::of_tables(phrase::CONDITION_TABLES).map_err(table_error)?,
             leads: Matcher::new(LEADS).map_err(table_error)?,
@@ -1845,6 +1857,8 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
+        | Cond::Resists(..)
+        | Cond::Matches(..)
         | Cond::IsActive(_) => false,
     }
 }
@@ -1925,6 +1939,10 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }
+        | Effect::RecoverCondition { .. }
+        | Effect::AttachTool { .. }
+        | Effect::SetNumber { .. }
+        | Effect::WinGame { .. }
         | Effect::Evolve { .. }
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }

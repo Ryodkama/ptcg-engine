@@ -21,7 +21,7 @@ use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::zones::{Location, Zone};
 
-pub(crate) use ability::{ability_choices, is_declared, use_ability};
+pub(crate) use ability::{ability_choices, benched_from_hand, is_declared, use_ability};
 pub(crate) use trainer::{
     attach_tool, can_attach, hand_choices, play, stadium_choice, use_stadium,
 };

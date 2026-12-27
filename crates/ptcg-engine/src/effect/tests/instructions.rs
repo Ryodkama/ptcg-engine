@@ -701,6 +701,7 @@ fn a_player_effect_works_only_during_its_duration() {
         recipients: Recipients::Players(Whose::Own),
         effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
         duration: Duration::OpponentsNextTurn,
+        per: None,
     });
     assert_resolved(&mut game);
     let may_play = |game: &Game, player| {
@@ -759,6 +760,7 @@ fn a_player_effect_while_in_play_is_not_applied() {
         recipients: Recipients::Players(Whose::Own),
         effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
         duration: Duration::WhileInPlay,
+        per: None,
     }
     .and_then(draw(1));
     let mut game = resolving(Side::new().active(MON).deck([OTHER]), effect);

@@ -1448,6 +1448,7 @@ mod tests {
                 recipients: Recipients::Players(Whose::Own),
                 effect: cannot_play,
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             },
         ]));
         let cards = TestCatalog::new()

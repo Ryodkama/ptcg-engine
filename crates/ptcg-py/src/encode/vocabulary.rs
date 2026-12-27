@@ -460,6 +460,19 @@ names! {
         RetreatNeedsHeads "RetreatNeedsHeads" = ContinuousEffect::RetreatNeedsHeads,
         DamageToOpponentsActiveEvolved "DamageToOpponentsActiveEvolved" =
             ContinuousEffect::DamageToOpponentsActiveEvolved(_),
+        NoAttackDamageOf "NoAttackDamageOf" = ContinuousEffect::NoAttackDamageOf { .. },
+        NoEnergyFromHand "NoEnergyFromHand" = ContinuousEffect::NoEnergyFromHand,
+        CannotReturnToHand "CannotReturnToHand" = ContinuousEffect::CannotReturnToHand,
+        KeepsCondition "KeepsCondition" = ContinuousEffect::KeepsCondition(_),
+        EvolvesFromHandAs "EvolvesFromHandAs" = ContinuousEffect::EvolvesFromHandAs { .. },
+        DamageToOpponentsActiveWithAbility "DamageToOpponentsActiveWithAbility" =
+            ContinuousEffect::DamageToOpponentsActiveWithAbility(_),
+        DamageTakenThenDiscard "DamageTakenThenDiscard" =
+            ContinuousEffect::DamageTakenThenDiscard { .. },
+        CannotEvolveFromHand "CannotEvolveFromHand" = ContinuousEffect::CannotEvolveFromHand,
+        CannotPlayPokemonWithAbility "CannotPlayPokemonWithAbility" =
+            ContinuousEffect::CannotPlayPokemonWithAbility { .. },
+        TrainersNeedHeads "TrainersNeedHeads" = ContinuousEffect::TrainersNeedHeads,
     }
 }
 
@@ -481,6 +494,7 @@ names! {
         BasicPutOnBench "BasicPutOnBench" = TriggerWhen::BasicPutOnBench { .. },
         OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched,
         EnergyAttachedFromHand "EnergyAttachedFromHand" = TriggerWhen::EnergyAttachedFromHand(_),
+        EvolvedFromHand "EvolvedFromHand" = TriggerWhen::EvolvedFromHand(_),
     }
 }
 

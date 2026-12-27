@@ -13,16 +13,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityLimit, Activated, Declared, Effect, Passive, SpecialEnergyDef, Trigger,
+    Ability, AbilityLimit, Activated, Cond, Declared, Effect, Passive, SpecialEnergyDef, Trigger,
     UseEffect,
 };
 
 use crate::generated::GeneratedEntries;
 
 pub use attack_text::{
-    AttackText, AttackTextError, TextPart, also_damage, also_damage_by, become_damage,
-    before_damage, bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage,
-    times_damage, unprinted, usable_on_first_turn, usable_when, without_weakness,
+    AttackText, AttackTextError, TextPart, also_damage, also_damage_by, alternate_cost,
+    become_damage, before_damage, bonus_damage, damage_weakness, effects, ignoring_effects,
+    minus_damage, times_damage, unprinted, usable_on_first_turn, usable_when, without_weakness,
 };
 pub use text::{ParamError, Params, Placeholder, Template, TemplateError, normalize};
 
@@ -60,6 +60,9 @@ pub enum TrainerText {
     StadiumUse(Box<UseEffect>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
+    /// グッズとサポート：使うときの定義と、トラッシュにあるかぎり働く効果（「トラッシュにあるかぎり、手札に
+    /// 加えられず、山札にもどせない」）。
+    UseWithPassives(Box<UseEffect>, Vec<Passive>),
     /// 化石：場に出ているかぎりの決まり（「特殊状態にならず、にげられない」）。自分の番にトラッシュできることは、
     /// どの化石でも同じなので、エンジンが持つ。
     Fossil(Vec<Passive>),
@@ -122,6 +125,15 @@ pub fn only_by_replacing() -> Ability {
     }
 }
 
+/// 「自分の番に、このカードが手札にあり、`condition` なら、1回使える。このカードをベンチに出す」特性。
+#[must_use]
+pub fn benched_from_hand(condition: Cond) -> Ability {
+    Ability {
+        benched_from_hand: Some(condition),
+        ..Ability::default()
+    }
+}
+
 /// 「対戦準備でポケモンをバトル場に出すとき、〜ウラにしてバトル場に出してよい」特性。
 #[must_use]
 pub fn active_in_setup() -> Ability {
@@ -164,6 +176,15 @@ pub fn declared(declared: Declared) -> Ability {
     Ability {
         declared: Some(declared),
         ..Ability::default()
+    }
+}
+
+/// [`declared`] と [`triggered`] の両方で使える特性（「進化させたときと、〜きぜつしたとき、それぞれ1回使える」）。
+#[must_use]
+pub fn declared_and_triggered(declared: Declared, trigger: Trigger) -> Ability {
+    Ability {
+        declared: Some(declared),
+        ..triggered(trigger)
     }
 }
 

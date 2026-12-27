@@ -476,7 +476,8 @@ fn a_passive_can_depend_on_a_name_in_the_discard_pile() {
     let part = crate::ids::NamePartId(0);
     let cheap = this(ContinuousEffect::AttackCostBecomes {
         attack: AttackIndex(0),
-        colorless: 1,
+        energy_type: COLORLESS,
+        count: 1,
     });
     let cheap = cheap.only_while(PassiveCondition::Discarded(Whose::Opponent, part));
     let user = TestPokemon::basic(FIRE, 200)

@@ -27,38 +27,42 @@ use crate::slot::{any_energy, name_part};
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 
-fn small(n: u16) -> Result<u8, BuildError> {
+pub(super) fn small(n: u16) -> Result<u8, BuildError> {
     u8::try_from(n).map_err(|_| BuildError::Unsupported("数が大きすぎる"))
 }
 
-fn draw(count: u16) -> Effect {
+pub(super) fn draw(count: u16) -> Effect {
     Effect::Draw {
         player: YOU,
         count: Expr::Const(count),
     }
 }
 
-fn place(target: Target, count: Expr) -> Effect {
+pub(super) fn place(target: Target, count: Expr) -> Effect {
     Effect::PlaceDamageCounters { target, count }
 }
 
-fn both_fields(filter: FieldFilter, effect: ContinuousEffect) -> Passive {
+pub(super) fn both_fields(filter: FieldFilter, effect: ContinuousEffect) -> Passive {
     Passive::new(Recipients::Field(filter), effect)
 }
 
-fn all(position: Position) -> FieldFilter {
+pub(super) fn all(position: Position) -> FieldFilter {
     FieldFilter::new(Whose::Both, position)
 }
 
 /// 同じ山札から選び、相手に見せて手札に加える。
-fn search(filter: CardFilter, selection: Selection, v: &mut Vars) -> Result<Effect, BuildError> {
+pub(super) fn search(
+    filter: CardFilter,
+    selection: Selection,
+    v: &mut Vars,
+) -> Result<Effect, BuildError> {
     let store = v.fresh()?;
     let to = Destination::Hand;
     Ok(Effect::search_deck_revealed(filter, selection, to, store))
 }
 
 /// `chooser` が、自身の手札から `selection` のカードを選んでトラッシュする。
-fn discard_from_hand(
+pub(super) fn discard_from_hand(
     chooser: PlayerSpec,
     selection: Selection,
     v: &mut Vars,
@@ -77,6 +81,25 @@ fn discard_from_hand(
             to: Destination::Discard,
         },
     ]))
+}
+
+/// 相手のバトルポケモンのワザを 1 つ選び、次の相手の番、そのポケモンが使えないようにする。
+pub(super) fn forbid_chosen_attack(v: &mut Vars) -> Result<AttackText, BuildError> {
+    let attack = v.fresh()?;
+    let from = PokemonGroup::Active(OPPONENT);
+    Ok(effects(Effect::seq([
+        Effect::ChooseAttack {
+            chooser: YOU,
+            from: AttackSource::Pokemon(from, PokemonFilter::Any),
+            optional: false,
+            store: attack,
+        },
+        Effect::ForbidAttack {
+            target: Target::Active(OPPONENT),
+            attack,
+            duration: Duration::OpponentsNextTurn,
+        },
+    ])))
 }
 
 /// ワザの効果文の全体の型。
@@ -133,23 +156,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
         key: "相手のバトルポケモンが持つワザを1つ選ぶ。\
               次の相手の番、このワザを受けたポケモンは、選ばれたワザが使えない。",
-        build: |_, v| {
-            let attack = v.fresh()?;
-            let from = PokemonGroup::Active(OPPONENT);
-            Ok(effects(Effect::seq([
-                Effect::ChooseAttack {
-                    chooser: YOU,
-                    from: AttackSource::Pokemon(from, PokemonFilter::Any),
-                    optional: false,
-                    store: attack,
-                },
-                Effect::ForbidAttack {
-                    target: Target::Active(OPPONENT),
-                    attack,
-                    duration: Duration::OpponentsNextTurn,
-                },
-            ])))
-        },
+        build: |_, v| forbid_chosen_attack(v),
     },
     Whole {
         key: "自分の山札の残り枚数が{n}枚以下なら、相手のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。\
@@ -502,7 +509,8 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |p, _| {
             let becomes = ContinuousEffect::AttackCostBecomes {
                 attack: p.params.attack(0)?,
-                colorless: small(p.n(0)?)?,
+                energy_type: ptcg_engine::EnergyType::Colorless,
+                count: small(p.n(0)?)?,
             };
             let part = name_part("アクロマ")?;
             let while_discarded = PassiveCondition::Discarded(Whose::Opponent, part);

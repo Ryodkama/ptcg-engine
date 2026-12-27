@@ -12,42 +12,42 @@ use crate::data::{BasicEnergy, CardData, Pokemon, PokemonAttack};
 use crate::testing::{NOT_TESTED, ability, attack, basic, db, energy, trainer};
 
 /// HP 300 のたねポケモン。ワザは 100 ダメージ。
-const PLAIN: CardId = CardId(1);
+pub(super) const PLAIN: CardId = CardId(1);
 /// 確かめる効果文を持つポケモン。HP 200。
-const HOLDER: CardId = CardId(2);
+pub(super) const HOLDER: CardId = CardId(2);
 /// HP 300 の「ポケモンex」。ワザは 100 ダメージ。
-const EX: CardId = CardId(3);
+pub(super) const EX: CardId = CardId(3);
 /// HP 300 のテラスタル。ワザは、炎、水、無色で 100 ダメージ。
-const TERA: CardId = CardId(4);
+pub(super) const TERA: CardId = CardId(4);
 /// 特性「ばけがくれ」を持つポケモン。HP 100。
-const HIDER: CardId = CardId(5);
+pub(super) const HIDER: CardId = CardId(5);
 /// [`PLAIN`] の 1 進化。超タイプ。
-const STAGE1: CardId = CardId(6);
+pub(super) const STAGE1: CardId = CardId(6);
 /// [`STAGE1`] の 2 進化。超タイプ。
-const STAGE2: CardId = CardId(7);
+pub(super) const STAGE2: CardId = CardId(7);
 /// 確かめるトレーナーズ。
-const CARD: CardId = CardId(8);
-const FIRE: CardId = CardId(9);
-const GRASS: CardId = CardId(10);
+pub(super) const CARD: CardId = CardId(8);
+pub(super) const FIRE: CardId = CardId(9);
+pub(super) const GRASS: CardId = CardId(10);
 /// 「ロケット団エネルギー」という名前のエネルギー。
-const ROCKET: CardId = CardId(11);
+pub(super) const ROCKET: CardId = CardId(11);
 /// 効果を試さないスタジアム。
-const FIELD: CardId = CardId(12);
+pub(super) const FIELD: CardId = CardId(12);
 /// 「アクロマの実験」。
-const COLRESS: CardId = CardId(13);
+pub(super) const COLRESS: CardId = CardId(13);
 /// 草のたねポケモン。HP 60。
-const LEAF: CardId = CardId(14);
+pub(super) const LEAF: CardId = CardId(14);
 /// 「スピアー」と「スピアーex」。
-const BEE: CardId = CardId(15);
-const BEE_EX: CardId = CardId(16);
+pub(super) const BEE: CardId = CardId(15);
+pub(super) const BEE_EX: CardId = CardId(16);
 /// かがやくポケモン。
-const FIRST: CardId = CardId(17);
-const SECOND: CardId = CardId(18);
+pub(super) const FIRST: CardId = CardId(17);
+pub(super) const SECOND: CardId = CardId(18);
 
-const PLUS: Option<DamageMark> = Some(DamageMark::Plus);
-const TIMES: Option<DamageMark> = Some(DamageMark::Times);
+pub(super) const PLUS: Option<DamageMark> = Some(DamageMark::Plus);
+pub(super) const TIMES: Option<DamageMark> = Some(DamageMark::Times);
 
-fn named_energy(id: CardId, name: &str, energy_type: EnergyType) -> CardData {
+pub(super) fn named_energy(id: CardId, name: &str, energy_type: EnergyType) -> CardData {
     CardData::BasicEnergy(BasicEnergy {
         id,
         name: name.to_owned(),
@@ -57,18 +57,18 @@ fn named_energy(id: CardId, name: &str, energy_type: EnergyType) -> CardData {
     })
 }
 
-fn named(id: CardId, name: &str, hp: u16) -> Pokemon {
+pub(super) fn named(id: CardId, name: &str, hp: u16) -> Pokemon {
     let mut pokemon = basic(id.0, name, hp);
     pokemon.attacks.push(attack(Some((100, None)), ""));
     pokemon
 }
 
-fn tagged(mut pokemon: Pokemon, tags: impl IntoIterator<Item = CardTag>) -> Pokemon {
+pub(super) fn tagged(mut pokemon: Pokemon, tags: impl IntoIterator<Item = CardTag>) -> Pokemon {
     pokemon.tags = CardTags::new(tags).unwrap();
     pokemon
 }
 
-fn evolution(id: CardId, name: &str, stage: Stage, from: &str) -> Pokemon {
+pub(super) fn evolution(id: CardId, name: &str, stage: Stage, from: &str) -> Pokemon {
     let mut pokemon = named(id, name, 300);
     pokemon.stage = stage;
     pokemon.pokemon_type = EnergyType::Psychic;
@@ -76,25 +76,25 @@ fn evolution(id: CardId, name: &str, stage: Stage, from: &str) -> Pokemon {
     pokemon
 }
 
-fn holder() -> Pokemon {
+pub(super) fn holder() -> Pokemon {
     basic(HOLDER.0, "ためすポケモン", 200)
 }
 
-fn with_text(damage: Option<(u16, Option<DamageMark>)>, text: &str) -> Pokemon {
+pub(super) fn with_text(damage: Option<(u16, Option<DamageMark>)>, text: &str) -> Pokemon {
     let mut holder = holder();
     holder.attacks.push(attack(damage, text));
     holder
 }
 
-fn with_ability(text: &str) -> Pokemon {
+pub(super) fn with_ability(text: &str) -> Pokemon {
     let mut holder = holder();
     holder.abilities.push(ability(text));
     holder.attacks.push(attack(Some((100, None)), ""));
     holder
 }
 
-/// 3 ターン目の、自分の番の場面。サイドは 6 枚ずつ。
-fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenario {
+/// どの場面でも使うカード。
+pub(super) fn cards(holder: Pokemon, card: CardData) -> Vec<CardData> {
     let mut hider = named(HIDER, "かくれるポケモン", 100);
     hider.abilities.push(ability(
         "このポケモンは、相手のワザや特性の効果を受けない。",
@@ -112,7 +112,7 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
     if let CardData::Trainer(card) = &mut colress {
         card.name = "アクロマの実験".to_owned();
     }
-    let cards = vec![
+    vec![
         CardData::Pokemon(named(PLAIN, "ふつうのポケモン", 300)),
         CardData::Pokemon(holder),
         CardData::Pokemon(tagged(named(EX, "つよいポケモンex", 300), ex)),
@@ -134,30 +134,43 @@ fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scena
         CardData::Pokemon(leaf),
         CardData::Pokemon(named(BEE, "スピアー", 100)),
         CardData::Pokemon(tagged(named(BEE_EX, "スピアーex", 100), ex)),
-    ];
+    ]
+}
+
+/// 3 ターン目の、自分の番の場面。サイドは 6 枚ずつ。
+pub(super) fn scenario(holder: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenario {
+    scenario_of(cards(holder, card), you, opponent)
+}
+
+pub(super) fn scenario_of(cards: Vec<CardData>, you: Side, opponent: Side) -> Scenario {
     Scenario::new(db(cards))
         .turn(3)
         .you(you.prizes([FIRE; 6]))
         .opponent(opponent.prizes([FIRE; 6]).deck([FIRE; 6]))
 }
 
-fn no_card() -> CardData {
+pub(super) fn no_card() -> CardData {
     trainer(CARD.0, TrainerKind::Item, NOT_TESTED)
 }
 
 /// `holder` がバトル場にいる場面。
-fn holder_game(holder: Pokemon, active: PokemonSpec, you: Side, opponent: Side) -> Game {
+pub(super) fn holder_game(holder: Pokemon, active: PokemonSpec, you: Side, opponent: Side) -> Game {
     scenario(holder, no_card(), you.active(active), opponent).build()
 }
 
 /// `text` のトレーナーズを手札に持つ場面。
-fn card_game(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Game {
+pub(super) fn card_game(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Game {
     let card = trainer(CARD.0, kind, text);
     scenario(holder(), card, you.hand([CARD]), opponent).build()
 }
 
 /// `text` のどうぐをつけた相手のバトルポケモン `active` を、[`PLAIN`] か `user` で攻撃する場面。
-fn tool_game(text: &str, user: PokemonSpec, active: PokemonSpec, bench: &[PokemonSpec]) -> Game {
+pub(super) fn tool_game(
+    text: &str,
+    user: PokemonSpec,
+    active: PokemonSpec,
+    bench: &[PokemonSpec],
+) -> Game {
     let card = trainer(CARD.0, TrainerKind::Tool, text);
     let opponent = Side::new().active(active.tools([CARD]));
     let opponent = bench
@@ -168,37 +181,37 @@ fn tool_game(text: &str, user: PokemonSpec, active: PokemonSpec, bench: &[Pokemo
     scenario(holder(), card, you, opponent).build()
 }
 
-fn play(game: &mut Game) {
+pub(super) fn play(game: &mut Game) {
     game.play(CARD);
     game.decision();
 }
 
-fn hit(game: &mut Game) {
+pub(super) fn hit(game: &mut Game) {
     game.use_attack(0);
     game.decision();
 }
 
-fn counters(game: &Game, player: PlayerId) -> u16 {
+pub(super) fn counters(game: &Game, player: PlayerId) -> u16 {
     game.damage_counters(player).0
 }
 
-fn on_bench(game: &Game, player: PlayerId) -> Vec<u16> {
+pub(super) fn on_bench(game: &Game, player: PlayerId) -> Vec<u16> {
     let bench = game.state().zones(player).bench().iter();
     bench.map(|pokemon| pokemon.damage_counters().0).collect()
 }
 
 /// 自分が、選択肢のうち `id` の最初の 1 枚を選ぶ。
-fn pick(game: &mut Game, id: CardId) {
+pub(super) fn pick(game: &mut Game, id: CardId) {
     pick_by(game, YOU, id);
 }
 
 /// 選ばずに終えられない選択で、自分が `id` を選ぶ。
-fn must_pick(game: &mut Game, id: CardId) {
+pub(super) fn must_pick(game: &mut Game, id: CardId) {
     assert!(!game.offers(Choice::Done));
     pick(game, id);
 }
 
-fn pick_by(game: &mut Game, player: PlayerId, id: CardId) {
+pub(super) fn pick_by(game: &mut Game, player: PlayerId, id: CardId) {
     assert_eq!(game.decision().player(), player);
     let choices = game.decision().choices().to_vec();
     let found = choices
@@ -207,7 +220,7 @@ fn pick_by(game: &mut Game, player: PlayerId, id: CardId) {
     game.apply(*found.unwrap_or_else(|| panic!("{id:?} を選べない：{choices:?}")));
 }
 
-fn offered(game: &mut Game) -> Vec<CardId> {
+pub(super) fn offered(game: &mut Game) -> Vec<CardId> {
     let choices = game.decision().choices().to_vec();
     let mut ids = Vec::new();
     for choice in choices {
@@ -219,16 +232,16 @@ fn offered(game: &mut Game) -> Vec<CardId> {
     ids
 }
 
-fn sorted(mut ids: Vec<CardId>) -> Vec<CardId> {
+pub(super) fn sorted(mut ids: Vec<CardId>) -> Vec<CardId> {
     ids.sort_unstable();
     ids
 }
 
-fn main_phase(game: &mut Game) {
+pub(super) fn main_phase(game: &mut Game) {
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
 }
 
-fn plain() -> Side {
+pub(super) fn plain() -> Side {
     Side::new().active(PLAIN)
 }
 

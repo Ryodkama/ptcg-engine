@@ -7,7 +7,8 @@
 use std::fmt;
 
 use ptcg_engine::{
-    AttackDef, Cond, Damage, DamageMark, DamageSpec, Effect, Expr, FirstTurn, Target, WeaknessRule,
+    AttackDef, Cond, Damage, DamageMark, DamageSpec, Effect, EnergyType, Expr, FirstTurn, Target,
+    WeaknessRule,
 };
 
 /// ワザの効果文 1 つから作った部品の集まり。[`AttackText::and`] でつなぐ。
@@ -28,6 +29,8 @@ pub struct AttackText {
     conditions: Vec<Cond>,
     /// 先攻プレイヤーの最初の番に使えるか。
     first_turn: FirstTurn,
+    /// 条件を満たすときに、もとの数のほかに使える、必要なエネルギー。
+    alternate_cost: Option<(Cond, Vec<EnergyType>)>,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
@@ -77,6 +80,8 @@ pub enum TextPart<'a> {
     UsableWhen(&'a Cond),
     /// [`usable_on_first_turn`]
     UsableOnFirstTurn,
+    /// [`alternate_cost`]
+    AlternateCost(&'a Cond, &'a [EnergyType]),
     /// [`effects`]
     Effects(&'a Effect),
 }
@@ -100,9 +105,12 @@ impl AttackText {
             FirstTurn::Forbidden => None,
         };
         let conditions = self.conditions.iter().map(TextPart::UsableWhen);
+        let cost = self.alternate_cost.iter();
+        let cost = cost.map(|(cond, cost)| TextPart::AlternateCost(cond, cost));
         first_turn
             .into_iter()
             .chain(conditions)
+            .chain(cost)
             .chain(before)
             .chain(modifiers)
             .chain(extra)
@@ -124,6 +132,7 @@ impl AttackText {
         self.ignores_effects |= other.ignores_effects;
         self.unprinted |= other.unprinted;
         self.conditions.extend(other.conditions);
+        self.alternate_cost = other.alternate_cost.or(self.alternate_cost);
         self.first_turn = match self.first_turn {
             FirstTurn::Allowed => FirstTurn::Allowed,
             FirstTurn::Forbidden => other.first_turn,
@@ -204,6 +213,7 @@ impl AttackText {
             effects: seq(self.effects),
             condition: all_of(self.conditions),
             first_turn: self.first_turn,
+            alternate_cost: self.alternate_cost,
             ..AttackDef::default()
         })
     }
@@ -322,6 +332,16 @@ pub fn usable_when(condition: Cond) -> AttackText {
 pub fn usable_on_first_turn() -> AttackText {
     AttackText {
         first_turn: FirstTurn::Allowed,
+        ..AttackText::default()
+    }
+}
+
+/// 「このワザは、〜なら、悪エネルギー1個で使える。」「〜なら、このワザを使うためのエネルギーがこのポケモンに
+/// ついていなくても、使える。」。`condition` を満たせば、`cost` のエネルギーでも使える。
+#[must_use]
+pub fn alternate_cost(condition: Cond, cost: impl IntoIterator<Item = EnergyType>) -> AttackText {
+    AttackText {
+        alternate_cost: Some((condition, cost.into_iter().collect())),
         ..AttackText::default()
     }
 }

@@ -12,7 +12,7 @@ use crate::catalog::{
     WeaknessModifier,
 };
 use crate::config::RuleSet;
-use crate::derived::{Derived, ModifierStep, PokemonDerived};
+use crate::derived::{DamageModifier, Derived, ModifierStep, PokemonDerived};
 use crate::effect::{Expr, PlayerSpec, Target};
 use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
@@ -126,6 +126,8 @@ pub(crate) struct DamageResult {
     pub(crate) amount: DamageCounters,
     /// 「ワザのダメージを受けた」か。10 以上のダメージを受けたときだけ真（上級ガイド p.51）。
     pub(crate) received: bool,
+    /// 手順 5 の前のダメージが 10 以上で、手順 6 で防がれていないか。使うとトラッシュするどうぐが働くかを決める。
+    pub(crate) reaches_defender: bool,
 }
 
 impl DamageResult {
@@ -134,6 +136,7 @@ impl DamageResult {
         Self {
             amount,
             received: amount.0 > 0,
+            reaches_defender: false,
         }
     }
 }
@@ -276,6 +279,7 @@ pub(crate) fn attack_damage(
                     && m.when.holds(user, at.player)
                     && (active || !m.active_only)
                     && (receiver_evolved || !m.receiver_evolved)
+                    && (!m.receiver_with_ability || defender_values.abilities_active())
                     && m.receiver_tag.is_none_or(|tag| receiver_tags.contains(tag))
                     && m.from.is_none_or(|from| from.matches(traits))
             })
@@ -291,13 +295,49 @@ pub(crate) fn attack_damage(
                 || defender_values.blocks_attack_damage_from(traits, user, at.player),
         )
     };
-    Ok(calculate(Steps {
+    let steps = Steps {
         base,
         attacker_effects: total(attacker, ModifierStep::Attacker),
         weakness,
         defender_effects,
         blocked,
-    }))
+    };
+    let result = calculate(steps);
+    let damage = u32::from(result.amount.0).saturating_mul(10);
+    if !ignores_effects && defender_values.blocks_damage_of(damage, user, at.player) {
+        return Ok(DamageResult::default());
+    }
+    let before_defender = calculate(Steps {
+        defender_effects: 0,
+        ..steps
+    });
+    Ok(DamageResult {
+        reaches_defender: before_defender.received,
+        ..result
+    })
+}
+
+/// 場の `attacker` のワザのダメージを受けた場の `target` の、働いたらトラッシュするどうぐ。
+pub(crate) fn used_up_tools(
+    state: &GameState,
+    derived: &Derived,
+    attacker: CardIdx,
+    target: CardIdx,
+    energy: Option<AttackerEnergy>,
+) -> Vec<CardIdx> {
+    let places = state.find_pokemon(attacker).zip(state.find_pokemon(target));
+    let used_up = |modifier: &DamageModifier| {
+        modifier.used_up.filter(|_| {
+            modifier.holder == target
+                && places.is_some_and(|(user, at)| modifier.when.holds(user.player, at.player))
+                && modifier.from.is_none_or(|from| {
+                    attacker_traits(state, derived, attacker, energy)
+                        .is_some_and(|traits| from.matches(traits))
+                })
+        })
+    };
+    let modifiers = derived.damage_modifiers().iter();
+    modifiers.filter_map(used_up).collect()
 }
 
 /// ワザを使ったときの、ワザを使うポケモンのエネルギー。ワザの途中でエネルギーをトラッシュしたりつけたりしても、

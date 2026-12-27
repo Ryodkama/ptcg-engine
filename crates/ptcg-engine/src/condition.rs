@@ -241,9 +241,14 @@ impl GameState {
         }
     }
 
-    /// 番号が `pokemon` の場のポケモンの特殊状態をすべて回復させる。ベンチにもどったときと、
+    /// 番号が `pokemon` の場のポケモンの特殊状態を、`kept` のほかはすべて回復させる。ベンチにもどったときと、
     /// 進化したときに呼ぶ（あそびかた「特殊状態」）。`card` は出来事に出すカード。
-    pub(crate) fn clear_conditions(&mut self, pokemon: PokemonId, card: CardIdx) {
+    pub(crate) fn clear_conditions(
+        &mut self,
+        pokemon: PokemonId,
+        card: CardIdx,
+        kept: &[SpecialCondition],
+    ) {
         let Some((player, top)) = PlayerId::ALL.into_iter().find_map(|player| {
             let found = self.zones(player).field().find(|p| p.id() == pokemon)?;
             Some((player, found.card()))
@@ -253,7 +258,14 @@ impl GameState {
         let Some(target) = self.zones_mut(player).pokemon_mut(top) else {
             return;
         };
-        let cleared = std::mem::take(target.conditions_mut());
+        let mut cleared = *target.conditions_mut();
+        let conditions = target.conditions_mut();
+        for condition in cleared.iter().filter(|condition| !kept.contains(condition)) {
+            conditions.remove(condition);
+        }
+        for &condition in kept {
+            cleared.remove(condition);
+        }
         self.emit_recovered(pokemon, card, cleared);
     }
 
