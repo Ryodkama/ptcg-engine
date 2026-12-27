@@ -32,16 +32,16 @@ fn new_game(seed: u8, config: GameConfig) -> Game {
 }
 
 /// 今の判断への答え。
-fn answer(game: &Game, choices: &[Choice]) -> Answer {
-    Answer::new(game.revision(), choices.to_vec())
+fn answer(game: &Game, me: PlayerId, choices: &[Choice]) -> Answer {
+    Answer::new(game.revision(me), choices.to_vec())
 }
 
 fn apply(game: &mut Game, me: PlayerId, choices: &[Choice]) -> Result<(), ApplyError> {
-    game.apply(me, &answer(game, choices))
+    game.apply(me, &answer(game, me, choices))
 }
 
 fn preview(game: &Game, me: PlayerId, choices: &[Choice]) -> Result<Preview, ApplyError> {
-    game.preview(me, &answer(game, choices))
+    game.preview(me, &answer(game, me, choices))
 }
 
 fn refused(index: usize, reason: Refusal) -> ApplyError {
@@ -275,6 +275,47 @@ fn what_only_the_opponent_knows_never_reaches_the_json() {
     assert!(compared > 1000, "{compared}");
 }
 
+/// ベンチに出せるたねポケモンが残っていないと、その判断は飛ばす。どちらだったかは、相手には分からない。
+#[test]
+fn the_revision_does_not_count_the_opponents_decisions() {
+    let decision = |game: &Game| {
+        let Waiting::Decision(me) = game.waiting() else {
+            panic!("{:?}", game.waiting());
+        };
+        (me, game.observe(me).decision().unwrap().kind())
+    };
+    let first = |game: &Game, me| [game.view(me, 0).choices[0].choice()];
+    let mut answers = [0, 0];
+    for seed in 0..40 {
+        let mut game = new_game(seed, GameConfig::default());
+        while decision(&game).1 != DecisionKind::SetupActive {
+            let (me, _) = decision(&game);
+            let choice = first(&game, me);
+            apply(&mut game, me, &choice).unwrap();
+        }
+        // 両者がバトルポケモンを出す。引き直しで片方だけのときは、見たい場面にならない。
+        let (me, _) = decision(&game);
+        let choice = first(&game, me);
+        apply(&mut game, me, &choice).unwrap();
+        let (rival, kind) = decision(&game);
+        if rival == me || kind != DecisionKind::SetupActive {
+            continue;
+        }
+        let choice = first(&game, rival);
+        apply(&mut game, rival, &choice).unwrap();
+
+        let before = game.revision(rival);
+        let asked = decision(&game) == (me, DecisionKind::SetupBench);
+        if asked {
+            apply(&mut game, me, &[Choice::Done]).unwrap();
+        }
+        answers[usize::from(asked)] += 1;
+        assert_eq!(game.view(rival, 0).revision, before);
+    }
+    // 残っていたときも、いなかったときも試した。
+    assert!(answers.iter().all(|&count| count > 0), "{answers:?}");
+}
+
 fn json(value: &impl Serialize) -> String {
     serde_json::to_string(value).unwrap()
 }
@@ -337,7 +378,7 @@ fn only_an_answer_to_the_current_decision_is_accepted() {
     let Waiting::Decision(me) = game.waiting() else {
         panic!("{:?}", game.waiting());
     };
-    let first = answer(&game, &[game.view(me, 0).choices[0].choice()]);
+    let first = answer(&game, me, &[game.view(me, 0).choices[0].choice()]);
     let before = game.clone();
     let mut old_screen = first.clone();
     old_screen.format = VIEW_FORMAT + 1;
@@ -345,7 +386,7 @@ fn only_an_answer_to_the_current_decision_is_accepted() {
         expected: VIEW_FORMAT,
     };
     assert_eq!(game.apply(me, &old_screen), Err(refused(0, format)));
-    let rival = game.apply(me.opponent(), &first);
+    let rival = apply(&mut game, me.opponent(), &first.choices);
     assert_eq!(rival, Err(refused(0, Refusal::NotYourDecision)));
     let wrong = apply(&mut game, me, &[Choice::EndTurn]);
     assert_eq!(wrong, Err(refused(0, not_offered(Choice::EndTurn))));
@@ -357,7 +398,7 @@ fn only_an_answer_to_the_current_decision_is_accepted() {
     game.apply(me, &first).unwrap();
     let after = game.clone();
     let stale = Refusal::Stale {
-        current: game.revision(),
+        current: game.revision(me),
     };
     assert_eq!(game.apply(me, &first), Err(refused(0, stale)));
     assert_eq!(game.preview(me, &first).unwrap_err(), refused(0, stale));
@@ -377,9 +418,11 @@ fn a_player_can_lose_outside_the_rules() {
     ] {
         let mut game = new_game(2, GameConfig::default());
         Player(2).play(&mut game, 30);
-        let revision = game.revision();
+        let revisions = PlayerId::ALL.map(|me| game.revision(me));
         assert!(game.forfeit(loser, reason));
-        assert!(game.revision() > revision);
+        for (me, before) in PlayerId::ALL.into_iter().zip(revisions) {
+            assert!(game.revision(me) > before);
+        }
         let end = Waiting::Finished(End::Forfeit { loser, reason });
         for game in [
             &game,

@@ -98,7 +98,9 @@ pub enum ForfeitReason {
     Other,
 }
 
-/// 待っている所の番号。進むたびに増え、1 つの対戦の中で同じ番号は 2 度出ない。
+/// 1 人のプレイヤーの判断の番号。本人が答えたとき、コインの結果が出たとき、対戦が終わったときに増える。
+///
+/// 相手が答えても増えない。選べるものが無い判断は飛ばすので、増えた数で相手の手札が分かってしまうため。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Revision(pub u64);
 
@@ -181,9 +183,9 @@ impl std::error::Error for ApplyError {}
 pub struct View {
     /// 形の版（[`VIEW_FORMAT`]）。
     pub format: u32,
-    /// 今待っている所の番号。[`Answer`] に付けて返す。
+    /// 見ているプレイヤーの判断の番号。[`Answer`] に付けて返す。相手が進めても変わらない。
     pub revision: Revision,
-    /// 次に待っているもの。
+    /// 次に待っているもの。相手が答えるたびに画面へ送ると、相手の判断の数と、かかった時間が分かる。
     pub waiting: Waiting,
     /// 盤面と、本人が答える番なら判断。
     pub observation: Observation,
@@ -262,7 +264,8 @@ struct SaveHeader {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Session {
-    revision: u64,
+    /// プレイヤー 0 と 1 の、判断の番号。
+    revisions: [u64; 2],
     /// プレイヤー 0 と 1 の出来事。
     events: [Events; 2],
     forfeit: Option<(PlayerId, ForfeitReason)>,
@@ -354,10 +357,14 @@ impl Game {
         }
     }
 
-    /// 今待っている所の番号。
+    /// `me` の判断の番号。
     #[must_use]
-    pub fn revision(&self) -> Revision {
-        Revision(self.session.revision)
+    pub fn revision(&self, me: PlayerId) -> Revision {
+        let [p0, p1] = self.session.revisions;
+        Revision(match me {
+            PlayerId::P0 => p0,
+            PlayerId::P1 => p1,
+        })
     }
 
     /// `me` から見える対戦の様子。`me` が答える番なら、判断と選択肢も含む。同じプログラムの中で AI に
@@ -378,7 +385,7 @@ impl Game {
         let skipped = events_from.saturating_sub(events.forgotten);
         View {
             format: VIEW_FORMAT,
-            revision: self.revision(),
+            revision: self.revision(me),
             waiting: self.waiting(),
             observation: self.state.observe(me),
             choices: self.state.choice_copies(me),
@@ -429,7 +436,7 @@ impl Game {
         next.answer(me, before.len(), last)?;
         self.state = next.state;
         self.result = next.result;
-        self.advance(&next.logs);
+        self.advance(Some(me), &next.logs);
         Ok(())
     }
 
@@ -455,9 +462,9 @@ impl Game {
             Refusal::Format {
                 expected: VIEW_FORMAT,
             }
-        } else if answer.revision != self.revision() {
+        } else if answer.revision != self.revision(me) {
             Refusal::Stale {
-                current: self.revision(),
+                current: self.revision(me),
             }
         } else if self.waiting() != Waiting::Decision(me) {
             Refusal::NotYourDecision
@@ -497,7 +504,7 @@ impl Game {
         self.state.apply_chance(outcome)?;
         self.result = self.state.step();
         let log = self.state.take_events();
-        self.advance(&[log]);
+        self.advance(None, &[log]);
         Ok(())
     }
 
@@ -510,12 +517,18 @@ impl Game {
         self.session.forfeit = Some((loser, reason));
         self.result = self.state.step();
         let log = self.state.take_events();
-        self.advance(&[log]);
+        self.advance(None, &[log]);
         true
     }
 
-    fn advance(&mut self, logs: &[EventLog]) {
-        self.session.revision = self.session.revision.saturating_add(1);
+    /// `answered` は答えたプレイヤー。コインの結果など、両者に見えることで進んだなら `None`。
+    fn advance(&mut self, answered: Option<PlayerId>, logs: &[EventLog]) {
+        let finished = matches!(self.result, StepResult::Finished(_));
+        for (player, revision) in PlayerId::ALL.into_iter().zip(&mut self.session.revisions) {
+            if finished || answered.is_none_or(|answered| answered == player) {
+                *revision = revision.saturating_add(1);
+            }
+        }
         for log in logs {
             self.record(log);
         }
