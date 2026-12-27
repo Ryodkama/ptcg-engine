@@ -1739,9 +1739,12 @@ impl PokemonDerived {
         let has = |effect: fn(&Received) -> bool| received.as_deref().is_some_and(effect);
         // 「多くなる」「少なくなる」は合計し、「なくなる」は優先する（p.45〜47）。
         let max_hp = stats.map(|s| change_max_hp(s.hp, sum(|received| received.max_hp)));
+        // もともと弱点の無いポケモンの弱点は変えられるが（公式 Q&A のポリゴン「テクスチャー4」とドラゴンポケモン）、
+        // 化石の弱点は変えられない（公式 Q&A の「なぞの化石」）。
         let changed = received
             .as_deref()
-            .and_then(|received| received.weakness_type);
+            .and_then(|received| received.weakness_type)
+            .filter(|_| !pokemon.is_fossil);
         let times = received
             .as_deref()
             .and_then(|received| received.weakness_times);

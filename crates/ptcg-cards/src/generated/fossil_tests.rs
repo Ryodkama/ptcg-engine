@@ -951,3 +951,34 @@ fn each_holder_of_the_tool_gets_an_energy() {
     assert_eq!(game.bench(YOU, 0).energies().len(), 0);
     assert_eq!(game.bench(YOU, 1).energies().len(), 1);
 }
+
+/// もともと弱点の無いポケモンの弱点は変わるが、化石の弱点は変わらない（公式 Q&A のポリゴン「テクスチャー4」と
+/// 「なぞの化石」）。
+#[test]
+fn a_fossil_does_not_get_a_weakness() {
+    let text = "次の自分の番の終わりまで、このワザを受けたポケモンの弱点は雷タイプになる。［弱点は「×2」でダメージ計算をする。］";
+    let texts = Texts {
+        fossil: "このポケモンは、相手が手札からサポートを出して使ったとき、その効果を受けない。",
+        attack: (None, text),
+        ..NOTHING
+    };
+    for (foe, taken) in [(FOSSIL, 2), (DANCER, 4)] {
+        let mut cards = cards(texts);
+        let mut lightning = basic(FIGHTER.0, "たたかう", 200);
+        lightning.pokemon_type = EnergyType::Lightning;
+        lightning.attacks.push(attack(Some((20, None)), ""));
+        cards[0] = CardData::Pokemon(lightning);
+        let you = side().active(pokemon(FIGHTER).energies([FIRE]).tools([MACHINE]));
+        let mut game = Scenario::new(db(cards))
+            .turn(3)
+            .you(you)
+            .opponent(side().active(foe).bench(FIGHTER))
+            .build();
+        let choice = tool_attack(&mut game).unwrap();
+        game.apply(choice);
+        assert_main(&mut game, OPPONENT);
+        game.end_turn();
+        game.use_attack(0);
+        assert_eq!(counters(&mut game, OPPONENT), taken, "{foe:?}");
+    }
+}
