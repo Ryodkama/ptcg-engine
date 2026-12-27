@@ -28,7 +28,7 @@ use crate::observe::PokemonEffect;
 use crate::setup::{SetupReport, StrictSetupReport};
 use crate::state::InvariantViolation;
 use crate::turn::OncePerTurn;
-use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
+use crate::zones::Zone;
 
 /// 番の中の行動を選ぶ場面で、1 人のプレイヤーに分かっていること。
 ///
@@ -251,9 +251,9 @@ pub struct PublicSide {
     /// ベンチポケモン。並びの順。
     #[serde(default)]
     pub bench: Vec<PokemonSituation>,
-    /// ベンチの枠の数。
-    #[serde(default = "default_bench_capacity")]
-    pub bench_capacity: u8,
+    /// ベンチの枠の数。`None` なら、場のスタジアムと特性から決める。書くなら、それと同じ数にする。
+    #[serde(default)]
+    pub bench_capacity: Option<u8>,
     /// ベンチの枠の数を最後に変えたスタジアムを、このプレイヤーが出したか。おたがいのベンチを減らすときに、
     /// どちらから選ぶかが決まる。`None` なら、場のスタジアムが枠の数を変えていれば、その持ち主から決める。
     /// もう場に無いスタジアムのことは決められないので、`false` とする。
@@ -288,10 +288,6 @@ pub struct PublicSide {
     pub setup: SetupReport,
 }
 
-fn default_bench_capacity() -> u8 {
-    DEFAULT_BENCH_CAPACITY
-}
-
 impl PublicSide {
     /// 場にバトルポケモンだけがいて、ほかに何も無い様子。
     #[must_use]
@@ -299,7 +295,7 @@ impl PublicSide {
         Self {
             active,
             bench: Vec::new(),
-            bench_capacity: DEFAULT_BENCH_CAPACITY,
+            bench_capacity: None,
             trims_first: None,
             discard: Vec::new(),
             stadium: None,
@@ -569,6 +565,15 @@ pub enum SituationError {
     TooLarge(Excess),
     /// ベンチのポケモンが多すぎる。
     BenchOverCapacity(PlayerId),
+    /// [`PublicSide::bench_capacity`] が、場のスタジアムと特性から決まる枠の数と違う。
+    BenchCapacity {
+        /// ベンチを持つプレイヤー。
+        player: PlayerId,
+        /// 書いてある数。
+        written: u8,
+        /// 場から決まる数。
+        actual: u8,
+    },
     /// このプレイヤーの [`PublicSide::trims_first`] が、場のスタジアムか、もう 1 人のものと合わない。
     TrimsFirst(PlayerId),
     /// どちらのカードにも、たねポケモンが見当たらない。
@@ -636,6 +641,14 @@ impl fmt::Display for SituationError {
             SituationError::BenchOverCapacity(player) => {
                 write!(f, "{player:?} のベンチのポケモンが多すぎる")
             }
+            SituationError::BenchCapacity {
+                player,
+                written,
+                actual,
+            } => write!(
+                f,
+                "{player:?} の bench_capacity は {written} だが、場のスタジアムと特性からは {actual} になる"
+            ),
             SituationError::TrimsFirst(player) => write!(
                 f,
                 "{player:?} の trims_first が、場のスタジアムの持ち主か、もう 1 人の trims_first と合わない"
