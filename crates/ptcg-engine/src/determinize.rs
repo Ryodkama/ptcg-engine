@@ -23,6 +23,7 @@ pub use situation::{
 };
 
 use crate::card::CardInstance;
+use crate::decision::DecisionKind;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::observe::Observation;
 use crate::rng::GameRng;
@@ -286,6 +287,38 @@ impl GameState {
         }
         *self.rng_mut() = GameRng::from_seed(seed);
         Ok(())
+    }
+
+    /// それぞれの山札とサイドのうち、持ち主に見えないカードだけを、`seed` で無作為に置き直す。1 人で動きを
+    /// 確かめるとき、同じ場面から別の引きを試すのに使う。
+    ///
+    /// 手札、場、これから出るコイン、持ち主が知っているカードの領域と位置は変えない。相手だけが知っていた
+    /// 山札とサイドのカードは、相手も知らないことにする。次に [`GameState::step`] を呼ぶと、同じ判断が出る。
+    ///
+    /// 番の中の行動を待っているときだけ行い、ほかでは何も変えずに `false` を返す。効果の途中では、山札の
+    /// カードを選んでいることがあるため。
+    pub fn shuffle_unseen(&mut self, seed: [u8; 32]) -> bool {
+        let kind = self.pending_decision().map(|decision| decision.kind());
+        if kind != Some(DecisionKind::MainAction) {
+            return false;
+        }
+        let mut rng = GameRng::from_seed(seed);
+        for owner in PlayerId::ALL {
+            let mut hidden = Hidden::find(self, owner, owner);
+            rng.shuffle(&mut hidden.cards);
+            let (cards, zones) = self.cards_and_zones_mut();
+            let zones = of_mut(zones, owner);
+            for &card in zones.deck() {
+                if let Some(card) = cards.get_mut(card.as_usize())
+                    && !card.is_placed_by(owner)
+                {
+                    card.forget_position(owner.opponent());
+                }
+            }
+            let mut mix = |cards: &mut [CardIdx]| rng.shuffle(cards);
+            hidden.place(cards, zones, owner, &hidden.cards, &mut mix);
+        }
+        true
     }
 
     /// 今は見えない領域にあっても、記録か処理の途中から指されているので、何のカードか分かるカード。
