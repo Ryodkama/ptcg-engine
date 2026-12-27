@@ -217,10 +217,10 @@ fn own_and_opponent_are_seen_from_the_user_of_the_effect() {
     assert_eq!(recorded(&state), 0);
 }
 
-/// 4 つの場のポケモンすべてに、試験用の効果を 1 つずつかける。番号は
+/// 4 つの場のポケモンすべてに、試験用のワザの効果を 1 つずつかける。番号は
 /// プレイヤー 0 のバトルポケモン 1、ベンチ 2、プレイヤー 1 のバトルポケモン 3。
 fn affect_all(board: &mut Board) {
-    let origin = Origin::Trainer(board.energy);
+    let origin = Origin::Attack(board.active);
     for (n, pokemon) in [(1, board.active), (2, board.bench), (3, board.opponent)] {
         board
             .state
@@ -234,8 +234,8 @@ fn id_of(state: &GameState, pokemon: CardIdx) -> PokemonId {
 }
 
 #[test]
-fn retreating_clears_the_effects_of_the_pokemon_going_to_the_bench() {
-    // にげてベンチにもどったポケモンは、受けていた効果がなくなる。付いているカードと
+fn retreating_clears_the_attack_effects_of_the_pokemon_going_to_the_bench() {
+    // にげてベンチにもどったポケモンは、受けていたワザの効果がなくなる。付いているカードと
     // ダメカンは残る（p.7〜8、遊びかた）。
     let mut board = board();
     affect_all(&mut board);
@@ -275,8 +275,8 @@ fn retreating_clears_the_effects_of_the_pokemon_going_to_the_bench() {
 }
 
 #[test]
-fn switching_clears_the_effects_of_the_pokemon_going_to_the_bench() {
-    // 効果による入れ替えでも、ベンチにもどったポケモンの効果はなくなる（p.25〜26）。
+fn switching_clears_the_attack_effects_of_the_pokemon_going_to_the_bench() {
+    // 効果による入れ替えでも、ベンチにもどったポケモンのワザの効果はなくなる（p.25〜26）。
     let mut board = board();
     affect_all(&mut board);
     let Board {
@@ -577,4 +577,61 @@ fn clearing_effects_is_reported_only_for_pokemon_that_had_effects() {
     // 進化しても、受けていた効果が無ければ出さない。
     state.evolve(stage1, loc(P0, Zone::Hand), bench).unwrap();
     assert_eq!(cleared(&mut state), []);
+}
+
+/// ベンチにもどっても、トレーナーズや特性などの効果は残り、ワザの効果だけがなくなる（公式 Q&A のアセロラの
+/// いたずら、クエスパトラ「みきわめ」、ゾロアークex「スラッシュダウン」）。進化すると、どれもなくなる（公式 Q&A の
+/// ルカリオ「みきわめ」）。
+#[test]
+fn only_effects_of_attacks_end_on_the_bench() {
+    let start = || {
+        let Board {
+            mut state,
+            active,
+            bench,
+            stage1,
+            energy,
+            ..
+        } = board();
+        for pokemon in [active, bench] {
+            for (n, origin) in [
+                Origin::Attack(active),
+                Origin::Ability(active),
+                Origin::Trainer(energy),
+                Origin::Tool(energy),
+                Origin::Energy(energy),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let kind = AppliedKind::Test(u8::try_from(n).unwrap());
+                state
+                    .apply_owners_effect(pokemon, kind, Duration::WhileInPlay, origin)
+                    .unwrap();
+            }
+        }
+        (state, active, bench, stage1)
+    };
+    let (mut retreat, active, bench, _) = start();
+    retreat.apply(Choice::Retreat).unwrap();
+    retreat.step();
+    retreat.apply(Choice::Card(bench)).unwrap();
+    let (mut switch, ..) = start();
+    switch.switch_active(P0, bench).unwrap();
+    let (mut moved, ..) = start();
+    moved
+        .move_card(active, loc(P0, Zone::Active), loc(P0, Zone::Bench))
+        .unwrap();
+    for state in [retreat, switch, moved] {
+        assert_eq!(working(&state, active, Phase::Turn), [1, 2, 3, 4]);
+        assert_eq!(working(&state, bench, Phase::Turn), [0, 1, 2, 3, 4]);
+    }
+
+    let (mut evolved, _, bench, stage1) = start();
+    evolved.evolve(stage1, loc(P0, Zone::Hand), bench).unwrap();
+    assert!(working(&evolved, stage1, Phase::Turn).is_empty());
+    let (mut left, active, ..) = start();
+    left.move_card(active, loc(P0, Zone::Active), loc(P0, Zone::Hand))
+        .unwrap();
+    assert_eq!(recorded(&left), 5);
 }

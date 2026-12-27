@@ -378,9 +378,9 @@ impl CardCatalog for CardDb {
             .map_or(&[], CardEffects::trainer_passives)
     }
 
-    fn tool_triggers(&self, id: CardId) -> &[Trigger] {
+    fn trainer_triggers(&self, id: CardId) -> &[Trigger] {
         self.card_effects(id)
-            .map_or(&[], CardEffects::tool_triggers)
+            .map_or(&[], CardEffects::trainer_triggers)
     }
 
     fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {

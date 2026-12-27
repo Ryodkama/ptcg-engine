@@ -267,7 +267,10 @@ impl InformationSet {
             };
             self.check_cards(zone, len, given)?;
             let catalog = self.base.catalog();
-            if !given.iter().all(|&id| catalog.is_basic_pokemon(id)) {
+            let starts = zone == AssumedZone::OpponentActive;
+            let may_place =
+                |&id| catalog.is_basic_pokemon(id) || starts && catalog.may_start_in_active(id);
+            if !given.iter().all(may_place) {
                 return Err(zone.error(ZoneProblem::BasicPokemon));
             }
             needs.extend(given.iter().copied().map(Some));
@@ -278,6 +281,10 @@ impl InformationSet {
     fn check_hand(&self, hand: &[CardId]) -> Result<(), DeterminizeError> {
         let catalog = self.base.catalog();
         let has_basic = hand.iter().any(|&id| catalog.is_basic_pokemon(id));
+        // 引き直すと決めたときの手札には、バトル場にだけ出せるカードがあってもよい。
+        let has_basic = has_basic
+            || self.hand_rule == HandRule::HasBasic
+                && hand.iter().any(|&id| catalog.may_start_in_active(id));
         match (self.hand_rule, has_basic) {
             (HandRule::HasBasic, false) | (HandRule::NoBasic, true) => {
                 Err(AssumedZone::OpponentHand.error(ZoneProblem::BasicPokemon))
@@ -454,10 +461,17 @@ impl InformationSet {
             let catalog = self.base.catalog();
             let is_basic =
                 |card: CardIdx| id_of(card).is_some_and(|card| catalog.is_basic_pokemon(card));
+            let is_starter =
+                |card: CardIdx| id_of(card).is_some_and(|card| catalog.may_start_in_active(card));
             let given = needs.face_down.iter().flatten().count();
             let face_down = hidden.face_down.len().saturating_sub(given);
+            // 位置は、バトル場、ベンチの順に数えている。
+            let active_is_hidden = zones.active().is_some() && hidden.face_down.contains(&0);
+            let active_is_given = matches!(needs.face_down.first(), Some(Some(_)));
+            let active = usize::from(active_is_hidden && !active_is_given);
+            let face_down = [active, face_down.saturating_sub(active)];
             let hand = needs.hand.is_none().then_some(hand);
-            self.follow_setup(&mut order, face_down, hand, &is_basic, rng)?;
+            self.follow_setup(&mut order, face_down, hand, &is_basic, &is_starter, rng)?;
         }
         if needs.is_empty() {
             return Ok(order);

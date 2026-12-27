@@ -1256,7 +1256,10 @@ impl Assembler {
         body.extend(rest);
         let mut tables = more.to_vec();
         match occasion.when {
-            TriggerWhen::DamagedInActiveByOpponent | TriggerWhen::KnockedOut { .. } => {
+            TriggerWhen::DamagedInActiveByOpponent
+            | TriggerWhen::DamagedByOpponent
+            | TriggerWhen::OwnDamagedInActiveByOpponent(_)
+            | TriggerWhen::KnockedOut { .. } => {
                 tables.push(&self.usage.against_attacker);
             }
             TriggerWhen::Damaged
@@ -1264,6 +1267,9 @@ impl Assembler {
             | TriggerWhen::AttachedFromHand(_)
             | TriggerWhen::DiscardedByHoldersAttack(_)
             | TriggerWhen::EndOfTurn(_)
+            | TriggerWhen::OpponentsActiveBenched
+            | TriggerWhen::BasicPutOnBench { .. }
+            | TriggerWhen::EnergyAttachedFromHand(_)
             | TriggerWhen::Checkup => {}
         }
         let (steps, effect) = self.effect(&body, &tables, card)?;
@@ -1429,9 +1435,9 @@ fn occasions<'a>(
 /// 「おたがいの」ポケモンが受けるか。
 fn for_both_players(passive: &Passive) -> bool {
     match passive.recipients {
-        Recipients::Field(FieldFilter { whose, .. }) | Recipients::Players(whose) => {
-            whose == Whose::Both
-        }
+        Recipients::Field(FieldFilter { whose, .. })
+        | Recipients::Players(whose)
+        | Recipients::PlayersWith(whose, _) => whose == Whose::Both,
         Recipients::This => false,
     }
 }
@@ -1552,6 +1558,13 @@ impl Choices {
             | Effect::ApplyCondition { .. }
             | Effect::RecoverConditions { .. }
             | Effect::Evolve { .. }
+            | Effect::Devolve { .. }
+            | Effect::ReturnToHand { .. }
+            | Effect::PutInActive { .. }
+            | Effect::ChangePrizes { .. }
+            | Effect::ReplacePrizes { .. }
+            | Effect::ForbidAttack { .. }
+            | Effect::TakePrizes { .. }
             | Effect::Custom(_) => self.started = true,
         }
     }
@@ -1569,7 +1582,7 @@ fn is_visible(from: CardSource) -> bool {
         CardSource::Looked(_) | CardSource::Chosen(_) => false,
         CardSource::Attached(_)
         | CardSource::Tools(_)
-        | CardSource::ThisEnergy
+        | CardSource::ThisCard
         | CardSource::Stadium => true,
     }
 }

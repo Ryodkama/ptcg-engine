@@ -14,15 +14,17 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Phase;
 use crate::attachment;
 use crate::card::CardInstance;
+use crate::catalog::{ContinuousEffect, Hp};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::derived::{Derived, PokemonDerived};
+use crate::effect::PrizeChange;
 use crate::event::Event;
 use crate::history::KnockOutRecord;
-use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
@@ -51,6 +53,22 @@ pub(crate) enum KnockOutFrame {
         /// これまでにとった枚数。
         taken: u8,
     },
+    /// `player` が、ベンチの数が減ったぶん、自分のベンチポケモンを 1 匹ずつ選び、まとめてトラッシュする。
+    TrimBench {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+        /// トラッシュする数。
+        count: u8,
+        /// これまでに選んだポケモン。
+        picked: Vec<PokemonId>,
+    },
+    /// ベンチを減らしたあとで、きぜつの確認を続ける。
+    Resume {
+        /// ワザのダメージで残り HP がなくなったポケモン。
+        damaged: Vec<(PokemonId, AttackKnockOut)>,
+        /// 続けてきぜつしたときの、それまでにとることになったサイドの枚数。
+        owed: Option<Owed>,
+    },
     /// 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
     Judge,
     /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
@@ -67,6 +85,9 @@ pub(crate) struct AttackKnockOut {
     pub(crate) in_active: bool,
     /// ワザを使ったポケモンの効果で、多くとるサイドの枚数。
     pub(crate) more_prizes: u8,
+    /// ワザを使ったポケモンのカード。タグは持ち主を保存できないので、カードから引く。
+    #[serde(default)]
+    pub(crate) user_card: Option<CardId>,
 }
 
 /// きぜつしたポケモン 1 匹。
@@ -78,6 +99,38 @@ pub(crate) struct KnockedOut {
     prizes: u8,
     /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
     to_hand: bool,
+    /// サイドをとれないか。きぜつしたときの効果で多くとることも、できない。
+    #[serde(default)]
+    no_prizes: bool,
+}
+
+/// きぜつしたポケモン `pokemon` の、相手がとるサイドの枚数を変える。きぜつしたときの効果が使う。もう処理を
+/// 終えているか、サイドをとれないきぜつなら `false`。
+pub(crate) fn change_prizes(
+    state: &mut GameState,
+    pokemon: PokemonId,
+    change: PrizeChange,
+) -> bool {
+    let batches = state.frames_mut().filter_map(|frame| {
+        if let Frame::KnockOut(KnockOutFrame::Trash { knocked_out, .. }) = frame {
+            Some(knocked_out)
+        } else {
+            None
+        }
+    });
+    let found = batches.flatten().find(|ko| ko.pokemon == pokemon);
+    let Some(ko) = found.filter(|ko| !ko.no_prizes) else {
+        return false;
+    };
+    match change {
+        PrizeChange::More(count) => ko.prizes = ko.prizes.saturating_add(count),
+        PrizeChange::Fewer(count) => ko.prizes = ko.prizes.saturating_sub(count),
+        PrizeChange::NoPrizes => {
+            ko.prizes = 0;
+            ko.no_prizes = true;
+        }
+    }
+    true
 }
 
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
@@ -105,6 +158,16 @@ fn begin(
     let turn = state.turn().ok_or(InternalError::NotInTurn)?;
     // 継続効果の出どころが変わりうる区切りなので、特性どうしの無効化もここで見る。
     state.report_mutual_negation();
+    // ベンチを減らすのは、きぜつの処理と、空いたバトル場に出すことより先（公式 Q&A のゼロの大空洞）。
+    let trims = fit_bench(state, turn.player());
+    if !trims.is_empty() {
+        state.push_frame(Frame::KnockOut(KnockOutFrame::Resume {
+            damaged: damaged.to_vec(),
+            owed,
+        }));
+        state.push_frames(trims.into_iter());
+        return Ok(());
+    }
     // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
     attachment::discard_unattachable_energy(state)?;
     recover_immune(state);
@@ -148,20 +211,22 @@ fn begin(
             .card(card)
             .map(CardInstance::id)
             .ok_or(ZoneError::UnknownCard(card))?;
-        let printed = state
-            .catalog()
+        let catalog = state.catalog();
+        let printed = catalog
             .pokemon(id)
             .ok_or(InternalError::NoPokemonStats(id))?
             .prizes
             .0;
         let values = derived.pokemon(card);
-        let prizes = values.map_or(printed, |p| p.prizes_taken(printed, attack, owner));
-        let once = values.map(|p| p.prizes_taken_once(attack, owner));
-        let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
+        let prizes = values.map_or(printed, |p| p.prizes_taken(printed, catalog, attack, owner));
+        let once = values.map(|p| p.prizes_taken_once(catalog, attack, owner));
+        let no_prizes = values.is_some_and(|p| p.takes_no_prizes(catalog, attack, owner));
+        let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
-            prizes,
-            to_hand: values.is_some_and(|p| p.knocked_out_to_hand(attack, owner)),
+            prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
+            to_hand,
+            no_prizes,
         });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
@@ -172,6 +237,44 @@ fn begin(
     // 決める（上級ガイド p.12、52）。
     trigger::queue(state, TriggerTiming::OnKnockOut);
     Ok(())
+}
+
+/// ベンチの枠の数を、今働いている効果に合わせる。今のポケモンのほうが多いプレイヤーについては、トラッシュする
+/// ポケモンを選ぶ段を返す。スタジアムで変わっていたなら、その持ち主から選ぶ。ほかは、番を行っている `current`
+/// から選ぶ（ガイドに記述なし）。
+pub(crate) fn fit_bench(state: &mut GameState, current: PlayerId) -> Vec<Frame> {
+    let derived = state.derived();
+    let capacities = PlayerId::ALL.map(|player| derived.bench_capacity(player));
+    if let Some(owner) = derived.bench_stadium_owner() {
+        for player in PlayerId::ALL {
+            if state.zones(player).trims_first() != (player == owner) {
+                state.zones_mut(player).set_trims_first(player == owner);
+            }
+        }
+    }
+    let mut trims = Vec::new();
+    for (player, capacity) in PlayerId::ALL.into_iter().zip(capacities) {
+        let zones = state.zones(player);
+        let over = zones.bench().len().saturating_sub(usize::from(capacity));
+        if over > 0 {
+            let first = zones.trims_first();
+            let count = u8::try_from(over).unwrap_or(u8::MAX);
+            trims.push((
+                !first,
+                player != current,
+                KnockOutFrame::TrimBench {
+                    player,
+                    count,
+                    picked: Vec::new(),
+                },
+            ));
+        } else if zones.bench_capacity() != capacity {
+            state.zones_mut(player).set_bench_capacity(capacity);
+        }
+    }
+    trims.sort_by_key(|&(first, current, _)| (first, current));
+    let frames = trims.into_iter();
+    frames.map(|(_, _, frame)| Frame::KnockOut(frame)).collect()
 }
 
 /// 「受けている特殊状態は、すべて回復する」効果を受けているバトルポケモンの、その特殊状態を回復する。
@@ -277,19 +380,7 @@ fn trash(
     for (owner, card, to_hand) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
         if to_hand {
-            // ポケモン以外のカードはトラッシュし、ポケモンのカードを手札にもどす。
-            let (energies, tools) = state
-                .zones(from.player)
-                .find_pokemon(card)
-                .map(|(_, pokemon)| (pokemon.energies().to_vec(), pokemon.tools().to_vec()))
-                .unwrap_or_default();
-            for energy in energies {
-                state.discard_energy(energy)?;
-            }
-            for tool in tools {
-                state.discard_tool(card, tool)?;
-            }
-            state.move_card(card, from, Location::new(owner, Zone::Hand))?;
+            state.return_pokemon_to_hand(card)?;
         } else {
             state.move_card(card, from, Location::new(owner, Zone::Discard))?;
         }
@@ -322,6 +413,78 @@ fn change_once(
         prizes = prizes.saturating_add_signed(amount);
     }
     prizes
+}
+
+/// `player` が、自分のサイドを `count` 枚とる段を積む。とったあとで勝敗を判定する。`count` は、残りの枚数以下。
+pub(crate) fn take_prizes(state: &mut GameState, player: PlayerId, count: u8) {
+    state.push_frame(Frame::KnockOut(KnockOutFrame::Judge));
+    state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
+        player,
+        count,
+        taken: 0,
+    }));
+}
+
+/// 残り HP のある場のポケモン `target` が、ダメカンを `counters` 個のせるときぜつするか。
+pub(crate) fn is_lethal(
+    state: &GameState,
+    derived: &Derived,
+    target: CardIdx,
+    counters: DamageCounters,
+) -> bool {
+    current_and_max(state, derived, target).is_some_and(|(current, max_hp)| {
+        !current.knocks_out(max_hp) && current.saturating_add(counters).knocks_out(max_hp)
+    })
+}
+
+/// HP がまんたんの `target` を、残り HP 10 で残して、そのあとトラッシュするどうぐ。
+pub(crate) fn survival_tool(
+    state: &GameState,
+    derived: &Derived,
+    target: CardIdx,
+) -> Option<CardIdx> {
+    let survives = derived.pokemon(target)?.has_survival_tool();
+    let (current, _) = current_and_max(state, derived, target)?;
+    if !survives || current != DamageCounters::default() {
+        return None;
+    }
+    let at = state.find_pokemon(target)?;
+    let (_, pokemon) = state.zones(at.player).find_pokemon(target)?;
+    let saves = |tool: &&CardIdx| {
+        let passives = state
+            .card(**tool)
+            .map_or(&[][..], |tool| state.catalog().trainer_passives(tool.id()));
+        let mut passives = passives.iter();
+        passives.any(|passive| passive.effect == ContinuousEffect::SurviveAttackThenDiscard)
+    };
+    pokemon.tools().iter().find(saves).copied()
+}
+
+/// 場のポケモン `target` に `counters` 個のせるとき、残り HP が 10 になるところまでに減らした数。
+/// 最大 HP が 10 以下なら、のせない。
+pub(crate) fn counters_to_survive(
+    state: &GameState,
+    derived: &Derived,
+    target: CardIdx,
+    counters: DamageCounters,
+) -> DamageCounters {
+    let Some((current, max_hp)) = current_and_max(state, derived, target) else {
+        return counters;
+    };
+    let limit = DamageCounters(max_hp.0 / 10).0.saturating_sub(1);
+    DamageCounters(limit.saturating_sub(current.0).min(counters.0))
+}
+
+/// 場のポケモン `target` にのっているダメカンと、最大 HP。
+fn current_and_max(
+    state: &GameState,
+    derived: &Derived,
+    target: CardIdx,
+) -> Option<(DamageCounters, Hp)> {
+    let at = state.find_pokemon(target)?;
+    let (_, pokemon) = state.zones(at.player).find_pokemon(target)?;
+    let max_hp = derived.pokemon(target)?.max_hp()?;
+    Some((pokemon.damage_counters(), max_hp))
 }
 
 /// ワザのダメージで場のポケモン `target`（いちばん上のカード）にのせるダメカンの数。
@@ -357,11 +520,7 @@ pub(crate) fn attack_damage_counters(
     {
         return Ok(counters);
     }
-    // 残り HP が 10 になる数。最大 HP が 10 以下なら、のせない。
-    let limit = DamageCounters(max_hp.0 / 10).0.saturating_sub(1);
-    Ok(DamageCounters(
-        limit.saturating_sub(current.0).min(counters.0),
-    ))
+    Ok(counters_to_survive(state, derived, target, counters))
 }
 
 /// 番号が `pokemon` の場のポケモンの、いちばん上のカード。
@@ -474,7 +633,23 @@ impl KnockOutFrame {
                 let choices = picks.choices(prize_slots(state, player))?;
                 PendingDecision::new(player, DecisionKind::TakePrize { count }, choices, picks)
             }
-            KnockOutFrame::Trash { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => None,
+            KnockOutFrame::TrimBench {
+                player,
+                count,
+                ref picked,
+            } => {
+                let taken = u8::try_from(picked.len()).unwrap_or(u8::MAX);
+                let picks = Picks::exactly(count).with_picked(taken)?;
+                let bench = state.zones(player).bench().iter();
+                let left = bench.filter(|pokemon| !picked.contains(&pokemon.id()));
+                let choices = left.map(|pokemon| Choice::Card(pokemon.card())).collect();
+                let choices = picks.choices(choices)?;
+                PendingDecision::new(player, DecisionKind::TrimBench { count }, choices, picks)
+            }
+            KnockOutFrame::Trash { .. }
+            | KnockOutFrame::Resume { .. }
+            | KnockOutFrame::Judge
+            | KnockOutFrame::Check => None,
         }
     }
 
@@ -506,11 +681,38 @@ impl KnockOutFrame {
                 fill_empty_active(state)?;
             }
             KnockOutFrame::Check => check(state)?,
+            KnockOutFrame::Resume { damaged, owed } => begin(state, &damaged, owed)?,
+            // 選び終えて判断が自動で終わった。
+            KnockOutFrame::TrimBench { player, picked, .. } => {
+                for pokemon in picked {
+                    if let Some(card) = field_card(state, pokemon) {
+                        let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+                        state.move_card(card, from, Location::new(player, Zone::Discard))?;
+                    }
+                }
+            }
         }
         Ok(Progress::Running)
     }
 
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+        if let KnockOutFrame::TrimBench {
+            player,
+            count,
+            mut picked,
+        } = self
+        {
+            let Choice::Card(card) = choice else {
+                return Err(InternalError::UnexpectedChoice(choice));
+            };
+            picked.push(state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?);
+            state.push_frame(Frame::KnockOut(KnockOutFrame::TrimBench {
+                player,
+                count,
+                picked,
+            }));
+            return Ok(());
+        }
         let KnockOutFrame::TakePrizes {
             player,
             count,
@@ -561,7 +763,15 @@ impl KnockOutFrame {
                             .is_some_and(|before| before.iter().all(|b| b.pokemon != ko.pokemon))
                     })
             }
-            KnockOutFrame::Judge | KnockOutFrame::Check => true,
+            // 選んだポケモンは、選び終えるまでベンチにいる。
+            KnockOutFrame::TrimBench {
+                player, ref picked, ..
+            } => {
+                let bench = state.zones(player).bench();
+                let mut picked = picked.iter();
+                picked.all(|&id| bench.iter().any(|pokemon| pokemon.id() == id))
+            }
+            KnockOutFrame::Resume { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
     }
 }

@@ -186,6 +186,15 @@ impl AppliedEffects {
         self.0.len() != before
     }
 
+    /// `pokemon` が受けている効果のうち、ワザによるものを消す。1 つでも消したら `true`。
+    pub(crate) fn remove_attack_effects(&mut self, pokemon: PokemonId) -> bool {
+        let before = self.0.len();
+        self.0.retain(|effect| {
+            effect.pokemon != pokemon || !matches!(effect.origin, Origin::Attack(_))
+        });
+        self.0.len() != before
+    }
+
     /// 番 `turn` の終わりで期限が切れる効果を消す。
     pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
         self.0

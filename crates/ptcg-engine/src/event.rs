@@ -188,14 +188,24 @@ pub enum Event {
         /// ほかのカードに書かれているワザなら、そのカード。
         of: Option<CardId>,
     },
-    /// 場のポケモンのいちばん上のカードを山札のカードと入れ替え、もとのカードを山札の上に置いた。
+    /// 場のポケモンのいちばん上のカードを山札かトラッシュのカードと入れ替え、もとのカードを、そのカードが
+    /// あった領域（山札なら上）に置いた。
     CardReplaced {
         /// 入れ替えたあとのポケモン。
         pokemon: PokemonRef,
         /// もとのカード。
         old: CardView,
-        /// 山札の持ち主。
-        deck: PlayerId,
+        /// 新しいカードがあり、もとのカードを置いた領域。
+        with: Location,
+    },
+    /// 場のポケモンを退化させた。
+    Devolved {
+        /// はがしたカード。
+        card: CardView,
+        /// はがしたカードを置いた領域。
+        to: Location,
+        /// 退化したポケモン。カードは、退化したあとのいちばん上のカード。
+        pokemon: PokemonRef,
     },
     /// ワザの効果で選んだワザを、そのワザとして使った。
     AttackCopied {
@@ -232,7 +242,7 @@ pub enum Event {
         /// 取り除いたダメカンの数。
         counters: DamageCounters,
     },
-    /// ポケモンが受けていた効果を、にげる・入れ替え・進化・場を離れることで解除した
+    /// ポケモンが受けていた効果を、ベンチにもどる（ワザの効果だけ）・進化・退化・場を離れることで解除した
     /// （docs/design-effects.md 9.3）。受けていた効果が無ければ出さない。期限が切れて消えたときも出さない。
     EffectsCleared {
         /// 効果を受けていたポケモン。カードは解除したときのいちばん上のカード（進化では進化前）。
@@ -356,6 +366,7 @@ impl Event {
             | Event::AttackUsed { .. }
             | Event::AttackCopied { .. }
             | Event::CardReplaced { .. }
+            | Event::Devolved { .. }
             | Event::Damaged { .. }
             | Event::DamageCountersPlaced { .. }
             | Event::Healed { .. }

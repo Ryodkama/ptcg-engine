@@ -4,8 +4,9 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
     AttackIndex, CardId, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails,
-    DamageCounters, DecisionKind, EnergyType, GameState, Hp, NewActiveReason, Outcome, PlayerId,
-    RetreatCost, SpecialCondition, Stage, StepResult, TrainerKind, Weakness, WeaknessModifier,
+    DamageCounters, DamageMark, DecisionKind, Destination, Effect, EnergyType, GameState, Hp,
+    NewActiveReason, Outcome, PlayerId, PlayerSpec, PokemonFilter, PokemonGroup, RetreatCost,
+    SpecialCondition, Stage, StepResult, Target, TrainerKind, Var, Weakness, WeaknessModifier,
     Zone,
 };
 
@@ -980,5 +981,309 @@ fn a_fossil_does_not_get_a_weakness() {
         game.end_turn();
         game.use_attack(0);
         assert_eq!(counters(&mut game, OPPONENT), taken, "{foe:?}");
+    }
+}
+
+// --- 退化と、場を離れる効果（#221、#227） ---
+
+const PEEL_ALL: &str = "相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。はがしたカードは、相手の手札にもどす。";
+
+/// 相手が、ダメカンが `counters` 個のっているベンチの化石を進化させたあとの、自分の番。直接場に出た STAGE1 は、
+/// 進化していない。
+fn evolved_fossil(attack: (Option<u16>, &'static str), counters: u16) -> Game {
+    let texts = Texts {
+        machine: KEPT_TEXT,
+        attack,
+        ..NOTHING
+    };
+    let foe = side()
+        .active(FIGHTER)
+        .bench(FOSSIL)
+        .bench(STAGE1)
+        .hand([STAGE1]);
+    let mut game = scenario(texts, side().active(machine_holder()), foe).build();
+    game.end_turn();
+    let card = game.in_hand(OPPONENT, STAGE1);
+    let target = game.bench(OPPONENT, 0).card();
+    game.apply(Choice::Evolve { card, target });
+    game.end_turn();
+    game.decision();
+    let evolved = game.bench(OPPONENT, 0).card();
+    game.place_damage_counters(evolved, counters);
+    game
+}
+
+fn use_tool_attack(game: &mut Game) {
+    let choice = tool_attack(game).unwrap();
+    game.apply(choice);
+}
+
+fn has(game: &Game, zone: Zone, id: CardId) -> bool {
+    game.ids(OPPONENT, zone).contains(&id)
+}
+
+/// 化石まで退化する。残り HP が無くなればきぜつし、化石はトラッシュする。
+#[effect_test(
+    "相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。はがしたカードは、相手の手札にもどす。"
+)]
+fn a_pokemon_devolves_into_its_fossil() {
+    let mut game = evolved_fossil((None, PEEL_ALL), 5);
+    use_tool_attack(&mut game);
+    assert_main(&mut game, OPPONENT);
+    let bench = [0, 1].map(|i| game.id_of(game.bench(OPPONENT, i).card()));
+    assert_eq!(bench, [FOSSIL, STAGE1]);
+    assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(5));
+    assert!(has(&game, Zone::Hand, STAGE1));
+
+    let mut game = evolved_fossil((None, PEEL_ALL), 6);
+    use_tool_attack(&mut game);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    assert!(has(&game, Zone::Hand, STAGE1) && has(&game, Zone::Discard, FOSSIL));
+    assert!(!has(&game, Zone::Hand, FOSSIL));
+}
+
+#[effect_test(
+    "相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。はがしたカードは、相手の山札にもどして切る。"
+)]
+fn devolved_cards_can_return_to_the_deck() {
+    let text = "相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。はがしたカードは、相手の山札にもどして切る。";
+    let mut game = evolved_fossil((None, text), 0);
+    let deck = game.ids(OPPONENT, Zone::Deck).len();
+    use_tool_attack(&mut game);
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(game.id_of(game.bench(OPPONENT, 0).card()), FOSSIL);
+    // 相手は番のはじめに 1 枚引く。
+    let left = game.ids(OPPONENT, Zone::Deck).len() + 1;
+    assert_eq!(left, deck + 1);
+    assert!(has(&game, Zone::Deck, STAGE1) || has(&game, Zone::Hand, STAGE1));
+}
+
+/// 進化しているポケモンだけを選べる。
+#[effect_test(
+    "相手の進化しているポケモンを1匹選び、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。"
+)]
+fn a_chosen_pokemon_devolves() {
+    let text = "相手の進化しているポケモンを1匹選び、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。";
+    let mut game = evolved_fossil((None, text), 0);
+    use_tool_attack(&mut game);
+    if game.waiting().1 != DecisionKind::MainAction {
+        assert_eq!(offered(&mut game), [STAGE1]);
+        choose(&mut game, STAGE1);
+    }
+    assert_main(&mut game, OPPONENT);
+    let bench = [0, 1].map(|i| game.id_of(game.bench(OPPONENT, i).card()));
+    assert_eq!(bench, [FOSSIL, STAGE1]);
+}
+
+/// ダメージは、退化する前のポケモンが受ける。退化できぜつしても、ワザのダメージによるきぜつではない（公式 Q&A の
+/// プテラ「たいかこうせん」とヘビーバトン）。
+#[effect_test(
+    "相手の進化しているバトルポケモンから、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。"
+)]
+fn the_active_pokemon_devolves_after_the_damage() {
+    let text = "相手の進化しているバトルポケモンから、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。";
+    let texts = Texts {
+        machine: KEPT_TEXT,
+        attack: (Some(70), text),
+        ..NOTHING
+    };
+    let foe = side().active(FOSSIL).bench(FIGHTER).hand([STAGE1]);
+    let mut game = scenario(texts, side().active(machine_holder()), foe).build();
+    game.end_turn();
+    let card = game.in_hand(OPPONENT, STAGE1);
+    let target = game.active(OPPONENT).card();
+    game.apply(Choice::Evolve { card, target });
+    game.end_turn();
+    use_tool_attack(&mut game);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
+    assert!(has(&game, Zone::Hand, STAGE1) && has(&game, Zone::Discard, FOSSIL));
+
+    // 進化していなければ、ダメージだけを受ける。
+    let mut game = scenario(
+        texts,
+        side().active(machine_holder()),
+        side().active(STAGE1),
+    )
+    .build();
+    use_tool_attack(&mut game);
+    assert_eq!(counters(&mut game, OPPONENT), 7);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), STAGE1);
+}
+
+#[effect_test(
+    "このポケモンがバトル場にいるなら、自分の番に1回使える。相手の進化しているポケモンを1匹選び、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。"
+)]
+fn an_active_pokemons_ability_devolves() {
+    let texts = Texts {
+        user: "このポケモンがバトル場にいるなら、自分の番に1回使える。相手の進化しているポケモンを1匹選び、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。",
+        ..NOTHING
+    };
+    for active in [true, false] {
+        let you = if active {
+            side().active(USER).bench(FIGHTER)
+        } else {
+            side().active(FIGHTER).bench(USER)
+        };
+        let foe = side().active(FIGHTER).bench(FOSSIL).hand([STAGE1]);
+        let mut game = scenario(texts, you, foe).build();
+        game.end_turn();
+        let card = game.in_hand(OPPONENT, STAGE1);
+        let target = game.bench(OPPONENT, 0).card();
+        game.apply(Choice::Evolve { card, target });
+        game.end_turn();
+        let user = if active {
+            game.active(YOU).card()
+        } else {
+            game.bench(YOU, 0).card()
+        };
+        assert_eq!(game.offers(ability_of(user)), active);
+        if active {
+            game.apply(ability_of(user));
+            if game.waiting().1 != DecisionKind::MainAction {
+                choose(&mut game, STAGE1);
+            }
+            assert_main(&mut game, YOU);
+            assert_eq!(game.id_of(game.bench(OPPONENT, 0).card()), FOSSIL);
+            assert!(!game.offers(ability_of(user)));
+        }
+    }
+}
+
+/// 特性のダメカンはのらず、ワザの効果は受ける。選ぶことはできる（公式 Q&A のコハクのまもり）。
+#[effect_test("このポケモンは、相手のポケモンから特性の効果を受けない。")]
+fn a_fossil_ignores_the_opponents_abilities() {
+    let texts = Texts {
+        fossil: "このポケモンは、相手のポケモンから特性の効果を受けない。",
+        user: "自分の番に1回使える。相手のポケモン1匹に、ダメカンを2個のせる。その後、このポケモンと、ついているすべてのカードを、トラッシュする。",
+        attack: (None, "相手のバトルポケモンに、ダメカンを3個のせる。"),
+        ..NOTHING
+    };
+    let you = side().active(machine_holder()).bench(USER);
+    let mut game = scenario(texts, you, side().active(FOSSIL).bench(FIGHTER)).build();
+    let user = game.bench(YOU, 0).card();
+    game.apply(ability_of(user));
+    choose(&mut game, FOSSIL);
+    assert_main(&mut game, YOU);
+    assert_eq!(counters(&mut game, OPPONENT), 0);
+    use_tool_attack(&mut game);
+    assert_eq!(counters(&mut game, OPPONENT), 3);
+}
+
+/// 化石を選んで手札にもどせる（公式 Q&A のフトゥー博士のシナリオとカビゴンドール）。トラッシュする効果でも、
+/// 重なったカードがすべて動く。
+#[test]
+fn a_fossil_leaves_with_the_cards_on_it() {
+    let target = Target::Chosen(Var(0));
+    let leaves = [
+        (Effect::ReturnToHand { target }, Zone::Hand),
+        (
+            Effect::MoveCards {
+                cards: Var(0),
+                to: Destination::Discard,
+            },
+            Zone::Discard,
+        ),
+    ];
+    for (leave, zone) in leaves {
+        let mut game = evolved_fossil((None, PEEL_ALL), 1);
+        game.resolve(Effect::seq([
+            Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Evolved,
+                store: Var(0),
+            },
+            leave,
+        ]));
+        assert_main(&mut game, YOU);
+        assert!(has(&game, zone, FOSSIL) && has(&game, zone, STAGE1));
+        assert_eq!(game.state().check_invariants(), Ok(()));
+    }
+}
+
+/// 場に出た化石は、たねポケモン。
+#[test]
+fn a_fossil_put_on_the_bench_is_a_basic_pokemon() {
+    let texts = Texts {
+        card: (
+            TrainerKind::Stadium,
+            "おたがいのプレイヤーは、それぞれ、自分の番に、たねポケモン（悪ポケモンをのぞく）をベンチに出すたび、そのポケモンにダメカンを2個のせる。",
+        ),
+        ..NOTHING
+    };
+    let you = side().active(FIGHTER).stadium(CARD).hand([FOSSIL]);
+    let mut game = scenario(texts, you, foe()).build();
+    let choice = play_fossil(&game);
+    game.apply(choice);
+    assert_main(&mut game, YOU);
+    assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(2));
+}
+
+/// 相手の場の化石と同じ名前のカードは、山札ではポケモンではない（公式 Q&A のカビゴンドールとラブラブボール）。
+#[test]
+fn a_fossil_is_not_searched_by_the_name_in_play() {
+    let texts = Texts {
+        card: (
+            TrainerKind::Item,
+            "自分の山札から、相手の場のポケモンと同じ名前のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。",
+        ),
+        ..NOTHING
+    };
+    let you = || {
+        Side::new()
+            .prizes([FIRE; 6])
+            .active(DANCER)
+            .hand([CARD])
+            .deck([FOSSIL, FIGHTER, FIRE])
+    };
+    let mut only_fossil = scenario(texts, you(), side().active(FOSSIL)).build();
+    let card = only_fossil.in_hand(YOU, CARD);
+    assert!(!only_fossil.offers(Choice::Play { card }));
+    let mut game = scenario(texts, you(), side().active(FOSSIL).bench(FIGHTER)).build();
+    game.play(CARD);
+    assert_eq!(offered(&mut game), [FIGHTER]);
+}
+
+/// どうぐに書かれているワザでも、受けたダメージと、使うためのエネルギーを数える。
+#[test]
+fn a_tool_attack_reads_damage_taken_and_its_cost() {
+    for (text, energies, taken) in [
+        (
+            "前の相手の番に、このポケモンが受けたワザのダメージと同じダメージ追加。",
+            1,
+            8,
+        ),
+        (
+            "このワザを使うためのエネルギーより、2個多くエネルギーがついているなら、130ダメージ追加。",
+            2,
+            3,
+        ),
+        (
+            "このワザを使うためのエネルギーより、2個多くエネルギーがついているなら、130ダメージ追加。",
+            3,
+            16,
+        ),
+    ] {
+        let mut cards = cards(Texts {
+            machine: KEPT_TEXT,
+            ..NOTHING
+        });
+        let Some(CardData::Trainer(machine)) = cards.iter_mut().find(|card| card.id() == MACHINE)
+        else {
+            panic!("どうぐが無い");
+        };
+        machine.attacks[0].text = text.to_owned();
+        machine.attacks[0].damage = attack(Some((30, Some(DamageMark::Plus))), "").damage;
+        let active = pokemon(USER)
+            .energies(vec![FIGHTING; energies])
+            .tools([MACHINE]);
+        let mut game = Scenario::new(db(cards))
+            .turn(3)
+            .you(side().active(active))
+            .opponent(side().active(DANCER))
+            .build();
+        game.end_turn();
+        game.use_attack(0);
+        use_tool_attack(&mut game);
+        assert_eq!(counters(&mut game, OPPONENT), taken, "{text}");
     }
 }

@@ -14,12 +14,12 @@ use crate::effect::attached_unit;
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
-use crate::knockout::{self, KnockOutFrame};
+use crate::knockout::KnockOutFrame;
 use crate::play;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
-use crate::trigger::{self, TriggerTiming};
+use crate::trigger;
 use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
 use super::{OncePerTurn, TurnFrame, TurnInfo};
@@ -269,7 +269,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     // 「エネルギーをつけるたび」の効果は、その前に行う。
     state.push_frame(Frame::Turn(TurnFrame::Main));
     state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
-    trigger::queue(state, TriggerTiming::OnAttachEnergy);
+    trigger::queue_moves(state);
     Ok(())
 }
 
@@ -464,8 +464,10 @@ pub(super) fn answer_new_active(
         return Ok(());
     }
     // 場の位置や、にげるためにトラッシュしたエネルギーで働く継続効果が変わり、残り HP がなくなる
-    // ことがある。
-    knockout::check(state)
+    // ことがある。「ベンチにもどるたび」の効果は、その前に行う。
+    state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+    trigger::queue_moves(state);
+    Ok(())
 }
 
 #[cfg(test)]

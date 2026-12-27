@@ -233,13 +233,37 @@ pub enum Effect {
     /// ワザの定義で行い、この命令のあとの命令は行わない。「このポケモン」は、ワザを使っているポケモンのまま。
     /// 選んだワザに必要なエネルギーはいらない（公式 Q&A のピッピ「ゆびをふる」）。
     UseAttack(Var),
-    /// `pokemon` のいちばん上のカードを `card` の山札のカードと入れ替え、もとのカードを山札の上に置く。
+    /// `pokemon` のいちばん上のカードを `card` の山札かトラッシュのカードと入れ替え、もとのカードを `card` が
+    /// あった領域に置く（山札なら上）。
     /// 付いているカード、ダメカン、特殊状態、受けている効果、場に出た番は、そのまま引きつぐ。
     ReplaceCard {
         /// 新しいカード。
         card: Var,
         /// 入れ替えるポケモン。
         pokemon: Target,
+    },
+    /// `target` のポケモンそれぞれから、いちばん上の「進化カード」を 1 枚はがして退化させ、はがしたカードを
+    /// 持ち主の `to`（手札か山札の上）に動かす。進化前のカードの無いポケモンは退化しない（公式 Q&A の
+    /// 「デヴォリューション」と、特性で直接場に出たレントラー）。「ふしぎなアメ」で進化した 2 進化ポケモンは、
+    /// たねポケモンになる（公式 Q&A のクエスパトラ「ミスティックアイ」）。付いているカードとダメカンは残り、
+    /// 特殊状態と受けている効果はなくなる。その番には進化できない。
+    Devolve {
+        /// 退化させるポケモン。
+        target: Target,
+        /// はがしたカードの行き先。
+        to: Destination,
+    },
+    /// `target` のポケモンそれぞれを、持ち主の手札にもどす。もどすのはポケモンのカードだけで、進化前の
+    /// カードももどし、ほかのカードはすべてトラッシュする（公式 Q&A のフトゥー博士のシナリオ）。
+    ReturnToHand {
+        /// もどすポケモン。
+        target: Target,
+    },
+    /// バトル場が空いていれば、`card` の山札のポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
+    /// いた場所に、選んだポケモンを出す」）。
+    PutInActive {
+        /// 出すカード。
+        card: Var,
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
@@ -301,8 +325,9 @@ pub enum Effect {
     },
     /// `target` のポケモンそれぞれから、ダメカンを `count` 個まで取り除き、取り除いた数の合計を
     /// `store` に入れる（[`Expr::Count`] で読む）。ダメカンをのせ替える効果の前半で、後半は
-    /// [`Effect::PlaceDamageCounters`]。受ける側を持たないので防ぐ効果では止まらず、のせる側だけが
-    /// 防がれる（上級ガイド p.28）。回復ではない。
+    /// [`Effect::PlaceDamageCounters`]。効果を受けないポケモンからは取り除かない（公式 Q&A のソーナンスV
+    /// 「ふんばりがえし」）。のせる先が受けなければ、取り除いたダメカンはなくなる（上級ガイド p.28）。
+    /// 回復ではない。
     RemoveDamageCounters {
         /// 取り除くポケモン。
         target: Target,
@@ -318,6 +343,20 @@ pub enum Effect {
     KnockOut {
         /// きぜつさせるポケモン。
         target: Target,
+    },
+    /// きぜつしたポケモン `target` の、相手がとるサイドの枚数を変える。きぜつしたときの効果だけが使う。
+    ChangePrizes {
+        /// きぜつしたポケモン。
+        target: Target,
+        /// 変え方。
+        change: PrizeChange,
+    },
+    /// `player` が、自分のサイドを `count` 枚とる。残りより多くはとらない。最後の 1 枚をとれば勝つ。
+    TakePrizes {
+        /// とるプレイヤー。
+        player: PlayerSpec,
+        /// とる枚数。
+        count: u8,
     },
     /// `target` のポケモンそれぞれの HP を `amount` 回復する。のっているダメカンより多くは取り除かない。
     Heal {
@@ -432,8 +471,35 @@ pub enum Effect {
     /// この番を終える（「使ったなら、番は終わる」）。効果を解決し、きぜつを確かめたあと、ほかの行動をせずに
     /// 番の終わりに進む。ワザの効果では何もしない。
     EndTurn,
+    /// `player` のサイドをすべて、ウラにして切り、山札の下にもどす。その後、もどした枚数ぶん、山札の上から、
+    /// ウラのままサイドに置く。
+    ReplacePrizes {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+    },
+    /// `target` のポケモンそれぞれが、`duration` の間、変数に入れたワザを使えないようにする（「選ばれたワザが
+    /// 使えない」）。
+    ForbidAttack {
+        /// かける先。
+        target: Target,
+        /// 使えないワザ。
+        attack: Var,
+        /// 働く期間。
+        duration: Duration,
+    },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
+}
+
+/// [`Effect::ChangePrizes`] での、とられるサイドの枚数の変え方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrizeChange {
+    /// 多くとる。サイドをとれないポケモンからは、とれない。
+    More(u8),
+    /// 少なくなる。
+    Fewer(u8),
+    /// サイドをとれない。
+    NoPrizes,
 }
 
 /// 効果で得たものを入れておく変数の番号。1 つの効果の解決の中だけで使う。
@@ -474,6 +540,9 @@ pub enum Target {
     /// ベンチにもどっていても指す（公式 Q&A のロズレイド「どくのトゲ」、ノクタス「はんげきばり」）。
     /// 場を離れたか、ワザの効果で進化していれば誰も指さない（同じくゴツゴツメット）。
     AttackUser,
+    /// 効果が働いた出来事のポケモン（「きぜつしたポケモン」「そのポケモン」）。出来事に合わせて働く効果
+    /// だけが使う。
+    EventPokemon,
 }
 
 /// 選ぶ元の場のポケモン。
@@ -544,6 +613,10 @@ pub enum PokemonFilter {
     /// ダメカンがちょうどこの数のっているポケモン（「ダメカンが6個のっている相手のポケモン」。
     /// 公式 Q&A のグレイシアex「ユークレース」）。
     WithDamageCounters(u16),
+    /// 進化しているポケモン（「相手の進化しているポケモン」）。進化前のカードの上にのっているものだけ。
+    Evolved,
+    /// 進化している、このタイプのポケモン（「自分の進化している超ポケモン」）。
+    EvolvedOfType(EnergyType),
     /// 残り HP がこの値以下のポケモン（「残りHPが「50」以下の相手のポケモン」）。
     RemainingHpAtMost(Hp),
     /// 選ぶ元から「このポケモン」を除いた中で、残り HP が一番少ないポケモン。同じ値なら、どれも選べる
@@ -603,8 +676,9 @@ pub enum CardSource {
     Attached(Target),
     /// `target` のポケモンに付いている「ポケモンのどうぐ」。
     Tools(Target),
-    /// この効果を持つ特殊エネルギー（「このカード」）。付いているか、トラッシュにある。
-    ThisEnergy,
+    /// この効果を持つ、付いているか、トラッシュにあるカード（特殊エネルギーとどうぐの「このカード」）。
+    #[serde(alias = "ThisEnergy")]
+    ThisCard,
     /// 場に出ているスタジアム。どちらのプレイヤーが出したものでもよい。
     Stadium,
     /// 変数に入れたカードのうち、まだ場に出ていないもの。選んだカードを 1 枚ずつ
@@ -676,6 +750,9 @@ pub enum CardFilter {
     PokemonWithAbility,
     /// このワザか特性が書かれたポケモン（「ワザ「だんけつのつばさ」を持つポケモン」）。
     WithSkill(Skill),
+    /// `PlayerSpec` の場のポケモンのどれかと、同じ名前のポケモン（「相手の場のポケモンと同じ名前の
+    /// ポケモン」）。
+    SameNameAsField(PlayerSpec),
     /// 変数に入れたカードではないカード（「（このカードの効果でトラッシュしたエネルギーは選べない。）」）。
     NotChosen(Var),
     /// 対象のポケモンのどれかから、そのまま進化するカード（「このポケモンから進化するカード」）。
@@ -705,6 +782,11 @@ pub enum Selection {
     UpTo(Expr),
     /// 好きなだけ。0 でもよい。
     AnyNumber,
+    /// 1 つ目の数以上、2 つ目の数以下。
+    Between(Expr, Expr),
+    /// 同じポケモンを何度選んでもよく、合わせてちょうどこの回数（「1匹を2回以上選べる」）。ポケモンを選ぶ
+    /// ときだけ使い、変数には選んだ回数だけ入る。
+    Repeated(Expr),
     /// すべてを、1 つずつ選んだ順に。並べる順番を決めるのに使う。
     All,
     /// ついているエネルギーを、合わせてこの個数（「エネルギーを2個選び」）。1 枚で複数個ぶんのエネルギーは
@@ -794,6 +876,19 @@ pub enum Expr {
     PrizesRemaining(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
     DamageCounters(Target),
+    /// 効果が働いた出来事で受けたワザのダメージぶんの、ダメカンの数。残り HP より多くても、受けたダメージの
+    /// ぶん（公式 Q&A のマフィティフ「ほうふく」）。
+    CountersReceived,
+    /// 最後の相手の番に、対象のポケモンが相手のワザで受けたダメージぶんの、ダメカンの数の合計。回復していても、
+    /// ベンチにもどっていても変わらない（公式 Q&A のメガヘラクロスex「パンツァーホーン」）。
+    AttackDamageTaken(Target),
+    /// 変数 `picked` に入れたポケモンのうち、`pokemon` に入れたポケモンの回数（[`Selection::Repeated`]）。
+    TimesPicked {
+        /// 選んだポケモン。
+        picked: Var,
+        /// 数えるポケモン。
+        pokemon: Var,
+    },
     /// 対象のポケモンに付いているエネルギーの個数の合計（「エネルギーの数」）。1 枚で複数個ぶんの
     /// エネルギーは個数で数える（公式 Q&A のスナノケガワ「じばさくれつ」、クエスパトラ「サイコキネシス」）。
     Energies(Target),
@@ -884,6 +979,8 @@ pub enum Cond {
     },
     /// この番に、対象のどれかが進化していた（上級ガイド p.64）。
     Evolved(Target),
+    /// 対象のどれかに、進化前のカードが重なっている。特性などで直接場に出た進化ポケモンは満たさない。
+    HasPreEvolution(Target),
     /// この番に、対象のどれかが、このカードと同じ名前のポケモンから進化していた（「この番、このポケモンが
     /// 「●●」から進化していたなら」）。
     EvolvedFrom(Target, CardId),
@@ -897,11 +994,19 @@ pub enum Cond {
     /// 対象のどれかが、この特殊状態になっている（「相手のバトルポケモンがどくなら」）。`None` なら、
     /// どの特殊状態でもよい（「特殊状態なら」）。
     InCondition(Target, Option<SpecialCondition>),
+    /// 宣言したワザに必要なエネルギーより、この個数以上多く、このポケモンにエネルギーがついている（「この
+    /// ワザを使うためのエネルギーより、2個多くエネルギーがついているなら」）。「このワザとして使う」で選んだ
+    /// ワザなら、もとのワザに必要なエネルギーと比べる（公式 Q&A のカラマネロ「スキルコントロール」）。
+    EnergiesOverCost(u8),
     /// 対象のどれかがバトル場にいる（「このカードをつけているポケモンがバトル場にいるなら」）。
     IsActive(Target),
     /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
     /// つく特性を使っていたなら」）。宣言して使う特性も数え、使ったポケモンが場を離れても数える。
     UsedAbilityNamed(PlayerSpec, String),
+    /// `player` の場のポケモンのどれかと同じ名前のポケモンが、効果を使うプレイヤーの山札に残っているかも
+    /// しれない。デッキに入れられる枚数が、すべて自分の場とトラッシュに見えている名前は、残っていない
+    /// （公式 Q&A のラブラブボール）。
+    SameNameMayRemain(PlayerSpec),
 }
 
 /// [`Cond::AttackedLastTurn`] の、ワザを使ったポケモン。
@@ -962,24 +1067,32 @@ impl Effect {
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
             | Effect::PickUnseen { .. }
-            // 取り除かれる側は防がない。のせる側の命令で防ぐ（docs/design-effects.md 4.2）。
-            | Effect::RemoveDamageCounters { .. } => Recipient::Nobody,
+            | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
+            | Effect::PutInActive { card: cards }
             | Effect::MoveCardsRevealed { cards, .. }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
+            | Effect::TakePrizes { player, .. }
             | Effect::DiscardDeckTop { player, .. }
             | Effect::ShuffleDeck { player }
             | Effect::ShuffleHandIntoDeck { player }
+            | Effect::ReplacePrizes { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::PlaceDamageCounters { target, .. }
+            | Effect::RemoveDamageCounters { target, .. }
             | Effect::KnockOut { target }
             | Effect::Heal { target, .. }
             | Effect::AttachEnergy { to: target, .. }
             | Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
+            | Effect::ForbidAttack { target, .. }
             | Effect::RecoverConditions { target }
-            | Effect::ReplaceCard { pokemon: target, .. }
+            | Effect::ReplaceCard {
+                pokemon: target, ..
+            }
+            | Effect::Devolve { target, .. }
+            | Effect::ReturnToHand { target }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
                 Recipient::Pokemon(Target::Chosen(*pokemon))
@@ -1568,6 +1681,8 @@ impl Selection {
             Selection::All => Selection::Exactly(limit),
             Selection::Units(count) => Selection::Units(min(count)),
             Selection::UpToUnits(count) => Selection::UpToUnits(min(count)),
+            Selection::Between(low, high) => Selection::Between(min(low), min(high)),
+            Selection::Repeated(count) => Selection::Repeated(min(count)),
         }
     }
 }
@@ -1579,7 +1694,7 @@ impl CardSource {
             CardSource::Zone { zone, .. } => zone == CardZone::Discard,
             CardSource::Attached(_)
             | CardSource::Tools(_)
-            | CardSource::ThisEnergy
+            | CardSource::ThisCard
             | CardSource::Stadium => true,
             CardSource::Looked(_) | CardSource::Chosen(_) => false,
         }
@@ -1628,6 +1743,7 @@ impl CardFilter {
             | CardFilter::PokemonWithAbility
             | CardFilter::WithSkill(_)
             | CardFilter::NotChosen(_)
+            | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::SkipsStage1 => false,
         }
@@ -1660,6 +1776,7 @@ impl CardFilter {
             | CardFilter::PokemonWithAbility
             | CardFilter::WithSkill(_)
             | CardFilter::NotChosen(_)
+            | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::SkipsStage1 => false,
         }

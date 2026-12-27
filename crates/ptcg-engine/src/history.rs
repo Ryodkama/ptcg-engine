@@ -12,6 +12,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::EnergyType;
+use crate::damage::DamageCounters;
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::turn::TurnInfo;
@@ -56,6 +57,18 @@ pub(crate) struct History {
     /// 今の番に、手札から出して使ったトレーナーズ。前の番の記録は、次に記録するときに捨てる。
     #[serde(default)]
     played: Vec<Played>,
+    /// 今の番と前の番に、場のポケモンが相手のワザで受けたダメージ。
+    #[serde(default)]
+    attack_damage: Vec<AttackDamageTaken>,
+}
+
+/// ある番に、場のポケモンが相手のワザで受けたダメージの合計。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct AttackDamageTaken {
+    turn: NonZeroU32,
+    pokemon: PokemonId,
+    /// 残り HP より多くても、受けたダメージのぶん。
+    counters: DamageCounters,
 }
 
 /// ポケモン 1 匹が、番の中できぜつしたことの記録。
@@ -138,6 +151,47 @@ impl History {
         }
     }
 
+    /// 今の番 `turn` に、`pokemon` が相手のワザで、ダメカン `counters` 個ぶんのダメージを受けたと記録する。
+    pub(crate) fn record_attack_damage(
+        &mut self,
+        turn: Option<TurnInfo>,
+        pokemon: PokemonId,
+        counters: DamageCounters,
+    ) {
+        let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
+            return;
+        };
+        let oldest = turn.get().saturating_sub(1);
+        self.attack_damage.retain(|old| old.turn.get() >= oldest);
+        let mut known = self.attack_damage.iter_mut();
+        match known.find(|old| old.turn == turn && old.pokemon == pokemon) {
+            Some(old) => old.counters = old.counters.saturating_add(counters),
+            None => self.attack_damage.push(AttackDamageTaken {
+                turn,
+                pokemon,
+                counters,
+            }),
+        }
+    }
+
+    /// 最後の相手の番（今が相手の番なら今の番、自分の番なら前の番）に、`owner` のポケモン `pokemon` が相手の
+    /// ワザで受けたダメージぶんのダメカン。
+    pub(crate) fn attack_damage_taken(
+        &self,
+        turn: Option<TurnInfo>,
+        owner: PlayerId,
+        pokemon: PokemonId,
+    ) -> DamageCounters {
+        let opponents = turn.and_then(|turn| {
+            let back = u32::from(turn.player() == owner);
+            turn.number().checked_sub(back)
+        });
+        let mut taken = self.attack_damage.iter();
+        taken
+            .find(|taken| taken.pokemon == pokemon && Some(taken.turn.get()) == opponents)
+            .map_or(DamageCounters::default(), |taken| taken.counters)
+    }
+
     /// `player` の、「対戦中、1回しかはたらかない」効果が働いたカード。
     pub(crate) fn once_per_game(&self, player: PlayerId) -> &[CardId] {
         match player {
@@ -163,6 +217,7 @@ impl History {
             attacks,
             knock_outs,
             played,
+            attack_damage: _,
             // カードの種類だけで、どのカードかは指さない。
             once_per_game: _,
         } = self;

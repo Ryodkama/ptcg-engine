@@ -327,6 +327,11 @@ impl Recorder {
                 self.observe("first".to_owned(), None);
                 self.events.push(Event::First(first));
             }
+            DecisionKind::Mulligan => {
+                self.observe(format!("yesno {}", p(player)), None);
+                self.events
+                    .push(Event::YesNo(player, choice == Choice::Yes));
+            }
             DecisionKind::SetupActive => {
                 self.observe(card_options(state, "active", decision), None);
                 let card = card_of(state, choice).ok_or_else(unexpected)?;
@@ -414,6 +419,7 @@ impl Recorder {
             }
             // 1 つずつ選ぶカードとポケモンは、選び終えたところでまとめる。並べる判断は選んだ順に並べる。
             DecisionKind::UseCost { .. }
+            | DecisionKind::TrimBench { .. }
             | DecisionKind::EffectChoice {
                 prompt: EffectPrompt::Cards | EffectPrompt::Pokemon | EffectPrompt::Order,
                 ..
@@ -700,15 +706,18 @@ fn put_back_order(
 fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)> {
     match *event {
         EngineEvent::CardMoved { card, from, to } => vec![(card.idx(), from, Some(to))],
-        // 山札のカードを場に出し、もとのカードを山札にもどす。どちらのバトル場かは、山札を追うのに要らない。
-        EngineEvent::CardReplaced { pokemon, old, deck } => vec![
-            (pokemon.card().idx(), Location::new(deck, Zone::Deck), None),
+        // 別の領域のカードを場に出し、もとのカードをその領域に置く。場のどこかは、山札を追うのに要らない。
+        EngineEvent::CardReplaced { pokemon, old, with } => vec![
+            (pokemon.card().idx(), with, None),
             (
                 old.idx(),
-                Location::new(deck, Zone::Active),
-                Some(Location::new(deck, Zone::Deck)),
+                Location::new(with.player, Zone::Active),
+                Some(with),
             ),
         ],
+        EngineEvent::Devolved { card, to, .. } => {
+            vec![(card.idx(), Location::new(to.player, Zone::Active), Some(to))]
+        }
         EngineEvent::EnergyAttached {
             energy: card, from, ..
         }

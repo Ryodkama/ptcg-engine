@@ -290,10 +290,15 @@ impl GameState {
                 return Err(DeterminizeError::HiddenCardInEffect);
             }
         }
-        // 準備のベンチは、手札にたねポケモンが残っているときだけ聞かれる。
-        let benching = self.is_waiting()
-            && matches!(self.frames().next(), Some(Frame::Setup(SetupFrame::Bench { player, .. })) if *player != me);
-        if benching {
+        // 準備のベンチは、手札にたねポケモンが残っているときだけ聞かれる。引き直すかは、バトル場にだけ出せる
+        // カードがあって、たねポケモンが無いときだけ聞かれる。
+        let asked = self.is_waiting()
+            && matches!(
+                self.frames().next(),
+                Some(Frame::Setup(SetupFrame::Bench { player, .. } | SetupFrame::Announce { player }))
+                    if *player != me
+            );
+        if asked {
             return Err(DeterminizeError::HiddenChoice);
         }
         Ok(())
@@ -416,16 +421,27 @@ impl InformationSet {
     }
 
     /// 無作為に並べた相手のカード `order` を、準備で分かっていることに合わせる。先頭から、裏向きの場の
-    /// ポケモン、手札の順に使う。`face_down` と `hand` は、`order` から使う枚数。手札が指定してあれば `None`。
+    /// ポケモン、手札の順に使う。`face_down`（バトル場とベンチ）と `hand` は、
+    /// `order` から使う枚数。手札が指定してあれば `None`。
     fn follow_setup(
         &self,
         order: &mut [CardIdx],
-        face_down: usize,
+        face_down: [usize; 2],
         hand: Option<usize>,
         is_basic: &impl Fn(CardIdx) -> bool,
+        is_starter: &impl Fn(CardIdx) -> bool,
         rng: &mut GameRng,
     ) -> Result<(), DeterminizeError> {
-        bring_forward(order, face_down, is_basic, rng)?;
+        let may_start = |card| is_basic(card) || is_starter(card);
+        let [active, bench] = face_down;
+        // ベンチにはたねポケモンだけがいるので、先に取っておく。
+        bring_forward(order, bench, is_basic, rng)?;
+        if let Some(rest) = order.get_mut(bench..) {
+            bring_forward(rest, active, &may_start, rng)?;
+        }
+        if let Some(face_down) = order.get_mut(..bench.saturating_add(active)) {
+            face_down.rotate_left(bench);
+        }
         // 裏向きのポケモンがいるのはバトル場に出したあとなので、手札の条件とは重ならない。
         let Some(hand) = hand else { return Ok(()) };
         match self.hand_rule {
@@ -433,12 +449,12 @@ impl InformationSet {
             HandRule::NoBasic => bring_forward(order, hand, &|card| !is_basic(card), rng),
             HandRule::HasBasic => {
                 for _ in 0..MAX_REDEALS {
-                    if order.iter().take(hand).any(|&card| is_basic(card)) {
+                    if order.iter().take(hand).any(|&card| may_start(card)) {
                         return Ok(());
                     }
                     rng.shuffle(order);
                 }
-                bring_forward(order, 1, is_basic, rng)
+                bring_forward(order, 1, &may_start, rng)
             }
         }
     }

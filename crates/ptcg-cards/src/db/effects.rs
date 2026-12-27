@@ -8,7 +8,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
-    TrainerKind, Trigger, UseEffect,
+    TrainerKind, Trigger, TriggerWhen, UseEffect,
 };
 
 use super::CardDbError;
@@ -74,7 +74,7 @@ impl CardEffects {
         }
     }
 
-    pub(crate) fn tool_triggers(&self) -> &[Trigger] {
+    pub(crate) fn trainer_triggers(&self) -> &[Trigger] {
         match &self.trainer {
             Some(TrainerText::Triggers(triggers)) => triggers,
             Some(
@@ -397,8 +397,15 @@ fn trainer(
             TrainerText::Passives(_) => {
                 matches!(t.trainer_kind, TrainerKind::Stadium | TrainerKind::Tool)
             }
-            // 出来事を聞くのは場のポケモンなので、スタジアムには持たせない。
-            TrainerText::Triggers(_) => t.trainer_kind == TrainerKind::Tool,
+            // スタジアムが聞く出来事と、付いているポケモンから聞く出来事は別。
+            TrainerText::Triggers(triggers) => {
+                let on_field = t.trainer_kind == TrainerKind::Stadium;
+                let mut triggers = triggers.iter();
+                (on_field || t.trainer_kind == TrainerKind::Tool)
+                    && triggers.all(|trigger| {
+                        matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. }) == on_field
+                    })
+            }
             TrainerText::Machine { .. } => {
                 t.trainer_kind == TrainerKind::Tool && !t.attacks.is_empty()
             }

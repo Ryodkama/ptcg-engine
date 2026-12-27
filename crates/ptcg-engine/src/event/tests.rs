@@ -126,11 +126,13 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         DecisionKind::ChooseTurnOrder
         | DecisionKind::SetupActive
         | DecisionKind::MulliganExtraDraw { .. }
+        | DecisionKind::Mulligan
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::UseCost { .. }
         | DecisionKind::NewActive { .. }
         | DecisionKind::TakePrize { .. }
+        | DecisionKind::TrimBench { .. }
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility
@@ -517,6 +519,7 @@ fn shape(event: Event) -> String {
         | Event::AttackUsed { .. }
         | Event::AttackCopied { .. }
         | Event::CardReplaced { .. }
+        | Event::Devolved { .. }
         | Event::Damaged { .. }
         | Event::DamageCountersPlaced { .. }
         | Event::Healed { .. }

@@ -165,7 +165,7 @@ fn passives_follow_the_holder() {
 fn events_of_the_energy_become_triggers() {
     let triggers = |text: &str| after_colorless(text).triggers;
     let this_energy = Effect::CollectCards {
-        from: CardSource::ThisEnergy,
+        from: CardSource::ThisCard,
         filter: CardFilter::Any,
         store: Var(0),
     };

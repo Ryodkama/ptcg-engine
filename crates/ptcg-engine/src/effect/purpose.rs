@@ -26,6 +26,8 @@ pub enum Purpose {
     Discard,
     /// ベンチに出す。
     ToBench,
+    /// バトル場に出す。
+    ToActive,
     /// 動かさずに見せる。
     Reveal,
     /// ポケモンにつけるエネルギー。
@@ -52,6 +54,8 @@ pub enum Purpose {
     Evolve,
     /// 進化先のカード。
     EvolveInto,
+    /// 退化させるポケモン。
+    Devolve,
     /// 山札のカードと入れ替えるポケモン。
     Replace,
     /// 場のポケモンと入れ替えるカード。
@@ -66,6 +70,8 @@ pub enum Purpose {
     AttackSource,
     /// 使うワザ。
     UseAttack,
+    /// 使えなくするワザ。
+    ForbidAttack,
     /// コインを投げるポケモン。
     FlipCoin,
     /// 選んだ数か種類で、ほかの効果の量か、行うかが決まる。
@@ -220,7 +226,10 @@ impl<'a> Tracer<'a> {
             | Expr::RetreatCost(_)
             | Expr::RemainingCounters(_)
             | Expr::DamageDealt
-            | Expr::Holds(_) => false,
+            | Expr::Holds(_)
+            | Expr::CountersReceived
+            | Expr::AttackDamageTaken(_)
+            | Expr::TimesPicked { .. } => false,
         }
     }
 
@@ -245,7 +254,7 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.aims_at(target), Purpose::UseAttached);
                 false
             }
-            CardSource::Zone { .. } | CardSource::ThisEnergy | CardSource::Stadium => false,
+            CardSource::Zone { .. } | CardSource::ThisCard | CardSource::Stadium => false,
         }
     }
 
@@ -418,6 +427,17 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*card), Purpose::EvolveInto);
                 self.add_if(self.holds(*pokemon), Purpose::Evolve);
             }
+            Effect::Devolve { target, .. } => {
+                self.add_if(self.aims_at(*target), Purpose::Devolve);
+            }
+            Effect::ReturnToHand { target } => {
+                self.add_if(self.aims_at(*target), Purpose::ToHand);
+            }
+            Effect::PutInActive { card } => self.add_if(self.holds(*card), Purpose::ToActive),
+            Effect::ForbidAttack { target, attack, .. } => {
+                self.add_if(self.holds(*attack), Purpose::ForbidAttack);
+                self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
+            }
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
@@ -429,7 +449,11 @@ impl<'a> Tracer<'a> {
                     }
                 }
             }
-            Effect::ApplyContinuousToPlayer { .. } | Effect::EndTurn => {}
+            Effect::ApplyContinuousToPlayer { .. }
+            | Effect::EndTurn
+            | Effect::ChangePrizes { .. }
+            | Effect::TakePrizes { .. }
+            | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }
     }
@@ -452,8 +476,13 @@ impl<'a> Tracer<'a> {
         match selection {
             Selection::Exactly(count)
             | Selection::UpTo(count)
+            | Selection::Repeated(count)
             | Selection::Units(count)
             | Selection::UpToUnits(count) => self.measure(count),
+            Selection::Between(min, max) => {
+                self.measure(min);
+                self.measure(max);
+            }
             Selection::AnyNumber | Selection::All => {}
         }
     }
@@ -472,6 +501,7 @@ fn moved_to(to: Destination) -> Purpose {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::applied::Duration;
     use crate::effect::{
         CardFilter, CardZone, Cond, PlayerSpec, PokemonFilter, PokemonGroup, SwitchReceiver,
     };
@@ -592,6 +622,59 @@ mod tests {
         assert_eq!(uses(switch), [(SwitchIn, None)]);
         let unknown = Effect::Custom(crate::effect::CustomId(1));
         assert_eq!(uses(unknown), [(Purpose::Unknown, None)]);
+    }
+
+    #[test]
+    fn devolving_forbidding_and_entering_are_told_apart() {
+        let devolve = Effect::Devolve {
+            target: Target::Chosen(V0),
+            to: Destination::Hand,
+        };
+        assert_eq!(uses(devolve), [(Purpose::Devolve, None)]);
+        let back = Effect::ReturnToHand {
+            target: Target::Chosen(V0),
+        };
+        assert_eq!(uses(back), [(Purpose::ToHand, None)]);
+        assert_eq!(
+            uses(Effect::PutInActive { card: V0 }),
+            [(Purpose::ToActive, None)]
+        );
+        let forbid = |target, attack| Effect::ForbidAttack {
+            target,
+            attack,
+            duration: Duration::OpponentsNextTurn,
+        };
+        assert_eq!(
+            uses(forbid(Target::Chosen(V1), V0)),
+            [(Purpose::ForbidAttack, None)]
+        );
+        assert_eq!(
+            uses(forbid(Target::Chosen(V0), V1)),
+            [(Purpose::ReceiveEffect, None)]
+        );
+        // 何回選んだかで、ダメージが決まる。
+        let times = Expr::TimesPicked {
+            picked: V0,
+            pokemon: V1,
+        };
+        let each = Effect::ForEachPokemon {
+            pokemon: V0,
+            each: V1,
+            body: Box::new(counters(V1, times)),
+        };
+        let expected = [Purpose::PlaceDamageCounters, Purpose::Amount];
+        assert_eq!(uses(each), expected.map(|purpose| (purpose, None)));
+        for selection in [
+            Selection::Between(Expr::Count(V0), Expr::Const(4)),
+            Selection::Between(Expr::Const(1), Expr::Count(V0)),
+            Selection::Repeated(Expr::Count(V0)),
+        ] {
+            let mut choose = choose_cards(CardSource::Stadium, V1);
+            if let Effect::ChooseCards { selection: s, .. } = &mut choose {
+                *s = selection;
+            }
+            assert_eq!(uses(choose), [(Purpose::Amount, None)]);
+        }
     }
 
     #[test]
