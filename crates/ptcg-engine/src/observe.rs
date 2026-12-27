@@ -8,7 +8,7 @@ mod now;
 
 use std::num::NonZeroU8;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, EffectPeriod, Origin};
 use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
@@ -555,7 +555,7 @@ impl DeckPosition {
 }
 
 /// 見えている 1 枚のカード。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
     idx: CardIdx,
     id: CardId,

@@ -267,7 +267,7 @@ impl Side {
                     .expect("どうぐをつけられない");
             }
             state
-                .place_damage_counters(pokemon, spec.counters)
+                .place_damage_counters(pokemon, spec.counters, None)
                 .expect("場にいる");
             if zone == Zone::Active {
                 let target = state
@@ -599,7 +599,7 @@ impl Game {
     /// `pokemon` が場にいないとき。
     pub fn place_damage_counters(&mut self, pokemon: CardIdx, count: u16) {
         self.state
-            .place_damage_counters(pokemon, DamageCounters(count))
+            .place_damage_counters(pokemon, DamageCounters(count), None)
             .expect("場にいるポケモン");
     }
 

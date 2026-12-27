@@ -473,6 +473,10 @@ impl GameState {
         self.core.remember(Some(decision));
     }
 
+    pub(crate) fn events(&self) -> &EventQueue {
+        &self.events
+    }
+
     pub(crate) fn events_mut(&mut self) -> &mut EventQueue {
         &mut self.events
     }
@@ -1516,7 +1520,8 @@ impl GameState {
         Ok(!prizes.is_empty())
     }
 
-    /// 場のポケモン `pokemon`（いちばん上のカード）に、ダメカンを `counters` 個のせる。
+    /// 場のポケモン `pokemon`（いちばん上のカード）に、`attacker` のワザのダメージでダメカンを
+    /// `counters` 個のせる。
     ///
     /// # Errors
     ///
@@ -1525,6 +1530,7 @@ impl GameState {
         &mut self,
         pokemon: CardIdx,
         counters: DamageCounters,
+        attacker: Option<CardIdx>,
     ) -> Result<(), ZoneError> {
         let placed = self.add_damage_counters(pokemon, counters)?;
         if placed != DamageCounters::default()
@@ -1533,6 +1539,7 @@ impl GameState {
             self.emit(Event::Damaged {
                 pokemon,
                 counters: placed,
+                attacker: attacker.and_then(|card| self.pokemon_ref(card)),
             });
         }
         Ok(())
@@ -1548,6 +1555,7 @@ impl GameState {
         &mut self,
         pokemon: CardIdx,
         counters: DamageCounters,
+        source: Option<CardIdx>,
     ) -> Result<DamageCounters, ZoneError> {
         let placed = self.add_damage_counters(pokemon, counters)?;
         if placed != DamageCounters::default()
@@ -1556,6 +1564,7 @@ impl GameState {
             self.emit(Event::DamageCountersPlaced {
                 pokemon,
                 counters: placed,
+                source: source.and_then(|card| self.card_view(card)),
             });
         }
         Ok(placed)

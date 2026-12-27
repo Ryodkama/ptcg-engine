@@ -1383,11 +1383,14 @@ impl EffectFrame {
             }
             Effect::PlaceDamageCounters { target, count } => {
                 let counters = counters(self.scope(state).eval(&count));
+                let source = Some(self.origin.card());
                 for card in self.target_cards(state, target) {
                     if shielded.contains(&card) || self.counters_blocked(state, card) {
                         continue;
                     }
-                    if state.put_damage_counters(card, counters)? != DamageCounters::default() {
+                    if state.put_damage_counters(card, counters, source)?
+                        != DamageCounters::default()
+                    {
                         self.mark_performed();
                     }
                 }
@@ -1904,7 +1907,7 @@ impl EffectFrame {
                 })
             };
             let alive_before = !knocked_out(state);
-            state.place_damage_counters(target, amount)?;
+            state.place_damage_counters(target, amount, Some(attacker))?;
             // 残り HP より多くても、計算したダメージの全部を与えたとする。
             let to_opponents_active = state
                 .find_pokemon(target)

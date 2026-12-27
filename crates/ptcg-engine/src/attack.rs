@@ -686,7 +686,7 @@ impl AttackFrame {
         if face == CoinFace::Heads {
             return Ok(Some(false));
         }
-        state.put_damage_counters(card, CONFUSION_COUNTERS)?;
+        state.put_damage_counters(card, CONFUSION_COUNTERS, None)?;
         Ok(Some(true))
     }
 
