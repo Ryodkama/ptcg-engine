@@ -319,12 +319,9 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "{held}を好きなだけトラッシュし、その枚数×{n}ダメージ追加。",
         build: |p, v| {
-            let (discard, count) = discard_held(p, Selection::AnyNumber, v)?;
-            Ok(Piece::Damage {
-                first: Some(discard),
-                parts: bonus_damage(mul(count, p.n(0)?)),
-                may_choose_none: true,
-            })
+            let unit = p.n(0)?;
+            let discarded = discard_held(p, Selection::AnyNumber, v)?;
+            Ok(discarded.piece(|count| bonus_damage(mul(count, unit)), true))
         },
         follow: Follow::Nothing,
     },

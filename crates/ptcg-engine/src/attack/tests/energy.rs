@@ -1,4 +1,4 @@
-//! ワザを使うポケモンのエネルギーで防ぐ効果のテスト。ワザの途中でエネルギーをトラッシュしても、使った
+//! ワザを使うポケモンのエネルギーで防ぐ効果のテスト。ダメージのあとにトラッシュしても、ダメージを計算した
 //! ときのエネルギーで判定する（公式 Q&A のトリデプス「たいこのぼうへき」とメガリザードンXex
 //! 「インフェルノX」、アバゴーラ「マイティシェル」とレシラムex「ブレイズバースト」）。
 
@@ -9,7 +9,7 @@ use crate::effect::{
     PokemonGroup, Selection, Target, Var,
 };
 
-/// ワザは、エネルギーを 1 枚トラッシュしてから 30 ダメージを与え、ダメカンを 1 個のせる。
+/// ワザは、エネルギーを 1 枚選び、30 ダメージを与えてからトラッシュし、ダメカンを 1 個のせる。
 const SPENDER: CardId = CardId(1);
 /// [`SPENDER`] と同じワザを、2 回連続で使える。
 const TWICE: CardId = CardId(2);
@@ -20,6 +20,8 @@ const FEW: CardId = CardId(4);
 /// 特殊エネルギーがついている相手のポケモンから、ワザのダメージや効果を受けない。[`SPENDER`] のワザを持つ。
 const SPECIAL: CardId = CardId(5);
 const SPECIAL_ENERGY: CardId = CardId(6);
+/// [`SPENDER`] のワザのトラッシュを、ダメージを与える前に行う。
+const EARLY: CardId = CardId(7);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -27,8 +29,9 @@ const V1: Var = Var(1);
 const HIT: DamageCounters = DamageCounters(4);
 const NONE: DamageCounters = DamageCounters(0);
 
-fn spending(pokemon: TestPokemon) -> TestPokemon {
-    let discard = Effect::seq([
+/// 1 枚選ぶことと、選んだエネルギーをトラッシュすること。
+fn choose_and_discard() -> [Effect; 2] {
+    [
         Effect::ChooseCards {
             chooser: PlayerSpec::You,
             from: CardSource::Attached(Target::This),
@@ -40,14 +43,22 @@ fn spending(pokemon: TestPokemon) -> TestPokemon {
             cards: V0,
             to: Destination::Discard,
         },
-    ]);
+    ]
+}
+
+fn a_counter() -> Effect {
+    Effect::PlaceDamageCounters {
+        target: Target::Active(PlayerSpec::Opponent),
+        count: Expr::Const(1),
+    }
+}
+
+fn spending(pokemon: TestPokemon) -> TestPokemon {
+    let [choose, discard] = choose_and_discard();
     pokemon
         .attack(&[], 30)
-        .before_damage(discard)
-        .effect(Effect::PlaceDamageCounters {
-            target: Target::Active(PlayerSpec::Opponent),
-            count: Expr::Const(1),
-        })
+        .before_damage(choose)
+        .effect(Effect::seq([discard, a_counter()]))
 }
 
 fn cards() -> Arc<dyn CardCatalog> {
@@ -72,7 +83,13 @@ fn cards() -> Arc<dyn CardCatalog> {
         Effect::UseAttack(V1),
     ]);
     let twice = this(ContinuousEffect::AttackTwice { own_only: true });
+    let [choose, discard] = choose_and_discard();
+    let early = basic()
+        .attack(&[], 30)
+        .before_damage(Effect::seq([choose, discard]))
+        .effect(a_counter());
     TestCatalog::new()
+        .add_pokemon(EARLY, early)
         .add_pokemon(SPENDER, spending(basic()))
         .add_pokemon(TWICE, spending(basic()).ability([twice]))
         .add_pokemon(COPIER, basic().attack_without_damage(&[]).effect(copy))
@@ -134,7 +151,7 @@ const CASES: [(CardId, &[CardId], CardId, DamageCounters); 5] = [
 ];
 
 #[test]
-fn the_energy_is_judged_before_it_is_discarded() {
+fn the_energy_is_judged_when_the_damage_is_calculated() {
     for (defender, energies, spent, taken) in CASES {
         let mut game = game(SPENDER, energies, defender);
         game.use_attack(0);
@@ -145,9 +162,25 @@ fn the_energy_is_judged_before_it_is_discarded() {
     }
 }
 
-/// 写したワザでも、写すワザを宣言したときのエネルギーで判定する。
+/// 「ダメージを与える前に」変わったエネルギーは、変わったあとで判定する（公式 Q&A のバリヤード
+/// 「ものまねバリア」とサクラビス「クレシェンドウェーブ」）。
 #[test]
-fn a_copied_attack_uses_the_energy_at_the_declaration() {
+fn a_change_before_the_damage_counts() {
+    for (defender, energies, spent, taken) in [
+        (FEW, FIRES, FIRE_ENERGY, NONE),
+        (SPECIAL, MIXED, SPECIAL_ENERGY, HIT),
+    ] {
+        let mut game = game(EARLY, &energies, defender);
+        game.use_attack(0);
+        spend(&mut game, spent);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(OPPONENT), taken, "{defender:?}");
+    }
+}
+
+/// 写したワザでも、写したワザのダメージを計算するときのエネルギーで判定する。
+#[test]
+fn a_copied_attack_judges_the_energy_in_the_same_way() {
     for (defender, energies, spent, taken) in CASES {
         let mut game = game(COPIER, energies, defender);
         game.use_attack(0);
@@ -161,7 +194,7 @@ fn a_copied_attack_uses_the_energy_at_the_declaration() {
     }
 }
 
-/// 2 回目のワザは、2 回目を宣言したときのエネルギーで判定する。
+/// 2 回目のワザは、1 回目でトラッシュしたあとのエネルギーで判定する。
 #[test]
 fn the_second_attack_uses_the_energy_left_by_the_first() {
     for (defender, energies, spent, first, second) in [

@@ -8,7 +8,7 @@ use std::fmt;
 
 use ptcg_cards::ParamError;
 use ptcg_cards::parts::{
-    AttackText, Params, bonus_damage, damage_weakness, ignoring_effects, minus_damage,
+    AttackText, Params, bonus_damage, damage_weakness, effects, ignoring_effects, minus_damage,
     times_damage, usable_on_first_turn, usable_when, without_weakness,
 };
 use ptcg_engine::{
@@ -894,28 +894,65 @@ pub(crate) fn hand_of(player: PlayerSpec) -> CardSource {
     }
 }
 
-/// `{held}` から選んでトラッシュすることと、トラッシュした枚数の式。
-fn discard_held(
-    p: &Bound,
-    selection: Selection,
-    vars: &mut Vars,
-) -> Result<(Effect, Expr), BuildError> {
-    let Held { from, filter } = p.held(0)?;
-    let store = vars.fresh()?;
-    let discard = Effect::seq([
-        Effect::ChooseCards {
-            chooser: YOU,
-            from,
-            filter,
-            selection,
-            store,
-        },
-        Effect::MoveCards {
+/// `{held}` をトラッシュし、その枚数でダメージが決まる句の部品。
+struct Discarded {
+    /// ダメージの前に行うこと。
+    first: Effect,
+    /// トラッシュする枚数。
+    count: Expr,
+    /// ダメージのあとに行うこと。
+    then: Option<Effect>,
+}
+
+impl Discarded {
+    /// `first` で `store` に入れたカードをトラッシュする。
+    ///
+    /// ポケモンについているエネルギーは、ダメージを与えたあとにトラッシュする。ダメージは、トラッシュする前の
+    /// 状態で計算するので（公式 Q&A のゲッコウガex「ぶんしんれんだ」と「ダブルターボエネルギー」）。どうぐを
+    /// トラッシュする文は、みな「ダメージを与える前に」と書かれている。
+    fn new(from: CardSource, first: Effect, store: Var) -> Self {
+        let discard = Effect::MoveCards {
             cards: store,
             to: Destination::Discard,
-        },
-    ]);
-    Ok((discard, Expr::Count(store)))
+        };
+        let (first, then) = if matches!(from, CardSource::Attached(_)) {
+            (first, Some(discard))
+        } else {
+            (Effect::seq([first, discard]), None)
+        };
+        Self {
+            first,
+            count: Expr::Count(store),
+            then,
+        }
+    }
+
+    /// `parts` で枚数からダメージを決める句。
+    fn piece(self, parts: impl FnOnce(Expr) -> AttackText, may_choose_none: bool) -> Piece {
+        let parts = parts(self.count);
+        Piece::Damage {
+            first: Some(self.first),
+            parts: match self.then {
+                Some(then) => parts.and(effects(then)),
+                None => parts,
+            },
+            may_choose_none,
+        }
+    }
+}
+
+/// `{held}` から選んでトラッシュする。
+fn discard_held(p: &Bound, selection: Selection, vars: &mut Vars) -> Result<Discarded, BuildError> {
+    let Held { from, filter } = p.held(0)?;
+    let store = vars.fresh()?;
+    let choose = Effect::ChooseCards {
+        chooser: YOU,
+        from,
+        filter,
+        selection,
+        store,
+    };
+    Ok(Discarded::new(from, choose, store))
 }
 
 /// `{coins}` を投げてから、オモテの数の式で決まる効果を行う。
@@ -1609,20 +1646,21 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
-    // 「×」の数を決めるためにトラッシュするので、ダメージの前に行う。
     Phrase {
         key: "{held}を{n}枚までトラッシュし、その枚数×{n}ダメージ。",
         build: |p, v| {
-            let (discard, count) = discard_held(p, up_to(p.n(0)?), v)?;
-            times(Some(discard), count, p.n(1)?)
+            let unit = p.n(1)?;
+            let discarded = discard_held(p, up_to(p.n(0)?), v)?;
+            Ok(discarded.piece(|count| times_damage(count, unit), false))
         },
         follow: Follow::Nothing,
     },
     Phrase {
         key: "{held}を好きなだけトラッシュし、その枚数×{n}ダメージ。",
         build: |p, v| {
-            let (discard, count) = discard_held(p, Selection::AnyNumber, v)?;
-            times(Some(discard), count, p.n(0)?)
+            let unit = p.n(0)?;
+            let discarded = discard_held(p, Selection::AnyNumber, v)?;
+            Ok(discarded.piece(|count| times_damage(count, unit), false))
         },
         follow: Follow::Nothing,
     },
@@ -1631,20 +1669,23 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             let Held { from, filter } = p.held(0)?;
             let store = v.fresh()?;
-            let discard = discard_all(from, filter, store);
-            times(Some(discard), Expr::Count(store), p.n(0)?)
+            let unit = p.n(0)?;
+            let collect = Effect::CollectCards {
+                from,
+                filter,
+                store,
+            };
+            let discarded = Discarded::new(from, collect, store);
+            Ok(discarded.piece(|count| times_damage(count, unit), false))
         },
         follow: Follow::Nothing,
     },
     Phrase {
         key: "{held}を{n}枚までトラッシュし、その枚数×{n}ダメージ追加。",
         build: |p, v| {
-            let (discard, count) = discard_held(p, up_to(p.n(0)?), v)?;
-            Ok(Piece::Damage {
-                first: Some(discard),
-                parts: bonus_damage(mul(count, p.n(1)?)),
-                may_choose_none: true,
-            })
+            let unit = p.n(1)?;
+            let discarded = discard_held(p, up_to(p.n(0)?), v)?;
+            Ok(discarded.piece(|count| bonus_damage(mul(count, unit)), true))
         },
         follow: Follow::Nothing,
     },

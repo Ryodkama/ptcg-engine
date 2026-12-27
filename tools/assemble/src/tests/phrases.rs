@@ -710,30 +710,36 @@ fn discarded_cards_decide_the_damage() {
         ),
     ] {
         let text = format!("{held}を{how}トラッシュし、その枚数×30ダメージ。");
+        // ついているエネルギーは、ダメージのあとにトラッシュする。
+        let then = matches!(from, CardSource::Attached(_));
+        let choose = cards(from, filter, selection, 0);
+        let discard = move_to(0, Destination::Discard);
+        let (first, then) = if then {
+            (choose, Some(discard))
+        } else {
+            (Effect::seq([choose, discard]), None)
+        };
         assert_eq!(
             def(&text, TIMES),
             AttackDef {
-                before_damage: Some(Effect::seq([
-                    cards(from, filter, selection, 0),
-                    move_to(0, Destination::Discard),
-                ])),
+                before_damage: Some(first),
                 damage: vec![opp_active(Expr::Mul(b(c(30)), b(Expr::Count(Var(0)))))],
+                effects: then,
                 ..AttackDef::default()
             },
             "{text}"
         );
     }
-    assert_eq!(
-        def(
-            "このポケモンについている雷エネルギーをすべてトラッシュし、その枚数×30ダメージ。",
-            TIMES
-        )
-        .before_damage,
-        Some(Effect::seq([
-            collect(attached(Target::This), of(EnergyType::Lightning), 0),
-            move_to(0, Destination::Discard),
-        ]))
+    let all = def(
+        "このポケモンについている雷エネルギーをすべてトラッシュし、その枚数×30ダメージ。",
+        TIMES,
     );
+    let lightning = of(EnergyType::Lightning);
+    assert_eq!(
+        all.before_damage,
+        Some(collect(attached(Target::This), lightning, 0))
+    );
+    assert_eq!(all.effects, Some(move_to(0, Destination::Discard)));
 }
 
 /// 「{n}枚まで」は 0 枚を選べるので、「のぞむなら」があってもなくても同じ。C++ 版も、行うかを別に聞かない。
@@ -741,11 +747,17 @@ fn discarded_cards_decide_the_damage() {
 fn wishing_to_discard_up_to_some_cards_is_choosing_none() {
     let text = "自分のベンチポケモンについているエネルギーを2枚までトラッシュし、その枚数×60ダメージ追加。";
     let expected = AttackDef {
-        before_damage: Some(Effect::discard_energy(Target::Bench(YOU), up_to(2), Var(0))),
+        before_damage: Some(cards(
+            CardSource::Attached(Target::Bench(YOU)),
+            CardFilter::Any,
+            up_to(2),
+            0,
+        )),
         damage: vec![opp_active(Expr::Add(
             b(c(30)),
             b(mul(Expr::Count(Var(0)), 60)),
         ))],
+        effects: Some(move_to(0, Destination::Discard)),
         ..AttackDef::default()
     };
     assert_eq!(def(text, PLUS), expected);
@@ -1543,12 +1555,11 @@ fn damage_to_a_pokemon_can_have_a_condition() {
     );
 }
 
-/// 「〜トラッシュし、」のあとの句は、トラッシュできなくても行う（上級ガイド p.17、37）。ダメージも
-/// 効果文の順に、段階 5 で与える（docs/design-effects.md 2.2）。
+/// 「〜トラッシュし、」のあとの句は、トラッシュできなくても行う（上級ガイド p.17、37）。ダメージは
+/// 段階 5 で、エネルギーを選んだあと、トラッシュする前に与える（公式 Q&A のゲッコウガex）。
 #[test]
 fn a_lead_runs_before_the_rest_of_the_sentence() {
     let this = CardSource::Attached(Target::This);
-    let discard_two = Effect::discard_energy(Target::This, units(2), Var(0));
     let discard_all = Effect::seq([
         collect(this, CardFilter::Any, 0),
         move_to(0, Destination::Discard),
@@ -1572,7 +1583,11 @@ fn a_lead_runs_before_the_rest_of_the_sentence() {
     assert_effects([
         (
             "このポケモンについているエネルギーを2個トラッシュし、相手のポケモン2匹に、それぞれ90ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
-            Effect::seq([discard_two.clone(), hit(PokemonGroup::Field(OPP), 2, 90)]),
+            Effect::seq([
+                cards(this, CardFilter::Any, units(2), 0),
+                hit(PokemonGroup::Field(OPP), 2, 90),
+                move_to(0, Destination::Discard),
+            ]),
         ),
         (
             "このポケモンについているエネルギーをすべてトラッシュし、相手のバトルポケモンをマヒにする。",
@@ -1586,15 +1601,16 @@ fn a_lead_runs_before_the_rest_of_the_sentence() {
             },
         ),
     ]);
-    // 「にも」は、表記のダメージを与えてから、トラッシュし、ベンチに与える
+    // 「にも」は、表記のダメージとベンチへのダメージを与えてから、トラッシュする
     let text = "このポケモンについているエネルギーをすべてトラッシュし、相手のベンチポケモン1匹にも、90ダメージ。";
     assert_eq!(
         def(text, PLAIN),
         AttackDef {
             damage: vec![opp_active(c(30))],
             effects: Some(Effect::seq([
-                discard_all,
-                hit(PokemonGroup::Bench(OPP), 1, 90)
+                collect(this, CardFilter::Any, 0),
+                hit(PokemonGroup::Bench(OPP), 1, 90),
+                move_to(0, Destination::Discard),
             ])),
             ..AttackDef::default()
         }
@@ -1623,17 +1639,19 @@ fn if_done_follows_only_a_wish() {
     let wish = "のぞむなら、このポケモンについている水エネルギーを1個選び、トラッシュする。";
     let text = format!("{wish}その場合、相手のベンチポケモン全員にも、それぞれ40ダメージ。");
     let water = CardFilter::EnergyOf(EnergyType::Water);
-    let discard = Effect::Optional {
+    // エネルギーは、ダメージのあとにトラッシュする（公式 Q&A のオーガポン いどのめんex）
+    let expected = Effect::Optional {
         chooser: YOU,
         effect: Box::new(Effect::seq([
             cards(CardSource::Attached(Target::This), water, units(1), 0),
+            Effect::when(
+                Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, c(1)),
+                Effect::Damage(DamageSpec::new(Target::Bench(OPP), c(40))),
+            ),
             move_to(0, Destination::Discard),
         ])),
     };
-    assert_eq!(
-        def(&text, PLAIN).effects,
-        Some(discard.and_then(Effect::Damage(DamageSpec::new(Target::Bench(OPP), c(40)))))
-    );
+    assert_eq!(def(&text, PLAIN).effects, Some(expected));
     assert_eq!(try_assemble(&text).unwrap().steps[1].rules, [Rule::IfDone]);
     for text in [
         "その場合、自分の山札を1枚引く。".to_owned(),
