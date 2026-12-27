@@ -4,7 +4,8 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
     CardId, CardTag, CardTags, Choice, CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind,
-    EnergyType, PlayerId, RetreatCost, SpecialCondition, Stage, TrainerKind, Zone,
+    EnergyType, PlayerId, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
+    WeaknessModifier, Zone,
 };
 
 use crate::data::{BasicEnergy, CardData, Pokemon, PokemonAttack};
@@ -336,6 +337,14 @@ fn the_chosen_attack_is_forbidden() {
     game.end_turn();
     game.end_turn();
     assert_eq!(game.offered_attacks(), [0, 1]);
+    // 選ぶのは、相手のポケモンが持つワザ。
+    let mut game = holder_game(with_text(None, TEXT), HOLDER.into(), Side::new(), plain());
+    game.use_attack(0);
+    let choices = game.decision().choices().to_vec();
+    assert_eq!(choices.len(), 1);
+    let theirs = game.active(OPPONENT).card();
+    let is_theirs = |choice| matches!(choice, Choice::AttackOf { card, .. } if card == theirs);
+    assert!(is_theirs(choices[0]));
 }
 
 #[effect_test(
@@ -350,8 +359,8 @@ fn a_small_deck_spreads_damage() {
         let mut game = holder_game(holder, HOLDER.into(), you, opponent);
         game.use_attack(0);
         if deck == 3 {
-            pick(&mut game, PLAIN);
-            pick(&mut game, PLAIN);
+            must_pick(&mut game, PLAIN);
+            must_pick(&mut game, PLAIN);
         }
         game.decision();
         let mut bench = on_bench(&game, OPPONENT);
@@ -407,12 +416,14 @@ fn only_damaged_benched_pokemon_are_hit() {
     const TEXT: &str = "ダメカンがのっているおたがいのベンチポケモン全員にも、それぞれ40ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
     let holder = with_text(Some((150, None)), TEXT);
     let benches = |side: Side| side.bench(PLAIN).bench(pokemon(PLAIN).counters(1));
-    let opponent = benches(plain());
-    let mut game = holder_game(holder, HOLDER.into(), benches(Side::new()), opponent);
+    let opponent = benches(Side::new().active(pokemon(PLAIN).counters(1)));
+    let active = pokemon(HOLDER).counters(1);
+    let mut game = holder_game(holder, active, benches(Side::new()), opponent);
     hit(&mut game);
     assert_eq!(on_bench(&game, YOU), [0, 5]);
     assert_eq!(on_bench(&game, OPPONENT), [0, 5]);
-    assert_eq!(counters(&game, OPPONENT), 15);
+    let active = (counters(&game, YOU), counters(&game, OPPONENT));
+    assert_eq!(active, (1, 16));
 }
 
 #[effect_test(
@@ -421,8 +432,18 @@ fn only_damaged_benched_pokemon_are_hit() {
 fn discarded_energies_damage_a_chosen_pokemon() {
     const TEXT: &str = "自分の手札からエネルギーを3枚までトラッシュし、その枚数×60ダメージを、相手のポケモン1匹に与える。［ベンチは弱点・抵抗力を計算しない。］";
     let holder = with_text(None, TEXT);
+    let four = Side::new().hand([FIRE; 4]);
+    let opponent = plain().bench(EX);
+    let mut game = holder_game(holder.clone(), HOLDER.into(), four, opponent.clone());
+    game.use_attack(0);
+    for _ in 0..3 {
+        pick(&mut game, FIRE);
+    }
+    must_pick(&mut game, PLAIN);
+    game.decision();
+    assert_eq!(counters(&game, OPPONENT), 18);
     let you = Side::new().hand([FIRE, GRASS, LEAF, FIRE]);
-    let mut game = holder_game(holder, HOLDER.into(), you, plain().bench(EX));
+    let mut game = holder_game(holder, HOLDER.into(), you, opponent);
     game.use_attack(0);
     assert_eq!(offered(&mut game), [FIRE, GRASS]);
     pick(&mut game, FIRE);
@@ -464,6 +485,18 @@ fn counters_are_moved_freely_among_the_opponents_pokemon() {
     game.done();
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(counters(&game, OPPONENT), 2);
+    // ダメカンがのっているポケモンだけから選び、バトルポケモンにものせ替えられる。
+    let opponent = plain().bench(pokemon(EX).counters(1));
+    let mut game = holder_game(holder(), HOLDER.into(), Side::new(), opponent);
+    game.use_attack(0);
+    assert_eq!(offered(&mut game), [EX]);
+    pick(&mut game, EX);
+    must_pick(&mut game, PLAIN);
+    game.decision();
+    assert_eq!(
+        (counters(&game, OPPONENT), on_bench(&game, OPPONENT)),
+        (1, vec![0])
+    );
 }
 
 #[effect_test("相手の手札を見て、その中からカードを1枚選び、相手の山札の下にもどす。")]
@@ -490,11 +523,15 @@ fn a_card_in_the_opponents_hand_goes_under_the_deck() {
 )]
 fn each_pick_adds_damage_to_the_chosen_pokemon() {
     const TEXT: &str = "相手のポケモンを6回選び、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×20ダメージ。（1匹を2回以上選べる。）";
-    let holder = with_text(None, TEXT);
-    let opponent = plain().bench(EX).bench(LEAF);
+    let mut holder = with_text(None, TEXT);
+    holder.weakness = Some(Weakness {
+        energy_type: EnergyType::Fire,
+        modifier: WeaknessModifier::Times(2),
+    });
+    let opponent = Side::new().active(HOLDER).bench(EX).bench(LEAF);
     let mut game = holder_game(holder, HOLDER.into(), Side::new(), opponent);
     game.use_attack(0);
-    for id in [PLAIN, EX, PLAIN, PLAIN, EX, PLAIN] {
+    for id in [HOLDER, EX, HOLDER, HOLDER, EX, HOLDER] {
         pick(&mut game, id);
     }
     game.decision();
@@ -520,6 +557,7 @@ fn the_opponents_active_pokemon_is_discarded_without_prizes() {
     let (player, kind) = game.waiting();
     assert!(player == OPPONENT && matches!(kind, DecisionKind::NewActive { .. }));
     assert_eq!(sorted(game.ids(OPPONENT, Zone::Discard)), [PLAIN, FIRE]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [ROCKET]);
     assert_eq!(game.ids(YOU, Zone::Prizes).len(), 6);
     assert_eq!(game.active(YOU).energies().len(), 2);
     // トラッシュするエネルギーが無ければ、何も起きない。
@@ -625,11 +663,14 @@ fn basic_grass_energy_counts_as_two() {
     const TEXT: &str = "このポケモンがいるかぎり、自分のポケモン全員についている「基本草エネルギー」は、それぞれ草エネルギー2個ぶんとしてはたらく。この特性の効果は重ならない。";
     let active = pokemon(TERA).energies([GRASS, FIRE]);
     let you = Side::new().bench(HOLDER).bench(HOLDER);
-    let game = holder_game(with_ability(TEXT), active, you, plain());
+    let opponent = Side::new().active(pokemon(PLAIN).energies([GRASS]));
+    let game = holder_game(with_ability(TEXT), active, you, opponent);
     let view = game.state().observe(YOU);
-    let provided = view.player(YOU).active().unwrap().provided().to_vec();
-    let units: Vec<u8> = provided.iter().map(|energy| energy.units()).collect();
-    assert_eq!(units, [2, 1]);
+    for (player, expected) in [(YOU, vec![2, 1]), (OPPONENT, vec![1])] {
+        let provided = view.player(player).active().unwrap().provided().to_vec();
+        let units: Vec<u8> = provided.iter().map(|energy| energy.units()).collect();
+        assert_eq!(units, expected);
+    }
 }
 
 #[effect_test("このポケモンは、相手のワザや特性の効果を受けない。")]
@@ -763,12 +804,17 @@ fn benched_pokemon_get_no_counters_from_the_opponent() {
 fn a_dangerous_place_to_enter() {
     const TEXT: &str = "おたがいのプレイヤーは、それぞれ、自分の番に、たねポケモン（悪ポケモンをのぞく）をベンチに出すたび、そのポケモンにダメカンを2個のせる。";
     let kind = TrainerKind::Stadium;
-    let mut game = card_game(kind, TEXT, plain().hand([LEAF]), plain());
+    let mut dark = holder();
+    dark.pokemon_type = EnergyType::Darkness;
+    let you = plain().hand([CARD, LEAF, HOLDER]);
+    let mut game = scenario(dark, trainer(CARD.0, kind, TEXT), you, plain()).build();
     play(&mut game);
-    let card = game.in_hand(YOU, LEAF);
-    game.apply(Choice::PlayBasic { card });
-    main_phase(&mut game);
-    assert_eq!(on_bench(&game, YOU), [2]);
+    for id in [LEAF, HOLDER] {
+        let card = game.in_hand(YOU, id);
+        game.apply(Choice::PlayBasic { card });
+        main_phase(&mut game);
+    }
+    assert_eq!(on_bench(&game, YOU), [2, 0]);
 }
 
 #[effect_test(
@@ -777,7 +823,8 @@ fn a_dangerous_place_to_enter() {
 fn a_wider_bench_for_terastal_players() {
     const TEXT: &str = "自分の場に「テラスタル」のポケモンがいるプレイヤーが、ベンチに出せるポケモンの数は8匹になる。（このカードがトラッシュされたときか、自分の場に「テラスタル」のポケモンがいなくなったとき、ベンチが5匹になるまでトラッシュする。おたがいにトラッシュするなら、このカードの持ち主から行う。）";
     let you = (0..5).fold(Side::new().active(TERA), |side, _| side.bench(PLAIN));
-    let you = you.hand([CARD, PLAIN]).deck([FIRE; 3]);
+    let you = you.hand([CARD, PLAIN, PLAIN, PLAIN, PLAIN]);
+    let you = you.deck([FIRE; 3]);
     let opponent = (0..5).fold(Side::new().active(TERA), |side, _| side.bench(PLAIN));
     let opponent = opponent.hand([PLAIN]);
     let card = trainer(CARD.0, TrainerKind::Stadium, TEXT);
@@ -785,7 +832,12 @@ fn a_wider_bench_for_terastal_players() {
     let basic = game.in_hand(YOU, PLAIN);
     assert!(!game.offers(Choice::PlayBasic { card: basic }));
     play(&mut game);
-    assert!(game.offers(Choice::PlayBasic { card: basic }));
+    for _ in 0..3 {
+        let card = game.in_hand(YOU, PLAIN);
+        game.apply(Choice::PlayBasic { card });
+    }
+    let ninth = game.in_hand(YOU, PLAIN);
+    assert!(!game.offers(Choice::PlayBasic { card: ninth }));
     game.end_turn();
     let card = game.in_hand(OPPONENT, PLAIN);
     assert!(game.offers(Choice::PlayBasic { card }));
@@ -853,8 +905,10 @@ fn a_card_in_hand_can_go_on_top_of_the_deck() {
 fn a_search_that_ends_the_turn() {
     const TEXT: &str = "おたがいのプレイヤーは、自分の番ごとに1回、自分の山札からたねポケモンを1枚選び、ベンチに出してよい。そして山札を切る。この効果を使ったなら、自分の番は終わる。";
     for found in [true, false] {
-        let you = plain().deck([FIRE, LEAF, LEAF, STAGE1]);
-        let mut game = card_game(TrainerKind::Stadium, TEXT, you, plain());
+        let you = (0..4).fold(plain(), |side, _| side.bench(PLAIN));
+        let you = you.deck([FIRE, LEAF, LEAF, STAGE1]);
+        let opponent = (0..5).fold(plain(), |side, _| side.bench(PLAIN));
+        let mut game = card_game(TrainerKind::Stadium, TEXT, you, opponent);
         use_stadium(&mut game);
         assert_eq!(offered(&mut game), [LEAF]);
         if found {
@@ -863,7 +917,7 @@ fn a_search_that_ends_the_turn() {
             game.done();
         }
         assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
-        assert_eq!(on_bench(&game, YOU).len(), usize::from(found));
+        assert_eq!(on_bench(&game, YOU).len(), 4 + usize::from(found));
     }
 }
 
@@ -901,6 +955,7 @@ fn healing_costs_an_energy() {
         Side::new()
             .active(active.clone())
             .bench(pokemon(EX).counters(1))
+            .bench(LEAF)
     };
     let mut game = card_game(TrainerKind::Item, TEXT, you(), plain());
     game.play(CARD);
@@ -908,7 +963,10 @@ fn healing_costs_an_energy() {
     must_pick(&mut game, PLAIN);
     must_pick(&mut game, GRASS);
     main_phase(&mut game);
-    assert_eq!((counters(&game, YOU), on_bench(&game, YOU)), (2, vec![1]));
+    assert_eq!(
+        (counters(&game, YOU), on_bench(&game, YOU)),
+        (2, vec![1, 0])
+    );
     assert_eq!(game.active(YOU).energies().len(), 1);
 }
 
@@ -1193,7 +1251,7 @@ fn a_tool_saves_a_healthy_pokemon_once() {
 )]
 fn a_heavy_pokemon_passes_its_energies() {
     const TEXT: &str = "このカードをつけているにげるためのエネルギーが4個のポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンについている基本エネルギーを3枚まで選び、自分のベンチポケモンに好きなようにつけ替える。";
-    for (retreat, asked) in [(4, true), (3, false)] {
+    for (retreat, asked) in [(4, true), (3, false), (5, false)] {
         let card = trainer(CARD.0, TrainerKind::Tool, TEXT);
         let mut heavy = with_text(Some((10, None)), "");
         heavy.retreat = RetreatCost(retreat);
@@ -1206,6 +1264,7 @@ fn a_heavy_pokemon_passes_its_energies() {
             // 1 枚もつけ替えないことはできない（公式 Q&A）。
             assert!(!game.offers(Choice::Done));
             pick_by(&mut game, OPPONENT, FIRE);
+            assert!(game.offers(Choice::Done));
             pick_by(&mut game, OPPONENT, GRASS);
             game.done();
             for (energy, to) in [(FIRE, EX), (GRASS, LEAF)] {
@@ -1273,14 +1332,16 @@ fn a_heavy_pokemon_passes_its_only_energy() {
     let opponent = Side::new().active(active).bench(EX).bench(LEAF);
     let mut game = scenario(heavy, card, plain(), opponent).build();
     game.use_attack(0);
-    while game.waiting() != (YOU, DecisionKind::TakePrize { count: 1 }) {
-        let id = if offered(&mut game).contains(&FIRE) {
-            FIRE
-        } else {
-            EX
-        };
-        pick_by(&mut game, OPPONENT, id);
+    if offered(&mut game) == [FIRE] {
+        pick_by(&mut game, OPPONENT, FIRE);
     }
+    if offered(&mut game) == [FIRE] {
+        pick_by(&mut game, OPPONENT, FIRE);
+    }
+    assert_eq!(offered(&mut game), [EX, LEAF]);
+    assert!(!game.offers(Choice::Done));
+    pick_by(&mut game, OPPONENT, EX);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakePrize { count: 1 }));
     assert_eq!(game.state().zones(OPPONENT).bench()[0].energies().len(), 1);
 }
 

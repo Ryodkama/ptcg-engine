@@ -729,7 +729,7 @@ fn a_stronger_next_attack_is_recognized_by_name() {
     let cards = TestCatalog::new()
         .add_pokemon(PUNCHER, punch(basic(), 10))
         .add_pokemon(SAME_NAME, punch(basic(), 20))
-        .add_pokemon(MIMIC, mimic.effect(copy))
+        .add_pokemon(MIMIC, mimic.effect(copy).attack(&[], 30))
         .build();
     let start = || {
         let you = Side::new().active(MIMIC).bench(PUNCHER).bench(SAME_NAME);
@@ -754,6 +754,15 @@ fn a_stronger_next_attack_is_recognized_by_name() {
         copied.end_turn();
     }
     assert_eq!(copied.damage_counters(OPPONENT), DamageCounters(2));
+
+    // 書かれているほかのワザにも働かない。
+    let mut other = start();
+    other.use_attack(0);
+    pick(&mut other, PUNCHER, 0);
+    other.end_turn();
+    other.use_attack(1);
+    other.decision();
+    assert_eq!(other.damage_counters(OPPONENT), DamageCounters(1 + 3));
 }
 
 /// 「このポケモンが「●●」を使うためのエネルギー」は、使うポケモンにかかる。ほかのポケモンが同じワザを使うときは
