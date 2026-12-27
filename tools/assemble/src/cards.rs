@@ -19,7 +19,7 @@ pub struct AttackCase {
     pub text: String,
     /// ダメージの表記。
     pub printed: Option<Damage>,
-    /// そのポケモンのワザの名前。並び順どおり。
+    /// そのカードのワザの名前。並び順どおり。
     pub attacks: Vec<String>,
 }
 
@@ -37,17 +37,14 @@ impl AttackCases {
     pub fn new(db: &CardDb) -> Self {
         let mut cases = Vec::new();
         for card in db.cards() {
-            let CardData::Pokemon(pokemon) = card else {
-                continue;
-            };
-            let attacks: Vec<String> = pokemon.attacks.iter().map(|a| a.name.clone()).collect();
-            for (index, attack) in (0..=u8::MAX).map(AttackIndex).zip(&pokemon.attacks) {
+            let attacks: Vec<String> = card.attacks().iter().map(|a| a.name.clone()).collect();
+            for (index, attack) in (0..=u8::MAX).map(AttackIndex).zip(card.attacks()) {
                 let text = normalize(&attack.text);
                 if text.is_empty() {
                     continue;
                 }
                 cases.push(AttackCase {
-                    card: pokemon.id,
+                    card: card.id(),
                     index,
                     text,
                     printed: attack.damage,
@@ -163,24 +160,19 @@ impl UsageCases {
     pub fn new(db: &CardDb) -> Self {
         let mut cases = Vec::new();
         for card in db.cards() {
+            let attacks: Vec<String> = card.attacks().iter().map(|a| a.name.clone()).collect();
+            for (index, ability) in (0..=u8::MAX).map(AbilityIndex).zip(card.abilities()) {
+                cases.push(UsageCase {
+                    card: card.id(),
+                    slot: EffectSlot::Ability(index),
+                    text: normalize(&ability.text),
+                    holder: UsageHolder::Ability {
+                        name: ability.name.clone(),
+                        attacks: attacks.clone(),
+                    },
+                });
+            }
             match card {
-                CardData::Pokemon(pokemon) => {
-                    let attacks: Vec<String> =
-                        pokemon.attacks.iter().map(|a| a.name.clone()).collect();
-                    for (index, ability) in (0..=u8::MAX).map(AbilityIndex).zip(&pokemon.abilities)
-                    {
-                        let slot = EffectSlot::Ability(index);
-                        cases.push(UsageCase {
-                            card: pokemon.id,
-                            slot,
-                            text: normalize(&ability.text),
-                            holder: UsageHolder::Ability {
-                                name: ability.name.clone(),
-                                attacks: attacks.clone(),
-                            },
-                        });
-                    }
-                }
                 CardData::Trainer(trainer) => cases.push(UsageCase {
                     card: trainer.id,
                     slot: EffectSlot::Trainer,
@@ -195,7 +187,7 @@ impl UsageCases {
                         name: energy.name.clone(),
                     },
                 }),
-                CardData::BasicEnergy(_) => {}
+                CardData::Pokemon(_) | CardData::BasicEnergy(_) => {}
             }
         }
         Self {

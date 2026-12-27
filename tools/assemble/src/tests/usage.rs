@@ -15,9 +15,9 @@ use super::phrases::{
     up_to, zone,
 };
 use super::*;
-use crate::phrase::ability;
 use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
 use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
+use crate::phrase::{ability, fossils};
 use crate::usage::{ABILITY_FRAMES, ENDINGS, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
 
 /// 組み立てる特性の名前。
@@ -1847,7 +1847,12 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
     }
     // ワザだけが使う型は、`every_new_phrase_is_used` で確かめる。
     let phrases = [usage::PHRASES, NAMED, AGAINST_ATTACKER, ON_HOLDER];
-    let passives = [PASSIVES, TOOL_PASSIVES, ability::PASSIVES];
+    let passives = [
+        PASSIVES,
+        TOOL_PASSIVES,
+        ability::PASSIVES,
+        fossils::PASSIVES,
+    ];
     let frames = [ABILITY_FRAMES, TRAINER_FRAMES, STADIUM_COSTS];
     let unused: Vec<&str> = phrases
         .iter()

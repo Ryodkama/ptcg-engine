@@ -1899,6 +1899,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::CollectCards { .. }
         | Effect::OrderForCoins { .. }
         | Effect::ChoosePokemon { .. }
+        | Effect::ChooseReceiver { .. }
         | Effect::MoveCards { .. }
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
@@ -1908,6 +1909,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::Clear(_)
+        | Effect::Exclude { .. }
         | Effect::PickUnseen { .. }
         | Effect::PlaceDamageCounters { .. }
         | Effect::RemoveDamageCounters { .. }

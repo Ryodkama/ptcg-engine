@@ -27,11 +27,18 @@ pub(crate) mod ability;
 pub(crate) mod cards;
 pub(crate) mod energy;
 pub(crate) mod field;
+pub(crate) mod fossils;
 pub(crate) mod passive;
 pub(crate) mod usage;
 
 /// 句の型の表。ワザ、特性、トレーナーズのどれでも使う。
-pub(crate) const TABLES: &[&[Phrase]] = &[PHRASES, usage::PHRASES, cards::PHRASES, field::PHRASES];
+pub(crate) const TABLES: &[&[Phrase]] = &[
+    PHRASES,
+    usage::PHRASES,
+    cards::PHRASES,
+    field::PHRASES,
+    fossils::PHRASES,
+];
 
 /// 条件の句の型の表。
 pub(crate) const CONDITION_TABLES: &[&[Condition]] =
@@ -46,6 +53,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     usage::ATTACK_NAMED,
     cards::NAMED,
     field::NAMED,
+    fossils::NAMED,
 ];
 
 const YOU: PlayerSpec = PlayerSpec::You;

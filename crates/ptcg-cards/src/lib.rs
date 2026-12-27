@@ -11,8 +11,8 @@ mod skill_name;
 mod testing;
 
 pub use data::{
-    BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, PokemonAbility, PokemonAttack,
-    Regulation, SpecialEnergy, Trainer,
+    BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Fossil, Pokemon, PokemonAbility,
+    PokemonAttack, Regulation, SpecialEnergy, Trainer,
 };
 pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,

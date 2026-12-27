@@ -155,7 +155,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoCountersFromOpponents
         | E::NoOpponentsEffects
         | E::CountersCannotMove
-        | E::StaysInDiscard => NOTHING,
+        | E::StaysInDiscard
+        | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
         | E::WeaknessType(energy_type) => argument(Argument::Type(energy_type)),
@@ -232,6 +233,14 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         } => Detail {
             argument: Argument::Tag(tag),
             ..amount(change)
+        },
+        E::DamageToOpponentsActiveEvolved(change) => Detail {
+            argument: Argument::Evolved,
+            ..amount(change)
+        },
+        E::WeaknessTimes(times) => Detail {
+            sets_amount: true,
+            ..amount(times)
         },
         E::CannotPlayWithTag(tag) => argument(Argument::Tag(tag)),
         E::ConditionCounters { condition, change } => {
@@ -331,6 +340,9 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         AttackerKind::WithTag(tag) | AttackerKind::BasicWithTag(tag) => Argument::Tag(tag),
         AttackerKind::InCondition(condition) => Argument::Condition(condition),
         AttackerKind::WithAbility => Argument::WithAbility,
+        AttackerKind::WithSpecialEnergy => Argument::WithSpecialEnergy,
+        // 個数は `signature` で見分ける。
+        AttackerKind::EnergiesAtMost(_) => Argument::EnergiesAtMost,
     }
 }
 

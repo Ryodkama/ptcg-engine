@@ -459,6 +459,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )
         },
     },
+    // 句 このワザは、相手のサイドの残り枚数が{n}枚のときにしか使えない。（値 1）
+    Entry {
+        key: "このワザは、相手のサイドの残り枚数が1枚のときにしか使えない。",
+        build: |_| {
+            Ok(usable_when(Cond::Compare(
+                Expr::PrizesRemaining(PlayerSpec::Opponent),
+                Cmp::Eq,
+                n(1),
+            )))
+        },
+    },
     // 句 このワザを使ったなら、このポケモンは、バトル場をはなれるまで「{card_name}」が使えない。
     Entry {
         key: "このワザを使ったなら、このポケモンは、\

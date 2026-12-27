@@ -34,6 +34,8 @@ pub(crate) struct CardPool<'a> {
     pokemon: Vec<&'a Pokemon>,
     /// `pokemon` を名前で引く表。進化前を選ぶのに使う。
     by_name: BTreeMap<NameId, Vec<&'a Pokemon>>,
+    /// 化石を名前で引く表。そこから進化するポケモンの系統に入れる。
+    fossils: BTreeMap<NameId, Vec<CardId>>,
     trainers: Vec<&'a Trainer>,
     /// タイプごとの基本エネルギー。タイプごとに 1 つ。
     energies: Vec<(EnergyType, CardId)>,
@@ -66,6 +68,15 @@ impl<'a> CardPool<'a> {
                 }
             }
         }
+        let mut fossils: BTreeMap<NameId, Vec<CardId>> = BTreeMap::new();
+        for trainer in trainers
+            .iter()
+            .filter(|trainer: &&&Trainer| trainer.fossil.is_some())
+        {
+            if let Some(name) = db.name_id(trainer.id) {
+                fossils.entry(name).or_default().push(trainer.id);
+            }
+        }
         let mut by_name: BTreeMap<NameId, Vec<&Pokemon>> = BTreeMap::new();
         let mut without_line = Vec::new();
         // 進化前が先に決まるように、進化段階の順に見る。
@@ -73,7 +84,7 @@ impl<'a> CardPool<'a> {
             for &pokemon in candidates.iter().filter(|p| p.stage == stage) {
                 let has_line = match db.evolves_from(pokemon.id) {
                     None => stage == Stage::Basic,
-                    Some(from) => by_name.contains_key(&from),
+                    Some(from) => by_name.contains_key(&from) || fossils.contains_key(&from),
                 };
                 match db.name_id(pokemon.id) {
                     Some(name) if has_line => by_name.entry(name).or_default().push(pokemon),
@@ -90,6 +101,7 @@ impl<'a> CardPool<'a> {
             db,
             pokemon,
             by_name,
+            fossils,
             trainers,
             energies,
             special_energies,
@@ -120,11 +132,20 @@ impl<'a> CardPool<'a> {
         };
         let mut chosen: Vec<&Pokemon> = Vec::new();
         let targets = MIN_TARGETS + rng.next_u64() % (MAX_TARGETS - MIN_TARGETS + 1);
-        for _ in 0..targets {
+        let mut added = 0;
+        // 化石は対戦の準備で出せないので、たねポケモンが入るまで続ける。
+        while added < targets || !chosen.iter().any(|p| p.stage == Stage::Basic) {
+            added += 1;
             let Some(&target) = pick(rng, &self.pokemon) else {
                 break;
             };
-            for pokemon in self.line(rng, target) {
+            let line = self.line(rng, target);
+            let from = line.first().and_then(|p| self.db.evolves_from(p.id));
+            let fossils = from.and_then(|from| self.fossils.get(&from));
+            if let Some(&fossil) = fossils.and_then(|fossils| pick(rng, fossils)) {
+                deck.add(fossil, BASIC_COPIES);
+            }
+            for pokemon in line {
                 let copies = if pokemon.stage == Stage::Basic {
                     BASIC_COPIES
                 } else {

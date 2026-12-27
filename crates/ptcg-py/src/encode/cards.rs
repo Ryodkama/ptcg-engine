@@ -6,7 +6,7 @@
 use std::fmt;
 
 use ptcg_cards::{CardData, CardDb, OWNERS, Pokemon, PokemonAttack, Trainer};
-use ptcg_engine::{CardCatalog, CardId, CardTag, CardTags, OwnerId, WeaknessModifier};
+use ptcg_engine::{CardCatalog, CardId, CardTag, CardTags, OwnerId, Stage, WeaknessModifier};
 
 use super::number;
 use super::schema::{Column, Meaning};
@@ -57,6 +57,7 @@ fn describe(
     let data = card.map(|(_, data)| data);
     let pokemon = data.and_then(as_pokemon);
     let trainer = data.and_then(as_trainer);
+    let fossil = trainer.and_then(|t| t.fossil.as_ref());
     let id = |find: fn(&CardDb, CardId) -> Option<u32>| {
         let id = card.and_then(|(db, data)| find(db, data.id()));
         id.map_or(0, |id| number(id).saturating_add(1))
@@ -72,7 +73,10 @@ fn describe(
     let energy_type = match data {
         Some(CardData::Pokemon(p)) => v::energy_type_code(p.pokemon_type),
         Some(CardData::BasicEnergy(e)) => v::energy_type_code(e.energy_type),
-        Some(CardData::Trainer(_) | CardData::SpecialEnergy(_)) | None => 0,
+        Some(CardData::Trainer(t)) => {
+            (t.fossil.as_ref()).map_or(0, |fossil| v::energy_type_code(fossil.pokemon_type))
+        }
+        Some(CardData::SpecialEnergy(_)) | None => 0,
     };
     let tags = card.map_or_else(CardTags::default, |(db, data)| db.tags(data.id()));
     let has_text = trainer.is_some_and(|t| !t.text.is_empty())
@@ -91,9 +95,12 @@ fn describe(
         "kind", Category(v::CARD_KIND), kind, "カードの種類";
         "trainer", Category(v::TRAINER), trainer.map_or(0, |t| v::trainer_code(t.trainer_kind)),
             "トレーナーズの種類";
-        "stage", Category(v::STAGE), of_pokemon(|p| v::stage_code(p.stage)), "進化段階";
+        "stage", Category(v::STAGE),
+            fossil.map_or(of_pokemon(|p| v::stage_code(p.stage)), |_| v::stage_code(Stage::Basic)),
+            "進化段階";
         "type", Category(v::ENERGY_TYPE), energy_type, "ポケモンか基本エネルギーのタイプ";
-        "hp", Number, of_pokemon(|p| i32::from(p.hp.0)), "最大 HP";
+        "hp", Number, fossil.map_or(of_pokemon(|p| i32::from(p.hp.0)), |f| i32::from(f.hp.0)),
+            "最大 HP";
         "weakness_type", Category(v::ENERGY_TYPE),
             of_pokemon(|p| p.weakness.map_or(0, |w| v::energy_type_code(w.energy_type))),
             "弱点のタイプ";
@@ -116,7 +123,8 @@ fn describe(
             of_pokemon(|p| p.resistance.map_or(0, |r| i32::from(r.minus))),
             "抵抗力で減るダメージ";
         "retreat", Number, of_pokemon(|p| i32::from(p.retreat.0)), "にげるためのエネルギーの数";
-        "prizes", Number, of_pokemon(|p| i32::from(p.prizes.0)), "きぜつでとられるサイドの枚数";
+        "prizes", Number, fossil.map_or(of_pokemon(|p| i32::from(p.prizes.0)), |_| 1),
+            "きぜつでとられるサイドの枚数";
         "name", Key, id(|db, card| Some(db.name_id(card)?.0)), "名前の番号。同じ名前のカードは同じ";
         "evolves_from", Key, id(|db, card| Some(db.evolves_from(card)?.0)),
             "進化元の名前の番号。`name` と比べる。0 は無し";
@@ -124,11 +132,11 @@ fn describe(
             "名前と効果の番号。再録は同じ";
         "has_text", Flag, i32::from(has_text), "効果文か特性があるか";
         "supported", Flag, i32::from(supported), "効果がすべて書いてあり、デッキに入れられるか";
-        "ability_count", Number, of_pokemon(|p| number(p.abilities.len())), "特性の数";
-        "attack_count", Number, of_pokemon(|p| number(p.attacks.len())), "ワザの数";
+        "ability_count", Number, data.map_or(0, |data| number(data.abilities().len())), "特性の数";
+        "attack_count", Number, data.map_or(0, |data| number(data.attacks().len())), "ワザの数";
     }
     for index in 0..ATTACKS {
-        let attack = pokemon.and_then(|p| p.attacks.get(index));
+        let attack = data.and_then(|data| data.attacks().get(index));
         describe_attack(index, attack, put);
     }
     let owner = (0..).zip(OWNERS).find_map(|(owner, _)| {

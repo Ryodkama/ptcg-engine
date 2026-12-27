@@ -5,13 +5,67 @@
 use ptcg_engine::{
     AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, DeckEnd, Destination,
     Effect, EnergyType, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec, PokemonFilter,
-    PokemonGroup, Selection, Stage, Target, TrainerKind, Var,
+    PokemonGroup, PokemonTraits, Selection, Stage, Target, TrainerKind, Var,
 };
 
 use super::{add, min, mul, n, name_part, optional, owned_by, sub};
 use crate::registry::{AttackText, Entry, effects, usable_when};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 句 「{card_name}」がついている自分のポケモン全員に、山札から{cards}を1枚ずつつける。（値 基本エネルギー）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "「{card_name}」がついている自分のポケモン全員に、\
+              山札から基本エネルギーを1枚ずつつける。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::AllOf(PokemonTraits {
+                        tool: Some(p.card(0)?),
+                        ..PokemonTraits::default()
+                    }),
+                ),
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::BasicEnergy,
+                            selection: Selection::Exactly(Expr::PokemonMatching {
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::AllOf(PokemonTraits {
+                                    tool: Some(p.card(0)?),
+                                    ..PokemonTraits::default()
+                                }),
+                            }),
+                            store: Var(0),
+                        },
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::AllOf(PokemonTraits {
+                                tool: Some(p.card(0)?),
+                                ..PokemonTraits::default()
+                            }),
+                            selection: Selection::Exactly(Expr::Count(Var(0))),
+                            store: Var(1),
+                        },
+                        Effect::AttachEnergyToEach {
+                            cards: Var(0),
+                            to: Var(1),
+                        },
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
+        },
+    },
     // 句 おたがいのプレイヤーは、それぞれ山札を{n}枚引く。（値 3）
     Entry {
         key: "おたがいのプレイヤーは、それぞれ山札を3枚引く。",
@@ -2290,6 +2344,52 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 句 自分のベンチポケモンを{n}匹まで選び、そのポケモンから進化するカードを、自分の山札から{n}枚ずつ選び、それぞれにのせて進化させる。（値 2、1）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分のベンチポケモンを2匹まで選び、そのポケモンから進化するカードを、\
+              自分の山札から1枚ずつ選び、それぞれにのせて進化させる。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::UpTo(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::ForEachPokemon {
+                        pokemon: Var(0),
+                        each: Var(1),
+                        body: Box::new(Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Deck,
+                                },
+                                filter: CardFilter::EvolvesFrom(
+                                    Target::Chosen(Var(1)),
+                                    EvolveTiming::AnyTime,
+                                ),
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(2),
+                            },
+                            Effect::Evolve {
+                                card: Var(2),
+                                pokemon: Var(1),
+                            },
+                        ])),
+                    },
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ])))
+        },
+    },
     // 句 自分のベンチポケモンを{n}匹まで選び、山札から{cards}を1枚ずつつける。（値 3、「基本炎エネルギー」）
     // 規則 そして山札を切る。
     Entry {
@@ -3782,6 +3882,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                 ]),
             )))
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚まで選び、ベンチポケモンに好きなようにつける。（値 2、基本エネルギー）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から基本エネルギーを2枚まで選び、\
+              ベンチポケモンに好きなようにつける。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::BasicEnergy,
+                            selection: Selection::UpTo(n(2)),
+                            store: Var(0),
+                        },
+                        Effect::attach_freely(
+                            Var(0),
+                            PokemonGroup::Bench(PlayerSpec::You),
+                            Var(1),
+                            Var(2),
+                        ),
+                    ]),
+                ),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ])))
         },
     },
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 2、基本エネルギー）

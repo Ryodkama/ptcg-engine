@@ -18,9 +18,9 @@ use crate::input::{
     TextAttack, Texts, TypeValue, record,
 };
 use ptcg_cards::{
-    BasicEnergy, CardData, CardTag, CardTags, CardTagsError, Damage, DamageMark, EnergyType, Hp,
-    Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation, Resistance, RetreatCost,
-    SpecialEnergy, Stage, Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
+    BasicEnergy, CardData, CardTag, CardTags, CardTagsError, Damage, DamageMark, EnergyType,
+    Fossil, Hp, Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation, Resistance,
+    RetreatCost, SpecialEnergy, Stage, Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
 };
 
 /// 読める `evolutions.json` の版。
@@ -38,6 +38,16 @@ const UNSUPPORTED_STAGES: [&str; 6] = [
     "復元",
     "V-UNION",
     "BREAK進化",
+];
+
+/// 公式のページが、枝分かれする系統の進化元をどちらも書くポケモンと、カードに書かれている進化元。
+/// ドクケイルとヌメルゴンは公式 Q&A（ドクケイル「ハザードしんか」、ヌメルゴン「スリップトリップ」）。
+/// アゲハントとヒスイ ヌメルゴンは、それぞれの系統の残りの枝。
+const BRANCHED_EVOLUTIONS: [(&str, &str); 4] = [
+    ("アゲハント", "カラサリス"),
+    ("ドクケイル", "マユルド"),
+    ("ヌメルゴン", "ヌメイル"),
+    ("ヒスイ ヌメルゴン", "ヒスイ ヌメイル"),
 ];
 
 /// 索引の `tk` のうち、トレーナーズの種類のコード。
@@ -79,8 +89,8 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// SV 期とメガ期より前のカード
     OlderEra,
-    /// 化石、ワザマシンなど、ワザや特性を持つトレーナーズ
-    TrainerWithAttacksOrAbilities,
+    /// 「ポケモンV」に VSTAR パワーを使わせるどうぐ
+    VstarPower,
     /// V 進化、レベルアップなど、M1 で扱わない進化段階
     UnsupportedStage,
 }
@@ -89,7 +99,7 @@ impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             SkipReason::OlderEra => "SV 期とメガ期より前",
-            SkipReason::TrainerWithAttacksOrAbilities => "ワザや特性を持つトレーナーズ",
+            SkipReason::VstarPower => "VSTARパワーを持つトレーナーズ",
             SkipReason::UnsupportedStage => "M1 で扱わない進化段階",
         };
         f.write_str(text)
@@ -213,6 +223,10 @@ pub(crate) enum CardErrorKind {
     AceSpecMismatch,
     /// ルールの文を除くと、効果文が無い
     MissingTrainerText,
+    /// 化石ではないトレーナーズに特性があるか、化石の文から HP とタイプを読めない
+    InvalidFossil,
+    /// どうぐではないトレーナーズに、ワザがある
+    TrainerWithAttacks,
     /// ルールの文を除くと、効果文が 2 つ以上ある
     MultipleTrainerTexts,
     /// テラスタル以外の、分からない注記
@@ -301,6 +315,12 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::UnknownTrainerRule(rule) => write!(f, "知らないルールの文 {rule:?}"),
             CardErrorKind::AceSpecMismatch => {
                 f.write_str("索引と特別なルールで ACE SPEC かどうかが違う")
+            }
+            CardErrorKind::InvalidFossil => {
+                f.write_str("化石の文と特性が合わないか、HP とタイプを読めない")
+            }
+            CardErrorKind::TrainerWithAttacks => {
+                f.write_str("どうぐではないトレーナーズにワザがある")
             }
             CardErrorKind::MissingTrainerText => f.write_str("トレーナーズの効果文が無い"),
             CardErrorKind::MultipleTrainerTexts => {
@@ -486,20 +506,19 @@ fn check_names(report: &mut Report) {
     });
 }
 
-/// 進化元の名前のポケモンが出力に無いポケモンを、エラーにして除く。
+/// 進化元の名前のポケモンか化石が出力に無いポケモンを、エラーにして除く。
 ///
 /// 除いたカードを進化元にするカードも解決できなくなるので、除くものが無くなるまで繰り返す。
 fn drop_unresolved_evolutions(report: &mut Report) {
     loop {
-        // 読み込み（CardDb）と同じく、進化元になれるのはポケモンだけ
+        // 読み込み（CardDb）と同じく、進化元になれるのはポケモンと化石だけ
         let names: BTreeSet<String> = report
             .cards
             .iter()
             .filter_map(|c| match c {
                 CardData::Pokemon(p) => Some(p.name.clone()),
-                CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => {
-                    None
-                }
+                CardData::Trainer(t) => t.fossil.as_ref().map(|_| t.name.clone()),
+                CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
             })
             .collect();
         let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut report.cards)
@@ -705,6 +724,7 @@ impl Sources<'_> {
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
         let name = clean_name(raw_name)?;
+        let evolves_from = self.evolves_from(&key, &name, stage)?;
         let prizes = prize_count(&name, &text.rules)?;
         check_owners(
             (text.attacks.iter().map(|a| &a.text)).chain(text.abilities.iter().map(|a| &a.text)),
@@ -723,7 +743,7 @@ impl Sources<'_> {
             retreat: RetreatCost(text.retreat.ok_or(CardErrorKind::MissingRetreat)?),
             abilities: parse_abilities(&detail, &text.abilities)?,
             attacks: parse_attacks(&detail, &text.attacks)?,
-            evolves_from: self.evolves_from(&key, stage)?,
+            evolves_from,
             prizes,
             tags,
         };
@@ -743,10 +763,16 @@ impl Sources<'_> {
         let text: CardText = record(self.texts, key)
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
-        // ポケモンとして場に出す化石や、ワザを使えるようにするワザマシンは、基本データの形で表せない
-        if !text.attacks.is_empty() || !text.abilities.is_empty() {
-            return Ok(Outcome::Skipped(SkipReason::TrainerWithAttacksOrAbilities));
+        // V のポケモンが使う VSTAR パワーは、対象外の進化段階のポケモンのもの
+        if text
+            .abilities
+            .iter()
+            .any(|ability| ability.section.is_some())
+        {
+            return Ok(Outcome::Skipped(SkipReason::VstarPower));
         }
+        let attacks = (text.attacks.iter().map(parse_attack)).collect::<Result<Vec<_>, _>>()?;
+        let abilities = unlisted_abilities(&text.abilities)?;
         // 別の刷りには tk が無いので、代表のカードの種類を使う
         let tags = match self.trainer_tags.get(&id.0) {
             Some(tags) => Some(tags),
@@ -763,7 +789,16 @@ impl Sources<'_> {
             kinds => return Err(CardErrorKind::ConflictingTrainerKinds(kinds.to_vec())),
         };
         let (text, printed) = effect_text(kind_rules(trainer_kind), &text)?;
-        check_owners([&text])?;
+        check_owners(
+            std::iter::once(&text)
+                .chain(attacks.iter().map(|a| &a.text))
+                .chain(abilities.iter().map(|a| &a.text)),
+        )?;
+        let fossil = fossil(&text, abilities)?;
+        // 書かれたワザを使えるのは、つけたポケモンだけ
+        if !attacks.is_empty() && trainer_kind != TrainerKind::Tool {
+            return Err(CardErrorKind::TrainerWithAttacks);
+        }
         if printed.contains(&CardTag::AceSpec) != tags.ace_spec {
             return Err(CardErrorKind::AceSpecMismatch);
         }
@@ -775,6 +810,8 @@ impl Sources<'_> {
             trainer_kind,
             tags: trainer_tags(printed, searched)?,
             text,
+            fossil,
+            attacks,
         })))
     }
 
@@ -826,7 +863,12 @@ impl Sources<'_> {
     }
 
     /// 進化元の名前。出力の名前と比べられるように、同じ規則で直す。
-    fn evolves_from(&self, key: &str, stage: Stage) -> Result<Option<String>, CardErrorKind> {
+    fn evolves_from(
+        &self,
+        key: &str,
+        name: &str,
+        stage: Stage,
+    ) -> Result<Option<String>, CardErrorKind> {
         let evolution: Option<Evolution> = record(self.evolutions, key)
             .transpose()
             .map_err(|e| CardErrorKind::InvalidEvolution(e.to_string()))?;
@@ -845,7 +887,12 @@ impl Sources<'_> {
         let name = match evolution.from.as_slice() {
             [] => return Err(CardErrorKind::MissingEvolvesFrom),
             [name] => clean_name(name)?,
-            names => return Err(CardErrorKind::AmbiguousEvolvesFrom(names.to_vec())),
+            names => {
+                let known = BRANCHED_EVOLUTIONS.iter().find(|(into, _)| *into == name);
+                let from = known.map(|&(_, from)| from.to_owned());
+                from.filter(|from| names.contains(from))
+                    .ok_or_else(|| CardErrorKind::AmbiguousEvolvesFrom(names.to_vec()))?
+            }
         };
         let in_line = match evolution.line.get(below) {
             Some(names) => names
@@ -1126,6 +1173,10 @@ fn parse_abilities(
     if !same {
         return Err(CardErrorKind::AbilitiesMismatch);
     }
+    unlisted_abilities(abilities)
+}
+
+fn unlisted_abilities(abilities: &[TextAbility]) -> Result<Vec<PokemonAbility>, CardErrorKind> {
     abilities
         .iter()
         .map(|a| match &a.section {
@@ -1136,6 +1187,30 @@ fn parse_abilities(
             }),
         })
         .collect()
+}
+
+/// 「このカードは、HP60の無色タイプのたねポケモンとして、場に出せる。」の化石。ほかのトレーナーズは `None`。
+fn fossil(text: &str, abilities: Vec<PokemonAbility>) -> Result<Option<Fossil>, CardErrorKind> {
+    let Some((value, _)) = text
+        .strip_prefix("このカードは、HP")
+        .and_then(|rest| rest.split_once("タイプのたねポケモンとして、場に出せる。"))
+    else {
+        return if abilities.is_empty() {
+            Ok(None)
+        } else {
+            Err(CardErrorKind::InvalidFossil)
+        };
+    };
+    let (hp, energy_type) = value.split_once('の').ok_or(CardErrorKind::InvalidFossil)?;
+    // 化石のタイプは、どれも無色
+    if energy_type != "無色" {
+        return Err(CardErrorKind::InvalidFossil);
+    }
+    Ok(Some(Fossil {
+        hp: Hp(parse_number(hp).ok_or(CardErrorKind::InvalidFossil)?),
+        pokemon_type: EnergyType::Colorless,
+        abilities,
+    }))
 }
 
 fn parse_cost(icons: &[String]) -> Result<Vec<EnergyType>, CardErrorKind> {
@@ -1434,7 +1509,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 9, "cards": [
+            json!({"v": 10, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -1569,10 +1644,10 @@ mod tests {
         f.add_card(11, "ヒトカゲ", "MDB", "000011_P_F.jpg");
         f.add_trainer(
             12,
-            "古びたこうらの化石",
-            &["tr"],
-            json!({"abilities": [{"name": "こうらのよろい", "text": "効果文。"}],
-                   "texts": ["効果文。", ITEM_RULE]}),
+            "星の封印石",
+            &["tool"],
+            json!({"abilities": [{"name": "スター", "text": "効果文。", "section": "VSTARパワー"}],
+                   "texts": ["効果文。", TOOL_RULE]}),
         );
         f.add_card(14, "リザードンVSTAR", "SVJL", "000014_P_I.jpg");
         f.index["det"]["14"] = json!(["fire", "V進化", 280, 6, "", [], []]);
@@ -1583,7 +1658,7 @@ mod tests {
             report.skipped,
             BTreeMap::from([
                 (SkipReason::OlderEra, 2),
-                (SkipReason::TrainerWithAttacksOrAbilities, 1),
+                (SkipReason::VstarPower, 1),
                 (SkipReason::UnsupportedStage, 1),
             ])
         );
@@ -2422,6 +2497,8 @@ mod tests {
                 trainer_kind: TrainerKind::Item,
                 tags: CardTags::default(),
                 text: "山札を引く。".to_owned(),
+                fossil: None,
+                attacks: Vec::new(),
             }
         );
         let kinds: Vec<_> = [41, 42, 43]
@@ -2659,21 +2736,115 @@ mod tests {
         assert!(matches!(only_error(&f, 40), CardErrorKind::InvalidText(_)));
     }
 
+    /// ワザが書かれているどうぐ。どうぐではないトレーナーズにワザがあれば、エラーにする。
     #[test]
-    fn trainers_with_attacks_or_abilities_are_skipped() {
+    fn tools_keep_their_attacks() {
+        let texts = json!({
+            "attacks": [{"name": "ワザ", "text": "", "cost": ["none"], "damage": "30"}],
+            "texts": ["効果文。", TOOL_RULE],
+        });
         let mut f = Fixture::new();
+        f.add_trainer(40, "ワザマシン", &["tool"], texts);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let machine = trainer(&report, 40);
+        assert_eq!(machine.fossil, None);
+        assert_eq!(
+            machine.attacks,
+            [PokemonAttack {
+                name: "ワザ".to_owned(),
+                cost: vec![EnergyType::Colorless],
+                damage: Some(Damage {
+                    base: 30,
+                    mark: None,
+                }),
+                text: String::new(),
+            }]
+        );
+
+        let mut f = Fixture::new();
+        let texts = json!({
+            "attacks": [{"name": "ワザ", "text": "", "cost": ["none"], "damage": "30"}],
+            "texts": ["効果文。", ITEM_RULE],
+        });
+        f.add_trainer(40, "ボール", &["tr"], texts);
+        assert_eq!(only_error(&f, 40), CardErrorKind::TrainerWithAttacks);
+    }
+
+    const FOSSIL_TEXT: &str = "このカードは、HP60の無色タイプのたねポケモンとして、場に出せる。\
+                               このカードは、特殊状態にならず、にげられない。";
+
+    fn add_fossil(f: &mut Fixture, text: &str) {
         f.add_trainer(
             40,
-            "ワザマシン",
-            &["tool"],
-            json!({"attacks": [{"name": "ワザ", "text": "", "cost": ["none"], "damage": "30"}],
-                   "texts": ["効果文。", TOOL_RULE]}),
+            "ふるい化石",
+            &["tr"],
+            json!({"abilities": [{"name": "まもり", "text": "このポケモンは にげられない。"}],
+                   "texts": [text, ITEM_RULE]}),
         );
+    }
+
+    /// 化石は HP とタイプと特性を持ち、進化元になれる。
+    #[test]
+    fn a_fossil_keeps_its_stats_and_can_be_evolved_from() {
+        let mut f = Fixture::new();
+        add_fossil(&mut f, FOSSIL_TEXT);
+        f.evolutions["cards"]["2"] =
+            json!({"from": ["ふるい化石"], "line": [["ふるい化石"], ["リザード"]]});
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let fossil = trainer(&report, 40).fossil.as_ref().unwrap();
+        assert_eq!(fossil.hp, Hp(60));
+        assert_eq!(fossil.pokemon_type, EnergyType::Colorless);
+        let [ability] = fossil.abilities.as_slice() else {
+            panic!("{fossil:?}");
+        };
+        assert_eq!(ability.name, "まもり");
+        assert_eq!(
+            pokemon(&report, 2).evolves_from.as_deref(),
+            Some("ふるい化石")
+        );
+    }
+
+    #[test]
+    fn a_fossil_that_cannot_be_read_is_an_error() {
+        for text in [
+            "このカードは、HP六十の無色タイプのたねポケモンとして、場に出せる。",
+            "このカードは、HP60の炎タイプのたねポケモンとして、場に出せる。",
+            "このカードは、HP60タイプのたねポケモンとして、場に出せる。",
+            "化石ではない効果文。",
+        ] {
+            let mut f = Fixture::new();
+            add_fossil(&mut f, text);
+            assert_eq!(only_error(&f, 40), CardErrorKind::InvalidFossil, "{text}");
+        }
+    }
+
+    /// 進化元が 2 つ並ぶページは、カードに書かれている進化元が分かるものだけを直す。
+    #[test]
+    fn a_branched_line_uses_the_printed_pre_evolution() {
+        let mut f = Fixture::new();
+        f.index["cards"][0][1] = json!("ヌメイル");
+        f.index["cards"][1][1] = json!("ヌメルゴン");
+        f.evolutions["cards"]["2"] = json!({
+            "from": ["ヌメイル", "ヒスイ ヌメイル"],
+            "line": [["ヌメイル", "ヒスイ ヌメイル"], ["ヌメルゴン", "ヒスイ ヌメルゴン"]],
+        });
         let report = f.report();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(
-            report.skipped,
-            BTreeMap::from([(SkipReason::TrainerWithAttacksOrAbilities, 1)])
+            pokemon(&report, 2).evolves_from.as_deref(),
+            Some("ヌメイル")
+        );
+
+        // ページに無い進化元は使わない
+        f.evolutions["cards"]["2"]["from"] = json!(["ヒトカゲ", "ヒスイ ヌメイル"]);
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::AmbiguousEvolvesFrom(vec![
+                "ヒトカゲ".to_owned(),
+                "ヒスイ ヌメイル".to_owned()
+            ])
         );
     }
 

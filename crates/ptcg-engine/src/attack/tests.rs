@@ -2,6 +2,7 @@
 //! カードは架空のもの。
 
 mod borrowed;
+mod energy;
 mod incoming;
 mod prevention;
 mod procedure;

@@ -3487,6 +3487,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(also_damage(Target::Chosen(Var(0)), 90)))
         },
     },
+    // 句 ダメカンがのっている相手のポケモン{n}匹に、{n}ダメージ。（値 1、100）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "ダメカンがのっている相手のポケモン1匹に、100ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Damaged,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 100))
+            .and(unprinted()))
+        },
+    },
     // 句 ダメカンがのっている相手のポケモン{n}匹に、それぞれ{n}ダメージ。（値 3、50）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
@@ -4229,6 +4246,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         CardFilter::Pokemon,
                         CardFilter::AnyTrainer,
                     ]))),
+                },
+                30,
+            ))
+        },
+    },
+    // 句 {count}×{n}ダメージ。（値 30、相手のトラッシュにあるグッズの枚数）
+    Entry {
+        key: "相手のトラッシュにあるグッズの枚数×30ダメージ。",
+        build: |_| {
+            Ok(times_damage(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::Trainer(TrainerKind::Item),
                 },
                 30,
             ))
@@ -6792,6 +6825,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 50,
             ))
+        },
+    },
+    // 句 相手の手札を見て、その中にある{cards}の枚数×{n}ダメージ。（値 80、エネルギー）
+    Entry {
+        key: "相手の手札を見て、その中にあるエネルギーの枚数×80ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
+            .and(times_damage(
+                Expr::CountOf(
+                    Var(0),
+                    CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                        CardFilter::Pokemon,
+                        CardFilter::AnyTrainer,
+                    ]))),
+                ),
+                80,
+            )))
         },
     },
     // 句 相手の手札を見て、その中にある{cards}の枚数×{n}ダメージ。（値 50、トレーナーズ）

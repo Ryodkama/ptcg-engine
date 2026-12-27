@@ -191,6 +191,19 @@ impl<'a> Writer<'a> {
                 format!("{}({})", self.registry("stadium_use"), self.usage(usage)?)
             }
             TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
+            TrainerText::Fossil(passives) => format!(
+                "{}::Fossil({})",
+                self.registry("TrainerText"),
+                self.passives(passives)?
+            ),
+            TrainerText::Machine {
+                passives,
+                discarded_at_end_of_turn,
+            } => format!(
+                "{}::Machine {{ passives: {}, discarded_at_end_of_turn: {discarded_at_end_of_turn} }}",
+                self.registry("TrainerText"),
+                self.passives(passives)?
+            ),
             TrainerText::Triggers(triggers) => match triggers.as_slice() {
                 [trigger] => format!("{}.into()", self.trigger(trigger)?),
                 _ => return Err(unsupported(text)),
@@ -885,6 +898,8 @@ impl<'a> Writer<'a> {
             Effect::ChooseOne { .. }
             | Effect::LookAtDeckBottom { .. }
             | Effect::Clear(_)
+            | Effect::ChooseReceiver { .. }
+            | Effect::Exclude { .. }
             | Effect::Damage(_) => return Err(unsupported(effect)),
         })
     }
@@ -1359,6 +1374,13 @@ impl<'a> Writer<'a> {
             ContinuousEffect::NoColorlessAttackCost => {
                 "ContinuousEffect::NoColorlessAttackCost".to_owned()
             }
+            ContinuousEffect::WeaknessTimes(times) => {
+                format!("ContinuousEffect::WeaknessTimes({times})")
+            }
+            ContinuousEffect::DamageToOpponentsActiveEvolved(amount) => {
+                format!("ContinuousEffect::DamageToOpponentsActiveEvolved({amount})")
+            }
+            ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
             ContinuousEffect::BenchCapacity(count) => {
                 format!("ContinuousEffect::BenchCapacity({count})")
@@ -1521,7 +1543,8 @@ impl<'a> Writer<'a> {
             AttackerKind::Basic
             | AttackerKind::BasicExceptColorless
             | AttackerKind::Evolved
-            | AttackerKind::WithAbility => self.name("AttackerKind", &kind),
+            | AttackerKind::WithAbility
+            | AttackerKind::WithSpecialEnergy => self.name("AttackerKind", &kind),
             AttackerKind::OfType(energy) => {
                 format!("AttackerKind::OfType({})", self.name("EnergyType", &energy))
             }
@@ -1531,6 +1554,7 @@ impl<'a> Writer<'a> {
             AttackerKind::BasicWithTag(tag) => {
                 format!("AttackerKind::BasicWithTag({})", self.tag(tag)?)
             }
+            AttackerKind::EnergiesAtMost(most) => format!("AttackerKind::EnergiesAtMost({most})"),
             AttackerKind::InCondition(condition) => format!(
                 "AttackerKind::InCondition({})",
                 self.name("SpecialCondition", &condition)
@@ -1690,6 +1714,7 @@ impl<'a> Writer<'a> {
             except_this,
             with_ability,
             energy,
+            tool,
             damaged,
             remaining_hp,
         } = traits;
@@ -1722,6 +1747,9 @@ impl<'a> Writer<'a> {
         }
         if let Some(energy) = energy {
             fields.push(format!("energy: Some({})", self.energy_filter(energy)));
+        }
+        if let Some(card) = tool {
+            fields.push(format!("tool: Some({})", self.card(card)?));
         }
         if let Some((cmp, hp)) = remaining_hp {
             let (cmp, ty) = (self.name("Cmp", &cmp), self.engine("Hp"));
@@ -2095,7 +2123,7 @@ impl Call {
                 Expr::Count(chosen),
                 [
                     Effect::ChooseCards { store: card, .. },
-                    Effect::ChoosePokemon {
+                    Effect::ChooseReceiver {
                         from,
                         filter,
                         store,

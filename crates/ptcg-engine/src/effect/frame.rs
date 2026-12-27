@@ -14,7 +14,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, ContinuousEffect, DeclaredWhen, Passive, TrainerKind, TriggerWhen};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{self, DamageCounters, DamageResult, DamageSpec};
+use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
 use crate::event::Event;
@@ -96,6 +96,9 @@ struct AttackChain {
     before_change: usize,
     /// 続けて、このワザとして使うワザ。ワザの手順がすぐに取り出す。
     next: Option<AttackRef>,
+    /// ワザを宣言したときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    energy: Option<AttackerEnergy>,
 }
 
 /// 効果を進めた結果。
@@ -208,6 +211,9 @@ enum AskKind {
         /// 同じポケモンを何度選んでもよいか。
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         repeated: bool,
+        /// エネルギーをつける先を選ぶなら、つけるカードを入れた変数。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        energy: Option<Var>,
     },
     /// ワザを 1 つ選ぶ。
     Attack {
@@ -308,9 +314,16 @@ impl Task {
                         unread::in_source(*from, var) || unread::in_card_filter(filter, var);
                     Use::storing(reads, *store, var)
                 }
-                AskKind::Pokemon { filter, store, .. } => {
-                    Use::storing(unread::in_pokemon_filter(*filter, var), *store, var)
-                }
+                AskKind::Pokemon {
+                    filter,
+                    store,
+                    energy,
+                    ..
+                } => Use::storing(
+                    unread::in_pokemon_filter(*filter, var) || *energy == Some(var),
+                    *store,
+                    var,
+                ),
                 AskKind::Attack {
                     from,
                     optional,
@@ -404,6 +417,15 @@ impl EffectFrame {
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
+    }
+
+    /// ワザを使うポケモンの、宣言したときのエネルギーを覚える。「このワザとして使う」で選んだワザにも使う。
+    pub(crate) fn remember_energy(&mut self, energy: Option<AttackerEnergy>) {
+        self.using.get_or_insert_default().energy = energy;
+    }
+
+    fn attacker_energy(&self) -> Option<AttackerEnergy> {
+        self.using.as_ref()?.energy
     }
 
     /// 今解決しているワザ。
@@ -926,10 +948,11 @@ impl EffectFrame {
                 picked,
                 order,
                 repeated,
+                energy,
                 ..
             } => {
                 let remaining: Vec<Choice> = scope
-                    .pokemon_group(*from, *filter)
+                    .receivers(*from, *filter, *energy)
                     .into_iter()
                     .filter(|pokemon| *repeated || !picked.contains(&pokemon.id()))
                     .map(|pokemon| Choice::Card(pokemon.card()))
@@ -1192,6 +1215,29 @@ impl EffectFrame {
                         store,
                         order: matches!(selection, Selection::All),
                         repeated: matches!(selection, Selection::Repeated(_)),
+                        energy: None,
+                    },
+                );
+            }
+            Effect::ChooseReceiver {
+                energy,
+                from,
+                filter,
+                store,
+            } => {
+                let energy = Some(energy);
+                let available = self.scope(state).receivers(from, filter, energy).len();
+                self.ask(
+                    PlayerSpec::You,
+                    AskKind::Pokemon {
+                        from,
+                        filter,
+                        picks: Picks::ONE.capped(len_u8(available)),
+                        picked: Vec::new(),
+                        store,
+                        order: false,
+                        energy,
+                        repeated: false,
                     },
                 );
             }
@@ -1299,6 +1345,12 @@ impl EffectFrame {
                 for _ in 0..hidden {
                     self.mark_performed();
                 }
+            }
+            Effect::Exclude { cards, from } => {
+                let excluded = self.vars.cards(cards).to_vec();
+                let mut left = self.vars.cards(from).to_vec();
+                left.retain(|card| !excluded.contains(card));
+                self.vars.set(from, Value::Cards(left));
             }
             Effect::Clear(var) => {
                 self.vars.clear(var);
@@ -1685,11 +1737,12 @@ impl EffectFrame {
             return receivers;
         }
         let derived = state.derived();
+        let energy = self.attacker_energy();
         // ワザを使ったポケモンが、効果で場を離れていれば、種類は分からない。
         let attacker = self
             .pokemon
             .and_then(|id| field_pokemon(state, id))
-            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card()));
+            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card(), energy));
         receivers
             .into_iter()
             // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。
@@ -1781,12 +1834,15 @@ impl EffectFrame {
             return Ok(true);
         };
         let base = self.scope(state).eval(&spec.base);
+        let energy = self.attacker_energy();
         let targets = self.target_cards(state, spec.target);
         let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
         let mut results = targets
             .iter()
-            .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, &spec))
+            .map(|&target| {
+                damage::attack_damage(state, &derived, attacker, target, energy, base, &spec)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut amounts = Vec::with_capacity(targets.len());
         let mut tools = Vec::new();
@@ -2210,6 +2266,7 @@ impl EffectFrame {
                         store,
                         order: true,
                         repeated: false,
+                        energy: None,
                     },
                 );
             }

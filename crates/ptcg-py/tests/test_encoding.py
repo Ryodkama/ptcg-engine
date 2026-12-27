@@ -30,6 +30,7 @@ EFFECTS = [
     {"CannotUseAttackOf": {"card": 2, "attack": 1}},
     {"UseAttacksOf": "EvolvedFrom"},
     {"UseAttacksOf": "OwnBench"},
+    {"UseAttacksOf": "ThisTool"},
     {"AttackTwice": {"own_only": True}},
     {"AttackTwice": {"own_only": False}},
     "AttackNeedsHeads",
@@ -83,6 +84,11 @@ EFFECTS = [
     {"BasicEnergyUnits": {"energy_type": "grass", "units": 2}},
     "StaysInDiscard",
     {"NoPrizesTaken": {"AttackDamageFromOpponentsWithTag": "ex"}},
+    {"WeaknessTimes": 4},
+    "RetreatNeedsHeads",
+    {"DamageToOpponentsActiveEvolved": 30},
+    {"NoAttackDamageFromOpponents": "WithSpecialEnergy"},
+    {"NoAttackDamageFromOpponents": {"EnergiesAtMost": 2}},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -169,6 +175,38 @@ def with_special_energies():
         energies = [i for i, card in enumerate(deck) if card in (101, 102)]
         deck = list(deck)
         for i, card in zip(energies, [401, 402] * 4):
+            deck[i] = card
+        decks.append(deck)
+    return ptcg_py.CardDb.from_json(json.dumps(data)), decks
+
+
+def with_fossils():
+    """化石（ID は 501）と、ワザが書かれているどうぐ（502）を足したカードと、それを入れたデッキ。"""
+    data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+    lend = (
+        "このカードをつけているポケモンは、このカードに書かれているワザを使える。"
+        "［ワザを使うためのエネルギーは必要。］\n"
+        "ポケモンについているこのカードは、自分の番の終わりにトラッシュする。"
+    )
+    fossil = (
+        "このカードは、HP60の無色タイプのたねポケモンとして、場に出せる。"
+        "このカードは、特殊状態にならず、にげられない。\n"
+        "自分の番の中でなら、場に出ているこのカードをトラッシュできる。"
+    )
+    hidden = {"name": "まもり", "text": "このポケモンは、相手のポケモンが使うワザの効果を受けない。"}
+    attack = {"name": "かりもの", "cost": ["colorless"], "damage": {"base": 30, "mark": None}}
+    cards = [
+        {"id": 501, "name": "架空の化石", "trainer": "item", "text": fossil}
+        | {"fossil": {"hp": 60, "type": "colorless", "abilities": [hidden]}},
+        {"id": 502, "name": "架空のどうぐ", "trainer": "tool", "text": lend, "attacks": [attack]},
+    ]
+    common = {"kind": "trainer", "expansion": "SV1S", "regulations": [], "tags": []}
+    data["cards"] += [common | card for card in cards]
+    decks = []
+    for deck in DECKS:
+        energies = [i for i, card in enumerate(deck) if card in (101, 102)]
+        deck = list(deck)
+        for i, card in zip(energies, [501, 502] * 4):
             deck[i] = card
         decks.append(deck)
     return ptcg_py.CardDb.from_json(json.dumps(data)), decks
@@ -273,13 +311,22 @@ class SameAsTheDictionary(unittest.TestCase):
             "Cannot": [(0, False, "retreat", None)],
             "CannotUseAttack": [(1, False, None, None)],
             "CannotUseAttackOf": [(1, False, None, None)] * 2,
-            "UseAttacksOf": [(0, False, "evolved_from", None), (0, False, "own_bench", None)],
+            "UseAttacksOf": [
+                (0, False, "evolved_from", None),
+                (0, False, "own_bench", None),
+                (0, False, "this_tool", None),
+            ],
+            "WeaknessTimes": [(4, True, None, None)],
+            "RetreatNeedsHeads": [(0, False, None, None)],
+            "DamageToOpponentsActiveEvolved": [(30, False, "evolved", None)],
             "AttackTwice": [(0, False, "own_attacks", None), (0, False, None, None)],
             "NoAttackDamage": [(0, False, None, "opponents_pokemon")],
             "NoAttackDamageFrom": [(0, False, "basic", None), (0, False, "type:water", None)],
             "NoAttackDamageFromOpponents": [
                 (0, False, "tag:ex", None),
                 (0, False, "owner:シロナ", None),
+                (0, False, "with_special_energy", None),
+                (0, False, "energies_at_most", None),
             ],
             "NoCondition": [(0, False, None, None), (0, False, "condition:Asleep", None)],
             "NegateSpecialEnergy": [(1, False, None, None)],
@@ -387,6 +434,22 @@ class SameAsTheDictionary(unittest.TestCase):
         self.assertEqual(seen, {"any", "colorless"})
         kinds = {cards.card(card)["kind"] for card in (101, 401)}
         self.assertEqual(kinds, {"basic_energy", "special_energy"})
+
+    def test_fossils_and_lent_attacks_in_random_games(self):
+        cards, decks = with_fossils()
+        actions, fossils = set(), set()
+        for seed in range(8):
+            game, chooser = ptcg_py.Game(cards, decks, seed), ptcg_py.RandomChooser(seed)
+            while not game.done:
+                self.check(game, cards)
+                found = rows(game.encode())
+                number = cards.card_number(501)
+                on_field = [e for e in found["entities"] if e["zone"] in ("active", "bench")]
+                fossils |= {e["hp"] for e in on_field if e["card"] == number}
+                actions |= {a["action"] for a in found["actions"]}
+                game.step(chooser.choose(game.num_actions))
+        self.assertEqual(fossils, {60})
+        self.assertLessEqual({"DiscardFossil", "AttackOf"}, actions)
 
     def test_the_present_and_this_turn(self):
         """無作為な対戦の中で、足した配列の列がどれも使われ、辞書と同じになる（中身は `check` で比べる）。"""

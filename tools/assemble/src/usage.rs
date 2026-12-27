@@ -26,8 +26,8 @@ use crate::phrase::passive::{
     WHILES, While,
 };
 use crate::phrase::{
-    self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind, not,
-    usage,
+    self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind,
+    fossils, not, usage,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -75,7 +75,7 @@ impl UsageTables {
             endings: Matcher::new(ENDINGS)?,
             trainer_frames: Matcher::new(TRAINER_FRAMES)?,
             stadium_costs: Matcher::new(STADIUM_COSTS)?,
-            passives: Matcher::of_tables(&[PASSIVES, ability::PASSIVES])?,
+            passives: Matcher::of_tables(&[PASSIVES, ability::PASSIVES, fossils::PASSIVES])?,
             tool_passives: Matcher::new(TOOL_PASSIVES)?,
             energies: Matcher::new(ENERGIES)?,
             energy_passives: Matcher::of_tables(&[TOOL_PASSIVES, ENERGY_PASSIVES])?,
@@ -1525,6 +1525,7 @@ impl Choices {
             | Effect::CollectCards { .. }
             | Effect::OrderForCoins { .. }
             | Effect::ChoosePokemon { .. }
+            | Effect::ChooseReceiver { .. }
             | Effect::MoveCards { .. }
             | Effect::MoveCardsRevealed { .. }
             | Effect::Reveal { .. }
@@ -1534,6 +1535,7 @@ impl Choices {
             | Effect::ShuffleHandIntoDeck { .. }
             | Effect::ShuffleToDeckBottom { .. }
             | Effect::Clear(_)
+            | Effect::Exclude { .. }
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }

@@ -3,9 +3,13 @@
 
 use super::*;
 use crate::catalog::testing::{BASIC, sample};
-use crate::decision::{ChoiceError, StepResult};
+use crate::catalog::{
+    ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Recipients, Whose,
+};
+use crate::config::{ChanceMode, GameConfig};
+use crate::decision::{ChanceOutcome, ChoiceError, StepResult};
 use crate::ids::CardId;
-use crate::testing::{Scenario, Side};
+use crate::testing::{Scenario, Side, TestCatalog, TestPokemon, pokemon};
 
 const P0: PlayerId = PlayerId::P0;
 const P1: PlayerId = PlayerId::P1;
@@ -303,5 +307,55 @@ fn turn_number_overflow_aborts_instead_of_repeating_the_turn() {
         StepResult::Finished(Outcome::Aborted(AbortReason::Internal(
             InternalError::TurnOverflow
         )))
+    );
+}
+
+/// にげるときのコインを外から与えるときも、その所で止まり、保存して続けられる。ウラなら何も起きず、この番は
+/// もうにげられない（公式 Q&A のヌメルゴン「ぬめぬめスリップ」）。
+#[test]
+fn a_retreat_waits_for_its_coin() {
+    const SLIPPERY: CardId = CardId(901);
+    const RUNNER: CardId = CardId(902);
+    const FIRE: CardId = CardId(903);
+    let active = FieldFilter::new(Whose::Opponent, Position::Active);
+    let coin = Passive::new(
+        Recipients::Field(active),
+        ContinuousEffect::RetreatNeedsHeads,
+    );
+    let basic = || TestPokemon::basic(EnergyType::Fire, 100).retreat(1);
+    let cards = TestCatalog::new()
+        .add_pokemon(SLIPPERY, basic().ability([coin]))
+        .add_pokemon(RUNNER, basic())
+        .add_energy(FIRE, EnergyType::Fire)
+        .build();
+    let runner = pokemon(RUNNER).energies([FIRE]);
+    let mut game = Scenario::new(cards)
+        .you(Side::new().active(runner).bench(RUNNER).prizes([FIRE]))
+        .opponent(Side::new().active(SLIPPERY).prizes([FIRE]))
+        .config(GameConfig {
+            chance: ChanceMode::External,
+            ..GameConfig::default()
+        })
+        .build();
+    let before = game.active(P0).id();
+    game.apply(Choice::Retreat);
+    assert!(matches!(game.step(), StepResult::Chance(_)));
+    let state = game.state();
+    assert_eq!(state.check_invariants(), Ok(()));
+    let saved = serde_json::to_value(state).unwrap();
+    let mut heads = GameState::restore(saved, game.catalog()).unwrap();
+    assert_eq!(&heads, state);
+
+    game.state_mut().apply_chance(ChanceOutcome::Tails).unwrap();
+    assert_eq!(game.waiting(), (P0, DecisionKind::MainAction));
+    assert!(!game.offers(Choice::Retreat));
+    assert_eq!(game.active(P0).id(), before);
+    assert_eq!(game.active(P0).energies().len(), 1);
+
+    heads.apply_chance(ChanceOutcome::Heads).unwrap();
+    assert!(matches!(heads.step(), StepResult::Decision(_)));
+    assert_eq!(
+        decision(&mut heads).kind(),
+        DecisionKind::RetreatEnergy { cost: 1 }
     );
 }

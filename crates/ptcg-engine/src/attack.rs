@@ -15,7 +15,7 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{DamageCounters, DamageSpec};
+use crate::damage::{AttackerEnergy, DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
@@ -127,8 +127,8 @@ pub(crate) fn attack_def(state: &GameState, attack: AttackRef) -> Option<Cow<'_,
 
 /// カードの表記のワザ `attack`。
 fn printed_attack(state: &GameState, attack: AttackRef) -> Option<&Attack> {
-    let stats = state.catalog().pokemon(attack.card)?;
-    stats.attacks.get(usize::from(attack.attack.0))
+    let attacks = state.catalog().attacks(attack.card);
+    attacks.get(usize::from(attack.attack.0))
 }
 
 /// カード `own` に書かれているワザのうち、`attack` か、それと同じ名前のもの。
@@ -203,7 +203,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
     choices
 }
 
-/// バトルポケモン `active` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチの順。
+/// バトルポケモン `active` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐの順。
 fn lenders(
     state: &GameState,
     player: PlayerId,
@@ -217,6 +217,7 @@ fn lenders(
     if derived.may_use_attacks_of(AttackLender::OwnBench) {
         cards.extend(state.zones(player).bench().iter().map(FieldPokemon::card));
     }
+    cards.extend(derived.tools_lending_attacks());
     cards
 }
 
@@ -233,8 +234,7 @@ struct Declaring<'a> {
 impl Declaring<'_> {
     /// カード `card` に書かれているワザのうち、宣言できるもの。
     fn usable(&self, card: CardId) -> impl Iterator<Item = AttackIndex> {
-        let attacks = self.state.catalog().pokemon(card);
-        let count = attacks.map_or(0, |stats| stats.attacks.len());
+        let count = self.state.catalog().attacks(card).len();
         (0..u8::try_from(count).unwrap_or(u8::MAX))
             .map(AttackIndex)
             .filter(move |&attack| self.may_use(AttackRef { card, attack }))
@@ -407,6 +407,7 @@ pub(crate) fn declare(
         card: of.unwrap_or(own),
         attack,
     });
+    resolver.remember_energy(AttackerEnergy::now(state, state.derived(), card));
     // 2 回目なら、番を終えるフレームは 1 回目に積んである。
     if !second {
         state.push_frame(Frame::Turn(TurnFrame::End));

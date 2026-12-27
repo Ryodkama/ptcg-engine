@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +78,26 @@ impl CardData {
             CardData::BasicEnergy(e) => &e.regulations,
             CardData::SpecialEnergy(e) => &e.regulations,
             CardData::Trainer(t) => &t.regulations,
+        }
+    }
+
+    /// 書かれているワザ。並びはカードの表記どおり。ポケモンか、ワザを持つどうぐのもの。
+    #[must_use]
+    pub fn attacks(&self) -> &[PokemonAttack] {
+        match self {
+            CardData::Pokemon(p) => &p.attacks,
+            CardData::Trainer(t) => &t.attacks,
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => &[],
+        }
+    }
+
+    /// 書かれている特性。並びはカードの表記どおり。ポケモンか化石のもの。
+    #[must_use]
+    pub fn abilities(&self) -> &[PokemonAbility] {
+        match self {
+            CardData::Pokemon(p) => &p.abilities,
+            CardData::Trainer(t) => t.fossil.as_ref().map_or(&[], |fossil| &fossil.abilities),
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => &[],
         }
     }
 
@@ -233,4 +253,23 @@ pub struct Trainer {
     pub tags: CardTags,
     /// 効果文。公式の表記のまま。種類ごとのルールの文（「グッズは、自分の番に何枚でも使える。」など）は含まない。
     pub text: String,
+    /// 化石が、場に出ているときの値。化石でなければ `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fossil: Option<Fossil>,
+    /// 「このカードに書かれているワザ」。無ければ空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attacks: Vec<PokemonAttack>,
+}
+
+/// たねポケモンとして場に出せるトレーナーズ（「古びたねっこの化石」など）の、場に出ているときの値。弱点、
+/// 抵抗力、ワザ、にげるためのエネルギーは無く、とられるサイドは 1 枚。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fossil {
+    /// 最大 HP。
+    pub hp: Hp,
+    /// ポケモンのタイプ。
+    #[serde(rename = "type")]
+    pub pokemon_type: EnergyType,
+    /// 特性。並びはカードの表記どおり。
+    pub abilities: Vec<PokemonAbility>,
 }

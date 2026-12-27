@@ -12,7 +12,7 @@ use ptcg_engine::{
 };
 
 use super::CardDbError;
-use crate::data::{CardData, Pokemon, Trainer};
+use crate::data::{CardData, Trainer};
 use crate::registry::{
     Ambiguous, AttackTextError, ParamError, Params, Registry, Space, TrainerText, normalize,
 };
@@ -55,13 +55,20 @@ impl CardEffects {
     pub(crate) fn trainer_effect(&self) -> Option<&UseEffect> {
         match self.trainer.as_ref()? {
             TrainerText::Use(usage) | TrainerText::StadiumUse(usage) => Some(usage),
-            TrainerText::Passives(_) | TrainerText::Triggers(_) => None,
+            TrainerText::Passives(_)
+            | TrainerText::Triggers(_)
+            | TrainerText::Fossil(_)
+            | TrainerText::Machine { .. } => None,
         }
     }
 
     pub(crate) fn trainer_passives(&self) -> &[Passive] {
         match &self.trainer {
-            Some(TrainerText::Passives(passives)) => passives,
+            Some(
+                TrainerText::Passives(passives)
+                | TrainerText::Fossil(passives)
+                | TrainerText::Machine { passives, .. },
+            ) => passives,
             Some(TrainerText::Use(_) | TrainerText::StadiumUse(_) | TrainerText::Triggers(_))
             | None => &[],
         }
@@ -70,9 +77,25 @@ impl CardEffects {
     pub(crate) fn trainer_triggers(&self) -> &[Trigger] {
         match &self.trainer {
             Some(TrainerText::Triggers(triggers)) => triggers,
-            Some(TrainerText::Use(_) | TrainerText::StadiumUse(_) | TrainerText::Passives(_))
+            Some(
+                TrainerText::Use(_)
+                | TrainerText::StadiumUse(_)
+                | TrainerText::Passives(_)
+                | TrainerText::Fossil(_)
+                | TrainerText::Machine { .. },
+            )
             | None => &[],
         }
+    }
+
+    pub(crate) fn discarded_at_end_of_turn(&self) -> bool {
+        matches!(
+            self.trainer,
+            Some(TrainerText::Machine {
+                discarded_at_end_of_turn: true,
+                ..
+            })
+        )
     }
 }
 
@@ -129,31 +152,19 @@ impl CardData {
     /// カードの中の位置の効果文。位置が無ければ `None`。
     #[must_use]
     pub fn effect_text(&self, slot: EffectSlot) -> Option<&str> {
-        match (self, slot) {
-            (CardData::Pokemon(p), EffectSlot::Attack(i)) => {
-                Some(&p.attacks.get(usize::from(i.0))?.text)
-            }
-            (CardData::Pokemon(p), EffectSlot::Ability(i)) => {
-                Some(&p.abilities.get(usize::from(i.0))?.text)
-            }
-            (CardData::Trainer(t), EffectSlot::Trainer) => Some(&t.text),
-            (CardData::SpecialEnergy(e), EffectSlot::SpecialEnergy) => Some(&e.text),
-            (CardData::Pokemon(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
-            | (
-                CardData::BasicEnergy(_),
-                EffectSlot::Attack(_)
-                | EffectSlot::Ability(_)
-                | EffectSlot::Trainer
-                | EffectSlot::SpecialEnergy,
-            )
-            | (
-                CardData::SpecialEnergy(_),
-                EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::Trainer,
-            )
-            | (
-                CardData::Trainer(_),
-                EffectSlot::Attack(_) | EffectSlot::Ability(_) | EffectSlot::SpecialEnergy,
-            ) => None,
+        match slot {
+            EffectSlot::Attack(i) => Some(&self.attacks().get(usize::from(i.0))?.text),
+            EffectSlot::Ability(i) => Some(&self.abilities().get(usize::from(i.0))?.text),
+            EffectSlot::Trainer => match self {
+                CardData::Trainer(t) => Some(&t.text),
+                CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => {
+                    None
+                }
+            },
+            EffectSlot::SpecialEnergy => match self {
+                CardData::SpecialEnergy(e) => Some(&e.text),
+                CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::Trainer(_) => None,
+            },
         }
     }
 }
@@ -211,10 +222,10 @@ pub(crate) fn resolve(
     cards
         .iter()
         .map(|card| match card {
-            CardData::Pokemon(p) => pokemon(p, registry, &names),
+            CardData::Pokemon(_) => attacks_and_abilities(card, registry, &names),
             CardData::BasicEnergy(_) => Ok(CardEffects::default()),
             CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
-            CardData::Trainer(t) => trainer(t, registry, &names),
+            CardData::Trainer(t) => trainer(card, t, registry, &names),
         })
         .map(|effects| effects.map(CardEffects::with_reads_counts))
         .collect()
@@ -262,27 +273,29 @@ impl<'a> Names<'a> {
     }
 }
 
-fn pokemon(p: &Pokemon, registry: &Registry, names: &Names) -> Result<CardEffects, CardDbError> {
+/// カードに書かれているワザと特性の定義。
+fn attacks_and_abilities(
+    card: &CardData,
+    registry: &Registry,
+    names: &Names,
+) -> Result<CardEffects, CardDbError> {
+    let id = card.id();
     let mut effects = CardEffects {
-        attacks: p
-            .attacks
+        attacks: card
+            .attacks()
             .iter()
             .map(crate::data::PokemonAttack::to_attack)
             .collect(),
         ..CardEffects::default()
     };
-    for (i, attack) in p.attacks.iter().enumerate() {
-        let index = AttackIndex(u8::try_from(i).map_err(|_| CardDbError::TooManyEffects(p.id))?);
+    for (i, attack) in card.attacks().iter().enumerate() {
+        let index = AttackIndex(u8::try_from(i).map_err(|_| CardDbError::TooManyEffects(id))?);
         let slot = EffectSlot::Attack(index);
-        let fail = |error| CardDbError::Effect {
-            id: p.id,
-            slot,
-            error,
-        };
+        let fail = |error| CardDbError::Effect { id, slot, error };
         let (text, mut source) = if normalize(&attack.text).is_empty() {
             (None, EffectSource::NoText)
         } else if let Some((text, source)) = names
-            .build(&registry.attacks, &attack.text, attack_names(p))
+            .build(&registry.attacks, &attack.text, attack_names(card))
             .map_err(fail)?
         {
             (Some(text), source)
@@ -305,16 +318,12 @@ fn pokemon(p: &Pokemon, registry: &Registry, names: &Names) -> Result<CardEffect
         effects.attack_defs.push(def);
         effects.sources.push((slot, source));
     }
-    for (i, ability) in p.abilities.iter().enumerate() {
-        let index = AbilityIndex(u8::try_from(i).map_err(|_| CardDbError::TooManyEffects(p.id))?);
+    for (i, ability) in card.abilities().iter().enumerate() {
+        let index = AbilityIndex(u8::try_from(i).map_err(|_| CardDbError::TooManyEffects(id))?);
         let slot = EffectSlot::Ability(index);
-        let fail = |error| CardDbError::Effect {
-            id: p.id,
-            slot,
-            error,
-        };
+        let fail = |error| CardDbError::Effect { id, slot, error };
         let built = names
-            .build(&registry.abilities, &ability.text, attack_names(p))
+            .build(&registry.abilities, &ability.text, attack_names(card))
             .map_err(fail)?;
         let (built, source) = built.unwrap_or_else(|| {
             effects.missing.push(slot);
@@ -329,8 +338,8 @@ fn pokemon(p: &Pokemon, registry: &Registry, names: &Names) -> Result<CardEffect
     Ok(effects)
 }
 
-fn attack_names(p: &Pokemon) -> impl Iterator<Item = &str> {
-    p.attacks.iter().map(|attack| attack.name.as_str())
+fn attack_names(card: &CardData) -> impl Iterator<Item = &str> {
+    card.attacks().iter().map(|attack| attack.name.as_str())
 }
 
 fn special_energy(
@@ -357,7 +366,13 @@ fn special_energy(
     })
 }
 
-fn trainer(t: &Trainer, registry: &Registry, names: &Names) -> Result<CardEffects, CardDbError> {
+fn trainer(
+    card: &CardData,
+    t: &Trainer,
+    registry: &Registry,
+    names: &Names,
+) -> Result<CardEffects, CardDbError> {
+    let mut effects = attacks_and_abilities(card, registry, names)?;
     let fail = |error| CardDbError::Effect {
         id: t.id,
         slot: EffectSlot::Trainer,
@@ -365,40 +380,42 @@ fn trainer(t: &Trainer, registry: &Registry, names: &Names) -> Result<CardEffect
     };
     let built = names.build(&registry.trainers, &t.text, []).map_err(fail)?;
     let Some((built, source)) = built else {
-        return Ok(CardEffects {
-            missing: vec![EffectSlot::Trainer],
-            sources: vec![(EffectSlot::Trainer, EffectSource::Missing)],
-            ..CardEffects::default()
-        });
+        effects.missing.push(EffectSlot::Trainer);
+        effects
+            .sources
+            .push((EffectSlot::Trainer, EffectSource::Missing));
+        return Ok(effects);
     };
-    let fits = match (&built, t.trainer_kind) {
-        (TrainerText::Use(_), TrainerKind::Item | TrainerKind::Supporter)
-        | (TrainerText::StadiumUse(_), TrainerKind::Stadium)
-        | (TrainerText::Passives(_), TrainerKind::Stadium | TrainerKind::Tool) => true,
-        // スタジアムが聞く出来事と、付いているポケモンから聞く出来事は別。
-        (TrainerText::Triggers(triggers), TrainerKind::Tool | TrainerKind::Stadium) => {
-            let on_field = t.trainer_kind == TrainerKind::Stadium;
-            let mut triggers = triggers.iter();
-            triggers.all(|trigger| {
-                matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. }) == on_field
-            })
-        }
-        (TrainerText::Use(_), TrainerKind::Stadium | TrainerKind::Tool)
-        | (
-            TrainerText::StadiumUse(_),
-            TrainerKind::Item | TrainerKind::Supporter | TrainerKind::Tool,
-        )
-        | (TrainerText::Passives(_), TrainerKind::Item | TrainerKind::Supporter)
-        | (TrainerText::Triggers(_), TrainerKind::Item | TrainerKind::Supporter) => false,
-    };
+    // 化石の文は、場に出たときの値を持つカードだけに当てる。
+    let fits = matches!(built, TrainerText::Fossil(_)) == t.fossil.is_some()
+        && match &built {
+            TrainerText::Fossil(_) => t.trainer_kind == TrainerKind::Item,
+            TrainerText::Use(_) => {
+                matches!(t.trainer_kind, TrainerKind::Item | TrainerKind::Supporter)
+            }
+            TrainerText::StadiumUse(_) => t.trainer_kind == TrainerKind::Stadium,
+            TrainerText::Passives(_) => {
+                matches!(t.trainer_kind, TrainerKind::Stadium | TrainerKind::Tool)
+            }
+            // スタジアムが聞く出来事と、付いているポケモンから聞く出来事は別。
+            TrainerText::Triggers(triggers) => {
+                let on_field = t.trainer_kind == TrainerKind::Stadium;
+                let mut triggers = triggers.iter();
+                (on_field || t.trainer_kind == TrainerKind::Tool)
+                    && triggers.all(|trigger| {
+                        matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. }) == on_field
+                    })
+            }
+            TrainerText::Machine { .. } => {
+                t.trainer_kind == TrainerKind::Tool && !t.attacks.is_empty()
+            }
+        };
     if !fits {
         return Err(fail(EffectError::TrainerKind(t.trainer_kind)));
     }
-    Ok(CardEffects {
-        trainer: Some(built),
-        sources: vec![(EffectSlot::Trainer, source)],
-        ..CardEffects::default()
-    })
+    effects.trainer = Some(built);
+    effects.sources.push((EffectSlot::Trainer, source));
+    Ok(effects)
 }
 
 #[cfg(test)]

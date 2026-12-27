@@ -118,6 +118,7 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
             ability: AbilityIndex(0),
         },
         Choice::UseStadium,
+        Choice::DiscardFossil { pokemon: target },
         Choice::EndTurn,
         Choice::Done,
         Choice::Yes,
@@ -311,6 +312,9 @@ fn vocabulary_names_match_the_dictionary() {
                 units: 2,
             },
             E::StaysInDiscard,
+            E::WeaknessTimes(4),
+            E::RetreatNeedsHeads,
+            E::DamageToOpponentsActiveEvolved(30),
         ],
     );
     check_names(
@@ -352,6 +356,12 @@ fn every_tag_has_its_own_code() {
     let name = |argument: v::Argument| entries[usize::try_from(argument.code()).unwrap()].as_str();
     assert_eq!(name(v::Argument::None), "none");
     assert_eq!(name(v::Argument::WithAbility), "with_ability");
+    assert_eq!(
+        name(v::Argument::AttacksOf(AttackLender::ThisTool)),
+        "this_tool"
+    );
+    assert_eq!(name(v::Argument::WithSpecialEnergy), "with_special_energy");
+    assert_eq!(name(v::Argument::EnergiesAtMost), "energies_at_most");
     assert_eq!(name(v::Argument::Benched), "benched");
     assert_eq!(name(v::Argument::Active), "active");
     for (stage, expected) in [
@@ -461,7 +471,7 @@ fn every_decision_and_action_is_encoded() {
             Choice::Evolve { .. } | Choice::Attach { .. } | Choice::AttachTool { .. } => {
                 [hand_row, 0, hand_card, active_card, -1]
             }
-            Choice::Retreat => [0, NO_ROW, active_card, 0, -1],
+            Choice::Retreat | Choice::DiscardFossil { .. } => [0, NO_ROW, active_card, 0, -1],
             Choice::Attack { .. } => [0, NO_ROW, active_card, 0, 1],
             Choice::AttackOf { .. } => [hand_row, NO_ROW, hand_card, 0, 1],
             Choice::UseAbility { .. } => [0, NO_ROW, active_card, 0, 0],

@@ -659,6 +659,7 @@ impl Encoding {
                     (self.place(pokemon), NOWHERE, Some(ability.0))
                 }
                 Choice::UseStadium => (stadium, NOWHERE, None),
+                Choice::DiscardFossil { pokemon } => (self.place(pokemon), NOWHERE, None),
             };
             let row = ActionRow {
                 action: v::action_code(choice),
@@ -795,8 +796,10 @@ fn add_stats(row: &mut PokemonRow, stats: &PokemonStatsView) {
 fn printed_hp(db: &CardDb, card: CardView) -> i32 {
     match db.get(card.id()) {
         Some(CardData::Pokemon(pokemon)) => i32::from(pokemon.hp.0),
-        Some(CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_))
-        | None => 0,
+        Some(CardData::Trainer(trainer)) => {
+            (trainer.fossil.as_ref()).map_or(0, |fossil| i32::from(fossil.hp.0))
+        }
+        Some(CardData::BasicEnergy(_) | CardData::SpecialEnergy(_)) | None => 0,
     }
 }
 

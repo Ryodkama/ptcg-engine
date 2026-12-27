@@ -1014,6 +1014,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。（値 1）
+    Entry {
+        key: "相手のバトルポケモンについているエネルギーを1個選び、\
+              相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Hand,
+                },
+            ])))
+        },
+    },
     // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、相手のバトルポケモン、水エネルギー）
     Entry {
         key: "相手のバトルポケモンについている水エネルギーを1個選び、トラッシュする。",

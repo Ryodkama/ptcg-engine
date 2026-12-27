@@ -158,7 +158,7 @@ fn this(effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
 }
 
 /// このポケモンが、ベンチにいるあいだ受ける。
-fn this_on_bench(effect: ContinuousEffect) -> Passive {
+pub(super) fn this_on_bench(effect: ContinuousEffect) -> Passive {
     Passive::new(Recipients::This, effect).only_while(at(Position::Bench))
 }
 

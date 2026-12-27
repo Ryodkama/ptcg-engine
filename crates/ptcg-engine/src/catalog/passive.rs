@@ -469,6 +469,9 @@ pub enum ContinuousEffect {
     /// 「テクスチャー4」：「+30」なら「+30」）。弱点の無いポケモンは「×2」で計算する。2 つ以上あれば、
     /// 受けている効果が特性より優先する（公式 Q&A のポリゴンとリーリエのピッピex）。
     WeaknessType(EnergyType),
+    /// 層 2：弱点の計算を、この数の掛け算にする（「弱点は「×4」としてダメージ計算をする」）。
+    /// 弱点が無いポケモンには働かない。
+    WeaknessTimes(u16),
     /// 層 2：抵抗力がなくなる。
     NoResistance,
     /// 層 3：ワザに必要な【無】エネルギーを増減する。
@@ -540,6 +543,9 @@ pub enum ContinuousEffect {
     /// 層 4：相手のこの種類のポケモンが使うワザの効果を受けない（「相手の「ポケモンex」からワザのダメージや
     /// 効果を受けない」）。
     NoAttackEffectsFromOpponents(AttackerKind),
+    /// 層 4：にげるとき、コインを 1 回投げ、ウラなら、エネルギーをトラッシュせず、入れ替えもしない。
+    /// にげる権利は使う（公式 Q&A のヌメルゴン「ぬめぬめスリップ」）。
+    RetreatNeedsHeads,
     /// 層 4：HP が回復しない。
     NoHeal,
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
@@ -568,6 +574,9 @@ pub enum ContinuousEffect {
         /// 受けるポケモンのタグ。いちばん上のカードで判定する。
         tag: CardTag,
     },
+    /// 層 5：[`ContinuousEffect::DamageToOpponentsActive`] のうち、受けるポケモンが進化ポケモンの
+    /// ときだけのもの（「相手のバトル場の進化ポケモンへのダメージは「+30」される」）。
+    DamageToOpponentsActiveEvolved(i16),
     /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
     /// 手順 5 と 6、上級ガイド p.20〜21）。ベンチへのダメージには働かない。
     IgnoresOpponentsActiveEffects,
@@ -716,6 +725,8 @@ pub enum AttackLender {
     EvolvedFrom,
     /// 自分のベンチポケモン。
     OwnBench,
+    /// この効果を持つどうぐ（「このカードに書かれているワザを使える」）。
+    ThisTool,
 }
 
 /// [`ContinuousEffect::NoCondition`] でならない特殊状態。
@@ -834,6 +845,10 @@ pub enum AttackerKind {
     InCondition(SpecialCondition),
     /// 特性を持つポケモン。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     WithAbility,
+    /// 特殊エネルギーがついているポケモン。
+    WithSpecialEnergy,
+    /// ついているエネルギーがこの個数以下のポケモン。働く個数で数える（公式 Q&A のトリデプス）。
+    EnergiesAtMost(u8),
 }
 
 /// ワザを使ったポケモンの、[`AttackerKind`] の判定に使う値。
@@ -843,6 +858,8 @@ pub(crate) struct AttackerTraits<'a> {
     pub(crate) types: &'a [EnergyType],
     pub(crate) tags: CardTags,
     pub(crate) has_ability: bool,
+    pub(crate) has_special_energy: bool,
+    pub(crate) energies: u32,
     pub(crate) conditions: &'a SpecialConditions,
 }
 
@@ -861,6 +878,8 @@ impl AttackerKind {
             AttackerKind::BasicWithTag(tag) => basic && attacker.tags.contains(tag),
             AttackerKind::InCondition(condition) => attacker.conditions.has(condition),
             AttackerKind::WithAbility => attacker.has_ability,
+            AttackerKind::WithSpecialEnergy => attacker.has_special_energy,
+            AttackerKind::EnergiesAtMost(most) => attacker.energies <= u32::from(most),
         }
     }
 }

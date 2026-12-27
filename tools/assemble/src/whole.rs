@@ -15,11 +15,12 @@ use ptcg_cards::parts::{
     effects, only_by_replacing, stadium_use, times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
-    ContinuousEffect, DeckEnd, Declared, DeclaredWhen, Destination, Duration, Effect, EvolveTiming,
-    Expr, FieldFilter, FieldState, Flips, Hp, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTraits, Position, Recipients, Selection, Stage, SwitchReceiver, Target,
-    TrainerKind, Trigger, TriggerWhen, UseEffect, Var, Whose,
+    Ability, AbilityLimit, AttackLender, AttackSource, CardFilter, CardSource, CardTag, CardZone,
+    Cmp, Cond, ConditionImmunity, ContinuousEffect, DeckEnd, Declared, DeclaredWhen, Destination,
+    Duration, Effect, EvolveTiming, Expr, FieldFilter, FieldState, Flips, Hp, Passive,
+    PassiveCondition, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits,
+    Position, Recipients, Selection, Stage, SwitchReceiver, Target, TrainerKind, Trigger,
+    TriggerWhen, UseEffect, Var, Whose,
 };
 
 use crate::assemble::{find, unsupported, use_of};
@@ -338,6 +339,53 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(declared(Declared::new(DeclaredWhen::MovedToBench, effect)))
         },
     },
+    // コインは、にげるときに相手が投げる。ウラでも、にげる権利は使う（公式 Q&A のヌメルゴン）。
+    Whole {
+        key: "このポケモンがいるかぎり、相手のバトルポケモンがにげるとき、相手はコインを1回投げる。\
+              ウラなら、にげるためのエネルギーはトラッシュせず、入れ替えをしない。\
+              この特性の効果は重ならない。",
+        build: |_, _| {
+            let active = FieldFilter::new(Whose::Opponent, Position::Active);
+            let coin = Passive::new(
+                Recipients::Field(active),
+                ContinuousEffect::RetreatNeedsHeads,
+            );
+            Ok(Ability {
+                passives: vec![coin.once()],
+                ..Ability::default()
+            })
+        },
+    },
+    Whole {
+        key: "自分の番に1回使える。コインを1回投げオモテなら、\
+              {condition}・{condition}・{condition}の中から1つ選び、相手のバトルポケモンをその状態にする。",
+        build: |p, v| {
+            let coin = v.fresh()?;
+            let inflict = |index| {
+                let condition = p.params.condition(index)?;
+                let target = Target::Active(PlayerSpec::Opponent);
+                Ok::<_, BuildError>(Effect::apply_condition(target, condition))
+            };
+            let options = vec![inflict(0)?, inflict(1)?, inflict(2)?];
+            let effect = Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(Expr::Const(1)),
+                    store: coin,
+                },
+                Effect::when(
+                    Cond::heads(coin),
+                    Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options,
+                    },
+                ),
+            ]);
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(effect),
+            ))
+        },
+    },
     // 「」は「ポケモンのどうぐ」のような種類の言葉のこともあるので、条件の句の型にはしない。
     Whole {
         key: "このポケモンに「{card_name}」がついているなら、自分の番に1回使える。\
@@ -496,6 +544,39 @@ fn switch_out(
 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
+    // 自分の番にトラッシュできることは、どの化石でも同じなので、エンジンが持つ。
+    Whole {
+        key: "このカードは、HP{n}の{type}タイプのたねポケモンとして、場に出せる。\
+              このカードは、特殊状態にならず、にげられない。\
+              自分の番の中でなら、場に出ているこのカードをトラッシュできる。",
+        build: |_, _| {
+            let this = |effect| Passive::new(Recipients::This, effect);
+            Ok(TrainerText::Fossil(vec![
+                this(ContinuousEffect::NoCondition(ConditionImmunity::All)),
+                this(ContinuousEffect::Cannot(PokemonAction::Retreat)),
+            ]))
+        },
+    },
+    Whole {
+        key: "このカードをつけているポケモンは、このカードに書かれているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。］\
+              ポケモンについているこのカードは、自分の番の終わりにトラッシュする。",
+        build: |_, _| Ok(machine(PassiveCondition::Always, true)),
+    },
+    Whole {
+        key: "このカードをつけているポケモンは、このカードに書かれているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。］",
+        build: |_, _| Ok(machine(PassiveCondition::Always, false)),
+    },
+    // ほかのポケモンにもつけられるが、ワザは使えない（公式 Q&A のコアメモリ）。
+    Whole {
+        key: "このカードをつけている「{card_name}」は、このカードに書かれているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。］",
+        build: |p, _| {
+            let named = FieldFilter::new(Whose::Own, Position::Any).named(p.params.card(0)?);
+            Ok(machine(PassiveCondition::Holder(named), false))
+        },
+    },
     // 1 枚目は、1 進化ポケモンを選んでから、進化させるたねポケモンを選ぶ（順番は公式の記述に無く、C++ 版に
     // 合わせる）。最初の番と、この番に場に出たポケモンは除き、進化させられるたねポケモンがいなければ
     // 使えない（公式 Q&A の偉大な大樹）。2 枚目は、いま進化させたポケモンにのせるので、時期を問わない。
@@ -1053,6 +1134,15 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
 ];
+
+/// 書かれているワザを使えるようにするどうぐ。
+fn machine(condition: PassiveCondition, discarded_at_end_of_turn: bool) -> TrainerText {
+    let lends = ContinuousEffect::UseAttacksOf(AttackLender::ThisTool);
+    TrainerText::Machine {
+        passives: vec![Passive::new(Recipients::This, lends).only_while(condition)],
+        discarded_at_end_of_turn,
+    }
+}
 
 /// ベンチに入れ替えたポケモン `out` についているエネルギーを、新しいバトルポケモンにつけ替える。
 fn move_to_new_active(out: Var, selection: Selection, v: &mut Vars) -> Result<Effect, BuildError> {

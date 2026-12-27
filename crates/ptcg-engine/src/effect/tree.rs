@@ -267,6 +267,26 @@ pub enum Effect {
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
+    /// 「自分」が、`energy` のカードをつけるポケモンを 1 匹選び、`store` に入れる。付いていないカードなら、
+    /// つけられるポケモンだけを選べる。付いているカードは、つけられないポケモンへつけ替えるとトラッシュする
+    /// ので（上級ガイド p.30）、どのポケモンも選べる。選べるポケモンがいなければ、`store` は空になる。
+    ChooseReceiver {
+        /// つけるカードを入れた変数。
+        energy: Var,
+        /// 選ぶ元。
+        from: PokemonGroup,
+        /// 条件。
+        filter: PokemonFilter,
+        /// 選んだポケモンを入れる変数。
+        store: Var,
+    },
+    /// 変数 `from` に入れたカードから、`cards` のカードを除く。カードは動かさない。
+    Exclude {
+        /// 除くカードを入れた変数。
+        cards: Var,
+        /// カードを除かれる変数。
+        from: Var,
+    },
     /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
     /// オモテを見ないで1枚選び」）。どのカードかは選ぶ側に分からないので、状態の乱数で選ぶ。
     PickUnseen {
@@ -631,6 +651,9 @@ pub struct PokemonTraits {
     pub with_ability: bool,
     /// ついているエネルギー。
     pub energy: Option<EnergyFilter>,
+    /// このカードと同じ名前の「ポケモンのどうぐ」がついている。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<CardId>,
     /// ダメカンがのっている。
     pub damaged: bool,
     /// 残り HP。
@@ -1028,6 +1051,7 @@ impl Effect {
             | Effect::FailAttack
             | Effect::EndTurn
             | Effect::Clear(_)
+            | Effect::Exclude { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
             | Effect::FlipCoins { .. }
@@ -1038,6 +1062,7 @@ impl Effect {
             | Effect::CollectCards { .. }
             | Effect::Reveal { .. }
             | Effect::ChoosePokemon { .. }
+            | Effect::ChooseReceiver { .. }
             | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
@@ -1574,7 +1599,6 @@ impl Effect {
             chosen != card && chosen != pokemon && card != pokemon,
             "選んだカード、1 枚、つける先は別の変数にする"
         );
-        let one = Selection::Exactly(Expr::Const(1));
         Effect::Repeat {
             times: Expr::Count(chosen),
             body: Box::new(Effect::seq([
@@ -1582,19 +1606,23 @@ impl Effect {
                     chooser: PlayerSpec::You,
                     from: CardSource::Chosen(chosen),
                     filter: CardFilter::Any,
-                    selection: one.clone(),
+                    selection: Selection::Exactly(Expr::Const(1)),
                     store: card,
                 },
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
+                Effect::ChooseReceiver {
+                    energy: card,
                     from: to,
                     filter,
-                    selection: one,
                     store: pokemon,
                 },
                 Effect::AttachEnergy {
                     cards: card,
                     to: Target::Chosen(pokemon),
+                },
+                // つける先が 1 匹もいないカードも、もう一度は選ばせない。
+                Effect::Exclude {
+                    cards: card,
+                    from: chosen,
                 },
             ])),
         }

@@ -362,6 +362,7 @@ impl<'a> Tracer<'a> {
                 self.store(*store, false);
             }
             Effect::OrderForCoins { store, .. }
+            | Effect::ChooseReceiver { store, .. }
             | Effect::CollectPokemonMatching { store, .. }
             | Effect::Clear(store) => self.store(*store, false),
             Effect::CollectPokemon { target, store } => {
@@ -437,6 +438,8 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
+            // 残りは、後の文が使う。
+            Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
             // 切れば、どこに置いたかは残らない。
             Effect::ShuffleDeck { .. } | Effect::ShuffleHandIntoDeck { .. } => {
