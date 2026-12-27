@@ -17,6 +17,8 @@ const GREETS: CardId = CardId(35);
 const CALL: CardId = CardId(36);
 /// [`PLAIN`] と同じポケモンで、にげるためのエネルギーはいらない。HP 20。
 const SMALL: CardId = CardId(37);
+/// バトル場にいるかぎり、相手が手札からエネルギーをつけるたび、そのポケモンにダメカンを 1 個のせる。
+const ACTIVE_TOLL: CardId = CardId(38);
 
 fn on_event(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -47,6 +49,13 @@ fn cards() -> Arc<dyn CardCatalog> {
             basic(100).trigger(TriggerWhen::OpponentsActiveBenched, on_event(3)),
         )
         .add_pokemon(TOLL, basic(100).trigger(toll, on_event(1)))
+        .add_pokemon(
+            ACTIVE_TOLL,
+            basic(100).trigger(
+                toll,
+                Effect::when(Cond::IsActive(Target::This), on_event(1)),
+            ),
+        )
         .add_pokemon(
             GREETS,
             basic(100).declared(DeclaredWhen::PlayedToBench, counters_on_opponent(1)),
@@ -159,4 +168,29 @@ fn attaching_from_the_opponents_hand_can_be_punished() {
     game.resolve(Effect::seq([]));
     game.decision();
     assert_eq!(game.damage_counters(YOU).0, 1);
+}
+
+/// 「バトル場にいるかぎり」の特性は、ベンチでは働かないので、順番を選ぶものに数えない。
+#[test]
+fn a_benched_pokemon_does_not_order_an_ability_for_the_active_spot() {
+    for (active, benched, ordered, counters) in [
+        (TOLL, ACTIVE_TOLL, false, 1),
+        (ACTIVE_TOLL, TOLL, true, 2),
+        (PLAIN, ACTIVE_TOLL, false, 0),
+    ] {
+        let you = Side::new().active(PLAIN).hand([ENERGY]);
+        let mut game = game(you, Side::new().active(active).bench(benched));
+        let energy = game.in_hand(YOU, ENERGY);
+        let to = game.active(YOU).card();
+        game.apply(Choice::Attach { energy, to });
+        let (_, waiting) = game.waiting();
+        let asked = matches!(waiting, DecisionKind::TriggerOrder { .. });
+        assert_eq!(asked, ordered);
+        if ordered {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(game.damage_counters(YOU).0, counters);
+    }
 }

@@ -21,7 +21,7 @@ use crate::catalog::{
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
-use crate::effect::{Effect, field_pokemon};
+use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
@@ -325,6 +325,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
             let heard: Vec<Pending> = listeners
                 .iter()
                 .filter(|listener| listener.hears(state, occasion, turn))
+                .filter(|listener| listener.holder_qualifies(state))
                 .filter(|listener| {
                     let Some(name) = listener.once else {
                         return true;
@@ -514,6 +515,33 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
 }
 
 impl Listener<'_> {
+    /// 効果の全体にかかる条件のうち、「このポケモン」だけで決まるもの（「このポケモンがバトル場にいるかぎり」など）を
+    /// 満たすか。満たさなければ働かないので、順番を選ぶものにも数えない。
+    fn holder_qualifies(&self, state: &GameState) -> bool {
+        let Effect::If {
+            cond,
+            otherwise: None,
+            ..
+        } = &self.trigger.effect
+        else {
+            return true;
+        };
+        let conds = if let Cond::And(conds) = cond {
+            conds.as_slice()
+        } else {
+            std::slice::from_ref(cond)
+        };
+        conds
+            .iter()
+            .filter(|cond| {
+                matches!(
+                    cond,
+                    Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
+                )
+            })
+            .all(|cond| holds_now(state, cond, self.user, Some(self.holder)))
+    }
+
     fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
