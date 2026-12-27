@@ -98,7 +98,7 @@ const HAND_LIMIT: CardId = CardId(38);
 /// 相手は、手札のトレーナーズを 1 枚トラッシュする。相手の手札は見えないので、あるかは使うまで分からない。
 const DISRUPT_ITEM: CardId = CardId(39);
 /// 場のポケモン全員のにげるためのエネルギーが 1 個少なくなる。
-const STADIUM: CardId = CardId(40);
+pub(crate) const STADIUM: CardId = CardId(40);
 /// おたがいのベンチは 3 匹まで。
 const NARROW: CardId = CardId(42);
 /// 場のポケモンを 1 匹退化させ、はがしたカードを手札にもどす。
@@ -107,6 +107,8 @@ const DEVOLVE_ITEM: CardId = CardId(43);
 const PRIZE_ITEM: CardId = CardId(44);
 /// たねポケモンをベンチに出すたび、ダメカンを 1 個のせる。
 const THORNS: CardId = CardId(45);
+/// おたがいのベンチは 8 匹まで。無作為なデッキには入れない。
+pub(crate) const WIDE: CardId = CardId(46);
 /// 最大 HP が 30 多くなり、どくでのせるダメカンが 1 個多くなる。
 const TOOL: CardId = CardId(41);
 
@@ -714,6 +716,13 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             [Passive::new(
                 Recipients::Players(Whose::Both),
                 ContinuousEffect::BenchCapacity(3),
+            )],
+        )
+        .add_stadium(
+            WIDE,
+            [Passive::new(
+                Recipients::Players(Whose::Both),
+                ContinuousEffect::BenchCapacity(8),
             )],
         )
         .add_stadium_trigger(

@@ -7,14 +7,14 @@ use serde_json::{Value, json};
 use super::*;
 use crate::catalog::{CardCatalog, Trigger, TriggerWhen};
 use crate::condition::SpecialCondition;
-use crate::decision::{DecisionKind, Outcome, StepResult};
+use crate::decision::{Choice, DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
 use crate::determinize::{InformationSet, of};
 use crate::effect::{Cond, Effect, Expr, Flips, Target, Var, holds_now};
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
-use crate::testing::random_battle::catalog;
+use crate::testing::random_battle::{STADIUM, WIDE, catalog};
 use crate::turn::TurnInfo;
 
 /// JSON の値のどこか 1 か所を、無作為に書き換える。
@@ -133,7 +133,7 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
     main_scenes(0..24, 3, |state, info, _| {
         let situation = info.situation().unwrap();
         for side in [&situation.own.public, &situation.opponent.public] {
-            seen[0] |= side.trims_first;
+            seen[0] |= side.trims_first == Some(true);
             for pokemon in side.field() {
                 seen[1] |= pokemon.devolved;
                 seen[2] |= pokemon.attack_damage_taken.0 > 0;
@@ -184,6 +184,80 @@ fn attack_damage_belongs_to_the_last_opponents_turn() {
         };
         assert_eq!(kept, expected);
     }
+}
+
+/// おたがいのベンチが 6 匹で、`WIDE` を相手が出している。自分の手札に、別のスタジアムがある。
+fn wide_benches() -> Situation {
+    let mut situation = small_situation();
+    let bench = vec![PokemonSituation::new(BASIC); 6];
+    let own = &mut situation.own;
+    own.deck_list = vec![BASIC; 8];
+    own.deck_list.push(STADIUM);
+    own.deck_list.resize(60, ENERGY);
+    own.hand[0].id = STADIUM;
+    own.deck.count = 44;
+    own.public.bench = bench.clone();
+    own.public.bench_capacity = 8;
+    let theirs = &mut situation.opponent;
+    theirs.deck.count = 41;
+    theirs.public.bench = bench;
+    theirs.public.bench_capacity = 8;
+    theirs.public.stadium = Some(WIDE);
+    situation
+}
+
+/// `trims_first` を省いても、ベンチの枠を変えているスタジアムの持ち主から、ベンチを減らす。
+#[test]
+fn the_owner_of_the_bench_stadium_trims_first_even_if_omitted() {
+    let info = wide_benches().information_set(catalog()).unwrap();
+    let written = info.situation().unwrap();
+    assert_eq!(written.own.public.trims_first, Some(false));
+    assert_eq!(written.opponent.public.trims_first, Some(true));
+    let mut deck = vec![BASIC; 7];
+    deck.extend([WIDE, EVOLVED, ITEM]);
+    deck.resize(60, ENERGY);
+    let mut state = info
+        .determinize(&deck, &mut GameRng::from_seed([1; 32]))
+        .unwrap();
+    let StepResult::Decision(decision) = state.step() else {
+        panic!("行動を選べない");
+    };
+    let mut choices = decision.choices().iter().copied();
+    let play = choices.find(|choice| matches!(choice, Choice::Play { .. }));
+    state.apply(play.unwrap()).unwrap();
+    for player in [THEM, ME] {
+        let StepResult::Decision(decision) = state.step() else {
+            panic!("ベンチを減らさない");
+        };
+        assert_eq!(decision.player(), player);
+        assert_eq!(decision.kind(), DecisionKind::TrimBench { count: 1 });
+        state.apply(decision.choices()[0]).unwrap();
+    }
+}
+
+/// 書いた `trims_first` は、場のスタジアムと、もう 1 人のものに合わなければならない。もう場に無いスタジアムの
+/// ことは、書いたとおりにする。
+#[test]
+fn trims_first_must_agree_with_the_stadium() {
+    let build = |stadium, own, theirs| {
+        let mut situation = wide_benches();
+        situation.opponent.public.stadium = stadium;
+        situation.opponent.deck.count += u32::from(stadium.is_none());
+        situation.own.public.trims_first = own;
+        situation.opponent.public.trims_first = theirs;
+        let info = situation.information_set(catalog())?;
+        Ok(PlayerId::ALL.map(|player| info.base.zones(player).trims_first()))
+    };
+    let wrong = |player| Err(SituationError::TrimsFirst(player));
+    assert_eq!(
+        build(Some(WIDE), Some(false), Some(true)),
+        Ok([false, true])
+    );
+    assert_eq!(build(Some(WIDE), Some(true), None), wrong(ME));
+    assert_eq!(build(Some(WIDE), None, Some(false)), wrong(THEM));
+    assert_eq!(build(None, None, None), Ok([false, false]));
+    assert_eq!(build(None, Some(true), None), Ok([true, false]));
+    assert_eq!(build(None, Some(true), Some(true)), wrong(THEM));
 }
 
 /// 今の番に退化したポケモンは、下にカードが重なっていても、今の番に進化したことにならない。
@@ -870,6 +944,9 @@ fn what_the_opponent_knows_of_my_deck_is_kept() {
                 opponent,
             };
             let mut situation = small_situation();
+            // 書き出すときは、省かない。
+            situation.own.public.trims_first = Some(false);
+            situation.opponent.public.trims_first = Some(false);
             situation.own.deck.unplaced = vec![card];
             situation.own.deck.places = vec![place(0), place(1)];
             situation.own.deck.groups = vec![DeckCardGroup {

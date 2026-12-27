@@ -254,10 +254,11 @@ pub struct PublicSide {
     /// ベンチの枠の数。
     #[serde(default = "default_bench_capacity")]
     pub bench_capacity: u8,
-    /// ベンチの枠の数を最後に変えたスタジアムを、このプレイヤーが出したか。もう場に無いスタジアムでもよい。
-    /// おたがいのベンチを減らすときに、どちらから選ぶかが決まる。
+    /// ベンチの枠の数を最後に変えたスタジアムを、このプレイヤーが出したか。おたがいのベンチを減らすときに、
+    /// どちらから選ぶかが決まる。`None` なら、場のスタジアムが枠の数を変えていれば、その持ち主から決める。
+    /// もう場に無いスタジアムのことは決められないので、`false` とする。
     #[serde(default)]
-    pub trims_first: bool,
+    pub trims_first: Option<bool>,
     /// トラッシュ。トラッシュした順。
     #[serde(default)]
     pub discard: Vec<CardId>,
@@ -299,7 +300,7 @@ impl PublicSide {
             active,
             bench: Vec::new(),
             bench_capacity: DEFAULT_BENCH_CAPACITY,
-            trims_first: false,
+            trims_first: None,
             discard: Vec::new(),
             stadium: None,
             effects: Vec::new(),
@@ -568,6 +569,8 @@ pub enum SituationError {
     TooLarge(Excess),
     /// ベンチのポケモンが多すぎる。
     BenchOverCapacity(PlayerId),
+    /// このプレイヤーの [`PublicSide::trims_first`] が、場のスタジアムか、もう 1 人のものと合わない。
+    TrimsFirst(PlayerId),
     /// どちらのカードにも、たねポケモンが見当たらない。
     NoBasicPokemon,
     /// 対戦の途中の様子として成り立たない。
@@ -633,6 +636,10 @@ impl fmt::Display for SituationError {
             SituationError::BenchOverCapacity(player) => {
                 write!(f, "{player:?} のベンチのポケモンが多すぎる")
             }
+            SituationError::TrimsFirst(player) => write!(
+                f,
+                "{player:?} の trims_first が、場のスタジアムの持ち主か、もう 1 人の trims_first と合わない"
+            ),
             SituationError::NoBasicPokemon => f.write_str("たねポケモンが 1 枚も無い"),
             SituationError::Contradiction(violations) => {
                 write!(f, "対戦の途中の様子として成り立たない：{violations:?}")

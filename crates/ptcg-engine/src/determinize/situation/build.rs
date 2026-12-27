@@ -104,12 +104,35 @@ impl Situation {
             config: self.config,
         };
         let base = parts.into_state_unchecked(catalog);
-        InformationSet::from_base(base, self.me).map_err(|error| match error {
+        let mut info = InformationSet::from_base(base, self.me).map_err(|error| match error {
             BrokenBase::NoBasicPokemon => SituationError::NoBasicPokemon,
             BrokenBase::Violations(violations) => SituationError::Contradiction(violations),
             BrokenBase::TooLarge(excess) => SituationError::TooLarge(excess),
             BrokenBase::Hidden(error) => SituationError::Hidden(error),
-        })
+        })?;
+        self.set_trims_first(&mut info)?;
+        Ok(info)
+    }
+
+    /// おたがいのベンチを減らすときに、どちらから選ぶかを決める。
+    fn set_trims_first(&self, info: &mut InformationSet) -> Result<(), SituationError> {
+        let sides = [
+            (self.me, &self.own.public),
+            (self.me.opponent(), &self.opponent.public),
+        ];
+        let written = |(player, side): (PlayerId, &PublicSide)| {
+            side.trims_first.filter(|&first| first).map(|_| player)
+        };
+        let owner = info.base.derived().bench_stadium_owner();
+        let first = owner.or_else(|| sides.into_iter().find_map(written));
+        for (player, side) in sides {
+            let is_first = first == Some(player);
+            if side.trims_first.is_some_and(|written| written != is_first) {
+                return Err(SituationError::TrimsFirst(player));
+            }
+            info.base.zones_mut(player).set_trims_first(is_first);
+        }
+        Ok(())
     }
 }
 
@@ -361,7 +384,6 @@ impl<'a> Table<'a> {
     fn public(&mut self, player: PlayerId, side: &PublicSide) -> Result<(), SituationError> {
         let zones = of_mut(&mut self.zones, player);
         zones.set_bench_capacity(side.bench_capacity);
-        zones.set_trims_first(side.trims_first);
         for (number, pokemon) in side.field().enumerate() {
             let made = self.pokemon(player, pokemon)?;
             let zone = if number == 0 {
