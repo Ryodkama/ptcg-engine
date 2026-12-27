@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{ContinuousEffect, Passive, Trigger};
+use crate::effect::Effect;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
@@ -205,6 +206,20 @@ impl AppliedEffects {
         true
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// 期限付きのリスナーが行う効果。
+    pub(crate) fn listeners(&self) -> impl Iterator<Item = &Effect> {
+        self.0.iter().filter_map(|effect| match &effect.kind {
+            AppliedKind::Listener(trigger) => Some(&trigger.effect),
+            AppliedKind::Continuous(_) => None,
+            #[cfg(test)]
+            AppliedKind::Test(_) => None,
+        })
+    }
+
     /// `pokemon` が受けている効果をすべて消す。1 つでも消したら `true`。
     pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) -> bool {
         let before = self.0.len();
@@ -247,6 +262,10 @@ pub(crate) struct PlayerEffect {
 pub(crate) struct PlayerEffects(Vec<PlayerEffect>);
 
 impl PlayerEffects {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// `player` が `effect` を受けていたことにする。期間の番の数が 0 なら、何もせず `false`。
     pub(crate) fn restore(
         &mut self,

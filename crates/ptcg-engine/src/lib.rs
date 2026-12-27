@@ -55,11 +55,11 @@ pub use decision::{
 };
 pub use determinize::{
     AssumedZone, Assumption, Contents, DeckCard, DeckCardGroup, DeckPlace, DeckSituation,
-    DeclarableAbility, DeterminizeError, HandCard, HandSituation, InformationSet, KnockOutAttack,
-    KnockOutSituation, LastAttackSituation, NotRebuilt, OpponentKnowledge, OpponentSide, OwnSide,
-    PlayerEffectSituation, PokemonEffectSituation, PokemonSituation, PrizeSituation, PublicSide,
-    Scene, SeenCard, Situation, SituationError, SourceCard, TurnSituation, UsedAbilitySituation,
-    ZoneProblem,
+    DeclarableAbility, DeterminizeError, Excess, HandCard, HandSituation, InformationSet,
+    KnockOutAttack, KnockOutSituation, LastAttackSituation, NotRebuilt, OpponentKnowledge,
+    OpponentSide, OwnSide, PlayerEffectSituation, PokemonEffectSituation, PokemonSituation,
+    PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
+    TurnSituation, UsedAbilitySituation, ZoneProblem,
 };
 pub use effect::{
     AttackSource, CardFilter, CardSource, CardZone, ChoicePurpose, ChosenUse, Cmp, Cond, CustomCtx,

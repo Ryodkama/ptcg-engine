@@ -128,6 +128,11 @@ impl TurnInfo {
         turn
     }
 
+    /// `number` 番目の番が `player` の番か。
+    pub(crate) fn is_turn_of(self, player: PlayerId, number: NonZeroU32) -> bool {
+        Self { number, ..self }.player() == player
+    }
+
     /// 何番目の番か。先攻の最初の番が 1 で、番ごとに 1 つ増える。
     #[must_use]
     pub fn number(self) -> u32 {

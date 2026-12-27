@@ -47,6 +47,8 @@ pub(super) enum BrokenBase {
     NoBasicPokemon,
     /// 不変条件の違反。
     Violations(Vec<InvariantViolation>),
+    /// 効果か記録が多すぎる。
+    TooLarge(super::Excess),
     /// 処理の途中に、見えないカードが関わっている。
     Hidden(super::DeterminizeError),
 }
@@ -58,6 +60,7 @@ impl fmt::Display for BrokenBase {
             BrokenBase::Violations(violations) => {
                 write!(f, "状態の不変条件の違反：{violations:?}")
             }
+            BrokenBase::TooLarge(excess) => excess.fmt(f),
             BrokenBase::Hidden(error) => error.fmt(f),
         }
     }
@@ -113,6 +116,7 @@ impl InformationSet {
 
     /// 相手の、何のカードか分からないカードを [`UNKNOWN`] にした状態から作る。
     pub(super) fn from_base(mut base: GameState, me: PlayerId) -> Result<Self, BrokenBase> {
+        super::limits::check(&base).map_err(BrokenBase::TooLarge)?;
         let opponent = me.opponent();
         let catalog = base.catalog();
         // 見えないカードは何でもよいが、裏向きのポケモンにもなるので、たねポケモンで確かめる。

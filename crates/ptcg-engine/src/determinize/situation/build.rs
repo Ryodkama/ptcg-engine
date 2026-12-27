@@ -5,6 +5,7 @@
 use std::num::{NonZeroU8, NonZeroU32};
 use std::sync::Arc;
 
+use super::super::limits::{Excess, check_counts};
 use super::super::saved::BrokenBase;
 use super::super::{InformationSet, UNKNOWN, of, of_mut, sorted, subtract};
 use super::{
@@ -14,8 +15,9 @@ use super::{
 use crate::applied::{AppliedEffects, AppliedKind, Origin, PlayerEffects, Recorded};
 use crate::card::CardInstance;
 use crate::catalog::CardCatalog;
+use crate::effect::work;
 use crate::history::{Happening, History, KnockOutRecord, UsedAttack};
-use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::observe::PokemonEffect;
 use crate::play::UsedAbilities;
@@ -55,6 +57,18 @@ impl Situation {
         }
         let number =
             NonZeroU32::new(self.turn.number).ok_or(SituationError::Turn(self.turn.number))?;
+        self.check_size()?;
+        if self.config.max_decisions == Some(0) {
+            return Err(SituationError::NoDecisions);
+        }
+        for (player, prizes) in [
+            (self.me, &self.own.prizes),
+            (self.me.opponent(), &self.opponent.prizes),
+        ] {
+            if prizes.count == 0 {
+                return Err(SituationError::NoPrizes(player));
+            }
+        }
         let mut table = Table::new(self.me, number, catalog.as_ref(), numbers);
         table.place_own(self)?;
         table.place_opponent(self)?;
@@ -92,8 +106,49 @@ impl Situation {
         InformationSet::from_base(base, self.me).map_err(|error| match error {
             BrokenBase::NoBasicPokemon => SituationError::NoBasicPokemon,
             BrokenBase::Violations(violations) => SituationError::Contradiction(violations),
+            BrokenBase::TooLarge(excess) => SituationError::TooLarge(excess),
             BrokenBase::Hidden(error) => SituationError::Hidden(error),
         })
+    }
+}
+
+impl Situation {
+    /// 組み立てる前に、量の上限を確かめる。
+    fn check_size(&self) -> Result<(), SituationError> {
+        let sides = [&self.own.public, &self.opponent.public];
+        let (mut records, mut effects) = (self.turn.declarable_abilities.len(), 0_usize);
+        for side in sides {
+            let knocked_out = side.knock_outs.iter().map(|record| record.types.len());
+            records = [
+                side.knock_outs.len(),
+                side.played.len(),
+                side.once_per_game.len(),
+                side.used_abilities.len(),
+            ]
+            .into_iter()
+            .chain(knocked_out)
+            .fold(records, usize::saturating_add);
+            effects = side
+                .field()
+                .map(|pokemon| pokemon.effects.len())
+                .chain([side.effects.len()])
+                .fold(effects, usize::saturating_add);
+        }
+        check_counts(records, effects).map_err(SituationError::TooLarge)?;
+        // 深すぎる木は、写すだけでもスタックがあふれる。
+        let mut applied = sides
+            .into_iter()
+            .flat_map(PublicSide::field)
+            .flat_map(|pokemon| &pokemon.effects);
+        let fits = applied.all(|applied| match &applied.effect {
+            PokemonEffect::Continuous(_) => true,
+            PokemonEffect::Listener(trigger) => work(&trigger.effect).is_some(),
+        });
+        if fits {
+            Ok(())
+        } else {
+            Err(SituationError::TooLarge(Excess::EffectTree))
+        }
     }
 }
 
@@ -165,6 +220,29 @@ impl<'a> Table<'a> {
         match self.catalog.kind(id) {
             Some(_) if id != UNKNOWN => Ok(()),
             _ => Err(SituationError::UndefinedCard(id)),
+        }
+    }
+
+    /// `id` のカードに、使う特性の `ability` 番があるか。
+    fn check_ability(&self, id: CardId, ability: AbilityIndex) -> Result<(), SituationError> {
+        self.check_defined(id)?;
+        let found = self.catalog.abilities(id).get(usize::from(ability.0));
+        match found.filter(|found| found.activated.is_some() || found.declared.is_some()) {
+            Some(_) => Ok(()),
+            None => Err(SituationError::NoSuchAbility { id, ability }),
+        }
+    }
+
+    /// `id` のカードに、`attack` 番のワザがあるか。どうぐに書かれているワザも含む。
+    fn check_attack(&self, id: CardId, attack: AttackIndex) -> Result<(), SituationError> {
+        self.check_defined(id)?;
+        let attacks = match self.catalog.pokemon(id) {
+            Some(stats) => stats.attacks,
+            None => self.catalog.tool_attacks(id),
+        };
+        match attacks.get(usize::from(attack.0)) {
+            Some(_) => Ok(()),
+            None => Err(SituationError::NoSuchAttack { id, attack }),
         }
     }
 
@@ -539,9 +617,15 @@ impl<'a> Table<'a> {
                 if let Some(id) = used.of {
                     self.check_defined(id)?;
                 }
+                self.check_attack(used.of.unwrap_or(used.card), used.attack)?;
+                let number = self.past_turn(used.turn)?;
+                if !turn.is_turn_of(player, number) {
+                    let turn = used.turn;
+                    return Err(SituationError::AttackTurn { player, turn });
+                }
                 let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
                 Some(UsedAttack {
-                    turn: self.past_turn(used.turn)?,
+                    turn: number,
                     pokemon,
                     attack: used.attack,
                     card: Some(card),
@@ -553,6 +637,7 @@ impl<'a> Table<'a> {
         log.history
             .restore_player(turn, player, knock_outs, played, once_per_game, attack);
         for used in &side.used_abilities {
+            self.check_ability(used.card, used.ability)?;
             let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
             log.used_abilities
                 .record(player, pokemon, card, used.ability);
@@ -610,6 +695,10 @@ impl<'a> Table<'a> {
                 player,
                 pokemon: open.pokemon,
             })?;
+            let made = self.cards.iter().find(|&&(idx, _)| idx == card);
+            if let Some((_, made)) = made {
+                self.check_ability(made.id(), open.ability)?;
+            }
             opportunities.push((id, card, open.ability));
         }
         Ok(Triggers::with_opportunities(opportunities))

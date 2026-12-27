@@ -17,15 +17,15 @@ use std::num::NonZeroU8;
 
 use serde::{Deserialize, Serialize};
 
-use super::DeterminizeError;
+use super::{DeterminizeError, Excess};
 use crate::applied::EffectPeriod;
 use crate::catalog::{EnergyType, Passive};
-use crate::condition::SpecialConditions;
-use crate::config::GameConfig;
+use crate::condition::{SpecialConditions, StrictConditions};
+use crate::config::{GameConfig, StrictConfig};
 use crate::damage::DamageCounters;
 use crate::ids::{AbilityIndex, AttackIndex, CardId, PlayerId};
 use crate::observe::PokemonEffect;
-use crate::setup::SetupReport;
+use crate::setup::{SetupReport, StrictSetupReport};
 use crate::state::InvariantViolation;
 use crate::turn::OncePerTurn;
 use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
@@ -51,7 +51,7 @@ pub struct Situation {
     #[serde(default)]
     pub tiebreaks: u16,
     /// 対戦の設定。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "StrictConfig::deserialize")]
     pub config: GameConfig,
 }
 
@@ -279,7 +279,7 @@ pub struct PublicSide {
     #[serde(default)]
     pub used_abilities: Vec<UsedAbilitySituation>,
     /// 準備の中で相手に伝えたこと。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "StrictSetupReport::deserialize")]
     pub setup: SetupReport,
 }
 
@@ -331,11 +331,12 @@ pub struct PokemonSituation {
     /// のっているダメカンの数。
     #[serde(default)]
     pub damage_counters: DamageCounters,
-    /// 場に出した番か、進化した番。準備で置いて、進化していなければ `None`。
-    #[serde(default)]
+    /// 場に出した番か、進化した番。準備で置いて、進化していなければ `None`。今の番に進化できるかが変わるので、
+    /// 読み込むときは `None` も省けない。
+    #[serde(deserialize_with = "Option::deserialize")]
     pub entered_turn: Option<u32>,
     /// 特殊状態。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "StrictConditions::deserialize")]
     pub conditions: SpecialConditions,
     /// 受けている、期間つきの効果。受けた順。カードから分かる、場にあるかぎり働く効果は含まない。
     #[serde(default)]
@@ -453,8 +454,9 @@ pub struct LastAttackSituation {
     /// ほかのカードに書かれているワザなら、そのカード。
     #[serde(default)]
     pub of: Option<CardId>,
-    /// 使ったポケモンがまだ場にいれば、その番号。
-    #[serde(default)]
+    /// 使ったポケモンの番号。もう場にいなければ `None`。同じポケモンが次に何をできるかが変わるので、
+    /// 読み込むときは `None` も省けない。
+    #[serde(deserialize_with = "Option::deserialize")]
     pub pokemon: Option<u8>,
 }
 
@@ -466,8 +468,9 @@ pub struct UsedAbilitySituation {
     pub card: CardId,
     /// 特性の並び順。
     pub ability: AbilityIndex,
-    /// 使ったポケモンがまだ場にいれば、その番号。
-    #[serde(default)]
+    /// 使ったポケモンの番号。もう場にいなければ `None`。同じポケモンが次に何をできるかが変わるので、
+    /// 読み込むときは `None` も省けない。
+    #[serde(deserialize_with = "Option::deserialize")]
     pub pokemon: Option<u8>,
 }
 
@@ -520,6 +523,33 @@ pub enum SituationError {
         /// 番号。
         pokemon: u8,
     },
+    /// カードに、この並び順の、使う特性が無い。
+    NoSuchAbility {
+        /// 特性を持つとしたカード。
+        id: CardId,
+        /// 特性の並び順。
+        ability: AbilityIndex,
+    },
+    /// カードに、この並び順のワザが無い。
+    NoSuchAttack {
+        /// ワザが書かれているとしたカード。
+        id: CardId,
+        /// ワザの並び順。
+        attack: AttackIndex,
+    },
+    /// ワザを使ったとした番が、そのプレイヤーの番でない。
+    AttackTurn {
+        /// ワザを使ったとしたプレイヤー。
+        player: PlayerId,
+        /// 番の数。
+        turn: u32,
+    },
+    /// 残りのサイドが無いので、対戦は終わっている。
+    NoPrizes(PlayerId),
+    /// 判断の数の上限が 0 で、1 つも答えられない。
+    NoDecisions,
+    /// 受け取る量の上限を超えている。
+    TooLarge(Excess),
     /// ベンチのポケモンが多すぎる。
     BenchOverCapacity(PlayerId),
     /// どちらのカードにも、たねポケモンが見当たらない。
@@ -568,6 +598,22 @@ impl fmt::Display for SituationError {
                 f,
                 "{player:?} の場の {pokemon} 番のポケモンがいないか、指したカードを持っていない"
             ),
+            SituationError::NoSuchAbility { id, ability } => write!(
+                f,
+                "カード ID {} に、使う特性の {} 番は無い",
+                id.0, ability.0
+            ),
+            SituationError::NoSuchAttack { id, attack } => {
+                write!(f, "カード ID {} に、ワザの {} 番は無い", id.0, attack.0)
+            }
+            SituationError::AttackTurn { player, turn } => {
+                write!(f, "{turn} 番目の番は {player:?} の番でないので、ワザを使えない")
+            }
+            SituationError::NoPrizes(player) => {
+                write!(f, "{player:?} の残りのサイドが無いので、対戦は終わっている")
+            }
+            SituationError::NoDecisions => f.write_str("max_decisions は 1 以上にする"),
+            SituationError::TooLarge(excess) => excess.fmt(f),
             SituationError::BenchOverCapacity(player) => {
                 write!(f, "{player:?} のベンチのポケモンが多すぎる")
             }

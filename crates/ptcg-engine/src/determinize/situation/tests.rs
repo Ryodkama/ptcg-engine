@@ -1,12 +1,16 @@
+use std::num::{NonZeroU8, NonZeroU32};
+
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::catalog::CardCatalog;
+use crate::catalog::{CardCatalog, Trigger, TriggerWhen};
+use crate::condition::SpecialCondition;
 use crate::decision::{DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
 use crate::determinize::{InformationSet, of};
+use crate::effect::{Effect, Expr, Flips, Var};
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
@@ -223,6 +227,8 @@ fn other_scenes_are_refused_with_the_reason() {
 }
 
 const BASIC: CardId = CardId(1);
+/// 番に 1 回の特性を持つ。
+const SCOUT: CardId = CardId(3);
 const EVOLVED: CardId = CardId(2);
 const ENERGY: CardId = CardId(20);
 const ITEM: CardId = CardId(30);
@@ -287,6 +293,26 @@ fn small_situation() -> Situation {
         },
         tiebreaks: 0,
         config: GameConfig::default(),
+    }
+}
+
+/// `card` のポケモンが `turn` 番目の番に、最初のワザを使った。もう場にいない。
+fn attack_by(card: CardId, turn: u32) -> LastAttackSituation {
+    LastAttackSituation {
+        turn,
+        card,
+        attack: AttackIndex(0),
+        of: None,
+        pokemon: None,
+    }
+}
+
+/// 自分のバトルポケモンが使った特性。
+fn used_ability(card: CardId, ability: u8) -> UsedAbilitySituation {
+    UsedAbilitySituation {
+        card,
+        ability: AbilityIndex(ability),
+        pokemon: Some(0),
     }
 }
 
@@ -380,7 +406,10 @@ fn contradictions_are_told_apart() {
             },
         ),
         (
-            |s| s.own.prizes.count = 0,
+            |s| {
+                s.own.prizes.count = 1;
+                s.own.prizes.known = vec![BASIC; 2];
+            },
             SituationError::TooManyKnown {
                 player: ME,
                 zone: Zone::Prizes,
@@ -417,9 +446,63 @@ fn contradictions_are_told_apart() {
             SituationError::BenchOverCapacity(ME),
         ),
         (
+            |s| s.opponent.prizes.count = 0,
+            SituationError::NoPrizes(THEM),
+        ),
+        (
+            |s| s.config.max_decisions = Some(0),
+            SituationError::NoDecisions,
+        ),
+        (
+            // 1 つ前の番は、相手の番。
+            |s| s.own.public.last_attack = Some(attack_by(BASIC, 2)),
+            SituationError::AttackTurn {
+                player: ME,
+                turn: 2,
+            },
+        ),
+        (
+            |s| {
+                let attack = AttackIndex(2);
+                let used = attack_by(BASIC, 2);
+                s.opponent.public.last_attack = Some(LastAttackSituation { attack, ..used });
+            },
+            SituationError::NoSuchAttack {
+                id: BASIC,
+                attack: AttackIndex(2),
+            },
+        ),
+        (
+            // 特性の無いポケモン。
+            |s| s.own.public.used_abilities.push(used_ability(BASIC, 0)),
+            SituationError::NoSuchAbility {
+                id: BASIC,
+                ability: AbilityIndex(0),
+            },
+        ),
+        (
+            |s| s.own.public.used_abilities.push(used_ability(SCOUT, 1)),
+            SituationError::NoSuchAbility {
+                id: SCOUT,
+                ability: AbilityIndex(1),
+            },
+        ),
+        (
+            |s| {
+                let pokemon = 0;
+                let ability = AbilityIndex(0);
+                let open = DeclarableAbility { pokemon, ability };
+                s.turn.declarable_abilities.push(open);
+            },
+            SituationError::NoSuchAbility {
+                id: BASIC,
+                ability: AbilityIndex(0),
+            },
+        ),
+        (
             |s| {
                 s.opponent.public.used_abilities.push(UsedAbilitySituation {
-                    card: BASIC,
+                    card: SCOUT,
                     ability: AbilityIndex(0),
                     pokemon: Some(3),
                 });
@@ -462,7 +545,7 @@ fn contradictions_are_told_apart() {
 fn contradictory_input_does_not_panic() {
     let catalog: std::sync::Arc<dyn CardCatalog> = catalog();
     let (mut built, mut refused, mut played) = (0, 0, 0);
-    main_scenes(400..408, 10, |state, info, rng| {
+    main_scenes(400..408, 20, |state, info, rng| {
         let written = serde_json::to_value(info.situation().unwrap()).unwrap();
         let theirs = deck_of(state, info.me.opponent());
         for _ in 0..30 {
@@ -494,4 +577,233 @@ fn contradictory_input_does_not_panic() {
         built > 100 && refused > 100 && played > 50,
         "{built} {refused} {played}"
     );
+}
+
+/// `effect` の入れ子を `depth` 段重ねた、期限付きのリスナー。
+fn listener(effect: Effect, depth: usize) -> PokemonEffectSituation {
+    let nested = (0..depth).fold(effect, |inner, _| Effect::Seq(vec![inner]));
+    PokemonEffectSituation {
+        effect: PokemonEffect::Listener(Trigger {
+            when: TriggerWhen::Damaged,
+            effect: nested,
+        }),
+        period: EffectPeriod::DuringTurn(4),
+        source: SourceCard::Attack(SeenCard {
+            owner: ME,
+            id: BASIC,
+            pokemon: Some(0),
+        }),
+        user: ME,
+    }
+}
+
+fn repeat(times: Expr, body: Effect) -> Effect {
+    Effect::Repeat {
+        times,
+        body: Box::new(body),
+    }
+}
+
+/// 深すぎる木、多すぎるくり返しと記録は、組み立てでも読み込みでもエラーになる。
+#[test]
+fn oversized_input_is_refused() {
+    let built = |change: &dyn Fn(&mut Situation)| {
+        let mut situation = small_situation();
+        change(&mut situation);
+        let built = situation.information_set(catalog());
+        // 深い木は、捨てるときにもスタックがあふれるので、捨てない。
+        std::mem::forget(situation);
+        built
+    };
+    let with = |effect: PokemonEffectSituation| {
+        built(&|s| s.own.public.active.effects.push(effect.clone()))
+    };
+    let most = || Expr::Const(u16::MAX);
+    let product = Expr::Mul(Box::new(most()), Box::new(most()));
+    let coins = Effect::FlipCoins {
+        flips: Flips::Times(product.clone()),
+        store: Var(0),
+    };
+    let nested = repeat(
+        Expr::Const(1000),
+        repeat(Expr::Const(1000), Effect::EndTurn),
+    );
+    let too_large = |excess| Err(SituationError::TooLarge(excess));
+    for effect in [repeat(product, Effect::EndTurn), coins, nested] {
+        assert_eq!(with(listener(effect, 0)), too_large(Excess::EffectTree));
+    }
+    assert_eq!(
+        with(listener(Effect::EndTurn, 100)),
+        too_large(Excess::EffectTree)
+    );
+    let used = used_ability(SCOUT, 0);
+    let many = built(&|s| s.own.public.used_abilities = vec![used; 100_000]);
+    assert_eq!(many, too_large(Excess::Records));
+    let many = built(&|s| {
+        s.own.public.active.effects = vec![listener(Effect::EndTurn, 0); 1_001];
+    });
+    assert_eq!(many, too_large(Excess::Effects));
+
+    // 上限までのものは、保存しても読める。
+    let deepest = (0..100).rev().find_map(|depth| {
+        let info = with(listener(Effect::EndTurn, depth)).ok()?;
+        Some((depth, info))
+    });
+    let (depth, info) = deepest.unwrap();
+    assert!(depth > 15, "{depth}");
+    let saved = serde_json::to_string(&info).unwrap();
+    let load = |saved: &str| {
+        let mut json = serde_json::Deserializer::from_str(saved);
+        InformationSet::restore(&mut json, catalog())
+    };
+    assert_eq!(load(&saved).unwrap(), info);
+
+    // 保存データに書かれていても、同じように断る。
+    let end_turn = "\"EndTurn\"";
+    assert_eq!(saved.matches(end_turn).count(), 1);
+    let deeper = saved.replace(end_turn, &format!("{{\"Seq\":[{end_turn}]}}"));
+    let many = r#"{"Repeat":{"times":{"Const":65535},"body":{"Seq":["EndTurn","EndTurn"]}}}"#;
+    for (from, to) in [(saved.as_str(), deeper.as_str()), (end_turn, many)] {
+        let error = load(&saved.replace(from, to)).unwrap_err().to_string();
+        assert!(error.contains(&Excess::EffectTree.to_string()), "{error}");
+    }
+    let used = r#"{"player":"P0","pokemon":0,"card":0,"ability":0}"#;
+    let mut broken: Value = serde_json::from_str(&saved).unwrap();
+    let used: Value = serde_json::from_str(used).unwrap();
+    broken["state"]["used_abilities"] = Value::Array(vec![used; 100_000]);
+    let error = load(&broken.to_string()).unwrap_err().to_string();
+    assert!(error.contains(&Excess::Records.to_string()), "{error}");
+}
+
+/// 書き間違えたキーと、省けない項目を省いたものは読まない。
+#[test]
+fn misspelled_or_missing_fields_are_refused() {
+    let mut situation = small_situation();
+    situation.own.public.active.conditions = SpecialConditions::default()
+        .with(SpecialCondition::Poisoned, Some(2), NonZeroU32::MIN)
+        .with(SpecialCondition::Paralyzed, None, NonZeroU32::MIN);
+    situation.own.public.setup = SetupReport::new(Some(true), 1);
+    situation.opponent.public.last_attack = Some(attack_by(BASIC, 2));
+    situation.own.public.used_abilities = vec![used_ability(SCOUT, 0)];
+    let written = serde_json::to_value(&situation).unwrap();
+    let read = serde_json::from_value::<Situation>;
+    assert_eq!(read(written.clone()).unwrap(), situation);
+    for place in [
+        "/config",
+        "/own/public/setup",
+        "/own/public/active/conditions",
+        "/own/public/active/conditions/poisoned",
+        "/own/public/active/conditions/exclusive/Paralyzed",
+    ] {
+        let mut misspelled = written.clone();
+        misspelled.pointer_mut(place).unwrap()["typo"] = json!(1);
+        let error = read(misspelled).unwrap_err().to_string();
+        assert!(error.contains("typo"), "{place} {error}");
+    }
+    for (place, key) in [
+        ("/own/public/active", "entered_turn"),
+        ("/own/public/used_abilities/0", "pokemon"),
+        ("/opponent/public/last_attack", "pokemon"),
+    ] {
+        let mut missing = written.clone();
+        let object = missing.pointer_mut(place).unwrap().as_object_mut().unwrap();
+        object.remove(key).unwrap();
+        let error = read(missing).unwrap_err().to_string();
+        assert!(error.contains(key), "{place} {error}");
+    }
+}
+
+/// 自分が知っているカードを相手も知っているかだけが違う場面でも、見えるもの、選べる行動の並び、保存と
+/// 組み立てが、その場面の対戦と同じになる。
+#[test]
+fn what_the_opponent_knows_of_my_cards_is_kept() {
+    let (mut hand, mut prizes) = (0, 0);
+    main_scenes(500..508, 2, |state, info, rng| {
+        let (me, them) = (info.me, info.me.opponent());
+        let zones = state.zones(me);
+        let of_zone = |cards: &[CardIdx]| -> Vec<CardIdx> {
+            let known = cards.iter().copied();
+            known.filter(|&card| state.is_known(card, me)).collect()
+        };
+        let places = [zones.hand(), zones.prizes()].map(of_zone);
+        for (cards, count) in places.iter().zip([&mut hand, &mut prizes]) {
+            if cards.is_empty() {
+                continue;
+            }
+            let card = cards[below(rng, cards.len())];
+            let mut state = state.clone();
+            let (instances, _) = state.cards_and_zones_mut();
+            let instance = &mut instances[card.as_usize()];
+            let known = instance.is_known_by(them);
+            instance.forget_position(them);
+            instance.set_known(them, !known);
+            assert_eq!(state.check_invariants(), Ok(()));
+            let other = state.information_set(me).unwrap();
+            // 並びも同じ。
+            assert_eq!(other.observe(), state.observe(me));
+            let saved = serde_json::to_value(&other).unwrap();
+            assert_eq!(InformationSet::restore(saved, catalog()).unwrap(), other);
+            let situation = other.situation().unwrap();
+            let built = rebuild(&other, &situation);
+            assert_eq!(built.observe(), state.observe(me));
+            assert_eq!(built.situation().unwrap(), situation);
+            // 使えるカードは、相手が知っているかで変わらない。
+            let choices = |info: &InformationSet| {
+                let decision = info.observe().decision().cloned();
+                decision.map(|decision| decision.choices().len())
+            };
+            assert_eq!(choices(&other), choices(&info));
+            *count += 1;
+            let was = info.situation().unwrap();
+            if zones.prizes().contains(&card) {
+                // サイドは伏せてあるので、相手が知っているかは、自分には分からない。
+                assert_eq!(situation, was);
+            } else {
+                assert_ne!(situation, was);
+            }
+        }
+    });
+    assert!(hand > 50 && prizes > 50, "{hand} {prizes}");
+}
+
+/// 山札の分かっているカードも、相手がどこまで知っているかを、組み立てと保存で保つ。
+#[test]
+fn what_the_opponent_knows_of_my_deck_is_kept() {
+    let group = |number| OpponentKnowledge::Group(NonZeroU8::new(number).unwrap());
+    let mut seen = Vec::new();
+    for known_to_opponent in [false, true] {
+        for opponent in [
+            OpponentKnowledge::Nothing,
+            OpponentKnowledge::Card,
+            OpponentKnowledge::Place,
+            group(1),
+        ] {
+            let card = DeckCard {
+                id: ENERGY,
+                known_to_opponent,
+            };
+            let place = |from_top| DeckPlace {
+                from_top,
+                id: ENERGY,
+                opponent,
+            };
+            let mut situation = small_situation();
+            situation.own.deck.unplaced = vec![card];
+            situation.own.deck.places = vec![place(0), place(1)];
+            situation.own.deck.groups = vec![DeckCardGroup {
+                from_top: vec![4, 5],
+                cards: vec![card, card],
+            }];
+            let info = situation.information_set(catalog()).unwrap();
+            assert_eq!(info.situation().unwrap(), situation);
+            let saved = serde_json::to_value(&info).unwrap();
+            assert_eq!(InformationSet::restore(saved, catalog()).unwrap(), info);
+            let rng = &mut GameRng::from_seed([2; 32]);
+            let state = info.determinize(&their_deck(), rng).unwrap();
+            let again = state.information_set(ME).unwrap();
+            assert_eq!(again.situation().unwrap().own, situation.own);
+            assert!(!seen.contains(&info));
+            seen.push(info);
+        }
+    }
 }

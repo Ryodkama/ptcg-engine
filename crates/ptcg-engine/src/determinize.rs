@@ -5,6 +5,7 @@
 //! 元の状態を見ない。見えるものが同じ 2 つの状態からは、同じ [`InformationSet`] ができる。
 
 mod assumption;
+mod limits;
 mod saved;
 mod situation;
 
@@ -12,6 +13,7 @@ use std::fmt;
 
 pub use assumption::{AssumedZone, Assumption, Contents, ZoneProblem};
 use assumption::{sorted, subtract};
+pub use limits::Excess;
 pub use situation::{
     DeckCard, DeckCardGroup, DeckPlace, DeckSituation, DeclarableAbility, HandCard, HandSituation,
     KnockOutAttack, KnockOutSituation, LastAttackSituation, OpponentKnowledge, OpponentSide,

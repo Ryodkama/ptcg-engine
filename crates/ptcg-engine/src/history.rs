@@ -183,6 +183,25 @@ impl History {
         }
     }
 
+    /// 記録の数。
+    pub(crate) fn len(&self) -> usize {
+        // 記録を足したときに、数え忘れないよう、すべて書き出す。
+        let Self {
+            knocked_out: _,
+            records,
+            attacks: _,
+            once_per_game: [p0, p1],
+            knock_outs,
+            played,
+        } = self;
+        let types = knock_outs.iter().map(|record| record.types.len());
+        [records.len(), p0.len(), p1.len(), played.len()]
+            .into_iter()
+            .chain([knock_outs.len()])
+            .chain(types)
+            .fold(0, usize::saturating_add)
+    }
+
     /// 記録が指すカード。どれも、両者が見たことがある。
     pub(crate) fn public_cards(&self) -> impl Iterator<Item = CardIdx> {
         // フィールドを足したときに、カードを指すかを決め忘れないよう、すべて書き出す。
