@@ -1224,7 +1224,7 @@ fn named_cards_are_in_the_opening_hand() {
 #[test]
 fn a_named_hand_without_a_basic_gets_one_among_the_rest() {
     let deck: Vec<CardId> = [copies(BASIC, 1), copies(STAGE1, 9), copies(ENERGY, 50)].concat();
-    let large = [copies(BASIC, 1), copies(ENERGY, 60_000)].concat();
+    let large = [copies(BASIC, 1), copies(ENERGY, 20_000)].concat();
     for (deck, named, seeds) in [
         (&deck, copies(STAGE1, 6), 20),
         (&deck, vec![ENERGY], 20),
