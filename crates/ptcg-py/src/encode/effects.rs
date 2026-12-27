@@ -154,6 +154,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::SurviveAttackThenDiscard
         | E::NoCountersFromOpponents
         | E::NoOpponentsEffects
+        | E::NoOpponentsAbilityEffects
         | E::CountersCannotMove
         | E::StaysInDiscard
         | E::RetreatNeedsHeads => NOTHING,

@@ -451,6 +451,8 @@ names! {
         NoCountersFromOpponents "NoCountersFromOpponents" =
             ContinuousEffect::NoCountersFromOpponents,
         NoOpponentsEffects "NoOpponentsEffects" = ContinuousEffect::NoOpponentsEffects,
+        NoOpponentsAbilityEffects "NoOpponentsAbilityEffects" =
+            ContinuousEffect::NoOpponentsAbilityEffects,
         CountersCannotMove "CountersCannotMove" = ContinuousEffect::CountersCannotMove,
         BasicEnergyUnits "BasicEnergyUnits" = ContinuousEffect::BasicEnergyUnits { .. },
         StaysInDiscard "StaysInDiscard" = ContinuousEffect::StaysInDiscard,

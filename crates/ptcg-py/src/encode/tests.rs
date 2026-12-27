@@ -306,6 +306,7 @@ fn vocabulary_names_match_the_dictionary() {
             E::SurviveAttackThenDiscard,
             E::NoCountersFromOpponents,
             E::NoOpponentsEffects,
+            E::NoOpponentsAbilityEffects,
             E::CountersCannotMove,
             E::BasicEnergyUnits {
                 energy_type: T::Grass,

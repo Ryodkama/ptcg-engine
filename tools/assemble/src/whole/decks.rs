@@ -17,6 +17,7 @@ use ptcg_engine::{
 };
 
 use super::{Whole, draw_up_to};
+use crate::phrase::fossils::devolve_all;
 use crate::phrase::{
     BuildError, Vars, all_cards, at_least_one, at_most, choose_pokemon, discard_all, exactly, hand,
     hand_of, indicator, look_at_hand, move_chosen, mul, own_deck, units, up_to,
@@ -112,6 +113,16 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             };
             let any = indicator(&at_least_one(attached));
             Ok(bonus_damage(mul(any, p.n(0)?)))
+        },
+    },
+    Whole {
+        key: "相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。\
+              はがしたカードは、相手の山札にもどして切る。",
+        build: |_, v| {
+            Ok(effects(Effect::seq([
+                devolve_all(Destination::DeckBottom, v)?,
+                Effect::ShuffleDeck { player: OPPONENT },
+            ])))
         },
     },
     Whole {

@@ -360,27 +360,32 @@ fn a_pokemon_can_be_immune_to_the_opponents_attacks_and_abilities() {
 fn immunity_covers_the_opponents_passive_abilities() {
     let everyone = Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any));
     let shrinks = Passive::new(everyone, ContinuousEffect::MaxHp(-30));
-    let game = |stadium: Vec<Passive>| {
+    let game = |stadium: Vec<Passive>, immunity| {
         let setup = Setup {
             user: TestPokemon::basic(FIRE, 200).ability([shrinks.clone()]),
             stadium,
-            ..Setup::new([this(ContinuousEffect::NoOpponentsEffects)])
+            ..Setup::new([this(immunity)])
         };
         setup.game(TARGET.into(), &[])
     };
     let max_hp = |game: &Game, card| game.state().max_hp(card).unwrap().0;
-    let shown = game(vec![]);
-    assert_eq!(max_hp(&shown, shown.active(OPPONENT).card()), 100);
-    // ベンチの USER も同じ特性を持つので、2 匹ぶん。
-    assert_eq!(max_hp(&shown, shown.bench(OPPONENT, 0).card()), 40);
+    for immunity in [
+        ContinuousEffect::NoOpponentsEffects,
+        ContinuousEffect::NoOpponentsAbilityEffects,
+    ] {
+        let shown = game(vec![], immunity);
+        assert_eq!(max_hp(&shown, shown.active(OPPONENT).card()), 100);
+        // ベンチの USER も同じ特性を持つので、2 匹ぶん。
+        assert_eq!(max_hp(&shown, shown.bench(OPPONENT, 0).card()), 40);
 
-    let only_target = FieldFilter::new(Whose::Opponent, Position::Active);
-    let negates = Passive::new(
-        Recipients::Field(only_target),
-        ContinuousEffect::NegateAbilities,
-    );
-    let shown = game(vec![negates]);
-    assert_eq!(max_hp(&shown, shown.active(OPPONENT).card()), 40);
+        let only_target = FieldFilter::new(Whose::Opponent, Position::Active);
+        let negates = Passive::new(
+            Recipients::Field(only_target),
+            ContinuousEffect::NegateAbilities,
+        );
+        let shown = game(vec![negates], immunity);
+        assert_eq!(max_hp(&shown, shown.active(OPPONENT).card()), 40);
+    }
 }
 
 /// 「おたがいのダメカンは、別のポケモンにのせ替えられない」。

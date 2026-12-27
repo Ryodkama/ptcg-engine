@@ -430,7 +430,10 @@ impl PokemonDerived {
 
     /// `user` の特性の効果を、`owner` のこのポケモンが受けないか。
     pub(crate) fn blocks_ability_effects(&self, user: PlayerId, owner: PlayerId) -> bool {
-        user != owner && self.receives(|received| received.no_opponents_effects)
+        user != owner
+            && self.receives(|received| {
+                received.no_opponents_effects || received.no_opponents_ability_effects
+            })
     }
 
     /// 相手のワザと特性の効果で、ダメカンがのらないか。
@@ -1448,7 +1451,12 @@ fn blocks_entry(
     };
     let mut passives = pokemon.abilities.iter().flat_map(|a| &a.passives);
     from_opponents_ability
-        && passives.any(|passive| passive.effect == ContinuousEffect::NoOpponentsEffects)
+        && passives.any(|passive| {
+            matches!(
+                passive.effect,
+                ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
+            )
+        })
         && ability_active(pokemon.card)
 }
 
@@ -1722,6 +1730,7 @@ struct Received {
     ignores_opponents_active_effects: bool,
     no_opponents_counters: bool,
     no_opponents_effects: bool,
+    no_opponents_ability_effects: bool,
     counters_cannot_move: bool,
     survives_with_tool: bool,
     replacements: Replacements,
@@ -1769,6 +1778,9 @@ impl Received {
             ContinuousEffect::NoAttackCost => self.no_attack_cost = true,
             ContinuousEffect::NoCountersFromOpponents => self.no_opponents_counters = true,
             ContinuousEffect::NoOpponentsEffects => self.no_opponents_effects = true,
+            ContinuousEffect::NoOpponentsAbilityEffects => {
+                self.no_opponents_ability_effects = true;
+            }
             ContinuousEffect::CountersCannotMove => self.counters_cannot_move = true,
             ContinuousEffect::SurviveAttackThenDiscard => self.survives_with_tool = true,
             ContinuousEffect::NoColorlessAttackCost => self.no_colorless_cost = true,

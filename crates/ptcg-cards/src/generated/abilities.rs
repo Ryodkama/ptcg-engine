@@ -1441,6 +1441,34 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 句 相手の進化しているポケモンを{n}匹選び、「進化カード」を{n}枚はがして退化させる。（値 1、1）
+    // 規則 注記 はがしたカードは、相手の手札にもどす。
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              相手の進化しているポケモンを1匹選び、\
+              「進化カード」を1枚はがして退化させる。\
+              はがしたカードは、相手の手札にもどす。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Evolved,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::Devolve {
+                        target: Target::Chosen(Var(0)),
+                        to: Destination::Hand,
+                    },
+                ]))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
     // 句 相手は相手自身の手札をすべて山札にもどして切る。
     // 規則 その後、 ＋ 句 相手は山札を{n}枚引く。（値 3）
     Entry {
@@ -2697,6 +2725,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::BasicWithTag(
                     CardTag::Ex,
                 )),
+            )]))
+        },
+    },
+    // 句 このポケモンは、相手のポケモンから特性の効果を受けない。
+    Entry {
+        key: "このポケモンは、相手のポケモンから特性の効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoOpponentsAbilityEffects,
             )]))
         },
     },

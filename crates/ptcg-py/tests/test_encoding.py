@@ -80,6 +80,7 @@ EFFECTS = [
     "SurviveAttackThenDiscard",
     "NoCountersFromOpponents",
     "NoOpponentsEffects",
+    "NoOpponentsAbilityEffects",
     "CountersCannotMove",
     {"BasicEnergyUnits": {"energy_type": "grass", "units": 2}},
     "StaysInDiscard",

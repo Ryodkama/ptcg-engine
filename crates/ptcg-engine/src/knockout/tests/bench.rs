@@ -4,18 +4,18 @@ use std::sync::Arc;
 
 use crate::catalog::{
     AbilityLimit, CardCatalog, CardTag, ContinuousEffect, EnergyType, KnockOutCondition, Passive,
-    Recipients, TriggerPokemon, TriggerWhen, UseEffect, Whose,
+    Recipients, Stage, TriggerPokemon, TriggerWhen, UseEffect, Whose,
 };
 use crate::decision::{Choice, DecisionKind, NewActiveReason, Outcome};
 use crate::effect::{
-    CardFilter, CardSource, Cond, Destination, Effect, Expr, Flips, PlayerSpec, PrizeChange,
-    Target, Var,
+    CardFilter, CardSource, Cond, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter,
+    PokemonGroup, PrizeChange, Target, Var,
 };
 use crate::ids::{CardId, OwnerId, PlayerId};
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::state::GameState;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
-use crate::zones::Zone;
+use crate::zones::{Location, Zone};
 
 /// HP 200。ワザは 100 ダメージ。
 const ATTACKER: CardId = CardId(1);
@@ -46,6 +46,8 @@ const BOUNCE_ITEM: CardId = CardId(17);
 const LEAVE_ITEM: CardId = CardId(18);
 /// テラスタルで、特性で自分のバトルポケモンを手札にもどす。
 const ESCAPER: CardId = CardId(19);
+/// `PLAIN` から進化する、HP 200 のテラスタル。
+const EVOLVED_TERA: CardId = CardId(20);
 
 const ROCKET: OwnerId = OwnerId(0);
 
@@ -107,6 +109,12 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .tags([CardTag::Terastal]),
         )
         .add_pokemon(WARY, basic(100).prizes(2).ability([wary]))
+        .add_pokemon(
+            EVOLVED_TERA,
+            basic(200)
+                .evolves_from(Stage::Stage1, PLAIN)
+                .tags([CardTag::Terastal]),
+        )
         .add_pokemon(ROCKET_MON, basic(200).owned_by(ROCKET))
         .add_pokemon(
             ESCAPER,
@@ -282,6 +290,61 @@ fn an_attack_removing_the_tagged_active_trims_before_the_new_active() {
     let mut left = game(you, side(PLAIN, &[PLAIN]));
     left.use_attack(0);
     trims_before_the_new_active(&mut left, YOU);
+}
+
+/// 退化でテラスタルがいなくなり、同時に残り HP も無くなったら、ベンチを先に減らす。退化したポケモンを
+/// トラッシュすれば、きぜつしない（公式 Q&A のワザマシン デヴォリューション）。
+#[test]
+fn devolving_the_tagged_pokemon_trims_before_the_knock_out() {
+    for discards_devolved in [true, false] {
+        let opponent = side(PLAIN, &[PLAIN]).stadium(WIDE).hand([EVOLVED_TERA]);
+        let mut game = game(side(PLAIN, &[]), opponent);
+        game.end_turn();
+        let card = game.in_hand(OPPONENT, EVOLVED_TERA);
+        let target = game.bench(OPPONENT, 0).card();
+        game.apply(Choice::Evolve { card, target });
+        game.decision();
+        for _ in 0..7 {
+            let card = game.state().zones(OPPONENT).deck()[0];
+            let from = Location::new(OPPONENT, Zone::Deck);
+            let to = Location::new(OPPONENT, Zone::Bench);
+            game.state_mut().move_card(card, from, to).unwrap();
+        }
+        game.end_turn();
+        game.decision();
+        assert_eq!(benches(&game), [0, 8]);
+        let evolved = game.bench(OPPONENT, 0).card();
+        game.place_damage_counters(evolved, 10);
+        game.resolve(Effect::seq([
+            Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Evolved,
+                store: V0,
+            },
+            Effect::Devolve {
+                target: Target::Chosen(V0),
+                to: Destination::Hand,
+            },
+        ]));
+        for _ in 0..3 {
+            check_saved(&mut game);
+            let trim = DecisionKind::TrimBench { count: 3 };
+            assert_eq!(game.waiting(), (OPPONENT, trim));
+            let choices = game.decision().choices().to_vec();
+            let choice = if discards_devolved {
+                choices.first()
+            } else {
+                choices.last()
+            };
+            game.apply(*choice.unwrap());
+        }
+        let next = if discards_devolved {
+            (YOU, DecisionKind::MainAction)
+        } else {
+            (YOU, DecisionKind::TakePrize { count: 1 })
+        };
+        assert_eq!(game.waiting(), next);
+    }
 }
 
 /// トレーナーズや特性でバトル場が空いたときも、同じ順に行う。

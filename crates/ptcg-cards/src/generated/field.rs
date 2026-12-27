@@ -1184,6 +1184,61 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 相手の進化しているバトルポケモンから、「進化カード」を{n}枚はがして退化させる。（値 1）
+    // 規則 注記 はがしたカードは、相手の手札にもどす。
+    Entry {
+        key: "相手の進化しているバトルポケモンから、\
+              「進化カード」を1枚はがして退化させる。\
+              はがしたカードは、相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::Devolve {
+                target: Target::Active(PlayerSpec::Opponent),
+                to: Destination::Hand,
+            }))
+        },
+    },
+    // 句 相手の進化しているポケモンを{n}匹選び、「進化カード」を{n}枚はがして退化させる。（値 1、1）
+    // 規則 注記 はがしたカードは、相手の手札にもどす。
+    Entry {
+        key: "相手の進化しているポケモンを1匹選び、\
+              「進化カード」を1枚はがして退化させる。\
+              はがしたカードは、相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Evolved,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Devolve {
+                    target: Target::Chosen(Var(0)),
+                    to: Destination::Hand,
+                },
+            ])))
+        },
+    },
+    // 句 相手の進化しているポケモン全員の上から、それぞれ「進化カード」を{n}枚ずつはがして退化させる。（値 1）
+    // 規則 注記 はがしたカードは、相手の手札にもどす。
+    Entry {
+        key: "相手の進化しているポケモン全員の上から、\
+              それぞれ「進化カード」を1枚ずつはがして退化させる。\
+              はがしたカードは、相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Evolved,
+                    store: Var(0),
+                },
+                Effect::Devolve {
+                    target: Target::Chosen(Var(0)),
+                    to: Destination::Hand,
+                },
+            ])))
+        },
+    },
     // 全体 相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。選ばれたワザをこのワザとして使う。
     Entry {
         key: "相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。\

@@ -1390,6 +1390,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::SurviveAttackThenDiscard
             | ContinuousEffect::NoCountersFromOpponents
             | ContinuousEffect::NoOpponentsEffects
+            | ContinuousEffect::NoOpponentsAbilityEffects
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::StaysInDiscard
             | ContinuousEffect::AttackCostLess(_) => self.name("ContinuousEffect", &effect),

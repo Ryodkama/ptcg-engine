@@ -1119,6 +1119,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手の進化しているポケモン全員の上から、それぞれ「進化カード」を1枚ずつはがして退化させる。はがしたカードは、相手の山札にもどして切る。
+    Entry {
+        key: "相手の進化しているポケモン全員の上から、\
+              それぞれ「進化カード」を1枚ずつはがして退化させる。\
+              はがしたカードは、相手の山札にもどして切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Evolved,
+                        store: Var(0),
+                    },
+                    Effect::Devolve {
+                        target: Target::Chosen(Var(0)),
+                        to: Destination::DeckBottom,
+                    },
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                },
+            ])))
+        },
+    },
     // 句 相手は相手自身の手札を{n}枚選び、トラッシュする。（値 1）
     Entry {
         key: "相手は相手自身の手札を1枚選び、トラッシュする。",
