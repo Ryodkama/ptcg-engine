@@ -583,7 +583,8 @@ impl Listener<'_> {
                 else {
                     return false;
                 };
-                self.is_about(state, of, pokemon, owner) && when.holds(attack, owner)
+                self.is_about(state, of, pokemon, owner)
+                    && when.holds(state.catalog(), attack, owner)
             }
         }
     }

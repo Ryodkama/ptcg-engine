@@ -1955,7 +1955,7 @@ impl EffectFrame {
             user: self.owner,
             in_active,
             more_prizes,
-            user_tags: damage::pokemon_tags(state, attacker),
+            user_card: state.card(attacker).map(CardInstance::id),
         }
     }
 

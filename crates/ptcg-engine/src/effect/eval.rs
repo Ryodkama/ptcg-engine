@@ -768,7 +768,7 @@ impl<'a> Scope<'a> {
             } => history
                 .knock_outs_last_turn(turn, self.player(player))
                 .any(|record| {
-                    when.holds(record.attack, record.owner)
+                    when.holds(self.state.catalog(), record.attack, record.owner)
                         && self.knocked_out_matches(record, pokemon)
                 }),
             // ダメージのあとの効果で最大 HP が増えれば、きぜつしないことがある。

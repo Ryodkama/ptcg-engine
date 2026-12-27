@@ -503,12 +503,13 @@ impl PokemonDerived {
     /// [`KnockOutCondition::holds`] と同じ。
     pub(crate) fn knocked_out_to_hand(
         &self,
+        catalog: &Catalog,
         attack: Option<AttackKnockOut>,
         owner: PlayerId,
     ) -> bool {
         self.receives(|received| {
             let mut conditions = received.replacements.to_hand.iter();
-            conditions.any(|when| when.holds(attack, owner))
+            conditions.any(|when| when.holds(catalog, attack, owner))
         })
     }
 
@@ -517,6 +518,7 @@ impl PokemonDerived {
     pub(crate) fn prizes_taken(
         &self,
         printed: u8,
+        catalog: &Catalog,
         attack: Option<AttackKnockOut>,
         owner: PlayerId,
     ) -> u8 {
@@ -525,13 +527,13 @@ impl PokemonDerived {
             return printed.saturating_add(more);
         };
         let replacements = &received.replacements;
-        if self.takes_no_prizes(attack, owner) {
+        if self.takes_no_prizes(catalog, attack, owner) {
             return 0;
         }
         let change: i32 = replacements
             .prizes
             .iter()
-            .filter(|(_, when)| when.holds(attack, owner))
+            .filter(|(_, when)| when.holds(catalog, attack, owner))
             .map(|&(amount, _)| i32::from(amount))
             .sum();
         let count = i32::from(printed)
@@ -541,10 +543,15 @@ impl PokemonDerived {
     }
 
     /// `owner` のこのポケモンがきぜつしても、相手がサイドをとれないか。
-    pub(crate) fn takes_no_prizes(&self, attack: Option<AttackKnockOut>, owner: PlayerId) -> bool {
+    pub(crate) fn takes_no_prizes(
+        &self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
         self.receives(|received| {
             let mut conditions = received.replacements.no_prizes.iter();
-            conditions.any(|when| when.holds(attack, owner))
+            conditions.any(|when| when.holds(catalog, attack, owner))
         })
     }
 
@@ -552,6 +559,7 @@ impl PokemonDerived {
     /// 増減する枚数。
     pub(crate) fn prizes_taken_once(
         &self,
+        catalog: &Catalog,
         attack: Option<AttackKnockOut>,
         owner: PlayerId,
     ) -> Vec<(CardIdx, i8)> {
@@ -559,7 +567,7 @@ impl PokemonDerived {
             return Vec::new();
         };
         let once = received.replacements.prizes_once.iter();
-        once.filter(|(_, _, when)| when.holds(attack, owner))
+        once.filter(|(_, _, when)| when.holds(catalog, attack, owner))
             .map(|&(card, amount, _)| (card, amount))
             .collect()
     }

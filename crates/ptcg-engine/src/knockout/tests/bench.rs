@@ -11,7 +11,7 @@ use crate::effect::{
     CardFilter, CardSource, Cond, Destination, Effect, Expr, Flips, PlayerSpec, PrizeChange,
     Target, Var,
 };
-use crate::ids::{CardId, PlayerId};
+use crate::ids::{CardId, OwnerId, PlayerId};
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::state::GameState;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -37,11 +37,17 @@ const EMPTY: CardId = CardId(12);
 const BOUNCER: CardId = CardId(13);
 /// テラスタルで、ワザの効果で自分を山札にもどす。
 const LEAVER: CardId = CardId(14);
+/// 相手の「ロケット団の」ポケモンからワザのダメージを受けてきぜつしたとき、サイドを 1 枚少なくする。
+const WARY: CardId = CardId(15);
+/// 「ロケット団の」ポケモン。ワザは 100 ダメージ。
+const ROCKET_MON: CardId = CardId(16);
 /// バトルポケモンを手札にもどすグッズ。相手のものと、自分のもの。
 const BOUNCE_ITEM: CardId = CardId(17);
 const LEAVE_ITEM: CardId = CardId(18);
 /// テラスタルで、特性で自分のバトルポケモンを手札にもどす。
 const ESCAPER: CardId = CardId(19);
+
+const ROCKET: OwnerId = OwnerId(0);
 
 const V0: Var = Var(0);
 
@@ -83,6 +89,13 @@ fn cards() -> Arc<dyn CardCatalog> {
             .attack_without_damage(&[])
             .effect(effect)
     };
+    let wary = Passive::new(
+        Recipients::This,
+        ContinuousEffect::PrizesTaken {
+            amount: -1,
+            when: KnockOutCondition::AttackDamageFromOpponentsWithTag(CardTag::OwnedBy(ROCKET)),
+        },
+    );
     TestCatalog::new()
         .add_pokemon(
             BOUNCER,
@@ -93,6 +106,8 @@ fn cards() -> Arc<dyn CardCatalog> {
             effect_attack(leaves(PlayerSpec::You, Destination::DeckBottom))
                 .tags([CardTag::Terastal]),
         )
+        .add_pokemon(WARY, basic(100).prizes(2).ability([wary]))
+        .add_pokemon(ROCKET_MON, basic(200).owned_by(ROCKET))
         .add_pokemon(
             ESCAPER,
             basic(100).tags([CardTag::Terastal]).activated_ability(
@@ -289,6 +304,19 @@ fn an_item_or_ability_removing_the_tagged_active_trims_before_the_new_active() {
     let ability = choices.find(|choice| matches!(choice, Choice::UseAbility { .. }));
     escaped.apply(ability.unwrap());
     trims_before_the_new_active(&mut escaped, YOU);
+}
+
+/// 「ロケット団の」ポケモンできぜつさせたことは、保存してもどしても残る。
+#[test]
+fn the_owner_of_the_attacker_survives_saving() {
+    for (attacker, prizes) in [(ROCKET_MON, 1), (ATTACKER, 2)] {
+        let opponent = side(WARY, &[PLAIN]);
+        let mut game = game(side(attacker, &[]), opponent);
+        game.use_attack(0);
+        check_saved(&mut game);
+        let take = DecisionKind::TakePrize { count: prizes };
+        assert_eq!(game.waiting(), (YOU, take));
+    }
 }
 
 /// 残り HP の無いポケモンがいても、先にベンチを減らす。きぜつの処理はそのあと。

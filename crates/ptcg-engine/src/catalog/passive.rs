@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, CardTag, CardTags, EnergyType, Hp, Stage, TrainerKind};
+use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind};
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill};
 use crate::knockout::AttackKnockOut;
@@ -754,7 +754,12 @@ pub enum KnockOutCondition {
 
 impl KnockOutCondition {
     /// `owner` のポケモンのきぜつに働くか。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
-    pub(crate) fn holds(self, attack: Option<AttackKnockOut>, owner: PlayerId) -> bool {
+    pub(crate) fn holds(
+        self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
         match self {
             KnockOutCondition::Any => true,
             KnockOutCondition::AttackDamage(when) => {
@@ -764,7 +769,9 @@ impl KnockOutCondition {
                 attack.is_some_and(|attack| attack.in_active && when.holds(attack.user, owner))
             }
             KnockOutCondition::AttackDamageFromOpponentsWithTag(tag) => {
-                attack.is_some_and(|attack| attack.user != owner && attack.user_tags.contains(tag))
+                let from = attack.filter(|attack| attack.user != owner);
+                from.and_then(|attack| catalog.pokemon(attack.user_card?))
+                    .is_some_and(|stats| stats.tags.contains(tag))
             }
         }
     }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::applied::Phase;
 use crate::catalog::{
-    CardCatalog, CardTags, ContinuousEffect, DamageCondition, DeclaredWhen, EnergyType,
-    KnockOutCondition, Passive, Recipients, TriggerPokemon, TriggerWhen, Whose,
+    CardCatalog, ContinuousEffect, DamageCondition, DeclaredWhen, EnergyType, KnockOutCondition,
+    Passive, Recipients, TriggerPokemon, TriggerWhen, Whose,
 };
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, NewActiveReason};
@@ -195,7 +195,7 @@ fn knock_out(game: &mut Game, target: CardIdx, by_attack: bool) {
         user,
         in_active: true,
         more_prizes: 0,
-        user_tags: CardTags::default(),
+        user_card: None,
     };
     let damaged: Vec<_> = by_attack
         .then(|| (game.state().pokemon_id(target).unwrap(), attack))

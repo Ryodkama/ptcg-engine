@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Phase;
 use crate::attachment;
 use crate::card::CardInstance;
-use crate::catalog::{CardTags, ContinuousEffect, Hp};
+use crate::catalog::{ContinuousEffect, Hp};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -24,7 +24,7 @@ use crate::derived::{Derived, PokemonDerived};
 use crate::effect::PrizeChange;
 use crate::event::Event;
 use crate::history::KnockOutRecord;
-use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
@@ -85,9 +85,9 @@ pub(crate) struct AttackKnockOut {
     pub(crate) in_active: bool,
     /// ワザを使ったポケモンの効果で、多くとるサイドの枚数。
     pub(crate) more_prizes: u8,
-    /// ワザを使ったポケモンのタグ。
+    /// ワザを使ったポケモンのカード。タグは持ち主を保存できないので、カードから引く。
     #[serde(default)]
-    pub(crate) user_tags: CardTags,
+    pub(crate) user_card: Option<CardId>,
 }
 
 /// きぜつしたポケモン 1 匹。
@@ -211,21 +211,22 @@ fn begin(
             .card(card)
             .map(CardInstance::id)
             .ok_or(ZoneError::UnknownCard(card))?;
-        let printed = state
-            .catalog()
+        let catalog = state.catalog();
+        let printed = catalog
             .pokemon(id)
             .ok_or(InternalError::NoPokemonStats(id))?
             .prizes
             .0;
         let values = derived.pokemon(card);
-        let prizes = values.map_or(printed, |p| p.prizes_taken(printed, attack, owner));
-        let once = values.map(|p| p.prizes_taken_once(attack, owner));
-        let prizes = change_once(state, owner, once.unwrap_or_default(), prizes);
+        let prizes = values.map_or(printed, |p| p.prizes_taken(printed, catalog, attack, owner));
+        let once = values.map(|p| p.prizes_taken_once(catalog, attack, owner));
+        let no_prizes = values.is_some_and(|p| p.takes_no_prizes(catalog, attack, owner));
+        let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
-            prizes,
-            no_prizes: values.is_some_and(|p| p.takes_no_prizes(attack, owner)),
-            to_hand: values.is_some_and(|p| p.knocked_out_to_hand(attack, owner)),
+            prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
+            to_hand,
+            no_prizes,
         });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
