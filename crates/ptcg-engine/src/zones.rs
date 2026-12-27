@@ -173,6 +173,21 @@ impl FieldPokemon {
         }
     }
 
+    /// 下から順の進化前と、つけた順のエネルギーとどうぐを持たせる。
+    pub(crate) fn with_cards(
+        self,
+        evolved_from: &[CardIdx],
+        energies: &[CardIdx],
+        tools: &[CardIdx],
+    ) -> Self {
+        Self {
+            evolved_from: SmallVec::from_slice(evolved_from),
+            energies: SmallVec::from_slice(energies),
+            tools: SmallVec::from_slice(tools),
+            ..self
+        }
+    }
+
     /// いちばん上のカード。選択肢や効果では、このカードでポケモンを指す。
     #[must_use]
     pub fn card(&self) -> CardIdx {
@@ -266,6 +281,10 @@ impl FieldPokemon {
     /// 進化していて、最後に場に出てから退化していないか。
     pub(crate) fn was_evolved(&self) -> bool {
         !self.evolved_from.is_empty() && !self.devolved
+    }
+
+    pub(crate) fn set_devolved(&mut self, devolved: bool) {
+        self.devolved = devolved;
     }
 
     /// 退化してから進化していないか。

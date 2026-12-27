@@ -148,6 +148,16 @@ impl Vars {
         }
     }
 
+    /// くり返しやコインの回数になる数が、どれも 1 つの効果で起こる範囲か。
+    pub(super) fn are_small(&self) -> bool {
+        const MOST: u32 = 1_000;
+        self.0.values().all(|value| match value {
+            &Value::Counters(count) => count <= MOST,
+            &Value::Coins { heads, tails } => heads <= MOST && tails <= MOST,
+            Value::Cards(_) | Value::Pokemon(_) | Value::Attack(_) => true,
+        })
+    }
+
     /// 変数に入れたものの数。取り除いたダメカンなら、その数。
     fn count(&self, var: Var) -> u32 {
         let len = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
@@ -1083,6 +1093,10 @@ impl Scope<'_> {
         let Some(id) = state.card(card).map(|instance| instance.id()) else {
             return false;
         };
+        // 見えないカードは定義が無い（[`InformationSet`](crate::InformationSet)）が、枚数には数える。
+        if *filter == CardFilter::Any {
+            return true;
+        }
         let catalog = state.catalog();
         let Some(mut kind) = catalog.kind(id) else {
             return false;

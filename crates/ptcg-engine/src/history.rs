@@ -112,6 +112,35 @@ pub(crate) struct UsedAttack {
 }
 
 impl History {
+    /// `player` の記録を、あとから足す。`knock_outs` は起きた順、`played` は今の番 `turn` のもの。
+    pub(crate) fn restore_player(
+        &mut self,
+        turn: TurnInfo,
+        player: PlayerId,
+        knock_outs: Vec<KnockOutRecord>,
+        played: Vec<CardIdx>,
+        once_per_game: Vec<CardId>,
+        attack: Option<UsedAttack>,
+    ) {
+        for record in &knock_outs {
+            let turns = self.knocked_out_mut(player);
+            if turns[0] != Some(record.turn) {
+                *turns = [Some(record.turn), turns[0]];
+            }
+        }
+        self.knock_outs.extend(knock_outs);
+        for card in played {
+            self.record_played(Some(turn), player, card);
+        }
+        for card in once_per_game {
+            self.record_once_per_game(player, card);
+        }
+        match player {
+            PlayerId::P0 => self.attacks[0] = attack,
+            PlayerId::P1 => self.attacks[1] = attack,
+        }
+    }
+
     /// 今の番 `turn` に、`pokemon` に `happening` が起きたと記録する。準備の間は記録しない。
     pub(crate) fn record(
         &mut self,
@@ -174,6 +203,26 @@ impl History {
         }
     }
 
+    /// [`History::attack_damage_taken`] が `counters` になる記録を、あとから足す。相手の番がまだ無ければ、何もせず
+    /// `false`。
+    pub(crate) fn restore_attack_damage(
+        &mut self,
+        turn: TurnInfo,
+        owner: PlayerId,
+        pokemon: PokemonId,
+        counters: DamageCounters,
+    ) -> bool {
+        let Some(turn) = last_opponents_turn(turn, owner).and_then(NonZeroU32::new) else {
+            return false;
+        };
+        self.attack_damage.push(AttackDamageTaken {
+            turn,
+            pokemon,
+            counters,
+        });
+        true
+    }
+
     /// 最後の相手の番（今が相手の番なら今の番、自分の番なら前の番）に、`owner` のポケモン `pokemon` が相手の
     /// ワザで受けたダメージぶんのダメカン。
     pub(crate) fn attack_damage_taken(
@@ -182,10 +231,7 @@ impl History {
         owner: PlayerId,
         pokemon: PokemonId,
     ) -> DamageCounters {
-        let opponents = turn.and_then(|turn| {
-            let back = u32::from(turn.player() == owner);
-            turn.number().checked_sub(back)
-        });
+        let opponents = turn.and_then(|turn| last_opponents_turn(turn, owner));
         let mut taken = self.attack_damage.iter();
         taken
             .find(|taken| taken.pokemon == pokemon && Some(taken.turn.get()) == opponents)
@@ -206,6 +252,26 @@ impl History {
             PlayerId::P0 => self.once_per_game[0].push(card),
             PlayerId::P1 => self.once_per_game[1].push(card),
         }
+    }
+
+    /// 記録の数。
+    pub(crate) fn len(&self) -> usize {
+        // 記録を足したときに、数え忘れないよう、すべて書き出す。
+        let Self {
+            knocked_out: _,
+            records,
+            attacks: _,
+            once_per_game: [p0, p1],
+            knock_outs,
+            played,
+            attack_damage,
+        } = self;
+        let types = knock_outs.iter().map(|record| record.types.len());
+        [records.len(), p0.len(), p1.len(), played.len()]
+            .into_iter()
+            .chain([knock_outs.len(), attack_damage.len()])
+            .chain(types)
+            .fold(0, usize::saturating_add)
     }
 
     /// 記録が指すカード。どれも、両者が見たことがある。
@@ -370,6 +436,12 @@ impl History {
             PlayerId::P1 => &mut self.knocked_out[1],
         }
     }
+}
+
+/// 今の番が `turn` のときの、`player` の相手の最後の番の数。
+fn last_opponents_turn(turn: TurnInfo, player: PlayerId) -> Option<u32> {
+    let back = u32::from(turn.player() == player);
+    turn.number().checked_sub(back)
 }
 
 #[cfg(test)]

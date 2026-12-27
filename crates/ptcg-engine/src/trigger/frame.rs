@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
-use crate::effect::EffectFrame;
+use crate::effect::{Effect, EffectFrame};
 use crate::ids::CardIdx;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
@@ -19,6 +19,11 @@ pub(crate) struct TriggerFrame {
 }
 
 impl TriggerFrame {
+    /// まだ行っていない効果。
+    pub(crate) fn effects(&self) -> impl Iterator<Item = &Effect> {
+        self.pending.iter().map(|pending| &pending.effect)
+    }
+
     pub(super) fn new(timing: TriggerTiming, pending: Vec<Pending>) -> Self {
         Self { timing, pending }
     }

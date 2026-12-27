@@ -406,7 +406,7 @@ pub enum EffectSource {
 }
 
 /// 場のポケモンが受けている効果の中身。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PokemonEffect {
     /// 期間のあいだ働く継続効果（「にげられない」「ワザのダメージは「-20」される」）。
     Continuous(ContinuousEffect),

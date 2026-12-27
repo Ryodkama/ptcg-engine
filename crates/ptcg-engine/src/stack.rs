@@ -169,6 +169,39 @@ impl Stack {
         self.rebuilt = rebuilt;
     }
 
+    /// 番の中の行動の判断を待っているスタック。
+    pub(crate) fn waiting_for_main_action(tiebreaks: u16, config: GameConfig) -> Self {
+        Self {
+            progress: Progress::Waiting(Frame::Turn(TurnFrame::Main)),
+            config,
+            tiebreaks,
+            ..Self::default()
+        }
+    }
+
+    /// 番の中の行動の判断を待っていて、ほかの処理の途中でないか。
+    pub(crate) fn is_waiting_for_main_action(&self) -> bool {
+        self.frames.is_empty()
+            && matches!(
+                self.progress,
+                Progress::Waiting(Frame::Turn(TurnFrame::Main))
+            )
+    }
+
+    pub(crate) fn is_finished(&self) -> bool {
+        matches!(self.progress, Progress::Finished(_))
+    }
+
+    /// 答えた判断の数を 0 にもどす。
+    pub(crate) fn forget_answered(&mut self) {
+        self.answered = 0;
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn add_answered(&mut self, answered: u32) {
+        self.answered = self.answered.saturating_add(answered);
+    }
+
     /// 処理の途中のフレームをすべて捨てる。
     pub(crate) fn clear_frames(&mut self) {
         self.frames.clear();
