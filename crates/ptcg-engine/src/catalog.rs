@@ -152,6 +152,12 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
+    /// `id` のカードの基本データと効果の定義から決まる値。対戦の記録を、作ったときと違う定義で再生していることに
+    /// 気付くのに使う。分からなければ `None`。
+    fn card_fingerprint(&self, _id: CardId) -> Option<u64> {
+        None
+    }
+
     /// `id` のカードの、場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。派生値を求めるたびに
     /// 聞くので、データベースは始めに求めておくとよい。
     fn reads_counts(&self, id: CardId) -> bool {

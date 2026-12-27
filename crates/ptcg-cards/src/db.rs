@@ -280,6 +280,17 @@ impl CardDb {
 /// 書いた内容のハッシュ（FNV-1a）。標準の `Hash` は版で結果が変わりうるので使わない。
 struct Fingerprint(u64);
 
+impl Fingerprint {
+    const EMPTY: Self = Self(0xcbf2_9ce4_8422_2325);
+}
+
+/// 長い値を、文字列にせずにハッシュにするため。
+impl fmt::Write for Fingerprint {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        io::Write::write_all(self, text.as_bytes()).map_err(|_| fmt::Error)
+    }
+}
+
 impl io::Write for Fingerprint {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.0 = bytes.iter().fold(self.0, |hash, &byte| {
@@ -296,8 +307,17 @@ impl io::Write for Fingerprint {
 impl CardCatalog for CardDb {
     /// 基本データのハッシュ。効果の登録はこのクレートの版で決まるので、含めない。
     fn fingerprint(&self) -> Option<u64> {
-        let mut hash = Fingerprint(0xcbf2_9ce4_8422_2325);
+        let mut hash = Fingerprint::EMPTY;
         serde_json::to_writer(&mut hash, &self.cards).ok()?;
+        Some(hash.0)
+    }
+
+    /// 効果の定義は `Debug` の形で含める。定義の型の名前を変えても値は変わるが、記録は違いを確かめながら
+    /// 再生できるので困らない。
+    fn card_fingerprint(&self, id: CardId) -> Option<u64> {
+        let mut hash = Fingerprint::EMPTY;
+        serde_json::to_writer(&mut hash, self.get(id)?).ok()?;
+        fmt::write(&mut hash, format_args!("{:?}", self.card_effects(id)?)).ok()?;
         Some(hash.0)
     }
 
