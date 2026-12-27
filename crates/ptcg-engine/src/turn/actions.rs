@@ -9,15 +9,16 @@ use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason};
-use crate::derived::{Derived, PokemonDerived};
+use crate::derived::{Derived, PokemonDerived, Source};
 use crate::effect::attached_unit;
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::knockout::{self, KnockOutFrame};
 use crate::play;
-use crate::stack::Frame;
-use crate::state::GameState;
+use crate::rng::CoinFace;
+use crate::stack::{Frame, Progress};
+use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerTiming};
 use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
@@ -36,11 +37,21 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let derived = state.derived();
     let mut choices = trigger::declared_choices(state, player, derived);
     for card in state.distinct_cards(zones.hand(), |_| true) {
-        let Some(kind) = state.card(card).and_then(|c| state.catalog().kind(c.id())) else {
+        let catalog = state.catalog();
+        let Some(id) = state.card(card).map(CardInstance::id) else {
             continue;
         };
-        let is_basic = |id| state.catalog().is_basic_pokemon(id);
-        if can_play_basic && state.card(card).is_some_and(|card| is_basic(card.id())) {
+        let Some(kind) = catalog.kind(id) else {
+            continue;
+        };
+        // 化石は、手札ではグッズなので、グッズを出せないなら出せない（公式 Q&A のフリージオ「カチカチロック」）。
+        let is_fossil = || {
+            kind.trainer()
+                .is_some_and(|kind| derived.may_play(player, kind))
+                && catalog.is_fossil(id)
+                && derived.may_play_card(state, player, card)
+        };
+        if can_play_basic && (catalog.is_basic_pokemon(id) || is_fossil()) {
             choices.push(Choice::PlayBasic { card });
         }
         // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。
@@ -70,6 +81,13 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         }
     }
     choices.extend(play::ability_choices(state, turn, derived));
+    choices.extend(
+        zones
+            .field()
+            .map(FieldPokemon::card)
+            .filter(|&pokemon| is_fossil(state, pokemon))
+            .map(|pokemon| Choice::DiscardFossil { pokemon }),
+    );
     choices.extend(play::stadium_choice(state, turn));
     choices.extend(attack::attack_choices(state, turn, derived));
     if can_retreat(state, turn, derived) {
@@ -77,6 +95,12 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     }
     choices.push(Choice::EndTurn);
     choices
+}
+
+/// `card` が化石か。
+fn is_fossil(state: &GameState, card: CardIdx) -> bool {
+    let id = state.card(card).map(CardInstance::id);
+    id.is_some_and(|id| state.catalog().is_fossil(id))
 }
 
 /// 手札の `card` で、場の `pokemon` を進化させられるか（上級ガイド p.8、あそびかた
@@ -190,20 +214,23 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
             return trigger::use_declared(state, pokemon, ability);
         }
         Choice::UseStadium => return play::use_stadium(state, player),
+        // きぜつではないので、サイドはとられない（公式 Q&A の「めずらしい化石」）。
+        Choice::DiscardFossil { pokemon } => {
+            let from = state
+                .find_pokemon(pokemon)
+                .ok_or(ZoneError::NotInPlay(pokemon))?;
+            state.move_card(pokemon, from, Location::new(player, Zone::Discard))?;
+        }
         Choice::Retreat => {
             state.mark_used(OncePerTurn::Retreat)?;
             state.emit(Event::Retreat { player });
-            // 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
-            let frames = [
-                TurnFrame::RetreatEnergy {
-                    cost: retreat_cost(state, player).ok_or(unexpected)?,
-                    discarded: 0,
-                    smallest: 0,
-                },
-                TurnFrame::RetreatSwitch,
-            ];
+            let cost = retreat_cost(state, player).ok_or(unexpected)?;
             state.push_frame(Frame::Turn(TurnFrame::Main));
-            state.push_frames(frames.into_iter().map(Frame::Turn));
+            if retreat_coin(state, player).is_some() {
+                state.push_frame(Frame::Turn(TurnFrame::RetreatCoin { cost }));
+            } else {
+                push_retreat(state, cost);
+            }
             return Ok(());
         }
         Choice::Attack { attack: index } => {
@@ -285,6 +312,7 @@ pub(super) fn answer_second_attack(
         | Choice::Retreat
         | Choice::UseAbility { .. }
         | Choice::UseStadium
+        | Choice::DiscardFossil { .. }
         | Choice::EndTurn
         | Choice::Yes
         | Choice::No
@@ -338,6 +366,43 @@ fn retreat_energy_pile(state: &GameState, player: PlayerId) -> Pile {
             .is_some_and(PokemonDerived::retreat_energy_to_hand)
     });
     if to_hand { Pile::Hand } else { Pile::Discard }
+}
+
+/// 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
+fn push_retreat(state: &mut GameState, cost: u8) {
+    let frames = [
+        TurnFrame::RetreatEnergy {
+            cost,
+            discarded: 0,
+            smallest: 0,
+        },
+        TurnFrame::RetreatSwitch,
+    ];
+    state.push_frames(frames.into_iter().map(Frame::Turn));
+}
+
+/// `player` のバトルポケモンがにげるときに、コインを投げさせる効果の出どころ。
+fn retreat_coin(state: &GameState, player: PlayerId) -> Option<Source> {
+    let active = state.zones(player).active()?;
+    state.derived().pokemon(active.card())?.retreat_coin()
+}
+
+/// にげるときのコインを投げる。ウラなら、エネルギーをトラッシュせず、入れ替えもしない。
+pub(super) fn flip_to_retreat(state: &mut GameState, cost: u8) -> Result<Progress, InternalError> {
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    let source = retreat_coin(state, player);
+    let Some(face) = state.flip_coin() else {
+        state.push_frame(Frame::Turn(TurnFrame::RetreatCoin { cost }));
+        return Ok(Progress::Flipping);
+    };
+    if let Some(source) = source.and_then(|source| state.card_view(source.card())) {
+        state.emit(Event::EffectCoinFlipped { source, face });
+    }
+    match face {
+        CoinFace::Heads => push_retreat(state, cost),
+        CoinFace::Tails => {}
+    }
+    Ok(Progress::Running)
 }
 
 pub(super) fn answer_retreat_energy(

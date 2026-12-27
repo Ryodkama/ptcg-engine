@@ -42,8 +42,10 @@ pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits};
 pub(crate) enum Source {
     /// 場のポケモン `pokemon`（いちばん上のカード）の特性。
     Ability { pokemon: CardIdx },
-    /// 場のポケモン `pokemon` に付いているどうぐ。
-    Tool { pokemon: CardIdx },
+    /// 化石 `pokemon` の、特性ではない決まり。
+    Fossil { pokemon: CardIdx },
+    /// 場のポケモン `pokemon` に付いているどうぐ `tool`。
+    Tool { pokemon: CardIdx, tool: CardIdx },
     /// 場のポケモン `pokemon` に付いている特殊エネルギー `card`。
     Energy { pokemon: CardIdx, card: CardIdx },
     /// 場のスタジアム `card`。
@@ -57,7 +59,8 @@ impl Source {
     pub(crate) fn card(self) -> CardIdx {
         match self {
             Source::Ability { pokemon }
-            | Source::Tool { pokemon }
+            | Source::Fossil { pokemon }
+            | Source::Tool { pokemon, .. }
             | Source::Energy { pokemon, .. } => pokemon,
             Source::Stadium { card } => card,
             Source::Applied(origin) => origin.card(),
@@ -80,6 +83,8 @@ pub(crate) struct DamageModifier {
     pub(crate) active_only: bool,
     /// このタグを持つポケモンへのダメージだけに働くか。
     pub(crate) receiver_tag: Option<CardTag>,
+    /// 進化ポケモンへのダメージだけに働くか。
+    pub(crate) receiver_evolved: bool,
     /// この種類のポケモンが使うワザだけに働くか。
     pub(crate) from: Option<AttackerKind>,
     /// 出どころ。
@@ -291,6 +296,12 @@ impl PokemonDerived {
         self.receives(|received| received.attack_lenders.contains(&lender))
     }
 
+    /// 付いているどうぐのうち、書かれているワザをこのポケモンが使えるもの。
+    pub(crate) fn tools_lending_attacks(&self) -> &[CardIdx] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.tools_lending_attacks)
+    }
+
     /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
     pub(crate) fn attacks_twice(&self) -> Option<TwiceWith> {
         self.received.as_deref()?.attacks_twice
@@ -332,6 +343,13 @@ impl PokemonDerived {
         self.received
             .as_deref()
             .map_or(&[], |received| &received.attack_coins)
+    }
+
+    /// 「にげるとき、コインを投げ、ウラならにげられない」の効果の出どころ。
+    pub(crate) fn retreat_coin(&self) -> Option<Source> {
+        self.received
+            .as_deref()
+            .and_then(|received| received.retreat_coin)
     }
 
     /// `user` のワザのダメージを、`owner` のこのポケモンが受けないか。
@@ -787,6 +805,7 @@ fn negate_special_energy(board: Board<'_>, field: &mut [OnField<'_>], entries: &
     entries.retain(|entry| match entry.source {
         Source::Energy { pokemon, .. } => !targets.iter().any(|&(card, _)| card == pokemon),
         Source::Ability { .. }
+        | Source::Fossil { .. }
         | Source::Tool { .. }
         | Source::Stadium { .. }
         | Source::Applied(_) => true,
@@ -979,6 +998,8 @@ struct OnField<'a> {
     stats: Option<PokemonStats<'a>>,
     /// 進化段階と、カードの表記のにげるためのエネルギーの数。ポケモンでなければ `None`。
     printed: Option<(Stage, RetreatCost)>,
+    /// 化石か。
+    is_fossil: bool,
     abilities: &'a [Ability],
     energies: &'a [Placed],
     tools: &'a [Placed],
@@ -1018,13 +1039,24 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             ref tools,
             ref condition,
         } = pokemon;
+        let kind = catalog.kind(id);
+        let stats = catalog.pokemon(id);
+        let is_fossil = stats.is_some() && kind.and_then(CardKind::trainer).is_some();
         OnField {
             player,
             card,
             id,
             zone,
-            stats: catalog.pokemon(id),
-            printed: catalog.pokemon_kind(id),
+            stats,
+            printed: match kind {
+                Some(CardKind::Pokemon { stage, retreat }) => Some((stage, retreat)),
+                Some(CardKind::Trainer(_)) if is_fossil => Some((Stage::Basic, RetreatCost(0))),
+                Some(
+                    CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_),
+                )
+                | None => None,
+            },
+            is_fossil,
             abilities: catalog.abilities(id),
             energies,
             tools,
@@ -1092,12 +1124,28 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
             );
         }
     }
-    for pokemon in field {
-        let source = Source::Tool {
+    // 化石の「特殊状態にならず、にげられない」。特性ではないので、なくならない。
+    for pokemon in field.iter().filter(|pokemon| pokemon.is_fossil) {
+        let passives = catalog.trainer_passives(pokemon.id);
+        let source = Source::Fossil {
             pokemon: pokemon.card,
         };
+        push_passives(
+            source,
+            pokemon.player,
+            Some(pokemon.card),
+            pokemon.id,
+            0,
+            passives,
+        );
+    }
+    for pokemon in field {
         let anchor = Some(pokemon.card);
         for tool in pokemon.tools {
+            let source = Source::Tool {
+                pokemon: pokemon.card,
+                tool: tool.card,
+            };
             let passives = catalog.trainer_passives(tool.id);
             push_passives(source, pokemon.player, anchor, tool.id, 0, passives);
         }
@@ -1382,9 +1430,9 @@ impl Negation {
         let mut tools = targets(&negates_tools, &not_from_card, &printed);
         // 2.
         let tool_active = |entry: &Entry| match entry.source {
-            Source::Tool { pokemon } => !tools.contains(&pokemon),
+            Source::Tool { pokemon, .. } => !tools.contains(&pokemon),
             Source::Stadium { .. } | Source::Applied(_) => true,
-            Source::Ability { .. } | Source::Energy { .. } => false,
+            Source::Ability { .. } | Source::Fossil { .. } | Source::Energy { .. } => false,
         };
         let first = targets(&negates_abilities, &tool_active, &printed);
         // 3.
@@ -1392,6 +1440,7 @@ impl Negation {
         let by_ability = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => survived(pokemon),
             Source::Tool { .. }
+            | Source::Fossil { .. }
             | Source::Energy { .. }
             | Source::Stadium { .. }
             | Source::Applied(_) => false,
@@ -1420,8 +1469,11 @@ impl Negation {
         let active = |card: CardIdx| printed(card) && !abilities.contains(&card);
         let from_cards = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => active(pokemon),
-            Source::Tool { pokemon } => !tools.contains(&pokemon),
-            Source::Energy { .. } | Source::Stadium { .. } | Source::Applied(_) => false,
+            Source::Tool { pokemon, .. } => !tools.contains(&pokemon),
+            Source::Fossil { .. }
+            | Source::Energy { .. }
+            | Source::Stadium { .. }
+            | Source::Applied(_) => false,
         };
         let later = targets(&negates_tools, &from_cards, &active);
         tools.extend(later);
@@ -1440,9 +1492,12 @@ impl Negation {
     fn is_active(&self, entry: &Entry) -> bool {
         match entry.source {
             Source::Ability { pokemon } => self.ability_active(pokemon),
-            Source::Tool { pokemon } => !self.tools.contains(&pokemon),
+            Source::Tool { pokemon, .. } => !self.tools.contains(&pokemon),
             // 効果のなくなった特殊エネルギーは、[`negate_special_energy`] で除いてある。
-            Source::Energy { .. } | Source::Stadium { .. } | Source::Applied(_) => true,
+            Source::Fossil { .. }
+            | Source::Energy { .. }
+            | Source::Stadium { .. }
+            | Source::Applied(_) => true,
         }
     }
 }
@@ -1454,6 +1509,7 @@ struct Received {
     no_weakness: bool,
     /// 弱点のタイプを変える効果のうち、最後のもの。受けている効果は、特性などより後に並ぶ。
     weakness_type: Option<EnergyType>,
+    weakness_times: Option<u16>,
     no_resistance: bool,
     attack_cost: i32,
     no_attack_cost: bool,
@@ -1467,12 +1523,14 @@ struct Received {
     forbidden_attacks: BTreeSet<AttackIndex>,
     forbidden_borrowed_attacks: BTreeSet<AttackRef>,
     attack_lenders: BTreeSet<AttackLender>,
+    tools_lending_attacks: Vec<CardIdx>,
     attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
     attack_on_first_turn: bool,
     more_prizes: Vec<(u8, PrizeSource)>,
     attack_coins: Vec<Source>,
+    retreat_coin: Option<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
     no_attack_effects: Vec<DamageCondition>,
@@ -1499,6 +1557,7 @@ impl Received {
             when,
             active_only: false,
             receiver_tag: None,
+            receiver_evolved: false,
             from: None,
             source: entry.source,
         };
@@ -1512,6 +1571,7 @@ impl Received {
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
             ContinuousEffect::WeaknessType(energy_type) => self.weakness_type = Some(energy_type),
+            ContinuousEffect::WeaknessTimes(times) => self.weakness_times = Some(times),
             ContinuousEffect::NoResistance => self.no_resistance = true,
             ContinuousEffect::AttackCost(n) => {
                 self.attack_cost = self.attack_cost.saturating_add(i32::from(n));
@@ -1556,6 +1616,10 @@ impl Received {
             }
             ContinuousEffect::UseAttacksOf(lender) => {
                 self.attack_lenders.insert(lender);
+                if let (AttackLender::ThisTool, Source::Tool { tool, .. }) = (lender, entry.source)
+                {
+                    self.tools_lending_attacks.push(tool);
+                }
             }
             ContinuousEffect::AttackTwice { own_only } => {
                 let with = if own_only {
@@ -1574,6 +1638,9 @@ impl Received {
             ContinuousEffect::AttackOnFirstTurn => self.attack_on_first_turn = true,
             ContinuousEffect::MorePrizes { count, from } => self.more_prizes.push((count, from)),
             ContinuousEffect::AttackNeedsHeads => self.attack_coins.push(entry.source),
+            ContinuousEffect::RetreatNeedsHeads => {
+                self.retreat_coin = self.retreat_coin.or(Some(entry.source));
+            }
             ContinuousEffect::NoAttackDamage(when) => self.no_attack_damage.push(when),
             ContinuousEffect::NoAttackDamageFrom(kind) => {
                 self.no_attack_damage_from
@@ -1602,6 +1669,17 @@ impl Received {
             }
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
                 self.ignores_opponents_active_effects = true;
+            }
+            ContinuousEffect::DamageToOpponentsActiveEvolved(amount) => {
+                return Some(DamageModifier {
+                    active_only: true,
+                    receiver_evolved: true,
+                    ..modifier(
+                        ModifierStep::Attacker,
+                        amount,
+                        DamageCondition::OpponentsPokemon,
+                    )
+                });
             }
             ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => {
                 return Some(DamageModifier {
@@ -1661,9 +1739,15 @@ impl PokemonDerived {
         let has = |effect: fn(&Received) -> bool| received.as_deref().is_some_and(effect);
         // 「多くなる」「少なくなる」は合計し、「なくなる」は優先する（p.45〜47）。
         let max_hp = stats.map(|s| change_max_hp(s.hp, sum(|received| received.max_hp)));
+        // もともと弱点の無いポケモンの弱点は変えられるが（公式 Q&A のポリゴン「テクスチャー4」とドラゴンポケモン）、
+        // 化石の弱点は変えられない（公式 Q&A の「なぞの化石」）。
         let changed = received
             .as_deref()
-            .and_then(|received| received.weakness_type);
+            .and_then(|received| received.weakness_type)
+            .filter(|_| !pokemon.is_fossil);
+        let times = received
+            .as_deref()
+            .and_then(|received| received.weakness_times);
         let printed = stats.and_then(|s| s.weakness);
         let weakness = changed
             .map(|energy_type| Weakness {
@@ -1671,11 +1755,19 @@ impl PokemonDerived {
                 modifier: printed.map_or(WeaknessModifier::Times(2), |printed| printed.modifier),
             })
             .or(printed)
+            .map(|weakness| Weakness {
+                modifier: times.map_or(weakness.modifier, WeaknessModifier::Times),
+                ..weakness
+            })
             .filter(|_| !has(|received| received.no_weakness));
         let resistance = stats
             .and_then(|s| s.resistance)
             .filter(|_| !has(|received| received.no_resistance));
-        let retreat_cost = pokemon.printed.map(|(_, printed)| {
+        // 化石は、にげるためのエネルギーを持たないので、増減もしない（公式 Q&A の「めずらしい化石」と
+        // 「ガラル鉱山」）。
+        let has_retreat_cost = !pokemon.is_fossil;
+        let printed = pokemon.printed.filter(|_| has_retreat_cost);
+        let retreat_cost = printed.map(|(_, printed)| {
             if has(|received| received.no_retreat_cost) {
                 return RetreatCost(0);
             }

@@ -6,7 +6,7 @@ use ptcg_cards::parts::{generated_abilities, generated_trainers};
 
 use super::usage::{ability_steps, trainer_steps};
 use super::*;
-use crate::phrase::{cards, field};
+use crate::phrase::{cards, field, fossils};
 
 /// 登録の鍵を、ワザの効果文にする。
 fn attack_text(key: &str) -> String {
@@ -44,7 +44,7 @@ pub(super) fn attack_phrases() -> BTreeSet<&'static str> {
     used
 }
 
-/// #218 で足した型は、どれも実際の効果文が使う。
+/// #218 と #227 で足した型は、どれも実際の効果文が使う。
 #[test]
 fn every_new_phrase_is_used() {
     let mut used = attack_phrases();
@@ -54,7 +54,14 @@ fn every_new_phrase_is_used() {
     for registered in generated_trainers() {
         used.extend(keys(&trainer_steps(registered.key())));
     }
-    let phrases = [cards::PHRASES, cards::NAMED, field::PHRASES, field::NAMED];
+    let phrases = [
+        cards::PHRASES,
+        cards::NAMED,
+        field::PHRASES,
+        field::NAMED,
+        fossils::PHRASES,
+        fossils::NAMED,
+    ];
     let conditions = [field::CONDITIONS, field::NAMED_CONDITIONS];
     let unused: Vec<&str> = phrases
         .iter()

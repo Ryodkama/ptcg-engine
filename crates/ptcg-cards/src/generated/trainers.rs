@@ -3,13 +3,13 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ConditionImmunity,
-    ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter,
-    EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips, Hp, KnockOutCondition, Passive,
-    PassiveCondition, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits,
-    Position, PrizeSource, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver,
-    TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var,
-    Whose,
+    AttackLender, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
+    ConditionImmunity, ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect,
+    EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips, Hp,
+    KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonAction, PokemonFilter,
+    PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients, Selection, SpecialCondition,
+    Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
+    UseCost, UseEffect, Var, Whose,
 };
 
 use super::{add, min, mul, n, name_part, owned_by, sub};
@@ -927,6 +927,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )),
             })
             .into())
+        },
+    },
+    // 全体 このカードは、HP{n}の{type}タイプのたねポケモンとして、場に出せる。このカードは、特殊状態にならず、にげられない。自分の番の中でなら、場に出ているこのカードをトラッシュできる。（値 60、無色）
+    Entry {
+        key: "このカードは、HP60の無色タイプのたねポケモンとして、場に出せる。\
+              このカードは、特殊状態にならず、にげられない。\
+              自分の番の中でなら、場に出ているこのカードをトラッシュできる。",
+        build: |_| {
+            Ok(TrainerText::Fossil(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoCondition(ConditionImmunity::All),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+            ]))
         },
     },
     // 規則 このカードは、先攻プレイヤーの最初の番でも使える。
@@ -1984,6 +2002,26 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけている「{card_name}」は、このカードに書かれているワザを使える。［ワザを使うためのエネルギーは必要。］
+    Entry {
+        key: "このカードをつけている「{card_name}」は、\
+              このカードに書かれているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。］",
+        build: |p| {
+            Ok(TrainerText::Machine {
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::UseAttacksOf(AttackLender::ThisTool),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    )),
+                ],
+                discarded_at_end_of_turn: false,
+            })
+        },
+    },
     // 句 このカードをつけている{holder}の最大HPは「＋{n}」される。（値 70、「シロナのポケモン」）
     Entry {
         key: "このカードをつけている「シロナのポケモン」の最大HPは「＋70」される。",
@@ -2316,6 +2354,35 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
     Entry {
         key: "このカードをつけているポケモンの最大HPは「＋100」される。",
         build: |_| Ok(vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(100))].into()),
+    },
+    // 全体 このカードをつけているポケモンは、このカードに書かれているワザを使える。［ワザを使うためのエネルギーは必要。］
+    Entry {
+        key: "このカードをつけているポケモンは、このカードに書かれているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。］",
+        build: |_| {
+            Ok(TrainerText::Machine {
+                passives: vec![Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::UseAttacksOf(AttackLender::ThisTool),
+                )],
+                discarded_at_end_of_turn: false,
+            })
+        },
+    },
+    // 全体 このカードをつけているポケモンは、このカードに書かれているワザを使える。［ワザを使うためのエネルギーは必要。］ポケモンについているこのカードは、自分の番の終わりにトラッシュする。
+    Entry {
+        key: "このカードをつけているポケモンは、このカードに書かれているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。\
+              ］ポケモンについているこのカードは、自分の番の終わりにトラッシュする。",
+        build: |_| {
+            Ok(TrainerText::Machine {
+                passives: vec![Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::UseAttacksOf(AttackLender::ThisTool),
+                )],
+                discarded_at_end_of_turn: true,
+            })
+        },
     },
     // 全体 このカードをつけているポケモンは、にげるためのエネルギーが1個ぶん少なくなる。そのポケモンの残りHPが「{n}」以下なら、にげるためのエネルギーは、すべてなくなる。（値 30）
     Entry {

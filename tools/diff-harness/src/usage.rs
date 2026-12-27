@@ -64,7 +64,9 @@ pub(crate) fn collect(
             .and_then(|active| id(active.card()))
             .map(|c| Use::Attack(c, attack)),
         Choice::AttackOf { card, attack } => id(card).map(|c| Use::Attack(c, attack)),
-        Choice::PlayBasic { .. }
+        // 化石は、たねポケモンとして出すトレーナーズ。
+        Choice::PlayBasic { card } => id(card).map(Use::Played),
+        Choice::DiscardFossil { .. }
         | Choice::Evolve { .. }
         | Choice::Attach { .. }
         | Choice::Retreat
@@ -102,6 +104,9 @@ pub(crate) fn wanted(db: &CardDb, id: CardId) -> Vec<Use> {
                 && db.trainer_effect(id).is_some();
             let mut uses = vec![Use::Played(id)];
             uses.extend(used_from_field.then_some(Use::Stadium(id)));
+            uses.extend(trainer.fossil.as_ref().map(|_| Use::InPlay(id)));
+            let attacks = (0..).take(trainer.attacks.len()).map(AttackIndex);
+            uses.extend(attacks.map(|attack| Use::Attack(id, attack)));
             uses
         }
         Some(CardData::BasicEnergy(_) | CardData::SpecialEnergy(_)) | None => Vec::new(),

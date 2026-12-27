@@ -41,6 +41,8 @@ pub(crate) enum Action {
     Tool(CardId, Pos),
     /// 自分の場のポケモンの特性を使う。
     Ability(Pos),
+    /// 自分の場の化石をトラッシュする。
+    DiscardFossil(Pos),
     /// 場のスタジアムの効果を使う。
     Stadium,
     /// バトルポケモンの何番目のワザを使う。
@@ -61,6 +63,7 @@ impl fmt::Display for Action {
             Action::Attach(id, pos) => write!(f, "attach:{}:{pos}", id.0),
             Action::Tool(id, pos) => write!(f, "tool:{}:{pos}", id.0),
             Action::Ability(pos) => write!(f, "ability:{pos}"),
+            Action::DiscardFossil(pos) => write!(f, "discard:{pos}"),
             Action::Stadium => write!(f, "stadium"),
             Action::Attack(index) => write!(f, "attack:{}", index.0),
             Action::AttackOf(id, index) => write!(f, "attackof:{}:{}", id.0, index.0),
@@ -276,6 +279,10 @@ mod tests {
                 "main 1 ability:a",
             ),
             (Event::Main(PlayerId::P0, Action::Stadium), "main 0 stadium"),
+            (
+                Event::Main(PlayerId::P1, Action::DiscardFossil(Pos::Bench(2))),
+                "main 1 discard:b2",
+            ),
             (
                 Event::Pick(PlayerId::P1, vec!["deck:5".into(), "ob0".into()]),
                 "pick 1 deck:5 ob0",

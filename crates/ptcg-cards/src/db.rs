@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags, DefId, Hp,
-    NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill, SpecialEnergyDef, Stage,
-    Trigger, UseEffect,
+    Ability, Attack, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags,
+    DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
+    SpecialEnergyDef, Stage, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -215,7 +215,7 @@ impl CardDb {
     /// ポケモンからも進化できる。
     #[must_use]
     pub fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
-        if self.pokemon(base).is_none() {
+        if self.stage_in_play(base).is_none() {
             return false;
         }
         match (self.evolves_from(evolution), self.name_id(base)) {
@@ -229,8 +229,8 @@ impl CardDb {
     /// できる。どちらかが、その進化段階のポケモンでなければ `false`。
     #[must_use]
     pub fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
-        let stage = |id| self.pokemon(id).map(|p| p.stage);
-        if stage(evolution) != Some(Stage::Stage2) || stage(base) != Some(Stage::Basic) {
+        let evolves = self.pokemon(evolution).map(|p| p.stage) == Some(Stage::Stage2);
+        if !evolves || self.stage_in_play(base) != Some(Stage::Basic) {
             return false;
         }
         match (self.evolves_from(evolution), self.name_id(base)) {
@@ -257,6 +257,15 @@ impl CardDb {
 
     fn card_effects(&self, id: CardId) -> Option<&CardEffects> {
         self.effects.get(self.index(id)?)
+    }
+
+    /// ID のカードが場に出ているときの進化段階。化石はたねポケモン。ポケモンとして場に出なければ `None`。
+    fn stage_in_play(&self, id: CardId) -> Option<Stage> {
+        match self.get(id)? {
+            CardData::Pokemon(p) => Some(p.stage),
+            CardData::Trainer(t) => t.fossil.as_ref().map(|_| Stage::Basic),
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
+        }
     }
 
     fn pokemon(&self, id: CardId) -> Option<&Pokemon> {
@@ -292,18 +301,38 @@ impl CardCatalog for CardDb {
 
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
         let index = self.index(id)?;
-        let CardData::Pokemon(p) = self.cards.get(index)? else {
-            return None;
-        };
-        Some(PokemonStats {
-            hp: p.hp,
-            pokemon_type: p.pokemon_type,
-            weakness: p.weakness,
-            resistance: p.resistance,
-            attacks: &self.effects.get(index)?.attacks,
-            prizes: p.prizes,
-            tags: p.tags.owned_by(self.groups.get(index)?.owner),
-        })
+        match self.cards.get(index)? {
+            CardData::Pokemon(p) => Some(PokemonStats {
+                hp: p.hp,
+                pokemon_type: p.pokemon_type,
+                weakness: p.weakness,
+                resistance: p.resistance,
+                attacks: &self.effects.get(index)?.attacks,
+                prizes: p.prizes,
+                tags: p.tags.owned_by(self.groups.get(index)?.owner),
+            }),
+            CardData::Trainer(t) => t.fossil.as_ref().map(|fossil| PokemonStats {
+                hp: fossil.hp,
+                pokemon_type: fossil.pokemon_type,
+                weakness: None,
+                resistance: None,
+                attacks: &[],
+                prizes: PrizeCount(1),
+                tags: t.tags,
+            }),
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
+        }
+    }
+
+    fn tool_attacks(&self, id: CardId) -> &[Attack] {
+        let is_tool = |card: &&CardData| matches!(card, CardData::Trainer(_));
+        let tool = self.get(id).filter(is_tool).and(self.card_effects(id));
+        tool.map_or(&[], |effects| &effects.attacks)
+    }
+
+    fn tool_discarded_at_end_of_turn(&self, id: CardId) -> bool {
+        self.card_effects(id)
+            .is_some_and(CardEffects::discarded_at_end_of_turn)
     }
 
     fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
@@ -410,7 +439,7 @@ fn check_tags(cards: &[CardData]) -> Result<(), CardDbError> {
 }
 
 /// HP ととられるサイドの枚数が 0 でないこと、進化するポケモンには進化元が、たねには無いこと、
-/// 進化元の名前のポケモンがあることを確かめる。
+/// 進化元の名前のポケモンか化石があることを確かめる。
 fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
     let pokemon: Vec<&Pokemon> = cards
         .iter()
@@ -419,7 +448,17 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
             CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
         })
         .collect();
-    let names: BTreeSet<&str> = pokemon.iter().map(|p| p.name.as_str()).collect();
+    let mut names: BTreeSet<&str> = pokemon.iter().map(|p| p.name.as_str()).collect();
+    for card in cards {
+        if let CardData::Trainer(trainer) = card
+            && let Some(fossil) = &trainer.fossil
+        {
+            if fossil.hp == Hp(0) {
+                return Err(CardDbError::ZeroHp(trainer.id));
+            }
+            names.insert(&trainer.name);
+        }
+    }
     for p in pokemon {
         if p.hp == Hp(0) {
             return Err(CardDbError::ZeroHp(p.id));
@@ -496,15 +535,10 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
             evolves_from,
             owner,
             name_parts: NameParts::of(card.name()),
-            skills: match card {
-                CardData::Pokemon(p) => Skills::of(
-                    p.attacks.iter().map(|attack| attack.name.as_str()),
-                    p.abilities.iter().map(|ability| ability.name.as_str()),
-                ),
-                CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => {
-                    Skills::default()
-                }
-            },
+            skills: Skills::of(
+                card.attacks().iter().map(|attack| attack.name.as_str()),
+                card.abilities().iter().map(|ability| ability.name.as_str()),
+            ),
         });
     }
     Ok(groups)
@@ -524,7 +558,7 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
 }
 
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
-/// 基本エネルギーでは出すタイプ、特殊エネルギーでは効果文、トレーナーズでは種類と効果文。
+/// 基本エネルギーでは出すタイプ、特殊エネルギーでは効果文、トレーナーズでは種類、効果文、化石の値、ワザ。
 ///
 /// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に関わらないので
 /// 比べない（docs/design-cards.md 3 章）。ACE SPEC だけは、同じ効果文でもデッキの決まりが違うので分ける。
@@ -572,10 +606,14 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 trainer_kind,
                 tags,
                 text,
+                fossil,
+                attacks,
             } = a;
             *trainer_kind == b.trainer_kind
                 && ace_spec(*tags) == ace_spec(b.tags)
                 && *text == b.text
+                && *fossil == b.fossil
+                && *attacks == b.attacks
         }
         (CardData::SpecialEnergy(a), CardData::SpecialEnergy(b)) => {
             let SpecialEnergy {
@@ -717,7 +755,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 9, "cards": [
+        json!({"v": 10, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,

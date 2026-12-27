@@ -336,6 +336,19 @@ impl<'a> Walker<'a> {
                 self.known.owners.remove(*store);
                 false
             }
+            // どのカードをつけるかは分からないので、つけられないポケモンも候補に入れる。
+            Effect::ChooseReceiver {
+                from,
+                filter,
+                store,
+                ..
+            } => self.walk(&Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: *from,
+                filter: *filter,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: *store,
+            }),
             Effect::CollectPokemonMatching {
                 from,
                 filter,
@@ -449,6 +462,7 @@ impl<'a> Walker<'a> {
             Effect::ShuffleHandIntoDeck { player } => {
                 !self.deck(*player).is_empty() || self.hand_left(*player)
             }
+            Effect::Exclude { .. } => false,
             Effect::Clear(var) => {
                 self.known.filled.remove(*var);
                 self.known.emptied.remove(*var);

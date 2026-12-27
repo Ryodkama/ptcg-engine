@@ -2130,7 +2130,7 @@ impl GameState {
                 {
                     let is_pokemon = self
                         .card(card)
-                        .and_then(|instance| self.catalog.kind(instance.id()))
+                        .and_then(|instance| self.catalog.kind_in_play(instance.id()))
                         .is_none_or(CardKind::is_pokemon);
                     if !is_pokemon {
                         violations.push(InvariantViolation::NotPokemon {

@@ -871,6 +871,7 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         Choice::Attach { energy, to } => Action::Attach(id(energy)?, pos_of(state, player, to)?),
         Choice::AttachTool { tool, to } => Action::Tool(id(tool)?, pos_of(state, player, to)?),
         Choice::UseAbility { pokemon, .. } => Action::Ability(pos_of(state, player, pokemon)?),
+        Choice::DiscardFossil { pokemon } => Action::DiscardFossil(pos_of(state, player, pokemon)?),
         Choice::UseStadium => Action::Stadium,
         Choice::Attack { attack } => Action::Attack(attack),
         Choice::AttackOf { card, attack } => Action::AttackOf(id(card)?, attack),

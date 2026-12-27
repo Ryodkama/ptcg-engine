@@ -12,6 +12,7 @@ use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
+use crate::play;
 use crate::state::GameState;
 use crate::turn::{TurnInfo, evolution_timing_allows};
 use crate::zones::{FieldPokemon, Zone};
@@ -419,6 +420,27 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
+    /// [`Scope::pokemon_group`] のうち、変数 `energy` のカードをつける先に選べるもの。付いているカードの
+    /// つけ替えでは絞らない（[`Effect::ChooseReceiver`]）。
+    pub(crate) fn receivers(
+        &self,
+        group: PokemonGroup,
+        filter: PokemonFilter,
+        energy: Option<Var>,
+    ) -> Vec<&'a FieldPokemon> {
+        let state = self.state;
+        let mut pokemon = self.pokemon_group(group, filter);
+        for &card in energy.map_or(&[][..], |energy| self.vars.cards(energy)) {
+            let attached = PlayerId::ALL
+                .into_iter()
+                .any(|player| state.zones(player).holder_of_energy(card).is_some());
+            if !attached {
+                pokemon.retain(|pokemon| play::can_attach(state, card, pokemon));
+            }
+        }
+        pokemon
+    }
+
     /// 場のポケモンが、`traits` の条件をすべて満たすか。
     fn has_traits(&self, pokemon: &FieldPokemon, traits: PokemonTraits) -> bool {
         let state = self.state;
@@ -444,6 +466,10 @@ impl<'a> Scope<'a> {
                 EnergyFilter::AtLeast { energy_type, count } => {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
                 }
+            })
+            && traits.tool.is_none_or(|tool| {
+                let mut tools = pokemon.tools().iter();
+                tools.any(|&card| self.matches(card, &CardFilter::SameName(tool), &[]))
             })
             && traits.remaining_hp.is_none_or(|(cmp, hp)| {
                 self.remaining_hp(pokemon)
@@ -873,7 +899,7 @@ pub(crate) fn can_skip_stage1(state: &GameState, card: CardIdx, base: CardIdx) -
                         ..
                     }
                 )
-            }) && catalog.is_basic_pokemon(base)
+            }) && catalog.stage(base) == Some(Stage::Basic)
                 && catalog.can_evolve_skipping_stage1(evolution, base)
         }
         (None, _) | (_, None) => false,
@@ -949,16 +975,24 @@ impl Scope<'_> {
             return false;
         };
         let catalog = state.catalog();
-        let Some(kind) = catalog.kind(id) else {
+        let Some(mut kind) = catalog.kind(id) else {
             return false;
         };
+        // 化石は、場に出ているときだけポケモン。
+        if kind.trainer().is_some()
+            && catalog.pokemon(id).is_some()
+            && state.find_pokemon(card).is_some()
+        {
+            kind = catalog.kind_in_play(id).unwrap_or(kind);
+        }
         match filter {
             CardFilter::Any => true,
             CardFilter::Pokemon => kind.is_pokemon(),
             CardFilter::BasicPokemon => kind.is_basic_pokemon(),
-            CardFilter::PokemonOfType(wanted) => catalog
-                .pokemon(id)
-                .is_some_and(|stats| stats.pokemon_type == *wanted),
+            CardFilter::PokemonOfType(wanted) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| stats.pokemon_type == *wanted)
+            }
             CardFilter::PokemonWithTag(tag) => kind.is_pokemon() && catalog.tags(id).contains(*tag),
             CardFilter::WithTag(tag) => catalog.tags(id).contains(*tag),
             CardFilter::NameContains(part) => catalog.name_contains(id, *part),
@@ -985,9 +1019,10 @@ impl Scope<'_> {
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }
-            CardFilter::HpAtMost(most) => catalog
-                .pokemon(id)
-                .is_some_and(|stats| stats.hp.0 <= most.0),
+            CardFilter::HpAtMost(most) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| stats.hp.0 <= most.0)
+            }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),
             CardFilter::DifferentTypeFromPicked => card_type(state, id).is_none_or(|wanted| {

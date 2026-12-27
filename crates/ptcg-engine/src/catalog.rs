@@ -50,7 +50,8 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のカードの、名前と効果が同じカードの ID。知らない ID なら `None`。
     fn def_id(&self, id: CardId) -> Option<DefId>;
 
-    /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。ポケモンでないか、知らない ID なら `None`。
+    /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。たねポケモンとして場に出せるトレーナーズ（化石）
+    /// なら、場に出ているときの定義。どちらでもないか、知らない ID なら `None`。
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
 
     /// `id` のカードのタグ。ポケモンなら [`PokemonStats::tags`] と同じ。知らない ID なら空。既定では、
@@ -127,6 +128,17 @@ pub trait CardCatalog: Send + Sync {
                 .pokemon(pokemon)
                 .is_some_and(|stats| stats.pokemon_type == wanted),
         }
+    }
+
+    /// `id` のどうぐに書かれているワザ。無いか、知らない ID なら空。ワザの定義は
+    /// [`CardCatalog::attack_def`] で答える。
+    fn tool_attacks(&self, _id: CardId) -> &[Attack] {
+        &[]
+    }
+
+    /// `id` のどうぐを、付いているポケモンの持ち主の番の終わりにトラッシュするか。知らない ID なら `false`。
+    fn tool_discarded_at_end_of_turn(&self, _id: CardId) -> bool {
+        false
     }
 
     /// `id` の特殊エネルギーの定義。特殊エネルギーでないか、知らない ID なら `None`。
@@ -313,12 +325,43 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_pokemon) && !self.enters_only_by_replacing(id)
     }
 
-    /// `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。
+    /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして
+    /// 扱う（公式 Q&A の「〜の化石」）。
+    pub(crate) fn is_fossil(&self, id: CardId) -> bool {
+        self.kind(id).and_then(CardKind::trainer).is_some() && self.pokemon(id).is_some()
+    }
+
+    /// 場のポケモンのいちばん上にある `id` のカードの種類。化石は、にげるためのエネルギーを持たないたねポケモン。
+    pub(crate) fn kind_in_play(&self, id: CardId) -> Option<CardKind> {
+        let kind = self.kind(id)?;
+        if kind.trainer().is_some() && self.pokemon(id).is_some() {
+            return Some(CardKind::Pokemon {
+                stage: Stage::Basic,
+                retreat: RetreatCost(0),
+            });
+        }
+        Some(kind)
+    }
+
+    /// 場の `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。
     pub(crate) fn pokemon_kind(&self, id: CardId) -> Option<(Stage, RetreatCost)> {
-        match self.kind(id)? {
+        match self.kind_in_play(id)? {
             CardKind::Pokemon { stage, retreat } => Some((stage, retreat)),
             CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => None,
         }
+    }
+
+    /// `id` のカードに書かれているワザ。ポケモンかどうぐのもの。
+    pub(crate) fn attacks(&self, id: CardId) -> &[Attack] {
+        match self.pokemon(id) {
+            Some(stats) => stats.attacks,
+            None => self.0.tool_attacks(id),
+        }
+    }
+
+    /// `id` のどうぐを、付いているポケモンの持ち主の番の終わりにトラッシュするか。
+    pub(crate) fn tool_discarded_at_end_of_turn(&self, id: CardId) -> bool {
+        self.0.tool_discarded_at_end_of_turn(id)
     }
 
     /// `id` のポケモンの進化段階。ポケモンでなければ `None`。

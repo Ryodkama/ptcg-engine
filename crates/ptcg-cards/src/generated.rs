@@ -16,6 +16,10 @@ mod damage;
 mod energy;
 mod field;
 #[cfg(test)]
+mod fossil_line_tests;
+#[cfg(test)]
+mod fossil_tests;
+#[cfg(test)]
 mod group_tests;
 #[cfg(test)]
 mod mechanism_tests;

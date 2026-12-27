@@ -187,11 +187,8 @@ impl<'a> Visible<'a> {
         }
     }
 
-    fn pokemon(&self, idx: CardIdx) -> Option<&ptcg_cards::Pokemon> {
-        match self.db.get(*self.ids.get(&idx)?)? {
-            CardData::Pokemon(pokemon) => Some(pokemon),
-            CardData::BasicEnergy(_) | CardData::Trainer(_) | CardData::SpecialEnergy(_) => None,
-        }
+    fn data(&self, idx: CardIdx) -> Option<&CardData> {
+        self.db.get(*self.ids.get(&idx)?)
     }
 
     fn attack_name(&self, attack: u8) -> String {
@@ -199,13 +196,13 @@ impl<'a> Visible<'a> {
     }
 
     fn attack_name_of(&self, card: Option<CardIdx>, attack: u8) -> String {
-        card.and_then(|idx| self.pokemon(idx)?.attacks.get(usize::from(attack)))
+        card.and_then(|idx| self.data(idx)?.attacks().get(usize::from(attack)))
             .map_or_else(|| format!("{attack} 番目"), |a| a.name.clone())
     }
 
     fn ability_name(&self, pokemon: CardIdx, ability: u8) -> String {
-        self.pokemon(pokemon)
-            .and_then(|p| p.abilities.get(usize::from(ability)))
+        self.data(pokemon)
+            .and_then(|card| card.abilities().get(usize::from(ability)))
             .map_or_else(|| format!("{ability} 番目"), |a| a.name.clone())
     }
 
@@ -281,6 +278,11 @@ impl<'a> Visible<'a> {
                 ),
             ),
             Choice::UseStadium => ("UseStadium", vec![], "スタジアムの効果を使う".to_owned()),
+            Choice::DiscardFossil { pokemon } => (
+                "DiscardFossil",
+                vec![("pokemon", card(pokemon))],
+                format!("{} をトラッシュする", label(pokemon)),
+            ),
             Choice::EndTurn => ("EndTurn", vec![], "番を終える".to_owned()),
             Choice::Done => ("Done", vec![], "選ぶのを終える".to_owned()),
             Choice::Yes => ("Yes", vec![], "はい".to_owned()),
