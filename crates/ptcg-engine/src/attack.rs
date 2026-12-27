@@ -15,7 +15,7 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{DamageCounters, DamageSpec};
+use crate::damage::{AttackerEnergy, DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, PendingDecision};
 use crate::derived::{CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
@@ -392,6 +392,7 @@ pub(crate) fn declare(
         card: of.unwrap_or(own),
         attack,
     });
+    resolver.remember_energy(AttackerEnergy::now(state, state.derived(), card));
     // 2 回目なら、番を終えるフレームは 1 回目に積んである。
     if !second {
         state.push_frame(Frame::Turn(TurnFrame::End));

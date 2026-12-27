@@ -220,6 +220,7 @@ pub(crate) fn attack_damage(
     derived: &Derived,
     attacker: CardIdx,
     target: CardIdx,
+    energy: Option<AttackerEnergy>,
     base: u32,
     spec: &DamageSpec,
 ) -> Result<DamageResult, ZoneError> {
@@ -258,7 +259,8 @@ pub(crate) fn attack_damage(
     // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
     let active = at.zone == Zone::Active;
-    let traits = attacker_traits(state, derived, attacker).ok_or(ZoneError::NotInPlay(attacker))?;
+    let traits =
+        attacker_traits(state, derived, attacker, energy).ok_or(ZoneError::NotInPlay(attacker))?;
     let receiver_tags = pokemon_tags(state, target);
     let receiver_evolved = state
         .card(target)
@@ -299,12 +301,38 @@ pub(crate) fn attack_damage(
     }))
 }
 
+/// ワザを使ったときの、ワザを使うポケモンのエネルギー。ワザの途中でエネルギーをトラッシュしたりつけたりしても、
+/// ダメージはその前に計算する（公式 Q&A のトリデプス「たいこのぼうへき」とメガリザードンXex「インフェルノX」、
+/// アバゴーラ「マイティシェル」とレシラムex「ブレイズバースト」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AttackerEnergy {
+    /// 特殊エネルギーがついているか。
+    special: bool,
+    /// ついているエネルギーの個数。
+    units: u32,
+}
+
+impl AttackerEnergy {
+    /// 場のポケモン `attacker`（いちばん上のカード）の今のエネルギー。場にいなければ `None`。
+    pub(crate) fn now(state: &GameState, derived: &Derived, attacker: CardIdx) -> Option<Self> {
+        let at = state.find_pokemon(attacker)?;
+        let (_, pokemon) = state.zones(at.player).find_pokemon(attacker)?;
+        Some(Self {
+            special: has_special_energy(state, pokemon),
+            units: derived.pokemon(attacker)?.energy().total(),
+        })
+    }
+}
+
 /// ワザを使った場のポケモン `attacker`（いちばん上のカード）の、種類の判定に使う値。場にいなければ `None`。
+/// エネルギーは、ワザを使ったときの `energy` で見る。無ければ今の値で見る。
 pub(crate) fn attacker_traits<'a>(
     state: &'a GameState,
     derived: &'a Derived,
     attacker: CardIdx,
+    energy: Option<AttackerEnergy>,
 ) -> Option<AttackerTraits<'a>> {
+    let energy = energy.or_else(|| AttackerEnergy::now(state, derived, attacker))?;
     let values = derived.pokemon(attacker)?;
     let at = state.find_pokemon(attacker)?;
     let (_, pokemon) = state.zones(at.player).find_pokemon(attacker)?;
@@ -316,8 +344,8 @@ pub(crate) fn attacker_traits<'a>(
         types: values.types(),
         tags: pokemon_tags(state, attacker),
         has_ability: values.abilities_active(),
-        has_special_energy: has_special_energy(state, pokemon),
-        energies: values.energy().total(),
+        has_special_energy: energy.special,
+        energies: energy.units,
         conditions: pokemon.conditions(),
     })
 }

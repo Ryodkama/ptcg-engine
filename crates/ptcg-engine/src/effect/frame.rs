@@ -14,7 +14,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, ContinuousEffect, DeclaredWhen, Passive, TrainerKind, TriggerWhen};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{self, DamageCounters, DamageSpec};
+use crate::damage::{self, AttackerEnergy, DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, EffectPrompt, InternalError, PendingDecision, Picks};
 use crate::derived::{Derived, EnergyUnits, PokemonDerived};
 use crate::event::Event;
@@ -93,6 +93,9 @@ struct AttackChain {
     before_change: usize,
     /// 続けて、このワザとして使うワザ。ワザの手順がすぐに取り出す。
     next: Option<AttackRef>,
+    /// ワザを宣言したときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    energy: Option<AttackerEnergy>,
 }
 
 /// 効果を進めた結果。
@@ -367,6 +370,15 @@ impl EffectFrame {
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
+    }
+
+    /// ワザを使うポケモンの、宣言したときのエネルギーを覚える。「このワザとして使う」で選んだワザにも使う。
+    pub(crate) fn remember_energy(&mut self, energy: Option<AttackerEnergy>) {
+        self.using.get_or_insert_default().energy = energy;
+    }
+
+    fn attacker_energy(&self) -> Option<AttackerEnergy> {
+        self.using.as_ref()?.energy
     }
 
     /// 今解決しているワザ。
@@ -1548,11 +1560,12 @@ impl EffectFrame {
             return receivers;
         }
         let derived = state.derived();
+        let energy = self.attacker_energy();
         // ワザを使ったポケモンが、効果で場を離れていれば、種類は分からない。
         let attacker = self
             .pokemon
             .and_then(|id| field_pokemon(state, id))
-            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card()));
+            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card(), energy));
         receivers
             .into_iter()
             // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。
@@ -1623,12 +1636,15 @@ impl EffectFrame {
             return Ok(());
         };
         let base = self.scope(state).eval(&spec.base);
+        let energy = self.attacker_energy();
         let targets = self.target_cards(state, spec.target);
         let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
         let results = targets
             .iter()
-            .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, spec))
+            .map(|&target| {
+                damage::attack_damage(state, &derived, attacker, target, energy, base, spec)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
         for (target, result) in targets.into_iter().zip(results) {
