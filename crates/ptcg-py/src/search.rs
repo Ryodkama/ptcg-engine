@@ -4,17 +4,19 @@
 //! [`GameBatch`] は、作ったたくさんの対戦をまとめて進める。どの対戦も、結果は自分の状態と番号だけで
 //! 決まるので、スレッドの数によらない。
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use ptcg_cards::CardDb;
 use ptcg_engine::{
     AssumedZone, Assumption, CardId, CardInstance, ChanceMode, Contents, Event, EventRecording,
-    GameRng, Observation, PlayerId,
+    GameRng, Observation, PlayerId, Situation,
 };
 use rayon::prelude::*;
 
 use crate::encode::Encoding;
 use crate::error::GameError;
 use crate::game::{Cards, Game, catch};
+use crate::saved::{self, Saved, save_error};
 use crate::seed::{RandomChooser, determinize_seed, rollout_seed, select_seed};
 use crate::view::DecisionView;
 
@@ -113,13 +115,62 @@ impl InformationSet {
     pub(crate) fn new(
         cards: Cards,
         hidden: ptcg_engine::InformationSet,
-        observation: Observation,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, GameError> {
+        let observation = catch(|| hidden.observe()).map_err(GameError::Engine)?;
+        Ok(Self {
             cards,
             hidden,
             observation,
-        }
+        })
+    }
+
+    /// 番の中の行動を選ぶ場面で分かっていることから組み立てる。別のプログラムで進めている対戦から、探索を
+    /// 始めるのに使う。
+    ///
+    /// # Errors
+    ///
+    /// 自分のデッキが検証を通らないとき、[`Situation::information_set`] と同じとき。
+    pub fn from_situation(cards: &Cards, situation: &Situation) -> Result<Self, GameError> {
+        cards.check_deck("自分のデッキ", &situation.own.deck_list)?;
+        let catalog: Arc<CardDb> = cards.shared_db();
+        let hidden = catch(|| situation.information_set(catalog)).map_err(GameError::Engine)?;
+        Self::new(cards.clone(), hidden.map_err(GameError::Situation)?)
+    }
+
+    /// [`InformationSet::from_situation`] に渡せる形。状態の中の番号は含まない。
+    ///
+    /// # Errors
+    ///
+    /// 番の中の行動を選ぶ場面でないとき。
+    pub fn situation(&self) -> Result<Situation, GameError> {
+        self.hidden.situation().map_err(GameError::Situation)
+    }
+
+    /// 保存する。見えない情報は含まない。
+    ///
+    /// # Errors
+    ///
+    /// JSON にできないとき。
+    pub fn save(&self) -> Result<Vec<u8>, GameError> {
+        saved::write(Saved::InformationSet, &self.cards, &self.hidden)
+    }
+
+    /// 保存したものを読む。
+    ///
+    /// # Errors
+    ///
+    /// 形か版が違うとき、保存したときとカードの定義が違うとき、壊れているとき。
+    pub fn load(cards: &Cards, bytes: &[u8]) -> Result<Self, GameError> {
+        let body = saved::read(Saved::InformationSet, cards, bytes)?;
+        catch(|| {
+            let catalog: Arc<CardDb> = cards.shared_db();
+            let mut json = serde_json::Deserializer::from_slice(body);
+            let hidden = ptcg_engine::InformationSet::restore(&mut json, catalog);
+            let hidden = hidden.map_err(save_error)?;
+            json.end().map_err(save_error)?;
+            Self::new(cards.clone(), hidden)
+        })
+        .unwrap_or_else(|message| Err(GameError::Save(message)))
     }
 
     /// 見ているプレイヤーの観測。元の対戦の観測と同じ。

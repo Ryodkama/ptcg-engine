@@ -2,9 +2,13 @@
 
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
 use super::arrays;
-use super::convert::{Int, card_ids, chance_from, event_recording, player_from, to_python};
+use super::cards::Cards;
+use super::convert::{
+    Int, card_ids, chance_from, event_recording, from_python, player_from, to_python,
+};
 use super::encoded::Encoded;
 use super::errors::{ZONE_NAMES, game_error};
 use super::game::{Game, events};
@@ -48,6 +52,39 @@ impl InformationSet {
     /// 見ているプレイヤーの `Game.encode` と同じ。
     fn encode(&self, py: Python<'_>) -> PyResult<Encoded> {
         Encoded::new(py, [&self.encoding()].into_iter())
+    }
+
+    /// `from_situation` に渡せる形で、分かっていることを書き出す。
+    fn situation<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let situation = self.0.situation().map_err(|error| game_error(py, error))?;
+        to_python(py, &situation)
+    }
+
+    /// 番の中の行動を選ぶ場面で分かっていることから組み立てる。
+    #[staticmethod]
+    fn from_situation(
+        py: Python<'_>,
+        cards: &Cards,
+        situation: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let situation = from_python(situation)?;
+        search::InformationSet::from_situation(&cards.0, &situation)
+            .map(Self)
+            .map_err(|error| game_error(py, error))
+    }
+
+    /// 保存する。見えない情報は含まない。同じ版とカードの定義でだけ読める。
+    fn save<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self.0.save().map_err(|error| game_error(py, error))?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+
+    /// `save` で保存したものを読む。
+    #[staticmethod]
+    fn load(py: Python<'_>, cards: &Cards, data: &[u8]) -> PyResult<Self> {
+        search::InformationSet::load(&cards.0, data)
+            .map(Self)
+            .map_err(|error| game_error(py, error))
     }
 
     /// `Game.action_keys` と同じ。
@@ -217,7 +254,7 @@ impl GameBatch {
         arrays::f32_pairs(py, &rewards)
     }
 
-    /// 答えた判断の数。元の対戦で答えた数から続ける。`int32[n]`。
+    /// 答えた判断の数。`InformationSet` から作ったときを 0 とする。`int32[n]`。
     #[getter]
     fn decisions(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let decisions = self.per_game(|game| i32::try_from(game.decisions()).unwrap_or(i32::MAX));

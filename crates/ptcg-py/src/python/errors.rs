@@ -1,6 +1,8 @@
 //! Python の例外。すべて `PtcgError` を継承する。
 
-use ptcg_engine::{AssumedZone, DeterminizeError as Reason, ZoneProblem};
+use ptcg_engine::{
+    AssumedZone, DeterminizeError as Reason, SituationError as Mismatch, ZoneProblem,
+};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -73,6 +75,12 @@ create_exception!(
     DeterminizeError,
     "指定した所の中身が、分かっていることと合わない。所を `zone`、カードの ID を `card_id` に持つ。"
 );
+create_exception!(
+    ptcg_py,
+    SituationError,
+    PtcgError,
+    "分かっていることを書き出せないか、そこから組み立てられない。場面が違うなら、その場面を `scene` に持つ。"
+);
 create_exception!(ptcg_py, SaveError, PtcgError, "保存と読み込みに失敗した。");
 create_exception!(
     ptcg_py,
@@ -140,6 +148,17 @@ fn assumption_error(
     set.err().unwrap_or(error)
 }
 
+fn situation_error(py: Python<'_>, message: String, reason: &Mismatch) -> PyErr {
+    let scene = if let Mismatch::Scene(scene) = reason {
+        Some(format!("{scene:?}"))
+    } else {
+        None
+    };
+    let error = SituationError::new_err(message);
+    let set = error.value(py).setattr("scene", scene);
+    set.err().unwrap_or(error)
+}
+
 /// 先頭の仮定の理由の例外に、作れない仮定の番号を `worlds` として付ける。
 fn worlds_error(py: Python<'_>, message: String, worlds: Vec<usize>, first: GameError) -> PyErr {
     let error = game_error(py, first);
@@ -160,6 +179,7 @@ pub(super) fn game_error(py: Python<'_>, error: GameError) -> PyErr {
         GameError::WaitingForChance | GameError::NoChance => ChanceError::new_err(message),
         GameError::Worlds { worlds, first } => worlds_error(py, message, worlds, *first),
         GameError::Determinize(reason) => determinize_error(py, message, reason),
+        GameError::Situation(reason) => situation_error(py, message, &reason),
         GameError::Deck { problems, .. } => deck_error(py, message, problems),
         GameError::Settings(_) => PyValueError::new_err(message),
         GameError::Threads(_) => PyRuntimeError::new_err(message),

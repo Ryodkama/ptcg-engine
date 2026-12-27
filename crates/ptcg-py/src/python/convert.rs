@@ -5,6 +5,7 @@ use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use super::errors::{EngineError, game_error};
 use crate::game::GameSettings;
@@ -107,6 +108,11 @@ pub(super) fn chance_from(chance: &str) -> PyResult<ChanceMode> {
 
 pub(super) fn to_json(value: &impl Serialize) -> PyResult<String> {
     serde_json::to_string(value).map_err(|error| EngineError::new_err(error.to_string()))
+}
+
+/// 辞書と一覧から読む。形が違えば `ValueError`。
+pub(super) fn from_python<T: DeserializeOwned>(value: &Bound<'_, PyAny>) -> PyResult<T> {
+    pythonize::depythonize(value).map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
 /// 辞書、一覧、組にする。JSON の文字列を経るより速い（docs/design-runtime.md 4.5）。
