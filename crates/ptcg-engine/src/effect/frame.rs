@@ -97,7 +97,7 @@ struct AttackChain {
     before_change: usize,
     /// 続けて、このワザとして使うワザ。ワザの手順がすぐに取り出す。
     next: Option<AttackRef>,
-    /// ワザを宣言したときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
+    /// ダメージを計算するときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     energy: Option<AttackerEnergy>,
 }
@@ -442,15 +442,22 @@ impl EffectFrame {
 
     /// ワザ `attack` の解決を始める。ワザの効果で使うワザなら、それまでの変数を捨てる。
     pub(crate) fn use_attack(&mut self, attack: AttackRef) {
-        self.using.get_or_insert_default().used.push(attack);
+        let using = self.using.get_or_insert_default();
+        using.used.push(attack);
+        using.energy = None;
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
     }
 
-    /// ワザを使うポケモンの、宣言したときのエネルギーを覚える。「このワザとして使う」で選んだワザにも使う。
+    /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
     pub(crate) fn remember_energy(&mut self, energy: Option<AttackerEnergy>) {
         self.using.get_or_insert_default().energy = energy;
+    }
+
+    /// 今のワザで、エネルギーを覚えているか。
+    pub(crate) fn remembers_energy(&self) -> bool {
+        self.attacker_energy().is_some()
     }
 
     fn attacker_energy(&self) -> Option<AttackerEnergy> {
@@ -1863,15 +1870,12 @@ impl EffectFrame {
             return Ok(true);
         };
         let base = self.scope(state).eval(&spec.base);
-        let energy = self.attacker_energy();
         let targets = self.target_cards(state, spec.target);
         let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
         let mut results = targets
             .iter()
-            .map(|&target| {
-                damage::attack_damage(state, &derived, attacker, target, energy, base, &spec)
-            })
+            .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, &spec))
             .collect::<Result<Vec<_>, _>>()?;
         let mut amounts = Vec::with_capacity(targets.len());
         let mut tools = Vec::new();
