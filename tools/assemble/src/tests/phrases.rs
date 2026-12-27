@@ -710,30 +710,36 @@ fn discarded_cards_decide_the_damage() {
         ),
     ] {
         let text = format!("{held}を{how}トラッシュし、その枚数×30ダメージ。");
+        // ついているエネルギーは、ダメージのあとにトラッシュする。
+        let then = matches!(from, CardSource::Attached(_));
+        let choose = cards(from, filter, selection, 0);
+        let discard = move_to(0, Destination::Discard);
+        let (first, then) = if then {
+            (choose, Some(discard))
+        } else {
+            (Effect::seq([choose, discard]), None)
+        };
         assert_eq!(
             def(&text, TIMES),
             AttackDef {
-                before_damage: Some(Effect::seq([
-                    cards(from, filter, selection, 0),
-                    move_to(0, Destination::Discard),
-                ])),
+                before_damage: Some(first),
                 damage: vec![opp_active(Expr::Mul(b(c(30)), b(Expr::Count(Var(0)))))],
+                effects: then,
                 ..AttackDef::default()
             },
             "{text}"
         );
     }
-    assert_eq!(
-        def(
-            "このポケモンについている雷エネルギーをすべてトラッシュし、その枚数×30ダメージ。",
-            TIMES
-        )
-        .before_damage,
-        Some(Effect::seq([
-            collect(attached(Target::This), of(EnergyType::Lightning), 0),
-            move_to(0, Destination::Discard),
-        ]))
+    let all = def(
+        "このポケモンについている雷エネルギーをすべてトラッシュし、その枚数×30ダメージ。",
+        TIMES,
     );
+    let lightning = of(EnergyType::Lightning);
+    assert_eq!(
+        all.before_damage,
+        Some(collect(attached(Target::This), lightning, 0))
+    );
+    assert_eq!(all.effects, Some(move_to(0, Destination::Discard)));
 }
 
 /// 「{n}枚まで」は 0 枚を選べるので、「のぞむなら」があってもなくても同じ。C++ 版も、行うかを別に聞かない。
@@ -741,11 +747,17 @@ fn discarded_cards_decide_the_damage() {
 fn wishing_to_discard_up_to_some_cards_is_choosing_none() {
     let text = "自分のベンチポケモンについているエネルギーを2枚までトラッシュし、その枚数×60ダメージ追加。";
     let expected = AttackDef {
-        before_damage: Some(Effect::discard_energy(Target::Bench(YOU), up_to(2), Var(0))),
+        before_damage: Some(cards(
+            CardSource::Attached(Target::Bench(YOU)),
+            CardFilter::Any,
+            up_to(2),
+            0,
+        )),
         damage: vec![opp_active(Expr::Add(
             b(c(30)),
             b(mul(Expr::Count(Var(0)), 60)),
         ))],
+        effects: Some(move_to(0, Destination::Discard)),
         ..AttackDef::default()
     };
     assert_eq!(def(text, PLUS), expected);

@@ -3,11 +3,12 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, CardIdx, CardTag, CardTags, Choice, DamageCounters, DecisionKind,
-    EnergyType, PlayerId, PrizeCount, RetreatCost, SpecialCondition, Stage, TrainerKind, Zone,
+    AbilityIndex, CardId, CardIdx, CardTag, CardTags, Choice, DamageCounters, DamageMark,
+    DecisionKind, EnergyType, GameState, PlayerId, PrizeCount, RetreatCost, SpecialCondition,
+    Stage, TrainerKind, Zone,
 };
 
-use crate::data::{CardData, Pokemon, SpecialEnergy};
+use crate::data::{CardData, Pokemon, PokemonAttack, SpecialEnergy};
 use crate::testing::{NOT_TESTED, ability, attack, basic, db, energy, trainer};
 
 const PLAIN_ONE: &str =
@@ -326,6 +327,88 @@ fn damage_to_the_opponent_is_reduced_per_card() {
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
         assert_eq!(game.damage_counters(YOU), DamageCounters(3));
     }
+}
+
+const TIMES_120: &str =
+    "このポケモンについているエネルギーを2枚までトラッシュし、その枚数×120ダメージ。";
+
+/// [`TIMES_120`] のワザ。
+fn spending() -> PokemonAttack {
+    attack(Some((120, Some(DamageMark::Times))), TIMES_120)
+}
+
+/// `ids` を選んで終える。選ぶたびに、保存して復元する。
+fn spend(game: &mut Game, ids: &[CardId]) {
+    for &id in ids {
+        game.decision();
+        let saved = serde_json::to_value(game.state()).unwrap();
+        let restored = GameState::restore(saved, game.catalog()).unwrap();
+        *game.state_mut() = restored;
+        choose(game, id);
+    }
+    if game.offers(Choice::Done) {
+        game.done();
+    }
+    game.decision();
+}
+
+/// ダメージを増減する特殊エネルギーをトラッシュするワザでも、トラッシュする前の効果で計算する（公式 Q&A の
+/// ゲッコウガex「ぶんしんれんだ」と「ダブルターボエネルギー」、サンダー「10まんボルト」と
+/// 「ボルト雷エネルギー」）。写したワザでも同じ。
+#[test]
+fn damage_is_calculated_before_the_energies_are_discarded() {
+    let copy = "相手のバトルポケモンが持つワザを1つ選び、このワザとして使う。";
+    for copied in [false, true] {
+        let mut table = Table::new(DOUBLE_WEAKER);
+        if copied {
+            table = table.attack(&[], 0, copy);
+            table.fighter.attacks = vec![spending()];
+        } else {
+            table.holder.attacks.push(spending());
+        }
+        let mut game = table.attached([SPECIAL, FIRE]);
+        game.use_attack(0);
+        if copied {
+            let copied = game.decision().choices()[0];
+            game.apply(copied);
+        }
+        spend(&mut game, &[SPECIAL, FIRE]);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(22));
+        assert_eq!(energies(&game, YOU), []);
+        assert_eq!(game.ids(YOU, Zone::Discard).len(), 2);
+    }
+
+    let stronger = "このカードは、ポケモンについているかぎり、雷エネルギー1個ぶんとしてはたらく。このカードをつけている雷ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+20」される。";
+    let text = "このポケモンについている雷エネルギーをすべてトラッシュし、その枚数×50ダメージ。";
+    let mut table = Table::new(stronger).holder(Lightning, Stage::Basic);
+    let all = attack(Some((50, Some(DamageMark::Times))), text);
+    table.holder.attacks.push(all);
+    let mut game = table.attached([SPECIAL, SPECIAL]);
+    game.use_attack(0);
+    game.decision();
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(14));
+    assert_eq!(energies(&game, YOU), []);
+}
+
+/// 2 回連続で使うワザは、1 回ごとに、残っている特殊エネルギーの効果で計算する。
+#[test]
+fn each_of_two_attacks_uses_the_energies_left() {
+    let twice = "場に「お祭り会場」が出ているなら、このポケモンは、持っているワザを2回連続で使える。（1回目のワザで相手のバトルポケモンがきぜつしたなら、次のバトルポケモンが出たあと、2回目のワザを使う。）";
+    let mut table = Table::new(DOUBLE_WEAKER).card(TrainerKind::Stadium, NOT_TESTED);
+    if let CardData::Trainer(festival) = &mut table.card {
+        festival.name = "お祭り会場".to_owned();
+    }
+    table.holder.abilities.push(ability(twice));
+    table.holder.attacks.push(spending());
+    let holder = pokemon(HOLDER).energies([SPECIAL, SPECIAL]);
+    let you = Side::new().active(holder).stadium(CARD);
+    let mut game = table.game(you, Side::new().active(FIGHTER));
+    for counters in [8, 18] {
+        game.use_attack(0);
+        spend(&mut game, &[SPECIAL]);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+    }
+    assert_eq!(energies(&game, YOU), []);
 }
 
 /// 「このカードをつけている●ポケモン」の効果は、そのタイプのポケモンだけが受ける。

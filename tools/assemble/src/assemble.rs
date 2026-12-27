@@ -10,8 +10,8 @@ use ptcg_cards::parts::{
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
-    Ability, AttackDef, CardId, Cmp, Cond, Damage, DamageSpec, Effect, Expr, Flips, PlayerSpec,
-    SpecialCondition, Target, Var,
+    Ability, AttackDef, CardId, CardSource, Cmp, Cond, Damage, DamageSpec, Effect, Expr, Flips,
+    PlayerSpec, SpecialCondition, Target, Var,
 };
 
 use crate::matcher::{Matched, Matcher};
@@ -1300,6 +1300,26 @@ impl State {
                         | None => return Err(rule(text, "「〜し、」のあとに置けない句")),
                     };
                     piece = Some(Piece::Effect(Effect::seq([first.clone(), then])));
+                }
+                // 「〜トラッシュし、その枚数×」は、ついているエネルギーをダメージのあとにトラッシュする形に作る
+                Prefix::BeforeDamage
+                    if matches!(
+                        piece,
+                        Some(Piece::Damage {
+                            first: Some(
+                                Effect::ChooseCards {
+                                    from: CardSource::Attached(_),
+                                    ..
+                                } | Effect::CollectCards {
+                                    from: CardSource::Attached(_),
+                                    ..
+                                }
+                            ),
+                            ..
+                        })
+                    ) =>
+                {
+                    return Err(rule(text, "ダメージの前にエネルギーをトラッシュする文"));
                 }
                 // ダメージの量を決めるためにすることは、もともとダメージの前に行う
                 Prefix::BeforeDamage
