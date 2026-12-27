@@ -602,16 +602,22 @@ class InformationSet:
         - `own`：`deck_list`（自分のデッキのすべて）、`hand`（`{"id": ...}` の一覧）、`deck` と `prizes`
           （`count`）、`public`
         - `opponent`：`hand`、`deck`、`prizes`（`count`）、`public`
-        - `public`：`active`（`card`）。サイドや手札のほかの、両者に見えるもの
+        - `public`：`active`（`card` と `entered_turn`）。サイドや手札のほかの、両者に見えるもの
 
-        ポケモンの `entered_turn` は、場に出した番か進化した番で、その番に進化できるかが変わる。省くと、
-        準備で置いたポケモンになる。受けている効果（`effects`）は、カードからは作られないので書く。
+        次は、選べる行動が変わるので、None のときも書く。
+
+        - ポケモンの `entered_turn`：場に出した番か進化した番。準備で置いて進化していなければ None
+        - `used_abilities` と `last_attack` の `pokemon`：使ったポケモンの番号。もう場にいなければ None
+
+        受けている効果（`effects`）は、カードからは作られないので書く。
 
         観測の `idx` は付け直すので、選べる行動は元の対戦と同じでも、並びは違うことがある。元の対戦の行動とは
         `action_keys` で突き合わせる。
 
         処理の途中は、続きの手順が見えるものだけから決まらないので扱わない。書いたことどうしが合わなければ
-        SituationError、自分のデッキが決まりに合わなければ DeckError、辞書の形が違えば ValueError。
+        SituationError、自分のデッキが決まりに合わなければ DeckError、辞書の形が違うか、知らないキーがあれば
+        ValueError。効果の入れ子、くり返しとコインの回数、記録の数には、実際の対戦に十分な上限があり、超えれば
+        SituationError になる。
         """
 
     def determinize(

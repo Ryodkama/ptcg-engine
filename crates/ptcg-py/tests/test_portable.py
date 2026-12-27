@@ -6,6 +6,7 @@ import random
 import unittest
 
 import ptcg_py
+from test_encoding import passive
 from test_ptcg_py import CARDS, CARDS_PATH, DECKS
 from test_search import main_phase, positions, saves
 
@@ -91,13 +92,13 @@ def by_hand(**changes):
             "hand": [{"id": energy}],
             "deck": {"count": 52},
             "prizes": {"count": 6},
-            "public": {"active": {"card": basic}},
+            "public": {"active": {"card": basic, "entered_turn": None}},
         },
         "opponent": {
             "hand": {"count": 7},
             "deck": {"count": len(theirs) - 14},
             "prizes": {"count": 6},
-            "public": {"active": {"card": other_basic}},
+            "public": {"active": {"card": other_basic, "entered_turn": None}},
         },
         **changes,
     }
@@ -179,6 +180,36 @@ class Situations(unittest.TestCase):
             by_hand(unknown=1),
             by_hand(own=None),
         ):
+            with self.assertRaises(ValueError):
+                build(value)
+
+    def test_misspelled_and_missing_keys_are_refused(self):
+        effect = {
+            "effect": passive({"MaxHp": 30}),
+            "period": {"ThroughTurn": 4},
+            "source": {"Trainer": {"owner": "P0", "id": DECKS[0][0]}},
+        }
+        situation = by_hand()
+        situation["own"]["public"]["effects"] = [effect]
+        build(situation)
+        # 効果の中の、省けるキーの書き間違い。
+        effect["effect"]["condition_"] = effect["effect"].pop("condition")
+        with self.assertRaisesRegex(ValueError, "condition_"):
+            build(situation)
+        with self.assertRaisesRegex(ValueError, "tie_break"):
+            build(by_hand(config={"tie_break": True}))
+        missing = by_hand()
+        del missing["opponent"]["public"]["active"]["entered_turn"]
+        with self.assertRaisesRegex(ValueError, "entered_turn"):
+            build(missing)
+
+    def test_too_deep_values_do_not_crash_the_process(self):
+        effect = "EndTurn"
+        for _ in range(100_000):
+            effect = {"Seq": [effect]}
+        cyclic = by_hand()
+        cyclic["own"]["hand"].append(cyclic)
+        for value in (effect, by_hand(turn=effect), cyclic):
             with self.assertRaises(ValueError):
                 build(value)
 
