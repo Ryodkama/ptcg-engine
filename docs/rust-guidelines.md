@@ -11,7 +11,7 @@
 ```text
 外側（入出力、他言語）   ptcg-cli   ptcg-ffi   ptcg-py
                                │
-外に見せる形             ptcg-api    （JSON の型と変換）
+外に見せる形             ptcg-api    （JSON の型と、対戦を進める口 Game）
                                │
 カードの定義             ptcg-cards
                                │
