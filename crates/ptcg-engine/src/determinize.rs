@@ -5,14 +5,24 @@
 //! 元の状態を見ない。見えるものが同じ 2 つの状態からは、同じ [`InformationSet`] ができる。
 
 mod assumption;
+mod saved;
+mod situation;
 
 use std::fmt;
 
-use assumption::subtract;
 pub use assumption::{AssumedZone, Assumption, Contents, ZoneProblem};
+use assumption::{sorted, subtract};
+pub use situation::{
+    DeckCard, DeckCardGroup, DeckPlace, DeckSituation, DeclarableAbility, HandCard, HandSituation,
+    KnockOutAttack, KnockOutSituation, LastAttackSituation, OpponentKnowledge, OpponentSide,
+    OwnSide, PlayerEffectSituation, PokemonEffectSituation, PokemonSituation, PrizeSituation,
+    PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard, TurnSituation,
+    UsedAbilitySituation,
+};
 
 use crate::card::CardInstance;
 use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::observe::Observation;
 use crate::rng::GameRng;
 use crate::setup::SetupFrame;
 use crate::stack::Frame;
@@ -161,7 +171,8 @@ impl GameState {
     /// 自分のデッキの中身は分かっているとする。
     ///
     /// 落とすもの：相手の手札と両者の山札・サイドの知らないカード、山札の並び、乱数（これから出る
-    /// コインと切り方）、`me` の知らないカードについての相手の知識、取り出していない出来事。
+    /// コインと切り方）、`me` の知らないカードについての相手の知識、取り出していない出来事、答えた判断の数
+    /// （相手だけが聞かれた判断の有無から、見えないカードが分かるため）。
     ///
     /// # Errors
     ///
@@ -187,10 +198,15 @@ impl GameState {
             }
         }
         base.check_hidden_frames(me)?;
+        Ok(base.hide_from(me, &self.identified_cards()))
+    }
+
+    /// `me` に見えないものを落とす。処理の途中には、見えないカードが関わっていないとする。`identified` は、
+    /// 見えない領域にあっても、何のカードか分かる相手のカード。
+    fn hide_from(mut self, me: PlayerId, identified: &[CardIdx]) -> InformationSet {
         let opponent = me.opponent();
-        let identified = self.identified_cards();
         let hidden = PlayerId::ALL.map(|owner| {
-            let mut hidden = Hidden::find(self, me, owner);
+            let mut hidden = Hidden::find(&self, me, owner);
             if owner == opponent {
                 hidden.unidentified = hidden.cards.clone();
                 hidden
@@ -209,9 +225,13 @@ impl GameState {
             .map(|(_, card)| card.id())
             .collect();
         seen.sort_unstable();
-        *base.rng_mut() = GameRng::from_seed([0; 32]);
-        base.stack_mut().set_rebuilt(false);
-        let (cards, zones) = base.cards_and_zones_mut();
+        *self.rng_mut() = GameRng::from_seed([0; 32]);
+        let hand_rule = self.hand_rule(opponent);
+        let stack = self.stack_mut();
+        stack.set_rebuilt(false);
+        // 相手が答えた数には、見えないカードがあるときだけ聞かれる判断が含まれる。
+        stack.forget_answered();
+        let (cards, zones) = self.cards_and_zones_mut();
         for card in &mut *cards {
             // 相手が位置を知っていることは、自分も位置を知っているカードについてだけ分かる。
             if !card.is_placed_by(me) {
@@ -237,13 +257,13 @@ impl GameState {
             }
             hidden.place(cards, zones, owner, &hidden.cards, &mut |_| {});
         }
-        Ok(InformationSet {
+        InformationSet {
             me,
-            base,
+            base: self,
             hidden,
             seen,
-            hand_rule: self.hand_rule(opponent),
-        })
+            hand_rule,
+        }
     }
 
     /// これから出るコインと、山札の切り方を、`seed` で決め直す。同じ状態の複製から、別々の続きを試すのに
@@ -318,6 +338,12 @@ impl InformationSet {
     #[must_use]
     pub fn me(&self) -> PlayerId {
         self.me
+    }
+
+    /// 見ているプレイヤーの観測。元の状態の [`GameState::observe`] と同じ。
+    #[must_use]
+    pub fn observe(&self) -> Observation {
+        self.base.observe(self.me)
     }
 
     /// 見えないカードを仮定で埋めた状態を作る。

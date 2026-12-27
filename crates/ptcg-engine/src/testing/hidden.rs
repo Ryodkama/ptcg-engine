@@ -58,6 +58,7 @@ pub fn check_information_set(
         .determinize(opponent_deck, &mut sampler.clone())
         .expect("本当のデッキは見えているものと合う");
     let observation = state.observe(viewer);
+    assert_eq!(info.observe(), observation, "観測が元と違う");
     assert_eq!(built.observe(viewer), observation, "観測が元と違う");
     assert_eq!(built.check_invariants(), Ok(()));
     if let Some(decision) = observation.decision() {
@@ -394,6 +395,10 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
         }
     }
     *state.rng_mut() = rng.fork();
+    // 相手が聞かれた回数からも、見えないカードが分かる。
+    if state.config().max_decisions.is_none() {
+        state.stack_mut().add_answered(1);
+    }
     state
 }
 

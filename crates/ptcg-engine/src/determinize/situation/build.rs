@@ -1,0 +1,667 @@
+//! [`Situation`] から [`InformationSet`] を組み立てる。
+//!
+//! カードを 1 枚ずつ置いて [`UNKNOWN`] を含む状態を作り、最後に不変条件を確かめる。
+
+use std::num::{NonZeroU8, NonZeroU32};
+use std::sync::Arc;
+
+use super::super::saved::BrokenBase;
+use super::super::{InformationSet, UNKNOWN, of, of_mut, sorted, subtract};
+use super::{
+    DeckSituation, DeclarableAbility, KnockOutSituation, OpponentKnowledge, PokemonSituation,
+    PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
+};
+use crate::applied::{AppliedEffects, AppliedKind, Origin, PlayerEffects, Recorded};
+use crate::card::CardInstance;
+use crate::catalog::CardCatalog;
+use crate::history::{Happening, History, KnockOutRecord, UsedAttack};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
+use crate::knockout::AttackKnockOut;
+use crate::observe::PokemonEffect;
+use crate::play::UsedAbilities;
+use crate::state::{MAX_CARDS, MainActionParts};
+use crate::trigger::Triggers;
+use crate::turn::TurnInfo;
+use crate::zones::{FieldPokemon, PlayerZones, Zone};
+
+impl Situation {
+    /// 見えるものだけを残した対戦の様子を組み立てる。同じ場面の対戦から [`GameState::information_set`] で
+    /// 作ったものと、カードの番号のほかは同じになる。
+    ///
+    /// [`GameState::information_set`]: crate::GameState::information_set
+    ///
+    /// # Errors
+    ///
+    /// 番の中の行動を選ぶ場面でないとき、書いたことどうしかカードの定義と合わないとき。どんな書き方でも
+    /// panic しない。
+    pub fn information_set(
+        &self,
+        catalog: Arc<dyn CardCatalog>,
+    ) -> Result<InformationSet, SituationError> {
+        self.build(catalog, &mut (0..=u16::MAX).map(CardIdx))
+    }
+
+    /// `numbers` は、置く順のカードの番号。
+    pub(super) fn build(
+        &self,
+        catalog: Arc<dyn CardCatalog>,
+        numbers: &mut dyn Iterator<Item = CardIdx>,
+    ) -> Result<InformationSet, SituationError> {
+        match self.scene {
+            Scene::MainAction => {}
+            scene @ (Scene::Setup | Scene::Resolving | Scene::Finished) => {
+                return Err(SituationError::Scene(scene));
+            }
+        }
+        let number =
+            NonZeroU32::new(self.turn.number).ok_or(SituationError::Turn(self.turn.number))?;
+        let mut table = Table::new(self.me, number, catalog.as_ref(), numbers);
+        table.place_own(self)?;
+        table.place_opponent(self)?;
+        let mut log = Log::default();
+        let stadium_effect = self.turn.stadium_effect;
+        let stadium_effect = stadium_effect.map(|card| table.find(card)).transpose()?;
+        let turn = TurnInfo::in_progress(number, self.turn.first, &self.turn.used, stadium_effect);
+        for (player, side) in table.sides(self) {
+            table.record(player, side, turn, &mut log)?;
+        }
+        let triggers = table.opportunities(turn.player(), &self.turn.declarable_abilities)?;
+        let gone = table.next_pokemon_id;
+        let parts = MainActionParts {
+            cards: table.finish(),
+            players: table.zones,
+            turn,
+            effects: log.effects,
+            player_effects: log.player_effects,
+            history: log.history,
+            used_abilities: log.used_abilities,
+            setup_reports: PlayerId::ALL.map(|player| {
+                if player == self.me {
+                    self.own.public.setup
+                } else {
+                    self.opponent.public.setup
+                }
+            }),
+            // 場を離れたポケモンの番号も、これから場に出るポケモンに振らない。
+            next_pokemon_id: following(gone),
+            triggers,
+            tiebreaks: self.tiebreaks,
+            config: self.config,
+        };
+        let base = parts.into_state_unchecked(catalog);
+        InformationSet::from_base(base, self.me).map_err(|error| match error {
+            BrokenBase::NoBasicPokemon => SituationError::NoBasicPokemon,
+            BrokenBase::Violations(violations) => SituationError::Contradiction(violations),
+            BrokenBase::Hidden(error) => SituationError::Hidden(error),
+        })
+    }
+}
+
+/// 両者の、受けている効果と、これまでに起きたこと。
+#[derive(Default)]
+struct Log {
+    effects: AppliedEffects,
+    player_effects: PlayerEffects,
+    history: History,
+    used_abilities: UsedAbilities,
+}
+
+/// カードを置いている途中の盤面。
+struct Table<'a> {
+    me: PlayerId,
+    turn: NonZeroU32,
+    catalog: &'a dyn CardCatalog,
+    numbers: &'a mut dyn Iterator<Item = CardIdx>,
+    /// 番号と、そのカード。置いた順。
+    cards: Vec<(CardIdx, CardInstance)>,
+    zones: [PlayerZones; 2],
+    /// 場のポケモンごとの、上から順のカードと、付いているカード。
+    field: [Vec<(PokemonId, Vec<CardIdx>)>; 2],
+    next_pokemon_id: PokemonId,
+}
+
+/// 1 人の、まだ中身を決めていない所。
+struct Gaps {
+    prizes: usize,
+    /// 山札の、上から順の中身。
+    deck: Vec<Option<CardIdx>>,
+}
+
+impl Gaps {
+    fn count(&self) -> usize {
+        let deck = self.deck.iter().filter(|slot| slot.is_none()).count();
+        self.prizes.saturating_add(deck)
+    }
+}
+
+impl<'a> Table<'a> {
+    fn new(
+        me: PlayerId,
+        turn: NonZeroU32,
+        catalog: &'a dyn CardCatalog,
+        numbers: &'a mut dyn Iterator<Item = CardIdx>,
+    ) -> Self {
+        Self {
+            me,
+            turn,
+            catalog,
+            numbers,
+            cards: Vec::new(),
+            zones: Default::default(),
+            field: Default::default(),
+            next_pokemon_id: PokemonId(0),
+        }
+    }
+
+    /// 自分、相手の順の、両者に見えるもの。
+    fn sides<'s>(&self, situation: &'s Situation) -> [(PlayerId, &'s PublicSide); 2] {
+        [
+            (self.me, &situation.own.public),
+            (self.me.opponent(), &situation.opponent.public),
+        ]
+    }
+
+    fn check_defined(&self, id: CardId) -> Result<(), SituationError> {
+        match self.catalog.kind(id) {
+            Some(_) if id != UNKNOWN => Ok(()),
+            _ => Err(SituationError::UndefinedCard(id)),
+        }
+    }
+
+    /// 今の番までの番の数。
+    fn past_turn(&self, turn: u32) -> Result<NonZeroU32, SituationError> {
+        NonZeroU32::new(turn)
+            .filter(|&turn| turn <= self.turn)
+            .ok_or(SituationError::Turn(turn))
+    }
+
+    /// `owner` のカードを 1 枚作る。`knows` は、知っているプレイヤー。
+    fn card(
+        &mut self,
+        owner: PlayerId,
+        id: CardId,
+        knows: &[PlayerId],
+    ) -> Result<CardIdx, SituationError> {
+        self.check_defined(id)?;
+        self.unchecked_card(owner, id, knows)
+    }
+
+    fn unchecked_card(
+        &mut self,
+        owner: PlayerId,
+        id: CardId,
+        knows: &[PlayerId],
+    ) -> Result<CardIdx, SituationError> {
+        let idx = self.numbers.next().ok_or(SituationError::TooManyCards)?;
+        let mut card = CardInstance::new(id, owner);
+        for &player in knows {
+            card.set_known(player, true);
+        }
+        self.cards.push((idx, card));
+        Ok(idx)
+    }
+
+    fn open_cards(
+        &mut self,
+        owner: PlayerId,
+        ids: &[CardId],
+    ) -> Result<Vec<CardIdx>, SituationError> {
+        let ids = ids.iter();
+        ids.map(|&id| self.card(owner, id, &PlayerId::ALL))
+            .collect()
+    }
+
+    /// 最後に作ったカード。
+    fn last_card(&mut self, change: impl FnOnce(&mut CardInstance)) {
+        if let Some((_, card)) = self.cards.last_mut() {
+            change(card);
+        }
+    }
+
+    fn own_hand(&mut self, situation: &Situation) -> Result<(), SituationError> {
+        for card in &situation.own.hand {
+            let me = self.me;
+            let idx = self.card(me, card.id, knowers(&me, card.known_to_opponent))?;
+            of_mut(&mut self.zones, self.me).insert(Zone::Hand, idx);
+        }
+        Ok(())
+    }
+
+    fn place_own(&mut self, situation: &Situation) -> Result<(), SituationError> {
+        let (me, own) = (self.me, &situation.own);
+        for &id in &own.deck_list {
+            self.check_defined(id)?;
+        }
+        self.public(me, &own.public)?;
+        self.own_hand(situation)?;
+        let gaps = self.known_piles(me, &own.prizes, &own.deck)?;
+        let seen = sorted(self.cards.iter().map(|(_, card)| card.id()));
+        let placed = seen.len().saturating_add(gaps.count());
+        let rest = subtract(sorted(own.deck_list.iter().copied()), seen)
+            .map_err(|id| SituationError::MissingCard { owner: me, id })?;
+        if rest.len() != gaps.count() {
+            let listed = own.deck_list.len();
+            return Err(SituationError::DeckSize { placed, listed });
+        }
+        self.fill(me, gaps, &rest)
+    }
+
+    fn place_opponent(&mut self, situation: &Situation) -> Result<(), SituationError> {
+        let (them, theirs) = (self.me.opponent(), &situation.opponent);
+        self.public(them, &theirs.public)?;
+        for &id in &theirs.hand.known {
+            let idx = self.card(them, id, &PlayerId::ALL)?;
+            of_mut(&mut self.zones, them).insert(Zone::Hand, idx);
+        }
+        let too_many_known = |zone| SituationError::TooManyKnown { player: them, zone };
+        let hand = size(theirs.hand.count)?
+            .checked_sub(theirs.hand.known.len())
+            .ok_or(too_many_known(Zone::Hand))?;
+        let gaps = self.known_piles(them, &theirs.prizes, &theirs.deck)?;
+        let hidden = hand.saturating_add(gaps.count());
+        if self.cards.len().saturating_add(hidden) > MAX_CARDS {
+            return Err(SituationError::TooManyCards);
+        }
+        let mut rest = theirs.unlocated.clone();
+        for &id in &rest {
+            self.check_defined(id)?;
+        }
+        if let Some(&id) = rest.get(hidden) {
+            return Err(SituationError::MissingCard { owner: them, id });
+        }
+        rest.resize(hidden, UNKNOWN);
+        let (in_hand, rest) = rest.split_at_checked(hand).unwrap_or_default();
+        for &id in in_hand {
+            let idx = self.unchecked_card(them, id, &[them])?;
+            of_mut(&mut self.zones, them).insert(Zone::Hand, idx);
+        }
+        self.fill(them, gaps, rest)
+    }
+
+    /// 両者に見えるカードを置く。
+    fn public(&mut self, player: PlayerId, side: &PublicSide) -> Result<(), SituationError> {
+        of_mut(&mut self.zones, player).set_bench_capacity(side.bench_capacity);
+        for (number, pokemon) in side.field().enumerate() {
+            let made = self.pokemon(player, pokemon)?;
+            let zone = if number == 0 {
+                Zone::Active
+            } else {
+                Zone::Bench
+            };
+            if !of_mut(&mut self.zones, player).insert_pokemon(zone, made) {
+                return Err(SituationError::BenchOverCapacity(player));
+            }
+        }
+        for idx in self.open_cards(player, &side.discard)? {
+            of_mut(&mut self.zones, player).insert(Zone::Discard, idx);
+        }
+        for idx in self.open_cards(player, side.stadium.as_slice())? {
+            of_mut(&mut self.zones, player).insert(Zone::Stadium, idx);
+        }
+        Ok(())
+    }
+
+    fn pokemon(
+        &mut self,
+        player: PlayerId,
+        pokemon: &PokemonSituation,
+    ) -> Result<FieldPokemon, SituationError> {
+        let id = self.next_pokemon_id;
+        self.next_pokemon_id = following(id);
+        let card = self.card(player, pokemon.card, &PlayerId::ALL)?;
+        let evolved_from = self.open_cards(player, &pokemon.evolved_from)?;
+        let energies = self.open_cards(player, &pokemon.energies)?;
+        let tools = self.open_cards(player, &pokemon.tools)?;
+        let entered = pokemon.entered_turn;
+        let entered = entered.map(|turn| self.past_turn(turn)).transpose()?;
+        let mut made =
+            FieldPokemon::new(card, id, entered).with_cards(&evolved_from, &energies, &tools);
+        made.place_damage_counters(pokemon.damage_counters);
+        *made.conditions_mut() = pokemon.conditions;
+        of_mut(&mut self.field, player).push((id, made.cards().collect()));
+        Ok(made)
+    }
+
+    /// 分かっているサイドと山札のカードを置く。
+    fn known_piles(
+        &mut self,
+        player: PlayerId,
+        prizes: &PrizeSituation,
+        deck: &DeckSituation,
+    ) -> Result<Gaps, SituationError> {
+        let (me, them) = (self.me, self.me.opponent());
+        for &id in &prizes.known {
+            let idx = self.card(player, id, &[me])?;
+            of_mut(&mut self.zones, player).insert(Zone::Prizes, idx);
+        }
+        let too_many_known = |zone| SituationError::TooManyKnown { player, zone };
+        let unknown_prizes = size(prizes.count)?
+            .checked_sub(prizes.known.len())
+            .ok_or(too_many_known(Zone::Prizes))?;
+        let mut slots = vec![None; size(deck.count)?];
+        let mut put = |from_top: u32, idx: CardIdx| {
+            let slot = usize::try_from(from_top).ok();
+            let slot = slot.and_then(|slot| slots.get_mut(slot));
+            match slot.filter(|slot| slot.is_none()) {
+                Some(slot) => *slot = Some(idx),
+                None => return Err(SituationError::DeckPosition { player, from_top }),
+            }
+            Ok(())
+        };
+        for place in &deck.places {
+            let knows: &[PlayerId] = match place.opponent {
+                OpponentKnowledge::Nothing => &[me],
+                OpponentKnowledge::Card
+                | OpponentKnowledge::Place
+                | OpponentKnowledge::Group(_) => &PlayerId::ALL,
+            };
+            let idx = self.card(player, place.id, knows)?;
+            self.last_card(|card| {
+                card.set_placed(me, true);
+                match place.opponent {
+                    OpponentKnowledge::Nothing | OpponentKnowledge::Card => {}
+                    OpponentKnowledge::Place => card.set_placed(them, true),
+                    OpponentKnowledge::Group(group) => card.set_group(them, Some(group)),
+                }
+            });
+            put(place.from_top, idx)?;
+        }
+        for (number, group) in (1..).zip(&deck.groups) {
+            let number = u8::try_from(number).ok().and_then(NonZeroU8::new);
+            let number = number.filter(|_| group.from_top.len() == group.cards.len());
+            let number = number.ok_or(SituationError::DeckGroups(player))?;
+            for (&from_top, card) in group.from_top.iter().zip(&group.cards) {
+                let idx = self.card(player, card.id, knowers(&me, card.known_to_opponent))?;
+                self.last_card(|card| card.set_group(me, Some(number)));
+                put(from_top, idx)?;
+            }
+        }
+        let mut free = slots.iter_mut().filter(|slot| slot.is_none());
+        for card in &deck.unplaced {
+            let idx = self.card(player, card.id, knowers(&me, card.known_to_opponent))?;
+            *free.next().ok_or(too_many_known(Zone::Deck))? = Some(idx);
+        }
+        Ok(Gaps {
+            prizes: unknown_prizes,
+            deck: slots,
+        })
+    }
+
+    /// 残りのカード `rest` を、だれも知らないカードとしてサイドと山札に置く。
+    fn fill(
+        &mut self,
+        player: PlayerId,
+        gaps: Gaps,
+        rest: &[CardId],
+    ) -> Result<(), SituationError> {
+        let mut rest = rest.iter();
+        for &id in rest.by_ref().take(gaps.prizes) {
+            let idx = self.unchecked_card(player, id, &[])?;
+            of_mut(&mut self.zones, player).insert(Zone::Prizes, idx);
+        }
+        let mut deck = Vec::with_capacity(gaps.deck.len());
+        for slot in gaps.deck {
+            deck.push(match slot {
+                Some(idx) => idx,
+                None => {
+                    let id = rest.next().copied().unwrap_or(UNKNOWN);
+                    self.unchecked_card(player, id, &[])?
+                }
+            });
+        }
+        // 山札は末尾が上。
+        for idx in deck.into_iter().rev() {
+            of_mut(&mut self.zones, player).insert(Zone::Deck, idx);
+        }
+        Ok(())
+    }
+
+    /// 前に見えたことのあるカード。相手のカードがどこにも見えなければ、見えない領域のどこかにあるとする。
+    fn find(&mut self, seen: SeenCard) -> Result<CardIdx, SituationError> {
+        let SeenCard { owner, id, pokemon } = seen;
+        self.check_defined(id)?;
+        let field = of(&self.field, owner);
+        if let Some(number) = pokemon {
+            let cards = field.get(usize::from(number));
+            let cards = cards.map(|(_, cards)| cards.as_slice());
+            let found = self.find_in(cards.unwrap_or_default(), id);
+            return found.ok_or(SituationError::NoSuchPokemon {
+                player: owner,
+                pokemon: number,
+            });
+        }
+        // 番号が無いのは、もう場にいないという意味なので、場は最後に探す。
+        let found = self
+            .cards
+            .iter()
+            .filter(|(_, card)| card.owner() == owner && card.id() == id)
+            .min_by_key(|(idx, card)| {
+                let on_field = field.iter().any(|(_, cards)| cards.contains(idx));
+                (on_field, !card.is_known_by(self.me))
+            });
+        if let Some(&(idx, _)) = found {
+            return Ok(idx);
+        }
+        let unknown = self
+            .cards
+            .iter_mut()
+            .find(|(_, card)| card.owner() == owner && card.id() == UNKNOWN);
+        let (idx, card) = unknown.ok_or(SituationError::MissingCard { owner, id })?;
+        card.assume(id);
+        Ok(*idx)
+    }
+
+    fn find_in(&self, cards: &[CardIdx], id: CardId) -> Option<CardIdx> {
+        let has_id = |card: &CardIdx| {
+            let made = self.cards.iter().find(|(idx, _)| idx == card);
+            made.is_some_and(|(_, made)| made.id() == id)
+        };
+        cards.iter().copied().find(has_id)
+    }
+
+    fn origin(&mut self, source: SourceCard) -> Result<Origin, SituationError> {
+        Ok(match source {
+            SourceCard::Attack(card) => Origin::Attack(self.find(card)?),
+            SourceCard::Ability(card) => Origin::Ability(self.find(card)?),
+            SourceCard::Trainer(card) => Origin::Trainer(self.find(card)?),
+            SourceCard::Tool(card) => Origin::Tool(self.find(card)?),
+            SourceCard::Energy(card) => Origin::Energy(self.find(card)?),
+        })
+    }
+
+    /// `player` の場の `pokemon` 番のポケモンと、そのときいちばん上にあったカード `id`。`pokemon` が無ければ、
+    /// もう場にいないポケモン。
+    fn past_user(
+        &mut self,
+        player: PlayerId,
+        pokemon: Option<u8>,
+        id: CardId,
+    ) -> Result<(PokemonId, CardIdx), SituationError> {
+        let anywhere = SeenCard {
+            owner: player,
+            id,
+            pokemon: None,
+        };
+        let Some(number) = pokemon else {
+            return Ok((self.next_pokemon_id, self.find(anywhere)?));
+        };
+        let user = of(&self.field, player).get(usize::from(number));
+        let (user, cards) = user.ok_or(SituationError::NoSuchPokemon {
+            player,
+            pokemon: number,
+        })?;
+        let (user, card) = (*user, self.find_in(cards, id));
+        // 退化して、カードだけが場を離れていることもある。
+        Ok((user, card.map_or_else(|| self.find(anywhere), Ok)?))
+    }
+
+    /// `player` の、受けている効果と、これまでに起きたことを `log` に足す。
+    fn record(
+        &mut self,
+        player: PlayerId,
+        side: &PublicSide,
+        turn: TurnInfo,
+        log: &mut Log,
+    ) -> Result<(), SituationError> {
+        let ids: Vec<PokemonId> = of(&self.field, player).iter().map(|(id, _)| *id).collect();
+        for (id, pokemon) in ids.into_iter().zip(side.field()) {
+            self.record_pokemon(id, pokemon, turn, log)?;
+        }
+        for effect in &side.effects {
+            let origin = self.origin(effect.source)?;
+            let kept =
+                log.player_effects
+                    .restore(player, effect.effect.clone(), effect.period, origin);
+            if !kept {
+                return Err(SituationError::Turn(0));
+            }
+        }
+        let knock_outs = side.knock_outs.iter();
+        let mut knock_outs = knock_outs
+            .map(|record| self.knock_out(player, record))
+            .collect::<Result<Vec<_>, _>>()?;
+        knock_outs.sort_by_key(|record| record.turn);
+        let played = side.played.iter();
+        let played = played.map(|&id| {
+            self.find(SeenCard {
+                owner: player,
+                id,
+                pokemon: None,
+            })
+        });
+        let played = played.collect::<Result<Vec<_>, _>>()?;
+        for &id in &side.once_per_game {
+            self.check_defined(id)?;
+        }
+        let attack = match side.last_attack {
+            None => None,
+            Some(used) => {
+                if let Some(id) = used.of {
+                    self.check_defined(id)?;
+                }
+                let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
+                Some(UsedAttack {
+                    turn: self.past_turn(used.turn)?,
+                    pokemon,
+                    attack: used.attack,
+                    card: Some(card),
+                    of: used.of,
+                })
+            }
+        };
+        let once_per_game = side.once_per_game.clone();
+        log.history
+            .restore_player(turn, player, knock_outs, played, once_per_game, attack);
+        for used in &side.used_abilities {
+            let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
+            log.used_abilities
+                .record(player, pokemon, card, used.ability);
+        }
+        Ok(())
+    }
+
+    fn record_pokemon(
+        &mut self,
+        id: PokemonId,
+        pokemon: &PokemonSituation,
+        turn: TurnInfo,
+        log: &mut Log,
+    ) -> Result<(), SituationError> {
+        for (happened, happening) in [
+            (pokemon.moved_from_bench, Happening::MovedFromBench),
+            (pokemon.healed, Happening::Healed),
+            (
+                pokemon.tool_attached_from_hand,
+                Happening::ToolAttachedFromHand,
+            ),
+        ] {
+            if happened {
+                log.history.record(Some(turn), id, happening);
+            }
+        }
+        for effect in &pokemon.effects {
+            let kind = match &effect.effect {
+                PokemonEffect::Continuous(effect) => AppliedKind::Continuous(*effect),
+                PokemonEffect::Listener(trigger) => AppliedKind::Listener(trigger.clone()),
+            };
+            let recorded = Recorded {
+                kind: &kind,
+                period: effect.period,
+                origin: self.origin(effect.source)?,
+                user: Some(effect.user),
+            };
+            if !log.effects.restore(id, recorded) {
+                return Err(SituationError::Turn(0));
+            }
+        }
+        Ok(())
+    }
+
+    fn opportunities(
+        &self,
+        player: PlayerId,
+        abilities: &[DeclarableAbility],
+    ) -> Result<Triggers, SituationError> {
+        let mut opportunities = Vec::with_capacity(abilities.len());
+        for open in abilities {
+            let holder = of(&self.field, player).get(usize::from(open.pokemon));
+            let holder = holder.and_then(|(id, cards)| Some((*id, *cards.first()?)));
+            let (id, card) = holder.ok_or(SituationError::NoSuchPokemon {
+                player,
+                pokemon: open.pokemon,
+            })?;
+            opportunities.push((id, card, open.ability));
+        }
+        Ok(Triggers::with_opportunities(opportunities))
+    }
+
+    fn knock_out(
+        &mut self,
+        owner: PlayerId,
+        record: &KnockOutSituation,
+    ) -> Result<KnockOutRecord, SituationError> {
+        Ok(KnockOutRecord {
+            turn: self.past_turn(record.turn)?,
+            owner,
+            card: self.find(SeenCard {
+                owner,
+                id: record.card,
+                pokemon: None,
+            })?,
+            types: record.types.clone(),
+            attack: record.attack.map(|attack| AttackKnockOut {
+                user: attack.user,
+                in_active: attack.in_active,
+                more_prizes: attack.more_prizes,
+            }),
+        })
+    }
+
+    /// 番号の順のカード。
+    fn finish(&mut self) -> Vec<CardInstance> {
+        let mut cards = std::mem::take(&mut self.cards);
+        cards.sort_unstable_by_key(|&(idx, _)| idx);
+        cards.into_iter().map(|(_, card)| card).collect()
+    }
+}
+
+/// `me` が知っているカードを知っているプレイヤー。
+fn knowers(me: &PlayerId, known_to_opponent: bool) -> &[PlayerId] {
+    if known_to_opponent {
+        &PlayerId::ALL
+    } else {
+        std::slice::from_ref(me)
+    }
+}
+
+/// 領域の枚数。カードの数の上限を超えるものは、置き場を確保する前に断る。
+fn size(count: u32) -> Result<usize, SituationError> {
+    let count = usize::try_from(count).ok();
+    count
+        .filter(|&count| count <= MAX_CARDS)
+        .ok_or(SituationError::TooManyCards)
+}
+
+fn following(id: PokemonId) -> PokemonId {
+    PokemonId(id.0.saturating_add(1))
+}

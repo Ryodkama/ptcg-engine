@@ -99,6 +99,35 @@ pub(crate) struct UsedAttack {
 }
 
 impl History {
+    /// `player` の記録を、あとから足す。`knock_outs` は起きた順、`played` は今の番 `turn` のもの。
+    pub(crate) fn restore_player(
+        &mut self,
+        turn: TurnInfo,
+        player: PlayerId,
+        knock_outs: Vec<KnockOutRecord>,
+        played: Vec<CardIdx>,
+        once_per_game: Vec<CardId>,
+        attack: Option<UsedAttack>,
+    ) {
+        for record in &knock_outs {
+            let turns = self.knocked_out_mut(player);
+            if turns[0] != Some(record.turn) {
+                *turns = [Some(record.turn), turns[0]];
+            }
+        }
+        self.knock_outs.extend(knock_outs);
+        for card in played {
+            self.record_played(Some(turn), player, card);
+        }
+        for card in once_per_game {
+            self.record_once_per_game(player, card);
+        }
+        match player {
+            PlayerId::P0 => self.attacks[0] = attack,
+            PlayerId::P1 => self.attacks[1] = attack,
+        }
+    }
+
     /// 今の番 `turn` に、`pokemon` に `happening` が起きたと記録する。準備の間は記録しない。
     pub(crate) fn record(
         &mut self,

@@ -57,6 +57,19 @@ enum Exclusive {
 }
 
 impl SpecialConditions {
+    /// `turn` の番に `condition` を受けたあとの特殊状態。`counters` は、どく・やけどにした効果が決めた、
+    /// のせるダメカンの数。ねむり・マヒ・こんらんは、あとから受けたものだけが残る。
+    #[must_use]
+    pub fn with(
+        mut self,
+        condition: SpecialCondition,
+        counters: Option<u8>,
+        turn: NonZeroU32,
+    ) -> Self {
+        self.inflict(condition, counters, turn);
+        self
+    }
+
     /// 特殊状態 `condition` になっているか。
     #[must_use]
     pub fn has(&self, condition: SpecialCondition) -> bool {

@@ -24,6 +24,7 @@ use crate::applied::{AppliedEffects, Origin, PlayerEffects};
 use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
+use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
 use crate::derived::{Derived, DerivedCache, PokemonDerived, compute_derived};
@@ -43,7 +44,7 @@ use crate::zones::{
 };
 
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
-const MAX_CARDS: usize = 1 << u16::BITS;
+pub(crate) const MAX_CARDS: usize = 1 << u16::BITS;
 
 /// ゲームの状態。複製（`Clone`）と serde での保存（[`GameState::restore`] で復元）ができる。
 ///
@@ -158,7 +159,7 @@ impl Serialize for GameState {
 /// [`GameState::check_invariants`] でまとめて 1 回だけ確かめる。
 #[derive(Deserialize)]
 #[serde(rename = "GameState")]
-struct UncheckedGameState {
+pub(crate) struct UncheckedGameState {
     #[serde(deserialize_with = "deserialize_bounded_cards")]
     cards: Vec<CardInstance>,
     players: [UncheckedPlayerZones; 2],
@@ -176,6 +177,92 @@ struct UncheckedGameState {
     #[serde(default)]
     used_abilities: UsedAbilities,
     triggers: Triggers,
+}
+
+impl UncheckedGameState {
+    /// 条件を確かめずに状態にする。呼ぶ側が、そのあとで条件を確かめる。
+    pub(crate) fn into_state_unchecked(self, catalog: Arc<dyn CardCatalog>) -> GameState {
+        let UncheckedGameState {
+            cards,
+            players: [p0, p1],
+            stack,
+            rng,
+            setup_reports,
+            turn,
+            next_pokemon_id,
+            effects,
+            player_effects,
+            history,
+            used_abilities,
+            triggers,
+        } = self;
+        let board = Board {
+            cards: Shared::new(cards),
+            players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
+            turn,
+            effects,
+            player_effects,
+            history,
+            used_abilities,
+        };
+        let core = Core {
+            board: Cached::new(board),
+            stack,
+            rng,
+            setup_reports,
+            next_pokemon_id,
+            triggers,
+        };
+        GameState {
+            catalog: Catalog::new(catalog),
+            core: Cached::new(core),
+            events: EventQueue::default(),
+        }
+    }
+}
+
+/// 番の中の行動を待っている状態の材料。
+pub(crate) struct MainActionParts {
+    pub(crate) cards: Vec<CardInstance>,
+    pub(crate) players: [PlayerZones; 2],
+    pub(crate) turn: TurnInfo,
+    pub(crate) effects: AppliedEffects,
+    pub(crate) player_effects: PlayerEffects,
+    pub(crate) history: History,
+    pub(crate) used_abilities: UsedAbilities,
+    pub(crate) setup_reports: [SetupReport; 2],
+    pub(crate) next_pokemon_id: PokemonId,
+    pub(crate) triggers: Triggers,
+    pub(crate) tiebreaks: u16,
+    pub(crate) config: GameConfig,
+}
+
+impl MainActionParts {
+    /// 条件を確かめずに状態にする。呼ぶ側が、そのあとで条件を確かめる。
+    pub(crate) fn into_state_unchecked(self, catalog: Arc<dyn CardCatalog>) -> GameState {
+        let board = Board {
+            cards: Shared::new(self.cards),
+            players: self.players.map(Shared::new),
+            turn: Some(self.turn),
+            effects: self.effects,
+            player_effects: self.player_effects,
+            history: self.history,
+            used_abilities: self.used_abilities,
+        };
+        let core = Core {
+            board: Cached::new(board),
+            stack: Stack::waiting_for_main_action(self.tiebreaks, self.config),
+            rng: GameRng::from_seed([0; 32]),
+            setup_reports: self.setup_reports,
+            next_pokemon_id: self.next_pokemon_id,
+            triggers: self.triggers,
+        };
+        GameState {
+            catalog: Catalog::new(catalog),
+            core: Cached::new(core),
+            events: EventQueue::default(),
+        }
+    }
 }
 
 /// アリーナのカードの列を、[`MAX_CARDS`] を超えた時点でエラーにしながら読む。
@@ -221,42 +308,7 @@ impl GameState {
         deserializer: D,
         catalog: Arc<dyn CardCatalog>,
     ) -> Result<Self, D::Error> {
-        let UncheckedGameState {
-            cards,
-            players: [p0, p1],
-            stack,
-            rng,
-            setup_reports,
-            turn,
-            next_pokemon_id,
-            effects,
-            player_effects,
-            history,
-            used_abilities,
-            triggers,
-        } = UncheckedGameState::deserialize(deserializer)?;
-        let board = Board {
-            cards: Shared::new(cards),
-            players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
-            turn,
-            effects,
-            player_effects,
-            history,
-            used_abilities,
-        };
-        let core = Core {
-            board: Cached::new(board),
-            stack,
-            rng,
-            setup_reports,
-            next_pokemon_id,
-            triggers,
-        };
-        let state = GameState {
-            catalog: Catalog::new(catalog),
-            core: Cached::new(core),
-            events: EventQueue::default(),
-        };
+        let state = UncheckedGameState::deserialize(deserializer)?.into_state_unchecked(catalog);
         state.check_invariants().map_err(|violations| {
             D::Error::custom(format!("状態の不変条件の違反：{violations:?}"))
         })?;

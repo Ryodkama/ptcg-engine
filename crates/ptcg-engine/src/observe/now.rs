@@ -375,7 +375,7 @@ impl GameState {
         field_pokemon(self, pokemon).map(FieldPokemon::card)
     }
 
-    pub(super) fn this_turn_view(&self, pokemon: PokemonId) -> ThisTurnView {
+    pub(crate) fn this_turn_view(&self, pokemon: PokemonId) -> ThisTurnView {
         let mut view = ThisTurnView {
             healed: false,
             moved_from_bench: false,

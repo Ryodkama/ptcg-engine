@@ -42,6 +42,15 @@ pub struct SetupReport {
 }
 
 impl SetupReport {
+    /// 最後に伝えた、たねポケモンがあるかと、引き直した回数。
+    #[must_use]
+    pub fn new(has_basic: Option<bool>, mulligans: u16) -> Self {
+        Self {
+            has_basic,
+            mulligans,
+        }
+    }
+
     /// 最後に伝えた、手札にたねポケモンがあるか。まだ伝えていなければ `None`。
     ///
     /// 上級ガイド p.14 の 5.：ポケモンを出す前に伝える。

@@ -169,6 +169,21 @@ impl FieldPokemon {
         }
     }
 
+    /// 下から順の進化前と、つけた順のエネルギーとどうぐを持たせる。
+    pub(crate) fn with_cards(
+        self,
+        evolved_from: &[CardIdx],
+        energies: &[CardIdx],
+        tools: &[CardIdx],
+    ) -> Self {
+        Self {
+            evolved_from: SmallVec::from_slice(evolved_from),
+            energies: SmallVec::from_slice(energies),
+            tools: SmallVec::from_slice(tools),
+            ..self
+        }
+    }
+
     /// いちばん上のカード。選択肢や効果では、このカードでポケモンを指す。
     #[must_use]
     pub fn card(&self) -> CardIdx {
@@ -769,13 +784,6 @@ impl PlayerZones {
     }
 
     /// ベンチの枠の数を変える。呼ぶ側が範囲（`MAX_BENCH` 以下で、今の枚数以上）を確かめる。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ベンチの枠を変えるスタジアム（M2 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
     pub(crate) fn set_bench_capacity(&mut self, capacity: u8) {
         self.bench_capacity = capacity;
     }
