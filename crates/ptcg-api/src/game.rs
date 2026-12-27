@@ -29,8 +29,11 @@ use solo::{Solo, Step};
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
 pub const VIEW_FORMAT: u32 = 1;
 
-/// 保存の形の版。形を変えたら上げる。
-const SAVE_FORMAT: u32 = 1;
+/// 保存の形の版。形を変えたら上げる。2 で一人回しを足した。
+const SAVE_FORMAT: u32 = 2;
+
+/// 読める最も古い形の版。1 は一人回しが無いだけで、ほかは 2 と同じ。
+const OLDEST_SAVE_FORMAT: u32 = 1;
 
 /// 対戦の始め方。項目を足しても使う側が変わらないように、[`GameSetup::new`] から作る。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -624,7 +627,8 @@ impl Game {
         let mut lines = bytes.splitn(3, |&byte| byte == b'\n');
         let header = lines.next().unwrap_or_default();
         let header: SaveHeader = serde_json::from_slice(header).map_err(|_| SaveError::NotASave)?;
-        if header.format != SAVE_FORMAT || header.version != env!("CARGO_PKG_VERSION") {
+        let readable = OLDEST_SAVE_FORMAT..=SAVE_FORMAT;
+        if !readable.contains(&header.format) || header.version != env!("CARGO_PKG_VERSION") {
             return Err(SaveError::Version {
                 format: header.format,
                 version: header.version,
