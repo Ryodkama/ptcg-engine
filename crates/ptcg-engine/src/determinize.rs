@@ -229,6 +229,11 @@ impl GameState {
         seen.sort_unstable();
         *self.rng_mut() = GameRng::from_seed([0; 32]);
         let hand_rule = self.hand_rule(opponent);
+        for frame in self.frames_mut() {
+            if let Frame::Setup(SetupFrame::OpeningHands { hands }) = frame {
+                of_mut(hands, opponent).clear();
+            }
+        }
         let stack = self.stack_mut();
         stack.set_rebuilt(false);
         // 相手が答えた数には、見えないカードがあるときだけ聞かれる判断が含まれる。

@@ -1,6 +1,7 @@
 //! 対戦の準備のテスト。根拠は上級ガイド p.14〜15「G 対戦準備」。
 
 use super::*;
+use crate::card::CardInstance;
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
 use crate::config::GameConfig;
 use crate::decision::StepResult;
@@ -1161,4 +1162,119 @@ fn a_face_down_active_pokemon_may_be_a_starter() {
         seen.insert(built.card(active).unwrap().id());
     }
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), [STARTER, SEED]);
+}
+
+fn hand_ids(state: &GameState, player: PlayerId) -> Vec<CardId> {
+    let hand = state.zones(player).hand().iter();
+    let mut ids: Vec<CardId> = hand.map(|&card| state.card(card).unwrap().id()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// 先攻を選び、両者に手札を配った状態。
+fn dealt_with(
+    decks: [Vec<CardId>; 2],
+    hands: [Vec<CardId>; 2],
+    seed: [u8; 32],
+) -> Result<GameState, NewGameError> {
+    let mut state = GameState::with_opening_hands(sample(), decks, seed, hands)?;
+    // 始める前に保存しても、指定は残る。
+    let saved = serde_json::to_value(&state).unwrap();
+    assert_eq!(GameState::restore(saved, sample()).unwrap(), state);
+    assert_eq!(decision(&mut state).kind(), DecisionKind::ChooseTurnOrder);
+    state.apply(Choice::GoFirst).unwrap();
+    decision(&mut state);
+    Ok(state)
+}
+
+/// 指定したカードが最初の手札に入り、残りはデッキのどのカードにもなる。
+#[test]
+fn named_cards_are_in_the_opening_hand() {
+    let deck: Vec<CardId> = [copies(BASIC, 4), copies(STAGE1, 6), copies(ENERGY, 50)].concat();
+    let named = vec![STAGE1, BASIC, STAGE1];
+    let mut stage1_in_rest = 0;
+    let mut basics_in_rest = 0;
+    for n in 0..200 {
+        let hands = [named.clone(), vec![]];
+        let state = dealt_with([deck.clone(), copies(BASIC, 20)], hands, seed(n)).unwrap();
+        let hand = hand_ids(&state, P0);
+        assert_eq!(hand.len(), HAND_SIZE);
+        let count = |id| hand.iter().filter(|&&card| card == id).count();
+        assert!(count(STAGE1) >= 2 && count(BASIC) >= 1, "{hand:?}");
+        stage1_in_rest += count(STAGE1) - 2;
+        basics_in_rest += count(BASIC) - 1;
+        assert_eq!(state.setup_report(P0).mulligans(), 0);
+        assert_eq!(state.check_invariants(), Ok(()));
+
+        let mut owned: Vec<CardId> = state
+            .cards()
+            .iter()
+            .take(60)
+            .map(CardInstance::id)
+            .collect();
+        owned.sort_unstable();
+        assert_eq!(owned, deck);
+    }
+    // 残り 4 枚は、57 枚から偏りなく来る。期待値はどちらも 200 * 4 * (4, 3) / 57 で、56 と 42。
+    assert!((30..=85).contains(&stage1_in_rest), "{stage1_in_rest}");
+    assert!((20..=70).contains(&basics_in_rest), "{basics_in_rest}");
+}
+
+/// 指定した手札にたねポケモンが無ければ、残りに入れる。引き直さないので、指定した手札は残る。
+#[test]
+fn a_named_hand_without_a_basic_gets_one_among_the_rest() {
+    let deck: Vec<CardId> = [copies(BASIC, 1), copies(STAGE1, 9), copies(ENERGY, 50)].concat();
+    let large = [copies(BASIC, 1), copies(ENERGY, 60_000)].concat();
+    for (deck, named, seeds) in [
+        (&deck, copies(STAGE1, 6), 20),
+        (&deck, vec![ENERGY], 20),
+        (&large, copies(ENERGY, 6), 1),
+    ] {
+        for n in 0..seeds {
+            let hands = [vec![], named.clone()];
+            let state = dealt_with([copies(BASIC, 20), deck.clone()], hands, seed(n)).unwrap();
+            let hand = hand_ids(&state, P1);
+            assert!(hand.contains(&BASIC), "{hand:?}");
+            let kept = hand.iter().filter(|&&card| card == named[0]).count();
+            assert!(kept >= named.len(), "{hand:?}");
+            assert_eq!(state.setup_report(P1).mulligans(), 0);
+        }
+    }
+}
+
+#[test]
+fn an_impossible_opening_hand_is_an_error() {
+    let deck: Vec<CardId> = [copies(BASIC, 2), copies(ENERGY, 58)].concat();
+    let start = |hand| {
+        let decks = [deck.clone(), deck.clone()];
+        GameState::with_opening_hands(sample(), decks, seed(0), [vec![], hand]).map(|_| ())
+    };
+    let lacking = NewGameError::OpeningHandNotInDeck {
+        player: P1,
+        id: BASIC,
+    };
+    assert_eq!(start(copies(BASIC, 3)), Err(lacking));
+    let len = 8;
+    let large = NewGameError::OpeningHandTooLarge { player: P1, len };
+    assert_eq!(start(copies(ENERGY, len)), Err(large));
+    let without_basic = NewGameError::OpeningHandWithoutBasic(P1);
+    assert_eq!(start(copies(ENERGY, 7)), Err(without_basic));
+    assert_eq!(
+        start([copies(BASIC, 1), copies(ENERGY, 6)].concat()),
+        Ok(())
+    );
+}
+
+/// 相手が指定した手札は、配る前でも分からない。
+#[test]
+fn the_opponents_named_hand_is_not_in_the_information_set() {
+    let deck: Vec<CardId> = [copies(BASIC, 4), copies(ENERGY, 56)].concat();
+    let seen_with = |named| {
+        let decks = [deck.clone(), deck.clone()];
+        let hands = [vec![ENERGY], named];
+        let mut state = GameState::with_opening_hands(sample(), decks, seed(0), hands).unwrap();
+        decision(&mut state);
+        state.information_set(P0).unwrap()
+    };
+    assert_eq!(seen_with(vec![BASIC, BASIC]), seen_with(vec![]));
 }
