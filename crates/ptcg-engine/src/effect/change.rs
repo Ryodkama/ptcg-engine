@@ -196,6 +196,35 @@ impl<'a> Walker<'a> {
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
     }
 
+    /// 最初にカードを選ぶ効果で、選ぶ元に選べるカードが無いか。山札と手札は、空かどうかだけで決める。
+    fn lacks_source(&self, effect: &Effect) -> bool {
+        let effects = in_order(effect);
+        if let Some(Effect::If {
+            cond,
+            then,
+            otherwise: None,
+        }) = effects.first()
+        {
+            return self.holds(cond) == Some(false) || self.lacks_source(then);
+        }
+        let Some(Effect::ChooseCards {
+            from: from @ CardSource::Zone { player, zone },
+            filter,
+            ..
+        }) = effects.first()
+        else {
+            return false;
+        };
+        let zones = self.scope.state.zones(self.scope.player(*player));
+        match zone {
+            CardZone::Deck => zones.deck().is_empty(),
+            CardZone::Hand => zones.hand().is_empty(),
+            CardZone::Discard => {
+                !depends_on_chosen(filter) && self.available(*from, filter) == Some(0)
+            }
+        }
+    }
+
     /// 行うまで、条件を満たすか分からない [`Effect::If`] か。
     fn is_undecided(&self, effect: &Effect) -> bool {
         matches!(effect, Effect::If { cond, .. } if self.holds(cond).is_none())
@@ -214,7 +243,7 @@ impl<'a> Walker<'a> {
                 Some(false) => otherwise.as_ref().is_some_and(|effect| self.walk(effect)),
                 None => match self.reading {
                     Reading::Guide => self.branches(&[Some(then), otherwise.as_deref()]),
-                    Reading::CabtAttack => true,
+                    Reading::CabtAttack => otherwise.is_some() || !self.lacks_source(then),
                 },
             },
             Effect::ChooseOne { options, .. } => {

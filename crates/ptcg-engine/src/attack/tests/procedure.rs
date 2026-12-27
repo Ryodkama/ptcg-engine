@@ -494,6 +494,24 @@ fn attacks_without_printed_damage_follow_the_written_conditions_in_compat_mode()
                 cards: V0,
                 to: Target::Chosen(V1),
             },
+        ]))
+        // 5：コインがオモテなら、トラッシュのポケモンを手札に加える。
+        .attack_without_damage(&[])
+        .effect(Effect::seq([
+            Effect::FlipCoins {
+                flips: Flips::UntilTails,
+                store: V0,
+            },
+            Effect::when(
+                Cond::heads(V0),
+                Effect::take_cards(
+                    CardZone::Discard,
+                    CardFilter::Pokemon,
+                    Selection::UpTo(Expr::Heads(V0)),
+                    Destination::Hand,
+                    V1,
+                ),
+            ),
         ]));
     let cards = TestCatalog::new()
         .add_pokemon(USER, user)
@@ -504,18 +522,21 @@ fn attacks_without_printed_damage_follow_the_written_conditions_in_compat_mode()
         let mut you = Side::new().active(USER).deck([BENCHED; 3]);
         let mut opponent = Side::new().active(TARGET).deck([BENCHED; 3]);
         if full {
-            you = you.bench(BENCHED);
+            you = you.bench(BENCHED).discard([BENCHED]);
             opponent = opponent.bench(BENCHED).hand([BENCHED]);
         }
         Scenario::new(Arc::clone(&cards))
             .you(you.prizes([BENCHED]))
             .opponent(opponent.prizes([BENCHED]))
     };
-    assert_eq!(scenario(false).build().offered_attacks(), [0, 1, 2, 3, 4]);
+    assert_eq!(
+        scenario(false).build().offered_attacks(),
+        [0, 1, 2, 3, 4, 5]
+    );
     let mut empty = scenario(false).cabt_compatible().build();
     assert_eq!(empty.offered_attacks(), [0, 1]);
     let mut full = scenario(true).cabt_compatible().build();
-    assert_eq!(full.offered_attacks(), [0, 1, 2, 3, 4]);
+    assert_eq!(full.offered_attacks(), [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
