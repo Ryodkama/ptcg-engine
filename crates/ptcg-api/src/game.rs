@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use ptcg_engine::{
     AbortReason, CardCatalog, CardId, CardIdx, ChanceNode, ChanceOutcome, Choice, ChoiceCopies,
-    ChoiceError, Event, EventLog, EventRecording, GameConfig, GameState, NewGameError, Observation,
-    Outcome, PlayerId, StepResult,
+    ChoiceError, DeterminizeError, Event, EventLog, EventRecording, GameConfig, GameState,
+    InformationSet, NewGameError, Observation, Outcome, PlayerId, StepResult,
 };
 use serde::{Deserialize, Serialize};
 
@@ -372,6 +372,15 @@ impl Game {
     #[must_use]
     pub fn observe(&self, me: PlayerId) -> Observation {
         self.state.observe(me)
+    }
+
+    /// `me` に見えるものだけを残した対戦の様子。AI が、見えないカードを仮定して探索するときに渡す。
+    ///
+    /// # Errors
+    ///
+    /// 解決中の効果に、`me` に見えないカードが関わっているとき。
+    pub fn information_set(&self, me: PlayerId) -> Result<InformationSet, DeterminizeError> {
+        self.state.information_set(me)
     }
 
     /// `me` の画面に出すもの。出来事は `from` 番目（0 から）より後を付ける。
