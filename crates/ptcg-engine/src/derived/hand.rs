@@ -111,6 +111,8 @@ impl HandEffect {
             | ContinuousEffect::AvoidAttackDamageOnHeads
             | ContinuousEffect::SurviveAttackOnHeads
             | ContinuousEffect::KnockedOutToHand(..)
+            | ContinuousEffect::KnockedOutToLostZone
+            | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::PrizesTaken { .. }
             | ContinuousEffect::PrizesTakenOncePerGame { .. }
             | ContinuousEffect::MorePrizes { .. }

@@ -33,7 +33,7 @@ pub(crate) use trainer::{
 /// 使うときの処理の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum PlayFrame {
-    /// コストとして、`player` の手札から `filter` のカードを 1 枚ずつ選んでトラッシュする。
+    /// コストとして、`player` の手札から `filter` のカードを 1 枚ずつ選んで、トラッシュするかロストゾーンに置く。
     PayCost {
         /// 使うトレーナーズか、特性を持つポケモンのカード。
         source: CardIdx,
@@ -45,6 +45,9 @@ pub(crate) enum PlayFrame {
         count: u8,
         /// これまでにトラッシュした枚数。
         paid: u8,
+        /// トラッシュせず、ロストゾーンに置くか。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lose: bool,
     },
     /// 効果を解決し終えたグッズかサポート `card` を、持ち主のトラッシュへ移す。
     Discard {
@@ -81,6 +84,7 @@ impl PlayFrame {
                 ref filter,
                 count,
                 paid,
+                ..
             } => {
                 let picks = Picks::exactly(count).with_picked(paid)?;
                 let cards = cost_cards(state, player, filter, None);
@@ -132,6 +136,7 @@ impl PlayFrame {
             filter,
             count,
             paid,
+            lose,
         } = self
         else {
             return Err(InternalError::UnexpectedChoice(choice));
@@ -139,10 +144,11 @@ impl PlayFrame {
         let Choice::Card(card) = choice else {
             return Err(InternalError::UnexpectedChoice(choice));
         };
+        let to = if lose { Zone::LostZone } else { Zone::Discard };
         state.move_card(
             card,
             Location::new(player, Zone::Hand),
-            Location::new(player, Zone::Discard),
+            Location::new(player, to),
         )?;
         // 判断は払い終える前にだけ出すので、あふれない。
         state.push_frame(Frame::Play(PlayFrame::PayCost {
@@ -151,6 +157,7 @@ impl PlayFrame {
             filter,
             count,
             paid: paid.saturating_add(1),
+            lose,
         }));
         Ok(())
     }
@@ -164,13 +171,17 @@ impl PlayFrame {
                 ref filter,
                 count,
                 paid,
+                lose,
             } => {
+                let cost = if lose {
+                    UseCost::LoseFromHand { count }
+                } else {
+                    let filter = filter.clone();
+                    UseCost::DiscardFromHand { filter, count }
+                };
                 paid <= count
                     && state.turn().is_some_and(|turn| turn.player() == player)
-                    && source_costs(state, player, source).contains(&UseCost::DiscardFromHand {
-                        filter: filter.clone(),
-                        count,
-                    })
+                    && source_costs(state, player, source).contains(&cost)
             }
             PlayFrame::Discard { card } => state.card(card).is_some(),
         }
@@ -254,6 +265,10 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
         UseCost::DiscardFromHand { filter, count } => {
             cost_cards(state, user.player, filter, user.playing).len() >= usize::from(*count)
         }
+        UseCost::LoseFromHand { count } => {
+            cost_cards(state, user.player, &CardFilter::Any, user.playing).len()
+                >= usize::from(*count)
+        }
         UseCost::KnockOutThis => user.pokemon.is_some(),
         UseCost::DiscardThis => user.playing.is_some(),
     }
@@ -293,6 +308,15 @@ fn start(
             filter,
             count,
             paid: 0,
+            lose: false,
+        }),
+        Some(UseCost::LoseFromHand { count }) => Some(PlayFrame::PayCost {
+            source: origin.card(),
+            player,
+            filter: CardFilter::Any,
+            count,
+            paid: 0,
+            lose: true,
         }),
         // きぜつの処理は、効果のあとに積む確認で行う。
         Some(UseCost::KnockOutThis) => {

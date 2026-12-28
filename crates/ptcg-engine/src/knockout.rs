@@ -81,6 +81,14 @@ pub(crate) enum KnockOutFrame {
         /// 続けてきぜつしたときの、それまでにとることになったサイドの枚数。
         owed: Option<Owed>,
     },
+    /// きぜつした `pokemon` を手札にもどす効果と、ロストゾーンに置く効果のどちらを先に行うかを、持ち主が選ぶ
+    /// （公式 Q&A のランクルスとロストシティ）。先に行ったほうだけが働く。
+    HandOrLostZone {
+        /// きぜつしたポケモン。
+        pokemon: PokemonId,
+        /// ロストゾーンに置く効果のカード。
+        lost_by: CardIdx,
+    },
     /// 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
     Judge,
     /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
@@ -134,6 +142,9 @@ pub(crate) struct KnockedOut {
     prizes: u8,
     /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
     to_hand: bool,
+    /// トラッシュせず、ロストゾーンに置く効果のカード。`to_hand` と同じく、きぜつしたときに決まる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lost_by: Option<CardIdx>,
     /// サイドをとれないか。きぜつしたときの効果で多くとることも、できない。
     #[serde(default)]
     no_prizes: bool,
@@ -146,15 +157,7 @@ pub(crate) fn change_prizes(
     pokemon: PokemonId,
     change: PrizeChange,
 ) -> bool {
-    let batches = state.frames_mut().filter_map(|frame| {
-        if let Frame::KnockOut(KnockOutFrame::Trash { knocked_out, .. }) = frame {
-            Some(knocked_out)
-        } else {
-            None
-        }
-    });
-    let found = batches.flatten().find(|ko| ko.pokemon == pokemon);
-    let Some(ko) = found.filter(|ko| !ko.no_prizes) else {
+    let Some(ko) = pending(state, pokemon).filter(|ko| !ko.no_prizes) else {
         return false;
     };
     match change {
@@ -166,6 +169,28 @@ pub(crate) fn change_prizes(
         }
     }
     true
+}
+
+/// トラッシュを待っている、きぜつした `pokemon`。
+fn pending(state: &mut GameState, pokemon: PokemonId) -> Option<&mut KnockedOut> {
+    let batches = state.frames_mut().filter_map(|frame| {
+        if let Frame::KnockOut(KnockOutFrame::Trash { knocked_out, .. }) = frame {
+            Some(knocked_out)
+        } else {
+            None
+        }
+    });
+    batches.flatten().find(|ko| ko.pokemon == pokemon)
+}
+
+/// 手札にもどすかロストゾーンに置くかを、持ち主がまだ選んでいない、場のポケモン。
+fn undecided_place(state: &GameState, knocked_out: &[KnockedOut]) -> Option<KnockOutFrame> {
+    knocked_out.iter().find_map(|ko| {
+        let lost_by = ko.lost_by.filter(|_| ko.to_hand)?;
+        field_card(state, ko.pokemon)?;
+        let pokemon = ko.pokemon;
+        Some(KnockOutFrame::HandOrLostZone { pokemon, lost_by })
+    })
 }
 
 /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.〜2.）。
@@ -287,6 +312,7 @@ fn begin(
             pokemon,
             prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
             to_hand,
+            lost_by: values.and_then(PokemonDerived::knocked_out_to_lost_zone),
             no_prizes,
         });
     }
@@ -480,12 +506,14 @@ fn trash(
         if !no_prizes {
             owed.add(owner.opponent(), ko.prizes);
         }
-        moves.push((owner, card, ko.to_hand));
+        moves.push((owner, card, ko));
     }
-    for (owner, card, to_hand) in moves {
+    for (owner, card, ko) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
-        if to_hand {
+        if ko.to_hand {
             state.return_pokemon_to_hand(card)?;
+        } else if ko.lost_by.is_some() {
+            state.lose_pokemon(card)?;
         } else {
             state.move_card(card, from, Location::new(owner, Zone::Discard))?;
         }
@@ -771,6 +799,15 @@ impl KnockOutFrame {
                 let choices = picks.choices(left.copied().map(Choice::Card).collect())?;
                 PendingDecision::new(player, DecisionKind::TrimTools { count }, choices, picks)
             }
+            KnockOutFrame::HandOrLostZone { pokemon, lost_by } => {
+                let card = field_card(state, pokemon)?;
+                let owner = state.card(card)?.owner();
+                let kind = DecisionKind::TriggerOrder {
+                    timing: TriggerTiming::OnKnockOut,
+                };
+                let choices = vec![Choice::Card(card), Choice::Card(lost_by)];
+                PendingDecision::new(owner, kind, choices, Picks::ONE)
+            }
             KnockOutFrame::Trash { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
@@ -784,6 +821,12 @@ impl KnockOutFrame {
                 knocked_out,
                 mut owed,
             } => {
+                if let Some(choice) = undecided_place(state, &knocked_out) {
+                    let trash = KnockOutFrame::Trash { knocked_out, owed };
+                    state.push_frame(Frame::KnockOut(trash));
+                    state.push_frame(Frame::KnockOut(choice));
+                    return Ok(Progress::Running);
+                }
                 trash(state, &knocked_out, &mut owed)?;
                 // 最大 HP を増やす特性の持ち主がトラッシュされたり、2. の効果でダメカンがのったりして、
                 // ほかのポケモンの残り HP がなくなることがある。それもきぜつの処理をし、サイドと勝敗は
@@ -805,6 +848,8 @@ impl KnockOutFrame {
                 }
                 fill_empty_active(state)?;
             }
+            // 場を離れていれば、選ばない。
+            KnockOutFrame::HandOrLostZone { .. } => {}
             KnockOutFrame::Check => check(state)?,
             KnockOutFrame::Resume { damaged, owed } => begin(state, &damaged, owed)?,
             KnockOutFrame::TrimTools {
@@ -866,6 +911,16 @@ impl KnockOutFrame {
             }));
             return Ok(());
         }
+        if let KnockOutFrame::HandOrLostZone { pokemon, lost_by } = self {
+            if let Some(ko) = pending(state, pokemon) {
+                if choice == Choice::Card(lost_by) {
+                    ko.to_hand = false;
+                } else {
+                    ko.lost_by = None;
+                }
+            }
+            return Ok(());
+        }
         let KnockOutFrame::TakePrizes {
             player,
             count,
@@ -882,11 +937,16 @@ impl KnockOutFrame {
             .prizes()
             .get(usize::from(slot))
             .ok_or(InternalError::UnexpectedChoice(choice))?;
-        // 手札に入るので持ち主が知る。知識は move_card が更新する。
+        let to = if state.derived().loses_prizes(player) {
+            Zone::LostZone
+        } else {
+            Zone::Hand
+        };
+        // 手札に入れば持ち主が知る。知識は move_card が更新する。
         state.move_card(
             card,
             Location::new(player, Zone::Prizes),
-            Location::new(player, Zone::Hand),
+            Location::new(player, to),
         )?;
         // ポケモンチェックは、どちらの番にも含まない。
         if let Some(turn) = state.turn().filter(|turn| turn.phase() == Phase::Turn) {
@@ -937,6 +997,7 @@ impl KnockOutFrame {
                 let tools = attached_tools(state, player, pokemon);
                 picked.iter().all(|tool| tools.contains(tool))
             }
+            KnockOutFrame::HandOrLostZone { pokemon, .. } => field_card(state, pokemon).is_some(),
             KnockOutFrame::Resume { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
     }

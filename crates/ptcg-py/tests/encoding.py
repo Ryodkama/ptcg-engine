@@ -155,10 +155,13 @@ def decode(cards, encoded, index=0):
         assert top[f"{side}_bench"] == len(field["bench"])
         discard = inside(side, "discard")
         assert top[f"{side}_discard"] == len(discard)
+        lost_zone = inside(side, "lost_zone")
+        assert top[f"{side}_lost_zone"] == len(lost_zone)
         return {
             **field,
             "bench_capacity": top[f"{side}_bench_capacity"],
             "discard": discard,
+            "lost_zone": lost_zone,
             **{zone: (top[f"{side}_{zone}"], hidden(side, zone)) for zone in ("hand", "deck", "prizes")},
             "stadium": inside(side, "stadium"),
             "playing": inside(side, "playing"),
@@ -389,6 +392,7 @@ def expected(cards, observation):
             "bench": [pokemon(p, where, "bench", i) for i, p in enumerate(view["bench"])],
             "bench_capacity": view["bench_capacity"],
             "discard": place(view["discard"], where, "discard"),
+            "lost_zone": place(view["lost_zone"], where, "lost_zone"),
             "hand": hidden("hand"),
             "deck": hidden("deck"),
             "prizes": hidden("prizes"),

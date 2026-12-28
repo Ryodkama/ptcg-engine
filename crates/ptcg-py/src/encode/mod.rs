@@ -377,6 +377,7 @@ impl Encoding {
         }
         self.add_ordered(db, side.code, Zone::Playing, view.playing());
         self.add_ordered(db, side.code, Zone::Discard, view.discard());
+        self.add_ordered(db, side.code, Zone::Lost, view.lost_zone());
         self.add_unordered(db, side.code, Zone::Deck, view.deck());
         self.add_unordered(db, side.code, Zone::Prizes, view.prizes());
     }
@@ -556,6 +557,7 @@ impl Encoding {
             own_deck: number(own.deck().count()),
             own_prizes: number(own.prizes().count()),
             own_discard: number(own.discard().len()),
+            own_lost_zone: number(own.lost_zone().len()),
             own_bench: number(own.bench().len()),
             own_bench_capacity: i32::from(own.bench_capacity()),
             own_has_basic: answer(own.setup().has_basic()),
@@ -564,6 +566,7 @@ impl Encoding {
             opponent_deck: number(opponent.deck().count()),
             opponent_prizes: number(opponent.prizes().count()),
             opponent_discard: number(opponent.discard().len()),
+            opponent_lost_zone: number(opponent.lost_zone().len()),
             opponent_bench: number(opponent.bench().len()),
             opponent_bench_capacity: i32::from(opponent.bench_capacity()),
             opponent_has_basic: answer(opponent.setup().has_basic()),

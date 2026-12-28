@@ -80,6 +80,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::Draw { count, .. }
         | Effect::DrawFromBottom { count, .. }
         | Effect::DiscardDeckTop { count, .. }
+        | Effect::LoseDeckTop { count, .. }
         | Effect::PickUnseen { count, .. }
         | Effect::PlaceDamageCounters { count, .. }
         | Effect::RemoveDamageCounters { count, .. }
@@ -120,6 +121,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::Evolve { .. }
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
+        | Effect::LosePokemon { .. }
         | Effect::PutInActive { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }

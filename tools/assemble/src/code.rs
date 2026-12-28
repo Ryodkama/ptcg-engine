@@ -282,7 +282,10 @@ impl<'a> Writer<'a> {
                     ".cost({cost}::DiscardFromHand {{ filter: {filter}, count: {count} }})"
                 );
             }
-            Some(cost @ (UseCost::KnockOutThis | UseCost::DiscardThis)) => {
+            Some(
+                cost
+                @ (UseCost::LoseFromHand { .. } | UseCost::KnockOutThis | UseCost::DiscardThis),
+            ) => {
                 let _ = write!(code, ".cost({}::{cost:?})", self.engine("UseCost"));
             }
         }
@@ -381,6 +384,13 @@ impl<'a> Writer<'a> {
                 let whose = self.name("Whose", &whose);
                 let part = self.name_part(part)?;
                 let _ = write!(code, ".only_while({condition}::Discarded({whose}, {part}))");
+            }
+            PassiveCondition::OwnLostZoneAtLeast(count) => {
+                let condition = self.engine("PassiveCondition");
+                let _ = write!(
+                    code,
+                    ".only_while({condition}::OwnLostZoneAtLeast({count}))"
+                );
             }
             PassiveCondition::Hand(hand) => {
                 let condition = self.engine("PassiveCondition");
@@ -720,6 +730,16 @@ impl<'a> Writer<'a> {
                 self.expr(count)?,
                 self.var(*store)
             ),
+            Effect::LoseDeckTop {
+                player,
+                count,
+                store,
+            } => format!(
+                "Effect::LoseDeckTop {{ player: {}, count: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.expr(count)?,
+                self.var(*store)
+            ),
             Effect::ShuffleDeck { player } => format!(
                 "Effect::ShuffleDeck {{ player: {} }}",
                 self.name("PlayerSpec", player)
@@ -1020,6 +1040,9 @@ impl<'a> Writer<'a> {
                     "Effect::ReturnToHand {{ target: {} }}",
                     self.target(*target)
                 )
+            }
+            Effect::LosePokemon { target } => {
+                format!("Effect::LosePokemon {{ target: {} }}", self.target(*target))
             }
             Effect::PutInActive { card } => {
                 format!("Effect::PutInActive {{ card: {} }}", self.var(*card))
@@ -1627,6 +1650,8 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoOpponentsAbilityEffects
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::StaysInDiscard
+            | ContinuousEffect::KnockedOutToLostZone
+            | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NoEnergyFromHand
             | ContinuousEffect::CannotReturnToHand
             | ContinuousEffect::CannotEvolveFromHand

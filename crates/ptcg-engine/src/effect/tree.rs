@@ -203,6 +203,16 @@ pub enum Effect {
         /// トラッシュしたカードを入れる変数。
         store: Var,
     },
+    /// `player` の山札を上から `count` 枚、オモテにしてロストゾーンに置き、`store` に入れる（公式 Q&A の
+    /// イシヘンジン「ロストシュート」）。足りなければ、あるだけ置く。
+    LoseDeckTop {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+        /// 枚数。
+        count: Expr,
+        /// 結果を入れる変数。
+        store: Var,
+    },
     /// `player` の山札を切る。
     ShuffleDeck {
         /// 山札の持ち主。
@@ -264,6 +274,13 @@ pub enum Effect {
     /// カードももどし、ほかのカードはすべてトラッシュする（公式 Q&A のフトゥー博士のシナリオ）。
     ReturnToHand {
         /// もどすポケモン。
+        target: Target,
+    },
+    /// `target` のポケモンそれぞれを、進化前のカードもふくめてロストゾーンに置き、ほかのカードはすべて
+    /// トラッシュする（公式 Q&A のジュペッタ「にんぎょうくよう」）。ついているカードもロストゾーンに置くなら、
+    /// [`Effect::MoveCards`] を使う。
+    LosePokemon {
+        /// 置くポケモン。
         target: Target,
     },
     /// バトル場が空いていれば、`card` の山札のポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
@@ -811,6 +828,8 @@ pub enum CardZone {
     Hand,
     /// トラッシュ。
     Discard,
+    /// ロストゾーン。枚数を数えるために使う。
+    LostZone,
 }
 
 /// 選べるカード。
@@ -932,6 +951,8 @@ pub enum Destination {
     Hand,
     /// トラッシュ。
     Discard,
+    /// ロストゾーン。トラッシュしたことにはならない（公式 Q&A のブーメランエネルギー）。
+    LostZone,
     /// 山札の上。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん上になる。
     DeckTop,
     /// 山札の下。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん下になる。
@@ -1230,6 +1251,7 @@ impl Effect {
             | Effect::DrawFromBottom { player, .. }
             | Effect::TakePrizes { player, .. }
             | Effect::DiscardDeckTop { player, .. }
+            | Effect::LoseDeckTop { player, .. }
             | Effect::ShuffleDeck { player }
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ReplacePrizes { player }
@@ -1252,6 +1274,7 @@ impl Effect {
             }
             | Effect::Devolve { target, .. }
             | Effect::ReturnToHand { target }
+            | Effect::LosePokemon { target }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
                 Recipient::Pokemon(Target::Chosen(*pokemon))
@@ -1822,6 +1845,7 @@ fn only_benchable(filter: CardFilter, to: Destination) -> CardFilter {
         Destination::Bench => filter.and(CardFilter::CanBeBenched),
         Destination::Hand
         | Destination::Discard
+        | Destination::LostZone
         | Destination::DeckTop
         | Destination::DeckBottom => filter,
     }
@@ -1833,6 +1857,7 @@ fn limit_to_bench_room(selection: Selection, to: Destination) -> Selection {
         Destination::Bench => selection.at_most(Expr::BenchRoom(PlayerSpec::You)),
         Destination::Hand
         | Destination::Discard
+        | Destination::LostZone
         | Destination::DeckTop
         | Destination::DeckBottom => selection,
     }
@@ -1850,6 +1875,7 @@ fn only_with_bench_room(effect: Effect, to: Destination, results: &[Var]) -> Eff
         },
         Destination::Hand
         | Destination::Discard
+        | Destination::LostZone
         | Destination::DeckTop
         | Destination::DeckBottom => effect,
     }
@@ -1880,7 +1906,10 @@ impl CardSource {
     /// どのカードがあるかも、どれを選んだかも、両者に見えるか。
     pub(crate) fn is_public(self) -> bool {
         match self {
-            CardSource::Zone { zone, .. } => zone == CardZone::Discard,
+            CardSource::Zone { zone, .. } => match zone {
+                CardZone::Discard | CardZone::LostZone => true,
+                CardZone::Deck | CardZone::Hand => false,
+            },
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard

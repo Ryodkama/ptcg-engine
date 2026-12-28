@@ -41,11 +41,13 @@ pub enum Zone {
     Stadium,
     /// 使っている途中のグッズとサポート。効果を解決し終えたらトラッシュする。
     Playing,
+    /// ロストゾーン。オモテで置き、対戦中は使えず、ほかの領域に動かない（公式 Q&A のカリン）。
+    LostZone,
 }
 
 impl Zone {
     /// すべての領域の種類。
-    pub const ALL: [Zone; 8] = [
+    pub const ALL: [Zone; 9] = [
         Zone::Deck,
         Zone::Hand,
         Zone::Discard,
@@ -54,6 +56,7 @@ impl Zone {
         Zone::Bench,
         Zone::Stadium,
         Zone::Playing,
+        Zone::LostZone,
     ];
 }
 
@@ -90,6 +93,8 @@ pub(crate) enum Pile {
     Hand,
     /// トラッシュ。
     Discard,
+    /// ロストゾーン。
+    LostZone,
     /// 山札の上か下。
     Deck(DeckEnd),
 }
@@ -100,6 +105,7 @@ impl Pile {
         match self {
             Pile::Hand => (Zone::Hand, DeckEnd::Top),
             Pile::Discard => (Zone::Discard, DeckEnd::Top),
+            Pile::LostZone => (Zone::LostZone, DeckEnd::Top),
             Pile::Deck(end) => (Zone::Deck, end),
         }
     }
@@ -357,6 +363,8 @@ type HandCards = SmallVec<[CardIdx; 16]>;
 type DiscardCards = SmallVec<[CardIdx; 32]>;
 type PrizeCards = SmallVec<[CardIdx; 8]>;
 type PlayingCards = SmallVec<[CardIdx; 1]>;
+// 使わない対戦が多いので、`SmallVec` がいちばん小さくなる大きさにする。
+type LostCards = SmallVec<[CardIdx; 8]>;
 
 /// 1 人のプレイヤーの領域。
 ///
@@ -389,6 +397,8 @@ pub struct PlayerZones {
     stadium_partner: Option<CardIdx>,
     /// 使っている途中のグッズとサポート。
     playing: PlayingCards,
+    #[serde(skip_serializing_if = "SmallVec::is_empty")]
+    lost_zone: LostCards,
 }
 
 impl Clone for PlayerZones {
@@ -399,6 +409,7 @@ impl Clone for PlayerZones {
             discard: copy_cards(&self.discard),
             prizes: copy_cards(&self.prizes),
             playing: copy_cards(&self.playing),
+            lost_zone: copy_cards(&self.lost_zone),
             active: self.active.clone(),
             bench: self.bench.clone(),
             ..*self
@@ -430,6 +441,9 @@ pub(crate) struct UncheckedPlayerZones {
     stadium_partner: Option<CardIdx>,
     #[serde(default)]
     playing: PlayingCards,
+    // 前の版で保存した状態には無い。
+    #[serde(default)]
+    lost_zone: LostCards,
 }
 
 impl UncheckedPlayerZones {
@@ -447,6 +461,7 @@ impl UncheckedPlayerZones {
             stadium,
             stadium_partner,
             playing,
+            lost_zone,
         } = self;
         PlayerZones {
             deck,
@@ -460,6 +475,7 @@ impl UncheckedPlayerZones {
             stadium,
             stadium_partner,
             playing,
+            lost_zone,
         }
     }
 }
@@ -520,6 +536,7 @@ impl Default for PlayerZones {
             stadium: None,
             stadium_partner: None,
             playing: SmallVec::new(),
+            lost_zone: SmallVec::new(),
         }
     }
 }
@@ -541,6 +558,12 @@ impl PlayerZones {
     #[must_use]
     pub fn discard(&self) -> &[CardIdx] {
         &self.discard
+    }
+
+    /// ロストゾーン。並びは置いた順。
+    #[must_use]
+    pub fn lost_zone(&self) -> &[CardIdx] {
+        &self.lost_zone
     }
 
     /// サイド。
@@ -609,6 +632,7 @@ impl PlayerZones {
             Zone::Bench => (&[], &self.bench),
             Zone::Stadium => (self.stadium.as_slice(), &[]),
             Zone::Playing => (&self.playing, &[]),
+            Zone::LostZone => (&self.lost_zone, &[]),
         };
         let partner = self.stadium_partner.filter(|_| zone == Zone::Stadium);
         pile.iter()
@@ -629,6 +653,7 @@ impl PlayerZones {
             Zone::Bench => self.bench.iter().any(|p| p.card == card),
             Zone::Stadium => self.stadium == Some(card),
             Zone::Playing => self.playing.contains(&card),
+            Zone::LostZone => self.lost_zone.contains(&card),
         }
     }
 
@@ -677,7 +702,12 @@ impl PlayerZones {
     /// `zone` にもう 1 枚（場なら 1 匹）置けるか。
     pub(crate) fn has_room(&self, zone: Zone) -> bool {
         match zone {
-            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Playing => true,
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Playing
+            | Zone::LostZone => true,
             Zone::Stadium => self.stadium.is_none(),
             Zone::Active => self.active.is_none(),
             Zone::Bench => {
@@ -720,6 +750,10 @@ impl PlayerZones {
                 let position = index_of(&self.playing, card)?;
                 self.playing.remove(position);
             }
+            Zone::LostZone => {
+                let position = index_of(&self.lost_zone, card)?;
+                self.lost_zone.remove(position);
+            }
             Zone::Active => {
                 if self.active.as_ref()?.card != card {
                     return None;
@@ -744,6 +778,7 @@ impl PlayerZones {
             Zone::Discard => self.discard.push(card),
             Zone::Prizes => self.prizes.push(card),
             Zone::Playing => self.playing.push(card),
+            Zone::LostZone => self.lost_zone.push(card),
             Zone::Stadium => {
                 let place = if self.stadium.is_none() {
                     &mut self.stadium
@@ -778,7 +813,8 @@ impl PlayerZones {
             | Zone::Active
             | Zone::Bench
             | Zone::Stadium
-            | Zone::Playing => self.insert(zone, card),
+            | Zone::Playing
+            | Zone::LostZone => self.insert(zone, card),
         }
     }
 
@@ -807,7 +843,8 @@ impl PlayerZones {
             | Zone::Discard
             | Zone::Prizes
             | Zone::Stadium
-            | Zone::Playing => false,
+            | Zone::Playing
+            | Zone::LostZone => false,
         }
     }
 

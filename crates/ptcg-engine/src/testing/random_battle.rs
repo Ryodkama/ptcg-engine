@@ -14,8 +14,9 @@ use crate::applied::Duration;
 use crate::catalog::{
     AbilityLimit, AttackLender, CardCatalog, CardTag, ConditionImmunity, ContinuousEffect,
     CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
-    KnockOutCondition, MovedPokemon, Passive, PokemonAction, Position, Provides, Recipients, Stage,
-    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PokemonAction, Position, Provides,
+    Recipients, Stage, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
@@ -69,6 +70,9 @@ const AVENGER: CardId = CardId(13);
 const STARTER: CardId = CardId(14);
 /// いるかぎり、自分のポケモン全員は「ポケモンのどうぐ」を 2 枚までつけられる。ワザは自分を手札にもどす。
 const HOARDER: CardId = CardId(15);
+/// 相手がとるサイドを、ロストゾーンに置かせる。自分のロストゾーンに 4 枚以上あれば、ワザのエネルギーがいらない。
+/// きぜつしたら手札にもどす。ワザは、相手のエネルギーを 1 枚ロストゾーンに置き、自分もロストゾーンに置く。
+const DRIFTER: CardId = CardId(18);
 
 const ENERGY: CardId = CardId(20);
 const WATER_ENERGY: CardId = CardId(22);
@@ -131,9 +135,13 @@ const PEEK_ITEM: CardId = CardId(50);
 const MEDDLE_ITEM: CardId = CardId(51);
 /// 2 枚を組み合わせて 1 枚として出すスタジアム。おたがいのベンチは 4 匹まで。
 pub(crate) const HALVES: [CardId; 2] = [CardId(52), CardId(53)];
+/// 手札を 1 枚ロストゾーンに置いて使い、おたがいの山札の上から 1 枚ずつもロストゾーンに置く。
+const LOSE_ITEM: CardId = CardId(54);
+/// きぜつしたポケモンを、ロストゾーンに置く。
+const LOST_STADIUM: CardId = CardId(55);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 41] = [
+const POOL: [CardId; 44] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -175,9 +183,12 @@ const POOL: [CardId; 41] = [
     MEDDLE_ITEM,
     HALVES[0],
     HALVES[1],
+    DRIFTER,
+    LOSE_ITEM,
+    LOST_STADIUM,
 ];
-const BASICS: [CardId; 11] = [
-    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
+const BASICS: [CardId; 12] = [
+    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, DRIFTER,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -543,7 +554,7 @@ fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
 }
 
 /// 受けたダメージ、退化、対戦準備についての効果のポケモン。
-fn later_pokemon() -> [(CardId, TestPokemon); 5] {
+fn later_pokemon() -> [(CardId, TestPokemon); 6] {
     use EnergyType::{Colorless, Fire};
     let forbid = Effect::seq([
         Effect::ChooseAttack {
@@ -622,7 +633,36 @@ fn later_pokemon() -> [(CardId, TestPokemon); 5] {
                 .attack(&[Colorless], 20)
                 .effect(mill(2)),
         ),
+        (DRIFTER, drifter()),
     ]
+}
+
+fn drifter() -> TestPokemon {
+    let opponents = Recipients::Players(Whose::Opponent);
+    let back = ContinuousEffect::KnockedOutToHand(KnockOutCondition::Any);
+    let free = Passive::new(Recipients::This, ContinuousEffect::NoAttackCost);
+    TestPokemon::basic(EnergyType::Psychic, 90)
+        .retreat(1)
+        .ability([Passive::new(opponents, ContinuousEffect::PrizesToLostZone)])
+        .ability([Passive::new(Recipients::This, back)])
+        .ability([free.only_while(PassiveCondition::OwnLostZoneAtLeast(4))])
+        .attack(&[EnergyType::Psychic, EnergyType::Colorless], 60)
+        .effect(Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Attached(opponent_active()),
+                filter: CardFilter::Any,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::LostZone,
+            },
+            Effect::LosePokemon {
+                target: Target::This,
+            },
+        ]))
 }
 
 /// 相手の山札を上から `count` 枚トラッシュする。
@@ -875,6 +915,24 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             UseEffect::new(Effect::ReplacePrizes {
                 player: PlayerSpec::You,
             }),
+        )
+        .add_item(
+            LOSE_ITEM,
+            UseEffect::new(Effect::seq([PlayerSpec::You, PlayerSpec::Opponent].map(
+                |player| Effect::LoseDeckTop {
+                    player,
+                    count: Expr::Const(1),
+                    store: V0,
+                },
+            )))
+            .cost(UseCost::LoseFromHand { count: 1 }),
+        )
+        .add_stadium(
+            LOST_STADIUM,
+            [Passive::new(
+                everyone,
+                ContinuousEffect::KnockedOutToLostZone,
+            )],
         )
         .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
         .add_item(PAIR_ITEM, UseEffect::new(change_basic()).played_together(2))

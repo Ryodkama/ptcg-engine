@@ -97,6 +97,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::LookAtDeckTop { count, store, .. }
         | Effect::LookAtDeckBottom { count, store, .. }
         | Effect::DiscardDeckTop { count, store, .. }
+        | Effect::LoseDeckTop { count, store, .. }
         | Effect::PickUnseen { count, store, .. } => Use::storing(in_expr(count, var), *store, var),
         Effect::ChooseCards {
             from,
@@ -191,6 +192,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ChangePrizes { target, .. }
         | Effect::Devolve { target, .. }
         | Effect::ReturnToHand { target }
+        | Effect::LosePokemon { target }
         | Effect::RecoverCondition { target, .. }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {

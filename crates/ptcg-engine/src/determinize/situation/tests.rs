@@ -86,6 +86,7 @@ fn numbers(info: &InformationSet) -> Vec<CardIdx> {
             numbers.extend(pokemon.tools());
         }
         numbers.extend(zones.discard());
+        numbers.extend(zones.lost_zone());
         numbers.extend(zones.cards(Zone::Stadium));
         if player == info.me {
             numbers.extend(zones.hand());
@@ -583,7 +584,8 @@ fn small_situation() -> Situation {
     let mut deck_list = vec![BASIC; 4];
     deck_list.extend([ENERGY; 56]);
     let mut own = PublicSide::new(PokemonSituation::new(BASIC));
-    own.discard = vec![ENERGY; 2];
+    own.discard = vec![ENERGY];
+    own.lost_zone = vec![ENERGY];
     Situation {
         me: ME,
         scene: Scene::MainAction,

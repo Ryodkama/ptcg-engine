@@ -92,7 +92,8 @@ pub(crate) fn cabt_attack_may_change(
 pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
     let limited = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, .. }) => *filter != CardFilter::Any,
-        Some(UseCost::KnockOutThis | UseCost::DiscardThis) | None => false,
+        Some(UseCost::LoseFromHand { .. } | UseCost::KnockOutThis | UseCost::DiscardThis)
+        | None => false,
     };
     limited
         && matches!(
@@ -290,7 +291,7 @@ impl<'a> Walker<'a> {
         match zone {
             CardZone::Deck => zones.deck().is_empty(),
             CardZone::Hand => zones.hand().is_empty(),
-            CardZone::Discard => {
+            CardZone::Discard | CardZone::LostZone => {
                 !depends_on_chosen(filter) && self.available(*from, filter) == Some(0)
             }
         }
@@ -498,6 +499,11 @@ impl<'a> Walker<'a> {
                 player,
                 count,
                 store,
+            }
+            | Effect::LoseDeckTop {
+                player,
+                count,
+                store,
             } => {
                 let discards = !self.deck(*player).is_empty() && self.count(count) != Some(0);
                 self.known.chosen.remove(*store);
@@ -615,7 +621,9 @@ impl<'a> Walker<'a> {
             }
             // 手札にもどせないポケモンにも使え、何も起きない（公式 Q&A のミロカロスとフトゥー博士のシナリオ、
             // サカキのカリスマ）。
-            Effect::ReturnToHand { target } => self.any_target(*target, |_| true),
+            Effect::ReturnToHand { target } | Effect::LosePokemon { target } => {
+                self.any_target(*target, |_| true)
+            }
             Effect::PutInActive { card } => self.known.filled.contains(*card),
             Effect::RemoveDamageCounters {
                 target,
@@ -781,7 +789,7 @@ impl<'a> Walker<'a> {
                 match zone {
                     CardZone::Deck => !zones.deck().is_empty(),
                     CardZone::Hand => player != chooser && !zones.hand().is_empty(),
-                    CardZone::Discard => false,
+                    CardZone::Discard | CardZone::LostZone => false,
                 }
             }
             CardSource::Looked(_)
@@ -823,6 +831,7 @@ impl<'a> Walker<'a> {
                     CardZone::Deck => zones.deck().is_empty(),
                     CardZone::Hand => zones.hand().is_empty(),
                     CardZone::Discard => zones.discard().is_empty(),
+                    CardZone::LostZone => zones.lost_zone().is_empty(),
                 };
                 if empty { Some(0) } else { None }
             }
@@ -844,7 +853,7 @@ impl<'a> Walker<'a> {
         match zone {
             CardZone::Deck => true,
             CardZone::Hand => player == PlayerSpec::Opponent,
-            CardZone::Discard => false,
+            CardZone::Discard | CardZone::LostZone => false,
         }
     }
 
@@ -934,7 +943,7 @@ impl<'a> Walker<'a> {
         let cards = match zone {
             CardZone::Deck => zones.deck(),
             CardZone::Hand => zones.hand(),
-            CardZone::Discard => return false,
+            CardZone::Discard | CardZone::LostZone => return false,
         };
         cards
             .iter()
@@ -942,7 +951,7 @@ impl<'a> Walker<'a> {
     }
 
     /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
-    /// トラッシュへ移る。どのカードで払うかで枚数が変わるときと、使うプレイヤーの知らないカードが
+    /// トラッシュかロストゾーンへ移る。どのカードで払うかで枚数が変わるときと、使うプレイヤーの知らないカードが
     /// `filter` を満たすかもしれないときは `None`。知らないカードの中身で、使えるかを変えない。
     fn zone_count(&self, player: PlayerSpec, zone: CardZone, filter: &CardFilter) -> Option<u32> {
         if *filter != CardFilter::Any && self.has_unknown_cards(player, zone) {
@@ -960,12 +969,10 @@ impl<'a> Walker<'a> {
         {
             return None;
         }
-        let Some(UseCost::DiscardFromHand {
-            filter: payable,
-            count,
-        }) = self.cost.filter(|_| player == PlayerSpec::You)
-        else {
-            return Some(now);
+        let (payable, count, paid_to) = match self.cost.filter(|_| player == PlayerSpec::You) {
+            Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, CardZone::Discard),
+            Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, CardZone::LostZone),
+            Some(UseCost::KnockOutThis | UseCost::DiscardThis) | None => return Some(now),
         };
         let count = u32::from(*count);
         let payable = cards_in(CardZone::Hand, payable);
@@ -979,7 +986,10 @@ impl<'a> Walker<'a> {
         match zone {
             CardZone::Deck => Some(now),
             CardZone::Hand => (most == least).then(|| now.saturating_sub(most)),
-            CardZone::Discard => (most == least).then(|| now.saturating_add(most)),
+            CardZone::Discard | CardZone::LostZone if zone == paid_to => {
+                (most == least).then(|| now.saturating_add(most))
+            }
+            CardZone::Discard | CardZone::LostZone => Some(now),
         }
     }
 

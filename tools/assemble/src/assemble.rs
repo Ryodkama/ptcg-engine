@@ -2081,6 +2081,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Draw { .. }
         | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }
+        | Effect::LoseDeckTop { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
@@ -2110,6 +2111,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Evolve { .. }
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
+        | Effect::LosePokemon { .. }
         | Effect::PutInActive { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }

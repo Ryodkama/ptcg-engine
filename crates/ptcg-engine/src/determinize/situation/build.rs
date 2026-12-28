@@ -435,6 +435,9 @@ impl<'a> Table<'a> {
         for idx in self.open_cards(player, &side.discard)? {
             of_mut(&mut self.zones, player).insert(Zone::Discard, idx);
         }
+        for idx in self.open_cards(player, &side.lost_zone)? {
+            of_mut(&mut self.zones, player).insert(Zone::LostZone, idx);
+        }
         let stadium = side.stadium.map(|id| stadium_cards(self.catalog, id));
         for idx in self.open_cards(player, &stadium.unwrap_or_default())? {
             of_mut(&mut self.zones, player).insert(Zone::Stadium, idx);

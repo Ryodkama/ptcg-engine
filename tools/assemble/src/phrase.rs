@@ -2564,7 +2564,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             match v.discarded_from {
                 Some(CardZone::Deck) => effect(mill_opponent(Expr::Const(n), v)?),
                 Some(CardZone::Hand) => effect(opponent_discards(n, v)?),
-                Some(CardZone::Discard) | None => {
+                Some(CardZone::Discard | CardZone::LostZone) | None => {
                     Err(BuildError::Unsupported("前の文でトラッシュしていない"))
                 }
             }

@@ -864,7 +864,8 @@ impl GameState {
             | Zone::Discard
             | Zone::Prizes
             | Zone::Stadium
-            | Zone::Playing => Err(ZoneError::FaceDownOutsideField(to)),
+            | Zone::Playing
+            | Zone::LostZone => Err(ZoneError::FaceDownOutsideField(to)),
         }
     }
 
@@ -904,7 +905,12 @@ impl GameState {
                 Some((_, pokemon)) => pokemon.cards().map(with_viewers).collect(),
                 None => smallvec![with_viewers(card)],
             },
-            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Playing => {
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Playing
+            | Zone::LostZone => {
                 smallvec![with_viewers(card)]
             }
             // 組み合わせたスタジアムは、2 枚とも動く。
@@ -1350,7 +1356,9 @@ impl GameState {
                     self.emit(Event::EnergyDiscarded { energy, pokemon });
                 }
             }
-            Pile::Hand | Pile::Deck(_) => self.emit_move(energy, from, to, blind),
+            Pile::Hand | Pile::LostZone | Pile::Deck(_) => {
+                self.emit_move(energy, from, to, blind);
+            }
         }
         Ok(())
     }
@@ -1634,6 +1642,20 @@ impl GameState {
     ///
     /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
     pub(crate) fn return_pokemon_to_hand(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        self.move_only_pokemon(pokemon, Zone::Hand)
+    }
+
+    /// [`GameState::return_pokemon_to_hand`] と同じだが、手札にもどさず、ロストゾーンに置く。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn lose_pokemon(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        self.move_only_pokemon(pokemon, Zone::LostZone)
+    }
+
+    /// 場のポケモン `pokemon` のポケモンのカードだけを持ち主の `to` に動かし、ほかのカードをトラッシュする。
+    fn move_only_pokemon(&mut self, pokemon: CardIdx, to: Zone) -> Result<(), ZoneError> {
         let from = self
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
@@ -1648,7 +1670,7 @@ impl GameState {
         for tool in tools {
             self.discard_tool(pokemon, tool)?;
         }
-        self.move_card(pokemon, from, Location::new(from.player, Zone::Hand))
+        self.move_card(pokemon, from, Location::new(from.player, to))
     }
 
     /// `player` のサイドをすべて、切って山札の下にもどし、同じ枚数を山札の上から、裏のままサイドに置く。サイドが
@@ -1946,10 +1968,14 @@ impl GameState {
             .filter(|&viewer| {
                 let sees_source = match from.zone {
                     Zone::Hand => from.player == viewer,
-                    Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing => {
-                        self.card(card)
-                            .is_some_and(|instance| instance.is_known_by(viewer))
-                    }
+                    Zone::Active
+                    | Zone::Bench
+                    | Zone::Discard
+                    | Zone::Stadium
+                    | Zone::Playing
+                    | Zone::LostZone => self
+                        .card(card)
+                        .is_some_and(|instance| instance.is_known_by(viewer)),
                     Zone::Deck => sight.is_only(card) && self.has_pinned(card, from.player, viewer),
                     // 何枚目のサイドが動くかは、両者に見える。
                     Zone::Prizes => self
@@ -2135,7 +2161,12 @@ impl GameState {
             Zone::Deck => zones.deck(),
             Zone::Prizes => zones.prizes(),
             // 公開の領域は並びが見えるので、ほかのカードと取り違えない。
-            Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing => &[],
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Stadium
+            | Zone::Playing
+            | Zone::LostZone => &[],
         };
         // 残ったカードのうち、動いたカードと取り違えうるもの。
         let confusable = |instance: &CardInstance, viewer: PlayerId| {
@@ -2411,7 +2442,9 @@ impl GameState {
                     | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
                     // ベンチを減らしてから、きぜつの処理をする（公式 Q&A のゼロの大空洞）。
                     | Frame::KnockOut(
-                        KnockOutFrame::TrimBench { .. } | KnockOutFrame::TrimTools { .. }
+                        KnockOutFrame::TrimBench { .. }
+                            | KnockOutFrame::TrimTools { .. }
+                            | KnockOutFrame::HandOrLostZone { .. }
                     )
             )
         });
@@ -2780,7 +2813,7 @@ fn is_knocked_out(derived: &Derived, pokemon: &FieldPokemon) -> bool {
 /// `location` にあるカードを、必ず知っているプレイヤー（docs/design-decisions.md 7.1）。
 fn must_know(location: Location) -> &'static [PlayerId] {
     match location.zone {
-        Zone::Discard | Zone::Stadium | Zone::Playing => &PlayerId::ALL,
+        Zone::Discard | Zone::Stadium | Zone::Playing | Zone::LostZone => &PlayerId::ALL,
         Zone::Hand | Zone::Active | Zone::Bench => match location.player {
             PlayerId::P0 => &[PlayerId::P0],
             PlayerId::P1 => &[PlayerId::P1],
@@ -2793,9 +2826,13 @@ fn must_know(location: Location) -> &'static [PlayerId] {
 fn is_field(zone: Zone) -> bool {
     match zone {
         Zone::Active | Zone::Bench => true,
-        Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Stadium | Zone::Playing => {
-            false
-        }
+        Zone::Deck
+        | Zone::Hand
+        | Zone::Discard
+        | Zone::Prizes
+        | Zone::Stadium
+        | Zone::Playing
+        | Zone::LostZone => false,
     }
 }
 
@@ -2803,11 +2840,22 @@ fn is_field(zone: Zone) -> bool {
 fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
     match (to.zone, facing) {
         (
-            Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing,
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Stadium
+            | Zone::Playing
+            | Zone::LostZone,
             Facing::Up,
         ) => true,
         (
-            Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand | Zone::Stadium | Zone::Playing,
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Hand
+            | Zone::Stadium
+            | Zone::Playing
+            | Zone::LostZone,
             Facing::Down,
         )
         | (Zone::Hand, Facing::Up) => to.player == viewer,

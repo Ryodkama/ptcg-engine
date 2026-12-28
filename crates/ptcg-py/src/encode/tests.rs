@@ -359,6 +359,8 @@ fn vocabulary_names_match_the_dictionary() {
             E::OnlyTypeInPlay(T::Darkness),
             E::DamageToOpponentsBench(30),
             E::IgnoresResistance,
+            E::KnockedOutToLostZone,
+            E::PrizesToLostZone,
         ],
     );
     check_names(

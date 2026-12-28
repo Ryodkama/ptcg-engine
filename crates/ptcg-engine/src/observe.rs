@@ -122,6 +122,7 @@ pub struct PlayerView {
     #[serde(skip_serializing_if = "Option::is_none")]
     stadium_partner: Option<CardView>,
     playing: Vec<CardView>,
+    lost_zone: Vec<CardView>,
     setup: SetupReport,
     effects: Vec<PlayerEffectView>,
     listeners: Vec<PlayerListenerView>,
@@ -158,6 +159,12 @@ impl PlayerView {
     #[must_use]
     pub fn discard(&self) -> &[CardView] {
         &self.discard
+    }
+
+    /// ロストゾーン。並びは置いた順。両者に見える。
+    #[must_use]
+    pub fn lost_zone(&self) -> &[CardView] {
+        &self.lost_zone
     }
 
     /// 手札。自分の手札なら全部が見える。
@@ -751,6 +758,7 @@ impl GameState {
                 .stadium_partner()
                 .and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
+            lost_zone: self.card_views(zones.lost_zone()),
             setup: self.setup_report(owner),
             effects: self
                 .recorded_player_effects(owner)

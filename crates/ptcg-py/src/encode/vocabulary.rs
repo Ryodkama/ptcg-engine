@@ -254,6 +254,7 @@ names! {
         Discard "discard" = Zone::Discard,
         Deck "deck" = Zone::Deck,
         Prizes "prizes" = Zone::Prizes,
+        Lost "lost_zone" = Zone::Lost,
     }
 }
 
@@ -271,6 +272,7 @@ pub(super) enum Zone {
     Discard,
     Deck,
     Prizes,
+    Lost,
 }
 
 names! {
@@ -342,6 +344,7 @@ names! {
         ForbidAttack "ForbidAttack" = Purpose::ForbidAttack,
         FlipCoin "FlipCoin" = Purpose::FlipCoin,
         Amount "Amount" = Purpose::Amount,
+        ToLostZone "ToLostZone" = Purpose::ToLostZone,
     }
 }
 
@@ -497,6 +500,8 @@ names! {
         DamageToOpponentsBench "DamageToOpponentsBench" =
             ContinuousEffect::DamageToOpponentsBench(_),
         IgnoresResistance "IgnoresResistance" = ContinuousEffect::IgnoresResistance,
+        KnockedOutToLostZone "KnockedOutToLostZone" = ContinuousEffect::KnockedOutToLostZone,
+        PrizesToLostZone "PrizesToLostZone" = ContinuousEffect::PrizesToLostZone,
     }
 }
 

@@ -6,6 +6,7 @@ mod evolution;
 mod field;
 mod flow;
 mod instructions;
+mod lost_zone;
 mod sources;
 mod turns;
 
@@ -120,6 +121,7 @@ fn card_in(game: &Game, player: PlayerId, zone: Zone, id: CardId) -> CardIdx {
         Zone::Discard => zones.discard(),
         Zone::Prizes => zones.prizes(),
         Zone::Playing => zones.playing(),
+        Zone::LostZone => zones.lost_zone(),
         Zone::Stadium | Zone::Active | Zone::Bench => {
             panic!("場のポケモンは active と bench で見る")
         }

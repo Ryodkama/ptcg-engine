@@ -604,6 +604,7 @@ fn a_private_choice_among_known_cards_is_not_told() {
         let you = match zone {
             CardZone::Hand => side().hand(cards_in_pile),
             CardZone::Discard => side().discard(cards_in_pile),
+            CardZone::LostZone => side().lost_zone(cards_in_pile),
             CardZone::Deck => side().deck(cards_in_pile),
         };
         let mut game = Scenario::new(cards()).you(you).opponent(side()).build();

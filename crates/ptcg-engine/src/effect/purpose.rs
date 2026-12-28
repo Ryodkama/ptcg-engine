@@ -24,6 +24,8 @@ pub enum Purpose {
     ToDeckBottom,
     /// トラッシュする。
     Discard,
+    /// ロストゾーンに置く。
+    ToLostZone,
     /// ベンチに出す。
     ToBench,
     /// バトル場に出す。
@@ -346,6 +348,7 @@ impl<'a> Tracer<'a> {
             Effect::LookAtDeckTop { count, store, .. }
             | Effect::LookAtDeckBottom { count, store, .. }
             | Effect::DiscardDeckTop { count, store, .. }
+            | Effect::LoseDeckTop { count, store, .. }
             | Effect::PickUnseen { count, store, .. } => {
                 self.measure(count);
                 self.store(*store, false);
@@ -456,6 +459,9 @@ impl<'a> Tracer<'a> {
             Effect::ReturnToHand { target } => {
                 self.add_if(self.aims_at(*target), Purpose::ToHand);
             }
+            Effect::LosePokemon { target } => {
+                self.add_if(self.aims_at(*target), Purpose::ToLostZone);
+            }
             Effect::PutInActive { card } => self.add_if(self.holds(*card), Purpose::ToActive),
             Effect::ForbidAttack { target, attack, .. } => {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
@@ -521,6 +527,7 @@ fn moved_to(to: Destination) -> Purpose {
     match to {
         Destination::Hand => Purpose::ToHand,
         Destination::Discard => Purpose::Discard,
+        Destination::LostZone => Purpose::ToLostZone,
         Destination::DeckTop => Purpose::ToDeckTop,
         Destination::DeckBottom => Purpose::ToDeckBottom,
         Destination::Bench => Purpose::ToBench,

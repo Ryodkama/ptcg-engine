@@ -236,6 +236,9 @@ function playerNode(frame, player) {
   box.append(hiddenNode("サイド", seen.prizes, hidden.prizes));
   box.append(hiddenNode("山札", seen.deck, hidden.deck));
   box.append(hiddenNode("トラッシュ", { count: seen.discard.length, known: seen.discard }));
+  if (seen.lost_zone.length) {
+    box.append(hiddenNode("ロストゾーン", { count: seen.lost_zone.length, known: seen.lost_zone }));
+  }
   return box;
 }
 
