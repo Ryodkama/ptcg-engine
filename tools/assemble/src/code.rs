@@ -410,6 +410,7 @@ impl<'a> Writer<'a> {
             | TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::OpponentsActiveBenched
+            | TriggerWhen::DiscardedFromDeckByOpponent
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
             }

@@ -78,7 +78,7 @@ const PROMPTS: [EffectPrompt; 6] = [
     EffectPrompt::Option { count: 3 },
 ];
 
-const TIMINGS: [TriggerTiming; 7] = [
+const TIMINGS: [TriggerTiming; 8] = [
     TriggerTiming::OnDamaged,
     TriggerTiming::OnKnockOut,
     TriggerTiming::OnAttachEnergy,
@@ -86,6 +86,7 @@ const TIMINGS: [TriggerTiming; 7] = [
     TriggerTiming::AfterAttack,
     TriggerTiming::Checkup,
     TriggerTiming::OnBenched,
+    TriggerTiming::OnDiscardedFromDeck,
 ];
 
 fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
@@ -361,6 +362,7 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::OpponentsActiveBenched,
             TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
             TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+            TriggerWhen::DiscardedFromDeckByOpponent,
         ],
     );
 }

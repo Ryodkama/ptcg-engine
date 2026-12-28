@@ -1379,6 +1379,9 @@ impl EffectFrame {
                     discarded.push(state.move_deck_top(player, discard)?);
                     self.mark_performed();
                 }
+                for &card in &discarded {
+                    trigger::discarded_from_deck(state, card, self.owner, self.origin);
+                }
                 self.set_cards(store, discarded, Watchers::EVERYONE);
             }
             Effect::PickUnseen {
@@ -2355,12 +2358,17 @@ impl EffectFrame {
                 among: among.as_deref(),
             };
             let returns = !blocked && to == Destination::Discard && self.returns(state, card);
+            let from_deck = to == Destination::Discard
+                && matches!(locate(state, card), Some(Place::Pile(from)) if from.zone == Zone::Deck);
             let moved = !blocked && move_card(state, card, to, reveal, sight)?;
             if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {
                 let energy = card;
                 state.push_trigger_event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon });
             }
             self.moved(card);
+            if moved && from_deck {
+                trigger::discarded_from_deck(state, card, self.owner, self.origin);
+            }
             if moved {
                 self.mark_performed();
             } else {

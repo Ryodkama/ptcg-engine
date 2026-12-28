@@ -412,3 +412,81 @@ fn one_coin_decides_both_copies() {
         assert_eq!(used.iter().filter(|&&id| id == CARD).count(), 2);
     }
 }
+
+// --- 山札からトラッシュされたときに働く特性 ---
+
+const BURST: &str = "相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき、相手の山札を上から8枚トラッシュする。";
+
+/// [`FIRST`] が [`BURST`] を持つポケモンで、`text` のワザを使うポケモンがバトル場にいる場面。
+fn bursting(text: &str, own: Vec<CardId>, theirs: Vec<CardId>) -> Game {
+    let mut burr = named(FIRST, "はじけるポケモン", 300);
+    burr.abilities.push(ability(BURST));
+    let you = Side::new().active(HOLDER).deck(own);
+    let user = with_text(None, text);
+    let opponent = Side::new().active(PLAIN).deck(theirs);
+    place(
+        vec![CardData::Pokemon(burr)],
+        user,
+        no_card(),
+        you,
+        opponent,
+    )
+    .build()
+}
+
+#[effect_test(
+    "相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき、相手の山札を上から8枚トラッシュする。"
+)]
+fn a_pokemon_discarded_from_the_deck_strikes_back() {
+    const MILL: &str = "相手の山札を上から3枚トラッシュする。";
+    let mut game = bursting(
+        MILL,
+        vec![FIRE; 20],
+        vec![GRASS, FIRST, GRASS, GRASS, GRASS],
+    );
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Deck).len(), 12);
+    // 2 枚とも働く。順番は、番のプレイヤーが決める。
+    let mut game = bursting(
+        MILL,
+        vec![FIRE; 20],
+        vec![FIRST, FIRST, GRASS, GRASS, GRASS],
+    );
+    hit(&mut game);
+    let timing = TriggerTiming::OnDiscardedFromDeck;
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TriggerOrder { timing }));
+    let first = game.decision().choices()[0];
+    game.apply(first);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Deck).len(), 4);
+}
+
+/// 自分の効果でトラッシュしたときは働かない（公式 Q&A）。
+#[test]
+fn an_effect_of_its_own_side_does_not_count() {
+    let own = vec![FIRST, FIRE, FIRE];
+    let mut game = bursting(
+        "自分の山札を上から2枚トラッシュする。",
+        own,
+        vec![GRASS; 20],
+    );
+    let deck = game.ids(OPPONENT, Zone::Deck).len();
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Deck).len(), 1);
+    assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), deck - 1);
+}
+
+/// 働いた特性で相手の「はじけるポケモン」がトラッシュされても、相手の番ではないので続けては働かない。
+#[test]
+fn it_does_not_answer_another_one() {
+    let mill = "相手の山札を上から3枚トラッシュする。";
+    let own = [vec![FIRST], vec![FIRE; 9]].concat();
+    let mut game = bursting(mill, own, [vec![FIRST], vec![GRASS; 19]].concat());
+    let deck = game.ids(OPPONENT, Zone::Deck).len();
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Deck).len(), 2);
+    assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), deck - 4);
+}

@@ -588,6 +588,21 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             }))
         },
     },
+    // 自分のワザの効果でトラッシュしたときは働かない（公式 Q&A のナットレイ）。
+    Whole {
+        key: "相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき、\
+              相手の山札を上から{n}枚トラッシュする。",
+        build: |p, v| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::DiscardedFromDeckByOpponent,
+                effect: Effect::DiscardDeckTop {
+                    player: OPPONENT,
+                    count: Expr::Const(p.n(0)?),
+                    store: v.fresh()?,
+                },
+            }))
+        },
+    },
     // 進化させたときに使わなくても、きぜつしたときに使える（公式 Q&A のフライゴン）。
     Whole {
         key: "自分の番に、このカードを手札から出して進化させたときと、\

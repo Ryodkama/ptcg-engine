@@ -348,6 +348,7 @@ names! {
         AfterAttack "AfterAttack" = TriggerTiming::AfterAttack,
         Checkup "Checkup" = TriggerTiming::Checkup,
         OnBenched "OnBenched" = TriggerTiming::OnBenched,
+        OnDiscardedFromDeck "OnDiscardedFromDeck" = TriggerTiming::OnDiscardedFromDeck,
     }
 }
 
@@ -497,6 +498,8 @@ names! {
         OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched,
         EnergyAttachedFromHand "EnergyAttachedFromHand" = TriggerWhen::EnergyAttachedFromHand(_),
         EvolvedFromHand "EvolvedFromHand" = TriggerWhen::EvolvedFromHand(_),
+        DiscardedFromDeckByOpponent "DiscardedFromDeckByOpponent" =
+            TriggerWhen::DiscardedFromDeckByOpponent,
     }
 }
 

@@ -353,6 +353,7 @@ fn listener(when: TriggerWhen) -> Detail {
         | TriggerWhen::DamagedInActiveByOpponent
         | TriggerWhen::DamagedByOpponent
         | TriggerWhen::OpponentsActiveBenched
+        | TriggerWhen::DiscardedFromDeckByOpponent
         | TriggerWhen::Checkup
         | TriggerWhen::BasicPutOnBench { except: None }
         | TriggerWhen::AttachedFromHand(AttachedTo::Any)

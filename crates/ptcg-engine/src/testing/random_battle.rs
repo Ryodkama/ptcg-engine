@@ -118,9 +118,11 @@ const TOOL: CardId = CardId(41);
 const BINGE: CardId = CardId(47);
 /// 2 枚同時に使い、自分のたねポケモンを、トラッシュのたねポケモンと入れ替える。
 const PAIR_ITEM: CardId = CardId(48);
+/// 相手の山札をトラッシュするワザと、相手の効果で山札からトラッシュされたときに働く特性を持つ。
+const BURR: CardId = CardId(16);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 34] = [
+const POOL: [CardId; 35] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -155,9 +157,10 @@ const POOL: [CardId; 34] = [
     BINGE,
     HOARDER,
     PAIR_ITEM,
+    BURR,
 ];
-const BASICS: [CardId; 10] = [
-    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER,
+const BASICS: [CardId; 11] = [
+    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -523,7 +526,7 @@ fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
 }
 
 /// 受けたダメージ、退化、対戦準備についての効果のポケモン。
-fn later_pokemon() -> [(CardId, TestPokemon); 3] {
+fn later_pokemon() -> [(CardId, TestPokemon); 4] {
     use EnergyType::{Colorless, Fire};
     let forbid = Effect::seq([
         Effect::ChooseAttack {
@@ -586,7 +589,24 @@ fn later_pokemon() -> [(CardId, TestPokemon); 3] {
                     target: Target::This,
                 }),
         ),
+        (
+            BURR,
+            TestPokemon::basic(Colorless, 90)
+                .retreat(1)
+                .trigger(TriggerWhen::DiscardedFromDeckByOpponent, mill(3))
+                .attack(&[Colorless], 20)
+                .effect(mill(2)),
+        ),
     ]
+}
+
+/// 相手の山札を上から `count` 枚トラッシュする。
+fn mill(count: u16) -> Effect {
+    Effect::DiscardDeckTop {
+        player: PlayerSpec::Opponent,
+        count: Expr::Const(count),
+        store: V0,
+    }
 }
 
 /// 相手の手札 1 枚（オモテを見ない）、相手のバトルポケモンのどうぐ、スタジアムをトラッシュし、

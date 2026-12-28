@@ -3887,6 +3887,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき、相手の山札を上から{n}枚トラッシュする。（値 8）
+    Entry {
+        key: "相手の番に、\
+              このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュ\
+              されたとき、相手の山札を上から8枚トラッシュする。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::DiscardedFromDeckByOpponent,
+                effect: Effect::DiscardDeckTop {
+                    player: PlayerSpec::Opponent,
+                    count: n(8),
+                    store: Var(0),
+                },
+            }))
+        },
+    },
     // 句 自分のトラッシュにある「{card_name}」の枚数ぶん、このポケモンがワザを使うための無色エネルギーは少なくなる。
     Entry {
         key: "自分のトラッシュにある「{card_name}」の枚数ぶん、\
