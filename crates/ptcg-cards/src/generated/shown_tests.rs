@@ -12,10 +12,10 @@ use super::deck_tests::{
     sorted, with_ability, with_text,
 };
 use crate::data::CardData;
-use crate::testing::{NOT_TESTED, trainer};
+use crate::testing::{NOT_TESTED, ability, trainer};
 
-/// にげるためのエネルギーが 4 個の [`HEAVY`]。
-const HEAVY: CardId = CardId(30);
+/// テストごとに決めるポケモン。
+const OTHER: CardId = CardId(30);
 
 /// `player` の手札か山札のうち、相手が知っているカード。
 fn known_to_other(game: &Game, player: PlayerId, zone: Zone) -> Vec<CardId> {
@@ -215,6 +215,30 @@ fn energies_of_the_opponents_active_return_to_the_deck() {
     assert_eq!(shuffles(&mut declined), []);
 }
 
+/// 「おいしげる」で 2 個ぶんになった草エネルギーは、1 枚を 2 個として選べる（公式 Q&A のフライゴン）。
+#[test]
+fn one_energy_that_counts_as_two_is_enough() {
+    let text = "のぞむなら、相手のバトルポケモンについているエネルギーを2個選び、相手の山札にもどして切る。";
+    let doubling = "このポケモンがいるかぎり、自分のポケモン全員についている「基本草エネルギー」は、それぞれ草エネルギー2個ぶんとしてはたらく。この特性の効果は重ならない。";
+    let mut doubler = named(OTHER, "ふやすポケモン", 100);
+    doubler.abilities.push(ability(doubling));
+    let mut all = cards(with_text(Some((90, None)), text), no_card());
+    all.push(CardData::Pokemon(doubler));
+    let active = pokemon(PLAIN).energies([FIRE, GRASS]);
+    let opponent = Side::new().active(active).bench(OTHER);
+    let mut game = scenario_of(all, Side::new().active(HOLDER), opponent).build();
+    game.state_mut().take_events();
+    game.use_attack(0);
+    game.yes();
+    pick(&mut game, GRASS);
+    // 2 個選んだので、もう聞かれずに相手の番になる。
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    let left = game.active(OPPONENT).energies().to_vec();
+    let left: Vec<CardId> = left.into_iter().map(|card| game.id_of(card)).collect();
+    assert_eq!(left, [FIRE]);
+    assert_eq!(shuffles(&mut game), [OPPONENT]);
+}
+
 /// 選択肢の番号が枚数になる。山札より多くは選べない（公式の記述なし）。
 #[effect_test("のぞむなら、自分の山札を上から10枚までトラッシュし、その枚数×10ダメージ追加。")]
 fn damage_for_each_card_discarded_from_the_deck() {
@@ -249,21 +273,21 @@ fn damage_for_each_card_discarded_from_the_deck() {
 )]
 fn pokemon_are_searched_by_their_retreat_cost() {
     const TEXT: &str = "自分の山札から、にげるためのエネルギーが4個のポケモンを3枚まで選び、相手に見せて、手札に加える。そして山札を切る。";
-    let mut heavy = named(HEAVY, "おもいポケモン", 100);
+    let mut heavy = named(OTHER, "おもいポケモン", 100);
     heavy.retreat = RetreatCost(4);
     let mut all = cards(with_text(None, TEXT), no_card());
     all.push(CardData::Pokemon(heavy));
-    let deck = [HEAVY, PLAIN, HEAVY, FIRE, HEAVY, HEAVY];
+    let deck = [OTHER, PLAIN, OTHER, FIRE, OTHER, OTHER];
     let you = Side::new().active(HOLDER).deck(deck);
     let mut game = scenario_of(all, you, plain()).build();
     game.use_attack(0);
-    assert_eq!(offered(&mut game), [HEAVY]);
+    assert_eq!(offered(&mut game), [OTHER]);
     for _ in 0..3 {
-        pick(&mut game, HEAVY);
+        pick(&mut game, OTHER);
     }
     game.decision();
-    assert_eq!(game.ids(YOU, Zone::Hand), [HEAVY; 3]);
-    assert_eq!(known_to_other(&game, YOU, Zone::Hand), [HEAVY; 3]);
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER; 3]);
+    assert_eq!(known_to_other(&game, YOU, Zone::Hand), [OTHER; 3]);
     assert_eq!(game.ids(YOU, Zone::Deck).len(), 3);
 }
 
