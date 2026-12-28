@@ -102,6 +102,29 @@ pub(crate) struct AttackKnockOut {
     pub(crate) user_card: Option<CardId>,
 }
 
+/// ワザのダメージを受けても、「きぜつせず、残り HP が 10 で残る」効果で残ったポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Survivor {
+    pokemon: PokemonId,
+    /// 残ったときの、いちばん上のカード。
+    card: CardIdx,
+    /// 残ったときにのっていたダメカン。
+    counters: DamageCounters,
+}
+
+impl Survivor {
+    /// ダメージを受けて残った、場のポケモン `card`。
+    pub(crate) fn new(state: &GameState, card: CardIdx) -> Option<Self> {
+        let at = state.find_pokemon(card)?;
+        let (_, pokemon) = state.zones(at.player).find_pokemon(card)?;
+        Some(Self {
+            pokemon: pokemon.id(),
+            card,
+            counters: pokemon.damage_counters(),
+        })
+    }
+}
+
 /// きぜつしたポケモン 1 匹。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnockedOut {
@@ -149,6 +172,32 @@ pub(crate) fn change_prizes(
 /// ワザのダメージによるきぜつは [`check_after_attack`] で始める。
 pub(crate) fn check(state: &mut GameState) -> Result<(), InternalError> {
     begin(state, &[], None)
+}
+
+/// 「残り HP が 10 で残る」効果で残った `survivors` が、同じワザの効果で最大 HP が下がって残り HP がなくなって
+/// いれば、残り HP が 10 になるようにダメカンを減らす（公式 Q&A のトドロクツキex「カラミティストーム」）。
+/// 残ったあとにダメカンが増えたか、進化や退化をしたポケモンは、ふつうにきぜつする（公式の記述なし）。
+pub(crate) fn keep_survivors(
+    state: &mut GameState,
+    survivors: &[Survivor],
+) -> Result<(), InternalError> {
+    for survivor in survivors {
+        let top = field_card(state, survivor.pokemon);
+        let Some(card) = top.filter(|&card| card == survivor.card) else {
+            continue;
+        };
+        let derived = Arc::clone(state.derived());
+        let Some((current, max_hp)) = current_and_max(state, &derived, card) else {
+            continue;
+        };
+        if current > survivor.counters || !current.knocks_out(max_hp) {
+            continue;
+        }
+        let kept = (max_hp.0 / 10).saturating_sub(1);
+        let excess = DamageCounters(current.0.saturating_sub(kept));
+        state.remove_damage_counters(card, excess)?;
+    }
+    Ok(())
 }
 
 /// ワザの最後のきぜつの確認。`damaged` は、このワザのダメージをのせて残り HP がなくなった

@@ -4,12 +4,15 @@
 use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{
-    ContinuousEffect, FieldFilter, Passive, PassiveCondition, Position, Recipients, TriggerWhen,
-    UseEffect, Whose,
+    ContinuousEffect, DamageCondition, FieldFilter, Passive, PassiveCondition, Position,
+    Recipients, TriggerWhen, UseEffect, Whose,
 };
 use crate::config::{ChanceMode, GameConfig};
 use crate::damage::DamageSpec;
-use crate::effect::{Cond, Expr, PlayerSpec, Target};
+use crate::effect::{
+    CardFilter, CardSource, Cond, Destination, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
+    Selection, Target, Var,
+};
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::testing::PokemonSpec;
 
@@ -245,6 +248,96 @@ fn a_survival_tool_is_discarded_after_saving_its_holder() {
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(9));
         assert_eq!(game.active(OPPONENT).tools().len(), left);
     }
+}
+
+/// HP がまんたんなら、残り HP 10 で残る特性。
+fn sturdy() -> Passive {
+    this(ContinuousEffect::SurviveAttack {
+        full_hp: true,
+        when: DamageCondition::OpponentsPokemon,
+    })
+}
+
+/// 残ったことは、ワザの途中で保存しても残る。そのあと最大 HP が下がっても、残り HP 10 で残る（公式 Q&A の
+/// トドロクツキex「カラミティストーム」）。
+#[test]
+fn a_survivor_is_kept_after_saving_in_the_middle_of_the_attack() {
+    let everyone = Recipients::Field(FieldFilter::new(Whose::Both, Position::Any));
+    let (chosen, stadium) = (Var(0), Var(1));
+    let discard_stadium = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: chosen,
+        },
+        Effect::CollectCards {
+            from: CardSource::Stadium,
+            filter: CardFilter::Any,
+            store: stadium,
+        },
+        Effect::MoveCards {
+            cards: stadium,
+            to: Destination::Discard,
+        },
+    ]);
+    let setup = Setup {
+        user: TestPokemon::basic(FIRE, 200)
+            .attack(&[], 130)
+            .effect(discard_stadium),
+        stadium: vec![Passive::new(everyone, ContinuousEffect::MaxHp(30))],
+        ..Setup::new([sturdy()])
+    };
+    let mut game = setup.game(TARGET.into(), &[]);
+    attack(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(12));
+    let saved = serde_json::to_value(game.state()).unwrap();
+    assert!(saved.to_string().contains("survivors"));
+    let restored = GameState::restore(saved, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+    *game.state_mut() = restored;
+    let first = game.decision().choices()[0];
+    game.apply(first);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(9));
+}
+
+/// 残ったポケモンの最大 HP が、きぜつの処理の中で下がれば、続けてきぜつする（公式の記述なし）。
+#[test]
+fn a_survivor_is_knocked_out_when_its_max_hp_drops_in_the_knock_out_process() {
+    const BOOSTER: CardId = CardId(8);
+    let own = Recipients::Field(FieldFilter::new(Whose::Own, Position::Any));
+    let boost = Passive::new(own, ContinuousEffect::MaxHp(40));
+    let everyone = Target::Field(PlayerSpec::Opponent);
+    let user = TestPokemon::basic(FIRE, 200)
+        .attack(&[], 140)
+        .damage([DamageSpec::new(everyone, Expr::Const(140))]);
+    let cards = TestCatalog::new()
+        .add_pokemon(USER, user)
+        .add_pokemon(TARGET, plain().ability([sturdy()]))
+        .add_pokemon(BOOSTER, plain().ability([boost]))
+        .add_pokemon(OTHER, TestPokemon::basic(COLORLESS, 300))
+        .build();
+    let side = || Side::new().deck([OTHER; 5]).prizes([OTHER; 3]);
+    let game = |bench: CardId| {
+        let mut game = Scenario::new(cards.clone())
+            .turn(3)
+            .you(side().active(USER))
+            .opponent(side().active(TARGET).bench(OTHER).bench(bench))
+            .build();
+        attack(&mut game);
+        game
+    };
+    let mut boosted = game(BOOSTER);
+    assert_eq!(
+        boosted.waiting(),
+        (YOU, DecisionKind::TakePrize { count: 2 })
+    );
+    let discard = boosted.ids(OPPONENT, Zone::Discard);
+    assert!(discard.contains(&TARGET) && discard.contains(&BOOSTER));
+    // 最大 HP が変わらなければ、残る。
+    assert_eq!(game(OTHER).damage_counters(OPPONENT), DamageCounters(9));
 }
 
 /// パンツァーホーン：前の相手の番に受けたダメージは、回復しても、ベンチにもどっても変わらず、次の番には残らない。
