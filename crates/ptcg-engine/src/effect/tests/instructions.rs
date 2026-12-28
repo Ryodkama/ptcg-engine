@@ -1290,6 +1290,74 @@ fn hiding_no_cards_does_not_count_for_and_then() {
     }
 }
 
+/// 山札を下から引く。足りなければ、あるだけ引く。どのカードを引いたかは、自分だけが知る。
+#[test]
+fn cards_are_drawn_from_the_bottom_of_the_deck() {
+    let bottom = |count| Effect::DrawFromBottom {
+        player: PlayerSpec::You,
+        count: Expr::Const(count),
+    };
+    let deck = [OTHER, FIRE_ENERGY, FILLER];
+    let mut game = resolving(Side::new().active(MON).deck(deck), bottom(2));
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [FILLER, FIRE_ENERGY]);
+    assert_eq!(game.ids(YOU, Zone::Deck), [OTHER]);
+    let drawn = card_in(&game, YOU, Zone::Hand, FILLER);
+    assert!(!game.state().card(drawn).unwrap().is_known_by(OPPONENT));
+
+    let mut game = resolving(Side::new().active(MON).deck(deck), bottom(5));
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand).len(), 3);
+}
+
+/// 前に山札の下に置いたカードを引けば、位置を知っていた相手には、どのカードかが分かる。
+#[test]
+fn drawing_a_card_known_to_be_at_the_bottom_shows_which_it_is() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FILLER]),
+        Effect::seq([]),
+    );
+    let known = card_in(&game, YOU, Zone::Deck, FILLER);
+    game.state_mut().reveal_in_place(known, OPPONENT).unwrap();
+    game.resolve(Effect::DrawFromBottom {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+    });
+    assert_resolved(&mut game);
+    assert!(game.state().card(known).unwrap().is_known_by(OPPONENT));
+}
+
+/// 公式 Q&A のマホイップとスコヴィラン：ついている基本エネルギーのタイプと、カードに書かれたタイプを比べる。
+#[test]
+fn pokemon_can_be_filtered_by_the_type_of_attached_basic_energy() {
+    let filter = CardFilter::PokemonOfBasicEnergyOn(Target::This);
+    for (energies, expected) in [
+        (vec![FIRE_ENERGY], vec![MON, EVOLVED]),
+        (vec![FIRE_ENERGY, WATER_ENERGY], vec![MON, OTHER, EVOLVED]),
+        (vec![], vec![]),
+    ] {
+        let active = pokemon(MON).energies(energies);
+        let hand = [MON, OTHER, FILLER, EVOLVED, FIRE_ENERGY];
+        let mut game = scenario(Side::new().active(active).hand(hand)).build();
+        game.resolve(Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Hand,
+                },
+                filter: filter.clone(),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]));
+        assert_resolved(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Discard), expected);
+    }
+}
+
 /// 「このポケモンがバトル場をはなれたら、この効果はなくなる」。もどっても、なくなったまま。
 #[test]
 fn a_player_effect_can_end_when_its_user_leaves_the_active_spot() {

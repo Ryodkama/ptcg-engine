@@ -233,3 +233,32 @@ fn a_benched_pokemon_does_not_order_an_ability_for_the_active_spot() {
         assert_eq!(game.damage_counters(YOU).0, counters);
     }
 }
+
+/// 「次の相手の番、このポケモンに、相手が手札からエネルギーをつけたなら、相手の番は終わる」。ワザの効果でも、
+/// 働くのは相手の番なので終わる。
+#[test]
+fn attaching_from_the_hand_can_end_the_turn() {
+    let listen = Effect::Listen {
+        target: Target::Active(PlayerSpec::Opponent),
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+            effect: Effect::EndTurn,
+        }),
+        duration: Duration::OpponentsNextTurn,
+    };
+    for (to_active, ends) in [(true, true), (false, false)] {
+        let side = || Side::new().active(PLAIN).bench(DARK).deck([PLAIN; 3]);
+        let mut game = game(side(), side().hand([ENERGY]));
+        game.resolve(listen.clone());
+        game.end_turn();
+        let energy = game.in_hand(OPPONENT, ENERGY);
+        let to = if to_active {
+            game.active(OPPONENT).card()
+        } else {
+            game.bench(OPPONENT, 0).card()
+        };
+        game.apply(Choice::Attach { energy, to });
+        let player = if ends { YOU } else { OPPONENT };
+        assert_eq!(game.waiting(), (player, DecisionKind::MainAction));
+    }
+}

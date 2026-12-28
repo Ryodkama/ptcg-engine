@@ -624,6 +624,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::SameNameAsField(_)
         | CardFilter::CanBeBenched
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1 => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
@@ -696,6 +697,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::AnyOf(_)
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1 => Err(BuildError::Unsupported("つけられるのはエネルギーだけ")),
     }
 }
@@ -1321,6 +1323,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1 => false,
     }
 }

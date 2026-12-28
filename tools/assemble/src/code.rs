@@ -686,6 +686,11 @@ impl<'a> Writer<'a> {
                 self.name("PlayerSpec", player),
                 self.expr(count)?
             ),
+            Effect::DrawFromBottom { player, count } => format!(
+                "Effect::DrawFromBottom {{ player: {}, count: {} }}",
+                self.name("PlayerSpec", player),
+                self.expr(count)?
+            ),
             Effect::DiscardDeckTop {
                 player,
                 count,
@@ -2087,6 +2092,12 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.name("EvolveTiming", timing)
             ),
+            CardFilter::PokemonOfBasicEnergyOn(target) => {
+                format!(
+                    "CardFilter::PokemonOfBasicEnergyOn({})",
+                    self.target(*target)
+                )
+            }
             CardFilter::ResistsType(energy) => format!(
                 "CardFilter::ResistsType({})",
                 self.name("EnergyType", energy)

@@ -1316,6 +1316,17 @@ impl Scope<'_> {
                 let resistance = stats.and_then(|stats| stats.resistance);
                 resistance.is_some_and(|resistance| resistance.energy_type == *wanted)
             }
+            CardFilter::PokemonOfBasicEnergyOn(target) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| {
+                    let of_type = CardFilter::BasicEnergyOf(stats.pokemon_type);
+                    let mut holders = self.targets(*target).into_iter();
+                    holders.any(|holder| {
+                        let mut energies = holder.energies().iter();
+                        energies.any(|&energy| self.matches(energy, &of_type, &[]))
+                    })
+                })
+            }
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }

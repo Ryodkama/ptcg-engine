@@ -491,7 +491,7 @@ impl<'a> Walker<'a> {
             Effect::ShuffleToDeckBottom { cards } => self.known.filled.contains(*cards),
             // 見せれば、知識が変わる。
             Effect::Reveal { cards } => self.known.filled.contains(*cards),
-            Effect::Draw { player, count } => {
+            Effect::Draw { player, count } | Effect::DrawFromBottom { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
             Effect::DiscardDeckTop {
@@ -1086,7 +1086,9 @@ fn in_order(effect: &Effect) -> Vec<&Effect> {
 /// `filter` が、選んだポケモンかカードで決まるか。
 fn depends_on_chosen(filter: &CardFilter) -> bool {
     match filter {
-        CardFilter::EvolvesFrom(target, _) => matches!(target, Target::Chosen(_)),
+        CardFilter::EvolvesFrom(target, _) | CardFilter::PokemonOfBasicEnergyOn(target) => {
+            matches!(target, Target::Chosen(_))
+        }
         CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
             filters.iter().any(depends_on_chosen)
         }

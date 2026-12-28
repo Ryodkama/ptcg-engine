@@ -1891,6 +1891,22 @@ impl GameState {
         Ok(top)
     }
 
+    /// `player` が山札のいちばん下のカードを引く。山札が無ければ、何もせずに `false`。
+    pub(crate) fn draw_deck_bottom(&mut self, player: PlayerId) -> Result<bool, ZoneError> {
+        let Some(&bottom) = self.zones(player).deck().first() else {
+            return Ok(false);
+        };
+        // いちばん下のカードが動くことは、両者に分かる。
+        let among = [bottom];
+        let sight = Sight {
+            among: Some(&among),
+            ..Sight::default()
+        };
+        let [from, to] = [Zone::Deck, Zone::Hand].map(|zone| Location::new(player, zone));
+        self.move_card_facing(bottom, from, to, Facing::Up, DeckEnd::Top, sight)?;
+        Ok(true)
+    }
+
     /// `card` を `from` から `to` へ動かすのが見えないプレイヤー。動かす前に呼ぶ。
     ///
     /// `sight` で知っているか、移動先でカードが見えるか、移動元でどのカードか分かっていれば、見える。

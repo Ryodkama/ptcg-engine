@@ -163,7 +163,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             }
         }
         Effect::Clear(cleared) => Use::storing(false, *cleared, var),
-        Effect::Draw { count, .. } => Use::reading(in_expr(count, var)),
+        Effect::Draw { count, .. } | Effect::DrawFromBottom { count, .. } => {
+            Use::reading(in_expr(count, var))
+        }
         Effect::ForbidAttack { target, attack, .. } => {
             Use::reading(*attack == var || in_target(*target, var))
         }
@@ -299,7 +301,9 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
 
 pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
     match filter {
-        CardFilter::EvolvesFrom(target, _) => in_target(*target, var),
+        CardFilter::EvolvesFrom(target, _) | CardFilter::PokemonOfBasicEnergyOn(target) => {
+            in_target(*target, var)
+        }
         CardFilter::NotChosen(read) => *read == var,
         CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
             filters.iter().any(|filter| in_card_filter(filter, var))

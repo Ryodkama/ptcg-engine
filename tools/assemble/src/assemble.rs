@@ -2011,6 +2011,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
         | Effect::Draw { .. }
+        | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
