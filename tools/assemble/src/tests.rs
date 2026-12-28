@@ -515,6 +515,9 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
         .chain(whole::older::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
@@ -632,6 +635,7 @@ fn damage_to_each_of_a_group() {
 #[test]
 fn coin_damage() {
     let flip = |flips| Effect::FlipCoins {
+        player: YOU,
         flips,
         store: Var(0),
     };
@@ -1410,6 +1414,7 @@ fn eval(e: &Expr) -> u16 {
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived
@@ -1542,6 +1547,7 @@ fn coin_heads_conditions_an_effect() {
             damage: vec![opp_active(c(20))],
             effects: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1561,6 +1567,7 @@ fn coin_heads_adds_damage_before_damage() {
         def("コインを1回投げオモテなら、20ダメージ追加。", plus(10)),
         AttackDef {
             before_damage: Some(Effect::FlipCoins {
+                player: YOU,
                 flips: Flips::Times(c(1)),
                 store: Var(0)
             }),
@@ -1589,6 +1596,7 @@ fn coin_tails_fails_and_the_same_coin_is_reused() {
         AttackDef {
             before_damage: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1767,6 +1775,9 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::shown::ATTACKS)
         .chain(whole::sv::ATTACKS)
         .chain(whole::older::ATTACKS)
+        .chain(whole::promo::ATTACKS)
+        .chain(whole::obsidian::ATTACKS)
+        .chain(whole::violet::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);

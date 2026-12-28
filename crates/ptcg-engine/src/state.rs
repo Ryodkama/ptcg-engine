@@ -207,6 +207,7 @@ impl UncheckedGameState {
             used_abilities,
             triggers,
         } = self;
+        let catalog = catalog_of(catalog, &cards);
         let board = Board {
             cards: Shared::new(cards),
             players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
@@ -226,11 +227,20 @@ impl UncheckedGameState {
             triggers,
         };
         GameState {
-            catalog: Catalog::new(catalog),
+            catalog,
             core: Cached::new(core),
             events: EventQueue::default(),
         }
     }
+}
+
+/// `cards` で対戦する状態が持つ、カードの定義。
+fn catalog_of(catalog: Arc<dyn CardCatalog>, cards: &[CardInstance]) -> Catalog {
+    let mut catalog = Catalog::new(catalog);
+    for card in cards {
+        catalog.add_card(card.id());
+    }
+    catalog
 }
 
 /// 番の中の行動を待っている状態の材料。
@@ -253,6 +263,7 @@ pub(crate) struct MainActionParts {
 impl MainActionParts {
     /// 条件を確かめずに状態にする。呼ぶ側が、そのあとで条件を確かめる。
     pub(crate) fn into_state_unchecked(self, catalog: Arc<dyn CardCatalog>) -> GameState {
+        let catalog = catalog_of(catalog, &self.cards);
         let board = Board {
             cards: Shared::new(self.cards),
             players: self.players.map(Shared::new),
@@ -272,7 +283,7 @@ impl MainActionParts {
             triggers: self.triggers,
         };
         GameState {
-            catalog: Catalog::new(catalog),
+            catalog,
             core: Cached::new(core),
             events: EventQueue::default(),
         }
@@ -722,9 +733,17 @@ impl GameState {
         Ok(())
     }
 
+    /// これから対戦のカードを `ids` にすることを、カードの定義に伝える。
+    pub(crate) fn expect_cards(&mut self, ids: &[CardId]) {
+        for &id in ids {
+            self.catalog.add_card(id);
+        }
+    }
+
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
         let idx =
             u16::try_from(self.core.board.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
+        self.catalog.add_card(card.id());
         self.core.board.cards.push(card);
         Ok(CardIdx(idx))
     }
@@ -1648,6 +1667,31 @@ impl GameState {
         Ok(!prizes.is_empty())
     }
 
+    /// `player` の、ウラになっているサイドを、状態の乱数で切り、空いた所に置き直す。どのカードがあるかの知識は
+    /// 残り、位置の知識は消える。
+    pub(crate) fn shuffle_prizes(&mut self, player: PlayerId) {
+        let prizes = self.zones(player).prizes().to_vec();
+        let (slots, mut cards): (Vec<usize>, Vec<CardIdx>) = (prizes.into_iter().enumerate())
+            .filter(|&(_, card)| !self.is_face_up_prize(card))
+            .unzip();
+        self.rng_mut().shuffle(&mut cards);
+        let zones = self.zones_mut(player);
+        for &card in &cards {
+            zones.remove(Zone::Prizes, card);
+        }
+        for (slot, &card) in slots.into_iter().zip(&cards) {
+            zones.insert_prize(slot, card);
+        }
+        for card in cards {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                for viewer in PlayerId::ALL {
+                    instance.forget_position(viewer);
+                }
+            }
+        }
+        self.emit(Event::PrizesShuffled { player });
+    }
+
     /// 場のポケモン `pokemon`（いちばん上のカード）に、`attacker` のワザのダメージでダメカンを
     /// `counters` 個のせる。
     ///
@@ -2215,6 +2259,27 @@ impl GameState {
         Ok(())
     }
 
+    /// `card` を全員に見せる。持ち主の相手には、前から知っているカードでも、見せたことを出来事で伝える。
+    /// 同じ効果で見たばかりのプレイヤー `just_seen` には、重ねて伝えない。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::reveal`] と同じ。
+    pub(crate) fn show(
+        &mut self,
+        card: CardIdx,
+        just_seen: Option<PlayerId>,
+    ) -> Result<(), ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        for viewer in PlayerId::ALL {
+            let again = viewer != owner && just_seen != Some(viewer);
+            if again || !self.is_known(card, viewer) {
+                self.reveal(card, viewer)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 山札かサイドの決まった位置の `card` を `viewer` に見せる。位置も知る。
     ///
     /// # Errors
@@ -2230,6 +2295,15 @@ impl GameState {
             instance.set_placed(viewer, true);
         }
         Ok(())
+    }
+
+    /// 決まった位置の `card` を、出来事を出さずに `viewer` だけに見せる。相手に、見たことを伝えないときに使う。
+    pub(crate) fn peek_in_place(&mut self, card: CardIdx, viewer: PlayerId) {
+        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+            instance.set_known(viewer, true);
+            instance.set_placed(viewer, true);
+        }
+        self.deduce_prizes(viewer);
     }
 
     /// `player` のサイドのうち、`card` がオモテになっているか。
@@ -2255,7 +2329,7 @@ impl GameState {
         }
     }
 
-    /// サイドの `prize` を持ち主の手札に加え、手札の `card` を同じ位置に置く。オモテだったサイドは、入れ替えても
+    /// サイドの `prize` を持ち主の手札に加え、手札か使用中の `card` を同じ位置に置く。オモテだったサイドは、入れ替えても
     /// オモテのまま。`watchers` は、手札のどのカードが動くかを知っている。どちらかがもう無ければ、何もせず
     /// `false`。
     pub(crate) fn swap_prize(&mut self, prize: CardIdx, card: CardIdx, watchers: Watchers) -> bool {
@@ -2268,7 +2342,9 @@ impl GameState {
         );
         let zones = self.zones(owner);
         let slot = zones.prizes().iter().position(|&other| other == prize);
-        let Some(slot) = slot.filter(|_| zones.contains(Zone::Hand, card)) else {
+        let held = [Zone::Hand, Zone::Playing];
+        let held = held.into_iter().find(|&zone| zones.contains(zone, card));
+        let Some((slot, held)) = slot.zip(held.map(|zone| Location::new(owner, zone))) else {
             return false;
         };
         let face_up = self.is_face_up_prize(prize);
@@ -2278,16 +2354,16 @@ impl GameState {
         zones.insert(Zone::Hand, prize);
         self.update_knowledge(prize, prizes, hand, Facing::Up, Watchers::NOBODY, &blind);
         self.emit_move(prize, prizes, hand, blind);
-        let blind = self.blind_viewers(card, hand, prizes, Facing::Up, watchers.into());
+        let blind = self.blind_viewers(card, held, prizes, Facing::Up, watchers.into());
         let zones = self.zones_mut(owner);
-        zones.remove(Zone::Hand, card);
+        zones.remove(held.zone, card);
         zones.insert_prize(slot, card);
-        self.update_knowledge(card, hand, prizes, Facing::Up, watchers, &blind);
+        self.update_knowledge(card, held, prizes, Facing::Up, watchers, &blind);
         if face_up {
             self.set_prize_face_up(card);
         }
         let blind = if face_up { ArrayVec::new() } else { blind };
-        self.emit_move(card, hand, prizes, blind);
+        self.emit_move(card, held, prizes, blind);
         true
     }
 

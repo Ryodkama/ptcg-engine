@@ -170,6 +170,13 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::SurviveAttackOnHeads
         | E::SurviveAttackThenDiscard
         | E::NoCountersFromOpponents
+        | E::NoStadiumEffects
+        | E::KeepsDeck
+        | E::CannotTakeFromDiscard
+        | E::KeepsTrainersInDiscard
+        | E::CoinsAreTails
+        | E::CannotEvolveByHand
+        | E::OnlyInSetup
         | E::NoOpponentsEffects
         | E::NoOpponentsAbilityEffects
         | E::CountersCannotMove
@@ -190,6 +197,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
         E::BenchCapacity(count)
         | E::ToolCapacity(count)
+        | E::SleepCoins(count)
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,
@@ -285,6 +293,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             when: damage_condition(condition),
             ..amount(damage)
         },
+        E::NoCountersFromOpponentsAttacks(attacker) => argument(attacker_kind(attacker)),
         E::KeepsCondition(condition) => argument(Argument::Condition(condition)),
         // どの名前かは `signature` で見分ける。
         E::EvolvesFromHandAs { name: _, into } => argument(Argument::Tag(into)),
@@ -407,7 +416,8 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         // たねポケモンに限るかは `signature` で見分ける。
         AttackerKind::WithTag(tag) | AttackerKind::BasicWithTag(tag) => Argument::Tag(tag),
         AttackerKind::InCondition(condition) => Argument::Condition(condition),
-        AttackerKind::WithAbility => Argument::WithAbility,
+        // 除く名前は `signature` で見分ける。
+        AttackerKind::WithAbility | AttackerKind::WithAbilityExcept(_) => Argument::WithAbility,
         AttackerKind::WithSpecialEnergy => Argument::WithSpecialEnergy,
         // 個数は `signature` で見分ける。
         AttackerKind::EnergiesAtMost(_) => Argument::EnergiesAtMost,

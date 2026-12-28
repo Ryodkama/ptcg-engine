@@ -3,10 +3,11 @@ use std::fmt::Debug;
 
 use ptcg_engine::{
     AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, BaseDamageChange,
-    CardId, CardTag, CardTags, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType, GameConfig,
-    KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource, SkillNameId,
-    SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity, ContinuousEffect,
+    CounterChange, CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType,
+    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource,
+    SkillNameId, SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen,
+    Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -69,7 +70,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 8] = [
+const PROMPTS: [EffectPrompt; 9] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
@@ -79,6 +80,9 @@ const PROMPTS: [EffectPrompt; 8] = [
     EffectPrompt::Reflip { heads: 1, tails: 2 },
     EffectPrompt::Prize {
         player: PlayerId::P1,
+    },
+    EffectPrompt::Hp {
+        name: CardName(CardId(1)),
     },
 ];
 
@@ -130,6 +134,13 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         Choice::Yes,
         Choice::No,
         Choice::Option(1),
+        Choice::BenchAttack {
+            pokemon: target,
+            of: Some(card),
+            attack: AttackIndex(1),
+        },
+        Choice::Number(120),
+        Choice::OtherNumber,
     ]
 }
 
@@ -352,6 +363,15 @@ fn vocabulary_names_match_the_dictionary() {
             E::HealsDouble,
             E::DamageToOpponentsBench(30),
             E::IgnoresResistance,
+            E::NoStadiumEffects,
+            E::NoCountersFromOpponentsAttacks(AttackerKind::Basic),
+            E::KeepsDeck,
+            E::CannotTakeFromDiscard,
+            E::OnlyInSetup,
+            E::CannotEvolveByHand,
+            E::CoinsAreTails,
+            E::KeepsTrainersInDiscard,
+            E::SleepCoins(2),
         ],
     );
     check_names(
@@ -515,10 +535,12 @@ fn every_decision_and_action_is_encoded() {
             Choice::Retreat | Choice::DiscardFossil { .. } => [0, NO_ROW, active_card, 0, -1],
             Choice::Attack { .. } => [0, NO_ROW, active_card, 0, 1],
             Choice::AttackOf { .. } => [hand_row, NO_ROW, hand_card, 0, 1],
+            Choice::BenchAttack { .. } => [0, hand_row, active_card, hand_card, 1],
             Choice::UseAbility { .. } => [0, NO_ROW, active_card, 0, 0],
             Choice::Count(n) | Choice::PrizeSlot(n) | Choice::Option(n) => {
                 [NO_ROW, NO_ROW, 0, 0, i32::from(n)]
             }
+            Choice::Number(n) => [NO_ROW, NO_ROW, 0, 0, i32::from(n)],
             // スタジアムは場に無い。
             Choice::GoFirst
             | Choice::GoSecond
@@ -526,7 +548,8 @@ fn every_decision_and_action_is_encoded() {
             | Choice::EndTurn
             | Choice::Done
             | Choice::Yes
-            | Choice::No => [NO_ROW, NO_ROW, 0, 0, -1],
+            | Choice::No
+            | Choice::OtherNumber => [NO_ROW, NO_ROW, 0, 0, -1],
         };
         assert_eq!(row[1..], expected, "{choice:?}");
     }
@@ -769,6 +792,36 @@ fn a_reused_encoding_equals_a_new_one() {
         let action = chooser.choose(game.num_actions()).unwrap();
         game.step(i64::try_from(action).unwrap()).unwrap();
     }
+}
+
+/// HP を答える判断には、伝えられた名前と、答える数が出る。どのカードかは出ない。
+#[test]
+fn an_hp_question_shows_the_told_name_and_the_numbers() {
+    let cards = testing::cards();
+    let game = game_in_progress();
+    let me = game.player().unwrap();
+    let name = testing::decks()[0]
+        .iter()
+        .find_map(|&id| cards.db().named_pokemon(id))
+        .unwrap()
+        .name;
+    let decision: PendingDecision = serde_json::from_value(json!({
+        "player": me,
+        "kind": {"EffectChoice": {"source": 0, "prompt": {"Hp": {"name": name}}}},
+        "choices": [Choice::Number(60), Choice::Number(310), Choice::OtherNumber],
+        "picks": Picks::ONE,
+    }))
+    .unwrap();
+    let mut encoding = Encoding::default();
+    let observation = game.observe(me).unwrap();
+    encoding.fill(cards.db(), &observation, Some(&decision));
+    let told = card_number(cards.db(), name.0);
+    let of = |table, name| column(&encoding, table, name);
+    assert_eq!(of(Table::Globals, "decision_name"), [told]);
+    assert_eq!(of(Table::Actions, "number"), [60, 310, -1]);
+    assert_eq!(of(Table::Actions, "source_card"), [0; 3]);
+    let keys: BTreeSet<i64> = encoding.action_keys().collect();
+    assert_eq!(keys.len(), 3);
 }
 
 /// 行動の値は、同じカードでも、付いているポケモンか、持ち主が違えば違う。

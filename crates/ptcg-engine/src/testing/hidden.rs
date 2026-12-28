@@ -343,6 +343,14 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
     let opponent = viewer.opponent();
     // 記録や処理の途中から指されているカードは、中身が見えている。
     let saved = state.identified_cards();
+    // 名前だけを伝えられたカードは、手札から動かさず、あとで別のカードと入れ替える。
+    let told = state
+        .told_card()
+        .filter(|&card| state.zones(opponent).hand().contains(&card));
+    let hidden_told = told.filter(|&card| !state.is_known(card, viewer));
+    if let Some(card) = hidden_told {
+        state.cards_and_zones_mut().0[card.as_usize()].set_known(viewer, true);
+    }
     let (cards, zones) = state.cards_and_zones_mut();
     for (owner, zones) in PlayerId::ALL.into_iter().zip(zones.iter_mut()) {
         let anchors: Vec<_> = zones
@@ -411,12 +419,62 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
             }
         }
     }
+    if let Some(card) = hidden_told {
+        state.cards_and_zones_mut().0[card.as_usize()].set_known(viewer, false);
+    }
+    if let Some(told) = told
+        && rival != Rival::OnlyOrder
+    {
+        retell(&mut state, viewer, told, &saved, rng);
+    }
     *state.rng_mut() = rng.fork();
     // 相手が聞かれた回数からも、見えないカードが分かる。
     if state.config().max_decisions.is_none() {
         state.stack_mut().add_answered(1);
     }
     state
+}
+
+/// 名前だけを伝えられたカード `told` を、伝えられた名前が合うまま、別のカードにする。
+fn retell(
+    state: &mut GameState,
+    viewer: PlayerId,
+    told: CardIdx,
+    saved: &[CardIdx],
+    rng: &mut GameRng,
+) {
+    let owner = viewer.opponent();
+    let named = |state: &GameState, card: CardIdx| {
+        let id = state.card(card).unwrap().id();
+        state.catalog().named_pokemon(id).map(|named| named.name)
+    };
+    let name = named(state, told).unwrap();
+    let may_change =
+        |state: &GameState, card: &CardIdx| !state.is_known(*card, viewer) && !saved.contains(card);
+    let mut swap = |state: &mut GameState, mut cards: Vec<CardIdx>| {
+        cards.retain(|card| may_change(state, card));
+        rng.shuffle(&mut cards);
+        if let Some(&other) = cards.first()
+            && may_change(state, &told)
+        {
+            let cards = state.cards_and_zones_mut().0;
+            let ids = [told, other].map(|card| cards[card.as_usize()].id());
+            cards[told.as_usize()].assume(ids[1]);
+            cards[other.as_usize()].assume(ids[0]);
+        }
+    };
+    // 同じ名前の別のカードにする。
+    let zones = state.zones(owner);
+    let all = Zone::ALL.into_iter().flat_map(|zone| zones.cards(zone));
+    let same_name = all.filter(|&card| named(state, card) == Some(name));
+    let same_name = same_name.collect();
+    swap(state, same_name);
+    // 手札の別の 1 枚と中身を入れ替え、番号を変える。
+    let hand = state.zones(owner).hand().to_vec();
+    swap(state, hand);
+    let mut candidates = state.named_in_hand(owner, name);
+    rng.shuffle(&mut candidates);
+    state.set_told_card(candidates[0]);
 }
 
 /// `owner` の見えないカードを領域の間で入れ替え、相手のものなら中身も入れ替える。`saved` のカードは、中身を

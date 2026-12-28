@@ -1,6 +1,8 @@
 //! 手札をオモテを見ずに選ぶ、どうぐとスタジアムをトラッシュする、特殊状態を回復する命令と、場のカードを
 //! 数える式のテスト。
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::catalog::{CardTag, ContinuousEffect, Provides, RetreatCost, UseEffect};
 use crate::condition::SpecialCondition;
@@ -105,6 +107,93 @@ fn unseen_cards_are_picked_at_random_without_a_choice() {
     picked.sort_unstable();
     picked.dedup();
     assert!(picked.len() > 1, "いつも同じカードを選んでいる");
+}
+
+/// 効果文「相手の手札からオモテを見ないで1枚選び、オモテを見る。」。前から知っている手札が選ばれても、
+/// どれが選ばれたかが分かる。
+#[test]
+fn a_known_card_is_announced_when_shown_again() {
+    let hand = [MON, OTHER, EVOLVED];
+    let pick_and_show = Effect::seq([
+        Effect::PickUnseen {
+            player: OPP,
+            count: Expr::Const(1),
+            store: V0,
+        },
+        Effect::Reveal { cards: V0 },
+    ]);
+    // 相手の手札を、すべて知っているか、1 枚も知らない。
+    for known in [hand.len(), 0] {
+        let mut chosen = BTreeSet::new();
+        for seed in 0..16 {
+            let mut game = Scenario::new(cards())
+                .you(Side::new().active(MON).prizes([OTHER]))
+                .opponent(Side::new().active(MON).hand(hand).prizes([OTHER]))
+                .seed([seed; 32])
+                .build();
+            let cards = game.state().zones(OPPONENT).hand().to_vec();
+            for &card in cards.iter().take(known) {
+                game.state_mut().reveal(card, YOU).unwrap();
+            }
+            game.state_mut().take_events();
+            game.resolve(pick_and_show.clone());
+            assert_resolved(&mut game);
+            let log = game.state_mut().take_events();
+            // 持ち主には、見せた相手が分かるだけで、自分に見せたことにはならない。
+            for viewer in [YOU, OPPONENT] {
+                let events = log.view(viewer);
+                let [Event::CardRevealed { card, owner, to }] = events[..] else {
+                    panic!("見せたカードは 1 枚：{events:?}");
+                };
+                assert_eq!((owner, to), (OPPONENT, YOU));
+                chosen.insert(card.idx());
+            }
+            // 見せていない手札は、知らないまま。
+            let seen = cards
+                .iter()
+                .filter(|&&card| game.state().is_known(card, YOU));
+            assert_eq!(seen.count(), known.max(1));
+        }
+        assert!(chosen.len() > 1, "いつも同じカードを選んでいる");
+    }
+}
+
+/// 効果文「相手の山札を上から2枚オモテにする。」。見てからオモテにしても、見たことは 1 枚につき 1 回だけ伝える。
+#[test]
+fn cards_just_looked_at_are_not_announced_twice() {
+    let mut game = Scenario::new(cards())
+        .you(Side::new().active(MON).prizes([OTHER]))
+        .opponent(
+            Side::new()
+                .active(MON)
+                .deck([MON, OTHER, EVOLVED])
+                .prizes([OTHER]),
+        )
+        .build();
+    game.state_mut().take_events();
+    game.resolve(Effect::seq([
+        Effect::LookAtDeckTop {
+            player: OPP,
+            count: Expr::Const(2),
+            store: V0,
+        },
+        Effect::Reveal { cards: V0 },
+    ]));
+    assert_resolved(&mut game);
+    let deck = game.state().zones(OPPONENT).deck();
+    let shown: Vec<_> = deck.iter().rev().take(2).copied().collect();
+    let log = game.state_mut().take_events();
+    for viewer in PlayerId::ALL {
+        let events = log.view(viewer);
+        for &shown in &shown {
+            assert!(game.state().is_known(shown, viewer));
+            let told = events.iter().filter(|event| {
+                matches!(event, Event::CardRevealed { card, to, .. }
+                    if card.idx() == shown && *to == viewer)
+            });
+            assert_eq!(told.count(), 1, "{viewer:?}：{events:?}");
+        }
+    }
 }
 
 /// 上級ガイド p.17：手札が足りなければ、あるだけ選ぶ。1 枚も無ければ「その後」を行わない（p.61）。

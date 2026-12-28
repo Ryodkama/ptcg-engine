@@ -1330,6 +1330,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::UntilTails,
                     store: Var(0),
                 },
@@ -1341,6 +1342,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 ウラが出るまでコインを投げ、オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、相手の山札にもどして切る。
+    Entry {
+        key: "ウラが出るまでコインを投げ、オモテの数ぶん、\
+              相手のバトルポケモンについているエネルギーを選び、\
+              相手の山札にもどして切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::UntilTails,
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                            filter: CardFilter::Any,
+                            selection: Selection::Units(Expr::Heads(Var(0))),
+                            store: Var(1),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(1),
+                            to: Destination::DeckTop,
+                        }
+                        .and_then(Effect::ShuffleDeck {
+                            player: PlayerSpec::Opponent,
+                        }),
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 規則 コインを1回投げウラなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
     Entry {
         key: "コインを1回投げウラなら、このポケモンについているエネルギーを2個選び、\
@@ -1348,6 +1383,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1365,6 +1401,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1392,6 +1429,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1414,6 +1452,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(2),
                 },
@@ -1462,6 +1501,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -1489,6 +1529,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1510,6 +1551,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(0),
                 },
@@ -1528,6 +1570,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(3)),
                     store: Var(0),
                 },
@@ -1542,6 +1585,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(3)),
                     store: Var(0),
                 },
@@ -1840,25 +1884,6 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ]),
             )))
-        },
-    },
-    // 句 自分の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 3、雷エネルギー）
-    Entry {
-        key: "自分の場のポケモンについている雷エネルギーを3個選び、トラッシュする。",
-        build: |_| {
-            Ok(effects(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                    selection: Selection::Units(n(3)),
-                    store: Var(0),
-                },
-                Effect::MoveCards {
-                    cards: Var(0),
-                    to: Destination::Discard,
-                },
-            ])))
         },
     },
     // 全体 自分の山札からたねポケモンを1枚選び、ベンチに出す。そして山札を切る。その後、このポケモンについているエネルギーを{n}個選び、新しく出したポケモンにつけ替える。（値 1）

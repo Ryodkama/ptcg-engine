@@ -6,6 +6,7 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod decks;
+pub(crate) mod obsidian;
 pub(crate) mod older;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
@@ -13,6 +14,7 @@ pub(crate) mod pool_trainers;
 pub(crate) mod promo;
 pub(crate) mod shown;
 pub(crate) mod sv;
+pub(crate) mod violet;
 
 use std::fmt;
 
@@ -218,6 +220,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                     chosen,
                 ),
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(tauros),
                     store: coins,
                 },
@@ -281,6 +284,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let sum = |a, b| Expr::Add(Box::new(a), Box::new(b));
             let bonus = sum(sum(when(1, 0)?, when(2, 1)?), when(3, 2)?);
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(3)),
                 store: coins,
             })
@@ -391,6 +395,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let options = vec![inflict(0)?, inflict(1)?, inflict(2)?];
             let effect = Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -843,6 +848,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             Ok(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -1016,6 +1022,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             let draws = Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

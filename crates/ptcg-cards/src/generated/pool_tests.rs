@@ -6,6 +6,7 @@ mod attacks;
 mod continuous;
 mod hand;
 mod last_cards;
+mod obsidian;
 mod older;
 mod older_phrases;
 mod promo;
@@ -13,13 +14,15 @@ mod rulings;
 mod scarlet;
 mod trainers;
 mod using;
+mod violet;
 
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardIdx, CardTag, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails,
-    DamageMark, DecisionKind, EnergyType, Hp, Outcome, PlayerId, PrizeCount, Resistance,
-    RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness, WeaknessModifier, Zone,
+    AttackIndex, CardId, CardIdx, CardTag, CardTags, Choice, CoinFace, CoinFace::Heads,
+    CoinFace::Tails, DamageMark, DecisionKind, EnergyType, Hp, Outcome, PlayerId, PrizeCount,
+    Resistance, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness, WeaknessModifier,
+    Zone,
 };
 
 use super::deck_tests::{
@@ -28,7 +31,7 @@ use super::deck_tests::{
     named_energy, no_card, offered, on_bench, pick, pick_by, plain, play, scenario_of, sorted,
     tagged, with_ability, with_text,
 };
-use crate::data::{CardData, Fossil, Pokemon, SpecialEnergy};
+use crate::data::{CardData, Fossil, Pokemon, PokemonAttack, SpecialEnergy};
 use crate::testing::{NOT_TESTED, ability, attack, trainer};
 
 /// 効果を試さない特殊エネルギー、どうぐ、グッズ、サポート、スタジアム。

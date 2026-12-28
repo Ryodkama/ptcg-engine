@@ -119,7 +119,11 @@ const V0: Var = Var(0);
 fn flipping_game(conditions: [Option<SpecialCondition>; 2]) -> Game {
     let counters = |flips| {
         Effect::seq([
-            Effect::FlipCoins { flips, store: V0 },
+            Effect::FlipCoins {
+                player: PlayerSpec::You,
+                flips,
+                store: V0,
+            },
             Effect::PlaceDamageCounters {
                 target: Target::Active(PlayerSpec::Opponent),
                 count: Expr::Heads(V0),

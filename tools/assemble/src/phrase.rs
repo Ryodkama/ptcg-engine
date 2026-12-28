@@ -589,6 +589,7 @@ fn flip(count: Flips, vars: &mut Vars) -> Result<(Effect, Var), BuildError> {
     vars.coins = Some(store);
     Ok((
         Effect::FlipCoins {
+            player: YOU,
             flips: count,
             store,
         },
