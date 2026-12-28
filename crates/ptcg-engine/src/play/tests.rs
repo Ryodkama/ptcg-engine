@@ -100,6 +100,8 @@ const TOOL: CardId = CardId(33);
 /// 2 枚を組み合わせて 1 枚として出すスタジアムの、左と右。
 const LEFT: CardId = CardId(91);
 const RIGHT: CardId = CardId(92);
+/// 2 枚同時に使い、山札を 1 枚引くグッズ。
+const PAIR_ITEM: CardId = CardId(93);
 
 /// 自分のベンチポケモンを 1 匹選び、選ばずに集め直して手札にもどすグッズ。
 const BENCH_TO_HAND_ITEM: CardId = CardId(42);
@@ -571,6 +573,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
         .add_stadium(STADIUM, [])
         .add_stadium(OTHER_STADIUM, [])
         .add_paired_stadium([LEFT, RIGHT], [])
+        .add_item(PAIR_ITEM, UseEffect::new(draw(1)).played_together(2))
         .add_tool(TOOL, [])
         .build()
 }
@@ -775,6 +778,19 @@ fn either_half_moves_the_cards_the_opponent_knows() {
         let seen = left.state().observe(viewer);
         assert_eq!(seen, right.state().observe(viewer), "{viewer:?}");
     }
+}
+
+#[test]
+fn copies_played_together_are_the_ones_the_opponent_knows() {
+    // 選択肢と同じく、相手が知っている 1 枚から使う（docs/design-decisions.md 5 章）。
+    let mut game = game(Side::new().active(MON).hand([PAIR_ITEM; 3]));
+    let known = [1, 2].map(|nth| shown(&mut game, PAIR_ITEM, nth));
+    let [card, _] = known;
+    assert!(game.offers(Choice::Play { card }));
+    game.apply(Choice::Play { card });
+    game.decision();
+    let used = game.state().zones(YOU).discard();
+    assert_eq!(used, known);
 }
 
 #[test]

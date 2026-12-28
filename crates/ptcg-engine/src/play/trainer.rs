@@ -91,8 +91,13 @@ pub(crate) fn played_together(
     }
     let usage = state.catalog().trainer_effect(id);
     let copies = usage.map_or(1, |usage| usize::from(usage.copies));
+    if copies == 1 {
+        return Some(vec![card]);
+    }
     let hand = state.zones(player).hand().iter().copied();
     let others = hand.filter(|&other| other != card && same_name(state, other, card));
+    let mut others: Vec<_> = others.collect();
+    others.sort_unstable_by_key(|&other| state.copy_rank(other));
     let cards: Vec<_> = [card].into_iter().chain(others).take(copies).collect();
     (cards.len() == copies).then_some(cards)
 }
