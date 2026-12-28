@@ -1157,3 +1157,30 @@ fn one_tails_of_two_fails_the_attack() {
         );
     }
 }
+
+/// つける先の「メガシンカex」が場にいなければ、使っても何も変わらないので使えない（上級ガイド p.40〜41）。
+#[effect_test(
+    "このカードは、前の相手の番に、自分の「メガシンカex」がきぜつしていなければ使えない。自分の山札から基本エネルギーを2枚まで選び、自分の「メガシンカex」1匹につける。そして山札を切る。"
+)]
+fn a_supporter_attaching_to_a_mega_needs_one_in_play() {
+    let text = "このカードは、前の相手の番に、自分の「メガシンカex」がきぜつしていなければ使えない。自分の山札から基本エネルギーを2枚まで選び、自分の「メガシンカex」1匹につける。そして山札を切る。";
+    for (benched, usable) in [(MEGA_FIRE, true), (DARK, false)] {
+        let you = side()
+            .active(pokemon(MEGA_DARK).counters(5))
+            .bench(benched)
+            .deck([FIRE; 5])
+            .hand([CARD]);
+        let card = trainer(CARD.0, TrainerKind::Supporter, text);
+        let mut game = scenario(user(), card, you, foe()).build();
+        assert!(!can_play(&mut game));
+        game.end_turn();
+        // 50 ダメージで、メガシンカexをきぜつさせる。
+        game.use_attack(0);
+        while game.waiting() != (YOU, DecisionKind::MainAction) {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert!(game.ids(YOU, Zone::Discard).contains(&MEGA_DARK));
+        assert_eq!(can_play(&mut game), usable);
+    }
+}

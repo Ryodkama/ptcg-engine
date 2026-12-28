@@ -182,11 +182,12 @@ pub(crate) fn keep_survivors(
     survivors: &[Survivor],
 ) -> Result<(), InternalError> {
     for survivor in survivors {
-        if field_card(state, survivor.pokemon) != Some(survivor.card) {
+        let top = field_card(state, survivor.pokemon);
+        let Some(card) = top.filter(|&card| card == survivor.card) else {
             continue;
-        }
+        };
         let derived = Arc::clone(state.derived());
-        let Some((current, max_hp)) = current_and_max(state, &derived, survivor.card) else {
+        let Some((current, max_hp)) = current_and_max(state, &derived, card) else {
             continue;
         };
         if current > survivor.counters || !current.knocks_out(max_hp) {
@@ -194,7 +195,7 @@ pub(crate) fn keep_survivors(
         }
         let kept = (max_hp.0 / 10).saturating_sub(1);
         let excess = DamageCounters(current.0.saturating_sub(kept));
-        state.remove_damage_counters(survivor.card, excess)?;
+        state.remove_damage_counters(card, excess)?;
     }
     Ok(())
 }

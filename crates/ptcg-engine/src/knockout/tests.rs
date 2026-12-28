@@ -606,3 +606,21 @@ fn a_survivor_keeps_ten_hp_unless_more_counters_were_placed() {
         assert_eq!(game.damage_counters(OPPONENT), DamageCounters(left));
     }
 }
+
+/// 残ったあとに進化したポケモンは、最大 HP が下がって残り HP がなくなれば、きぜつする（公式の記述なし）。
+#[test]
+fn a_survivor_that_evolved_is_not_kept() {
+    let mut game = Scenario::new(cards())
+        .you(side(ATTACKER, 3))
+        .opponent(side(PLAIN, 3).hand([EVOLVED]))
+        .build();
+    let pokemon = game.active(OPPONENT).card();
+    game.place_damage_counters(pokemon, 5);
+    let survivor = Survivor::new(game.state(), pokemon).unwrap();
+    let evolved = game.in_hand(OPPONENT, EVOLVED);
+    let hand = Location::new(OPPONENT, Zone::Hand);
+    game.state_mut().evolve(evolved, hand, pokemon).unwrap();
+    keep_survivors(game.state_mut(), &[survivor]).unwrap();
+    // HP 40 に 5 個のまま。
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+}
