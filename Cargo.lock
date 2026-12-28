@@ -208,6 +208,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "ptcg-api",
  "ptcg-cards",
  "ptcg-engine",
  "rand_chacha",
@@ -240,6 +241,7 @@ dependencies = [
 name = "ptcg-py"
 version = "0.1.0"
 dependencies = [
+ "ptcg-api",
  "ptcg-cards",
  "ptcg-engine",
  "pyo3",

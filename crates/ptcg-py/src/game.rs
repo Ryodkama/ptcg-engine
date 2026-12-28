@@ -8,6 +8,7 @@ use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 
+use ptcg_api::{GameSetup, ReplayError, ReplayStep};
 use ptcg_cards::{CardDb, CardDbError};
 use ptcg_engine::{
     AbortReason, CardId, ChanceMode, ChanceNode, ChoiceError, Event, EventRecording, GameConfig,
@@ -18,6 +19,7 @@ use crate::deck::deck_problems;
 use crate::encode::Encoding;
 use crate::error::{GameError, deck_owner};
 use crate::hash::Fnv1a;
+use crate::replay::{Replay, replaying};
 use crate::saved::{self, Saved, save_error};
 use crate::search::InformationSet;
 use crate::view::DecisionView;
@@ -166,6 +168,13 @@ enum Status {
     Broken(String),
 }
 
+/// 始めのシードと、進めたこと。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Log {
+    seed: [u8; 32],
+    steps: Vec<ReplayStep>,
+}
+
 /// 1 つの対戦。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Game {
@@ -174,6 +183,8 @@ pub struct Game {
     status: Status,
     /// プレイヤー 0 と 1 がまだ受け取っていない出来事。記録するときだけ持つ。
     unread: Option<Box<[Vec<Event>; 2]>>,
+    /// 記録のもと。始めから 1 つずつ進める対戦だけが持つ。
+    log: Option<Log>,
     /// 次の `step` で panic させる。engine の不具合の扱いを確かめるため。
     #[cfg(test)]
     pub(crate) panics: bool,
@@ -194,10 +205,13 @@ impl Game {
         for (player, deck) in PlayerId::ALL.into_iter().zip(&decks) {
             cards.check_deck(deck_owner(player), deck)?;
         }
-        Self::start(cards, decks, seed, settings)
+        let mut game = Self::start(cards, decks, seed, settings)?;
+        let steps = Vec::new();
+        game.log = Some(Log { seed, steps });
+        Ok(game)
     }
 
-    /// 検証を済ませたデッキで対戦を始める。
+    /// 検証を済ませたデッキで対戦を始める。たくさんの対戦を速く回すときのもので、記録を残さない。
     pub(crate) fn start(
         cards: &Cards,
         decks: [Vec<CardId>; 2],
@@ -254,6 +268,7 @@ impl Game {
             state,
             status,
             unread: None,
+            log: None,
             #[cfg(test)]
             panics: false,
         };
@@ -309,7 +324,7 @@ impl Game {
     /// engine の不具合で続けられなくなったときは、対戦を終わりにしてからエラーを返す。
     pub fn step(&mut self, action: i64) -> Result<(), GameError> {
         let choice = pick(self.waiting()?.choices(), action)?;
-        self.answer(|state| state.apply(choice))
+        self.answer(ReplayStep::Choice(choice), |state| state.apply(choice))
     }
 
     /// コインの結果を [`Game::chance`] の番号で与え、次の判断か、次のコインか、対戦の終わりまで進める。
@@ -325,14 +340,19 @@ impl Game {
             Status::Finished(_) | Status::Broken(_) => return Err(GameError::Finished),
         };
         let outcome = pick(node.outcomes(), outcome)?;
-        self.answer(|state| state.apply_chance(outcome))
+        let step = ReplayStep::Chance(outcome);
+        self.answer(step, |state| state.apply_chance(outcome))
     }
 
-    /// 確かめ終えた答え `apply` を行い、次に止まる所まで進める。
+    /// 確かめ終えた答え `apply` を行い、次に止まる所まで進める。`step` は、それを記録する形。
     fn answer(
         &mut self,
+        step: ReplayStep,
         apply: impl FnOnce(&mut GameState) -> Result<(), ChoiceError>,
     ) -> Result<(), GameError> {
+        if let Some(log) = &mut self.log {
+            log.steps.push(step);
+        }
         #[cfg(test)]
         let panics = self.panics;
         let state = &mut self.state;
@@ -489,6 +509,33 @@ impl Game {
         if let Err(error) = self.state.reseed(seed) {
             self.status = Status::Finished(End::Error(error.to_string()));
         }
+    }
+
+    /// 始めから今までの記録。やり直して、今の状態になるかを確かめる。
+    ///
+    /// # Errors
+    ///
+    /// 始めからの選択が分からない対戦のとき。やり直しても、今の状態にならないとき。
+    pub fn replay(&self) -> Result<Replay, GameError> {
+        let log = self.log.clone().ok_or(ReplayError::NotRecorded)?;
+        let replay = match self.readable() {
+            Ok(state) => {
+                let db: Arc<CardDb> = self.cards.shared_db();
+                replaying(|| ptcg_api::Replay::of_state(db, state, log.seed, log.steps))?
+            }
+            // panic した対戦は、確かめずにそのまま残す。
+            Err(_) => {
+                let decks = PlayerId::ALL.map(|player| self.deck(player));
+                let setup = GameSetup::new(decks, log.seed).with_config(self.state.config());
+                ptcg_api::Replay::new(self.cards.db(), setup, log.steps)
+            }
+        };
+        Ok(Replay::new(replay))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &GameState {
+        &self.state
     }
 
     /// 対戦を保存する。相手の手札や山札の並び、乱数の状態も含む。

@@ -84,6 +84,12 @@ create_exception!(
 create_exception!(ptcg_py, SaveError, PtcgError, "保存と読み込みに失敗した。");
 create_exception!(
     ptcg_py,
+    ReplayError,
+    PtcgError,
+    "対戦の記録を作れないか、読めないか、再生すると違う対戦になる。"
+);
+create_exception!(
+    ptcg_py,
     EngineError,
     PtcgError,
     "engine の不具合（panic を含む）。"
@@ -184,6 +190,7 @@ pub(super) fn game_error(py: Python<'_>, error: GameError) -> PyErr {
         GameError::Settings(_) => PyValueError::new_err(message),
         GameError::Threads(_) => PyRuntimeError::new_err(message),
         GameError::Save(_) => SaveError::new_err(message),
+        GameError::Replay(_) => ReplayError::new_err(message),
         GameError::NewGame(_) | GameError::Engine(_) => EngineError::new_err(message),
     }
 }

@@ -40,10 +40,10 @@ Cargo のワークスペースで、役割ごとにクレートを分けます�
 | --- | --- |
 | `ptcg-engine` | ゲームの状態、進行、効果の仕組み、ルール。外部への依存は最小限にする |
 | `ptcg-cards` | カードの定義。基本データは公式データから生成し、効果は公式の効果文から `ptcg-engine` の DSL で書く。カード固有のフックもここに置く |
-| `ptcg-api` | 外部に見せる型と JSON の形式、対戦を進める口 `Game`（観測、選べる 1 枚 1 枚、出来事をまとめた `View`、確定する前の `Preview`、`Answer` の検査、保存と再開、投了） |
+| `ptcg-api` | 外部に見せる型と JSON の形式、対戦を進める口 `Game`（観測、選べる 1 枚 1 枚、出来事をまとめた `View`、確定する前の `Preview`、`Answer` の検査、保存と再開、投了）、対戦の記録と再生 `Replay`、1 手ずつ見る出力 |
 | `ptcg-ffi` | 薄い C ABI（不透明なハンドル、panic を外に出さない、呼び出し側が確保するバッファ） |
 | `ptcg-py` | PyO3 による Python のバインディング（強化学習の環境として使える形） |
-| `ptcg-cli` | 対戦の再生、ランダム対戦、性能の計測、デッキの検証、カードの登録の進み具合（`cards coverage`、`cards explain`） |
+| `ptcg-cli` | 対戦の記録の確認と表示（`replay`）、ランダム対戦、性能の計測、デッキの検証、カードの登録の進み具合（`cards coverage`、`cards explain`） |
 | `tools/carddata` | 公式のカードデータ（ptcg-ai-toolkit の `pkhof-cards.json` と `card-texts.json`）から、カードの基本データを生成する |
 | `tools/diff-harness` | C++ 版との差分テスト（同じ山札の並びと選択の列で、両方の結果を比べる）。C++ 版のドライバーと、C++ 版の独自 ID と公式のカード ID の対応表は、手元の `tools/diff-harness/local/` だけに置き、コミットしない |
 
