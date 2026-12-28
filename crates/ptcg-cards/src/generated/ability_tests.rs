@@ -7,6 +7,7 @@ use ptcg_engine::{
     TrainerKind, Zone,
 };
 
+use super::deck_tests::moves;
 use crate::data::{BasicEnergy, CardData, PokemonAbility, Regulation};
 use crate::testing::{NOT_TESTED, ability, attack, basic, db, energy, trainer};
 
@@ -304,6 +305,7 @@ fn moves_up_to_three_damage_counters_to_an_opponents_pokemon() {
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(2));
     assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(3));
+    assert_eq!(moves(&mut game), [(BENCHED, TARGET, 3, 3)]);
     assert!(!offers_ability(&mut game, user));
 
     // のっている数より多くは選ばせない。1 個なら数を選ばずにのせ替える。

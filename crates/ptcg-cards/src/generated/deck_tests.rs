@@ -4,7 +4,7 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
     CardId, CardTag, CardTags, Choice, CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind,
-    EnergyType, PlayerId, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
+    EnergyType, Event, PlayerId, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
     WeaknessModifier, Zone,
 };
 
@@ -468,6 +468,27 @@ fn discarded_energies_damage_a_chosen_pokemon() {
     assert_eq!(sorted(game.ids(YOU, Zone::Hand)), [FIRE, LEAF]);
 }
 
+/// のせ替えの出来事の、取り除いたポケモン、のせる先、取り除いた数、のせた数。
+pub(super) fn moves(game: &mut Game) -> Vec<(CardId, CardId, u16, u16)> {
+    let log = game.state_mut().take_events();
+    log.view(OPPONENT)
+        .into_iter()
+        .filter_map(|event| {
+            if let Event::DamageCountersMoved {
+                from,
+                to,
+                counters,
+                placed,
+            } = event
+            {
+                Some((from.card().id(), to.card().id(), counters.0, placed.0))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 #[effect_test(
     "相手のバトルポケモンをこんらんにする。相手の場のポケモンにのっているダメカンを好きなだけ選び、相手の場のポケモンに好きなようにのせ替える。"
 )]
@@ -488,6 +509,7 @@ fn counters_are_moved_freely_among_the_opponents_pokemon() {
     // ばけがくれのポケモンには、のせ替えられず、なくなる。
     pick(&mut game, HIDER);
     game.decision();
+    assert_eq!(moves(&mut game), [(PLAIN, EX, 1, 1), (PLAIN, HIDER, 1, 0)]);
     assert_eq!(counters(&game, OPPONENT), 0);
     assert_eq!(on_bench(&game, OPPONENT), [1, 0]);
     let confused = game.active(OPPONENT).conditions();
@@ -737,6 +759,7 @@ fn damage_counters_stay_where_they_are() {
         (counters(&game, OPPONENT), on_bench(&game, OPPONENT)),
         (2, vec![0])
     );
+    assert_eq!(moves(&mut game), []);
 }
 
 #[effect_test(

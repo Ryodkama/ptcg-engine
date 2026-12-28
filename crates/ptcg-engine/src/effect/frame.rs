@@ -1600,13 +1600,17 @@ impl EffectFrame {
                 let counters = counters(self.scope(state).eval(&count));
                 let source = Some(self.origin.card());
                 for card in self.target_cards(state, target) {
-                    if shielded.contains(&card) || self.counters_blocked(state, card) {
-                        continue;
-                    }
-                    if state.put_damage_counters(card, counters, source)?
-                        != DamageCounters::default()
-                    {
+                    let blocked = shielded.contains(&card) || self.counters_blocked(state, card);
+                    let placed = if blocked {
+                        DamageCounters::default()
+                    } else {
+                        state.put_damage_counters(card, counters, source)?
+                    };
+                    if placed != DamageCounters::default() {
                         self.mark_performed();
+                    }
+                    if let &Expr::Count(var) = &count {
+                        state.report_moved_counters(self.vars.removed(var), card, placed);
                     }
                 }
             }
@@ -1616,7 +1620,7 @@ impl EffectFrame {
                 store,
             } => {
                 let counters = counters(self.scope(state).eval(&count));
-                let mut removed = 0_u32;
+                let mut removed = Vec::new();
                 let derived = Arc::clone(state.derived());
                 for card in self.target_cards(state, target) {
                     let kept = derived.pokemon(card);
@@ -1626,11 +1630,11 @@ impl EffectFrame {
                     }
                     let taken = state.remove_damage_counters(card, counters)?;
                     if taken != DamageCounters::default() {
-                        removed = removed.saturating_add(u32::from(taken.0));
+                        removed.extend(state.pokemon_ref(card).map(|from| (from.id(), taken)));
                         self.mark_performed();
                     }
                 }
-                self.vars.set(store, Value::Counters(removed));
+                self.vars.set(store, Value::Removed(removed));
             }
             Effect::KnockOut { target } => {
                 for card in self.target_cards(state, target) {

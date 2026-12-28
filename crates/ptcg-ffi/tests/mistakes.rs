@@ -29,7 +29,7 @@ fn call_all(handle: u64) -> Vec<(&'static str, i32)> {
     let deck = deck();
     let (deck, count) = (deck.as_ptr(), deck.len());
     let (seed, none) = (SEED.as_ptr(), ptr::null());
-    let answer = r#"{"format":1,"revision":0,"choices":[]}"#;
+    let answer = r#"{"format":2,"revision":0,"choices":[]}"#;
     let (json, len) = (chars(answer.as_bytes()), answer.len());
     let object = chars(b"{}");
     // SAFETY: どのポインターも、長さと合っている。

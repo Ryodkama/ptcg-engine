@@ -15,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
+use crate::effect::field_pokemon;
 use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
 use crate::state::GameState;
-use crate::zones::Location;
+use crate::zones::{FieldPokemon, Location};
 
 /// 状態の変化 1 つ。
 ///
@@ -246,6 +247,19 @@ pub enum Event {
         /// 取り除いたダメカンの数。
         counters: DamageCounters,
     },
+    /// 効果で、ダメカンを `from` から `to` にのせ替えた。1 個も取り除けなかったときは出さない。
+    /// [`Event::DamageCountersRemoved`] と [`Event::DamageCountersPlaced`] のあとに、両者をまとめて示す。
+    /// 増えたダメカンや減ったダメカンとして、もう 1 度数えない。
+    DamageCountersMoved {
+        /// 取り除いたポケモン。
+        from: PokemonRef,
+        /// のせる先に選んだポケモン。
+        to: PokemonRef,
+        /// `from` から取り除いた数。
+        counters: DamageCounters,
+        /// そのうち `to` にのせた数。`to` が効果を受けなければ 0 で、残りはなくなる（上級ガイド p.28）。
+        placed: DamageCounters,
+    },
     /// ポケモンが受けていた効果を、ベンチにもどる（ワザの効果だけ）・進化・退化・場を離れることで解除した
     /// （docs/design-effects.md 9.3）。受けていた効果が無ければ出さない。期限が切れて消えたときも出さない。
     EffectsCleared {
@@ -375,6 +389,7 @@ impl Event {
             | Event::DamageCountersPlaced { .. }
             | Event::Healed { .. }
             | Event::DamageCountersRemoved { .. }
+            | Event::DamageCountersMoved { .. }
             | Event::EffectsCleared { .. }
             | Event::EffectCoinFlipped { .. }
             | Event::ConditionApplied { .. }
@@ -502,6 +517,36 @@ impl GameState {
             .1
             .id();
         Some(PokemonRef::new(id, self.card_view(card)?))
+    }
+
+    /// `removed` のポケモンから取り除いたダメカンを、`to` のポケモン（いちばん上のカード）に合わせて
+    /// `placed` 個のせたことを、のせ替えとして出来事に出す。
+    pub(crate) fn report_moved_counters(
+        &mut self,
+        removed: &[(PokemonId, DamageCounters)],
+        to: CardIdx,
+        placed: DamageCounters,
+    ) {
+        if removed.is_empty() || self.events().recording == EventRecording::Off {
+            return;
+        }
+        let Some(to) = self.pokemon_ref(to) else {
+            return;
+        };
+        let mut left = placed.0;
+        for &(id, counters) in removed {
+            let placed = left.min(counters.0);
+            left -= placed;
+            let from = field_pokemon(self, id).map(FieldPokemon::card);
+            if let Some(from) = from.and_then(|card| self.pokemon_ref(card)) {
+                self.emit(Event::DamageCountersMoved {
+                    from,
+                    to,
+                    counters,
+                    placed: DamageCounters(placed),
+                });
+            }
+        }
     }
 
     /// 特性どうしで互いの特性をなくしあう組のうち、前に見たときに無かったものを出来事に出す

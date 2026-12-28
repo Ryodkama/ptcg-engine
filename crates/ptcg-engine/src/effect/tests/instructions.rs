@@ -4,7 +4,10 @@ use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::{Recipients, Whose};
 use crate::damage::DamageCounters;
+use crate::event::EventRecording;
+use crate::ids::PokemonId;
 use crate::rng::CoinFace::{Heads, Tails};
+use crate::state::GameState;
 use crate::testing::{OPPONENT, pokemon};
 
 /// 上級ガイド p.17：効果の一部に従えなくても、従える部分だけを行う。山札が 1 枚なら 1 枚だけ引き、
@@ -106,6 +109,161 @@ fn removing_counters_stores_the_count_and_is_not_healing() {
         }
     });
     assert_eq!(removed, [DamageCounters(2)]);
+}
+
+/// のせ替えの出来事の、取り除いたポケモン、のせる先、取り除いた数、のせた数。
+fn moves(game: &mut Game) -> Vec<(PokemonId, PokemonId, u16, u16)> {
+    events(game, |event| {
+        if let Event::DamageCountersMoved {
+            from,
+            to,
+            counters,
+            placed,
+        } = event
+        {
+            Some((from.id(), to.id(), counters.0, placed.0))
+        } else {
+            None
+        }
+    })
+}
+
+/// 自分のポケモンのダメカンを 3 個まで、相手のポケモンにのせ替える効果。
+fn move_up_to_three() -> Effect {
+    Effect::move_damage_counters(
+        PokemonGroup::Field(PlayerSpec::You),
+        PokemonGroup::Field(PlayerSpec::Opponent),
+        3,
+        [V0, V1, Var(2)],
+    )
+}
+
+/// のせ替えは、取り除いた・のせたのあとに、元と先と数をまとめた出来事を出す。両者に同じに見える。
+#[test]
+fn moving_counters_is_reported_as_one_move() {
+    let you = Side::new().active(MON).bench(pokemon(OTHER).counters(4));
+    let mut game = resolving(you, move_up_to_three());
+    let from = game.bench(YOU, 0).card();
+    game.choose(from);
+    game.choose_option(1);
+    let to = game.active(OPPONENT).card();
+    game.choose(to);
+    assert_resolved(&mut game);
+    let (from, to) = (game.bench(YOU, 0).id(), game.active(OPPONENT).id());
+    let log = game.state_mut().take_events();
+    assert_eq!(log.view(YOU), log.view(OPPONENT));
+    let counters: Vec<Event> = log
+        .events()
+        .filter(|event| format!("{event:?}").starts_with("DamageCounters"))
+        .collect();
+    let [
+        Event::DamageCountersRemoved { .. },
+        Event::DamageCountersPlaced { .. },
+        Event::DamageCountersMoved {
+            from: source,
+            to: target,
+            counters: DamageCounters(2),
+            placed: DamageCounters(2),
+        },
+    ] = counters[..]
+    else {
+        panic!("{counters:?}");
+    };
+    assert_eq!((source.id(), target.id()), (from, to));
+}
+
+/// のせる先を選ぶ前に保存して復元しても、出来事を出さない設定でも、同じに進む。
+#[test]
+fn a_move_survives_saving_and_does_not_depend_on_recording() {
+    let you = Side::new().active(pokemon(MON).counters(1));
+    let mut game = resolving(you, move_up_to_three());
+    let from = game.active(YOU).card();
+    game.choose(from);
+    game.decision();
+    game.state_mut().take_events();
+    let json = serde_json::to_string(game.state()).unwrap();
+    let play = |recording| {
+        let mut state =
+            GameState::restore(&mut serde_json::Deserializer::from_str(&json), cards()).unwrap();
+        state.set_event_recording(recording);
+        let to = state.zones(OPPONENT).active().unwrap().card();
+        state.apply(Choice::Card(to)).unwrap();
+        state.step();
+        let moved = |event: &Event| matches!(event, Event::DamageCountersMoved { .. });
+        let moves = state.take_events().events().filter(moved).count();
+        (moves, serde_json::to_string(&state).unwrap())
+    };
+    let (on, state) = play(EventRecording::On);
+    assert_eq!(on, 1);
+    assert_eq!(play(EventRecording::Off), (0, state));
+}
+
+/// 2 匹から取り除いた分をまとめてのせるときは、元のポケモンごとに出す。
+#[test]
+fn counters_from_several_pokemon_are_reported_for_each() {
+    let effect = Effect::seq([
+        Effect::RemoveDamageCounters {
+            target: Target::Field(PlayerSpec::You),
+            count: Expr::Const(2),
+            store: V0,
+        },
+        Effect::PlaceDamageCounters {
+            target: Target::Active(PlayerSpec::Opponent),
+            count: Expr::Count(V0),
+        },
+    ]);
+    let you = Side::new()
+        .active(pokemon(MON).counters(1))
+        .bench(MON)
+        .bench(pokemon(OTHER).counters(3));
+    let mut game = resolving(you, effect);
+    assert_resolved(&mut game);
+    let to = game.active(OPPONENT).id();
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+    let (first, second) = (game.active(YOU).id(), game.bench(YOU, 1).id());
+    assert_eq!(moves(&mut game), [(first, to, 1, 1), (second, to, 2, 2)]);
+}
+
+/// 回復、ただのせる効果、取り除いた数を別の計算に使う効果は、のせ替えではない。
+#[test]
+fn healing_and_plain_placing_are_not_moves() {
+    let place = |count| Effect::PlaceDamageCounters {
+        target: Target::Active(PlayerSpec::Opponent),
+        count,
+    };
+    let remove = Effect::RemoveDamageCounters {
+        target: Target::This,
+        count: Expr::Const(1),
+        store: V0,
+    };
+    let heal = Effect::Heal {
+        target: Target::This,
+        amount: Expr::Const(10),
+    };
+    let doubled = Expr::Mul(Box::new(Expr::Count(V0)), Box::new(Expr::Const(2)));
+    for effect in [
+        Effect::seq([heal, place(Expr::Const(1))]),
+        Effect::seq([remove.clone(), place(Expr::Const(1))]),
+        Effect::seq([remove, place(doubled)]),
+    ] {
+        let mut game = resolving(Side::new().active(pokemon(MON).counters(2)), effect);
+        assert_resolved(&mut game);
+        assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+        assert_ne!(game.damage_counters(OPPONENT), DamageCounters(0));
+        assert_eq!(moves(&mut game), []);
+    }
+    // 取り除くダメカンが無ければ、のせ替えていない。
+    let effect = Effect::seq([
+        Effect::RemoveDamageCounters {
+            target: Target::This,
+            count: Expr::Const(1),
+            store: V0,
+        },
+        place(Expr::Count(V0)),
+    ]);
+    let mut game = resolving(Side::new().active(MON), effect);
+    assert_resolved(&mut game);
+    assert_eq!(moves(&mut game), []);
 }
 
 /// コインは状態の乱数から投げ、結果を出来事に出す。オモテの数を式で使える。
@@ -701,7 +859,6 @@ fn a_player_effect_works_only_during_its_duration() {
     use crate::applied::Phase;
     use crate::catalog::{ContinuousEffect, TrainerKind};
     use crate::derived::compute_derived;
-    use crate::state::GameState;
 
     let side = || Side::new().active(MON).deck([FILLER; 3]).prizes([OTHER]);
     let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
