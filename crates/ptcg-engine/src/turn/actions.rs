@@ -241,7 +241,6 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         Choice::Attach { energy, to } => {
             state.attach_energy(energy, hand, to)?;
             state.mark_used(OncePerTurn::AttachEnergy)?;
-            trigger::open_opportunities(state, to, DeclaredWhen::EnergyAttached);
         }
         // 起動の特性と宣言して使う特性は、カードの定義で分ける。
         Choice::UseAbility { pokemon, ability } if !play::is_declared(state, pokemon, ability) => {

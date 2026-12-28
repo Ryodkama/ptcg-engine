@@ -266,6 +266,13 @@ fn abilities_used_when_played_from_hand_are_declared() {
             "自分の番に、このカードを手札からベンチに出したとき、自分の場に「テラスタル」のポケモンがいるなら、1回使える。",
             made(DeclaredWhen::PlayedToBench, Some(terastal)),
         ),
+        (
+            "自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。",
+            made(
+                DeclaredWhen::EnergyAttached,
+                Some(Cond::Not(Box::new(Cond::IsActive(Target::This)))),
+            ),
+        ),
     ] {
         let text = format!("{frame}自分の山札を1枚引く。");
         assert_eq!(ability(&text), expected, "{frame}");
