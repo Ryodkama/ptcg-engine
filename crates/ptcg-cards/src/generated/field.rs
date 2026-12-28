@@ -116,6 +116,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 このポケモンについている炎水雷エネルギーを1個ずつ選び、トラッシュする。
+    Entry {
+        key: "このポケモンについている炎水雷エネルギーを1個ずつ選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::discard_energy(
+                Target::This,
+                Selection::OneOfEach(vec![
+                    EnergyType::Fire,
+                    EnergyType::Water,
+                    EnergyType::Lightning,
+                ]),
+                Var(0),
+            )))
+        },
+    },
     // 句 このポケモンをベンチの{kind}と入れ替える。（値 雷ポケモン）
     Entry {
         key: "このポケモンをベンチの雷ポケモンと入れ替える。",

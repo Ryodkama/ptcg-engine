@@ -91,6 +91,8 @@ pub struct Params {
 struct Context {
     /// `{card_name}` ごとの、その名前を持つカード。決まらない名前は `None`。
     named: Vec<Option<CardId>>,
+    /// `{card_name}` ごとの、その名前の「ポケモンex」。無ければ `None`。
+    named_ex: Vec<Option<CardId>>,
     /// 効果文を持つカードのワザの名前。正規化して、並び順どおり。
     attacks: Vec<String>,
 }
@@ -170,6 +172,18 @@ impl Params {
             .ok_or_else(|| ParamError::UnknownName(name.to_owned()))
     }
 
+    /// `index` 番目の `{card_name}` の名前に「ex」をつけた名前のカード。「「●●（『ポケモンex』をふくむ）」」に使う。
+    /// 「ポケモンex」が無ければ、[`Params::card`] と同じカード。
+    ///
+    /// # Errors
+    ///
+    /// [`Params::card`] と同じ。
+    pub fn ex_card(&self, index: usize) -> Result<CardId, ParamError> {
+        let plain = self.card(index)?;
+        let ex = self.card.named_ex.get(index).copied().flatten();
+        Ok(ex.unwrap_or(plain))
+    }
+
     /// `index` 番目の `{card_name}` を、効果文を持つポケモンのワザの名前として読み、その並び順。
     ///
     /// # Errors
@@ -193,16 +207,16 @@ impl Params {
         card_of: impl Fn(&str) -> Option<CardId>,
         attacks: impl IntoIterator<Item = &'a str>,
     ) {
-        let named = self
-            .values
-            .iter()
-            .filter_map(|value| match value {
-                Value::CardName(name) => Some(card_of(name)),
-                Value::Number(_) | Value::Type(_) | Value::Condition(_) => None,
-            })
-            .collect();
+        let names = self.values.iter().filter_map(|value| match value {
+            Value::CardName(name) => Some(name),
+            Value::Number(_) | Value::Type(_) | Value::Condition(_) => None,
+        });
+        let (named, named_ex) = names
+            .map(|name| (card_of(name), card_of(&format!("{name}ex"))))
+            .unzip();
         self.card = Context {
             named,
+            named_ex,
             attacks: attacks.into_iter().map(normalize).collect(),
         };
     }
@@ -278,6 +292,9 @@ impl fmt::Display for ParamError {
     }
 }
 
+/// 「「●●（『ポケモンex』をふくむ）」」の、名前のあと。
+pub const WITH_EX: &str = "（『ポケモンex』をふくむ）」";
+
 /// 型の区切り。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Segment {
@@ -339,7 +356,8 @@ impl Template {
                 .ok_or_else(|| TemplateError::UnknownPlaceholder(name.to_owned()))?;
             // カード名は「」の中だけにして、任意の文に当てはまらないようにする
             if placeholder == Placeholder::CardName
-                && !(literal.ends_with('「') && after.starts_with('」'))
+                && !(literal.ends_with('「')
+                    && (after.starts_with('」') || after.starts_with(WITH_EX)))
             {
                 return Err(TemplateError::BareCardName);
             }
@@ -559,6 +577,31 @@ mod tests {
                 kind: Placeholder::CardName,
                 index: 2
             })
+        );
+    }
+
+    /// 「ポケモンex」が無ければ、もとの名前のカードと同じ。
+    #[test]
+    fn a_card_name_can_include_its_ex() {
+        let t = template("自分の場の「{card_name}（『ポケモンex』をふくむ）」の数×{n}ダメージ。");
+        let locate = |name: &str| {
+            let text = format!("自分の場の「{name}（『ポケモンex』をふくむ）」の数×40ダメージ。");
+            let mut p = t.matches(&text).unwrap();
+            let id = |name: &str| match name {
+                "ピカチュウ" => Some(CardId(1)),
+                "ピカチュウex" => Some(CardId(2)),
+                "ヨワシ" => Some(CardId(3)),
+                _ => None,
+            };
+            p.locate(id, []);
+            (p.card(0).ok(), p.ex_card(0).ok())
+        };
+        assert_eq!(locate("ピカチュウ"), (Some(CardId(1)), Some(CardId(2))));
+        assert_eq!(locate("ヨワシ"), (Some(CardId(3)), Some(CardId(3))));
+        assert_eq!(locate("ピチュー"), (None, None));
+        assert!(
+            t.matches("自分の場の「ピカチュウ」の数×40ダメージ。")
+                .is_none()
         );
     }
 

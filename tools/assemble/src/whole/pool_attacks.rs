@@ -32,7 +32,7 @@ fn bonus_when(cond: &Cond, amount: u16) -> AttackText {
 }
 
 /// コインを `flips` だけ投げ、オモテが出たときだけ `then` を行う。
-fn when_heads(flips: Flips, coins: Var, then: Effect) -> Effect {
+pub(super) fn when_heads(flips: Flips, coins: Var, then: Effect) -> Effect {
     Effect::seq([
         Effect::FlipCoins {
             flips,
@@ -42,7 +42,12 @@ fn when_heads(flips: Flips, coins: Var, then: Effect) -> Effect {
     ])
 }
 
-fn choose(from: CardSource, filter: CardFilter, selection: Selection, store: Var) -> Effect {
+pub(super) fn choose(
+    from: CardSource,
+    filter: CardFilter,
+    selection: Selection,
+    store: Var,
+) -> Effect {
     choose_by(YOU, from, filter, selection, store)
 }
 
@@ -66,7 +71,7 @@ fn move_to(cards: Var, to: Destination) -> Effect {
     Effect::MoveCards { cards, to }
 }
 
-fn attach(cards: Var, to: Target) -> Effect {
+pub(super) fn attach(cards: Var, to: Target) -> Effect {
     Effect::AttachEnergy { cards, to }
 }
 

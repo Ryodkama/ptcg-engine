@@ -3484,6 +3484,27 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけているポケモンの弱点のタイプと、相手のバトルポケモンのタイプが同じなら、このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、自分の山札を{n}枚引く。（値 3）
+    Entry {
+        key: "このカードをつけているポケモンの弱点のタイプと、\
+              相手のバトルポケモンのタイプが同じなら、\
+              このカードをつけているポケモンが、\
+              バトル場で相手のポケモンからワザのダメージを受けたとき、\
+              自分の山札を3枚引く。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::DamagedInActiveByOpponent,
+                effect: Effect::when(
+                    Cond::WeakToTypeOf(Target::This, Target::Active(PlayerSpec::Opponent)),
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    },
+                ),
+            }
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}の最大HPは「＋{n}」される。（値 100、ポケモン）
     Entry {
         key: "このカードをつけているポケモンの最大HPは「＋100」される。",
@@ -4050,6 +4071,28 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 コインを1回投げる。オモテなら「{n}」、ウラなら「{n}」、自分のバトルポケモンのHPを回復する。（値 150、30）
+    Entry {
+        key: "コインを1回投げる。\
+              オモテなら「150」、ウラなら「30」、\
+              自分のバトルポケモンのHPを回復する。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Active(PlayerSpec::You),
+                    amount: add(
+                        mul(Expr::Heads(Var(0)), n(150)),
+                        mul(Expr::Tails(Var(0)), n(30)),
+                    ),
+                },
+            ]))
+            .into())
+        },
+    },
     // 全体 コインを1回投げる。オモテなら進化ポケモンの「ロケット団のポケモン」、ウラならたねポケモンの「ロケット団のポケモン」を自分の山札から1枚選び、相手に見せて、手札に加える。そして山札を切る。
     Entry {
         key: "コインを1回投げる。\
@@ -4341,6 +4384,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ),
                 ),
             ]))
+            .into())
+        },
+    },
+    // 全体 好きなポケモンを相手に紹介しながら、自分の山札を{n}枚引く。相手は、好きな気持ちが伝わったなら、「いいね！」と言ってもよい。（値 3）
+    Entry {
+        key: "好きなポケモンを相手に紹介しながら、自分の山札を3枚引く。\
+              相手は、好きな気持ちが伝わったなら、「いいね！」と言ってもよい。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: n(3),
+            })
             .into())
         },
     },
@@ -6120,6 +6175,29 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分のポケモン1匹のHPを「{n}」回復し、特殊状態もすべて回復する。（値 60）
+    Entry {
+        key: "自分のポケモン1匹のHPを「60」回復し、特殊状態もすべて回復する。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::DamagedOrInCondition,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Chosen(Var(0)),
+                    amount: n(60),
+                },
+                Effect::RecoverConditions {
+                    target: Target::Chosen(Var(0)),
+                },
+            ]))
+            .into())
+        },
+    },
     // 全体 自分のポケモン1匹のHPを「{n}」回復する。その後、回復したポケモンについているエネルギーを1個選び、トラッシュする。（値 60）
     Entry {
         key: "自分のポケモン1匹のHPを「60」回復する。\
@@ -6515,6 +6593,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::NameContains(name_part("ロケット団")?),
                 ]),
                 Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
+    // 全体 自分の山札から、名前に「ワザマシン」とつく「ポケモンのどうぐ」を{n}枚まで選び、相手に見せて、手札に加える。そして山札を切る。（値 3）
+    Entry {
+        key: "自分の山札から、\
+              名前に「ワザマシン」とつく「ポケモンのどうぐ」を3枚まで選び、\
+              相手に見せて、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::AllOf(vec![
+                    CardFilter::NameContains(name_part("ワザマシン")?),
+                    CardFilter::Trainer(TrainerKind::Tool),
+                ]),
+                Selection::UpTo(n(3)),
                 Destination::Hand,
                 Var(0),
             ))
