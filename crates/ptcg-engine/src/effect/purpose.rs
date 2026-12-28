@@ -384,7 +384,9 @@ impl<'a> Tracer<'a> {
             Effect::ShuffleToDeckBottom { cards } => {
                 self.add_if(self.holds(*cards), Purpose::ToDeckBottom);
             }
-            Effect::Draw { count, .. } => self.measure(count),
+            Effect::Draw { count, .. } | Effect::DrawFromBottom { count, .. } => {
+                self.measure(count);
+            }
             Effect::PlaceDamageCounters { target, count } => {
                 self.add_amount(*target, Purpose::PlaceDamageCounters, count);
             }

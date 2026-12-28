@@ -11,6 +11,7 @@ pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;
 pub(crate) mod promo;
 pub(crate) mod shown;
+pub(crate) mod sv;
 
 use std::fmt;
 

@@ -653,6 +653,24 @@ impl<'a> Table<'a> {
         })
     }
 
+    /// ワザか特性の効果 `source` を使ったバトルポケモン。
+    fn active_user(&self, source: SourceCard) -> Result<PokemonId, SituationError> {
+        let (SourceCard::Attack(card)
+        | SourceCard::Ability(card)
+        | SourceCard::Trainer(card)
+        | SourceCard::Tool(card)
+        | SourceCard::Energy(card)) = source;
+        let of_pokemon = matches!(source, SourceCard::Attack(_) | SourceCard::Ability(_));
+        if !of_pokemon || card.pokemon != Some(0) {
+            return Err(SituationError::NoSuchPokemon {
+                player: card.owner,
+                pokemon: card.pokemon.unwrap_or(0),
+            });
+        }
+        let (id, _) = self.user(card.owner, 0)?;
+        Ok(*id)
+    }
+
     /// `player` の場の `pokemon` 番のポケモンと、そのときいちばん上にあったカード `id`。`pokemon` が無ければ、
     /// もう場にいないポケモン。
     fn past_user(
@@ -709,10 +727,15 @@ impl<'a> Table<'a> {
                     except.push(id);
                 }
             }
+            let while_active = if effect.while_user_active {
+                Some(self.active_user(effect.source)?)
+            } else {
+                None
+            };
             let (passive, period) = (effect.effect.clone(), effect.period);
-            let kept = log
-                .player_effects
-                .restore(player, passive, period, origin, except);
+            let kept =
+                log.player_effects
+                    .restore(player, passive, period, origin, except, while_active);
             if !kept {
                 return Err(SituationError::Turn(0));
             }

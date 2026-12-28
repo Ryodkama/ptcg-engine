@@ -95,6 +95,7 @@ def decode(cards, encoded, index=0):
                 "period": (e["period"], e["turns_left"]),
                 "source": (e["source"], ids[e["source_card"]]),
                 "user": e["user"],
+                "while_user_active": e["while_user_active"],
             }
             for e in found["effects"]
             if (e["side"], e["pokemon"]) == (side, pokemon)
@@ -134,7 +135,7 @@ def decode(cards, encoded, index=0):
             "entered": (e["entered_turn"], e["entered_this_turn"]),
             "poisoned": (e["poisoned"], e["poison_counters"]),
             "burned": (e["burned"], e["burn_counters"]),
-            "exclusive": (*exclusive, e["paralyzed_turn"]),
+            "exclusive": (*exclusive, e["paralyzed_turn"], e["confusion_counters"]),
             "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
@@ -284,6 +285,7 @@ def expected(cards, observation):
             "period": (kind, period["value"] - number if period else 0),
             "source": (source, card["value"]),
             "user": side(view.get("user")),
+            "while_user_active": view.get("while_user_active", False),
         }
 
     def now(view):
@@ -336,7 +338,11 @@ def expected(cards, observation):
             "damage": view["damage_counters"] * 10,
             "entered": (entered or 0, entered is not None and entered == number),
             **counters,
-            "exclusive": (*([exclusive.lower()] if exclusive else []), detail.get("since", 0)),
+            "exclusive": (
+                *([exclusive.removesuffix("With").lower()] if exclusive else []),
+                detail.get("since", 0),
+                detail.get("counters", -1),
+            ),
             "knocked_out": view["knocked_out"],
             "energy_counts": counts,
             "effects": [effect(e) for e in view["effects"]],

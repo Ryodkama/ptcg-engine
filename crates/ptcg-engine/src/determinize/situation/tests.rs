@@ -233,6 +233,7 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
             pokemon: Some(0),
         }),
         except,
+        while_user_active: false,
     };
     let mut situation = small_situation();
     let public = &mut situation.own.public;
@@ -267,6 +268,36 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
             pokemon: 2
         }
     );
+}
+
+/// 使ったポケモンがバトル場にいるかぎり働く効果は、そのポケモンとつながったまま組み立てられる。
+#[test]
+fn an_effect_on_the_player_can_depend_on_the_active_user() {
+    let effect = |pokemon| PlayerEffectSituation {
+        effect: Passive::new(
+            Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+            ContinuousEffect::Cannot(PokemonAction::Attack),
+        ),
+        period: EffectPeriod::DuringTurn(3),
+        source: SourceCard::Attack(SeenCard {
+            owner: THEM,
+            id: BASIC,
+            pokemon,
+        }),
+        except: Vec::new(),
+        while_user_active: true,
+    };
+    let mut situation = small_situation();
+    situation.own.public.effects = vec![effect(Some(0))];
+    let mut info = situation.information_set(catalog()).unwrap();
+    let written = info.situation().unwrap();
+    assert_eq!(written.own.public.effects, [effect(Some(0))]);
+    let user = info.base.zones(THEM).active().unwrap().id();
+    info.base.player_effects_mut().left_active(user);
+    assert!(info.observe().player(ME).effects().is_empty());
+    situation.own.public.effects = vec![effect(None)];
+    let error = situation.information_set(catalog()).unwrap_err();
+    assert!(matches!(error, SituationError::NoSuchPokemon { .. }));
 }
 
 /// 番の終わりに働くことにした効果は、書いたとおりに組み立てられ、公開の情報として見える。

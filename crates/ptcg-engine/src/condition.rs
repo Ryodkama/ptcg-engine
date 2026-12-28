@@ -54,6 +54,10 @@ enum Exclusive {
         since: NonZeroU32,
     },
     Confused,
+    /// 特殊状態にした効果が決めた、コインがウラのときにのせるダメカンの数（「〜個になる」）のあるこんらん。
+    ConfusedWith {
+        counters: u8,
+    },
 }
 
 /// 知らないキーを断って [`SpecialConditions`] を読む。
@@ -90,18 +94,20 @@ fn strict_exclusive<'de, D: Deserializer<'de>>(
         Asleep,
         Paralyzed { since: NonZeroU32 },
         Confused,
+        ConfusedWith { counters: u8 },
     }
     let read = Option::<Strict>::deserialize(deserializer)?;
     Ok(read.map(|read| match read {
         Strict::Asleep => Exclusive::Asleep,
         Strict::Paralyzed { since } => Exclusive::Paralyzed { since },
         Strict::Confused => Exclusive::Confused,
+        Strict::ConfusedWith { counters } => Exclusive::ConfusedWith { counters },
     }))
 }
 
 impl SpecialConditions {
-    /// `turn` の番に `condition` を受けたあとの特殊状態。`counters` は、どく・やけどにした効果が決めた、
-    /// のせるダメカンの数。ねむり・マヒ・こんらんは、あとから受けたものだけが残る。
+    /// `turn` の番に `condition` を受けたあとの特殊状態。`counters` は、どく・やけど・こんらんにした効果が
+    /// 決めた、のせるダメカンの数。ねむり・マヒ・こんらんは、あとから受けたものだけが残る。
     #[must_use]
     pub fn with(
         mut self,
@@ -119,11 +125,9 @@ impl SpecialConditions {
         match condition {
             SpecialCondition::Poisoned => self.poisoned.is_some(),
             SpecialCondition::Burned => self.burned.is_some(),
-            SpecialCondition::Asleep => self.exclusive == Some(Exclusive::Asleep),
-            SpecialCondition::Paralyzed => {
-                matches!(self.exclusive, Some(Exclusive::Paralyzed { .. }))
+            SpecialCondition::Asleep | SpecialCondition::Paralyzed | SpecialCondition::Confused => {
+                self.exclusive.map(Exclusive::condition) == Some(condition)
             }
-            SpecialCondition::Confused => self.exclusive == Some(Exclusive::Confused),
         }
     }
 
@@ -165,6 +169,17 @@ impl SpecialConditions {
         inflicted.and_then(|inflicted| inflicted.counters)
     }
 
+    /// こんらんにした効果が決めた、のせるダメカンの数。決めていないか、こんらんでなければ `None`。
+    #[must_use]
+    pub fn confusion_counters(&self) -> Option<u8> {
+        match self.exclusive {
+            Some(Exclusive::ConfusedWith { counters }) => Some(counters),
+            Some(Exclusive::Asleep | Exclusive::Paralyzed { .. } | Exclusive::Confused) | None => {
+                None
+            }
+        }
+    }
+
     /// `condition` で、のせるダメカンの数を決めた効果も `counters` と同じか。受け直しても変わらない。
     pub(crate) fn is_inflicted(&self, condition: SpecialCondition, counters: Option<u8>) -> bool {
         let same = |inflicted: Option<Inflicted>| {
@@ -173,8 +188,9 @@ impl SpecialConditions {
         match condition {
             SpecialCondition::Poisoned => same(self.poisoned),
             SpecialCondition::Burned => same(self.burned),
-            SpecialCondition::Asleep | SpecialCondition::Paralyzed | SpecialCondition::Confused => {
-                self.has(condition)
+            SpecialCondition::Asleep | SpecialCondition::Paralyzed => self.has(condition),
+            SpecialCondition::Confused => {
+                self.has(condition) && self.confusion_counters() == counters
             }
         }
     }
@@ -184,7 +200,8 @@ impl SpecialConditions {
     pub fn paralyzed_since(&self) -> Option<NonZeroU32> {
         match self.exclusive {
             Some(Exclusive::Paralyzed { since }) => Some(since),
-            Some(Exclusive::Asleep | Exclusive::Confused) | None => None,
+            Some(Exclusive::Asleep | Exclusive::Confused | Exclusive::ConfusedWith { .. })
+            | None => None,
         }
     }
 
@@ -207,7 +224,10 @@ impl SpecialConditions {
             }
             SpecialCondition::Asleep => Exclusive::Asleep,
             SpecialCondition::Paralyzed => Exclusive::Paralyzed { since: turn },
-            SpecialCondition::Confused => Exclusive::Confused,
+            SpecialCondition::Confused => match counters {
+                Some(counters) => Exclusive::ConfusedWith { counters },
+                None => Exclusive::Confused,
+            },
         };
         let replaced = self.exclusive.replace(exclusive).map(Exclusive::condition);
         replaced.filter(|&old| old != condition)
@@ -234,14 +254,14 @@ impl Exclusive {
         match self {
             Exclusive::Asleep => SpecialCondition::Asleep,
             Exclusive::Paralyzed { .. } => SpecialCondition::Paralyzed,
-            Exclusive::Confused => SpecialCondition::Confused,
+            Exclusive::Confused | Exclusive::ConfusedWith { .. } => SpecialCondition::Confused,
         }
     }
 }
 
 impl GameState {
     /// 場のポケモン `pokemon`（いちばん上のカード）を `condition` にする。`counters` は、どく・
-    /// やけどでのせるダメカンの数を効果が決めるとき。特殊状態になるのはバトルポケモンだけなので、
+    /// やけど・こんらんでのせるダメカンの数を効果が決めるとき。特殊状態になるのはバトルポケモンだけなので、
     /// ベンチのポケモンなら何もせず `false` を返す。
     ///
     /// # Errors
