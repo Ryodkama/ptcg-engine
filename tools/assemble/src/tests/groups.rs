@@ -8,7 +8,7 @@ use ptcg_engine::{
     Position, TagFilter,
 };
 
-use super::phrases::{cards, move_to, up_to, zone};
+use super::phrases::{attach_then_shuffle, cards, move_to, up_to, zone};
 use super::usage::{ability, trainer, try_ability};
 use super::*;
 
@@ -471,7 +471,7 @@ fn milled_cards_of_a_group_are_counted() {
     assert_eq!(made.damage, [opp_active(Expr::Mul(b(c(70)), b(count)))]);
 }
 
-/// つける先のポケモンがいなければ、山札を見ずに切るだけにする。
+/// つける先のポケモンがいなければ、山札を見ず、切らない（公式 Q&A のパチリス「すりすりはつでん」とミュウ）。
 #[test]
 fn energy_is_attached_to_a_group() {
     let future = PokemonFilter::WithTag(CardTag::Future);
@@ -493,7 +493,7 @@ fn energy_is_attached_to_a_group() {
             "自分の山札から基本エネルギーを2枚まで選び、自分の「未来」のポケモンに好きなようにつける。そして山札を切る。",
             None
         ),
-        only_effects(Effect::seq([attach, Effect::ShuffleDeck { player: YOU }]))
+        only_effects(attach_then_shuffle(attach))
     );
 }
 

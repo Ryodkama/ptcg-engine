@@ -4916,9 +4916,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
-                UseEffect::new(Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -4937,11 +4937,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Var(2),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]))
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ))
                 .cost(UseCost::KnockOutThis),
             ))
         },
@@ -5253,7 +5253,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
-    // 全体 自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを{n}枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを{n}個選び、トラッシュする。（値 4、1）
+    // 規則 自分の番に1回使える。
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。（値 4、基本エネルギー）
+    // 規則 （同じコインの）ウラなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
     Entry {
         key: "自分の番に1回使える。\
               コインを1回投げオモテなら、\
@@ -5263,54 +5265,34 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
-                    Effect::FlipCoins {
-                        flips: Flips::Times(n(1)),
-                        store: Var(0),
-                    },
-                    Effect::If {
-                        cond: Cond::heads(Var(0)),
-                        then: Box::new(Effect::seq([
-                            Effect::ChooseCards {
-                                chooser: PlayerSpec::You,
-                                from: CardSource::Zone {
-                                    player: PlayerSpec::You,
-                                    zone: CardZone::Discard,
+                    Effect::seq([
+                        Effect::FlipCoins {
+                            flips: Flips::Times(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::when(
+                            Cond::heads(Var(1)),
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Discard,
+                                    },
+                                    filter: CardFilter::BasicEnergy,
+                                    selection: Selection::UpTo(n(4)),
+                                    store: Var(0),
                                 },
-                                filter: CardFilter::BasicEnergy,
-                                selection: Selection::Between(n(1), n(4)),
-                                store: Var(1),
-                            },
-                            Effect::AttachEnergy {
-                                cards: Var(1),
-                                to: Target::This,
-                            },
-                        ])),
-                        otherwise: Some(Box::new(Effect::discard_energy(
-                            Target::This,
-                            Selection::Units(n(1)),
-                            Var(2),
-                        ))),
-                    },
-                ]))
-                .when(Cond::Or(vec![
-                    Cond::Compare(
-                        Expr::CardsMatching {
-                            from: CardSource::Zone {
-                                player: PlayerSpec::You,
-                                zone: CardZone::Discard,
-                            },
-                            filter: CardFilter::BasicEnergy,
-                        },
-                        Cmp::Ge,
-                        n(1),
-                    ),
-                    Cond::Compare(
-                        Expr::CardsMatching {
-                            from: CardSource::Attached(Target::This),
-                            filter: CardFilter::Any,
-                        },
-                        Cmp::Ge,
-                        n(1),
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::This,
+                                },
+                            ]),
+                        ),
+                    ]),
+                    Effect::when(
+                        Cond::Compare(Expr::Tails(Var(1)), Cmp::Ge, n(1)),
+                        Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(2)),
                     ),
                 ])),
             ))
@@ -7122,7 +7104,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )))
         },
     },
-    // 全体 自分の番に、このカードを手札からベンチに出したとき、1回使える。このポケモンをバトルポケモンと入れ替える。入れ替えた場合、自分の場のポケモンについているエネルギーを好きなだけ選び、このポケモンにつけ替える。
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 このポケモンをバトルポケモンと入れ替える。
+    // 規則 入れ替えた場合、 ＋ 句 自分の場のポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替える。（値 エネルギー）
     Entry {
         key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
               このポケモンをバトルポケモンと入れ替える。\
@@ -8102,12 +8086,12 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(declared(Declared::new(
                 DeclaredWhen::Evolved,
-                Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(
-                            PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::WithTag(owned_by("マリィ")?),
-                        ),
+                Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Field(PlayerSpec::You),
+                        PokemonFilter::WithTag(owned_by("マリィ")?),
+                    ),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -8127,11 +8111,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Var(2),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ),
             )))
         },
     },
@@ -8145,9 +8129,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(declared(Declared::new(
                 DeclaredWhen::Evolved,
-                Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -8166,11 +8150,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Var(2),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ),
             )))
         },
     },

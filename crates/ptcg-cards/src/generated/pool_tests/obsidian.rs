@@ -881,9 +881,7 @@ fn the_evolved_pokemon_is_safe_through_the_opponents_turn() {
 const BUG: &str = "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを1個選び、トラッシュする。";
 
 /// どちらの面でも何も起きないなら使えない（公式 Q&A のポリゴンZ）。
-#[effect_test(
-    "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを1個選び、トラッシュする。"
-)]
+#[test]
 fn the_coin_charges_or_drains_this_pokemon() {
     let game = |coin, energies: usize, discard: Vec<CardId>| {
         let active = pokemon(HOLDER).energies(vec![GRASS; energies]);

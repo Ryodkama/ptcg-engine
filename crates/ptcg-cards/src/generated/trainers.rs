@@ -1420,12 +1420,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               自分の山札から基本エネルギーを2枚まで選び、\
               自分の「メガシンカex」1匹につける。そして山札を切る。",
         build: |_| {
-            Ok(UseEffect::new(Effect::seq([
-                Effect::when(
-                    Cond::has_pokemon(
-                        PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(CardTag::MegaEx),
-                    ),
+            Ok(UseEffect::new(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::WithTag(CardTag::MegaEx),
+                ),
+                Effect::seq([
                     Effect::seq([
                         Effect::ChooseCards {
                             chooser: PlayerSpec::You,
@@ -1454,11 +1454,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             ]),
                         ),
                     ]),
-                ),
-                Effect::ShuffleDeck {
-                    player: PlayerSpec::You,
-                },
-            ]))
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            ))
             .when(Cond::KnockedOutLastTurnWhere {
                 player: PlayerSpec::You,
                 pokemon: PokemonFilter::WithTag(CardTag::MegaEx),
@@ -2691,28 +2691,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::BasicEnergy,
                         CardFilter::NotChosen(Var(0)),
                     ]),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::UpTo(n(4)),
                     store: Var(1),
                 },
                 Effect::MoveCards {
                     cards: Var(1),
-                    to: Destination::Hand,
-                },
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Discard,
-                    },
-                    filter: CardFilter::AllOf(vec![
-                        CardFilter::BasicEnergy,
-                        CardFilter::NotChosen(Var(0)),
-                    ]),
-                    selection: Selection::UpTo(n(3)),
-                    store: Var(2),
-                },
-                Effect::MoveCards {
-                    cards: Var(2),
                     to: Destination::Hand,
                 },
             ]))
@@ -3811,9 +3794,9 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               自分のポケモン1匹につける。そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
-                Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -3842,11 +3825,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 ]),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ),
                 Effect::EndTurn,
             ]))
             .into())
@@ -3910,9 +3893,9 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     duration: Duration::ThisTurn,
                     per: None,
                 },
-                Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -3941,11 +3924,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 ]),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ),
             ]))
             .into())
         },
@@ -4481,12 +4464,9 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 },
                 Effect::when(
                     Cond::Compare(Expr::Heads(Var(2)), Cmp::Ge, n(2)),
-                    Effect::seq([
-                        Effect::when(
-                            Cond::has_pokemon(
-                                PokemonGroup::Field(PlayerSpec::You),
-                                PokemonFilter::Any,
-                            ),
+                    Effect::when(
+                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                        Effect::seq([
                             Effect::seq([
                                 Effect::ChooseCards {
                                     chooser: PlayerSpec::You,
@@ -4515,11 +4495,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                     ]),
                                 ),
                             ]),
-                        ),
-                        Effect::ShuffleDeck {
-                            player: PlayerSpec::You,
-                        },
-                    ]),
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::You,
+                            },
+                        ]),
+                    ),
                 ),
             ]))
             .into())
@@ -8868,7 +8848,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 zone: CardZone::Discard,
                             },
                             filter: CardFilter::BasicEnergy,
-                            selection: Selection::UpTo(n(1)),
+                            selection: Selection::Between(n(0), n(1)),
                             store: Var(0),
                         },
                         Effect::AttachEnergy {
