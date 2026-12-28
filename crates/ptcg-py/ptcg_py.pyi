@@ -625,6 +625,8 @@ class InformationSet:
           合わない値は SituationError
         - `public` の `prizes_taken`：前の番と今の番の中で、このプレイヤーがとったサイド（`turn` と `count`）。
           省くと、とっていない
+        - `public` の `effects` の `except`：効果を受けたときに場にいて、受けなかったポケモンの番号（「ミスト
+          エネルギー」がついていたなど）。省くと、いない
         - `knock_outs` の `attack` の `user_card`：きぜつさせたポケモンのカード ID。省くか None なら、どのカードか
           分からないとし、使ったポケモンの種類で決まる条件は満たさない
 

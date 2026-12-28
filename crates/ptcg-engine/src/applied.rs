@@ -263,6 +263,9 @@ pub(crate) struct PlayerEffect {
     effect: Passive,
     span: Span,
     origin: Origin,
+    /// 受けたときに場にいて、ワザの効果を受けなかったポケモン。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    except: Vec<PokemonId>,
 }
 
 /// 両者が受けている継続効果。並びは受けた順。
@@ -282,6 +285,7 @@ impl PlayerEffects {
         effect: Passive,
         period: EffectPeriod,
         origin: Origin,
+        except: Vec<PokemonId>,
     ) -> bool {
         let Some(span) = period.span() else {
             return false;
@@ -291,6 +295,7 @@ impl PlayerEffects {
             effect,
             span,
             origin,
+            except,
         });
         true
     }
@@ -315,7 +320,7 @@ impl PlayerEffects {
 
 impl GameState {
     /// `player` に、`user` が使った `origin` からの継続効果 `effect` を `duration` の間かける。`effect` の「自分」は
-    /// `player`。かけたら `true`。
+    /// `player`。場のポケモンのうち `except` は受けない。かけたら `true`。
     /// 場にいるかぎり働く期間と、働く番が来ない期間ではかけない。
     ///
     /// # Errors
@@ -329,6 +334,7 @@ impl GameState {
         duration: Duration,
         origin: Origin,
         user: PlayerId,
+        except: Vec<PokemonId>,
     ) -> Result<bool, ZoneError> {
         let now = self.turn().ok_or(ZoneError::NoTurn)?;
         self.card(origin.card())
@@ -345,21 +351,23 @@ impl GameState {
             effect,
             span,
             origin,
+            except,
         });
         Ok(true)
     }
 
-    /// `player` が、今の番の `phase` に受けて働いている継続効果。受けた順。番の進行の間でないときは空。
+    /// `player` が、今の番の `phase` に受けて働いている継続効果と、それを受けないポケモン。受けた順。番の進行の
+    /// 間でないときは空。
     pub(crate) fn effects_on_player(
         &self,
         player: PlayerId,
         phase: Phase,
-    ) -> impl Iterator<Item = (&Passive, Origin)> + '_ {
+    ) -> impl Iterator<Item = (&Passive, Origin, &[PokemonId])> + '_ {
         let turn = self.turn().map(TurnInfo::number_nonzero);
         self.player_effects().0.iter().filter_map(move |effect| {
             let in_effect = effect.player == player
                 && turn.is_some_and(|turn| effect.span.is_in_effect(turn, phase));
-            in_effect.then_some((&effect.effect, effect.origin))
+            in_effect.then_some((&effect.effect, effect.origin, &effect.except[..]))
         })
     }
 
@@ -451,15 +459,18 @@ impl GameState {
             })
     }
 
-    /// `player` が受けている効果と、期間、出どころ。受けた順。
+    /// `player` が受けている効果と、期間、出どころ、受けないポケモン。受けた順。
     pub(crate) fn recorded_player_effects(
         &self,
         player: PlayerId,
-    ) -> impl Iterator<Item = (&Passive, EffectPeriod, Origin)> + '_ {
+    ) -> impl Iterator<Item = (&Passive, EffectPeriod, Origin, &[PokemonId])> + '_ {
         let effects = self.player_effects().0.iter();
         effects
             .filter(move |effect| effect.player == player)
-            .map(|effect| (&effect.effect, effect.span.into(), effect.origin))
+            .map(|effect| {
+                let period = effect.span.into();
+                (&effect.effect, period, effect.origin, &effect.except[..])
+            })
     }
 
     /// `effect` を使ったプレイヤー。記録に無ければ、出どころのカードの持ち主。

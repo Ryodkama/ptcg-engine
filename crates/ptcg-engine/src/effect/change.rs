@@ -519,6 +519,7 @@ impl<'a> Walker<'a> {
                 let zones = self.scope.state.zones(self.scope.player(*player));
                 *count > 0 && !zones.prizes().is_empty()
             }
+            // はがしたカードを手札にもどせないときも、`ReturnToHand` と同じ考えで使えるとする。
             Effect::Devolve { target, .. } => {
                 self.any_target(*target, |pokemon| !pokemon.evolved_from().is_empty())
             }
@@ -529,6 +530,8 @@ impl<'a> Walker<'a> {
             Effect::ForbidAttack { target, attack, .. } => {
                 self.known.filled.contains(*attack) && self.any_target(*target, |_| true)
             }
+            // 手札にもどせないポケモンにも使え、何も起きない（公式 Q&A のミロカロスとフトゥー博士のシナリオ、
+            // サカキのカリスマ）。
             Effect::ReturnToHand { target } => self.any_target(*target, |_| true),
             Effect::PutInActive { card } => self.known.filled.contains(*card),
             Effect::RemoveDamageCounters {

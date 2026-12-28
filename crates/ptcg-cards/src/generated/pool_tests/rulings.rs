@@ -176,3 +176,116 @@ fn a_fossil_can_be_played_while_abilities_are_kept_out() {
         Choice::PlayBasic { card } | Choice::Play { card } if card == fossil
     )));
 }
+
+/// ワザを受けたときに「ミストエネルギー」がついていたポケモンは、エネルギーが少なくてもワザを使える。あとから
+/// つけても、使えるようにはならない（公式 Q&A のトドゼルガ）。
+#[test]
+fn a_pokemon_protected_when_hit_can_attack_with_few_energies() {
+    let mist = CardData::SpecialEnergy(SpecialEnergy {
+        id: FIRST,
+        name: "ミストエネルギー".to_owned(),
+        expansion: "SV1S".to_owned(),
+        regulations: Vec::new(),
+        tags: CardTags::default(),
+        text: "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードをつけているポケモンは、相手のポケモンが使うワザの効果を受けない。（すでに受けている効果は、なくならない。）".to_owned(),
+    });
+    for protected in [true, false] {
+        let user = with_text(
+            Some((60, None)),
+            "次の相手の番、ついているエネルギーが2個以下のポケモン全員は、ワザが使えない。（新しく場に出したポケモンもふくむ。）",
+        );
+        let energies: &[CardId] = if protected { &[FIRST] } else { &[] };
+        let active = pokemon(PLAIN).energies(energies.iter().copied());
+        let opponent = Side::new().active(active).hand([FIRST]);
+        let you = Side::new().active(HOLDER);
+        let mut game = place(vec![mist.clone()], user, no_card(), you, opponent).build();
+        hit(&mut game);
+        let usable = if protected { vec![0] } else { vec![] };
+        assert_eq!(game.offered_attacks(), usable);
+        let target = game.active(OPPONENT).card();
+        attach(&mut game, OPPONENT, FIRST, target);
+        assert_eq!(game.offered_attacks(), usable);
+    }
+}
+
+const CALM: &str = "このポケモンがいるかぎり、相手の場のポケモンと、そのポケモンについているすべてのカードは、手札にもどせない。";
+
+/// 手札にもどせないときも、手札にもどすサポートは使え、カードをトラッシュして終わる（公式 Q&A のミロカロスと
+/// フトゥー博士のシナリオ）。
+#[test]
+fn a_card_that_returns_pokemon_can_be_used_even_if_they_cannot_return() {
+    let card = trainer(
+        CARD.0,
+        TrainerKind::Supporter,
+        "自分の場のポケモンを1匹選び、手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。）",
+    );
+    let you = plain().bench(pokemon(LEAF).energies([GRASS])).hand([CARD]);
+    let opponent = plain().bench(HOLDER);
+    let mut game = place(Vec::new(), with_ability(CALM), card, you, opponent).build();
+    let card = game.in_hand(YOU, CARD);
+    assert!(game.offers(Choice::Play { card }));
+    game.apply(Choice::Play { card });
+    must_pick(&mut game, LEAF);
+    main_phase(&mut game);
+    assert_eq!(attached(&game, YOU), [0, 1]);
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
+    assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+}
+
+/// 公式の記述なし：はがしたカードを手札にもどせないときも、上と同じく使え、退化しない。退化できないことは、公式
+/// Q&A のミロカロスとクエスパトラ「ミスティックアイ」のとおり。
+#[test]
+fn a_card_that_devolves_can_be_used_even_if_the_card_cannot_return() {
+    let card = trainer(
+        CARD.0,
+        TrainerKind::Item,
+        "自分の進化している超ポケモンを1匹選び、「進化カード」を好きなだけはがして退化させる。はがしたカードは、手札にもどす。［退化したポケモンは、その番に進化できない。］",
+    );
+    let you = plain().hand([STAGE1, CARD]).deck([FIRE; 3]);
+    let opponent = plain().bench(HOLDER).deck([FIRE; 3]);
+    let mut game = place(Vec::new(), with_ability(CALM), card, you, opponent).build();
+    game.end_turn();
+    game.end_turn();
+    evolve(&mut game, STAGE1);
+    let card = game.in_hand(YOU, CARD);
+    assert!(game.offers(Choice::Play { card }));
+    game.apply(Choice::Play { card });
+    must_pick(&mut game, STAGE1);
+    if game.offers(Choice::No) {
+        game.no();
+    }
+    main_phase(&mut game);
+    assert_eq!(game.id_of(game.active(YOU).card()), STAGE1);
+    assert!(!game.ids(YOU, Zone::Hand).contains(&STAGE1));
+    assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+}
+
+/// 公式の記述なし：効果で、手札から出すエネルギーをつけられないポケモンにつけようとしたら、つけられない特殊
+/// エネルギーと同じくトラッシュする。
+#[test]
+fn an_energy_the_pokemon_refuses_is_discarded() {
+    for (to, bench, discarded) in [(FIRST, 0, 2), (LEAF, 2, 0)] {
+        let mut giver = named(FIRST, "つけるポケモン", 300);
+        giver.attacks[0] = attack(
+            None,
+            "自分の手札から「基本超エネルギー」を2枚まで選び、自分のポケモンに好きなようにつける。",
+        );
+        let user = with_text(
+            Some((30, None)),
+            "次の相手の番、このワザを受けたポケモンは、手札から出すエネルギーをつけられない。",
+        );
+        let you = Side::new().active(HOLDER).deck([FIRE; 2]);
+        let opponent = Side::new().active(FIRST).bench(LEAF).hand([PSYCHIC; 2]);
+        let cards = vec![CardData::Pokemon(giver)];
+        let mut game = place(cards, user, no_card(), you, opponent).build();
+        hit(&mut game);
+        let energy = game.in_hand(OPPONENT, PSYCHIC);
+        let active = game.active(OPPONENT).card();
+        assert!(!game.offers(Choice::Attach { energy, to: active }));
+        game.use_attack(0);
+        attach_everything(&mut game, OPPONENT, to);
+        game.decision();
+        assert_eq!(attached(&game, OPPONENT), [0, bench], "{to:?}");
+        assert_eq!(game.ids(OPPONENT, Zone::Discard).len(), discarded);
+    }
+}

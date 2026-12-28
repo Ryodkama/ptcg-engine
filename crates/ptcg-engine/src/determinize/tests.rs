@@ -243,7 +243,14 @@ fn every_public_reference_keeps_its_card_identified() {
             let passive = Passive::new(Recipients::This, ContinuousEffect::RetreatCost(1));
             let origin = Origin::Trainer(card);
             state
-                .apply_player_effect(YOU, passive, Duration::ThisTurn, origin, OPPONENT)
+                .apply_player_effect(
+                    YOU,
+                    passive,
+                    Duration::ThisTurn,
+                    origin,
+                    OPPONENT,
+                    Vec::new(),
+                )
                 .unwrap();
         }),
         ("使った特性", |state, card| {

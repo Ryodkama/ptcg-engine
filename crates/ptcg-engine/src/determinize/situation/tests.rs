@@ -5,7 +5,11 @@ use rand_chacha::rand_core::SeedableRng;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::catalog::{CardCatalog, Trigger, TriggerWhen};
+use crate::applied::EffectPeriod;
+use crate::catalog::{
+    CardCatalog, ContinuousEffect, FieldFilter, Passive, PokemonAction, Position, Recipients,
+    Trigger, TriggerWhen, Whose,
+};
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
@@ -208,6 +212,51 @@ fn prizes_belong_to_the_turn_they_were_taken_in() {
     assert_eq!(
         situation.information_set(catalog()).unwrap_err(),
         SituationError::Turn(4)
+    );
+}
+
+/// プレイヤーが受けている効果を受けないポケモンを、番号で組み立てる。
+#[test]
+fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
+    let field = FieldFilter::new(Whose::Own, Position::Any);
+    let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
+    let effect = |except| PlayerEffectSituation {
+        effect: Passive::new(Recipients::Field(field), cannot),
+        period: EffectPeriod::DuringTurn(3),
+        source: SourceCard::Attack(SeenCard {
+            owner: THEM,
+            id: BASIC,
+            pokemon: Some(0),
+        }),
+        except,
+    };
+    let mut situation = small_situation();
+    let public = &mut situation.own.public;
+    public.bench = vec![PokemonSituation::new(BASIC)];
+    situation.own.deck.count = 49;
+    for (except, may) in [(vec![1], [false, true]), (vec![], [false; 2])] {
+        situation.own.public.effects = vec![effect(except.clone())];
+        let info = situation.information_set(catalog()).unwrap();
+        let derived = info.base.derived();
+        let field = info.base.zones(ME).field();
+        let attacks = field.map(|pokemon| {
+            let values = derived.pokemon(pokemon.card()).unwrap();
+            values.may(PokemonAction::Attack, true)
+        });
+        assert_eq!(attacks.collect::<Vec<_>>(), may);
+        let written = info.situation().unwrap();
+        assert_eq!(written.own.public.effects, [effect(except)]);
+        let seen = info.observe();
+        let seen = seen.player(ME).effects()[0].except().len();
+        assert_eq!(seen, usize::from(may[1]));
+    }
+    situation.own.public.effects = vec![effect(vec![2])];
+    assert_eq!(
+        situation.information_set(catalog()).unwrap_err(),
+        SituationError::NoSuchPokemon {
+            player: ME,
+            pokemon: 2
+        }
     );
 }
 

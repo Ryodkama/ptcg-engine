@@ -425,6 +425,9 @@ pub struct PlayerEffectSituation {
     pub period: EffectPeriod,
     /// 効果を出したカード。
     pub source: SourceCard,
+    /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
+    #[serde(default)]
+    pub except: Vec<u8>,
 }
 
 /// 番の中できぜつしたポケモン 1 匹。番の後のポケモンチェックでのきぜつは含まない。

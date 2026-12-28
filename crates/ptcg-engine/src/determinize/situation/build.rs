@@ -620,14 +620,23 @@ impl<'a> Table<'a> {
         let Some(number) = pokemon else {
             return Ok((self.next_pokemon_id, self.find(anywhere)?));
         };
-        let user = of(&self.field, player).get(usize::from(number));
-        let (user, cards) = user.ok_or(SituationError::NoSuchPokemon {
-            player,
-            pokemon: number,
-        })?;
+        let (user, cards) = self.user(player, number)?;
         let (user, card) = (*user, self.find_in(cards, id));
         // 退化して、カードだけが場を離れていることもある。
         Ok((user, card.map_or_else(|| self.find(anywhere), Ok)?))
+    }
+
+    /// `player` の `number` 番の場のポケモンと、重なっているカード。
+    fn user(
+        &self,
+        player: PlayerId,
+        number: u8,
+    ) -> Result<&(PokemonId, Vec<CardIdx>), SituationError> {
+        let found = of(&self.field, player).get(usize::from(number));
+        found.ok_or(SituationError::NoSuchPokemon {
+            player,
+            pokemon: number,
+        })
     }
 
     /// `player` の、受けている効果と、これまでに起きたことを `log` に足す。
@@ -644,9 +653,13 @@ impl<'a> Table<'a> {
         }
         for effect in &side.effects {
             let origin = self.origin(effect.source)?;
-            let kept =
-                log.player_effects
-                    .restore(player, effect.effect.clone(), effect.period, origin);
+            let except = effect.except.iter();
+            let except = except.map(|&number| Ok(self.user(player, number)?.0));
+            let except = except.collect::<Result<Vec<_>, _>>()?;
+            let (passive, period) = (effect.effect.clone(), effect.period);
+            let kept = log
+                .player_effects
+                .restore(player, passive, period, origin, except);
             if !kept {
                 return Err(SituationError::Turn(0));
             }

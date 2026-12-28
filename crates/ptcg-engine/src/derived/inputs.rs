@@ -11,6 +11,7 @@ use crate::card::CardInstance;
 use crate::catalog::{ContinuousEffect, Passive, Reads};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
+use crate::effect::field_pokemon;
 use crate::ids::{CardId, CardIdx, NamePartId, PlayerId};
 use crate::state::GameState;
 use crate::turn::TurnInfo;
@@ -86,6 +87,16 @@ impl Counts {
     }
 }
 
+/// プレイヤーが受けて働いている継続効果 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OnPlayer {
+    pub(super) player: PlayerId,
+    pub(super) passive: Passive,
+    pub(super) origin: Origin,
+    /// 受けない場のポケモンの、いちばん上のカード。
+    pub(super) except: Vec<CardIdx>,
+}
+
 /// 派生値が決まるもの。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Inputs {
@@ -96,7 +107,7 @@ pub(crate) struct Inputs {
     /// ポケモンが受けて働いている継続効果。`field` の順に、受けた順。
     pub(super) on_pokemon: Vec<(CardIdx, ContinuousEffect, Origin)>,
     /// プレイヤーが受けて働いている継続効果。プレイヤー 0、1 の順に、受けた順。
-    pub(super) on_players: Vec<(PlayerId, Passive, Origin)>,
+    pub(super) on_players: Vec<OnPlayer>,
     /// サイドの残り枚数が、相手より多いプレイヤー。
     pub(super) more_prizes: Option<PlayerId>,
     /// 後攻プレイヤーの最初の番か。
@@ -164,7 +175,17 @@ impl Inputs {
             let effects = state.effects_on_player(player, phase);
             inputs
                 .on_players
-                .extend(effects.map(|(passive, origin)| (player, passive.clone(), origin)));
+                .extend(effects.map(|(passive, origin, except)| {
+                    OnPlayer {
+                        player,
+                        passive: passive.clone(),
+                        origin,
+                        except: except
+                            .iter()
+                            .filter_map(|&id| Some(field_pokemon(state, id)?.card()))
+                            .collect(),
+                    }
+                }));
         }
         inputs.read_more(state);
         inputs
@@ -179,7 +200,7 @@ impl Inputs {
             catalog.reads_counts(pokemon.top.id) || any(&pokemon.energies) || any(&pokemon.tools)
         });
         let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
-        let on_player = |(_, passive, _): &(_, Passive, _)| passive.reads_counts();
+        let on_player = |on_player: &OnPlayer| on_player.passive.reads_counts();
         if !on_field && !self.stadiums.iter().any(stadium) && !self.on_players.iter().any(on_player)
         {
             return;
@@ -223,8 +244,8 @@ impl Inputs {
             let passives = catalog.trainer_passives(stadium.id).iter();
             passives.for_each(|passive| add(player, passive));
         }
-        for (player, passive, _) in &self.on_players {
-            add(*player, passive);
+        for on_player in &self.on_players {
+            add(on_player.player, &on_player.passive);
         }
         if reads.field_state {
             for pokemon in &mut self.field {

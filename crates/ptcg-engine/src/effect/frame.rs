@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, ContinuousEffect, Passive, TrainerKind, TriggerWhen};
+use crate::catalog::{CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
@@ -1597,7 +1597,11 @@ impl EffectFrame {
                     per,
                     ..Passive::new(recipients, effect)
                 };
-                if state.apply_player_effect(player, passive, duration, self.origin, self.owner)? {
+                let except = shielded.iter().filter_map(|&card| state.pokemon_id(card));
+                let (origin, except) = (self.origin, except.collect());
+                if state
+                    .apply_player_effect(player, passive, duration, origin, self.owner, except)?
+                {
                     self.mark_performed();
                 }
             }
@@ -1862,6 +1866,13 @@ impl EffectFrame {
             Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
         };
         let mut receivers: Vec<CardIdx> = match effect.recipient() {
+            // 「ポケモン全員は」のワザの効果は、受けるときに場にいるポケモンも防げる（公式 Q&A のトドゼルガと
+            // 「ミストエネルギー」）。
+            Recipient::Player(player)
+                if matches!(guard, Guard::Attack) && reaches_field(effect) =>
+            {
+                self.target_cards(state, Target::Field(player))
+            }
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
             Recipient::Pokemon(target) => self.target_cards(state, target),
             Recipient::HoldersOf(var) => self
@@ -2814,6 +2825,17 @@ fn distinct(state: &GameState, from: CardSource, cards: &[CardIdx]) -> Vec<CardI
     let mut distinct = state.distinct_cards(cards, |_| true);
     state.sort_for_showing(&mut distinct);
     distinct
+}
+
+/// プレイヤーが受けて、場のポケモンに働く効果か。
+fn reaches_field(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ApplyContinuousToPlayer {
+            recipients: Recipients::Field(_),
+            ..
+        }
+    )
 }
 
 /// `from` から選ぶとき、同じカードを 1 つの選択肢にまとめるか。

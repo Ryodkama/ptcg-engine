@@ -1296,6 +1296,8 @@ struct Entry {
     once: Option<OnceKey>,
     condition: PassiveCondition,
     per: Option<PassiveCount>,
+    /// プレイヤーが受けている効果なら、[`Inputs::on_players`] の何番目か。
+    on_player: Option<usize>,
 }
 
 /// 働くかもしれない継続効果と、定義のある特殊エネルギーが付いているか。
@@ -1319,6 +1321,7 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
                 once,
                 condition: passive.condition,
                 per: passive.per,
+                on_player: None,
             });
         }
     };
@@ -1396,19 +1399,22 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
             once: None,
             condition: PassiveCondition::Always,
             per: None,
+            on_player: None,
         });
     }
     // プレイヤーが受けている効果は、受けているプレイヤーだけに働き、いつも重なる。
-    for (player, passive, origin) in &board.inputs.on_players {
+    for (index, on_player) in board.inputs.on_players.iter().enumerate() {
+        let passive = &on_player.passive;
         entries.push(Entry {
-            source: Source::Applied(*origin),
-            owner: *player,
+            source: Source::Applied(on_player.origin),
+            owner: on_player.player,
             anchor: None,
             recipients: passive.recipients,
             effect: passive.effect,
             once: None,
             condition: passive.condition,
             per: passive.per,
+            on_player: Some(index),
         });
     }
     (entries, special_energy_in_play)
@@ -1496,9 +1502,18 @@ fn recipients(
             .iter()
             .filter(|pokemon| matches(board, filter, entry, pokemon, &ability_active, known))
             .filter(|pokemon| !blocks_entry(entry, pokemon, &ability_active))
+            .filter(|pokemon| !excepted(board, entry, pokemon.card))
             .map(|pokemon| pokemon.card)
             .collect(),
     }
+}
+
+/// `pokemon` が、プレイヤーが受けている効果 `entry` を受けなかったか。
+fn excepted(board: Board<'_>, entry: &Entry, pokemon: CardIdx) -> bool {
+    let on_player = entry
+        .on_player
+        .and_then(|index| board.inputs.on_players.get(index));
+    on_player.is_some_and(|on_player| on_player.except.contains(&pokemon))
 }
 
 /// `pokemon` が、相手の特性の効果を受けない効果を持っていて、`entry` を受けないか。

@@ -227,11 +227,15 @@ impl InformationSet {
         let field = |pokemon| self.pokemon_situation(player, pokemon);
         let history = base.history();
         let effects = base.recorded_player_effects(player);
-        let effects = effects.filter_map(|(effect, period, origin)| {
+        let effects = effects.filter_map(|(effect, period, origin, except)| {
             Some(PlayerEffectSituation {
                 effect: effect.clone(),
                 period,
                 source: self.source_card(origin)?,
+                except: except
+                    .iter()
+                    .filter_map(|&id| self.field_number(player, id))
+                    .collect(),
             })
         });
         let knock_outs = history.recent_knock_outs(base.turn(), player);
