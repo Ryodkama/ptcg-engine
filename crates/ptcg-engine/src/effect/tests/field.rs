@@ -116,6 +116,34 @@ fn devolving_returns_the_top_card_and_keeps_the_rest() {
     assert_eq!(game.bench(YOU, 0).card(), benched);
 }
 
+/// 上級ガイド p.32：退化すると、かかっていた効果がなくなる。ほかのポケモンの効果は残る。
+#[test]
+fn devolving_clears_the_effects_on_the_pokemon() {
+    let opponent = Side::new().active(MON).hand([EVOLVED]);
+    let mut game = game(Side::new().active(MON), opponent);
+    evolve_opponent(&mut game);
+    let costly = |player| Effect::ApplyContinuous {
+        target: Target::Active(player),
+        effect: ContinuousEffect::RetreatCost(1),
+        duration: Duration::UntilEndOfOpponentsNextTurn,
+    };
+    game.resolve(Effect::seq([costly(YOURS), costly(THEIRS)]));
+    game.decision();
+    let holders = |game: &Game| -> Vec<_> {
+        let held = game.state().effects().holders();
+        held.map(|(pokemon, _)| pokemon).collect()
+    };
+    let yours = game.active(YOU).id();
+    assert_eq!(holders(&game).len(), 2);
+    game.resolve(Effect::Devolve {
+        target: Target::Active(THEIRS),
+        to: Destination::Hand,
+    });
+    check_saved(&mut game);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), MON);
+    assert_eq!(holders(&game), [yours]);
+}
+
 /// 退化した番には進化できず、進化したことにもならない。
 #[test]
 fn a_pokemon_devolved_this_turn_cannot_evolve() {

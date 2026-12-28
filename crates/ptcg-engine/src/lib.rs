@@ -76,10 +76,10 @@ pub use ids::{
     PlayerId, PokemonId, Skill, SkillNameId,
 };
 pub use observe::{
-    CardView, DeckGroup, DeckPosition, EffectSource, HiddenZone, KnockOutView, LastAttackView,
-    Observation, PickedView, PlayerEffectView, PlayerListenerView, PlayerView, PokemonEffect,
-    PokemonEffectView, PokemonStatsView, PokemonView, ProvidedEnergy, ResolvingView, ThisTurnView,
-    UsedAbilityView,
+    CardView, DeckGroup, DeckPosition, EffectSource, HandLimitView, HiddenZone, KnockOutView,
+    LastAttackView, Observation, PickedView, PlayerEffectView, PlayerListenerView, PlayerView,
+    PokemonEffect, PokemonEffectView, PokemonStatsView, PokemonView, ProvidedEnergy, ResolvingView,
+    ThisTurnView, UsedAbilityView,
 };
 pub use rng::{CoinFace, GameRng};
 pub use setup::{NewGameError, SetupReport};
