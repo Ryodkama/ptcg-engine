@@ -177,34 +177,75 @@ fn a_fossil_can_be_played_while_abilities_are_kept_out() {
     )));
 }
 
-/// ワザを受けたときに「ミストエネルギー」がついていたポケモンは、エネルギーが少なくてもワザを使える。あとから
-/// つけても、使えるようにはならない（公式 Q&A のトドゼルガ）。
-#[test]
-fn a_pokemon_protected_when_hit_can_attack_with_few_energies() {
-    let mist = CardData::SpecialEnergy(SpecialEnergy {
+const FREEZING: &str = "次の相手の番、ついているエネルギーが2個以下のポケモン全員は、ワザが使えない。（新しく場に出したポケモンもふくむ。）";
+
+/// 番号が [`FIRST`] の「ミストエネルギー」。
+fn mist() -> CardData {
+    CardData::SpecialEnergy(SpecialEnergy {
         id: FIRST,
         name: "ミストエネルギー".to_owned(),
         expansion: "SV1S".to_owned(),
         regulations: Vec::new(),
         tags: CardTags::default(),
         text: "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードをつけているポケモンは、相手のポケモンが使うワザの効果を受けない。（すでに受けている効果は、なくならない。）".to_owned(),
-    });
+    })
+}
+
+/// ワザを受けたときに「ミストエネルギー」がついていたポケモンは、エネルギーが少なくてもワザを使える。あとから
+/// つけても、使えるようにはならない（公式 Q&A のトドゼルガ）。
+#[test]
+fn a_pokemon_protected_when_hit_can_attack_with_few_energies() {
     for protected in [true, false] {
-        let user = with_text(
-            Some((60, None)),
-            "次の相手の番、ついているエネルギーが2個以下のポケモン全員は、ワザが使えない。（新しく場に出したポケモンもふくむ。）",
-        );
+        let user = with_text(Some((60, None)), FREEZING);
         let energies: &[CardId] = if protected { &[FIRST] } else { &[] };
         let active = pokemon(PLAIN).energies(energies.iter().copied());
         let opponent = Side::new().active(active).hand([FIRST]);
         let you = Side::new().active(HOLDER);
-        let mut game = place(vec![mist.clone()], user, no_card(), you, opponent).build();
+        let mut game = place(vec![mist()], user, no_card(), you, opponent).build();
         hit(&mut game);
         let usable = if protected { vec![0] } else { vec![] };
         assert_eq!(game.offered_attacks(), usable);
         let target = game.active(OPPONENT).card();
         attach(&mut game, OPPONENT, FIRST, target);
         assert_eq!(game.offered_attacks(), usable);
+    }
+}
+
+/// 公式の記述なし：ワザを受けたときに防いだポケモンは、期間が終わるまで効果を受けない。ベンチにもどって
+/// 「ミストエネルギー」が無くなっても、進化しても変わらない。
+#[test]
+fn a_pokemon_protected_when_hit_stays_protected_until_the_period_ends() {
+    let switch = trainer(
+        CARD.0,
+        TrainerKind::Item,
+        "自分のバトルポケモンをベンチポケモンと入れ替える。",
+    );
+    for evolves in [false, true] {
+        let user = with_text(Some((60, None)), FREEZING);
+        let opponent = Side::new().active(pokemon(PLAIN).energies([FIRST]));
+        let opponent = opponent.bench(LEAF).hand([CARD, STAGE1]);
+        let you = Side::new().active(HOLDER).deck([FIRE; 3]);
+        let mut game = place(vec![mist()], user, switch.clone(), you, opponent).build();
+        hit(&mut game);
+        let protected = game.active(OPPONENT).card();
+        if evolves {
+            let card = game.in_hand(OPPONENT, STAGE1);
+            game.apply(Choice::Evolve {
+                card,
+                target: protected,
+            });
+        } else {
+            retreat(&mut game, LEAF);
+            assert_eq!(attached(&game, OPPONENT), [0, 0]);
+            assert!(game.offered_attacks().is_empty());
+            let card = game.in_hand(OPPONENT, CARD);
+            game.apply(Choice::Play { card });
+            while game.waiting() != (OPPONENT, DecisionKind::MainAction) {
+                pick_by(&mut game, OPPONENT, PLAIN);
+            }
+            assert_eq!(game.active(OPPONENT).card(), protected);
+        }
+        assert_eq!(game.offered_attacks(), [0]);
     }
 }
 

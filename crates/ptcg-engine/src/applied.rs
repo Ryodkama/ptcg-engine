@@ -313,6 +313,13 @@ impl PlayerEffects {
             .map(|effect| (effect.player, effect.span.last_turn()))
     }
 
+    /// 効果を受けなかったポケモン。場を離れたものも含む。
+    pub(crate) fn excepted(&self) -> impl Iterator<Item = PokemonId> + '_ {
+        self.0
+            .iter()
+            .flat_map(|effect| effect.except.iter().copied())
+    }
+
     pub(crate) fn origins(&self) -> impl Iterator<Item = Origin> + '_ {
         self.0.iter().map(|effect| effect.origin)
     }

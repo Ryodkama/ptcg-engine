@@ -2544,7 +2544,9 @@ impl GameState {
             .into_iter()
             .flat_map(|player| self.zones(player).field().map(FieldPokemon::id))
             .collect();
-        for &id in &ids {
+        // 効果を受けなかったポケモンは、場を離れても番号が残る。
+        let excepted = self.core.board.player_effects.excepted();
+        for id in ids.iter().copied().chain(excepted) {
             if id >= self.core.next_pokemon_id {
                 violations.push(InvariantViolation::UnissuedPokemonId(id));
             }

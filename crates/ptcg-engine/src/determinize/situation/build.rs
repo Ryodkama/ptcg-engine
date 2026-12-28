@@ -653,9 +653,13 @@ impl<'a> Table<'a> {
         }
         for effect in &side.effects {
             let origin = self.origin(effect.source)?;
-            let except = effect.except.iter();
-            let except = except.map(|&number| Ok(self.user(player, number)?.0));
-            let except = except.collect::<Result<Vec<_>, _>>()?;
+            let mut except = Vec::new();
+            for &number in &effect.except {
+                let (id, _) = *self.user(player, number)?;
+                if !except.contains(&id) {
+                    except.push(id);
+                }
+            }
             let (passive, period) = (effect.effect.clone(), effect.period);
             let kept = log
                 .player_effects

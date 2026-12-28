@@ -2,8 +2,8 @@
 //! と docs/design-effects.md 9 章。カードは架空のもの。
 
 use super::*;
-use crate::catalog::TriggerWhen;
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
+use crate::catalog::{FieldFilter, PokemonAction, Position, Recipients, TriggerWhen, Whose};
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, StepResult};
 use crate::effect::Effect;
@@ -482,6 +482,29 @@ fn broken_pokemon_ids_and_effects_are_detected() {
         value["turn"]["number"] = serde_json::json!(2);
     });
     assert!(error.contains("ExpiredEffect"), "{error}");
+}
+
+/// プレイヤーが受けている効果の、受けなかったポケモンの番号も確かめる。場を離れたポケモンの番号は残る。
+#[test]
+fn pokemon_not_reached_by_a_player_effect_must_have_an_issued_id() {
+    let Board { state, active, .. } = board();
+    let mut value = serde_json::to_value(&state).unwrap();
+    let gone = value["next_pokemon_id"].as_u64().unwrap();
+    value["next_pokemon_id"] = serde_json::json!(gone + 1);
+    let mut state = GameState::restore(value, sample()).unwrap();
+    let field = FieldFilter::new(Whose::Own, Position::Any);
+    let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
+    let effect = Passive::new(Recipients::Field(field), cannot);
+    let (duration, origin) = (Duration::OpponentsNextTurn, Origin::Attack(active));
+    let except = vec![PokemonId(u32::try_from(gone).unwrap())];
+    state
+        .apply_player_effect(P1, effect, duration, origin, P0, except)
+        .unwrap();
+    let mut value = serde_json::to_value(&state).unwrap();
+    assert_eq!(GameState::restore(value.clone(), sample()).unwrap(), state);
+    value["next_pokemon_id"] = serde_json::json!(gone);
+    let error = GameState::restore(value, sample()).unwrap_err().to_string();
+    assert!(error.contains("UnissuedPokemonId"), "{error}");
 }
 
 #[test]

@@ -250,6 +250,11 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
         let seen = seen.player(ME).effects()[0].except().len();
         assert_eq!(seen, usize::from(may[1]));
     }
+    // 同じポケモンを何度書いても、1 匹として扱う。
+    situation.own.public.effects = vec![effect(vec![1, 0, 1, 1])];
+    let info = situation.information_set(catalog()).unwrap();
+    let written = info.situation().unwrap();
+    assert_eq!(written.own.public.effects, [effect(vec![1, 0])]);
     situation.own.public.effects = vec![effect(vec![2])];
     assert_eq!(
         situation.information_set(catalog()).unwrap_err(),
