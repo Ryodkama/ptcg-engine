@@ -6,6 +6,7 @@ mod hand;
 mod last_cards;
 mod rulings;
 mod trainers;
+mod using;
 
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};

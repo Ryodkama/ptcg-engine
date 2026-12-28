@@ -891,13 +891,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "場に自分のスタジアムが出ているなら、{n}ダメージ追加。",
-        build: |p, _| {
-            let own = at_least_one(all_cards(CardSource::StadiumOf(YOU)));
-            Ok(bonus_when(&own, p.n(0)?))
-        },
-    },
-    Whole {
         key: "場に出ている相手のスタジアムをトラッシュする。\
               トラッシュした場合、次の相手の番、相手は手札からスタジアムを出せない。",
         build: |_, v| {

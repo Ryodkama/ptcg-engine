@@ -3364,6 +3364,10 @@ pub(crate) const CONDITIONS: &[Condition] = &[
         build: |_| Ok(at_least_one(all_cards(CardSource::Stadium))),
     },
     Condition {
+        key: "場に自分のスタジアムが出ている",
+        build: |_| Ok(at_least_one(all_cards(CardSource::StadiumOf(YOU)))),
+    },
+    Condition {
         key: "場にスタジアムが出ていない",
         build: |_| Ok(not(at_least_one(all_cards(CardSource::Stadium)))),
     },
