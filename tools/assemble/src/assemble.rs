@@ -1540,7 +1540,9 @@ impl State {
             .pop()
             .ok_or_else(|| rule(text, "「その後」の前に効果が無い"))?;
         // 見るだけでは行えた命令に数えないので、見るカードがあるかで決める（公式 Q&A のカラマネロ「サイコビジョン」）。
-        let joined = if let Effect::LookAtDeckTop { player, .. } = first {
+        let joined = if let Effect::LookAtDeckTop { player, .. }
+        | Effect::LookAtDeckBottom { player, .. } = first
+        {
             let zone = CardZone::Deck;
             let has_deck = at_least_one(Expr::CardsIn { player, zone });
             Effect::seq([first, Effect::when(has_deck, e)])
