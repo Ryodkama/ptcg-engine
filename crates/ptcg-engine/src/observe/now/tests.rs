@@ -310,6 +310,7 @@ fn stats_reflect_the_effects_in_play() {
         let printed = [EnergyType::Fire, EnergyType::Colorless];
         let cost = derived.attack_cost(
             Some(crate::ids::AttackIndex(0)),
+            0,
             &printed,
             crate::derived::CostBasis::Printed,
         );

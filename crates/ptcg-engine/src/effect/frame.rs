@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
+use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
     CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
@@ -1655,6 +1656,11 @@ impl EffectFrame {
                     if blocked || shielded.contains(&card) {
                         continue;
                     }
+                    let doubled = derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::heals_double);
+                    let times = if doubled { 2 } else { 1 };
+                    let counters = DamageCounters(counters.0.saturating_mul(times));
                     if state.heal(card, counters)? != DamageCounters::default() {
                         self.mark_performed();
                     }
@@ -2535,8 +2541,9 @@ impl EffectFrame {
         if from.is_some_and(|from| shielded.contains(&from)) {
             return Ok(false);
         }
-        if shielded.contains(&pokemon) {
-            let moving = from.is_some_and(|from| from != pokemon);
+        let refused = shielded.contains(&pokemon);
+        if refused && let Some(from) = from {
+            let moving = from != pokemon;
             if moving {
                 state.detach_energy(card, Pile::Discard)?;
                 self.moved(card);
@@ -2548,7 +2555,7 @@ impl EffectFrame {
             watchers: Watchers::NOBODY,
             among: among.as_deref(),
         };
-        let attached = attach_energy(state, card, pokemon, sight)?;
+        let attached = attach_energy(state, card, pokemon, refused, sight)?;
         if attached {
             self.moved(card);
         }
@@ -3346,36 +3353,43 @@ fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
 }
 
 /// エネルギー `card` を場のポケモン `pokemon` につけるか、つけ替える。何もしなければ `false`。
-/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。
+/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。場の外からつけるときは、
+/// いったんつける（[`Effect::AttachEnergy`]）。`refused` は、場の外からつける先が、この効果を受けないこと。
 fn attach_energy(
     state: &mut GameState,
     card: CardIdx,
     pokemon: CardIdx,
+    refused: bool,
     sight: Sight<'_>,
 ) -> Result<bool, ZoneError> {
     let catalog = state.catalog();
     let (Some(energy), Some(holder)) = (state.card(card), state.card(pokemon)) else {
         return Ok(false);
     };
-    let (id, target) = (energy.id(), holder.id());
+    let id = energy.id();
     // 相手のポケモンには、自分のカードをつけない。
     if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
         return Ok(false);
     }
     let owner = energy.owner();
-    let allowed = catalog.can_attach(id, target);
+    let allowed = can_attach(state, card, pokemon);
     match locate(state, card) {
         Some(Place::Pile(from)) => {
             // 選んだあとで、手札から出せなくなっていることもある。
             let blocked =
                 from.zone == Zone::Hand && !state.derived().may_play_card(state, owner, card);
-            if !allowed || blocked {
+            let skipped = match state.config().rules {
+                RuleSet::Official => false,
+                RuleSet::CabtCompatible => !allowed || refused,
+            };
+            if skipped || blocked {
                 return Ok(false);
             }
             let refuses =
                 (state.derived().pokemon(pokemon)).is_some_and(PokemonDerived::no_energy_from_hand);
-            if from.zone == Zone::Hand && refuses {
-                state.move_card(card, from, Location::new(owner, Zone::Discard))?;
+            if refused || (from.zone == Zone::Hand && refuses) {
+                // トラッシュから選んで動かなくても、行えたことにする。
+                move_card(state, card, Destination::Discard, false, sight)?;
                 return Ok(true);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;

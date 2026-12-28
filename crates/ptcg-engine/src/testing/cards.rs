@@ -12,7 +12,7 @@ use crate::catalog::{
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
-use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, OwnerId};
+use crate::ids::{AttackIndex, AttackRef, CardId, DefId, NameId, NamePartId, OwnerId, SkillNameId};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
 ///
@@ -375,7 +375,12 @@ impl CardCatalog for TestCatalog {
         }
     }
 
-    fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+    fn can_attach(
+        &self,
+        card: CardId,
+        pokemon: CardId,
+        _has_type: &dyn Fn(EnergyType) -> bool,
+    ) -> bool {
         self.attachable
             .get(&card)
             .is_none_or(|allowed| allowed.contains(&pokemon))
@@ -418,6 +423,11 @@ impl CardCatalog for TestCatalog {
             .as_ref()
     }
 
+    fn attack_name(&self, attack: AttackRef) -> Option<SkillNameId> {
+        let names = &self.pokemon_def(attack.card)?.attack_names;
+        *names.get(usize::from(attack.attack.0))?
+    }
+
     fn custom_effect(&self, id: CustomId) -> Option<CustomFn> {
         self.customs.get(&id).copied()
     }
@@ -437,6 +447,8 @@ pub struct TestPokemon {
     attacks: Vec<Attack>,
     /// ワザごとの定義。並びは `attacks` と同じ。`None` ならダメージの表記だけから作る。
     defs: Vec<Option<AttackDef>>,
+    /// ワザごとの、名前の ID。並びは `attacks` と同じ。
+    attack_names: Vec<Option<SkillNameId>>,
     abilities: Vec<Ability>,
     prizes: PrizeCount,
     tags: CardTags,
@@ -458,6 +470,7 @@ impl TestPokemon {
             retreat: RetreatCost(1),
             attacks: Vec::new(),
             defs: Vec::new(),
+            attack_names: Vec::new(),
             abilities: Vec::new(),
             prizes: PrizeCount(1),
             tags: CardTags::default(),
@@ -578,6 +591,17 @@ impl TestPokemon {
     pub fn attack_name(mut self, name: &str) -> Self {
         let attack = self.attacks.last_mut().expect("先にワザを足す");
         name.clone_into(&mut attack.name);
+        self
+    }
+
+    /// 最後に足したワザの、名前の ID を `name` にする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn attack_name_id(mut self, name: SkillNameId) -> Self {
+        *self.attack_names.last_mut().expect("先にワザを足す") = Some(name);
         self
     }
 
@@ -759,6 +783,7 @@ impl TestPokemon {
             damage,
         });
         self.defs.push(AttackDef::printed(damage));
+        self.attack_names.push(None);
         self
     }
 }

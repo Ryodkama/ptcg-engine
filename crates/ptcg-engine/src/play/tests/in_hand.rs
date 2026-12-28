@@ -7,6 +7,7 @@ use crate::event::Event;
 use crate::ids::PlayerId;
 use crate::rng::GameRng;
 use crate::testing::{Checked, check_information_set};
+use crate::{GameConfig, RuleSet};
 
 /// 手札にあるなら、自身をトラッシュして、自分の山札を上から 1 枚見る。
 const PEEPER: CardId = CardId(1);
@@ -325,7 +326,7 @@ fn either_the_hand_or_the_deck_is_enough_to_look() {
     }
 }
 
-/// エネルギーがあれば必ず選ぶ（公式 Q&A のネイティオ）。つけられないポケモンは、つける先に選べない。
+/// エネルギーがあれば必ず選ぶ（公式 Q&A のネイティオ）。つけられないポケモンも、つける先に選べる。
 #[test]
 fn energy_from_the_opponents_hand_goes_to_their_pokemon() {
     let you = Side::new().active(PLAIN).hand([LEAP]).deck([FIRE]);
@@ -343,29 +344,45 @@ fn energy_from_the_opponents_hand_goes_to_their_pokemon() {
     assert!(!game.offers(Choice::Done));
     let fussy = game.in_hand(OPPONENT, FUSSY);
     game.choose(fussy);
-    let bench = [0, 1].map(|index| Choice::Card(game.bench(OPPONENT, index).card()));
-    assert_eq!(game.decision().choices(), bench);
-    game.apply(bench[1]);
+    assert_eq!(game.decision().choices().len(), 3);
+    let last = game.bench(OPPONENT, 1).card();
+    game.choose(last);
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.bench(OPPONENT, 1).energies(), [fussy]);
     assert_eq!(game.ids(OPPONENT, Zone::Hand), [PLAIN, WATER]);
     assert_eq!(game.state().check_invariants(), Ok(()));
 }
 
-/// つけられるポケモンがいない特殊エネルギーも選べる。つける先が無いので、つけずに手札に残す。公式 Q&A の
-/// ブルンゲル「おせっかい」とストロングエネルギーでは、つけてからトラッシュする。つける効果すべてに
-/// 共通の扱い（[`Effect::AttachEnergy`]）なので、ここだけでは変えない。
+/// つけられないポケモンを選ぶと、つけたあとにトラッシュする（公式 Q&A のブルンゲル「おせっかい」と
+/// ストロングエネルギー。手札からつける例は無いので類推）。互換モードでは、つける先に選べず、手札に残る。
 #[test]
-fn energy_that_no_pokemon_can_take_stays_in_the_hand() {
-    let you = Side::new().active(PLAIN).hand([LEAP]).deck([FIRE]);
-    let opponent = Side::new().active(RULED).hand([FUSSY, WATER]).deck([FIRE]);
-    let mut game = table(you, opponent);
-    game.play(LEAP);
-    let fussy = game.in_hand(OPPONENT, FUSSY);
-    game.choose(fussy);
-    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
-    assert_eq!(game.active(OPPONENT).energies(), []);
-    assert_eq!(game.ids(OPPONENT, Zone::Hand), [FUSSY, WATER]);
+fn energy_that_the_chosen_pokemon_cannot_hold_is_discarded() {
+    let game = |rules| {
+        let opponent = Side::new().active(RULED).hand([FUSSY, WATER]);
+        let mut game = Scenario::new(cards())
+            .you(Side::new().active(PLAIN).hand([LEAP]).prizes([FIRE]))
+            .opponent(opponent.deck([FIRE]).prizes([FIRE]))
+            .config(GameConfig {
+                rules,
+                ..GameConfig::default()
+            })
+            .build();
+        game.play(LEAP);
+        let fussy = game.in_hand(OPPONENT, FUSSY);
+        game.choose(fussy);
+        game
+    };
+    let mut official = game(RuleSet::Official);
+    let active = official.active(OPPONENT).card();
+    official.choose(active);
+    assert_eq!(official.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(official.active(OPPONENT).energies(), []);
+    assert_eq!(official.ids(OPPONENT, Zone::Hand), [WATER]);
+    assert_eq!(official.ids(OPPONENT, Zone::Discard), [FUSSY]);
+
+    let mut compatible = game(RuleSet::CabtCompatible);
+    assert_eq!(compatible.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(compatible.ids(OPPONENT, Zone::Hand), [FUSSY, WATER]);
 }
 
 /// エネルギーが無ければ、相手の手札を見るだけで終わる。手札が 0 枚なら使えない。

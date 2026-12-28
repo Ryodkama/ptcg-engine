@@ -29,7 +29,7 @@ use crate::catalog::{
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::damage::DamageCounters;
-use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId};
+use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId, SkillNameId};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
@@ -94,8 +94,8 @@ pub(crate) struct DamageModifier {
     pub(crate) amount: i32,
     /// 働く条件。
     pub(crate) when: DamageCondition,
-    /// 相手のバトルポケモンへのダメージだけに働くか。
-    pub(crate) active_only: bool,
+    /// この場所のポケモンへのダメージだけに働く。
+    pub(crate) to: Position,
     /// このタグを持つポケモンへのダメージだけに働くか。
     pub(crate) receiver_tag: Option<CardTag>,
     /// 進化ポケモンへのダメージだけに働くか。
@@ -227,22 +227,37 @@ impl PokemonDerived {
         self.retreat_cost
     }
 
-    /// `attack` 番目（ほかのカードのワザなら `None`）のワザに必要な【無】エネルギーの増減。すべてなくなるなら `None`。
-    fn colorless_change(&self, attack: Option<AttackIndex>) -> Option<i32> {
+    /// `attack` 番目（ほかのカードのワザなら `None`）のワザに必要な【無】エネルギーの増減。`named` は、ワザの
+    /// 名前で決まるぶん。すべてなくなるなら `None`。
+    fn colorless_change(&self, attack: Option<AttackIndex>, named: i32) -> Option<i32> {
         let Some(received) = self.received.as_deref() else {
             return Some(0);
         };
         let of_this = received.attack_cost_of.iter();
         let of_this = of_this.filter_map(|&(changed, n)| (Some(changed) == attack).then_some(n));
-        (!received.no_colorless_cost)
-            .then(|| of_this.fold(received.attack_cost, i32::saturating_add))
+        let every = received.attack_cost.saturating_add(named);
+        (!received.no_colorless_cost).then(|| of_this.fold(every, i32::saturating_add))
+    }
+
+    /// ワザ `attack` に必要な【無】エネルギーの、ワザの名前で決まる増減。
+    pub(crate) fn named_cost_change(&self, catalog: &Catalog, attack: AttackRef) -> i32 {
+        let received = self.received.as_deref();
+        let changes = received.map_or(&[][..], |received| &received.attack_cost_named);
+        // ほとんどの盤面では何も無いので、名前を引く前に見る。
+        if changes.is_empty() {
+            return 0;
+        }
+        let name = catalog.attack_name(attack);
+        let of_this = changes.iter().filter(|&&(named, _)| Some(named) == name);
+        of_this.fold(0, |sum: i32, &(_, amount)| sum.saturating_add(amount))
     }
 
     /// `attack` 番目（ほかのカードのワザなら `None`）の、必要なエネルギーが `cost` のワザを使うのに要るエネルギー。
-    /// 「なくなる」は増減より優先する（p.45〜47）。
+    /// `named` は [`PokemonDerived::named_cost_change`]。「なくなる」は増減より優先する（p.45〜47）。
     pub(crate) fn attack_cost(
         &self,
         attack: Option<AttackIndex>,
+        named: i32,
         cost: &[EnergyType],
         basis: CostBasis,
     ) -> Cost {
@@ -256,7 +271,7 @@ impl PokemonDerived {
         let mut cost = Cost::printed(cost);
         match basis {
             CostBasis::Printed => {
-                let colorless = self.colorless_change(attack).map_or(0, |change| {
+                let colorless = self.colorless_change(attack, named).map_or(0, |change| {
                     i32::from(cost.colorless).saturating_add(change).max(0)
                 });
                 cost.colorless = u8::try_from(colorless).unwrap_or(u8::MAX);
@@ -269,7 +284,12 @@ impl PokemonDerived {
 
     /// `attack` 番目の、表記が `cost` のワザに必要な、エネルギーの数。[`PokemonDerived::attack_cost`] の
     /// 合計と同じ。
-    pub(crate) fn attack_cost_count(&self, attack: AttackIndex, cost: &[EnergyType]) -> u8 {
+    pub(crate) fn attack_cost_count(
+        &self,
+        attack: AttackIndex,
+        named: i32,
+        cost: &[EnergyType],
+    ) -> u8 {
         let received = self.received.as_deref();
         if received.is_some_and(|received| received.no_attack_cost) {
             return 0;
@@ -280,7 +300,8 @@ impl PokemonDerived {
         let colorless = cost.iter().filter(|&&t| t == EnergyType::Colorless).count();
         let typed = cost.len().saturating_sub(colorless);
         let less = received.map_or(0, |received| received.attack_cost_less);
-        let colorless = self.colorless_change(Some(attack)).map_or(0, |change| {
+        let change = self.colorless_change(Some(attack), named);
+        let colorless = change.map_or(0, |change| {
             i32::try_from(colorless)
                 .unwrap_or(i32::MAX)
                 .saturating_add(change)
@@ -351,6 +372,11 @@ impl PokemonDerived {
     /// HP が回復しないか。
     pub(crate) fn cannot_heal(&self) -> bool {
         self.receives(|received| received.no_heal)
+    }
+
+    /// 回復する HP が 2 倍になるか。
+    pub(crate) fn heals_double(&self) -> bool {
+        self.receives(|received| received.heals_double)
     }
 
     /// 場に出したか進化したその番でも、おたがいの最初の番でも、進化できるか。
@@ -519,6 +545,11 @@ impl PokemonDerived {
     /// 使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しないか。
     pub(crate) fn ignores_opponents_active_effects(&self) -> bool {
         self.receives(|received| received.ignores_opponents_active_effects)
+    }
+
+    /// 使うワザのダメージで、抵抗力を計算しないか。
+    pub(crate) fn ignores_resistance(&self) -> bool {
+        self.receives(|received| received.ignores_resistance)
     }
 
     /// 特殊状態 `condition` にならないか。
@@ -1190,7 +1221,57 @@ fn layer_two_types(
             }
         }
     }
+    add_types_of_bench(board, field, entries, negation, &mut types);
     types
+}
+
+/// 自分のベンチポケモンのタイプを足す効果を、ほかのタイプを足す効果のあとに反映する。
+fn add_types_of_bench(
+    board: Board<'_>,
+    field: &[OnField<'_>],
+    entries: &[Entry],
+    negation: &Negation,
+    types: &mut Types,
+) {
+    let adds = |entry: &&Entry| {
+        entry.effect == ContinuousEffect::AddTypesOfOwnBench && negation.is_active(entry)
+    };
+    let receivers: SmallVec<[CardIdx; 8]> = entries
+        .iter()
+        .filter(adds)
+        .flat_map(|entry| {
+            let ability_active = |card| negation.ability_active(card);
+            recipients(board, entry, field, ability_active, None)
+        })
+        .collect();
+    if receivers.is_empty() {
+        return;
+    }
+    // この効果で足すタイプはどれもベンチの誰かのタイプなので、足す前のタイプを集めれば足りる。
+    let on_bench = |player| {
+        let mut all = TypeList::new();
+        let own = field.iter().zip(&*types);
+        for (_, (_, list)) in own.filter(|(p, _)| p.player == player && p.zone == Zone::Bench) {
+            for &found in list {
+                if !all.contains(&found) {
+                    all.push(found);
+                }
+            }
+        }
+        all
+    };
+    let bench = PlayerId::ALL.map(|player| (player, on_bench(player)));
+    for (pokemon, (card, list)) in field.iter().zip(types) {
+        if !receivers.contains(card) {
+            continue;
+        }
+        let own = bench.iter().filter(|(player, _)| *player == pokemon.player);
+        for &added in own.flat_map(|(_, all)| all) {
+            if !list.contains(&added) {
+                list.push(added);
+            }
+        }
+    }
 }
 
 /// 場のポケモン 1 匹。
@@ -1471,6 +1552,7 @@ fn holds(
             let (own, opponents) = (hand(entry.owner), hand(entry.owner.opponent()));
             match condition {
                 HandCondition::OwnFewerThan(count) => own < usize::from(count),
+                HandCondition::OwnExactly(count) => own == usize::from(count),
                 HandCondition::OpponentsExactly(count) => opponents == usize::from(count),
                 HandCondition::Same => own == opponents,
             }
@@ -1779,6 +1861,8 @@ struct Received {
     no_colorless_cost: bool,
     /// ワザごとの【無】エネルギーの増減。
     attack_cost_of: Vec<(AttackIndex, i32)>,
+    /// ワザの名前ごとの【無】エネルギーの増減。
+    attack_cost_named: Vec<(SkillNameId, i32)>,
     /// ワザごとの、変わったあとのエネルギーのタイプと個数。
     attack_cost_becomes: Vec<(AttackIndex, EnergyType, u8)>,
     /// どのタイプでも減らせる個数。
@@ -1806,6 +1890,7 @@ struct Received {
     no_attack_effects: Vec<DamageCondition>,
     no_attack_effects_from: Vec<AttackerKind>,
     no_heal: bool,
+    heals_double: bool,
     attack_damage: Vec<(AttackIndex, BaseDamageChange)>,
     borrowed_attack_damage: Vec<(AttackRef, BaseDamageChange)>,
     no_trainer_effects: Vec<TrainerKind>,
@@ -1814,6 +1899,7 @@ struct Received {
     poison_counters: CounterChanges,
     burn_counters: CounterChanges,
     ignores_opponents_active_effects: bool,
+    ignores_resistance: bool,
     no_opponents_counters: bool,
     no_opponents_effects: bool,
     no_opponents_ability_effects: bool,
@@ -1836,7 +1922,7 @@ impl Received {
             step,
             amount: i32::from(amount),
             when,
-            active_only: false,
+            to: Position::Any,
             receiver_tag: None,
             receiver_evolved: false,
             receiver_with_ability: false,
@@ -1851,7 +1937,8 @@ impl Received {
             | ContinuousEffect::NegateTools
             | ContinuousEffect::NegateSpecialEnergy(_)
             | ContinuousEffect::BasicEnergyUnits { .. }
-            | ContinuousEffect::AddType(_) => {}
+            | ContinuousEffect::AddType(_)
+            | ContinuousEffect::AddTypesOfOwnBench => {}
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
             ContinuousEffect::WeaknessType(energy_type) => self.weakness_type = Some(energy_type),
@@ -1862,6 +1949,9 @@ impl Received {
             }
             ContinuousEffect::AttackCostOf { attack, amount } => {
                 self.attack_cost_of.push((attack, i32::from(amount)));
+            }
+            ContinuousEffect::AttackCostNamed { attack, amount } => {
+                self.attack_cost_named.push((attack, i32::from(amount)));
             }
             ContinuousEffect::AttackCostBecomes {
                 attack,
@@ -1881,6 +1971,7 @@ impl Received {
             ContinuousEffect::SurviveAttackThenDiscard => self.survives_with_tool = true,
             ContinuousEffect::NoColorlessAttackCost => self.no_colorless_cost = true,
             ContinuousEffect::NoHeal => self.no_heal = true,
+            ContinuousEffect::HealsDouble => self.heals_double = true,
             ContinuousEffect::AttackDamage { attack, change } => {
                 self.attack_damage.push((attack, change));
             }
@@ -1985,7 +2076,7 @@ impl Received {
             }
             ContinuousEffect::DamageToOpponentsActive(amount) => {
                 return Some(DamageModifier {
-                    active_only: true,
+                    to: Position::Active,
                     ..modifier(
                         ModifierStep::Attacker,
                         amount,
@@ -1996,9 +2087,20 @@ impl Received {
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
                 self.ignores_opponents_active_effects = true;
             }
+            ContinuousEffect::IgnoresResistance => self.ignores_resistance = true,
+            ContinuousEffect::DamageToOpponentsBench(amount) => {
+                return Some(DamageModifier {
+                    to: Position::Bench,
+                    ..modifier(
+                        ModifierStep::Attacker,
+                        amount,
+                        DamageCondition::OpponentsPokemon,
+                    )
+                });
+            }
             ContinuousEffect::DamageToOpponentsActiveEvolved(amount) => {
                 return Some(DamageModifier {
-                    active_only: true,
+                    to: Position::Active,
                     receiver_evolved: true,
                     ..modifier(
                         ModifierStep::Attacker,
@@ -2009,7 +2111,7 @@ impl Received {
             }
             ContinuousEffect::DamageToOpponentsActiveWithAbility(amount) => {
                 return Some(DamageModifier {
-                    active_only: true,
+                    to: Position::Active,
                     receiver_with_ability: true,
                     ..modifier(
                         ModifierStep::Attacker,
@@ -2020,7 +2122,7 @@ impl Received {
             }
             ContinuousEffect::DamageToOpponentsActiveWithTag { amount, tag } => {
                 return Some(DamageModifier {
-                    active_only: true,
+                    to: Position::Active,
                     receiver_tag: Some(tag),
                     ..modifier(
                         ModifierStep::Attacker,

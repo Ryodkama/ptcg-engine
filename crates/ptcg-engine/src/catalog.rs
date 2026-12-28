@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
-use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, Skill};
+use crate::ids::{AttackIndex, AttackRef, CardId, DefId, NameId, NamePartId, Skill, SkillNameId};
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
@@ -73,6 +73,12 @@ pub trait CardCatalog: Send + Sync {
         false
     }
 
+    /// ワザ `attack` の名前の ID。効果文が名前で指さないワザか、知らないワザなら `None`。既定では、どのワザにも
+    /// 無い。
+    fn attack_name(&self, _attack: AttackRef) -> Option<SkillNameId> {
+        None
+    }
+
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
     /// どちらかを知らないか、ポケモンでなければ `false`。進化の時期の制限は見ない（ルールの側で見る）。
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool;
@@ -120,14 +126,18 @@ pub trait CardCatalog: Send + Sync {
     }
 
     /// どうぐか特殊エネルギー `card` を、ポケモン `pokemon`（いちばん上のカード）につけられるか。
+    /// `has_type` は、そのポケモンが今持つタイプか（足されたタイプも含む）を答える。
     /// 既定では、特殊エネルギーの定義がつけられるポケモンを限っていなければ、どのポケモンにもつけられる。
-    fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+    fn can_attach(
+        &self,
+        card: CardId,
+        pokemon: CardId,
+        has_type: &dyn Fn(EnergyType) -> bool,
+    ) -> bool {
         match self.special_energy(card).and_then(|def| def.attach_to) {
             None => true,
             Some(AttachTo::Tagged(tag)) => self.tags(pokemon).contains(tag),
-            Some(AttachTo::OfType(wanted)) => self
-                .pokemon(pokemon)
-                .is_some_and(|stats| stats.pokemon_type == wanted),
+            Some(AttachTo::OfType(wanted)) => has_type(wanted),
         }
     }
 
@@ -453,6 +463,11 @@ impl Catalog {
         self.0.has_skill(id, skill)
     }
 
+    /// ワザ `attack` の名前の ID。効果文が名前で指さないワザなら `None`。
+    pub(crate) fn attack_name(&self, attack: AttackRef) -> Option<SkillNameId> {
+        self.0.attack_name(attack)
+    }
+
     /// `id` の特殊エネルギーの定義。
     pub(crate) fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
         self.0.special_energy(id)
@@ -494,8 +509,13 @@ impl Catalog {
     }
 
     /// `card` を `pokemon` につけられるか。
-    pub(crate) fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
-        self.0.can_attach(card, pokemon)
+    pub(crate) fn can_attach(
+        &self,
+        card: CardId,
+        pokemon: CardId,
+        has_type: &dyn Fn(EnergyType) -> bool,
+    ) -> bool {
+        self.0.can_attach(card, pokemon, has_type)
     }
 
     /// `evolution` を `base` に重ねて進化できるか。

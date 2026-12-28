@@ -112,7 +112,12 @@ impl HandEffect {
             | ContinuousEffect::PrizesTakenOncePerGame { .. }
             | ContinuousEffect::MorePrizes { .. }
             | ContinuousEffect::NoPrizesTaken(..)
-            | ContinuousEffect::RetreatEnergyToHand => Self::Other,
+            | ContinuousEffect::RetreatEnergyToHand
+            | ContinuousEffect::AddTypesOfOwnBench
+            | ContinuousEffect::AttackCostNamed { .. }
+            | ContinuousEffect::HealsDouble
+            | ContinuousEffect::DamageToOpponentsBench(..)
+            | ContinuousEffect::IgnoresResistance => Self::Other,
         }
     }
 

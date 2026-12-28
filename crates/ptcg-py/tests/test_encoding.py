@@ -105,6 +105,11 @@ EFFECTS = [
     "CannotEvolveFromHand",
     {"CannotPlayPokemonWithAbility": {"except": "ex"}},
     "TrainersNeedHeads",
+    "AddTypesOfOwnBench",
+    {"AttackCostNamed": {"attack": 0, "amount": -1}},
+    "HealsDouble",
+    {"DamageToOpponentsBench": 30},
+    "IgnoresResistance",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -388,6 +393,8 @@ class SameAsTheDictionary(unittest.TestCase):
             "WeaknessType": [(0, False, "type:psychic", None)],
             "NoAttackEffectsFromOpponents": [(0, False, "tag:ex", None)],
             "AttackCostOf": [(-1, False, None, None)],
+            "AttackCostNamed": [(-1, False, None, None)],
+            "DamageToOpponentsBench": [(30, False, None, None)],
             "DamageTakenFromOpponents": [
                 (-30, False, "condition:Burned", None),
                 (-50, False, "type:grass", None),

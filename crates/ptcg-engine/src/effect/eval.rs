@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
@@ -13,7 +14,6 @@ use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
-use crate::play;
 use crate::state::GameState;
 use crate::trigger::EventFacts;
 use crate::turn::{TurnInfo, evolution_timing_allows};
@@ -539,8 +539,8 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// [`Scope::pokemon_group`] のうち、変数 `energy` のカードをつける先に選べるもの。付いているカードの
-    /// つけ替えでは絞らない（[`Effect::ChooseReceiver`]）。
+    /// [`Scope::pokemon_group`] のうち、変数 `energy` のカードをつける先に選べるもの。互換モードだけ、
+    /// 付いていないカードをつけられるポケモンに絞る（[`Effect::ChooseReceiver`]）。
     pub(crate) fn receivers(
         &self,
         group: PokemonGroup,
@@ -549,12 +549,16 @@ impl<'a> Scope<'a> {
     ) -> Vec<&'a FieldPokemon> {
         let state = self.state;
         let mut pokemon = self.pokemon_group(group, filter);
+        match state.config().rules {
+            RuleSet::Official => return pokemon,
+            RuleSet::CabtCompatible => {}
+        }
         for &card in energy.map_or(&[][..], |energy| self.vars.cards(energy)) {
             let attached = PlayerId::ALL
                 .into_iter()
                 .any(|player| state.zones(player).holder_of_energy(card).is_some());
             if !attached {
-                pokemon.retain(|pokemon| play::can_attach(state, card, pokemon));
+                pokemon.retain(|pokemon| can_attach(state, card, pokemon.card()));
             }
         }
         pokemon
