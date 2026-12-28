@@ -498,8 +498,8 @@ def decision(view, paths, active, stadium):
 
     def action(choice):
         name, fields = split(choice)
-        order = ("card", "energy", "tool", "pokemon", "target", "to")
-        cards = [paths[fields[key]] for key in order if key in fields]
+        order = ("card", "energy", "tool", "pokemon", "of", "target", "to")
+        cards = [paths[fields[key]] for key in order if fields.get(key) is not None]
         value = next((fields[key] for key in ("attack", "ability", "value") if key in fields), -1)
         if name == "Card":
             cards, value = [paths[value]], -1

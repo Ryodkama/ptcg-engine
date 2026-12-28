@@ -577,6 +577,7 @@ impl<'a> Writer<'a> {
             TextPart::UsableWhen(cond) => {
                 format!("{}({})", self.registry("usable_when"), self.cond(cond)?)
             }
+            TextPart::UsableFromBench => format!("{}()", self.registry("usable_from_bench")),
             TextPart::UsableOnFirstTurn => format!("{}()", self.registry("usable_on_first_turn")),
             TextPart::AlternateCost(cond, cost) => {
                 let types = cost.iter().map(|energy| self.name("EnergyType", energy));

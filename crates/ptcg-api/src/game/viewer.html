@@ -152,6 +152,7 @@ const CHOICES = {
   Retreat: () => "にげる",
   Attack: (c, id) => `ワザ「${attackName(id, c.attack)}」`,
   AttackOf: (c) => `${idxName(c.card)}のワザ「${attackName(cardIds.get(c.card), c.attack)}」`,
+  BenchAttack: (c) => `ベンチの${idxName(c.pokemon)}のワザ「${attackName(cardIds.get(c.of ?? c.pokemon), c.attack)}」`,
   UseAbility: (c) => `${idxName(c.pokemon)}の特性「${abilityName(cardIds.get(c.pokemon), c.ability)}」`,
   UseStadium: () => "スタジアムの効果を使う",
   DiscardFossil: (c) => `${idxName(c.pokemon)}をトラッシュする`,

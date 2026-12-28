@@ -377,6 +377,7 @@ names! {
         Yes "Yes" = Choice::Yes,
         No "No" = Choice::No,
         Option "Option" = Choice::Option(_),
+        BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
     }
 }
 

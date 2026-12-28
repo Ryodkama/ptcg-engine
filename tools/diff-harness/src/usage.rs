@@ -63,7 +63,17 @@ pub(crate) fn collect(
             .active()
             .and_then(|active| id(active.card()))
             .map(|c| Use::Attack(c, attack)),
-        Choice::AttackOf { card, attack } => id(card).map(|c| Use::Attack(c, attack)),
+        Choice::AttackOf { card, attack }
+        | Choice::BenchAttack {
+            of: Some(card),
+            attack,
+            ..
+        }
+        | Choice::BenchAttack {
+            pokemon: card,
+            of: None,
+            attack,
+        } => id(card).map(|c| Use::Attack(c, attack)),
         // 化石は、たねポケモンとして出すトレーナーズ。
         Choice::PlayBasic { card } => id(card).map(Use::Played),
         Choice::DiscardFossil { .. }

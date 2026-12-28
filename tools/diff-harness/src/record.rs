@@ -940,6 +940,14 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         Choice::UseStadium => Action::Stadium,
         Choice::Attack { attack } => Action::Attack(attack),
         Choice::AttackOf { card, attack } => Action::AttackOf(id(card)?, attack),
+        Choice::BenchAttack {
+            pokemon,
+            of,
+            attack,
+        } => {
+            let pos = pos_of(state, player, pokemon)?;
+            Action::BenchAttack(pos, id(of.unwrap_or(pokemon))?, attack)
+        }
         Choice::Retreat => Action::Retreat,
         Choice::EndTurn => Action::End,
         Choice::GoFirst

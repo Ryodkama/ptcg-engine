@@ -671,6 +671,17 @@ impl TestPokemon {
         self
     }
 
+    /// 最後に足したワザを、ベンチにいても使えるようにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn usable_from_bench(mut self) -> Self {
+        self.last_def().usable_from_bench = true;
+        self
+    }
+
     /// 最後に足したワザの定義。表記だけで決まらないワザ（「×」）は、何もしない定義から始める。
     fn last_def(&mut self) -> &mut AttackDef {
         self.defs

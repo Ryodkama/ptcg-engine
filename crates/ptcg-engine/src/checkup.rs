@@ -211,6 +211,7 @@ impl CheckupFrame {
             | Choice::Retreat
             | Choice::Attack { .. }
             | Choice::AttackOf { .. }
+            | Choice::BenchAttack { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
             | Choice::DiscardFossil { .. }

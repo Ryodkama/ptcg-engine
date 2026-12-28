@@ -269,6 +269,17 @@ impl<'a> Visible<'a> {
                     self.attack_name_of(Some(idx), attack.0)
                 ),
             ),
+            Choice::BenchAttack {
+                pokemon,
+                of,
+                attack,
+            } => {
+                let mut fields = vec![("attack", number(attack.0)), ("pokemon", card(pokemon))];
+                fields.extend(of.map(|of| ("of", card(of))));
+                let name = self.attack_name_of(Some(of.unwrap_or(pokemon)), attack.0);
+                let text = format!("ベンチの {} がワザ「{name}」を使う", label(pokemon));
+                ("BenchAttack", fields, text)
+            }
             Choice::UseAbility { pokemon, ability } => (
                 "UseAbility",
                 vec![("ability", number(ability.0)), ("pokemon", card(pokemon))],

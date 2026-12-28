@@ -277,6 +277,7 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         }
         Choice::Attack { attack: index } => {
             let declaration = attack::Declaration {
+                from_bench: None,
                 of: None,
                 attack: index,
                 second: false,
@@ -285,7 +286,21 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         }
         Choice::AttackOf { card, attack } => {
             let declaration = attack::Declaration {
+                from_bench: None,
                 of: Some(card),
+                attack,
+                second: false,
+            };
+            return attack::declare(state, declaration);
+        }
+        Choice::BenchAttack {
+            pokemon,
+            of,
+            attack,
+        } => {
+            let declaration = attack::Declaration {
+                from_bench: Some(pokemon),
+                of,
                 attack,
                 second: false,
             };
@@ -360,6 +375,7 @@ pub(super) fn answer_second_attack(
         | Choice::AttachTool { .. }
         | Choice::Play { .. }
         | Choice::Retreat
+        | Choice::BenchAttack { .. }
         | Choice::UseAbility { .. }
         | Choice::UseStadium
         | Choice::DiscardFossil { .. }
@@ -369,6 +385,7 @@ pub(super) fn answer_second_attack(
         | Choice::Option(_) => return Err(InternalError::UnexpectedChoice(choice)),
     };
     let declaration = attack::Declaration {
+        from_bench: None,
         of,
         attack,
         second: true,
