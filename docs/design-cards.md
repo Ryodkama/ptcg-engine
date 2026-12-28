@@ -306,6 +306,10 @@ C++ 版のリーリエの決心は、`.effect(ToDeckReverseAndShuffle, Me).targe
 | `Effect::DiscardPokemon { player, pokemon }` | 場のポケモンを、ついているすべてのカードごとトラッシュする | #272 |
 | `Expr::TypesOn(target)` | 対象のポケモンのタイプの数。2 つのタイプを持つポケモンは 2 つと数える（公式 Q&A） | #272 |
 | `AttackerKind::WithAbilityExcept(name)` | 特性を持つポケモン（決まった名前をのぞく） | #272 |
+| `Effect::LookAtPrizes`、`Effect::ShufflePrizes` | ウラになっている自分のサイドを見る、切って置き直す | #271 |
+| `Ability::activated_as_prize` | 「ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」 | #271 |
+| `AttackDef::usable_from_bench()` | 「このワザは、このポケモンがベンチにいても使える。」 | #271 |
+| `PassiveCondition::EnergiesMatchOpponentsActive` | 特性を持つポケモンと、相手のバトルポケモンについているエネルギーの個数が同じ。どちらもついていないときも満たす | #271 |
 
 - 「相手に見せ」は、見せる元がトラッシュなら誰にも見えているので、命令にしません。
 - ダメージを決める文（「山札を上から{n}枚トラッシュし、その中にある〜の枚数×{n}ダメージ」）は、トラッシュする命令を `before_damage` に、数える式を `times_damage` に分けます。「その後、〜もどして切る」のように、ダメージのあとに書かれた効果は `effects` に入れ、「その後」は `and_then` で表します。カードをもどした枚数でダメージを決めるワザは、ダメージの前に数え、もどすのはダメージのあとです。0 枚なら山札は切りません（#259）。
