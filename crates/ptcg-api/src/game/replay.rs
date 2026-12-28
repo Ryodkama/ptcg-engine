@@ -152,6 +152,8 @@ pub enum ReplayError {
     Format(u32),
     /// JSON の誤り。
     Json(serde_json::Error),
+    /// [`Replay::checkpoints`] が手数の小さい順でないか、手の列より後ろを指している。
+    Checkpoints,
     /// 記録のデッキで対戦を始められない。
     NewGame(NewGameError),
     /// 始めからの選択が分からない対戦。
@@ -170,6 +172,7 @@ impl fmt::Display for ReplayError {
                 )
             }
             ReplayError::Json(error) => write!(f, "記録を読めない: {error}"),
+            ReplayError::Checkpoints => f.write_str("記録の途中の状態の値の並びが正しくない"),
             ReplayError::NewGame(error) => write!(f, "記録の対戦を始められない: {error}"),
             ReplayError::NotRecorded => f.write_str("始めからの記録が無い対戦"),
             ReplayError::Diverged(mismatch) => mismatch.fmt(f),
@@ -396,7 +399,7 @@ impl Replay {
     ///
     /// # Errors
     ///
-    /// 記録のデッキで対戦を始められないとき。
+    /// 記録のデッキで対戦を始められないとき、[`Replay::checkpoints`] の並びが正しくないとき。
     pub fn play(&self, catalog: Arc<dyn CardCatalog>) -> Result<Played, ReplayError> {
         let changed_cards = self.changed_cards(&*catalog);
         let (game, mismatch) = self.run(catalog, |_, _, _| {})?;
@@ -413,6 +416,12 @@ impl Replay {
         catalog: Arc<dyn CardCatalog>,
         mut visit: impl FnMut(&Game, usize, Option<ReplayStep>),
     ) -> Result<(Game, Option<Mismatch>), ReplayError> {
+        // 飛ばした値があると、違う対戦でも同じだと答えてしまう。
+        let ordered = self.checkpoints.is_sorted_by(|a, b| a.steps < b.steps);
+        let last = self.checkpoints.last();
+        if !ordered || last.is_some_and(|last| last.steps > self.steps.len()) {
+            return Err(ReplayError::Checkpoints);
+        }
         let setup = GameSetup::new(self.decks.clone(), self.seed.0).with_config(self.config);
         let mut game = Game::new(catalog, setup)?;
         let mut checkpoints = self.checkpoints.iter().peekable();

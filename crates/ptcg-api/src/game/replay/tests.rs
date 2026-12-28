@@ -138,6 +138,17 @@ fn a_changed_record_is_stopped_at_the_first_difference() {
     let player = state.player_timeline(catalog(), ME, label);
     assert!(matches!(player, Err(ReplayError::Diverged(_))));
 
+    let mut repeated = good.clone();
+    repeated.checkpoints.insert(1, good.checkpoints[0]);
+    let mut swapped = good.clone();
+    swapped.checkpoints.swap(0, 1);
+    let mut beyond = good.clone();
+    beyond.checkpoints.last_mut().unwrap().steps = total + 1;
+    for wrong in [repeated, swapped, beyond] {
+        let played = wrong.play(catalog());
+        assert!(matches!(played, Err(ReplayError::Checkpoints)));
+    }
+
     let mut refused = good.clone();
     refused.steps[60] = ReplayStep::Chance(ChanceOutcome::Heads);
     assert_eq!(mismatch(&refused), found(60, MismatchKind::Refused));

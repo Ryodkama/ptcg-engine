@@ -291,7 +291,9 @@ fn replay(
             )?)
         }
         // 途中で壊れた状態は、確かめながら記録できない。
-        _ => Ok(Replay::new(&**db, setup, progress.steps)),
+        (GameEnd::Win(_) | GameEnd::Draw, None) | (GameEnd::Failed(_), _) => {
+            Ok(Replay::new(&**db, setup, progress.steps))
+        }
     }
 }
 
@@ -421,10 +423,11 @@ fn play_to_end(
         let Some(&choice) = pick(&mut rng, decision.choices()) else {
             return GameEnd::Failed(Failure::Rejected("選択肢が空".to_owned()));
         };
+        // 不具合を起こした手も記録に残るよう、行う前に足す。
+        progress.steps.push(ReplayStep::Choice(choice));
         if let Err(error) = state.apply(choice) {
             return GameEnd::Failed(Failure::Rejected(error.to_string()));
         }
-        progress.steps.push(ReplayStep::Choice(choice));
         progress.decisions = progress.decisions.saturating_add(1);
     }
 }

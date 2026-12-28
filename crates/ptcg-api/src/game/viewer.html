@@ -283,7 +283,13 @@ document.onkeydown = (event) => {
   if (event.key === "ArrowLeft") show(current - 1);
   if (event.key === "ArrowRight") show(current + 1);
 };
-show(0);
+if (data.frames.length) {
+  show(0);
+} else {
+  for (const id of ["back", "next", "place"]) element(id).disabled = true;
+  document.onkeydown = null;
+  element("state").textContent = "まだ見られる場面が無い";
+}
 </script>
 </body>
 </html>
