@@ -103,7 +103,10 @@ impl UsedAbilities {
             let name = abilities(record.card).get(usize::from(record.ability.0));
             let same = name.and_then(|old| {
                 let mut new = abilities(card).iter();
-                new.position(|ability| ability.name == old.name)
+                new.position(|new| {
+                    let is_usable = new.activated.is_some() || new.declared.is_some();
+                    is_usable && new.name == old.name
+                })
             });
             if let Some(Ok(index)) = same.map(u8::try_from) {
                 (record.card, record.ability) = (card, AbilityIndex(index));
