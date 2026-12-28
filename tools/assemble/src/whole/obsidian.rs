@@ -51,6 +51,7 @@ fn look_at_top(count: u16, store: Var) -> Effect {
 
 fn flip_once(store: Var) -> Effect {
     Effect::FlipCoins {
+        player: YOU,
         flips: Flips::Times(Expr::Const(1)),
         store,
     }

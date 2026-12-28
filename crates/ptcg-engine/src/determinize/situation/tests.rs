@@ -1022,6 +1022,7 @@ fn oversized_input_is_refused() {
     let most = || Expr::Const(u16::MAX);
     let product = Expr::Mul(Box::new(most()), Box::new(most()));
     let coins = Effect::FlipCoins {
+        player: PlayerSpec::You,
         flips: Flips::Times(product.clone()),
         store: Var(0),
     };

@@ -709,6 +709,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -723,6 +724,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -751,6 +753,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -779,6 +782,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -820,6 +824,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -834,6 +839,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -861,6 +867,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(0),
                 },
@@ -880,6 +887,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(3)),
                     store: Var(1),
                 },

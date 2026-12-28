@@ -71,8 +71,10 @@ pub enum Effect {
         /// 1 匹ごとに行う効果。
         body: Box<Effect>,
     },
-    /// コインを投げ、結果を `store` に入れる。
+    /// `player` がコインを投げ、結果を `store` に入れる。
     FlipCoins {
+        /// 投げるプレイヤー。
+        player: PlayerSpec,
         /// 投げ方。
         flips: Flips,
         /// 結果を入れる変数。

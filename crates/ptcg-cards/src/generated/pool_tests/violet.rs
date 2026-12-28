@@ -456,6 +456,59 @@ fn the_opponents_coins_are_all_tails() {
     assert_eq!(counters(&game, OPPONENT), 4);
 }
 
+/// 相手の番でも、自分が投げるコインはウラにならない。
+#[test]
+fn only_the_opponents_own_coins_are_tails() {
+    const TEXT: &str = "次の相手の番、相手が投げるコインは、すべてウラとしてあつかう。";
+    const RIVAL_FLIPS: &str = "相手は相手自身のベンチポケモンの数ぶんコインを投げる。相手のバトルポケモンに、ウラの数×80ダメージ。このワザのダメージは弱点・抵抗力を計算しない。";
+    const BOTH_FLIP: &str = "おたがいのプレイヤーは、それぞれ自分の手札をすべてウラにして切り、山札の下にもどす。その後、おたがいのプレイヤーは、それぞれコインを1回投げ、オモテなら6枚、ウラなら3枚、山札を引く。";
+    let game = |coins: &[CoinFace]| {
+        let mut user = with_text(None, TEXT);
+        user.attacks.push(PokemonAttack {
+            name: "相手が投げるワザ".to_owned(),
+            ..attack(Some((80, Some(DamageMark::Times))), RIVAL_FLIPS)
+        });
+        let you = Side::new().active(HOLDER).bench(LEAF).bench(LEAF);
+        let opponent = Side::new().active(HOLDER).hand([CARD]);
+        let card = trainer(CARD.0, TrainerKind::Supporter, BOTH_FLIP);
+        let sides = [you, opponent].map(|side| side.deck([FIRE; 10]));
+        let [you, opponent] = sides;
+        let scenario = place(Vec::new(), user, card, you, opponent);
+        let mut game = scenario.coins(coins.iter().copied()).build();
+        hit(&mut game);
+        game
+    };
+    let mut attacked = game(&[Heads, Tails]);
+    attacked.use_attack(1);
+    attacked.decision();
+    assert_eq!(counters(&attacked, YOU), 8);
+    assert_eq!(attacked.coins_left(), 0);
+
+    let mut drawn = game(&[Heads]);
+    drawn.play(CARD);
+    drawn.decision();
+    let hands = [YOU, OPPONENT].map(|player| count(&drawn, player, Zone::Hand));
+    assert_eq!(hands, [6, 3]);
+    assert_eq!(drawn.coins_left(), 0);
+}
+
+/// ポケモンチェックは相手の番に入らないので、そこで投げるコインはウラにならない（公式 Q&A のダーテング
+/// 「ふきつなかぜ」）。
+#[test]
+fn the_coins_of_the_checkup_are_not_tails() {
+    const TEXT: &str = "次の相手の番、相手が投げるコインは、すべてウラとしてあつかう。";
+    let opponent = pokemon(HOLDER).condition(SpecialCondition::Asleep);
+    let opponent = Side::new().active(opponent).deck([FIRE; 3]);
+    let coins = [Tails, Heads];
+    let mut game = fight(with_text(None, TEXT), &coins, Side::new(), opponent);
+    hit(&mut game);
+    assert!(has(&game, OPPONENT, SpecialCondition::Asleep));
+    game.end_turn();
+    game.decision();
+    assert!(!has(&game, OPPONENT, SpecialCondition::Asleep));
+    assert_eq!(game.coins_left(), 0);
+}
+
 #[effect_test("このワザは、このポケモンがベンチにいても使える。")]
 fn a_benched_pokemon_uses_the_attack() {
     const TEXT: &str = "このワザは、このポケモンがベンチにいても使える。";

@@ -52,6 +52,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×60ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(add(
                     Expr::Energies(Target::Active(PlayerSpec::You)),
                     Expr::Energies(Target::Active(PlayerSpec::Opponent)),
@@ -410,6 +411,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(also_damage(Target::This, 100).and(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -617,6 +619,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×70ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Energies(Target::This)),
                 store: Var(0),
             })
@@ -629,6 +632,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×80ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Energies(Target::This)),
                 store: Var(0),
             })
@@ -641,6 +645,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×90ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Energies(Target::This)),
                 store: Var(0),
             })
@@ -1225,6 +1230,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×90ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::EnergiesOf(Target::This, EnergyType::Water)),
                 store: Var(0),
             })
@@ -1267,6 +1273,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×80ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::EnergiesOf(Target::This, EnergyType::Fire)),
                 store: Var(0),
             })
@@ -1439,6 +1446,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテの数×80ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::EnergiesOf(Target::This, EnergyType::Metal)),
                 store: Var(0),
             })
@@ -3073,6 +3081,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×100ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3084,6 +3093,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×100ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3095,6 +3105,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×10ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3106,6 +3117,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×20ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3117,6 +3129,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×20ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3128,6 +3141,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×30ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3139,6 +3153,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×30ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3150,6 +3165,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×40ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3161,6 +3177,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×50ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3172,6 +3189,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×50ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3183,6 +3201,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×60ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3194,6 +3213,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×70ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3205,6 +3225,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ウラが出るまでコインを投げ、オモテの数×90ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3218,6 +3239,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               最初のコインがウラなら、相手のバトルポケモンをこんらんにする。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: Var(0),
             })
@@ -3236,6 +3258,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げウラなら、このポケモンにも30ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3250,6 +3273,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げウラなら、このポケモンにも60ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3264,6 +3288,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げウラなら、このワザは失敗。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3280,6 +3305,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテなら、次の相手の番、このポケモンはワザのダメージや効果を受けない。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3309,6 +3335,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、100ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3320,6 +3347,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、10ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3333,6 +3361,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ウラなら、次の自分の番、このポケモンはワザが使えない。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3352,6 +3381,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、150ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3363,6 +3393,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、20ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3376,6 +3407,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ウラなら、このポケモンにも20ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3391,6 +3423,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、30ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3403,6 +3436,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               このポケモンのHPを「30」回復する。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(1),
             })
@@ -3421,6 +3455,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、40ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3432,6 +3467,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、50ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3443,6 +3479,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、60ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3454,6 +3491,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、70ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3465,6 +3503,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、80ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3476,6 +3515,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを1回投げオモテなら、90ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(0),
             })
@@ -3489,6 +3529,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(1)),
                 store: Var(1),
             })
@@ -3511,6 +3552,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、すべてウラなら、このポケモンにも90ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3525,6 +3567,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、すべてオモテなら、100ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3539,6 +3582,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、すべてオモテなら、150ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3553,6 +3597,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、すべてオモテなら、20ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3567,6 +3612,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×100ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3578,6 +3624,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×10ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3589,6 +3636,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×20ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3600,6 +3648,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×30ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3611,6 +3660,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×30ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3622,6 +3672,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×40ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3633,6 +3684,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×50ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3644,6 +3696,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×50ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3655,6 +3708,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×70ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3666,6 +3720,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×80ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3677,6 +3732,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを2回投げ、オモテの数×90ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3690,6 +3746,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               1回でもオモテなら、相手のバトルポケモンをマヒにする。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3710,6 +3767,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               すべてウラなら、相手のバトルポケモンをこんらんにする。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(2)),
                 store: Var(0),
             })
@@ -3728,6 +3786,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×100ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3739,6 +3798,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×10ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3750,6 +3810,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×120ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3761,6 +3822,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×150ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3772,6 +3834,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×20ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3783,6 +3846,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×30ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3794,6 +3858,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×40ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3805,6 +3870,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×50ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3816,6 +3882,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×60ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3827,6 +3894,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×70ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3838,6 +3906,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを3回投げ、オモテの数×80ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3850,6 +3919,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテが2回なら、50ダメージ追加。すべてオモテなら、80ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3905,6 +3975,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               すべてオモテなら、120ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(3)),
                 store: Var(0),
             })
@@ -3958,6 +4029,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを4回投げ、オモテの数×100ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(4)),
                 store: Var(0),
             })
@@ -3969,6 +4041,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを4回投げ、オモテの数×10ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(4)),
                 store: Var(0),
             })
@@ -3980,6 +4053,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを4回投げ、オモテの数×30ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(4)),
                 store: Var(0),
             })
@@ -3993,6 +4067,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               オモテが2回以上なら、相手のバトルポケモンをマヒにする。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(4)),
                 store: Var(0),
             })
@@ -4011,6 +4086,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを4回投げ、オモテの数×70ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(4)),
                 store: Var(0),
             })
@@ -4022,6 +4098,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを4回投げ、オモテの数×80ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(4)),
                 store: Var(0),
             })
@@ -4033,6 +4110,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "コインを5回投げ、オモテの数×30ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(n(5)),
                 store: Var(0),
             })
@@ -6902,6 +6980,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         )),
                         Effect::seq([
                             Effect::FlipCoins {
+                                player: PlayerSpec::You,
                                 flips: Flips::Times(n(1)),
                                 store: Var(1),
                             },
@@ -7407,6 +7486,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     store: Var(0),
                 },
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::PokemonMatching {
                         from: PokemonGroup::Field(PlayerSpec::You),
                         filter: PokemonFilter::NameContains(name_part("ケンタロス")?),
@@ -7892,6 +7972,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               このワザのダメージは弱点・抵抗力を計算しない。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::Opponent,
                 flips: Flips::Times(Expr::PokemonCount(Target::Bench(PlayerSpec::Opponent))),
                 store: Var(0),
             })
@@ -9604,6 +9685,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場の悪ポケモンの数ぶんコインを投げ、オモテの数×60ダメージ。",
         build: |_| {
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::PokemonMatching {
                     from: PokemonGroup::Field(PlayerSpec::You),
                     filter: PokemonFilter::OfType(EnergyType::Darkness),

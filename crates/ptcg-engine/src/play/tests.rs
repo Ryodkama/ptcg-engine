@@ -255,10 +255,12 @@ fn catalog() -> Arc<dyn CardCatalog> {
                         count: Expr::Count(Var(1)),
                     },
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(Expr::Count(V0)),
                         store: Var(1),
                     },
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(Expr::Const(1)),
                         store: V0,
                     },
@@ -293,6 +295,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
                     chooser: PlayerSpec::You,
                     options: vec![
                         Effect::FlipCoins {
+                            player: PlayerSpec::You,
                             flips: Flips::Times(Expr::Const(1)),
                             store: V0,
                         },
@@ -2160,6 +2163,7 @@ fn a_refilled_variable_is_not_known_to_be_empty() {
     };
     let refills = [
         vec![Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         }],

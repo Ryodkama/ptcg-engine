@@ -283,6 +283,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let discard = discard_from_hand(YOU, exactly(1), v)?;
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: once(),
                     store: coin,
                 },

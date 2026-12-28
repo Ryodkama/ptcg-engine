@@ -1517,6 +1517,7 @@ impl State {
                     .fresh()
                     .map_err(|error| unsupported(text, &error))?;
                 self.effects.push(Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: var,
                 });
@@ -1583,6 +1584,7 @@ impl State {
                 .fresh()
                 .map_err(|error| unsupported(text, &error))?;
             let flip = Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(1)),
                 store: var,
             };
@@ -1736,6 +1738,7 @@ impl State {
         let amount = indicator(&cond);
         let placed = self.conditioned(text, cond, amount, piece)?;
         Ok(placed.after(Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(count)),
             store: var,
         }))
@@ -2284,6 +2287,7 @@ mod tests {
     #[test]
     fn an_attack_flips_coins_by_one_instruction() {
         let flip = |store| Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: Var(store),
         };

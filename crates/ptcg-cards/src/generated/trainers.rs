@@ -357,6 +357,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 ])
                 .and_then(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -467,6 +468,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 .and_then(Effect::seq([
                     Effect::seq([
                         Effect::FlipCoins {
+                            player: PlayerSpec::You,
                             flips: Flips::Times(n(1)),
                             store: Var(2),
                         },
@@ -480,6 +482,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ]),
                     Effect::seq([
                         Effect::FlipCoins {
+                            player: PlayerSpec::Opponent,
                             flips: Flips::Times(n(1)),
                             store: Var(3),
                         },
@@ -547,6 +550,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(stadium_use(
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -4280,6 +4284,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -4302,6 +4307,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -4324,6 +4330,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -4354,6 +4361,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -4388,6 +4396,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -4426,6 +4435,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -4444,6 +4454,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -4466,6 +4477,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -4504,6 +4516,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -4526,6 +4539,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(2),
                 },
@@ -4575,6 +4589,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -4600,6 +4615,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(2),
                 },
@@ -4657,6 +4673,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(1),
                 },
@@ -9019,6 +9036,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 }
                 .and_then(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },

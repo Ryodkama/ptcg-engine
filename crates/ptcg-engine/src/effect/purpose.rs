@@ -332,7 +332,7 @@ impl<'a> Tracer<'a> {
                 each,
                 body,
             } => self.each(self.holds(*pokemon), *each, body),
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 if let Flips::Times(times) = flips {
                     self.measure(times);
                 }
@@ -720,6 +720,7 @@ mod tests {
         assert_eq!(uses(counters(V0, doubled.clone())), placed(Some(6)));
         // まだ投げていないコイン、盤面を数える式、2 通りの量。
         let flip = Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V1,
         };

@@ -57,6 +57,7 @@ fn lucky_bonus() -> UseEffect {
     ]);
     let more = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V1,
         },

@@ -61,6 +61,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Cond::IsActive(Target::This),
                     Effect::seq([
                         Effect::FlipCoins {
+                            player: PlayerSpec::You,
                             flips: Flips::Times(n(1)),
                             store: Var(0),
                         },
@@ -380,6 +381,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 },
                 effect: Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -533,6 +535,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 },
                 effect: Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -815,6 +818,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 },
                 effect: Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -1445,6 +1449,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 },
                 effect: Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -2074,6 +2079,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -5273,6 +5279,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -5312,6 +5319,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -5346,6 +5354,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -5365,6 +5374,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -5394,6 +5404,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -5426,6 +5437,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -5490,6 +5502,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -7810,6 +7823,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 DeclaredWhen::Evolved,
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(1),
                     },
@@ -7836,6 +7850,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 DeclaredWhen::Evolved,
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(2)),
                         store: Var(0),
                     },
@@ -9139,6 +9154,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ])
                     .and_then(Effect::seq([
                         Effect::FlipCoins {
+                            player: PlayerSpec::You,
                             flips: Flips::Times(n(1)),
                             store: Var(1),
                         },

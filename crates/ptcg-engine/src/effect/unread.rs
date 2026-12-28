@@ -86,7 +86,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             each,
             body,
         } => Use::reading(*pokemon == var).then(|| of_each(*each, body, var)),
-        Effect::FlipCoins { flips, store } => {
+        Effect::FlipCoins { flips, store, .. } => {
             let reads = match flips {
                 Flips::Times(times) => in_expr(times, var),
                 Flips::UntilTails => false,

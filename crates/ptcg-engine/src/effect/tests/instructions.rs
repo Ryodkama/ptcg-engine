@@ -272,6 +272,7 @@ fn healing_and_plain_placing_are_not_moves() {
 fn coin_flips_come_from_the_rng_and_are_reported() {
     let effect = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(3)),
             store: V0,
         },
@@ -302,6 +303,7 @@ fn coin_flips_come_from_the_rng_and_are_reported() {
 fn flipping_until_tails_counts_the_heads() {
     let effect = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::UntilTails,
             store: V0,
         },

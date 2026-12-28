@@ -238,6 +238,7 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
     let mon = |energy_type, hp| TestPokemon::basic(energy_type, hp).retreat(1);
     let paralyze_on_heads = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         },
@@ -656,6 +657,7 @@ fn prize_pokemon() -> [(CardId, TestPokemon); 2] {
     ]);
     let more = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V1,
         },

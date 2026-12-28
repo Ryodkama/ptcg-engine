@@ -159,8 +159,9 @@ enum Task {
     Ask(Ask),
     /// カード固有の処理を `stage` から続ける。
     Custom { id: CustomId, stage: CustomStage },
-    /// コインを、あと `left` 回か、`None` ならウラが出るまで投げ、結果を `store` に入れる。
+    /// `player` がコインを、あと `left` 回か、`None` ならウラが出るまで投げ、結果を `store` に入れる。
     Flip {
+        player: PlayerSpec,
         left: Option<u32>,
         heads: u32,
         tails: u32,
@@ -193,7 +194,7 @@ enum Task {
 /// 効果でコインを投げる命令。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum FlipOrder {
-    /// [`Effect::FlipCoins`]。回数は決まっている。
+    /// 自分が投げる [`Effect::FlipCoins`]。回数は決まっている。
     Coins { flips: Flips, store: Var },
     /// [`Effect::FlipCoinForEach`]。
     ForEach { pokemon: Var, heads: Var },
@@ -202,7 +203,11 @@ enum FlipOrder {
 impl FlipOrder {
     fn effect(&self) -> Effect {
         match self.clone() {
-            FlipOrder::Coins { flips, store } => Effect::FlipCoins { flips, store },
+            FlipOrder::Coins { flips, store } => Effect::FlipCoins {
+                player: PlayerSpec::You,
+                flips,
+                store,
+            },
             FlipOrder::ForEach { pokemon, heads } => Effect::FlipCoinForEach { pokemon, heads },
         }
     }
@@ -855,12 +860,13 @@ impl EffectFrame {
                     agreed,
                 } => self.reflip(state, flip, source, agreed)?,
                 Task::Flip {
+                    player,
                     left,
                     heads,
                     tails,
                     store,
                 } => {
-                    if !self.flip_coins(state, left, [heads, tails], store) {
+                    if !self.flip_coins(state, player, left, [heads, tails], store) {
                         return Ok(Advance::Flipping);
                     }
                 }
@@ -1339,18 +1345,24 @@ impl EffectFrame {
                 each,
                 body: *body,
             }),
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins {
+                player,
+                flips,
+                store,
+            } => {
                 let left = match flips {
                     Flips::Times(times) => Some(self.scope(state).eval(&times)),
                     Flips::UntilTails => None,
                 };
-                if left != Some(0) {
+                // 投げなおせるのは、自分が投げたコインだけ（リトライバッジの効果文）。
+                if left != Some(0) && player == PlayerSpec::You {
                     let flips = left.map_or(Flips::UntilTails, |times| {
                         Flips::Times(Expr::Const(u16::try_from(times).unwrap_or(u16::MAX)))
                     });
                     self.may_reflip(state, FlipOrder::Coins { flips, store });
                 }
                 self.tasks.push(Task::Flip {
+                    player,
                     left,
                     heads: 0,
                     tails: 0,
@@ -2461,9 +2473,9 @@ impl EffectFrame {
             .collect()
     }
 
-    /// 効果のコインを 1 回投げ、結果を出来事に出す。結果を待つなら `None`。
-    fn flip_coin(&mut self, state: &mut GameState) -> Option<CoinFace> {
-        let face = state.flip_coin_by(self.owner)?;
+    /// `player` が効果のコインを 1 回投げ、結果を出来事に出す。結果を待つなら `None`。
+    fn flip_coin(&mut self, state: &mut GameState, player: PlayerSpec) -> Option<CoinFace> {
+        let face = state.flip_coin_by(self.player(player))?;
         self.mark_change();
         if let Some(source) = state.card_view(self.origin.card()) {
             state.emit(Event::EffectCoinFlipped { source, face });
@@ -2542,13 +2554,15 @@ impl EffectFrame {
     fn flip_coins(
         &mut self,
         state: &mut GameState,
+        player: PlayerSpec,
         mut left: Option<u32>,
         [mut heads, mut tails]: [u32; 2],
         store: Var,
     ) -> bool {
         while left != Some(0) {
-            let Some(face) = self.flip_coin(state) else {
+            let Some(face) = self.flip_coin(state, player) else {
                 self.tasks.push(Task::Flip {
+                    player,
                     left,
                     heads,
                     tails,
@@ -2581,7 +2595,7 @@ impl EffectFrame {
             if field_pokemon(state, id).is_none() {
                 continue;
             }
-            match self.flip_coin(state) {
+            match self.flip_coin(state, PlayerSpec::You) {
                 Some(CoinFace::Heads) => landed.push(id),
                 Some(CoinFace::Tails) => {}
                 None => {

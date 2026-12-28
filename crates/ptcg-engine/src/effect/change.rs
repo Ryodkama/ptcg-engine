@@ -356,7 +356,7 @@ impl<'a> Walker<'a> {
                 self.known.emptied = VarSet::default();
                 changes
             }
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 // コインを投げるだけでは何も変わらない。
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);

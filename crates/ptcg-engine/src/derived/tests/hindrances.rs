@@ -61,6 +61,7 @@ fn cards(ability: Passive) -> Arc<dyn CardCatalog> {
     ]);
     let toss = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V0,
         },
@@ -155,7 +156,7 @@ fn a_pokemon_can_be_kept_from_evolving_by_hand() {
 }
 
 /// 受けたプレイヤーが投げるコインは、トレーナーズ、こんらんのワザ、ポケモンチェックのどれでもウラになり、
-/// 乱数を使わない（公式 Q&A のコダック）。
+/// 乱数を使わない。どのコインに働くかは、効果の期間で決まる（公式 Q&A のダーテング「ふきつなかぜ」）。
 #[test]
 fn every_coin_of_a_player_can_be_tails() {
     let tails = |whose| Passive::new(Recipients::Players(whose), ContinuousEffect::CoinsAreTails);
@@ -192,6 +193,35 @@ fn every_coin_of_a_player_can_be_tails() {
     assert_eq!(confused.active(YOU).card(), card);
     assert_eq!(confused.damage_counters(YOU).0, 3);
     assert_eq!(confused.coins_left(), 1);
+}
+
+/// 効果を使った側ではなく、コインを投げるプレイヤーで決まる。
+#[test]
+fn the_player_who_flips_decides_the_coins() {
+    let tails = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::CoinsAreTails,
+    );
+    for (player, heads) in [(PlayerSpec::You, 0), (PlayerSpec::Opponent, 2)] {
+        let you = Side::new().active(PLAIN).deck([PLAIN; 4]);
+        let opponent = Side::new().active(ABILITY_A);
+        let scenario = table(cards(tails.clone()), you, opponent);
+        let mut game = scenario.coins([Heads, Heads]).build();
+        game.resolve(Effect::seq([
+            Effect::FlipCoins {
+                player,
+                flips: Flips::Times(Expr::Const(2)),
+                store: V0,
+            },
+            Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Heads(V0),
+            },
+        ]));
+        game.decision();
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), heads);
+        assert_eq!(game.coins_left(), 2 - heads);
+    }
 }
 
 /// 相手のグッズの効果ではもどせず、スタジアムの効果ではもどせる。トレーナーズのほかはもどせる。

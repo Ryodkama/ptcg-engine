@@ -298,6 +298,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let active = Target::Active(OPPONENT);
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -402,6 +403,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let bench = PokemonGroup::Bench(OPPONENT);
             let usage = UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

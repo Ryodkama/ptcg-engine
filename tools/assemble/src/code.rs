@@ -660,14 +660,19 @@ impl<'a> Writer<'a> {
             Effect::AndThen { first, then } => {
                 format!("{}.and_then({})", self.effect(first)?, self.effect(then)?)
             }
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins {
+                player,
+                flips,
+                store,
+            } => {
+                let player = self.name("PlayerSpec", player);
                 self.engine("Flips");
                 let flips = match flips {
                     Flips::Times(count) => format!("Flips::Times({})", self.expr(count)?),
                     Flips::UntilTails => "Flips::UntilTails".to_owned(),
                 };
                 let store = self.var(*store);
-                format!("Effect::FlipCoins {{ flips: {flips}, store: {store} }}")
+                format!("Effect::FlipCoins {{ player: {player}, flips: {flips}, store: {store} }}")
             }
             Effect::ChooseCards {
                 chooser,

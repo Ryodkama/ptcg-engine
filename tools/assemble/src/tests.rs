@@ -634,6 +634,7 @@ fn damage_to_each_of_a_group() {
 #[test]
 fn coin_damage() {
     let flip = |flips| Effect::FlipCoins {
+        player: YOU,
         flips,
         store: Var(0),
     };
@@ -1543,6 +1544,7 @@ fn coin_heads_conditions_an_effect() {
             damage: vec![opp_active(c(20))],
             effects: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1562,6 +1564,7 @@ fn coin_heads_adds_damage_before_damage() {
         def("コインを1回投げオモテなら、20ダメージ追加。", plus(10)),
         AttackDef {
             before_damage: Some(Effect::FlipCoins {
+                player: YOU,
                 flips: Flips::Times(c(1)),
                 store: Var(0)
             }),
@@ -1590,6 +1593,7 @@ fn coin_tails_fails_and_the_same_coin_is_reused() {
         AttackDef {
             before_damage: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
