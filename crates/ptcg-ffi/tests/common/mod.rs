@@ -18,11 +18,16 @@ pub const EMPTY: Buffer = Buffer {
 };
 
 pub fn deck() -> Vec<u32> {
+    deck_with(101)
+}
+
+/// 基本エネルギーが `energy` のデッキ。
+pub fn deck_with(energy: u32) -> Vec<u32> {
     let cards = [
         (4, 1),
         (4, 2),
         (4, 4),
-        (36, 101),
+        (36, energy),
         (4, 201),
         (4, 202),
         (4, 203),
@@ -97,7 +102,7 @@ pub fn cards() -> u64 {
         .unwrap()
 }
 
-type Start = unsafe extern "C" fn(
+pub type Start = unsafe extern "C" fn(
     u64,
     *const u32,
     usize,
@@ -110,17 +115,17 @@ type Start = unsafe extern "C" fn(
 ) -> i32;
 
 /// `ptcg_game_new` か `ptcg_state_new` で始める。
-pub fn start(new: Start, cards: u64, deck: &[u32], options: &str) -> Result<u64, i32> {
-    let (data, len) = (deck.as_ptr(), deck.len());
+pub fn start(new: Start, cards: u64, decks: [&[u32]; 2], options: &str) -> Result<u64, i32> {
+    let [deck0, deck1] = decks;
     let (json, json_len) = (chars(options.as_bytes()), options.len());
     // SAFETY: どのポインターも、長さと合っている。
     handle(|out| unsafe {
         new(
             cards,
-            data,
-            len,
-            data,
-            len,
+            deck0.as_ptr(),
+            deck0.len(),
+            deck1.as_ptr(),
+            deck1.len(),
             SEED.as_ptr(),
             json,
             json_len,
@@ -130,11 +135,11 @@ pub fn start(new: Start, cards: u64, deck: &[u32], options: &str) -> Result<u64,
 }
 
 pub fn game(cards: u64, options: &str) -> u64 {
-    start(ptcg_game_new, cards, &deck(), options).unwrap()
+    start(ptcg_game_new, cards, [&deck(), &deck()], options).unwrap()
 }
 
 pub fn state(cards: u64, options: &str) -> u64 {
-    start(ptcg_state_new, cards, &deck(), options).unwrap()
+    start(ptcg_state_new, cards, [&deck(), &deck()], options).unwrap()
 }
 
 pub fn game_status(game: u64) -> Result<Status, i32> {

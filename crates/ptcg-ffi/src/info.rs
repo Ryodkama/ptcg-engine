@@ -215,3 +215,130 @@ impl Info {
         Ok(State::new(self.cards.clone(), state.with_config(config)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ptcg_engine::{CardIdx, GameState, PlayerId, StepResult};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const ME: PlayerId = PlayerId::P0;
+    const SEED: [u8; 32] = [7; 32];
+
+    fn cards() -> Arc<CardDb> {
+        let json = include_str!("../../ptcg-api/examples/json_table/cards.json");
+        Arc::new(CardDb::from_json(json).unwrap())
+    }
+
+    /// `ME` が、初めて番の中の行動を選ぶ場面。山札をまだ見ていないので、サイドの中身を知らない。
+    fn in_turn(cards: &Arc<CardDb>) -> GameState {
+        let list = [
+            (4, 1),
+            (4, 2),
+            (4, 4),
+            (36, 101),
+            (4, 201),
+            (4, 202),
+            (4, 203),
+        ];
+        let copies = list
+            .iter()
+            .flat_map(|&(n, id)| std::iter::repeat_n(CardId(id), n));
+        let deck: Vec<_> = copies.collect();
+        let mut state = GameState::new(cards.clone(), [deck.clone(), deck], SEED).unwrap();
+        for count in 0.. {
+            let StepResult::Decision(decision) = state.step() else {
+                panic!("場面の前に終わった");
+            };
+            let info = state.information_set(ME);
+            if info.is_ok_and(|info| info.situation().is_ok()) {
+                break;
+            }
+            let index = (count * 7 + 3) % decision.choices().len();
+            state.apply(decision.choices()[index]).unwrap();
+        }
+        state
+    }
+
+    fn ids(state: &GameState, cards: &[CardIdx]) -> Vec<u32> {
+        let id = |&card| state.card(card).unwrap().id().0;
+        cards.iter().map(id).collect()
+    }
+
+    /// 仮定で書ける順（山札は上から）にした中身。
+    fn zone(state: &GameState, name: &str) -> Vec<u32> {
+        let opponent = state.zones(ME.opponent());
+        match name {
+            "own_deck" => ids(state, state.zones(ME).deck())
+                .into_iter()
+                .rev()
+                .collect(),
+            "own_prizes" => ids(state, state.zones(ME).prizes()),
+            "opponent_deck" => ids(state, opponent.deck()).into_iter().rev().collect(),
+            "opponent_prizes" => ids(state, opponent.prizes()),
+            "opponent_hand" => ids(state, opponent.hand()),
+            other => panic!("{other}"),
+        }
+    }
+
+    fn sorted(mut cards: Vec<u32>) -> Vec<u32> {
+        cards.sort_unstable();
+        cards
+    }
+
+    #[test]
+    fn assumed_cards_go_where_they_are_named() {
+        const DECKS: [&str; 2] = ["own_deck", "opponent_deck"];
+        const ORDERED: [&str; 4] = ["own_deck", "own_prizes", "opponent_deck", "opponent_prizes"];
+        let cards = cards();
+        let state = in_turn(&cards);
+        // 見えないカードを ID の順に並べて、頭から分ける。元の中身とは違うものになる。
+        let mut assumed: Vec<(&str, Vec<u32>)> = Vec::new();
+        for names in [
+            &["own_prizes", "own_deck"][..],
+            &["opponent_hand", "opponent_prizes", "opponent_deck"],
+        ] {
+            let mut pool = sorted(names.iter().flat_map(|name| zone(&state, name)).collect());
+            for name in names {
+                let rest = pool.split_off(zone(&state, name).len());
+                assumed.push((name, pool));
+                pool = rest;
+            }
+        }
+        let changed = |(name, cards): &(&str, Vec<u32>)| sorted(zone(&state, name)) != *cards;
+        assert!(assumed.iter().all(changed), "{assumed:?}");
+
+        let set = state.information_set(ME).unwrap();
+        let info = Info { cards, set };
+        let make = |ordered: &[&str]| {
+            let mut json = json!({ "ordered": ordered });
+            for (name, cards) in &assumed {
+                json[*name] = json!(cards);
+            }
+            let hypothesis = serde_json::from_value::<Hypothesis>(json).unwrap();
+            info.determinize(&hypothesis, SEED).unwrap().state
+        };
+        for ordered in [
+            &[][..],
+            &ORDERED,
+            &ORDERED[..1],
+            &ORDERED[1..2],
+            &ORDERED[2..3],
+            &ORDERED[3..],
+        ] {
+            let made = make(ordered);
+            for (name, cards) in &assumed {
+                let actual = zone(&made, name);
+                if ordered.contains(name) {
+                    assert_eq!(&actual, cards, "{name}");
+                } else {
+                    assert!(!DECKS.contains(name) || &actual != cards, "{name}");
+                    assert_eq!(&sorted(actual), cards, "{name}");
+                }
+            }
+            let seen = |state: &GameState| -> Value { json!(state.observe(ME)) };
+            assert_eq!(seen(&made), seen(&state));
+        }
+    }
+}

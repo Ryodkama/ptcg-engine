@@ -84,9 +84,13 @@ fn json_and_numbers_play_the_same_game() {
             view(by_json, 1 - me, 0)["observation"]["decision"],
             Value::Null
         );
-        // SAFETY: `json` が、書ける場所を渡す。
-        let observed = json(|out| unsafe { ptcg_state_observe(fast, me, out) });
-        assert_eq!(observed, seen["observation"]);
+        for player in [0, 1] {
+            let seen = view(by_json, player, 0);
+            // SAFETY: `json` が、書ける場所を渡す。
+            let observed = json(|out| unsafe { ptcg_game_observe(by_json, player, out) });
+            assert_eq!(observed, seen["observation"]);
+            assert_eq!(observe_state(fast, player), observed);
+        }
         let index = pick(turn, count_of(&seen));
         assert_eq!(apply(by_json, me, &answer(&seen, turn)), 0);
         assert_eq!(ptcg_game_choose(by_number, me, index), 0);
@@ -100,6 +104,11 @@ fn json_and_numbers_play_the_same_game() {
         assert_eq!(ptcg_game_free(game), 0);
     }
     assert_eq!(ptcg_state_free(fast), 0);
+}
+
+fn observe_state(state: u64, me: i32) -> Value {
+    // SAFETY: `json` が、書ける場所を渡す。
+    json(|out| unsafe { ptcg_state_observe(state, me, out) })
 }
 
 fn count_of(view: &Value) -> i32 {
@@ -148,6 +157,117 @@ fn a_refused_answer_tells_the_reason() {
 }
 
 #[test]
+fn a_preview_shows_what_the_answer_will_do() {
+    let cards = cards();
+    let game = game(cards, "");
+    let mut shown = 0;
+    for turn in 0..60 {
+        let now = game_status(game).unwrap();
+        if now.waiting == FINISHED {
+            break;
+        }
+        let me = now.player;
+        let answer = answer(&view(game, me, 0), turn);
+        let before = save(game);
+        let preview = preview(game, me, &answer);
+        assert_eq!(save(game), before);
+        if preview.is_err() {
+            assert_eq!(preview, Err(Code::Refused as i32));
+            assert!(last_refusal().contains("CommitRequired"));
+        }
+        assert_eq!(apply(game, me, &answer), 0);
+        if let Ok(preview) = preview {
+            let preview: Value = serde_json::from_str(&preview).unwrap();
+            let after = view(game, me, 0);
+            assert_eq!(preview["observation"], after["observation"]);
+            assert_eq!(preview["choices"], after["choices"]);
+            shown += 1;
+        }
+    }
+    assert!(shown > 0);
+    assert_eq!(ptcg_game_free(game), 0);
+    assert_eq!(ptcg_cards_free(cards), 0);
+}
+
+type InfoFrom = unsafe extern "C" fn(u64, i32, *mut u64) -> i32;
+
+#[test]
+fn each_player_uses_their_own_deck() {
+    let cards = cards();
+    let decks = [deck_with(101), deck_with(102)];
+    let start_both = |new: Start| start(new, cards, [&decks[0], &decks[1]], LIMIT).unwrap();
+    let (game, state) = (start_both(ptcg_game_new), start_both(ptcg_state_new));
+    let from: [(InfoFrom, u64); 2] = [(ptcg_info_from_game, game), (ptcg_info_from_state, state)];
+    let mut checked = [0, 0];
+    for turn in 0..100 {
+        let now = state_status(state).unwrap();
+        if now.waiting == FINISHED {
+            break;
+        }
+        let me = now.player;
+        let seat = usize::try_from(me).unwrap();
+        for (info_from, handle_of) in from {
+            // SAFETY: `handle` が、書ける場所を渡す。
+            let Ok(info) = handle(|out| unsafe { info_from(handle_of, me, out) }) else {
+                continue;
+            };
+            // SAFETY: `text` が、書ける場所を渡す。
+            if let Ok(situation) = text(|out| unsafe { ptcg_info_situation(info, out) }) {
+                let situation: Value = serde_json::from_str(&situation).unwrap();
+                let list = situation["own"]["deck_list"].as_array().unwrap();
+                let mut list: Vec<_> = list.iter().map(|id| id.as_u64().unwrap()).collect();
+                list.sort_unstable();
+                let mut own: Vec<_> = decks[seat].iter().copied().map(u64::from).collect();
+                own.sort_unstable();
+                assert_eq!(list, own);
+                checked[seat] += 1;
+            }
+            assert_eq!(ptcg_info_free(info), 0);
+        }
+        let index = pick(turn, now.count);
+        assert_eq!(ptcg_game_choose(game, me, index), 0);
+        // SAFETY: NULL を渡してよい。
+        let code = unsafe { ptcg_state_choose(state, index, std::ptr::null_mut()) };
+        assert_eq!(code, 0);
+    }
+    assert!(checked.iter().all(|&count| count > 0), "{checked:?}");
+    assert_eq!(ptcg_game_free(game), 0);
+    assert_eq!(ptcg_state_free(state), 0);
+    assert_eq!(ptcg_cards_free(cards), 0);
+}
+
+#[test]
+fn a_new_seed_changes_what_happens_next() {
+    let cards = cards();
+    let state = state(cards, LIMIT);
+    // SAFETY: `handle` が、書ける場所を渡す。
+    let info = handle(|out| unsafe { ptcg_info_from_state(state, 0, out) }).unwrap();
+    let assumption = json!({ "opponent_deck_list": deck() }).to_string();
+    let root = determinize(info, &assumption, SEED).unwrap();
+    // 同じ番号を選び続けた、終わりの様子。
+    let end = |seed: Option<u8>| {
+        // SAFETY: `handle` が、書ける場所を渡す。
+        let child = handle(|out| unsafe { ptcg_state_clone(root, out) }).unwrap();
+        if let Some(seed) = seed {
+            // SAFETY: 32 バイトを渡している。
+            assert_eq!(unsafe { ptcg_state_reseed(child, [seed; 32].as_ptr()) }, 0);
+        }
+        play_out(child);
+        let seen = [0, 1].map(|player| observe_state(child, player));
+        assert_eq!(ptcg_state_free(child), 0);
+        seen
+    };
+    assert_eq!(end(None), end(None));
+    assert_eq!(end(Some(1)), end(Some(1)));
+    assert_ne!(end(Some(1)), end(Some(2)));
+    assert_ne!(end(Some(1)), end(None));
+    assert_eq!(ptcg_info_free(info), 0);
+    assert_eq!(ptcg_state_free(root), 0);
+    assert_eq!(ptcg_state_free(state), 0);
+    assert_eq!(ptcg_cards_free(cards), 0);
+}
+
+#[test]
 fn a_saved_game_continues_and_can_be_given_up() {
     let cards = cards();
     let first = game(cards, "");
@@ -189,15 +309,26 @@ fn a_saved_game_continues_and_can_be_given_up() {
 fn a_search_uses_only_what_the_player_sees() {
     let cards = cards();
     let game = game(cards, "");
-    let mut searched = 0;
+    let (mut searched, mut watched) = (0, 0);
     for turn in 0..60 {
         let now = game_status(game).unwrap();
         if now.waiting == FINISHED {
             break;
         }
         let me = now.player;
-        // SAFETY: `handle` が、書ける場所を渡す。
-        let info = handle(|out| unsafe { ptcg_info_from_game(game, me, out) });
+        let info_of = |player| {
+            // SAFETY: `handle` が、書ける場所を渡す。
+            handle(|out| unsafe { ptcg_info_from_game(game, player, out) })
+        };
+        // 答える番でないプレイヤーにも、本人に見えるものだけを渡す。
+        if let Ok(info) = info_of(1 - me) {
+            // SAFETY: `json` が、書ける場所を渡す。
+            let observed = json(|out| unsafe { ptcg_info_observe(info, out) });
+            assert_eq!(observed, view(game, 1 - me, 0)["observation"]);
+            assert_eq!(ptcg_info_free(info), 0);
+            watched += 1;
+        }
+        let info = info_of(me);
         if let Ok(info) = info {
             search(info, &view(game, me, 0)["observation"], me);
             searched += 1;
@@ -207,7 +338,7 @@ fn a_search_uses_only_what_the_player_sees() {
         let count = count_of(&view(game, me, 0));
         assert_eq!(ptcg_game_choose(game, me, pick(turn, count)), 0);
     }
-    assert!(searched > 10);
+    assert!(searched > 10 && watched > 10, "{searched} {watched}");
     assert_eq!(ptcg_game_free(game), 0);
     assert_eq!(ptcg_cards_free(cards), 0);
 }
@@ -329,7 +460,7 @@ fn a_situation_starts_a_search_without_the_game() {
 }
 
 #[test]
-fn an_assumed_zone_is_kept() {
+fn a_wrong_assumption_is_refused() {
     let cards = cards();
     let state = state(cards, "");
     // SAFETY: `handle` が、書ける場所を渡す。
