@@ -5,7 +5,7 @@ use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, Cmp, Cond, ContinuousEffect, CounterChange,
     CounterCondition, Destination, Duration, Effect, EnergyType, Expr, FieldFilter, FieldState,
     Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Position, Recipients, Selection, SpecialCondition, TagFilter, Target,
+    PokemonTraits, Position, Recipients, Selection, SpecialCondition, Stage, TagFilter, Target,
     TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
@@ -198,6 +198,42 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 }),
             ]);
             Ok(UseEffect::new(swap).when(possible).into())
+        },
+    },
+    Whole {
+        key: "「変化の書」は、{n}枚同時にしか使えない。（効果は、{n}枚で{n}回はたらく。）\
+              自分のトラッシュからたねポケモンを1枚選び、自分の場のたねポケモン1匹と入れ替える\
+              （ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。\
+              入れ替えたポケモンはトラッシュする。",
+        build: |p, v| {
+            let (card, pokemon) = (v.fresh()?, v.fresh()?);
+            let basic = traits(PokemonTraits {
+                stage: Some(Stage::Basic),
+                ..PokemonTraits::default()
+            });
+            let field = PokemonGroup::Field(YOU);
+            let swap = Effect::seq([
+                choose(own_discard(), CardFilter::BasicPokemon, exactly(1), card),
+                choose_pokemon(field, basic, 1, pokemon),
+                Effect::ReplaceCard {
+                    card,
+                    pokemon: Target::Chosen(pokemon),
+                },
+            ]);
+            let possible = Cond::And(vec![
+                Cond::has_pokemon(field, basic),
+                at_least_one(Expr::CardsMatching {
+                    from: own_discard(),
+                    filter: CardFilter::BasicPokemon,
+                }),
+            ]);
+            if p.n(2)? != 1 {
+                return Err(BuildError::Unsupported("効果が2回以上はたらく"));
+            }
+            Ok(UseEffect::new(swap)
+                .when(possible)
+                .played_together(small(p.n(0)?)?)
+                .into())
         },
     },
     // 3 枚より少なければ、あるだけ見る（公式 Q&A）。

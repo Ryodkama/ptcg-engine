@@ -290,3 +290,125 @@ fn leaving_the_field_ends_the_larger_hp() {
         (YOU, DecisionKind::TakePrize { .. })
     ));
 }
+
+// --- 2 枚同時に使うグッズ ---
+
+const CHANGE: &str = "「変化の書」は、2枚同時にしか使えない。（効果は、2枚で1回はたらく。）\n自分のトラッシュからたねポケモンを1枚選び、自分の場のたねポケモン1匹と入れ替える（ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。入れ替えたポケモンはトラッシュする。";
+
+/// 手札に `copies` 枚の「変化の書」がある場面。
+fn changing(copies: usize, cards: Vec<CardData>, you: Side) -> Game {
+    let card = trainer(CARD.0, TrainerKind::Item, CHANGE);
+    let you = you.hand(vec![CARD; copies]).deck([FIRE; 3]);
+    game_with(cards, card, you, plain())
+}
+
+#[effect_test(
+    "「変化の書」は、2枚同時にしか使えない。（効果は、2枚で1回はたらく。）自分のトラッシュからたねポケモンを1枚選び、自分の場のたねポケモン1匹と入れ替える（ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。入れ替えたポケモンはトラッシュする。"
+)]
+fn two_copies_change_a_basic_pokemon() {
+    for (copies, playable) in [(1, false), (2, true), (3, true)] {
+        let active = pokemon(PLAIN).energies([GRASS]).counters(3);
+        let active = active.condition(SpecialCondition::Poisoned);
+        let you = Side::new().active(active).discard([EX]);
+        let mut game = changing(copies, Vec::new(), you);
+        assert_eq!(may_play(&mut game, CARD), playable);
+        if !playable {
+            continue;
+        }
+        play(&mut game);
+        pick(&mut game, EX);
+        pick(&mut game, PLAIN);
+        main_phase(&mut game);
+        assert_eq!(game.id_of(game.active(YOU).card()), EX);
+        assert_eq!((attached(&game, YOU), counters(&game, YOU)), (vec![1], 3));
+        let conditions = game.active(YOU).conditions();
+        assert!(conditions.has(SpecialCondition::Poisoned));
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), copies - 2);
+        let mut discard = game.ids(YOU, Zone::Discard);
+        discard.sort_unstable();
+        let mut used = vec![PLAIN, CARD, CARD];
+        used.sort_unstable();
+        assert_eq!(discard, used);
+    }
+}
+
+/// 特性を使った状態を引きつぐ。同じ名前の特性は使えず、別の名前の特性は使える（公式 Q&A）。
+#[test]
+fn the_used_ability_is_inherited() {
+    let drawer = |id: CardId, name: &str| {
+        let mut card = named(id, "ひくポケモン", 300);
+        card.abilities
+            .push(ability("自分の番に1回使える。自分の山札を1枚引く。"));
+        name.clone_into(&mut card.abilities[0].name);
+        CardData::Pokemon(card)
+    };
+    for (name, usable) in [("おなじ", false), ("べつの", true)] {
+        let cards = vec![drawer(FIRST, "おなじ"), drawer(SECOND, name)];
+        let you = Side::new().active(FIRST).discard([SECOND]);
+        let mut game = changing(2, cards, you);
+        let ability = ability_offered(&mut game).unwrap();
+        game.apply(ability);
+        play(&mut game);
+        pick(&mut game, SECOND);
+        pick(&mut game, FIRST);
+        main_phase(&mut game);
+        assert_eq!(game.id_of(game.active(YOU).card()), SECOND);
+        assert_eq!(ability_offered(&mut game).is_some(), usable);
+    }
+}
+
+/// ダメカンを引きついで残り HP がなくなれば、きぜつする。前の番からいたポケモンは、進化できる（公式 Q&A）。
+#[test]
+fn the_new_pokemon_takes_the_place_of_the_old_one() {
+    let small = CardData::Pokemon(named(FIRST, "ちいさいポケモン", 30));
+    let grown = CardData::Pokemon(evolution(
+        SECOND,
+        "そだったポケモン",
+        Stage::Stage1,
+        "ちいさいポケモン",
+    ));
+    for (damage, survives) in [(2, true), (3, false)] {
+        let active = pokemon(PLAIN).counters(damage);
+        let you = Side::new().active(active).bench(LEAF).discard([FIRST]);
+        let you = you.hand([SECOND]);
+        let mut game = changing(2, vec![small.clone(), grown.clone()], you);
+        game.play(CARD);
+        pick(&mut game, FIRST);
+        pick(&mut game, PLAIN);
+        if survives {
+            main_phase(&mut game);
+            let card = game.in_hand(YOU, SECOND);
+            let target = game.active(YOU).card();
+            assert!(game.offers(Choice::Evolve { card, target }));
+        } else {
+            let (player, kind) = game.waiting();
+            assert_eq!(player, OPPONENT);
+            assert!(matches!(kind, DecisionKind::TakePrize { .. }));
+        }
+    }
+}
+
+/// 使う前のコインは 1 回だけ投げ（公式 Q&A）、ウラなら 2 枚ともトラッシュする。
+#[test]
+fn one_coin_decides_both_copies() {
+    const COINS: &str = "次の相手の番、相手は手札からトレーナーズを出して使うたび、使う前にコインを1回投げる。ウラなら、そのカードは使ったことにならず、トラッシュする。";
+    for (face, active) in [(CoinFace::Heads, EX), (CoinFace::Tails, PLAIN)] {
+        let you = Side::new().active(HOLDER).deck([FIRE; 3]);
+        let opponent = Side::new().active(PLAIN).discard([EX]);
+        let opponent = opponent.hand([CARD, CARD]).deck([FIRE; 3]);
+        let card = trainer(CARD.0, TrainerKind::Item, CHANGE);
+        let scene = place(Vec::new(), with_text(None, COINS), card, you, opponent);
+        let mut game = scene.coins([face]).build();
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let card = game.in_hand(OPPONENT, CARD);
+        game.apply(Choice::Play { card });
+        while game.waiting() != (OPPONENT, DecisionKind::MainAction) {
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+        }
+        assert_eq!(game.id_of(game.active(OPPONENT).card()), active);
+        let used = game.ids(OPPONENT, Zone::Discard);
+        assert_eq!(used.iter().filter(|&&id| id == CARD).count(), 2);
+    }
+}

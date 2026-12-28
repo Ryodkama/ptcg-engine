@@ -457,7 +457,10 @@ pub(super) fn flip_to_play(
         CoinFace::Heads => perform(state, player, choice)?,
         CoinFace::Tails => {
             let hand = Location::new(player, Zone::Hand);
-            state.move_card(card, hand, Location::new(player, Zone::Discard))?;
+            // 同時に使うカードは、どれもトラッシュする。
+            for card in play::played_together(state, player, card).unwrap_or_default() {
+                state.move_card(card, hand, Location::new(player, Zone::Discard))?;
+            }
             // トラッシュの枚数で変わる継続効果で、残り HP がなくなることがある。
             state.push_frame(Frame::Turn(TurnFrame::Main));
             state.push_frame(Frame::KnockOut(KnockOutFrame::Check));

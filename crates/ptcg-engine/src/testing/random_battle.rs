@@ -116,9 +116,11 @@ const TOOL: CardId = CardId(41);
 
 /// 山札を 3 枚引き、番の終わりに、手札が 5 枚以上ならすべてトラッシュする。
 const BINGE: CardId = CardId(47);
+/// 2 枚同時に使い、自分のたねポケモンを、トラッシュのたねポケモンと入れ替える。
+const PAIR_ITEM: CardId = CardId(48);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 33] = [
+const POOL: [CardId; 34] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -152,6 +154,7 @@ const POOL: [CardId; 33] = [
     THORNS,
     BINGE,
     HOARDER,
+    PAIR_ITEM,
 ];
 const BASICS: [CardId; 10] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER,
@@ -432,6 +435,29 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
                 ]),
         ),
     ]
+}
+
+fn change_basic() -> Effect {
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Discard),
+            filter: CardFilter::BasicPokemon,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::OfStage(Stage::Basic),
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V1,
+        },
+        Effect::ReplaceCard {
+            card: V0,
+            pokemon: Target::Chosen(V1),
+        },
+    ])
 }
 
 /// ほかのポケモンのワザを使う、2 回続けて使う、場の出入りで使える特性のポケモン。
@@ -799,6 +825,7 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             }),
         )
         .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
+        .add_item(PAIR_ITEM, UseEffect::new(change_basic()).played_together(2))
         .add_tool(
             TOOL,
             [

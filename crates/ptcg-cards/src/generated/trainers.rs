@@ -45,6 +45,63 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 「変化の書」は、{n}枚同時にしか使えない。（効果は、{n}枚で{n}回はたらく。）自分のトラッシュからたねポケモンを1枚選び、自分の場のたねポケモン1匹と入れ替える（ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。入れ替えたポケモンはトラッシュする。（値 2、2、1）
+    Entry {
+        key: "「変化の書」は、2枚同時にしか使えない。（効果は、2枚で1回はたらく。\
+              ）自分のトラッシュからたねポケモンを1枚選び、\
+              自分の場のたねポケモン1匹と入れ替える（ついているカード・ダメカン・特殊\
+              状態・効果などは、すべて引きつぐ）。入れ替えたポケモンはトラッシュする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::BasicPokemon,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        stage: Some(Stage::Basic),
+                        ..PokemonTraits::default()
+                    }),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(1),
+                },
+                Effect::ReplaceCard {
+                    card: Var(0),
+                    pokemon: Target::Chosen(Var(1)),
+                },
+            ]))
+            .when(Cond::And(vec![
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::AllOf(PokemonTraits {
+                        stage: Some(Stage::Basic),
+                        ..PokemonTraits::default()
+                    }),
+                ),
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::BasicPokemon,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+            ]))
+            .played_together(2)
+            .into())
+        },
+    },
     // 句 {field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 10、おたがいの1進化ポケモン）
     Entry {
         key: "おたがいの1進化ポケモンが使うワザの、\

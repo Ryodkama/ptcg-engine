@@ -248,6 +248,7 @@ impl<'a> Writer<'a> {
             cost,
             effect,
             first_turn,
+            copies,
         } = usage;
         let mut code = format!(
             "{}::new({})",
@@ -274,6 +275,9 @@ impl<'a> Writer<'a> {
         match first_turn {
             FirstTurn::Forbidden => {}
             FirstTurn::Allowed => code.push_str(".usable_on_first_turn()"),
+        }
+        if *copies != 1 {
+            let _ = write!(code, ".played_together({copies})");
         }
         Ok(code)
     }

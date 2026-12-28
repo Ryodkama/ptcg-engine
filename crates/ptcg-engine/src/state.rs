@@ -1521,6 +1521,8 @@ impl GameState {
         if let Some(target) = zones.pokemon_mut(pokemon) {
             target.replace_card(card);
         }
+        let used = self.used_abilities().inherited(self, card);
+        *self.used_abilities_mut() = used;
         self.zones_mut(at.player)
             .insert_at(zone, pokemon, DeckEnd::Top);
         self.update_knowledge(card, from, at, Facing::Up, Watchers::NOBODY, &blind);
