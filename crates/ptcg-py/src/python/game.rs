@@ -12,6 +12,7 @@ use super::convert::{
 };
 use super::encoded::Encoded;
 use super::errors::game_error;
+use super::replay::Replay;
 use super::search::InformationSet;
 use crate::encode::Encoding;
 use crate::error::GameError;
@@ -258,6 +259,13 @@ impl Game {
 
     fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
         self.copy()
+    }
+
+    /// 始めから今までの記録。見えない情報も含む。
+    fn replay(&self, py: Python<'_>) -> PyResult<Replay> {
+        let game = &self.0;
+        let replay = py.detach(|| game.replay());
+        replay.map(Replay).map_err(|error| game_error(py, error))
     }
 
     /// 対戦を保存する。見えない情報も含む。同じ版とカードの定義でだけ読める。

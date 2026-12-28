@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 python = ["dep:pyo3", "dep:pythonize"]
 
 [dependencies]
+ptcg-api = { path = "../ptcg-api" }
 ptcg-cards = { path = "../ptcg-cards" }
 ptcg-engine = { path = "../ptcg-engine" }
 pyo3 = { version = "0.30.1", features = ["abi3-py311"], optional = true }
