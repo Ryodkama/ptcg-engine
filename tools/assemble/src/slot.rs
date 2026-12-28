@@ -258,6 +258,13 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
             })],
         ),
         ("ダメカンがのっているポケモン", vec![PokemonFilter::Damaged]),
+        (
+            "ポケモン（「ルールを持つポケモン」をのぞく）",
+            vec![traits(PokemonTraits {
+                except_tag: Some(CardTag::RuleBox),
+                ..PokemonTraits::default()
+            })],
+        ),
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),
         ("2進化ポケモン", vec![stage(Stage::Stage2)]),

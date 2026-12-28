@@ -1523,7 +1523,7 @@ pub(crate) const ATTACK_NAMED: &[Phrase] = &[Phrase {
         };
         Ok(Piece::Damage {
             first: None,
-            parts: bonus_damage(mul(named, p.n(0)?)),
+            parts: Box::new(bonus_damage(mul(named, p.n(0)?))),
             may_choose_none: false,
         })
     },

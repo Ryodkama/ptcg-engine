@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind};
+use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind, UseEffect};
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::effect::Cond;
 use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill, SkillNameId};
@@ -38,6 +38,12 @@ pub struct Ability {
     /// （公式 Q&A のファイアローex「エキサイトダイブ」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub benched_from_hand: Option<Cond>,
+    /// 「このカードが手札にあるなら、自分の番に1回使えて」の効果。コストは必ず
+    /// [`UseCost::DiscardThis`](super::UseCost::DiscardThis) で、使ったカードは手札を離れるので、回数は数えない。
+    /// [`Ability::benched_from_hand`] と同じく、場の特性をなくす効果ではなくならない（公式 Q&A のビブラーバ
+    /// 「ふるえるはね」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activated_in_hand: Option<UseEffect>,
     /// 「この効果は、この特性を持つポケモンが何匹いても、重ならない」。同じ出来事に合わせて働く
     /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
     #[serde(default)]

@@ -535,6 +535,50 @@ fn an_ability_that_knocks_itself_out_has_a_cost() {
     assert_eq!(activated.usage.cost, Some(UseCost::KnockOutThis));
 }
 
+/// 手札で使う特性は、起動の特性にしない。自身をトラッシュすることはコスト。
+#[test]
+fn an_ability_used_in_the_hand_is_not_an_ability_on_the_field() {
+    let frame =
+        "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。";
+    let ability = ability(&format!("{frame}自分の山札を1枚引く。"));
+    assert_eq!(ability.activated, None);
+    let usage = ability.activated_in_hand.unwrap();
+    assert_eq!(usage.cost, Some(UseCost::DiscardThis));
+}
+
+/// 見るだけの文のあとの「その後、」は、見るカードがあるときに行う（公式 Q&A のカラマネロ「サイコビジョン」）。
+/// 「自分のスタジアム」は、相手のスタジアムでは満たさない。
+#[test]
+fn looking_and_own_stadiums_become_conditions() {
+    let looked = ability(
+        "自分の番に1回使える。相手の山札を上から1枚見て、もとにもどす。その後、自分の山札を1枚引く。",
+    );
+    let Effect::Seq(effects) = looked.activated.unwrap().usage.effect else {
+        panic!("順に行わない");
+    };
+    assert!(matches!(
+        effects[..],
+        [
+            Effect::LookAtDeckTop {
+                player: PlayerSpec::Opponent,
+                ..
+            },
+            Effect::If { .. },
+        ]
+    ));
+    let own =
+        ability("場に自分のスタジアムが出ているなら、自分の番に1回使える。自分の山札を1枚引く。");
+    let condition = Cond::Compare(
+        Expr::CardsMatching {
+            from: CardSource::StadiumOf(PlayerSpec::You),
+            filter: CardFilter::Any,
+        },
+        Cmp::Ge,
+        c(1),
+    );
+    assert_eq!(own.activated.unwrap().usage.condition, condition);
+}
+
 #[test]
 fn passives_about_knock_outs_and_first_turns() {
     let passives = |text| ability(text).passives;

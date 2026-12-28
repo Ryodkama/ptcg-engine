@@ -142,6 +142,15 @@ pub fn benched_from_hand(condition: Cond) -> Ability {
     }
 }
 
+/// 「このカードが手札にあるなら、自分の番に1回使えて、〜」特性。
+#[must_use]
+pub fn activated_in_hand(usage: UseEffect) -> Ability {
+    Ability {
+        activated_in_hand: Some(usage),
+        ..Ability::default()
+    }
+}
+
 /// 「対戦準備でポケモンをバトル場に出すとき、〜ウラにしてバトル場に出してよい」特性。
 #[must_use]
 pub fn active_in_setup() -> Ability {

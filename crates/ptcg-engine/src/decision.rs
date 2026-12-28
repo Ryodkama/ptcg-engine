@@ -427,10 +427,11 @@ pub enum Choice {
         /// そのカードの中の並び順。
         attack: AttackIndex,
     },
-    /// 場のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、
-    /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）がある。
+    /// 場か手札のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、
+    /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）、手札にあるときに使う特性
+    /// （[`Ability::activated_in_hand`](crate::Ability::activated_in_hand)）がある。
     UseAbility {
-        /// 特性を持つ場のポケモン。
+        /// 特性を持つ、場か手札のポケモン。
         pokemon: CardIdx,
         /// 特性の並び順。
         ability: AbilityIndex,

@@ -8,7 +8,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
-    TrainerKind, Trigger, TriggerWhen, UseEffect,
+    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect,
 };
 
 use super::CardDbError;
@@ -196,6 +196,8 @@ pub enum EffectError {
     Attack(AttackTextError),
     /// トレーナーズの種類と、登録の定義の形（使う効果か、場にあるかぎり働く効果か）が合わない。
     TrainerKind(TrainerKind),
+    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）のコストが、[`UseCost::DiscardThis`] でない。
+    HandAbilityCost,
 }
 
 impl fmt::Display for EffectError {
@@ -206,6 +208,12 @@ impl fmt::Display for EffectError {
             EffectError::Attack(e) => e.fmt(f),
             EffectError::TrainerKind(kind) => {
                 write!(f, "{kind:?} に合わない形の定義を登録している")
+            }
+            EffectError::HandAbilityCost => {
+                write!(
+                    f,
+                    "手札にあるときに使う特性が、使ったカードをトラッシュしない"
+                )
             }
         }
     }
@@ -345,6 +353,11 @@ fn attacks_and_abilities(
             effects.missing.push(slot);
             (Ability::default(), EffectSource::Missing)
         });
+        // 手札を離れないと、何度でも使えてしまう。
+        let in_hand = built.activated_in_hand.as_ref();
+        if in_hand.is_some_and(|usage| usage.cost != Some(UseCost::DiscardThis)) {
+            return Err(fail(EffectError::HandAbilityCost));
+        }
         effects.sources.push((slot, source));
         effects.abilities.push(Ability {
             name: ability.name.clone(),
@@ -439,8 +452,8 @@ fn trainer(
 #[cfg(test)]
 mod tests {
     use ptcg_engine::{
-        CardCatalog, CardKind, ContinuousEffect, DamageCondition, DamageMark, DamageSpec, Effect,
-        Expr, PlayerSpec, Recipients, Target,
+        CardCatalog, CardFilter, CardKind, ContinuousEffect, DamageCondition, DamageMark,
+        DamageSpec, Effect, Expr, PlayerSpec, Recipients, Target,
     };
 
     use super::*;
@@ -448,8 +461,8 @@ mod tests {
     use crate::db::{CardDb, DeckError, DeckProblem};
     use crate::generated::GeneratedEntries;
     use crate::registry::{
-        AttackText, Entry, Registrations, RegistryError, TemplateError, TextKind, also_damage,
-        passives, stadium_use,
+        AttackText, Entry, Registrations, RegistryError, TemplateError, TextKind,
+        activated_in_hand, also_damage, passives, stadium_use,
     };
     use crate::testing::{ability as ability_data, attack as attack_data, basic, energy};
 
@@ -790,6 +803,51 @@ mod tests {
             ),
             "{error:?}"
         );
+    }
+
+    /// 手札にあるときに使う特性は、使ったカードをトラッシュする形だけを受け付ける。
+    #[test]
+    fn abilities_used_in_the_hand_must_discard_the_card() {
+        fn usage() -> UseEffect {
+            UseEffect::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(1),
+            })
+        }
+        const ABILITIES: &[&[Entry<Ability>]] = &[&[
+            Entry {
+                key: "トラッシュする。",
+                build: |_| Ok(activated_in_hand(usage().cost(UseCost::DiscardThis))),
+            },
+            Entry {
+                key: "コストが無い。",
+                build: |_| Ok(activated_in_hand(usage())),
+            },
+            Entry {
+                key: "ほかのコスト。",
+                build: |_| {
+                    Ok(activated_in_hand(usage().cost(UseCost::DiscardFromHand {
+                        filter: CardFilter::Any,
+                        count: 1,
+                    })))
+                },
+            },
+        ]];
+        let load = |text| load(holders(&[text]), abilities_only(ABILITIES));
+        assert!(load("トラッシュする。").is_ok());
+        for text in ["コストが無い。", "ほかのコスト。"] {
+            let error = load(text).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    CardDbError::Effect {
+                        error: EffectError::HandAbilityCost,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]

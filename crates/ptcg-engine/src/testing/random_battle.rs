@@ -120,6 +120,9 @@ const BINGE: CardId = CardId(47);
 const PAIR_ITEM: CardId = CardId(48);
 /// 相手の山札をトラッシュするワザと、相手の効果で山札からトラッシュされたときに働く特性を持つ。
 const BURR: CardId = CardId(16);
+/// 手札からトラッシュして、自分の山札の上のカードを見られる。ベンチに出したとき、相手の手札のエネルギーを
+/// 相手のポケモンにつけられる。
+const PEEPER: CardId = CardId(17);
 /// ワザのコインを投げなおせるどうぐ。
 const RETRY_TOOL: CardId = CardId(49);
 /// 相手のサイドを 1 枚、自分だけが見る。
@@ -130,7 +133,7 @@ const MEDDLE_ITEM: CardId = CardId(51);
 pub(crate) const HALVES: [CardId; 2] = [CardId(52), CardId(53)];
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 40] = [
+const POOL: [CardId; 41] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -166,6 +169,7 @@ const POOL: [CardId; 40] = [
     HOARDER,
     PAIR_ITEM,
     BURR,
+    PEEPER,
     RETRY_TOOL,
     PEEK_ITEM,
     MEDDLE_ITEM,
@@ -539,7 +543,7 @@ fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
 }
 
 /// 受けたダメージ、退化、対戦準備についての効果のポケモン。
-fn later_pokemon() -> [(CardId, TestPokemon); 4] {
+fn later_pokemon() -> [(CardId, TestPokemon); 5] {
     use EnergyType::{Colorless, Fire};
     let forbid = Effect::seq([
         Effect::ChooseAttack {
@@ -588,6 +592,14 @@ fn later_pokemon() -> [(CardId, TestPokemon); 4] {
                 .tags([CardTag::Terastal])
                 .active_in_setup()
                 .attack(&[Colorless], 60),
+        ),
+        (
+            PEEPER,
+            TestPokemon::basic(Colorless, 60)
+                .retreat(1)
+                .activated_in_hand("のぞき見", look_at_own_top())
+                .declared(DeclaredWhen::PlayedToBench, attach_from_opponents_hand())
+                .attack(&[Colorless], 20),
         ),
         (
             HOARDER,
@@ -910,6 +922,41 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             ],
         )
         .build()
+}
+
+/// 自分の山札を上から 1 枚見る。
+fn look_at_own_top() -> UseEffect {
+    UseEffect::new(Effect::LookAtDeckTop {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+        store: V0,
+    })
+}
+
+/// 相手の手札のエネルギーを 1 枚選び、相手のポケモンにつける。
+fn attach_from_opponents_hand() -> Effect {
+    let choose = Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from: CardSource::Zone {
+            player: PlayerSpec::Opponent,
+            zone: CardZone::Hand,
+        },
+        filter: CardFilter::BasicEnergy,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: V0,
+    };
+    let receiver = Effect::ChooseReceiver {
+        energy: V0,
+        from: PokemonGroup::Field(PlayerSpec::Opponent),
+        filter: PokemonFilter::Any,
+        store: V1,
+    };
+    let attach = Effect::AttachEnergy {
+        cards: V0,
+        to: Target::Chosen(V1),
+    };
+    let found = Cond::Compare(Expr::Count(V0), Cmp::Ge, Expr::Const(1));
+    Effect::seq([choose, Effect::when(found, Effect::seq([receiver, attach]))])
 }
 
 /// 相手のウラのサイドを 1 枚選び、見るか、オモテにする。

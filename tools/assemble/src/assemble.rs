@@ -10,8 +10,8 @@ use ptcg_cards::parts::{
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
-    Ability, AttackDef, CardId, CardSource, Cmp, Cond, Damage, DamageSpec, Effect, Expr, Flips,
-    PlayerSpec, SpecialCondition, Target, Var,
+    Ability, AttackDef, CardId, CardSource, CardZone, Cmp, Cond, Damage, DamageSpec, Effect, Expr,
+    Flips, PlayerSpec, SpecialCondition, Target, Var,
 };
 
 use crate::matcher::{Matched, Matcher};
@@ -1480,7 +1480,7 @@ impl State {
                 if let Some(e) = first {
                     self.parts = std::mem::take(&mut self.parts).and(before_damage(e));
                 }
-                self.parts = std::mem::take(&mut self.parts).and(parts);
+                self.parts = std::mem::take(&mut self.parts).and(*parts);
             }
             Piece::DamageRule(parts) => {
                 if then {
@@ -1539,7 +1539,17 @@ impl State {
             .effects
             .pop()
             .ok_or_else(|| rule(text, "「その後」の前に効果が無い"))?;
-        self.effects.push(first.and_then(e));
+        // 見るだけでは行えた命令に数えないので、見るカードがあるかで決める（公式 Q&A のカラマネロ「サイコビジョン」）。
+        let joined = if let Effect::LookAtDeckTop { player, .. }
+        | Effect::LookAtDeckBottom { player, .. } = first
+        {
+            let zone = CardZone::Deck;
+            let has_deck = at_least_one(Expr::CardsIn { player, zone });
+            Effect::seq([first, Effect::when(has_deck, e)])
+        } else {
+            first.and_then(e)
+        };
+        self.effects.push(joined);
         Ok(())
     }
 

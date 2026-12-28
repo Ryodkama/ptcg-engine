@@ -631,6 +631,8 @@ fn hand_len(game: &Game) -> usize {
     game.state().zones(YOU).hand().len()
 }
 
+mod in_hand;
+
 #[test]
 fn items_can_be_played_many_times_and_go_to_the_discard() {
     // 上級ガイド p.10：グッズは番に何枚でも使える。使ったグッズはトラッシュする。

@@ -8,7 +8,7 @@ use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
     DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, Passive, PokemonStats,
     PrizeCount, Provides, Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger,
-    TriggerWhen, UseEffect, Weakness, WeaknessModifier,
+    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
@@ -745,6 +745,17 @@ impl TestPokemon {
     pub fn benched_from_hand(mut self, condition: Cond) -> Self {
         self.abilities.push(Ability {
             benched_from_hand: Some(condition),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// 名前が `name` で、手札にあるときに自身をトラッシュして `usage` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_in_hand(mut self, name: &str, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            activated_in_hand: Some(usage.cost(UseCost::DiscardThis)),
             ..Ability::default()
         });
         self
