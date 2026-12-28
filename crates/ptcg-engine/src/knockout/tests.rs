@@ -520,6 +520,7 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
             | DecisionKind::TrimBench { .. }
+            | DecisionKind::TrimTools { .. }
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility

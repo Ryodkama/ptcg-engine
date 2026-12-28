@@ -263,6 +263,26 @@ fn counters_until(
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
+        key: "自分の山札を上から{n}枚トラッシュし、そのカードがサポートなら、その効果を、\
+              このワザの効果として使う。",
+        build: |p, v| {
+            let (discarded, supporter) = (v.fresh()?, v.fresh()?);
+            Ok(effects(Effect::seq([
+                Effect::DiscardDeckTop {
+                    player: YOU,
+                    count: Expr::Const(p.n(0)?),
+                    store: discarded,
+                },
+                Effect::CollectCards {
+                    from: CardSource::Chosen(discarded),
+                    filter: CardFilter::Trainer(TrainerKind::Supporter),
+                    store: supporter,
+                },
+                Effect::UseTrainerEffect(supporter),
+            ])))
+        },
+    },
+    Whole {
         key: "のぞむなら、このポケモンを手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。）",
         build: |_, _| {
             let back = Effect::ReturnToHand {
@@ -377,6 +397,23 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         build: |p, v| {
             let resists = CardFilter::ResistsType(p.params.energy_type(0)?);
             Ok(effects(search(resists, up_to(p.n(0)?), v)?))
+        },
+    },
+    // 相手には見せない（公式 Q&A）。
+    Whole {
+        key: "ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。",
+        build: |_, v| {
+            let prize = v.fresh()?;
+            Ok(effects(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: OPPONENT,
+                    store: prize,
+                },
+                Effect::ShowPrize {
+                    prize,
+                    face_up: false,
+                },
+            ])))
         },
     },
     Whole {

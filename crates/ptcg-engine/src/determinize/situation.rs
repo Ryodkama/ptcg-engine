@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{DeterminizeError, Excess};
 use crate::applied::EffectPeriod;
-use crate::catalog::{EnergyType, Passive};
+use crate::catalog::{EnergyType, Passive, Trigger};
 use crate::condition::{SpecialConditions, StrictConditions};
 use crate::config::{GameConfig, StrictConfig};
 use crate::damage::DamageCounters;
@@ -166,15 +166,43 @@ pub struct HandSituation {
     pub known: Vec<CardId>,
 }
 
-/// サイド。
+/// サイド。分かっているカードは、`known` か `places` のどちらかに書く。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrizeSituation {
     /// 残りの枚数。
     pub count: u32,
-    /// あると分かっているカード。
+    /// あると分かっているが、どの位置かは分からないカード。
     #[serde(default)]
     pub known: Vec<CardId>,
+    /// 位置も分かっているカード。
+    #[serde(default)]
+    pub places: Vec<PrizePlace>,
+}
+
+/// 位置も分かっているサイド。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrizePlace {
+    /// [`Choice::PrizeSlot`](crate::Choice::PrizeSlot) の番号。
+    pub slot: u32,
+    /// どのカードか。
+    pub id: CardId,
+    /// だれが知っているか。
+    #[serde(default)]
+    pub known_to: PrizeKnowledge,
+}
+
+/// 自分が位置を知っているサイドを、ほかにだれが知っているか。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrizeKnowledge {
+    /// 相手も知っているかは分からない。
+    #[default]
+    OnlyMe,
+    /// 相手も知っているが、ウラになっている。
+    Both,
+    /// オモテになっている。
+    FaceUp,
 }
 
 /// 山札。分かっているカードは、`unplaced`、`places`、`groups` のどれか 1 つに書く。
@@ -268,6 +296,9 @@ pub struct PublicSide {
     /// このプレイヤーが受けている、期間つきの効果。受けた順。
     #[serde(default)]
     pub effects: Vec<PlayerEffectSituation>,
+    /// このプレイヤーが使った効果のうち、このあと出来事に合わせて働くもの。使った順。
+    #[serde(default)]
+    pub listeners: Vec<PlayerListenerSituation>,
     /// 前の番と今の番の中できぜつした、このプレイヤーのポケモン。きぜつした順。
     #[serde(default)]
     pub knock_outs: Vec<KnockOutSituation>,
@@ -303,6 +334,7 @@ impl PublicSide {
             discard: Vec::new(),
             stadium: None,
             effects: Vec::new(),
+            listeners: Vec::new(),
             knock_outs: Vec::new(),
             prizes_taken: Vec::new(),
             played: Vec::new(),
@@ -430,6 +462,18 @@ pub struct PlayerEffectSituation {
     pub except: Vec<u8>,
 }
 
+/// プレイヤーが使った効果のうち、このあと出来事に合わせて働くもの 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerListenerSituation {
+    /// 働く出来事と効果。「自分」は、効果を使ったプレイヤー。
+    pub trigger: Trigger,
+    /// 働く期間。
+    pub period: EffectPeriod,
+    /// 効果を出したカード。
+    pub source: SourceCard,
+}
+
 /// 番の中できぜつしたポケモン 1 匹。番の後のポケモンチェックでのきぜつは含まない。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -537,6 +581,13 @@ pub enum SituationError {
         /// 領域。
         zone: Zone,
     },
+    /// サイドのこの位置が、枚数の外か、2 回書いてある。
+    PrizeSlot {
+        /// サイドの持ち主。
+        player: PlayerId,
+        /// 位置。
+        slot: u32,
+    },
     /// 山札のこの位置（上から 0 で数える）が、枚数の外か、2 回書いてある。
     DeckPosition {
         /// 山札を持つプレイヤー。
@@ -626,6 +677,10 @@ impl fmt::Display for SituationError {
             SituationError::TooManyKnown { player, zone } => write!(
                 f,
                 "{player:?} の {zone:?} の分かっているカードが、枚数より多い"
+            ),
+            SituationError::PrizeSlot { player, slot } => write!(
+                f,
+                "{player:?} のサイドの {slot} 番目が、枚数の外か、2 回書いてある"
             ),
             SituationError::DeckPosition { player, from_top } => write!(
                 f,

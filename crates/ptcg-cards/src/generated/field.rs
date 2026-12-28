@@ -645,6 +645,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［バトル場に出すポケモンは相手が選ぶ。］",
         build: |_| Ok(effects(optional(Effect::switch_opponent_active(Var(0))))),
     },
+    // 全体 ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。
+    Entry {
+        key: "ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、\
+              もとにもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: PlayerSpec::Opponent,
+                    store: Var(0),
+                },
+                Effect::ShowPrize {
+                    prize: Var(0),
+                    face_up: false,
+                },
+            ])))
+        },
+    },
     // 規則 コインを1回投げオモテなら、 ＋ 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
         key: "コインを1回投げオモテなら、このポケモンをベンチポケモンと入れ替える。",

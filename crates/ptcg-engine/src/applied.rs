@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{ContinuousEffect, Passive, Trigger};
 use crate::effect::Effect;
-use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 
@@ -220,6 +220,18 @@ impl AppliedEffects {
         })
     }
 
+    /// `pokemon` のいちばん上のカード `card` が入れ替わる前に呼ぶ。並び順だけで表したワザに `card` を入れ、
+    /// 入れ替わったあとも、同じ名前のワザにだけ働くようにする（「【ワザ名】が使えない」、上級ガイド p.33）。
+    pub(crate) fn name_attacks_of(&mut self, pokemon: PokemonId, card: CardId) {
+        for applied in &mut self.0 {
+            if applied.pokemon == pokemon
+                && let AppliedKind::Continuous(effect) = &mut applied.kind
+            {
+                *effect = effect.with_attacks_of(card);
+            }
+        }
+    }
+
     /// `pokemon` が受けている効果をすべて消す。1 つでも消したら `true`。
     pub(crate) fn remove_pokemon(&mut self, pokemon: PokemonId) -> bool {
         let before = self.0.len();
@@ -325,7 +337,133 @@ impl PlayerEffects {
     }
 }
 
+/// `player` が使った効果の、期間のあいだ働くリスナー 1 つ（「このカードを使った番の終わりに、〜」）。
+/// 「自分」は `player`。どのポケモンも受けないので、「このポケモン」は無い。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PlayerListener {
+    player: PlayerId,
+    trigger: Trigger,
+    span: Span,
+    origin: Origin,
+}
+
+/// 両者が使った効果の、期限付きのリスナー。並びは使った順。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct PlayerListeners(Vec<PlayerListener>);
+
+impl PlayerListeners {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `player` のリスナーがあったことにする。期間の番の数が 0 なら、何もせず `false`。
+    pub(crate) fn restore(
+        &mut self,
+        player: PlayerId,
+        trigger: Trigger,
+        period: EffectPeriod,
+        origin: Origin,
+    ) -> bool {
+        let Some(span) = period.span() else {
+            return false;
+        };
+        self.0.push(PlayerListener {
+            player,
+            trigger,
+            span,
+            origin,
+        });
+        true
+    }
+
+    /// 番 `turn` の終わりで期限が切れるリスナーを消す。
+    pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
+        self.0
+            .retain(|listener| listener.span.last_turn().is_none_or(|last| last > turn));
+    }
+
+    /// リスナーを持つプレイヤーと、それが最後に働く番。使った順。
+    pub(crate) fn holders(&self) -> impl Iterator<Item = (PlayerId, Option<NonZeroU32>)> + '_ {
+        self.0
+            .iter()
+            .map(|listener| (listener.player, listener.span.last_turn()))
+    }
+
+    pub(crate) fn origins(&self) -> impl Iterator<Item = Origin> + '_ {
+        self.0.iter().map(|listener| listener.origin)
+    }
+
+    /// リスナーが行う効果。
+    pub(crate) fn effects(&self) -> impl Iterator<Item = &Effect> {
+        self.0.iter().map(|listener| &listener.trigger.effect)
+    }
+}
+
 impl GameState {
+    /// `player` が使った `origin` の効果のリスナーを、`duration` の間働かせる。働かせたら `true`。
+    /// 場にいるかぎり働く期間と、働く番が来ない期間では働かせない。
+    ///
+    /// # Errors
+    ///
+    /// - 番の進行の間でない：[`ZoneError::NoTurn`]
+    /// - `origin` のカードがアリーナに無い：[`ZoneError::UnknownCard`]
+    pub(crate) fn listen_for_player(
+        &mut self,
+        player: PlayerId,
+        trigger: Trigger,
+        duration: Duration,
+        origin: Origin,
+    ) -> Result<bool, ZoneError> {
+        let now = self.turn().ok_or(ZoneError::NoTurn)?;
+        self.card(origin.card())
+            .ok_or(ZoneError::UnknownCard(origin.card()))?;
+        let Some(span) = duration
+            .span(now, player)
+            .filter(|&span| span != Span::WhileInPlay)
+        else {
+            return Ok(false);
+        };
+        self.player_listeners_mut().0.push(PlayerListener {
+            player,
+            trigger,
+            span,
+            origin,
+        });
+        Ok(true)
+    }
+
+    /// 今の番の `phase` に働いている、`player` のリスナー。使った順。
+    pub(crate) fn listeners_of(
+        &self,
+        player: PlayerId,
+        phase: Phase,
+    ) -> impl Iterator<Item = (&Trigger, Origin)> + '_ {
+        let turn = self.turn().map(TurnInfo::number_nonzero);
+        let listeners = self.player_listeners().0.iter();
+        listeners
+            .filter(move |listener| {
+                listener.player == player
+                    && turn.is_some_and(|turn| listener.span.is_in_effect(turn, phase))
+            })
+            .map(|listener| (&listener.trigger, listener.origin))
+    }
+
+    /// `player` のリスナーと、期間、出どころ。まだ働く番が来ていないものも含み、使った順。
+    pub(crate) fn recorded_listeners(
+        &self,
+        player: PlayerId,
+    ) -> impl Iterator<Item = (&Trigger, EffectPeriod, Origin)> + '_ {
+        let listeners = self.player_listeners().0.iter();
+        listeners
+            .filter(move |listener| listener.player == player)
+            .map(|listener| (&listener.trigger, listener.span.into(), listener.origin))
+    }
+
     /// `player` に、`user` が使った `origin` からの継続効果 `effect` を `duration` の間かける。`effect` の「自分」は
     /// `player`。場のポケモンのうち `except` は受けない。かけたら `true`。
     /// 場にいるかぎり働く期間と、働く番が来ない期間ではかけない。

@@ -603,6 +603,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンがいるかぎり、名前に「ロトム」とつく自分のポケモン全員は、それぞれ「ポケモンのどうぐ」を{n}枚までつけられる。（この特性がなくなったとき、多くついている「ポケモンのどうぐ」をトラッシュする。）（値 2）
+    Entry {
+        key: "このポケモンがいるかぎり、名前に「ロトム」とつく自分のポケモン全員は、\
+              それぞれ「ポケモンのどうぐ」を2枚までつけられる。\
+              （この特性がなくなったとき、\
+              多くついている「ポケモンのどうぐ」をトラッシュする。）",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).name_contains(name_part("ロトム")?),
+                ),
+                ContinuousEffect::ToolCapacity(2),
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 50、水エネルギーがついている自分のポケモン全員）
     // 規則 注記 この特性の効果は重ならない。
     Entry {
@@ -810,7 +825,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               そのポケモンにダメカンを2個のせる。",
         build: |_| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: Effect::PlaceDamageCounters {
                     target: Target::EventPokemon,
                     count: n(2),
@@ -825,7 +840,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               新しく出てきたポケモンをやけどにする。",
         build: |_| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Burned,
@@ -1536,13 +1551,10 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               新しく出てきたポケモンをこんらんにする。",
         build: |_| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
-                effect: Effect::when(
-                    Cond::IsActive(Target::This),
-                    Effect::apply_condition(
-                        Target::Active(PlayerSpec::Opponent),
-                        SpecialCondition::Confused,
-                    ),
+                when: TriggerWhen::OpponentsActiveBenched(Position::Active),
+                effect: Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Confused,
                 ),
             }))
         },
@@ -3870,6 +3882,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(Recipients::This, ContinuousEffect::NoColorlessAttackCost)
                     .only_while(PassiveCondition::Hand(HandCondition::OpponentsExactly(4))),
             ]))
+        },
+    },
+    // 全体 相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき、相手の山札を上から{n}枚トラッシュする。（値 8）
+    Entry {
+        key: "相手の番に、\
+              このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュ\
+              されたとき、相手の山札を上から8枚トラッシュする。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::DiscardedFromDeckByOpponent,
+                effect: Effect::DiscardDeckTop {
+                    player: PlayerSpec::Opponent,
+                    count: n(8),
+                    store: Var(0),
+                },
+            }))
         },
     },
     // 句 自分のトラッシュにある「{card_name}」の枚数ぶん、このポケモンがワザを使うための無色エネルギーは少なくなる。

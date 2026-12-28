@@ -523,8 +523,8 @@ fn draw_up_to(full: u16) -> Effect {
     }
 }
 
-/// 自分の手札の枚数が、使うカードを数えて `count` 枚以上。使えるかは、手札にあるうちに判定する。
-fn hand_with_this_at_least(count: u16) -> Cond {
+/// 使うカードを除いた自分の手札が、`count` 枚以上。
+fn other_cards_in_hand(count: u16) -> Cond {
     Cond::Compare(hand(PlayerSpec::You), Cmp::Ge, Expr::Const(count))
 }
 
@@ -899,7 +899,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 from: discard,
                 filter: CardFilter::BasicEnergy,
             });
-            let condition = Cond::And(vec![hand_with_this_at_least(3), in_discard]);
+            let condition = Cond::And(vec![other_cards_in_hand(2), in_discard]);
             Ok(UseEffect::new(effect).when(condition).into())
         },
     },
@@ -981,7 +981,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             let hand = hand_of(PlayerSpec::You);
             let put = move_chosen(hand, CardFilter::Any, exactly(1), bottom, v)?;
             let usage = UseEffect::new(put.and_then(draw_up_to(p.n(0)?)));
-            Ok(usage.when(hand_with_this_at_least(2)).into())
+            Ok(usage.when(other_cards_in_hand(1)).into())
         },
     },
     // 選んだ順に山札の下に置く。
@@ -997,7 +997,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 count: Expr::Const(p.n(0)?),
             };
             let usage = UseEffect::new(put.and_then(draw));
-            Ok(usage.when(hand_with_this_at_least(3)).into())
+            Ok(usage.when(other_cards_in_hand(2)).into())
         },
     },
     Whole {

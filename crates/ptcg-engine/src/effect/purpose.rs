@@ -220,6 +220,7 @@ impl<'a> Tracer<'a> {
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
             | Expr::PrizesRemaining(_)
+            | Expr::FaceDownPrizes(_)
             | Expr::PrizesTakenLastTurn(_)
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
@@ -432,6 +433,10 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::UseAttack);
                 self.ended = true;
             }
+            // どの効果になるかは、カードを見るまで分からない。
+            Effect::UseTrainerEffect(card) => {
+                self.add_if(self.holds(*card), Purpose::Unknown);
+            }
             Effect::ReplaceCard { card, pokemon } => {
                 self.add_if(self.holds(*card), Purpose::ReplaceWith);
                 self.add_if(self.aims_at(*pokemon), Purpose::Replace);
@@ -451,6 +456,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
+            Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
+            // どちらも、カードを選ぶ判断では選ばない。
+            Effect::ShowPrize { .. } | Effect::SwapPrize { .. } => {}
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
@@ -463,6 +471,7 @@ impl<'a> Tracer<'a> {
                 }
             }
             Effect::ApplyContinuousToPlayer { .. }
+            | Effect::ListenForYou { .. }
             | Effect::EndTurn
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }

@@ -22,7 +22,7 @@ use crate::config::{GameConfig, RuleSet};
 use crate::damage::DamageSpec;
 use crate::decision::{Outcome, StepResult};
 use crate::effect::{
-    AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips,
+    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::CardId;
@@ -67,6 +67,8 @@ const DIVER: CardId = CardId(12);
 const AVENGER: CardId = CardId(13);
 /// [`EMBER`] から進化するテラスタル。対戦準備でバトル場に出してよい。
 const STARTER: CardId = CardId(14);
+/// いるかぎり、自分のポケモン全員は「ポケモンのどうぐ」を 2 枚までつけられる。ワザは自分を手札にもどす。
+const HOARDER: CardId = CardId(15);
 
 const ENERGY: CardId = CardId(20);
 const WATER_ENERGY: CardId = CardId(22);
@@ -112,8 +114,21 @@ pub(crate) const WIDE: CardId = CardId(46);
 /// 最大 HP が 30 多くなり、どくでのせるダメカンが 1 個多くなる。
 const TOOL: CardId = CardId(41);
 
+/// 山札を 3 枚引き、番の終わりに、手札が 5 枚以上ならすべてトラッシュする。
+const BINGE: CardId = CardId(47);
+/// 2 枚同時に使い、自分のたねポケモンを、トラッシュのたねポケモンと入れ替える。
+const PAIR_ITEM: CardId = CardId(48);
+/// 相手の山札をトラッシュするワザと、相手の効果で山札からトラッシュされたときに働く特性を持つ。
+const BURR: CardId = CardId(16);
+/// ワザのコインを投げなおせるどうぐ。
+const RETRY_TOOL: CardId = CardId(49);
+/// 相手のサイドを 1 枚、自分だけが見る。
+const PEEK_ITEM: CardId = CardId(50);
+/// 相手のサイドを 1 枚オモテにし、相手の手札のカードと入れ替えてよい。
+const MEDDLE_ITEM: CardId = CardId(51);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 31] = [
+const POOL: [CardId; 38] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -145,9 +160,16 @@ const POOL: [CardId; 31] = [
     DEVOLVE_ITEM,
     PRIZE_ITEM,
     THORNS,
+    BINGE,
+    HOARDER,
+    PAIR_ITEM,
+    BURR,
+    RETRY_TOOL,
+    PEEK_ITEM,
+    MEDDLE_ITEM,
 ];
-const BASICS: [CardId; 9] = [
-    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER,
+const BASICS: [CardId; 11] = [
+    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -427,6 +449,29 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
     ]
 }
 
+fn change_basic() -> Effect {
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Discard),
+            filter: CardFilter::BasicPokemon,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::You),
+            filter: PokemonFilter::OfStage(Stage::Basic),
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V1,
+        },
+        Effect::ReplaceCard {
+            card: V0,
+            pokemon: Target::Chosen(V1),
+        },
+    ])
+}
+
 /// ほかのポケモンのワザを使う、2 回続けて使う、場の出入りで使える特性のポケモン。
 fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
     use EnergyType::{Colorless, Water};
@@ -490,7 +535,7 @@ fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
 }
 
 /// 受けたダメージ、退化、対戦準備についての効果のポケモン。
-fn later_pokemon() -> [(CardId, TestPokemon); 2] {
+fn later_pokemon() -> [(CardId, TestPokemon); 4] {
     use EnergyType::{Colorless, Fire};
     let forbid = Effect::seq([
         Effect::ChooseAttack {
@@ -540,7 +585,37 @@ fn later_pokemon() -> [(CardId, TestPokemon); 2] {
                 .active_in_setup()
                 .attack(&[Colorless], 60),
         ),
+        (
+            HOARDER,
+            TestPokemon::basic(Colorless, 70)
+                .retreat(1)
+                .ability([Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::ToolCapacity(2),
+                )])
+                .attack(&[Colorless], 10)
+                .effect(Effect::ReturnToHand {
+                    target: Target::This,
+                }),
+        ),
+        (
+            BURR,
+            TestPokemon::basic(Colorless, 90)
+                .retreat(1)
+                .trigger(TriggerWhen::DiscardedFromDeckByOpponent, mill(3))
+                .attack(&[Colorless], 20)
+                .effect(mill(2)),
+        ),
     ]
+}
+
+/// 相手の山札を上から `count` 枚トラッシュする。
+fn mill(count: u16) -> Effect {
+    Effect::DiscardDeckTop {
+        player: PlayerSpec::Opponent,
+        count: Expr::Const(count),
+        store: V0,
+    }
 }
 
 /// 相手の手札 1 枚（オモテを見ない）、相手のバトルポケモンのどうぐ、スタジアムをトラッシュし、
@@ -590,6 +665,32 @@ fn opponent_discards(filter: CardFilter, count: Expr) -> UseEffect {
             to: Destination::Discard,
         },
     ]))
+}
+
+/// 番の終わりに、手札が 5 枚以上ならすべてトラッシュする。
+fn lose_large_hand() -> Effect {
+    let discard = Effect::seq([
+        Effect::CollectCards {
+            from: own(CardZone::Hand),
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ]);
+    let hand = Expr::CardsIn {
+        player: PlayerSpec::You,
+        zone: CardZone::Hand,
+    };
+    Effect::ListenForYou {
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Own),
+            effect: Effect::when(Cond::Compare(hand, Cmp::Ge, Expr::Const(5)), discard),
+        }),
+        duration: Duration::ThisTurn,
+    }
 }
 
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
@@ -752,6 +853,34 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
                 player: PlayerSpec::You,
             }),
         )
+        .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
+        .add_item(PAIR_ITEM, UseEffect::new(change_basic()).played_together(2))
+        .add_item(PEEK_ITEM, UseEffect::new(show_prize(false)))
+        .add_item(
+            MEDDLE_ITEM,
+            UseEffect::new(show_prize(true).and_then(Effect::seq([
+                Effect::PickUnseen {
+                    player: PlayerSpec::Opponent,
+                    count: Expr::Const(1),
+                    store: V1,
+                },
+                Effect::Reveal { cards: V1 },
+                Effect::Optional {
+                    chooser: PlayerSpec::You,
+                    effect: Box::new(Effect::SwapPrize {
+                        prize: V0,
+                        card: V1,
+                    }),
+                },
+            ]))),
+        )
+        .add_tool(
+            RETRY_TOOL,
+            [Passive::new(
+                Recipients::This,
+                ContinuousEffect::ReflipAttackCoins,
+            )],
+        )
         .add_tool(
             TOOL,
             [
@@ -770,6 +899,17 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             ],
         )
         .build()
+}
+
+/// 相手のウラのサイドを 1 枚選び、見るか、オモテにする。
+fn show_prize(face_up: bool) -> Effect {
+    Effect::seq([
+        Effect::ChooseFaceDownPrize {
+            player: PlayerSpec::Opponent,
+            store: V0,
+        },
+        Effect::ShowPrize { prize: V0, face_up },
+    ])
 }
 
 /// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを 4 つのタイプの

@@ -3,6 +3,7 @@
 mod abilities;
 mod attacks;
 mod hand;
+mod last_cards;
 mod rulings;
 mod trainers;
 

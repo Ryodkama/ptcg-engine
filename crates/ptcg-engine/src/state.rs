@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use std::sync::Arc;
 
-use crate::applied::{AppliedEffects, Origin, PlayerEffects};
+use crate::applied::{AppliedEffects, Origin, PlayerEffects, PlayerListeners};
 use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
@@ -91,6 +91,8 @@ struct Board {
     effects: AppliedEffects,
     /// プレイヤーが受けている効果。
     player_effects: PlayerEffects,
+    /// プレイヤーが使った効果の、期限付きのリスナー。
+    player_listeners: PlayerListeners,
     /// 効果の条件に使う、これまでに起きたこと。
     history: History,
     /// 今の番に使った起動の特性。
@@ -111,6 +113,8 @@ struct SavedGameState<'a> {
     next_pokemon_id: PokemonId,
     effects: &'a AppliedEffects,
     player_effects: &'a PlayerEffects,
+    #[serde(skip_serializing_if = "PlayerListeners::is_empty")]
+    player_listeners: &'a PlayerListeners,
     history: &'a History,
     used_abilities: &'a UsedAbilities,
     triggers: &'a Triggers,
@@ -133,6 +137,7 @@ impl Serialize for GameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         } = &**board;
@@ -146,6 +151,7 @@ impl Serialize for GameState {
             next_pokemon_id: *next_pokemon_id,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
             triggers,
@@ -173,6 +179,8 @@ pub(crate) struct UncheckedGameState {
     effects: AppliedEffects,
     #[serde(default)]
     player_effects: PlayerEffects,
+    #[serde(default)]
+    player_listeners: PlayerListeners,
     // 記録を持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     history: History,
@@ -194,6 +202,7 @@ impl UncheckedGameState {
             next_pokemon_id,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
             triggers,
@@ -204,6 +213,7 @@ impl UncheckedGameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         };
@@ -230,6 +240,7 @@ pub(crate) struct MainActionParts {
     pub(crate) turn: TurnInfo,
     pub(crate) effects: AppliedEffects,
     pub(crate) player_effects: PlayerEffects,
+    pub(crate) player_listeners: PlayerListeners,
     pub(crate) history: History,
     pub(crate) used_abilities: UsedAbilities,
     pub(crate) setup_reports: [SetupReport; 2],
@@ -248,6 +259,7 @@ impl MainActionParts {
             turn: Some(self.turn),
             effects: self.effects,
             player_effects: self.player_effects,
+            player_listeners: self.player_listeners,
             history: self.history,
             used_abilities: self.used_abilities,
         };
@@ -337,6 +349,7 @@ impl GameState {
             turn: None,
             effects: AppliedEffects::default(),
             player_effects: PlayerEffects::default(),
+            player_listeners: PlayerListeners::default(),
             history: History::default(),
             used_abilities: UsedAbilities::default(),
         };
@@ -444,6 +457,7 @@ impl GameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         } = &**board;
@@ -451,6 +465,7 @@ impl GameState {
             .into_iter()
             .chain(effects.origins().map(Origin::card))
             .chain(player_effects.origins().map(Origin::card))
+            .chain(player_listeners.origins().map(Origin::card))
             .chain(used_abilities.cards())
             .chain(history.public_cards())
             .collect()
@@ -560,10 +575,19 @@ impl GameState {
         &mut self.core.board.player_effects
     }
 
+    pub(crate) fn player_listeners(&self) -> &PlayerListeners {
+        &self.core.board.player_listeners
+    }
+
+    pub(crate) fn player_listeners_mut(&mut self) -> &mut PlayerListeners {
+        &mut self.core.board.player_listeners
+    }
+
     /// 番 `turn` の終わりで期限が切れる効果を、ポケモンとプレイヤーの両方から消す。
     pub(crate) fn end_effects(&mut self, turn: NonZeroU32) {
         self.core.board.effects.end_turn(turn);
         self.core.board.player_effects.end_turn(turn);
+        self.core.board.player_listeners.end_turn(turn);
     }
 
     pub(crate) fn history(&self) -> &History {
@@ -671,6 +695,7 @@ impl GameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         } = &mut **board;
@@ -679,6 +704,7 @@ impl GameState {
         *turn = None;
         *effects = AppliedEffects::default();
         *player_effects = PlayerEffects::default();
+        *player_listeners = PlayerListeners::default();
         *history = History::default();
         *used_abilities = UsedAbilities::default();
         *triggers = Triggers::default();
@@ -988,6 +1014,7 @@ impl GameState {
                 self.update_known_cards(card, from, sight.watchers, &blind);
             }
             if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                instance.set_face_up(false);
                 for viewer in PlayerId::ALL {
                     instance.forget_position(viewer);
                 }
@@ -1451,9 +1478,12 @@ impl GameState {
             });
         }
         if let Some(pokemon) = benched.and_then(|card| self.pokemon_id(card)) {
+            let facing = self.zones(player.opponent()).active();
+            let facing = facing.map(FieldPokemon::id);
             self.push_trigger_event(TriggerEvent::Benched {
                 pokemon,
                 owner: player,
+                facing,
             });
         }
         trigger::open_move_opportunities(self, player, bench_card, benched);
@@ -1490,11 +1520,17 @@ impl GameState {
         if zone == Zone::Deck {
             self.leave_deck(card, at.player, Sight::default(), &blind);
         }
+        if let (Some(id), Some(old)) = (self.pokemon_id(pokemon), self.card(pokemon)) {
+            let old = old.id();
+            self.effects_mut().name_attacks_of(id, old);
+        }
         let zones = self.zones_mut(at.player);
         zones.remove(zone, card);
         if let Some(target) = zones.pokemon_mut(pokemon) {
             target.replace_card(card);
         }
+        let used = self.used_abilities().inherited(self, card);
+        *self.used_abilities_mut() = used;
         self.zones_mut(at.player)
             .insert_at(zone, pokemon, DeckEnd::Top);
         self.update_knowledge(card, from, at, Facing::Up, Watchers::NOBODY, &blind);
@@ -1852,7 +1888,10 @@ impl GameState {
                             .is_some_and(|instance| instance.is_known_by(viewer))
                     }
                     Zone::Deck => sight.is_only(card) && self.has_pinned(card, from.player, viewer),
-                    Zone::Prizes => false,
+                    // 何枚目のサイドが動くかは、両者に見える。
+                    Zone::Prizes => self
+                        .card(card)
+                        .is_some_and(|instance| instance.is_placed_by(viewer)),
                 };
                 !sight.watchers.contains(viewer)
                     && !sees_source
@@ -1952,12 +1991,13 @@ impl GameState {
         self.deduce_prizes(from.player);
     }
 
-    /// 山札の上か下に置いた `card` の位置を、移動が見えて、そのカードを知っている側が知る。
+    /// 山札の上か下か、サイドに置いた `card` の位置を、移動が見えて、そのカードを知っている側が知る。
     fn settle_position(&mut self, card: CardIdx, to: Location, blind: &[PlayerId]) {
         if let Some(moved) = self.core.board.cards.get_mut(card.as_usize()) {
+            moved.set_face_up(false);
+            let ordered = matches!(to.zone, Zone::Deck | Zone::Prizes);
             for viewer in PlayerId::ALL {
-                let placed =
-                    to.zone == Zone::Deck && moved.is_known_by(viewer) && !blind.contains(&viewer);
+                let placed = ordered && moved.is_known_by(viewer) && !blind.contains(&viewer);
                 moved.forget_position(viewer);
                 moved.set_placed(viewer, placed);
             }
@@ -2131,7 +2171,7 @@ impl GameState {
         Ok(())
     }
 
-    /// 山札の決まった位置（上か下から何枚目か）の `card` を `viewer` に見せる。位置も知る。
+    /// 山札かサイドの決まった位置の `card` を `viewer` に見せる。位置も知る。
     ///
     /// # Errors
     ///
@@ -2146,6 +2186,65 @@ impl GameState {
             instance.set_placed(viewer, true);
         }
         Ok(())
+    }
+
+    /// `player` のサイドのうち、`card` がオモテになっているか。
+    pub(crate) fn is_face_up_prize(&self, card: CardIdx) -> bool {
+        self.card(card).is_some_and(CardInstance::is_face_up)
+    }
+
+    /// サイドの `card` をオモテにする。対戦が終わるまで、オモテのまま。
+    pub(crate) fn turn_prize_face_up(&mut self, card: CardIdx) {
+        self.set_prize_face_up(card);
+        if let Some(card) = self.card_view(card) {
+            self.emit(Event::TurnedFaceUp { card });
+        }
+    }
+
+    fn set_prize_face_up(&mut self, card: CardIdx) {
+        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+            for viewer in PlayerId::ALL {
+                instance.set_known(viewer, true);
+                instance.set_placed(viewer, true);
+            }
+            instance.set_face_up(true);
+        }
+    }
+
+    /// サイドの `prize` を持ち主の手札に加え、手札の `card` を同じ位置に置く。オモテだったサイドは、入れ替えても
+    /// オモテのまま。`watchers` は、手札のどのカードが動くかを知っている。どちらかがもう無ければ、何もせず
+    /// `false`。
+    pub(crate) fn swap_prize(&mut self, prize: CardIdx, card: CardIdx, watchers: Watchers) -> bool {
+        let Some(owner) = self.card(prize).map(CardInstance::owner) else {
+            return false;
+        };
+        let (prizes, hand) = (
+            Location::new(owner, Zone::Prizes),
+            Location::new(owner, Zone::Hand),
+        );
+        let zones = self.zones(owner);
+        let slot = zones.prizes().iter().position(|&other| other == prize);
+        let Some(slot) = slot.filter(|_| zones.contains(Zone::Hand, card)) else {
+            return false;
+        };
+        let face_up = self.is_face_up_prize(prize);
+        let blind = self.blind_viewers(prize, prizes, hand, Facing::Up, Sight::default());
+        let zones = self.zones_mut(owner);
+        zones.remove(Zone::Prizes, prize);
+        zones.insert(Zone::Hand, prize);
+        self.update_knowledge(prize, prizes, hand, Facing::Up, Watchers::NOBODY, &blind);
+        self.emit_move(prize, prizes, hand, blind);
+        let blind = self.blind_viewers(card, hand, prizes, Facing::Up, watchers.into());
+        let zones = self.zones_mut(owner);
+        zones.remove(Zone::Hand, card);
+        zones.insert_prize(slot, card);
+        self.update_knowledge(card, hand, prizes, Facing::Up, watchers, &blind);
+        if face_up {
+            self.set_prize_face_up(card);
+        }
+        let blind = if face_up { ArrayVec::new() } else { blind };
+        self.emit_move(card, hand, prizes, blind);
+        true
     }
 
     /// `cards` を、カード ID、番号の順に並べる。見えない領域のカードを続けて見せるときに使い、領域の中の
@@ -2226,7 +2325,8 @@ impl GameState {
     /// - 場のポケモンを出した番は、今の番より後でない。準備の間は記録が無い。
     /// - 場のポケモンの番号は互いに違い、どれも振り済み（次に振る番号より小さい）。
     /// - 受けている効果は、どれも場のポケモンのもので、期限が切れていない。準備の間は無い。
-    /// - 山札の位置を知っているのは、山札にあって、知っているカードだけ。
+    /// - 位置を知っているのは、山札かサイドにあって、知っているカードだけ。オモテのサイドの位置は、両者が
+    ///   知っている。
     /// - 準備の間は、どちらのプレイヤーもたねポケモンを持っている。
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - フレームが、盤面から導く値と食い違わない。
@@ -2247,7 +2347,9 @@ impl GameState {
                     | Frame::Checkup(_)
                     | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
                     // ベンチを減らしてから、きぜつの処理をする（公式 Q&A のゼロの大空洞）。
-                    | Frame::KnockOut(KnockOutFrame::TrimBench { .. })
+                    | Frame::KnockOut(
+                        KnockOutFrame::TrimBench { .. } | KnockOutFrame::TrimTools { .. }
+                    )
             )
         });
         if self.core.board.cards.len() > MAX_CARDS {
@@ -2280,8 +2382,12 @@ impl GameState {
                     }
                     for viewer in PlayerId::ALL {
                         let wrong = self.card(card).is_some_and(|instance| {
-                            instance.is_anchored_by(viewer)
-                                && !(zone == Zone::Deck && instance.is_known_by(viewer))
+                            let ordered = zone == Zone::Deck
+                                || zone == Zone::Prizes && instance.group_of(viewer).is_none();
+                            let anchored = instance.is_anchored_by(viewer);
+                            let hidden_face_up =
+                                instance.is_face_up() && !instance.is_placed_by(viewer);
+                            anchored && !(ordered && instance.is_known_by(viewer)) || hidden_face_up
                         });
                         if wrong {
                             violations.push(InvariantViolation::PlacedWithoutKnowing {
@@ -2573,7 +2679,8 @@ impl GameState {
                 violations.push(InvariantViolation::ExpiredEffect(pokemon));
             }
         }
-        for (player, last_turn) in self.core.board.player_effects.holders() {
+        let on_players = self.core.board.player_effects.holders();
+        for (player, last_turn) in on_players.chain(self.core.board.player_listeners.holders()) {
             let expired = match (turn, last_turn) {
                 (Some(turn), Some(last)) => last < turn,
                 (None, _) | (Some(_), None) => true,

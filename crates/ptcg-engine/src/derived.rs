@@ -66,6 +66,18 @@ impl Source {
             Source::Applied(origin) => origin.card(),
         }
     }
+
+    /// 効果が書かれているカード。同じポケモンに付いているカードも見分ける。
+    fn printed_on(self) -> CardIdx {
+        match self {
+            Source::Tool { tool, .. } => tool,
+            Source::Energy { card, .. } => card,
+            Source::Ability { .. }
+            | Source::Fossil { .. }
+            | Source::Stadium { .. }
+            | Source::Applied(_) => self.card(),
+        }
+    }
 }
 
 /// ワザのダメージの修正 1 つ（docs/design-effects.md 3.2）。
@@ -462,6 +474,19 @@ impl PokemonDerived {
             })
     }
 
+    /// つけられる「ポケモンのどうぐ」の枚数。
+    pub(crate) fn tool_capacity(&self) -> usize {
+        let received = self.received.as_deref();
+        let capacity = received.and_then(|received| received.tool_capacity);
+        capacity.unwrap_or(DEFAULT_TOOL_CAPACITY).into()
+    }
+
+    /// ワザの効果のコインを投げなおさせる効果の、出どころのカード。
+    pub(crate) fn coin_reflips(&self) -> &[CardIdx] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.coin_reflips)
+    }
+
     /// 相手のワザと特性の効果で、ダメカンがのらないか。
     pub(crate) fn blocks_opponents_counters(&self) -> bool {
         self.receives(|received| received.no_opponents_counters)
@@ -698,6 +723,9 @@ impl HandLimits {
             || (excepts.any(|except| except.is_none_or(|tag| !tags.contains(tag))) && has_ability())
     }
 }
+
+/// 効果が無いとき、場のポケモン 1 匹につけられる「ポケモンのどうぐ」の枚数。
+const DEFAULT_TOOL_CAPACITY: u8 = 1;
 
 /// 派生値。[`compute_derived`] で求める。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1576,6 +1604,9 @@ fn matches(
         && !filter.except_type.is_some_and(is_of_type)
         && !(filter.with_tool && pokemon.tools.is_empty())
         && filter
+            .name_contains
+            .is_none_or(|part| board.catalog.name_contains(pokemon.id, part))
+        && filter
             .stage
             .is_none_or(|wanted| pokemon.printed.is_some_and(|(stage, _)| stage == wanted))
         && filter.tag.is_none_or(|tag| match tag {
@@ -1821,6 +1852,8 @@ struct Received {
     no_opponents_ability_effects: bool,
     counters_cannot_move: bool,
     survives_with_tool: bool,
+    tool_capacity: Option<u8>,
+    coin_reflips: Vec<CardIdx>,
     no_energy_from_hand: bool,
     cannot_return_to_hand: bool,
     keeps_conditions: Vec<SpecialCondition>,
@@ -2059,6 +2092,12 @@ impl Received {
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
             // プレイヤーが受ける。
             ContinuousEffect::BenchCapacity(_) => {}
+            ContinuousEffect::ReflipAttackCoins => {
+                self.coin_reflips.push(entry.source.printed_on());
+            }
+            ContinuousEffect::ToolCapacity(count) => {
+                self.tool_capacity = self.tool_capacity.max(Some(count));
+            }
             // トラッシュで働く。
             ContinuousEffect::StaysInDiscard => {}
             ContinuousEffect::RetreatEnergyToHand => {

@@ -281,6 +281,12 @@ pub enum DecisionKind {
         /// トラッシュする数。
         count: u8,
     },
+    /// つけられる「ポケモンのどうぐ」の枚数が減ったので、トラッシュする、ポケモン 1 匹についているどうぐを
+    /// 1 枚ずつ選ぶ。
+    TrimTools {
+        /// トラッシュする枚数。
+        count: u8,
+    },
     /// とるサイドを 1 枚ずつ位置で選ぶ。
     TakePrize {
         /// とる枚数。
@@ -334,6 +340,18 @@ pub enum EffectPrompt {
     Attack,
     /// 「のぞむなら」の部分を行うか。[`Choice::Yes`] か [`Choice::No`] で答える。
     YesNo,
+    /// ワザの効果で投げたコインの結果をなくし、はじめから投げなおすか。[`Choice::Yes`] か [`Choice::No`] で答える。
+    Reflip {
+        /// オモテの数。
+        heads: u32,
+        /// ウラの数。
+        tails: u32,
+    },
+    /// ウラになっているサイドを 1 枚選ぶ。[`Choice::PrizeSlot`] で答える。
+    Prize {
+        /// サイドの持ち主。
+        player: PlayerId,
+    },
     /// 効果の中から 1 つを選ぶ。[`Choice::Option`] で答える。
     Option {
         /// 選べる効果の数。

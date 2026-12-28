@@ -5,8 +5,8 @@ use ptcg_engine::{
     AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, BaseDamageChange,
     CardId, CardTag, CardTags, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType, GameConfig,
-    KnockOutCondition, NewActiveReason, Picks, PokemonAction, PrizeSource, SpecialCondition, Stage,
-    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource,
+    SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -57,6 +57,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::SecondAttack,
         DecisionKind::TrimBench { count: 2 },
         DecisionKind::Mulligan,
+        DecisionKind::TrimTools { count: 1 },
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -68,16 +69,20 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 6] = [
+const PROMPTS: [EffectPrompt; 8] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
     EffectPrompt::Attack,
     EffectPrompt::YesNo,
     EffectPrompt::Option { count: 3 },
+    EffectPrompt::Reflip { heads: 1, tails: 2 },
+    EffectPrompt::Prize {
+        player: PlayerId::P1,
+    },
 ];
 
-const TIMINGS: [TriggerTiming; 7] = [
+const TIMINGS: [TriggerTiming; 8] = [
     TriggerTiming::OnDamaged,
     TriggerTiming::OnKnockOut,
     TriggerTiming::OnAttachEnergy,
@@ -85,6 +90,7 @@ const TIMINGS: [TriggerTiming; 7] = [
     TriggerTiming::AfterAttack,
     TriggerTiming::Checkup,
     TriggerTiming::OnBenched,
+    TriggerTiming::OnDiscardedFromDeck,
 ];
 
 fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
@@ -296,6 +302,8 @@ fn vocabulary_names_match_the_dictionary() {
                 change: BaseDamageChange::More(50),
             },
             E::BenchCapacity(3),
+            E::ToolCapacity(2),
+            E::ReflipAttackCoins,
             E::AvoidAttackDamageOnHeads,
             E::SurviveAttackOnHeads,
             E::AttackCostBecomes {
@@ -356,9 +364,10 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::DamagedByOpponent,
             TriggerWhen::OwnDamagedInActiveByOpponent(T::Fire),
             TriggerWhen::BasicPutOnBench { except: None },
-            TriggerWhen::OpponentsActiveBenched,
+            TriggerWhen::OpponentsActiveBenched(Position::Any),
             TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
             TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+            TriggerWhen::DiscardedFromDeckByOpponent,
         ],
     );
 }
@@ -697,6 +706,33 @@ fn game_with_an_effect() -> Game {
             "user": "P0",
         }]);
     })
+}
+
+/// 番の終わりに働くことにした効果は、使ったプレイヤーの行になる。
+#[test]
+fn an_effect_waiting_for_the_end_of_the_turn_is_a_row() {
+    let game = edited(&testing::cards(), &game_in_progress(), |state| {
+        let active = state["players"][0]["active"].clone();
+        state["player_listeners"] = json!([{
+            "player": "P0",
+            "trigger": {
+                "when": {"EndOfTurn": "Own"},
+                "effect": {"ShuffleDeck": {"player": "You"}},
+            },
+            "span": {"Through": 99},
+            "origin": {"Attack": active["card"]},
+        }]);
+    });
+    for viewer in PlayerId::ALL {
+        let mut encoding = Encoding::default();
+        game.encode(viewer, &mut encoding).unwrap();
+        let of = |name| column(&encoding, Table::Effects, name);
+        assert_eq!(of("side"), [side(viewer, PlayerId::P0)]);
+        assert_eq!(of("user"), of("side"));
+        assert_eq!(of("pokemon"), [NO_ROW]);
+        let kind = v::trigger(TriggerWhen::EndOfTurn(Whose::Own));
+        assert_eq!(of("effect"), [kind]);
+    }
 }
 
 /// 使い回しても、前の中身が残らない。

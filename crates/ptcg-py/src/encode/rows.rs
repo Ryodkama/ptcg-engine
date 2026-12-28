@@ -45,7 +45,8 @@ row! {
         decision_remaining: Number, "これから選ぶものも含めた、のせるダメカンか、個数で選ぶエネルギーの残りの数。ほかでは -1";
         decision_reason: Category(v::NEW_ACTIVE), "NewActive で、出す理由";
         decision_timing: Category(v::TIMING), "TriggerOrder で、効果が働く時期";
-        decision_number: Number, "判断に付く数（引ける枚数、エネルギーの数、とる枚数、トラッシュする枚数、効果の数）";
+        decision_number: Number, "判断に付く数（引ける枚数、エネルギーの数、とる枚数、トラッシュする枚数、効果の数、投げなおす前のオモテの数）。サイドを選ぶ判断では、自分のサイドなら 0、相手のサイドなら 1";
+        decision_coins: Number, "ワザのコインを投げなおすかの判断で、投げた数。ほかでは 0";
         decision_source: Entity, "UseCost と EffectChoice で、効果の出どころ";
         decision_source_card: Card, "decision_source のカード";
         picked: Number, "1 つずつ選ぶ判断で、もう選んだ数";
@@ -63,7 +64,7 @@ row! {
         card: Card, "カード。裏向きのポケモンは 0";
         side: Category(v::SIDE), "どちらのプレイヤーの領域か";
         zone: Category(v::ZONE), "領域。ポケモンに重なるカードは、その役割";
-        slot: Number, "領域か、付いているポケモンの中の順。山札は上から。順を知らなければ -1";
+        slot: Number, "領域か、付いているポケモンの中の順。山札は上から。サイドは、とる行動の number と同じ数え方。順を知らなければ -1";
         slot_min: Number, "slot でありうる最小。slot が分かれば同じ。手がかりが無ければ -1。同じ範囲のカードは、範囲の中のどこか";
         slot_max: Number, "slot でありうる最大。slot が分かれば同じ。手がかりが無ければ -1";
         holder: Entity, "重なっているか、付いているポケモン";
@@ -95,6 +96,7 @@ row! {
         energy_total: Number, "付いているエネルギーの数。2 つのタイプとして働くものは、両方のタイプの列に入るが、ここでは 1 度だけ数える";
         picked: Flag, "効果の中で 1 つずつ選んでいる途中の判断で、もう選んだか";
         held: Flag, "解決中の効果が、このあとのために持っているか（見たか、選び終えた）";
+        face_up: Flag, "オモテになっているサイドか";
     }
 }
 
@@ -129,6 +131,7 @@ row! {
         healed: Flag, "この番に、HP を回復したか";
         moved_from_bench: Flag, "この番に、ベンチからバトル場に出たか";
         tool_attached_from_hand: Flag, "この番に、手札からどうぐをつけたか";
+        coins_reflipped: Flag, "この番に、ワザのコインを投げなおしたか";
         attack_damage_taken: Number, "最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージ。回復しても減らない";
     }
 }
@@ -151,7 +154,7 @@ row! {
     EffectRow {
         side: Category(v::SIDE), "効果を受けているプレイヤーか、ポケモンの持ち主";
         pokemon: Entity, "効果を受けているポケモン。プレイヤーが受けている効果なら -1";
-        user: Category(v::SIDE), "効果を使ったプレイヤー。プレイヤーが受けている効果では 0";
+        user: Category(v::SIDE), "効果を使ったプレイヤー。プレイヤーが受けている効果では 0。あとで出来事に合わせて働く効果なら、使ったプレイヤー";
         effect: Category(v::EFFECT), "効果の種類。`on:` は、出来事に合わせて働く効果";
         amount: Number, "増減する量、数、ワザの並び順";
         sets_amount: Flag, "amount だけ増減するのではなく、amount にするか";
@@ -198,7 +201,7 @@ row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
-        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム";
+        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
         target: Entity, "つける先か、進化させるポケモン";
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";

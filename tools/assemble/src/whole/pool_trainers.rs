@@ -5,7 +5,7 @@ use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, Cmp, Cond, ContinuousEffect, CounterChange,
     CounterCondition, Destination, Duration, Effect, EnergyType, Expr, FieldFilter, FieldState,
     Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Position, Recipients, Selection, SpecialCondition, TagFilter, Target,
+    PokemonTraits, Position, Recipients, Selection, SpecialCondition, Stage, TagFilter, Target,
     TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
@@ -15,7 +15,8 @@ use crate::phrase::cards::put_on_top;
 use crate::phrase::field::{own_discard, strip};
 use crate::phrase::usage::hide_rest;
 use crate::phrase::{
-    BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand_of, up_to,
+    BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand, hand_of,
+    up_to,
 };
 use crate::slot::{name_part, special_energy, traits};
 
@@ -127,6 +128,46 @@ pub(super) fn call_opponents_basics(count: u16, v: &mut Vars) -> Result<Effect, 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     Whole {
+        key: "このカードは、場に出ている「{card_name}」をトラッシュしなければ場に出せず、\
+              「{card_name}」を出した番でも場に出せる。\
+              おたがいの場の「{card_name}」全員は、それぞれ最大HPが「+{n}」される。",
+        build: |p, _| {
+            let replaces = p.params.card(0)?;
+            if replaces != p.params.card(1)? {
+                return Err(BuildError::Unsupported(
+                    "トラッシュするスタジアムの名前が違う",
+                ));
+            }
+            let named = both(Position::Any).named(p.params.card(2)?);
+            let more = ContinuousEffect::MaxHp(p.params.signed(0)?);
+            let more = Passive::new(Recipients::Field(named), more);
+            Ok(TrainerText::ReplacingStadium {
+                replaces,
+                passives: vec![more],
+            })
+        },
+    },
+    Whole {
+        key: "自分の山札を{n}枚引く。このカードを使った番の終わりに、自分の手札が{n}枚以上あるなら、\
+              自分の手札をすべてトラッシュする。",
+        build: |p, v| {
+            let many = Cond::Compare(hand(YOU), Cmp::Ge, Expr::Const(p.n(1)?));
+            let all = discard_all(hand_of(YOU), CardFilter::Any, v.fresh()?);
+            let trigger = Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Own),
+                effect: Effect::when(many, all),
+            };
+            Ok(Effect::seq([
+                draw(p.n(0)?),
+                Effect::ListenForYou {
+                    trigger: Box::new(trigger),
+                    duration: Duration::ThisTurn,
+                },
+            ])
+            .into())
+        },
+    },
+    Whole {
         key: "自分のトラッシュから、名前に「オーガポン」とつく「ポケモンex」を1枚選び、\
               自分の場の、名前に「オーガポン」とつく「ポケモンex」1匹と入れ替える\
               （ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。\
@@ -157,6 +198,51 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 }),
             ]);
             Ok(UseEffect::new(swap).when(possible).into())
+        },
+    },
+    Whole {
+        key: "「変化の書」は、{n}枚同時にしか使えない。（効果は、{n}枚で{n}回はたらく。）\
+              自分のトラッシュからたねポケモンを1枚選び、自分の場のたねポケモン1匹と入れ替える\
+              （ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。\
+              入れ替えたポケモンはトラッシュする。",
+        build: |p, v| {
+            let (card, pokemon) = (v.fresh()?, v.fresh()?);
+            let basic = traits(PokemonTraits {
+                stage: Some(Stage::Basic),
+                ..PokemonTraits::default()
+            });
+            let field = PokemonGroup::Field(YOU);
+            let swap = Effect::seq([
+                choose(own_discard(), CardFilter::BasicPokemon, exactly(1), card),
+                choose_pokemon(field, basic, 1, pokemon),
+                Effect::ReplaceCard {
+                    card,
+                    pokemon: Target::Chosen(pokemon),
+                },
+            ]);
+            let possible = Cond::And(vec![
+                Cond::has_pokemon(field, basic),
+                at_least_one(Expr::CardsMatching {
+                    from: own_discard(),
+                    filter: CardFilter::BasicPokemon,
+                }),
+            ]);
+            if p.n(2)? != 1 {
+                return Err(BuildError::Unsupported("効果が2回以上はたらく"));
+            }
+            Ok(UseEffect::new(swap)
+                .when(possible)
+                .played_together(small(p.n(0)?)?)
+                .into())
+        },
+    },
+    Whole {
+        key: "自分の番ごとに1回、このカードをつけている{type}ポケモンのワザで自分がコインを投げたとき、\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
+        build: |p, _| {
+            let typed = FieldFilter::new(Whose::Own, Position::Any);
+            let typed = typed.of_type(p.params.energy_type(0)?);
+            Ok(holder(typed, ContinuousEffect::ReflipAttackCoins))
         },
     },
     // 3 枚より少なければ、あるだけ見る（公式 Q&A）。
@@ -589,6 +675,41 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 duration: Duration::ThisTurn,
                 per: Some(PassiveCount::PrizesTaken(Whose::Opponent)),
             })
+            .into())
+        },
+    },
+    // 相手の手札が無くてもサイドはオモテにできる。サイドがすべてオモテなら、手札を見るだけ（公式 Q&A）。
+    Whole {
+        key: "ウラになっている相手のサイド1枚と、相手の手札からオモテを見ないで1枚選び、\
+              それぞれオモテを見る。のぞむなら、選んだカードを相手に入れ替えさせる。\
+              （対戦が終わるまで、そのサイドはオモテのまま。）",
+        build: |_, v| {
+            let (prize, card) = (v.fresh()?, v.fresh()?);
+            let hidden = at_least_one(Expr::FaceDownPrizes(OPPONENT));
+            let has_hand = at_least_one(hand(OPPONENT));
+            let both = [prize, card].map(|var| at_least_one(Expr::Count(var)));
+            let swap = Effect::Optional {
+                chooser: YOU,
+                effect: Box::new(Effect::SwapPrize { prize, card }),
+            };
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: OPPONENT,
+                    store: prize,
+                },
+                Effect::ShowPrize {
+                    prize,
+                    face_up: true,
+                },
+                Effect::PickUnseen {
+                    player: OPPONENT,
+                    count: Expr::Const(1),
+                    store: card,
+                },
+                Effect::Reveal { cards: card },
+                Effect::when(Cond::And(both.into()), swap),
+            ]))
+            .when(Cond::Or(vec![hidden, has_hand]))
             .into())
         },
     },

@@ -736,6 +736,11 @@ impl PlayerZones {
         true
     }
 
+    /// サイドの `slot` 番目に `card` を入れる。
+    pub(crate) fn insert_prize(&mut self, slot: usize, card: CardIdx) {
+        self.prizes.insert(slot.min(self.prizes.len()), card);
+    }
+
     /// `zone` に `card` を置く。山札なら `end` の側に置き、ほかは [`PlayerZones::insert`] と同じ。
     pub(crate) fn insert_at(&mut self, zone: Zone, card: CardIdx, end: DeckEnd) -> bool {
         match zone {

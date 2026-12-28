@@ -9,7 +9,7 @@ use crate::effect::{CardFilter, Cond, Effect};
 /// トレーナーズや起動の特性を使うときの定義。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UseEffect {
-    /// 使える条件。満たさなければ使えない（「●●なら使える」）。
+    /// 使える条件。満たさなければ使えない（「●●なら使える」）。使うトレーナーズ自身は、手札の枚数に数えない。
     pub condition: Cond,
     /// 使うためにすること。払えなければ使えない（「手札を 2 枚トラッシュしなければ使えない」）。
     pub cost: Option<UseCost>,
@@ -17,6 +17,14 @@ pub struct UseEffect {
     pub effect: Effect,
     /// 先攻の最初の番に使えるか。サポートだけが読む。
     pub first_turn: FirstTurn,
+    /// 手札から同時に使う、同じ名前のカードの枚数（「2枚同時にしか使えない」）。手札から使うトレーナーズだけが読む。
+    /// 効果は、まとめて 1 回だけはたらく。
+    #[serde(default = "one")]
+    pub copies: u8,
+}
+
+fn one() -> u8 {
+    1
 }
 
 /// サポートとワザを先攻の最初の番に使えるか（上級ガイド p.10、あそびかた）。
@@ -38,6 +46,7 @@ impl UseEffect {
             cost: None,
             effect,
             first_turn: FirstTurn::Forbidden,
+            copies: one(),
         }
     }
 
@@ -54,6 +63,12 @@ impl UseEffect {
             first_turn: FirstTurn::Allowed,
             ..self
         }
+    }
+
+    /// 手札の同じ名前のカードを、`copies` 枚同時に使うようにする。
+    #[must_use]
+    pub fn played_together(self, copies: u8) -> Self {
+        Self { copies, ..self }
     }
 
     /// 使うためのコストを `cost` にする。

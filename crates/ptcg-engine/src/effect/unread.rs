@@ -198,6 +198,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             };
             Use::storing(reads, *store, var)
         }
+        Effect::ChooseFaceDownPrize { store, .. } => Use::storing(false, *store, var),
+        Effect::ShowPrize { prize, .. } => Use::reading(*prize == var),
+        Effect::SwapPrize { prize, card } => Use::reading(*prize == var || *card == var),
         Effect::UseAttack(attack) => Use::reading(*attack == var),
         Effect::ReplaceCard { card, pokemon } => {
             Use::reading(*card == var || in_target(*pokemon, var))
@@ -206,11 +209,15 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ApplyContinuousToPlayer { .. }
+        | Effect::ListenForYou { .. }
         | Effect::EndTurn
         | Effect::TakePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::WinGame { .. }
         | Effect::FailAttack => Use::Leaves,
+        Effect::UseTrainerEffect(card) if *card == var => Use::Reads,
+        // それまでの変数は捨てる。使えないときは残るが、もう読まない。
+        Effect::UseTrainerEffect(_) => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
         Effect::Custom(_) => Use::Reads,
     }
@@ -361,6 +368,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::CountersReceived
         | Expr::DamageDealt => false,

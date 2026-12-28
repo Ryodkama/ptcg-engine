@@ -608,6 +608,7 @@ fn used(kind: TrainerKind, text: &str) -> UseEffect {
         | TrainerText::UseWithPassives(usage, _) => *usage,
         TrainerText::Passives(_)
         | TrainerText::Triggers(_)
+        | TrainerText::ReplacingStadium { .. }
         | TrainerText::Fossil(_)
         | TrainerText::Machine { .. } => panic!("使わない：{text}"),
     }

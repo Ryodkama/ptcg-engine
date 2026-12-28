@@ -180,7 +180,7 @@ fn a_fossil_can_be_played_while_abilities_are_kept_out() {
 const FREEZING: &str = "次の相手の番、ついているエネルギーが2個以下のポケモン全員は、ワザが使えない。（新しく場に出したポケモンもふくむ。）";
 
 /// 番号が [`FIRST`] の「ミストエネルギー」。
-fn mist() -> CardData {
+pub(super) fn mist() -> CardData {
     CardData::SpecialEnergy(SpecialEnergy {
         id: FIRST,
         name: "ミストエネルギー".to_owned(),

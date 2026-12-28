@@ -280,6 +280,7 @@ names! {
         TrimBench "TrimBench" = DecisionKind::TrimBench { .. },
         Mulligan "Mulligan" = DecisionKind::Mulligan,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
+        TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
     }
 }
 
@@ -291,6 +292,8 @@ names! {
         Attack "Attack" = EffectPrompt::Attack,
         YesNo "YesNo" = EffectPrompt::YesNo,
         Option "Option" = EffectPrompt::Option { .. },
+        Reflip "Reflip" = EffectPrompt::Reflip { .. },
+        Prize "Prize" = EffectPrompt::Prize { .. },
     }
 }
 
@@ -347,6 +350,7 @@ names! {
         AfterAttack "AfterAttack" = TriggerTiming::AfterAttack,
         Checkup "Checkup" = TriggerTiming::Checkup,
         OnBenched "OnBenched" = TriggerTiming::OnBenched,
+        OnDiscardedFromDeck "OnDiscardedFromDeck" = TriggerTiming::OnDiscardedFromDeck,
     }
 }
 
@@ -473,6 +477,8 @@ names! {
         CannotPlayPokemonWithAbility "CannotPlayPokemonWithAbility" =
             ContinuousEffect::CannotPlayPokemonWithAbility { .. },
         TrainersNeedHeads "TrainersNeedHeads" = ContinuousEffect::TrainersNeedHeads,
+        ToolCapacity "ToolCapacity" = ContinuousEffect::ToolCapacity(_),
+        ReflipAttackCoins "ReflipAttackCoins" = ContinuousEffect::ReflipAttackCoins,
     }
 }
 
@@ -492,9 +498,11 @@ names! {
         OwnDamagedInActiveByOpponent "OwnDamagedInActiveByOpponent" =
             TriggerWhen::OwnDamagedInActiveByOpponent(_),
         BasicPutOnBench "BasicPutOnBench" = TriggerWhen::BasicPutOnBench { .. },
-        OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched,
+        OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched(_),
         EnergyAttachedFromHand "EnergyAttachedFromHand" = TriggerWhen::EnergyAttachedFromHand(_),
         EvolvedFromHand "EvolvedFromHand" = TriggerWhen::EvolvedFromHand(_),
+        DiscardedFromDeckByOpponent "DiscardedFromDeckByOpponent" =
+            TriggerWhen::DiscardedFromDeckByOpponent,
     }
 }
 

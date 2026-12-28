@@ -280,6 +280,9 @@ pub struct FieldFilter {
     /// 満たす。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_tool: bool,
+    /// 「名前に「●●」とつく」ポケモンに限るか。いちばん上のカードで比べる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_contains: Option<NamePartId>,
 }
 
 /// [`FieldFilter::state`] の、ポケモンの状態の条件。
@@ -352,6 +355,16 @@ impl FieldFilter {
             except_skill: None,
             state: None,
             with_tool: false,
+            name_contains: None,
+        }
+    }
+
+    /// 名前に `part` とつくポケモンに限る。
+    #[must_use]
+    pub fn name_contains(self, part: NamePartId) -> Self {
+        Self {
+            name_contains: Some(part),
+            ..self
         }
     }
 
@@ -568,8 +581,8 @@ pub enum ContinuousEffect {
     AttackOnFirstTurn,
     /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
     CannotUseAttack(AttackIndex),
-    /// 層 4：このワザと同じ名前のワザが使えない。ほかのカードに書かれているワザの
-    /// [`ContinuousEffect::CannotUseAttack`] は、かけるときにこの形にする。
+    /// 層 4：このワザと同じ名前のワザが使えない。[`ContinuousEffect::CannotUseAttack`] は、ほかのカードに
+    /// 書かれているワザならかけるときに、受けたポケモンのカードが入れ替わるならそのときに、この形にする。
     CannotUseAttackOf(AttackRef),
     /// 層 4：ほかのカードに書かれているワザも使える（「進化前に持っていたワザを、すべて使える」）。必要な
     /// エネルギーは、そのワザのもの。
@@ -695,7 +708,8 @@ pub enum ContinuousEffect {
         /// 変え方。
         change: BaseDamageChange,
     },
-    /// 段階 4：ほかのカードに書かれているワザで受けた [`ContinuousEffect::AttackDamage`]。同じ名前のワザに働く。
+    /// 段階 4：ほかのカードに書かれているワザで受けたか、受けたあとでカードが入れ替わった
+    /// [`ContinuousEffect::AttackDamage`]。同じ名前のワザに働く。
     AttackDamageOf {
         /// そのワザ。
         attack: AttackRef,
@@ -747,6 +761,13 @@ pub enum ContinuousEffect {
     /// ベンチのほうが多ければ、減るまで持ち主がトラッシュする。[`Recipients::Players`] か
     /// [`Recipients::PlayersWith`] と組み合わせる。
     BenchCapacity(u8),
+    /// 層 4：「ポケモンのどうぐ」を、この枚数までつけられる。2 つ以上なら、多い枚数にする（公式 Q&A の
+    /// 「マルチアダプタ」）。働かなくなって枚数を超えたら、減るまで持ち主がトラッシュする。
+    ToolCapacity(u8),
+    /// 自分の番ごとに 1 回、このポケモンのワザの効果でコインを投げたとき、その結果をすべてなくし、はじめから
+    /// 投げなおしてよい。こんらんや特性のコインは投げなおせない（公式 Q&A のリトライバッジ）。効果の出どころの
+    /// カードごとに 1 回と数える。
+    ReflipAttackCoins,
     /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
     ConditionCounters {
         /// 数を変える特殊状態。
@@ -803,6 +824,21 @@ pub enum ContinuousEffect {
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+}
+
+impl ContinuousEffect {
+    /// 並び順だけで表したワザを、カード `card` のワザとして表した形にする。ほかの効果はそのまま。
+    #[must_use]
+    pub(crate) fn with_attacks_of(self, card: CardId) -> Self {
+        if let ContinuousEffect::CannotUseAttack(attack) = self {
+            return ContinuousEffect::CannotUseAttackOf(AttackRef { card, attack });
+        }
+        if let ContinuousEffect::AttackDamage { attack, change } = self {
+            let attack = AttackRef { card, attack };
+            return ContinuousEffect::AttackDamageOf { attack, change };
+        }
+        self
+    }
 }
 
 /// [`ContinuousEffect::NoAttackDamageOf`] の、ダメージの大きさ。

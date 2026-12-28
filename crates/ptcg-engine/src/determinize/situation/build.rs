@@ -10,9 +10,12 @@ use super::super::saved::BrokenBase;
 use super::super::{InformationSet, UNKNOWN, of, of_mut, sorted, subtract};
 use super::{
     DeckSituation, DeclarableAbility, KnockOutSituation, OpponentKnowledge, PokemonSituation,
-    PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
+    PrizeKnowledge, PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError,
+    SourceCard,
 };
-use crate::applied::{AppliedEffects, AppliedKind, Origin, PlayerEffects, Recorded};
+use crate::applied::{
+    AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
+};
 use crate::card::CardInstance;
 use crate::catalog::CardCatalog;
 use crate::damage::DamageCounters;
@@ -92,6 +95,7 @@ impl Situation {
             turn,
             effects: log.effects,
             player_effects: log.player_effects,
+            player_listeners: log.player_listeners,
             history: log.history,
             used_abilities: log.used_abilities,
             setup_reports: PlayerId::ALL.map(|player| {
@@ -185,7 +189,7 @@ impl Situation {
             effects = side
                 .field()
                 .map(|pokemon| pokemon.effects.len())
-                .chain([side.effects.len()])
+                .chain([side.effects.len(), side.listeners.len()])
                 .fold(effects, usize::saturating_add);
         }
         check_counts(records, effects).map_err(SituationError::TooLarge)?;
@@ -198,7 +202,8 @@ impl Situation {
             PokemonEffect::Continuous(_) => true,
             PokemonEffect::Listener(trigger) => work(&trigger.effect).is_some(),
         });
-        if fits {
+        let mut listeners = sides.into_iter().flat_map(|side| &side.listeners);
+        if fits && listeners.all(|listener| work(&listener.trigger.effect).is_some()) {
             Ok(())
         } else {
             Err(SituationError::TooLarge(Excess::EffectTree))
@@ -211,6 +216,7 @@ impl Situation {
 struct Log {
     effects: AppliedEffects,
     player_effects: PlayerEffects,
+    player_listeners: PlayerListeners,
     history: History,
     used_abilities: UsedAbilities,
 }
@@ -231,15 +237,15 @@ struct Table<'a> {
 
 /// 1 人の、まだ中身を決めていない所。
 struct Gaps {
-    prizes: usize,
+    prizes: Vec<Option<CardIdx>>,
     /// 山札の、上から順の中身。
     deck: Vec<Option<CardIdx>>,
 }
 
 impl Gaps {
     fn count(&self) -> usize {
-        let deck = self.deck.iter().filter(|slot| slot.is_none()).count();
-        self.prizes.saturating_add(deck)
+        let slots = self.prizes.iter().chain(&self.deck);
+        slots.filter(|slot| slot.is_none()).count()
     }
 }
 
@@ -465,14 +471,33 @@ impl<'a> Table<'a> {
         deck: &DeckSituation,
     ) -> Result<Gaps, SituationError> {
         let (me, them) = (self.me, self.me.opponent());
+        let too_many_known = |zone| SituationError::TooManyKnown { player, zone };
+        let mut prize_slots = vec![None; size(prizes.count)?];
+        for place in &prizes.places {
+            let (both, face_up) = match place.known_to {
+                PrizeKnowledge::OnlyMe => (false, false),
+                PrizeKnowledge::Both => (true, false),
+                PrizeKnowledge::FaceUp => (true, true),
+            };
+            let idx = self.card(player, place.id, knowers(&me, both))?;
+            self.last_card(|card| {
+                card.set_placed(me, true);
+                card.set_placed(them, both);
+                card.set_face_up(face_up);
+            });
+            let slot = usize::try_from(place.slot).ok();
+            let slot = slot.and_then(|slot| prize_slots.get_mut(slot));
+            let slot = slot.filter(|slot| slot.is_none());
+            *slot.ok_or(SituationError::PrizeSlot {
+                player,
+                slot: place.slot,
+            })? = Some(idx);
+        }
+        let mut free = prize_slots.iter_mut().filter(|slot| slot.is_none());
         for &id in &prizes.known {
             let idx = self.card(player, id, &[me])?;
-            of_mut(&mut self.zones, player).insert(Zone::Prizes, idx);
+            *free.next().ok_or(too_many_known(Zone::Prizes))? = Some(idx);
         }
-        let too_many_known = |zone| SituationError::TooManyKnown { player, zone };
-        let unknown_prizes = size(prizes.count)?
-            .checked_sub(prizes.known.len())
-            .ok_or(too_many_known(Zone::Prizes))?;
         let mut slots = vec![None; size(deck.count)?];
         let mut put = |from_top: u32, idx: CardIdx| {
             let slot = usize::try_from(from_top).ok();
@@ -517,7 +542,7 @@ impl<'a> Table<'a> {
             *free.next().ok_or(too_many_known(Zone::Deck))? = Some(idx);
         }
         Ok(Gaps {
-            prizes: unknown_prizes,
+            prizes: prize_slots,
             deck: slots,
         })
     }
@@ -530,19 +555,22 @@ impl<'a> Table<'a> {
         rest: &[CardId],
     ) -> Result<(), SituationError> {
         let mut rest = rest.iter();
-        for &id in rest.by_ref().take(gaps.prizes) {
-            let idx = self.unchecked_card(player, id, &[])?;
+        let mut filled = |slots: Vec<Option<CardIdx>>| -> Result<Vec<CardIdx>, SituationError> {
+            let mut cards = Vec::with_capacity(slots.len());
+            for slot in slots {
+                cards.push(match slot {
+                    Some(idx) => idx,
+                    None => {
+                        let id = rest.next().copied().unwrap_or(UNKNOWN);
+                        self.unchecked_card(player, id, &[])?
+                    }
+                });
+            }
+            Ok(cards)
+        };
+        let (prizes, deck) = (filled(gaps.prizes)?, filled(gaps.deck)?);
+        for idx in prizes {
             of_mut(&mut self.zones, player).insert(Zone::Prizes, idx);
-        }
-        let mut deck = Vec::with_capacity(gaps.deck.len());
-        for slot in gaps.deck {
-            deck.push(match slot {
-                Some(idx) => idx,
-                None => {
-                    let id = rest.next().copied().unwrap_or(UNKNOWN);
-                    self.unchecked_card(player, id, &[])?
-                }
-            });
         }
         // 山札は末尾が上。
         for idx in deck.into_iter().rev() {
@@ -553,6 +581,15 @@ impl<'a> Table<'a> {
 
     /// 前に見えたことのあるカード。相手のカードがどこにも見えなければ、見えない領域のどこかにあるとする。
     fn find(&mut self, seen: SeenCard) -> Result<CardIdx, SituationError> {
+        self.find_except(seen, &[])
+    }
+
+    /// [`Self::find`] と同じ。`taken` のカードは、ほかに無いときだけ選ぶ。
+    fn find_except(
+        &mut self,
+        seen: SeenCard,
+        taken: &[CardIdx],
+    ) -> Result<CardIdx, SituationError> {
         let SeenCard { owner, id, pokemon } = seen;
         self.check_defined(id)?;
         let field = of(&self.field, owner);
@@ -572,18 +609,21 @@ impl<'a> Table<'a> {
             .filter(|(_, card)| card.owner() == owner && card.id() == id)
             .min_by_key(|(idx, card)| {
                 let on_field = field.iter().any(|(_, cards)| cards.contains(idx));
-                (on_field, !card.is_known_by(self.me))
+                (taken.contains(idx), on_field, !card.is_known_by(self.me))
             });
-        if let Some(&(idx, _)) = found {
+        let found = found.map(|&(idx, _)| idx);
+        if let Some(idx) = found.filter(|idx| !taken.contains(idx)) {
             return Ok(idx);
         }
         let unknown = self
             .cards
             .iter_mut()
             .find(|(_, card)| card.owner() == owner && card.id() == UNKNOWN);
-        let (idx, card) = unknown.ok_or(SituationError::MissingCard { owner, id })?;
-        card.assume(id);
-        Ok(*idx)
+        if let Some((idx, card)) = unknown {
+            card.assume(id);
+            return Ok(*idx);
+        }
+        found.ok_or(SituationError::MissingCard { owner, id })
     }
 
     fn find_in(&self, cards: &[CardIdx], id: CardId) -> Option<CardIdx> {
@@ -595,12 +635,20 @@ impl<'a> Table<'a> {
     }
 
     fn origin(&mut self, source: SourceCard) -> Result<Origin, SituationError> {
+        self.origin_except(source, &[])
+    }
+
+    fn origin_except(
+        &mut self,
+        source: SourceCard,
+        taken: &[CardIdx],
+    ) -> Result<Origin, SituationError> {
         Ok(match source {
-            SourceCard::Attack(card) => Origin::Attack(self.find(card)?),
-            SourceCard::Ability(card) => Origin::Ability(self.find(card)?),
-            SourceCard::Trainer(card) => Origin::Trainer(self.find(card)?),
-            SourceCard::Tool(card) => Origin::Tool(self.find(card)?),
-            SourceCard::Energy(card) => Origin::Energy(self.find(card)?),
+            SourceCard::Attack(card) => Origin::Attack(self.find_except(card, taken)?),
+            SourceCard::Ability(card) => Origin::Ability(self.find_except(card, taken)?),
+            SourceCard::Trainer(card) => Origin::Trainer(self.find_except(card, taken)?),
+            SourceCard::Tool(card) => Origin::Tool(self.find_except(card, taken)?),
+            SourceCard::Energy(card) => Origin::Energy(self.find_except(card, taken)?),
         })
     }
 
@@ -665,6 +713,17 @@ impl<'a> Table<'a> {
                 .player_effects
                 .restore(player, passive, period, origin, except);
             if !kept {
+                return Err(SituationError::Turn(0));
+            }
+        }
+        // 同時に働くときの順番は出どころのカードで選ぶので、同じ名前でも別のカードにする。
+        let mut taken = Vec::new();
+        for listener in &side.listeners {
+            let origin = self.origin_except(listener.source, &taken)?;
+            taken.push(origin.card());
+            let (trigger, period) = (listener.trigger.clone(), listener.period);
+            let listeners = &mut log.player_listeners;
+            if !listeners.restore(player, trigger, period, origin) {
                 return Err(SituationError::Turn(0));
             }
         }

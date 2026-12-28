@@ -414,6 +414,19 @@ pub enum Effect {
         /// 働く期間。
         duration: Duration,
     },
+    /// 効果を使ったプレイヤーが、`duration` の間働くリスナー `trigger` を持つ（「このカードを使った番の終わりに、
+    /// 〜する」）。どのポケモンも受けないので、「このポケモン」を含む出来事と効果は使えず、ポケモンが場を離れても
+    /// 消えない。場にいるかぎり働く期間は受け付けない。
+    ListenForYou {
+        /// 働く出来事と効果。「自分」は効果を使ったプレイヤー。
+        trigger: Box<Trigger>,
+        /// 働く期間。
+        duration: Duration,
+    },
+    /// 変数の最初のカードがグッズかサポートで、今使えるなら、その効果をこの効果として使う（「そのカードがサポートなら、
+    /// その効果を、このワザの効果として使う」）。使える条件とコストは、手札から使うときと同じ。使ったカードは動かず、
+    /// 手札から使ったことにもならない。それまでの変数はすべて捨てる。
+    UseTrainerEffect(Var),
     /// `target` のポケモンそれぞれに、`duration` の間働く継続効果 `effect` をかける
     /// （「次の相手の番、このポケモンが受けるワザのダメージは「-30」される」など）。
     /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
@@ -509,6 +522,28 @@ pub enum Effect {
     ReplacePrizes {
         /// サイドの持ち主。
         player: PlayerSpec,
+    },
+    /// `player` の、ウラになっているサイドを 1 枚選び、変数に入れる。まだオモテは見ない。無ければ空。
+    ChooseFaceDownPrize {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+        /// 入れる変数。
+        store: Var,
+    },
+    /// 変数に入れたサイドのオモテを、効果を使ったプレイヤーが見る。`face_up` なら、対戦が終わるまでオモテにする。
+    ShowPrize {
+        /// 見るサイド。
+        prize: Var,
+        /// 両者に見えるように、オモテのままにするか。
+        face_up: bool,
+    },
+    /// 変数に入れたサイドを持ち主の手札に加え、変数に入れた手札のカードを、代わりにサイドに置く。オモテになって
+    /// いたサイドは、オモテのまま。
+    SwapPrize {
+        /// サイド。
+        prize: Var,
+        /// 同じ持ち主の手札のカード。
+        card: Var,
     },
     /// `target` のポケモンそれぞれが、`duration` の間、変数に入れたワザを使えないようにする（「選ばれたワザが
     /// 使えない」）。
@@ -925,6 +960,8 @@ pub enum Expr {
     BenchRoom(PlayerSpec),
     /// `player` のサイドの残り枚数。
     PrizesRemaining(PlayerSpec),
+    /// `player` の、ウラになっているサイドの枚数。
+    FaceDownPrizes(PlayerSpec),
     /// 前の番に `player` がとったサイドの枚数。番のあとのポケモンチェックでとったものは数えない。
     PrizesTakenLastTurn(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
@@ -1126,12 +1163,16 @@ impl Effect {
             | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
+            | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
+            | Effect::ChooseFaceDownPrize { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
             | Effect::PutInActive { card: cards }
             | Effect::MoveCardsRevealed { cards, .. }
+            | Effect::ShowPrize { prize: cards, .. }
+            | Effect::SwapPrize { prize: cards, .. }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
             | Effect::TakePrizes { player, .. }
@@ -1141,6 +1182,7 @@ impl Effect {
             | Effect::ReplacePrizes { player }
             | Effect::WinGame { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
+            Effect::ListenForYou { .. } => Recipient::Player(PlayerSpec::You),
             Effect::PlaceDamageCounters { target, .. }
             | Effect::RemoveDamageCounters { target, .. }
             | Effect::KnockOut { target }

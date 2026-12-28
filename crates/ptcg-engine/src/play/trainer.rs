@@ -1,6 +1,7 @@
 //! 手札のトレーナーズを使う：グッズ、サポート、スタジアム、ポケモンのどうぐ（上級ガイド p.10〜11）。
 
 use crate::applied::Origin;
+use crate::card::CardInstance;
 use crate::catalog::{CardKind, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
@@ -14,9 +15,6 @@ use crate::turn::{OncePerTurn, TurnFrame, TurnInfo};
 use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{PlayFrame, User, start, usable};
-
-/// 場のポケモン 1 匹につけられるどうぐの数。つけられる数を増やす効果は M3 で足す。
-const TOOLS_PER_POKEMON: usize = 1;
 
 /// 手札のトレーナーズ `card`（種類は `kind`）で選べる行動。
 pub(crate) fn hand_choices(
@@ -32,16 +30,16 @@ pub(crate) fn hand_choices(
         return Vec::new();
     }
     let playable = match kind {
-        TrainerKind::Item => effect_usable(state, player, card),
+        TrainerKind::Item => usable_from_hand(state, player, card),
         // サポートは番に 1 枚で、先攻の最初の番は、使えると書かれたカードのほかは使えない
         // （上級ガイド p.10）。
         TrainerKind::Supporter => {
             (!turn.is_first_players_first_turn() || allowed_on_first_turn(state, card))
                 && !turn.has_used(OncePerTurn::PlaySupporter)
-                && effect_usable(state, player, card)
+                && usable_from_hand(state, player, card)
         }
         TrainerKind::Stadium => {
-            !turn.has_used(OncePerTurn::PlayStadium) && !same_name_in_play(state, card)
+            stadium_may_enter(state, turn, card) && !same_name_in_play(state, card)
         }
         TrainerKind::Tool => {
             return state
@@ -62,8 +60,34 @@ pub(crate) fn hand_choices(
     }
 }
 
-/// グッズかサポート `card` の効果を、今使えるか。
-fn effect_usable(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+/// 手札のグッズかサポート `card` を、同時に使う枚数がそろっていて、使えるか。
+fn usable_from_hand(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+    played_together(state, player, card).is_some()
+        && trainer_effect_usable(state, player, card, Some(card))
+}
+
+/// `player` が手札の `card` を使うときに、同時に使うカード。`card` がはじめ。枚数が足りなければ `None`。
+pub(crate) fn played_together(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+) -> Option<Vec<CardIdx>> {
+    let id = state.card(card)?.id();
+    let usage = state.catalog().trainer_effect(id);
+    let copies = usage.map_or(1, |usage| usize::from(usage.copies));
+    let hand = state.zones(player).hand().iter().copied();
+    let others = hand.filter(|&other| other != card && same_name(state, other, card));
+    let cards: Vec<_> = [card].into_iter().chain(others).take(copies).collect();
+    (cards.len() == copies).then_some(cards)
+}
+
+/// グッズかサポート `card` の効果を、`player` が今使えるか。手札から使うなら、`playing` はそのカード。
+pub(crate) fn trainer_effect_usable(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    playing: Option<CardIdx>,
+) -> bool {
     let Some(usage) = state
         .card(card)
         .and_then(|instance| state.catalog().trainer_effect(instance.id()))
@@ -73,7 +97,7 @@ fn effect_usable(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
     let user = User {
         player,
         pokemon: None,
-        playing: Some(card),
+        playing,
     };
     usable(state, usage, user)
 }
@@ -84,6 +108,25 @@ fn allowed_on_first_turn(state: &GameState, card: CardIdx) -> bool {
         .card(card)
         .and_then(|instance| state.catalog().trainer_effect(instance.id()))
         .is_some_and(|usage| usage.first_turn == FirstTurn::Allowed)
+}
+
+/// スタジアム `card` を、番に 1 枚の決まりと、カードに書かれた決まりの上で場に出せるか。
+fn stadium_may_enter(state: &GameState, turn: TurnInfo, card: CardIdx) -> bool {
+    let catalog = state.catalog();
+    let Some(id) = state.card(card).map(CardInstance::id) else {
+        return false;
+    };
+    let Some(replaced) = catalog.stadium_replaces(id) else {
+        return !turn.has_used(OncePerTurn::PlayStadium);
+    };
+    // 相手が出したものでもよい（公式 Q&A のアンジュフラエッテ）。
+    let mut in_play = PlayerId::ALL
+        .into_iter()
+        .filter_map(|player| state.card(state.zones(player).stadium()?));
+    in_play.any(|stadium| {
+        let name = catalog.name_id(stadium.id());
+        name.is_some() && name == catalog.name_id(replaced)
+    })
 }
 
 /// 場に、`card` と同じ名前のスタジアムがあるか（上級ガイド p.10）。
@@ -116,7 +159,13 @@ pub(crate) fn can_attach(state: &GameState, card: CardIdx, pokemon: &FieldPokemo
 }
 
 fn can_attach_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
-    pokemon.tools().len() < TOOLS_PER_POKEMON && can_attach(state, tool, pokemon)
+    has_room_for_tool(state, pokemon) && can_attach(state, tool, pokemon)
+}
+
+/// 場の `pokemon` に、「ポケモンのどうぐ」をもう 1 枚つけられるか。
+pub(crate) fn has_room_for_tool(state: &GameState, pokemon: &FieldPokemon) -> bool {
+    let values = state.derived().pokemon(pokemon.card());
+    values.is_some_and(|values| pokemon.tools().len() < values.tool_capacity())
 }
 
 /// 手札の `card` を使う。グッズとサポートは使っている途中の置き場に移して効果を解決し、
@@ -158,13 +207,17 @@ pub(crate) fn play(
                 .trainer_effect(id)
                 .cloned()
                 .ok_or(InternalError::NoTrainerEffect(id))?;
-            state.move_card(card, hand, Location::new(player, Zone::Playing))?;
+            let cards = played_together(state, player, card)
+                .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
             let turn = state.turn();
-            state.history_mut().record_played(turn, player, card);
+            for &card in &cards {
+                state.move_card(card, hand, Location::new(player, Zone::Playing))?;
+                state.history_mut().record_played(turn, player, card);
+            }
             if kind == TrainerKind::Supporter {
                 state.mark_used(OncePerTurn::PlaySupporter)?;
             }
-            let after = Some(PlayFrame::Discard { card });
+            let after = cards.into_iter().map(|card| PlayFrame::Discard { card });
             start(state, &usage, Origin::Trainer(card), player, after)
         }
         Some(TrainerKind::Tool) | None => {
@@ -208,7 +261,7 @@ pub(crate) fn use_stadium(state: &mut GameState, player: PlayerId) -> Result<(),
         .ok_or(InternalError::UnexpectedChoice(Choice::UseStadium))?;
     state.mark_stadium_effect_used(card)?;
     state.emit(Event::StadiumUsed { player });
-    start(state, &usage, Origin::Trainer(card), player, None)
+    start(state, &usage, Origin::Trainer(card), player, [])
 }
 
 /// 手札のどうぐ `tool` を、場のポケモン `pokemon` につける。

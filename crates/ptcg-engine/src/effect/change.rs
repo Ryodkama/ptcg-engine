@@ -88,13 +88,24 @@ pub(crate) fn holds_now(
     owner: PlayerId,
     pokemon: Option<PokemonId>,
 ) -> bool {
+    holds_when_playing(state, cond, owner, pokemon, None)
+}
+
+/// [`holds_now`] を、使うトレーナーズ `playing` を手札に数えずに判定する。
+pub(crate) fn holds_when_playing(
+    state: &GameState,
+    cond: &Cond,
+    owner: PlayerId,
+    pokemon: Option<PokemonId>,
+    playing: Option<CardIdx>,
+) -> bool {
     let vars = Vars::default();
     let scope = Scope {
         state,
         owner,
         pokemon,
         vars: &vars,
-        playing: None,
+        playing,
         source: None,
         knocked_out: &[],
         damage_dealt: 0,
@@ -527,6 +538,20 @@ impl<'a> Walker<'a> {
                 let zones = self.scope.state.zones(self.scope.player(*player));
                 !zones.prizes().is_empty()
             }
+            Effect::ChooseFaceDownPrize { player, store } => {
+                let player_id = self.scope.player(*player);
+                let count = self.scope.eval(&Expr::FaceDownPrizes(*player));
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, player_id);
+                let one = Selection::Exactly(Expr::Const(1));
+                self.fill(*store, usize::try_from(count).ok(), &one);
+                false
+            }
+            // 見れば、知識が変わる。
+            Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
+            Effect::SwapPrize { prize, card } => {
+                self.known.filled.contains(*prize) && self.known.filled.contains(*card)
+            }
             Effect::ForbidAttack { target, attack, .. } => {
                 self.known.filled.contains(*attack) && self.any_target(*target, |_| true)
             }
@@ -582,7 +607,8 @@ impl<'a> Walker<'a> {
                 self.any_target(*target, |_| true)
             }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
-            Effect::ApplyContinuousToPlayer { duration, .. } => *duration != Duration::WhileInPlay,
+            Effect::ApplyContinuousToPlayer { duration, .. }
+            | Effect::ListenForYou { duration, .. } => *duration != Duration::WhileInPlay,
             Effect::ApplyCondition { .. } if self.reading == Reading::CabtAttack => true,
             // 同じ数の、同じ特殊状態なら変わらない。ならない効果を受けていても使える（公式 Q&A の
             // デンジャラス光線：お祭り会場で特殊状態にならないポケモンにも使え、何も起きない）。
@@ -629,7 +655,7 @@ impl<'a> Walker<'a> {
                     self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
                 let known = match from {
                     AttackSource::Pokemon(..) if nested => return true,
-                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from).len()),
+                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from, true).len()),
                     AttackSource::Cards(var, _) => (!self.known.filled.contains(*var)).then_some(0),
                 };
                 self.known.chosen.remove(*store);
@@ -637,7 +663,9 @@ impl<'a> Walker<'a> {
                 self.fill(*store, known, &Selection::Exactly(Expr::Const(1)));
                 false
             }
-            Effect::UseAttack(attack) => self.known.filled.contains(*attack),
+            Effect::UseAttack(from) | Effect::UseTrainerEffect(from) => {
+                self.known.filled.contains(*from)
+            }
             Effect::Evolve { card, pokemon } => {
                 self.known.filled.contains(*card) && self.known.filled.contains(*pokemon)
             }
@@ -919,6 +947,7 @@ impl<'a> Walker<'a> {
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
             | Expr::PrizesRemaining(_)
+            | Expr::FaceDownPrizes(_)
             | Expr::PrizesTakenLastTurn(_)
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
@@ -1080,6 +1109,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageDealt
         | Expr::CountersReceived

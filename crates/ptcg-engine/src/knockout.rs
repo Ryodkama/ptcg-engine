@@ -62,7 +62,19 @@ pub(crate) enum KnockOutFrame {
         /// これまでに選んだポケモン。
         picked: Vec<PokemonId>,
     },
-    /// ベンチを減らしたあとで、きぜつの確認を続ける。
+    /// `player` が、つけられる枚数を超えたぶん、`pokemon` についている「ポケモンのどうぐ」を 1 枚ずつ選び、
+    /// まとめてトラッシュする。
+    TrimTools {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+        /// どうぐがついているポケモン。
+        pokemon: PokemonId,
+        /// トラッシュする枚数。
+        count: u8,
+        /// これまでに選んだどうぐ。
+        picked: Vec<CardIdx>,
+    },
+    /// ベンチかどうぐを減らしたあとで、きぜつの確認を続ける。
     Resume {
         /// ワザのダメージで残り HP がなくなったポケモン。
         damaged: Vec<(PokemonId, AttackKnockOut)>,
@@ -159,7 +171,7 @@ fn begin(
     // 継続効果の出どころが変わりうる区切りなので、特性どうしの無効化もここで見る。
     state.report_mutual_negation();
     // ベンチを減らすのは、きぜつの処理と、空いたバトル場に出すことより先（公式 Q&A のゼロの大空洞）。
-    let trims = fit_bench(state, turn.player());
+    let trims = fit_field(state, turn.player());
     if !trims.is_empty() {
         state.push_frame(Frame::KnockOut(KnockOutFrame::Resume {
             damaged: damaged.to_vec(),
@@ -239,6 +251,17 @@ fn begin(
     Ok(())
 }
 
+/// 場のポケモンとどうぐの数を、今の上限に合わせる。減らすものがあれば、選ぶ段を返す。どうぐは、ベンチを
+/// 減らし終えてから見る。
+pub(crate) fn fit_field(state: &mut GameState, current: PlayerId) -> Vec<Frame> {
+    let trims = fit_bench(state, current);
+    if trims.is_empty() {
+        fit_tools(state, current)
+    } else {
+        trims
+    }
+}
+
 /// ベンチの枠の数を、今働いている効果に合わせる。今のポケモンのほうが多いプレイヤーについては、トラッシュする
 /// ポケモンを選ぶ段を返す。スタジアムで変わっていたなら、その持ち主から選ぶ。ほかは、番を行っている `current`
 /// から選ぶ（ガイドに記述なし）。
@@ -275,6 +298,32 @@ pub(crate) fn fit_bench(state: &mut GameState, current: PlayerId) -> Vec<Frame> 
     trims.sort_by_key(|&(first, current, _)| (first, current));
     let frames = trims.into_iter();
     frames.map(|(_, _, frame)| Frame::KnockOut(frame)).collect()
+}
+
+/// つけられる枚数より多くの「ポケモンのどうぐ」がついているポケモンについて、トラッシュするどうぐを選ぶ段。番を
+/// 行っている `current` のポケモンから、場の並びの順（ガイドに記述なし）。
+fn fit_tools(state: &GameState, current: PlayerId) -> Vec<Frame> {
+    let mut trims = Vec::new();
+    for player in [current, current.opponent()] {
+        for pokemon in state.zones(player).field() {
+            // ほとんどのポケモンには 1 枚以下しかついていない。
+            if pokemon.tools().len() < 2 {
+                continue;
+            }
+            let values = state.derived().pokemon(pokemon.card());
+            let capacity = values.map_or(0, PokemonDerived::tool_capacity);
+            let over = pokemon.tools().len().saturating_sub(capacity);
+            if over > 0 {
+                trims.push(Frame::KnockOut(KnockOutFrame::TrimTools {
+                    player,
+                    pokemon: pokemon.id(),
+                    count: u8::try_from(over).unwrap_or(u8::MAX),
+                    picked: Vec::new(),
+                }));
+            }
+        }
+    }
+    trims
 }
 
 /// 「受けている特殊状態は、すべて回復する」効果を受けているバトルポケモンの、その特殊状態を回復する。
@@ -653,6 +702,19 @@ impl KnockOutFrame {
                 let choices = picks.choices(choices)?;
                 PendingDecision::new(player, DecisionKind::TrimBench { count }, choices, picks)
             }
+            KnockOutFrame::TrimTools {
+                player,
+                pokemon,
+                count,
+                ref picked,
+            } => {
+                let taken = u8::try_from(picked.len()).unwrap_or(u8::MAX);
+                let picks = Picks::exactly(count).with_picked(taken)?;
+                let tools = attached_tools(state, player, pokemon).iter();
+                let left = tools.filter(|tool| !picked.contains(tool));
+                let choices = picks.choices(left.copied().map(Choice::Card).collect())?;
+                PendingDecision::new(player, DecisionKind::TrimTools { count }, choices, picks)
+            }
             KnockOutFrame::Trash { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
@@ -689,6 +751,15 @@ impl KnockOutFrame {
             }
             KnockOutFrame::Check => check(state)?,
             KnockOutFrame::Resume { damaged, owed } => begin(state, &damaged, owed)?,
+            KnockOutFrame::TrimTools {
+                pokemon, picked, ..
+            } => {
+                if let Some(card) = field_card(state, pokemon) {
+                    for tool in picked {
+                        state.discard_tool(card, tool)?;
+                    }
+                }
+            }
             // 選び終えて判断が自動で終わった。
             KnockOutFrame::TrimBench { player, picked, .. } => {
                 for pokemon in picked {
@@ -715,6 +786,25 @@ impl KnockOutFrame {
             picked.push(state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?);
             state.push_frame(Frame::KnockOut(KnockOutFrame::TrimBench {
                 player,
+                count,
+                picked,
+            }));
+            return Ok(());
+        }
+        if let KnockOutFrame::TrimTools {
+            player,
+            pokemon,
+            count,
+            mut picked,
+        } = self
+        {
+            let Choice::Card(card) = choice else {
+                return Err(InternalError::UnexpectedChoice(choice));
+            };
+            picked.push(card);
+            state.push_frame(Frame::KnockOut(KnockOutFrame::TrimTools {
+                player,
+                pokemon,
                 count,
                 picked,
             }));
@@ -782,9 +872,25 @@ impl KnockOutFrame {
                 let mut picked = picked.iter();
                 picked.all(|&id| bench.iter().any(|pokemon| pokemon.id() == id))
             }
+            KnockOutFrame::TrimTools {
+                player,
+                pokemon,
+                ref picked,
+                ..
+            } => {
+                let tools = attached_tools(state, player, pokemon);
+                picked.iter().all(|tool| tools.contains(tool))
+            }
             KnockOutFrame::Resume { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
     }
+}
+
+/// `player` の場の `pokemon` についている「ポケモンのどうぐ」。
+fn attached_tools(state: &GameState, player: PlayerId, pokemon: PokemonId) -> &[CardIdx] {
+    let mut field = state.zones(player).field();
+    let found = field.find(|on_field| on_field.id() == pokemon);
+    found.map_or(&[], FieldPokemon::tools)
 }
 
 /// サイドの位置。裏向きなのでカードではなく位置で選び、位置はまとめない

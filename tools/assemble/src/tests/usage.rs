@@ -922,7 +922,7 @@ fn trainer_conditions_and_costs() {
         ),
         (
             "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。",
-            when(Cond::Compare(hand, Cmp::Eq, c(1))),
+            when(Cond::Compare(hand, Cmp::Eq, c(0))),
         ),
         (
             "このカードは、先攻プレイヤーの最初の番でも使える。",
@@ -1729,7 +1729,12 @@ fn text_of(key: &str) -> String {
     let mut text = normalize(key)
         .replace("別の「{card_name}」を使", &format!("別の「{NAME}」を使"))
         // 特性の名前
-        .replace("特性（「{card_name}」", "特性（「いたずらロック」");
+        .replace("特性（「{card_name}」", "特性（「いたずらロック」")
+        // 1 つ目と同じ名前
+        .replace(
+            "「{card_name}」を出した番でも",
+            &format!("「{}」を出した番でも", NAMED_CARDS[0].0),
+        );
     while text.contains("{card_name}") {
         text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
     }

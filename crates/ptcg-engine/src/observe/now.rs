@@ -236,6 +236,7 @@ pub struct ThisTurnView {
     healed: bool,
     moved_from_bench: bool,
     tool_attached_from_hand: bool,
+    coins_reflipped: bool,
     attack_damage_taken: DamageCounters,
 }
 
@@ -256,6 +257,12 @@ impl ThisTurnView {
     #[must_use]
     pub fn tool_attached_from_hand(self) -> bool {
         self.tool_attached_from_hand
+    }
+
+    /// 「自分の番ごとに 1 回」の効果で、ワザのコインを投げなおしたか。
+    #[must_use]
+    pub fn coins_reflipped(self) -> bool {
+        self.coins_reflipped
     }
 
     /// 最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージぶんのダメカン。回復しても
@@ -391,12 +398,14 @@ impl GameState {
             healed: false,
             moved_from_bench: false,
             tool_attached_from_hand: false,
+            coins_reflipped: false,
         };
         for happening in self.history().happenings(self.turn(), pokemon) {
             match happening {
                 Happening::Healed => view.healed = true,
                 Happening::MovedFromBench => view.moved_from_bench = true,
                 Happening::ToolAttachedFromHand => view.tool_attached_from_hand = true,
+                Happening::CoinsReflipped(_) => view.coins_reflipped = true,
             }
         }
         view

@@ -17,8 +17,8 @@ pub struct CardInstance {
     /// `known[p]`：プレイヤー p が、このカードが今の領域にあると知っている
     /// （docs/design-decisions.md 7.1）。
     known: [bool; 2],
-    /// `placed[p]`：プレイヤー p が、このカードが山札の何枚目にあるかを知っている。知っているカードで、
-    /// 山札にある間だけ `true` になる。
+    /// `placed[p]`：プレイヤー p が、このカードが山札かサイドの何枚目にあるかを知っている。知っているカードで、
+    /// 山札かサイドにある間だけ `true` になる。
     ///
     /// 知っているカードは少ないので、保存では、どちらも知らないときに省く。
     #[serde(default, skip_serializing_if = "is_unplaced")]
@@ -27,6 +27,9 @@ pub struct CardInstance {
     /// 知っている。どれがどの位置かは知らない（切って山札の下にもどしたカードなど）。0 は組に入らない。
     #[serde(default, skip_serializing_if = "is_ungrouped")]
     group: [u8; 2],
+    /// サイドで、オモテになっているか。両者が位置を知っている。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    face_up: bool,
 }
 
 impl CardInstance {
@@ -38,6 +41,7 @@ impl CardInstance {
             known: [false; 2],
             placed: [false; 2],
             group: [0; 2],
+            face_up: false,
         }
     }
 
@@ -45,6 +49,15 @@ impl CardInstance {
     #[must_use]
     pub fn id(&self) -> CardId {
         self.id
+    }
+
+    /// サイドで、オモテになっているか。
+    pub(crate) fn is_face_up(&self) -> bool {
+        self.face_up
+    }
+
+    pub(crate) fn set_face_up(&mut self, face_up: bool) {
+        self.face_up = face_up;
     }
 
     /// 見えないカードを、仮定したカードにする。
@@ -78,7 +91,7 @@ impl CardInstance {
         }
     }
 
-    /// `player` が、このカードが山札の何枚目にあるかを知っているか。
+    /// `player` が、このカードが山札かサイドの何枚目にあるかを知っているか。
     pub(crate) fn is_placed_by(&self, player: PlayerId) -> bool {
         self.is_known_by(player) && self.claims_position(player)
     }

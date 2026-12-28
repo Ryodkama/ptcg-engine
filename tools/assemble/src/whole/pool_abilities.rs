@@ -20,7 +20,7 @@ use crate::phrase::{
     Bound, BuildError, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand,
     hand_of, mul, own_deck, units, up_to,
 };
-use crate::slot::traits;
+use crate::slot::{name_part, traits};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -58,6 +58,17 @@ fn named(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
 
 /// 特性の効果文の全体の型。
 pub(crate) const ABILITIES: &[Whole<Ability>] = &[
+    Whole {
+        key: "このポケモンがいるかぎり、名前に「ロトム」とつく自分のポケモン全員は、それぞれ\
+              「ポケモンのどうぐ」を{n}枚までつけられる。\
+              （この特性がなくなったとき、多くついている「ポケモンのどうぐ」をトラッシュする。）",
+        build: |p, _| {
+            let own = FieldFilter::new(Whose::Own, Position::Any);
+            let named = Recipients::Field(own.name_contains(name_part("ロトム")?));
+            let capacity = ContinuousEffect::ToolCapacity(small(p.n(0)?)?);
+            Ok(passives(vec![Passive::new(named, capacity)]))
+        },
+    },
     Whole {
         key: "このポケモンがいるかぎり、自分のバトル場の{type}ポケモンが、\
               相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。",
@@ -554,7 +565,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(passives(vec![this(less)]))
         },
     },
-    // バトルポケモンが場を離れたときは働かない（公式 Q&A のムウマージex）。
+    // バトルポケモンが場を離れたときは働かない（公式 Q&A のムウマージex）。いた場所は、もどったときに見る。
     Whole {
         key: "このポケモンがバトル場にいるかぎり、相手の番に、相手のバトルポケモンがベンチにもどるたび、\
               新しく出てきたポケモンを{condition}にする。",
@@ -562,8 +573,8 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let new = Target::Active(OPPONENT);
             let condition = Effect::apply_condition(new, p.params.condition(0)?);
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
-                effect: Effect::when(Cond::IsActive(Target::This), condition),
+                when: TriggerWhen::OpponentsActiveBenched(Position::Active),
+                effect: condition,
             }))
         },
     },
@@ -572,8 +583,23 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
               そのポケモンにダメカンを{n}個のせる。",
         build: |p, _| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: place(Target::EventPokemon, Expr::Const(p.n(0)?)),
+            }))
+        },
+    },
+    // 自分のワザの効果でトラッシュしたときは働かない（公式 Q&A のナットレイ）。
+    Whole {
+        key: "相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき、\
+              相手の山札を上から{n}枚トラッシュする。",
+        build: |p, v| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::DiscardedFromDeckByOpponent,
+                effect: Effect::DiscardDeckTop {
+                    player: OPPONENT,
+                    count: Expr::Const(p.n(0)?),
+                    store: v.fresh()?,
+                },
             }))
         },
     },
@@ -693,7 +719,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |p, _| {
             let new = Target::Active(OPPONENT);
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: Effect::apply_condition(new, p.params.condition(0)?),
             }))
         },

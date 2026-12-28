@@ -81,6 +81,40 @@ impl UsedAbilities {
         })
     }
 
+    /// 場のポケモンのいちばん上のカードが `card` に入れ替わったあとの記録。特性を使った状態も引きつぐので、
+    /// `card` が持つ同じ名前の特性を使ったことにする（公式 Q&A の変化の書）。
+    pub(crate) fn inherited(&self, state: &GameState, card: CardIdx) -> Self {
+        let abilities = |card: CardIdx| {
+            let instance = state.card(card);
+            instance.map_or(&[][..], |card| state.catalog().abilities(card.id()))
+        };
+        let field = |player| state.zones(player).field();
+        let mut pokemon = PlayerId::ALL.into_iter().flat_map(field);
+        let Some(pokemon) = pokemon.find(|pokemon| pokemon.card() == card) else {
+            return self.clone();
+        };
+        let mut used = self.clone();
+        for record in &mut used.0 {
+            // 下に重なっているカードの特性は、進化する前に使ったもの。
+            let before_evolving = pokemon.cards().any(|under| under == record.card);
+            if record.pokemon != pokemon.id() || before_evolving {
+                continue;
+            }
+            let name = abilities(record.card).get(usize::from(record.ability.0));
+            let same = name.and_then(|old| {
+                let mut new = abilities(card).iter();
+                new.position(|new| {
+                    let is_usable = new.activated.is_some() || new.declared.is_some();
+                    is_usable && new.name == old.name
+                })
+            });
+            if let Some(Ok(index)) = same.map(u8::try_from) {
+                (record.card, record.ability) = (card, AbilityIndex(index));
+            }
+        }
+        used
+    }
+
     /// この番に、`player` が名前が `name` を満たす特性を使ったか。使ったポケモンが場を離れていても数える。
     pub(crate) fn used_name(
         &self,
@@ -144,7 +178,7 @@ pub(crate) fn use_ability(
             ability: index,
         });
     }
-    start(state, &usage, Origin::Ability(pokemon), player, None)
+    start(state, &usage, Origin::Ability(pokemon), player, [])
 }
 
 /// 手札のポケモン `id` を、`player` が、その特性でベンチに出せるか。空きは見ない。

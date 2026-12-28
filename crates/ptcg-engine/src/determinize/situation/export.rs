@@ -4,9 +4,9 @@ use super::super::{InformationSet, of};
 use super::{
     DeckCard, DeckCardGroup, DeckPlace, DeckSituation, DeclarableAbility, HandCard, HandSituation,
     KnockOutAttack, KnockOutSituation, LastAttackSituation, OpponentKnowledge, OpponentSide,
-    OwnSide, PlayerEffectSituation, PokemonEffectSituation, PokemonSituation, PrizeSituation,
-    PrizesTakenSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
-    TurnSituation, UsedAbilitySituation,
+    OwnSide, PlayerEffectSituation, PlayerListenerSituation, PokemonEffectSituation,
+    PokemonSituation, PrizeKnowledge, PrizePlace, PrizeSituation, PrizesTakenSituation, PublicSide,
+    Scene, SeenCard, Situation, SituationError, SourceCard, TurnSituation, UsedAbilitySituation,
 };
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
@@ -142,6 +142,16 @@ impl InformationSet {
         self.by_id(of(&self.hidden, player).known_prizes.clone())
     }
 
+    /// 位置も分かっているサイド。位置と、カード。
+    pub(super) fn placed_prizes(&self, player: PlayerId) -> Vec<(u32, CardIdx)> {
+        let free = &of(&self.hidden, player).prize_slots;
+        let prizes = self.base.zones(player).prizes().iter().enumerate();
+        prizes
+            .filter(|(slot, _)| free.binary_search(slot).is_err())
+            .map(|(slot, &card)| (count(slot), card))
+            .collect()
+    }
+
     pub(super) fn deck_layout(&self, player: PlayerId) -> DeckLayout {
         let hidden = of(&self.hidden, player);
         let deck = self.base.zones(player).deck();
@@ -213,9 +223,26 @@ impl InformationSet {
     }
 
     fn prize_situation(&self, player: PlayerId) -> PrizeSituation {
+        let places = self.placed_prizes(player);
+        let places = places.into_iter().filter_map(|(slot, card)| {
+            let card = self.base.card(card)?;
+            let known_to = if card.is_face_up() {
+                PrizeKnowledge::FaceUp
+            } else if card.is_placed_by(self.me.opponent()) {
+                PrizeKnowledge::Both
+            } else {
+                PrizeKnowledge::OnlyMe
+            };
+            Some(PrizePlace {
+                slot,
+                id: card.id(),
+                known_to,
+            })
+        });
         PrizeSituation {
             count: count(self.base.zones(player).prizes().len()),
             known: self.ids_of(&self.known_prizes(player)),
+            places: places.collect(),
         }
     }
 
@@ -236,6 +263,14 @@ impl InformationSet {
                     .iter()
                     .filter_map(|&id| self.field_number(player, id))
                     .collect(),
+            })
+        });
+        let listeners = base.recorded_listeners(player);
+        let listeners = listeners.filter_map(|(trigger, period, origin)| {
+            Some(PlayerListenerSituation {
+                trigger: trigger.clone(),
+                period,
+                source: self.source_card(origin)?,
             })
         });
         let knock_outs = history.recent_knock_outs(base.turn(), player);
@@ -268,6 +303,7 @@ impl InformationSet {
             discard: self.ids_of(zones.discard()),
             stadium: zones.stadium().and_then(id),
             effects: effects.collect(),
+            listeners: listeners.collect(),
             knock_outs: knock_outs.collect(),
             prizes_taken: history
                 .recent_prizes_taken(base.turn(), player)

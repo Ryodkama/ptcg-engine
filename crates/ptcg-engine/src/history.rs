@@ -26,6 +26,8 @@ pub(crate) enum Happening {
     Healed,
     /// 手札から「ポケモンのどうぐ」をつけた。
     ToolAttachedFromHand,
+    /// このカードの効果で、ワザのコインを投げなおした。
+    CoinsReflipped(CardIdx),
 }
 
 /// 場のポケモン 1 匹に、ある番に起きたこと。

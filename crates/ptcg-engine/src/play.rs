@@ -14,7 +14,7 @@ use crate::catalog::{UseCost, UseEffect};
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::effect::{CardFilter, EffectFrame, holds_now, may_change};
+use crate::effect::{CardFilter, EffectFrame, holds_when_playing, may_change};
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
@@ -23,7 +23,8 @@ use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{ability_choices, benched_from_hand, is_declared, use_ability};
 pub(crate) use trainer::{
-    attach_tool, can_attach, hand_choices, play, stadium_choice, use_stadium,
+    attach_tool, can_attach, hand_choices, has_room_for_tool, play, played_together,
+    stadium_choice, trainer_effect_usable, use_stadium,
 };
 
 /// 使うときの処理の 1 段。
@@ -215,11 +216,16 @@ struct User {
 /// `usage` を今使えるか。使える条件を満たし、コストを払え、使っても何も変わらないと
 /// 分かってはいない（上級ガイド p.7、9〜11）。
 fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
-    holds_now(state, &usage.condition, user.player, user.pokemon)
-        && usage
-            .cost
-            .as_ref()
-            .is_none_or(|cost| can_pay(state, cost, user))
+    holds_when_playing(
+        state,
+        &usage.condition,
+        user.player,
+        user.pokemon,
+        user.playing,
+    ) && usage
+        .cost
+        .as_ref()
+        .is_none_or(|cost| can_pay(state, cost, user))
         && may_change(
             state,
             &usage.effect,
@@ -262,7 +268,7 @@ fn start(
     usage: &UseEffect,
     origin: Origin,
     player: PlayerId,
-    after: Option<PlayFrame>,
+    after: impl IntoIterator<Item = PlayFrame>,
 ) -> Result<(), InternalError> {
     // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
     let effect = EffectFrame::new(state, usage.effect.clone(), origin)?.used_by(player);
@@ -285,7 +291,7 @@ fn start(
         .map(Frame::Play)
         .into_iter()
         .chain([Frame::Effect(effect)])
-        .chain(after.map(Frame::Play))
+        .chain(after.into_iter().map(Frame::Play))
         .chain([
             Frame::KnockOut(KnockOutFrame::Check),
             Frame::Turn(crate::turn::TurnFrame::Main),

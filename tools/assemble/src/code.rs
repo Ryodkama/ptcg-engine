@@ -216,6 +216,12 @@ impl<'a> Writer<'a> {
                 self.passives(passives)?
             ),
             TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
+            TrainerText::ReplacingStadium { replaces, passives } => format!(
+                "{}::ReplacingStadium {{ replaces: {}, passives: {} }}",
+                self.registry("TrainerText"),
+                self.card(*replaces)?,
+                self.passives(passives)?
+            ),
             TrainerText::Fossil(passives) => format!(
                 "{}::Fossil({})",
                 self.registry("TrainerText"),
@@ -242,6 +248,7 @@ impl<'a> Writer<'a> {
             cost,
             effect,
             first_turn,
+            copies,
         } = usage;
         let mut code = format!(
             "{}::new({})",
@@ -268,6 +275,9 @@ impl<'a> Writer<'a> {
         match first_turn {
             FirstTurn::Forbidden => {}
             FirstTurn::Allowed => code.push_str(".usable_on_first_turn()"),
+        }
+        if *copies != 1 {
+            let _ = write!(code, ".played_together({copies})");
         }
         Ok(code)
     }
@@ -399,11 +409,17 @@ impl<'a> Writer<'a> {
             TriggerWhen::Damaged
             | TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
-            | TriggerWhen::OpponentsActiveBenched
+            | TriggerWhen::DiscardedFromDeckByOpponent
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
             }
             TriggerWhen::EndOfTurn(whose) => format!("EndOfTurn({})", self.name("Whose", &whose)),
+            TriggerWhen::OpponentsActiveBenched(position) => {
+                format!(
+                    "OpponentsActiveBenched({})",
+                    self.name("Position", &position)
+                )
+            }
             TriggerWhen::KnockedOut { pokemon, when } => format!(
                 "KnockedOut {{ pokemon: {}, when: {} }}",
                 self.trigger_pokemon(pokemon),
@@ -752,6 +768,9 @@ impl<'a> Writer<'a> {
                 self.var(*store)
             ),
             Effect::UseAttack(attack) => format!("Effect::UseAttack({})", self.var(*attack)),
+            Effect::UseTrainerEffect(card) => {
+                format!("Effect::UseTrainerEffect({})", self.var(*card))
+            }
             Effect::ReplaceCard { card, pokemon } => format!(
                 "Effect::ReplaceCard {{ card: {}, pokemon: {} }}",
                 self.var(*card),
@@ -856,6 +875,11 @@ impl<'a> Writer<'a> {
             } => format!(
                 "Effect::Listen {{ target: {}, trigger: Box::new({}), duration: {} }}",
                 self.target(*target),
+                self.trigger(trigger)?,
+                self.name("Duration", duration)
+            ),
+            Effect::ListenForYou { trigger, duration } => format!(
+                "Effect::ListenForYou {{ trigger: Box::new({}), duration: {} }}",
                 self.trigger(trigger)?,
                 self.name("Duration", duration)
             ),
@@ -974,6 +998,20 @@ impl<'a> Writer<'a> {
                 "Effect::ChangePrizes {{ target: {}, change: {} }}",
                 self.target(*target),
                 self.name("PrizeChange", change)
+            ),
+            Effect::ChooseFaceDownPrize { player, store } => format!(
+                "Effect::ChooseFaceDownPrize {{ player: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
+            Effect::ShowPrize { prize, face_up } => format!(
+                "Effect::ShowPrize {{ prize: {}, face_up: {face_up} }}",
+                self.var(*prize)
+            ),
+            Effect::SwapPrize { prize, card } => format!(
+                "Effect::SwapPrize {{ prize: {}, card: {} }}",
+                self.var(*prize),
+                self.var(*card)
             ),
             Effect::ReplacePrizes { player } => format!(
                 "Effect::ReplacePrizes {{ player: {} }}",
@@ -1148,6 +1186,9 @@ impl<'a> Writer<'a> {
             Expr::PokemonCount(target) => format!("Expr::PokemonCount({})", self.target(*target)),
             Expr::PrizesRemaining(player) => {
                 format!("Expr::PrizesRemaining({})", self.name("PlayerSpec", player))
+            }
+            Expr::FaceDownPrizes(player) => {
+                format!("Expr::FaceDownPrizes({})", self.name("PlayerSpec", player))
             }
             Expr::PrizesTakenLastTurn(player) => format!(
                 "Expr::PrizesTakenLastTurn({})",
@@ -1497,6 +1538,10 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
+            ContinuousEffect::ReflipAttackCoins => "ContinuousEffect::ReflipAttackCoins".to_owned(),
+            ContinuousEffect::ToolCapacity(count) => {
+                format!("ContinuousEffect::ToolCapacity({count})")
+            }
             ContinuousEffect::BenchCapacity(count) => {
                 format!("ContinuousEffect::BenchCapacity({count})")
             }
@@ -1781,6 +1826,7 @@ impl<'a> Writer<'a> {
             except_skill,
             state,
             with_tool,
+            name_contains,
         } = filter;
         let mut code = format!(
             "{}::new({}, {})",
@@ -1803,6 +1849,9 @@ impl<'a> Writer<'a> {
         }
         if with_tool {
             code.push_str(".with_tool()");
+        }
+        if let Some(part) = name_contains {
+            let _ = write!(code, ".name_contains({})", self.name_part(part)?);
         }
         if let Some(stage) = stage {
             let _ = write!(code, ".of_stage({})", self.name("Stage", &stage));

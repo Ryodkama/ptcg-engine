@@ -86,7 +86,9 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         Effect::SetNumber { value, .. } => total([expr(value)]),
         Effect::TakePrizes { count, .. } => total([Some(u64::from(*count))]),
         Effect::Damage(spec) => total([expr(&spec.base)]),
-        Effect::Listen { trigger, .. } => total([sub(&trigger.effect)]),
+        Effect::Listen { trigger, .. } | Effect::ListenForYou { trigger, .. } => {
+            total([sub(&trigger.effect)])
+        }
         Effect::FlipCoinForEach { .. }
         | Effect::OrderForCoins { .. }
         | Effect::MoveCards { .. }
@@ -96,6 +98,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::UseAttack(_)
+        | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
         | Effect::Clear(_)
         | Effect::ChooseReceiver { .. }
@@ -119,6 +122,9 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::PutInActive { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
+        | Effect::ChooseFaceDownPrize { .. }
+        | Effect::ShowPrize { .. }
+        | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
         | Effect::EndTurn
         | Effect::WinGame { .. }
@@ -157,6 +163,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)
@@ -254,6 +261,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)

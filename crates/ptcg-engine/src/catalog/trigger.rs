@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{EnergyType, KnockOutCondition, Whose};
+use super::{EnergyType, KnockOutCondition, Position, Whose};
 use crate::effect::{Cond, Effect};
 use crate::ids::CardId;
 
@@ -33,8 +33,10 @@ pub enum TriggerWhen {
     /// [`TriggerWhen::DamagedInActiveByOpponent`] と同じく、ダメージを受けた時点で見る。
     OwnDamagedInActiveByOpponent(EnergyType),
     /// 相手の番に、相手のバトルポケモンがベンチにもどるたび。入れ替えでも、にげるでも働き、場を離れたときは
-    /// 働かない（公式 Q&A のムウマージex「うずまくことだま」とフトゥー博士のシナリオ）。
-    OpponentsActiveBenched,
+    /// 働かない（公式 Q&A のムウマージex「うずまくことだま」とフトゥー博士のシナリオ）。値は、もどったときに
+    /// このポケモンがいた場所。そのあとで入れ替わっても変わらない（同じカードの Q&A のパルキア「ワームホール」と、
+    /// ロケット団のサカキ）。
+    OpponentsActiveBenched(Position),
     /// 手札からエネルギーをポケモンにつけるたび。効果で手札からつけたときも働く。
     EnergyAttachedFromHand(TriggerPokemon),
     /// 手札からポケモンを出して進化させるたび。効果で手札から進化させたときも働く。進化したあとの場で照合する。
@@ -54,6 +56,9 @@ pub enum TriggerWhen {
     /// とき。ワザのダメージと効果のあとに働く。特殊エネルギーだけが持つ。値があれば、つけているポケモンが
     /// このタイプのときだけ。
     DiscardedByHoldersAttack(Option<EnergyType>),
+    /// 相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき。トラッシュで
+    /// 働く。自分の番の効果や、自分のワザの効果では働かない（公式 Q&A のナットレイ）。ポケモンの特性だけが持つ。
+    DiscardedFromDeckByOpponent,
     /// `Whose` の番の終わり（p.62）。
     EndOfTurn(Whose),
     /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。

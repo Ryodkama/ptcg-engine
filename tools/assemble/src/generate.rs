@@ -349,7 +349,8 @@ fn merge<'a>(
     entries
 }
 
-/// 登録の鍵と、鍵の `{card_name}` に当たる名前。名前のほかは効果文のまま。
+/// 登録の鍵と、鍵の `{card_name}` に当たる名前。名前のほかは効果文のまま。同じ名前が 2 回以上出る効果文では、
+/// どれもカードの名前のときだけ決まる。
 fn key(steps: &[Step]) -> Result<(String, Vec<String>), String> {
     let mut key = String::new();
     let mut names = Vec::new();
@@ -357,10 +358,11 @@ fn key(steps: &[Step]) -> Result<(String, Vec<String>), String> {
         let mut text = step.text.clone();
         for name in step.card_names() {
             let quoted = format!("「{name}」");
-            if text.matches(&quoted).count() != 1 {
+            let named = step.card_names().filter(|other| *other == name).count();
+            if step.text.matches(&quoted).count() != named {
                 return Err(format!("{quoted} の位置が決まらない"));
             }
-            text = text.replace(&quoted, "「{card_name}」");
+            text = text.replacen(&quoted, "「{card_name}」", 1);
             names.push(name.to_owned());
         }
         key.push_str(&text);

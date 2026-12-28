@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen};
+use crate::catalog::{
+    CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
+};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
@@ -20,8 +22,10 @@ use crate::decision::{
 };
 use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
 use crate::event::Event;
+use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut};
+use crate::play::{has_room_for_tool, trainer_effect_usable};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -160,6 +164,12 @@ enum Task {
         tails: u32,
         store: Var,
     },
+    /// コインを投げた命令 `flip` を、`source` の効果で投げなおす。`agreed` でなければ、投げなおすかを聞く。
+    Reflip {
+        flip: FlipOrder,
+        source: CardIdx,
+        agreed: bool,
+    },
     /// ワザのダメージを与える。`coins` は、受けるポケモンの持ち主がもう投げたコイン。
     Damage {
         spec: DamageSpec,
@@ -176,6 +186,24 @@ enum Task {
         landed: Vec<PokemonId>,
         store: Var,
     },
+}
+
+/// 効果でコインを投げる命令。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum FlipOrder {
+    /// [`Effect::FlipCoins`]。回数は決まっている。
+    Coins { flips: Flips, store: Var },
+    /// [`Effect::FlipCoinForEach`]。
+    ForEach { pokemon: Var, heads: Var },
+}
+
+impl FlipOrder {
+    fn effect(&self) -> Effect {
+        match self.clone() {
+            FlipOrder::Coins { flips, store } => Effect::FlipCoins { flips, store },
+            FlipOrder::ForEach { pokemon, heads } => Effect::FlipCoinForEach { pokemon, heads },
+        }
+    }
 }
 
 /// ワザのダメージを受けるときに投げたコイン。
@@ -234,8 +262,16 @@ enum AskKind {
         optional: bool,
         store: Var,
     },
+    /// `player` の、ウラになっているサイドを 1 枚選ぶ。
+    Prize { player: PlayerId, store: Var },
     /// 「のぞむなら」の部分を行うか。
     YesNo { effect: Effect },
+    /// `source` の効果で、`flip` のコインを投げなおすか。`coins` はオモテとウラの数。
+    Reflip {
+        flip: FlipOrder,
+        source: CardIdx,
+        coins: [u32; 2],
+    },
     /// 1 つを選んで行う。
     Option { options: Vec<Effect> },
 }
@@ -350,13 +386,16 @@ impl Task {
                     };
                     unread::of_effect(&choose, var)
                 }
+                AskKind::Prize { store, .. } => Use::storing(false, *store, var),
                 AskKind::YesNo { effect } => unread::of_effect(effect, var).maybe(),
+                AskKind::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
                 AskKind::Option { options } => {
                     let options = options.clone();
                     let chooser = PlayerSpec::You;
                     unread::of_effect(&Effect::ChooseOne { chooser, options }, var)
                 }
             },
+            Task::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
             Task::Custom { .. } => Use::Reads,
             Task::Damage { spec, .. } => unread::of_effect(&Effect::Damage(spec.clone()), var),
             Task::TakePrizes { .. } | Task::Win { .. } => Use::Leaves,
@@ -376,6 +415,7 @@ impl EffectFrame {
         self.tasks.iter().try_fold(0_u64, |sum, task| {
             let added = match task {
                 Task::Run(effect) | Task::AndThen { then: effect, .. } => work(effect)?,
+                Task::Reflip { flip, .. } => work(&flip.effect())?,
                 Task::Repeat { remaining, body } => repeated(u64::from(*remaining), work(body)?)?,
                 Task::ForEach {
                     remaining, body, ..
@@ -383,10 +423,14 @@ impl EffectFrame {
                 Task::Flip { left, .. } => u64::from(left.unwrap_or(1)),
                 Task::Ask(ask) => match &ask.kind {
                     AskKind::YesNo { effect } => work(effect)?,
+                    AskKind::Reflip { flip, .. } => work(&flip.effect())?,
                     AskKind::Option { options } => options
                         .iter()
                         .try_fold(1_u64, |sum, effect| Some(sum.saturating_add(work(effect)?)))?,
-                    AskKind::Cards { .. } | AskKind::Pokemon { .. } | AskKind::Attack { .. } => 1,
+                    AskKind::Cards { .. }
+                    | AskKind::Pokemon { .. }
+                    | AskKind::Attack { .. }
+                    | AskKind::Prize { .. } => 1,
                 },
                 Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
                 Task::TakePrizes { count, .. } => u64::from(*count),
@@ -527,7 +571,11 @@ impl EffectFrame {
                 let tops = picked.iter().filter_map(|&id| field_pokemon(state, id));
                 (picked.len(), tops.map(FieldPokemon::card).collect())
             }
-            AskKind::Attack { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
+            AskKind::Attack { .. }
+            | AskKind::Prize { .. }
+            | AskKind::YesNo { .. }
+            | AskKind::Reflip { .. }
+            | AskKind::Option { .. } => return None,
         };
         Some((ask.chooser, count, cards))
     }
@@ -560,7 +608,11 @@ impl EffectFrame {
                 (*store, attached)
             }
             AskKind::Pokemon { store, .. } | AskKind::Attack { store, .. } => (*store, false),
-            AskKind::YesNo { .. } | AskKind::Option { .. } => return None,
+            // どのサイドも、選ぶときには見分けがつかない。
+            AskKind::Prize { .. }
+            | AskKind::YesNo { .. }
+            | AskKind::Reflip { .. }
+            | AskKind::Option { .. } => return None,
         };
         let scope = self.scope(state);
         let eval = |expr: &Expr| scope.eval(expr);
@@ -579,6 +631,7 @@ impl EffectFrame {
                     }
                 }
                 Task::AndThen { then, .. } => tracer.maybe(then),
+                Task::Reflip { flip, .. } => tracer.maybe(&flip.effect()),
                 Task::Custom { .. } => tracer.unknown(),
                 Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
                     tracer.store(*store, false);
@@ -610,6 +663,7 @@ impl EffectFrame {
                     | Task::Custom { .. }
                     | Task::Flip { .. }
                     | Task::FlipForEach { .. }
+                    | Task::Reflip { .. }
                     | Task::Damage { .. }
                     | Task::TakePrizes { .. }
                     | Task::Win { .. } => None,
@@ -619,7 +673,11 @@ impl EffectFrame {
                 let again = again.unwrap_or(0).saturating_mul(max);
                 each.saturating_mul(left.saturating_add(again))
             }),
-            AskKind::Attack { .. } | AskKind::YesNo { .. } | AskKind::Option { .. } => None,
+            AskKind::Attack { .. }
+            | AskKind::Prize { .. }
+            | AskKind::YesNo { .. }
+            | AskKind::Reflip { .. }
+            | AskKind::Option { .. } => None,
         };
         Some(ChoicePurpose::new(uses, remaining))
     }
@@ -640,10 +698,10 @@ impl EffectFrame {
     }
 
     /// 出来事に合わせて働く効果として、「このポケモン」を `pokemon` にする。期限付きのリスナーでは、
-    /// かけた先のポケモン。
-    pub(crate) fn listened_by(self, pokemon: PokemonId) -> Self {
+    /// かけた先のポケモンで、プレイヤーのリスナーなら `None`。
+    pub(crate) fn listened_by(self, pokemon: Option<PokemonId>) -> Self {
         Self {
-            pokemon: Some(pokemon),
+            pokemon,
             listened: true,
             ..self
         }
@@ -688,7 +746,8 @@ impl EffectFrame {
             | Task::TakePrizes { .. }
             | Task::Win { .. }
             | Task::Flip { .. }
-            | Task::FlipForEach { .. } => None,
+            | Task::FlipForEach { .. }
+            | Task::Reflip { .. } => None,
         }
     }
 
@@ -787,6 +846,11 @@ impl EffectFrame {
                     }
                 }
                 Task::Win { player } => return Ok(Advance::Won(player)),
+                Task::Reflip {
+                    flip,
+                    source,
+                    agreed,
+                } => self.reflip(state, flip, source, agreed)?,
                 Task::Flip {
                     left,
                     heads,
@@ -850,11 +914,36 @@ impl EffectFrame {
                 self.vars.set(*store, Value::Attack(attack));
             }
             (AskKind::Attack { .. }, Choice::Done) => self.finish(ask),
+            (AskKind::Prize { player, store }, Choice::PrizeSlot(slot)) => {
+                let prizes = state.zones(*player).prizes();
+                let prize = *prizes
+                    .get(usize::from(slot))
+                    .ok_or(InternalError::UnexpectedChoice(choice))?;
+                let store = *store;
+                let known = |viewer| {
+                    let card = state.card(prize);
+                    card.is_some_and(|card| card.is_placed_by(viewer))
+                };
+                let mut watchers = Watchers::NOBODY;
+                for viewer in PlayerId::ALL {
+                    if known(viewer) {
+                        watchers = watchers.with(viewer);
+                    }
+                }
+                self.set_cards(store, vec![prize], watchers);
+            }
             (AskKind::YesNo { effect }, Choice::Yes) => {
                 let effect = effect.clone();
                 self.tasks.push(Task::Run(effect));
             }
-            (AskKind::YesNo { .. }, Choice::No) => {}
+            (AskKind::Reflip { flip, source, .. }, Choice::Yes) => {
+                self.tasks.push(Task::Reflip {
+                    flip: flip.clone(),
+                    source: *source,
+                    agreed: true,
+                });
+            }
+            (AskKind::YesNo { .. } | AskKind::Reflip { .. }, Choice::No) => {}
             (AskKind::Option { options }, Choice::Option(index)) => {
                 let effect = options
                     .get(usize::from(index))
@@ -866,7 +955,9 @@ impl EffectFrame {
                 AskKind::Cards { .. }
                 | AskKind::Pokemon { .. }
                 | AskKind::Attack { .. }
+                | AskKind::Prize { .. }
                 | AskKind::YesNo { .. }
+                | AskKind::Reflip { .. }
                 | AskKind::Option { .. },
                 _,
             ) => return Err(InternalError::UnexpectedChoice(choice)),
@@ -945,7 +1036,8 @@ impl EffectFrame {
                 | Task::TakePrizes { .. }
                 | Task::Win { .. }
                 | Task::Flip { .. }
-                | Task::FlipForEach { .. } => false,
+                | Task::FlipForEach { .. }
+                | Task::Reflip { .. } => false,
             })
     }
 
@@ -969,7 +1061,9 @@ impl EffectFrame {
             // ワザを選ぶ元のカードは、公開されているか、先に両者に見せたもの。
             AskKind::Pokemon { .. }
             | AskKind::Attack { .. }
+            | AskKind::Prize { .. }
             | AskKind::YesNo { .. }
+            | AskKind::Reflip { .. }
             | AskKind::Option { .. } => false,
         }
     }
@@ -1000,6 +1094,7 @@ impl EffectFrame {
     /// 待っている選択の判断。
     fn ask_decision(&self, state: &GameState, ask: &Ask) -> Option<PendingDecision> {
         let scope = self.scope(state);
+        let mut source = self.origin.card();
         let (prompt, choices, picks) = match &ask.kind {
             AskKind::Cards {
                 from,
@@ -1049,13 +1144,21 @@ impl EffectFrame {
                 };
                 (prompt, picks.choices(remaining)?, picks)
             }
-            AskKind::Attack { from, optional, .. } => {
+            AskKind::Attack {
+                from,
+                optional,
+                store,
+            } => {
                 let picks = if *optional {
                     Picks::up_to(1)
                 } else {
                     Picks::ONE
                 };
-                let options = scope.attack_options(from).into_iter();
+                // 「選んだワザが使えない」など、使わないワザを選ぶこともある。
+                let to_use = self.tasks.iter().any(
+                    |task| matches!(task, Task::Run(Effect::UseAttack(attack)) if attack == store),
+                );
+                let options = scope.attack_options(from, to_use).into_iter();
                 let options = options.map(|(card, attack)| Choice::AttackOf {
                     card,
                     attack: attack.attack,
@@ -1066,21 +1169,39 @@ impl EffectFrame {
                     picks,
                 )
             }
+            &AskKind::Prize { player, .. } => {
+                let choices = (0..).zip(state.zones(player).prizes());
+                let choices = choices.filter(|&(_, &card)| !state.is_face_up_prize(card));
+                (
+                    EffectPrompt::Prize { player },
+                    choices.map(|(slot, _)| Choice::PrizeSlot(slot)).collect(),
+                    Picks::ONE,
+                )
+            }
             AskKind::YesNo { .. } => (
                 EffectPrompt::YesNo,
                 vec![Choice::Yes, Choice::No],
                 Picks::ONE,
             ),
+            &AskKind::Reflip {
+                source: tool,
+                coins: [heads, tails],
+                ..
+            } => {
+                source = tool;
+                (
+                    EffectPrompt::Reflip { heads, tails },
+                    vec![Choice::Yes, Choice::No],
+                    Picks::ONE,
+                )
+            }
             AskKind::Option { options } => {
                 let count = len_u8(options.len());
                 let choices = (0..count).map(Choice::Option).collect();
                 (EffectPrompt::Option { count }, choices, Picks::ONE)
             }
         };
-        let kind = DecisionKind::EffectChoice {
-            source: self.origin.card(),
-            prompt,
-        };
+        let kind = DecisionKind::EffectChoice { source, prompt };
         PendingDecision::new(ask.chooser, kind, choices, picks)
     }
 
@@ -1103,7 +1224,8 @@ impl EffectFrame {
             }
             AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
             AskKind::Attack { store, .. } => self.vars.clear(store),
-            AskKind::YesNo { .. } | AskKind::Option { .. } => {}
+            AskKind::Prize { store, .. } => self.set_cards(store, Vec::new(), Watchers::EVERYONE),
+            AskKind::YesNo { .. } | AskKind::Reflip { .. } | AskKind::Option { .. } => {}
         }
     }
 
@@ -1215,6 +1337,12 @@ impl EffectFrame {
                     Flips::Times(times) => Some(self.scope(state).eval(&times)),
                     Flips::UntilTails => None,
                 };
+                if left != Some(0) {
+                    let flips = left.map_or(Flips::UntilTails, |times| {
+                        Flips::Times(Expr::Const(u16::try_from(times).unwrap_or(u16::MAX)))
+                    });
+                    self.may_reflip(state, FlipOrder::Coins { flips, store });
+                }
                 self.tasks.push(Task::Flip {
                     left,
                     heads: 0,
@@ -1223,6 +1351,9 @@ impl EffectFrame {
                 });
             }
             Effect::FlipCoinForEach { pokemon, heads } => {
+                if !self.vars.pokemon(pokemon).is_empty() {
+                    self.may_reflip(state, FlipOrder::ForEach { pokemon, heads });
+                }
                 self.tasks.push(Task::FlipForEach {
                     waiting: self.vars.pokemon(pokemon).iter().rev().copied().collect(),
                     landed: Vec::new(),
@@ -1375,6 +1506,9 @@ impl EffectFrame {
                     }
                     discarded.push(state.move_deck_top(player, discard)?);
                     self.mark_performed();
+                }
+                for &card in &discarded {
+                    trigger::discarded_from_deck(state, card, self.owner, self.origin);
                 }
                 self.set_cards(store, discarded, Watchers::EVERYONE);
             }
@@ -1571,6 +1705,11 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::ListenForYou { trigger, duration } => {
+                if state.listen_for_player(self.owner, *trigger, duration, self.origin)? {
+                    self.mark_performed();
+                }
+            }
             Effect::ApplyContinuous {
                 target,
                 effect,
@@ -1720,6 +1859,14 @@ impl EffectFrame {
                     self.tasks.clear();
                 }
             }
+            Effect::UseTrainerEffect(card) => {
+                let card = self.vars.cards(card).first().copied();
+                self.vars = Vars::default();
+                self.watchers.clear();
+                self.looked = None;
+                let effect = card.and_then(|card| usable_effect(state, self.owner, card));
+                self.tasks.extend(effect.map(Task::Run));
+            }
             Effect::ReplaceCard { card, pokemon } => {
                 if let (Some(&card), Some(&pokemon)) = (
                     self.vars.cards(card).first(),
@@ -1747,6 +1894,36 @@ impl EffectFrame {
                 let player = self.player(player);
                 self.looked = None;
                 if state.replace_prizes(player)? {
+                    self.mark_performed();
+                }
+            }
+            Effect::ChooseFaceDownPrize { player, store } => {
+                let player = self.player(player);
+                self.ask(PlayerSpec::You, AskKind::Prize { player, store });
+            }
+            Effect::ShowPrize { prize, face_up } => {
+                let cards = self.vars.cards(prize).to_vec();
+                for &card in &cards {
+                    if face_up {
+                        state.turn_prize_face_up(card);
+                        self.mark_performed();
+                    } else {
+                        state.reveal_in_place(card, self.owner)?;
+                    }
+                }
+                let watchers = if face_up || cards.is_empty() {
+                    Watchers::EVERYONE
+                } else {
+                    self.watchers_of(prize).with(self.owner)
+                };
+                self.watchers.insert(prize, watchers);
+            }
+            Effect::SwapPrize { prize, card } => {
+                let watchers = self.watchers_of(card);
+                let first = |var| self.vars.cards(var).first().copied();
+                if let Some((prize, card)) = first(prize).zip(first(card))
+                    && state.swap_prize(prize, card, watchers)
+                {
                     self.mark_performed();
                 }
             }
@@ -1825,18 +2002,7 @@ impl EffectFrame {
         let Some(resolving) = borrowed else {
             return effect;
         };
-        let of = |attack| AttackRef {
-            attack,
-            ..resolving
-        };
-        if let ContinuousEffect::CannotUseAttack(attack) = effect {
-            return ContinuousEffect::CannotUseAttackOf(of(attack));
-        }
-        if let ContinuousEffect::AttackDamage { attack, change } = effect {
-            let attack = of(attack);
-            return ContinuousEffect::AttackDamageOf { attack, change };
-        }
-        effect
+        effect.with_attacks_of(resolving.card)
     }
 
     /// `effect` を受けるポケモンのうち、ワザの効果か、相手が手札から出したトレーナーズの効果を
@@ -2206,6 +2372,73 @@ impl EffectFrame {
         Some(face)
     }
 
+    /// これから行うコインを投げる命令 `flip` を投げなおす効果があれば、投げ終えたあとに聞く。
+    fn may_reflip(&mut self, state: &GameState, flip: FlipOrder) {
+        if let Some(source) = self.reflip_source(state) {
+            self.tasks.push(Task::Reflip {
+                flip,
+                source,
+                agreed: false,
+            });
+        }
+    }
+
+    /// 今のワザの効果のコインを投げなおさせる、この番にまだ使っていない効果の出どころ。ワザを使っている
+    /// ポケモンが受けている効果だけを見る（公式 Q&A のヤドキング「ひらめきチャレンジ」）。
+    fn reflip_source(&self, state: &GameState) -> Option<CardIdx> {
+        self.using.as_ref()?;
+        let turn = state.turn().filter(|turn| turn.player() == self.owner)?;
+        let pokemon = field_pokemon(state, self.pokemon?)?;
+        let used = |source| {
+            let mut happenings = state.history().happenings(Some(turn), pokemon.id());
+            happenings.any(|happening| happening == Happening::CoinsReflipped(source))
+        };
+        let values = state.derived().pokemon(pokemon.card())?;
+        let mut sources = values.coin_reflips().iter().copied();
+        sources.find(|&source| !used(source))
+    }
+
+    /// [`Task::Reflip`] を行う。
+    fn reflip(
+        &mut self,
+        state: &mut GameState,
+        flip: FlipOrder,
+        source: CardIdx,
+        agreed: bool,
+    ) -> Result<(), InternalError> {
+        if !agreed {
+            let coins = self.coins_of(&flip);
+            let kind = AskKind::Reflip {
+                flip,
+                source,
+                coins,
+            };
+            self.ask(PlayerSpec::You, kind);
+            return Ok(());
+        }
+        if let Some(pokemon) = self.pokemon {
+            let turn = state.turn();
+            let happening = Happening::CoinsReflipped(source);
+            state.history_mut().record(turn, pokemon, happening);
+        }
+        self.execute(state, flip.effect())
+    }
+
+    /// コインを投げる命令 `flip` の結果の、オモテとウラの数。
+    fn coins_of(&self, flip: &FlipOrder) -> [u32; 2] {
+        let count = |pokemon: Var| u32::try_from(self.vars.pokemon(pokemon).len()).unwrap_or(0);
+        match *flip {
+            FlipOrder::Coins { store, .. } => {
+                let (heads, tails) = self.vars.coins(store);
+                [heads, tails]
+            }
+            FlipOrder::ForEach { pokemon, heads } => {
+                let landed = count(heads);
+                [landed, count(pokemon).saturating_sub(landed)]
+            }
+        }
+    }
+
     /// [`Task::Flip`] を行う。結果を待つなら、続きを積んで `false` を返す。
     fn flip_coins(
         &mut self,
@@ -2339,12 +2572,17 @@ impl EffectFrame {
                 among: among.as_deref(),
             };
             let returns = !blocked && to == Destination::Discard && self.returns(state, card);
+            let from_deck = to == Destination::Discard
+                && matches!(locate(state, card), Some(Place::Pile(from)) if from.zone == Zone::Deck);
             let moved = !blocked && move_card(state, card, to, reveal, sight)?;
             if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {
                 let energy = card;
                 state.push_trigger_event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon });
             }
             self.moved(card);
+            if moved && from_deck {
+                trigger::discarded_from_deck(state, card, self.owner, self.origin);
+            }
             if moved {
                 self.mark_performed();
             } else {
@@ -2614,7 +2852,8 @@ impl EffectFrame {
                 | Task::TakePrizes { .. }
                 | Task::Win { .. }
                 | Task::Flip { .. }
-                | Task::FlipForEach { .. } => return false,
+                | Task::FlipForEach { .. }
+                | Task::Reflip { .. } => return false,
             }
         }
         !may_change(
@@ -2786,6 +3025,42 @@ impl EffectFrame {
         }
         Ok(())
     }
+}
+
+/// `player` が今使えるグッズかサポート `card` の、コストと効果。使えなければ `None`。
+fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<Effect> {
+    if !trainer_effect_usable(state, player, card, None) {
+        return None;
+    }
+    let usage = state.catalog().trainer_effect(state.card(card)?.id())?;
+    let cost = match &usage.cost {
+        Some(UseCost::DiscardFromHand { filter, count }) => {
+            let paid = Var(0);
+            let count = Expr::Const(u16::from(*count));
+            Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: filter.clone(),
+                    // コストは、手札に無いことにして減らせない。
+                    selection: Selection::Between(count.clone(), count),
+                    store: paid,
+                },
+                Effect::MoveCards {
+                    cards: paid,
+                    to: Destination::Discard,
+                },
+                Effect::Clear(paid),
+            ])
+        }
+        // トレーナーズには「このポケモン」が無い。
+        Some(UseCost::KnockOutThis) => return None,
+        None => return Some(usage.effect.clone()),
+    };
+    Some(Effect::seq([cost, usage.effect.clone()]))
 }
 
 /// 指定より少なく選んでよいか。
@@ -3037,7 +3312,7 @@ fn attach_tool(state: &mut GameState, tool: CardIdx, pokemon: CardIdx) -> Result
     let free = state
         .zones(owner)
         .find_pokemon(pokemon)
-        .is_some_and(|(_, pokemon)| pokemon.tools().is_empty());
+        .is_some_and(|(_, pokemon)| has_room_for_tool(state, pokemon));
     let Some(Place::Pile(from)) = locate(state, tool).filter(|_| is_tool && free) else {
         return Ok(false);
     };
