@@ -16,8 +16,8 @@ use crate::phrase::field::own_discard;
 use crate::phrase::passive::at;
 use crate::phrase::usage::draw;
 use crate::phrase::{
-    Bound, BuildError, Vars, at_least_one, condition, exactly, hand_of, indicator, look_at_hand,
-    mul, return_and_shuffle, up_to,
+    Bound, BuildError, Vars, at_least_one, attach_to_one_of, condition, exactly, hand_of,
+    indicator, look_at_hand, mul, return_and_shuffle, up_to,
 };
 use crate::slot::{any_energy, evolved};
 
@@ -295,6 +295,43 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 draw(YOU, Expr::Const(p.n(0)?)),
                 Effect::EndTurn,
             ]))))
+        },
+    },
+    // ベンチにポケモンがいないときと、山札が無いときは使えない。オモテにしたカードは相手に見せ、基本闘エネルギーなら
+    // 必ずつける。「ストーン闘エネルギー」は手札に加える（公式 Q&A のガッツのつるはし）。
+    Whole {
+        key: "自分の山札を上から{n}枚オモテにして、そのカードが{type}エネルギーなら、自分のベンチポケモンにつける。\
+              {type}エネルギーでないなら、相手に見せて、手札に加える。",
+        build: |p, v| {
+            let energy_type = p.params.energy_type(0)?;
+            if p.n(0)? != 1 || p.params.energy_type(1)? != energy_type {
+                return Err(BuildError::Unsupported(
+                    "1 枚でないか、エネルギーのタイプが違う",
+                ));
+            }
+            let (looked, bench) = (v.fresh()?, PokemonGroup::Bench(YOU));
+            let is_energy = at_least_one(Expr::CardsMatching {
+                from: CardSource::Chosen(looked),
+                filter: CardFilter::EnergyOf(energy_type),
+            });
+            let show = Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: YOU,
+                    count: Expr::Const(1),
+                    store: looked,
+                },
+                Effect::Reveal { cards: looked },
+                Effect::If {
+                    cond: is_energy,
+                    then: Box::new(attach_to_one_of(looked, bench, PokemonFilter::Any, v)?),
+                    otherwise: Some(Box::new(Effect::MoveCards {
+                        cards: looked,
+                        to: Destination::Hand,
+                    })),
+                },
+            ]);
+            let benched = Cond::has_pokemon(bench, PokemonFilter::Any);
+            Ok(UseEffect::new(Effect::when(benched, show)).into())
         },
     },
     // 山札を上から見て、選んだグッズをトラッシュする。残りが無くても切る（公式 Q&A のマサキの転送）。

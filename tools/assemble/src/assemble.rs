@@ -2111,7 +2111,8 @@ fn set_counters(effect: &mut Effect, wanted: SpecialCondition, count: u8) -> boo
     }
 }
 
-/// `effect` を行えるか。始めにカードを選ぶか集める効果だけ、使えるカードがあるかで決める。
+/// `effect` を行えるか。始めにカードを選ぶか集める効果だけ、使えるカードがあるかで決める。「3個選び」で 3 個に
+/// 足りなくても行え、「その場合、」の効果も行う（公式 Q&A のオーガポン いどのめんex「げきりゅうポンプ」）。
 fn possible(effect: &Effect) -> Option<Cond> {
     let Effect::Seq(effects) = effect else {
         return None;

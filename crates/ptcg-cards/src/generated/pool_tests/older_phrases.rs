@@ -1374,3 +1374,22 @@ fn special_energies_depend_on_the_holder() {
     let cost = [EnergyType::Fire];
     assert!(!usable(costing(&[CardTag::RapidStrike], &cost), rapid));
 }
+
+/// 3 個に足りなくても、のぞめばあるだけトラッシュして、ダメージを追加する（同じ形の「げきりゅうポンプ」の
+/// 公式 Q&A）。1 個も無ければ聞かない。
+#[test]
+fn a_wished_discard_of_three_energies_works_with_fewer() {
+    const TEXT: &str = "のぞむなら、このポケモンについている雷エネルギーを3個選び、トラッシュする。その場合、120ダメージ追加。";
+    for (count, damage) in [(0, 10), (2, 22), (3, 22)] {
+        let holder = with_text(Some((100, PLUS)), TEXT);
+        let active = pokemon(HOLDER).energies(vec![LIGHTNING; count]);
+        let mut game = scenario(holder, no_card(), Side::new().active(active), plain()).build();
+        game.use_attack(0);
+        if count > 0 {
+            game.apply(Choice::Yes);
+        }
+        answer(&mut game, &vec![LIGHTNING; count]);
+        assert_eq!(counters(&game, OPPONENT), damage, "{count}");
+        assert_eq!(discard(&game, YOU).len(), count);
+    }
+}

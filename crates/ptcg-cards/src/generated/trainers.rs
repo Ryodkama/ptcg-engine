@@ -11121,6 +11121,56 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の山札を上から{n}枚オモテにして、そのカードが{type}エネルギーなら、自分のベンチポケモンにつける。{type}エネルギーでないなら、相手に見せて、手札に加える。（値 1、闘、闘）
+    Entry {
+        key: "自分の山札を上から1枚オモテにして、そのカードが闘エネルギーなら、\
+              自分のベンチポケモンにつける。\
+              闘エネルギーでないなら、相手に見せて、手札に加える。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                        store: Var(0),
+                    },
+                    Effect::Reveal { cards: Var(0) },
+                    Effect::If {
+                        cond: Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Chosen(Var(0)),
+                                filter: CardFilter::EnergyOf(EnergyType::Fighting),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        then: Box::new(Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Bench(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        )),
+                        otherwise: Some(Box::new(Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Hand,
+                        })),
+                    },
+                ]),
+            ))
+            .into())
+        },
+    },
     // 全体 自分の山札を上から{n}枚見て、そのカードを手札に加える。または、そのカードをトラッシュし、自分の山札を{n}枚引く。（値 1、1）
     Entry {
         key: "自分の山札を上から1枚見て、そのカードを手札に加える。\

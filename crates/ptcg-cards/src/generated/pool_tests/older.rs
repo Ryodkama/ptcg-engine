@@ -196,6 +196,35 @@ fn an_item_keeps_or_replaces_the_top_card() {
     }
 }
 
+/// 公式 Q&A のガッツのつるはし：基本エネルギーなら必ずつけ、特殊エネルギーは手札に加える。ベンチにポケモンが
+/// いないときと、山札が無いときは使えない。
+#[effect_test(
+    "自分の山札を上から1枚オモテにして、そのカードが闘エネルギーなら、自分のベンチポケモンにつける。闘エネルギーでないなら、相手に見せて、手札に加える。"
+)]
+fn an_item_attaches_the_top_card_if_it_is_a_basic_energy() {
+    const TEXT: &str = "自分の山札を上から1枚オモテにして、そのカードが闘エネルギーなら、自分のベンチポケモンにつける。闘エネルギーでないなら、相手に見せて、手札に加える。";
+    let game = |deck: &[CardId], benched: bool| {
+        let you = plain().deck(deck.to_vec());
+        let you = if benched { you.bench(PLAIN) } else { you };
+        trainer_scenario(TrainerKind::Item, TEXT, you, plain()).build()
+    };
+    let mut attaches = game(&[FIGHTING, FIRE], true);
+    attaches.play(CARD);
+    answer(&mut attaches, &[PLAIN]);
+    main_phase(&mut attaches);
+    assert_eq!(attached(&attaches, YOU), [0, 1]);
+    assert_eq!(hand(&attaches, YOU), []);
+    for top in [SPECIAL, FIRE, PLAIN] {
+        let mut takes = game(&[top, FIGHTING], true);
+        takes.play(CARD);
+        main_phase(&mut takes);
+        assert_eq!(attached(&takes, YOU), [0, 0]);
+        assert_eq!(hand(&takes, YOU), [top]);
+    }
+    assert!(!playable(&mut game(&[FIGHTING], false)));
+    assert!(!playable(&mut game(&[], true)));
+}
+
 // --- 特性 ---
 
 #[effect_test(
