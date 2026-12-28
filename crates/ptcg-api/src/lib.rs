@@ -10,8 +10,9 @@ mod game;
 pub use game::{
     Answer, ApplyError, CardLabel, Checkpoint, Digest, End, ForfeitReason, FullFrame, FullTimeline,
     Game, GameSetup, HiddenCards, Mismatch, MismatchKind, Played, PlayerFrame, PlayerTimeline,
-    Preview, REPLAY_FORMAT, Refusal, Replay, ReplayError, ReplayStep, Revision, SaveError, Seed,
-    TIMELINE_FORMAT, VIEW_FORMAT, View, Waiting,
+    Preview, REPLAY_FORMAT, Refusal, Replay, ReplayError, ReplayStep, Revision, Rewind, SaveError,
+    Seed, SoloError, SoloOpponent, SoloSetup, SoloStatus, TIMELINE_FORMAT, TurnStart, VIEW_FORMAT,
+    View, Waiting,
 };
 pub use ptcg_engine::{
     AbilityIndex, AbortReason, AttackIndex, AttackRef, CardCatalog, CardId, CardIdx, CardView,

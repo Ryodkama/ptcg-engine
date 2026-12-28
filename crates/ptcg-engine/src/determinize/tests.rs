@@ -1365,3 +1365,79 @@ fn only_rebuilt_states_can_be_reseeded() {
     // 見えるものの記録には、元が探索用かどうかを残さない。
     assert_eq!(before.information_set(YOU), real.information_set(YOU));
 }
+
+/// 持ち主に見えない山札とサイドのカードだけが動き、観測、手札、これから出るコインは変わらない。
+#[test]
+fn only_cards_unseen_by_their_owner_are_shuffled() {
+    let mut game = game();
+    game.decision();
+    let state = game.state_mut();
+    let [bottom, .., top] = *state.zones(YOU).deck() else {
+        panic!("山札が足りない");
+    };
+    let theirs = state.zones(YOU).deck()[3];
+    state.reveal_in_place(bottom, YOU).unwrap();
+    state.reveal_in_place(top, YOU).unwrap();
+    // 相手だけが知っている 1 枚。
+    state.reveal_in_place(theirs, OPPONENT).unwrap();
+    let state = state.clone();
+    let hidden = |state: &GameState| {
+        PlayerId::ALL.map(|player| [Zone::Deck, Zone::Prizes].map(|zone| ids(state, player, zone)))
+    };
+    let mut prizes = BTreeSet::new();
+    for seed in 0..40 {
+        let mut other = state.clone();
+        assert!(other.shuffle_unseen([seed; 32]));
+        let mut again = state.clone();
+        assert!(again.shuffle_unseen([seed; 32]));
+        assert_eq!(again, other);
+        assert_eq!(other.check_invariants(), Ok(()));
+        assert_eq!(other.step(), state.clone().step());
+        for player in PlayerId::ALL {
+            assert_eq!(
+                ids(&other, player, Zone::Hand),
+                ids(&state, player, Zone::Hand)
+            );
+        }
+        assert_eq!(other.observe(YOU), state.observe(YOU));
+        let seen = other.observe(OPPONENT);
+        assert_eq!(seen.player(YOU).deck().known(), []);
+        assert_eq!(other.rng_mut().fork(), state.clone().rng_mut().fork());
+        let deck = other.zones(YOU).deck();
+        assert_eq!((deck.first(), deck.last()), (Some(&bottom), Some(&top)));
+
+        let (ours, before) = (hidden(&other), hidden(&state));
+        assert_ne!(ours, before);
+        for (ours, before) in ours.into_iter().zip(before) {
+            let sorted = |zones: [Vec<CardId>; 2]| {
+                let mut cards = zones.concat();
+                cards.sort_unstable();
+                cards
+            };
+            assert_eq!(sorted(ours), sorted(before));
+        }
+        prizes.extend(ids(&other, YOU, Zone::Prizes));
+    }
+    assert_eq!(prizes.len(), 6 + 8 - 2);
+}
+
+/// 中身を推理できたサイドは、中身を変えない。山札を見ている途中では、置き直さない。
+#[test]
+fn known_prizes_survive_a_shuffle_of_unseen_cards() {
+    let mut game = game();
+    game.resolve(search_own_deck());
+    let choice = game.decision().choices()[0];
+    let before = game.state().clone();
+    assert!(!game.state_mut().shuffle_unseen([1; 32]));
+    assert_eq!(*game.state(), before);
+    game.apply(choice);
+    game.decision();
+    let mut state = game.state().clone();
+    let known = known_prizes(&state, YOU);
+    assert_eq!(known.len(), 6);
+    assert!(state.shuffle_unseen([1; 32]));
+    assert_eq!(known_prizes(&state, YOU), known);
+    let mut prizes = ids(&state, YOU, Zone::Prizes);
+    prizes.sort_unstable();
+    assert_eq!(prizes, known);
+}

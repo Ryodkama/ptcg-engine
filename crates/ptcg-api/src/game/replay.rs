@@ -255,11 +255,11 @@ impl ReplayLog {
 impl Game {
     /// 始めから今までの記録。`catalog` には、対戦を始めたときと同じものを渡す。
     ///
-    /// 相手の手札なども分かるので、プレイヤーに渡さない。
+    /// 相手の手札なども分かるので、プレイヤーに渡さない。一人回しは、[`Game::save`] で残す。
     ///
     /// # Errors
     ///
-    /// 記録を持たない版で保存した対戦のとき。`catalog` が違うなど、選択をやり直しても今の状態にならないとき。
+    /// 一人回しのとき。記録を持たない版で保存した対戦のとき。`catalog` が違うなど、選択をやり直しても今の状態にならないとき。
     pub fn replay(&self, catalog: Arc<dyn CardCatalog>) -> Result<Replay, ReplayError> {
         let log = self.session.replay.as_ref();
         let log = log.ok_or(ReplayError::NotRecorded)?;
@@ -296,13 +296,14 @@ impl Game {
 
 impl Replay {
     /// 選択の列だけの記録。[`Replay::checkpoints`] と [`Replay::end`] は空にする。panic した対戦のように、
-    /// 最後までやり直せないものを残すときに使う。
+    /// 最後までやり直せないものを残すときに使う。一人回しの設定は記録に入れない。
     #[must_use]
     pub fn new(catalog: &dyn CardCatalog, setup: GameSetup, steps: Vec<ReplayStep>) -> Self {
         let GameSetup {
             decks,
             seed,
             config,
+            solo: _,
         } = setup;
         Self {
             format_version: REPLAY_FORMAT,
