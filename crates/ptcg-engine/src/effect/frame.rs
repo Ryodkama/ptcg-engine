@@ -2229,7 +2229,6 @@ impl EffectFrame {
             // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
             let mut amount =
                 knockout::attack_damage_counters(state, &derived, target, result.amount)?;
-            let would_be_lethal = knockout::is_lethal(state, &derived, target, result.amount);
             if knockout::is_lethal(state, &derived, target, amount) {
                 let sources = derived.pokemon(target).map(PokemonDerived::survive_coins);
                 match self.flip_for_damage(state, target, true, sources, &mut coins) {
@@ -2253,7 +2252,9 @@ impl EffectFrame {
                 }
                 tools.extend(survival.map(|tool| (target, tool)));
             }
-            let survived = would_be_lethal && !knockout::is_lethal(state, &derived, target, amount);
+            let survived = amount != result.amount
+                && knockout::is_lethal(state, &derived, target, result.amount)
+                && !knockout::is_lethal(state, &derived, target, amount);
             amounts.push((amount, survived));
         }
         // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
