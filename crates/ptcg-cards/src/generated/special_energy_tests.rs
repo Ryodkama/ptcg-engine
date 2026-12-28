@@ -289,6 +289,28 @@ fn two_types_pay_for_either_type() {
     assert!(can_attach(&mut game, FIRE));
 }
 
+/// 効果でなら、つけられないポケモンにもつけ、そのあとトラッシュする（公式 Q&A のセキタンザンVMAX「ふんかだん」と
+/// ダブルドラゴンエネルギー）。つけたことに変わりはないので、「その後、」も行う（公式 Q&A のニンフィアEX
+/// 「プレシャスリボン」のつけ替えから類推）。
+#[effect_test(
+    "このカードは「ロケット団のポケモン」にしかつけられず、「ロケット団のポケモン」以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、超悪の2つのタイプのエネルギー2個ぶんとしてはたらく。"
+)]
+fn an_effect_attaches_energy_that_cannot_stay() {
+    let text = "自分の手札からエネルギーを1枚選び、このポケモンにつける。その後、このポケモンのHPを「60」回復する。";
+    let you = Side::new()
+        .active(pokemon(HOLDER).counters(7))
+        .hand([SPECIAL]);
+    let mut game = Table::new(TWO_TYPES)
+        .attack(&[], 0, text)
+        .game(you, Side::new().active(FIGHTER));
+    game.use_attack(0);
+    choose(&mut game, SPECIAL);
+    game.decision();
+    assert_eq!(game.damage_counters(YOU), DamageCounters(1));
+    assert_eq!(energies(&game, YOU), []);
+    assert_eq!(game.ids(YOU, Zone::Discard), [SPECIAL]);
+}
+
 /// ドラゴンポケモンだけにつけられる。
 #[effect_test(
     "このカードはドラゴンポケモンにしかつけられず、ついているかぎりすべてのタイプのエネルギー2個ぶんとしてはたらく。（このカードがドラゴンポケモン以外についているなら、トラッシュする。）"

@@ -2533,8 +2533,9 @@ impl EffectFrame {
         if from.is_some_and(|from| shielded.contains(&from)) {
             return Ok(false);
         }
-        if shielded.contains(&pokemon) {
-            let moving = from.is_some_and(|from| from != pokemon);
+        let refused = shielded.contains(&pokemon);
+        if refused && let Some(from) = from {
+            let moving = from != pokemon;
             if moving {
                 state.detach_energy(card, Pile::Discard)?;
                 self.moved(card);
@@ -2546,7 +2547,7 @@ impl EffectFrame {
             watchers: Watchers::NOBODY,
             among: among.as_deref(),
         };
-        let attached = attach_energy(state, card, pokemon, sight)?;
+        let attached = attach_energy(state, card, pokemon, refused, sight)?;
         if attached {
             self.moved(card);
         }
@@ -3340,11 +3341,13 @@ fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
 }
 
 /// エネルギー `card` を場のポケモン `pokemon` につけるか、つけ替える。何もしなければ `false`。
-/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。
+/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。場の外からつけるときは、
+/// いったんつける（[`Effect::AttachEnergy`]）。`refused` は、場の外からつける先が、この効果を受けないこと。
 fn attach_energy(
     state: &mut GameState,
     card: CardIdx,
     pokemon: CardIdx,
+    refused: bool,
     sight: Sight<'_>,
 ) -> Result<bool, ZoneError> {
     let catalog = state.catalog();
@@ -3363,13 +3366,18 @@ fn attach_energy(
             // 選んだあとで、手札から出せなくなっていることもある。
             let blocked =
                 from.zone == Zone::Hand && !state.derived().may_play_card(state, owner, card);
-            if !allowed || blocked {
+            let skipped = match state.config().rules {
+                RuleSet::Official => false,
+                RuleSet::CabtCompatible => !allowed || refused,
+            };
+            if skipped || blocked {
                 return Ok(false);
             }
             let refuses =
                 (state.derived().pokemon(pokemon)).is_some_and(PokemonDerived::no_energy_from_hand);
-            if from.zone == Zone::Hand && refuses {
-                state.move_card(card, from, Location::new(owner, Zone::Discard))?;
+            if refused || (from.zone == Zone::Hand && refuses) {
+                // トラッシュから選んで動かなくても、行えたことにする。
+                move_card(state, card, Destination::Discard, false, sight)?;
                 return Ok(true);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;
