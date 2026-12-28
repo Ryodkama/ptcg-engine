@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::applied::Phase;
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, DamageCondition, DeclaredWhen, EnergyType, KnockOutCondition,
-    Passive, Recipients, TriggerPokemon, TriggerWhen, Whose,
+    CardCatalog, ContinuousEffect, DamageCondition, DeclaredWhen, EnergyType, HandCondition,
+    KnockOutCondition, Passive, PassiveCondition, Recipients, TriggerPokemon, TriggerWhen, Whose,
 };
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, NewActiveReason};
@@ -51,6 +51,8 @@ const FINISHER: CardId = CardId(13);
 const STURDY_TO_HAND: CardId = CardId(14);
 /// HP 200。ダメージを与える前に相手のバトルポケモンにダメカンを 6 個のせ、そのあと 60 ダメージ。
 const OPENER: CardId = CardId(15);
+/// HP 60。自分の手札が 2 枚なら、きぜつしても相手はサイドをとれない。きぜつしたとき、自分の山札を 1 枚引く。
+const NO_PRIZES_BY_HAND: CardId = CardId(17);
 /// 効果の無いどうぐ。
 const PLAIN_TOOL: CardId = CardId(22);
 /// つけているポケモンがきぜつしたとき、とられるサイドは 1 枚少なくなるどうぐ。
@@ -112,6 +114,24 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(
             NO_PRIZES,
             basic(60).ability([this(ContinuousEffect::NoPrizesTaken(BY_OPPONENTS_ATTACK))]),
+        )
+        .add_pokemon(
+            NO_PRIZES_BY_HAND,
+            basic(60)
+                .ability([
+                    this(ContinuousEffect::NoPrizesTaken(KnockOutCondition::Any))
+                        .only_while(PassiveCondition::Hand(HandCondition::OwnExactly(2))),
+                ])
+                .trigger(
+                    TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::Any,
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: Expr::Const(1),
+                    },
+                ),
         )
         .add_pokemon(
             TO_HAND,
@@ -333,6 +353,28 @@ fn no_prizes_are_taken_only_when_the_condition_holds() {
         let taken = 6 - game.state().zones(YOU).prizes().len();
         assert_eq!(taken, usize::from(!by_attack), "by_attack: {by_attack}");
         assert_eq!(game.waiting(), (OPPONENT, NEW_ACTIVE));
+    }
+}
+
+/// きぜつしたときの効果で条件を満たしても、サイドをとれない（公式 Q&A の「まやかし」と希望のアミュレット）。
+/// きぜつしたときに満たしていれば、そのあと外れても、とれないまま（推測）。
+#[test]
+fn no_prizes_can_start_with_an_on_knock_out_effect() {
+    for (hand, taken) in [(0, 1), (1, 0), (2, 0), (3, 1)] {
+        let mut game = game(
+            Side::new().active(ATTACKER),
+            Side::new()
+                .active(NO_PRIZES_BY_HAND)
+                .bench(PLAIN)
+                .hand(vec![ENERGY; hand])
+                .deck([ENERGY; 3]),
+        );
+        attack(&mut game);
+        if taken > 0 {
+            take_prizes(&mut game, YOU, 1);
+        }
+        assert_eq!(game.waiting(), (OPPONENT, NEW_ACTIVE), "{hand}");
+        assert_eq!(6 - game.state().zones(YOU).prizes().len(), taken, "{hand}");
     }
 }
 
