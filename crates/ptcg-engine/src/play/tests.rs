@@ -16,9 +16,9 @@ use crate::effect::{
     PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::{AbilityIndex, CardId};
-use crate::state::GameState;
+use crate::state::{GameState, InvariantViolation, ZoneError};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
-use crate::zones::Zone;
+use crate::zones::{Location, Zone};
 
 /// 炎のたねポケモン。HP 100、にげるためのエネルギーは 2 個。
 const MON: CardId = CardId(1);
@@ -97,6 +97,9 @@ const UNPARALYZABLE: CardId = CardId(14);
 const STADIUM: CardId = CardId(31);
 const OTHER_STADIUM: CardId = CardId(32);
 const TOOL: CardId = CardId(33);
+/// 2 枚を組み合わせて 1 枚として出すスタジアムの、左と右。
+const LEFT: CardId = CardId(91);
+const RIGHT: CardId = CardId(92);
 
 /// 自分のベンチポケモンを 1 匹選び、選ばずに集め直して手札にもどすグッズ。
 const BENCH_TO_HAND_ITEM: CardId = CardId(42);
@@ -567,6 +570,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
         )
         .add_stadium(STADIUM, [])
         .add_stadium(OTHER_STADIUM, [])
+        .add_paired_stadium([LEFT, RIGHT], [])
         .add_tool(TOOL, [])
         .build()
 }
@@ -702,6 +706,97 @@ fn a_new_stadium_sends_the_old_one_to_its_owners_discard() {
     assert!(game.ids(OPPONENT, Zone::Stadium).is_empty());
     assert_eq!(game.ids(OPPONENT, Zone::Discard), [STADIUM]);
     assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+#[test]
+fn a_paired_stadium_needs_both_halves_from_the_hand() {
+    // 公式 Q&A（伝説の溶岩洞）：1 枚だけでは出せず、「右」と「左」を組み合わせる。「右」2 枚では出せない。
+    for hand in [vec![LEFT], vec![RIGHT], vec![RIGHT, RIGHT]] {
+        let mut game = game(Side::new().active(MON).hand(hand.clone()));
+        assert!(!play_offered(&mut game, hand[0]), "{hand:?}");
+    }
+    // トラッシュの 1 枚とは組み合わせられない。
+    let mut game = game(Side::new().active(MON).hand([LEFT]).discard([RIGHT]));
+    assert!(!play_offered(&mut game, LEFT));
+}
+
+#[test]
+fn a_paired_stadium_enters_as_one_stadium_from_either_half() {
+    let hand = [RIGHT, STADIUM, LEFT, LEFT];
+    let boards = [LEFT, RIGHT].map(|half| {
+        let mut game = game(Side::new().active(MON).hand(hand));
+        assert!(play_offered(&mut game, half));
+        game.play(half);
+        assert_eq!(game.ids(YOU, Zone::Stadium), [LEFT, RIGHT]);
+        assert_eq!(game.ids(YOU, Zone::Hand), [STADIUM, LEFT]);
+        assert_eq!(game.state().check_invariants(), Ok(()));
+        // 番に 1 枚のスタジアムとして数える。
+        assert!(!play_offered(&mut game, STADIUM));
+        let view = game.state().observe(OPPONENT);
+        let seen = view.player(YOU);
+        assert_eq!(seen.stadium().unwrap().id(), LEFT);
+        assert_eq!(seen.stadium_partner().unwrap().id(), RIGHT);
+        let saved = serde_json::to_value(game.state()).unwrap();
+        let restored = GameState::restore(saved, game.catalog()).unwrap();
+        assert_eq!(&restored, game.state());
+        game.ids(YOU, Zone::Stadium)
+    });
+    assert_eq!(boards[0], boards[1]);
+}
+
+#[test]
+fn both_halves_leave_play_together() {
+    // 公式 Q&A（伝説の溶岩洞）：別のスタジアムが出たら、2 枚ともトラッシュする。
+    let mut game = Scenario::new(catalog())
+        .you(
+            Side::new()
+                .active(MON)
+                .hand([LEFT, RIGHT, STADIUM])
+                .prizes([ENERGY])
+                .deck([ENERGY; 5]),
+        )
+        .opponent(
+            Side::new()
+                .active(OTHER)
+                .prizes([ENERGY])
+                .deck([ENERGY; 5])
+                .stadium(RIGHT),
+        )
+        .build();
+    assert_eq!(game.ids(OPPONENT, Zone::Stadium), [LEFT, RIGHT]);
+    // 同じ名前のスタジアムは出せない。
+    assert!(!play_offered(&mut game, LEFT));
+    assert!(!play_offered(&mut game, RIGHT));
+    game.play(STADIUM);
+    assert!(game.ids(OPPONENT, Zone::Stadium).is_empty());
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [LEFT, RIGHT]);
+    assert_eq!(game.ids(YOU, Zone::Stadium), [STADIUM]);
+    assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+#[test]
+fn half_of_a_paired_stadium_is_not_a_valid_board() {
+    let mut game = game(Side::new().active(MON).hand([LEFT, STADIUM]).stadium(LEFT));
+    let hand = Location::new(YOU, Zone::Hand);
+    let stadium = Location::new(YOU, Zone::Stadium);
+    // そろっている所には、もう置けない。
+    let extra = game.in_hand(YOU, LEFT);
+    let refused = Err(ZoneError::LocationFull(stadium));
+    assert_eq!(game.state_mut().move_card(extra, hand, stadium), refused);
+
+    let discard = Location::new(YOU, Zone::Discard);
+    let top = game.state().zones(YOU).stadium().unwrap();
+    game.state_mut().move_card(top, stadium, discard).unwrap();
+    assert_eq!(game.ids(YOU, Zone::Discard), [LEFT, RIGHT]);
+    game.state_mut().move_card(extra, hand, stadium).unwrap();
+    let other = game.in_hand(YOU, STADIUM);
+    assert_eq!(game.state_mut().move_card(other, hand, stadium), refused);
+    let player = YOU;
+    let half = InvariantViolation::WrongStadiumPartner {
+        player,
+        partner: None,
+    };
+    assert!(game.state().check_invariants().unwrap_err().contains(&half));
 }
 
 #[test]

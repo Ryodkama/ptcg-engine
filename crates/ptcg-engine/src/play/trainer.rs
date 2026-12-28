@@ -7,7 +7,7 @@ use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::event::Event;
 use crate::history::Happening;
-use crate::ids::{CardIdx, PlayerId};
+use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::Frame;
 use crate::state::GameState;
@@ -39,7 +39,9 @@ pub(crate) fn hand_choices(
                 && usable_from_hand(state, player, card)
         }
         TrainerKind::Stadium => {
-            stadium_may_enter(state, turn, card) && !same_name_in_play(state, card)
+            stadium_may_enter(state, turn, card)
+                && !same_name_in_play(state, card)
+                && played_together(state, player, card).is_some()
         }
         TrainerKind::Tool => {
             return state
@@ -66,19 +68,39 @@ fn usable_from_hand(state: &GameState, player: PlayerId, card: CardIdx) -> bool 
         && trainer_effect_usable(state, player, card, Some(card))
 }
 
-/// `player` が手札の `card` を使うときに、同時に使うカード。`card` がはじめ。枚数が足りなければ `None`。
+/// `player` が手札の `card` を使うときに、同時に使うカード。`card` がはじめだが、組み合わせて出すスタジアムは、
+/// 場に置く順。足りなければ `None`。
 pub(crate) fn played_together(
     state: &GameState,
     player: PlayerId,
     card: CardIdx,
 ) -> Option<Vec<CardIdx>> {
     let id = state.card(card)?.id();
+    if state.catalog().stadium_partner(id).is_some() {
+        // 「2種類の「伝説の溶岩洞」を組み合わせて、1枚のスタジアムとして場に出す」（カードのルール）。
+        let halves = state.catalog().stadium_cards(id).into_iter();
+        return halves
+            .map(|half| {
+                if half == id {
+                    Some(card)
+                } else {
+                    in_hand(state, player, half)
+                }
+            })
+            .collect();
+    }
     let usage = state.catalog().trainer_effect(id);
     let copies = usage.map_or(1, |usage| usize::from(usage.copies));
     let hand = state.zones(player).hand().iter().copied();
     let others = hand.filter(|&other| other != card && same_name(state, other, card));
     let cards: Vec<_> = [card].into_iter().chain(others).take(copies).collect();
     (cards.len() == copies).then_some(cards)
+}
+
+/// `player` の手札にある、最初の `id` のカード。
+fn in_hand(state: &GameState, player: PlayerId, id: CardId) -> Option<CardIdx> {
+    let mut hand = state.zones(player).hand().iter().copied();
+    hand.find(|&card| state.card(card).is_some_and(|card| card.id() == id))
 }
 
 /// グッズかサポート `card` の効果を、`player` が今使えるか。手札から使うなら、`playing` はそのカード。
@@ -182,6 +204,8 @@ pub(crate) fn play(
     let hand = Location::new(player, Zone::Hand);
     match state.catalog().kind(id).and_then(CardKind::trainer) {
         Some(TrainerKind::Stadium) => {
+            let cards = played_together(state, player, card)
+                .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
             // 場のスタジアムは、出した人のトラッシュへ移してから入れ替える。
             for owner in PlayerId::ALL {
                 if let Some(old) = state.zones(owner).stadium() {
@@ -192,7 +216,9 @@ pub(crate) fn play(
                     )?;
                 }
             }
-            state.move_card(card, hand, Location::new(player, Zone::Stadium))?;
+            for &card in &cards {
+                state.move_card(card, hand, Location::new(player, Zone::Stadium))?;
+            }
             state.mark_used(OncePerTurn::PlayStadium)?;
             let turn = state.turn();
             state.history_mut().record_played(turn, player, card);

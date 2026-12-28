@@ -126,9 +126,11 @@ const RETRY_TOOL: CardId = CardId(49);
 const PEEK_ITEM: CardId = CardId(50);
 /// 相手のサイドを 1 枚オモテにし、相手の手札のカードと入れ替えてよい。
 const MEDDLE_ITEM: CardId = CardId(51);
+/// 2 枚を組み合わせて 1 枚として出すスタジアム。おたがいのベンチは 4 匹まで。
+pub(crate) const HALVES: [CardId; 2] = [CardId(52), CardId(53)];
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 38] = [
+const POOL: [CardId; 40] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -167,6 +169,8 @@ const POOL: [CardId; 38] = [
     RETRY_TOOL,
     PEEK_ITEM,
     MEDDLE_ITEM,
+    HALVES[0],
+    HALVES[1],
 ];
 const BASICS: [CardId; 11] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
@@ -817,6 +821,13 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             [Passive::new(
                 Recipients::Players(Whose::Both),
                 ContinuousEffect::BenchCapacity(3),
+            )],
+        )
+        .add_paired_stadium(
+            HALVES,
+            [Passive::new(
+                Recipients::Players(Whose::Both),
+                ContinuousEffect::BenchCapacity(4),
             )],
         )
         .add_stadium(

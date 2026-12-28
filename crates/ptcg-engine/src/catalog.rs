@@ -14,6 +14,7 @@ mod usage;
 use std::fmt;
 use std::sync::Arc;
 
+use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
@@ -144,6 +145,14 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のスタジアムが、場に出ているこの名前のスタジアムをトラッシュしなければ場に出せないなら、その名前の
     /// カード。そのスタジアムを出した番でも場に出せる。無いか、知らない ID なら `None`。
     fn stadium_replaces(&self, _id: CardId) -> Option<CardId> {
+        None
+    }
+
+    /// 2 枚を組み合わせて 1 枚のスタジアムとして場に出すカードの、`id` と組み合わせるカード。1 枚で出せるか、
+    /// 知らない ID なら `None`。
+    ///
+    /// 2 枚は、たがいに組み合わせるカードで、名前と効果が同じ。
+    fn stadium_partner(&self, _id: CardId) -> Option<CardId> {
         None
     }
 
@@ -317,6 +326,15 @@ pub struct Hp(pub u16);
 #[serde(transparent)]
 pub struct PrizeCount(pub u8);
 
+/// スタジアム `id` を場に置くときの、すべてのカード。組み合わせるカードは ID の順にし、どちらから出しても
+/// 同じ盤面にする。
+pub(crate) fn stadium_cards(catalog: &dyn CardCatalog, id: CardId) -> ArrayVec<CardId, 2> {
+    let mut cards: ArrayVec<CardId, 2> = [id].into_iter().collect();
+    cards.extend(catalog.stadium_partner(id));
+    cards.sort_unstable();
+    cards
+}
+
 /// 状態が持つカードの定義。
 ///
 /// 定義は保存せず、比べもしない。保存と比較の対象は対戦の様子で、定義は復元する側が渡す。
@@ -398,6 +416,16 @@ impl Catalog {
     /// `id` のスタジアムを出すときにトラッシュする、決まった名前のスタジアム。無ければ `None`。
     pub(crate) fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
         self.0.stadium_replaces(id)
+    }
+
+    /// `id` と組み合わせて 1 枚のスタジアムになるカード。1 枚で出せるなら `None`。
+    pub(crate) fn stadium_partner(&self, id: CardId) -> Option<CardId> {
+        self.0.stadium_partner(id)
+    }
+
+    /// スタジアム `id` を場に置くときの、すべてのカード（[`stadium_cards`]）。
+    pub(crate) fn stadium_cards(&self, id: CardId) -> ArrayVec<CardId, 2> {
+        stadium_cards(self.0.as_ref(), id)
     }
 
     /// `id` のポケモンの進化段階。ポケモンでなければ `None`。

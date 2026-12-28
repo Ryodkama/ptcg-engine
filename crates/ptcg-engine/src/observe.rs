@@ -116,6 +116,8 @@ pub struct PlayerView {
     deck: HiddenZone,
     prizes: HiddenZone,
     stadium: Option<CardView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stadium_partner: Option<CardView>,
     playing: Vec<CardView>,
     setup: SetupReport,
     effects: Vec<PlayerEffectView>,
@@ -174,6 +176,12 @@ impl PlayerView {
     #[must_use]
     pub fn stadium(&self) -> Option<CardView> {
         self.stadium
+    }
+
+    /// 場のスタジアムと組み合わせて、1 枚のスタジアムになっているカード。1 枚のスタジアムなら `None`。公開の情報。
+    #[must_use]
+    pub fn stadium_partner(&self) -> Option<CardView> {
+        self.stadium_partner
     }
 
     /// 使っている途中のグッズとサポート。公開の情報。
@@ -700,6 +708,9 @@ impl GameState {
             deck: self.deck_view(zones.deck(), me),
             prizes: self.prizes_view(zones.prizes(), me),
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
+            stadium_partner: zones
+                .stadium_partner()
+                .and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
             setup: self.setup_report(owner),
             effects: self

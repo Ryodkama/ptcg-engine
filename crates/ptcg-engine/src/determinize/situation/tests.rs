@@ -20,7 +20,7 @@ use crate::effect::{Cond, Effect, Expr, Flips, PlayerSpec, Target, Var, holds_no
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
-use crate::testing::random_battle::{STADIUM, WIDE, catalog};
+use crate::testing::random_battle::{HALVES, STADIUM, WIDE, catalog};
 use crate::turn::TurnInfo;
 
 /// JSON の値のどこか 1 か所を、無作為に書き換える。
@@ -86,7 +86,7 @@ fn numbers(info: &InformationSet) -> Vec<CardIdx> {
             numbers.extend(pokemon.tools());
         }
         numbers.extend(zones.discard());
-        numbers.extend(zones.stadium());
+        numbers.extend(zones.cards(Zone::Stadium));
         if player == info.me {
             numbers.extend(zones.hand());
         } else {
@@ -136,12 +136,13 @@ fn main_scenes(
 #[test]
 fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
     let mut compared = 0;
-    let mut seen = [false; 5];
+    let mut seen = [false; 6];
     main_scenes(0..24, 3, |state, info, _| {
         let situation = info.situation().unwrap();
         for side in [&situation.own.public, &situation.opponent.public] {
             seen[0] |= side.trims_first == Some(true);
             seen[4] |= !side.prizes_taken.is_empty();
+            seen[5] |= side.stadium == Some(HALVES[0]);
             for pokemon in side.field() {
                 seen[1] |= pokemon.devolved;
                 seen[2] |= pokemon.attack_damage_taken.0 > 0;
@@ -165,7 +166,7 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
         compared += 1;
     });
     assert!(compared > 100, "{compared}");
-    assert_eq!(seen, [true; 5]);
+    assert_eq!(seen, [true; 6]);
 }
 
 /// 受けたワザのダメージは、自分の番なら前の番、相手の番なら今の番のものとして組み立てる。
@@ -312,6 +313,37 @@ fn wide_benches() -> Situation {
     theirs.public.bench = bench;
     theirs.public.stadium = Some(WIDE);
     situation
+}
+
+/// 2 枚を組み合わせたスタジアムは、どちらか 1 枚を書けば 2 枚とも場にあり、デッキの枚数にも 2 枚と数える。
+#[test]
+fn a_paired_stadium_is_written_as_one_card() {
+    for half in HALVES {
+        let mut situation = wide_benches();
+        let field = vec![PokemonSituation::new(BASIC); 4];
+        situation.own.public.bench = field.clone();
+        situation.own.deck.count = 46;
+        situation.opponent.public.bench = field;
+        situation.opponent.public.stadium = Some(half);
+        // `WIDE` のときより、ベンチの 2 匹が減って、スタジアムのカードが 1 枚増える。
+        situation.opponent.deck.count = 42;
+        let info = situation.information_set(catalog()).unwrap();
+        let seen = info.observe();
+        let theirs = seen.player(THEM);
+        assert_eq!(theirs.stadium().unwrap().id(), HALVES[0]);
+        assert_eq!(theirs.stadium_partner().unwrap().id(), HALVES[1]);
+        let written = info.situation().unwrap();
+        assert_eq!(written.opponent.public.stadium, Some(HALVES[0]));
+
+        let mut deck = vec![BASIC; 5];
+        deck.extend(HALVES);
+        deck.extend([EVOLVED, ITEM]);
+        deck.resize(60, ENERGY);
+        let state = info
+            .determinize(&deck, &mut GameRng::from_seed([1; 32]))
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+    }
 }
 
 /// `trims_first` を省いても、ベンチの枠を変えているスタジアムの持ち主から、ベンチを減らす。

@@ -871,7 +871,7 @@ impl GameState {
                 location: from,
             });
         }
-        if !self.zones(to.player).has_room(to.zone) {
+        if !self.zones(to.player).has_room(to.zone) && !self.completes_stadium(card, to) {
             return Err(ZoneError::LocationFull(to));
         }
         // 場に出るカードには新しい番号を振るので、振れるかを先に確かめる。
@@ -885,12 +885,11 @@ impl GameState {
                 Some((_, pokemon)) => pokemon.cards().map(with_viewers).collect(),
                 None => smallvec![with_viewers(card)],
             },
-            Zone::Deck
-            | Zone::Hand
-            | Zone::Discard
-            | Zone::Prizes
-            | Zone::Stadium
-            | Zone::Playing => smallvec![with_viewers(card)],
+            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Playing => {
+                smallvec![with_viewers(card)]
+            }
+            // 組み合わせたスタジアムは、2 枚とも動く。
+            Zone::Stadium => zones.cards(Zone::Stadium).map(with_viewers).collect(),
         };
         // 上で、from にあることと to に空きがあることを確かめたので、取り除くのも置くのも成功する。
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
@@ -941,7 +940,10 @@ impl GameState {
                     let pokemon = self.issue_pokemon_id(moved, turn_number);
                     self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
                 } else {
-                    self.zones_mut(to.player).insert_at(to.zone, moved, end);
+                    let to_zones = self.zones_mut(to.player);
+                    for &(moved, _) in &moving {
+                        to_zones.insert_at(to.zone, moved, end);
+                    }
                 }
             }
         }
@@ -972,6 +974,22 @@ impl GameState {
             }
         }
         Ok(())
+    }
+
+    /// `card` を `to` に置くと、そこに 1 枚だけあるスタジアムとの組み合わせがそろうか。
+    fn completes_stadium(&self, card: CardIdx, to: Location) -> bool {
+        let zones = self.zones(to.player);
+        let id = |card: CardIdx| self.card(card).map(CardInstance::id);
+        to.zone == Zone::Stadium
+            && zones.stadium_partner().is_none()
+            && id(card).is_some()
+            && id(card) == self.wanted_partner(to.player)
+    }
+
+    /// `player` が出したスタジアムと、組み合わせていなければならないカード。
+    fn wanted_partner(&self, player: PlayerId) -> Option<CardId> {
+        let stadium = self.card(self.zones(player).stadium()?)?;
+        self.catalog.stadium_partner(stadium.id())
     }
 
     /// 持ち主の手札、山札、サイドにある `cards` を、この順に、誰にも見せずに山札のいちばん下へ動かす。もどす順を
@@ -2485,6 +2503,13 @@ impl GameState {
             {
                 violations.push(InvariantViolation::NotStadium(card));
             }
+            let partner = zones.stadium_partner();
+            let partner_id = partner
+                .and_then(|card| self.card(card))
+                .map(CardInstance::id);
+            if partner_id != self.wanted_partner(player) {
+                violations.push(InvariantViolation::WrongStadiumPartner { player, partner });
+            }
             let capacity = zones.bench_capacity();
             if usize::from(capacity) > MAX_BENCH {
                 violations.push(InvariantViolation::InvalidBenchCapacity { player, capacity });
@@ -2973,6 +2998,13 @@ pub enum InvariantViolation {
     NotStadium(CardIdx),
     /// 場にスタジアムが 2 枚以上ある。
     TwoStadiums,
+    /// 2 枚を組み合わせるスタジアムが 1 枚だけで場にあるか、組み合わせるカードでないカードと一緒にある。
+    WrongStadiumPartner {
+        /// スタジアムを出したプレイヤー。
+        player: PlayerId,
+        /// 組み合わせているカード。
+        partner: Option<CardIdx>,
+    },
     /// フレームが、盤面から導く値と食い違う（にげる途中でトラッシュした数がコストを超える、など）。
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
