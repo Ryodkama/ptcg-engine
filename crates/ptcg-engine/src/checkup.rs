@@ -19,7 +19,7 @@ use crate::knockout::{self, KnockOutFrame};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
-use crate::trigger::{self, TriggerFrame, TriggerTiming};
+use crate::trigger::{self, TriggerEvent, TriggerFrame, TriggerTiming};
 use crate::turn::{TurnFrame, TurnInfo};
 
 /// 番の終わりとポケモンチェックのフレーム。
@@ -156,7 +156,8 @@ impl CheckupFrame {
                 }
                 CheckupStage::EffectsAfter => {
                     self.stage = CheckupStage::KnockOut;
-                    if let Some(rest) = self.remaining.take() {
+                    let remaining = self.remaining.take();
+                    if let Some(rest) = trigger::add_checkup_events(state, remaining) {
                         state.push_frame(Frame::Checkup(self));
                         state.push_frame(Frame::Trigger(rest));
                         return Ok(Progress::Running);
@@ -325,8 +326,17 @@ fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondi
             face,
         });
     }
-    if face == CoinFace::Heads {
-        state.recover_condition(card, condition);
+    match face {
+        CoinFace::Heads => {
+            state.recover_condition(card, condition);
+        }
+        CoinFace::Tails => {
+            if condition == SpecialCondition::Asleep
+                && let Some(pokemon) = state.pokemon_id(card)
+            {
+                state.push_trigger_event(TriggerEvent::StayedAsleep { pokemon });
+            }
+        }
     }
     true
 }

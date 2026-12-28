@@ -510,6 +510,13 @@ impl<'a> Scope<'a> {
                 PokemonFilter::RemainingHpAtMost(most) => {
                     self.remaining_hp(pokemon).is_some_and(|hp| hp <= most)
                 }
+                PokemonFilter::DamagedOrInCondition => {
+                    pokemon.damage_counters().0 > 0 || !pokemon.conditions().is_empty()
+                }
+                PokemonFilter::MaxHpIs(wanted) => {
+                    let values = self.state.derived().pokemon(pokemon.card());
+                    values.is_some_and(|values| values.max_hp() == Some(wanted))
+                }
                 PokemonFilter::LeastRemainingHpExceptThis => {
                     Some(pokemon.id()) != self.pokemon && least == Some(self.remaining_hp(pokemon))
                 }
@@ -698,6 +705,8 @@ impl<'a> Scope<'a> {
             | PokemonFilter::EvolvedOfType(_)
             | PokemonFilter::WithDamageCounters(_)
             | PokemonFilter::RemainingHpAtMost(_)
+            | PokemonFilter::MaxHpIs(_)
+            | PokemonFilter::DamagedOrInCondition
             | PokemonFilter::LeastRemainingHpExceptThis => false,
         }
     }
@@ -997,6 +1006,20 @@ impl<'a> Scope<'a> {
                     let values = derived.pokemon(pokemon.card());
                     let resistance = values.and_then(PokemonDerived::resistance);
                     resistance.is_some_and(|resistance| resistance.energy_type == wanted)
+                })
+            }
+            &Cond::WeakToTypeOf(weak, of) => {
+                let derived = self.state.derived();
+                let of = self.targets(of);
+                let types: Vec<EnergyType> = (of.iter())
+                    .filter_map(|pokemon| derived.pokemon(pokemon.card()))
+                    .flat_map(PokemonDerived::types)
+                    .copied()
+                    .collect();
+                self.targets(weak).iter().any(|pokemon| {
+                    let values = derived.pokemon(pokemon.card());
+                    let weakness = values.and_then(PokemonDerived::weakness);
+                    weakness.is_some_and(|weakness| types.contains(&weakness.energy_type))
                 })
             }
             &Cond::Matches(target, filter) => {

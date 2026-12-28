@@ -32,6 +32,9 @@ pub enum TriggerWhen {
     /// 自分のバトル場のこのタイプのポケモンが、相手のポケモンからワザのダメージを受けたとき。場所は、
     /// [`TriggerWhen::DamagedInActiveByOpponent`] と同じく、ダメージを受けた時点で見る。
     OwnDamagedInActiveByOpponent(EnergyType),
+    /// [`TriggerWhen::OwnDamagedInActiveByOpponent`] と同じで、タイプの代わりに、どちらかのカードと同じ名前の
+    /// ポケモン（「「●●（『ポケモンex』をふくむ）」」）。名前が 1 つなら、同じカードを 2 つ並べる。
+    OwnNamedDamagedInActiveByOpponent([CardId; 2]),
     /// 相手の番に、相手のバトルポケモンがベンチにもどるたび。入れ替えでも、にげるでも働き、場を離れたときは
     /// 働かない（公式 Q&A のムウマージex「うずまくことだま」とフトゥー博士のシナリオ）。値は、もどったときに
     /// このポケモンがいた場所。そのあとで入れ替わっても変わらない（同じカードの Q&A のパルキア「ワームホール」と、
@@ -63,6 +66,9 @@ pub enum TriggerWhen {
     EndOfTurn(Whose),
     /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。
     Checkup,
+    /// ポケモンチェックで、このポケモンがねむりから回復しなかったとき。特殊状態の確認のあとに、ほかのポケモンチェックの
+    /// 効果と同じく順番を選んで行う。
+    StayedAsleep,
     /// ポケモンがきぜつしたとき。トラッシュする前に働く（きぜつの処理の手順 2、p.12、52）。
     KnockedOut {
         /// きぜつしたポケモン。

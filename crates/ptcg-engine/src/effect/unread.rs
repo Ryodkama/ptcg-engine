@@ -287,6 +287,8 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
+        | PokemonFilter::MaxHpIs(_)
+        | PokemonFilter::DamagedOrInCondition
         | PokemonFilter::LeastRemainingHpExceptThis
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
@@ -338,7 +340,7 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
         | Selection::Units(count)
         | Selection::UpToUnits(count) => in_expr(count, var),
         Selection::Between(min, max) => in_expr(min, var) || in_expr(max, var),
-        Selection::AnyNumber | Selection::All => false,
+        Selection::AnyNumber | Selection::All | Selection::OneOfEach(_) => false,
     }
 }
 
@@ -391,6 +393,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::InCondition(target, _)
         | Cond::Resists(target, _)
         | Cond::IsActive(target) => in_target(*target, var),
+        Cond::WeakToTypeOf(weak, of) => in_target(*weak, var) || in_target(*of, var),
         Cond::Matches(target, filter) => in_target(*target, var) || in_pokemon_filter(*filter, var),
         // 解決しているワザのきぜつは、変数とは別に持つ。
         Cond::KnockedOutByThisAttack(_)

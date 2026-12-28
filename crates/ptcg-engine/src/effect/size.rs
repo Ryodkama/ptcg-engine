@@ -141,6 +141,7 @@ fn of_selection(selection: &Selection, depth: u32) -> Option<u64> {
         Selection::Repeated(count) => total([of_expr(count, depth), within(most(count))]),
         Selection::Between(low, high) => total([of_expr(low, depth), of_expr(high, depth)]),
         Selection::AnyNumber | Selection::All => Some(1),
+        Selection::OneOfEach(types) => within(u64::try_from(types.len()).unwrap_or(u64::MAX)),
     }
 }
 
@@ -203,6 +204,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::IsActive(_)
         | Cond::Matches(..)
         | Cond::Resists(..)
+        | Cond::WeakToTypeOf(..)
         | Cond::UsedAbilityNamed(..) => Some(1),
     }
 }

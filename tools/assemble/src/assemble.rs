@@ -1914,6 +1914,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
         | Cond::Resists(..)
+        | Cond::WeakToTypeOf(..)
         | Cond::Matches(..)
         | Cond::IsActive(_) => false,
     }

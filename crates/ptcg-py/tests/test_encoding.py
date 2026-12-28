@@ -125,6 +125,8 @@ LISTENERS = [
     {"OpponentsActiveBenched": "Any"},
     {"OpponentsActiveBenched": "Active"},
     "DiscardedFromDeckByOpponent",
+    {"OwnNamedDamagedInActiveByOpponent": [1, 1]},
+    "StayedAsleep",
     {"EnergyAttachedFromHand": {"Field": "Opponent"}},
     {"EvolvedFromHand": {"Field": "Opponent"}},
 ]

@@ -22,7 +22,7 @@ use crate::catalog::{
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
-use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now};
+use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now, same_name};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
@@ -142,6 +142,8 @@ pub(crate) enum TriggerEvent {
     EnergyDiscardedByAttack { energy: CardIdx, pokemon: PokemonId },
     /// `card` が、[`TriggerWhen::DiscardedFromDeckByOpponent`] の条件を満たして山札からトラッシュされた。
     DiscardedFromDeck { card: CardIdx },
+    /// ポケモンチェックのコインがウラで、`pokemon` がねむりから回復しなかった。
+    StayedAsleep { pokemon: PokemonId },
     /// 場のポケモンがきぜつした。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
     KnockedOut {
         pokemon: PokemonId,
@@ -181,6 +183,7 @@ impl TriggerEvent {
             | TriggerEvent::EvolvedFromHand { pokemon, .. }
             | TriggerEvent::EnergyAttached { pokemon, .. }
             | TriggerEvent::EnergyDiscardedByAttack { pokemon, .. }
+            | TriggerEvent::StayedAsleep { pokemon }
             | TriggerEvent::KnockedOut { pokemon, .. } => (pokemon, DamageCounters::default()),
         };
         EventFacts {
@@ -199,6 +202,7 @@ impl TriggerEvent {
             TriggerEvent::EnergyDiscardedByAttack { .. } => TriggerTiming::AfterAttack,
             TriggerEvent::DiscardedFromDeck { .. } => TriggerTiming::OnDiscardedFromDeck,
             TriggerEvent::KnockedOut { .. } => TriggerTiming::OnKnockOut,
+            TriggerEvent::StayedAsleep { .. } => TriggerTiming::Checkup,
         }
     }
 }
@@ -366,6 +370,24 @@ pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Opti
     }
     let pending = collect(state, &occasions);
     (!pending.is_empty()).then(|| TriggerFrame::new(timing, pending))
+}
+
+/// ポケモンチェックで特殊状態を確かめたことで働く効果を、まだ行っていない `remaining` に足す。
+pub(crate) fn add_checkup_events(
+    state: &mut GameState,
+    remaining: Option<TriggerFrame>,
+) -> Option<TriggerFrame> {
+    let events = state.triggers_mut().take(TriggerTiming::Checkup);
+    if events.is_empty() {
+        return remaining;
+    }
+    let occasions: Vec<Occasion> = events.into_iter().map(Occasion::Event).collect();
+    let pending = collect(state, &occasions);
+    match remaining {
+        Some(remaining) => Some(remaining.with_more(pending)),
+        None if pending.is_empty() => None,
+        None => Some(TriggerFrame::new(TriggerTiming::Checkup, pending)),
+    }
 }
 
 /// `occasions` のそれぞれに働く効果を、機会の順、聞いているものの順に並べる。
@@ -671,6 +693,22 @@ impl Listener<'_> {
                     }) if turn.player() != self.user && is_of_type(state, pokemon, wanted)
                 )
             }
+            TriggerWhen::OwnNamedDamagedInActiveByOpponent(names) => {
+                let Occasion::Event(TriggerEvent::Damaged {
+                    pokemon,
+                    received: true,
+                    in_active_by_opponent: true,
+                    ..
+                }) = occasion
+                else {
+                    return false;
+                };
+                let named = |name| {
+                    field_pokemon(state, pokemon)
+                        .is_some_and(|pokemon| same_name(state, pokemon.card(), name))
+                };
+                turn.player() != self.user && names.into_iter().any(named)
+            }
             TriggerWhen::OpponentsActiveBenched(position) => {
                 let Occasion::Event(TriggerEvent::Benched { owner, facing, .. }) = occasion else {
                     return false;
@@ -731,6 +769,11 @@ impl Listener<'_> {
                 matches!(occasion, Occasion::EndOfTurn) && is_whose(whose, self.user, turn.player())
             }
             TriggerWhen::Checkup => matches!(occasion, Occasion::Checkup),
+            TriggerWhen::StayedAsleep => matches!(
+                occasion,
+                Occasion::Event(TriggerEvent::StayedAsleep { pokemon })
+                    if Some(pokemon) == self.holder
+            ),
             TriggerWhen::KnockedOut { pokemon: of, when } => {
                 let Occasion::Event(TriggerEvent::KnockedOut {
                     pokemon,

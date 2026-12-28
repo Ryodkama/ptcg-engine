@@ -878,7 +878,7 @@ impl<'a> Walker<'a> {
             | Selection::Units(count)
             | Selection::UpToUnits(count) => self.count(count),
             Selection::Between(_, max) => self.count(max),
-            Selection::AnyNumber | Selection::All => None,
+            Selection::AnyNumber | Selection::All | Selection::OneOfEach(_) => None,
         };
         if available == Some(0) || limit == Some(0) {
             self.known.filled.remove(store);
@@ -1046,6 +1046,10 @@ impl<'a> Walker<'a> {
                 let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
                 (!of_chosen).then(|| self.scope.holds(cond))
             }
+            Cond::WeakToTypeOf(weak, of) => {
+                let of_chosen = |target: &Target| matches!(target, Target::Chosen(_));
+                (!of_chosen(weak) && !of_chosen(of)).then(|| self.scope.holds(cond))
+            }
             Cond::Evolved(target)
             | Cond::EvolvedFrom(target, _)
             | Cond::HasPreEvolution(target)
@@ -1127,6 +1131,8 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::EvolvedOfType(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
+        | PokemonFilter::MaxHpIs(_)
+        | PokemonFilter::DamagedOrInCondition
         | PokemonFilter::LeastRemainingHpExceptThis
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)

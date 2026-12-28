@@ -1272,6 +1272,7 @@ impl Assembler {
             TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::OwnDamagedInActiveByOpponent(_)
+            | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_)
             | TriggerWhen::KnockedOut { .. } => {
                 tables.push(&self.usage.against_attacker);
             }
@@ -1285,6 +1286,7 @@ impl Assembler {
             | TriggerWhen::BasicPutOnBench { .. }
             | TriggerWhen::EnergyAttachedFromHand(_)
             | TriggerWhen::EvolvedFromHand(_)
+            | TriggerWhen::StayedAsleep
             | TriggerWhen::Checkup => {}
         }
         let (steps, effect) = self.effect(&body, &tables, card)?;
