@@ -292,6 +292,7 @@ names! {
         Attack "Attack" = EffectPrompt::Attack,
         YesNo "YesNo" = EffectPrompt::YesNo,
         Option "Option" = EffectPrompt::Option { .. },
+        Reflip "Reflip" = EffectPrompt::Reflip { .. },
     }
 }
 
@@ -476,6 +477,7 @@ names! {
             ContinuousEffect::CannotPlayPokemonWithAbility { .. },
         TrainersNeedHeads "TrainersNeedHeads" = ContinuousEffect::TrainersNeedHeads,
         ToolCapacity "ToolCapacity" = ContinuousEffect::ToolCapacity(_),
+        ReflipAttackCoins "ReflipAttackCoins" = ContinuousEffect::ReflipAttackCoins,
     }
 }
 

@@ -340,6 +340,13 @@ pub enum EffectPrompt {
     Attack,
     /// 「のぞむなら」の部分を行うか。[`Choice::Yes`] か [`Choice::No`] で答える。
     YesNo,
+    /// ワザの効果で投げたコインの結果をなくし、はじめから投げなおすか。[`Choice::Yes`] か [`Choice::No`] で答える。
+    Reflip {
+        /// オモテの数。
+        heads: u32,
+        /// ウラの数。
+        tails: u32,
+    },
     /// 効果の中から 1 つを選ぶ。[`Choice::Option`] で答える。
     Option {
         /// 選べる効果の数。

@@ -236,6 +236,15 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 .into())
         },
     },
+    Whole {
+        key: "自分の番ごとに1回、このカードをつけている{type}ポケモンのワザで自分がコインを投げたとき、\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
+        build: |p, _| {
+            let typed = FieldFilter::new(Whose::Own, Position::Any);
+            let typed = typed.of_type(p.params.energy_type(0)?);
+            Ok(holder(typed, ContinuousEffect::ReflipAttackCoins))
+        },
+    },
     // 3 枚より少なければ、あるだけ見る（公式 Q&A）。
     Whole {
         key: "自分の山札を上から{n}枚見て、好きな順番に入れ替えて、山札の上にもどす。\

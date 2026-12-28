@@ -45,7 +45,8 @@ row! {
         decision_remaining: Number, "これから選ぶものも含めた、のせるダメカンか、個数で選ぶエネルギーの残りの数。ほかでは -1";
         decision_reason: Category(v::NEW_ACTIVE), "NewActive で、出す理由";
         decision_timing: Category(v::TIMING), "TriggerOrder で、効果が働く時期";
-        decision_number: Number, "判断に付く数（引ける枚数、エネルギーの数、とる枚数、トラッシュする枚数、効果の数）";
+        decision_number: Number, "判断に付く数（引ける枚数、エネルギーの数、とる枚数、トラッシュする枚数、効果の数、投げなおす前のオモテの数）";
+        decision_coins: Number, "ワザのコインを投げなおすかの判断で、投げた数。ほかでは 0";
         decision_source: Entity, "UseCost と EffectChoice で、効果の出どころ";
         decision_source_card: Card, "decision_source のカード";
         picked: Number, "1 つずつ選ぶ判断で、もう選んだ数";
@@ -129,6 +130,7 @@ row! {
         healed: Flag, "この番に、HP を回復したか";
         moved_from_bench: Flag, "この番に、ベンチからバトル場に出たか";
         tool_attached_from_hand: Flag, "この番に、手札からどうぐをつけたか";
+        coins_reflipped: Flag, "この番に、ワザのコインを投げなおしたか";
         attack_damage_taken: Number, "最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージ。回復しても減らない";
     }
 }

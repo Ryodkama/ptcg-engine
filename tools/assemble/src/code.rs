@@ -1516,6 +1516,7 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
+            ContinuousEffect::ReflipAttackCoins => "ContinuousEffect::ReflipAttackCoins".to_owned(),
             ContinuousEffect::ToolCapacity(count) => {
                 format!("ContinuousEffect::ToolCapacity({count})")
             }

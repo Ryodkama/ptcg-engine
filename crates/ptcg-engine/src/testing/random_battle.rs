@@ -120,9 +120,11 @@ const BINGE: CardId = CardId(47);
 const PAIR_ITEM: CardId = CardId(48);
 /// 相手の山札をトラッシュするワザと、相手の効果で山札からトラッシュされたときに働く特性を持つ。
 const BURR: CardId = CardId(16);
+/// ワザのコインを投げなおせるどうぐ。
+const RETRY_TOOL: CardId = CardId(49);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 35] = [
+const POOL: [CardId; 36] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -158,6 +160,7 @@ const POOL: [CardId; 35] = [
     HOARDER,
     PAIR_ITEM,
     BURR,
+    RETRY_TOOL,
 ];
 const BASICS: [CardId; 11] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
@@ -846,6 +849,13 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
         )
         .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
         .add_item(PAIR_ITEM, UseEffect::new(change_basic()).played_together(2))
+        .add_tool(
+            RETRY_TOOL,
+            [Passive::new(
+                Recipients::This,
+                ContinuousEffect::ReflipAttackCoins,
+            )],
+        )
         .add_tool(
             TOOL,
             [

@@ -460,7 +460,7 @@ impl Recorder {
                 }
             }
             DecisionKind::EffectChoice {
-                prompt: EffectPrompt::YesNo,
+                prompt: EffectPrompt::YesNo | EffectPrompt::Reflip { .. },
                 ..
             } => {
                 self.observe(format!("yesno {}", p(player)), None);

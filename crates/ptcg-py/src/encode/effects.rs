@@ -161,6 +161,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoColorlessAttackCost
         | E::NoHeal
         | E::RetreatEnergyToHand
+        | E::ReflipAttackCoins
         | E::AvoidAttackDamageOnHeads
         | E::SurviveAttackOnHeads
         | E::SurviveAttackThenDiscard

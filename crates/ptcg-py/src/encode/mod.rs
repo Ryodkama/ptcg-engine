@@ -618,6 +618,10 @@ impl Encoding {
                 row.decision_prompt = v::prompt_code(prompt);
                 row.decision_number = match prompt {
                     EffectPrompt::Option { count } => i32::from(count),
+                    EffectPrompt::Reflip { heads, tails } => {
+                        row.decision_coins = number(heads.saturating_add(tails));
+                        number(heads)
+                    }
                     EffectPrompt::Cards
                     | EffectPrompt::Pokemon
                     | EffectPrompt::Order
@@ -759,6 +763,7 @@ fn pokemon_row(pokemon: &PokemonView) -> PokemonRow {
         healed: i32::from(turn.healed()),
         moved_from_bench: i32::from(turn.moved_from_bench()),
         tool_attached_from_hand: i32::from(turn.tool_attached_from_hand()),
+        coins_reflipped: i32::from(turn.coins_reflipped()),
         attack_damage_taken: i32::from(turn.attack_damage_taken().0).saturating_mul(10),
         attack0_cost: -1,
         attack1_cost: -1,

@@ -1,6 +1,6 @@
 //! 1 枚のために足した仕組み（#226）。
 
-use ptcg_engine::{EffectPeriod, TriggerTiming};
+use ptcg_engine::{EffectPeriod, EffectPrompt, TriggerTiming};
 
 use super::rulings::mist;
 use super::*;
@@ -489,4 +489,69 @@ fn it_does_not_answer_another_one() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.ids(YOU, Zone::Deck).len(), 2);
     assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), deck - 4);
+}
+
+// --- ワザのコインを投げなおすどうぐ ---
+
+const RETRY: &str = "自分の番ごとに1回、このカードをつけている無色ポケモンのワザで自分がコインを投げたとき、そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。";
+
+/// `energy_type` のポケモンが [`RETRY`] のどうぐをつけ、`text` のワザを使う場面。
+fn retrying(energy_type: EnergyType, text: &str, coins: &[CoinFace]) -> Game {
+    let mut user = with_text(Some((10, Some(DamageMark::Plus))), text);
+    user.pokemon_type = energy_type;
+    let you = Side::new().active(pokemon(HOLDER).tools([CARD]));
+    let card = trainer(CARD.0, TrainerKind::Tool, RETRY);
+    let scene = place(Vec::new(), user, card, you.deck([FIRE; 3]), plain());
+    scene.coins(coins.iter().copied()).build()
+}
+
+/// 投げた結果を見てから選び、投げなおすときは、はじめから投げる（公式 Q&A）。1 枚では、番に 1 回だけ。
+#[effect_test(
+    "自分の番ごとに1回、このカードをつけている無色ポケモンのワザで自分がコインを投げたとき、そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。"
+)]
+fn the_coins_of_an_attack_are_flipped_again() {
+    const UNTIL: &str = "ウラが出るまでコインを投げ、オモテの数×50ダメージ追加。";
+    for (again, dealt) in [(Choice::No, 6), (Choice::Yes, 11)] {
+        let coins = [Heads, Tails, Heads, Heads, Tails];
+        let mut game = retrying(EnergyType::Colorless, UNTIL, &coins);
+        let tool = game.active(YOU).tools()[0];
+        hit(&mut game);
+        let prompt = EffectPrompt::Reflip { heads: 1, tails: 1 };
+        let kind = DecisionKind::EffectChoice {
+            source: tool,
+            prompt,
+        };
+        assert_eq!(game.waiting(), (YOU, kind));
+        game.apply(again);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(counters(&game, OPPONENT), dealt);
+        assert_eq!(game.coins_left(), if again == Choice::Yes { 0 } else { 3 });
+    }
+}
+
+/// 無色ポケモンでなければ投げなおせない。
+#[test]
+fn only_a_colorless_pokemon_flips_again() {
+    const ONCE: &str = "コインを1回投げオモテなら、20ダメージ追加。";
+    let mut game = retrying(EnergyType::Fire, ONCE, &[Tails]);
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(counters(&game, OPPONENT), 1);
+}
+
+/// こんらんのコインは、ワザで投げるコインではない（公式 Q&A）。
+#[test]
+fn the_coin_of_confusion_is_not_flipped_again() {
+    const ONCE: &str = "コインを1回投げオモテなら、20ダメージ追加。";
+    let mut user = with_text(Some((10, Some(DamageMark::Plus))), ONCE);
+    user.pokemon_type = EnergyType::Colorless;
+    let active = pokemon(HOLDER).tools([CARD]);
+    let active = active.condition(SpecialCondition::Confused);
+    let card = trainer(CARD.0, TrainerKind::Tool, RETRY);
+    let you = Side::new().active(active).deck([FIRE; 3]);
+    let scene = place(Vec::new(), user, card, you, plain());
+    let mut game = scene.coins([Tails]).build();
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(counters(&game, OPPONENT), 0);
 }

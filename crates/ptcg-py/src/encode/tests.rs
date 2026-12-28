@@ -69,13 +69,14 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 6] = [
+const PROMPTS: [EffectPrompt; 7] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
     EffectPrompt::Attack,
     EffectPrompt::YesNo,
     EffectPrompt::Option { count: 3 },
+    EffectPrompt::Reflip { heads: 1, tails: 2 },
 ];
 
 const TIMINGS: [TriggerTiming; 8] = [
@@ -299,6 +300,7 @@ fn vocabulary_names_match_the_dictionary() {
             },
             E::BenchCapacity(3),
             E::ToolCapacity(2),
+            E::ReflipAttackCoins,
             E::AvoidAttackDamageOnHeads,
             E::SurviveAttackOnHeads,
             E::AttackCostBecomes {

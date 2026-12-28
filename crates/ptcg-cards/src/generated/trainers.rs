@@ -8187,6 +8187,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の番ごとに1回、このカードをつけている{type}ポケモンのワザで自分がコインを投げたとき、そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。（値 無色）
+    Entry {
+        key: "自分の番ごとに1回、\
+              このカードをつけている無色ポケモンのワザで自分がコインを投げたとき、\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::ReflipAttackCoins).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Colorless),
+                    ),
+                ),
+            ]
+            .into())
+        },
+    },
     // 規則 自分の番の終わりに、このカードをつけているポケモンがバトル場にいるなら、
     // 句 そのポケモンのHPを「{n}」回復する。（値 20）
     Entry {

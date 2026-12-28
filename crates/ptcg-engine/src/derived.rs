@@ -66,6 +66,18 @@ impl Source {
             Source::Applied(origin) => origin.card(),
         }
     }
+
+    /// 効果が書かれているカード。同じポケモンに付いているカードも見分ける。
+    fn printed_on(self) -> CardIdx {
+        match self {
+            Source::Tool { tool, .. } => tool,
+            Source::Energy { card, .. } => card,
+            Source::Ability { .. }
+            | Source::Fossil { .. }
+            | Source::Stadium { .. }
+            | Source::Applied(_) => self.card(),
+        }
+    }
 }
 
 /// ワザのダメージの修正 1 つ（docs/design-effects.md 3.2）。
@@ -467,6 +479,12 @@ impl PokemonDerived {
         let received = self.received.as_deref();
         let capacity = received.and_then(|received| received.tool_capacity);
         capacity.unwrap_or(DEFAULT_TOOL_CAPACITY).into()
+    }
+
+    /// ワザの効果のコインを投げなおさせる効果の、出どころのカード。
+    pub(crate) fn coin_reflips(&self) -> &[CardIdx] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.coin_reflips)
     }
 
     /// 相手のワザと特性の効果で、ダメカンがのらないか。
@@ -1835,6 +1853,7 @@ struct Received {
     counters_cannot_move: bool,
     survives_with_tool: bool,
     tool_capacity: Option<u8>,
+    coin_reflips: Vec<CardIdx>,
     no_energy_from_hand: bool,
     cannot_return_to_hand: bool,
     keeps_conditions: Vec<SpecialCondition>,
@@ -2073,6 +2092,9 @@ impl Received {
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
             // プレイヤーが受ける。
             ContinuousEffect::BenchCapacity(_) => {}
+            ContinuousEffect::ReflipAttackCoins => {
+                self.coin_reflips.push(entry.source.printed_on());
+            }
             ContinuousEffect::ToolCapacity(count) => {
                 self.tool_capacity = self.tool_capacity.max(Some(count));
             }
