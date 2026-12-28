@@ -18,8 +18,9 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 
 /// [`FullTimeline`] と [`PlayerTimeline`] の JSON の形の版。形を変えたら上げる。
 /// 2 で [`Event::DamageCountersMoved`](ptcg_engine::event::Event::DamageCountersMoved) を、
-/// 3 で [`Event::HandAbilityUsed`](ptcg_engine::event::Event::HandAbilityUsed) を足した。
-pub const TIMELINE_FORMAT: u32 = 3;
+/// 3 で [`Event::HandAbilityUsed`](ptcg_engine::event::Event::HandAbilityUsed) を、
+/// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を足した。
+pub const TIMELINE_FORMAT: u32 = 5;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

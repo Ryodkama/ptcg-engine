@@ -504,13 +504,6 @@ impl GameState {
         self.derived().pokemon(card)?.max_hp()
     }
 
-    /// 場のポケモン `card` の残り HP がなくなっているか。
-    pub(crate) fn is_knocked_out(&self, card: CardIdx) -> bool {
-        let pokemon = self.find_pokemon(card);
-        let pokemon = pokemon.and_then(|at| self.zones(at.player).find_pokemon(card));
-        pokemon.is_some_and(|(_, pokemon)| is_knocked_out(self.derived(), pokemon))
-    }
-
     /// 今の派生値。盤面が変わるまで、求めたものを使い直す。
     pub(crate) fn derived(&self) -> &Arc<Derived> {
         self.core.board.cache().get_or_compute(self)

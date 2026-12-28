@@ -186,7 +186,8 @@ fn can_attach_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> 
 }
 
 /// 手札の `tool` をつけると、最大 HP が小さくなって `pokemon` がきぜつするか。きぜつするなら手札からは
-/// つけられない（公式 Q&A の英雄のメダル）。
+/// つけられない（公式 Q&A の英雄のメダル）。どうぐの効果がなくなっていても同じ（公式 Q&A のジャミングタワーと
+/// フラダリラボ）。
 fn knocked_out_by_attaching(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
     let Some(card) = state.card(tool) else {
         return false;
@@ -198,7 +199,13 @@ fn knocked_out_by_attaching(state: &GameState, tool: CardIdx, pokemon: &FieldPok
     }
     let from = Location::new(card.owner(), Zone::Hand);
     let mut after = state.clone();
-    after.attach_tool(tool, from, pokemon.card()).is_ok() && after.is_knocked_out(pokemon.card())
+    if after.attach_tool(tool, from, pokemon.card()).is_err() {
+        return false;
+    }
+    let hp = after
+        .derived()
+        .max_hp_as_if_active(after.catalog(), pokemon.card(), tool);
+    hp.is_some_and(|hp| pokemon.damage_counters().knocks_out(hp))
 }
 
 /// 場の `pokemon` に、「ポケモンのどうぐ」をもう 1 枚つけられるか。

@@ -798,6 +798,44 @@ impl Derived {
         !self.hand_limits(player).bars_type_of(catalog, id)
     }
 
+    /// 場の `pokemon` の、付いている `tool` の最大 HP を変える効果がなくなっていないとしたときの最大 HP。
+    /// 効果の条件は見る。
+    pub(crate) fn max_hp_as_if_active(
+        &self,
+        catalog: &Catalog,
+        pokemon: CardIdx,
+        tool: CardIdx,
+    ) -> Option<Hp> {
+        let now = self.pokemon(pokemon)?.max_hp()?;
+        let board = Board {
+            catalog,
+            inputs: &self.inputs,
+        };
+        let mut field = field_pokemon(board);
+        let (mut entries, _) = entries(board, &field);
+        let negation = negate_first(board, &mut field, &mut entries);
+        let types = layer_two_types(board, &field, &entries, &negation);
+        let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
+        let known = LayerTwo {
+            types: &types,
+            max_hp: &max_hp,
+        };
+        let ability_active = |card| negation.ability_active(card);
+        let mut change = 0_i32;
+        for entry in &entries {
+            if entry.source != (Source::Tool { pokemon, tool }) || negation.is_active(entry) {
+                continue;
+            }
+            let entry = scaled(board, entry, &field, &ability_active, known);
+            if let ContinuousEffect::MaxHp(n) = entry.effect
+                && recipients(board, &entry, &field, ability_active, Some(known)).contains(&pokemon)
+            {
+                change = change.saturating_add(i32::from(n));
+            }
+        }
+        Some(change_max_hp(now, change))
+    }
+
     /// 手札から出せなくしている効果と、その出どころ。派生値は出どころを覚えないので、あるときだけ求め直す。
     pub(crate) fn hand_limit_sources(&self, catalog: &Catalog) -> Vec<HandLimit> {
         let mut limits = Vec::new();

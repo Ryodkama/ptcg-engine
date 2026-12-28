@@ -1094,6 +1094,21 @@ fn a_vmax_gives_up_hp_for_a_prize() {
         assert_eq!(game.offers(onto(to)), allowed);
         assert!(game.offers(onto(benched)));
     }
+    // どうぐの効果がなくなっていても、小さくなるぶんできぜつするならつけられない（公式 Q&A のジャミングタワー）
+    let tower = "おたがいのポケモン全員についている「ポケモンのどうぐ」の効果は、すべてなくなる。";
+    for (counters, allowed) in [(19, true), (20, false)] {
+        let you = Side::new().active(pokemon(SECOND).counters(counters));
+        let you = you.hand([CARD]).bench(pokemon(FIRST).counters(19));
+        let mut more = v_line();
+        more.push(trainer(FOURTH.0, TrainerKind::Stadium, tower));
+        let you = you.stadium(FOURTH);
+        let mut game = place(more, holder(), tool.clone(), you, plain()).build();
+        let (card, to) = (game.in_hand(YOU, CARD), game.active(YOU).card());
+        let benched = game.bench(YOU, 0).card();
+        let onto = |to| Choice::AttachTool { tool: card, to };
+        assert_eq!(game.offers(onto(to)), allowed);
+        assert!(game.offers(onto(benched)));
+    }
     let opponent = Side::new().active(pokemon(SECOND).tools([CARD]).counters(10));
     let mut game = place(v_line(), holder(), tool, plain(), opponent.bench(PLAIN)).build();
     game.use_attack(0);
