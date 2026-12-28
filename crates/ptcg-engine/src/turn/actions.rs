@@ -9,8 +9,8 @@ use crate::attachment;
 use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
-use crate::decision::{Choice, InternalError, NewActiveReason};
-use crate::derived::{Derived, PokemonDerived, Source};
+use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
+use crate::derived::{Derived, PokemonDerived, Source, most_more_cards};
 use crate::effect::attached_unit;
 use crate::event::Event;
 use crate::ids::CardIdx;
@@ -372,35 +372,35 @@ pub(super) fn answer_second_attack(
     attack::declare(state, declaration)
 }
 
-/// にげるためにトラッシュできるエネルギー。バトルポケモンに付いているもので、同じカードは
+/// にげるためにトラッシュできるエネルギーと、選ぶ枚数。バトルポケモンに付いているもので、同じカードは
 /// まとめる（付属物の無い 1 枚なので、docs/design-decisions.md 5 章の考えでまとめる）。
 ///
-/// `cost` 個のうち、これまでに `discarded` 個（最も少ない 1 枚は `smallest` 個）をトラッシュしたあと、選び終えたときに
-/// どの 1 枚を除いても足りなくなる選び方に入るカードだけを出す。2 個ぶんのカード 1 枚で
-/// 残りの 1 個を払ってもよい（p.24、30）。
+/// `cost` 個のうち、これまでに `cards` 枚で `discarded` 個ぶんをトラッシュした。数え方は、効果で選ぶときと同じ
+/// （[`most_more_cards`]）。公式 Q&A のダッシュポーチは、2 個でにげるのに 2 個ぶんの 2 枚を選べる。
 pub(super) fn retreat_energy_choices(
     state: &GameState,
     player: PlayerId,
     cost: u8,
     discarded: u8,
-    smallest: u8,
-) -> Vec<Choice> {
-    let Some(active) = state.zones(player).active() else {
-        return Vec::new();
-    };
-    let Some(derived) = state.derived().pokemon(active.card()) else {
-        return Vec::new();
-    };
-    let smallest = (discarded > 0).then_some(u32::from(smallest));
-    let candidates =
-        derived
-            .energy()
-            .cover_candidates(u32::from(discarded), smallest, u32::from(cost));
-    state
-        .distinct_cards(&candidates, CardKind::is_energy)
+    cards: u8,
+) -> Option<(Vec<Choice>, Picks)> {
+    let active = state.zones(player).active()?;
+    let energy = state.derived().pokemon(active.card())?.energy();
+    let attached = active.energies();
+    let (paid, count) = (u32::from(discarded), u32::from(cost));
+    let most = most_more_cards(state.config().rules, count, u32::from(cards), paid);
+    let most = usize::try_from(most)
+        .unwrap_or(usize::MAX)
+        .min(attached.len());
+    let after = |more: usize| cards.saturating_add(u8::try_from(more).unwrap_or(u8::MAX));
+    let least = energy.fewest_cards(count.saturating_sub(paid));
+    let picks = Picks::new(after(least), after(most))?.with_picked(cards)?;
+    let choices = state
+        .distinct_cards(attached, CardKind::is_energy)
         .into_iter()
         .map(Choice::Card)
-        .collect()
+        .collect();
+    Some((choices, picks))
 }
 
 /// にげるためのエネルギーを置く領域。置き換える効果を受けていれば手札（docs/design-effects.md 5 章）。
@@ -420,7 +420,7 @@ fn push_retreat(state: &mut GameState, cost: u8) {
         TurnFrame::RetreatEnergy {
             cost,
             discarded: 0,
-            smallest: 0,
+            cards: 0,
         },
         TurnFrame::RetreatSwitch,
     ];
@@ -498,9 +498,13 @@ pub(super) fn answer_retreat_energy(
     state: &mut GameState,
     cost: u8,
     discarded: u8,
-    smallest: u8,
+    cards: u8,
     choice: Choice,
 ) -> Result<(), InternalError> {
+    // 必要な個数に届いたので、もうトラッシュしない。
+    if choice == Choice::Done {
+        return Ok(());
+    }
     let Choice::Card(energy) = choice else {
         return Err(InternalError::UnexpectedChoice(choice));
     };
@@ -508,15 +512,10 @@ pub(super) fn answer_retreat_energy(
     let units = attached_unit(state, energy).map_or(1, |unit| unit.count);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     state.detach_energy(energy, retreat_energy_pile(state, player))?;
-    let smallest = if discarded == 0 {
-        units
-    } else {
-        smallest.min(units)
-    };
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
         cost,
         discarded: discarded.saturating_add(units),
-        smallest,
+        cards: cards.saturating_add(1),
     }));
     Ok(())
 }

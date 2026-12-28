@@ -224,19 +224,27 @@ fn one_energy_that_counts_as_two_is_enough() {
     doubler.abilities.push(ability(doubling));
     let mut all = cards(with_text(Some((90, None)), text), no_card());
     all.push(CardData::Pokemon(doubler));
-    let active = pokemon(PLAIN).energies([FIRE, GRASS]);
-    let opponent = Side::new().active(active).bench(OTHER);
-    let mut game = scenario_of(all, Side::new().active(HOLDER), opponent).build();
-    game.state_mut().take_events();
-    game.use_attack(0);
-    game.yes();
-    pick(&mut game, GRASS);
-    // 2 個選んだので、もう聞かれずに相手の番になる。
-    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
-    let left = game.active(OPPONENT).energies().to_vec();
-    let left: Vec<CardId> = left.into_iter().map(|card| game.id_of(card)).collect();
-    assert_eq!(left, [FIRE]);
-    assert_eq!(shuffles(&mut game), [OPPONENT]);
+    // 1 枚を 2 個としても、1 個ずつ 2 枚でも選べる。
+    for both in [false, true] {
+        let active = pokemon(PLAIN).energies([FIRE, GRASS]);
+        let opponent = Side::new().active(active).bench(OTHER);
+        let you = Side::new().active(HOLDER);
+        let mut game = scenario_of(all.clone(), you, opponent).build();
+        game.state_mut().take_events();
+        game.use_attack(0);
+        game.yes();
+        pick(&mut game, GRASS);
+        if both {
+            pick(&mut game, FIRE);
+        } else {
+            game.done();
+        }
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let left = game.active(OPPONENT).energies().to_vec();
+        let left: Vec<CardId> = left.into_iter().map(|card| game.id_of(card)).collect();
+        assert_eq!(left, if both { vec![] } else { vec![FIRE] });
+        assert_eq!(shuffles(&mut game), [OPPONENT]);
+    }
 }
 
 /// 選択肢の番号が枚数になる。山札より多くは選べない（公式の記述なし）。
