@@ -6,6 +6,7 @@ mod continuous;
 mod hand;
 mod last_cards;
 mod rulings;
+mod scarlet;
 mod trainers;
 mod using;
 

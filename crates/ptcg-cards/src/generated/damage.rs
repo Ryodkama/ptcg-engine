@@ -2180,6 +2180,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモン以外の、ダメカンがのっているおたがいのポケモン全員に、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 50）
+    Entry {
+        key: "このポケモン以外の、ダメカンがのっているおたがいのポケモン全員に、\
+              それぞれ50ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::BothFields,
+                filter: PokemonFilter::AllOf(PokemonTraits {
+                    except_this: true,
+                    damaged: true,
+                    ..PokemonTraits::default()
+                }),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 50))
+            .and(unprinted()))
+        },
+    },
     // 句 このワザのダメージは、弱点・抵抗力と、相手のバトルポケモンにかかっている効果を計算しない。
     Entry {
         key: "このワザのダメージは、弱点・抵抗力と、\
@@ -2806,6 +2824,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))))
         },
     },
+    // 全体 のぞむなら、ウラになっている自分のサイドを1枚選び、オモテにする。その場合、{n}ダメージ追加。（対戦が終わるまで、そのサイドはオモテのまま。）（値 80）
+    Entry {
+        key: "のぞむなら、ウラになっている自分のサイドを1枚選び、オモテにする。\
+              その場合、80ダメージ追加。\
+              （対戦が終わるまで、そのサイドはオモテのまま。）",
+        build: |_| {
+            Ok(before_damage(optional(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: PlayerSpec::You,
+                    store: Var(0),
+                },
+                Effect::ShowPrize {
+                    prize: Var(0),
+                    face_up: true,
+                },
+            ])))
+            .and(bonus_damage(mul(
+                min(sub(add(Expr::Count(Var(0)), n(1)), n(1)), n(1)),
+                n(80),
+            ))))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ追加。（値 2、60、自分のベンチポケモンについているエネルギー）
     Entry {
         key: "のぞむなら、\
@@ -2894,6 +2934,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Var(0),
             ))
             .and(bonus_damage(mul(Expr::Count(Var(0)), n(40)))))
+        },
+    },
+    // 全体 のぞむなら、自分の手札をすべてトラッシュする。トラッシュした場合、{n}ダメージ追加。（値 120）
+    Entry {
+        key: "のぞむなら、自分の手札をすべてトラッシュする。\
+              トラッシュした場合、120ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(optional(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+            .and(bonus_damage(mul(
+                min(sub(add(Expr::Count(Var(0)), n(1)), n(1)), n(1)),
+                n(120),
+            ))))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ。（値 100）
@@ -6328,6 +6393,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 相手のバトルポケモンをベンチポケモンと入れ替える（バトル場に出すポケモンは相手が選ぶ）。その後、新しく出てきたポケモンに{n}ダメージ。（値 160）
+    Entry {
+        key: "相手のバトルポケモンをベンチポケモンと入れ替える（バトル場に出すポケモン\
+              は相手が選ぶ）。その後、新しく出てきたポケモンに160ダメージ。",
+        build: |_| {
+            Ok(
+                unprinted().and(effects(Effect::switch_opponent_active(Var(0)).and_then(
+                    Effect::Damage(DamageSpec::new(
+                        Target::Active(PlayerSpec::Opponent),
+                        n(160),
+                    )),
+                ))),
+            )
+        },
+    },
     // 句 相手のベンチの{kind}{n}匹に、{n}ダメージ。（値 1、60、「ポケモンex・V」）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
@@ -9027,6 +9107,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 自分の場の「{card_name}」と「{card_name}」の数×{n}ダメージ。自分の場の「{card_name}」と「{card_name}」全員にも、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 50、30）
+    Entry {
+        key: "自分の場の「{card_name}」と「{card_name}」の数×5\
+              0ダメージ。\
+              自分の場の「{card_name}」と「{card_name}」全員にも\
+              、それぞれ30ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+        build: |p| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Field(PlayerSpec::You),
+                filter: PokemonFilter::AllOf(PokemonTraits {
+                    name: Some(p.card(0)?),
+                    or_name: Some(p.card(1)?),
+                    ..PokemonTraits::default()
+                }),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        name: Some(p.card(0)?),
+                        or_name: Some(p.card(1)?),
+                        ..PokemonTraits::default()
+                    }),
+                },
+                50,
+            ))
+            .and(also_damage(Target::Chosen(Var(0)), 30)))
+        },
+    },
     // 句 自分の場の「{card_name}」の数×{n}ダメージ。（値 70）
     Entry {
         key: "自分の場の「{card_name}」の数×70ダメージ。",
@@ -9365,6 +9475,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
             ))
             .and(also_damage(Target::Chosen(Var(0)), 120)))
+        },
+    },
+    // 句 自分の山札を上から{n}枚トラッシュし、その中にあるエネルギーの枚数×{n}ダメージ。（値 3、80）
+    Entry {
+        key: "自分の山札を上から3枚トラッシュし、\
+              その中にあるエネルギーの枚数×80ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::DiscardDeckTop {
+                player: PlayerSpec::You,
+                count: n(3),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::CountOf(
+                    Var(0),
+                    CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                        CardFilter::Pokemon,
+                        CardFilter::AnyTrainer,
+                    ]))),
+                ),
+                80,
+            )))
         },
     },
     // 全体 自分の山札を上から{n}枚オモテにして、その中にある「未来」のカードの枚数×{n}ダメージ。オモテにした「未来」のカードはトラッシュし、残りのカードは山札にもどして切る。（値 5、70）
