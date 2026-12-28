@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_cards::{CardData, CardDb};
-use ptcg_engine::{AbilityIndex, AttackIndex, CardCatalog, CardId, Choice, GameState, PlayerId};
+use ptcg_engine::{
+    AbilityIndex, AttackIndex, CardCatalog, CardId, CardIdx, Choice, GameState, PlayerId,
+};
 
 /// カードの使い方の 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,13 +46,26 @@ pub(crate) fn collect(
     choice: Choice,
     uses: &mut BTreeSet<Use>,
 ) {
-    let id = |card| state.card(card).map(ptcg_engine::CardInstance::id);
     for owner in PlayerId::ALL {
         let zones = state.zones(owner);
         let field = zones.active().into_iter().chain(zones.bench());
-        uses.extend(field.filter_map(|p| id(p.card())).map(Use::InPlay));
+        uses.extend(
+            field
+                .filter_map(|p| id_of(state, p.card()))
+                .map(Use::InPlay),
+        );
     }
-    let used = match choice {
+    uses.extend(used_by(state, player, choice));
+}
+
+fn id_of(state: &GameState, card: CardIdx) -> Option<CardId> {
+    state.card(card).map(ptcg_engine::CardInstance::id)
+}
+
+/// `player` が `choice` を選ぶと、何を使うことになるか。
+pub(crate) fn used_by(state: &GameState, player: PlayerId, choice: Choice) -> Option<Use> {
+    let id = |card| id_of(state, card);
+    match choice {
         Choice::Play { card } | Choice::AttachTool { tool: card, .. } => id(card).map(Use::Played),
         Choice::UseAbility { pokemon, ability } => id(pokemon).map(|c| Use::Ability(c, ability)),
         Choice::UseStadium => PlayerId::ALL
@@ -80,8 +95,7 @@ pub(crate) fn collect(
         | Choice::Yes
         | Choice::No
         | Choice::Option(_) => None,
-    };
-    uses.extend(used);
+    }
 }
 
 /// カードで比べたいものの一覧。ポケモンはワザと特性ごと、トレーナーズは出したこと。
