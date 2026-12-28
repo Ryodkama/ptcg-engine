@@ -1855,3 +1855,87 @@ fn basic_energy_can_count_as_two() {
         }
     }
 }
+
+/// 特殊エネルギーの効果をなくす特性は、特性をなくす効果を先に受ける。特性の効果を受けなくする特殊エネルギーは、
+/// 相手の特性から守るが、自分の特性でなくなれば守らない（公式 Q&A の「フュージョンエネルギー」と
+/// プテラVSTAR、ヨノワール）。
+#[test]
+fn abilities_that_negate_special_energies_and_abilities_that_negate_abilities() {
+    const GUARD: CardId = CardId(60);
+    let negates_energy = Passive::new(
+        Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+        ContinuousEffect::NegateSpecialEnergy(1),
+    );
+    let negates_abilities =
+        Passive::new(opponents(Position::Any), ContinuousEffect::NegateAbilities);
+    let mut guard = crate::catalog::SpecialEnergyDef::new(Provides::AllTypes, 1);
+    guard.passives = vec![this(ContinuousEffect::NoOpponentsAbilityEffects)];
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, with_ability([this(ContinuousEffect::MaxHp(50))]))
+            .add_pokemon(ABILITY_B, with_ability([negates_energy]))
+            .add_pokemon(ABILITY_C, with_ability([negates_abilities]))
+            .add_special_energy_def(GUARD, guard)
+    });
+    // 自分のベンチ、相手のバトルポケモン、自分の特性が働くか、特殊エネルギーの効果がなくなるか。
+    let cases = [
+        (PLAIN, PLAIN, true, false),
+        // 相手の特性は、どちらも届かない。
+        (PLAIN, ABILITY_B, true, false),
+        (PLAIN, ABILITY_C, true, false),
+        // 自分の特性は届く。
+        (ABILITY_B, PLAIN, true, true),
+        // 自分の特性が先になくなるので、特殊エネルギーの効果は残る。
+        (ABILITY_B, ABILITY_C, true, false),
+    ];
+    for (bench, theirs, active, negated) in cases {
+        let game = Scenario::new(Arc::clone(&catalog))
+            .you(
+                Side::new()
+                    .active(pokemon(ABILITY_A).energies([GUARD]))
+                    .bench(bench),
+            )
+            .opponent(Side::new().active(theirs))
+            .build();
+        let d = derived(&game);
+        let own = of(&d, game.active(YOU).card());
+        assert_eq!(own.abilities_active(), active, "{bench:?} {theirs:?}");
+        assert_eq!(
+            own.special_energy_negated(),
+            negated,
+            "{bench:?} {theirs:?}"
+        );
+    }
+}
+
+/// 守っていた特殊エネルギーの効果がなくなると、ほかの相手の特性が届くようになる。
+#[test]
+fn losing_the_guard_lets_the_other_abilities_reach() {
+    const GUARD: CardId = CardId(60);
+    let basic = FieldFilter::new(Whose::Opponent, Position::Active);
+    let negates_active = Passive::new(Recipients::Field(basic), ContinuousEffect::NegateAbilities);
+    let negates_energy = Passive::new(
+        Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+        ContinuousEffect::NegateSpecialEnergy(1),
+    );
+    let mut guard = crate::catalog::SpecialEnergyDef::new(Provides::AllTypes, 1);
+    guard.passives = vec![this(ContinuousEffect::NoOpponentsAbilityEffects)];
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, with_ability([this(ContinuousEffect::MaxHp(50))]))
+            .add_pokemon(ABILITY_B, with_ability([negates_energy]))
+            .add_pokemon(ABILITY_C, with_ability([negates_active]))
+            .add_special_energy_def(GUARD, guard)
+    });
+    let game = Scenario::new(catalog)
+        .you(
+            Side::new()
+                .active(pokemon(ABILITY_A).energies([GUARD]))
+                .bench(ABILITY_B),
+        )
+        .opponent(Side::new().active(ABILITY_C))
+        .build();
+    let d = derived(&game);
+    let own = of(&d, game.active(YOU).card());
+    assert!(own.special_energy_negated());
+    assert!(!own.abilities_active());
+    assert_eq!(own.max_hp(), Some(Hp(60)));
+}
