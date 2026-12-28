@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::card::CardInstance;
-use crate::catalog::Hp;
+use crate::catalog::{Hp, TrainerKind, UseEffect};
 use crate::damage::DamageCounters;
 use crate::determinize::{AssumedZone, Assumption, DeterminizeError, InformationSet, ZoneProblem};
 use crate::ids::CardName;
@@ -15,6 +15,10 @@ use crate::testing::{Checked, OPPONENT, check_information_set};
 /// 同じ名前のポケモン。HP は 60、80、60。
 const TWINS: [CardId; 3] = [CardId(31), CardId(32), CardId(33)];
 const NAME: CardName = CardName(TWINS[0]);
+/// 効果が `quiz` のサポート。
+const QUIZ: CardId = CardId(34);
+/// 相手の手札のサポートの効果を、ワザの効果として使うポケモン。
+const COPIER: CardId = CardId(35);
 
 fn cards() -> Arc<dyn CardCatalog> {
     let twin = |hp| TestPokemon::basic(EnergyType::Water, hp).named_as(TWINS[0]);
@@ -22,6 +26,23 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(TWINS[0], twin(60))
         .add_pokemon(TWINS[1], twin(80))
         .add_pokemon(TWINS[2], twin(60))
+        .add_supporter(QUIZ, UseEffect::new(quiz()))
+        .add_pokemon(
+            COPIER,
+            TestPokemon::basic(EnergyType::Water, 60)
+                .attack_without_damage(&[])
+                .effect(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Trainer(TrainerKind::Supporter),
+                        store: V0,
+                    },
+                    Effect::UseTrainerEffect(V0),
+                ])),
+        )
         .build()
 }
 
@@ -238,10 +259,55 @@ fn a_known_card_can_be_the_told_one() {
     let deck = deck_of(state, YOU);
     let known = state.zones(YOU).hand()[0];
     let info = state.information_set(OPPONENT).unwrap();
-    let told = (0..60).map(|_| {
+    let mut found = BTreeSet::new();
+    for _ in 0..60 {
         let built = info.determinize(&deck, &mut rng).unwrap();
-        built.told_card().unwrap() == known
-    });
-    let told: BTreeSet<bool> = told.collect();
-    assert_eq!(told, BTreeSet::from([false, true]));
+        let told = built.told_card().unwrap();
+        let only_one = built.named_in_hand(YOU, NAME).len() == 1;
+        found.insert((told == known, only_one));
+        // どのカードかは、伝えたプレイヤーだけに分かる。
+        assert_eq!(held_by_effects(&built, OPPONENT), []);
+        assert_eq!(held_by_effects(&built, YOU), [told]);
+    }
+    let all = [(false, false), (true, false), (true, true)];
+    assert_eq!(found, BTreeSet::from(all));
+}
+
+/// 解決している効果が持つカードのうち、`viewer` に見えるもの。
+fn held_by_effects(state: &GameState, viewer: PlayerId) -> Vec<CardIdx> {
+    let observation = state.observe(viewer);
+    let held = observation
+        .resolving()
+        .iter()
+        .flat_map(|effect| effect.held());
+    held.map(|card| card.idx()).collect()
+}
+
+/// サポートの効果をワザの効果として使っても、作り直した状態で、名前を伝えたカードが決まる。
+#[test]
+fn an_attack_can_tell_a_name() {
+    let you = Side::new()
+        .active(COPIER)
+        .hand([OTHER, TWINS[1], FILLER])
+        .deck([FIRE_ENERGY, FIRE_ENERGY, FIRE_ENERGY])
+        .prizes([TWINS[0]]);
+    let opponent = Side::new().active(MON).hand([QUIZ]).prizes([OTHER]);
+    let mut game = Scenario::new(cards()).you(you).opponent(opponent).build();
+    game.use_attack(0);
+    let chosen = game.in_hand(YOU, TWINS[1]);
+    game.choose(chosen);
+    assert_eq!(game.decision().player(), OPPONENT);
+    let state = game.state();
+    let deck = deck_of(state, YOU);
+    let info = state.information_set(OPPONENT).unwrap();
+    let mut rng = GameRng::from_seed([6; 32]);
+    for _ in 0..20 {
+        let mut built = info.determinize(&deck, &mut rng).unwrap();
+        let told = built.told_card().unwrap();
+        assert!(built.named_in_hand(YOU, NAME).contains(&told));
+        built.step();
+        built.apply(Choice::OtherNumber).unwrap();
+        built.step();
+        assert!(built.is_known(told, OPPONENT));
+    }
 }

@@ -100,6 +100,8 @@ const EVENTS = {
   HiddenCardMoved: (e) => `裏向きのカード：${place(e.from)} → ${place(e.to)}`,
   CardRevealed: (e) => `${PLAYER_NAMES[e.owner]}の${cardName(e.card)}を${PLAYER_NAMES[e.to]}が見た`,
   HiddenCardRevealed: (e) => `${PLAYER_NAMES[e.owner]}のカードを${PLAYER_NAMES[e.to]}が見た`,
+  NameTold: (e) => `${PLAYER_NAMES[e.player]}が「${idName(e.name)}」の名前を伝えた`,
+  HpAnswered: (e) => `${PLAYER_NAMES[e.player]}が HP を${e.hp === null ? "ほかの数" : ` ${e.hp} `}と答えた`,
   TurnedFaceUp: (e) => `${cardName(e.card)}を表にした`,
   TurnStarted: (e) => `${e.number} 番目の番（${PLAYER_NAMES[e.player]}）が始まった`,
   EnergyAttached: (e) => `${pokemonName(e.pokemon)}に${cardName(e.energy)}をつけた`,
@@ -159,6 +161,8 @@ const CHOICES = {
   Yes: () => "行う",
   No: () => "行わない",
   Option: (option) => `${option + 1} つ目の効果`,
+  Number: (number) => `${number}`,
+  OtherNumber: () => "ほかの数",
 };
 function choiceText(choice, active) {
   const [kind, fields] = unpack(choice);

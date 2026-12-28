@@ -259,7 +259,7 @@ fn labels(
     Ok(labels)
 }
 
-/// `value` の中の [`CardView`] の名前を足す。
+/// `value` の中の [`CardView`] と、伝えた名前を足す。
 fn add_labels(
     value: &Value,
     label: &impl Fn(CardId) -> Option<CardLabel>,
@@ -268,7 +268,8 @@ fn add_labels(
     match value {
         Value::Object(fields) => {
             let id = fields.get("idx").and(fields.get("id"));
-            let id = id.and_then(Value::as_u64);
+            // 名前だけを伝える出来事の `name` は、その名前のカードの ID。
+            let id = id.or(fields.get("name")).and_then(Value::as_u64);
             if let Some(id) = id.and_then(|id| u32::try_from(id).ok()).map(CardId)
                 && !labels.contains_key(&id)
                 && let Some(label) = label(id)
