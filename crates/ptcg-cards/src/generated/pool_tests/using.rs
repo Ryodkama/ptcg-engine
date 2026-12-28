@@ -220,6 +220,29 @@ fn energy_that_cannot_stay_still_counts_as_attached() {
     assert_eq!(counters(&game, OPPONENT), 2);
 }
 
+/// 特性の効果を受けないポケモンにつけようとすると、つけずにトラッシュする。「むしばむのろい」は働かない（公式 Q&A の
+/// シンボラーとテラキオンEX「パンプスマッシュ」からの類推）。
+#[effect_test(
+    "自分の番に、このカードを手札から出して進化させたとき、1回使える。相手の手札を見て、その中からエネルギーを1枚選び、相手のポケモンにつける。"
+)]
+fn energy_for_a_pokemon_without_ability_effects_is_discarded() {
+    let mut cursed = named(FIRST, "のろうポケモン", 300);
+    cursed.abilities.push(ability(CURSE));
+    let mut guarded = named(SECOND, "まもるポケモン", 300);
+    guarded.abilities.push(ability(
+        "このポケモンは、相手のポケモンから特性の効果を受けない。",
+    ));
+    let opponent = Side::new().active(SECOND).hand([FIRE]).deck([FIRE; 3]);
+    let cards = vec![CardData::Pokemon(cursed), CardData::Pokemon(guarded)];
+    let mut game = leaping(cards, Some(FIRST), opponent);
+    pick(&mut game, FIRE);
+    pick(&mut game, SECOND);
+    main_phase(&mut game);
+    assert_eq!(attached(&game, OPPONENT), [0]);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [FIRE]);
+    assert_eq!(counters(&game, OPPONENT), 0);
+}
+
 /// 山札が無ければ使えない（公式 Q&A）。
 #[effect_test(
     "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。自分の山札を上から1枚見て、もとにもどす。"

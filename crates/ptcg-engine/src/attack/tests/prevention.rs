@@ -11,6 +11,7 @@ use crate::effect::{
     Selection, SwitchReceiver, Target, Var,
 };
 use crate::ids::OwnerId;
+use crate::{GameConfig, RuleSet};
 
 /// ワザを使う炎のポケモン。ワザはテストごとに決める。
 const USER: CardId = CardId(1);
@@ -266,6 +267,72 @@ fn protection_gained_later_keeps_effects_already_received() {
             .conditions()
             .has(crate::SpecialCondition::Poisoned)
     );
+}
+
+/// 効果を受けないポケモンにつけようとした、手札（公式 Q&A のシンボラーとテラキオンEX「パンプスマッシュ」）、
+/// 山札（同じくビクティニEX「エナジーターボ」）、トラッシュ（スイクンとメガライボルトEX「ターボボルト」）の
+/// エネルギーは、トラッシュする。互換モードでは動かさない。
+#[test]
+fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
+    let always = ContinuousEffect::NoAttackEffects(DamageCondition::Always);
+    for (zone, place) in [
+        (CardZone::Hand, Zone::Hand),
+        (CardZone::Deck, Zone::Deck),
+        (CardZone::Discard, Zone::Discard),
+    ] {
+        let effect = Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone,
+                },
+                filter: CardFilter::BasicEnergy,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::AttachEnergy {
+                cards: V0,
+                to: Target::Bench(PlayerSpec::You),
+            },
+        ]);
+        let game = |rules| {
+            let guard = Passive::new(Recipients::This, always);
+            let cards = TestCatalog::new()
+                .add_pokemon(USER, using(effect.clone()))
+                .add_pokemon(GUARDED, plain().ability([guard]))
+                .add_pokemon(FILL, plain().stage(Stage::Stage1))
+                .add_energy(ENERGY, FIRE)
+                .build();
+            let you = Side::new().active(USER).bench(GUARDED).prizes([FILL]);
+            let you = match zone {
+                CardZone::Hand => you.hand([ENERGY]),
+                CardZone::Deck => you.deck([ENERGY, FILL]),
+                CardZone::Discard => you.discard([ENERGY]),
+            };
+            let mut game = Scenario::new(cards)
+                .you(you)
+                .opponent(Side::new().active(GUARDED).deck([FILL; 3]).prizes([FILL]))
+                .config(GameConfig {
+                    rules,
+                    ..GameConfig::default()
+                })
+                .build();
+            game.use_attack(0);
+            let choices = game.decision().choices().to_vec();
+            let mut cards = choices.into_iter();
+            let energy = cards.find(|choice| matches!(choice, Choice::Card(_)));
+            game.apply(energy.unwrap());
+            game.decision();
+            assert_eq!(game.bench(YOU, 0).energies(), []);
+            assert_eq!(game.state().check_invariants(), Ok(()));
+            game
+        };
+        let official = game(RuleSet::Official);
+        assert_eq!(official.ids(YOU, Zone::Discard), [ENERGY], "{zone:?}");
+        let compatible = game(RuleSet::CabtCompatible);
+        assert!(compatible.ids(YOU, place).contains(&ENERGY), "{zone:?}");
+    }
 }
 
 #[test]
