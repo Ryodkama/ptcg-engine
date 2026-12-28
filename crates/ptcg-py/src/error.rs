@@ -3,6 +3,7 @@
 use std::fmt;
 use std::io;
 
+use ptcg_api::ReplayError;
 use ptcg_engine::{DeterminizeError, NewGameError, PlayerId, SituationError};
 
 /// 対戦を作る、進める、保存するときのエラー。
@@ -56,6 +57,8 @@ pub enum GameError {
     Threads(String),
     /// 保存できないか、保存したものを読めない。
     Save(String),
+    /// 記録を作れないか、使えない。
+    Replay(ReplayError),
     /// engine の不具合（panic を含む）。
     Engine(String),
 }
@@ -95,12 +98,19 @@ impl fmt::Display for GameError {
             GameError::Settings(message) => f.write_str(message),
             GameError::Threads(message) => write!(f, "スレッドを作れない: {message}"),
             GameError::Save(message) => write!(f, "保存と読み込みに失敗した: {message}"),
+            GameError::Replay(error) => error.fmt(f),
             GameError::Engine(message) => write!(f, "engine の不具合: {message}"),
         }
     }
 }
 
 impl std::error::Error for GameError {}
+
+impl From<ReplayError> for GameError {
+    fn from(error: ReplayError) -> Self {
+        GameError::Replay(error)
+    }
+}
 
 /// デッキのファイルを読めない理由。
 #[derive(Debug)]

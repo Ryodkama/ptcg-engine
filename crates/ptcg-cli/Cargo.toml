@@ -17,6 +17,7 @@ clap = { version = "4.6.10", default-features = false, features = [
   "std",
   "usage",
 ] }
+ptcg-api = { path = "../ptcg-api" }
 ptcg-cards = { path = "../ptcg-cards" }
 ptcg-engine = { path = "../ptcg-engine" }
 rand_chacha = "0.10.0"

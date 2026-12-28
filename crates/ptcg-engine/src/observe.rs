@@ -816,8 +816,10 @@ impl GameState {
         views
     }
 
-    /// 領域の添字はアリーナを指す（不変条件）ので、`None` にはならない。
-    pub(crate) fn card_view(&self, idx: CardIdx) -> Option<CardView> {
+    /// `idx` のカード。見えるかどうかに関わらないので、そのままプレイヤーに見せない。アリーナに無い添字なら `None` で、
+    /// 領域の添字ではならない（不変条件）。
+    #[must_use]
+    pub fn card_view(&self, idx: CardIdx) -> Option<CardView> {
         self.card(idx).map(|card| CardView { idx, id: card.id() })
     }
 }
