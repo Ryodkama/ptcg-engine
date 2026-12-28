@@ -2,7 +2,7 @@ use ptcg_engine::ChanceMode;
 
 use super::super::tests::{BASIC, CALL, DRAW, FIRE, Player, answer, apply, catalog, deck, hand};
 use super::*;
-use crate::{Event, Refusal, SaveError, Waiting, Zone};
+use crate::{Event, Refusal, ReplayError, SaveError, Waiting, Zone};
 
 const ME: PlayerId = PlayerId::P0;
 const RIVAL: PlayerId = PlayerId::P1;
@@ -328,6 +328,20 @@ fn unseen_cards_can_be_shuffled_and_restored() {
     drawn.sort_unstable_by_key(|card| card.map(|card| card.idx()));
     drawn.dedup();
     assert!(drawn.len() > 3, "{drawn:?}");
+}
+
+/// 指定した手札や引き直しは対戦の記録に書けないので、一人回しの記録は作らない。
+#[test]
+fn a_solo_game_has_no_replay() {
+    let mut game = solo_game(8, idle());
+    let not_recorded =
+        |game: &Game| matches!(game.replay(catalog()), Err(ReplayError::NotRecorded));
+    assert!(not_recorded(&game));
+    until_main_action_of_anyone(&mut game);
+    game.rewind(Rewind::Step).unwrap();
+    assert!(not_recorded(&game));
+    let saved = game.save().unwrap();
+    assert!(not_recorded(&Game::restore(catalog(), &saved).unwrap()));
 }
 
 /// ふつうの対戦では、保存して再開しても、一人回しの操作は断る。

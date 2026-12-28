@@ -10,7 +10,9 @@
 //!    外すには、列から除いて渡し直す。
 //! 3. [`Game::apply`] で確定する。
 
+mod replay;
 mod solo;
+mod timeline;
 
 use std::fmt;
 use std::sync::Arc;
@@ -23,8 +25,16 @@ use ptcg_engine::{
 use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 
+use replay::ReplayLog;
+pub use replay::{
+    Checkpoint, Digest, Mismatch, MismatchKind, Played, REPLAY_FORMAT, Replay, ReplayError,
+    ReplayStep, Seed,
+};
 pub use solo::{Rewind, SoloError, SoloOpponent, SoloSetup, SoloStatus, TurnStart};
 use solo::{Solo, Step};
+pub use timeline::{
+    CardLabel, FullFrame, FullTimeline, HiddenCards, PlayerFrame, PlayerTimeline, TIMELINE_FORMAT,
+};
 
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
 pub const VIEW_FORMAT: u32 = 1;
@@ -89,7 +99,7 @@ pub enum Waiting {
 }
 
 /// 対戦の終わり方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum End {
     /// ルールで勝敗が決まり、このプレイヤーが勝った。
     Win(PlayerId),
@@ -291,6 +301,8 @@ struct Session {
     /// プレイヤー 0 と 1 の出来事。
     events: [Events; 2],
     forfeit: Option<(PlayerId, ForfeitReason)>,
+    /// [`Game::replay`] のもと。一人回しと、持たない版で保存した対戦では `None`。
+    replay: Option<ReplayLog>,
     /// [`GameState::reported_negations`]。保存するときだけ入れる。
     reported_negations: Vec<(CardIdx, CardIdx)>,
     /// 一人回しのときだけ持つ。
@@ -334,25 +346,27 @@ impl Game {
         let cards = catalog.fingerprint();
         if let Some(solo) = setup.solo.take() {
             let solo = Solo::new(&setup, solo);
-            return Ok(Self::begin(solo.start(catalog)?, cards, Some(solo)));
+            let state = solo.start(catalog)?;
+            return Ok(Self::begin(state, cards, solo.into_session()));
         }
+        let session = Session {
+            replay: Some(ReplayLog::new(setup.seed)),
+            ..Session::default()
+        };
         let state = GameState::new(catalog, setup.decks, setup.seed)?;
         let mut state = state.with_config(setup.config);
         state.set_event_recording(EventRecording::On);
-        Ok(Self::begin(state, cards, None))
+        Ok(Self::begin(state, cards, session))
     }
 
     /// まだ何も進めていない `state` から、最初に待つ所まで進める。
-    fn begin(mut state: GameState, cards: Option<u64>, solo: Option<Solo>) -> Self {
-        let start = solo.is_some().then(|| state.clone());
+    fn begin(mut state: GameState, cards: Option<u64>, session: Session) -> Self {
+        let start = session.solo.is_some().then(|| state.clone());
         let result = state.step();
         let mut game = Self {
             state,
             result,
-            session: Session {
-                solo,
-                ..Session::default()
-            },
+            session,
             cards,
             start,
         };
@@ -475,6 +489,7 @@ impl Game {
         next.answer(me, before.len(), last)?;
         self.state = next.state;
         self.result = next.result;
+        self.log_steps(answer.choices.iter().copied().map(ReplayStep::Choice));
         self.advance(Some(me), &next.logs);
         self.finish_step(|| Step::Answer(me, answer.choices.clone()));
         Ok(())
@@ -542,6 +557,7 @@ impl Game {
     /// コインの結果を待っていないとき。対戦は変わらない。
     pub fn apply_chance(&mut self, outcome: ChanceOutcome) -> Result<(), ChoiceError> {
         self.state.apply_chance(outcome)?;
+        self.log_steps([ReplayStep::Chance(outcome)]);
         self.result = self.state.step();
         let log = self.state.take_events();
         self.advance(None, &[log]);
@@ -556,6 +572,7 @@ impl Game {
             return false;
         }
         self.session.forfeit = Some((loser, reason));
+        self.log_steps([ReplayStep::Forfeit { loser, reason }]);
         self.result = self.state.step();
         let log = self.state.take_events();
         self.advance(None, &[log]);

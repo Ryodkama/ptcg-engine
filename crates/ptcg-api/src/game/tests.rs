@@ -24,7 +24,7 @@ pub(super) fn deck(cards: &[(usize, CardId)]) -> Vec<CardId> {
     cards.iter().flat_map(copies).collect()
 }
 
-fn new_game(seed: u8, config: GameConfig) -> Game {
+pub(super) fn new_game(seed: u8, config: GameConfig) -> Game {
     let own = deck(&[(16, BASIC), (14, FIRE), (14, WATER), (6, DRAW), (10, BALL)]);
     let other = deck(&[(16, BASIC), (34, FIRE), (6, DRAW), (4, CALL)]);
     let setup = GameSetup::new([own, other], [seed; 32]).with_config(config);

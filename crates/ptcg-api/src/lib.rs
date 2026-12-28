@@ -1,4 +1,5 @@
-//! 外部に見せる型（判断待ち、選択、観測、ログ）と、対戦を進める口 [`Game`]。
+//! 外部に見せる型（判断待ち、選択、観測、ログ）と、対戦を進める口 [`Game`]、
+//! 対戦の記録 [`Replay`]。
 //!
 //! 判断と観測の型は `step`、`apply`、`observe` が直接使うので `ptcg-engine` に定義し、
 //! ここから公開する。
@@ -7,9 +8,11 @@
 mod game;
 
 pub use game::{
-    Answer, ApplyError, End, ForfeitReason, Game, GameSetup, Preview, Refusal, Revision, Rewind,
-    SaveError, SoloError, SoloOpponent, SoloSetup, SoloStatus, TurnStart, VIEW_FORMAT, View,
-    Waiting,
+    Answer, ApplyError, CardLabel, Checkpoint, Digest, End, ForfeitReason, FullFrame, FullTimeline,
+    Game, GameSetup, HiddenCards, Mismatch, MismatchKind, Played, PlayerFrame, PlayerTimeline,
+    Preview, REPLAY_FORMAT, Refusal, Replay, ReplayError, ReplayStep, Revision, Rewind, SaveError,
+    Seed, SoloError, SoloOpponent, SoloSetup, SoloStatus, TIMELINE_FORMAT, TurnStart, VIEW_FORMAT,
+    View, Waiting,
 };
 pub use ptcg_engine::{
     AbilityIndex, AbortReason, AttackIndex, AttackRef, CardCatalog, CardId, CardIdx, CardView,

@@ -5,9 +5,11 @@ mod cards;
 mod deck;
 mod pick;
 mod random;
+mod replay;
 mod sample;
 
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -44,6 +46,9 @@ enum Command {
     /// デッキのファイルを扱う。
     #[command(subcommand)]
     Deck(DeckCommand),
+    /// 対戦の記録を扱う。
+    #[command(subcommand)]
+    Replay(replay::ReplayCommand),
 }
 
 #[derive(Subcommand)]
@@ -90,6 +95,9 @@ struct RandomArgs {
     /// 1 対戦の判断の数の上限。超えたら止まらない不具合として打ち切りに数える。
     #[arg(long, default_value_t = 10_000)]
     max_decisions: u32,
+    /// 対戦の記録を、1 行に 1 つずつこのファイルに書く。`replay` のコマンドで確かめたり見たりする。
+    #[arg(long)]
+    replays: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -126,6 +134,7 @@ fn main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Deck(DeckCommand::Check(args)) => check_decks(&args),
+        Command::Replay(command) => replay::run(&command),
     }
 }
 
@@ -217,7 +226,19 @@ fn random(args: &RandomArgs) -> Result<ExitCode> {
         events: EventRecording::On,
     };
     let started = Instant::now();
-    let summary = random::run(&db, &decks, settings);
+    let summary = match &args.replays {
+        None => random::run(&db, &decks, settings),
+        Some(path) => {
+            let file = File::create(path);
+            let file = file.with_context(|| format!("{} に書けない", path.display()))?;
+            let mut file = BufWriter::new(file);
+            let summary = random::run_with_replays(&db, &decks, settings, |replay| {
+                Ok(writeln!(file, "{}", replay.to_json()?)?)
+            })?;
+            file.flush()?;
+            summary
+        }
+    };
     let elapsed = started.elapsed();
     report(&mut io::stdout().lock(), args, &summary, elapsed)?;
     Ok(if summary.failures.is_empty() {

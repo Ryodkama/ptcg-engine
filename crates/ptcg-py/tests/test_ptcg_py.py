@@ -278,6 +278,55 @@ class Events(unittest.TestCase):
             ptcg_py.VecEnv(CARDS, DECKS, 1, 0).take_events(0, 0)
 
 
+class Replays(unittest.TestCase):
+    def test_a_replay_is_the_same_game(self):
+        game = play(new_game(3), ptcg_py.RandomChooser(3))
+        replay = game.replay()
+        self.assertEqual(replay.steps, game.decisions)
+        text = replay.to_json()
+        self.assertNotIn("\n", text)
+        read = ptcg_py.Replay.from_json(text)
+        self.assertEqual(read, replay)
+        check = read.check(CARDS)
+        self.assertEqual((check.same, check.mismatch, check.changed_cards), (True, None, []))
+
+        data = json.loads(text)
+        first = data["checkpoints"][0]
+        first["state"] = "0" * 16
+        other = ptcg_py.Replay.from_json(json.dumps(data))
+        check = other.check(CARDS)
+        self.assertEqual((check.same, check.mismatch_step), (False, first["steps"]))
+        with self.assertRaises(ptcg_py.ReplayError):
+            other.timeline(CARDS, 0)
+        for bad in ["", "{}", json.dumps(data | {"format_version": 0})]:
+            with self.assertRaises(ptcg_py.ReplayError):
+                ptcg_py.Replay.from_json(bad)
+
+    def test_only_whole_games_have_a_replay(self):
+        game = play(new_game(3), ptcg_py.RandomChooser(3), 20)
+        self.assertEqual(game.copy().replay(), game.replay())
+        with self.assertRaises(ptcg_py.ReplayError):
+            ptcg_py.Game.load(CARDS, game.save()).replay()
+
+    def test_a_timeline_shows_only_what_the_player_sees(self):
+        game = play(new_game(3, record_events=True), ptcg_py.RandomChooser(3))
+        replay = game.replay()
+        full = replay.timeline(CARDS, None)
+        self.assertEqual(len(full["frames"]), replay.steps + 1)
+        for player in (0, 1):
+            timeline = replay.timeline(CARDS, player)
+            self.assertEqual(set(timeline), {"format", "player", "cards", "frames"})
+            self.assertEqual(timeline["frames"][-1]["observation"], game.observe(player))
+            events = sum(len(frame["events"]) for frame in timeline["frames"])
+            self.assertEqual(events, len(game.take_events(player)))
+            as_json = json.loads(replay.timeline_json(CARDS, player))
+            # 数の決まった並びは、辞書では組になる。
+            self.assertEqual(as_json["frames"], json.loads(json.dumps(timeline["frames"])))
+            self.assertIn("ヒノコグマ", replay.html(CARDS, player))
+        with self.assertRaises(ValueError):
+            replay.html(CARDS, 2)
+
+
 class HiddenInformation(unittest.TestCase):
     """答えるプレイヤーに見えないものは、観測にも行動の説明にも出ない。"""
 

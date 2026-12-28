@@ -14,7 +14,7 @@ use ptcg_engine::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Answer, ForfeitReason, Game, GameSetup, Revision, View};
+use super::{Answer, ForfeitReason, Game, GameSetup, Revision, Session, View};
 
 /// 一人回しの設定。プレイヤー 0 が本人、プレイヤー 1 が相手の席になる。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -172,6 +172,13 @@ impl Solo {
         }
     }
 
+    pub(super) fn into_session(self) -> Session {
+        Session {
+            solo: Some(self),
+            ..Session::default()
+        }
+    }
+
     /// まだ何も進めていない状態。
     pub(super) fn start(&self, catalog: Arc<dyn CardCatalog>) -> Result<GameState, NewGameError> {
         let hands = self.setup.opening_hands.clone();
@@ -261,7 +268,7 @@ impl Game {
             rewinds: solo.rewinds.saturating_add(1),
             ..solo.clone()
         };
-        let mut next = Self::begin(start.clone(), self.cards, Some(fresh));
+        let mut next = Self::begin(start.clone(), self.cards, fresh.into_session());
         for step in solo.steps.iter().take(to) {
             next.repeat(step).ok_or(SoloError::BrokenRecord)?;
         }
