@@ -994,6 +994,20 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.name("PrizeChange", change)
             ),
+            Effect::ChooseFaceDownPrize { player, store } => format!(
+                "Effect::ChooseFaceDownPrize {{ player: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
+            Effect::ShowPrize { prize, face_up } => format!(
+                "Effect::ShowPrize {{ prize: {}, face_up: {face_up} }}",
+                self.var(*prize)
+            ),
+            Effect::SwapPrize { prize, card } => format!(
+                "Effect::SwapPrize {{ prize: {}, card: {} }}",
+                self.var(*prize),
+                self.var(*card)
+            ),
             Effect::ReplacePrizes { player } => format!(
                 "Effect::ReplacePrizes {{ player: {} }}",
                 self.name("PlayerSpec", player)
@@ -1167,6 +1181,9 @@ impl<'a> Writer<'a> {
             Expr::PokemonCount(target) => format!("Expr::PokemonCount({})", self.target(*target)),
             Expr::PrizesRemaining(player) => {
                 format!("Expr::PrizesRemaining({})", self.name("PlayerSpec", player))
+            }
+            Expr::FaceDownPrizes(player) => {
+                format!("Expr::FaceDownPrizes({})", self.name("PlayerSpec", player))
             }
             Expr::PrizesTakenLastTurn(player) => format!(
                 "Expr::PrizesTakenLastTurn({})",

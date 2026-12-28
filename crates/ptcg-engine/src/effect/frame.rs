@@ -262,6 +262,8 @@ enum AskKind {
         optional: bool,
         store: Var,
     },
+    /// `player` の、ウラになっているサイドを 1 枚選ぶ。
+    Prize { player: PlayerId, store: Var },
     /// 「のぞむなら」の部分を行うか。
     YesNo { effect: Effect },
     /// `source` の効果で、`flip` のコインを投げなおすか。`coins` はオモテとウラの数。
@@ -384,6 +386,7 @@ impl Task {
                     };
                     unread::of_effect(&choose, var)
                 }
+                AskKind::Prize { store, .. } => Use::storing(false, *store, var),
                 AskKind::YesNo { effect } => unread::of_effect(effect, var).maybe(),
                 AskKind::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
                 AskKind::Option { options } => {
@@ -424,7 +427,10 @@ impl EffectFrame {
                     AskKind::Option { options } => options
                         .iter()
                         .try_fold(1_u64, |sum, effect| Some(sum.saturating_add(work(effect)?)))?,
-                    AskKind::Cards { .. } | AskKind::Pokemon { .. } | AskKind::Attack { .. } => 1,
+                    AskKind::Cards { .. }
+                    | AskKind::Pokemon { .. }
+                    | AskKind::Attack { .. }
+                    | AskKind::Prize { .. } => 1,
                 },
                 Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
                 Task::TakePrizes { count, .. } => u64::from(*count),
@@ -566,6 +572,7 @@ impl EffectFrame {
                 (picked.len(), tops.map(FieldPokemon::card).collect())
             }
             AskKind::Attack { .. }
+            | AskKind::Prize { .. }
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. } => return None,
@@ -601,9 +608,11 @@ impl EffectFrame {
                 (*store, attached)
             }
             AskKind::Pokemon { store, .. } | AskKind::Attack { store, .. } => (*store, false),
-            AskKind::YesNo { .. } | AskKind::Reflip { .. } | AskKind::Option { .. } => {
-                return None;
-            }
+            // どのサイドも、選ぶときには見分けがつかない。
+            AskKind::Prize { .. }
+            | AskKind::YesNo { .. }
+            | AskKind::Reflip { .. }
+            | AskKind::Option { .. } => return None,
         };
         let scope = self.scope(state);
         let eval = |expr: &Expr| scope.eval(expr);
@@ -665,6 +674,7 @@ impl EffectFrame {
                 each.saturating_mul(left.saturating_add(again))
             }),
             AskKind::Attack { .. }
+            | AskKind::Prize { .. }
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. } => None,
@@ -904,6 +914,24 @@ impl EffectFrame {
                 self.vars.set(*store, Value::Attack(attack));
             }
             (AskKind::Attack { .. }, Choice::Done) => self.finish(ask),
+            (AskKind::Prize { player, store }, Choice::PrizeSlot(slot)) => {
+                let prizes = state.zones(*player).prizes();
+                let prize = *prizes
+                    .get(usize::from(slot))
+                    .ok_or(InternalError::UnexpectedChoice(choice))?;
+                let store = *store;
+                let known = |viewer| {
+                    let card = state.card(prize);
+                    card.is_some_and(|card| card.is_placed_by(viewer))
+                };
+                let mut watchers = Watchers::NOBODY;
+                for viewer in PlayerId::ALL {
+                    if known(viewer) {
+                        watchers = watchers.with(viewer);
+                    }
+                }
+                self.set_cards(store, vec![prize], watchers);
+            }
             (AskKind::YesNo { effect }, Choice::Yes) => {
                 let effect = effect.clone();
                 self.tasks.push(Task::Run(effect));
@@ -927,6 +955,7 @@ impl EffectFrame {
                 AskKind::Cards { .. }
                 | AskKind::Pokemon { .. }
                 | AskKind::Attack { .. }
+                | AskKind::Prize { .. }
                 | AskKind::YesNo { .. }
                 | AskKind::Reflip { .. }
                 | AskKind::Option { .. },
@@ -1032,6 +1061,7 @@ impl EffectFrame {
             // ワザを選ぶ元のカードは、公開されているか、先に両者に見せたもの。
             AskKind::Pokemon { .. }
             | AskKind::Attack { .. }
+            | AskKind::Prize { .. }
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. } => false,
@@ -1131,6 +1161,15 @@ impl EffectFrame {
                     picks,
                 )
             }
+            &AskKind::Prize { player, .. } => {
+                let choices = (0..).zip(state.zones(player).prizes());
+                let choices = choices.filter(|&(_, &card)| !state.is_face_up_prize(card));
+                (
+                    EffectPrompt::Prize { player },
+                    choices.map(|(slot, _)| Choice::PrizeSlot(slot)).collect(),
+                    Picks::ONE,
+                )
+            }
             AskKind::YesNo { .. } => (
                 EffectPrompt::YesNo,
                 vec![Choice::Yes, Choice::No],
@@ -1177,6 +1216,7 @@ impl EffectFrame {
             }
             AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
             AskKind::Attack { store, .. } => self.vars.clear(store),
+            AskKind::Prize { store, .. } => self.set_cards(store, Vec::new(), Watchers::EVERYONE),
             AskKind::YesNo { .. } | AskKind::Reflip { .. } | AskKind::Option { .. } => {}
         }
     }
@@ -1846,6 +1886,36 @@ impl EffectFrame {
                 let player = self.player(player);
                 self.looked = None;
                 if state.replace_prizes(player)? {
+                    self.mark_performed();
+                }
+            }
+            Effect::ChooseFaceDownPrize { player, store } => {
+                let player = self.player(player);
+                self.ask(PlayerSpec::You, AskKind::Prize { player, store });
+            }
+            Effect::ShowPrize { prize, face_up } => {
+                let cards = self.vars.cards(prize).to_vec();
+                for &card in &cards {
+                    if face_up {
+                        state.turn_prize_face_up(card);
+                        self.mark_performed();
+                    } else {
+                        state.reveal_in_place(card, self.owner)?;
+                    }
+                }
+                let watchers = if face_up || cards.is_empty() {
+                    Watchers::EVERYONE
+                } else {
+                    self.watchers_of(prize).with(self.owner)
+                };
+                self.watchers.insert(prize, watchers);
+            }
+            Effect::SwapPrize { prize, card } => {
+                let watchers = self.watchers_of(card);
+                let first = |var| self.vars.cards(var).first().copied();
+                if let Some((prize, card)) = first(prize).zip(first(card))
+                    && state.swap_prize(prize, card, watchers)
+                {
                     self.mark_performed();
                 }
             }

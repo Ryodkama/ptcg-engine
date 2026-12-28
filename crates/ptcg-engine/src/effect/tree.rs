@@ -523,6 +523,28 @@ pub enum Effect {
         /// サイドの持ち主。
         player: PlayerSpec,
     },
+    /// `player` の、ウラになっているサイドを 1 枚選び、変数に入れる。まだオモテは見ない。無ければ空。
+    ChooseFaceDownPrize {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+        /// 入れる変数。
+        store: Var,
+    },
+    /// 変数に入れたサイドのオモテを、効果を使ったプレイヤーが見る。`face_up` なら、対戦が終わるまでオモテにする。
+    ShowPrize {
+        /// 見るサイド。
+        prize: Var,
+        /// 両者に見えるように、オモテのままにするか。
+        face_up: bool,
+    },
+    /// 変数に入れたサイドを持ち主の手札に加え、変数に入れた手札のカードを、代わりにサイドに置く。オモテになって
+    /// いたサイドは、オモテのまま。
+    SwapPrize {
+        /// サイド。
+        prize: Var,
+        /// 同じ持ち主の手札のカード。
+        card: Var,
+    },
     /// `target` のポケモンそれぞれが、`duration` の間、変数に入れたワザを使えないようにする（「選ばれたワザが
     /// 使えない」）。
     ForbidAttack {
@@ -938,6 +960,8 @@ pub enum Expr {
     BenchRoom(PlayerSpec),
     /// `player` のサイドの残り枚数。
     PrizesRemaining(PlayerSpec),
+    /// `player` の、ウラになっているサイドの枚数。
+    FaceDownPrizes(PlayerSpec),
     /// 前の番に `player` がとったサイドの枚数。番のあとのポケモンチェックでとったものは数えない。
     PrizesTakenLastTurn(PlayerSpec),
     /// 対象のポケモンにのっているダメカンの合計。
@@ -1141,11 +1165,14 @@ impl Effect {
             | Effect::UseAttack(_)
             | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
+            | Effect::ChooseFaceDownPrize { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
             | Effect::PutInActive { card: cards }
             | Effect::MoveCardsRevealed { cards, .. }
+            | Effect::ShowPrize { prize: cards, .. }
+            | Effect::SwapPrize { prize: cards, .. }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
             | Effect::TakePrizes { player, .. }

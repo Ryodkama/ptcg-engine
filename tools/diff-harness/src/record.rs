@@ -271,7 +271,10 @@ impl Recorder {
             *deck = after.to_vec();
         }
         for player in PlayerId::ALL {
-            let left = left_hand(player, &events);
+            let mut left = left_hand(player, &events);
+            if left.is_empty() {
+                left = shown_from_hand(player, state.zones(player).hand(), &events);
+            }
             if !left.is_empty() {
                 self.hints.push(Event::LeftHand(player, ids(state, &left)));
             }
@@ -484,6 +487,21 @@ impl Recorder {
                 ..
             } => self.optional(state, "pick_attack", decision, choice, Event::PickAttack)?,
             DecisionKind::TriggerOrder { .. } => self.order(state, decision, choice)?,
+            // 選ぶときはウラなので、位置で書く。
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::Prize { player: owner },
+                ..
+            } => {
+                let o = if owner == player { "" } else { "o" };
+                let token = |choice| match prize_slot(choice) {
+                    Some(slot) => Ok(format!("{o}prize{slot}")),
+                    None => Err(unexpected()),
+                };
+                let options = decision.choices().iter().map(|&c| token(c));
+                let options = option_set(options.collect::<Result<Vec<_>, _>>()?);
+                self.observe(format!("pick {} 1/1 {options}", p(player)), None);
+                self.events.push(Event::Pick(player, vec![token(choice)?]));
+            }
             // 選択肢の並びが C++ 版と同じ効果だけを比べている（README の既知の違い）。
             DecisionKind::EffectChoice {
                 prompt: EffectPrompt::Option { count },
@@ -676,6 +694,29 @@ fn left_hand(player: PlayerId, events: &[EngineEvent]) -> Vec<CardIdx> {
         .collect()
 }
 
+/// `player` の手札に残っていて、相手だけに見せたカード。オモテを見ないで選んで見るカードを、C++ 版でも
+/// 同じにするのに使う。`hand` は今の手札。
+fn shown_from_hand(player: PlayerId, hand: &[CardIdx], events: &[EngineEvent]) -> Vec<CardIdx> {
+    let arrived: Vec<CardIdx> = events
+        .iter()
+        .flat_map(deck_moves)
+        .map(|(card, _, _)| card)
+        .collect();
+    let mut shown = Vec::new();
+    for event in events {
+        if let EngineEvent::CardRevealed { card, owner, to } = event
+            && *owner == player
+            && *to != player
+            && hand.contains(&card.idx())
+            && !arrived.contains(&card.idx())
+            && !shown.contains(&card.idx())
+        {
+            shown.push(card.idx());
+        }
+    }
+    shown
+}
+
 /// 山札にもどしたあと切らなかったときの、最後にもどした直後の並び（下から上）。もどしていないか、
 /// あとで切ったなら `None`。もどしたあとに山札から出たカードは、[`shuffled_orders`] と同じく上から
 /// 出たとみなす。
@@ -800,6 +841,14 @@ fn pick_token(state: &GameState, chooser: PlayerId, choice: Choice) -> Option<St
         return None;
     };
     card_token(state, chooser, card)
+}
+
+fn prize_slot(choice: Choice) -> Option<u8> {
+    if let Choice::PrizeSlot(slot) = choice {
+        Some(slot)
+    } else {
+        None
+    }
 }
 
 /// 効果の中とコストで選ぶカードを、選ぶプレイヤーから見た場所で書く（README の「選ぶカードの

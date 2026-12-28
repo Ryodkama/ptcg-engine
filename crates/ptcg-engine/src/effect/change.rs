@@ -527,6 +527,20 @@ impl<'a> Walker<'a> {
                 let zones = self.scope.state.zones(self.scope.player(*player));
                 !zones.prizes().is_empty()
             }
+            Effect::ChooseFaceDownPrize { player, store } => {
+                let player_id = self.scope.player(*player);
+                let count = self.scope.eval(&Expr::FaceDownPrizes(*player));
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, player_id);
+                let one = Selection::Exactly(Expr::Const(1));
+                self.fill(*store, usize::try_from(count).ok(), &one);
+                false
+            }
+            // 見れば、知識が変わる。
+            Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
+            Effect::SwapPrize { prize, card } => {
+                self.known.filled.contains(*prize) && self.known.filled.contains(*card)
+            }
             Effect::ForbidAttack { target, attack, .. } => {
                 self.known.filled.contains(*attack) && self.any_target(*target, |_| true)
             }
@@ -922,6 +936,7 @@ impl<'a> Walker<'a> {
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
             | Expr::PrizesRemaining(_)
+            | Expr::FaceDownPrizes(_)
             | Expr::PrizesTakenLastTurn(_)
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
@@ -1083,6 +1098,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageDealt
         | Expr::CountersReceived

@@ -678,4 +678,39 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             .into())
         },
     },
+    // 相手の手札が無くてもサイドはオモテにできる。サイドがすべてオモテなら、手札を見るだけ（公式 Q&A）。
+    Whole {
+        key: "ウラになっている相手のサイド1枚と、相手の手札からオモテを見ないで1枚選び、\
+              それぞれオモテを見る。のぞむなら、選んだカードを相手に入れ替えさせる。\
+              （対戦が終わるまで、そのサイドはオモテのまま。）",
+        build: |_, v| {
+            let (prize, card) = (v.fresh()?, v.fresh()?);
+            let hidden = at_least_one(Expr::FaceDownPrizes(OPPONENT));
+            let has_hand = at_least_one(hand(OPPONENT));
+            let both = [prize, card].map(|var| at_least_one(Expr::Count(var)));
+            let swap = Effect::Optional {
+                chooser: YOU,
+                effect: Box::new(Effect::SwapPrize { prize, card }),
+            };
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: OPPONENT,
+                    store: prize,
+                },
+                Effect::ShowPrize {
+                    prize,
+                    face_up: true,
+                },
+                Effect::PickUnseen {
+                    player: OPPONENT,
+                    count: Expr::Const(1),
+                    store: card,
+                },
+                Effect::Reveal { cards: card },
+                Effect::when(Cond::And(both.into()), swap),
+            ]))
+            .when(Cond::Or(vec![hidden, has_hand]))
+            .into())
+        },
+    },
 ];

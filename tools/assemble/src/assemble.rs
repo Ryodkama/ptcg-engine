@@ -1991,6 +1991,9 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::PutInActive { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
+        | Effect::ChooseFaceDownPrize { .. }
+        | Effect::ShowPrize { .. }
+        | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
         | Effect::TakePrizes { .. } => pred(effect),
     }

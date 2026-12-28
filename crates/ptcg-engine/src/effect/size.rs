@@ -122,6 +122,9 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::PutInActive { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
+        | Effect::ChooseFaceDownPrize { .. }
+        | Effect::ShowPrize { .. }
+        | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
         | Effect::EndTurn
         | Effect::WinGame { .. }
@@ -160,6 +163,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)
@@ -257,6 +261,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)

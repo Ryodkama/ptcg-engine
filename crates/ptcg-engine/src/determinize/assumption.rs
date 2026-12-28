@@ -18,7 +18,7 @@ pub enum Contents<'a> {
     Sampled,
     /// 中身だけを決め、並びは無作為にする。
     AnyOrder(&'a [CardId]),
-    /// 並びも決める。山札は上から順。
+    /// 並びも決める。山札は上から順、サイドは [`Choice::PrizeSlot`](crate::Choice::PrizeSlot) の番号の順。
     InOrder(&'a [CardId]),
 }
 
@@ -103,7 +103,7 @@ pub enum ZoneProblem {
     MissingCard(CardId),
     /// デッキから、見えているカードと、ほかに指定した所のカードを除くと、このカードが足りない。
     NoCopyLeft(CardId),
-    /// 山札のこの位置（上から 0 で数える）にあると分かっているカードと違う。
+    /// 山札かサイドのこの位置（先頭を 0 と数える）にあると分かっているカードと違う。
     Position(usize),
     /// 準備で相手が伝えたことと、たねポケモンの有無が合わない。裏向きのポケモンは、たねポケモンにする。
     BasicPokemon,
@@ -125,7 +125,7 @@ impl fmt::Display for ZoneProblem {
                 write!(f, "カード ID {} は、残りのカードに足りない", id.0)
             }
             ZoneProblem::Position(position) => {
-                write!(f, "上から {position} 番目が、分かっているカードと違う")
+                write!(f, "先頭から {position} 番目が、分かっているカードと違う")
             }
             ZoneProblem::BasicPokemon => {
                 f.write_str("たねポケモンの有無が、準備で分かったことと合わない")
@@ -199,6 +199,10 @@ impl InformationSet {
             }
             if let Some(cards) = prizes.cards() {
                 needs.prizes = Some(self.unknown_part(prizes_zone, zones.prizes(), cards)?);
+            }
+            if let Contents::InOrder(cards) = prizes {
+                self.check_prize_slots(owner, cards)
+                    .map_err(|slot| prizes_zone.error(ZoneProblem::Position(slot)))?;
             }
             if let Some(cards) = deck.cards() {
                 needs.deck = Some(self.unknown_part(deck_zone, zones.deck(), cards)?);
@@ -293,6 +297,17 @@ impl InformationSet {
         }
     }
 
+    /// `given` が、サイドの知っている位置と合うか。合わない位置を返す。
+    fn check_prize_slots(&self, owner: PlayerId, given: &[CardId]) -> Result<(), usize> {
+        let free = &of(&self.hidden, owner).prize_slots;
+        let prizes = self.base.zones(owner).prizes().iter().copied();
+        let mut slots = self.ids(prizes).zip(given).enumerate();
+        let wrong = |(slot, (id, given)): &(usize, (CardId, &CardId))| {
+            id != *given && free.binary_search(slot).is_err()
+        };
+        slots.find(wrong).map_or(Ok(()), |(slot, _)| Err(slot))
+    }
+
     /// 上から順の `given` が、山札の知っている位置と合うか。合わない位置を返す。
     fn check_positions(&self, owner: PlayerId, given: &[CardId]) -> Result<(), usize> {
         let hidden = of(&self.hidden, owner);
@@ -352,7 +367,7 @@ impl InformationSet {
             (
                 AssumedZone::OpponentPrizes,
                 &needs.prizes,
-                theirs.unknown_prizes(zones),
+                theirs.unknown_prizes(),
             ),
             (
                 AssumedZone::OpponentDeck,
@@ -483,7 +498,7 @@ impl InformationSet {
         }
         for (given, cards, count) in [
             (&needs.hand, dealt.hand, hand),
-            (&needs.prizes, dealt.prizes, hidden.unknown_prizes(zones)),
+            (&needs.prizes, dealt.prizes, hidden.unknown_prizes()),
             (&needs.deck, dealt.deck, hidden.unknown_deck()),
         ] {
             if given.is_some() {
@@ -543,8 +558,8 @@ impl Hidden {
         prizes: Contents<'_>,
     ) {
         if let Contents::InOrder(prizes) = prizes {
-            let slots: Vec<usize> = (0..prizes.len()).collect();
-            put_in_order(cards, zones.prizes_mut(), &slots, |slot| slot, prizes);
+            let slots = &self.prize_slots;
+            put_in_order(cards, zones.prizes_mut(), slots, |slot| slot, prizes);
         }
         if let Contents::InOrder(deck) = deck {
             let from_top = |slot| deck.len().saturating_sub(1).saturating_sub(slot);
@@ -559,8 +574,10 @@ impl Hidden {
         zones.hand().len().saturating_sub(self.known_in_hand)
     }
 
-    pub(super) fn unknown_prizes(&self, zones: &PlayerZones) -> usize {
-        zones.prizes().len().saturating_sub(self.known_prizes.len())
+    pub(super) fn unknown_prizes(&self) -> usize {
+        self.prize_slots
+            .len()
+            .saturating_sub(self.known_prizes.len())
     }
 
     fn unknown_deck(&self) -> usize {

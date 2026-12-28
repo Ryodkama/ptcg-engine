@@ -1414,6 +1414,7 @@ fn eval(e: &Expr) -> u16 {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::FaceDownPrizes(_)
         | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)

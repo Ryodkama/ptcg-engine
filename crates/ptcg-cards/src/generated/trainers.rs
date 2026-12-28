@@ -3896,6 +3896,53 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             ))
         },
     },
+    // 全体 ウラになっている相手のサイド1枚と、相手の手札からオモテを見ないで1枚選び、それぞれオモテを見る。のぞむなら、選んだカードを相手に入れ替えさせる。（対戦が終わるまで、そのサイドはオモテのまま。）
+    Entry {
+        key: "ウラになっている相手のサイド1枚と、\
+              相手の手札からオモテを見ないで1枚選び、それぞれオモテを見る。\
+              のぞむなら、選んだカードを相手に入れ替えさせる。\
+              （対戦が終わるまで、そのサイドはオモテのまま。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: PlayerSpec::Opponent,
+                    store: Var(0),
+                },
+                Effect::ShowPrize {
+                    prize: Var(0),
+                    face_up: true,
+                },
+                Effect::PickUnseen {
+                    player: PlayerSpec::Opponent,
+                    count: n(1),
+                    store: Var(1),
+                },
+                Effect::Reveal { cards: Var(1) },
+                Effect::when(
+                    Cond::And(vec![
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                    ]),
+                    optional(Effect::SwapPrize {
+                        prize: Var(0),
+                        card: Var(1),
+                    }),
+                ),
+            ]))
+            .when(Cond::Or(vec![
+                Cond::Compare(Expr::FaceDownPrizes(PlayerSpec::Opponent), Cmp::Ge, n(1)),
+                Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+            ]))
+            .into())
+        },
+    },
     // 句 エネルギーが{n}個以上ついている自分のバトルポケモンのHPを「{n}」回復する。（値 3、80）
     Entry {
         key: "エネルギーが3個以上ついている自分のバトルポケモンのHPを「80」回復す\

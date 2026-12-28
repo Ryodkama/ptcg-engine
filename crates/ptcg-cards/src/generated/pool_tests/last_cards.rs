@@ -555,3 +555,149 @@ fn the_coin_of_confusion_is_not_flipped_again() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(counters(&game, OPPONENT), 0);
 }
+
+// --- ウラになっているサイドを見る、オモテにする ---
+
+const PEEK: &str =
+    "ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。";
+const MEDDLE: &str = "ウラになっている相手のサイド1枚と、相手の手札からオモテを見ないで1枚選び、それぞれオモテを見る。のぞむなら、選んだカードを相手に入れ替えさせる。（対戦が終わるまで、そのサイドはオモテのまま。）";
+/// 場面の残りの 6 枚は、炎エネルギー。
+const PRIZES: [CardId; 3] = [GRASS, CARD, GRASS];
+
+fn prizes_seen(game: &Game, viewer: PlayerId, owner: PlayerId) -> (Vec<(u32, CardId)>, Vec<u32>) {
+    let seen = game.state().observe(viewer);
+    let prizes = seen.player(owner).prizes();
+    let places = prizes.positions().iter();
+    let places = places.map(|place| (place.from_top(), place.card().id()));
+    (places.collect(), prizes.face_up().to_vec())
+}
+
+fn slots(game: &mut Game) -> Vec<Choice> {
+    game.decision().choices().to_vec()
+}
+
+/// 見たカードと位置は、見た側だけが知る（公式 Q&A）。
+#[effect_test("ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。")]
+fn a_prize_is_looked_at_in_secret() {
+    let user = with_text(None, PEEK);
+    let you = Side::new().active(HOLDER).deck([FIRE; 3]);
+    let opponent = Side::new().active(PLAIN).prizes(PRIZES);
+    let card = trainer(CARD.0, TrainerKind::Item, MEDDLE);
+    let mut game = place(Vec::new(), user, card, you, opponent).build();
+    hit(&mut game);
+    let prompt = EffectPrompt::Prize { player: OPPONENT };
+    let source = game.active(YOU).card();
+    let kind = DecisionKind::EffectChoice { source, prompt };
+    assert_eq!(game.waiting(), (YOU, kind));
+    let all: Vec<Choice> = (0..9).map(Choice::PrizeSlot).collect();
+    assert_eq!(slots(&mut game), all);
+    game.apply(Choice::PrizeSlot(1));
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(prizes_seen(&game, YOU, OPPONENT), (vec![(1, CARD)], vec![]));
+    assert_eq!(prizes_seen(&game, OPPONENT, OPPONENT), (vec![], vec![]));
+    let known = game.state().observe(OPPONENT);
+    assert!(known.player(OPPONENT).prizes().known().is_empty());
+    assert_eq!(game.ids(OPPONENT, Zone::Prizes)[..3], PRIZES);
+}
+
+/// [`MEDDLE`] のグッズを `copies` 枚持つ場面。
+fn meddling(copies: usize, hand: Vec<CardId>, prizes: Vec<CardId>) -> Game {
+    let card = trainer(CARD.0, TrainerKind::Item, MEDDLE);
+    let you = plain().hand(vec![CARD; copies]);
+    game_with(
+        Vec::new(),
+        card,
+        you,
+        Side::new()
+            .active(PLAIN)
+            .hand(hand)
+            .prizes(prizes)
+            .deck([FIRE; 3]),
+    )
+}
+
+/// オモテにしたサイドと手札のカードを入れ替える。入れ替えたサイドも、オモテのまま。
+#[effect_test(
+    "ウラになっている相手のサイド1枚と、相手の手札からオモテを見ないで1枚選び、それぞれオモテを見る。のぞむなら、選んだカードを相手に入れ替えさせる。（対戦が終わるまで、そのサイドはオモテのまま。）"
+)]
+fn a_prize_turned_face_up_is_swapped_with_the_hand() {
+    for (answer, prize, hand) in [(Choice::Yes, PLAIN, FIRE), (Choice::No, FIRE, PLAIN)] {
+        let mut game = meddling(1, vec![PLAIN], vec![GRASS, FIRE, GRASS]);
+        play(&mut game);
+        game.apply(Choice::PrizeSlot(1));
+        assert_eq!(slots(&mut game), [Choice::Yes, Choice::No]);
+        for viewer in [YOU, OPPONENT] {
+            let seen = (vec![(1, FIRE)], vec![1]);
+            assert_eq!(prizes_seen(&game, viewer, OPPONENT), seen);
+        }
+        let seen = game.state().observe(YOU);
+        let known = seen.player(OPPONENT).hand().known();
+        assert_eq!(
+            known.iter().map(|card| card.id()).collect::<Vec<_>>(),
+            [PLAIN]
+        );
+        game.apply(answer);
+        main_phase(&mut game);
+        assert_eq!(game.ids(OPPONENT, Zone::Prizes)[..3], [GRASS, prize, GRASS]);
+        assert_eq!(game.ids(OPPONENT, Zone::Hand), [hand]);
+        for viewer in [YOU, OPPONENT] {
+            let seen = (vec![(1, prize)], vec![1]);
+            assert_eq!(prizes_seen(&game, viewer, OPPONENT), seen);
+        }
+    }
+}
+
+/// オモテのサイドも、ウラのサイドと同じようにとれる。
+#[test]
+fn a_face_up_prize_can_be_taken() {
+    let user = with_text(Some((300, None)), PEEK);
+    let you = Side::new()
+        .active(HOLDER)
+        .prizes([GRASS, CARD])
+        .deck([FIRE; 3]);
+    let card = trainer(CARD.0, TrainerKind::Item, MEDDLE);
+    let opponent = plain().hand([CARD]).bench(PLAIN);
+    let mut game = place(Vec::new(), user, card, you, opponent).build();
+    game.end_turn();
+    play(&mut game);
+    game.apply(Choice::PrizeSlot(1));
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    game.end_turn();
+    hit(&mut game);
+    game.apply(Choice::PrizeSlot(0));
+    assert_eq!(slots(&mut game).len(), 8);
+    game.apply(Choice::PrizeSlot(1));
+    let bench = game.bench(OPPONENT, 0).card();
+    game.choose(bench);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Prizes)[..2], [GRASS, FIRE]);
+    assert!(prizes_seen(&game, YOU, YOU).1.is_empty());
+    assert!(game.ids(YOU, Zone::Hand).contains(&CARD));
+}
+
+/// 相手の手札が無ければ、サイドをオモテにして終わる。オモテのサイドは選べず、すべてオモテなら、手札だけを
+/// 見て、入れ替えない（公式 Q&A）。どちらも無ければ使えない。
+#[test]
+fn what_is_missing_is_skipped() {
+    for hand in [vec![], vec![PLAIN]] {
+        let mut game = meddling(7, hand.clone(), Vec::new());
+        for slot in 0..6 {
+            play(&mut game);
+            let rest: Vec<Choice> = (slot..6).map(Choice::PrizeSlot).collect();
+            assert_eq!(slots(&mut game), rest);
+            game.apply(rest[0]);
+            if !hand.is_empty() {
+                game.apply(Choice::No);
+            }
+            main_phase(&mut game);
+        }
+        assert_eq!(prizes_seen(&game, YOU, OPPONENT).1, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(may_play(&mut game, CARD), !hand.is_empty());
+        if !hand.is_empty() {
+            play(&mut game);
+            main_phase(&mut game);
+        }
+        assert_eq!(game.ids(OPPONENT, Zone::Prizes), [FIRE; 6]);
+        assert_eq!(game.ids(OPPONENT, Zone::Hand), hand);
+    }
+}

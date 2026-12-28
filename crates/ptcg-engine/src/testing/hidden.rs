@@ -186,10 +186,14 @@ pub fn check_lockstep(
         chance: ChanceMode::External,
         ..state.config()
     };
-    // 相手だけが位置を知っている山札に、自分が位置を知らないカードもあると、並べ替えで相手の知識が変わる。
-    let mixed = PlayerId::ALL.into_iter().any(|owner| {
-        let deck = state.zones(owner).deck().iter();
-        let cards: Vec<&CardInstance> = deck.filter_map(|&card| state.card(card)).collect();
+    // 相手だけが位置を知っている山札とサイドに、自分が位置を知らないカードもあると、並べ替えで相手の知識が
+    // 変わる。
+    let piles = PlayerId::ALL.map(|owner| {
+        let zones = state.zones(owner);
+        [zones.deck(), zones.prizes()]
+    });
+    let mixed = piles.as_flattened().iter().any(|pile| {
+        let cards: Vec<&CardInstance> = pile.iter().filter_map(|&card| state.card(card)).collect();
         cards
             .iter()
             .any(|card| card.is_anchored_by(viewer.opponent()))
@@ -344,6 +348,7 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
         let anchors: Vec<_> = zones
             .deck()
             .iter()
+            .chain(zones.prizes())
             .map(|card| {
                 let card = &cards[card.as_usize()];
                 (card.is_placed_by(opponent), card.group_of(opponent))
@@ -352,8 +357,15 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
         if rival != Rival::OnlyOrder {
             swap_hidden(cards, zones, owner, [viewer, opponent], &saved, rival, rng);
         }
-        // サイドの、どの位置に何があるかは、だれも知らない。
-        rng.shuffle(zones.prizes_mut());
+        // 位置を知らないサイドどうしは、並べ替えられる。
+        let slots: Vec<usize> = (0..zones.prizes().len())
+            .filter(|&i| !cards[zones.prizes()[i].as_usize()].is_anchored_by(viewer))
+            .collect();
+        let mut pile: Vec<CardIdx> = slots.iter().map(|&i| zones.prizes()[i]).collect();
+        rng.shuffle(&mut pile);
+        for (slot, card) in slots.into_iter().zip(pile) {
+            zones.prizes_mut()[slot] = card;
+        }
         // 相手の手札のどこにあるかは見えない。
         if owner == opponent {
             rng.shuffle(zones.hand_mut());
@@ -382,10 +394,15 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
             }
         }
         if rival != Rival::Random {
-            for (slot, (placed, group)) in zones.deck().iter().zip(anchors) {
+            let deck = zones.deck().iter().map(|card| (card, true));
+            let prizes = zones.prizes().iter().map(|card| (card, false));
+            for ((slot, in_deck), (placed, group)) in deck.chain(prizes).zip(anchors) {
                 let card = &mut cards[slot.as_usize()];
                 if !card.is_known_by(viewer) {
-                    card.set_known(opponent, placed || group.is_some());
+                    // サイドのカードは、位置を知らなくても、山札を見て分かることがある。
+                    if in_deck || placed {
+                        card.set_known(opponent, placed || group.is_some());
+                    }
                     card.set_placed(opponent, placed);
                     if !placed {
                         card.set_group(opponent, group);
@@ -442,6 +459,7 @@ fn swap_hidden(
             *slot = hidden.next().unwrap();
             let card = &mut cards[slot.as_usize()];
             card.set_known(owner, true);
+            card.forget_position(opponent);
         }
     }
     for slot in zones.hand_mut() {
@@ -456,7 +474,11 @@ fn swap_hidden(
         if !known(cards, *slot) {
             *slot = hidden.next().unwrap();
             let knows = rng.flip_coin() == CoinFace::Heads;
-            cards[slot.as_usize()].set_known(opponent, knows);
+            let places = knows && rng.flip_coin() == CoinFace::Heads;
+            let card = &mut cards[slot.as_usize()];
+            card.forget_position(opponent);
+            card.set_known(opponent, knows);
+            card.set_placed(opponent, places);
         }
     }
     for slot in zones.deck_mut() {

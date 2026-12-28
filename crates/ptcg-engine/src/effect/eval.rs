@@ -748,6 +748,12 @@ impl<'a> Scope<'a> {
             &Expr::PrizesRemaining(player) => {
                 len(self.state.zones(self.player(player)).prizes().len())
             }
+            &Expr::FaceDownPrizes(player) => {
+                let prizes = self.state.zones(self.player(player)).prizes().iter();
+                len(prizes
+                    .filter(|&&card| !self.state.is_face_up_prize(card))
+                    .count())
+            }
             &Expr::PrizesTakenLastTurn(player) => {
                 let (turn, player) = (self.state.turn(), self.player(player));
                 self.state

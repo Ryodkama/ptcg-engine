@@ -220,6 +220,7 @@ impl<'a> Tracer<'a> {
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
             | Expr::PrizesRemaining(_)
+            | Expr::FaceDownPrizes(_)
             | Expr::PrizesTakenLastTurn(_)
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
@@ -455,6 +456,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
+            Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
+            // どちらも、カードを選ぶ判断では選ばない。
+            Effect::ShowPrize { .. } | Effect::SwapPrize { .. } => {}
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,

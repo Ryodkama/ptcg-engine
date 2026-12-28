@@ -13,7 +13,9 @@ use crate::catalog::{
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
-use crate::determinize::{InformationSet, of};
+use crate::determinize::{
+    AssumedZone, Assumption, Contents, DeterminizeError, InformationSet, ZoneProblem, of,
+};
 use crate::effect::{Cond, Effect, Expr, Flips, PlayerSpec, Target, Var, holds_now};
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
@@ -90,6 +92,7 @@ fn numbers(info: &InformationSet) -> Vec<CardIdx> {
         } else {
             numbers.extend(info.known_hand(player));
         }
+        numbers.extend(info.placed_prizes(player).iter().map(|&(_, card)| card));
         numbers.extend(info.known_prizes(player));
         let deck = info.deck_layout(player);
         numbers.extend(deck.places.iter().map(|&(_, card)| card));
@@ -543,6 +546,7 @@ fn small_situation() -> Situation {
             prizes: PrizeSituation {
                 count: 6,
                 known: vec![BASIC],
+                places: Vec::new(),
             },
             public: own,
         },
@@ -564,6 +568,7 @@ fn small_situation() -> Situation {
             prizes: PrizeSituation {
                 count: 6,
                 known: Vec::new(),
+                places: Vec::new(),
             },
             unlocated: vec![EVOLVED],
             public: PublicSide::new(PokemonSituation::new(BASIC)),
@@ -690,6 +695,20 @@ fn contradictions_are_told_apart() {
             SituationError::TooManyKnown {
                 player: ME,
                 zone: Zone::Prizes,
+            },
+        ),
+        (
+            |s| s.own.prizes.places = vec![prize(6, PrizeKnowledge::Both)],
+            SituationError::PrizeSlot {
+                player: ME,
+                slot: 6,
+            },
+        ),
+        (
+            |s| s.own.prizes.places = vec![prize(1, PrizeKnowledge::Both); 2],
+            SituationError::PrizeSlot {
+                player: ME,
+                slot: 1,
             },
         ),
         (
@@ -848,7 +867,7 @@ fn contradictions_are_told_apart() {
 fn contradictory_input_does_not_panic() {
     let catalog: std::sync::Arc<dyn CardCatalog> = catalog();
     let (mut built, mut refused, mut played) = (0, 0, 0);
-    main_scenes(400..409, 20, |state, info, rng| {
+    main_scenes(400..415, 20, |state, info, rng| {
         let written = serde_json::to_value(info.situation().unwrap()).unwrap();
         let theirs = deck_of(state, info.me.opponent());
         for _ in 0..30 {
@@ -1026,7 +1045,10 @@ fn what_the_opponent_knows_of_my_cards_is_kept() {
         let zones = state.zones(me);
         let of_zone = |cards: &[CardIdx]| -> Vec<CardIdx> {
             let known = cards.iter().copied();
-            known.filter(|&card| state.is_known(card, me)).collect()
+            let known = known.filter(|&card| state.is_known(card, me));
+            known
+                .filter(|&card| !state.is_face_up_prize(card))
+                .collect()
         };
         let places = [zones.hand(), zones.prizes()].map(of_zone);
         for (cards, count) in places.iter().zip([&mut hand, &mut prizes]) {
@@ -1067,6 +1089,65 @@ fn what_the_opponent_knows_of_my_cards_is_kept() {
         }
     });
     assert!(hand > 50 && prizes > 50, "{hand} {prizes}");
+}
+
+fn prize(slot: u32, known_to: PrizeKnowledge) -> PrizePlace {
+    PrizePlace {
+        slot,
+        id: ENERGY,
+        known_to,
+    }
+}
+
+/// サイドの分かっている位置と、オモテになっていることを、組み立て、保存、作り直しで保つ。
+#[test]
+fn the_places_of_prizes_are_kept() {
+    for (known_to, face_up) in [
+        (PrizeKnowledge::OnlyMe, false),
+        (PrizeKnowledge::Both, false),
+        (PrizeKnowledge::FaceUp, true),
+    ] {
+        let mut situation = small_situation();
+        situation.own.prizes.places = vec![prize(2, known_to)];
+        situation.opponent.prizes.places = vec![prize(0, known_to), prize(5, known_to)];
+        let info = situation.information_set(catalog()).unwrap();
+        let written = info.situation().unwrap();
+        assert_eq!(written.own.prizes, situation.own.prizes);
+        assert_eq!(written.opponent.prizes, situation.opponent.prizes);
+        let saved = serde_json::to_value(&info).unwrap();
+        assert_eq!(InformationSet::restore(saved, catalog()).unwrap(), info);
+
+        let rng = &mut GameRng::from_seed([2; 32]);
+        for _ in 0..20 {
+            let state = info.determinize(&their_deck(), rng).unwrap();
+            assert_eq!(state.check_invariants(), Ok(()));
+            let again = state.information_set(ME).unwrap().situation().unwrap();
+            assert_eq!(again.own.prizes, situation.own.prizes);
+            assert_eq!(again.opponent.prizes, situation.opponent.prizes);
+            for viewer in PlayerId::ALL {
+                let seen = state.observe(viewer);
+                let prizes = seen.player(THEM).prizes();
+                let slots: Vec<u32> = prizes.positions().iter().map(|p| p.from_top()).collect();
+                let knows = viewer == ME || known_to != PrizeKnowledge::OnlyMe;
+                assert_eq!(slots, if knows { vec![0, 5] } else { Vec::new() });
+                assert_eq!(prizes.face_up(), if face_up { &[0, 5][..] } else { &[] });
+            }
+        }
+        // 指定も、分かっている位置と合わせる。
+        let mut given = [ENERGY; 6];
+        given[0] = ITEM;
+        let assumption = Assumption {
+            opponent_deck_list: Some(&their_deck()),
+            opponent_prizes: Contents::InOrder(&given),
+            ..Assumption::default()
+        };
+        let error = info.determinize_with(&assumption, rng).unwrap_err();
+        let expected = DeterminizeError::Zone {
+            zone: AssumedZone::OpponentPrizes,
+            problem: ZoneProblem::Position(0),
+        };
+        assert_eq!(error, expected);
+    }
 }
 
 /// 山札の分かっているカードも、相手がどこまで知っているかを、組み立てと保存で保つ。

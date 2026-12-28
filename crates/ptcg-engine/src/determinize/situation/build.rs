@@ -10,7 +10,8 @@ use super::super::saved::BrokenBase;
 use super::super::{InformationSet, UNKNOWN, of, of_mut, sorted, subtract};
 use super::{
     DeckSituation, DeclarableAbility, KnockOutSituation, OpponentKnowledge, PokemonSituation,
-    PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
+    PrizeKnowledge, PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError,
+    SourceCard,
 };
 use crate::applied::{
     AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
@@ -236,15 +237,15 @@ struct Table<'a> {
 
 /// 1 人の、まだ中身を決めていない所。
 struct Gaps {
-    prizes: usize,
+    prizes: Vec<Option<CardIdx>>,
     /// 山札の、上から順の中身。
     deck: Vec<Option<CardIdx>>,
 }
 
 impl Gaps {
     fn count(&self) -> usize {
-        let deck = self.deck.iter().filter(|slot| slot.is_none()).count();
-        self.prizes.saturating_add(deck)
+        let slots = self.prizes.iter().chain(&self.deck);
+        slots.filter(|slot| slot.is_none()).count()
     }
 }
 
@@ -470,14 +471,33 @@ impl<'a> Table<'a> {
         deck: &DeckSituation,
     ) -> Result<Gaps, SituationError> {
         let (me, them) = (self.me, self.me.opponent());
+        let too_many_known = |zone| SituationError::TooManyKnown { player, zone };
+        let mut prize_slots = vec![None; size(prizes.count)?];
+        for place in &prizes.places {
+            let (both, face_up) = match place.known_to {
+                PrizeKnowledge::OnlyMe => (false, false),
+                PrizeKnowledge::Both => (true, false),
+                PrizeKnowledge::FaceUp => (true, true),
+            };
+            let idx = self.card(player, place.id, knowers(&me, both))?;
+            self.last_card(|card| {
+                card.set_placed(me, true);
+                card.set_placed(them, both);
+                card.set_face_up(face_up);
+            });
+            let slot = usize::try_from(place.slot).ok();
+            let slot = slot.and_then(|slot| prize_slots.get_mut(slot));
+            let slot = slot.filter(|slot| slot.is_none());
+            *slot.ok_or(SituationError::PrizeSlot {
+                player,
+                slot: place.slot,
+            })? = Some(idx);
+        }
+        let mut free = prize_slots.iter_mut().filter(|slot| slot.is_none());
         for &id in &prizes.known {
             let idx = self.card(player, id, &[me])?;
-            of_mut(&mut self.zones, player).insert(Zone::Prizes, idx);
+            *free.next().ok_or(too_many_known(Zone::Prizes))? = Some(idx);
         }
-        let too_many_known = |zone| SituationError::TooManyKnown { player, zone };
-        let unknown_prizes = size(prizes.count)?
-            .checked_sub(prizes.known.len())
-            .ok_or(too_many_known(Zone::Prizes))?;
         let mut slots = vec![None; size(deck.count)?];
         let mut put = |from_top: u32, idx: CardIdx| {
             let slot = usize::try_from(from_top).ok();
@@ -522,7 +542,7 @@ impl<'a> Table<'a> {
             *free.next().ok_or(too_many_known(Zone::Deck))? = Some(idx);
         }
         Ok(Gaps {
-            prizes: unknown_prizes,
+            prizes: prize_slots,
             deck: slots,
         })
     }
@@ -535,19 +555,22 @@ impl<'a> Table<'a> {
         rest: &[CardId],
     ) -> Result<(), SituationError> {
         let mut rest = rest.iter();
-        for &id in rest.by_ref().take(gaps.prizes) {
-            let idx = self.unchecked_card(player, id, &[])?;
+        let mut filled = |slots: Vec<Option<CardIdx>>| -> Result<Vec<CardIdx>, SituationError> {
+            let mut cards = Vec::with_capacity(slots.len());
+            for slot in slots {
+                cards.push(match slot {
+                    Some(idx) => idx,
+                    None => {
+                        let id = rest.next().copied().unwrap_or(UNKNOWN);
+                        self.unchecked_card(player, id, &[])?
+                    }
+                });
+            }
+            Ok(cards)
+        };
+        let (prizes, deck) = (filled(gaps.prizes)?, filled(gaps.deck)?);
+        for idx in prizes {
             of_mut(&mut self.zones, player).insert(Zone::Prizes, idx);
-        }
-        let mut deck = Vec::with_capacity(gaps.deck.len());
-        for slot in gaps.deck {
-            deck.push(match slot {
-                Some(idx) => idx,
-                None => {
-                    let id = rest.next().copied().unwrap_or(UNKNOWN);
-                    self.unchecked_card(player, id, &[])?
-                }
-            });
         }
         // 山札は末尾が上。
         for idx in deck.into_iter().rev() {

@@ -69,7 +69,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 7] = [
+const PROMPTS: [EffectPrompt; 8] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
@@ -77,6 +77,9 @@ const PROMPTS: [EffectPrompt; 7] = [
     EffectPrompt::YesNo,
     EffectPrompt::Option { count: 3 },
     EffectPrompt::Reflip { heads: 1, tails: 2 },
+    EffectPrompt::Prize {
+        player: PlayerId::P1,
+    },
 ];
 
 const TIMINGS: [TriggerTiming; 8] = [

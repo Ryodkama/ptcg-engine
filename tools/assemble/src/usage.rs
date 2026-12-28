@@ -1571,6 +1571,9 @@ impl Choices {
             | Effect::PutInActive { .. }
             | Effect::ChangePrizes { .. }
             | Effect::ReplacePrizes { .. }
+            | Effect::ChooseFaceDownPrize { .. }
+            | Effect::ShowPrize { .. }
+            | Effect::SwapPrize { .. }
             | Effect::ForbidAttack { .. }
             | Effect::TakePrizes { .. }
             | Effect::Custom(_) => self.started = true,

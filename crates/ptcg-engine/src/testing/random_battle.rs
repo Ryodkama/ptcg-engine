@@ -122,9 +122,13 @@ const PAIR_ITEM: CardId = CardId(48);
 const BURR: CardId = CardId(16);
 /// ワザのコインを投げなおせるどうぐ。
 const RETRY_TOOL: CardId = CardId(49);
+/// 相手のサイドを 1 枚、自分だけが見る。
+const PEEK_ITEM: CardId = CardId(50);
+/// 相手のサイドを 1 枚オモテにし、相手の手札のカードと入れ替えてよい。
+const MEDDLE_ITEM: CardId = CardId(51);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 36] = [
+const POOL: [CardId; 38] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -161,6 +165,8 @@ const POOL: [CardId; 36] = [
     PAIR_ITEM,
     BURR,
     RETRY_TOOL,
+    PEEK_ITEM,
+    MEDDLE_ITEM,
 ];
 const BASICS: [CardId; 11] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
@@ -849,6 +855,25 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
         )
         .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
         .add_item(PAIR_ITEM, UseEffect::new(change_basic()).played_together(2))
+        .add_item(PEEK_ITEM, UseEffect::new(show_prize(false)))
+        .add_item(
+            MEDDLE_ITEM,
+            UseEffect::new(show_prize(true).and_then(Effect::seq([
+                Effect::PickUnseen {
+                    player: PlayerSpec::Opponent,
+                    count: Expr::Const(1),
+                    store: V1,
+                },
+                Effect::Reveal { cards: V1 },
+                Effect::Optional {
+                    chooser: PlayerSpec::You,
+                    effect: Box::new(Effect::SwapPrize {
+                        prize: V0,
+                        card: V1,
+                    }),
+                },
+            ]))),
+        )
         .add_tool(
             RETRY_TOOL,
             [Passive::new(
@@ -874,6 +899,17 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             ],
         )
         .build()
+}
+
+/// 相手のウラのサイドを 1 枚選び、見るか、オモテにする。
+fn show_prize(face_up: bool) -> Effect {
+    Effect::seq([
+        Effect::ChooseFaceDownPrize {
+            player: PlayerSpec::Opponent,
+            store: V0,
+        },
+        Effect::ShowPrize { prize: V0, face_up },
+    ])
 }
 
 /// 60 枚のデッキ。たねポケモンを必ず入れ、ほかは材料から無作為に選び、残りを 4 つのタイプの

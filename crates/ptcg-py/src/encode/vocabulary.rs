@@ -293,6 +293,7 @@ names! {
         YesNo "YesNo" = EffectPrompt::YesNo,
         Option "Option" = EffectPrompt::Option { .. },
         Reflip "Reflip" = EffectPrompt::Reflip { .. },
+        Prize "Prize" = EffectPrompt::Prize { .. },
     }
 }
 

@@ -472,9 +472,11 @@ impl Encoding {
     }
 
     /// 領域の中の順を、すべては知らないカード。観測の並びは、意味の無い `CardIdx` の順
-    /// なので、カードの番号の順に並べ直す。位置を知っている山札のカードは、上から何枚目かを `slot` に入れる。
+    /// なので、カードの番号の順に並べ直す。位置を知っている山札とサイドのカードは、何枚目かを `slot` に入れる。
     /// 位置の組だけを知っているカードは、組の位置の範囲を入れる。
     fn add_unordered(&mut self, db: &CardDb, side: i32, zone: Zone, cards: &HiddenZone) {
+        let is_face_up =
+            |slot: Slot| u32::try_from(slot.at).is_ok_and(|slot| cards.face_up().contains(&slot));
         let mut sorted = std::mem::take(&mut self.sorted);
         sorted.clear();
         sorted.extend(
@@ -485,7 +487,11 @@ impl Encoding {
         );
         sorted.sort_by_key(|&(number, slot, _)| (number, slot));
         for &(_, slot, card) in &sorted {
-            self.add_entity(db, Some(card), plain_row(side, zone, slot, NO_ROW));
+            let row = EntityRow {
+                face_up: i32::from(is_face_up(slot)),
+                ..plain_row(side, zone, slot, NO_ROW)
+            };
+            self.add_entity(db, Some(card), row);
         }
         self.sorted = sorted;
     }
@@ -570,7 +576,7 @@ impl Encoding {
             row.effect_picked = number(picked.count());
         }
         if let Some(decision) = decision {
-            self.add_decision(&mut row, decision);
+            self.add_decision(&mut row, observation, decision);
         }
         if let Some(purpose) = observation.purpose() {
             add_purpose(&mut row, purpose);
@@ -578,7 +584,12 @@ impl Encoding {
         row.write(&mut self.globals);
     }
 
-    fn add_decision(&self, row: &mut GlobalRow, decision: &PendingDecision) {
+    fn add_decision(
+        &self,
+        row: &mut GlobalRow,
+        observation: &Observation,
+        decision: &PendingDecision,
+    ) {
         let kind = decision.kind();
         let picks = decision.picks();
         row.decision = v::decision_code(kind);
@@ -622,6 +633,7 @@ impl Encoding {
                         row.decision_coins = number(heads.saturating_add(tails));
                         number(heads)
                     }
+                    EffectPrompt::Prize { player } => i32::from(player != observation.me()),
                     EffectPrompt::Cards
                     | EffectPrompt::Pokemon
                     | EffectPrompt::Order
@@ -643,6 +655,21 @@ impl Encoding {
         let stadiums = PlayerId::ALL.map(|player| observation.player(player).stadium());
         let stadium = stadiums.into_iter().flatten().next();
         let stadium = stadium.map_or(NOWHERE, |card| self.place(card.idx()));
+        // 選ぶサイドの持ち主。
+        let prizes = if let DecisionKind::EffectChoice {
+            prompt: EffectPrompt::Prize { player },
+            ..
+        } = decision.kind()
+        {
+            observation.player(player)
+        } else {
+            own
+        };
+        let prize = |slot: u8| {
+            let mut placed = prizes.prizes().positions().iter();
+            let found = placed.find(|place| place.from_top() == u32::from(slot));
+            found.map(|place| place.card().idx())
+        };
         for &choice in decision.choices() {
             let (source, target, number) = match choice {
                 Choice::GoFirst
@@ -651,8 +678,10 @@ impl Encoding {
                 | Choice::Done
                 | Choice::Yes
                 | Choice::No => (NOWHERE, NOWHERE, None),
-                Choice::Count(number) | Choice::PrizeSlot(number) | Choice::Option(number) => {
-                    (NOWHERE, NOWHERE, Some(number))
+                Choice::Count(number) | Choice::Option(number) => (NOWHERE, NOWHERE, Some(number)),
+                Choice::PrizeSlot(slot) => {
+                    let card = prize(slot).map_or(NOWHERE, |card| self.place(card));
+                    (card, NOWHERE, Some(slot))
                 }
                 Choice::Card(card) | Choice::PlayBasic { card } | Choice::Play { card } => {
                     (self.place(card), NOWHERE, None)

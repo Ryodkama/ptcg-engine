@@ -166,15 +166,43 @@ pub struct HandSituation {
     pub known: Vec<CardId>,
 }
 
-/// サイド。
+/// サイド。分かっているカードは、`known` か `places` のどちらかに書く。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrizeSituation {
     /// 残りの枚数。
     pub count: u32,
-    /// あると分かっているカード。
+    /// あると分かっているが、どの位置かは分からないカード。
     #[serde(default)]
     pub known: Vec<CardId>,
+    /// 位置も分かっているカード。
+    #[serde(default)]
+    pub places: Vec<PrizePlace>,
+}
+
+/// 位置も分かっているサイド。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrizePlace {
+    /// [`Choice::PrizeSlot`](crate::Choice::PrizeSlot) の番号。
+    pub slot: u32,
+    /// どのカードか。
+    pub id: CardId,
+    /// だれが知っているか。
+    #[serde(default)]
+    pub known_to: PrizeKnowledge,
+}
+
+/// 自分が位置を知っているサイドを、ほかにだれが知っているか。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrizeKnowledge {
+    /// 相手も知っているかは分からない。
+    #[default]
+    OnlyMe,
+    /// 相手も知っているが、ウラになっている。
+    Both,
+    /// オモテになっている。
+    FaceUp,
 }
 
 /// 山札。分かっているカードは、`unplaced`、`places`、`groups` のどれか 1 つに書く。
@@ -553,6 +581,13 @@ pub enum SituationError {
         /// 領域。
         zone: Zone,
     },
+    /// サイドのこの位置が、枚数の外か、2 回書いてある。
+    PrizeSlot {
+        /// サイドの持ち主。
+        player: PlayerId,
+        /// 位置。
+        slot: u32,
+    },
     /// 山札のこの位置（上から 0 で数える）が、枚数の外か、2 回書いてある。
     DeckPosition {
         /// 山札を持つプレイヤー。
@@ -642,6 +677,10 @@ impl fmt::Display for SituationError {
             SituationError::TooManyKnown { player, zone } => write!(
                 f,
                 "{player:?} の {zone:?} の分かっているカードが、枚数より多い"
+            ),
+            SituationError::PrizeSlot { player, slot } => write!(
+                f,
+                "{player:?} のサイドの {slot} 番目が、枚数の外か、2 回書いてある"
             ),
             SituationError::DeckPosition { player, from_top } => write!(
                 f,

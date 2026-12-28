@@ -399,6 +399,23 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(effects(search(resists, up_to(p.n(0)?), v)?))
         },
     },
+    // 相手には見せない（公式 Q&A）。
+    Whole {
+        key: "ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。",
+        build: |_, v| {
+            let prize = v.fresh()?;
+            Ok(effects(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: OPPONENT,
+                    store: prize,
+                },
+                Effect::ShowPrize {
+                    prize,
+                    face_up: false,
+                },
+            ])))
+        },
+    },
     Whole {
         key: "相手の手札を、オモテを見ないで{n}枚になるように、トラッシュする。",
         build: |p, v| {

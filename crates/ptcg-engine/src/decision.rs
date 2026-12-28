@@ -347,6 +347,11 @@ pub enum EffectPrompt {
         /// ウラの数。
         tails: u32,
     },
+    /// ウラになっているサイドを 1 枚選ぶ。[`Choice::PrizeSlot`] で答える。
+    Prize {
+        /// サイドの持ち主。
+        player: PlayerId,
+    },
     /// 効果の中から 1 つを選ぶ。[`Choice::Option`] で答える。
     Option {
         /// 選べる効果の数。

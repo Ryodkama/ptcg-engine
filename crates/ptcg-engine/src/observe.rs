@@ -520,6 +520,7 @@ pub struct HiddenZone {
     known: Vec<CardView>,
     positions: Vec<DeckPosition>,
     groups: Vec<DeckGroup>,
+    face_up: Vec<u32>,
 }
 
 impl HiddenZone {
@@ -531,7 +532,8 @@ impl HiddenZone {
 
     /// 領域のカードのうち、観測するプレイヤーが知っているもの。
     ///
-    /// 自分のサイドは、自分の山札をすべて見たときに分かる。どの位置にどれがあるかは分からない。
+    /// 自分のサイドは、自分の山札をすべて見たときに分かる。どの位置にどれがあるかは、[`HiddenZone::positions`]
+    /// にあるカードのほかは分からない。
     ///
     /// 自分の手札は並びのまま全部が入る。ほかは [`CardIdx`] の順に並べる。
     /// 領域の中の並びは記録していない知識なので、並びから位置を推測させないため。
@@ -540,9 +542,10 @@ impl HiddenZone {
         &self.known
     }
 
-    /// [`HiddenZone::known`] のうち、山札の何枚目にあるかも知っているもの。上から順。山札のほかでは空。
+    /// [`HiddenZone::known`] のうち、山札かサイドの何枚目にあるかも知っているもの。上から順。手札では空。
     ///
-    /// 上か下から見たカードと、上か下に置いたカードの位置で、山札を切ると分からなくなる。
+    /// 山札では、上か下から見たカードと、上か下に置いたカードの位置で、山札を切ると分からなくなる。サイドでは、
+    /// 効果でオモテを見たか、オモテになっているカードの位置。
     #[must_use]
     pub fn positions(&self) -> &[DeckPosition] {
         &self.positions
@@ -553,6 +556,13 @@ impl HiddenZone {
     #[must_use]
     pub fn groups(&self) -> &[DeckGroup] {
         &self.groups
+    }
+
+    /// サイドのうち、対戦が終わるまでオモテになっているものの位置。[`Choice::PrizeSlot`](crate::Choice::PrizeSlot)
+    /// と同じ数え方で、小さい順。サイドのほかでは空。
+    #[must_use]
+    pub fn face_up(&self) -> &[u32] {
+        &self.face_up
     }
 }
 
@@ -577,7 +587,7 @@ impl DeckGroup {
     }
 }
 
-/// 位置を知っている、山札のカード。
+/// 位置を知っている、山札かサイドのカード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct DeckPosition {
     from_top: u32,
@@ -585,7 +595,7 @@ pub struct DeckPosition {
 }
 
 impl DeckPosition {
-    /// 上から何枚目か。いちばん上が 0。
+    /// 上から何枚目か。いちばん上が 0。サイドなら、[`Choice::PrizeSlot`](crate::Choice::PrizeSlot) の番号。
     #[must_use]
     pub fn from_top(self) -> u32 {
         self.from_top
@@ -676,6 +686,7 @@ impl GameState {
                 known: self.card_views(zones.hand()),
                 positions: Vec::new(),
                 groups: Vec::new(),
+                face_up: Vec::new(),
             }
         } else {
             self.hidden_zone(zones.hand(), me)
@@ -687,7 +698,7 @@ impl GameState {
             discard: self.card_views(zones.discard()),
             hand,
             deck: self.deck_view(zones.deck(), me),
-            prizes: self.hidden_zone(zones.prizes(), me),
+            prizes: self.prizes_view(zones.prizes(), me),
             stadium: zones.stadium().and_then(|card| self.card_view(card)),
             playing: self.card_views(zones.playing()),
             setup: self.setup_report(owner),
@@ -797,6 +808,31 @@ impl GameState {
             known: self.card_views(&known),
             positions: Vec::new(),
             groups: Vec::new(),
+            face_up: Vec::new(),
+        }
+    }
+
+    fn prizes_view(&self, prizes: &[CardIdx], me: PlayerId) -> HiddenZone {
+        let zone = self.hidden_zone(prizes, me);
+        // 位置は、知っているカードにだけある。
+        if zone.known.is_empty() {
+            return zone;
+        }
+        let slots = || (0..).zip(prizes);
+        let is_placed = |card| self.card(card).is_some_and(|card| card.is_placed_by(me));
+        HiddenZone {
+            positions: slots()
+                .filter(|&(_, &card)| is_placed(card))
+                .filter_map(|(from_top, &card)| {
+                    let card = self.card_view(card)?;
+                    Some(DeckPosition { from_top, card })
+                })
+                .collect(),
+            face_up: slots()
+                .filter(|&(_, &card)| self.is_face_up_prize(card))
+                .map(|(slot, _)| slot)
+                .collect(),
+            ..zone
         }
     }
 
