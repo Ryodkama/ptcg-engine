@@ -14,6 +14,7 @@ const ARENA: &str = "おたがいのプレイヤーは、自分の番ごとに1�
 const VISION: &str = "自分の番に1回使える。相手の山札を上から1枚見て、もとにもどす。その後、自分の山札を上から1枚見て、もとにもどす。";
 const CURSE: &str = "このポケモンがいるかぎり、相手は手札からエネルギーをポケモンにつけるたび、そのポケモンにダメカンを2個のせる。";
 const TELEPATHIC: &str = "このカードは、ポケモンについているかぎり、超エネルギー1個ぶんとしてはたらく。このカードを手札から超ポケモンにつけたとき、自分の山札から超タイプのたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。";
+const ROCKET: &str = "このカードは「ロケット団のポケモン」にしかつけられず、「ロケット団のポケモン」以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、超悪の2つのタイプのエネルギー2個ぶんとしてはたらく。";
 const IGNITION: &str = "ポケモンについているこのカードは、自分の番の終わりにトラッシュする。このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。進化ポケモンについているなら、無色エネルギー3個ぶんとしてはたらく。";
 
 fn special(id: CardId, name: &str, text: &str) -> CardData {
@@ -194,6 +195,52 @@ fn energy_attached_by_this_ability_counts_as_attached_from_their_hand() {
     assert!(!asked.is_empty() && asked.iter().all(|&player| player == OPPONENT));
     assert_eq!(counters(&game, OPPONENT), 2);
     assert_eq!(on_bench(&game, OPPONENT).len(), 2);
+}
+
+/// つけられないポケモンにつけたエネルギーはトラッシュする。手札からつけたことには変わりなく、「むしばむのろい」が
+/// 働く（どちらも公式 Q&A からの類推）。
+#[effect_test(
+    "自分の番に、このカードを手札から出して進化させたとき、1回使える。相手の手札を見て、その中からエネルギーを1枚選び、相手のポケモンにつける。"
+)]
+fn energy_that_cannot_stay_still_counts_as_attached() {
+    let mut cursed = named(FIRST, "のろうポケモン", 300);
+    cursed.abilities.push(ability(CURSE));
+    let rocket = special(SECOND, "ロケット団エネルギー", ROCKET);
+    let opponent = Side::new().active(PLAIN).hand([SECOND]).deck([FIRE; 3]);
+    let mut game = leaping(
+        vec![CardData::Pokemon(cursed), rocket],
+        Some(FIRST),
+        opponent,
+    );
+    pick(&mut game, SECOND);
+    pick(&mut game, PLAIN);
+    main_phase(&mut game);
+    assert_eq!(attached(&game, OPPONENT), [0]);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [SECOND]);
+    assert_eq!(counters(&game, OPPONENT), 2);
+}
+
+/// 特性の効果を受けないポケモンにつけようとすると、つけずにトラッシュする。「むしばむのろい」は働かない（公式 Q&A の
+/// シンボラーとテラキオンEX「パンプスマッシュ」からの類推）。
+#[effect_test(
+    "自分の番に、このカードを手札から出して進化させたとき、1回使える。相手の手札を見て、その中からエネルギーを1枚選び、相手のポケモンにつける。"
+)]
+fn energy_for_a_pokemon_without_ability_effects_is_discarded() {
+    let mut cursed = named(FIRST, "のろうポケモン", 300);
+    cursed.abilities.push(ability(CURSE));
+    let mut guarded = named(SECOND, "まもるポケモン", 300);
+    guarded.abilities.push(ability(
+        "このポケモンは、相手のポケモンから特性の効果を受けない。",
+    ));
+    let opponent = Side::new().active(SECOND).hand([FIRE]).deck([FIRE; 3]);
+    let cards = vec![CardData::Pokemon(cursed), CardData::Pokemon(guarded)];
+    let mut game = leaping(cards, Some(FIRST), opponent);
+    pick(&mut game, FIRE);
+    pick(&mut game, SECOND);
+    main_phase(&mut game);
+    assert_eq!(attached(&game, OPPONENT), [0]);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [FIRE]);
+    assert_eq!(counters(&game, OPPONENT), 0);
 }
 
 /// 山札が無ければ使えない（公式 Q&A）。
