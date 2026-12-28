@@ -1565,7 +1565,9 @@ impl EffectFrame {
             // 見せるだけなので、行えた命令には数えない。
             Effect::Reveal { cards } => {
                 for card in self.vars.cards(cards).to_vec() {
-                    state.show(card)?;
+                    let just_seen = self.looked.as_ref();
+                    let just_seen = just_seen.filter(|looked| looked.cards.contains(&card));
+                    state.show(card, just_seen.map(|looked| looked.by))?;
                 }
                 self.watchers.insert(cards, Watchers::EVERYONE);
             }
@@ -2469,13 +2471,13 @@ impl EffectFrame {
         }
     }
 
-    /// 選択を待つ。
     /// 変数 `card` のポケモンの名前。
     fn name_of(&self, state: &GameState, card: Var) -> Option<CardName> {
         let card = state.card(*self.vars.cards(card).first()?)?;
         Some(state.catalog().named_pokemon(card.id())?.name)
     }
 
+    /// 選択を待つ。
     fn ask(&mut self, chooser: PlayerSpec, kind: AskKind) {
         let chooser = self.player(chooser);
         self.tasks.push(Task::Ask(Ask { chooser, kind }));
@@ -3476,7 +3478,7 @@ fn move_pile(
     }
     // 山札の中で置き直すときは、見せてから置き直す。
     if reveal && from == to {
-        state.show(card)?;
+        state.show(card, None)?;
     }
     state.move_to_deck(card, from, end, sight)
 }

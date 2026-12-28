@@ -158,6 +158,44 @@ fn a_known_card_is_announced_when_shown_again() {
     }
 }
 
+/// 効果文「相手の山札を上から2枚オモテにする。」。見てからオモテにしても、見たことは 1 枚につき 1 回だけ伝える。
+#[test]
+fn cards_just_looked_at_are_not_announced_twice() {
+    let mut game = Scenario::new(cards())
+        .you(Side::new().active(MON).prizes([OTHER]))
+        .opponent(
+            Side::new()
+                .active(MON)
+                .deck([MON, OTHER, EVOLVED])
+                .prizes([OTHER]),
+        )
+        .build();
+    game.state_mut().take_events();
+    game.resolve(Effect::seq([
+        Effect::LookAtDeckTop {
+            player: OPP,
+            count: Expr::Const(2),
+            store: V0,
+        },
+        Effect::Reveal { cards: V0 },
+    ]));
+    assert_resolved(&mut game);
+    let deck = game.state().zones(OPPONENT).deck();
+    let shown: Vec<_> = deck.iter().rev().take(2).copied().collect();
+    let log = game.state_mut().take_events();
+    for viewer in PlayerId::ALL {
+        let events = log.view(viewer);
+        for &shown in &shown {
+            assert!(game.state().is_known(shown, viewer));
+            let told = events.iter().filter(|event| {
+                matches!(event, Event::CardRevealed { card, to, .. }
+                    if card.idx() == shown && *to == viewer)
+            });
+            assert_eq!(told.count(), 1, "{viewer:?}：{events:?}");
+        }
+    }
+}
+
 /// 上級ガイド p.17：手札が足りなければ、あるだけ選ぶ。1 枚も無ければ「その後」を行わない（p.61）。
 #[test]
 fn unseen_cards_are_limited_by_the_hand() {
