@@ -2273,7 +2273,9 @@ impl GameState {
                     | Frame::Checkup(_)
                     | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
                     // ベンチを減らしてから、きぜつの処理をする（公式 Q&A のゼロの大空洞）。
-                    | Frame::KnockOut(KnockOutFrame::TrimBench { .. })
+                    | Frame::KnockOut(
+                        KnockOutFrame::TrimBench { .. } | KnockOutFrame::TrimTools { .. }
+                    )
             )
         });
         if self.core.board.cards.len() > MAX_CARDS {

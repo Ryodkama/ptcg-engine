@@ -280,6 +280,9 @@ pub struct FieldFilter {
     /// 満たす。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_tool: bool,
+    /// 「名前に「●●」とつく」ポケモンに限るか。いちばん上のカードで比べる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_contains: Option<NamePartId>,
 }
 
 /// [`FieldFilter::state`] の、ポケモンの状態の条件。
@@ -352,6 +355,16 @@ impl FieldFilter {
             except_skill: None,
             state: None,
             with_tool: false,
+            name_contains: None,
+        }
+    }
+
+    /// 名前に `part` とつくポケモンに限る。
+    #[must_use]
+    pub fn name_contains(self, part: NamePartId) -> Self {
+        Self {
+            name_contains: Some(part),
+            ..self
         }
     }
 
@@ -747,6 +760,9 @@ pub enum ContinuousEffect {
     /// ベンチのほうが多ければ、減るまで持ち主がトラッシュする。[`Recipients::Players`] か
     /// [`Recipients::PlayersWith`] と組み合わせる。
     BenchCapacity(u8),
+    /// 層 4：「ポケモンのどうぐ」を、この枚数までつけられる。2 つ以上なら、多い枚数にする（公式 Q&A の
+    /// 「マルチアダプタ」）。働かなくなって枚数を超えたら、減るまで持ち主がトラッシュする。
+    ToolCapacity(u8),
     /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
     ConditionCounters {
         /// 数を変える特殊状態。

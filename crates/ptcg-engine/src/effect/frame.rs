@@ -24,7 +24,7 @@ use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
 use crate::event::Event;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut};
-use crate::play::trainer_effect_usable;
+use crate::play::{has_room_for_tool, trainer_effect_usable};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -3089,7 +3089,7 @@ fn attach_tool(state: &mut GameState, tool: CardIdx, pokemon: CardIdx) -> Result
     let free = state
         .zones(owner)
         .find_pokemon(pokemon)
-        .is_some_and(|(_, pokemon)| pokemon.tools().is_empty());
+        .is_some_and(|(_, pokemon)| has_room_for_tool(state, pokemon));
     let Some(Place::Pile(from)) = locate(state, tool).filter(|_| is_tool && free) else {
         return Ok(false);
     };

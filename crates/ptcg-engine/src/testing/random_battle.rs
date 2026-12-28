@@ -67,6 +67,8 @@ const DIVER: CardId = CardId(12);
 const AVENGER: CardId = CardId(13);
 /// [`EMBER`] から進化するテラスタル。対戦準備でバトル場に出してよい。
 const STARTER: CardId = CardId(14);
+/// いるかぎり、自分のポケモン全員は「ポケモンのどうぐ」を 2 枚までつけられる。ワザは自分を手札にもどす。
+const HOARDER: CardId = CardId(15);
 
 const ENERGY: CardId = CardId(20);
 const WATER_ENERGY: CardId = CardId(22);
@@ -116,7 +118,7 @@ const TOOL: CardId = CardId(41);
 const BINGE: CardId = CardId(47);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 32] = [
+const POOL: [CardId; 33] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -149,9 +151,10 @@ const POOL: [CardId; 32] = [
     PRIZE_ITEM,
     THORNS,
     BINGE,
+    HOARDER,
 ];
-const BASICS: [CardId; 9] = [
-    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER,
+const BASICS: [CardId; 10] = [
+    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -494,7 +497,7 @@ fn moving_pokemon() -> [(CardId, TestPokemon); 3] {
 }
 
 /// 受けたダメージ、退化、対戦準備についての効果のポケモン。
-fn later_pokemon() -> [(CardId, TestPokemon); 2] {
+fn later_pokemon() -> [(CardId, TestPokemon); 3] {
     use EnergyType::{Colorless, Fire};
     let forbid = Effect::seq([
         Effect::ChooseAttack {
@@ -543,6 +546,19 @@ fn later_pokemon() -> [(CardId, TestPokemon); 2] {
                 .tags([CardTag::Terastal])
                 .active_in_setup()
                 .attack(&[Colorless], 60),
+        ),
+        (
+            HOARDER,
+            TestPokemon::basic(Colorless, 70)
+                .retreat(1)
+                .ability([Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::ToolCapacity(2),
+                )])
+                .attack(&[Colorless], 10)
+                .effect(Effect::ReturnToHand {
+                    target: Target::This,
+                }),
         ),
     ]
 }

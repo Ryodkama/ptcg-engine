@@ -182,6 +182,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::NegateSpecialEnergy(units) => amount(units),
         // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
         E::BenchCapacity(count)
+        | E::ToolCapacity(count)
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,

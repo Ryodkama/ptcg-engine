@@ -57,6 +57,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::SecondAttack,
         DecisionKind::TrimBench { count: 2 },
         DecisionKind::Mulligan,
+        DecisionKind::TrimTools { count: 1 },
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -296,6 +297,7 @@ fn vocabulary_names_match_the_dictionary() {
                 change: BaseDamageChange::More(50),
             },
             E::BenchCapacity(3),
+            E::ToolCapacity(2),
             E::AvoidAttackDamageOnHeads,
             E::SurviveAttackOnHeads,
             E::AttackCostBecomes {

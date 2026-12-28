@@ -23,7 +23,8 @@ use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{ability_choices, benched_from_hand, is_declared, use_ability};
 pub(crate) use trainer::{
-    attach_tool, can_attach, hand_choices, play, stadium_choice, trainer_effect_usable, use_stadium,
+    attach_tool, can_attach, hand_choices, has_room_for_tool, play, stadium_choice,
+    trainer_effect_usable, use_stadium,
 };
 
 /// 使うときの処理の 1 段。

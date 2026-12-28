@@ -15,9 +15,6 @@ use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{PlayFrame, User, start, usable};
 
-/// 場のポケモン 1 匹につけられるどうぐの数。つけられる数を増やす効果は M3 で足す。
-const TOOLS_PER_POKEMON: usize = 1;
-
 /// 手札のトレーナーズ `card`（種類は `kind`）で選べる行動。
 pub(crate) fn hand_choices(
     state: &GameState,
@@ -121,7 +118,13 @@ pub(crate) fn can_attach(state: &GameState, card: CardIdx, pokemon: &FieldPokemo
 }
 
 fn can_attach_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
-    pokemon.tools().len() < TOOLS_PER_POKEMON && can_attach(state, tool, pokemon)
+    has_room_for_tool(state, pokemon) && can_attach(state, tool, pokemon)
+}
+
+/// 場の `pokemon` に、「ポケモンのどうぐ」をもう 1 枚つけられるか。
+pub(crate) fn has_room_for_tool(state: &GameState, pokemon: &FieldPokemon) -> bool {
+    let values = state.derived().pokemon(pokemon.card());
+    values.is_some_and(|values| pokemon.tools().len() < values.tool_capacity())
 }
 
 /// 手札の `card` を使う。グッズとサポートは使っている途中の置き場に移して効果を解決し、

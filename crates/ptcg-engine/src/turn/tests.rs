@@ -85,6 +85,7 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             | DecisionKind::NewActive { .. }
             | DecisionKind::TakePrize { .. }
             | DecisionKind::TrimBench { .. }
+            | DecisionKind::TrimTools { .. }
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility

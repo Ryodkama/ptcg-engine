@@ -420,6 +420,7 @@ impl Recorder {
             // 1 つずつ選ぶカードとポケモンは、選び終えたところでまとめる。並べる判断は選んだ順に並べる。
             DecisionKind::UseCost { .. }
             | DecisionKind::TrimBench { .. }
+            | DecisionKind::TrimTools { .. }
             | DecisionKind::EffectChoice {
                 prompt: EffectPrompt::Cards | EffectPrompt::Pokemon | EffectPrompt::Order,
                 ..

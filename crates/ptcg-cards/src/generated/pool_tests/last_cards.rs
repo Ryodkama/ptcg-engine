@@ -139,3 +139,79 @@ fn a_borrowed_supporter_is_an_effect_of_the_attack() {
         assert_eq!(game.id_of(game.active(OPPONENT).card()), front);
     }
 }
+
+// --- 2 枚までつけられる「ポケモンのどうぐ」 ---
+
+const ADAPTER: &str = "このポケモンがいるかぎり、名前に「ロトム」とつく自分のポケモン全員は、それぞれ「ポケモンのどうぐ」を2枚までつけられる。（この特性がなくなったとき、多くついている「ポケモンのどうぐ」をトラッシュする。）";
+
+/// [`HOLDER`] が「マルチアダプタ」を持つ `name` で、[`SECOND`] が「ロトム」、[`CARD`] がどうぐの場面。
+fn adapting(name: &str, you: Side, opponent: Side) -> Game {
+    let mut user = with_ability(ADAPTER);
+    name.clone_into(&mut user.name);
+    user.hp = Hp(10);
+    let more = vec![CardData::Pokemon(named(SECOND, "ヒートロトム", 300))];
+    place(more, user, no_tool(), you, opponent).build()
+}
+
+/// 効果を試さないどうぐ。
+fn no_tool() -> CardData {
+    trainer(CARD.0, TrainerKind::Tool, NOT_TESTED)
+}
+
+/// `you` の手札のどうぐをつけられるポケモン。
+fn can_hold(game: &mut Game) -> Vec<CardId> {
+    let choices = game.decision().choices().to_vec();
+    let targets = choices.into_iter().filter_map(|choice| {
+        let Choice::AttachTool { to, .. } = choice else {
+            return None;
+        };
+        Some(game.id_of(to))
+    });
+    sorted(targets.collect())
+}
+
+/// 2 匹いても 2 枚まで（公式 Q&A）。
+#[effect_test(
+    "このポケモンがいるかぎり、名前に「ロトム」とつく自分のポケモン全員は、それぞれ「ポケモンのどうぐ」を2枚までつけられる。（この特性がなくなったとき、多くついている「ポケモンのどうぐ」をトラッシュする。）"
+)]
+fn rotoms_hold_two_tools() {
+    let tools = |count| vec![TOOL; count];
+    let you = Side::new()
+        .active(pokemon(HOLDER).tools(tools(1)))
+        .bench(pokemon(HOLDER).tools(tools(2)))
+        .bench(SECOND)
+        .bench(pokemon(PLAIN).tools(tools(1)))
+        .hand([CARD]);
+    let mut game = adapting("ロトムex", you, plain());
+    assert_eq!(can_hold(&mut game), [HOLDER, SECOND]);
+    // 名前に「ロトム」とつかなければ、自分もふくめて 1 枚まで。
+    let you = Side::new()
+        .active(pokemon(HOLDER).tools(tools(1)))
+        .bench(pokemon(SECOND).tools(tools(1)))
+        .bench(PLAIN)
+        .hand([CARD]);
+    let mut game = adapting("べつのポケモン", you, plain());
+    assert_eq!(can_hold(&mut game), [PLAIN, SECOND]);
+}
+
+/// 特性を持つポケモンがいなくなったら、多いぶんのどうぐを、持ち主が選んでトラッシュする。
+#[test]
+fn extra_tools_are_discarded_when_the_ability_is_gone() {
+    let two = |id| pokemon(id).tools([TOOL, CARD]);
+    let you = Side::new()
+        .active(two(HOLDER))
+        .bench(two(SECOND))
+        .bench(PLAIN)
+        .deck([GRASS; 3]);
+    let mut game = adapting("ロトムex", you, plain());
+    game.end_turn();
+    game.use_attack(0);
+    let kind = DecisionKind::TrimTools { count: 1 };
+    assert_eq!(game.waiting(), (YOU, kind));
+    let benched = game.bench(YOU, 0).tools().to_vec();
+    assert_eq!(offered(&mut game), [CARD, TOOL]);
+    game.choose(benched[0]);
+    finish_knock_outs(&mut game);
+    main_phase(&mut game);
+    assert_eq!(game.active(YOU).tools(), &benched[1..]);
+}

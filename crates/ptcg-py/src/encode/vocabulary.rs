@@ -280,6 +280,7 @@ names! {
         TrimBench "TrimBench" = DecisionKind::TrimBench { .. },
         Mulligan "Mulligan" = DecisionKind::Mulligan,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
+        TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
     }
 }
 
@@ -473,6 +474,7 @@ names! {
         CannotPlayPokemonWithAbility "CannotPlayPokemonWithAbility" =
             ContinuousEffect::CannotPlayPokemonWithAbility { .. },
         TrainersNeedHeads "TrainersNeedHeads" = ContinuousEffect::TrainersNeedHeads,
+        ToolCapacity "ToolCapacity" = ContinuousEffect::ToolCapacity(_),
     }
 }
 

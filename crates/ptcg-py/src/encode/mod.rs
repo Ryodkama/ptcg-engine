@@ -597,7 +597,8 @@ impl Encoding {
             DecisionKind::MulliganExtraDraw { max: count }
             | DecisionKind::RetreatEnergy { cost: count }
             | DecisionKind::TakePrize { count }
-            | DecisionKind::TrimBench { count } => {
+            | DecisionKind::TrimBench { count }
+            | DecisionKind::TrimTools { count } => {
                 row.decision_number = i32::from(count);
                 return;
             }

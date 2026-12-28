@@ -1505,6 +1505,9 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
+            ContinuousEffect::ToolCapacity(count) => {
+                format!("ContinuousEffect::ToolCapacity({count})")
+            }
             ContinuousEffect::BenchCapacity(count) => {
                 format!("ContinuousEffect::BenchCapacity({count})")
             }
@@ -1789,6 +1792,7 @@ impl<'a> Writer<'a> {
             except_skill,
             state,
             with_tool,
+            name_contains,
         } = filter;
         let mut code = format!(
             "{}::new({}, {})",
@@ -1811,6 +1815,9 @@ impl<'a> Writer<'a> {
         }
         if with_tool {
             code.push_str(".with_tool()");
+        }
+        if let Some(part) = name_contains {
+            let _ = write!(code, ".name_contains({})", self.name_part(part)?);
         }
         if let Some(stage) = stage {
             let _ = write!(code, ".of_stage({})", self.name("Stage", &stage));

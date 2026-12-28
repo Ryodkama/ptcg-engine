@@ -20,7 +20,7 @@ use crate::phrase::{
     Bound, BuildError, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand,
     hand_of, mul, own_deck, units, up_to,
 };
-use crate::slot::traits;
+use crate::slot::{name_part, traits};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -58,6 +58,17 @@ fn named(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
 
 /// 特性の効果文の全体の型。
 pub(crate) const ABILITIES: &[Whole<Ability>] = &[
+    Whole {
+        key: "このポケモンがいるかぎり、名前に「ロトム」とつく自分のポケモン全員は、それぞれ\
+              「ポケモンのどうぐ」を{n}枚までつけられる。\
+              （この特性がなくなったとき、多くついている「ポケモンのどうぐ」をトラッシュする。）",
+        build: |p, _| {
+            let own = FieldFilter::new(Whose::Own, Position::Any);
+            let named = Recipients::Field(own.name_contains(name_part("ロトム")?));
+            let capacity = ContinuousEffect::ToolCapacity(small(p.n(0)?)?);
+            Ok(passives(vec![Passive::new(named, capacity)]))
+        },
+    },
     Whole {
         key: "このポケモンがいるかぎり、自分のバトル場の{type}ポケモンが、\
               相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。",
