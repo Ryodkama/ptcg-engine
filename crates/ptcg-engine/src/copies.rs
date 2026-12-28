@@ -180,6 +180,8 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Yes
         | Choice::No
         | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber
         | Choice::Done => None,
     }
 }
@@ -211,6 +213,8 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         | Choice::Yes
         | Choice::No
         | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber
         | Choice::Done => choice,
     }
 }

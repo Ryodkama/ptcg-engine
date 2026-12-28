@@ -913,6 +913,10 @@ impl AttackFrame {
         &self.ctx.resolver
     }
 
+    pub(crate) fn resolver_mut(&mut self) -> &mut EffectFrame {
+        &mut self.ctx.resolver
+    }
+
     /// 今の部分のあとに行う部分の効果。
     fn later_parts(&self, state: &GameState) -> Vec<Effect> {
         let def = self

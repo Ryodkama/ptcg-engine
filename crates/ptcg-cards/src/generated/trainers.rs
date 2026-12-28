@@ -8656,6 +8656,52 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、ウラにして置く。相手はそのポケモンのHPを答える。ウラにしたポケモンをオモテにして、正解なら、相手は山札を{n}枚引く。不正解なら、自分は山札を{n}枚引く。その後、置いたカードを自分の手札にもどす。（値 4、4）
+    Entry {
+        key: "自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、\
+              ウラにして置く。相手はそのポケモンのHPを答える。\
+              ウラにしたポケモンをオモテにして、正解なら、相手は山札を4枚引く。\
+              不正解なら、自分は山札を4枚引く。\
+              その後、置いたカードを自分の手札にもどす。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::TellName { card: Var(0) },
+                        Effect::AnswerHp {
+                            chooser: PlayerSpec::Opponent,
+                            card: Var(0),
+                            store: Var(1),
+                        },
+                        Effect::Reveal { cards: Var(0) },
+                        Effect::If {
+                            cond: Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            then: Box::new(Effect::Draw {
+                                player: PlayerSpec::Opponent,
+                                count: n(4),
+                            }),
+                            otherwise: Some(Box::new(Effect::Draw {
+                                player: PlayerSpec::You,
+                                count: n(4),
+                            })),
+                        },
+                    ]),
+                ),
+            ]))
+            .into())
+        },
+    },
     // 全体 自分の手札からポケモンを{n}枚まで選び、相手に見せて、山札にもどす。その後、もどした枚数ぶんまで、自分の山札からポケモンを選び、相手に見せて、手札に加える。そして山札を切る。（値 2）
     Entry {
         key: "自分の手札からポケモンを2枚まで選び、相手に見せて、山札にもどす。\

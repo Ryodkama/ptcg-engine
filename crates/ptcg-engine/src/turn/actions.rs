@@ -318,7 +318,9 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         | Choice::Done
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => return Err(unexpected),
+        | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber => return Err(unexpected),
     }
     // 進化で最大 HP が下がったり、継続効果の出どころや受ける位置が変わったりして、残り HP が
     // なくなることがある。ワザやポケモンチェック以外で残り HP がなくなったときも、すぐにきぜつの
@@ -382,7 +384,9 @@ pub(super) fn answer_second_attack(
         | Choice::EndTurn
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => return Err(InternalError::UnexpectedChoice(choice)),
+        | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber => return Err(InternalError::UnexpectedChoice(choice)),
     };
     let declaration = attack::Declaration {
         from_bench: None,

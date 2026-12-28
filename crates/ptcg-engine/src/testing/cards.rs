@@ -6,13 +6,15 @@ use std::sync::Arc;
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
-    DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, Passive, PokemonStats,
-    PrizeCount, Provides, Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger,
-    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier,
+    DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, NamedPokemon, Passive,
+    PokemonStats, PrizeCount, Provides, Resistance, RetreatCost, SpecialEnergyDef, Stage,
+    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
-use crate::ids::{AttackIndex, AttackRef, CardId, DefId, NameId, NamePartId, OwnerId, SkillNameId};
+use crate::ids::{
+    AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, OwnerId, SkillNameId,
+};
 
 /// 登録したカードだけを知っている、テスト用のカードの定義。
 ///
@@ -29,6 +31,8 @@ pub struct TestCatalog {
     name_parts: Vec<(CardId, NamePartId)>,
     /// 2 枚を組み合わせて出すスタジアムの、組み合わせるカード。
     stadium_partners: BTreeMap<CardId, CardId>,
+    /// ポケモンの名前ごとの、カードに書かれている HP。
+    hps: BTreeMap<CardId, Vec<Hp>>,
 }
 
 #[derive(Debug)]
@@ -60,7 +64,11 @@ impl TestCatalog {
     ///
     /// `id` をもう登録しているとき。
     #[must_use]
-    pub fn add_pokemon(self, id: CardId, pokemon: TestPokemon) -> Self {
+    pub fn add_pokemon(mut self, id: CardId, pokemon: TestPokemon) -> Self {
+        let hps = self.hps.entry(pokemon.named_as.unwrap_or(id)).or_default();
+        hps.push(pokemon.hp);
+        hps.sort_unstable();
+        hps.dedup();
         self.register(id, TestCard::Pokemon(pokemon))
     }
 
@@ -322,6 +330,14 @@ impl CardCatalog for TestCatalog {
             attacks: &pokemon.attacks,
             prizes: pokemon.prizes,
             tags: pokemon.tags,
+        })
+    }
+
+    fn named_pokemon(&self, id: CardId) -> Option<NamedPokemon<'_>> {
+        let name = self.pokemon_def(id)?.named_as.unwrap_or(id);
+        Some(NamedPokemon {
+            name: CardName(name),
+            hps: self.hps.get(&name)?,
         })
     }
 

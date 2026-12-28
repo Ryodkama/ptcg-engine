@@ -181,6 +181,21 @@ pub enum Effect {
         /// 見せるカード。
         cards: Var,
     },
+    /// 変数のポケモンの名前だけを相手に伝える（「そのポケモンの名前を相手に伝えて」）。どのカードかは伝えない。
+    TellName {
+        /// 名前を伝えるカード。1 枚だけを入れておく。
+        card: Var,
+    },
+    /// [`Effect::TellName`] で名前を伝えたポケモンの HP を、`chooser` が答える（「相手はそのポケモンのHPを
+    /// 答える」）。カードに書かれている HP なら `store` を 1 に、違えば 0 にする。カードは見せない。
+    AnswerHp {
+        /// 答えるプレイヤー。
+        chooser: PlayerSpec,
+        /// 名前を伝えたカード。
+        card: Var,
+        /// 正解かを入れる変数。
+        store: Var,
+    },
     /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
     Draw {
         /// 引くプレイヤー。
@@ -1230,6 +1245,8 @@ impl Effect {
             | Effect::ChooseCards { .. }
             | Effect::CollectCards { .. }
             | Effect::Reveal { .. }
+            | Effect::TellName { .. }
+            | Effect::AnswerHp { .. }
             | Effect::ChoosePokemon { .. }
             | Effect::ChooseReceiver { .. }
             | Effect::OrderForCoins { .. }

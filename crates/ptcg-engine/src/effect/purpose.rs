@@ -382,6 +382,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*cards), moved_to(*to));
             }
             Effect::Reveal { cards } => self.add_if(self.holds(*cards), Purpose::Reveal),
+            // 使いみちは、続けて行う命令が決める。
+            Effect::TellName { .. } => {}
+            Effect::AnswerHp { store, .. } => self.store(*store, false),
             Effect::ShuffleToDeckBottom { cards } => {
                 self.add_if(self.holds(*cards), Purpose::ToDeckBottom);
             }

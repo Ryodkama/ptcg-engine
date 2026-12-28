@@ -140,8 +140,11 @@ const SNIPER: CardId = CardId(19);
 /// 自分のサイドを見て、1 枚をこのカードと入れ替えて手札に加え、サイドを切る。
 const PRIZE_BALL: CardId = CardId(54);
 
+/// 手札のポケモンの名前だけを伝え、相手が HP を外せば 1 枚引く。
+const QUIZ_ITEM: CardId = CardId(55);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 44] = [
+const POOL: [CardId; 45] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -186,6 +189,7 @@ const POOL: [CardId; 44] = [
     LUCKY,
     SNIPER,
     PRIZE_BALL,
+    QUIZ_ITEM,
 ];
 const BASICS: [CardId; 13] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
@@ -1016,6 +1020,7 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
                 },
             ]))),
         )
+        .add_item(QUIZ_ITEM, UseEffect::new(quiz()))
         .add_tool(
             RETRY_TOOL,
             [Passive::new(
@@ -1041,6 +1046,35 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             ],
         )
         .build()
+}
+
+/// 手札のポケモンを 1 枚選んで名前だけを伝え、相手が HP を外せば 1 枚引く。
+fn quiz() -> Effect {
+    let at_least_one = |var| Cond::Compare(Expr::Count(var), Cmp::Ge, Expr::Const(1));
+    let ask = Effect::seq([
+        Effect::TellName { card: V0 },
+        Effect::AnswerHp {
+            chooser: PlayerSpec::Opponent,
+            card: V0,
+            store: V1,
+        },
+        Effect::Reveal { cards: V0 },
+        Effect::If {
+            cond: at_least_one(V1),
+            then: Box::new(Effect::Seq(Vec::new())),
+            otherwise: Some(Box::new(draw(1))),
+        },
+    ]);
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Hand),
+            filter: CardFilter::Pokemon,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::when(at_least_one(V0), ask),
+    ])
 }
 
 /// 自分の山札を上から 1 枚見る。

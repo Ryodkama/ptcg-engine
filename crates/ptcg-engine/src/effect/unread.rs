@@ -155,7 +155,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::DiscardPokemon { pokemon: cards, .. }
         | Effect::MoveCardsRevealed { cards, .. }
         | Effect::Reveal { cards }
+        | Effect::TellName { card: cards }
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
+        Effect::AnswerHp { card, store, .. } => Use::storing(*card == var, *store, var),
         Effect::Exclude { cards, from } => {
             if [*cards, *from].contains(&var) {
                 Use::Reads

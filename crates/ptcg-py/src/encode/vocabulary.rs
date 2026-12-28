@@ -294,6 +294,7 @@ names! {
         Option "Option" = EffectPrompt::Option { .. },
         Reflip "Reflip" = EffectPrompt::Reflip { .. },
         Prize "Prize" = EffectPrompt::Prize { .. },
+        Hp "Hp" = EffectPrompt::Hp { .. },
     }
 }
 
@@ -378,6 +379,8 @@ names! {
         No "No" = Choice::No,
         Option "Option" = Choice::Option(_),
         BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
+        Number "Number" = Choice::Number(_),
+        OtherNumber "OtherNumber" = Choice::OtherNumber,
     }
 }
 

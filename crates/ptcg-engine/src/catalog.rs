@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
-use crate::ids::{AttackIndex, AttackRef, CardId, DefId, NameId, NamePartId, Skill, SkillNameId};
+use crate::ids::{
+    AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, Skill, SkillNameId,
+};
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
@@ -54,6 +56,12 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のポケモンの、ワザ、ダメージ計算、きぜつに使う定義。たねポケモンとして場に出せるトレーナーズ（化石）
     /// なら、場に出ているときの定義。どちらでもないか、知らない ID なら `None`。
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>>;
+
+    /// `id` のポケモンの、名前と、その名前だけから分かること。ポケモンでないか、知らない ID なら `None`。既定では、
+    /// どのカードでも `None` で、名前を伝える効果は何もしない。
+    fn named_pokemon(&self, _id: CardId) -> Option<NamedPokemon<'_>> {
+        None
+    }
 
     /// `id` のカードのタグ。ポケモンなら [`PokemonStats::tags`] と同じ。知らない ID なら空。既定では、
     /// ポケモンのほかのカードにはタグが無い。
@@ -242,6 +250,15 @@ impl RareTraits {
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
         }
     }
+}
+
+/// ポケモンの名前と、名前だけから分かること。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedPokemon<'a> {
+    /// 名前。
+    pub name: CardName,
+    /// この名前のポケモンのカードに書かれている HP。小さい順で、重複は無い。
+    pub hps: &'a [Hp],
 }
 
 /// カードの種類と、種類ごとにルールが使う定義。
@@ -566,6 +583,17 @@ impl Catalog {
     /// `id` のどうぐかスタジアムの、出来事に合わせて働く効果。
     pub(crate) fn trainer_triggers(&self, id: CardId) -> &[Trigger] {
         self.0.trainer_triggers(id)
+    }
+
+    /// `id` のポケモンの名前と、名前だけから分かること。
+    pub(crate) fn named_pokemon(&self, id: CardId) -> Option<NamedPokemon<'_>> {
+        self.0.named_pokemon(id)
+    }
+
+    /// `id` が、この名前のポケモンか。
+    pub(crate) fn is_named(&self, id: CardId, name: CardName) -> bool {
+        self.named_pokemon(id)
+            .is_some_and(|named| named.name == name)
     }
 
     /// `id` の名前の ID。

@@ -490,7 +490,9 @@ impl<'a> Walker<'a> {
             }
             Effect::ShuffleToDeckBottom { cards } => self.known.filled.contains(*cards),
             // 見せれば、知識が変わる。
-            Effect::Reveal { cards } => self.known.filled.contains(*cards),
+            Effect::Reveal { cards } | Effect::TellName { card: cards } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::Draw { player, count } | Effect::DrawFromBottom { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
@@ -722,7 +724,7 @@ impl<'a> Walker<'a> {
                 self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
             }
             // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
-            Effect::SetNumber { store, .. } => {
+            Effect::SetNumber { store, .. } | Effect::AnswerHp { store, .. } => {
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
                 self.known.emptied.remove(*store);
