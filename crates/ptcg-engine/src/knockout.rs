@@ -171,10 +171,7 @@ fn begin(
     // 継続効果の出どころが変わりうる区切りなので、特性どうしの無効化もここで見る。
     state.report_mutual_negation();
     // ベンチを減らすのは、きぜつの処理と、空いたバトル場に出すことより先（公式 Q&A のゼロの大空洞）。
-    let mut trims = fit_bench(state, turn.player());
-    if trims.is_empty() {
-        trims = fit_tools(state, turn.player());
-    }
+    let trims = fit_field(state, turn.player());
     if !trims.is_empty() {
         state.push_frame(Frame::KnockOut(KnockOutFrame::Resume {
             damaged: damaged.to_vec(),
@@ -252,6 +249,17 @@ fn begin(
     // 決める（上級ガイド p.12、52）。
     trigger::queue(state, TriggerTiming::OnKnockOut);
     Ok(())
+}
+
+/// 場のポケモンとどうぐの数を、今の上限に合わせる。減らすものがあれば、選ぶ段を返す。どうぐは、ベンチを
+/// 減らし終えてから見る。
+pub(crate) fn fit_field(state: &mut GameState, current: PlayerId) -> Vec<Frame> {
+    let trims = fit_bench(state, current);
+    if trims.is_empty() {
+        fit_tools(state, current)
+    } else {
+        trims
+    }
 }
 
 /// ベンチの枠の数を、今働いている効果に合わせる。今のポケモンのほうが多いプレイヤーについては、トラッシュする

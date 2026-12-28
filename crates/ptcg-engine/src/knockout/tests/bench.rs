@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use crate::catalog::{
-    AbilityLimit, CardCatalog, CardTag, ContinuousEffect, EnergyType, KnockOutCondition, Passive,
-    Recipients, Stage, TriggerPokemon, TriggerWhen, UseEffect, Whose,
+    AbilityLimit, CardCatalog, CardTag, ContinuousEffect, EnergyType, FieldFilter,
+    KnockOutCondition, Passive, Position, Recipients, Stage, TriggerPokemon, TriggerWhen,
+    UseEffect, Whose,
 };
 use crate::decision::{Choice, DecisionKind, NewActiveReason, Outcome};
 use crate::effect::{
@@ -48,6 +49,10 @@ const LEAVE_ITEM: CardId = CardId(18);
 const ESCAPER: CardId = CardId(19);
 /// `PLAIN` から進化する、HP 200 のテラスタル。
 const EVOLVED_TERA: CardId = CardId(20);
+
+/// 自分のポケモン全員が「ポケモンのどうぐ」を 2 枚までつけられる特性を持ち、ワザの効果で自分を山札にもどす。
+const ADAPTER: CardId = CardId(21);
+const TOOL: CardId = CardId(22);
 
 const ROCKET: OwnerId = OwnerId(0);
 
@@ -108,6 +113,16 @@ fn cards() -> Arc<dyn CardCatalog> {
             effect_attack(leaves(PlayerSpec::You, Destination::DeckBottom))
                 .tags([CardTag::Terastal]),
         )
+        .add_pokemon(
+            ADAPTER,
+            effect_attack(leaves(PlayerSpec::You, Destination::DeckBottom)).ability([
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::ToolCapacity(2),
+                ),
+            ]),
+        )
+        .add_tool(TOOL, [])
         .add_pokemon(WARY, basic(100).prizes(2).ability([wary]))
         .add_pokemon(
             EVOLVED_TERA,
@@ -290,6 +305,23 @@ fn an_attack_removing_the_tagged_active_trims_before_the_new_active() {
     let mut left = game(you, side(PLAIN, &[PLAIN]));
     left.use_attack(0);
     trims_before_the_new_active(&mut left, YOU);
+}
+
+/// どうぐを 2 枚つけられる特性のポケモンが、ワザの効果でバトル場を離れたときも、多いどうぐを、次のバトルポケモンを
+/// 出すより先にトラッシュする。
+#[test]
+fn an_attack_removing_the_active_trims_tools_before_the_new_active() {
+    let holding = pokemon(PLAIN).tools([TOOL, TOOL]);
+    let you = side(ADAPTER, &[]).bench(holding).bench(PLAIN);
+    let mut game = game(you, side(PLAIN, &[]));
+    game.use_attack(0);
+    check_saved(&mut game);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TrimTools { count: 1 }));
+    let first = game.decision().choices()[0];
+    game.apply(first);
+    let reason = NewActiveReason::KnockedOut;
+    assert_eq!(game.waiting(), (YOU, DecisionKind::NewActive { reason }));
+    assert_eq!(game.bench(YOU, 0).tools().len(), 1);
 }
 
 /// 退化でテラスタルがいなくなり、同時に残り HP も無くなったら、ベンチを先に減らす。退化したポケモンを
