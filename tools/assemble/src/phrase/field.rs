@@ -15,7 +15,7 @@ use super::{
     energy_filter, exactly, lasting, move_chosen, mul, not, only_one, own_deck, shuffled, times,
     units, up_to,
 };
-use crate::slot::{Who, has_kind, special_energy, traits};
+use crate::slot::{Who, count_kind, has_kind, special_energy, traits};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -983,6 +983,13 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     Condition {
         key: "自分の場に{kind}がいる",
         build: |p| Ok(has_kind(PokemonGroup::Field(YOU), p.kind(0)?)),
+    },
+    Condition {
+        key: "自分の場に{kind}が{n}匹以上いる",
+        build: |p| {
+            let count = count_kind(PokemonGroup::Field(YOU), p.kind(0)?);
+            Ok(at_least(count, p.n(0)?))
+        },
     },
     Condition {
         key: "自分のバトルポケモンが特性「おまつりおんど」を持つポケモン",

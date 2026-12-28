@@ -162,6 +162,19 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
     })
 }
 
+/// 2 枚を組み合わせて出すスタジアムの、`ids` の 2 枚。
+pub(crate) fn paired_stadium(ids: [u32; 2], text: &str) -> [CardData; 2] {
+    let [left, right] = ids;
+    [(left, right), (right, left)].map(|(id, partner)| {
+        let mut half = trainer(id, TrainerKind::Stadium, text);
+        if let CardData::Trainer(t) = &mut half {
+            t.name = format!("トレーナーズ{left}");
+            t.stadium_partner = Some(CardId(partner));
+        }
+        half
+    })
+}
+
 /// 効果を試さないカードの効果文。登録は無い。
 pub(crate) const NOT_TESTED: &str = "（試さない効果文）";
 

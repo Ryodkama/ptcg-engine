@@ -1,5 +1,7 @@
 //! 特性。
 
+use ptcg_engine::AbilityIndex;
+
 use super::*;
 
 /// `mine` が [`PLAIN`] などの自分のバトルポケモン、`theirs` が相手のバトルポケモンで、
@@ -927,4 +929,53 @@ fn energies_are_gathered_one_at_a_time() {
     }
     assert_eq!(attached(&game, YOU), [2, 0]);
     assert!(ability_offered(&mut game).is_none());
+}
+
+/// ワザ「ネコにこばん」のポケモンが 2 匹いれば使える。進化して下に重なったカードのワザは数えない。
+#[effect_test(
+    "自分の場に、ワザ「ネコにこばん」を持つポケモンが2匹以上いるなら、自分の番に1回使える。自分の山札を2枚引く。"
+)]
+fn two_pokemon_with_the_attack_let_it_draw() {
+    const TEXT: &str = "自分の場に、ワザ「ネコにこばん」を持つポケモンが2匹以上いるなら、自分の番に1回使える。自分の山札を2枚引く。";
+    let mut cat = named(FIRST, "ニャース", 60);
+    cat.attacks[0].name = "ネコにこばん".to_owned();
+    let mut persian = evolution(SECOND, "ペルシアン", Stage::Stage1, "ニャース");
+    persian.abilities.push(ability(TEXT));
+    let cards = || {
+        vec![
+            CardData::Pokemon(cat.clone()),
+            CardData::Pokemon(persian.clone()),
+        ]
+    };
+    let scene = |you: Side, opponent: Side| {
+        place(cards(), holder(), no_card(), you.deck([FIRE; 5]), opponent).build()
+    };
+    let used = |game: &mut Game| {
+        let pokemon = game.active(YOU).card();
+        let choice = Choice::UseAbility {
+            pokemon,
+            ability: AbilityIndex(0),
+        };
+        let offered = game.offers(choice);
+        if offered {
+            game.apply(choice);
+            main_phase(game);
+            assert_eq!(game.ids(YOU, Zone::Hand), [FIRE; 2]);
+            assert!(!game.offers(choice), "番に 1 回だけ");
+        }
+        offered
+    };
+    let you = |cats: usize| {
+        let side = Side::new().active(SECOND);
+        (0..cats).fold(side, |side, _| side.bench(FIRST))
+    };
+    assert!(used(&mut scene(you(2), plain())));
+    // 相手の場のポケモンは数えない。
+    assert!(!used(&mut scene(you(1), plain().bench(FIRST))));
+
+    let mut game = scene(you(2).hand([SECOND]), plain());
+    let (card, target) = (game.in_hand(YOU, SECOND), game.bench(YOU, 0).card());
+    game.apply(Choice::Evolve { card, target });
+    main_phase(&mut game);
+    assert!(!used(&mut game));
 }

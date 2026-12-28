@@ -13,7 +13,9 @@ use ptcg_engine::{
     Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
-use super::{ability_named, continuous, min, mul, n, name_part, optional, owned_by, sub};
+use super::{
+    ability_named, attack_named, continuous, min, mul, n, name_part, optional, owned_by, sub,
+};
 use crate::registry::{
     Entry, activated_when, active_in_setup, benched_from_hand, declared, declared_and_triggered,
     only_by_replacing, passives, triggered, triggered_once,
@@ -3930,6 +3932,29 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 .when(Cond::has_pokemon(
                     PokemonGroup::Active(PlayerSpec::You),
                     PokemonFilter::WithSkill(ability_named("おまつりおんど")?),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：自分の場に{kind}が{n}匹以上いる（値 2、、ワザ「ネコにこばん」を持つポケモン）
+    // 句 自分の山札を{n}枚引く。（値 2）
+    Entry {
+        key: "自分の場に、ワザ「ネコにこばん」を持つポケモンが2匹以上いるなら、\
+              自分の番に1回使える。自分の山札を2枚引く。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                })
+                .when(Cond::Compare(
+                    Expr::PokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::WithSkill(attack_named("ネコにこばん")?),
+                    },
+                    Cmp::Ge,
+                    n(2),
                 )),
             ))
         },
