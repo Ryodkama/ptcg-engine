@@ -217,19 +217,49 @@ fn null_and_bad_text_are_errors() {
 
 #[test]
 fn freeing_a_buffer_twice_or_a_foreign_one_is_harmless() {
+    let cards = cards();
     let mut buffer = EMPTY;
     let mut local = Buffer {
         data: chars(b"mine"),
         len: 4,
+        id: 0,
     };
     // SAFETY: 書ける場所を渡している。
     unsafe {
         assert_eq!(ptcg_last_error(&raw mut buffer), 0);
         assert_eq!(ptcg_buffer_free(&raw mut buffer), 0);
-        // 1 度目で空になっている。写しの解放は leaks.rs で確かめる。
+        // 1 度目で空になっている。
         assert_eq!(ptcg_buffer_free(&raw mut buffer), 0);
         assert_eq!(ptcg_buffer_free(&raw mut local), HANDLE);
+        // ハンドルの番号とも重ならない。
+        local.id = cards;
+        assert_eq!(ptcg_buffer_free(&raw mut local), HANDLE);
+        assert_eq!(ptcg_cards_free(cards), 0);
         assert_eq!(ptcg_buffer_free(ptr::null_mut()), 0);
+    }
+}
+
+#[test]
+fn an_old_copy_never_frees_a_newer_buffer() {
+    let mut old = EMPTY;
+    // SAFETY: 書ける場所を渡している。
+    unsafe {
+        assert_eq!(ptcg_last_error(&raw mut old), 0);
+        let copy = old;
+        assert_eq!(ptcg_buffer_free(&raw mut old), 0);
+        let mut newer = [EMPTY; 32];
+        for buffer in &mut newer {
+            assert_eq!(ptcg_last_error(buffer), 0);
+            // 新しいバッファが、古い写しと同じ場所を使い直しているとき。
+            let mut same_place = Buffer {
+                data: buffer.data,
+                ..copy
+            };
+            assert_eq!(ptcg_buffer_free(&raw mut same_place), HANDLE);
+        }
+        for buffer in &mut newer {
+            assert_eq!(ptcg_buffer_free(buffer), 0);
+        }
     }
 }
 

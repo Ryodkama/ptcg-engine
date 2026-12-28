@@ -15,6 +15,11 @@ use crate::state::State;
 /// 0 は「無し」に使う。
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+/// ハンドルとバッファに付ける、使い回さない番号。
+pub(crate) fn next_id() -> u64 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) static CARDS: Table<CardDb> = Table::new("カードの定義");
 pub(crate) static GAMES: Table<Mutex<Match>> = Table::new("対戦");
 pub(crate) static INFOS: Table<Info> = Table::new("見えるものだけの情報");
@@ -35,7 +40,7 @@ impl<T> Table<T> {
     }
 
     pub(crate) fn insert(&self, item: T) -> u64 {
-        let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+        let handle = next_id();
         let mut items = self.items.write().unwrap_or_else(PoisonError::into_inner);
         items.insert(handle, Arc::new(item));
         handle

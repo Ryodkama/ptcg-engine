@@ -60,25 +60,12 @@ fn everything_once() {
     assert!(determinize(info, "{}", SEED).is_err());
     assert!(ptcg_game_choose(game, 1 - me, 0) != 0);
     assert!(!last_refusal().is_empty());
-    free_a_copied_buffer_twice();
     assert_eq!(ptcg_info_free(info), 0);
     assert_eq!(ptcg_state_free(root), 0);
     assert_eq!(ptcg_state_free(child), 0);
     assert_eq!(ptcg_game_free(restored), 0);
     assert_eq!(ptcg_game_free(game), 0);
     assert_eq!(ptcg_cards_free(cards), 0);
-}
-
-/// 解放した場所を別のバッファが使い直すと見分けられないので、ほかのテストと並ばないここで確かめる。
-fn free_a_copied_buffer_twice() {
-    let mut buffer = EMPTY;
-    // SAFETY: 書ける場所を渡している。
-    unsafe {
-        assert_eq!(ptcg_last_error(&raw mut buffer), 0);
-        let mut copy = buffer;
-        assert_eq!(ptcg_buffer_free(&raw mut buffer), 0);
-        assert_eq!(ptcg_buffer_free(&raw mut copy), Code::Handle as i32);
-    }
 }
 
 #[test]

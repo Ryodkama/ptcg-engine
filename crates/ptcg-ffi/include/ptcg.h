@@ -86,6 +86,8 @@ typedef struct ptcg_status {
     int32_t waiting;
     /* 答えるプレイヤー。いなければ -1。 */
     int32_t player;
+    /* 解放するときに照らし合わせる番号。変えない。 */
+    uint64_t id;
     /* 選べる答えか、コインの結果の数。ptcg_game_status の判断では、相手の手札が分かるので -1。 */
     int32_t count;
     /* PTCG_END_*。続いていれば 0。 */
@@ -107,7 +109,7 @@ int32_t ptcg_last_error(ptcg_buffer *out);
 int32_t ptcg_last_refusal(ptcg_buffer *out);
 
 /* 中身を解放し、buffer を空にする。空のバッファと NULL には何もしない。返したものでないか、解放済みの
- * 中身なら、PTCG_ERROR_HANDLE になる。 */
+ * もの（写しも）なら、PTCG_ERROR_HANDLE になる。 */
 int32_t ptcg_buffer_free(ptcg_buffer *buffer);
 
 /* 解放していないハンドルとバッファの数。漏れを調べるのに使う。 */

@@ -10,11 +10,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use ptcg_engine::CardId;
 
 use crate::error::{Code, Failure, run};
+use crate::handle::next_id;
 
-/// 渡している間のバッファ。鍵は中身のアドレス。2 度目の解放を見分けるために持つ。
-static BUFFERS: Mutex<BTreeMap<usize, Vec<u8>>> = Mutex::new(BTreeMap::new());
+/// 渡している間のバッファ。鍵は [`Buffer::id`]。アドレスは使い直されるので、古い写しを見分けられない。
+static BUFFERS: Mutex<BTreeMap<u64, Vec<u8>>> = Mutex::new(BTreeMap::new());
 
-fn buffers() -> MutexGuard<'static, BTreeMap<usize, Vec<u8>>> {
+fn buffers() -> MutexGuard<'static, BTreeMap<u64, Vec<u8>>> {
     BUFFERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -31,6 +32,8 @@ pub struct Buffer {
     pub data: *const c_char,
     /// 長さ（バイト）。
     pub len: usize,
+    /// 解放するときに照らし合わせる番号。空なら 0。
+    pub id: u64,
 }
 
 impl Default for Buffer {
@@ -38,6 +41,7 @@ impl Default for Buffer {
         Self {
             data: ptr::null(),
             len: 0,
+            id: 0,
         }
     }
 }
@@ -47,10 +51,12 @@ impl Buffer {
         let len = bytes.len();
         bytes.push(0);
         let data = bytes.as_ptr();
-        buffers().insert(data.addr(), bytes);
+        let id = next_id();
+        buffers().insert(id, bytes);
         Self {
             data: data.cast(),
             len,
+            id,
         }
     }
 
@@ -175,11 +181,11 @@ pub unsafe extern "C" fn ptcg_buffer_free(buffer: *mut Buffer) -> i32 {
         }
         check(buffer)?;
         // SAFETY: NULL でなく、並びも合う。値が入っていて書けることは、呼び出し側が守る。
-        let Buffer { data, .. } = unsafe { buffer.replace(Buffer::default()) };
-        if data.is_null() {
+        let Buffer { data, id, .. } = unsafe { buffer.replace(Buffer::default()) };
+        if data.is_null() && id == 0 {
             return Ok(());
         }
-        let freed = buffers().remove(&data.addr());
+        let freed = buffers().remove(&id);
         freed.map(drop).ok_or_else(|| {
             Failure::new(Code::Handle, "解放したバッファか、返したものでないバッファ")
         })

@@ -14,6 +14,7 @@ pub const SEED: [u8; 32] = [7; 32];
 pub const EMPTY: Buffer = Buffer {
     data: ptr::null(),
     len: 0,
+    id: 0,
 };
 
 pub fn deck() -> Vec<u32> {
