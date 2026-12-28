@@ -624,6 +624,33 @@ fn own_pokemon_are_free_from_stadium_effects() {
     }
 }
 
+/// スタジアムの、出来事に合わせて働く効果と、番に 1 回使う効果も受けない（公式 Q&A のルナトーンと危ない廃墟）。
+#[test]
+fn own_pokemon_are_free_from_stadium_triggers_and_uses() {
+    const RUINS: &str = "おたがいのプレイヤーは、それぞれ、自分の番に、たねポケモン（悪ポケモンをのぞく）をベンチに出すたび、そのポケモンにダメカンを2個のせる。";
+    const FANFARE: &str = "おたがいのプレイヤーは、自分の番ごとに1回、自分のポケモン全員のHPを、それぞれ「10」回復してよい。その場合、自分の番は終わる。";
+    let game = |text, partner| {
+        let you = Side::new().active(pokemon(PLAIN).counters(3));
+        let you = you.bench(HOLDER).bench(partner).hand([LEAF]);
+        let field = trainer(CARD.0, TrainerKind::Stadium, text);
+        let cards = vec![named_card(FIRST, "ソルロック")];
+        place(cards, with_ability(MOON), field, you.stadium(CARD), plain()).build()
+    };
+    for (partner, placed) in [(FIRST, 0), (PLAIN, 2)] {
+        let mut game = game(RUINS, partner);
+        let card = game.in_hand(YOU, LEAF);
+        game.apply(Choice::PlayBasic { card });
+        main_phase(&mut game);
+        assert_eq!(on_bench(&game, YOU), [0, 0, placed]);
+    }
+    for (partner, left) in [(FIRST, 3), (PLAIN, 2)] {
+        let mut game = game(FANFARE, partner);
+        game.apply(Choice::UseStadium);
+        game.decision();
+        assert_eq!(counters(&game, YOU), left);
+    }
+}
+
 const DUST: &str = "このポケモンがバトル場にいるかぎり、相手がベンチに出せるポケモンの数は3匹になる。相手のベンチに4匹以上いるなら、相手はベンチが3匹になるまでポケモンをトラッシュする。［ベンチの数を変更する効果は、少ない数が優先される。］";
 
 #[effect_test(
@@ -756,6 +783,22 @@ fn attack_effects_of_basic_pokemon_place_no_counters_on_the_bench() {
     }
 }
 
+/// 防ぐのはワザの効果だけで、たねポケモンの特性ではダメカンがのる。
+#[test]
+fn abilities_of_basic_pokemon_still_place_counters_on_the_bench() {
+    const STAR: &str = "自分の番に1回使える。相手のポケモン1匹に、ダメカンを2個のせる。その後、このポケモンと、ついているすべてのカードを、トラッシュする。";
+    let mut star = named(FIRST, "ほしのポケモン", 300);
+    star.abilities.push(ability(STAR));
+    let you = plain().bench(FIRST);
+    let opponent = plain().bench(HOLDER);
+    let cards = vec![CardData::Pokemon(star)];
+    let mut game = fight(cards, with_ability(VEIL), NO_COINS, you, opponent);
+    use_ability(&mut game);
+    must_pick(&mut game, HOLDER);
+    main_phase(&mut game);
+    assert_eq!(on_bench(&game, OPPONENT), [2]);
+}
+
 const COLONY: &str = "このポケモンがいるかぎり、相手のトラッシュにあるカードは、相手の特性またはトレーナーズの効果で、手札に加えられない。";
 
 /// 効果で選ぶことはできるが、手札に加えられない（公式 Q&A のリククラゲとスーパーエネルギー回収）。
@@ -773,15 +816,10 @@ fn cards_in_the_opponents_discard_pile_do_not_return_to_the_hand() {
         let you = you.hand([CARD]);
         let mut game = place(Vec::new(), holder, card, you, opponent).build();
         let card = game.in_hand(YOU, CARD);
-        if game.offers(Choice::Play { card }) {
-            game.play(CARD);
-            if game.waiting().1 != DecisionKind::MainAction {
-                pick(&mut game, FIRE);
-            }
-            if game.waiting().1 != DecisionKind::MainAction {
-                game.done();
-            }
-        }
+        assert!(game.offers(Choice::Play { card }));
+        game.play(CARD);
+        pick(&mut game, FIRE);
+        game.done();
         main_phase(&mut game);
         let energies = game.ids(YOU, Zone::Hand);
         let energies = energies.iter().filter(|&&id| id != CARD).count();
@@ -931,6 +969,14 @@ fn the_deck_is_kept_from_the_opponents_effects() {
     let holding = || pokemon(PLAIN).tools([CARD]);
     assert_eq!(game(holding(), PLAIN.into()), 0);
     assert_eq!(game(PLAIN.into(), holding()), 1);
+    // 自分の効果は防がない。
+    let card = trainer(CARD.0, TrainerKind::Tool, CAP);
+    let you = Side::new().active(pokemon(HOLDER).tools([CARD]));
+    let holder = with_text(Some((10, None)), "自分の山札を上から1枚トラッシュする。");
+    let you = you.deck([FIRE; 3]);
+    let mut game = place(Vec::new(), holder, card, you, plain()).build();
+    hit(&mut game);
+    assert_eq!(count(&game, YOU, Zone::Discard), 1);
 }
 
 const POPPY: &str =
@@ -1023,6 +1069,70 @@ fn abilities_of_the_opponents_active_pokemon_are_lost_for_the_turn() {
         }
         hit(&mut game);
         assert_eq!(counters(&game, OPPONENT), damage);
+    }
+}
+
+/// すでにバトル場にいて、グッズの効果を受けないポケモンの特性はなくならない。使ったあとにバトル場に出たなら、
+/// なくなる（公式 Q&A のキャンセルコロンとキバゴ）。
+#[test]
+fn a_pokemon_immune_to_items_keeps_its_ability_only_if_already_active() {
+    const TENSE: &str = "このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。";
+    const SHELL: &str = "このポケモンが受けるワザのダメージは「-30」される。";
+    let game = |opponent| {
+        let mut tense = named(FIRST, "きんちょうポケモン", 300);
+        tense.abilities.extend([ability(TENSE), ability(SHELL)]);
+        let card = trainer(CARD.0, TrainerKind::Item, COLOGNE);
+        let you = Side::new().active(HOLDER).hand([CARD, CARD]);
+        let holder = with_text(None, SUCTION);
+        let cards = vec![CardData::Pokemon(tense)];
+        let scenario = place(cards, holder, card, you, opponent);
+        let mut game = scenario.coins([Tails]).build();
+        play(&mut game);
+        let card = game.in_hand(YOU, CARD);
+        assert!(!game.offers(Choice::Play { card }));
+        game
+    };
+    let active = |game: &Game| {
+        let view = game.state().observe(YOU);
+        let pokemon = view.player(OPPONENT).active().unwrap();
+        pokemon.stats().unwrap().abilities_active()
+    };
+    assert!(active(&game(Side::new().active(FIRST))));
+    let mut enters = game(plain().bench(FIRST));
+    assert!(!active(&enters));
+    enters.use_attack(0);
+    must_pick(&mut enters, FIRST);
+    enters.decision();
+    assert_eq!(counters(&enters, OPPONENT), 6);
+}
+
+/// どくのポケモンのうち、サポートの効果を受けないものは、にげられる。
+#[test]
+fn a_poisoned_pokemon_immune_to_supporters_can_retreat() {
+    const TOXIC: &str = "次の相手の番、相手のどくのポケモンは、にげられない。（新しくどくにしたポケモンもふくむ。）";
+    const TENSE: &str = "このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。";
+    for immune in [true, false] {
+        let mut tense = named(FIRST, "きんちょうポケモン", 300);
+        if immune {
+            tense.abilities.push(ability(TENSE));
+        }
+        let cards = vec![CardData::Pokemon(tense)];
+        let poisoned = pokemon(FIRST)
+            .energies([FIRE])
+            .condition(SpecialCondition::Poisoned);
+        let opponent = Side::new().active(poisoned).bench(PLAIN).deck([FIRE; 3]);
+        let mut game = use_card(
+            TrainerKind::Supporter,
+            TOXIC,
+            NO_COINS,
+            cards,
+            plain(),
+            opponent,
+        );
+        play(&mut game);
+        game.end_turn();
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.offers(Choice::Retreat), immune);
     }
 }
 
@@ -1176,6 +1286,59 @@ fn the_doll_enters_play_only_during_setup() {
         asked > 0 && active > 20 && bench > 20,
         "{asked} {active} {bench}"
     );
+}
+
+/// 「古びた」とつくグッズを山札からベンチに出す効果でも、名前を持つだけでは出せない。
+#[test]
+fn the_doll_is_not_benched_from_the_deck() {
+    const DIG: &str = "おたがいのプレイヤーは、自分の番ごとに1回、自分の山札から、名前に「古びた」とつくグッズを2枚まで選び、ベンチに出してよい。そして山札を切る。";
+    let CardData::Trainer(mut old) = doll() else {
+        unreachable!()
+    };
+    old.id = FIRST;
+    old.name = "古びた人形".to_owned();
+    let field = trainer(CARD.0, TrainerKind::Stadium, DIG);
+    let you = plain().deck([FIRST, LEAF, FOSSIL]).stadium(CARD);
+    let cards = vec![CardData::Trainer(old)];
+    let mut game = place(cards, holder(), field, you, plain()).build();
+    game.apply(Choice::UseStadium);
+    assert_eq!(offered(&mut game), [FOSSIL]);
+}
+
+/// 相手がウラにして出したベンチポケモンが、この人形かもしれない。たねポケモンだけでは足りなくても、
+/// 相手の見えないカードを決め直せる。
+#[test]
+fn hidden_bench_pokemon_may_be_dolls_when_sampled() {
+    let deck: Vec<CardId> = [vec![CARD; 58], vec![PLAIN; 2]].concat();
+    let catalog = place(Vec::new(), holder(), doll(), plain(), plain())
+        .build()
+        .catalog();
+    let mut sampled = 0;
+    for seed in 0..5 {
+        let decks = [deck.clone(), deck.clone()];
+        let state = ptcg_engine::GameState::new(catalog.clone(), decks, [seed; 32]);
+        let mut state = state.unwrap();
+        while let ptcg_engine::StepResult::Decision(decision) = state.step() {
+            if decision.kind() == DecisionKind::MainAction {
+                break;
+            }
+            let me = decision.player();
+            if state.zones(me.opponent()).bench().len() > 2
+                && let Ok(info) = state.information_set(me)
+            {
+                let mut rng = ptcg_engine::GameRng::from_seed([seed; 32]);
+                let built = info.determinize(&deck, &mut rng).unwrap();
+                assert_eq!(built.check_invariants(), Ok(()));
+                sampled += 1;
+            }
+            let doll = decision.choices().iter().copied().find(|choice| {
+                matches!(choice, Choice::Card(card) if state.card(*card).unwrap().id() == CARD)
+            });
+            let first = decision.choices()[0];
+            state.apply(doll.unwrap_or(first)).unwrap();
+        }
+    }
+    assert!(sampled > 0);
 }
 
 /// 手札からは出せず、グッズとしても使えない。場ではたねポケモンで、きぜつしてもサイドはとられない。

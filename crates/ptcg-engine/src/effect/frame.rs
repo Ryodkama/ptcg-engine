@@ -13,8 +13,8 @@ use crate::applied::{AppliedKind, Origin};
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
-    AttackerTraits, CardKind, ContinuousEffect, EnergyType, Passive, Recipients, TrainerKind,
-    TriggerWhen, UseCost,
+    AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Passive, Position,
+    Recipients, TrainerKind, TriggerWhen, UseCost,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -2077,6 +2077,11 @@ impl EffectFrame {
             {
                 self.target_cards(state, Target::Field(player))
             }
+            // トレーナーズの効果は、使ったときに受けるポケモンだけが防げる。あとからバトル場に出たか進化した
+            // ポケモンは防げない（公式 Q&A のキャンセルコロンとキバゴ、オカルトマニアとカエンジシ）。
+            Recipient::Player(player) if matches!(guard, Guard::Trainer(_)) => {
+                receivers_now(state, self.player(player), effect)
+            }
             Recipient::Nobody | Recipient::Player(_) => return Vec::new(),
             Recipient::Pokemon(target) => self.target_cards(state, target),
             Recipient::HoldersOf(var) => self
@@ -2100,8 +2105,12 @@ impl EffectFrame {
         let attacker = self.attacker(state, derived);
         receivers
             .into_iter()
-            // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。
-            .filter(|&card| !(self.listened && state.pokemon_id(card) == self.pokemon))
+            // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。スタジアムの、
+            // 出来事に合わせて働く効果は、そのときに受けるので防げる（公式 Q&A のルナトーンと危ない廃墟）。
+            .filter(|&card| {
+                let already = self.listened && !matches!(guard, Guard::Stadium);
+                !(already && state.pokemon_id(card) == self.pokemon)
+            })
             .filter(|&card| {
                 let owner = state.find_pokemon(card).map(|at| at.player);
                 let values = derived.pokemon(card);
@@ -3214,6 +3223,40 @@ fn reaches_field(effect: &Effect) -> bool {
             ..
         }
     )
+}
+
+/// `player` が受けて場のポケモンに働く `effect` を、今受けるポケモン。場所と特殊状態は変わりうるので、今当てはまる
+/// ものだけにする。
+fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<CardIdx> {
+    let Effect::ApplyContinuousToPlayer {
+        recipients: Recipients::Field(filter),
+        ..
+    } = effect
+    else {
+        return Vec::new();
+    };
+    let zones = state.zones(player);
+    let active = zones
+        .active()
+        .into_iter()
+        .filter(|_| filter.position != Position::Bench);
+    let bench = zones
+        .bench()
+        .iter()
+        .filter(|_| filter.position != Position::Active);
+    active
+        .chain(bench)
+        .filter(|pokemon| match filter.state {
+            Some(FieldState::InCondition(condition)) => pokemon.conditions().has(condition),
+            Some(
+                FieldState::Undamaged
+                | FieldState::CountersAtLeast(_)
+                | FieldState::RemainingHpAtMost(_),
+            )
+            | None => true,
+        })
+        .map(FieldPokemon::card)
+        .collect()
 }
 
 /// `from` から選ぶとき、同じカードを 1 つの選択肢にまとめるか。

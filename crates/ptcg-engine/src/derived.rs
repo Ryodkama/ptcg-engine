@@ -1060,7 +1060,9 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
 }
 
 /// スタジアムの効果を受けないポケモンに印を付ける。その効果を持つ特性が、スタジアムのほかの効果でなくなって
-/// いなければ、スタジアムでもなくならない（ガイドに記述なし）。
+/// いなければ、スタジアムでもなくならない。公式 Q&A（ルナトーンとサイレントラボ）では、先に働いていたほうが残り、
+/// 先にサイレントラボが出ていれば、ルナトーンの特性は働かない。ここでは順番を見ず、いつも特性を残す。特性をなくす
+/// スタジアムのうち、これに当たるサイレントラボはまだ使えないので、違いは出ない。
 fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Entry]) {
     let protects = |entry: &&Entry| entry.effect == ContinuousEffect::NoStadiumEffects;
     if !entries.iter().any(|entry| protects(&entry)) {
