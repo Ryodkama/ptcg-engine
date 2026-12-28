@@ -2006,7 +2006,8 @@ impl EffectFrame {
                 }
             }
             Effect::PutInActive { card } => {
-                if let Some(&card) = self.vars.cards(card).first()
+                let card = self.scope(state).cards_to_move(card).first().copied();
+                if let Some(card) = card
                     && put_in_active(state, card)?
                 {
                     self.mark_performed();
@@ -3411,7 +3412,7 @@ fn devolve(state: &mut GameState, pokemon: CardIdx, to: Destination) -> Result<b
     }
 }
 
-/// 山札の `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
+/// 山札かベンチの `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
 fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError> {
     let Some(instance) = state.card(card) else {
         return Err(ZoneError::UnknownCard(card));
@@ -3419,10 +3420,17 @@ fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError
     let owner = instance.owner();
     let enters = state.catalog().can_be_benched(instance.id());
     let zones = state.zones(owner);
-    if !enters || zones.active().is_some() || !zones.contains(Zone::Deck, card) {
+    let from = if zones.bench().iter().any(|pokemon| pokemon.card() == card) {
+        Zone::Bench
+    } else if enters && zones.contains(Zone::Deck, card) {
+        Zone::Deck
+    } else {
+        return Ok(false);
+    };
+    if zones.active().is_some() {
         return Ok(false);
     }
-    let from = Location::new(owner, Zone::Deck);
+    let from = Location::new(owner, from);
     state.move_card(card, from, Location::new(owner, Zone::Active))?;
     Ok(true)
 }
