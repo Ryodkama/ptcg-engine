@@ -14,6 +14,18 @@ const ARENA: &str = "おたがいのプレイヤーは、自分の番ごとに1�
 const VISION: &str = "自分の番に1回使える。相手の山札を上から1枚見て、もとにもどす。その後、自分の山札を上から1枚見て、もとにもどす。";
 const CURSE: &str = "このポケモンがいるかぎり、相手は手札からエネルギーをポケモンにつけるたび、そのポケモンにダメカンを2個のせる。";
 const TELEPATHIC: &str = "このカードは、ポケモンについているかぎり、超エネルギー1個ぶんとしてはたらく。このカードを手札から超ポケモンにつけたとき、自分の山札から超タイプのたねポケモンを2枚まで選び、ベンチに出す。そして山札を切る。";
+const IGNITION: &str = "ポケモンについているこのカードは、自分の番の終わりにトラッシュする。このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。進化ポケモンについているなら、無色エネルギー3個ぶんとしてはたらく。";
+
+fn special(id: CardId, name: &str, text: &str) -> CardData {
+    CardData::SpecialEnergy(SpecialEnergy {
+        id,
+        name: name.to_owned(),
+        expansion: "SV1S".to_owned(),
+        regulations: Vec::new(),
+        tags: CardTags::default(),
+        text: text.to_owned(),
+    })
+}
 
 /// `viewer` から見た、`owner` の山札の中で分かっているカード。
 fn known_in_deck(game: &Game, viewer: PlayerId, owner: PlayerId) -> Vec<CardId> {
@@ -128,6 +140,28 @@ fn energy_seen_in_the_opponents_hand_is_attached_to_their_pokemon() {
     assert_eq!(seen.player(OPPONENT).hand().known().len(), 1);
 }
 
+/// つけた番の終わりには残り、次の相手の番の終わりにトラッシュする（公式 Q&A）。
+#[effect_test(
+    "自分の番に、このカードを手札から出して進化させたとき、1回使える。相手の手札を見て、その中からエネルギーを1枚選び、相手のポケモンにつける。"
+)]
+fn energy_discarded_at_the_end_of_the_turn_stays_until_their_turn_ends() {
+    let ignition = special(SECOND, "イグニッションエネルギー", IGNITION);
+    let opponent = Side::new().active(PLAIN).hand([SECOND]).deck([FIRE; 3]);
+    let mut game = leaping(vec![ignition], None, opponent);
+    pick(&mut game, SECOND);
+    pick(&mut game, PLAIN);
+    main_phase(&mut game);
+    let energies = |game: &Game| game.active(OPPONENT).energies().len();
+    assert_eq!(energies(&game), 1);
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(energies(&game), 1);
+    game.end_turn();
+    game.decision();
+    assert_eq!(energies(&game), 0);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [SECOND]);
+}
+
 /// 相手が手札からつけたことになる：自分の「むしばむのろい」が働き、「テレパス超エネルギー」の効果は相手が行う
 /// （どちらも公式 Q&A）。
 #[effect_test(
@@ -136,14 +170,7 @@ fn energy_seen_in_the_opponents_hand_is_attached_to_their_pokemon() {
 fn energy_attached_by_this_ability_counts_as_attached_from_their_hand() {
     let mut cursed = named(FIRST, "のろうポケモン", 300);
     cursed.abilities.push(ability(CURSE));
-    let telepathic = CardData::SpecialEnergy(SpecialEnergy {
-        id: SECOND,
-        name: "テレパス超エネルギー".to_owned(),
-        expansion: "SV1S".to_owned(),
-        regulations: Vec::new(),
-        tags: CardTags::default(),
-        text: TELEPATHIC.to_owned(),
-    });
+    let telepathic = special(SECOND, "テレパス超エネルギー", TELEPATHIC);
     let mut psychic = named(THIRD, "ちょうポケモン", 100);
     psychic.pokemon_type = EnergyType::Psychic;
     let cards = vec![

@@ -492,6 +492,48 @@ fn a_restored_game_continues_the_same_way() {
     }
 }
 
+/// 手札で使う特性：使ったことは両者の [`View`] に出て、見た山札のカードは使った側にだけ出る。保存しても変わらない。
+#[test]
+fn an_ability_used_in_the_hand_is_seen_by_both_and_can_be_saved() {
+    const WING: CardId = CardId(5);
+    let json = include_str!("../../examples/json_table/cards.json");
+    let wing = r#"{"v": 11, "cards": [
+  {"kind": "pokemon", "id": 5, "name": "テストどり", "expansion": "SV1S", "regulations": [], "stage": "basic",
+   "hp": 60, "type": "colorless", "weakness": null, "resistance": null, "retreat": 1, "attacks": [],
+   "abilities": [{"name": "のぞき見", "text": "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。自分の山札を上から1枚見て、もとにもどす。"}],
+   "evolves_from": null, "prizes": 1},"#;
+    let json = json.replacen(r#"{"v": 11, "cards": ["#, wing, 1);
+    let catalog: Arc<dyn CardCatalog> = Arc::new(CardDb::from_json(&json).unwrap());
+    let decks = [
+        deck(&[(20, BASIC), (20, WING), (20, FIRE)]),
+        deck(&[(60, BASIC)]),
+    ];
+    let mut game = Game::new(catalog.clone(), GameSetup::new(decks, [3; 32])).unwrap();
+    let choice = loop {
+        let choices = listed(&game.view(ME, usize::MAX).choices);
+        let mut uses = choices.into_iter();
+        if let Some(choice) = uses.find(|choice| matches!(choice, Choice::UseAbility { .. })) {
+            break choice;
+        }
+        Player(1).play(&mut game, 1);
+    };
+    let from = PlayerId::ALL.map(|me| game.view(me, 0).next_event);
+    apply(&mut game, ME, &[choice]).unwrap();
+
+    let restored = Game::restore(catalog, &game.save().unwrap()).unwrap();
+    assert_eq!(restored, game);
+    for (me, from) in PlayerId::ALL.into_iter().zip(from) {
+        let view = restored.view(me, from);
+        assert_eq!(view, game.view(me, from));
+        let used = |event: &Event| matches!(event, Event::HandAbilityUsed { .. });
+        assert_eq!(view.events.iter().filter(|event| used(event)).count(), 1);
+        let shown = |event: &Event| matches!(event, Event::CardRevealed { .. });
+        assert_eq!(view.events.iter().any(shown), me == ME);
+        let known = view.observation.player(ME).deck().known();
+        assert_eq!(known.len(), usize::from(me == ME));
+    }
+}
+
 /// 前の形で保存した対戦も読める。
 #[test]
 fn saves_in_earlier_formats_can_be_read() {
