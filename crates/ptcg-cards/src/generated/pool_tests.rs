@@ -6,6 +6,7 @@ mod attacks;
 mod continuous;
 mod hand;
 mod last_cards;
+mod obsidian;
 mod promo;
 mod rulings;
 mod scarlet;

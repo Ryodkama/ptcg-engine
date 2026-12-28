@@ -1019,6 +1019,11 @@ impl<'a> Writer<'a> {
                     self.target(*target)
                 )
             }
+            Effect::DiscardPokemon { player, pokemon } => format!(
+                "Effect::DiscardPokemon {{ player: {}, pokemon: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*pokemon)
+            ),
             Effect::PutInActive { card } => {
                 format!("Effect::PutInActive {{ card: {} }}", self.var(*card))
             }
@@ -1275,6 +1280,7 @@ impl<'a> Writer<'a> {
                 self.group(*from),
                 self.pokemon_filter(*filter)?
             ),
+            Expr::TypesOn(target) => format!("Expr::TypesOn({})", self.target(*target)),
             Expr::RetreatCost(target) => format!("Expr::RetreatCost({})", self.target(*target)),
             Expr::RemainingCounters(target) => {
                 format!("Expr::RemainingCounters({})", self.target(*target))
@@ -1574,6 +1580,10 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::DamageDealt {{ amount: {amount}, when: {} }}",
                 self.name("DamageCondition", &when)
             ),
+            ContinuousEffect::NoCountersFromOpponentsAttacks(kind) => format!(
+                "ContinuousEffect::NoCountersFromOpponentsAttacks({})",
+                self.attacker_kind(kind)?
+            ),
             ContinuousEffect::CannotPlay(kind) => format!(
                 "ContinuousEffect::CannotPlay({})",
                 self.name("TrainerKind", &kind)
@@ -1604,6 +1614,10 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::SurviveAttackOnHeads
             | ContinuousEffect::SurviveAttackThenDiscard
             | ContinuousEffect::NoCountersFromOpponents
+            | ContinuousEffect::NoStadiumEffects
+            | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::OnlyInSetup
             | ContinuousEffect::NoOpponentsEffects
             | ContinuousEffect::NoOpponentsAbilityEffects
             | ContinuousEffect::CountersCannotMove
@@ -1827,6 +1841,9 @@ impl<'a> Writer<'a> {
             }
             AttackerKind::BasicWithTag(tag) => {
                 format!("AttackerKind::BasicWithTag({})", self.tag(tag)?)
+            }
+            AttackerKind::WithAbilityExcept(named) => {
+                format!("AttackerKind::WithAbilityExcept({})", self.card(named)?)
             }
             AttackerKind::EnergiesAtMost(most) => format!("AttackerKind::EnergiesAtMost({most})"),
             AttackerKind::InCondition(condition) => format!(

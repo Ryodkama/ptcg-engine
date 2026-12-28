@@ -1407,6 +1407,7 @@ fn eval(e: &Expr) -> u16 {
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived

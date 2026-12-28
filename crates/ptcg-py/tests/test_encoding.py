@@ -110,6 +110,11 @@ EFFECTS = [
     "HealsDouble",
     {"DamageToOpponentsBench": 30},
     "IgnoresResistance",
+    "NoStadiumEffects",
+    {"NoCountersFromOpponentsAttacks": "Basic"},
+    "KeepsDeck",
+    "CannotTakeFromDiscard",
+    "OnlyInSetup",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -608,6 +613,19 @@ class SameAsTheDictionary(unittest.TestCase):
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
         confused = [(e["side"], e["confusion_counters"]) for e in entities if e["confused"]]
         self.assertEqual(confused, [("opponent", 8)])
+
+    def test_sleep_keeps_how_many_coins_to_flip(self):
+        game = self.main_phase()
+        for exclusive, coins in (("Asleep", -1), ({"AsleepWith": {"coins": 2}}, 2)):
+
+            def change(state, exclusive=exclusive):
+                own = state["players"][game.player]["active"]
+                own["conditions"] = {"poisoned": None, "burned": None, "exclusive": exclusive}
+
+            other = edited(game, change)
+            self.check(other)
+            active = rows(other.encode(game.player))["entities"][0]
+            self.assertEqual((active["asleep"], active["sleep_coins"]), (True, coins))
 
     def test_a_paired_stadium_has_two_rows(self):
         cards = with_trainers()
