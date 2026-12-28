@@ -899,6 +899,38 @@ fn attached_energies_have_a_receiver_and_an_aftermath() {
     }
 }
 
+/// 選べるカードもベンチの空きも無くても、どちらのルールでも宣言でき、何も起きずに番が終わる。互換モードは
+/// C++ 版に合わせる（docs/design.md 7 章）。山札から出すワザは、互換モードでは宣言できない。
+#[test]
+fn pokemon_from_the_discard_need_no_target_to_declare() {
+    let revive = "自分のトラッシュから「ふつう」を3枚まで選び、ベンチに出す。";
+    let call = "自分の山札から「ふつう」を2枚まで選び、ベンチに出す。そして山札を切る。";
+    let full = |side: Side| (0..5).fold(side, |side, _| side.bench(EX));
+    let cases: [(&str, Side, bool, bool); 4] = [
+        (revive, me().deck([FIRE; 2]).discard([DARK]), false, true),
+        (revive, me().deck([FIRE; 2]).discard([PLAIN]), true, true),
+        (call, me(), false, false),
+        (call, me().deck([PLAIN; 2]), true, false),
+    ];
+    for (text, you, is_full, compat) in cases {
+        let you = if is_full { full(you) } else { you };
+        let mut official = with_attack(None, text, you.clone(), foe()).build();
+        assert_eq!(official.offered_attacks(), [0], "{text}");
+        let scenario = with_attack(None, text, you, foe());
+        let mut game = scenario.cabt_compatible().build();
+        assert_eq!(game.offered_attacks() == [0], compat, "{text}");
+        for mut game in [Some(official), compat.then_some(game)]
+            .into_iter()
+            .flatten()
+        {
+            let before = bench(&game, YOU);
+            game.use_attack(0);
+            assert_eq!(game.waiting().0, OPPONENT, "{text}");
+            assert_eq!(bench(&game, YOU), before, "{text}");
+        }
+    }
+}
+
 /// ベンチに出す。どこから、どれを、何枚まで。
 #[test]
 fn pokemon_come_to_the_bench() {
