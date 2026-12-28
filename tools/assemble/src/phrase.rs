@@ -1569,6 +1569,14 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Note(BENCH_NOTE),
     },
     Phrase {
+        key: "相手のベンチポケモン{n}匹に、それぞれ{n}ダメージ。",
+        build: |p, v| {
+            let group = PokemonGroup::Bench(OPPONENT);
+            hit_chosen(group, PokemonFilter::Any, p.n(0)?, p.n(1)?, v)
+        },
+        follow: Follow::RequiredNote(BENCH_NOTE),
+    },
+    Phrase {
         key: "相手のベンチポケモン{n}匹に、{n}ダメージ。",
         build: |p, v| {
             let group = PokemonGroup::Bench(OPPONENT);
@@ -3236,6 +3244,14 @@ pub(crate) const CONDITIONS: &[Condition] = &[
         build: |_| Ok(Cond::Evolved(Target::This)),
     },
     Condition {
+        key: "自分がすでにVSTARパワーを使っていた",
+        build: |_| Ok(Cond::VstarPowerUsed(PlayerSpec::You)),
+    },
+    Condition {
+        key: "相手がすでにVSTARパワーを使っていた",
+        build: |_| Ok(Cond::VstarPowerUsed(PlayerSpec::Opponent)),
+    },
+    Condition {
         key: "この番、手札からこのポケモンに「ポケモンのどうぐ」をつけていた",
         build: |_| Ok(Cond::ToolAttachedFromHand(Target::This)),
     },
@@ -3581,6 +3597,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::Matches(..)
-        | Cond::UsedAbilityNamed(..) => Expr::Holds(Box::new(cond.clone())),
+        | Cond::UsedAbilityNamed(..)
+        | Cond::VstarPowerUsed(_) => Expr::Holds(Box::new(cond.clone())),
     }
 }

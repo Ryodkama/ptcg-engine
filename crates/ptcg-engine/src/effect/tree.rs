@@ -532,6 +532,8 @@ pub enum Effect {
     /// この番を終える（「使ったなら、番は終わる」）。効果を解決し、きぜつを確かめたあと、ほかの行動をせずに
     /// 番の終わりに進む。ワザを使っている途中の効果では何もしない。
     EndTurn,
+    /// この番が終わったら、手番のプレイヤーがもう 1 回番を行う。間のポケモンチェックは行わない。
+    ExtraTurn,
     /// `player` のサイドをすべて、ウラにして切り、山札の下にもどす。その後、もどした枚数ぶん、山札の上から、
     /// ウラのままサイドに置く。
     ReplacePrizes {
@@ -1029,6 +1031,9 @@ pub enum Expr {
     /// 対象のポケモンに付いている、2 つのタイプのどちらかとして働くエネルギーの個数の合計（「炎と雷エネルギーの
     /// 数」）。両方のタイプとして働くものも 1 個と数える（公式 Q&A のメガレックウザex「ストームエメラルダ」）。
     EnergiesOfEither(Target, EnergyType, EnergyType),
+    /// 宣言したワザを使うためのエネルギーより多くついている、このタイプのエネルギーの数（「このワザを使うための
+    /// エネルギーより、多くついている悪エネルギーの数」）。どのワザと比べるかは [`Cond::EnergiesOverCost`] と同じ。
+    EnergiesOverCostOf(EnergyType),
     /// 対象のポケモンの、にげるためのエネルギーの数の合計。増減する効果を反映する。
     RetreatCost(Target),
     /// 対象のポケモンの残り HP の合計を、ダメカンの数に直したもの（10 につき 1）。
@@ -1144,6 +1149,8 @@ pub enum Cond {
     /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
     /// つく特性を使っていたなら」）。宣言して使う特性も数え、使ったポケモンが場を離れても数える。
     UsedAbilityNamed(PlayerSpec, String),
+    /// この対戦で、`player` が VSTAR パワーを使っていた（「自分がすでにVSTARパワーを使っていたなら」）。
+    VstarPowerUsed(PlayerSpec),
     /// `player` の場のポケモンのどれかと同じ名前のポケモンが、効果を使うプレイヤーの山札に残っているかも
     /// しれない。デッキに入れられる枚数が、すべて自分の場とトラッシュに見えている名前は、残っていない
     /// （公式 Q&A のラブラブボール）。
@@ -1191,6 +1198,7 @@ impl Effect {
             | Effect::Custom(_)
             | Effect::FailAttack
             | Effect::EndTurn
+            | Effect::ExtraTurn
             | Effect::Clear(_)
             | Effect::Exclude { .. }
             | Effect::CollectPokemon { .. }

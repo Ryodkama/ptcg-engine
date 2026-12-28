@@ -448,6 +448,16 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
+        if side.view.vstar_power_used() {
+            let row = HistoryRow {
+                record: VSTAR_POWER_USED,
+                side: side.code,
+                pokemon: NO_ROW,
+                index: -1,
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
     }
 
     fn add_resolving(&mut self, db: &CardDb, observation: &Observation) {
@@ -569,6 +579,7 @@ impl Encoding {
             row.turn_side = side(me, turn.player());
             row.first_side = side(me, turn.first_player());
             row.in_checkup = i32::from(turn.is_checkup());
+            row.extra_turn = i32::from(turn.has_extra_turn());
             row.energy_attached = used(OncePerTurn::AttachEnergy);
             row.retreated = used(OncePerTurn::Retreat);
             row.supporter_played = used(OncePerTurn::PlaySupporter);
@@ -867,6 +878,7 @@ const PLAYED: i32 = 2;
 const ABILITY_USED: i32 = 3;
 const ATTACK_USED: i32 = 4;
 const ONCE_PER_GAME: i32 = 5;
+const VSTAR_POWER_USED: i32 = 6;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

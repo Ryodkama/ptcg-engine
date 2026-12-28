@@ -51,6 +51,8 @@ pub struct AttackDef {
     pub first_turn: FirstTurn,
     /// 「〜なら、悪エネルギー1個で使える」の、条件と、必要なエネルギー。もとの数でも使える。
     pub alternate_cost: Option<(Cond, Vec<EnergyType>)>,
+    /// VSTAR パワーのワザか。「対戦中、自分は VSTAR パワーを1回しか使えない」。
+    pub vstar_power: bool,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -151,14 +153,31 @@ pub(crate) fn energies_needed(
     pokemon: PokemonId,
     attack: AttackRef,
 ) -> Option<u32> {
+    Some(cost_of(state, pokemon, attack)?.total())
+}
+
+/// 場のポケモン `pokemon` についている `energy_type` のエネルギーのうち、ワザ `attack` を使うのに要らない個数。
+pub(crate) fn spare_energies(
+    state: &GameState,
+    pokemon: PokemonId,
+    attack: AttackRef,
+    energy_type: EnergyType,
+) -> Option<u32> {
+    let cost = cost_of(state, pokemon, attack)?;
+    let card = field_pokemon(state, pokemon)?.card();
+    let attached = state.derived().pokemon(card)?.energy();
+    Some(attached.spare_of(energy_type, &cost))
+}
+
+/// 場のポケモン `pokemon` が、ワザ `attack` を使うのに要るエネルギー。増減する効果を反映する。
+fn cost_of(state: &GameState, pokemon: PokemonId, attack: AttackRef) -> Option<Cost> {
     let card = field_pokemon(state, pokemon)?.card();
     let own = state.card(card)?.id();
     let printed = printed_attack(state, attack)?;
     let own = own_attack(state, own, attack);
     let derived = state.derived().pokemon(card)?;
     let named = derived.named_cost_change(state.catalog(), attack);
-    let cost = derived.attack_cost(own, named, &printed.cost, CostBasis::Printed);
-    Some(cost.total())
+    Some(derived.attack_cost(own, named, &printed.cost, CostBasis::Printed))
 }
 
 /// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザが
@@ -221,7 +240,7 @@ fn lenders(
     if derived.may_use_attacks_of(AttackLender::OwnBench) {
         cards.extend(state.zones(player).bench().iter().map(FieldPokemon::card));
     }
-    cards.extend(derived.tools_lending_attacks());
+    cards.extend(derived.usable_tools());
     cards
 }
 
@@ -269,6 +288,9 @@ impl Declaring<'_> {
             return false;
         };
         let player = self.turn.player();
+        if !vstar_power_left(self.state, player, &def) {
+            return false;
+        }
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
         let by_rule = !self.active.conditions().restricts(PokemonAction::Attack)
             && (!self.turn.is_first_players_first_turn()
@@ -291,6 +313,11 @@ impl Declaring<'_> {
                 .attack_cost(None, 0, cost, CostBasis::Conditional)
         })
     }
+}
+
+/// ワザ `def` が VSTAR パワーなら、`player` がまだ VSTAR パワーを使っていないか。
+pub(crate) fn vstar_power_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
+    !(def.vstar_power && state.history().vstar_power_used(player))
 }
 
 /// ワザに書かれている、使える条件を満たすか。
@@ -548,6 +575,7 @@ impl AttackFrame {
                     Some(true) => self.stage = AttackStage::KnockOut,
                     Some(false) => {
                         self.ctx.used = true;
+                        self.spend_vstar_power(state)?;
                         self.enter_next_part(state)?;
                     }
                     None => return Ok(self.wait_for_coin(state)),
@@ -739,11 +767,24 @@ impl AttackFrame {
         let usable = attack_def(state, attack)
             .is_some_and(|def| condition_holds(state, &def, player, self.attacker));
         if usable {
+            self.spend_vstar_power(state)?;
             self.enter_next_part(state)
         } else {
             self.stage = AttackStage::AfterEffects;
             Ok(())
         }
+    }
+
+    /// 今のワザが VSTAR パワーなら、使ったと記録する。コインやこんらんで失敗したワザは数えず、相手のポケモンの
+    /// ワザを使ったときは、使ったプレイヤーのものに数える（公式 Q&A のオイルかけ、キュウコンV「きゅうびへんげ」）。
+    fn spend_vstar_power(&self, state: &mut GameState) -> Result<(), InternalError> {
+        let attack = self.current(state);
+        let def = attack.and_then(|attack| attack_def(state, attack));
+        if def.is_some_and(|def| def.vstar_power) {
+            let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+            state.history_mut().record_vstar_power(player);
+        }
+        Ok(())
     }
 
     /// 次の部分の段階に進む。行うことの無い部分は飛ばし、部分が残っていなければ段階 6 に進む。

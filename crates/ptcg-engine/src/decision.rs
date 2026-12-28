@@ -431,7 +431,7 @@ pub enum Choice {
     /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）、手札にあるときに使う特性
     /// （[`Ability::activated_in_hand`](crate::Ability::activated_in_hand)）がある。
     UseAbility {
-        /// 特性を持つ、場か手札のポケモン。
+        /// 特性を持つ、場か手札のポケモン。どうぐに書かれている特性なら、そのどうぐ。
         pokemon: CardIdx,
         /// 特性の並び順。
         ability: AbilityIndex,

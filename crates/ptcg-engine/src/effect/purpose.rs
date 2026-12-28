@@ -227,6 +227,7 @@ impl<'a> Tracer<'a> {
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
             | Expr::EnergiesOfEither(..)
+            | Expr::EnergiesOverCostOf(_)
             | Expr::RetreatCost(_)
             | Expr::RemainingCounters(_)
             | Expr::DamageDealt
@@ -477,6 +478,7 @@ impl<'a> Tracer<'a> {
             Effect::ApplyContinuousToPlayer { .. }
             | Effect::ListenForYou { .. }
             | Effect::EndTurn
+            | Effect::ExtraTurn
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }

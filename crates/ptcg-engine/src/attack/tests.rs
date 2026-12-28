@@ -8,6 +8,7 @@ mod prevention;
 mod procedure;
 mod terastal;
 mod twice;
+mod vstar;
 
 use std::sync::Arc;
 

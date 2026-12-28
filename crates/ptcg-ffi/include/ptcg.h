@@ -166,7 +166,7 @@ int32_t ptcg_game_view(uint64_t game, int32_t me, size_t from_event, ptcg_buffer
 int32_t ptcg_game_observe(uint64_t game, int32_t me, ptcg_buffer *out);
 
 /* me が answer のとおりに答えたあとの様子の JSON。対戦は変えない。answer は
- * {"format":3,"revision":<ptcg_game_view の revision>,"choices":[<選んだ順の答え>]}。
+ * {"format":4,"revision":<ptcg_game_view の revision>,"choices":[<選んだ順の答え>]}。
  * 最後の答えの位置で CommitRequired と断られたら、ptcg_game_apply で確定するだけになっている。 */
 int32_t ptcg_game_preview(uint64_t game, int32_t me, const char *answer, size_t answer_len, ptcg_buffer *out);
 

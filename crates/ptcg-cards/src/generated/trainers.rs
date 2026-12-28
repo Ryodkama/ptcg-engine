@@ -316,6 +316,25 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 おたがいのプレイヤーが、自分の番に、手札から「ポケモンVMAX」を出して「ポケモンV」を進化させるたび、そのポケモンのHPを「{n}」回復する。（値 100）
+    Entry {
+        key: "おたがいのプレイヤーが、自分の番に、\
+              手札から「ポケモンVMAX」を出して「ポケモンV」を進化させるたび、\
+              そのポケモンのHPを「100」回復する。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::EvolvedFromHand(TriggerPokemon::Field(Whose::Both)),
+                effect: Effect::when(
+                    Cond::Matches(Target::EventPokemon, PokemonFilter::WithTag(CardTag::VMax)),
+                    Effect::Heal {
+                        target: Target::EventPokemon,
+                        amount: n(100),
+                    },
+                ),
+            }
+            .into())
+        },
+    },
     // 全体 おたがいのプレイヤーがベンチに出せるポケモンの数は、{n}匹になる。［ベンチの数を変更する効果は、少ない数が優先される。］（このカードが場に出たとき、ベンチが{n}匹以上いるプレイヤーは、{n}匹になるまでトラッシュする。トラッシュするのは、このカードの持ち主から。）（値 4、5、4）
     Entry {
         key: "おたがいのプレイヤーがベンチに出せるポケモンの数は、4匹になる。\
@@ -1095,6 +1114,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::AnyOf(vec![
                         CardFilter::PokemonOfStage(Stage::Stage1),
                         CardFilter::PokemonOfStage(Stage::Stage2),
+                        CardFilter::PokemonOfStage(Stage::VMax),
+                        CardFilter::PokemonOfStage(Stage::VStar),
                     ]),
                     CardFilter::PokemonOfType(EnergyType::Grass),
                 ]),
@@ -1559,6 +1580,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Passive::new(
                     Recipients::Field(
                         FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Stage2),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::VMax),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::VStar),
                     ),
                     ContinuousEffect::NegateAbilities,
                 ),
@@ -3849,6 +3882,82 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけている「ポケモンVMAX」の最大HPは「{n}」小さくなり、そのポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは{n}枚少なくなる。（このカードを手札からつけるとき、そのポケモンがきぜつするなら、つけられない。）（値 100、1）
+    Entry {
+        key: "このカードをつけている「ポケモンVMAX」の最大HPは「100」小さくな\
+              り、そのポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              とられるサイドは1枚少なくなる。\
+              （このカードを手札からつけるとき、そのポケモンがきぜつするなら、\
+              つけられない。）",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(-100)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::VMax)),
+                    ),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::PrizesTaken {
+                        amount: -1,
+                        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                    },
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::VMax)),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「ポケモンVSTAR・VMAX」は、相手が手札からサポートを出して使ったとき、その効果を受けない。
+    Entry {
+        key: "このカードをつけている「ポケモンVSTAR・VMAX」は、\
+              相手が手札からサポートを出して使ったとき、その効果を受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::VStar)),
+                )),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::VMax)),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「ポケモンV」は、このVSTARパワーを使える。
+    Entry {
+        key: "このカードをつけている「ポケモンV」は、このVSTARパワーを使える。",
+        build: |_| {
+            Ok(TrainerText::Machine {
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::UseAttacksOf(AttackLender::ThisTool),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::V)),
+                    )),
+                ],
+                discarded_at_end_of_turn: false,
+            })
+        },
+    },
     // 規則 注記 このカードをつけている「メガシンカex」が、相手のポケモンからワザのダメージを受けてきぜつしたとき、
     // 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
     // 規則 そして山札を切る。
@@ -5503,6 +5612,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::AnyOf(vec![
                             CardFilter::PokemonOfStage(Stage::Stage1),
                             CardFilter::PokemonOfStage(Stage::Stage2),
+                            CardFilter::PokemonOfStage(Stage::VMax),
+                            CardFilter::PokemonOfStage(Stage::VStar),
                         ]),
                         Selection::Exactly(n(1)),
                         Destination::Hand,
@@ -5538,6 +5649,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             CardFilter::AnyOf(vec![
                                 CardFilter::PokemonOfStage(Stage::Stage1),
                                 CardFilter::PokemonOfStage(Stage::Stage2),
+                                CardFilter::PokemonOfStage(Stage::VMax),
+                                CardFilter::PokemonOfStage(Stage::VStar),
                             ]),
                             CardFilter::PokemonWithTag(owned_by("ロケット団")?),
                         ]),
@@ -8172,6 +8285,82 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分のトラッシュから基本エネルギーを{n}枚まで選び、自分の「ポケモンVMAX」1匹につける。その後、自分の手札をすべてトラッシュする。（値 2）
+    Entry {
+        key: "自分のトラッシュから基本エネルギーを2枚まで選び、\
+              自分の「ポケモンVMAX」1匹につける。\
+              その後、自分の手札をすべてトラッシュする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Field(PlayerSpec::You),
+                        PokemonFilter::WithTag(CardTag::VMax),
+                    ),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::BasicEnergy,
+                            selection: Selection::UpTo(n(2)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::WithTag(CardTag::VMax),
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                ),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(2),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(2),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ]))
+            .when(Cond::And(vec![
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::BasicEnergy,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::WithTag(CardTag::VMax),
+                ),
+            ]))
+            .into())
+        },
+    },
     // 句 自分のトラッシュから{cards}を{n}枚まで選び、相手に見せて、山札にもどして切る。（値 5、基本エネルギー）
     Entry {
         key: "自分のトラッシュから基本エネルギーを5枚まで選び、相手に見せて、\
@@ -10147,6 +10336,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::AnyOf(vec![
                             CardFilter::PokemonOfStage(Stage::Stage1),
                             CardFilter::PokemonOfStage(Stage::Stage2),
+                            CardFilter::PokemonOfStage(Stage::VMax),
+                            CardFilter::PokemonOfStage(Stage::VStar),
                         ]),
                         Var(0),
                     ),
@@ -10172,6 +10363,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 CardFilter::AnyOf(vec![
                     CardFilter::PokemonOfStage(Stage::Stage1),
                     CardFilter::PokemonOfStage(Stage::Stage2),
+                    CardFilter::PokemonOfStage(Stage::VMax),
+                    CardFilter::PokemonOfStage(Stage::VStar),
                 ]),
                 Selection::Exactly(n(1)),
                 Destination::Hand,
@@ -10190,6 +10383,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 CardFilter::AnyOf(vec![
                     CardFilter::PokemonOfStage(Stage::Stage1),
                     CardFilter::PokemonOfStage(Stage::Stage2),
+                    CardFilter::PokemonOfStage(Stage::VMax),
+                    CardFilter::PokemonOfStage(Stage::VStar),
                 ]),
                 Selection::UpTo(n(2)),
                 Destination::Hand,
@@ -10209,6 +10404,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::AnyOf(vec![
                         CardFilter::PokemonOfStage(Stage::Stage1),
                         CardFilter::PokemonOfStage(Stage::Stage2),
+                        CardFilter::PokemonOfStage(Stage::VMax),
+                        CardFilter::PokemonOfStage(Stage::VStar),
                     ]),
                     CardFilter::Not(Box::new(CardFilter::PokemonWithTag(CardTag::RuleBox))),
                 ]),

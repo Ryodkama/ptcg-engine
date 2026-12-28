@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::catalog::{CardKind, CardTag, Catalog, ContinuousEffect, TrainerKind};
+use crate::catalog::{CardKind, CardTag, Catalog, ContinuousEffect, EnergyType, TrainerKind};
 use crate::ids::{CardId, CardIdx, PlayerId};
 
 use super::{Entry, Source};
@@ -20,6 +20,8 @@ pub(super) enum HandEffect {
     Evolving,
     /// 特性を持つポケモンを出せない。`except` のタグのポケモンは出せる。
     PokemonWithAbility { except: Option<CardTag> },
+    /// このタイプのほかのポケモンを出せない。手札のほかからも出せない。
+    OnlyType(EnergyType),
     /// トレーナーズを使う前にコインを投げる。
     TrainerCoin,
     /// 受けるポケモンに、エネルギーをつけられない。
@@ -38,6 +40,7 @@ impl HandEffect {
             ContinuousEffect::CannotPlayPokemonWithAbility { except } => {
                 Self::PokemonWithAbility { except }
             }
+            ContinuousEffect::OnlyTypeInPlay(energy_type) => Self::OnlyType(energy_type),
             ContinuousEffect::TrainersNeedHeads => Self::TrainerCoin,
             ContinuousEffect::NoEnergyFromHand => Self::EnergyToPokemon,
             ContinuousEffect::NegateAbilities
@@ -129,6 +132,7 @@ impl HandEffect {
             | Self::SpecialEnergy
             | Self::Evolving
             | Self::PokemonWithAbility { .. }
+            | Self::OnlyType(_)
             | Self::TrainerCoin => true,
             Self::EnergyToPokemon | Self::Other => false,
         }
@@ -185,6 +189,8 @@ pub(super) struct HandLimits {
     pub(super) evolving: bool,
     /// 特性を持つポケモンを出せない効果ごとの、出せるポケモンのタグ。
     pub(super) pokemon_with_ability: Vec<Option<CardTag>>,
+    /// 場に出せるポケモンのタイプ。2 つ以上あれば、どれにも当てはまるものだけを出せる。
+    pub(super) only_types: Vec<EnergyType>,
     /// トレーナーズを使う前にコインを投げさせる効果の出どころ。
     pub(super) trainer_coin: Option<Source>,
 }
@@ -202,6 +208,7 @@ impl HandLimits {
             HandEffect::SpecialEnergy => self.special_energy = true,
             HandEffect::Evolving => self.evolving = true,
             HandEffect::PokemonWithAbility { except } => self.pokemon_with_ability.push(except),
+            HandEffect::OnlyType(energy_type) => self.only_types.push(energy_type),
             HandEffect::TrainerCoin => self.trainer_coin = self.trainer_coin.or(Some(source)),
             HandEffect::EnergyToPokemon | HandEffect::Other => {}
         }
@@ -214,10 +221,23 @@ impl HandLimits {
             || self.special_energy
             || self.evolving
             || !self.pokemon_with_ability.is_empty()
+            || !self.only_types.is_empty()
     }
 
-    /// カード `id` を、タグ、特殊エネルギー、特性によって出せないか。
+    /// カード `id` が、タイプによって場に出せないポケモンか。化石もふくむ。
+    pub(super) fn bars_type_of(&self, catalog: &Catalog, id: CardId) -> bool {
+        !self.only_types.is_empty()
+            && catalog.pokemon(id).is_some_and(|stats| {
+                let mut types = self.only_types.iter();
+                types.any(|&wanted| stats.pokemon_type != wanted)
+            })
+    }
+
+    /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。
     pub(super) fn forbids(&self, catalog: &Catalog, id: CardId) -> bool {
+        if self.bars_type_of(catalog, id) {
+            return true;
+        }
         // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。
         if self.tags.is_empty() && !self.special_energy && self.pokemon_with_ability.is_empty() {
             return false;

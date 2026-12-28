@@ -124,6 +124,8 @@ impl CheckupFrame {
                         return Ok(Progress::Running);
                     }
                 }
+                // もう 1 回番を行うなら、間のポケモンチェックは無い（公式 Q&A のチャーレムV「ヨガループ」）。
+                CheckupStage::Start if turn.has_extra_turn() => return Ok(Progress::Running),
                 CheckupStage::Start => {
                     // 期限が「この番」までの効果は、番の終わりで消え、ポケモンチェックでは働かない
                     // （上級ガイド p.51、62）。

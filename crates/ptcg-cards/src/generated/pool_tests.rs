@@ -13,6 +13,7 @@ mod rulings;
 mod scarlet;
 mod trainers;
 mod using;
+mod vstar;
 
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};

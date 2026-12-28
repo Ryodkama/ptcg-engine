@@ -13,7 +13,7 @@ use ptcg_engine::{
 use super::{continuous, mul, n, optional, owned_by};
 use crate::registry::{
     AttackText, Entry, before_damage, bonus_damage, effects, times_damage, unprinted,
-    usable_on_first_turn, usable_when,
+    usable_on_first_turn, usable_when, vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -724,6 +724,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 この番が終わったら、もう{n}回自分の番を始める。（値 1）
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "この番が終わったら、もう1回自分の番を始める。\
+              ［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |_| Ok(effects(Effect::ExtraTurn).and(vstar_power())),
+    },
     // 規則 のぞむなら、 ＋ 句 このポケモンと、ついているすべてのカードを、手札にもどす。
     Entry {
         key: "のぞむなら、このポケモンと、ついているすべてのカードを、手札にもどす。",
@@ -1383,6 +1390,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 〜なら、：相手のバトルポケモンにのっているダメカンが{n}個（値 4） ＋ 句 そのポケモンをきぜつさせる。
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "相手のバトルポケモンにのっているダメカンが4個なら、\
+              そのポケモンをきぜつさせる。\
+              ［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |_| {
+            Ok(unprinted()
+                .and(effects(Effect::when(
+                    Cond::Compare(
+                        Expr::DamageCounters(Target::Active(PlayerSpec::Opponent)),
+                        Cmp::Eq,
+                        n(4),
+                    ),
+                    Effect::KnockOut {
+                        target: Target::Active(PlayerSpec::Opponent),
+                    },
+                )))
+                .and(vstar_power()))
+        },
+    },
     // 規則 〜なら、：相手のバトルポケモンにのっているダメカンが{n}個（値 6） ＋ 句 そのポケモンをきぜつさせる。
     Entry {
         key: "相手のバトルポケモンにのっているダメカンが6個なら、\
@@ -1866,6 +1894,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 自分のトラッシュにある{type}ポケモンが持っているワザを1つ選び、このワザとして使う。（値 ドラゴン）
+    Entry {
+        key: "自分のトラッシュにあるドラゴンポケモンが持っているワザを1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::PokemonOfType(EnergyType::Dragon),
+                    store: Var(0),
+                },
+                Effect::seq([
+                    Effect::ChooseAttack {
+                        chooser: PlayerSpec::You,
+                        from: AttackSource::Cards(Var(0), CardFilter::Any),
+                        optional: false,
+                        store: Var(1),
+                    },
+                    Effect::UseAttack(Var(1)),
+                ]),
+            ])))
+        },
+    },
     // 句 自分のベンチの{kind}が持つワザを{n}つ選び、このワザとして使う。（値 1、「Nのポケモン」）
     Entry {
         key: "自分のベンチの「Nのポケモン」が持つワザを1つ選び、このワザとして使う。",
@@ -1876,6 +1930,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     from: AttackSource::Pokemon(
                         PokemonGroup::Bench(PlayerSpec::You),
                         PokemonFilter::WithTag(owned_by("N")?),
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
+    // 全体 自分のベンチの「フュージョン」のポケモンが持っているワザを1つ選び、このワザとして使う。
+    Entry {
+        key: "自分のベンチの「フュージョン」のポケモンが持っているワザを1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::WithTag(CardTag::FusionStrike),
                     ),
                     optional: false,
                     store: Var(0),

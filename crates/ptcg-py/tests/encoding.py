@@ -202,7 +202,13 @@ def decode(cards, encoded, index=0):
         assert not found["actions"]
     assert len(found["pokemon"]) == sum(e["zone"] in ("active", "bench") for e in entities)
     return {
-        "turn": (top["turn"], top["turn_side"], top["first_side"], top["in_checkup"]),
+        "turn": (
+            top["turn"],
+            top["turn_side"],
+            top["first_side"],
+            top["in_checkup"],
+            top["extra_turn"],
+        ),
         "used": [top[name] for name in used],
         "stadium_effect": (top["stadium_effect_used"], ids[top["stadium_effect_card"]]),
         "tiebreaks": top["tiebreaks"],
@@ -426,7 +432,18 @@ def expected(cards, observation):
                     "used": (None, -1, 0),
                 }
                 for card in view["once_per_game"]
-            ],
+            ]
+            + [
+                {
+                    "record": "vstar_power_used",
+                    "card": 0,
+                    "turn": 0,
+                    "by_attack_damage": False,
+                    "types": set(),
+                    "used": (None, -1, 0),
+                }
+            ]
+            * view["vstar_power_used"],
         }
 
     first, second = observation["players"]
@@ -435,7 +452,7 @@ def expected(cards, observation):
     used = turn["used"] if turn else {}
     stadium = used.get("stadium_effect")
     result = {
-        "turn": (0, None, None, False),
+        "turn": (0, None, None, False, False),
         "used": [used.get(k, False) for k in ("attach_energy", "retreat", "supporter", "stadium")],
         "stadium_effect": (stadium is not None, paths.get(stadium, (0,))[-1]),
         "tiebreaks": observation["tiebreaks"],
@@ -464,7 +481,13 @@ def expected(cards, observation):
     if turn:
         rival = {"P0": "P1", "P1": "P0"}[turn["first"]]
         current = turn["first"] if number % 2 else rival
-        result["turn"] = (number, side(current), side(turn["first"]), turn["checkup"])
+        result["turn"] = (
+            number,
+            side(current),
+            side(turn["first"]),
+            turn["checkup"],
+            turn.get("extra_turn", False),
+        )
     if observation["decision"]:
         active = next((p for p in paths.values() if p[:2] == ("own", "active")), None)
         stadium = next((p for p in paths.values() if p[1] == "stadium"), None)

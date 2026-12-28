@@ -5,7 +5,7 @@ use ptcg_engine::{
     AttackerKind, BaseDamageChange, CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
     Destination, Duration, Effect, Expr, FieldFilter, FieldState, Hp, PlayerSpec, PokemonAction,
     PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection, SpecialCondition,
-    SwitchReceiver, Target, Var, Whose,
+    Stage, SwitchReceiver, Target, Var, Whose,
 };
 
 use super::usage::{attach_one_to_each, heal_all, in_play, single_kind, to};
@@ -105,7 +105,7 @@ fn for_each(
     ]))
 }
 
-pub(super) fn place(target: Target, count: Expr) -> Effect {
+pub(crate) fn place(target: Target, count: Expr) -> Effect {
     Effect::PlaceDamageCounters { target, count }
 }
 
@@ -142,7 +142,7 @@ fn move_all_counters(
 
 /// `from` から選んだエネルギーを、`group` の `among` から選んだ `most` 匹までに 1 枚ずつつける。先にポケモンを
 /// 選ぶ（順番は公式の記述に無い）。
-pub(super) fn attach_one_to_up_to(
+pub(crate) fn attach_one_to_up_to(
     from: CardSource,
     energy: CardFilter,
     group: PokemonGroup,
@@ -281,10 +281,7 @@ fn heal_kinds(
         [only] => *only,
         // 先に回復したポケモンの特性で結果が変わるので、分けて回復しない（公式 Q&A のバウッツェルex と
         // ディンルーex、ユキノオー）。
-        [
-            PokemonFilter::OfStage(ptcg_engine::Stage::Stage1),
-            PokemonFilter::OfStage(ptcg_engine::Stage::Stage2),
-        ] => traits(PokemonTraits {
+        kinds if *kinds == Stage::EVOLVED.map(PokemonFilter::OfStage) => traits(PokemonTraits {
             evolved: true,
             ..PokemonTraits::default()
         }),

@@ -13,6 +13,7 @@ row! {
         turn_side: Category(v::SIDE), "番を行っているプレイヤー";
         first_side: Category(v::SIDE), "先攻のプレイヤー";
         in_checkup: Flag, "番の後のポケモンチェックの中か";
+        extra_turn: Flag, "この番が終わったら、同じプレイヤーがもう 1 回番を行うか";
         energy_attached: Flag, "この番に、手札のエネルギーをつけたか";
         retreated: Flag, "この番に、にげたか";
         supporter_played: Flag, "この番に、サポートを使ったか";

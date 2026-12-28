@@ -264,7 +264,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let more = ContinuousEffect::DamageToOpponentsActive(p.params.signed(0)?);
             let typed = own(Position::Any).of_type(p.params.energy_type(0)?);
             let of = |stage| Passive::new(Recipients::Field(typed.of_stage(stage)), more);
-            Ok(passives(vec![of(Stage::Stage1), of(Stage::Stage2)]))
+            Ok(passives(Stage::EVOLVED.map(of).to_vec()))
         },
     },
     Whole {
@@ -776,7 +776,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
                 let evolved = Recipients::Field(active.of_stage(stage));
                 Passive::new(evolved, ContinuousEffect::RetreatCost(more))
             };
-            Ok(passives(vec![of(Stage::Stage1), of(Stage::Stage2)]))
+            Ok(passives(Stage::EVOLVED.map(of).to_vec()))
         },
     },
     // --- 手札から使い、このカードをベンチに出す ---

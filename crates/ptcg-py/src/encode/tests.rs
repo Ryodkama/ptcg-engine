@@ -168,7 +168,13 @@ fn vocabulary_names_match_the_dictionary() {
     check_names(
         v::STAGES,
         v::stage_code,
-        &[Stage::Basic, Stage::Stage1, Stage::Stage2],
+        &[
+            Stage::Basic,
+            Stage::Stage1,
+            Stage::Stage2,
+            Stage::VMax,
+            Stage::VStar,
+        ],
     );
     check_names(
         v::TRAINERS,
@@ -350,6 +356,7 @@ fn vocabulary_names_match_the_dictionary() {
                 amount: -1,
             },
             E::HealsDouble,
+            E::OnlyTypeInPlay(T::Darkness),
             E::DamageToOpponentsBench(30),
             E::IgnoresResistance,
         ],
@@ -409,6 +416,8 @@ fn every_tag_has_its_own_code() {
         (Stage::Basic, "basic"),
         (Stage::Stage1, "stage1"),
         (Stage::Stage2, "stage2"),
+        (Stage::VMax, "vmax"),
+        (Stage::VStar, "vstar"),
     ] {
         assert_eq!(name(v::Argument::Stage(stage)), expected);
     }

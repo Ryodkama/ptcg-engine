@@ -128,6 +128,7 @@ pub struct PlayerView {
     knock_outs: Vec<KnockOutView>,
     played: Vec<CardId>,
     once_per_game: Vec<CardId>,
+    vstar_power_used: bool,
     last_attack: Option<LastAttackView>,
     used_abilities: Vec<UsedAbilityView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -235,6 +236,13 @@ impl PlayerView {
     #[must_use]
     pub fn once_per_game(&self) -> &[CardId] {
         &self.once_per_game
+    }
+
+    /// この対戦で VSTAR パワーを使ったか。ワザ、特性、どうぐのものを合わせて、対戦中に 1 回だけ使える。
+    /// 両者に公開する。
+    #[must_use]
+    pub fn vstar_power_used(&self) -> bool {
+        self.vstar_power_used
     }
 
     /// 最後に使ったワザ。前の番のものも含む。公開の情報。
@@ -773,6 +781,7 @@ impl GameState {
                 .filter_map(|card| Some(self.card(card)?.id()))
                 .collect(),
             once_per_game: self.history().once_per_game(owner).to_vec(),
+            vstar_power_used: self.history().vstar_power_used(owner),
             last_attack: self.last_attack_view(owner),
             used_abilities: self.used_ability_views(owner),
             hand_limits: self.limit_views(limits, LimitReceiver::Player(owner)),

@@ -41,14 +41,7 @@ const REPRINT_SET: &str = "S8a-P";
 const BASIC_ENERGY_SET: &str = "ENE";
 
 /// まだ扱わない進化段階。対象外として数える。
-const UNSUPPORTED_STAGES: [&str; 6] = [
-    "V進化",
-    "M進化",
-    "レベルアップ",
-    "復元",
-    "V-UNION",
-    "BREAK進化",
-];
+const UNSUPPORTED_STAGES: [&str; 5] = ["M進化", "レベルアップ", "復元", "V-UNION", "BREAK進化"];
 
 /// 公式のページが、枝分かれする系統の進化元をどちらも書くポケモンと、カードに書かれている進化元。
 /// ドクケイルとヌメルゴンは公式 Q&A（ドクケイル「ハザードしんか」、ヌメルゴン「スリップトリップ」）。
@@ -82,6 +75,10 @@ const SECOND_HALF_ID_OFFSET: u32 = 1 << 16;
 /// 対戦中に 1 回だけ使えるワザの節。
 const GX_SECTION: &str = "GXワザ";
 const VSTAR_SECTION: &str = "VSTARパワー";
+/// VSTAR パワーのワザか特性の、終わりの注記。使える回数は、効果の登録がこの文から決める。
+const VSTAR_NOTE: &str = "［対戦中、自分はVSTARパワーを1回しか使えない。］";
+/// VSTAR パワーを持つどうぐの文。ワザか特性の効果文の始めに書かれているカードもある。
+const VSTAR_HOLDER: &str = "このカードをつけている「ポケモンV」は、このVSTARパワーを使える。";
 
 /// 種類ごとのルールの文が始まる言葉。効果文がこれで始まることは無い。
 const KIND_RULE_PREFIXES: [&str; 4] = [
@@ -107,11 +104,9 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// 剣盾期より前のカード
     OlderEra,
-    /// 「ポケモンV」に VSTAR パワーを使わせるどうぐ
-    VstarPower,
     /// 対戦中に 1 回だけ使える GX ワザを持つポケモン
     GxAttack,
-    /// V 進化、レベルアップなど、まだ扱わない進化段階
+    /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
 }
 
@@ -119,9 +114,8 @@ impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             SkipReason::OlderEra => "剣盾期より前",
-            SkipReason::VstarPower => "VSTARパワーを持つトレーナーズ",
             SkipReason::GxAttack => "GXワザを持つポケモン",
-            SkipReason::UnsupportedStage => "まだ扱わない進化段階（VMAX、VSTAR など）",
+            SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
         };
         f.write_str(text)
     }
@@ -389,7 +383,7 @@ impl fmt::Display for CardErrorKind {
 
 /// 1 枚を処理した結果。
 enum Outcome {
-    Card(CardData),
+    Card(Box<CardData>),
     Skipped(SkipReason),
 }
 
@@ -429,7 +423,7 @@ pub(crate) fn generate(
     let mut report = Report::default();
     for card in &index.cards {
         match sources.convert(card) {
-            Ok(Outcome::Card(data)) => report.cards.push(data),
+            Ok(Outcome::Card(data)) => report.cards.push(*data),
             Ok(Outcome::Skipped(reason)) => *report.skipped.entry(reason).or_default() += 1,
             Err(kind) => report.errors.push(CardError {
                 id: CardId(card.0),
@@ -771,13 +765,13 @@ impl Sources<'_> {
         // 基本エネルギーの名前はタグや文字参照を含まないので、索引の名前のまま見分ける
         if file.contains("_E_") {
             return match basic_energy_type(raw_name)? {
-                Some(energy_type) => Ok(Outcome::Card(basic_energy(
+                Some(energy_type) => Ok(Outcome::Card(Box::new(basic_energy(
                     id,
                     raw_name,
                     energy_type,
                     printing,
                     &searched,
-                )?)),
+                )?))),
                 None => self.special_energy(id, &key, raw_name, printing, &searched),
             };
         }
@@ -790,33 +784,40 @@ impl Sources<'_> {
         // 一部の基本エネルギーは画像ファイル名が _P_ で、詳細が空になっている
         if detail.is_empty() {
             return match basic_energy_type(raw_name)? {
-                Some(energy_type) => Ok(Outcome::Card(basic_energy(
+                Some(energy_type) => Ok(Outcome::Card(Box::new(basic_energy(
                     id,
                     raw_name,
                     energy_type,
                     printing,
                     &searched,
-                )?)),
+                )?))),
                 None => Err(CardErrorKind::EmptyDetail),
             };
         }
-        let Some(stage) = parse_stage(corrections::stage(*raw_id, detail.stage()))? else {
+        let name = clean_name(raw_name)?;
+        let Some(stage) = parse_stage(corrections::stage(*raw_id, detail.stage()), &name)? else {
             return Ok(Outcome::Skipped(SkipReason::UnsupportedStage));
         };
-        let text: CardText = record(self.texts, &key)
+        let mut text: CardText = record(self.texts, &key)
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
+        if text.rules.is_empty() {
+            let missing = corrections::missing_rule(*raw_id);
+            text.rules.extend(missing.map(str::to_owned));
+        }
+        let misplaced = ability_in_rules(id, &mut text);
         let section = |attack: &TextAttack| attack.section.as_deref() == Some(GX_SECTION);
         if text.attacks.iter().any(section) {
             return Ok(Outcome::Skipped(SkipReason::GxAttack));
         }
-        let name = clean_name(raw_name)?;
         let evolves_from = self.evolves_from(*raw_id, &name, stage)?;
         let prizes = prize_count(&name, &text.rules)?;
         check_owners(
             (text.attacks.iter().map(|a| &a.text)).chain(text.abilities.iter().map(|a| &a.text)),
         )?;
         let tags = pokemon_tags(&name, &text.rules, &text.notes, &searched)?;
+        let mut abilities = parse_abilities(&detail, &text.abilities)?;
+        abilities.extend(unlisted_abilities(misplaced.as_slice())?);
         let pokemon = Pokemon {
             id,
             name,
@@ -828,13 +829,13 @@ impl Sources<'_> {
             weakness: parse_weakness(&text)?,
             resistance: parse_resistance(&text)?,
             retreat: RetreatCost(text.retreat.ok_or(CardErrorKind::MissingRetreat)?),
-            abilities: parse_abilities(&detail, &text.abilities)?,
+            abilities,
             attacks: parse_attacks(id, &detail, &text.attacks)?,
             evolves_from,
             prizes,
             tags,
         };
-        Ok(Outcome::Card(CardData::Pokemon(pokemon)))
+        Ok(Outcome::Card(Box::new(CardData::Pokemon(pokemon))))
     }
 
     /// トレーナーズ。種類は索引の `tk` から、効果文は効果文のデータから、種類ごとのルールの文を
@@ -847,14 +848,12 @@ impl Sources<'_> {
         printing: Printing,
         searched: &Searched,
     ) -> Result<Outcome, CardErrorKind> {
-        let text: CardText = record(self.texts, key)
+        let mut text: CardText = record(self.texts, key)
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
-        // V のポケモンが使う VSTAR パワーは、対象外の進化段階のポケモンのもの
-        let vstar = |attack: &TextAttack| attack.section.as_deref() == Some(VSTAR_SECTION);
-        if text.abilities.iter().any(|a| a.section.is_some()) || text.attacks.iter().any(vstar) {
-            return Ok(Outcome::Skipped(SkipReason::VstarPower));
-        }
+        let misplaced = ability_in_rules(id, &mut text);
+        text.abilities.extend(misplaced);
+        split_vstar_holder(&mut text);
         let attacks =
             (text.attacks.iter().map(|a| parse_attack(id, a))).collect::<Result<Vec<_>, _>>()?;
         let abilities = unlisted_abilities(&text.abilities)?;
@@ -894,6 +893,11 @@ impl Sources<'_> {
                 .chain(attacks.iter().map(|a| &a.text))
                 .chain(abilities.iter().map(|a| &a.text)),
         )?;
+        let (own_abilities, abilities) = if trainer_kind == TrainerKind::Tool {
+            (abilities, Vec::new())
+        } else {
+            (Vec::new(), abilities)
+        };
         let fossil = fossil(&text, abilities)?;
         // 書かれたワザを使えるのは、つけたポケモンだけ
         if !attacks.is_empty() && trainer_kind != TrainerKind::Tool {
@@ -902,7 +906,7 @@ impl Sources<'_> {
         if printed.contains(&CardTag::AceSpec) != tags.ace_spec {
             return Err(CardErrorKind::AceSpecMismatch);
         }
-        Ok(Outcome::Card(CardData::Trainer(Trainer {
+        Ok(Outcome::Card(Box::new(CardData::Trainer(Trainer {
             id,
             name,
             expansion: printing.expansion,
@@ -912,9 +916,10 @@ impl Sources<'_> {
             text,
             fossil,
             attacks,
+            abilities: own_abilities,
             stadium_partner: is_paired
                 .then_some(CardId(id.0.saturating_add(SECOND_HALF_ID_OFFSET))),
-        })))
+        }))))
     }
 
     /// 特殊エネルギー。働くタイプや個数などは効果文から決まるので、効果文だけを写す。索引の `tk` と
@@ -956,14 +961,16 @@ impl Sources<'_> {
         if !text.contains("エネルギー") || !text.contains("個ぶんとしてはたら") {
             return Err(CardErrorKind::NoEnergyInText(text));
         }
-        Ok(Outcome::Card(CardData::SpecialEnergy(SpecialEnergy {
-            id,
-            name: clean_name(raw_name)?,
-            expansion: printing.expansion,
-            regulations: printing.regulations,
-            tags: energy_tags(printed, searched)?,
-            text,
-        })))
+        Ok(Outcome::Card(Box::new(CardData::SpecialEnergy(
+            SpecialEnergy {
+                id,
+                name: clean_name(raw_name)?,
+                expansion: printing.expansion,
+                regulations: printing.regulations,
+                tags: energy_tags(printed, searched)?,
+                text,
+            },
+        ))))
     }
 
     /// 進化元の名前。出力の名前と比べられるように、同じ規則で直す。
@@ -988,7 +995,7 @@ impl Sources<'_> {
                     Some(_) | None => Ok(None),
                 };
             }
-            Stage::Stage1 => 0,
+            Stage::Stage1 | Stage::VMax | Stage::VStar => 0,
             Stage::Stage2 => 1,
         };
         let evolution = evolution.ok_or(CardErrorKind::MissingEvolvesFrom)?;
@@ -1180,12 +1187,14 @@ fn basic_energy_type(name: &str) -> Result<Option<EnergyType>, CardErrorKind> {
     Ok(Some(energy_type))
 }
 
-/// M1 で扱う進化段階。扱わない既知の段階は `None`。
-fn parse_stage(stage: &str) -> Result<Option<Stage>, CardErrorKind> {
+/// 名前が `name` のポケモンの進化段階。扱わない既知の段階は `None`。
+fn parse_stage(stage: &str, name: &str) -> Result<Option<Stage>, CardErrorKind> {
     match stage {
         "たね" => Ok(Some(Stage::Basic)),
         "1進化" => Ok(Some(Stage::Stage1)),
         "2進化" => Ok(Some(Stage::Stage2)),
+        "V進化" if name.ends_with("VMAX") => Ok(Some(Stage::VMax)),
+        "V進化" if name.ends_with("VSTAR") => Ok(Some(Stage::VStar)),
         _ if UNSUPPORTED_STAGES.contains(&stage) => Ok(None),
         _ => Err(CardErrorKind::UnknownStage(stage.to_owned())),
     }
@@ -1276,11 +1285,15 @@ fn parse_attacks(
 }
 
 fn parse_attack(id: CardId, attack: &TextAttack) -> Result<PokemonAttack, CardErrorKind> {
-    if let Some(section) = &attack.section {
+    if let Some(section) = &attack.section
+        && !is_vstar_power(section, &attack.text)
+    {
         return Err(CardErrorKind::UnsupportedAttackSection(section.clone()));
     }
+    // 見出しが、名前に付いているカードがある
+    let name = attack.name.strip_prefix(VSTAR_SECTION).map(str::trim_start);
     Ok(PokemonAttack {
-        name: attack.name.clone(),
+        name: name.unwrap_or(&attack.name).to_owned(),
         cost: parse_cost(&attack.cost)?,
         damage: parse_damage(corrections::damage(id.0, &attack.name, &attack.damage))?,
         text: corrections::text(id.0, &attack.text),
@@ -1305,12 +1318,47 @@ fn parse_abilities(
     unlisted_abilities(abilities)
 }
 
+/// 節 `section` のワザか特性が VSTAR パワーで、効果文 `text` に、使える回数の注記があるか。
+fn is_vstar_power(section: &str, text: &str) -> bool {
+    section == VSTAR_SECTION && text.ends_with(VSTAR_NOTE)
+}
+
+/// 特別なルールの欄に入っている VSTAR パワーの特性を、取り出す。
+fn ability_in_rules(id: CardId, text: &mut CardText) -> Option<TextAbility> {
+    let name = corrections::ability_name(id.0)?;
+    let mut rules = text.rules.iter();
+    let index = rules.position(|rule| rule.ends_with(VSTAR_NOTE))?;
+    Some(TextAbility {
+        name: name.to_owned(),
+        text: text.rules.remove(index),
+        section: Some(VSTAR_SECTION.to_owned()),
+    })
+}
+
+/// どうぐのワザと特性の効果文から [`VSTAR_HOLDER`] を除き、どうぐの効果文にする。
+fn split_vstar_holder(text: &mut CardText) {
+    let attacks = text.attacks.iter_mut().map(|attack| &mut attack.text);
+    let abilities = text.abilities.iter_mut().map(|ability| &mut ability.text);
+    let mut found = false;
+    for effect in attacks.chain(abilities) {
+        if let Some(rest) = effect.strip_prefix(VSTAR_HOLDER) {
+            *effect = rest.trim_start().to_owned();
+            found = true;
+        }
+    }
+    if found {
+        text.texts.push(VSTAR_HOLDER.to_owned());
+    }
+}
+
 fn unlisted_abilities(abilities: &[TextAbility]) -> Result<Vec<PokemonAbility>, CardErrorKind> {
     abilities
         .iter()
         .map(|a| match &a.section {
-            Some(section) => Err(CardErrorKind::UnsupportedAbilitySection(section.clone())),
-            None => Ok(PokemonAbility {
+            Some(section) if !is_vstar_power(section, &a.text) => {
+                Err(CardErrorKind::UnsupportedAbilitySection(section.clone()))
+            }
+            Some(_) | None => Ok(PokemonAbility {
                 name: a.name.clone(),
                 text: a.text.clone(),
             }),
@@ -1644,7 +1692,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 11, "cards": [
+            json!({"v": 12, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -1777,25 +1825,14 @@ mod tests {
         let mut f = Fixture::new();
         f.add_card(10, "ヒトカゲ", "XY1", "000010_P_E.jpg");
         f.add_card(11, "ヒトカゲ", "MDB", "000011_P_F.jpg");
-        f.add_trainer(
-            12,
-            "星の封印石",
-            &["tool"],
-            json!({"abilities": [{"name": "スター", "text": "効果文。", "section": "VSTARパワー"}],
-                   "texts": ["効果文。", TOOL_RULE]}),
-        );
-        f.add_card(14, "リザードンVSTAR", "SVJL", "000014_P_I.jpg");
-        f.index["det"]["14"] = json!(["fire", "V進化", 280, 6, "", [], []]);
+        f.add_card(14, "リザードンV-UNION", "SVJL", "000014_P_I.jpg");
+        f.index["det"]["14"] = json!(["fire", "V-UNION", 280, 6, "", [], []]);
         let report = f.report();
         assert!(report.errors.is_empty());
         assert_eq!(report.cards.len(), 2);
         assert_eq!(
             report.skipped,
-            BTreeMap::from([
-                (SkipReason::OlderEra, 2),
-                (SkipReason::VstarPower, 1),
-                (SkipReason::UnsupportedStage, 1),
-            ])
+            BTreeMap::from([(SkipReason::OlderEra, 2), (SkipReason::UnsupportedStage, 1),])
         );
     }
 
@@ -2182,18 +2219,104 @@ mod tests {
         }
     }
 
-    /// 対戦中に 1 回だけ使えるワザは、まだ扱わない。
+    /// ID 14 の「リザードンVSTAR」を足す。
+    fn add_vstar(f: &mut Fixture) {
+        f.add_card(14, "リザードンVSTAR", "SVJL", "000014_P_I.jpg");
+        f.index["det"]["14"] = json!([
+            "fire",
+            "V進化",
+            280,
+            6,
+            "",
+            [],
+            [["VSTARパワー スター", ""]]
+        ]);
+        f.texts["cards"]["14"] = json!({
+            "weakness": null, "resistance": null, "retreat": 2,
+            "attacks": [{"name": "VSTARパワー スター", "cost": ["fire"], "damage": "",
+                         "text": format!("山札を1枚引く。{VSTAR_NOTE}")}],
+            "rules": ["ポケモンVSTARがきぜつしたとき、相手はサイドを2枚とる。"],
+        });
+        f.evolutions["cards"]["14"] =
+            json!({"from": ["ヒトカゲ"], "line": [["ヒトカゲ"], ["リザードンVSTAR"]]});
+    }
+
+    #[test]
+    fn vmax_and_vstar_are_told_apart_by_name() {
+        let mut f = Fixture::new();
+        add_vstar(&mut f);
+        f.index["grp"]["v"] = json!([14]);
+        f.index["grp"]["vstar"] = json!([14]);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let vstar = pokemon(&report, 14);
+        assert_eq!(vstar.stage, Stage::VStar);
+        assert_eq!(vstar.evolves_from.as_deref(), Some("ヒトカゲ"));
+        assert_eq!(vstar.prizes, PrizeCount(2));
+        assert!(vstar.tags.contains(CardTag::V) && vstar.tags.contains(CardTag::VStar));
+        // 名前に付いた見出しを除く
+        let [attack] = vstar.attacks.as_slice() else {
+            panic!("{:?}", vstar.attacks);
+        };
+        assert_eq!(attack.name, "スター");
+        assert!(attack.text.ends_with(VSTAR_NOTE));
+
+        assert_eq!(
+            parse_stage("V進化", "リザードンVMAX"),
+            Ok(Some(Stage::VMax))
+        );
+        assert_eq!(
+            parse_stage("V進化", "リザードン"),
+            Err(CardErrorKind::UnknownStage("V進化".to_owned()))
+        );
+    }
+
+    /// どうぐを付けた「ポケモンV」が使えることは、特性の欄に書かれていても、どうぐの効果文にする。
+    #[test]
+    fn vstar_powers_of_tools_are_read_from_every_layout() {
+        let text = format!("自分の番に使える。山札を1枚引く。{VSTAR_NOTE}");
+        let ability = |text: String| json!([{"name": "スターアルケミー", "text": text, "section": "VSTARパワー"}]);
+        let layouts = [
+            json!({"abilities": ability(format!("{VSTAR_HOLDER}\n{text}")), "texts": [TOOL_RULE]}),
+            json!({"abilities": ability(text.clone()), "texts": [VSTAR_HOLDER, TOOL_RULE]}),
+            json!({"rules": [text.clone()], "texts": [VSTAR_HOLDER, TOOL_RULE]}),
+        ];
+        for layout in layouts {
+            let mut f = Fixture::new();
+            f.add_trainer(46097, "森の封印石", &["tool"], layout);
+            let report = f.report();
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            let stone = trainer(&report, 46097);
+            assert_eq!(stone.text, VSTAR_HOLDER);
+            assert_eq!(
+                stone.abilities,
+                [PokemonAbility {
+                    name: "スターアルケミー".to_owned(),
+                    text: text.clone(),
+                }]
+            );
+        }
+        // 使える回数の注記が無いものは、VSTAR パワーとして扱わない
+        let mut f = Fixture::new();
+        let layout = json!({"abilities": ability("山札を1枚引く。".to_owned()), "texts": [VSTAR_HOLDER, TOOL_RULE]});
+        f.add_trainer(12, "森の封印石", &["tool"], layout);
+        let kinds: Vec<_> = f.report().errors.into_iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            [CardErrorKind::UnsupportedAbilitySection(
+                VSTAR_SECTION.to_owned()
+            )]
+        );
+    }
+
+    /// 対戦中に 1 回だけ使える GX ワザは、まだ扱わない。
     #[test]
     fn cards_with_once_per_game_attacks_are_skipped() {
         let mut f = Fixture::new();
         f.texts["cards"]["2"]["attacks"][0]["section"] = json!("GXワザ");
-        let attack = json!({"name": "スター", "text": "効果文。", "cost": ["none"], "damage": "",
-                            "section": "VSTARパワー"});
-        let stone = json!({"attacks": [attack], "texts": ["効果文。", TOOL_RULE]});
-        f.add_trainer(12, "大地の封印石", &["tool"], stone);
         let report = f.report();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
-        let skipped = [(SkipReason::VstarPower, 1), (SkipReason::GxAttack, 1)];
+        let skipped = [(SkipReason::GxAttack, 1)];
         assert_eq!(report.skipped, BTreeMap::from(skipped));
     }
 
@@ -2680,6 +2803,7 @@ mod tests {
                 text: "山札を引く。".to_owned(),
                 fossil: None,
                 attacks: Vec::new(),
+                abilities: Vec::new(),
                 stadium_partner: None,
             }
         );

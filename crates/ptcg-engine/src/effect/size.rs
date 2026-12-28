@@ -128,6 +128,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
         | Effect::EndTurn
+        | Effect::ExtraTurn
         | Effect::WinGame { .. }
         | Effect::Custom(_) => Some(1),
     }
@@ -171,6 +172,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::Energies(_)
         | Expr::EnergiesOf(..)
         | Expr::EnergiesOfEither(..)
+        | Expr::EnergiesOverCostOf(_)
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
@@ -207,7 +209,8 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::Matches(..)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
-        | Cond::UsedAbilityNamed(..) => Some(1),
+        | Cond::UsedAbilityNamed(..)
+        | Cond::VstarPowerUsed(_) => Some(1),
     }
 }
 
@@ -274,6 +277,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::Energies(_)
         | Expr::EnergiesOf(..)
         | Expr::EnergiesOfEither(..)
+        | Expr::EnergiesOverCostOf(_)
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt

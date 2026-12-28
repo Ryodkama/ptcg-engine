@@ -129,6 +129,22 @@ impl Span {
         }
     }
 
+    /// 番 `skipped` をとばすとき、その番に終わるはずだった期間を、2 つ後の番までにする。
+    fn postponed(self, skipped: NonZeroU32) -> Self {
+        let after = |turn: NonZeroU32| {
+            if turn == skipped {
+                turn.saturating_add(2)
+            } else {
+                turn
+            }
+        };
+        match self {
+            Span::During(turn) => Span::During(after(turn)),
+            Span::Through(turn) => Span::Through(after(turn)),
+            Span::WhileInPlay => Span::WhileInPlay,
+        }
+    }
+
     fn is_in_effect(self, turn: NonZeroU32, phase: Phase) -> bool {
         match self {
             Span::During(last) => turn == last && phase == Phase::Turn,
@@ -270,6 +286,13 @@ impl AppliedEffects {
             .retain(|effect| effect.span.last_turn().is_none_or(|last| last > turn));
     }
 
+    /// 番 `skipped` をとばすので、その番に働く効果を、次の同じプレイヤーの番に移す。
+    pub(crate) fn postpone(&mut self, skipped: NonZeroU32) {
+        for effect in &mut self.0 {
+            effect.span = effect.span.postponed(skipped);
+        }
+    }
+
     /// 効果を受けているポケモンと、その効果が最後に働く番。受けた順。
     pub(crate) fn holders(&self) -> impl Iterator<Item = (PokemonId, Option<NonZeroU32>)> + '_ {
         self.0
@@ -350,6 +373,13 @@ impl PlayerEffects {
             .retain(|effect| effect.span.last_turn().is_none_or(|last| last > turn));
     }
 
+    /// [`AppliedEffects::postpone`] と同じ。
+    pub(crate) fn postpone(&mut self, skipped: NonZeroU32) {
+        for effect in &mut self.0 {
+            effect.span = effect.span.postponed(skipped);
+        }
+    }
+
     /// 効果を受けているプレイヤーと、その効果が最後に働く番。受けた順。
     pub(crate) fn holders(&self) -> impl Iterator<Item = (PlayerId, Option<NonZeroU32>)> + '_ {
         self.0
@@ -417,6 +447,13 @@ impl PlayerListeners {
     pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
         self.0
             .retain(|listener| listener.span.last_turn().is_none_or(|last| last > turn));
+    }
+
+    /// [`AppliedEffects::postpone`] と同じ。
+    pub(crate) fn postpone(&mut self, skipped: NonZeroU32) {
+        for listener in &mut self.0 {
+            listener.span = listener.span.postponed(skipped);
+        }
     }
 
     /// リスナーを持つプレイヤーと、それが最後に働く番。使った順。

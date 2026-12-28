@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 11;
+pub const FORMAT_VERSION: u32 = 12;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,12 +91,12 @@ impl CardData {
         }
     }
 
-    /// 書かれている特性。並びはカードの表記どおり。ポケモンか化石のもの。
+    /// 書かれている特性。並びはカードの表記どおり。ポケモンか化石か、特性を持つどうぐのもの。
     #[must_use]
     pub fn abilities(&self) -> &[PokemonAbility] {
         match self {
             CardData::Pokemon(p) => &p.abilities,
-            CardData::Trainer(t) => t.fossil.as_ref().map_or(&[], |fossil| &fossil.abilities),
+            CardData::Trainer(t) => (t.fossil.as_ref()).map_or(&t.abilities, |f| &f.abilities),
             CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => &[],
         }
     }
@@ -259,6 +259,9 @@ pub struct Trainer {
     /// 「このカードに書かれているワザ」。無ければ空。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attacks: Vec<PokemonAttack>,
+    /// どうぐを付けたポケモンが使える特性（「このVSTARパワーを使える」）。無ければ空。化石の特性は [`Fossil`] が持つ。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abilities: Vec<PokemonAbility>,
     /// 「2種類を組み合わせて、1枚のスタジアムとして場に出す」スタジアムの、組み合わせるもう 1 種類のカード。
     /// 1 枚で出せるなら `None`。
     ///

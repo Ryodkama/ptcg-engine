@@ -504,6 +504,13 @@ impl GameState {
         self.derived().pokemon(card)?.max_hp()
     }
 
+    /// 場のポケモン `card` の残り HP がなくなっているか。
+    pub(crate) fn is_knocked_out(&self, card: CardIdx) -> bool {
+        let pokemon = self.find_pokemon(card);
+        let pokemon = pokemon.and_then(|at| self.zones(at.player).find_pokemon(card));
+        pokemon.is_some_and(|(_, pokemon)| is_knocked_out(self.derived(), pokemon))
+    }
+
     /// 今の派生値。盤面が変わるまで、求めたものを使い直す。
     pub(crate) fn derived(&self) -> &Arc<Derived> {
         self.core.board.cache().get_or_compute(self)
@@ -588,6 +595,18 @@ impl GameState {
         self.core.board.effects.end_turn(turn);
         self.core.board.player_effects.end_turn(turn);
         self.core.board.player_listeners.end_turn(turn);
+    }
+
+    /// 番 `turn` の次に、同じプレイヤーがもう 1 回番を行う前に呼ぶ。その番の数は 2 つ進むので、とばした番に働く
+    /// はずだった効果を次の相手の番に、前の相手の番の記録をとばした番に移す（公式 Q&A のチャーレムVと、
+    /// ミミッキュ「まねっこ」、オカルトマニア）。
+    pub(crate) fn skip_turn_after(&mut self, turn: TurnInfo) {
+        if let Some(skipped) = turn.number_nonzero().checked_add(1) {
+            self.core.board.effects.postpone(skipped);
+            self.core.board.player_effects.postpone(skipped);
+            self.core.board.player_listeners.postpone(skipped);
+            self.core.board.history.move_to_skipped(skipped);
+        }
     }
 
     pub(crate) fn history(&self) -> &History {

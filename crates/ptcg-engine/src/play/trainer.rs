@@ -3,7 +3,7 @@
 use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, FirstTurn, TrainerKind};
+use crate::catalog::{CardKind, ContinuousEffect, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::event::Event;
@@ -180,7 +180,25 @@ fn same_name(state: &GameState, a: CardIdx, b: CardIdx) -> bool {
 }
 
 fn can_attach_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
-    has_room_for_tool(state, pokemon) && can_attach(state, tool, pokemon.card())
+    has_room_for_tool(state, pokemon)
+        && can_attach(state, tool, pokemon.card())
+        && !knocked_out_by_attaching(state, tool, pokemon)
+}
+
+/// 手札の `tool` をつけると、最大 HP が小さくなって `pokemon` がきぜつするか。きぜつするなら手札からは
+/// つけられない（公式 Q&A の英雄のメダル）。
+fn knocked_out_by_attaching(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
+    let Some(card) = state.card(tool) else {
+        return false;
+    };
+    let passives = state.catalog().trainer_passives(card.id()).iter();
+    let mut effects = passives.map(|passive| passive.effect);
+    if !effects.any(|effect| matches!(effect, ContinuousEffect::MaxHp(amount) if amount < 0)) {
+        return false;
+    }
+    let from = Location::new(card.owner(), Zone::Hand);
+    let mut after = state.clone();
+    after.attach_tool(tool, from, pokemon.card()).is_ok() && after.is_knocked_out(pokemon.card())
 }
 
 /// 場の `pokemon` に、「ポケモンのどうぐ」をもう 1 枚つけられるか。

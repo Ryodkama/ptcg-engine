@@ -500,15 +500,23 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
 /// 場のスタジアムの、出来事に合わせて働く効果。効果を使うのは番のプレイヤーで、「このポケモン」は出来事の
 /// ポケモン。
 fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pending> {
-    let Occasion::Event(TriggerEvent::BasicPutOnBench { pokemon, owner }) = occasion else {
+    let Occasion::Event(
+        event @ (TriggerEvent::BasicPutOnBench { pokemon, owner }
+        | TriggerEvent::EvolvedFromHand { pokemon, owner }),
+    ) = occasion
+    else {
         return Vec::new();
     };
     let user = turn.player();
+    let evolved = matches!(event, TriggerEvent::EvolvedFromHand { .. });
+    let any = TriggerPokemon::Field(Whose::Both);
     let hears = |trigger: &&Trigger| {
-        let TriggerWhen::BasicPutOnBench { except } = trigger.when else {
-            return false;
+        let heard = if let TriggerWhen::BasicPutOnBench { except } = trigger.when {
+            !evolved && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        } else {
+            evolved && trigger.when == TriggerWhen::EvolvedFromHand(any)
         };
-        owner == user && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        owner == user && heard
     };
     PlayerId::ALL
         .into_iter()

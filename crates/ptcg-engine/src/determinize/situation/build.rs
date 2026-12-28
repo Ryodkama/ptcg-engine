@@ -793,6 +793,9 @@ impl<'a> Table<'a> {
         let once_per_game = side.once_per_game.clone();
         log.history
             .restore_player(turn, player, knock_outs, played, once_per_game, attack);
+        if side.vstar_power_used {
+            log.history.record_vstar_power(player);
+        }
         for taken in &side.prizes_taken {
             let number = self.past_turn(taken.turn)?;
             log.history.add_prizes(number, player, taken.count);

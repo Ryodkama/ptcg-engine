@@ -41,7 +41,7 @@ pub mod parts {
         become_damage, before_damage, benched_from_hand, bonus_damage, damage_weakness, declared,
         declared_and_triggered, effects, ignoring_effects, minus_damage, normalize,
         only_by_replacing, passives, stadium_use, times_damage, triggered, triggered_once,
-        unprinted, usable_on_first_turn, usable_when, without_weakness,
+        unprinted, usable_on_first_turn, usable_when, vstar_power, without_weakness,
     };
 }
 

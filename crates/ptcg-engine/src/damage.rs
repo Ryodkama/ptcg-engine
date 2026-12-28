@@ -379,11 +379,12 @@ pub(crate) fn attacker_traits<'a>(
     let values = derived.pokemon(attacker)?;
     let at = state.find_pokemon(attacker)?;
     let (_, pokemon) = state.zones(at.player).find_pokemon(attacker)?;
-    let stage = state
-        .card(attacker)
-        .and_then(|card| state.catalog().stage(card.id()));
+    let card = state.card(attacker)?.id();
+    let catalog = state.catalog();
     Some(AttackerTraits {
-        stage,
+        stage: catalog.stage(card),
+        catalog,
+        card,
         types: values.types(),
         tags: pokemon_tags(state, attacker),
         has_ability: values.abilities_active(),

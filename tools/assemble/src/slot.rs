@@ -286,10 +286,7 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
         ("たねポケモン", vec![stage(Stage::Basic)]),
         ("1進化ポケモン", vec![stage(Stage::Stage1)]),
         ("2進化ポケモン", vec![stage(Stage::Stage2)]),
-        (
-            "進化ポケモン",
-            vec![stage(Stage::Stage1), stage(Stage::Stage2)],
-        ),
+        ("進化ポケモン", Stage::EVOLVED.map(stage).to_vec()),
         (
             "たねポケモン（「ポケモンGX」をのぞく）",
             vec![basic_except_gx()],
@@ -433,7 +430,7 @@ pub(crate) fn name_part(part: &'static str) -> Result<NamePartId, BuildError> {
 
 /// 進化ポケモン。
 pub(crate) fn evolved() -> CardFilter {
-    CardFilter::PokemonOfStage(Stage::Stage1).or(CardFilter::PokemonOfStage(Stage::Stage2))
+    CardFilter::AnyOf(Stage::EVOLVED.map(CardFilter::PokemonOfStage).to_vec())
 }
 
 fn basic_of(t: EnergyType) -> CardFilter {

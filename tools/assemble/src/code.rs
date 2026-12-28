@@ -576,6 +576,7 @@ impl<'a> Writer<'a> {
                     types.join(", ")
                 )
             }
+            TextPart::VstarPower => format!("{}()", self.registry("vstar_power")),
             TextPart::IgnoringEffects => format!("{}()", self.registry("ignoring_effects")),
             TextPart::Effects(e) => {
                 format!("{}({})", self.registry("effects"), self.effect(e)?)
@@ -923,6 +924,7 @@ impl<'a> Writer<'a> {
             ),
             Effect::FailAttack => "Effect::FailAttack".to_owned(),
             Effect::EndTurn => "Effect::EndTurn".to_owned(),
+            Effect::ExtraTurn => "Effect::ExtraTurn".to_owned(),
             // 関数は対戦中に動くので `ptcg-cards` にあり、番号で指す。
             Effect::Custom(CustomId(id)) => {
                 format!("Effect::Custom({}({id}))", self.engine("CustomId"))
@@ -1258,6 +1260,10 @@ impl<'a> Writer<'a> {
                 self.name("EnergyType", first),
                 self.name("EnergyType", second)
             ),
+            Expr::EnergiesOverCostOf(energy) => format!(
+                "Expr::EnergiesOverCostOf({})",
+                self.name("EnergyType", energy)
+            ),
             Expr::Count(var) => format!("Expr::Count({})", self.var(*var)),
             Expr::TypesOf(var) => format!("Expr::TypesOf({})", self.var(*var)),
             Expr::CountOf(var, filter) => format!(
@@ -1363,6 +1369,9 @@ impl<'a> Writer<'a> {
                 format!("Cond::FirstTurnOf({})", self.name("PlayerSpec", player))
             }
             Cond::IsActive(target) => format!("Cond::IsActive({})", self.target(*target)),
+            Cond::VstarPowerUsed(player) => {
+                format!("Cond::VstarPowerUsed({})", self.name("PlayerSpec", player))
+            }
             Cond::UsedAbilityNamed(player, name) => {
                 let position = self.names.iter().position(|n| n == name);
                 let position = position.ok_or(CodeError::UnnamedCard)?;
@@ -1504,6 +1513,11 @@ impl<'a> Writer<'a> {
                 self.engine("PrizeSource");
                 let from = match from {
                     PrizeSource::Active => "PrizeSource::Active".to_owned(),
+                    PrizeSource::ActiveWithEitherTag(first, second) => format!(
+                        "PrizeSource::ActiveWithEitherTag({}, {})",
+                        self.tag(first)?,
+                        self.tag(second)?
+                    ),
                     PrizeSource::OfStage(stage) => {
                         format!("PrizeSource::OfStage({})", self.name("Stage", &stage))
                     }
@@ -1598,6 +1612,10 @@ impl<'a> Writer<'a> {
             ContinuousEffect::ToolCapacity(count) => {
                 format!("ContinuousEffect::ToolCapacity({count})")
             }
+            ContinuousEffect::OnlyTypeInPlay(energy) => format!(
+                "ContinuousEffect::OnlyTypeInPlay({})",
+                self.name("EnergyType", &energy)
+            ),
             ContinuousEffect::BenchCapacity(count) => {
                 format!("ContinuousEffect::BenchCapacity({count})")
             }
@@ -1828,6 +1846,11 @@ impl<'a> Writer<'a> {
             AttackerKind::WithTag(tag) => {
                 format!("AttackerKind::WithTag({})", self.tag(tag)?)
             }
+            AttackerKind::WithTagExcept(tag, card) => format!(
+                "AttackerKind::WithTagExcept({}, {})",
+                self.tag(tag)?,
+                self.card(card)?
+            ),
             AttackerKind::BasicWithTag(tag) => {
                 format!("AttackerKind::BasicWithTag({})", self.tag(tag)?)
             }
@@ -1894,6 +1917,7 @@ impl<'a> Writer<'a> {
             state,
             with_tool,
             name_contains,
+            skill,
         } = filter;
         let mut code = format!(
             "{}::new({}, {})",
@@ -1944,6 +1968,9 @@ impl<'a> Writer<'a> {
         }
         if let Some(card) = name {
             let _ = write!(code, ".named({})", self.card(card)?);
+        }
+        if let Some(skill) = skill {
+            let _ = write!(code, ".with_skill({})", self.skill(skill)?);
         }
         if let Some(skill) = except_skill {
             let _ = write!(code, ".except_skill({})", self.skill(skill)?);

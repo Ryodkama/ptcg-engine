@@ -22,7 +22,8 @@ use crate::generated::GeneratedEntries;
 pub use attack_text::{
     AttackText, AttackTextError, TextPart, also_damage, also_damage_by, alternate_cost,
     become_damage, before_damage, bonus_damage, damage_weakness, effects, ignoring_effects,
-    minus_damage, times_damage, unprinted, usable_on_first_turn, usable_when, without_weakness,
+    minus_damage, times_damage, unprinted, usable_on_first_turn, usable_when, vstar_power,
+    without_weakness,
 };
 pub use text::{ParamError, Params, Placeholder, Template, TemplateError, WITH_EX, normalize};
 
@@ -74,7 +75,7 @@ pub enum TrainerText {
     /// 化石：場に出ているかぎりの決まり（「特殊状態にならず、にげられない」）。自分の番にトラッシュできることは、
     /// どの化石でも同じなので、エンジンが持つ。
     Fossil(Vec<Passive>),
-    /// ワザを持つポケモンのどうぐ：そのワザを使えるようにする効果。
+    /// ワザか特性を持つポケモンのどうぐ：それを使えるようにする効果。
     Machine {
         /// 付いているかぎり働く効果。
         passives: Vec<Passive>,

@@ -122,6 +122,9 @@ pub(crate) fn wanted(db: &CardDb, id: CardId) -> Vec<Use> {
             uses.extend(trainer.fossil.as_ref().map(|_| Use::InPlay(id)));
             let attacks = (0..).take(trainer.attacks.len()).map(AttackIndex);
             uses.extend(attacks.map(|attack| Use::Attack(id, attack)));
+            // どうぐの特性は、みな自分の番に使うもの
+            let abilities = (0..).take(trainer.abilities.len()).map(AbilityIndex);
+            uses.extend(abilities.map(|ability| Use::Ability(id, ability)));
             uses
         }
         Some(CardData::BasicEnergy(_) | CardData::SpecialEnergy(_)) | None => Vec::new(),

@@ -347,10 +347,10 @@ impl PokemonDerived {
         self.receives(|received| received.attack_lenders.contains(&lender))
     }
 
-    /// 付いているどうぐのうち、書かれているワザをこのポケモンが使えるもの。
-    pub(crate) fn tools_lending_attacks(&self) -> &[CardIdx] {
+    /// 付いているどうぐのうち、書かれているワザと特性をこのポケモンが使えるもの。
+    pub(crate) fn usable_tools(&self) -> &[CardIdx] {
         let received = self.received.as_deref();
-        received.map_or(&[], |received| &received.tools_lending_attacks)
+        received.map_or(&[], |received| &received.usable_tools)
     }
 
     /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
@@ -683,13 +683,16 @@ impl PokemonDerived {
     }
 
     /// このポケモンのワザのダメージで、`stage` の相手のポケモンがきぜつしたとき、多くとるサイドの枚数。
-    /// `in_active` は、そのポケモンがバトル場でダメージを受けたか。
-    pub(crate) fn more_prizes(&self, stage: Option<Stage>, in_active: bool) -> u8 {
+    /// `in_active` は、バトル場でダメージを受けたなら、そのポケモンのタグ。
+    pub(crate) fn more_prizes(&self, stage: Option<Stage>, in_active: Option<CardTags>) -> u8 {
         let received = self.received.as_deref();
         let more = received.map_or(&[][..], |received| &received.more_prizes);
         more.iter()
             .filter(|(_, from)| match from {
-                PrizeSource::Active => in_active,
+                PrizeSource::Active => in_active.is_some(),
+                PrizeSource::ActiveWithEitherTag(first, second) => {
+                    in_active.is_some_and(|tags| tags.contains(*first) || tags.contains(*second))
+                }
                 PrizeSource::OfStage(wanted) => stage == Some(*wanted),
             })
             .fold(0, |sum: u8, &(count, _)| sum.saturating_add(count))
@@ -771,6 +774,11 @@ impl Derived {
         let limits = self.hand_limits(player);
         let id = state.card(card).map(CardInstance::id);
         !id.is_some_and(|id| limits.forbids(state.catalog(), id))
+    }
+
+    /// `player` が、カード `id` のポケモンを場に出せるか。どこから出すときも同じ。
+    pub(crate) fn may_put_in_play(&self, catalog: &Catalog, player: PlayerId, id: CardId) -> bool {
+        !self.hand_limits(player).bars_type_of(catalog, id)
     }
 
     /// 手札から出せなくしている効果と、その出どころ。派生値は出どころを覚えないので、あるときだけ求め直す。
@@ -1724,6 +1732,9 @@ fn matches(
         && filter
             .except_skill
             .is_none_or(|skill| !board.catalog.has_skill(pokemon.id, skill))
+        && filter
+            .skill
+            .is_none_or(|skill| board.catalog.has_skill(pokemon.id, skill))
         && filter.state.is_none_or(|wanted| {
             pokemon
                 .condition
@@ -1924,7 +1935,7 @@ struct Received {
     forbidden_attacks: BTreeSet<AttackIndex>,
     forbidden_borrowed_attacks: BTreeSet<AttackRef>,
     attack_lenders: BTreeSet<AttackLender>,
-    tools_lending_attacks: Vec<CardIdx>,
+    usable_tools: Vec<CardIdx>,
     attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
@@ -2081,7 +2092,7 @@ impl Received {
                 self.attack_lenders.insert(lender);
                 if let (AttackLender::ThisTool, Source::Tool { tool, .. }) = (lender, entry.source)
                 {
-                    self.tools_lending_attacks.push(tool);
+                    self.usable_tools.push(tool);
                 }
             }
             ContinuousEffect::AttackTwice { own_only } => {
@@ -2190,6 +2201,7 @@ impl Received {
             | ContinuousEffect::CannotAttachSpecialEnergy
             | ContinuousEffect::CannotEvolveFromHand
             | ContinuousEffect::TrainersNeedHeads
+            | ContinuousEffect::OnlyTypeInPlay(_)
             | ContinuousEffect::CannotPlayPokemonWithAbility { .. } => {}
             ContinuousEffect::ConditionCounters { condition, change } => match condition {
                 CounterCondition::Poisoned => self.poison_counters.add(change),

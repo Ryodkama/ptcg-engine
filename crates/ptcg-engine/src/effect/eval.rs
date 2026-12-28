@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::attachment::can_attach;
-use crate::attack::{AttackDef, attack_def, cabt_allows};
+use crate::attack::{AttackDef, attack_def, cabt_allows, vstar_power_left};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
 use crate::config::RuleSet;
@@ -324,6 +324,11 @@ impl<'a> Scope<'a> {
             }
             AttackSource::Pokemon(..) | AttackSource::Cards(..) => false,
         };
+        // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
+        let spent = |attack: AttackRef| {
+            let def = attack_def(state, attack);
+            to_use && def.is_some_and(|def| !vstar_power_left(state, self.owner, &def))
+        };
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();
         for card in cards {
@@ -344,6 +349,7 @@ impl<'a> Scope<'a> {
                     .filter(|&attack| {
                         attack_def(state, attack).is_some_and(|def| self.offers(from, attack, &def))
                             && !repeated(attack)
+                            && !spent(attack)
                     })
                     .map(|attack| (card, attack)),
             );
@@ -889,6 +895,12 @@ impl<'a> Scope<'a> {
             &Expr::EnergiesOfEither(target, first, second) => self.energies(target, |values| {
                 values.energy().count_of_either(first, second)
             }),
+            &Expr::EnergiesOverCostOf(energy_type) => {
+                let spare = self.attacks.used.first().and_then(|&attack| {
+                    crate::attack::spare_energies(self.state, self.pokemon?, attack, energy_type)
+                });
+                spare.unwrap_or(0)
+            }
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
                 total(
@@ -1062,6 +1074,9 @@ impl<'a> Scope<'a> {
                         name.contains(part.as_str())
                     })
             }
+            &Cond::VstarPowerUsed(player) => {
+                self.state.history().vstar_power_used(self.player(player))
+            }
         }
     }
 }
@@ -1188,15 +1203,17 @@ pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldP
         && may_leave_hand_to_evolve(state, card)
 }
 
-/// `card` が手札にあるなら、出して進化させられるか。手札のほかからなら、いつでも進化できる。
+/// `card` を場に出せて、手札にあるなら、出して進化させられるか。
 pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool {
-    let Some(owner) = state.card(card).map(CardInstance::owner) else {
+    let Some(instance) = state.card(card) else {
         return false;
     };
+    let owner = instance.owner();
     let in_hand = state.zones(owner).hand().contains(&card);
-    let derived = || state.derived();
-    !in_hand
-        || (derived().may_evolve_from_hand(owner) && derived().may_play_card(state, owner, card))
+    let derived = state.derived();
+    derived.may_put_in_play(state.catalog(), owner, instance.id())
+        && (!in_hand
+            || (derived.may_evolve_from_hand(owner) && derived.may_play_card(state, owner, card)))
 }
 
 /// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
@@ -1330,6 +1347,9 @@ impl Scope<'_> {
                 catalog.can_be_benched(id)
                     && state.card(card).is_some_and(|instance| {
                         let owner = instance.owner();
+                        if !state.derived().may_put_in_play(catalog, owner, id) {
+                            return false;
+                        }
                         !state.zones(owner).hand().contains(&card)
                             || state.derived().may_play_card(state, owner, card)
                     })
