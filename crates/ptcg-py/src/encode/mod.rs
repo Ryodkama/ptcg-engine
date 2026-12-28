@@ -705,6 +705,14 @@ impl Encoding {
                 Choice::Retreat => (active, NOWHERE, None),
                 Choice::Attack { attack } => (active, NOWHERE, Some(attack.0)),
                 Choice::AttackOf { card, attack } => (self.place(card), NOWHERE, Some(attack.0)),
+                Choice::BenchAttack {
+                    pokemon,
+                    of,
+                    attack,
+                } => {
+                    let of = of.map_or(NOWHERE, |of| self.place(of));
+                    (self.place(pokemon), of, Some(attack.0))
+                }
                 Choice::UseAbility { pokemon, ability } => {
                     (self.place(pokemon), NOWHERE, Some(ability.0))
                 }

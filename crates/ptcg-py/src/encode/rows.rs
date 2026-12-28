@@ -204,8 +204,8 @@ row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
-        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
-        target: Entity, "つける先か、進化させるポケモン";
+        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、BenchAttack はワザを使うベンチポケモン、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
+        target: Entity, "つける先か、進化させるポケモン。BenchAttack は、ほかのカードに書かれているワザなら、そのカード";
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
         number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果）。無ければ -1";

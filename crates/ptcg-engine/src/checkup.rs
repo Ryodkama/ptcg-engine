@@ -13,6 +13,7 @@ use crate::attachment;
 use crate::catalog::CounterCondition;
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
+use crate::derived::PokemonDerived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::knockout::{self, KnockOutFrame};
@@ -210,6 +211,7 @@ impl CheckupFrame {
             | Choice::Retreat
             | Choice::Attack { .. }
             | Choice::AttackOf { .. }
+            | Choice::BenchAttack { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
             | Choice::DiscardFossil { .. }
@@ -278,10 +280,13 @@ fn check_conditions(
                 }
             }
             ConditionStep::Sleep => {
-                if conditions.has(SpecialCondition::Asleep)
-                    && !flip_to_wake(state, card, conditions.sleep_coins().unwrap_or(1), landed)
-                {
-                    return Ok(Some(player));
+                if conditions.has(SpecialCondition::Asleep) {
+                    let values = state.derived().pokemon(card);
+                    let by_effect = values.and_then(PokemonDerived::sleep_coins);
+                    let coins = by_effect.or(conditions.sleep_coins()).unwrap_or(1);
+                    if !flip_to_wake(state, card, coins, landed) {
+                        return Ok(Some(player));
+                    }
                 }
             }
             // マヒとして持ち主の番を 1 回すごしたら回復する。持ち主の番にマヒになったなら、
@@ -357,7 +362,7 @@ fn flip_to_wake(
 
 /// `condition` の回復を確かめるコインを 1 回投げる。結果を待つなら `None`。
 fn flip(state: &mut GameState, card: CardIdx, condition: SpecialCondition) -> Option<CoinFace> {
-    let face = state.flip_coin()?;
+    let face = state.flip_coin_of(card)?;
     if let Some(pokemon) = state.pokemon_ref(card) {
         state.emit(Event::ConditionCoinFlipped {
             pokemon,

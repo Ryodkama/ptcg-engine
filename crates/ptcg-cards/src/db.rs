@@ -13,8 +13,8 @@ use std::io;
 
 use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardTag,
-    CardTags, DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
-    SkillNameId, SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
+    CardTags, DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount,
+    RareTraits, Skill, SkillNameId, SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -459,6 +459,12 @@ impl CardCatalog for CardDb {
     fn reads_counts(&self, id: CardId) -> bool {
         self.card_effects(id)
             .is_some_and(|effects| effects.reads_counts)
+    }
+
+    fn rare_traits(&self, id: CardId) -> RareTraits {
+        self.card_effects(id)
+            .map(|effects| effects.rare_traits)
+            .unwrap_or_default()
     }
 
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {

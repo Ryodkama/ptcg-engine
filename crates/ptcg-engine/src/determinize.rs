@@ -340,11 +340,10 @@ impl GameState {
                 Frame::Effect(effect) => (Some(effect), false),
                 Frame::Attack(attack) => (Some(attack.resolver()), false),
                 Frame::Play(play) => (None, play.hides_choice_from(self, me)),
-                Frame::Setup(_)
-                | Frame::Turn(_)
-                | Frame::KnockOut(_)
-                | Frame::Trigger(_)
-                | Frame::Checkup(_) => (None, false),
+                Frame::KnockOut(knock_out) => (None, knock_out.hides_choice_from(me)),
+                Frame::Setup(_) | Frame::Turn(_) | Frame::Trigger(_) | Frame::Checkup(_) => {
+                    (None, false)
+                }
                 #[cfg(test)]
                 Frame::Test(_) => (None, false),
             };
@@ -448,6 +447,7 @@ impl InformationSet {
         let mut state = self.base.clone();
         *state.rng_mut() = rng.fork();
         state.stack_mut().set_rebuilt(true);
+        state.expect_cards(&assumed);
         let (cards, zones) = state.cards_and_zones_mut();
         for (&card, id) in of(&self.hidden, opponent).unidentified.iter().zip(assumed) {
             if let Some(card) = cards.get_mut(card.as_usize()) {

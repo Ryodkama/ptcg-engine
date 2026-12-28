@@ -173,6 +173,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoStadiumEffects
         | E::KeepsDeck
         | E::CannotTakeFromDiscard
+        | E::KeepsTrainersInDiscard
+        | E::CoinsAreTails
+        | E::CannotEvolveByHand
         | E::OnlyInSetup
         | E::NoOpponentsEffects
         | E::NoOpponentsAbilityEffects
@@ -194,6 +197,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
         E::BenchCapacity(count)
         | E::ToolCapacity(count)
+        | E::SleepCoins(count)
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,

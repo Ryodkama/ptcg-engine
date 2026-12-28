@@ -51,6 +51,8 @@ pub struct AttackDef {
     pub first_turn: FirstTurn,
     /// 「〜なら、悪エネルギー1個で使える」の、条件と、必要なエネルギー。もとの数でも使える。
     pub alternate_cost: Option<(Cond, Vec<EnergyType>)>,
+    /// 「このワザは、このポケモンがベンチにいても使える」か。
+    pub usable_from_bench: bool,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -161,8 +163,8 @@ pub(crate) fn energies_needed(
     Some(cost.total())
 }
 
-/// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザが
-/// 続く。
+/// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザ、
+/// ベンチポケモンがベンチから使えるワザが続く。
 ///
 /// 先攻の最初の番と、ねむり・マヒのときは、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
 /// 「先攻プレイヤーの最初の番でも使える」は、先攻の最初の番の制限だけを外す。
@@ -184,7 +186,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
     let declaring = Declaring {
         state,
         turn,
-        active,
+        user: active,
         derived,
         forbidden: derived.forbidden_attacks(own),
     };
@@ -204,19 +206,67 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
             choices.extend(attacks.map(|attack| Choice::AttackOf { card, attack }));
         }
     }
+    if state.catalog().traits_in_game().attacks_from_bench {
+        let bench = state.zones(player).bench().iter();
+        choices.extend(bench.flat_map(|pokemon| bench_attacks(state, turn, pokemon)));
+    }
     choices
 }
 
-/// バトルポケモン `active` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐの順。
+/// ベンチの `pokemon` が、ベンチから宣言できるワザ。効果で使えるほかのカードのワザも、ベンチから使える（公式 Q&A の
+/// ミュウex「きおくのらせん」とフーディンex「ディメンションハンド」）。
+fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> Vec<Choice> {
+    let user = pokemon.card();
+    let id = |card| state.card(card).map(CardInstance::id);
+    let (Some(own), Some(derived)) = (id(user), state.derived().pokemon(user)) else {
+        return Vec::new();
+    };
+    let lent = lenders(state, turn.player(), pokemon, derived).into_iter();
+    let cards = lent.filter_map(|card| Some((Some(card), id(card)?)));
+    let mut seen = Vec::new();
+    let mut choices = Vec::new();
+    for (of, card) in std::iter::once((None, own)).chain(cards) {
+        let attacks = (0..).zip(state.catalog().attacks(card));
+        let from_bench: Vec<AttackIndex> = attacks
+            .map(|(index, _)| AttackIndex(index))
+            .filter(|&attack| {
+                let def = state.catalog().attack_def(card, attack);
+                def.is_some_and(|def| def.usable_from_bench)
+            })
+            .collect();
+        // ほとんどのカードには無いので、使えるかを求める前に省く。
+        if from_bench.is_empty() || seen.contains(&card) {
+            continue;
+        }
+        seen.push(card);
+        let declaring = Declaring {
+            state,
+            turn,
+            user: pokemon,
+            derived,
+            forbidden: derived.forbidden_attacks(own),
+        };
+        let usable = from_bench.into_iter();
+        let usable = usable.filter(|&attack| declaring.may_use(AttackRef { card, attack }));
+        choices.extend(usable.map(|attack| Choice::BenchAttack {
+            pokemon: user,
+            of,
+            attack,
+        }));
+    }
+    choices
+}
+
+/// 場の `user` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐの順。
 fn lenders(
     state: &GameState,
     player: PlayerId,
-    active: &FieldPokemon,
+    user: &FieldPokemon,
     derived: &PokemonDerived,
 ) -> Vec<CardIdx> {
     let mut cards = Vec::new();
     if derived.may_use_attacks_of(AttackLender::EvolvedFrom) {
-        cards.extend(active.evolved_from());
+        cards.extend(user.evolved_from());
     }
     if derived.may_use_attacks_of(AttackLender::OwnBench) {
         cards.extend(state.zones(player).bench().iter().map(FieldPokemon::card));
@@ -225,11 +275,11 @@ fn lenders(
     cards
 }
 
-/// ワザを宣言しようとしているバトルポケモン。
+/// ワザを宣言しようとしているポケモン。
 struct Declaring<'a> {
     state: &'a GameState,
     turn: TurnInfo,
-    active: &'a FieldPokemon,
+    user: &'a FieldPokemon,
     derived: &'a PokemonDerived,
     /// 「【ワザ名】が使えない」効果で使えないワザ。
     forbidden: Vec<AttackRef>,
@@ -249,7 +299,7 @@ impl Declaring<'_> {
             return false;
         };
         // 「このポケモンが「●●」を使うための」効果は、同じ名前のワザに働く。
-        let own = self.state.card(self.active.card()).map(CardInstance::id);
+        let own = self.state.card(self.user.card()).map(CardInstance::id);
         let own = own.and_then(|own| own_attack(self.state, own, attack));
         let named = (self.derived).named_cost_change(self.state.catalog(), attack);
         let cost = (self.derived).attack_cost(own, named, &printed.cost, CostBasis::Printed);
@@ -270,13 +320,13 @@ impl Declaring<'_> {
         };
         let player = self.turn.player();
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
-        let by_rule = !self.active.conditions().restricts(PokemonAction::Attack)
+        let by_rule = !self.user.conditions().restricts(PokemonAction::Attack)
             && (!self.turn.is_first_players_first_turn()
                 || def.first_turn == FirstTurn::Allowed
                 || self.derived.may_attack_on_first_turn());
         self.derived.may(PokemonAction::Attack, by_rule)
-            && condition_holds(self.state, &def, player, self.active.id())
-            && rule_allows(self.state, player, self.active.id(), attack, &def)
+            && condition_holds(self.state, &def, player, self.user.id())
+            && rule_allows(self.state, player, self.user.id(), attack, &def)
     }
 }
 
@@ -285,7 +335,7 @@ impl Declaring<'_> {
     fn alternate_cost(&self, attack: AttackRef) -> Option<Cost> {
         let def = attack_def(self.state, attack)?;
         let (cond, cost) = def.alternate_cost.as_ref()?;
-        let (player, pokemon) = (self.turn.player(), Some(self.active.id()));
+        let (player, pokemon) = (self.turn.player(), Some(self.user.id()));
         holds_now(self.state, cond, player, pokemon).then(|| {
             self.derived
                 .attack_cost(None, 0, cost, CostBasis::Conditional)
@@ -376,13 +426,18 @@ pub(crate) fn second_attack_choices(
         return Vec::new();
     }
     let mut choices = attack_choices(state, turn, derived);
-    choices.retain(|choice| !own_only || matches!(choice, Choice::Attack { .. }));
+    choices.retain(|choice| {
+        matches!(choice, Choice::Attack { .. })
+            || (!own_only && matches!(choice, Choice::AttackOf { .. }))
+    });
     choices
 }
 
 /// 宣言するワザ。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Declaration {
+    /// ベンチから使うなら、そのポケモン。
+    pub(crate) from_bench: Option<CardIdx>,
     /// ほかのカードに書かれているワザなら、そのカード。
     pub(crate) of: Option<CardIdx>,
     /// ワザの並び順。
@@ -401,13 +456,17 @@ pub(crate) fn declare(
     state: &mut GameState,
     declaration: Declaration,
 ) -> Result<(), InternalError> {
-    let Declaration { of, attack, second } = declaration;
+    let Declaration {
+        from_bench,
+        of,
+        attack,
+        second,
+    } = declaration;
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-    let card = state
-        .zones(player)
-        .active()
-        .ok_or(InternalError::NoActive(player))?
-        .card();
+    let active = state.zones(player).active().map(FieldPokemon::card);
+    let card = from_bench
+        .or(active)
+        .ok_or(InternalError::NoActive(player))?;
     let attacker = state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?;
     let of = match of {
         Some(of) => Some(state.card(of).ok_or(ZoneError::UnknownCard(of))?.id()),
@@ -675,7 +734,7 @@ impl AttackFrame {
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();
         for source in sources.into_iter().skip(self.ctx.fail_coins.into()) {
-            let face = state.flip_coin()?;
+            let face = state.flip_coin_of(card)?;
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
             }
@@ -699,7 +758,7 @@ impl AttackFrame {
         let card = pokemon.card();
         let counters = pokemon.conditions().confusion_counters();
         let counters = DamageCounters(counters.unwrap_or(CONFUSION_COUNTERS).into());
-        let Some(face) = state.flip_coin() else {
+        let Some(face) = state.flip_coin_of(card) else {
             return Ok(None);
         };
         if let Some(pokemon) = state.pokemon_ref(card) {
@@ -890,10 +949,17 @@ impl AttackFrame {
         let player = turn.player();
         let on_field = field_pokemon(state, self.attacker);
         let attacker_matches = match self.stage {
-            AttackStage::FailCoin | AttackStage::Confusion => state
-                .zones(player)
-                .active()
-                .is_some_and(|active| active.id() == self.attacker && active.card() == self.card),
+            AttackStage::FailCoin | AttackStage::Confusion => {
+                let zones = state.zones(player);
+                let is_user = |pokemon: &FieldPokemon| {
+                    pokemon.id() == self.attacker && pokemon.card() == self.card
+                };
+                let attack = self.current(state);
+                let def = attack.and_then(|attack| attack_def(state, attack));
+                zones.active().is_some_and(is_user)
+                    || (def.is_some_and(|def| def.usable_from_bench)
+                        && zones.bench().iter().any(is_user))
+            }
             AttackStage::BeforeDamage
             | AttackStage::Damage
             | AttackStage::Effects

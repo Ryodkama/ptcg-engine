@@ -377,6 +377,7 @@ names! {
         Yes "Yes" = Choice::Yes,
         No "No" = Choice::No,
         Option "Option" = Choice::Option(_),
+        BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
     }
 }
 
@@ -491,6 +492,11 @@ names! {
         KeepsDeck "KeepsDeck" = ContinuousEffect::KeepsDeck,
         CannotTakeFromDiscard "CannotTakeFromDiscard" = ContinuousEffect::CannotTakeFromDiscard,
         OnlyInSetup "OnlyInSetup" = ContinuousEffect::OnlyInSetup,
+        CannotEvolveByHand "CannotEvolveByHand" = ContinuousEffect::CannotEvolveByHand,
+        CoinsAreTails "CoinsAreTails" = ContinuousEffect::CoinsAreTails,
+        KeepsTrainersInDiscard "KeepsTrainersInDiscard" =
+            ContinuousEffect::KeepsTrainersInDiscard,
+        SleepCoins "SleepCoins" = ContinuousEffect::SleepCoins(_),
     }
 }
 

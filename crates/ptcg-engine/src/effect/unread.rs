@@ -86,7 +86,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             each,
             body,
         } => Use::reading(*pokemon == var).then(|| of_each(*each, body, var)),
-        Effect::FlipCoins { flips, store } => {
+        Effect::FlipCoins { flips, store, .. } => {
             let reads = match flips {
                 Flips::Times(times) => in_expr(times, var),
                 Flips::UntilTails => false,
@@ -201,7 +201,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             };
             Use::storing(reads, *store, var)
         }
-        Effect::ChooseFaceDownPrize { store, .. } => Use::storing(false, *store, var),
+        Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+            Use::storing(false, *store, var)
+        }
         Effect::ShowPrize { prize, .. } => Use::reading(*prize == var),
         Effect::SwapPrize { prize, card } => Use::reading(*prize == var || *card == var),
         Effect::UseAttack(attack) => Use::reading(*attack == var),
@@ -216,6 +218,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::EndTurn
         | Effect::TakePrizes { .. }
         | Effect::ReplacePrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::WinGame { .. }
         | Effect::FailAttack => Use::Leaves,
         Effect::UseTrainerEffect(card) if *card == var => Use::Reads,

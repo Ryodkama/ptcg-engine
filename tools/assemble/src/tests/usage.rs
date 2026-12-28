@@ -1805,7 +1805,10 @@ fn committed_usage_registrations_match_the_phrases() {
         .iter()
         .chain(whole::decks::ABILITIES)
         .chain(whole::pool_abilities::ABILITIES)
-        .chain(whole::sv::ABILITIES);
+        .chain(whole::sv::ABILITIES)
+        .chain(whole::promo::ABILITIES)
+        .chain(whole::obsidian::ABILITIES)
+        .chain(whole::violet::ABILITIES);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
 
@@ -1823,6 +1826,9 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::decks::TRAINERS)
         .chain(whole::shown::TRAINERS)
         .chain(whole::sv::TRAINERS)
+        .chain(whole::promo::TRAINERS)
+        .chain(whole::obsidian::TRAINERS)
+        .chain(whole::violet::TRAINERS)
         .chain(whole::pool_trainers::TRAINERS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
@@ -1893,10 +1899,16 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(whole::decks::ABILITIES.iter().map(|w| w.key))
         .chain(whole::pool_abilities::ABILITIES.iter().map(|w| w.key))
         .chain(whole::sv::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::promo::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::obsidian::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::violet::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))
         .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
         .chain(whole::shown::TRAINERS.iter().map(|w| w.key))
         .chain(whole::sv::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::promo::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::obsidian::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::violet::TRAINERS.iter().map(|w| w.key))
         .chain(whole::pool_trainers::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();

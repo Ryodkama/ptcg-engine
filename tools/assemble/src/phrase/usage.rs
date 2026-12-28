@@ -647,6 +647,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let tails = mul(Expr::Tails(coin), p.n(1)?);
             effect(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

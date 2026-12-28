@@ -60,6 +60,11 @@ pub enum Event {
         /// 山札の持ち主。
         player: PlayerId,
     },
+    /// ウラになっているサイドを切って、置き直した。
+    PrizesShuffled {
+        /// サイドの持ち主。
+        player: PlayerId,
+    },
     /// カードが動いた。
     CardMoved {
         /// 動いたカード。
@@ -138,7 +143,7 @@ pub enum Event {
         /// 特性の並び順。
         ability: AbilityIndex,
     },
-    /// 手札にあるときに使う特性を、手札から使った。
+    /// 手札にあるときに使う特性を手札から使ったか、サイドをとったときに使う特性を、手札に加える前に使った。
     HandAbilityUsed {
         /// 使ったプレイヤー。
         player: PlayerId,
@@ -378,6 +383,7 @@ impl Event {
             | Event::BasicPokemonAnnounced { .. }
             | Event::Mulligan { .. }
             | Event::DeckShuffled { .. }
+            | Event::PrizesShuffled { .. }
             | Event::TurnedFaceUp { .. }
             | Event::TurnStarted { .. }
             | Event::EnergyAttached { .. }

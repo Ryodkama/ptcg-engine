@@ -31,6 +31,7 @@ use crate::testing::{TestCatalog, TestPokemon};
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
+const V2: Var = Var(2);
 
 /// 炎のたねポケモン。コインでオモテならマヒ、2 つ目のワザはどく。
 const EMBER: CardId = CardId(1);
@@ -131,9 +132,16 @@ const PEEK_ITEM: CardId = CardId(50);
 const MEDDLE_ITEM: CardId = CardId(51);
 /// 2 枚を組み合わせて 1 枚として出すスタジアム。おたがいのベンチは 4 匹まで。
 pub(crate) const HALVES: [CardId; 2] = [CardId(52), CardId(53)];
+/// サイドをとったとき、手札に加える前にベンチに出し、コインがオモテなら、さらに 1 枚とる。
+/// 相手のグッズ・サポートの効果で、トレーナーズを山札にもどせなくする。ワザは相手のコインをウラにする。
+const LUCKY: CardId = CardId(18);
+/// ベンチからもワザを使え、手札からの進化を止める。ねむりで投げるコインは 2 回。
+const SNIPER: CardId = CardId(19);
+/// 自分のサイドを見て、1 枚をこのカードと入れ替えて手札に加え、サイドを切る。
+const PRIZE_BALL: CardId = CardId(54);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 41] = [
+const POOL: [CardId; 44] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -175,9 +183,12 @@ const POOL: [CardId; 41] = [
     MEDDLE_ITEM,
     HALVES[0],
     HALVES[1],
+    LUCKY,
+    SNIPER,
+    PRIZE_BALL,
 ];
-const BASICS: [CardId; 11] = [
-    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR,
+const BASICS: [CardId; 13] = [
+    EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -227,6 +238,7 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
     let mon = |energy_type, hp| TestPokemon::basic(energy_type, hp).retreat(1);
     let paralyze_on_heads = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         },
@@ -629,6 +641,108 @@ fn later_pokemon() -> [(CardId, TestPokemon); 5] {
     ]
 }
 
+/// サイド、ベンチからのワザ、コインについての効果のポケモン。
+fn prize_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Fire};
+    let bench = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::ThisCard,
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Bench,
+        },
+    ]);
+    let more = Effect::seq([
+        Effect::FlipCoins {
+            player: PlayerSpec::You,
+            flips: Flips::Times(Expr::Const(1)),
+            store: V1,
+        },
+        Effect::when(
+            Cond::heads(V1),
+            Effect::TakePrizes {
+                player: PlayerSpec::You,
+                count: 1,
+            },
+        ),
+    ]);
+    let room = Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Ge, Expr::Const(1));
+    let bonus = UseEffect::new(bench.and_then(more)).when(room);
+    let keeps = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::KeepsTrainersInDiscard,
+    );
+    let tails = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        recipients: Recipients::Players(Whose::Own),
+        effect: ContinuousEffect::CoinsAreTails,
+        duration: Duration::OpponentsNextTurn,
+        per: None,
+    };
+    let sleeper = Passive::new(Recipients::This, ContinuousEffect::SleepCoins(2));
+    [
+        (
+            LUCKY,
+            TestPokemon::basic(Colorless, 110)
+                .retreat(1)
+                .ability([keeps])
+                .activated_as_prize("ボーナス", bonus)
+                .attack(&[Colorless], 20)
+                .effect(tails),
+        ),
+        (
+            SNIPER,
+            TestPokemon::basic(Fire, 90)
+                .retreat(1)
+                .ability([sleeper])
+                .attack(&[Fire], 30)
+                .usable_from_bench()
+                .effect(Effect::ApplyContinuous {
+                    target: opponent_active(),
+                    effect: ContinuousEffect::CannotEvolveByHand,
+                    duration: Duration::OpponentsNextTurn,
+                }),
+        ),
+    ]
+}
+
+/// 自分のサイドを見て、1 枚まで選び、このカードと入れ替えて、サイドを切る。
+fn swap_with_prize() -> UseEffect {
+    let found = Cond::Compare(Expr::Count(V1), Cmp::Ge, Expr::Const(1));
+    let swap = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Playing,
+            filter: CardFilter::Any,
+            store: V2,
+        },
+        Effect::Reveal { cards: V1 },
+        Effect::SwapPrize {
+            prize: V1,
+            card: V2,
+        },
+    ]);
+    UseEffect::new(Effect::seq([
+        Effect::LookAtPrizes {
+            player: PlayerSpec::You,
+            store: V0,
+        },
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Chosen(V0),
+            filter: CardFilter::Any,
+            selection: Selection::UpTo(Expr::Const(1)),
+            store: V1,
+        },
+        Effect::when(found, swap),
+        Effect::ShufflePrizes {
+            player: PlayerSpec::You,
+        },
+    ]))
+}
+
 /// 相手の山札を上から `count` 枚トラッシュする。
 fn mill(count: u16) -> Effect {
     Effect::DiscardDeckTop {
@@ -716,7 +830,7 @@ fn lose_large_hand() -> Effect {
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
     let pokemon = pokemon().into_iter().chain(moving_pokemon());
-    for (id, pokemon) in pokemon.chain(later_pokemon()) {
+    for (id, pokemon) in pokemon.chain(later_pokemon()).chain(prize_pokemon()) {
         catalog = catalog.add_pokemon(id, pokemon);
     }
     let cost_one = UseCost::DiscardFromHand {
@@ -882,6 +996,7 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
         )
         .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
         .add_item(PAIR_ITEM, UseEffect::new(change_basic()).played_together(2))
+        .add_item(PRIZE_BALL, swap_with_prize())
         .add_item(PEEK_ITEM, UseEffect::new(show_prize(false)))
         .add_item(
             MEDDLE_ITEM,

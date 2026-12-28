@@ -71,8 +71,10 @@ pub enum Effect {
         /// 1 匹ごとに行う効果。
         body: Box<Effect>,
     },
-    /// コインを投げ、結果を `store` に入れる。
+    /// `player` がコインを投げ、結果を `store` に入れる。
     FlipCoins {
+        /// 投げるプレイヤー。
+        player: PlayerSpec,
         /// 投げ方。
         flips: Flips,
         /// 結果を入れる変数。
@@ -266,7 +268,7 @@ pub enum Effect {
         /// もどすポケモン。
         target: Target,
     },
-    /// バトル場が空いていれば、`card` の山札のポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
+    /// バトル場が空いていれば、`card` の山札かベンチのポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
     /// いた場所に、選んだポケモンを出す」）。
     PutInActive {
         /// 出すカード。
@@ -555,6 +557,19 @@ pub enum Effect {
         /// 入れる変数。
         store: Var,
     },
+    /// `player` の、ウラになっているサイドのオモテを、効果を使ったプレイヤーがすべて見る。見たカードを、並びの順に
+    /// `store` に入れる。サイドの並びは変えない。
+    LookAtPrizes {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+        /// 見たカードを入れる変数。
+        store: Var,
+    },
+    /// `player` の、ウラになっているサイドを、ウラのまま切って置き直す。オモテのサイドは動かさない。
+    ShufflePrizes {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+    },
     /// 変数に入れたサイドのオモテを、効果を使ったプレイヤーが見る。`face_up` なら、対戦が終わるまでオモテにする。
     ShowPrize {
         /// 見るサイド。
@@ -562,12 +577,12 @@ pub enum Effect {
         /// 両者に見えるように、オモテのままにするか。
         face_up: bool,
     },
-    /// 変数に入れたサイドを持ち主の手札に加え、変数に入れた手札のカードを、代わりにサイドに置く。オモテになって
-    /// いたサイドは、オモテのまま。
+    /// 変数に入れたサイドを持ち主の手札に加え、変数に入れた手札か使用中のカードを、代わりにサイドに置く。オモテに
+    /// なっていたサイドは、オモテのまま。
     SwapPrize {
         /// サイド。
         prize: Var,
-        /// 同じ持ち主の手札のカード。
+        /// 同じ持ち主の、手札か使用中のカード。
         card: Var,
     },
     /// `target` のポケモンそれぞれが、`duration` の間、変数に入れたワザを使えないようにする（「選ばれたワザが
@@ -1223,6 +1238,7 @@ impl Effect {
             | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
             | Effect::ChooseFaceDownPrize { .. }
+            | Effect::LookAtPrizes { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
@@ -1239,6 +1255,7 @@ impl Effect {
             | Effect::ShuffleDeck { player }
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ReplacePrizes { player }
+            | Effect::ShufflePrizes { player }
             | Effect::WinGame { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::ListenForYou { .. } => Recipient::Player(PlayerSpec::You),

@@ -1197,18 +1197,22 @@ fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
 pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
     timing_allows(state, pokemon)
         && can_skip_stage1(state, card, pokemon.card())
-        && may_leave_hand_to_evolve(state, card)
+        && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
-/// `card` が手札にあるなら、出して進化させられるか。手札のほかからなら、いつでも進化できる。
-pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool {
+/// `card` が手札にあるなら、出して場の `pokemon` を進化させられるか。手札のほかからなら、いつでも進化できる。
+pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx, pokemon: CardIdx) -> bool {
     let Some(owner) = state.card(card).map(CardInstance::owner) else {
         return false;
     };
     let in_hand = state.zones(owner).hand().contains(&card);
     let derived = || state.derived();
     !in_hand
-        || (derived().may_evolve_from_hand(owner) && derived().may_play_card(state, owner, card))
+        || (derived().may_evolve_from_hand(owner)
+            && derived().may_play_card(state, owner, card)
+            && !derived()
+                .pokemon(pokemon)
+                .is_some_and(PokemonDerived::cannot_evolve_by_hand))
 }
 
 /// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
@@ -1256,7 +1260,7 @@ fn evolves_into(
         && id(card)
             .zip(id(pokemon.card()))
             .is_some_and(|(evolution, base)| state.catalog().can_evolve_from(evolution, base))
-        && may_leave_hand_to_evolve(state, card)
+        && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
 /// `card` が持ち主の山札にあるか。
