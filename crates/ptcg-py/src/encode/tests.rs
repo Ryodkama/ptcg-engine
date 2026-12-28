@@ -352,6 +352,11 @@ fn vocabulary_names_match_the_dictionary() {
             E::HealsDouble,
             E::DamageToOpponentsBench(30),
             E::IgnoresResistance,
+            E::NoStadiumEffects,
+            E::NoCountersFromOpponentsAttacks(AttackerKind::Basic),
+            E::KeepsDeck,
+            E::CannotTakeFromDiscard,
+            E::OnlyInSetup,
         ],
     );
     check_names(

@@ -13,7 +13,8 @@ use crate::applied::{AppliedKind, Origin};
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
-    CardKind, ContinuousEffect, EnergyType, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
+    AttackerTraits, CardKind, ContinuousEffect, EnergyType, Passive, Recipients, TrainerKind,
+    TriggerWhen, UseCost,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -1506,7 +1507,12 @@ impl EffectFrame {
                 store,
             } => {
                 let player = self.player(player);
-                let count = self.scope(state).eval(&count);
+                let kept = self.keeps_deck(state, player);
+                let count = if kept {
+                    0
+                } else {
+                    self.scope(state).eval(&count)
+                };
                 let discard = Location::new(player, Zone::Discard);
                 let mut discarded = Vec::new();
                 for _ in 0..count {
@@ -1981,6 +1987,17 @@ impl EffectFrame {
                     }
                 }
             }
+            Effect::DiscardPokemon { player, pokemon } => {
+                let from = Target::Field(player);
+                let on_field = self.target_cards(state, from);
+                for card in self.target_cards(state, Target::Chosen(pokemon)) {
+                    let sight = Sight::default();
+                    let to = Destination::Discard;
+                    if on_field.contains(&card) && move_card(state, card, to, false, sight)? {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::PutInActive { card } => {
                 if let Some(&card) = self.vars.cards(card).first()
                     && put_in_active(state, card)?
@@ -2023,7 +2040,7 @@ impl EffectFrame {
         effect.with_attacks_of(resolving.card)
     }
 
-    /// `effect` を受けるポケモンのうち、ワザの効果か、相手が手札から出したトレーナーズの効果を
+    /// `effect` を受けるポケモンのうち、ワザか特性の効果、相手が手札から出したトレーナーズの効果、スタジアムの効果を
     /// 受けないもの（いちばん上のカード）。防ぐ効果は、効果を受ける瞬間に、受ける側について判定する
     /// （docs/design-effects.md 4 章、上級ガイド p.34〜36、65〜66）。プレイヤーが受ける効果は
     /// 防げない（p.37）。ワザのダメージはダメージ計算の手順 6 で判定するので、ここでは扱わない。
@@ -2034,18 +2051,11 @@ impl EffectFrame {
         }
         let guard = match self.origin {
             Origin::Attack(_) => Guard::Attack,
-            Origin::Trainer(card) => {
-                match state
-                    .card(card)
-                    .and_then(|card| state.catalog().kind(card.id()))
-                    .and_then(CardKind::trainer)
-                {
-                    Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => {
-                        Guard::Trainer(kind)
-                    }
-                    Some(TrainerKind::Stadium | TrainerKind::Tool) | None => return Vec::new(),
-                }
-            }
+            Origin::Trainer(card) => match trainer_kind(state, card) {
+                Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => Guard::Trainer(kind),
+                Some(TrainerKind::Stadium) => Guard::Stadium,
+                Some(TrainerKind::Tool) | None => return Vec::new(),
+            },
             Origin::Ability(_) => Guard::Ability,
             Origin::Tool(_) | Origin::Energy(_) => return Vec::new(),
         };
@@ -2077,12 +2087,7 @@ impl EffectFrame {
             return receivers;
         }
         let derived = state.derived();
-        let energy = self.attacker_energy();
-        // ワザを使ったポケモンが、効果で場を離れていれば、種類は分からない。
-        let attacker = self
-            .pokemon
-            .and_then(|id| field_pokemon(state, id))
-            .and_then(|pokemon| damage::attacker_traits(state, derived, pokemon.card(), energy));
+        let attacker = self.attacker(state, derived);
         receivers
             .into_iter()
             // リスナーをかけられたポケモンは、その効果をもう受けているので、あとから防げない（p.36）。
@@ -2100,6 +2105,7 @@ impl EffectFrame {
                                 })
                         }
                         Guard::Ability => values.blocks_ability_effects(self.owner, owner),
+                        Guard::Stadium => values.blocks_stadium_effects(),
                         Guard::Trainer(kind) => {
                             values.blocks_trainer_effects(kind, self.owner, owner)
                         }
@@ -2110,16 +2116,53 @@ impl EffectFrame {
 
     /// ワザか特性の効果のダメカンが、場の `card` のポケモンにのらないか。
     fn counters_blocked(&self, state: &GameState, card: CardIdx) -> bool {
-        let by_pokemon = match self.origin {
-            Origin::Attack(_) | Origin::Ability(_) => true,
-            Origin::Trainer(_) | Origin::Tool(_) | Origin::Energy(_) => false,
+        let by_attack = match self.origin {
+            Origin::Attack(_) => true,
+            Origin::Ability(_) => false,
+            Origin::Trainer(_) | Origin::Tool(_) | Origin::Energy(_) => return false,
         };
-        by_pokemon
-            && state
-                .find_pokemon(card)
-                .is_some_and(|at| at.player != self.owner)
-            && (state.derived().pokemon(card))
-                .is_some_and(PokemonDerived::blocks_opponents_counters)
+        let of_opponent = state
+            .find_pokemon(card)
+            .is_some_and(|at| at.player != self.owner);
+        let derived = state.derived();
+        let Some(values) = derived.pokemon(card).filter(|_| of_opponent) else {
+            return false;
+        };
+        values.blocks_opponents_counters()
+            || by_attack
+                && self
+                    .attacker(state, derived)
+                    .is_some_and(|attacker| values.blocks_counters_from(attacker))
+    }
+
+    /// 効果を使った場のポケモンの、種類の判定に使う値。効果で場を離れていれば、種類は分からない。
+    fn attacker<'a>(
+        &self,
+        state: &'a GameState,
+        derived: &'a Derived,
+    ) -> Option<AttackerTraits<'a>> {
+        let pokemon = field_pokemon(state, self.pokemon?)?;
+        let energy = self.attacker_energy();
+        damage::attacker_traits(state, derived, pokemon.card(), energy)
+    }
+
+    /// 相手のこの効果で、`player` の山札がトラッシュされないか。
+    fn keeps_deck(&self, state: &GameState, player: PlayerId) -> bool {
+        let covered = match self.origin {
+            Origin::Attack(_) | Origin::Ability(_) | Origin::Tool(_) => true,
+            Origin::Trainer(card) => trainer_kind(state, card) != Some(TrainerKind::Stadium),
+            Origin::Energy(_) => false,
+        };
+        covered && player != self.owner && state.derived().keeps_deck(player)
+    }
+
+    /// この効果で、使ったプレイヤーが、`player` のトラッシュのカードを手札に加えられないか。
+    fn keeps_discard(&self, state: &GameState, player: PlayerId) -> bool {
+        let covered = match self.origin {
+            Origin::Ability(_) | Origin::Trainer(_) | Origin::Tool(_) => true,
+            Origin::Attack(_) | Origin::Energy(_) => false,
+        };
+        covered && player == self.owner && state.derived().cannot_take_from_discard(player)
     }
 
     /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
@@ -2591,9 +2634,19 @@ impl EffectFrame {
                 among: among.as_deref(),
             };
             let returns = !blocked && to == Destination::Discard && self.returns(state, card);
-            let from_deck = to == Destination::Discard
-                && matches!(locate(state, card), Some(Place::Pile(from)) if from.zone == Zone::Deck);
-            let moved = !blocked && move_card(state, card, to, reveal, sight)?;
+            let pile = locate(state, card).and_then(|place| match place {
+                Place::Pile(from) => Some(from),
+                Place::Pokemon(_) | Place::Attached | Place::Tool(_) => None,
+            });
+            let from_deck =
+                to == Destination::Discard && pile.is_some_and(|from| from.zone == Zone::Deck);
+            let kept = pile.is_some_and(|from| {
+                from_deck && self.keeps_deck(state, from.player)
+                    || to == Destination::Hand
+                        && from.zone == Zone::Discard
+                        && self.keeps_discard(state, from.player)
+            });
+            let moved = !blocked && !kept && move_card(state, card, to, reveal, sight)?;
             if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {
                 let energy = card;
                 state.push_trigger_event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon });
@@ -3510,6 +3563,12 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
     })
 }
 
+/// `card` のトレーナーズの種類。トレーナーズでなければ `None`。
+fn trainer_kind(state: &GameState, card: CardIdx) -> Option<TrainerKind> {
+    let id = state.card(card)?.id();
+    state.catalog().kind(id)?.trainer()
+}
+
 /// 防ぐ効果のうち、効果の出どころで決まる種類。
 #[derive(Clone, Copy)]
 enum Guard {
@@ -3519,4 +3578,6 @@ enum Guard {
     Ability,
     /// 相手が手札から出したこの種類のトレーナーズの効果を受けない。
     Trainer(TrainerKind),
+    /// スタジアムの効果を受けない。
+    Stadium,
 }

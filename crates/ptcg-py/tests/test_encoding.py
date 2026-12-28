@@ -605,6 +605,19 @@ class SameAsTheDictionary(unittest.TestCase):
         self.assertEqual((active["damage"], active["poison_counters"]), (30, 2))
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
 
+    def test_sleep_keeps_how_many_coins_to_flip(self):
+        game = self.main_phase()
+        for exclusive, coins in (("Asleep", -1), ({"AsleepWith": {"coins": 2}}, 2)):
+
+            def change(state, exclusive=exclusive):
+                own = state["players"][game.player]["active"]
+                own["conditions"] = {"poisoned": None, "burned": None, "exclusive": exclusive}
+
+            other = edited(game, change)
+            self.check(other)
+            active = rows(other.encode(game.player))["entities"][0]
+            self.assertEqual((active["asleep"], active["sleep_coins"]), (True, coins))
+
     def test_a_paired_stadium_has_two_rows(self):
         cards = with_trainers()
         game = self.main_phase(cards)

@@ -134,7 +134,7 @@ def decode(cards, encoded, index=0):
             "entered": (e["entered_turn"], e["entered_this_turn"]),
             "poisoned": (e["poisoned"], e["poison_counters"]),
             "burned": (e["burned"], e["burn_counters"]),
-            "exclusive": (*exclusive, e["paralyzed_turn"]),
+            "exclusive": (*exclusive, e["paralyzed_turn"], e["sleep_coins"]),
             "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
@@ -336,7 +336,11 @@ def expected(cards, observation):
             "damage": view["damage_counters"] * 10,
             "entered": (entered or 0, entered is not None and entered == number),
             **counters,
-            "exclusive": (*([exclusive.lower()] if exclusive else []), detail.get("since", 0)),
+            "exclusive": (
+                *([exclusive.removesuffix("With").lower()] if exclusive else []),
+                detail.get("since", 0),
+                detail.get("coins", -1),
+            ),
             "knocked_out": view["knocked_out"],
             "energy_counts": counts,
             "effects": [effect(e) for e in view["effects"]],

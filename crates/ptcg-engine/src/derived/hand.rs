@@ -96,6 +96,11 @@ impl HandEffect {
             | ContinuousEffect::NoCountersFromOpponents
             | ContinuousEffect::NoOpponentsEffects
             | ContinuousEffect::NoOpponentsAbilityEffects
+            | ContinuousEffect::NoStadiumEffects
+            | ContinuousEffect::NoCountersFromOpponentsAttacks(..)
+            | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::OnlyInSetup
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::BasicEnergyUnits { .. }
             | ContinuousEffect::StaysInDiscard

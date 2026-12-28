@@ -2045,6 +2045,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
         | Effect::PutInActive { .. }
+        | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }

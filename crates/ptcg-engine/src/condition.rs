@@ -49,6 +49,11 @@ struct Inflicted {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Exclusive {
     Asleep,
+    /// 回復を確かめるコインの数を効果文が決めたねむり（「このねむりで投げるコインは2回になり、すべてオモテが出ないと
+    /// 回復しない」）。
+    AsleepWith {
+        coins: u8,
+    },
     /// `since` の番に受けたマヒ。その番より後の持ち主の番を終えたら回復する。
     Paralyzed {
         since: NonZeroU32,
@@ -88,12 +93,14 @@ fn strict_exclusive<'de, D: Deserializer<'de>>(
     #[serde(deny_unknown_fields)]
     enum Strict {
         Asleep,
+        AsleepWith { coins: u8 },
         Paralyzed { since: NonZeroU32 },
         Confused,
     }
     let read = Option::<Strict>::deserialize(deserializer)?;
     Ok(read.map(|read| match read {
         Strict::Asleep => Exclusive::Asleep,
+        Strict::AsleepWith { coins } => Exclusive::AsleepWith { coins },
         Strict::Paralyzed { since } => Exclusive::Paralyzed { since },
         Strict::Confused => Exclusive::Confused,
     }))
@@ -101,7 +108,7 @@ fn strict_exclusive<'de, D: Deserializer<'de>>(
 
 impl SpecialConditions {
     /// `turn` の番に `condition` を受けたあとの特殊状態。`counters` は、どく・やけどにした効果が決めた、
-    /// のせるダメカンの数。ねむり・マヒ・こんらんは、あとから受けたものだけが残る。
+    /// のせるダメカンの数。ねむりなら、回復を確かめるコインの数。ねむり・マヒ・こんらんは、あとから受けたものだけが残る。
     #[must_use]
     pub fn with(
         mut self,
@@ -119,7 +126,10 @@ impl SpecialConditions {
         match condition {
             SpecialCondition::Poisoned => self.poisoned.is_some(),
             SpecialCondition::Burned => self.burned.is_some(),
-            SpecialCondition::Asleep => self.exclusive == Some(Exclusive::Asleep),
+            SpecialCondition::Asleep => matches!(
+                self.exclusive,
+                Some(Exclusive::Asleep | Exclusive::AsleepWith { .. })
+            ),
             SpecialCondition::Paralyzed => {
                 matches!(self.exclusive, Some(Exclusive::Paralyzed { .. }))
             }
@@ -150,8 +160,22 @@ impl SpecialConditions {
         match action {
             PokemonAction::Attack | PokemonAction::Retreat => matches!(
                 self.exclusive,
-                Some(Exclusive::Asleep | Exclusive::Paralyzed { .. })
+                Some(
+                    Exclusive::Asleep | Exclusive::AsleepWith { .. } | Exclusive::Paralyzed { .. }
+                )
             ),
+        }
+    }
+
+    /// ねむりにした効果が決めた、回復を確かめるコインの数。すべてオモテのときだけ回復する。決めていないか、
+    /// ねむりでなければ `None`。
+    #[must_use]
+    pub fn sleep_coins(&self) -> Option<u8> {
+        match self.exclusive {
+            Some(Exclusive::AsleepWith { coins }) => Some(coins),
+            Some(Exclusive::Asleep | Exclusive::Paralyzed { .. } | Exclusive::Confused) | None => {
+                None
+            }
         }
     }
 
@@ -173,9 +197,8 @@ impl SpecialConditions {
         match condition {
             SpecialCondition::Poisoned => same(self.poisoned),
             SpecialCondition::Burned => same(self.burned),
-            SpecialCondition::Asleep | SpecialCondition::Paralyzed | SpecialCondition::Confused => {
-                self.has(condition)
-            }
+            SpecialCondition::Asleep => self.has(condition) && self.sleep_coins() == counters,
+            SpecialCondition::Paralyzed | SpecialCondition::Confused => self.has(condition),
         }
     }
 
@@ -184,7 +207,9 @@ impl SpecialConditions {
     pub fn paralyzed_since(&self) -> Option<NonZeroU32> {
         match self.exclusive {
             Some(Exclusive::Paralyzed { since }) => Some(since),
-            Some(Exclusive::Asleep | Exclusive::Confused) | None => None,
+            Some(Exclusive::Asleep | Exclusive::AsleepWith { .. } | Exclusive::Confused) | None => {
+                None
+            }
         }
     }
 
@@ -205,7 +230,10 @@ impl SpecialConditions {
                 self.burned = Some(Inflicted { counters });
                 return None;
             }
-            SpecialCondition::Asleep => Exclusive::Asleep,
+            SpecialCondition::Asleep => match counters {
+                Some(coins) => Exclusive::AsleepWith { coins },
+                None => Exclusive::Asleep,
+            },
             SpecialCondition::Paralyzed => Exclusive::Paralyzed { since: turn },
             SpecialCondition::Confused => Exclusive::Confused,
         };
@@ -232,7 +260,7 @@ impl SpecialConditions {
 impl Exclusive {
     fn condition(self) -> SpecialCondition {
         match self {
-            Exclusive::Asleep => SpecialCondition::Asleep,
+            Exclusive::Asleep | Exclusive::AsleepWith { .. } => SpecialCondition::Asleep,
             Exclusive::Paralyzed { .. } => SpecialCondition::Paralyzed,
             Exclusive::Confused => SpecialCondition::Confused,
         }
@@ -241,7 +269,7 @@ impl Exclusive {
 
 impl GameState {
     /// 場のポケモン `pokemon`（いちばん上のカード）を `condition` にする。`counters` は、どく・
-    /// やけどでのせるダメカンの数を効果が決めるとき。特殊状態になるのはバトルポケモンだけなので、
+    /// やけどでのせるダメカンの数か、ねむりのコインの数を効果が決めるとき。特殊状態になるのはバトルポケモンだけなので、
     /// ベンチのポケモンなら何もせず `false` を返す。
     ///
     /// # Errors

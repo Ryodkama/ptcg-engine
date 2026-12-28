@@ -485,6 +485,12 @@ names! {
         DamageToOpponentsBench "DamageToOpponentsBench" =
             ContinuousEffect::DamageToOpponentsBench(_),
         IgnoresResistance "IgnoresResistance" = ContinuousEffect::IgnoresResistance,
+        NoStadiumEffects "NoStadiumEffects" = ContinuousEffect::NoStadiumEffects,
+        NoCountersFromOpponentsAttacks "NoCountersFromOpponentsAttacks" =
+            ContinuousEffect::NoCountersFromOpponentsAttacks(_),
+        KeepsDeck "KeepsDeck" = ContinuousEffect::KeepsDeck,
+        CannotTakeFromDiscard "CannotTakeFromDiscard" = ContinuousEffect::CannotTakeFromDiscard,
+        OnlyInSetup "OnlyInSetup" = ContinuousEffect::OnlyInSetup,
     }
 }
 

@@ -366,10 +366,22 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon) && !self.enters_only_by_replacing(id)
     }
 
-    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるポケモンか。
+    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるカードか。
     pub(crate) fn may_start_in_active(&self, id: CardId) -> bool {
-        self.kind(id).is_some_and(CardKind::is_pokemon)
-            && self.abilities(id).iter().any(|a| a.active_in_setup)
+        let by_ability = self.kind(id).is_some_and(CardKind::is_pokemon)
+            && self.abilities(id).iter().any(|a| a.active_in_setup);
+        by_ability || self.enters_only_in_setup(id)
+    }
+
+    /// `id` が、対戦準備でベンチに出せるカードか。
+    pub(crate) fn may_start_on_bench(&self, id: CardId) -> bool {
+        self.is_basic_pokemon(id) || self.enters_only_in_setup(id)
+    }
+
+    /// `id` が、対戦準備でだけ、たねポケモンとして場に出せるトレーナーズか。
+    pub(crate) fn enters_only_in_setup(&self, id: CardId) -> bool {
+        let only = |passive: &Passive| passive.effect == ContinuousEffect::OnlyInSetup;
+        self.is_fossil(id) && self.trainer_passives(id).iter().any(only)
     }
 
     /// `id` が、トラッシュにあるかぎり、手札に加えられず、山札にもどせないカードか。
@@ -381,7 +393,7 @@ impl Catalog {
     /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
-        pokemon && !self.enters_only_by_replacing(id)
+        pokemon && !self.enters_only_by_replacing(id) && !self.enters_only_in_setup(id)
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして

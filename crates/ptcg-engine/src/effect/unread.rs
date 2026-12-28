@@ -152,6 +152,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         } => Use::storing(in_target(*target, var) || in_expr(count, var), *store, var),
         Effect::MoveCards { cards, .. }
         | Effect::PutInActive { card: cards }
+        | Effect::DiscardPokemon { pokemon: cards, .. }
         | Effect::MoveCardsRevealed { cards, .. }
         | Effect::Reveal { cards }
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
@@ -362,6 +363,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::EnergiesOf(target, _)
         | Expr::EnergiesOfEither(target, ..)
         | Expr::RetreatCost(target)
+        | Expr::TypesOn(target)
         | Expr::RemainingCounters(target) => in_target(*target, var),
         Expr::TimesPicked { picked, pokemon } => *picked == var || *pokemon == var,
         Expr::PokemonMatching { filter, .. } => in_pokemon_filter(*filter, var),

@@ -1633,6 +1633,7 @@ impl Choices {
             | Effect::Devolve { .. }
             | Effect::ReturnToHand { .. }
             | Effect::PutInActive { .. }
+            | Effect::DiscardPokemon { .. }
             | Effect::ChangePrizes { .. }
             | Effect::ReplacePrizes { .. }
             | Effect::ChooseFaceDownPrize { .. }

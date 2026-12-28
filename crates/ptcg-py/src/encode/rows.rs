@@ -79,6 +79,7 @@ row! {
         confused: Flag, "こんらん";
         poison_counters: Number, "どくにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         burn_counters: Number, "やけどにした効果が決めた、のせるダメカンの数。決めていなければ -1";
+        sleep_coins: Number, "ねむりにした効果が決めた、回復を確かめるコインの数。決めていなければ -1";
         knocked_out: Flag, "効果できぜつさせられ、その効果の解決を待っているか";
         paralyzed_turn: Number, "マヒを受けた番。マヒでなければ 0";
         energy_grass: Number, "付いている草エネルギーの数";

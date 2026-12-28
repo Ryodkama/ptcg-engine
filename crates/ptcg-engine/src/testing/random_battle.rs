@@ -326,7 +326,11 @@ fn pokemon() -> Vec<(CardId, TestPokemon)> {
                 )
                 .attack(&[Water], 20)
                 .effect(Effect::seq([
-                    Effect::apply_condition(opponent_active(), Asleep),
+                    Effect::ApplyCondition {
+                        target: opponent_active(),
+                        condition: Asleep,
+                        counters: Some(2),
+                    },
                     Effect::Optional {
                         chooser: PlayerSpec::You,
                         effect: Box::new(Effect::Heal {

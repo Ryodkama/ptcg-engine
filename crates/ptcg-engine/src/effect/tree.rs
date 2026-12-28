@@ -265,6 +265,15 @@ pub enum Effect {
         /// 出すカード。
         card: Var,
     },
+    /// `player` の場の `pokemon` のポケモンを、ついているカードごとトラッシュする（「相手は相手自身のベンチ
+    /// ポケモンが3匹になるまで、ポケモンをトラッシュする」）。[`Effect::MoveCards`] と違い、`player` が受ける効果
+    /// なので、ポケモンを守る効果では防げない（上級ガイド p.37）。
+    DiscardPokemon {
+        /// 場の持ち主。
+        player: PlayerSpec,
+        /// トラッシュするポケモン。
+        pokemon: Var,
+    },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
     /// 「自分」が、`energy` のカードをつけるポケモンを 1 匹選び、`store` に入れる。つけられないポケモンも選べる
@@ -474,7 +483,8 @@ pub enum Effect {
         /// なる特殊状態。
         condition: SpecialCondition,
         /// どく・やけどでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
-        /// 8 個のせる」）の数。`None` なら通常の数。ほかの特殊状態では使わない。
+        /// 8 個のせる」）の数。ねむりなら、回復を確かめるコインの数（「このねむりで投げるコインは2回になり、
+        /// すべてオモテが出ないと回復しない」）。`None` なら通常の数。ほかの特殊状態では使わない。
         counters: Option<u8>,
     },
     /// `target` のポケモンそれぞれの特殊状態を、すべて回復する。
@@ -963,6 +973,9 @@ pub enum Expr {
     CountOf(Var, CardFilter),
     /// 変数に入れたポケモンと基本エネルギーのタイプの数（「見せたポケモンのタイプの数」）。同じタイプは 1 つと数える。
     TypesOf(Var),
+    /// 対象のポケモンのタイプの数（「自分のベンチポケモンのタイプの数」）。タイプを足す効果を反映し、2 つのタイプを
+    /// 持つポケモンは両方を数える。同じタイプは 1 つと数える。
+    TypesOn(Target),
     /// `player` の領域のカードの枚数。
     CardsIn {
         /// 領域の持ち主。
@@ -1211,6 +1224,7 @@ impl Effect {
             Effect::Draw { player, .. }
             | Effect::TakePrizes { player, .. }
             | Effect::DiscardDeckTop { player, .. }
+            | Effect::DiscardPokemon { player, .. }
             | Effect::ShuffleDeck { player }
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ReplacePrizes { player }

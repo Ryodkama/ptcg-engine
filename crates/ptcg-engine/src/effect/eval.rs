@@ -889,6 +889,18 @@ impl<'a> Scope<'a> {
             &Expr::EnergiesOfEither(target, first, second) => self.energies(target, |values| {
                 values.energy().count_of_either(first, second)
             }),
+            &Expr::TypesOn(target) => {
+                let mut found = Vec::new();
+                for pokemon in self.targets(target) {
+                    let values = self.state.derived().pokemon(pokemon.card());
+                    for &energy_type in values.map_or(&[][..], PokemonDerived::types) {
+                        if !found.contains(&energy_type) {
+                            found.push(energy_type);
+                        }
+                    }
+                }
+                len(found.len())
+            }
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
                 total(

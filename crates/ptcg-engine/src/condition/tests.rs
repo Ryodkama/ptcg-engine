@@ -390,3 +390,23 @@ fn conditions_are_recovered_while_an_effect_says_so() {
         .count();
     assert_eq!(recovered, 4);
 }
+
+/// ねむりで投げるコインの数は、保存しても残る。決めていないねむりの形は、前の版と同じ。
+#[test]
+fn sleep_coins_survive_saving() {
+    let turn = NonZeroU32::MIN;
+    for (coins, json) in [
+        (None, r#""Asleep""#),
+        (Some(2), r#"{"AsleepWith":{"coins":2}}"#),
+    ] {
+        let asleep = SpecialConditions::default().with(Asleep, coins, turn);
+        let saved = serde_json::to_string(&asleep).unwrap();
+        assert!(saved.contains(json), "{saved}");
+        assert_eq!(
+            serde_json::from_str::<SpecialConditions>(&saved).unwrap(),
+            asleep
+        );
+        assert_eq!(asleep.sleep_coins(), coins);
+        assert!(asleep.has(Asleep));
+    }
+}

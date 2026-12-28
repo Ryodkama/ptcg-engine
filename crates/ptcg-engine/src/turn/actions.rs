@@ -50,6 +50,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             kind.trainer()
                 .is_some_and(|kind| derived.may_play(player, kind))
                 && catalog.is_fossil(id)
+                && !catalog.enters_only_in_setup(id)
                 && derived.may_play_card(state, player, card)
         };
         let is_basic =

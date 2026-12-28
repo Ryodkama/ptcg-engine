@@ -772,6 +772,19 @@ pub enum ContinuousEffect {
     NoOpponentsEffects,
     /// 層 4：相手の特性の効果を受けない。ワザの効果は受ける。
     NoOpponentsAbilityEffects,
+    /// 層 4：スタジアムの効果を受けない。スタジアムによる継続効果も、スタジアムを使った効果も受けない。プレイヤーが
+    /// 受ける効果は防がない（公式 Q&A のルナトーン「しんげつ」とゼロの大空洞）。
+    NoStadiumEffects,
+    /// 層 4：相手のこの種類のポケモンが使うワザの効果で、ダメカンがのらない。ワザのダメージとほかの効果は受ける。
+    /// のせ替えるダメカンは、取り除いたままなくなる（公式 Q&A のジラーチ「ステラヴェール」）。
+    NoCountersFromOpponentsAttacks(AttackerKind),
+    /// 層 4：プレイヤーの山札が、相手のワザ・特性・グッズ・「ポケモンのどうぐ」・サポートの効果でトラッシュされない。
+    /// スタジアムの効果ではトラッシュされる。[`Recipients::Players`] と組み合わせる。
+    KeepsDeck,
+    /// 層 4：プレイヤーのトラッシュにあるカードが、そのプレイヤーの特性とトレーナーズの効果で手札に加えられない。効果は
+    /// 使え、ほかの部分は行う（公式 Q&A のリククラゲ「ねんきんコロニー」とスーパーエネルギー回収）。
+    /// [`Recipients::Players`] と組み合わせる。
+    CannotTakeFromDiscard,
     /// 層 4：のっているダメカンを、別のポケモンにのせ替えられない。
     CountersCannotMove,
     /// 層 1：付いているこのタイプの基本エネルギーが、1 枚でこの個数ぶんとして働く。2 つ以上受けても、いちばん
@@ -784,6 +797,9 @@ pub enum ContinuousEffect {
     },
     /// 「このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない」。場では何もしない。
     StaysInDiscard,
+    /// 「対戦準備でポケモンを場に出すとき、〜ウラにして場に出してよい。（このカードは、対戦準備以外では場に出せない。）」。
+    /// 化石と同じくたねポケモンとして場に出るトレーナーズが持つ。場では何もしない。
+    OnlyInSetup,
     /// 層 4：プレイヤーがベンチに出せるポケモンの数が、この数になる。2 つ以上なら、少ない数を優先する。今の
     /// ベンチのほうが多ければ、減るまで持ち主がトラッシュする。[`Recipients::Players`] か
     /// [`Recipients::PlayersWith`] と組み合わせる。
@@ -1034,6 +1050,9 @@ pub enum AttackerKind {
     InCondition(SpecialCondition),
     /// 特性を持つポケモン。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     WithAbility,
+    /// [`AttackerKind::WithAbility`] のうち、このカードと同じ名前のポケモンを除いたもの（「特性を持つポケモン
+    /// （「●●」をのぞく）」）。
+    WithAbilityExcept(CardId),
     /// 特殊エネルギーがついているポケモン。
     WithSpecialEnergy,
     /// ついているエネルギーがこの個数以下のポケモン。働く個数で数える（公式 Q&A のトリデプス）。
@@ -1043,6 +1062,9 @@ pub enum AttackerKind {
 /// ワザを使ったポケモンの、[`AttackerKind`] の判定に使う値。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AttackerTraits<'a> {
+    pub(crate) catalog: &'a Catalog,
+    /// いちばん上のカード。
+    pub(crate) card: Option<CardId>,
     pub(crate) stage: Option<Stage>,
     pub(crate) types: &'a [EnergyType],
     pub(crate) tags: CardTags,
@@ -1071,6 +1093,10 @@ impl AttackerKind {
             AttackerKind::BasicWithTag(tag) => basic && attacker.tags.contains(tag),
             AttackerKind::InCondition(condition) => attacker.conditions.has(condition),
             AttackerKind::WithAbility => attacker.has_ability,
+            AttackerKind::WithAbilityExcept(named) => {
+                let name = |id| attacker.catalog.name_id(id);
+                attacker.has_ability && attacker.card.and_then(name) != name(named)
+            }
             AttackerKind::WithSpecialEnergy => attacker.has_special_energy,
             AttackerKind::EnergiesAtMost(most) => attacker.energies <= u32::from(most),
         }
