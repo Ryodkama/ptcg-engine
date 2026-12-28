@@ -59,6 +59,7 @@ enum DecisionKind {
     NewActive { reason: NewActiveReason },   // ベンチからバトル場に出すポケモン（にげる、きぜつ）
     TakePrize { count: u8 },                 // とるサイド（1 つずつ、count 枚）
     TrimBench { count: u8 },                 // 減ったベンチから、トラッシュするポケモン（1 つずつ。#226）
+    TrimTools { count: u8 },                 // つけられる枚数を超えたポケモンから、トラッシュするどうぐ（1 つずつ。#226）
 }
 
 enum NewActiveReason { Retreat, KnockedOut }
@@ -66,7 +67,7 @@ enum NewActiveReason { Retreat, KnockedOut }
 
 M2 以降で、効果の中の選択（`EffectChoice { source, prompt }`）、トリガーの順番（8 章）などを足します。効果の中の選択は #78 で足しました（design-effects.md 2.3）。答えは `Choice::Card`、`Choice::Yes`、`Choice::No`、`Choice::Option(n)` で、カードを選ぶ判断は 3 章の 1 つずつ選ぶ形です。
 
-ほかのカードに書かれているワザは `Choice::AttackOf { card, attack }` で選びます。効果の中で選ぶとき（`EffectPrompt::Attack`）も同じです。ワザの途中や番の終わりに特性を使うか（`DeclaredAbility`）と、2 回目のワザ（`SecondAttack`）は、`Choice::Done` で使わずに進めます（#215）。
+ほかのカードに書かれているワザは `Choice::AttackOf { card, attack }` で選びます。効果の中で選ぶとき（`EffectPrompt::Attack`）も同じです。ワザの途中や番の終わりに特性を使うか（`DeclaredAbility`）と、2 回目のワザ（`SecondAttack`）は、`Choice::Done` で使わずに進めます（#215）。ワザのコインを投げなおすか（`EffectPrompt::Reflip`）は、オモテとウラの数を見て `Choice::Yes` か `Choice::No` で、効果で見るウラのサイド（`EffectPrompt::Prize`）は `Choice::PrizeSlot` で答えます（#226）。
 
 ### 2.2 選択肢
 
@@ -523,6 +524,7 @@ struct CardView { idx: CardIdx, id: CardId }
 - `turn` は `Option<TurnInfo>` で、準備の間は `None` です（2.8）。この番にしたことは、1 つの番に 1 回だけの行動（エネルギーをつけた、にげた）を `TurnInfo` に持ちます（2.9）。
 - `HiddenZone` の `count` は `u32` にします。アリーナは 65536 枚まで持てるので、`u16` では 1 つの領域に全部があるときに収まりません。
 - `known` は、自分の手札では手札の並びのまま、ほかの領域では `CardIdx` の順に並べます。領域の中の並びから位置を推測させないためです。位置を知っている山札のカードは、`HiddenZone::positions` に上から順に出します（#184）。位置の組だけが分かっているカードは `HiddenZone::groups` に出します。自分のサイドは、分かっていれば `known` に出し、並びは出しません（#203）。
+- サイドの `positions` は、オモテを見たカードの位置だけを出し、`face_up` は、オモテのままのサイドの位置を出します。`listeners` は、プレイヤーが持つ期限付きのリスナーで、両者に見えます（#226）。
 - `PokemonView` は、カード、下に重なる進化前、付いているエネルギー、ダメカンを持ちます（2.9、2.10）。裏向きで知らないポケモンはカードを `None` にし、いることだけを見せます。特殊状態（`conditions`）も公開の情報として持ちます（#81）。
 - `CardIdx` は、対戦の始めに持ち主ごとに無作為に振り直します。デッキは ID の順に並べてから使うので、デッキに書いた順は対戦にも観測にも影響しません（#210）。
 - 同じカードは、見えない領域を通っても同じ番号のままです。山札にもどして切ったカードがもう一度見えると、同じ 1 枚だと分かります。辞書と JSON の観測、出来事の列に残る限界で、数の配列には番号を出さないので影響しません。
