@@ -216,6 +216,12 @@ impl<'a> Writer<'a> {
                 self.passives(passives)?
             ),
             TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
+            TrainerText::ReplacingStadium { replaces, passives } => format!(
+                "{}::ReplacingStadium {{ replaces: {}, passives: {} }}",
+                self.registry("TrainerText"),
+                self.card(*replaces)?,
+                self.passives(passives)?
+            ),
             TrainerText::Fossil(passives) => format!(
                 "{}::Fossil({})",
                 self.registry("TrainerText"),

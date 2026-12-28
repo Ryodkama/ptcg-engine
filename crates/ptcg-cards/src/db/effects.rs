@@ -58,6 +58,7 @@ impl CardEffects {
             | TrainerText::StadiumUse(usage)
             | TrainerText::UseWithPassives(usage, _) => Some(usage),
             TrainerText::Passives(_)
+            | TrainerText::ReplacingStadium { .. }
             | TrainerText::Triggers(_)
             | TrainerText::Fossil(_)
             | TrainerText::Machine { .. } => None,
@@ -68,6 +69,7 @@ impl CardEffects {
         match &self.trainer {
             Some(
                 TrainerText::Passives(passives)
+                | TrainerText::ReplacingStadium { passives, .. }
                 | TrainerText::UseWithPassives(_, passives)
                 | TrainerText::Fossil(passives)
                 | TrainerText::Machine { passives, .. },
@@ -85,10 +87,20 @@ impl CardEffects {
                 | TrainerText::UseWithPassives(..)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
+                | TrainerText::ReplacingStadium { .. }
                 | TrainerText::Fossil(_)
                 | TrainerText::Machine { .. },
             )
             | None => &[],
+        }
+    }
+
+    /// 場に出すときにトラッシュする、決まった名前のスタジアム。
+    pub(crate) fn stadium_replaces(&self) -> Option<CardId> {
+        if let Some(TrainerText::ReplacingStadium { replaces, .. }) = &self.trainer {
+            Some(*replaces)
+        } else {
+            None
         }
     }
 
@@ -397,7 +409,9 @@ fn trainer(
             TrainerText::Use(_) | TrainerText::UseWithPassives(..) => {
                 matches!(t.trainer_kind, TrainerKind::Item | TrainerKind::Supporter)
             }
-            TrainerText::StadiumUse(_) => t.trainer_kind == TrainerKind::Stadium,
+            TrainerText::StadiumUse(_) | TrainerText::ReplacingStadium { .. } => {
+                t.trainer_kind == TrainerKind::Stadium
+            }
             TrainerText::Passives(_) => {
                 matches!(t.trainer_kind, TrainerKind::Stadium | TrainerKind::Tool)
             }

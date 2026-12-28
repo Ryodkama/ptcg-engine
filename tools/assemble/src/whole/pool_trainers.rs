@@ -128,6 +128,26 @@ pub(super) fn call_opponents_basics(count: u16, v: &mut Vars) -> Result<Effect, 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     Whole {
+        key: "このカードは、場に出ている「{card_name}」をトラッシュしなければ場に出せず、\
+              「{card_name}」を出した番でも場に出せる。\
+              おたがいの場の「{card_name}」全員は、それぞれ最大HPが「+{n}」される。",
+        build: |p, _| {
+            let replaces = p.params.card(0)?;
+            if replaces != p.params.card(1)? {
+                return Err(BuildError::Unsupported(
+                    "トラッシュするスタジアムの名前が違う",
+                ));
+            }
+            let named = both(Position::Any).named(p.params.card(2)?);
+            let more = ContinuousEffect::MaxHp(p.params.signed(0)?);
+            let more = Passive::new(Recipients::Field(named), more);
+            Ok(TrainerText::ReplacingStadium {
+                replaces,
+                passives: vec![more],
+            })
+        },
+    },
+    Whole {
         key: "自分の山札を{n}枚引く。このカードを使った番の終わりに、自分の手札が{n}枚以上あるなら、\
               自分の手札をすべてトラッシュする。",
         build: |p, v| {

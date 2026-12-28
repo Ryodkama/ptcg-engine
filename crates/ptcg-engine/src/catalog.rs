@@ -141,6 +141,12 @@ pub trait CardCatalog: Send + Sync {
         false
     }
 
+    /// `id` のスタジアムが、場に出ているこの名前のスタジアムをトラッシュしなければ場に出せないなら、その名前の
+    /// カード。そのスタジアムを出した番でも場に出せる。無いか、知らない ID なら `None`。
+    fn stadium_replaces(&self, _id: CardId) -> Option<CardId> {
+        None
+    }
+
     /// `id` の特殊エネルギーの定義。特殊エネルギーでないか、知らない ID なら `None`。
     fn special_energy(&self, _id: CardId) -> Option<&SpecialEnergyDef> {
         None
@@ -385,6 +391,10 @@ impl Catalog {
     }
 
     /// `id` のどうぐを、付いているポケモンの持ち主の番の終わりにトラッシュするか。
+    pub(crate) fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
+        self.0.stadium_replaces(id)
+    }
+
     pub(crate) fn tool_discarded_at_end_of_turn(&self, id: CardId) -> bool {
         self.0.tool_discarded_at_end_of_turn(id)
     }

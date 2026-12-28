@@ -1574,6 +1574,25 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードは、場に出ている「{card_name}」をトラッシュしなければ場に出せず、「{card_name}」を出した番でも場に出せる。おたがいの場の「{card_name}」全員は、それぞれ最大HPが「+{n}」される。（値 150）
+    Entry {
+        key: "このカードは、\
+              場に出ている「{card_name}」をトラッシュしなければ場に出せず、\
+              「{card_name}」を出した番でも場に出せる。\
+              おたがいの場の「{card_name}」全員は、\
+              それぞれ最大HPが「+150」される。",
+        build: |p| {
+            Ok(TrainerText::ReplacingStadium {
+                replaces: p.card(0)?,
+                passives: vec![Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).named(p.card(2)?),
+                    ),
+                    ContinuousEffect::MaxHp(150),
+                )],
+            })
+        },
+    },
     // 規則 このカードは、後攻プレイヤーの最初の番しか使えない。
     // 句 相手の場のポケモンについているエネルギーを{n}個選び、相手の手札にもどす。（値 1）
     Entry {

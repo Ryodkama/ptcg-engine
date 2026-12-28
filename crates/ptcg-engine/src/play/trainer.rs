@@ -1,6 +1,7 @@
 //! 手札のトレーナーズを使う：グッズ、サポート、スタジアム、ポケモンのどうぐ（上級ガイド p.10〜11）。
 
 use crate::applied::Origin;
+use crate::card::CardInstance;
 use crate::catalog::{CardKind, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
@@ -38,7 +39,7 @@ pub(crate) fn hand_choices(
                 && trainer_effect_usable(state, player, card, Some(card))
         }
         TrainerKind::Stadium => {
-            !turn.has_used(OncePerTurn::PlayStadium) && !same_name_in_play(state, card)
+            stadium_may_enter(state, turn, card) && !same_name_in_play(state, card)
         }
         TrainerKind::Tool => {
             return state
@@ -86,6 +87,25 @@ fn allowed_on_first_turn(state: &GameState, card: CardIdx) -> bool {
         .card(card)
         .and_then(|instance| state.catalog().trainer_effect(instance.id()))
         .is_some_and(|usage| usage.first_turn == FirstTurn::Allowed)
+}
+
+/// スタジアム `card` を、番に 1 枚の決まりと、カードに書かれた決まりの上で場に出せるか。
+fn stadium_may_enter(state: &GameState, turn: TurnInfo, card: CardIdx) -> bool {
+    let catalog = state.catalog();
+    let Some(id) = state.card(card).map(CardInstance::id) else {
+        return false;
+    };
+    let Some(replaced) = catalog.stadium_replaces(id) else {
+        return !turn.has_used(OncePerTurn::PlayStadium);
+    };
+    // 相手が出したものでもよい（公式 Q&A のアンジュフラエッテ）。
+    let mut in_play = PlayerId::ALL
+        .into_iter()
+        .filter_map(|player| state.card(state.zones(player).stadium()?));
+    in_play.any(|stadium| {
+        let name = catalog.name_id(stadium.id());
+        name.is_some() && name == catalog.name_id(replaced)
+    })
 }
 
 /// 場に、`card` と同じ名前のスタジアムがあるか（上級ガイド p.10）。

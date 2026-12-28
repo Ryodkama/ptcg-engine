@@ -379,6 +379,10 @@ impl CardCatalog for CardDb {
             .is_some_and(CardEffects::discarded_at_end_of_turn)
     }
 
+    fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
+        self.card_effects(id)?.stadium_replaces()
+    }
+
     fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
         self.groups(id)
             .is_some_and(|groups| groups.name_parts.contains(part))

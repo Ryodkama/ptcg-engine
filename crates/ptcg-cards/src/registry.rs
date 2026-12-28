@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityLimit, Activated, Cond, Declared, Effect, Passive, SpecialEnergyDef, Trigger,
-    UseEffect,
+    Ability, AbilityLimit, Activated, CardId, Cond, Declared, Effect, Passive, SpecialEnergyDef,
+    Trigger, UseEffect,
 };
 
 use crate::generated::GeneratedEntries;
@@ -60,6 +60,14 @@ pub enum TrainerText {
     StadiumUse(Box<UseEffect>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
+    /// スタジアム：場に出ている `replaces` と同じ名前のスタジアムをトラッシュしなければ場に出せず、それを出した番でも
+    /// 場に出せる。場にあるかぎり `passives` が働く。
+    ReplacingStadium {
+        /// トラッシュするスタジアム。
+        replaces: CardId,
+        /// 場にあるかぎり働く効果。
+        passives: Vec<Passive>,
+    },
     /// グッズとサポート：使うときの定義と、トラッシュにあるかぎり働く効果（「トラッシュにあるかぎり、手札に
     /// 加えられず、山札にもどせない」）。
     UseWithPassives(Box<UseEffect>, Vec<Passive>),

@@ -215,3 +215,78 @@ fn extra_tools_are_discarded_when_the_ability_is_gone() {
     main_phase(&mut game);
     assert_eq!(game.active(YOU).tools(), &benched[1..]);
 }
+
+// --- 決まったスタジアムをトラッシュして出すスタジアム ---
+
+const ANGE: &str = "このカードは、場に出ている「プリズムタワー」をトラッシュしなければ場に出せず、「プリズムタワー」を出した番でも場に出せる。おたがいの場の「メガフラエッテex」全員は、それぞれ最大HPが「+150」される。";
+
+/// [`FIRST`] が「プリズムタワー」、[`SECOND`] が HP 100 の「メガフラエッテex」、[`CARD`] が [`ANGE`] の場面。
+fn tower(you: Side, opponent: Side) -> Game {
+    let stadium = |id: CardId, name: &str, text| {
+        let mut card = trainer(id.0, TrainerKind::Stadium, text);
+        if let CardData::Trainer(card) = &mut card {
+            name.clone_into(&mut card.name);
+        }
+        card
+    };
+    let mega = CardData::Pokemon(named(SECOND, "メガフラエッテex", 100));
+    let more = vec![stadium(FIRST, "プリズムタワー", NOT_TESTED), mega];
+    let card = stadium(CARD, "アンジュフラエッテ", ANGE);
+    game_with(more, card, you, opponent)
+}
+
+fn may_play(game: &mut Game, id: CardId) -> bool {
+    let card = game.in_hand(YOU, id);
+    game.offers(Choice::Play { card })
+}
+
+/// 「プリズムタワー」を出した番でも、相手が出した「プリズムタワー」でも出せる（公式 Q&A）。
+#[effect_test(
+    "このカードは、場に出ている「プリズムタワー」をトラッシュしなければ場に出せず、「プリズムタワー」を出した番でも場に出せる。おたがいの場の「メガフラエッテex」全員は、それぞれ最大HPが「+150」される。"
+)]
+fn a_stadium_takes_the_place_of_a_named_one() {
+    let side = || Side::new().active(pokemon(SECOND).counters(9));
+    let mut game = tower(side().hand([FIRST, CARD, OTHER_FIELD]), side());
+    assert!(!may_play(&mut game, CARD));
+    game.play(FIRST);
+    assert!(!may_play(&mut game, OTHER_FIELD));
+    game.play(CARD);
+    main_phase(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Discard), [FIRST]);
+    assert_eq!(
+        game.state()
+            .zones(YOU)
+            .stadium()
+            .map(|card| game.id_of(card)),
+        Some(CARD)
+    );
+    // 出したあとは、番に 1 枚の決まりのまま。
+    assert!(!may_play(&mut game, OTHER_FIELD));
+    // 最大 HP が 250 になり、ワザのダメージを受けてもきぜつしない。
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+
+    let mut game = tower(side().hand([CARD]), side().stadium(FIRST));
+    game.play(CARD);
+    main_phase(&mut game);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [FIRST]);
+    let mut game = tower(side().hand([CARD]), side().stadium(OTHER_FIELD));
+    assert!(!may_play(&mut game, CARD));
+}
+
+/// 場を離れて最大 HP がもとにもどれば、きぜつする（公式 Q&A）。
+#[test]
+fn leaving_the_field_ends_the_larger_hp() {
+    let side = |counters| {
+        Side::new()
+            .active(pokemon(SECOND).counters(counters))
+            .bench(PLAIN)
+    };
+    let you = side(0).hand([OTHER_FIELD]);
+    let mut game = tower(you, side(10).stadium(CARD));
+    game.play(OTHER_FIELD);
+    assert!(matches!(
+        game.waiting(),
+        (YOU, DecisionKind::TakePrize { .. })
+    ));
+}
