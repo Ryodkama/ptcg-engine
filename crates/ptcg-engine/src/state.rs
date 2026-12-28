@@ -1520,6 +1520,10 @@ impl GameState {
         if zone == Zone::Deck {
             self.leave_deck(card, at.player, Sight::default(), &blind);
         }
+        if let (Some(id), Some(old)) = (self.pokemon_id(pokemon), self.card(pokemon)) {
+            let old = old.id();
+            self.effects_mut().name_attacks_of(id, old);
+        }
         let zones = self.zones_mut(at.player);
         zones.remove(zone, card);
         if let Some(target) = zones.pokemon_mut(pokemon) {

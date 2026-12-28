@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{ContinuousEffect, Passive, Trigger};
 use crate::effect::Effect;
-use crate::ids::{CardIdx, PlayerId, PokemonId};
+use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 
@@ -218,6 +218,18 @@ impl AppliedEffects {
             #[cfg(test)]
             AppliedKind::Test(_) => None,
         })
+    }
+
+    /// `pokemon` のいちばん上のカード `card` が入れ替わる前に呼ぶ。並び順だけで表したワザに `card` を入れ、
+    /// 入れ替わったあとも、同じ名前のワザにだけ働くようにする（「【ワザ名】が使えない」、上級ガイド p.33）。
+    pub(crate) fn name_attacks_of(&mut self, pokemon: PokemonId, card: CardId) {
+        for applied in &mut self.0 {
+            if applied.pokemon == pokemon
+                && let AppliedKind::Continuous(effect) = &mut applied.kind
+            {
+                *effect = effect.with_attacks_of(card);
+            }
+        }
     }
 
     /// `pokemon` が受けている効果をすべて消す。1 つでも消したら `true`。

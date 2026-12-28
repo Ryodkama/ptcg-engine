@@ -2002,18 +2002,7 @@ impl EffectFrame {
         let Some(resolving) = borrowed else {
             return effect;
         };
-        let of = |attack| AttackRef {
-            attack,
-            ..resolving
-        };
-        if let ContinuousEffect::CannotUseAttack(attack) = effect {
-            return ContinuousEffect::CannotUseAttackOf(of(attack));
-        }
-        if let ContinuousEffect::AttackDamage { attack, change } = effect {
-            let attack = of(attack);
-            return ContinuousEffect::AttackDamageOf { attack, change };
-        }
-        effect
+        effect.with_attacks_of(resolving.card)
     }
 
     /// `effect` を受けるポケモンのうち、ワザの効果か、相手が手札から出したトレーナーズの効果を

@@ -581,8 +581,8 @@ pub enum ContinuousEffect {
     AttackOnFirstTurn,
     /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
     CannotUseAttack(AttackIndex),
-    /// 層 4：このワザと同じ名前のワザが使えない。ほかのカードに書かれているワザの
-    /// [`ContinuousEffect::CannotUseAttack`] は、かけるときにこの形にする。
+    /// 層 4：このワザと同じ名前のワザが使えない。[`ContinuousEffect::CannotUseAttack`] は、ほかのカードに
+    /// 書かれているワザならかけるときに、受けたポケモンのカードが入れ替わるならそのときに、この形にする。
     CannotUseAttackOf(AttackRef),
     /// 層 4：ほかのカードに書かれているワザも使える（「進化前に持っていたワザを、すべて使える」）。必要な
     /// エネルギーは、そのワザのもの。
@@ -708,7 +708,8 @@ pub enum ContinuousEffect {
         /// 変え方。
         change: BaseDamageChange,
     },
-    /// 段階 4：ほかのカードに書かれているワザで受けた [`ContinuousEffect::AttackDamage`]。同じ名前のワザに働く。
+    /// 段階 4：ほかのカードに書かれているワザで受けたか、受けたあとでカードが入れ替わった
+    /// [`ContinuousEffect::AttackDamage`]。同じ名前のワザに働く。
     AttackDamageOf {
         /// そのワザ。
         attack: AttackRef,
@@ -823,6 +824,21 @@ pub enum ContinuousEffect {
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+}
+
+impl ContinuousEffect {
+    /// 並び順だけで表したワザを、カード `card` のワザとして表した形にする。ほかの効果はそのまま。
+    #[must_use]
+    pub(crate) fn with_attacks_of(self, card: CardId) -> Self {
+        if let ContinuousEffect::CannotUseAttack(attack) = self {
+            return ContinuousEffect::CannotUseAttackOf(AttackRef { card, attack });
+        }
+        if let ContinuousEffect::AttackDamage { attack, change } = self {
+            let attack = AttackRef { card, attack };
+            return ContinuousEffect::AttackDamageOf { attack, change };
+        }
+        self
+    }
 }
 
 /// [`ContinuousEffect::NoAttackDamageOf`] の、ダメージの大きさ。

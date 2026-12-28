@@ -3,7 +3,7 @@
 use super::*;
 use crate::applied::Duration;
 use crate::catalog::{AttackLender, CardTag, ContinuousEffect, FieldFilter, Passive, Position};
-use crate::catalog::{Recipients, Whose};
+use crate::catalog::{Recipients, UseEffect, Whose};
 use crate::condition::SpecialCondition;
 use crate::determinize::DeterminizeError;
 use crate::effect::{
@@ -805,6 +805,84 @@ fn a_stronger_next_attack_is_recognized_by_name() {
     other.use_attack(1);
     other.decision();
     assert_eq!(other.damage_counters(OPPONENT), DamageCounters(1 + 3));
+}
+
+/// いちばん上のカードが入れ替わっても、「「●●」が使えない」「「●●」のダメージは「+●●」」は残り、同じ名前のワザに
+/// だけ働く。並び順が同じでも、別のワザには働かない（「効果などは、すべて引きつぐ」、上級ガイド p.33）。
+#[test]
+fn a_replaced_pokemon_keeps_effects_on_attacks_by_name() {
+    const BEFORE: CardId = CardId(20);
+    const OTHER: CardId = CardId(21);
+    const SAME_NAME: CardId = CardId(22);
+    const CHANGER: CardId = CardId(23);
+    let pokemon = |attacks: [(&str, u16); 2]| {
+        let add = |card: TestPokemon, (name, damage)| card.attack(&[], damage).attack_name(name);
+        attacks.into_iter().fold(TestPokemon::basic(FIRE, 300), add)
+    };
+    let applied = |effect| Effect::ApplyContinuous {
+        target: Target::Active(PlayerSpec::You),
+        effect,
+        duration: Duration::OwnNextTurn,
+    };
+    let ban = ContinuousEffect::CannotUseAttack(AttackIndex(1));
+    let more = ContinuousEffect::AttackDamage {
+        attack: AttackIndex(1),
+        change: crate::catalog::BaseDamageChange::More(50),
+    };
+    let change = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::BasicPokemon,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::ReplaceCard {
+            card: V0,
+            pokemon: Target::Active(PlayerSpec::You),
+        },
+    ]);
+    let cards = TestCatalog::new()
+        .add_pokemon(BEFORE, pokemon([("ひっかく", 10), ("ふぶき", 20)]))
+        .add_pokemon(OTHER, pokemon([("つつく", 30), ("やみのいちげき", 40)]))
+        .add_pokemon(SAME_NAME, pokemon([("ふぶき", 60), ("たいあたり", 70)]))
+        .add_item(CHANGER, UseEffect::new(change))
+        .build();
+    let replaced = |with: CardId, effect: ContinuousEffect| {
+        let side = |side: Side| side.prizes([BEFORE]).deck([BEFORE; 4]);
+        let you = Side::new().active(BEFORE).hand([CHANGER]).discard([with]);
+        let mut game = Scenario::new(Arc::clone(&cards))
+            .turn(3)
+            .you(side(you))
+            .opponent(side(Side::new().active(BEFORE)))
+            .build();
+        game.resolve(applied(effect));
+        game.end_turn();
+        game.end_turn();
+        game.play(CHANGER);
+        if game.waiting().1 != DecisionKind::MainAction {
+            let only = game.decision().choices()[0];
+            game.apply(only);
+            game.decision();
+        }
+        let active = game.state().zones(YOU).active().unwrap().card();
+        assert_eq!(game.id_of(active), with);
+        let saved = serde_json::to_value(game.state()).unwrap();
+        let restored = GameState::restore(saved, game.catalog()).unwrap();
+        assert_eq!(&restored, game.state());
+        game
+    };
+    assert_eq!(replaced(OTHER, ban).offered_attacks(), [0, 1]);
+    assert_eq!(replaced(SAME_NAME, ban).offered_attacks(), [1]);
+    for (with, attack, counters) in [(OTHER, 1, 4), (SAME_NAME, 0, 11), (SAME_NAME, 1, 7)] {
+        let mut game = replaced(with, more);
+        game.use_attack(attack);
+        game.decision();
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+    }
 }
 
 /// 「このポケモンが「●●」を使うためのエネルギー」は、使うポケモンにかかる。ほかのポケモンが同じワザを使うときは
