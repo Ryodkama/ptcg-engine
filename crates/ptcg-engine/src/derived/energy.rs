@@ -101,6 +101,10 @@ impl EnergyUnits {
 
     /// 合わせて `need` 個以上になる、最も少ない枚数。足りなければ、すべての枚数。
     pub(crate) fn fewest_cards(&self, need: u32) -> usize {
+        // ほとんどの場面では、どれも 1 個ぶん。
+        if self.0.iter().all(|unit| unit.count == 1) {
+            return usize::try_from(need).map_or(self.0.len(), |need| need.min(self.0.len()));
+        }
         let mut counts: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
         counts.sort_unstable_by(|a, b| b.cmp(a));
         let mut sum = 0_u32;

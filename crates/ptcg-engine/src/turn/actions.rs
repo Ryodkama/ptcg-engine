@@ -384,11 +384,15 @@ pub(super) fn retreat_energy_choices(
     discarded: u8,
     cards: u8,
 ) -> Option<(Vec<Choice>, Picks)> {
+    let (paid, count) = (u32::from(discarded), u32::from(cost));
+    let most = most_more_cards(state.config().rules, count, u32::from(cards), paid);
+    // 選び終えたら、派生値を求め直す前に終える。
+    if most == 0 {
+        return None;
+    }
     let active = state.zones(player).active()?;
     let energy = state.derived().pokemon(active.card())?.energy();
     let attached = active.energies();
-    let (paid, count) = (u32::from(discarded), u32::from(cost));
-    let most = most_more_cards(state.config().rules, count, u32::from(cards), paid);
     let most = usize::try_from(most)
         .unwrap_or(usize::MAX)
         .min(attached.len());

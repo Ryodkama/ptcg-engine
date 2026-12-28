@@ -590,6 +590,10 @@ impl Recorder {
         choice: Choice,
     ) -> Result<(), Skip> {
         let unexpected = || Skip::Failed(format!("{:?} に {choice:?} は訳せない", decision.kind()));
+        let use_ability = |c: &Choice| matches!(c, Choice::UseAbility { .. });
+        if decision.choices().iter().any(use_ability) {
+            return Err(Skip::Unmapped(format!("{:?}", decision.kind())));
+        }
         let player = decision.player();
         let continues = self
             .pending_order

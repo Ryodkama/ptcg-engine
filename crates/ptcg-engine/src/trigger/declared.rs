@@ -201,6 +201,9 @@ pub(crate) fn declared_choices(
 
 /// [`declared_choices`] のうち、手札からエネルギーをつけたので使えるもの。
 pub(super) fn attached_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+    if state.triggers().opportunities.is_empty() {
+        return Vec::new();
+    }
     let by_energy = |choice: &Choice| {
         let Choice::UseAbility { pokemon, ability } = *choice else {
             return false;
