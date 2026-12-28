@@ -54,6 +54,15 @@ class CardsAndDecks(unittest.TestCase):
         with self.assertRaises(ptcg_py.CardDataError):
             ptcg_py.CardDb.from_json("{}")
 
+    def test_all_cards_are_read_at_once(self):
+        cards = CARDS.cards()
+        ids = CARDS.card_ids().tolist()[1:]
+        self.assertEqual(cards, [CARDS.card(card_id) for card_id in ids])
+        by_id = {card["id"]: card for card in cards}
+        self.assertEqual(by_id[1]["attacks"][0]["name"], "ひっかく")
+        self.assertEqual(by_id[1]["attacks"][0]["damage"]["base"], 10)
+        self.assertEqual(by_id[202]["text"], "自分の山札を3枚引く。")
+
     def test_bad_decks_say_what_is_wrong(self):
         CARDS.check_deck(FIRE)
         self.assertEqual(CARDS.deck_problems(FIRE), [])
