@@ -910,6 +910,9 @@ impl GameState {
                 // ベンチにもどるとワザの効果を、場を離れるとすべての効果を解除する。場を離れたポケモンの
                 // 番号はもう使わない（上級ガイド p.8、24、docs/design-effects.md 9.3）。
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
+                if from.zone == Zone::Active && to.zone != Zone::Active {
+                    self.core.board.player_effects.left_active(pokemon.id());
+                }
                 if returns_to_bench {
                     // 領域から取り除いたあとなので、特殊状態はここで回復させる。
                     self.recover_all(&mut pokemon);
@@ -1481,6 +1484,7 @@ impl GameState {
         // ベンチにもどるポケモンだけが、受けていたワザの効果を解除する（上級ガイド p.8、25〜26）。
         if let Some(benched) = benched {
             self.clear_attack_effects(active, benched);
+            self.core.board.player_effects.left_active(active);
         }
         if let Some(promoted) = promoted {
             let turn = self.core.board.turn;
@@ -1889,6 +1893,22 @@ impl GameState {
         self.update_knowledge(top, from, to, Facing::Up, Watchers::NOBODY, &blind);
         self.emit_move(top, from, to, blind);
         Ok(top)
+    }
+
+    /// `player` が山札のいちばん下のカードを引く。山札が無ければ、何もせずに `false`。
+    pub(crate) fn draw_deck_bottom(&mut self, player: PlayerId) -> Result<bool, ZoneError> {
+        let Some(&bottom) = self.zones(player).deck().first() else {
+            return Ok(false);
+        };
+        // いちばん下のカードが動くことは、両者に分かる。
+        let among = [bottom];
+        let sight = Sight {
+            among: Some(&among),
+            ..Sight::default()
+        };
+        let [from, to] = [Zone::Deck, Zone::Hand].map(|zone| Location::new(player, zone));
+        self.move_card_facing(bottom, from, to, Facing::Up, DeckEnd::Top, sight)?;
+        Ok(true)
     }
 
     /// `card` を `from` から `to` へ動かすのが見えないプレイヤー。動かす前に呼ぶ。
@@ -2708,6 +2728,12 @@ impl GameState {
             };
             if expired {
                 violations.push(InvariantViolation::ExpiredEffect(pokemon));
+            }
+        }
+        let actives = PlayerId::ALL.map(|player| self.zones(player).active().map(FieldPokemon::id));
+        for pokemon in self.core.board.player_effects.needed_active() {
+            if !actives.contains(&Some(pokemon)) {
+                violations.push(InvariantViolation::EffectNotInPlay(pokemon));
             }
         }
         let on_players = self.core.board.player_effects.holders();

@@ -348,6 +348,7 @@ impl Assembler {
                 whole::pool_attacks::ATTACKS,
                 whole::promo::ATTACKS,
                 whole::shown::ATTACKS,
+                whole::sv::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -355,6 +356,7 @@ impl Assembler {
                 whole::decks::ABILITIES,
                 whole::pool_abilities::ABILITIES,
                 whole::promo::ABILITIES,
+                whole::sv::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -363,6 +365,7 @@ impl Assembler {
                 whole::pool_trainers::TRAINERS,
                 whole::promo::TRAINERS,
                 whole::shown::TRAINERS,
+                whole::sv::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
@@ -1121,7 +1124,7 @@ impl State {
                 piece,
                 Piece::Effect(_)
                     | Piece::Flip
-                    | Piece::PoisonCounters(_)
+                    | Piece::ConditionCounters(..)
                     | Piece::DrawInstead(_)
                     | Piece::DrawUpToInstead(_)
             )
@@ -1236,7 +1239,7 @@ impl State {
                 | Piece::Look { .. }
                 | Piece::DrawInstead(_)
                 | Piece::DrawUpToInstead(_)
-                | Piece::PoisonCounters(_) => Err(rule(text, "「その場合」のあとに置けない句")),
+                | Piece::ConditionCounters(..) => Err(rule(text, "「その場合」のあとに置けない句")),
             };
         }
         if if_done && !wished {
@@ -1264,7 +1267,7 @@ impl State {
             | Piece::Look { .. }
             | Piece::DrawInstead(_)
             | Piece::DrawUpToInstead(_)
-            | Piece::PoisonCounters(_)) => other,
+            | Piece::ConditionCounters(..)) => other,
         };
         // 内側（句に近い規則）から順に当てはめる
         let mut placed = None;
@@ -1338,7 +1341,7 @@ impl State {
                             | Piece::Look { .. }
                             | Piece::DrawInstead(_)
                             | Piece::DrawUpToInstead(_)
-                            | Piece::PoisonCounters(_),
+                            | Piece::ConditionCounters(..),
                         )
                         | None => return Err(rule(text, "「〜し、」のあとに置けない句")),
                     };
@@ -1520,10 +1523,10 @@ impl State {
             Piece::Unusable => return Err(rule(text, "「このワザは使えない」に条件が無い")),
             Piece::Bonus(_) => return Err(rule(text, "「ダメージ追加」に条件が無い")),
             Piece::Fail => return Err(rule(text, "「このワザは失敗」に条件が無い")),
-            Piece::PoisonCounters(count) => {
+            Piece::ConditionCounters(condition, count) => {
                 let last = self.effects.last_mut().filter(|_| !then);
-                if !last.is_some_and(|effect| set_poison_counters(effect, count)) {
-                    return Err(rule(text, "前の文が、どくにする効果ではない"));
+                if !last.is_some_and(|effect| set_counters(effect, condition, count)) {
+                    return Err(rule(text, "前の文が、その特殊状態にする効果ではない"));
                 }
             }
             Piece::EffectWithoutPrinted(_)
@@ -1804,7 +1807,7 @@ impl State {
             | Piece::Look { .. }
             | Piece::DrawInstead(_)
             | Piece::DrawUpToInstead(_)
-            | Piece::PoisonCounters(_) => Err(rule(text, "この句には条件を付けられない")),
+            | Piece::ConditionCounters(..) => Err(rule(text, "この句には条件を付けられない")),
         }
     }
 
@@ -2012,6 +2015,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
         | Effect::Draw { .. }
+        | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
@@ -2052,27 +2056,28 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
     }
 }
 
-/// 最後の命令がどくにする効果なら、のせるダメカンの数を `count` 個にして `true`。条件があれば、満たした
+/// 最後の命令が特殊状態 `wanted` にする効果なら、のせるダメカンの数を `count` 個にして `true`。条件があれば、満たした
 /// ときの命令を見る。
-fn set_poison_counters(effect: &mut Effect, count: u8) -> bool {
+fn set_counters(effect: &mut Effect, wanted: SpecialCondition, count: u8) -> bool {
     if let Effect::ApplyCondition {
-        condition: SpecialCondition::Poisoned,
+        condition,
         counters: counters @ None,
         ..
     } = effect
+        && *condition == wanted
     {
         *counters = Some(count);
         true
     } else if let Effect::Seq(effects) = effect {
         let last = effects.last_mut();
-        last.is_some_and(|effect| set_poison_counters(effect, count))
+        last.is_some_and(|effect| set_counters(effect, wanted, count))
     } else if let Effect::If {
         then,
         otherwise: None,
         ..
     } = effect
     {
-        set_poison_counters(then, count)
+        set_counters(then, wanted, count)
     } else {
         false
     }
@@ -2162,7 +2167,7 @@ fn effect_of(
                 | Piece::Look { .. }
                 | Piece::DrawInstead(_)
                 | Piece::DrawUpToInstead(_)
-                | Piece::PoisonCounters(_),
+                | Piece::ConditionCounters(..),
             ),
         )
         | (None, None) => Err(rule(text, reason)),

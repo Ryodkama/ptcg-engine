@@ -321,11 +321,13 @@ class SameAsTheDictionary(unittest.TestCase):
                         "origin": {"Trainer": active},
                     }
                 )
+            state["player_effects"][-1] |= {"origin": {"Attack": active}, "while_active": ids[0]}
 
         other = edited(game, change)
         self.check(other)
         found = rows(other.encode())["effects"]
         self.assertEqual(len(found), len(kinds) + len(players))
+        self.assertEqual(sum(e["while_user_active"] for e in found), 1)
         self.assertEqual({e["effect"] for e in found} - {None}, set(SCHEMA["vocabularies"]["effect"][1:]))
         signatures = {e["signature"] for e in found}
         self.assertEqual(len(signatures), len(found), "中身の違う効果が見分けられない")
@@ -555,7 +557,7 @@ class SameAsTheDictionary(unittest.TestCase):
                 "burned": {"counters": None},
                 "exclusive": {"Paralyzed": {"since": turn - 1}},
             }
-            rival["active"]["conditions"]["exclusive"] = "Confused"
+            rival["active"]["conditions"]["exclusive"] = {"ConfusedWith": {"counters": 8}}
             rival["bench"][0]["damage"] = 1
             stadium, tool, playing = (own["hand"].pop() for _ in range(3))
             own["stadium"] = stadium
@@ -604,6 +606,8 @@ class SameAsTheDictionary(unittest.TestCase):
         active = entities[0]
         self.assertEqual((active["damage"], active["poison_counters"]), (30, 2))
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
+        confused = [(e["side"], e["confusion_counters"]) for e in entities if e["confused"]]
+        self.assertEqual(confused, [("opponent", 8)])
 
     def test_a_paired_stadium_has_two_rows(self):
         cards = with_trainers()

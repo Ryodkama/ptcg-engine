@@ -8,6 +8,7 @@ mod hand;
 mod last_cards;
 mod promo;
 mod rulings;
+mod scarlet;
 mod trainers;
 mod using;
 

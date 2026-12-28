@@ -79,6 +79,7 @@ row! {
         confused: Flag, "こんらん";
         poison_counters: Number, "どくにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         burn_counters: Number, "やけどにした効果が決めた、のせるダメカンの数。決めていなければ -1";
+        confusion_counters: Number, "こんらんにした効果が決めた、コインがウラのときにのせるダメカンの数。決めていなければ -1";
         knocked_out: Flag, "効果できぜつさせられ、その効果の解決を待っているか";
         paralyzed_turn: Number, "マヒを受けた番。マヒでなければ 0";
         energy_grass: Number, "付いている草エネルギーの数";
@@ -164,6 +165,7 @@ row! {
         recipients: Category(v::RECIPIENTS), "効果を受けるもの";
         conditional: Flag, "場の様子による条件があるか";
         period: Category(v::PERIOD), "働く期間の種類";
+        while_user_active: Flag, "プレイヤーが受けている効果で、効果を使ったポケモンがバトル場をはなれたら消えるか";
         turns_left: Number, "最後に働く番まで、あと何番か。場にいるかぎりなら 0";
         source: Category(v::SOURCE), "効果を出したカードの種類";
         source_card: Card, "効果を出したカード";

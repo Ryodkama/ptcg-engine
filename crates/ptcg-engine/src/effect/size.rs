@@ -78,6 +78,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         Effect::LookAtDeckTop { count, .. }
         | Effect::LookAtDeckBottom { count, .. }
         | Effect::Draw { count, .. }
+        | Effect::DrawFromBottom { count, .. }
         | Effect::DiscardDeckTop { count, .. }
         | Effect::PickUnseen { count, .. }
         | Effect::PlaceDamageCounters { count, .. }
@@ -225,6 +226,7 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::WithTag(_)
         | CardFilter::NameContains(_)

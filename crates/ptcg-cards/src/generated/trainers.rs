@@ -7271,6 +7271,45 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の山札を{n}枚引く。その後、場に「{card_name}」が出ているなら、この「{card_name}」はトラッシュせず、山札にもどして切る。（値 2）
+    Entry {
+        key: "自分の山札を2枚引く。\
+              その後、場に「{card_name}」が出ているなら、\
+              この「{card_name}」はトラッシュせず、山札にもどして切る。",
+        build: |p| {
+            Ok(UseEffect::new(
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                }
+                .and_then(Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::SameName(p.card(0)?),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Playing,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::DeckTop,
+                        },
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                )),
+            )
+            .into())
+        },
+    },
     // 句 自分の山札を{n}枚引く。（値 2）
     // 規則 その後、 ＋ 句 {pile}から{cards}を{n}枚まで選び、{mine}{n}匹につける。（値 2、1、自分の手札、草エネルギー、ベンチポケモン）
     Entry {

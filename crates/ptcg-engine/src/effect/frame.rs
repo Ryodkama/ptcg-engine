@@ -1509,6 +1509,16 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::DrawFromBottom { player, count } => {
+                let player = self.player(player);
+                let count = self.scope(state).eval(&count);
+                for _ in 0..count {
+                    if !state.draw_deck_bottom(player)? {
+                        break;
+                    }
+                    self.mark_performed();
+                }
+            }
             Effect::DiscardDeckTop {
                 player,
                 count,
@@ -2001,11 +2011,14 @@ impl EffectFrame {
                 self.attack_failed = true;
                 self.tasks.clear();
             }
+            // ワザのあとは、どのみち番が終わる。ワザでかけたリスナーは、相手の番に働くこともある。
             Effect::EndTurn => match self.origin {
-                Origin::Attack(_) => {}
-                Origin::Ability(_) | Origin::Trainer(_) | Origin::Tool(_) | Origin::Energy(_) => {
-                    state.end_turn_early()?
-                }
+                Origin::Attack(_) if !self.listened => {}
+                Origin::Attack(_)
+                | Origin::Ability(_)
+                | Origin::Trainer(_)
+                | Origin::Tool(_)
+                | Origin::Energy(_) => state.end_turn_early()?,
             },
             Effect::Custom(id) => self.tasks.push(Task::Custom {
                 id,

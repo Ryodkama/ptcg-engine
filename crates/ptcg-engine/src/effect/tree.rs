@@ -186,6 +186,13 @@ pub enum Effect {
         /// 引く枚数。
         count: Expr,
     },
+    /// `player` が山札を下から `count` 枚引く。山札が足りなければ、あるだけ引く。
+    DrawFromBottom {
+        /// 引くプレイヤー。
+        player: PlayerSpec,
+        /// 引く枚数。
+        count: Expr,
+    },
     /// `player` の山札を上から `count` 枚トラッシュし、トラッシュしたカードを上から順に `store` に
     /// 入れる（「山札を上から{n}枚トラッシュし」）。山札が足りなければ、あるだけトラッシュする。
     DiscardDeckTop {
@@ -473,7 +480,7 @@ pub enum Effect {
         target: Target,
         /// なる特殊状態。
         condition: SpecialCondition,
-        /// どく・やけどでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
+        /// どく・やけど・こんらんでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
         /// 8 個のせる」）の数。`None` なら通常の数。ほかの特殊状態では使わない。
         counters: Option<u8>,
     },
@@ -523,7 +530,7 @@ pub enum Effect {
         pokemon: Var,
     },
     /// この番を終える（「使ったなら、番は終わる」）。効果を解決し、きぜつを確かめたあと、ほかの行動をせずに
-    /// 番の終わりに進む。ワザの効果では何もしない。
+    /// 番の終わりに進む。ワザを使っている途中の効果では何もしない。
     EndTurn,
     /// `player` のサイドをすべて、ウラにして切り、山札の下にもどす。その後、もどした枚数ぶん、山札の上から、
     /// ウラのままサイドに置く。
@@ -877,6 +884,9 @@ pub enum CardFilter {
     SkipsStage1,
     /// 抵抗力がこのタイプのポケモン。
     ResistsType(EnergyType),
+    /// 対象のポケモンのどれかについている基本エネルギーと、同じタイプのポケモン。ポケモンのタイプはカードの
+    /// タイプで比べる（公式 Q&A のマホイップとスコヴィラン）。
+    PokemonOfBasicEnergyOn(Target),
 }
 
 /// 選ぶ数。
@@ -1209,6 +1219,7 @@ impl Effect {
             | Effect::SwapPrize { prize: cards, .. }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
+            | Effect::DrawFromBottom { player, .. }
             | Effect::TakePrizes { player, .. }
             | Effect::DiscardDeckTop { player, .. }
             | Effect::ShuffleDeck { player }
@@ -1919,6 +1930,7 @@ impl CardFilter {
             | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
+            | CardFilter::PokemonOfBasicEnergyOn(_)
             | CardFilter::SkipsStage1 => false,
         }
     }
@@ -1954,6 +1966,7 @@ impl CardFilter {
             | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
+            | CardFilter::PokemonOfBasicEnergyOn(_)
             | CardFilter::SkipsStage1 => false,
         }
     }

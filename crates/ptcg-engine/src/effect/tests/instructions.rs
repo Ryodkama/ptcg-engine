@@ -9,6 +9,7 @@ use crate::ids::PokemonId;
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::state::GameState;
 use crate::testing::{OPPONENT, pokemon};
+use crate::zones::Location;
 
 /// 上級ガイド p.17：効果の一部に従えなくても、従える部分だけを行う。山札が 1 枚なら 1 枚だけ引き、
 /// 効果で引けなくても負けない。
@@ -1287,4 +1288,133 @@ fn hiding_no_cards_does_not_count_for_and_then() {
         assert_eq!(game.ids(YOU, Zone::Hand).len(), drawn);
         assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), opponent_hand);
     }
+}
+
+/// 山札を下から引く。足りなければ、あるだけ引く。どのカードを引いたかは、自分だけが知る。
+#[test]
+fn cards_are_drawn_from_the_bottom_of_the_deck() {
+    let bottom = |count| Effect::DrawFromBottom {
+        player: PlayerSpec::You,
+        count: Expr::Const(count),
+    };
+    let deck = [OTHER, FIRE_ENERGY, FILLER];
+    let mut game = resolving(Side::new().active(MON).deck(deck), bottom(2));
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [FILLER, FIRE_ENERGY]);
+    assert_eq!(game.ids(YOU, Zone::Deck), [OTHER]);
+    let drawn = card_in(&game, YOU, Zone::Hand, FILLER);
+    assert!(!game.state().card(drawn).unwrap().is_known_by(OPPONENT));
+
+    let mut game = resolving(Side::new().active(MON).deck(deck), bottom(5));
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand).len(), 3);
+}
+
+/// 前に山札の下に置いたカードを引けば、位置を知っていた相手には、どのカードかが分かる。
+#[test]
+fn drawing_a_card_known_to_be_at_the_bottom_shows_which_it_is() {
+    let mut game = resolving(
+        Side::new().active(MON).deck([OTHER, FILLER]),
+        Effect::seq([]),
+    );
+    let known = card_in(&game, YOU, Zone::Deck, FILLER);
+    game.state_mut().reveal_in_place(known, OPPONENT).unwrap();
+    game.resolve(Effect::DrawFromBottom {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+    });
+    assert_resolved(&mut game);
+    assert!(game.state().card(known).unwrap().is_known_by(OPPONENT));
+}
+
+/// 公式 Q&A のマホイップとスコヴィラン：ついている基本エネルギーのタイプと、カードに書かれたタイプを比べる。
+#[test]
+fn pokemon_can_be_filtered_by_the_type_of_attached_basic_energy() {
+    let filter = CardFilter::PokemonOfBasicEnergyOn(Target::This);
+    for (energies, expected) in [
+        (vec![FIRE_ENERGY], vec![MON, EVOLVED]),
+        (vec![FIRE_ENERGY, WATER_ENERGY], vec![MON, OTHER, EVOLVED]),
+        (vec![], vec![]),
+    ] {
+        let active = pokemon(MON).energies(energies);
+        let hand = [MON, OTHER, FILLER, EVOLVED, FIRE_ENERGY];
+        let mut game = scenario(Side::new().active(active).hand(hand)).build();
+        game.resolve(Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Hand,
+                },
+                filter: filter.clone(),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]));
+        assert_resolved(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Discard), expected);
+    }
+}
+
+/// 「このポケモンがバトル場をはなれたら、この効果はなくなる」。もどっても、なくなったまま。
+#[test]
+fn a_player_effect_can_end_when_its_user_leaves_the_active_spot() {
+    use crate::catalog::{ContinuousEffect, TrainerKind};
+
+    let effect = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        recipients: Recipients::Players(Whose::Own),
+        effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+        duration: Duration::OpponentsNextTurnWhileUserActive,
+        per: None,
+    };
+    let side = || {
+        let side = Side::new().active(MON).bench(OTHER).deck([FILLER; 3]);
+        side.hand([EVOLVED]).prizes([OTHER])
+    };
+    let started = || {
+        let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
+        game.resolve(effect.clone());
+        assert_resolved(&mut game);
+        game
+    };
+    let on_opponent = |game: &Game| game.state().player_effects().holders().count();
+
+    let mut game = started();
+    let json = serde_json::to_value(game.state()).unwrap();
+    let restored = GameState::restore(json, cards()).unwrap();
+    assert_eq!(&restored, game.state());
+    let seen = game.state().observe(OPPONENT);
+    assert!(seen.player(OPPONENT).effects()[0].while_user_active());
+    // 相手のポケモンが入れ替わっても残る。
+    let theirs = game.bench(OPPONENT, 0).card();
+    game.state_mut().switch_active(OPPONENT, theirs).unwrap();
+    assert_eq!(on_opponent(&game), 1);
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    let may_play = |game: &Game| {
+        let derived = game.state().derived();
+        derived.may_play(OPPONENT, TrainerKind::Item)
+    };
+    assert!(!may_play(&game));
+    let user = game.active(YOU).card();
+    let benched = game.bench(YOU, 0).card();
+    game.state_mut().switch_active(YOU, benched).unwrap();
+    game.state_mut().switch_active(YOU, user).unwrap();
+    assert_eq!(on_opponent(&game), 0);
+    assert!(may_play(&game));
+
+    let mut game = started();
+    let user = game.active(YOU).card();
+    game.state_mut().return_pokemon_to_hand(user).unwrap();
+    assert_eq!(on_opponent(&game), 0);
+
+    // 進化しても、バトル場をはなれない。
+    let mut game = started();
+    let (evolution, base) = (game.in_hand(YOU, EVOLVED), game.active(YOU).card());
+    let hand = Location::new(YOU, Zone::Hand);
+    game.state_mut().evolve(evolution, hand, base).unwrap();
+    assert_eq!(on_opponent(&game), 1);
 }
