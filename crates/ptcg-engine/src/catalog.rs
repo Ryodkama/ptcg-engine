@@ -391,12 +391,13 @@ impl Catalog {
     }
 
     /// `id` のどうぐを、付いているポケモンの持ち主の番の終わりにトラッシュするか。
-    pub(crate) fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
-        self.0.stadium_replaces(id)
-    }
-
     pub(crate) fn tool_discarded_at_end_of_turn(&self, id: CardId) -> bool {
         self.0.tool_discarded_at_end_of_turn(id)
+    }
+
+    /// `id` のスタジアムを出すときにトラッシュする、決まった名前のスタジアム。無ければ `None`。
+    pub(crate) fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
+        self.0.stadium_replaces(id)
     }
 
     /// `id` のポケモンの進化段階。ポケモンでなければ `None`。
