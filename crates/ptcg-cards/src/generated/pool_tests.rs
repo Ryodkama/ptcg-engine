@@ -1,6 +1,7 @@
 //! C++ 版にあるカードの、全体の型で書いた効果文が、対戦で働くことのテスト（#226）。
 
 mod abilities;
+mod attaching;
 mod attacks;
 mod continuous;
 mod hand;

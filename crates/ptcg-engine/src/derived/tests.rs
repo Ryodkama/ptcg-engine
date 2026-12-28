@@ -1235,35 +1235,6 @@ mod energy_units {
         assert!(!energy.pays(&Cost::printed(&[FIRE, FIRE])));
     }
 
-    /// 選べるカードを、選び方を総当たりして求めたものと比べる。どれも 1 個ぶんのときの近道も含む。
-    #[test]
-    fn cover_candidates_match_every_minimal_cover() {
-        for list in [&[1][..], &[1, 1, 1], &[2, 1], &[2, 1, 1], &[2, 2, 3]] {
-            let provides: Vec<(Provides, u8)> =
-                list.iter().map(|&n| (of_type(COLORLESS), n)).collect();
-            let energy = units(&provides);
-            let cards: Vec<CardIdx> = (0..).map(CardIdx).take(list.len()).collect();
-            for need in 1..=u32::from(list.iter().sum::<u8>()) {
-                let covers = (0_u32..1 << cards.len()).map(|set| {
-                    let chosen = cards.iter().filter(|card| set & (1 << card.0) != 0);
-                    chosen.copied().collect::<Vec<_>>()
-                });
-                let covers: Vec<_> = covers
-                    .filter(|cover| energy.is_minimal_cover(cover, need))
-                    .collect();
-                let expected: Vec<CardIdx> = cards
-                    .iter()
-                    .copied()
-                    .filter(|card| covers.iter().any(|cover| cover.contains(card)))
-                    .collect();
-                let candidates = energy.cover_candidates(0, None, need);
-                assert_eq!(candidates, expected, "{list:?} から {need} 個");
-            }
-            // 足りなければ、すべてを返す。
-            assert_eq!(energy.cover_candidates(0, None, 99), cards);
-        }
-    }
-
     /// 個数の多いカードから数える。つけた順にはよらない。
     #[test]
     fn fewest_cards_takes_the_largest_first() {
@@ -1299,26 +1270,6 @@ mod energy_units {
         assert!(more.pays(&Cost::printed(&[DARK, DARK, PSYCHIC])));
         assert!(!more.pays(&Cost::printed(&[DARK, DARK, DARK])));
         assert!(!more.pays(&Cost::printed(&[DARK, DARK, COLORLESS, COLORLESS])));
-    }
-
-    #[test]
-    fn one_unit_may_be_paid_with_a_two_unit_card() {
-        // 上級ガイド p.24、30：1 個をトラッシュするとき、2 個ぶんのカード 1 枚を選んでもよい。
-        let energy = units(&[
-            (of_type(COLORLESS), 2),
-            (of_type(FIRE), 1),
-            (of_type(FIRE), 1),
-        ]);
-        assert!(energy.is_minimal_cover(&[CardIdx(0)], 1));
-        assert!(energy.is_minimal_cover(&[CardIdx(1)], 1));
-        assert!(energy.is_minimal_cover(&[CardIdx(0)], 2));
-        assert!(energy.is_minimal_cover(&[CardIdx(1), CardIdx(2)], 2));
-        // 余分なカードは選べない。
-        assert!(!energy.is_minimal_cover(&[CardIdx(0), CardIdx(1)], 2));
-        // 足りない、同じカードを 2 度、付いていないカードは選べない。
-        assert!(!energy.is_minimal_cover(&[CardIdx(1)], 2));
-        assert!(!energy.is_minimal_cover(&[CardIdx(1), CardIdx(1)], 2));
-        assert!(!energy.is_minimal_cover(&[CardIdx(9)], 1));
     }
 }
 
@@ -1896,6 +1847,7 @@ fn basic_energy_can_count_as_two() {
             game.apply(Choice::Retreat);
             let fire = game.active(YOU).energies()[0];
             game.choose(fire);
+            game.done();
             assert!(matches!(
                 game.waiting(),
                 (YOU, DecisionKind::NewActive { .. }) | (YOU, DecisionKind::MainAction)

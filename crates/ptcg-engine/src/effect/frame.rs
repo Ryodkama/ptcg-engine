@@ -21,7 +21,7 @@ use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSp
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
+use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source, most_more_cards};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
@@ -289,15 +289,12 @@ struct Units {
 }
 
 impl Units {
-    fn counts(state: &GameState, picked: &[CardIdx]) -> impl Iterator<Item = u32> {
+    /// もう選んだ個数。
+    fn paid(state: &GameState, picked: &[CardIdx]) -> u32 {
         picked
             .iter()
             .map(|&card| attached_unit(state, card).map_or(1, |unit| u32::from(unit.count)))
-    }
-
-    /// もう選んだ個数。
-    fn paid(state: &GameState, picked: &[CardIdx]) -> u32 {
-        Self::counts(state, picked).fold(0, u32::saturating_add)
+            .fold(0, u32::saturating_add)
     }
 
     /// `picked` を選んだあとに続けて選べる `remaining` の中のカードと、進み具合。`picks` は、枚数で
@@ -310,25 +307,25 @@ impl Units {
         remaining: &[CardIdx],
     ) -> (Vec<CardIdx>, Picks) {
         let paid = Self::paid(state, picked);
-        let smallest = Self::counts(state, picked).min();
         let rest: EnergyUnits = remaining
             .iter()
             .filter_map(|&card| attached_unit(state, card))
             .collect();
-        let need = self.count.saturating_sub(paid);
-        let candidates = if self.up_to {
-            rest.up_to_candidates(paid, smallest, self.count)
-        } else {
-            rest.cover_candidates(paid, smallest, self.count)
-        };
-        // 1 枚は 1 個ぶん以上なので、残りの個数より多くは選ばない。
-        let most = usize::try_from(need)
+        let cards = u32::from(picks.picked());
+        let most = most_more_cards(state.config().rules, self.count, cards, paid);
+        let most = usize::try_from(most)
             .unwrap_or(usize::MAX)
             .min(remaining.len());
+        let candidates = if most == 0 {
+            Vec::new()
+        } else {
+            remaining.to_vec()
+        };
         let max = picks.picked().saturating_add(len_u8(most));
         let min = if self.up_to {
             picks.min().min(max)
         } else {
+            let need = self.count.saturating_sub(paid);
             picks
                 .picked()
                 .saturating_add(len_u8(rest.fewest_cards(need)))
@@ -3189,7 +3186,8 @@ fn remaining_cards(
 }
 
 /// ついているエネルギーを `types` について 1 個ずつ選ぶとき、`picked` のあとに続けて選べる `remaining` の中の
-/// カードと、進み具合。満たせるタイプが増えるカードだけを選べるので、選び終えると、できるだけ多くのタイプを満たす。
+/// カードと、進み具合。どの 1 枚も、ほかのカードとは別のタイプのぶんとして選ぶ。複数個ぶんの 1 枚を 2 つ以上の
+/// タイプのぶんとして選んでもよいが、できるだけ多くのタイプを満たすまでは終えられない。
 fn one_of_each_left(
     state: &GameState,
     types: &[EnergyType],
@@ -3200,21 +3198,17 @@ fn one_of_each_left(
     let attached: EnergyUnits = (picked.iter().chain(remaining))
         .filter_map(|&card| attached_unit(state, card))
         .collect();
-    let covered = |cards: &[CardIdx]| attached.types_covered(cards, types);
-    let already = covered(picked);
-    let with = |card| {
-        let mut cards = picked.to_vec();
-        cards.push(card);
-        cards
-    };
+    let own_types = |cards: &[CardIdx]| attached.types_covered_by_one_each(cards, types);
+    let already = own_types(picked);
     let candidates: Vec<CardIdx> = (remaining.iter().copied())
-        .filter(|&card| covered(&with(card)) > already)
+        .filter(|&card| own_types(&[picked, &[card]].concat()) > already)
         .collect();
-    let all: Vec<CardIdx> = picked.iter().chain(remaining).copied().collect();
-    let left = covered(&all).saturating_sub(already);
-    let max = (picks.picked()).saturating_add(len_u8(left.min(candidates.len())));
+    let all = [picked, remaining].concat();
+    let left = own_types(&all).saturating_sub(already);
+    let max = (picks.picked()).saturating_add(len_u8(left));
     // 1 枚で 2 つのタイプを満たすこともあるので、残りの枚数は選びながら決める。
-    let min = (picks.picked()).saturating_add(u8::from(!candidates.is_empty()));
+    let short = attached.types_covered(picked, types) < attached.types_covered(&all, types);
+    let min = (picks.picked()).saturating_add(u8::from(short));
     let narrowed = Picks::new(min, max).and_then(|new| new.with_picked(picks.picked()));
     (candidates, narrowed.unwrap_or(picks))
 }

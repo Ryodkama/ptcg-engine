@@ -261,9 +261,9 @@ pub(crate) enum TurnFrame {
         cost: u8,
         /// これまでにトラッシュした個数。
         discarded: u8,
-        /// トラッシュしたエネルギーのうち、最も少ない 1 枚の個数。まだトラッシュしていなければ 0。
+        /// これまでにトラッシュした枚数。前の版の保存データには無い。
         #[serde(default)]
-        smallest: u8,
+        cards: u8,
     },
     /// 手番のプレイヤーが、にげたあとの新しいバトルポケモンをベンチから選び、入れ替える。
     RetreatSwitch,
@@ -307,14 +307,12 @@ impl TurnFrame {
             TurnFrame::RetreatEnergy {
                 cost,
                 discarded,
-                smallest,
+                cards,
             } => {
                 let player = state.turn()?.player();
-                // 2 個ぶんのカードで払うと、コストを超えることがある。
-                let picks = Picks::exactly(cost).with_picked(discarded.min(cost))?;
-                let choices = picks.choices(actions::retreat_energy_choices(
-                    state, player, cost, discarded, smallest,
-                ))?;
+                let (remaining, picks) =
+                    actions::retreat_energy_choices(state, player, cost, discarded, cards)?;
+                let choices = picks.choices(remaining)?;
                 PendingDecision::new(player, DecisionKind::RetreatEnergy { cost }, choices, picks)
             }
             TurnFrame::RetreatSwitch => {
@@ -409,8 +407,8 @@ impl TurnFrame {
             TurnFrame::RetreatEnergy {
                 cost,
                 discarded,
-                smallest,
-            } => actions::answer_retreat_energy(state, cost, discarded, smallest, choice),
+                cards,
+            } => actions::answer_retreat_energy(state, cost, discarded, cards, choice),
             TurnFrame::RetreatSwitch => {
                 let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
                 actions::answer_new_active(state, player, NewActiveReason::Retreat, choice)
@@ -452,18 +450,17 @@ fn new_active(
 }
 
 impl TurnFrame {
-    /// 盤面から導く値と食い違っていないか。にげる途中でトラッシュした個数が、最も少ない 1 枚を
-    /// 除いてもバトルポケモンのにげるためのエネルギーの数に届いていれば、払いすぎで食い違い。
+    /// 盤面から導く値と食い違っていないか。にげるためにトラッシュした枚数は、必要な個数を超えない。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         match *self {
             TurnFrame::RetreatEnergy {
                 cost,
                 discarded,
-                smallest,
+                cards,
             } => {
                 if discarded > 0 {
                     // トラッシュし始めたあとは、今の必要な数と比べられない。
-                    discarded.saturating_sub(smallest) < cost
+                    cards <= discarded.min(cost)
                 } else {
                     let turn = state.turn();
                     turn.is_some_and(|turn| {
