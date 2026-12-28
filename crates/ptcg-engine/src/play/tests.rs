@@ -114,12 +114,37 @@ const HAND_TO_BOTTOM_ITEM: CardId = CardId(47);
 const DISCARD_FOR_CARDS_ITEM: CardId = CardId(48);
 /// トラッシュの基本エネルギーを 2 枚まで山札にもどして切るグッズ。もどさなければ切らない。
 const RETURN_UP_TO_ITEM: CardId = CardId(49);
+/// コストとして手札の基本エネルギーを 1 枚トラッシュし、山札を 1 枚引くグッズ。
+const ENERGY_COST_ITEM: CardId = CardId(50);
+/// [`ENERGY_COST_ITEM`] と同じコストで、手札が 3 枚になるように、山札を引くグッズ。
+const ENERGY_COST_REFILL_ITEM: CardId = CardId(51);
 const V0: Var = Var(0);
 
 fn draw(count: u16) -> Effect {
     Effect::Draw {
         player: PlayerSpec::You,
         count: Expr::Const(count),
+    }
+}
+
+/// 手札が 3 枚になるように、山札を引く。
+fn draw_up_to_three() -> Effect {
+    Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Sub(
+            Box::new(Expr::Const(3)),
+            Box::new(Expr::CardsIn {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            }),
+        ),
+    }
+}
+
+fn energy_cost() -> UseCost {
+    UseCost::DiscardFromHand {
+        filter: CardFilter::BasicEnergy,
+        count: 1,
     }
 }
 
@@ -370,19 +395,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
         .add_special_energy(DOUBLE, Provides::Type(EnergyType::Colorless), 2)
         .add_special_energy(PICKY, Provides::AllTypes, 1)
         .attach_only_to(PICKY, [MON])
-        .add_item(
-            DRAW_UP_TO_THREE_ITEM,
-            UseEffect::new(Effect::Draw {
-                player: PlayerSpec::You,
-                count: Expr::Sub(
-                    Box::new(Expr::Const(3)),
-                    Box::new(Expr::CardsIn {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Hand,
-                    }),
-                ),
-            }),
-        )
+        .add_item(DRAW_UP_TO_THREE_ITEM, UseEffect::new(draw_up_to_three()))
         .add_item(
             DISCARD_FOR_CARDS_ITEM,
             UseEffect::new(Effect::seq([
@@ -489,6 +502,14 @@ fn catalog() -> Arc<dyn CardCatalog> {
                 filter: CardFilter::Any,
                 count: 2,
             }),
+        )
+        .add_item(
+            ENERGY_COST_ITEM,
+            UseEffect::new(draw(1)).cost(energy_cost()),
+        )
+        .add_item(
+            ENERGY_COST_REFILL_ITEM,
+            UseEffect::new(draw_up_to_three()).cost(energy_cost()),
         )
         .add_item(
             LOW_DECK_ITEM,
@@ -810,6 +831,38 @@ fn a_cost_is_paid_from_the_other_cards_in_hand() {
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     assert_eq!(game.ids(YOU, Zone::Discard), [OTHER, ENERGY, COST_ITEM]);
     assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY]);
+}
+
+#[test]
+fn compat_mode_allows_a_draw_from_an_empty_deck_after_a_limited_cost() {
+    // docs/design.md 7 章「C++ 版との互換モード」：C++ 版は、トラッシュするカードを決めたコストのあとに
+    // 決まった枚数を引く効果だけ、山札があるかを使う前に確かめない。
+    let scenario = |id| {
+        let you = Side::new().active(MON).hand([id, ENERGY, OTHER, OTHER]);
+        Scenario::new(catalog())
+            .you(you.prizes([ENERGY]))
+            .opponent(Side::new().active(OTHER).prizes([ENERGY]).deck([ENERGY; 5]))
+    };
+    for (id, compat) in [
+        (ENERGY_COST_ITEM, true),
+        (ENERGY_COST_REFILL_ITEM, false),
+        (COST_ITEM, false),
+    ] {
+        let mut official = scenario(id).build();
+        assert!(!play_offered(&mut official, id), "{id:?}");
+        let mut game = scenario(id).cabt_compatible().build();
+        assert_eq!(play_offered(&mut game, id), compat, "{id:?}");
+    }
+    let mut game = scenario(ENERGY_COST_ITEM).cabt_compatible().build();
+    game.play(ENERGY_COST_ITEM);
+    let energy = game.in_hand(YOU, ENERGY);
+    game.choose(energy);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER, OTHER]);
+    // コストが払えなければ、互換モードでも使えない。
+    let you = Side::new().active(MON).hand([ENERGY_COST_ITEM, OTHER]);
+    let mut game = self::scenario(you).cabt_compatible().build();
+    assert!(!play_offered(&mut game, ENERGY_COST_ITEM));
 }
 
 #[test]

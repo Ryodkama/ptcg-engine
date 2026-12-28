@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
 use crate::catalog::{UseCost, UseEffect};
+use crate::config::RuleSet;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::effect::{CardFilter, EffectFrame, holds_when_playing, may_change};
+use crate::effect::{CardFilter, EffectFrame, cabt_skips_check, holds_when_playing, may_change};
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
@@ -226,14 +227,24 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
         .cost
         .as_ref()
         .is_none_or(|cost| can_pay(state, cost, user))
-        && may_change(
-            state,
-            &usage.effect,
-            user.player,
-            user.pokemon,
-            user.playing,
-            usage.cost.as_ref(),
-        )
+        && (rule_skips_check(state, usage)
+            || may_change(
+                state,
+                &usage.effect,
+                user.player,
+                user.pokemon,
+                user.playing,
+                usage.cost.as_ref(),
+            ))
+}
+
+/// 設定のルールで、何も変わらないと分かっていても `usage` を使えるか
+/// （docs/design.md 7 章「C++ 版との互換モード」）。
+fn rule_skips_check(state: &GameState, usage: &UseEffect) -> bool {
+    match state.config().rules {
+        RuleSet::Official => false,
+        RuleSet::CabtCompatible => cabt_skips_check(usage),
+    }
 }
 
 fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
