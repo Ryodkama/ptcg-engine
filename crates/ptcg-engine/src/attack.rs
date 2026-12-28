@@ -206,8 +206,10 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
             choices.extend(attacks.map(|attack| Choice::AttackOf { card, attack }));
         }
     }
-    let bench = state.zones(player).bench().iter();
-    choices.extend(bench.flat_map(|pokemon| bench_attacks(state, turn, pokemon)));
+    if state.catalog().traits_in_game().attacks_from_bench {
+        let bench = state.zones(player).bench().iter();
+        choices.extend(bench.flat_map(|pokemon| bench_attacks(state, turn, pokemon)));
+    }
     choices
 }
 

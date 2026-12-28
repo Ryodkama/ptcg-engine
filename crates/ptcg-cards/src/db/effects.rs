@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
-    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, RareTraits,
+    SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use super::CardDbError;
@@ -36,18 +36,25 @@ pub(crate) struct CardEffects {
     pub(crate) sources: Vec<(EffectSlot, EffectSource)>,
     /// 場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。
     pub(crate) reads_counts: bool,
+    /// 対戦に無ければ処理を省ける性質。
+    pub(crate) rare_traits: RareTraits,
 }
 
 impl CardEffects {
-    fn with_reads_counts(self) -> Self {
-        let abilities = self.abilities.iter();
-        let reads_counts = abilities
-            .flat_map(|ability| &ability.passives)
-            .chain(self.trainer_passives())
-            .chain(self.energy.iter().flat_map(|def| &def.passives))
-            .any(Passive::reads_counts);
+    /// 対戦の中で繰り返し聞かれる性質を求めておく。
+    fn with_traits(self) -> Self {
+        let passives = || {
+            let abilities = self.abilities.iter();
+            abilities
+                .flat_map(|ability| &ability.passives)
+                .chain(self.trainer_passives())
+                .chain(self.energy.iter().flat_map(|def| &def.passives))
+        };
+        let reads_counts = passives().any(Passive::reads_counts);
+        let rare_traits = RareTraits::of(self.attack_defs.iter().flatten(), passives());
         Self {
             reads_counts,
+            rare_traits,
             ..self
         }
     }
@@ -251,7 +258,7 @@ pub(crate) fn resolve(
             CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
             CardData::Trainer(t) => trainer(card, t, registry, &names),
         })
-        .map(|effects| effects.map(CardEffects::with_reads_counts))
+        .map(|effects| effects.map(CardEffects::with_traits))
         .collect()
 }
 

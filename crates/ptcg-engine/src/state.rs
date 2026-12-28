@@ -207,6 +207,7 @@ impl UncheckedGameState {
             used_abilities,
             triggers,
         } = self;
+        let catalog = catalog_of(catalog, &cards);
         let board = Board {
             cards: Shared::new(cards),
             players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
@@ -226,11 +227,20 @@ impl UncheckedGameState {
             triggers,
         };
         GameState {
-            catalog: Catalog::new(catalog),
+            catalog,
             core: Cached::new(core),
             events: EventQueue::default(),
         }
     }
+}
+
+/// `cards` で対戦する状態が持つ、カードの定義。
+fn catalog_of(catalog: Arc<dyn CardCatalog>, cards: &[CardInstance]) -> Catalog {
+    let mut catalog = Catalog::new(catalog);
+    for card in cards {
+        catalog.add_card(card.id());
+    }
+    catalog
 }
 
 /// 番の中の行動を待っている状態の材料。
@@ -253,6 +263,7 @@ pub(crate) struct MainActionParts {
 impl MainActionParts {
     /// 条件を確かめずに状態にする。呼ぶ側が、そのあとで条件を確かめる。
     pub(crate) fn into_state_unchecked(self, catalog: Arc<dyn CardCatalog>) -> GameState {
+        let catalog = catalog_of(catalog, &self.cards);
         let board = Board {
             cards: Shared::new(self.cards),
             players: self.players.map(Shared::new),
@@ -272,7 +283,7 @@ impl MainActionParts {
             triggers: self.triggers,
         };
         GameState {
-            catalog: Catalog::new(catalog),
+            catalog,
             core: Cached::new(core),
             events: EventQueue::default(),
         }
@@ -725,6 +736,7 @@ impl GameState {
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
         let idx =
             u16::try_from(self.core.board.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
+        self.catalog.add_card(card.id());
         self.core.board.cards.push(card);
         Ok(CardIdx(idx))
     }

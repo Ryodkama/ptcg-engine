@@ -424,10 +424,16 @@ impl GameState {
     /// `player` がコインを 1 回投げる。対戦のはじめのほかのコインは、すべてここで投げる。投げるコインがすべて
     /// ウラになる効果を受けていれば、投げずにウラとする。`None` の意味は [`GameState::flip_coin`] と同じ。
     pub(crate) fn flip_coin_by(&mut self, player: PlayerId) -> Option<CoinFace> {
-        if self.derived().coins_are_tails(player) {
+        if self.may_make_coins_tails() && self.derived().coins_are_tails(player) {
             return Some(CoinFace::Tails);
         }
         self.flip_coin()
+    }
+
+    /// コインをウラにする効果が、対戦にあるか。無ければ、派生値を求めなおさずに投げる。
+    fn may_make_coins_tails(&self) -> bool {
+        self.catalog().traits_in_game().makes_coins_tails
+            || self.player_effects().make_coins_tails()
     }
 
     /// `card` の持ち主が、コインを 1 回投げる（[`GameState::flip_coin_by`]）。
