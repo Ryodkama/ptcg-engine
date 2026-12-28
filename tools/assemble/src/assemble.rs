@@ -217,9 +217,15 @@ impl Assembly {
     ///
     /// # Errors
     ///
-    /// [`AttackText::into_def`] と同じとき。
+    /// [`AttackText::into_def`] と同じとき。コインを投げる命令を 2 つ以上行いうるとき。
     pub fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, Rejection> {
-        self.parts.into_def(printed).map_err(Rejection::Damage)
+        let def = self.parts.into_def(printed).map_err(Rejection::Damage)?;
+        let parts = def.before_damage.iter().chain(&def.effects);
+        if parts.map(coin_instructions).sum::<usize>() > 1 {
+            let texts = self.steps.iter().map(|step| step.text.as_str());
+            return Err(rule(&texts.collect::<String>(), TWO_COIN_INSTRUCTIONS));
+        }
+        Ok(def)
     }
 }
 
@@ -1916,6 +1922,39 @@ fn may_move_opponents_active(effect: &Effect) -> bool {
     })
 }
 
+/// リトライバッジは「結果をすべてなくし、はじめから投げなおす」が、投げなおすのは直前の命令 1 つだけなので、
+/// コインを投げる命令が 2 つ以上あるワザは作らない。
+const TWO_COIN_INSTRUCTIONS: &str = "コインを投げる命令が 2 つ以上あると、すべてを投げなおせない";
+
+/// `effect` を 1 回行う間に、コインを投げる命令を行いうる数。くり返しの中のものは 2 回と数える。
+fn coin_instructions(effect: &Effect) -> usize {
+    let is_flip =
+        |e: &Effect| matches!(e, Effect::FlipCoins { .. } | Effect::FlipCoinForEach { .. });
+    if let Effect::Seq(effects) = effect {
+        return effects.iter().map(coin_instructions).sum();
+    }
+    if let Effect::AndThen { first, then } = effect {
+        return coin_instructions(first).saturating_add(coin_instructions(then));
+    }
+    if let Effect::ChooseOne { options, .. } = effect {
+        return options.iter().map(coin_instructions).max().unwrap_or(0);
+    }
+    if let Effect::If {
+        then, otherwise, ..
+    } = effect
+    {
+        let otherwise = otherwise.as_deref().map_or(0, coin_instructions);
+        return coin_instructions(then).max(otherwise);
+    }
+    if let Effect::Optional { effect, .. } = effect {
+        return coin_instructions(effect);
+    }
+    if let Effect::Repeat { body, .. } | Effect::ForEachPokemon { body, .. } = effect {
+        return coin_instructions(body).saturating_mul(2);
+    }
+    usize::from(any_instruction(effect, &is_flip))
+}
+
 /// 効果の木の中の命令のどれかが `pred` を満たすか。
 fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
     let any = |effects: &[Effect]| effects.iter().any(|e| any_instruction(e, pred));
@@ -2207,6 +2246,40 @@ mod tests {
         };
         assert_read_twice(&assembler, "コインを1回投げオモテなら、30ダメージ追加。");
         assert_read_twice(&assembler, "のぞむなら、自分の山札を2枚引く。");
+    }
+
+    /// リトライバッジは直前の命令 1 つだけを投げなおすので、コインを投げる命令が 2 つ以上あるワザは作らない。
+    /// どちらか 1 つだけを行うなら作れる。
+    #[test]
+    fn an_attack_flips_coins_by_one_instruction() {
+        let flip = |store| Effect::FlipCoins {
+            flips: Flips::Times(Expr::Const(1)),
+            store: Var(store),
+        };
+        let when = |then, otherwise| Effect::If {
+            cond: Cond::heads(Var(0)),
+            then: Box::new(then),
+            otherwise: Some(Box::new(otherwise)),
+        };
+        let def = |before: Effect, effect: Effect| {
+            let parts = before_damage(before).and(effects(effect));
+            let steps = Vec::new();
+            Assembly { steps, parts }.into_def(None)
+        };
+        let nothing = || Effect::seq([]);
+        assert!(def(flip(0), nothing()).is_ok());
+        assert!(def(nothing(), when(flip(1), flip(2))).is_ok());
+        let twice = Effect::Repeat {
+            times: Expr::Const(2),
+            body: Box::new(flip(1)),
+        };
+        for (before, effect) in [
+            (flip(0), flip(1)),
+            (nothing(), flip(0).and_then(flip(1))),
+            (nothing(), twice),
+        ] {
+            assert!(matches!(def(before, effect), Err(Rejection::Rule { .. })));
+        }
     }
 
     #[test]
