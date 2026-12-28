@@ -644,7 +644,7 @@ impl<'a> Walker<'a> {
                     self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
                 let known = match from {
                     AttackSource::Pokemon(..) if nested => return true,
-                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from).len()),
+                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from, true).len()),
                     AttackSource::Cards(var, _) => (!self.known.filled.contains(*var)).then_some(0),
                 };
                 self.known.chosen.remove(*store);

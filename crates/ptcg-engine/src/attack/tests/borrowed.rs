@@ -38,6 +38,8 @@ const FILLER: CardId = CardId(11);
 const ONCE: CardId = CardId(12);
 /// 変数 V0 に入れたものの数だけ、相手のバトルポケモンにダメカンをのせる。V0 には何も入れない。
 const COUNTER: CardId = CardId(13);
+/// 相手のバトルポケモンのワザを 1 つ使えなくするワザを持つ。
+const FORBIDDER: CardId = CardId(14);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -252,6 +254,25 @@ fn cards() -> Arc<dyn CardCatalog> {
                     count: Expr::Count(V0),
                 }),
         )
+        .add_pokemon(
+            FORBIDDER,
+            basic(100)
+                .attack(&[], 10)
+                .attack_without_damage(&[])
+                .effect(Effect::seq([
+                    Effect::ChooseAttack {
+                        chooser: PlayerSpec::You,
+                        from: opponents_active(),
+                        optional: false,
+                        store: V0,
+                    },
+                    Effect::ForbidAttack {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        attack: V0,
+                        duration: Duration::OpponentsNextTurn,
+                    },
+                ])),
+        )
         .add_energy(FIRE_ENERGY, FIRE)
         .add_energy(WATER_ENERGY, WATER)
         .build()
@@ -448,6 +469,27 @@ fn copying_the_same_choice_again_is_not_offered() {
     let mut other = game(Side::new().active(ONLY_COPY), COPIER);
     other.use_attack(0);
     assert_eq!(offered(&mut other), [(COPIER, 1)]);
+}
+
+/// 使えなくするワザを選ぶときは、今使っているワザも選べる（効果文は、選べるワザを限っていない）。
+#[test]
+fn the_copied_attack_itself_can_be_forbidden() {
+    for compatible in [false, true] {
+        let you = Side::new().active(with_fire(COPIER));
+        let opponent = Side::new().active(FORBIDDER).deck([FILLER; 2]);
+        let scenario = scenario(you, opponent);
+        let mut game = if compatible {
+            scenario.cabt_compatible().build()
+        } else {
+            scenario.build()
+        };
+        game.use_attack(0);
+        pick(&mut game, FORBIDDER, 1);
+        assert_eq!(offered(&mut game), [(FORBIDDER, 0), (FORBIDDER, 1)]);
+        pick(&mut game, FORBIDDER, 1);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.offered_attacks(), [0]);
+    }
 }
 
 /// 盤面が変わってからなら、同じワザももう一度選べる（公式 Q&A のヤドキングとピクシー、ペルシアンex）。

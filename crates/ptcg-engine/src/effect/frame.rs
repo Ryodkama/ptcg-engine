@@ -1144,13 +1144,21 @@ impl EffectFrame {
                 };
                 (prompt, picks.choices(remaining)?, picks)
             }
-            AskKind::Attack { from, optional, .. } => {
+            AskKind::Attack {
+                from,
+                optional,
+                store,
+            } => {
                 let picks = if *optional {
                     Picks::up_to(1)
                 } else {
                     Picks::ONE
                 };
-                let options = scope.attack_options(from).into_iter();
+                // 「選んだワザが使えない」など、使わないワザを選ぶこともある。
+                let to_use = self.tasks.iter().any(
+                    |task| matches!(task, Task::Run(Effect::UseAttack(attack)) if attack == store),
+                );
+                let options = scope.attack_options(from, to_use).into_iter();
                 let options = options.map(|(card, attack)| Choice::AttackOf {
                     card,
                     attack: attack.attack,

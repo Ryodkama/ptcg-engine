@@ -237,10 +237,14 @@ impl<'a> Scope<'a> {
 
     /// `from` のカードに書かれているワザ。カードの並びの順で、同じカードはまとめる。
     ///
-    /// 場のポケモンから選ぶときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
+    /// 場のポケモンから選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
     /// くり返すだけになる（ピクシー「ゆびをふる」どうしなど。ガイドと Q&A に記述なし）。C++ 版も、宣言した
     /// ワザから選ぶときのほかは除く。
-    pub(crate) fn attack_options(&self, from: &AttackSource) -> Vec<(CardIdx, AttackRef)> {
+    pub(crate) fn attack_options(
+        &self,
+        from: &AttackSource,
+        to_use: bool,
+    ) -> Vec<(CardIdx, AttackRef)> {
         let state = self.state;
         let cards: Vec<CardIdx> = match from {
             &AttackSource::Pokemon(group, filter) => {
@@ -255,7 +259,7 @@ impl<'a> Scope<'a> {
             }
         };
         let repeated = |attack: AttackRef| match from {
-            AttackSource::Pokemon(..) => {
+            AttackSource::Pokemon(..) if to_use => {
                 if state.config().rules == RuleSet::CabtCompatible
                     && self.attacks.declaring().is_some()
                 {
@@ -265,7 +269,7 @@ impl<'a> Scope<'a> {
                 let mut used = self.attacks.repeating().iter();
                 used.any(|&used| attack_def(state, used) == def)
             }
-            AttackSource::Cards(..) => false,
+            AttackSource::Pokemon(..) | AttackSource::Cards(..) => false,
         };
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();
