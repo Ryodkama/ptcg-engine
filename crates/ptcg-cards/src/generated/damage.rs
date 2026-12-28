@@ -2941,23 +2941,43 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "のぞむなら、自分の手札をすべてトラッシュする。\
               トラッシュした場合、120ダメージ追加。",
         build: |_| {
-            Ok(before_damage(optional(Effect::seq([
-                Effect::CollectCards {
-                    from: CardSource::Zone {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Hand,
+            Ok(before_damage(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
                     },
-                    filter: CardFilter::Any,
+                    Cmp::Ge,
+                    n(1),
+                ),
+                optional(Effect::CollectPokemon {
+                    target: Target::This,
                     store: Var(0),
-                },
-                Effect::MoveCards {
-                    cards: Var(0),
-                    to: Destination::Discard,
-                },
-            ])))
+                }),
+            ))
             .and(bonus_damage(mul(
                 min(sub(add(Expr::Count(Var(0)), n(1)), n(1)), n(1)),
                 n(120),
+            )))
+            .and(effects(Effect::when(
+                Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ]),
             ))))
         },
     },
