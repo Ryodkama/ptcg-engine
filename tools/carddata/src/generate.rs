@@ -811,10 +811,7 @@ impl Sources<'_> {
             return Ok(Outcome::Skipped(SkipReason::GxAttack));
         }
         let name = clean_name(raw_name)?;
-        let evolves_from = match corrections::evolves_from(*raw_id) {
-            Some(from) => Some(from.to_owned()),
-            None => self.evolves_from(&key, &name, stage)?,
-        };
+        let evolves_from = self.evolves_from(*raw_id, &name, stage)?;
         let prizes = prize_count(&name, &text.rules)?;
         check_owners(
             (text.attacks.iter().map(|a| &a.text)).chain(text.abilities.iter().map(|a| &a.text)),
@@ -972,13 +969,17 @@ impl Sources<'_> {
     /// 進化元の名前。出力の名前と比べられるように、同じ規則で直す。
     fn evolves_from(
         &self,
-        key: &str,
+        id: u32,
         name: &str,
         stage: Stage,
     ) -> Result<Option<String>, CardErrorKind> {
-        let evolution: Option<Evolution> = record(self.evolutions, key)
+        let evolution: Option<Evolution> = record(self.evolutions, &id.to_string())
             .transpose()
             .map_err(|e| CardErrorKind::InvalidEvolution(e.to_string()))?;
+        let listed = evolution.as_ref().map_or(&[][..], |e| &e.from);
+        if let Some(printed) = corrections::evolves_from(id, listed) {
+            return Ok(Some(printed.to_owned()));
+        }
         // line はたねから順なので、進化元は進化段階の 1 つ下の段にある
         let below = match stage {
             Stage::Basic => {

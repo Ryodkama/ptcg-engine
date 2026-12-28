@@ -54,18 +54,18 @@ const TEXTS: [(u32, &str, &str); 6] = [
 /// 公式のカード検索が「れんげき」のカードを 1 枚も出さないエキスパンション（スタートデッキ100）。カードには印がある。
 pub(crate) const UNTAGGED_SET: &str = "SI";
 
-/// 進化の系統が無いか誤っているポケモンと、カードに書かれている進化元。
-const EVOLVES_FROM: [(u32, &str); 7] = [
+/// 進化元。カードの ID、公式データの値（系統が無ければ空）、カードの値。
+const EVOLVES_FROM: [(u32, &[&str], &str); 7] = [
     // アップリュー
-    (37896, "カジッチュ"),
-    (38663, "カジッチュ"),
-    (38944, "カジッチュ"),
-    (40165, "カジッチュ"),
-    (41017, "カジッチュ"),
+    (37896, &[], "カジッチュ"),
+    (38663, &[], "カジッチュ"),
+    (38944, &[], "カジッチュ"),
+    (40165, &[], "カジッチュ"),
+    (41017, &[], "カジッチュ"),
     // ヒスイジュナイパー
-    (41467, "フクスロー"),
+    (41467, &[], "フクスロー"),
     // ロズレイド。系統の最初の段がスボミーになっている
-    (41496, "ロゼリア"),
+    (41496, &["スボミー"], "ロゼリア"),
 ];
 
 /// `id` のカードに足す、カード検索の区分。
@@ -106,12 +106,12 @@ pub(crate) fn text(id: u32, listed: &str) -> String {
     }
 }
 
-/// `id` のカードの、公式データに無いか誤っている進化元。
-pub(crate) fn evolves_from(id: u32) -> Option<&'static str> {
+/// `id` のカードの、公式データに無いか誤っている進化元。`listed` は公式データの値で、系統が無ければ空。
+pub(crate) fn evolves_from(id: u32, listed: &[String]) -> Option<&'static str> {
     EVOLVES_FROM
         .iter()
-        .find(|&&(card, _)| card == id)
-        .map(|&(_, from)| from)
+        .find(|&&(card, wrong, _)| card == id && listed == wrong)
+        .map(|&(_, _, printed)| printed)
 }
 
 #[cfg(test)]
@@ -133,8 +133,13 @@ mod tests {
         assert_eq!(stage(38073, ""), "たね");
         assert_eq!(stage(38073, "1進化"), "1進化");
         assert_eq!(stage(1, ""), "");
-        assert_eq!(evolves_from(41496), Some("ロゼリア"));
-        assert_eq!(evolves_from(1), None);
+        let listed = |name: &str| [name.to_owned()];
+        assert_eq!(evolves_from(41496, &listed("スボミー")), Some("ロゼリア"));
+        assert_eq!(evolves_from(41496, &listed("ロゼリア")), None);
+        assert_eq!(evolves_from(41496, &[]), None);
+        assert_eq!(evolves_from(41467, &[]), Some("フクスロー"));
+        assert_eq!(evolves_from(41467, &listed("フクスロー")), None);
+        assert_eq!(evolves_from(1, &[]), None);
         assert_eq!(
             missing_groups(39262).collect::<Vec<_>>(),
             [CardTag::SingleStrike]
