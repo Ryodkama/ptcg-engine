@@ -32,13 +32,13 @@ pub(crate) fn hand_choices(
         return Vec::new();
     }
     let playable = match kind {
-        TrainerKind::Item => effect_usable(state, player, card),
+        TrainerKind::Item => trainer_effect_usable(state, player, card, Some(card)),
         // サポートは番に 1 枚で、先攻の最初の番は、使えると書かれたカードのほかは使えない
         // （上級ガイド p.10）。
         TrainerKind::Supporter => {
             (!turn.is_first_players_first_turn() || allowed_on_first_turn(state, card))
                 && !turn.has_used(OncePerTurn::PlaySupporter)
-                && effect_usable(state, player, card)
+                && trainer_effect_usable(state, player, card, Some(card))
         }
         TrainerKind::Stadium => {
             !turn.has_used(OncePerTurn::PlayStadium) && !same_name_in_play(state, card)
@@ -62,8 +62,13 @@ pub(crate) fn hand_choices(
     }
 }
 
-/// グッズかサポート `card` の効果を、今使えるか。
-fn effect_usable(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+/// グッズかサポート `card` の効果を、`player` が今使えるか。手札から使うなら、`playing` はそのカード。
+pub(crate) fn trainer_effect_usable(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    playing: Option<CardIdx>,
+) -> bool {
     let Some(usage) = state
         .card(card)
         .and_then(|instance| state.catalog().trainer_effect(instance.id()))
@@ -73,7 +78,7 @@ fn effect_usable(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
     let user = User {
         player,
         pokemon: None,
-        playing: Some(card),
+        playing,
     };
     usable(state, usage, user)
 }

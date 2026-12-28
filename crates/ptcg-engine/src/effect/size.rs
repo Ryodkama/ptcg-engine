@@ -98,6 +98,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::UseAttack(_)
+        | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
         | Effect::Clear(_)
         | Effect::ChooseReceiver { .. }

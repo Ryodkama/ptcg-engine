@@ -1943,6 +1943,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::CollectPokemonMatching { .. }
         | Effect::ChooseAttack { .. }
         | Effect::UseAttack(_)
+        | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }

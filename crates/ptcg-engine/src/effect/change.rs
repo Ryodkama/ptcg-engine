@@ -638,7 +638,9 @@ impl<'a> Walker<'a> {
                 self.fill(*store, known, &Selection::Exactly(Expr::Const(1)));
                 false
             }
-            Effect::UseAttack(attack) => self.known.filled.contains(*attack),
+            Effect::UseAttack(from) | Effect::UseTrainerEffect(from) => {
+                self.known.filled.contains(*from)
+            }
             Effect::Evolve { card, pokemon } => {
                 self.known.filled.contains(*card) && self.known.filled.contains(*pokemon)
             }

@@ -1542,6 +1542,7 @@ impl Choices {
             | Effect::CollectPokemonMatching { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
+            | Effect::UseTrainerEffect(_)
             | Effect::ReplaceCard { .. }
             | Effect::PlaceDamageCounters { .. }
             | Effect::RemoveDamageCounters { .. }

@@ -212,6 +212,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ReplacePrizes { .. }
         | Effect::WinGame { .. }
         | Effect::FailAttack => Use::Leaves,
+        Effect::UseTrainerEffect(card) if *card == var => Use::Reads,
+        // それまでの変数は捨てる。使えないときは残るが、もう読まない。
+        Effect::UseTrainerEffect(_) => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
         Effect::Custom(_) => Use::Reads,
     }

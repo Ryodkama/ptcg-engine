@@ -423,6 +423,10 @@ pub enum Effect {
         /// 働く期間。
         duration: Duration,
     },
+    /// 変数の最初のカードがグッズかサポートで、今使えるなら、その効果をこの効果として使う（「そのカードがサポートなら、
+    /// その効果を、このワザの効果として使う」）。使える条件とコストは、手札から使うときと同じ。使ったカードは動かず、
+    /// 手札から使ったことにもならない。それまでの変数はすべて捨てる。
+    UseTrainerEffect(Var),
     /// `target` のポケモンそれぞれに、`duration` の間働く継続効果 `effect` をかける
     /// （「次の相手の番、このポケモンが受けるワザのダメージは「-30」される」など）。
     /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
@@ -1135,6 +1139,7 @@ impl Effect {
             | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
+            | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,

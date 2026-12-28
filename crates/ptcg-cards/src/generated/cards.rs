@@ -5034,6 +5034,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の山札を上から{n}枚トラッシュし、そのカードがサポートなら、その効果を、このワザの効果として使う。（値 1）
+    Entry {
+        key: "自分の山札を上から1枚トラッシュし、そのカードがサポートなら、\
+              その効果を、このワザの効果として使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::DiscardDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(1),
+                    store: Var(0),
+                },
+                Effect::CollectCards {
+                    from: CardSource::Chosen(Var(0)),
+                    filter: CardFilter::Trainer(TrainerKind::Supporter),
+                    store: Var(1),
+                },
+                Effect::UseTrainerEffect(Var(1)),
+            ])))
+        },
+    },
     // 全体 自分の山札を上から1枚トラッシュし、そのカードがポケモン（「ルールを持つポケモン」をのぞく）なら、そのポケモンが持っているワザを1つ選び、このワザとして使う。
     Entry {
         key: "自分の山札を上から1枚トラッシュし、\

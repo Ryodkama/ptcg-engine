@@ -752,6 +752,9 @@ impl<'a> Writer<'a> {
                 self.var(*store)
             ),
             Effect::UseAttack(attack) => format!("Effect::UseAttack({})", self.var(*attack)),
+            Effect::UseTrainerEffect(card) => {
+                format!("Effect::UseTrainerEffect({})", self.var(*card))
+            }
             Effect::ReplaceCard { card, pokemon } => format!(
                 "Effect::ReplaceCard {{ card: {}, pokemon: {} }}",
                 self.var(*card),

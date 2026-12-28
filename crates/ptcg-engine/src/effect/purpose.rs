@@ -432,6 +432,10 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::UseAttack);
                 self.ended = true;
             }
+            // どの効果になるかは、カードを見るまで分からない。
+            Effect::UseTrainerEffect(card) => {
+                self.add_if(self.holds(*card), Purpose::Unknown);
+            }
             Effect::ReplaceCard { card, pokemon } => {
                 self.add_if(self.holds(*card), Purpose::ReplaceWith);
                 self.add_if(self.aims_at(*pokemon), Purpose::Replace);

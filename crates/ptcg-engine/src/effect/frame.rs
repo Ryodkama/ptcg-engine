@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen};
+use crate::catalog::{
+    CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
+};
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
@@ -22,6 +24,7 @@ use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
 use crate::event::Event;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut};
+use crate::play::trainer_effect_usable;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -1725,6 +1728,14 @@ impl EffectFrame {
                     self.tasks.clear();
                 }
             }
+            Effect::UseTrainerEffect(card) => {
+                let card = self.vars.cards(card).first().copied();
+                self.vars = Vars::default();
+                self.watchers.clear();
+                self.looked = None;
+                let effect = card.and_then(|card| usable_effect(state, self.owner, card));
+                self.tasks.extend(effect.map(Task::Run));
+            }
             Effect::ReplaceCard { card, pokemon } => {
                 if let (Some(&card), Some(&pokemon)) = (
                     self.vars.cards(card).first(),
@@ -2791,6 +2802,42 @@ impl EffectFrame {
         }
         Ok(())
     }
+}
+
+/// `player` が今使えるグッズかサポート `card` の、コストと効果。使えなければ `None`。
+fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<Effect> {
+    if !trainer_effect_usable(state, player, card, None) {
+        return None;
+    }
+    let usage = state.catalog().trainer_effect(state.card(card)?.id())?;
+    let cost = match &usage.cost {
+        Some(UseCost::DiscardFromHand { filter, count }) => {
+            let paid = Var(0);
+            let count = Expr::Const(u16::from(*count));
+            Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: filter.clone(),
+                    // コストは、手札に無いことにして減らせない。
+                    selection: Selection::Between(count.clone(), count),
+                    store: paid,
+                },
+                Effect::MoveCards {
+                    cards: paid,
+                    to: Destination::Discard,
+                },
+                Effect::Clear(paid),
+            ])
+        }
+        // トレーナーズには「このポケモン」が無い。
+        Some(UseCost::KnockOutThis) => return None,
+        None => return Some(usage.effect.clone()),
+    };
+    Some(Effect::seq([cost, usage.effect.clone()]))
 }
 
 /// 指定より少なく選んでよいか。
