@@ -281,6 +281,15 @@ impl Encoding {
                 };
                 row.write(&mut self.effects);
             }
+            for listener in side.view.listeners() {
+                let row = rows::EffectRow {
+                    side: side.code,
+                    pokemon: NO_ROW,
+                    user: side.code,
+                    ..effects::of_player(db, turn, listener)
+                };
+                row.write(&mut self.effects);
+            }
             self.add_history(db, turn, side);
         }
         self.add_resolving(db, observation);

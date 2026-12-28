@@ -86,7 +86,9 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         Effect::SetNumber { value, .. } => total([expr(value)]),
         Effect::TakePrizes { count, .. } => total([Some(u64::from(*count))]),
         Effect::Damage(spec) => total([expr(&spec.base)]),
-        Effect::Listen { trigger, .. } => total([sub(&trigger.effect)]),
+        Effect::Listen { trigger, .. } | Effect::ListenForYou { trigger, .. } => {
+            total([sub(&trigger.effect)])
+        }
         Effect::FlipCoinForEach { .. }
         | Effect::OrderForCoins { .. }
         | Effect::MoveCards { .. }

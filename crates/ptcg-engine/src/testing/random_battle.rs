@@ -22,7 +22,7 @@ use crate::config::{GameConfig, RuleSet};
 use crate::damage::DamageSpec;
 use crate::decision::{Outcome, StepResult};
 use crate::effect::{
-    AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips,
+    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::CardId;
@@ -112,8 +112,11 @@ pub(crate) const WIDE: CardId = CardId(46);
 /// 最大 HP が 30 多くなり、どくでのせるダメカンが 1 個多くなる。
 const TOOL: CardId = CardId(41);
 
+/// 山札を 3 枚引き、番の終わりに、手札が 5 枚以上ならすべてトラッシュする。
+const BINGE: CardId = CardId(47);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 31] = [
+const POOL: [CardId; 32] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -145,6 +148,7 @@ const POOL: [CardId; 31] = [
     DEVOLVE_ITEM,
     PRIZE_ITEM,
     THORNS,
+    BINGE,
 ];
 const BASICS: [CardId; 9] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER,
@@ -592,6 +596,32 @@ fn opponent_discards(filter: CardFilter, count: Expr) -> UseEffect {
     ]))
 }
 
+/// 番の終わりに、手札が 5 枚以上ならすべてトラッシュする。
+fn lose_large_hand() -> Effect {
+    let discard = Effect::seq([
+        Effect::CollectCards {
+            from: own(CardZone::Hand),
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Discard,
+        },
+    ]);
+    let hand = Expr::CardsIn {
+        player: PlayerSpec::You,
+        zone: CardZone::Hand,
+    };
+    Effect::ListenForYou {
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Own),
+            effect: Effect::when(Cond::Compare(hand, Cmp::Ge, Expr::Const(5)), discard),
+        }),
+        duration: Duration::ThisTurn,
+    }
+}
+
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
     let pokemon = pokemon().into_iter().chain(moving_pokemon());
@@ -752,6 +782,7 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
                 player: PlayerSpec::You,
             }),
         )
+        .add_item(BINGE, UseEffect::new(draw(3).and_then(lose_large_hand())))
         .add_tool(
             TOOL,
             [

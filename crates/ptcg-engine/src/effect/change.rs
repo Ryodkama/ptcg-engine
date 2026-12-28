@@ -582,7 +582,8 @@ impl<'a> Walker<'a> {
                 self.any_target(*target, |_| true)
             }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
-            Effect::ApplyContinuousToPlayer { duration, .. } => *duration != Duration::WhileInPlay,
+            Effect::ApplyContinuousToPlayer { duration, .. }
+            | Effect::ListenForYou { duration, .. } => *duration != Duration::WhileInPlay,
             Effect::ApplyCondition { .. } if self.reading == Reading::CabtAttack => true,
             // 同じ数の、同じ特殊状態なら変わらない。ならない効果を受けていても使える（公式 Q&A の
             // デンジャラス光線：お祭り会場で特殊状態にならないポケモンにも使え、何も起きない）。

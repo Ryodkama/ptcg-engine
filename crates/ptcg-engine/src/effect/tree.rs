@@ -414,6 +414,15 @@ pub enum Effect {
         /// 働く期間。
         duration: Duration,
     },
+    /// 効果を使ったプレイヤーが、`duration` の間働くリスナー `trigger` を持つ（「このカードを使った番の終わりに、
+    /// 〜する」）。どのポケモンも受けないので、「このポケモン」を含む出来事と効果は使えず、ポケモンが場を離れても
+    /// 消えない。場にいるかぎり働く期間は受け付けない。
+    ListenForYou {
+        /// 働く出来事と効果。「自分」は効果を使ったプレイヤー。
+        trigger: Box<Trigger>,
+        /// 働く期間。
+        duration: Duration,
+    },
     /// `target` のポケモンそれぞれに、`duration` の間働く継続効果 `effect` をかける
     /// （「次の相手の番、このポケモンが受けるワザのダメージは「-30」される」など）。
     /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
@@ -1141,6 +1150,7 @@ impl Effect {
             | Effect::ReplacePrizes { player }
             | Effect::WinGame { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
+            Effect::ListenForYou { .. } => Recipient::Player(PlayerSpec::You),
             Effect::PlaceDamageCounters { target, .. }
             | Effect::RemoveDamageCounters { target, .. }
             | Effect::KnockOut { target }

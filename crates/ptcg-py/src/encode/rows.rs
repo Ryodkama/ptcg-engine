@@ -151,7 +151,7 @@ row! {
     EffectRow {
         side: Category(v::SIDE), "効果を受けているプレイヤーか、ポケモンの持ち主";
         pokemon: Entity, "効果を受けているポケモン。プレイヤーが受けている効果なら -1";
-        user: Category(v::SIDE), "効果を使ったプレイヤー。プレイヤーが受けている効果では 0";
+        user: Category(v::SIDE), "効果を使ったプレイヤー。プレイヤーが受けている効果では 0。あとで出来事に合わせて働く効果なら、使ったプレイヤー";
         effect: Category(v::EFFECT), "効果の種類。`on:` は、出来事に合わせて働く効果";
         amount: Number, "増減する量、数、ワザの並び順";
         sets_amount: Flag, "amount だけ増減するのではなく、amount にするか";

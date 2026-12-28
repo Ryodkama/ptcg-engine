@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use std::sync::Arc;
 
-use crate::applied::{AppliedEffects, Origin, PlayerEffects};
+use crate::applied::{AppliedEffects, Origin, PlayerEffects, PlayerListeners};
 use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
@@ -91,6 +91,8 @@ struct Board {
     effects: AppliedEffects,
     /// プレイヤーが受けている効果。
     player_effects: PlayerEffects,
+    /// プレイヤーが使った効果の、期限付きのリスナー。
+    player_listeners: PlayerListeners,
     /// 効果の条件に使う、これまでに起きたこと。
     history: History,
     /// 今の番に使った起動の特性。
@@ -111,6 +113,8 @@ struct SavedGameState<'a> {
     next_pokemon_id: PokemonId,
     effects: &'a AppliedEffects,
     player_effects: &'a PlayerEffects,
+    #[serde(skip_serializing_if = "PlayerListeners::is_empty")]
+    player_listeners: &'a PlayerListeners,
     history: &'a History,
     used_abilities: &'a UsedAbilities,
     triggers: &'a Triggers,
@@ -133,6 +137,7 @@ impl Serialize for GameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         } = &**board;
@@ -146,6 +151,7 @@ impl Serialize for GameState {
             next_pokemon_id: *next_pokemon_id,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
             triggers,
@@ -173,6 +179,8 @@ pub(crate) struct UncheckedGameState {
     effects: AppliedEffects,
     #[serde(default)]
     player_effects: PlayerEffects,
+    #[serde(default)]
+    player_listeners: PlayerListeners,
     // 記録を持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     history: History,
@@ -194,6 +202,7 @@ impl UncheckedGameState {
             next_pokemon_id,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
             triggers,
@@ -204,6 +213,7 @@ impl UncheckedGameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         };
@@ -230,6 +240,7 @@ pub(crate) struct MainActionParts {
     pub(crate) turn: TurnInfo,
     pub(crate) effects: AppliedEffects,
     pub(crate) player_effects: PlayerEffects,
+    pub(crate) player_listeners: PlayerListeners,
     pub(crate) history: History,
     pub(crate) used_abilities: UsedAbilities,
     pub(crate) setup_reports: [SetupReport; 2],
@@ -248,6 +259,7 @@ impl MainActionParts {
             turn: Some(self.turn),
             effects: self.effects,
             player_effects: self.player_effects,
+            player_listeners: self.player_listeners,
             history: self.history,
             used_abilities: self.used_abilities,
         };
@@ -337,6 +349,7 @@ impl GameState {
             turn: None,
             effects: AppliedEffects::default(),
             player_effects: PlayerEffects::default(),
+            player_listeners: PlayerListeners::default(),
             history: History::default(),
             used_abilities: UsedAbilities::default(),
         };
@@ -444,6 +457,7 @@ impl GameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         } = &**board;
@@ -451,6 +465,7 @@ impl GameState {
             .into_iter()
             .chain(effects.origins().map(Origin::card))
             .chain(player_effects.origins().map(Origin::card))
+            .chain(player_listeners.origins().map(Origin::card))
             .chain(used_abilities.cards())
             .chain(history.public_cards())
             .collect()
@@ -560,10 +575,19 @@ impl GameState {
         &mut self.core.board.player_effects
     }
 
+    pub(crate) fn player_listeners(&self) -> &PlayerListeners {
+        &self.core.board.player_listeners
+    }
+
+    pub(crate) fn player_listeners_mut(&mut self) -> &mut PlayerListeners {
+        &mut self.core.board.player_listeners
+    }
+
     /// 番 `turn` の終わりで期限が切れる効果を、ポケモンとプレイヤーの両方から消す。
     pub(crate) fn end_effects(&mut self, turn: NonZeroU32) {
         self.core.board.effects.end_turn(turn);
         self.core.board.player_effects.end_turn(turn);
+        self.core.board.player_listeners.end_turn(turn);
     }
 
     pub(crate) fn history(&self) -> &History {
@@ -671,6 +695,7 @@ impl GameState {
             turn,
             effects,
             player_effects,
+            player_listeners,
             history,
             used_abilities,
         } = &mut **board;
@@ -679,6 +704,7 @@ impl GameState {
         *turn = None;
         *effects = AppliedEffects::default();
         *player_effects = PlayerEffects::default();
+        *player_listeners = PlayerListeners::default();
         *history = History::default();
         *used_abilities = UsedAbilities::default();
         *triggers = Triggers::default();
@@ -2573,7 +2599,8 @@ impl GameState {
                 violations.push(InvariantViolation::ExpiredEffect(pokemon));
             }
         }
-        for (player, last_turn) in self.core.board.player_effects.holders() {
+        let on_players = self.core.board.player_effects.holders();
+        for (player, last_turn) in on_players.chain(self.core.board.player_listeners.holders()) {
             let expired = match (turn, last_turn) {
                 (Some(turn), Some(last)) => last < turn,
                 (None, _) | (Some(_), None) => true,

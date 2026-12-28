@@ -57,7 +57,10 @@ pub(super) fn check(state: &GameState) -> Result<(), Excess> {
     let records = [state.used_abilities().len(), state.triggers().len()];
     let records = records.into_iter().fold(history, usize::saturating_add);
     let effects = state.effects();
-    let count = effects.len().saturating_add(state.player_effects().len());
+    let on_players = [state.player_effects().len(), state.player_listeners().len()];
+    let count = on_players
+        .into_iter()
+        .fold(effects.len(), usize::saturating_add);
     check_counts(records, count)?;
     if state.frames().count() > MAX_FRAMES {
         return Err(Excess::EffectTree);
@@ -74,7 +77,8 @@ pub(super) fn check(state: &GameState) -> Result<(), Excess> {
         #[cfg(test)]
         Frame::Test(_) => Some(0),
     });
-    let listeners = effects.listeners().map(work);
+    let of_players = state.player_listeners().effects();
+    let listeners = effects.listeners().chain(of_players).map(work);
     let total = frames.chain(listeners).try_fold(0, add);
     total.map(|_| ()).ok_or(Excess::EffectTree)
 }

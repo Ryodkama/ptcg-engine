@@ -859,6 +859,11 @@ impl<'a> Writer<'a> {
                 self.trigger(trigger)?,
                 self.name("Duration", duration)
             ),
+            Effect::ListenForYou { trigger, duration } => format!(
+                "Effect::ListenForYou {{ trigger: Box::new({}), duration: {} }}",
+                self.trigger(trigger)?,
+                self.name("Duration", duration)
+            ),
             Effect::Heal { target, amount } => format!(
                 "Effect::Heal {{ target: {}, amount: {} }}",
                 self.target(*target),

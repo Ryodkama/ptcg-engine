@@ -12,7 +12,9 @@ use super::{
     DeckSituation, DeclarableAbility, KnockOutSituation, OpponentKnowledge, PokemonSituation,
     PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
 };
-use crate::applied::{AppliedEffects, AppliedKind, Origin, PlayerEffects, Recorded};
+use crate::applied::{
+    AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
+};
 use crate::card::CardInstance;
 use crate::catalog::CardCatalog;
 use crate::damage::DamageCounters;
@@ -92,6 +94,7 @@ impl Situation {
             turn,
             effects: log.effects,
             player_effects: log.player_effects,
+            player_listeners: log.player_listeners,
             history: log.history,
             used_abilities: log.used_abilities,
             setup_reports: PlayerId::ALL.map(|player| {
@@ -185,7 +188,7 @@ impl Situation {
             effects = side
                 .field()
                 .map(|pokemon| pokemon.effects.len())
-                .chain([side.effects.len()])
+                .chain([side.effects.len(), side.listeners.len()])
                 .fold(effects, usize::saturating_add);
         }
         check_counts(records, effects).map_err(SituationError::TooLarge)?;
@@ -198,7 +201,8 @@ impl Situation {
             PokemonEffect::Continuous(_) => true,
             PokemonEffect::Listener(trigger) => work(&trigger.effect).is_some(),
         });
-        if fits {
+        let mut listeners = sides.into_iter().flat_map(|side| &side.listeners);
+        if fits && listeners.all(|listener| work(&listener.trigger.effect).is_some()) {
             Ok(())
         } else {
             Err(SituationError::TooLarge(Excess::EffectTree))
@@ -211,6 +215,7 @@ impl Situation {
 struct Log {
     effects: AppliedEffects,
     player_effects: PlayerEffects,
+    player_listeners: PlayerListeners,
     history: History,
     used_abilities: UsedAbilities,
 }
@@ -553,6 +558,15 @@ impl<'a> Table<'a> {
 
     /// 前に見えたことのあるカード。相手のカードがどこにも見えなければ、見えない領域のどこかにあるとする。
     fn find(&mut self, seen: SeenCard) -> Result<CardIdx, SituationError> {
+        self.find_except(seen, &[])
+    }
+
+    /// [`Self::find`] と同じ。`taken` のカードは、ほかに無いときだけ選ぶ。
+    fn find_except(
+        &mut self,
+        seen: SeenCard,
+        taken: &[CardIdx],
+    ) -> Result<CardIdx, SituationError> {
         let SeenCard { owner, id, pokemon } = seen;
         self.check_defined(id)?;
         let field = of(&self.field, owner);
@@ -572,18 +586,21 @@ impl<'a> Table<'a> {
             .filter(|(_, card)| card.owner() == owner && card.id() == id)
             .min_by_key(|(idx, card)| {
                 let on_field = field.iter().any(|(_, cards)| cards.contains(idx));
-                (on_field, !card.is_known_by(self.me))
+                (taken.contains(idx), on_field, !card.is_known_by(self.me))
             });
-        if let Some(&(idx, _)) = found {
+        let found = found.map(|&(idx, _)| idx);
+        if let Some(idx) = found.filter(|idx| !taken.contains(idx)) {
             return Ok(idx);
         }
         let unknown = self
             .cards
             .iter_mut()
             .find(|(_, card)| card.owner() == owner && card.id() == UNKNOWN);
-        let (idx, card) = unknown.ok_or(SituationError::MissingCard { owner, id })?;
-        card.assume(id);
-        Ok(*idx)
+        if let Some((idx, card)) = unknown {
+            card.assume(id);
+            return Ok(*idx);
+        }
+        found.ok_or(SituationError::MissingCard { owner, id })
     }
 
     fn find_in(&self, cards: &[CardIdx], id: CardId) -> Option<CardIdx> {
@@ -595,12 +612,20 @@ impl<'a> Table<'a> {
     }
 
     fn origin(&mut self, source: SourceCard) -> Result<Origin, SituationError> {
+        self.origin_except(source, &[])
+    }
+
+    fn origin_except(
+        &mut self,
+        source: SourceCard,
+        taken: &[CardIdx],
+    ) -> Result<Origin, SituationError> {
         Ok(match source {
-            SourceCard::Attack(card) => Origin::Attack(self.find(card)?),
-            SourceCard::Ability(card) => Origin::Ability(self.find(card)?),
-            SourceCard::Trainer(card) => Origin::Trainer(self.find(card)?),
-            SourceCard::Tool(card) => Origin::Tool(self.find(card)?),
-            SourceCard::Energy(card) => Origin::Energy(self.find(card)?),
+            SourceCard::Attack(card) => Origin::Attack(self.find_except(card, taken)?),
+            SourceCard::Ability(card) => Origin::Ability(self.find_except(card, taken)?),
+            SourceCard::Trainer(card) => Origin::Trainer(self.find_except(card, taken)?),
+            SourceCard::Tool(card) => Origin::Tool(self.find_except(card, taken)?),
+            SourceCard::Energy(card) => Origin::Energy(self.find_except(card, taken)?),
         })
     }
 
@@ -665,6 +690,17 @@ impl<'a> Table<'a> {
                 .player_effects
                 .restore(player, passive, period, origin, except);
             if !kept {
+                return Err(SituationError::Turn(0));
+            }
+        }
+        // 同時に働くときの順番は出どころのカードで選ぶので、同じ名前でも別のカードにする。
+        let mut taken = Vec::new();
+        for listener in &side.listeners {
+            let origin = self.origin_except(listener.source, &taken)?;
+            taken.push(origin.card());
+            let (trigger, period) = (listener.trigger.clone(), listener.period);
+            let listeners = &mut log.player_listeners;
+            if !listeners.restore(player, trigger, period, origin) {
                 return Err(SituationError::Turn(0));
             }
         }

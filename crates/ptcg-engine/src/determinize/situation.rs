@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{DeterminizeError, Excess};
 use crate::applied::EffectPeriod;
-use crate::catalog::{EnergyType, Passive};
+use crate::catalog::{EnergyType, Passive, Trigger};
 use crate::condition::{SpecialConditions, StrictConditions};
 use crate::config::{GameConfig, StrictConfig};
 use crate::damage::DamageCounters;
@@ -268,6 +268,9 @@ pub struct PublicSide {
     /// このプレイヤーが受けている、期間つきの効果。受けた順。
     #[serde(default)]
     pub effects: Vec<PlayerEffectSituation>,
+    /// このプレイヤーが使った効果のうち、このあと出来事に合わせて働くもの。使った順。
+    #[serde(default)]
+    pub listeners: Vec<PlayerListenerSituation>,
     /// 前の番と今の番の中できぜつした、このプレイヤーのポケモン。きぜつした順。
     #[serde(default)]
     pub knock_outs: Vec<KnockOutSituation>,
@@ -303,6 +306,7 @@ impl PublicSide {
             discard: Vec::new(),
             stadium: None,
             effects: Vec::new(),
+            listeners: Vec::new(),
             knock_outs: Vec::new(),
             prizes_taken: Vec::new(),
             played: Vec::new(),
@@ -428,6 +432,18 @@ pub struct PlayerEffectSituation {
     /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
     #[serde(default)]
     pub except: Vec<u8>,
+}
+
+/// プレイヤーが使った効果のうち、このあと出来事に合わせて働くもの 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerListenerSituation {
+    /// 働く出来事と効果。「自分」は、効果を使ったプレイヤー。
+    pub trigger: Trigger,
+    /// 働く期間。
+    pub period: EffectPeriod,
+    /// 効果を出したカード。
+    pub source: SourceCard,
 }
 
 /// 番の中できぜつしたポケモン 1 匹。番の後のポケモンチェックでのきぜつは含まない。

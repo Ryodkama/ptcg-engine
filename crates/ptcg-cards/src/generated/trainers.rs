@@ -7112,6 +7112,51 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の山札を{n}枚引く。このカードを使った番の終わりに、自分の手札が{n}枚以上あるなら、自分の手札をすべてトラッシュする。（値 4、5）
+    Entry {
+        key: "自分の山札を4枚引く。\
+              このカードを使った番の終わりに、自分の手札が5枚以上あるなら、\
+              自分の手札をすべてトラッシュする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(4),
+                },
+                Effect::ListenForYou {
+                    trigger: Box::new(Trigger {
+                        when: TriggerWhen::EndOfTurn(Whose::Own),
+                        effect: Effect::when(
+                            Cond::Compare(
+                                Expr::CardsIn {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Hand,
+                                },
+                                Cmp::Ge,
+                                n(5),
+                            ),
+                            Effect::seq([
+                                Effect::CollectCards {
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Hand,
+                                    },
+                                    filter: CardFilter::Any,
+                                    store: Var(0),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(0),
+                                    to: Destination::Discard,
+                                },
+                            ]),
+                        ),
+                    }),
+                    duration: Duration::ThisTurn,
+                },
+            ]))
+            .into())
+        },
+    },
     // 句 自分の山札を上から{n}枚トラッシュする。（値 2）
     Entry {
         key: "自分の山札を上から2枚トラッシュする。",

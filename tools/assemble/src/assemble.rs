@@ -1975,6 +1975,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::AttachEnergy { .. }
         | Effect::AttachEnergyToEach { .. }
         | Effect::Listen { .. }
+        | Effect::ListenForYou { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }

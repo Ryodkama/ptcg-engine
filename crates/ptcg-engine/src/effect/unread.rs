@@ -206,6 +206,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ApplyContinuousToPlayer { .. }
+        | Effect::ListenForYou { .. }
         | Effect::EndTurn
         | Effect::TakePrizes { .. }
         | Effect::ReplacePrizes { .. }

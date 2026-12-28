@@ -14,7 +14,7 @@ use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
 use crate::determinize::{InformationSet, of};
-use crate::effect::{Cond, Effect, Expr, Flips, Target, Var, holds_now};
+use crate::effect::{Cond, Effect, Expr, Flips, PlayerSpec, Target, Var, holds_now};
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
@@ -263,6 +263,34 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
             pokemon: 2
         }
     );
+}
+
+/// 番の終わりに働くことにした効果は、書いたとおりに組み立てられ、公開の情報として見える。
+#[test]
+fn an_effect_waiting_for_the_end_of_the_turn_is_kept() {
+    let listener = PlayerListenerSituation {
+        trigger: Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Own),
+            effect: Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(1),
+            },
+        },
+        period: EffectPeriod::DuringTurn(3),
+        source: SourceCard::Trainer(SeenCard {
+            owner: THEM,
+            id: ITEM,
+            pokemon: None,
+        }),
+    };
+    let mut situation = small_situation();
+    situation.opponent.public.listeners = vec![listener.clone()];
+    let info = situation.information_set(catalog()).unwrap();
+    let written = info.situation().unwrap();
+    assert_eq!(written.opponent.public.listeners, [listener]);
+    let seen = info.observe();
+    assert_eq!(seen.player(THEM).listeners().len(), 1);
+    assert!(seen.player(ME).listeners().is_empty());
 }
 
 /// おたがいのベンチが 6 匹で、`WIDE` を相手が出している。自分の手札に、別のスタジアムがある。

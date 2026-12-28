@@ -699,6 +699,33 @@ fn game_with_an_effect() -> Game {
     })
 }
 
+/// 番の終わりに働くことにした効果は、使ったプレイヤーの行になる。
+#[test]
+fn an_effect_waiting_for_the_end_of_the_turn_is_a_row() {
+    let game = edited(&testing::cards(), &game_in_progress(), |state| {
+        let active = state["players"][0]["active"].clone();
+        state["player_listeners"] = json!([{
+            "player": "P0",
+            "trigger": {
+                "when": {"EndOfTurn": "Own"},
+                "effect": {"ShuffleDeck": {"player": "You"}},
+            },
+            "span": {"Through": 99},
+            "origin": {"Attack": active["card"]},
+        }]);
+    });
+    for viewer in PlayerId::ALL {
+        let mut encoding = Encoding::default();
+        game.encode(viewer, &mut encoding).unwrap();
+        let of = |name| column(&encoding, Table::Effects, name);
+        assert_eq!(of("side"), [side(viewer, PlayerId::P0)]);
+        assert_eq!(of("user"), of("side"));
+        assert_eq!(of("pokemon"), [NO_ROW]);
+        let kind = v::trigger(TriggerWhen::EndOfTurn(Whose::Own));
+        assert_eq!(of("effect"), [kind]);
+    }
+}
+
 /// 使い回しても、前の中身が残らない。
 #[test]
 fn a_reused_encoding_equals_a_new_one() {

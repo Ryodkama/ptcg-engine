@@ -1554,6 +1554,7 @@ impl Choices {
             | Effect::AttachEnergy { .. }
             | Effect::AttachEnergyToEach { .. }
             | Effect::Listen { .. }
+            | Effect::ListenForYou { .. }
             | Effect::ApplyContinuous { .. }
             | Effect::ApplyContinuousToPlayer { .. }
             | Effect::ApplyCondition { .. }

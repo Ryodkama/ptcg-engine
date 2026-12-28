@@ -6,8 +6,9 @@ use ptcg_cards::CardDb;
 use ptcg_engine::{
     AttachedTo, AttackerKind, BaseDamageChange, CardId, ConditionImmunity, ContinuousEffect,
     CounterChange, CounterCondition, DamageCondition, DamageSize, EffectPeriod, EffectSource,
-    EnergyType, KnockOutCondition, PassiveCondition, PlayerEffectView, PokemonEffect,
-    PokemonEffectView, PrizeSource, Recipients, SpecialCondition, TriggerPokemon, TriggerWhen,
+    EnergyType, KnockOutCondition, PassiveCondition, PlayerEffectView, PlayerListenerView,
+    PokemonEffect, PokemonEffectView, PrizeSource, Recipients, SpecialCondition, TriggerPokemon,
+    TriggerWhen, Whose,
 };
 use serde::Serialize;
 
@@ -49,6 +50,17 @@ pub(super) fn on_player(db: &CardDb, turn: i32, view: &PlayerEffectView) -> Effe
         ..common(db, turn, view.period(), view.source())
     }
     .with(v::continuous(passive.effect), continuous(passive.effect))
+}
+
+/// [`on_pokemon`] と同じ。プレイヤーが使った効果のうち、このあと出来事に合わせて働くもの。
+pub(super) fn of_player(db: &CardDb, turn: i32, view: &PlayerListenerView) -> EffectRow {
+    let trigger = view.trigger();
+    EffectRow {
+        recipients: v::recipients_code(Recipients::Players(Whose::Own)),
+        signature: signature(trigger),
+        ..common(db, turn, view.period(), view.source())
+    }
+    .with(v::trigger(trigger.when), listener(trigger.when))
 }
 
 fn common(db: &CardDb, turn: i32, period: EffectPeriod, source: Option<EffectSource>) -> EffectRow {

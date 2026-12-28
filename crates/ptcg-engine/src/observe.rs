@@ -119,6 +119,7 @@ pub struct PlayerView {
     playing: Vec<CardView>,
     setup: SetupReport,
     effects: Vec<PlayerEffectView>,
+    listeners: Vec<PlayerListenerView>,
     knock_outs: Vec<KnockOutView>,
     played: Vec<CardId>,
     once_per_game: Vec<CardId>,
@@ -191,6 +192,13 @@ impl PlayerView {
     #[must_use]
     pub fn effects(&self) -> &[PlayerEffectView] {
         &self.effects
+    }
+
+    /// このプレイヤーが使った効果のうち、このあと出来事に合わせて働くもの（「このカードを使った番の終わりに、
+    /// 〜する」）。使った順。公開の情報。
+    #[must_use]
+    pub fn listeners(&self) -> &[PlayerListenerView] {
+        &self.listeners
     }
 
     /// 今の番と 1 つ前の番にきぜつした、このプレイヤーのポケモン。きぜつした順。番の後のポケモンチェックでの
@@ -477,6 +485,34 @@ impl PlayerEffectView {
     }
 }
 
+/// プレイヤーが使った効果のうち、このあと出来事に合わせて働くもの 1 つの見え方。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlayerListenerView {
+    trigger: Trigger,
+    period: EffectPeriod,
+    source: Option<EffectSource>,
+}
+
+impl PlayerListenerView {
+    /// 働く出来事と効果。「自分」は、効果を使ったプレイヤー。
+    #[must_use]
+    pub fn trigger(&self) -> &Trigger {
+        &self.trigger
+    }
+
+    /// 働く期間。
+    #[must_use]
+    pub fn period(&self) -> EffectPeriod {
+        self.period
+    }
+
+    /// 効果を出したカード。[`PokemonEffectView::source`] と同じく、添字は出さない。
+    #[must_use]
+    pub fn source(&self) -> Option<EffectSource> {
+        self.source
+    }
+}
+
 /// 見えないことがある領域（手札、山札、サイド）の見え方。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HiddenZone {
@@ -665,6 +701,14 @@ impl GameState {
                         .iter()
                         .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
                         .collect(),
+                })
+                .collect(),
+            listeners: self
+                .recorded_listeners(owner)
+                .map(|(trigger, period, source)| PlayerListenerView {
+                    trigger: trigger.clone(),
+                    period,
+                    source: self.effect_source(source),
                 })
                 .collect(),
             knock_outs: self.knock_out_views(owner),

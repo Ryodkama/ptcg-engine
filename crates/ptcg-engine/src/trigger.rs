@@ -229,8 +229,8 @@ impl GameState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Pending {
     origin: Origin,
-    /// 「このポケモン」。
-    holder: PokemonId,
+    /// 「このポケモン」。プレイヤーのリスナーには無い。
+    holder: Option<PokemonId>,
     effect: Effect,
     /// 効果を使ったプレイヤー。前の版の保存データには無く、そのときは `origin` のカードの持ち主とする。
     #[serde(default)]
@@ -374,7 +374,7 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
         .filter(|trigger| matches!(trigger.when, TriggerWhen::DiscardedByHoldersAttack(_)))
         .map(|trigger| Pending {
             origin: Origin::Energy(energy),
-            holder: pokemon,
+            holder: Some(pokemon),
             effect: trigger.effect.clone(),
             user: Some(card.owner()),
             event: occasion.facts(),
@@ -403,7 +403,7 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
             let triggers = state.catalog().trainer_triggers(id).iter();
             triggers.filter(hears).map(move |trigger| Pending {
                 origin: Origin::Trainer(stadium),
-                holder: pokemon,
+                holder: Some(pokemon),
                 effect: trigger.effect.clone(),
                 user: Some(user),
                 event: occasion.facts(),
@@ -412,10 +412,10 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
         .collect()
 }
 
-/// 出来事を聞いているもの。特性か、場のポケモンにかけた期限付きのリスナー。
+/// 出来事を聞いているもの。特性か、場のポケモンかプレイヤーの期限付きのリスナー。
 struct Listener<'a> {
-    /// 「このポケモン」。
-    holder: PokemonId,
+    /// 「このポケモン」。プレイヤーのリスナーには無い。
+    holder: Option<PokemonId>,
     /// 効果を使ったプレイヤー。「自分」「相手」をこのプレイヤーから見る。
     user: PlayerId,
     origin: Origin,
@@ -425,7 +425,8 @@ struct Listener<'a> {
 }
 
 /// 今聞いているもの。番のプレイヤー、相手の順に、バトル場、ベンチの順で、特性（表記の順）、
-/// 付いているどうぐ（つけた順）、付いている特殊エネルギー（つけた順）、受けたリスナー（受けた順）と並べる。
+/// 付いているどうぐ（つけた順）、付いている特殊エネルギー（つけた順）、受けたリスナー（受けた順）、そのあとに
+/// プレイヤーのリスナー（使った順）と並べる。
 /// 並びは順番を選ぶ判断の選択肢の並びにだけ使う。
 fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     let phase = state.phase();
@@ -434,7 +435,8 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     for player in [turn.player(), turn.player().opponent()] {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();
-            let holder = pokemon.id();
+            let id = pokemon.id();
+            let holder = Some(id);
             if let Some(instance) = state.card(card) {
                 for ability in state.catalog().abilities(instance.id()) {
                     let is_active = || {
@@ -505,7 +507,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
             }
             listeners.extend(
                 state
-                    .listeners_on(holder, phase)
+                    .listeners_on(id, phase)
                     .map(|(trigger, origin, user)| Listener {
                         holder,
                         user,
@@ -515,6 +517,14 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     }),
             );
         }
+        let own = state.listeners_of(player, phase);
+        listeners.extend(own.map(|(trigger, origin)| Listener {
+            holder: None,
+            user: player,
+            origin,
+            trigger,
+            once: None,
+        }));
     }
     listeners
 }
@@ -544,7 +554,7 @@ impl Listener<'_> {
                     Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
                 )
             })
-            .all(|cond| holds_now(state, cond, self.user, Some(self.holder)))
+            .all(|cond| holds_now(state, cond, self.user, self.holder))
     }
 
     fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
@@ -552,7 +562,7 @@ impl Listener<'_> {
             TriggerWhen::Damaged => matches!(
                 occasion,
                 Occasion::Event(TriggerEvent::Damaged { pokemon, received: true, .. })
-                    if pokemon == self.holder
+                    if Some(pokemon) == self.holder
             ),
             TriggerWhen::DamagedInActiveByOpponent => matches!(
                 occasion,
@@ -561,7 +571,7 @@ impl Listener<'_> {
                     received: true,
                     in_active_by_opponent: true,
                     ..
-                }) if pokemon == self.holder
+                }) if Some(pokemon) == self.holder
             ),
             TriggerWhen::DamagedByOpponent => matches!(
                 occasion,
@@ -570,7 +580,7 @@ impl Listener<'_> {
                     received: true,
                     by_opponent: true,
                     ..
-                }) if pokemon == self.holder
+                }) if Some(pokemon) == self.holder
             ),
             TriggerWhen::OwnDamagedInActiveByOpponent(wanted) => {
                 // ワザを使うのは番のプレイヤーなので、受けたのは相手の番の、自分のポケモン。
@@ -620,7 +630,7 @@ impl Listener<'_> {
                 else {
                     return false;
                 };
-                pokemon == self.holder
+                Some(pokemon) == self.holder
                     && attached.energy == self.origin.card()
                     && match to {
                         AttachedTo::Any => true,
@@ -658,7 +668,7 @@ impl Listener<'_> {
         owner: PlayerId,
     ) -> bool {
         match wanted {
-            TriggerPokemon::This => pokemon == self.holder,
+            TriggerPokemon::This => Some(pokemon) == self.holder,
             TriggerPokemon::Field(whose) => is_whose(whose, self.user, owner),
             TriggerPokemon::Active(whose) => {
                 let active = state.zones(owner).active();

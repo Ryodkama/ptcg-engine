@@ -463,6 +463,7 @@ impl<'a> Tracer<'a> {
                 }
             }
             Effect::ApplyContinuousToPlayer { .. }
+            | Effect::ListenForYou { .. }
             | Effect::EndTurn
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }

@@ -15,7 +15,8 @@ use crate::phrase::cards::put_on_top;
 use crate::phrase::field::{own_discard, strip};
 use crate::phrase::usage::hide_rest;
 use crate::phrase::{
-    BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand_of, up_to,
+    BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand, hand_of,
+    up_to,
 };
 use crate::slot::{name_part, special_energy, traits};
 
@@ -126,6 +127,26 @@ pub(super) fn call_opponents_basics(count: u16, v: &mut Vars) -> Result<Effect, 
 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
+    Whole {
+        key: "自分の山札を{n}枚引く。このカードを使った番の終わりに、自分の手札が{n}枚以上あるなら、\
+              自分の手札をすべてトラッシュする。",
+        build: |p, v| {
+            let many = Cond::Compare(hand(YOU), Cmp::Ge, Expr::Const(p.n(1)?));
+            let all = discard_all(hand_of(YOU), CardFilter::Any, v.fresh()?);
+            let trigger = Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Own),
+                effect: Effect::when(many, all),
+            };
+            Ok(Effect::seq([
+                draw(p.n(0)?),
+                Effect::ListenForYou {
+                    trigger: Box::new(trigger),
+                    duration: Duration::ThisTurn,
+                },
+            ])
+            .into())
+        },
+    },
     Whole {
         key: "自分のトラッシュから、名前に「オーガポン」とつく「ポケモンex」を1枚選び、\
               自分の場の、名前に「オーガポン」とつく「ポケモンex」1匹と入れ替える\

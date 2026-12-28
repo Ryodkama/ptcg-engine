@@ -640,10 +640,10 @@ impl EffectFrame {
     }
 
     /// 出来事に合わせて働く効果として、「このポケモン」を `pokemon` にする。期限付きのリスナーでは、
-    /// かけた先のポケモン。
-    pub(crate) fn listened_by(self, pokemon: PokemonId) -> Self {
+    /// かけた先のポケモンで、プレイヤーのリスナーなら `None`。
+    pub(crate) fn listened_by(self, pokemon: Option<PokemonId>) -> Self {
         Self {
-            pokemon: Some(pokemon),
+            pokemon,
             listened: true,
             ..self
         }
@@ -1568,6 +1568,11 @@ impl EffectFrame {
                     }
                     let kind = AppliedKind::Listener((*trigger).clone());
                     state.apply_effect(card, kind, duration, self.origin, self.owner)?;
+                    self.mark_performed();
+                }
+            }
+            Effect::ListenForYou { trigger, duration } => {
+                if state.listen_for_player(self.owner, *trigger, duration, self.origin)? {
                     self.mark_performed();
                 }
             }
