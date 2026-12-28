@@ -345,7 +345,7 @@ pub(crate) const TRAINER_FRAMES: &[Frame] = &[
             Ok(vec![Part::When(Cond::And(all.collect::<Result<_, _>>()?))])
         },
     },
-    // 使えるかは手札にあるうちに判定するので、このカードを数えて 1 枚。
+    // このカードは、手札の枚数に数えない。
     Frame {
         key: "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。",
         build: |_| {
@@ -356,7 +356,7 @@ pub(crate) const TRAINER_FRAMES: &[Frame] = &[
             Ok(vec![Part::When(Cond::Compare(
                 hand,
                 Cmp::Eq,
-                Expr::Const(1),
+                Expr::Const(0),
             ))])
         },
     },

@@ -2424,7 +2424,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     zone: CardZone::Hand,
                 },
                 Cmp::Eq,
-                n(1),
+                n(0),
             ))
             .into())
         },
@@ -2449,7 +2449,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     zone: CardZone::Hand,
                 },
                 Cmp::Eq,
-                n(1),
+                n(0),
             ))
             .into())
         },
@@ -2637,7 +2637,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         zone: CardZone::Hand,
                     },
                     Cmp::Ge,
-                    n(3),
+                    n(2),
                 ),
                 Cond::Compare(
                     Expr::CardsMatching {
@@ -8019,7 +8019,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     zone: CardZone::Hand,
                 },
                 Cmp::Ge,
-                n(2),
+                n(1),
             ))
             .into())
         },
@@ -8049,7 +8049,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     zone: CardZone::Hand,
                 },
                 Cmp::Ge,
-                n(3),
+                n(2),
             ))
             .into())
         },

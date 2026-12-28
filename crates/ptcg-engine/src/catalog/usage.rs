@@ -9,7 +9,7 @@ use crate::effect::{CardFilter, Cond, Effect};
 /// トレーナーズや起動の特性を使うときの定義。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UseEffect {
-    /// 使える条件。満たさなければ使えない（「●●なら使える」）。
+    /// 使える条件。満たさなければ使えない（「●●なら使える」）。使うトレーナーズ自身は、手札の枚数に数えない。
     pub condition: Cond,
     /// 使うためにすること。払えなければ使えない（「手札を 2 枚トラッシュしなければ使えない」）。
     pub cost: Option<UseCost>,

@@ -88,13 +88,24 @@ pub(crate) fn holds_now(
     owner: PlayerId,
     pokemon: Option<PokemonId>,
 ) -> bool {
+    holds_when_playing(state, cond, owner, pokemon, None)
+}
+
+/// [`holds_now`] を、使うトレーナーズ `playing` を手札に数えずに判定する。
+pub(crate) fn holds_when_playing(
+    state: &GameState,
+    cond: &Cond,
+    owner: PlayerId,
+    pokemon: Option<PokemonId>,
+    playing: Option<CardIdx>,
+) -> bool {
     let vars = Vars::default();
     let scope = Scope {
         state,
         owner,
         pokemon,
         vars: &vars,
-        playing: None,
+        playing,
         source: None,
         knocked_out: &[],
         damage_dealt: 0,

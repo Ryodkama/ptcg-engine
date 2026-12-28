@@ -19,7 +19,7 @@ mod tree;
 mod unread;
 mod var_table;
 
-pub(crate) use change::{cabt_attack_may_change, holds_now, may_change};
+pub(crate) use change::{cabt_attack_may_change, holds_now, holds_when_playing, may_change};
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{attached_unit, field_pokemon, matches_filter, same_name};
 pub(crate) use frame::{Advance, EffectFrame};

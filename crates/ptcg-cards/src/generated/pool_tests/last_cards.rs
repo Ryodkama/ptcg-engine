@@ -126,6 +126,24 @@ fn a_borrowed_supporter_needs_its_cost() {
     }
 }
 
+/// 手札の枚数の条件は、使うカードを除いて数える。トラッシュしたカードは手札に無いので、ほかの手札だけで決まる。
+#[test]
+fn a_borrowed_supporter_is_not_counted_in_the_hand() {
+    const ONLY: &str = "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。自分の山札から好きなカードを2枚まで選び、手札に加える。そして山札を切る。";
+    const TWO: &str = "自分の手札を2枚選び、好きな順番に入れ替えて、山札の下にもどす。その後、山札を4枚引く。（自分の手札を2枚もどせないなら、このカードは使えない。）";
+    for (text, hand, usable) in [
+        (ONLY, 0, true),
+        (ONLY, 1, false),
+        (TWO, 1, false),
+        (TWO, 2, true),
+    ] {
+        let you = Side::new().hand(vec![GRASS; hand]);
+        let mut game = borrowing(TrainerKind::Supporter, text, you, plain());
+        hit(&mut game);
+        assert_eq!(game.waiting().0 == YOU, usable, "手札 {hand} 枚の {text}");
+    }
+}
+
 /// ワザの効果なので、「ワザの効果を受けない」ポケモンは入れ替わらない（公式 Q&A の「ミストエネルギー」）。
 #[test]
 fn a_borrowed_supporter_is_an_effect_of_the_attack() {

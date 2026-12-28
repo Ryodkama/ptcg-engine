@@ -14,7 +14,7 @@ use crate::catalog::{UseCost, UseEffect};
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::effect::{CardFilter, EffectFrame, holds_now, may_change};
+use crate::effect::{CardFilter, EffectFrame, holds_when_playing, may_change};
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
@@ -216,11 +216,16 @@ struct User {
 /// `usage` を今使えるか。使える条件を満たし、コストを払え、使っても何も変わらないと
 /// 分かってはいない（上級ガイド p.7、9〜11）。
 fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
-    holds_now(state, &usage.condition, user.player, user.pokemon)
-        && usage
-            .cost
-            .as_ref()
-            .is_none_or(|cost| can_pay(state, cost, user))
+    holds_when_playing(
+        state,
+        &usage.condition,
+        user.player,
+        user.pokemon,
+        user.playing,
+    ) && usage
+        .cost
+        .as_ref()
+        .is_none_or(|cost| can_pay(state, cost, user))
         && may_change(
             state,
             &usage.effect,

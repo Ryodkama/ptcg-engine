@@ -922,7 +922,7 @@ fn trainer_conditions_and_costs() {
         ),
         (
             "このカードは、自分の手札がこのカード1枚だけのときにしか使えない。",
-            when(Cond::Compare(hand, Cmp::Eq, c(1))),
+            when(Cond::Compare(hand, Cmp::Eq, c(0))),
         ),
         (
             "このカードは、先攻プレイヤーの最初の番でも使える。",
