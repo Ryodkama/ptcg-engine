@@ -8,6 +8,7 @@
 //! JSON で書く（既定は `data/cards.json`）。エラーになったカードがあれば、一覧を出して
 //! 何も書かずに失敗する。`--skip-invalid` を付けると、そのカードを除いて書く。
 
+mod corrections;
 mod generate;
 mod groups;
 mod input;
