@@ -51,6 +51,11 @@ description = "ptcg-py をビルドして、Python のテストを実行する"
 shell = "bash -c"
 run = "scripts/py-test.sh"
 
+[tasks."ffi:test"]
+description = "ptcg-ffi をビルドして、C で書いた例を動かす"
+shell = "bash -c"
+run = "scripts/ffi-test.sh"
+
 [tasks.check]
 description = "静的解析、fmt・clippy・テスト"
 depends = ["lint"]
