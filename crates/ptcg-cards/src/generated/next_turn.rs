@@ -6,8 +6,8 @@ use ptcg_engine::{
     AttackerKind, BaseDamageChange, CardTag, Cmp, Cond, ContinuousEffect, DamageCondition,
     DamageSize, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr, FieldFilter, Flips,
     KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    Position, Recipients, SpecialCondition, Stage, Target, TrainerKind, Trigger, TriggerPokemon,
-    TriggerWhen, Var, Whose,
+    Position, Recipients, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, Var, Whose,
 };
 
 use super::{continuous, n};
@@ -668,6 +668,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このワザを受けたポケモンに、相手が手札からエネルギーをつけたなら、相手の番は終わる。
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンに、\
+              相手が手札からエネルギーをつけたなら、相手の番は終わる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                    effect: Effect::EndTurn,
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
     // 全体 次の相手の番、このワザを受けたポケモンに、相手が手札からエネルギーをつけるたび、そのポケモンにダメカンを{n}個のせる。（値 8）
     Entry {
         key: "次の相手の番、このワザを受けたポケモンに、\
@@ -879,6 +894,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     per: None,
                 },
             ])))
+        },
+    },
+    // 全体 次の相手の番、自分の「未来」のポケモン全員は、「ポケモンex」からワザのダメージを受けない。このポケモンがバトル場をはなれたら、この効果はなくなる。
+    Entry {
+        key: "次の相手の番、自分の「未来」のポケモン全員は、\
+              「ポケモンex」からワザのダメージを受けない。\
+              このポケモンがバトル場をはなれたら、この効果はなくなる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::Future)),
+                ),
+                effect: ContinuousEffect::NoAttackDamageFrom(AttackerKind::WithTag(CardTag::Ex)),
+                duration: Duration::OpponentsNextTurnWhileUserActive,
+                per: None,
+            }))
         },
     },
     // 全体 次の相手の番の終わりに、このワザを受けたポケモンと、ついているすべてのカードを、トラッシュする。
@@ -1150,6 +1183,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Duration::OwnNextTurn,
             )))
+        },
+    },
+    // 句 次の自分の番、自分のポケモン全員は、ワザが使えない。
+    // 規則 注記 （新しく場に出したポケモンもふくむ。）
+    Entry {
+        key: "次の自分の番、自分のポケモン全員は、ワザが使えない。\
+              （新しく場に出したポケモンもふくむ。）",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OwnNextTurn,
+                per: None,
+            }))
         },
     },
     // 句 次の自分の番の終わりまで、このワザを受けたポケモンの弱点は{type}タイプになる。（値 無色）

@@ -3,6 +3,7 @@
 use smallvec::SmallVec;
 
 use crate::catalog::{EnergyType, Provides};
+use crate::config::RuleSet;
 use crate::ids::CardIdx;
 
 /// 付いているエネルギー 1 枚。
@@ -69,87 +70,30 @@ impl EnergyUnits {
             .map(|unit| unit.card)
     }
 
-    /// エネルギーを `count` 個トラッシュするかつけ替えるときに、`cards` を選んでよいか（p.24、30）。
-    /// 選んだカードが合わせて `count` 個以上で、どの 1 枚を除いても足りなくなる。
-    /// 2 個ぶんのカード 1 枚で 1 個ぶんを払ってもよい。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "エネルギーをトラッシュする効果（#78 以降）ができるまでは、テストからだけ使う"
-        )
-    )]
-    pub(crate) fn is_minimal_cover(&self, cards: &[CardIdx], count: u32) -> bool {
-        let mut counts = Vec::with_capacity(cards.len());
-        for (i, &card) in cards.iter().enumerate() {
-            // 同じカードを 2 度選べない。
-            if cards.iter().take(i).any(|&c| c == card) {
-                return false;
-            }
-            let Some(unit) = self.0.iter().find(|unit| unit.card == card) else {
-                return false;
-            };
-            counts.push(u32::from(unit.count));
-        }
-        let sum: u32 = counts.iter().sum();
-        sum >= count && counts.iter().all(|&c| sum - c < count)
-    }
-
-    /// すでに `paid` 個（そのうち最も少ない 1 枚が `smallest` 個）を払ったあと、合わせて `count` 個を
-    /// 払い切るのに選べるカード。選び終えたときに、どの 1 枚を除いても足りなくなる選び方に
-    /// 入るものだけを返す（p.24、30）。払い切れないときは、すべてを返す。並びはつけた順。
-    pub(crate) fn cover_candidates(
-        &self,
-        paid: u32,
-        smallest: Option<u32>,
-        count: u32,
-    ) -> Vec<CardIdx> {
-        if paid >= count {
-            return Vec::new();
-        }
-        // どれも 1 個ぶんなら、どの選び方でも余らない。特殊エネルギーが無ければ、いつもこうなる。
-        let all_single = self.0.iter().all(|unit| unit.count == 1);
-        if all_single && smallest.is_none_or(|smallest| smallest == 1) {
-            return self.0.iter().map(|unit| unit.card).collect();
-        }
-        let need = count - paid;
-        let units: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
-        let usable: Vec<bool> = (0..units.len())
-            .map(|i| covers_with(&units, i, need, smallest))
-            .collect();
-        if !usable.contains(&true) {
-            return self.0.iter().map(|unit| unit.card).collect();
-        }
-        self.0
-            .iter()
-            .zip(usable)
-            .filter_map(|(unit, usable)| usable.then_some(unit.card))
-            .collect()
-    }
-
-    /// すでに `paid` 個（そのうち最も少ない 1 枚が `smallest` 個）を選んだあと、合わせて `count` 個まで
-    /// 選ぶのに、続けて選べるカード。選び終えるのはいつでもよいので、選んだところまでが、どの 1 枚を除いても
-    /// 足りなくなる選び方なら選べる。並びはつけた順。
-    pub(crate) fn up_to_candidates(
-        &self,
-        paid: u32,
-        smallest: Option<u32>,
-        count: u32,
-    ) -> Vec<CardIdx> {
-        let fits = |unit: &&EnergyUnit| {
-            let own = u32::from(unit.count);
-            let least = smallest.map_or(own, |smallest| smallest.min(own));
-            paid < count && paid.saturating_add(own).saturating_sub(least) < count
-        };
-        self.0.iter().filter(fits).map(|unit| unit.card).collect()
-    }
-
     /// `types` のうち、カード `cards` のエネルギーで 1 個ずつ満たせるタイプの数の最大。1 枚で複数個ぶんのエネルギーは、
     /// その個数のタイプまで満たせる。
     pub(crate) fn types_covered(&self, cards: &[CardIdx], types: &[EnergyType]) -> usize {
+        self.cover(cards, types, |unit| unit.count)
+    }
+
+    /// [`Self::types_covered`] と同じで、どの 1 枚も 1 個ぶんとしてだけ使う。
+    pub(crate) fn types_covered_by_one_each(
+        &self,
+        cards: &[CardIdx],
+        types: &[EnergyType],
+    ) -> usize {
+        self.cover(cards, types, |_| 1)
+    }
+
+    fn cover(
+        &self,
+        cards: &[CardIdx],
+        types: &[EnergyType],
+        count: impl Fn(&EnergyUnit) -> u8,
+    ) -> usize {
         let slots: Vec<Provides> = (self.0.iter())
             .filter(|unit| cards.contains(&unit.card))
-            .flat_map(|unit| std::iter::repeat_n(unit.provides, usize::from(unit.count)))
+            .flat_map(|unit| std::iter::repeat_n(unit.provides, usize::from(count(unit))))
             .take(MOST_SLOTS)
             .collect();
         cover_types(types, &slots, 0)
@@ -157,6 +101,10 @@ impl EnergyUnits {
 
     /// 合わせて `need` 個以上になる、最も少ない枚数。足りなければ、すべての枚数。
     pub(crate) fn fewest_cards(&self, need: u32) -> usize {
+        // ほとんどの場面では、どれも 1 個ぶん。
+        if self.0.iter().all(|unit| unit.count == 1) {
+            return usize::try_from(need).map_or(self.0.len(), |need| need.min(self.0.len()));
+        }
         let mut counts: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
         counts.sort_unstable_by(|a, b| b.cmp(a));
         let mut sum = 0_u32;
@@ -195,6 +143,19 @@ impl EnergyUnits {
             supply.saturating_add(less) >= need
         })
     }
+}
+
+/// ついているエネルギーを合わせて `count` 個選ぶとき、`cards` 枚で `units` 個ぶんを選んだあとに、あと何枚まで
+/// 選べるか。
+///
+/// 1 枚で複数個ぶんのエネルギーは、その個数までのどの数ぶんとして選んでもよいので、`count` 枚まで選べる（公式
+/// Q&A のフライゴン「デザートウインド」とメガニウム、シザリガー「ダブルニッパー」、ダッシュポーチ）。C++ 版は、
+/// 合わせて `count` 個に届いたところで終える。
+pub(crate) fn most_more_cards(rules: RuleSet, count: u32, cards: u32, units: u32) -> u32 {
+    count.saturating_sub(match rules {
+        RuleSet::Official => cards,
+        RuleSet::CabtCompatible => units,
+    })
 }
 
 /// ワザに必要なエネルギー。
@@ -267,56 +228,4 @@ fn distinct(types: &[EnergyType]) -> impl Iterator<Item = EnergyType> + '_ {
 fn count(types: &[EnergyType], energy_type: EnergyType) -> u32 {
     let n = types.iter().filter(|&&t| t == energy_type).count();
     u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-/// `units[i]` を含み、合計が `need` 以上で、最も少ない 1 枚（すでに払った `smallest` も含める）を
-/// 除くと `need` に届かない選び方があるか。最も少ない個数ごとに、届く合計を数え上げる。
-fn covers_with(units: &[u32], i: usize, need: u32, smallest: Option<u32>) -> bool {
-    let Some(&own) = units.get(i) else {
-        return false;
-    };
-    let mut mins: Vec<u32> = units.iter().copied().chain(smallest).collect();
-    mins.sort_unstable();
-    mins.dedup();
-    mins.into_iter().any(|min| {
-        // 選んだカードとすでに払ったものが、どれも `min` 個以上で、`min` 個のものを含む。
-        if min == 0 || own < min || smallest.is_some_and(|s| s < min) {
-            return false;
-        }
-        // 合計は need 以上 need + min 未満。
-        let cap = need.saturating_add(min);
-        let Ok(size) = usize::try_from(cap) else {
-            return false;
-        };
-        // 合計ごとに、（`min` 個のものを含まずに届くか、含んで届くか）。
-        let mut reach = vec![(false, false); size];
-        let start = usize::try_from(own).unwrap_or(usize::MAX);
-        let has = own == min || smallest == Some(min);
-        match reach.get_mut(start) {
-            Some(slot) if has => slot.1 = true,
-            Some(slot) => slot.0 = true,
-            None => return false,
-        }
-        for (j, &unit) in units.iter().enumerate() {
-            if j == i || unit < min {
-                continue;
-            }
-            let Ok(step) = usize::try_from(unit) else {
-                continue;
-            };
-            for sum in (0..size.saturating_sub(step)).rev() {
-                let (without, with) = reach.get(sum).copied().unwrap_or_default();
-                if let Some(slot) = reach.get_mut(sum + step) {
-                    if unit == min {
-                        slot.1 |= without || with;
-                    } else {
-                        slot.0 |= without;
-                        slot.1 |= with;
-                    }
-                }
-            }
-        }
-        let low = usize::try_from(need).unwrap_or(usize::MAX);
-        reach.iter().skip(low).any(|slot| slot.1)
-    })
 }

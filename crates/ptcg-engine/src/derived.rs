@@ -37,7 +37,7 @@ use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
 use hand::{HandEffect, HandLimits};
 use inputs::{FieldInput, Inputs, Placed};
 
-pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits};
+pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits, most_more_cards};
 pub(crate) use hand::{HandLimit, LimitReceiver};
 
 /// 継続効果の出どころ。

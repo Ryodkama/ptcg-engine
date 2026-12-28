@@ -686,16 +686,18 @@ impl AttackFrame {
         Some(false)
     }
 
-    /// 段階 2b。こんらんならコインを投げ、ウラならワザを使おうとしたポケモンにダメカンを 3 個のせ、
-    /// 失敗にする。ワザを使ったことにはならない（上級ガイド p.5）。コインの結果を待つなら `None`。
+    /// 段階 2b。こんらんならコインを投げ、ウラならワザを使おうとしたポケモンにダメカンをのせ、失敗にする。
+    /// 数は、こんらんにした効果が決めていなければ 3 個。ワザを使ったことにはならない（上級ガイド p.5）。コインの結果を待つなら `None`。
     fn fails_by_confusion(&self, state: &mut GameState) -> Result<Option<bool>, InternalError> {
-        const CONFUSION_COUNTERS: DamageCounters = DamageCounters(3);
-        let Some(card) = field_pokemon(state, self.attacker)
-            .filter(|pokemon| pokemon.conditions().has(SpecialCondition::Confused))
-            .map(FieldPokemon::card)
-        else {
+        const CONFUSION_COUNTERS: u8 = 3;
+        let confused = field_pokemon(state, self.attacker)
+            .filter(|pokemon| pokemon.conditions().has(SpecialCondition::Confused));
+        let Some(pokemon) = confused else {
             return Ok(Some(false));
         };
+        let card = pokemon.card();
+        let counters = pokemon.conditions().confusion_counters();
+        let counters = DamageCounters(counters.unwrap_or(CONFUSION_COUNTERS).into());
         let Some(face) = state.flip_coin() else {
             return Ok(None);
         };
@@ -709,7 +711,7 @@ impl AttackFrame {
         if face == CoinFace::Heads {
             return Ok(Some(false));
         }
-        state.put_damage_counters(card, CONFUSION_COUNTERS, None)?;
+        state.put_damage_counters(card, counters, None)?;
         Ok(Some(true))
     }
 

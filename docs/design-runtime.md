@@ -157,7 +157,6 @@ enum Response { One(Choice), Many(Vec<Choice>) }  // Many は apply_many で適�
 - 領域は、カードの添字の小さな配列（`SmallVec`）にし、多くの場合にヒープのメモリを確保しないようにします。
 - ログと出来事の列は、状態の外に置くか `Arc` で共有し、複製しません。強化学習と探索では、出来事の列を作らない設定にできます（design-decisions.md 10.4）。
 - 派生値（最大 HP、にげるコストなど）は、盤面（カード、領域、番、受けている効果）と一緒に `Cached` に入れて覚え、盤面を `&mut` で借りたら必ず使えなくなります。変える処理ごとに消すことはしません。次に要るときは、決まるもの（`Inputs`：場のカード、付いているカード、働いている効果など）を写し直し、前と同じなら前の値を使います。計算は `Inputs` だけを読みます（#201）。ダメカン、特殊状態、手札とトラッシュの枚数、とったサイドは、読む効果が場にあるときだけ写します（`reads_counts`。#218）。`step` が最後に出した判断も同じ仕組みで覚え、`apply` の検証と観測で使い直します。どちらも保存と比較に含めず、作り直した値との一致を `check_invariants` で確かめます。派生値は、複製した状態と `Arc` で共有します。
-- 付いているエネルギーがどれも 1 個ぶんなら、選び方の計算を省きます。特殊エネルギーの無いデッキでは、いつもこうなります（#201）。
 - カードの列とプレイヤーごとの領域は `Shared` に入れ、複製した状態と共有します。`&mut` で借りたときに初めて写します（#201）。
 - カードの定義は、カードの ID を添字にした表から引きます。
 - ベンチマークは `ptcg-cli bench` と criterion で用意し、M6（#28）で C++ 版と比べます。
@@ -250,6 +249,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 13 で、判断 `TrimTools`、`Reflip`、`Prize`、列 `decision_coins`、`coins_reflipped`、`face_up`、サイドの `slot`、サイドを選ぶ行動の `source`、プレイヤーが持つリスナーの行、効果の語彙（`ToolCapacity`、`ReflipAttackCoins`、`DiscardedFromDeckByOpponent`）を足しました（#226）。
 - 版 14 で、継続効果の語彙 `AddTypesOfOwnBench`、`AttackCostNamed`、`HealsDouble`、`DamageToOpponentsBench`、`IgnoresResistance` を足しました（#260）。
 - 版 15 で、待ち受けの語彙 `OwnNamedDamagedInActiveByOpponent`、`StayedAsleep` を足しました（#264）。
+- 版 16 で、場のポケモンの列 `confusion_counters` と、効果の列 `while_user_active` を足しました（#265）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

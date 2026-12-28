@@ -301,6 +301,16 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
         },
     },
     Frame {
+        key: "自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。",
+        build: |_| {
+            let benched = Cond::Not(Box::new(Cond::IsActive(Target::This)));
+            Ok(vec![
+                Part::Declared(DeclaredWhen::EnergyAttached),
+                Part::When(benched),
+            ])
+        },
+    },
+    Frame {
         key: "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。",
         build: |_| Ok(vec![Part::Declared(DeclaredWhen::MovedToBench)]),
     },
@@ -1596,6 +1606,7 @@ impl Choices {
             | Effect::MoveCardsRevealed { .. }
             | Effect::Reveal { .. }
             | Effect::Draw { .. }
+            | Effect::DrawFromBottom { .. }
             | Effect::DiscardDeckTop { .. }
             | Effect::ShuffleDeck { .. }
             | Effect::ShuffleHandIntoDeck { .. }

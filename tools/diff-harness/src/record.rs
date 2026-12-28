@@ -370,6 +370,12 @@ impl Recorder {
                 usage::collect(state, player, choice, &mut self.uses);
             }
             DecisionKind::RetreatEnergy { .. } => {
+                // 公式ルールでは、必要な個数に届いたあとも選べる。C++ 版は、そこで終える。
+                if decision.choices().contains(&Choice::Done) {
+                    return Err(Skip::Unmapped(
+                        "必要な個数に届いたあとの、にげるエネルギー".to_owned(),
+                    ));
+                }
                 self.observe(card_options(state, "discard_energy", decision), Some(state));
                 let card = card_of(state, choice).ok_or_else(unexpected)?;
                 self.events.push(Event::DiscardEnergy(player, card));
@@ -584,6 +590,10 @@ impl Recorder {
         choice: Choice,
     ) -> Result<(), Skip> {
         let unexpected = || Skip::Failed(format!("{:?} に {choice:?} は訳せない", decision.kind()));
+        let use_ability = |c: &Choice| matches!(c, Choice::UseAbility { .. });
+        if decision.choices().iter().any(use_ability) {
+            return Err(Skip::Unmapped(format!("{:?}", decision.kind())));
+        }
         let player = decision.player();
         let continues = self
             .pending_order

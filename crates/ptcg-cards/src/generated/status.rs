@@ -856,6 +856,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 ダメカンがのっている相手のポケモン全員に、それぞれダメカンを{n}個のせる。（値 2）
+    Entry {
+        key: "ダメカンがのっている相手のポケモン全員に、それぞれダメカンを2個のせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Damaged,
+                    store: Var(0),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: n(2),
+                },
+            ])))
+        },
+    },
     // 規則 〜なら、：後攻プレイヤーの最初の番 ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "後攻プレイヤーの最初の番なら、相手のバトルポケモンをマヒにする。",
@@ -1016,6 +1033,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::Active(PlayerSpec::Opponent),
                 SpecialCondition::Confused,
             )))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 こんらん、相手のバトルポケモン）
+    // 句 このこんらんでのせるダメカンの数は{n}個になる。（値 6）
+    Entry {
+        key: "相手のバトルポケモンをこんらんにする。\
+              このこんらんでのせるダメカンの数は6個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Confused,
+                counters: Some(6),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 こんらん、相手のバトルポケモン）
+    // 句 このこんらんでのせるダメカンの数は{n}個になる。（値 8）
+    Entry {
+        key: "相手のバトルポケモンをこんらんにする。\
+              このこんらんでのせるダメカンの数は8個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Confused,
+                counters: Some(8),
+            }))
         },
     },
     // 句 {who}を{condition}にする。（値 こんらん、相手のバトルポケモン）
@@ -1490,6 +1533,49 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::PlaceDamageCounters {
                     target: Target::Chosen(Var(0)),
                     count: n(5),
+                },
+            ])))
+        },
+    },
+    // 全体 相手のベンチポケモンにのっているダメカンを好きなだけ選び、相手のバトルポケモンにのせ替える。
+    Entry {
+        key: "相手のベンチポケモンにのっているダメカンを好きなだけ選び、\
+              相手のバトルポケモンにのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Damaged,
+                    store: Var(0),
+                },
+                Effect::Repeat {
+                    times: Expr::DamageCounters(Target::Bench(PlayerSpec::Opponent)),
+                    body: Box::new(Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::ChoosePokemon {
+                                chooser: PlayerSpec::You,
+                                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                                filter: PokemonFilter::Damaged,
+                                selection: Selection::UpTo(n(1)),
+                                store: Var(0),
+                            },
+                            Effect::when(
+                                Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                                Effect::seq([
+                                    Effect::RemoveDamageCounters {
+                                        target: Target::Chosen(Var(0)),
+                                        count: n(1),
+                                        store: Var(1),
+                                    },
+                                    Effect::PlaceDamageCounters {
+                                        target: Target::Active(PlayerSpec::Opponent),
+                                        count: Expr::Count(Var(1)),
+                                    },
+                                ]),
+                            ),
+                        ]),
+                    )),
                 },
             ])))
         },

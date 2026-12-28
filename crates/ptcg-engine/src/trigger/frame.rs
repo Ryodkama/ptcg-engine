@@ -8,6 +8,7 @@ use crate::ids::CardIdx;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 
+use super::declared::{attached_choices, use_declared};
 use super::{Pending, TriggerTiming};
 
 /// 同じ時期に働く効果を、順番を決める人が選んだ順に 1 つずつ行うフレーム。
@@ -36,16 +37,25 @@ impl TriggerFrame {
 
     /// 残りから次に行うものを選ぶ判断。出どころのカードで選び、同じカードからの効果は
     /// 1 つの選択肢にまとめて定義の順に行う（ガイドに記述なし）。選べるものが 1 つなら `None`。
+    ///
+    /// エネルギーをつけたあとなら、それで使える特性も並べる（公式 Q&A のポポッコ「ソーラーしんか」とジェットエネルギー）。
+    /// 効果をすべて行ったあとの特性は、番の中の行動として選ぶ。
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         let sources = self.sources();
-        if sources.len() < 2 {
+        let orderer = super::orderer(state, self.timing)?;
+        let abilities = if self.timing == TriggerTiming::OnAttachEnergy && !sources.is_empty() {
+            attached_choices(state, orderer)
+        } else {
+            Vec::new()
+        };
+        if sources.len() + abilities.len() < 2 {
             return None;
         }
-        let orderer = super::orderer(state, self.timing)?;
         let kind = DecisionKind::TriggerOrder {
             timing: self.timing,
         };
-        let choices = sources.into_iter().map(Choice::Card).collect();
+        let choices = sources.into_iter().map(Choice::Card);
+        let choices = choices.chain(abilities).collect();
         PendingDecision::new(orderer, kind, choices, Picks::ONE)
     }
 
@@ -58,6 +68,10 @@ impl TriggerFrame {
     }
 
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+        if let Choice::UseAbility { pokemon, ability } = choice {
+            state.push_frame(Frame::Trigger(self));
+            return use_declared(state, pokemon, ability);
+        }
         let Choice::Card(card) = choice else {
             return Err(InternalError::UnexpectedChoice(choice));
         };
@@ -86,7 +100,16 @@ impl TriggerFrame {
             .iter()
             .position(|pending| pending.origin.card() == card)
             .ok_or(InternalError::UnexpectedChoice(Choice::Card(card)))?;
-        let next = self.pending.remove(index);
+        let mut next = self.pending.remove(index);
+        if next
+            .attached_to
+            .is_some_and(|card| state.pokemon_id(card).is_none())
+        {
+            if next.holder == next.event.pokemon {
+                next.holder = None;
+            }
+            next.event.pokemon = None;
+        }
         let effect = EffectFrame::new(state, next.effect, next.origin)?
             .listened_by(next.holder)
             .about(next.event);

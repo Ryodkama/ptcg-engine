@@ -266,6 +266,13 @@ fn abilities_used_when_played_from_hand_are_declared() {
             "自分の番に、このカードを手札からベンチに出したとき、自分の場に「テラスタル」のポケモンがいるなら、1回使える。",
             made(DeclaredWhen::PlayedToBench, Some(terastal)),
         ),
+        (
+            "自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。",
+            made(
+                DeclaredWhen::EnergyAttached,
+                Some(Cond::Not(Box::new(Cond::IsActive(Target::This)))),
+            ),
+        ),
     ] {
         let text = format!("{frame}自分の山札を1枚引く。");
         assert_eq!(ability(&text), expected, "{frame}");
@@ -1802,7 +1809,8 @@ fn committed_usage_registrations_match_the_phrases() {
     let types = whole::ABILITIES
         .iter()
         .chain(whole::decks::ABILITIES)
-        .chain(whole::pool_abilities::ABILITIES);
+        .chain(whole::pool_abilities::ABILITIES)
+        .chain(whole::sv::ABILITIES);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
 
@@ -1819,6 +1827,7 @@ fn committed_usage_registrations_match_the_phrases() {
         .iter()
         .chain(whole::decks::TRAINERS)
         .chain(whole::shown::TRAINERS)
+        .chain(whole::sv::TRAINERS)
         .chain(whole::pool_trainers::TRAINERS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
@@ -1888,9 +1897,11 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(whole::ABILITIES.iter().map(|w| w.key))
         .chain(whole::decks::ABILITIES.iter().map(|w| w.key))
         .chain(whole::pool_abilities::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::sv::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))
         .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
         .chain(whole::shown::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::sv::TRAINERS.iter().map(|w| w.key))
         .chain(whole::pool_trainers::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();

@@ -5,8 +5,8 @@
 use ptcg_engine::{
     CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
     DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, Recipients, Selection, Target, TrainerKind, Trigger, TriggerWhen,
-    Var, Whose,
+    PokemonFilter, PokemonGroup, Recipients, Selection, SpecialCondition, Stage, Target,
+    TrainerKind, Trigger, TriggerWhen, Var, Whose,
 };
 
 use super::{continuous, mul, n, optional};
@@ -900,6 +900,43 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))))
         },
     },
+    // 全体 のぞむなら、相手のバトル場の{kind}についているエネルギーを{n}個選び、相手の手札にもどす。（値 2、2進化ポケモン）
+    Entry {
+        key: "のぞむなら、\
+              相手のバトル場の2進化ポケモンについているエネルギーを2個選び、\
+              相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::And(vec![
+                    Cond::Matches(
+                        Target::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Stage2),
+                    ),
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                ]),
+                optional(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                        filter: CardFilter::Any,
+                        selection: Selection::Units(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ])),
+            )))
+        },
+    },
     // 句 {coins}オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。（値 ウラが出るまでコインを投げ、）
     Entry {
         key: "ウラが出るまでコインを投げ、オモテの数ぶん、\
@@ -1048,6 +1085,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 コインを1回投げオモテなら、相手のバトルポケモンを{condition}にする。さらに、そのポケモンについているエネルギーを{n}個選び、トラッシュする。（値 マヒ、1）
+    Entry {
+        key: "コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。\
+              さらに、そのポケモンについているエネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::seq([
+                        Effect::apply_condition(
+                            Target::Active(PlayerSpec::Opponent),
+                            SpecialCondition::Paralyzed,
+                        ),
+                        Effect::discard_energy(
+                            Target::Active(PlayerSpec::Opponent),
+                            Selection::Units(n(1)),
+                            Var(1),
+                        ),
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 句 {coins}オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。（値 2、コインを{n}回投げ、）
     Entry {
         key: "コインを2回投げ、オモテの数ぶん、\
@@ -1063,6 +1127,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Selection::Units(Expr::Heads(Var(0))),
                     Var(1),
                 ),
+            ])))
+        },
+    },
+    // 句 コインを{n}回投げ、ウラの数ぶん、このポケモンについているエネルギーを選び、トラッシュする。（値 3）
+    Entry {
+        key: "コインを3回投げ、ウラの数ぶん、\
+              このポケモンについているエネルギーを選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(3)),
+                    store: Var(0),
+                },
+                Effect::discard_energy(Target::This, Selection::Units(Expr::Tails(Var(0))), Var(1)),
             ])))
         },
     },

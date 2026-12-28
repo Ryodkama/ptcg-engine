@@ -1199,3 +1199,19 @@ fn the_doll_in_play_is_a_basic_pokemon_without_prizes() {
     assert_eq!(active_id(&game, OPPONENT), PLAIN);
     assert_eq!(count(&game, YOU, Zone::Prizes), 6);
 }
+
+/// コインがウラなら、ワザは失敗し、決まった数のダメカンがのる。
+#[effect_test(
+    "相手のバトルポケモンをこんらんにする。このこんらんでのせるダメカンの数は6個になる。"
+)]
+fn confusion_places_six_counters() {
+    const TEXT: &str =
+        "相手のバトルポケモンをこんらんにする。このこんらんでのせるダメカンの数は6個になる。";
+    let you = Side::new().active(HOLDER).deck([FIRE; 2]);
+    let holder = with_text(None, TEXT);
+    let mut game = fight(Vec::new(), holder, &[CoinFace::Tails], you, plain());
+    hit(&mut game);
+    assert!(has(&game, OPPONENT, SpecialCondition::Confused));
+    hit(&mut game);
+    assert_eq!((counters(&game, OPPONENT), counters(&game, YOU)), (6, 0));
+}

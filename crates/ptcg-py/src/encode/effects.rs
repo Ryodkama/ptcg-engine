@@ -46,6 +46,7 @@ pub(super) fn on_player(db: &CardDb, turn: i32, view: &PlayerEffectView) -> Effe
     EffectRow {
         recipients: v::recipients_code(passive.recipients),
         conditional: i32::from(passive.condition != PassiveCondition::Always),
+        while_user_active: i32::from(view.while_user_active()),
         signature: signature(passive),
         ..common(db, turn, view.period(), view.source())
     }

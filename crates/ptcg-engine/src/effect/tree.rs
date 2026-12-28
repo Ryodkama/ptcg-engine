@@ -186,6 +186,13 @@ pub enum Effect {
         /// 引く枚数。
         count: Expr,
     },
+    /// `player` が山札を下から `count` 枚引く。山札が足りなければ、あるだけ引く。
+    DrawFromBottom {
+        /// 引くプレイヤー。
+        player: PlayerSpec,
+        /// 引く枚数。
+        count: Expr,
+    },
     /// `player` の山札を上から `count` 枚トラッシュし、トラッシュしたカードを上から順に `store` に
     /// 入れる（「山札を上から{n}枚トラッシュし」）。山札が足りなければ、あるだけトラッシュする。
     DiscardDeckTop {
@@ -482,7 +489,7 @@ pub enum Effect {
         target: Target,
         /// なる特殊状態。
         condition: SpecialCondition,
-        /// どく・やけどでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
+        /// どく・やけど・こんらんでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
         /// 8 個のせる」）の数。ねむりなら、回復を確かめるコインの数（「このねむりで投げるコインは2回になり、
         /// すべてオモテが出ないと回復しない」）。`None` なら通常の数。ほかの特殊状態では使わない。
         counters: Option<u8>,
@@ -533,7 +540,7 @@ pub enum Effect {
         pokemon: Var,
     },
     /// この番を終える（「使ったなら、番は終わる」）。効果を解決し、きぜつを確かめたあと、ほかの行動をせずに
-    /// 番の終わりに進む。ワザの効果では何もしない。
+    /// 番の終わりに進む。ワザを使っている途中の効果では何もしない。
     EndTurn,
     /// `player` のサイドをすべて、ウラにして切り、山札の下にもどす。その後、もどした枚数ぶん、山札の上から、
     /// ウラのままサイドに置く。
@@ -887,6 +894,9 @@ pub enum CardFilter {
     SkipsStage1,
     /// 抵抗力がこのタイプのポケモン。
     ResistsType(EnergyType),
+    /// 対象のポケモンのどれかについている基本エネルギーと、同じタイプのポケモン。ポケモンのタイプはカードの
+    /// タイプで比べる（公式 Q&A のマホイップとスコヴィラン）。
+    PokemonOfBasicEnergyOn(Target),
 }
 
 /// 選ぶ数。
@@ -911,14 +921,14 @@ pub enum Selection {
     /// すべてを、1 つずつ選んだ順に。並べる順番を決めるのに使う。
     All,
     /// ついているエネルギーを、合わせてこの個数（「エネルギーを2個選び」）。1 枚で複数個ぶんのエネルギーは
-    /// 個数で数え、どの 1 枚を除いても足りなくなるように選ぶ。2 個ぶんの 1 枚で 1 個を選んでもよい
-    /// （上級ガイド p.24、30）。足りなければ、すべてを選ぶ。
+    /// 個数で数える（上級ガイド p.24、30）。2 個ぶんの 1 枚を、1 個ぶんとして選んでも、2 個ぶんとして選んでも
+    /// よい（公式 Q&A のフライゴン「デザートウインド」とメガニウム）。足りなければ、すべてを選ぶ。
     Units(Expr),
     /// ついているエネルギーを、合わせてこの個数まで（「エネルギーを2個まで選び」）。数え方は
     /// [`Selection::Units`] と同じで、途中でやめてよい。
     UpToUnits(Expr),
     /// ついているエネルギーを、これらのタイプについて 1 個ずつ（「炎水雷エネルギーを1個ずつ選び」）。複数のタイプとして
-    /// 働くエネルギーは、どれか 1 つのぶんとして選ぶ。できるだけ多くのタイプのぶんを選ぶ（公式 Q&A の
+    /// 働くエネルギーは、どれか 1 つのぶんとして選ぶ。複数個ぶんの 1 枚は、その個数のタイプのぶんとしても選べる。できるだけ多くのタイプのぶんを選ぶ（公式 Q&A の
     /// ルギア「エレメンタルブラスト」とプリズムエネルギー）。[`CardSource::Attached`] から選ぶときに使う。
     OneOfEach(Vec<EnergyType>),
 }
@@ -1222,6 +1232,7 @@ impl Effect {
             | Effect::SwapPrize { prize: cards, .. }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
+            | Effect::DrawFromBottom { player, .. }
             | Effect::TakePrizes { player, .. }
             | Effect::DiscardDeckTop { player, .. }
             | Effect::DiscardPokemon { player, .. }
@@ -1933,6 +1944,7 @@ impl CardFilter {
             | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
+            | CardFilter::PokemonOfBasicEnergyOn(_)
             | CardFilter::SkipsStage1 => false,
         }
     }
@@ -1968,6 +1980,7 @@ impl CardFilter {
             | CardFilter::SameNameAsField(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
+            | CardFilter::PokemonOfBasicEnergyOn(_)
             | CardFilter::SkipsStage1 => false,
         }
     }

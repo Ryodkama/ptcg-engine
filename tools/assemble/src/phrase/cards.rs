@@ -421,6 +421,11 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::RequiredNote("残りの山札を切り、選んだカードを山札の上にもどす。"),
     },
     Phrase {
+        key: "自分の山札を上から{n}枚見て、好きな順番に入れ替えて、山札の上にもどす。",
+        build: |p, v| effect(rearrange(YOU, p.n(0)?, v)?),
+        follow: Follow::Nothing,
+    },
+    Phrase {
         key: "相手の山札を上から{n}枚見て、好きな順番に入れ替えて、山札の上にもどす。",
         build: |p, v| effect(rearrange(OPPONENT, p.n(0)?, v)?),
         follow: Follow::Nothing,

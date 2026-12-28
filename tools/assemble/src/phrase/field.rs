@@ -924,6 +924,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::RequiredNote("（新しくどくにしたポケモンもふくむ。）"),
     },
+    Phrase {
+        key: "次の自分の番、自分のポケモン全員は、ワザが使えない。",
+        build: |_, _| no_attacks(Duration::OwnNextTurn),
+        follow: Follow::RequiredNote("（新しく場に出したポケモンもふくむ。）"),
+    },
+    Phrase {
+        key: "ダメカンがのっている相手のポケモン全員に、それぞれダメカンを{n}個のせる。",
+        build: |p, v| {
+            let count = Expr::Const(p.n(0)?);
+            let (group, hurt) = (PokemonGroup::Field(OPPONENT), PokemonFilter::Damaged);
+            effect(on_all(group, hurt, v, |all| place(all, count))?)
+        },
+        follow: Follow::Nothing,
+    },
 ];
 
 /// 自分のタイプで絞ったポケモンを 1 匹選び、HP を回復する。

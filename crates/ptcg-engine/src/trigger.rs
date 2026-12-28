@@ -256,6 +256,11 @@ struct Pending {
     /// 働いた出来事。
     #[serde(default)]
     event: EventFacts,
+    /// エネルギーをつけたポケモンの、つけたときのいちばん上のカード。順番を待つ間に進化すると、そのポケモンは
+    /// 場からいなくなり、そのポケモンへの効果は何もしない（公式 Q&A のポポッコ「ソーラーしんか」と
+    /// メディカルエネルギー）。
+    #[serde(default)]
+    attached_to: Option<CardIdx>,
 }
 
 /// 効果が働く機会。照合のキューの出来事か、時期そのもの。
@@ -272,6 +277,14 @@ impl Occasion {
             Occasion::Event(event) => event.facts(),
             Occasion::EndOfTurn | Occasion::Checkup => EventFacts::default(),
         }
+    }
+
+    /// エネルギーをつけた出来事なら、つけたポケモンのいちばん上のカード。
+    fn attached_to(self, state: &GameState) -> Option<CardIdx> {
+        let Occasion::Event(TriggerEvent::EnergyAttached { pokemon, .. }) = self else {
+            return None;
+        };
+        field_pokemon(state, pokemon).map(|pokemon| pokemon.card())
     }
 }
 
@@ -420,6 +433,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
                     effect: listener.trigger.effect.clone(),
                     user: Some(listener.user),
                     event: occasion.facts(),
+                    attached_to: occasion.attached_to(state),
                 })
                 .collect();
             heard
@@ -454,6 +468,7 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
             effect: trigger.effect.clone(),
             user: Some(card.owner()),
             event: occasion.facts(),
+            attached_to: None,
         })
         .collect()
 }
@@ -477,6 +492,7 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
             effect: trigger.effect.clone(),
             user: Some(instance.owner()),
             event: occasion.facts(),
+            attached_to: None,
         })
         .collect()
 }
@@ -506,6 +522,7 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 effect: trigger.effect.clone(),
                 user: Some(user),
                 event: occasion.facts(),
+                attached_to: None,
             })
         })
         .collect()

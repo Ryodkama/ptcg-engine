@@ -507,6 +507,15 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         build: |p| field(p, ContinuousEffect::NoAttackEffects(FROM_OPPONENT)),
     },
     PassivePhrase {
+        key: "{field}は、相手が手札からサポートを出して使ったとき、その効果を受けない。",
+        build: |p| {
+            field(
+                p,
+                ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+            )
+        },
+    },
+    PassivePhrase {
         key: "{field}の最大HPは、それぞれ「＋{n}」される。",
         build: |p| field(p, ContinuousEffect::MaxHp(p.params.signed(0)?)),
     },

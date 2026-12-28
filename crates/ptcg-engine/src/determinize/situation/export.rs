@@ -254,12 +254,14 @@ impl InformationSet {
         let field = |pokemon| self.pokemon_situation(player, pokemon);
         let history = base.history();
         let effects = base.recorded_player_effects(player);
-        let effects = effects.filter_map(|(effect, period, origin, except)| {
+        let effects = effects.filter_map(|recorded| {
             Some(PlayerEffectSituation {
-                effect: effect.clone(),
-                period,
-                source: self.source_card(origin)?,
-                except: except
+                effect: recorded.effect.clone(),
+                period: recorded.period,
+                source: self.source_card(recorded.origin)?,
+                while_user_active: recorded.while_user_active,
+                except: recorded
+                    .except
                     .iter()
                     .filter_map(|&id| self.field_number(player, id))
                     .collect(),

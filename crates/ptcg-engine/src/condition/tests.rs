@@ -265,6 +265,40 @@ fn confusion_tails_puts_three_counters_and_ends_the_turn() {
     assert_eq!(game.state().history().last_attack(YOU), None);
 }
 
+/// 「このこんらんでのせるダメカンの数は{n}個になる」。受け直したら、あとのほうの数になる。
+#[test]
+fn an_effect_can_set_the_counters_of_confusion() {
+    let confuse = |counters| Effect::ApplyCondition {
+        target: Target::Active(PlayerSpec::Opponent),
+        condition: Confused,
+        counters,
+    };
+    for (second, expected) in [
+        (None, 8),
+        (Some(confuse(None)), 3),
+        (Some(confuse(Some(5))), 5),
+    ] {
+        let mut game = game();
+        game.resolve(confuse(Some(8)));
+        game.decision();
+        if let Some(second) = second {
+            game.resolve(second);
+            game.decision();
+        }
+        assert!(game.active(OPPONENT).conditions().has(Confused));
+        let json = serde_json::to_value(game.state()).unwrap();
+        assert_eq!(&GameState::restore(json, cards()).unwrap(), game.state());
+        game.end_turn();
+        game.state_mut().rng_mut().force_coins([Tails]);
+        game.use_attack(0);
+        game.step();
+        assert_eq!(
+            game.active(OPPONENT).damage_counters(),
+            DamageCounters(expected)
+        );
+    }
+}
+
 /// こんらんでオモテなら、ワザをそのまま使う。
 #[test]
 fn confusion_heads_attacks_as_usual() {

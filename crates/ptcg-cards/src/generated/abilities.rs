@@ -1875,6 +1875,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 {field}は、相手が手札からサポートを出して使ったとき、その効果を受けない。（値 自分のポケモン全員）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、自分のポケモン全員は、\
+              相手が手札からサポートを出して使ったとき、その効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
     // 全体 このポケモンがバトル場にいるかぎり、自分の手札からエネルギーをポケモンにつけるたび、そのポケモンのHPを「{n}」回復する。（値 90）
     Entry {
         key: "このポケモンがバトル場にいるかぎり、\
@@ -3310,6 +3327,48 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンの残りHPが「{n}」以下なら、自分の番に1回使える。自分の山札から「{card_name}（『ポケモンex』をふくむ）」を1枚選び、この「{card_name}」にのせて進化させる。そして山札を切る。（値 30）
+    Entry {
+        key: "このポケモンの残りHPが「30」以下なら、自分の番に1回使える。\
+              自分の山札から「{card_name}（『ポケモンex』をふくむ）」を1\
+              枚選び、この「{card_name}」にのせて進化させる。\
+              そして山札を切る。",
+        build: |p| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::AnyOf(vec![
+                            CardFilter::SameName(p.card(0)?),
+                            CardFilter::SameName(p.card(0)?),
+                        ]),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(1),
+                    },
+                    Effect::Evolve {
+                        card: Var(0),
+                        pokemon: Var(1),
+                    },
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]))
+                .when(Cond::Matches(
+                    Target::This,
+                    PokemonFilter::RemainingHpAtMost(Hp(30)),
+                )),
+            ))
+        },
+    },
     // 全体 このポケモンは、「{card_name}」から進化する「ポケモンex」を手札から出して、このポケモンにのせて進化できる。（最初の自分の番や、出したばかりの番には進化できない。）
     Entry {
         key: "このポケモンは、\
@@ -4690,6 +4749,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 自分の手札と相手の手札が同じ枚数なら、このポケモンが「{card_name}」を使うためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "自分の手札と相手の手札が同じ枚数なら、\
+              このポケモンが「{card_name}」を使うためのエネルギーは、\
+              すべてなくなる。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AttackCostBecomes {
+                        attack: p.attack(0)?,
+                        energy_type: EnergyType::Colorless,
+                        count: 0,
+                    },
+                )
+                .only_while(PassiveCondition::Hand(HandCondition::Same)),
+            ]))
+        },
+    },
     // 規則 〜なら、：自分の手札と相手の手札が同じ枚数 ＋ 句 このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 80）
     Entry {
         key: "自分の手札と相手の手札が同じ枚数なら、このポケモンが使うワザの、\
@@ -5111,6 +5189,35 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     },
                     Effect::when(Cond::heads(Var(1)), Effect::gust_opponent(Var(0))),
                 ])),
+            ))
+        },
+    },
+    // 全体 自分の番に1回使える。コインを1回投げオモテなら、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンを{condition}にする。（値 こんらん）
+    Entry {
+        key: "自分の番に1回使える。\
+              コインを1回投げオモテなら、相手のベンチポケモンを1匹選び、\
+              バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンをこんらんにする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::FlipCoins {
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::gust_opponent(Var(1)).and_then(Effect::apply_condition(
+                            Target::Active(PlayerSpec::Opponent),
+                            SpecialCondition::Confused,
+                        )),
+                    ),
+                ]))
+                .when(Cond::has_pokemon(
+                    PokemonGroup::Bench(PlayerSpec::Opponent),
+                    PokemonFilter::Any,
+                )),
             ))
         },
     },
@@ -8502,6 +8609,32 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     },
                 ]),
             )))
+        },
+    },
+    // 規則 自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。
+    // 句 このポケモンをバトルポケモンと入れ替える。
+    Entry {
+        key: "自分の番に、このポケモンがベンチにいるなら、\
+              自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。\
+              このポケモンをバトルポケモンと入れ替える。",
+        build: |_| {
+            Ok(declared(
+                Declared::new(
+                    DeclaredWhen::EnergyAttached,
+                    Effect::seq([
+                        Effect::CollectPokemon {
+                            target: Target::This,
+                            store: Var(0),
+                        },
+                        Effect::Switch {
+                            player: PlayerSpec::You,
+                            with: Var(0),
+                            receiver: SwitchReceiver::Benched,
+                        },
+                    ]),
+                )
+                .when(Cond::Not(Box::new(Cond::IsActive(Target::This)))),
+            ))
         },
     },
     // 全体 自分の番に、このポケモンについている「基本{type}エネルギー」を{n}個トラッシュするなら、1回使える。自分の手札が{n}枚になるように、山札を引く。（値 雷、1、6）

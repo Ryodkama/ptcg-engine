@@ -90,8 +90,8 @@ pub(crate) enum Piece {
     Usable(AttackText),
     /// 「自分はコインを1回投げる」。続く「オモテなら、」が結果を使う。
     Flip,
-    /// 「このどくでのせるダメカンの数は{n}個になる」。前の文の、どくにする効果を変える。
-    PoisonCounters(u8),
+    /// 「このどくでのせるダメカンの数は{n}個になる」。前の文の、その特殊状態にする効果を変える。
+    ConditionCounters(SpecialCondition, u8),
     /// 山札を見て、その中から選んで動かす句。見た残りの扱いは、続く「残りのカードは〜」の文が決める。
     Look {
         /// 見る、選ぶ、動かす。
@@ -125,7 +125,7 @@ impl Piece {
             | Piece::Unusable
             | Piece::Usable(_)
             | Piece::Flip
-            | Piece::PoisonCounters(_)
+            | Piece::ConditionCounters(..)
             | Piece::Look { .. } => None,
         }
     }
@@ -624,6 +624,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::SameNameAsField(_)
         | CardFilter::CanBeBenched
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1 => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
@@ -696,6 +697,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::AnyOf(_)
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1 => Err(BuildError::Unsupported("つけられるのはエネルギーだけ")),
     }
 }
@@ -1321,6 +1323,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
+        | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -1744,6 +1747,19 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
+        key: "自分の山札を上から{n}枚トラッシュし、その中にあるエネルギーの枚数×{n}ダメージ。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            let discard = Effect::DiscardDeckTop {
+                player: YOU,
+                count: Expr::Const(p.n(0)?),
+                store,
+            };
+            times(Some(discard), Expr::CountOf(store, any_energy()), p.n(1)?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
         key: "{count}×{n}ダメージぶん、このワザのダメージは小さくなる。",
         build: |p, _| {
             let less = minus_damage(mul(p.count(0)?.expr(&p.params)?, p.n(0)?));
@@ -2065,13 +2081,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
-    // どくの数は、どくにした効果が決める（上級ガイド p.59〜60）。
+    // 数は、その特殊状態にした効果が決める（上級ガイド p.59〜60）。
     Phrase {
         key: "このどくでのせるダメカンの数は{n}個になる。",
         build: |p, _| {
-            let count = u8::try_from(p.n(0)?)
-                .map_err(|_| BuildError::Unsupported("ダメカンの数が多すぎる"))?;
-            Ok(Piece::PoisonCounters(count))
+            let count = condition_counters(p)?;
+            Ok(Piece::ConditionCounters(SpecialCondition::Poisoned, count))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このこんらんでのせるダメカンの数は{n}個になる。",
+        build: |p, _| {
+            let count = condition_counters(p)?;
+            Ok(Piece::ConditionCounters(SpecialCondition::Confused, count))
         },
         follow: Follow::Nothing,
     },
@@ -2446,6 +2469,16 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     // --- 山札、手札、トラッシュ ---
+    Phrase {
+        key: "自分の山札を下から{n}枚引く。",
+        build: |p, _| {
+            effect(Effect::DrawFromBottom {
+                player: YOU,
+                count: Expr::Const(p.n(0)?),
+            })
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分の山札を{n}枚引く。",
         build: |p, _| {
@@ -2855,6 +2888,16 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 let selection = Selection::Units(count);
                 Ok(Effect::discard_energy(target, selection, v.fresh()?))
             })
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "コインを{n}回投げ、ウラの数ぶん、このポケモンについているエネルギーを選び、トラッシュする。",
+        build: |p, v| {
+            let (flip, coins) = flip(Flips::Times(Expr::Const(p.n(0)?)), v)?;
+            let selection = Selection::Units(Expr::Tails(coins));
+            let discard = Effect::discard_energy(Target::This, selection, v.fresh()?);
+            effect(Effect::seq([flip, discard]))
         },
         follow: Follow::Nothing,
     },
@@ -3459,6 +3502,11 @@ pub(crate) fn hand(player: PlayerSpec) -> Expr {
         player,
         zone: CardZone::Hand,
     }
+}
+
+/// 特殊状態にした効果が決める、のせるダメカンの数。
+fn condition_counters(p: &Bound) -> Result<u8, BuildError> {
+    u8::try_from(p.n(0)?).map_err(|_| BuildError::Unsupported("ダメカンの数が多すぎる"))
 }
 
 pub(crate) fn condition(p: &Bound) -> Result<SpecialCondition, BuildError> {
