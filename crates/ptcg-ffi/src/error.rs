@@ -115,7 +115,7 @@ pub unsafe extern "C" fn ptcg_last_error(out: *mut Buffer) -> i32 {
     last(out, |failure| &failure.message)
 }
 
-/// このスレッドで最後に失敗したのが、答えを受け付けなかったためなら、その位置と理由の JSON。
+/// このスレッドで最後に失敗したのが、実際の対戦で答えを受け付けなかったためなら、その位置と理由の JSON。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ptcg_last_refusal(out: *mut Buffer) -> i32 {
     last(out, |failure| &failure.refusal)

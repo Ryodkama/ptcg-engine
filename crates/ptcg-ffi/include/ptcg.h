@@ -12,13 +12,21 @@
  * - ハンドルは 0 でない番号で、使い回さない。0 は「無し」。解放済みの番号や、種類の違う番号を渡すと
  *   PTCG_ERROR_HANDLE になる。*_free に 0 を渡すと、何もしない。
  * - 結果はポインターの引数 out に書く。失敗すると、out は 0 か空になる（out が NULL のときを除く）。
- * - ptcg_buffer の中身は、使い終えたら ptcg_buffer_free で解放する。
+ *   out は、入力やほかの出力と重ねない。
+ * - ptcg_buffer の中身は、使い終えたら ptcg_buffer_free で解放する。中身のあるものを out に渡すと、前の
+ *   中身を解放できなくなるので、先に解放する。
  * - 文字列は UTF-8 で、長さをバイトで渡す。最後の 0 は要らない。長さが 0 なら NULL でもよい。
  * - 渡すポインターは、NULL か、書いた長さを読み書きできる場所にする。NULL はエラーになるが、ほかの
  *   誤ったポインターは確かめられない。関数は、渡されたポインターを、もどったあとに使わない。
  * - プレイヤーは 0 か 1。me は見るか答えるプレイヤーで、その人に見えるものだけを返す。
  * - どのスレッドから呼んでもよい。1 つの対戦か状態を同時に使うと、順番に行う。
  * - seed は 32 バイト。同じ種と同じ答えからは、同じ対戦になる。
+ *
+ * ビルド
+ *
+ * - このファイルは UTF-8 で書いてある。Windows の cl では /utf-8 を付ける。
+ * - 静的ライブラリを使うときは、システムのライブラリも要る。何が要るかは、次のコマンドで出る。
+ *   cargo rustc -p ptcg-ffi --lib --crate-type staticlib -- --print native-static-libs
  */
 #ifndef PTCG_H
 #define PTCG_H
@@ -78,6 +86,8 @@ extern "C" {
 typedef struct ptcg_buffer {
     const char *data;
     size_t len;
+    /* 解放するときに照らし合わせる番号。変えない。 */
+    uint64_t id;
 } ptcg_buffer;
 
 /* 対戦が何を待っているか。 */
@@ -86,8 +96,6 @@ typedef struct ptcg_status {
     int32_t waiting;
     /* 答えるプレイヤー。いなければ -1。 */
     int32_t player;
-    /* 解放するときに照らし合わせる番号。変えない。 */
-    uint64_t id;
     /* 選べる答えか、コインの結果の数。ptcg_game_status の判断では、相手の手札が分かるので -1。 */
     int32_t count;
     /* PTCG_END_*。続いていれば 0。 */
@@ -104,7 +112,8 @@ uint32_t ptcg_abi_version(void);
  * プレイヤーに見せず、記録に使う。 */
 int32_t ptcg_last_error(ptcg_buffer *out);
 
-/* 最後の失敗が答えを受け付けなかったためなら、位置と理由の JSON。答えた人に見せてよい。ほかは空。
+/* 最後の失敗が、ptcg_game_preview、ptcg_game_apply、ptcg_game_choose で答えを受け付けなかったためなら、
+ * 位置と理由の JSON。答えた人に見せてよい。ほかの関数の PTCG_ERROR_REFUSED を含め、ほかの失敗では空。
  * 例: {"index":0,"reason":{"Stale":{"current":3}}} */
 int32_t ptcg_last_refusal(ptcg_buffer *out);
 
