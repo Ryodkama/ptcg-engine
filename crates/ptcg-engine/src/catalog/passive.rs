@@ -38,7 +38,8 @@ pub struct Ability {
     /// （公式 Q&A のファイアローex「エキサイトダイブ」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub benched_from_hand: Option<Cond>,
-    /// 「このカードが手札にあるなら、自分の番に1回使えて」の効果。使ったカードは手札を離れるので、回数は数えない。
+    /// 「このカードが手札にあるなら、自分の番に1回使えて」の効果。コストは必ず
+    /// [`UseCost::DiscardThis`](super::UseCost::DiscardThis) で、使ったカードは手札を離れるので、回数は数えない。
     /// [`Ability::benched_from_hand`] と同じく、場の特性をなくす効果ではなくならない（公式 Q&A のビブラーバ
     /// 「ふるえるはね」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]

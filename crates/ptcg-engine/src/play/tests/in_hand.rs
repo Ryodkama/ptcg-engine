@@ -14,7 +14,7 @@ const PEEPER: CardId = CardId(1);
 const PLAIN: CardId = CardId(2);
 /// 進化ポケモンをふくむ、場の特性をすべてなくす。
 const SILENCER: CardId = CardId(3);
-/// 手札がほかに無いときだけ、手札で使える。山札を 1 枚引く。
+/// 手札がほかに無いときだけ、手札で使える。自身をトラッシュして、山札を 1 枚引く。
 const LONELY: CardId = CardId(4);
 /// タグ「ルールを持つポケモン」を持つ。
 const RULED: CardId = CardId(5);
@@ -121,7 +121,7 @@ fn cards() -> Arc<dyn CardCatalog> {
         Effect::Reveal { cards: V0 },
         look(PlayerSpec::Opponent, Var(1)),
     ]);
-    let peek = UseEffect::new(look(PlayerSpec::You, V0)).cost(UseCost::DiscardThis);
+    let peek = UseEffect::new(look(PlayerSpec::You, V0));
     TestCatalog::new()
         .add_pokemon(PEEPER, basic().activated_in_hand("のぞき見", peek))
         .add_pokemon(PLAIN, basic())
@@ -255,7 +255,7 @@ fn each_copy_in_the_hand_can_be_used() {
     assert_eq!(game.ids(YOU, Zone::Discard), [PEEPER, PEEPER]);
 }
 
-/// 使うカード自身は、手札の枚数に数えない。トラッシュするとは書かれていなければ、手札に残る。
+/// 使うカード自身は、手札の枚数に数えない。
 #[test]
 fn the_used_card_is_not_counted_in_the_hand() {
     for (hand, usable) in [(vec![LONELY], true), (vec![LONELY, FIRE], false)] {
@@ -326,6 +326,22 @@ fn energy_from_the_opponents_hand_goes_to_their_pokemon() {
     assert_eq!(game.bench(OPPONENT, 1).energies(), [fussy]);
     assert_eq!(game.ids(OPPONENT, Zone::Hand), [PLAIN, WATER]);
     assert_eq!(game.state().check_invariants(), Ok(()));
+}
+
+/// つけられるポケモンがいない特殊エネルギーも選べる。つける先が無いので、つけずに手札に残す。公式 Q&A の
+/// ブルンゲル「おせっかい」とストロングエネルギーでは、つけてからトラッシュする。つける効果すべてに
+/// 共通の扱い（[`Effect::AttachEnergy`]）なので、ここだけでは変えない。
+#[test]
+fn energy_that_no_pokemon_can_take_stays_in_the_hand() {
+    let you = Side::new().active(PLAIN).hand([LEAP]).deck([FIRE]);
+    let opponent = Side::new().active(RULED).hand([FUSSY, WATER]).deck([FIRE]);
+    let mut game = table(you, opponent);
+    game.play(LEAP);
+    let fussy = game.in_hand(OPPONENT, FUSSY);
+    game.choose(fussy);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.active(OPPONENT).energies(), []);
+    assert_eq!(game.ids(OPPONENT, Zone::Hand), [FUSSY, WATER]);
 }
 
 /// エネルギーが無ければ、相手の手札を見るだけで終わる。手札が 0 枚なら使えない。

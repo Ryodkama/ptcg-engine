@@ -597,7 +597,7 @@ fn later_pokemon() -> [(CardId, TestPokemon); 5] {
             PEEPER,
             TestPokemon::basic(Colorless, 60)
                 .retreat(1)
-                .activated_in_hand("のぞき見", look_at_own_top().cost(UseCost::DiscardThis))
+                .activated_in_hand("のぞき見", look_at_own_top())
                 .declared(DeclaredWhen::PlayedToBench, attach_from_opponents_hand())
                 .attack(&[Colorless], 20),
         ),
