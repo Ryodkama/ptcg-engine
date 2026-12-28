@@ -773,6 +773,7 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::TurnStarted { .. }
         | EngineEvent::EnergyMoved { .. }
         | EngineEvent::AbilityUsed { .. }
+        | EngineEvent::HandAbilityUsed { .. }
         | EngineEvent::AbilitiesNegatedEachOther { .. }
         | EngineEvent::EnergyDiscarded { .. }
         | EngineEvent::Switched { .. }

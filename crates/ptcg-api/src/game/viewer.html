@@ -110,6 +110,7 @@ const EVENTS = {
   EnergyDiscarded: (e) => `${pokemonName(e.pokemon)}の${cardName(e.energy)}をトラッシュした`,
   Evolved: (e) => `${pokemonName(e.pokemon)}が${cardName(e.card)}に進化した`,
   Switched: (e) => `${pokemonName(e.benched)}と${pokemonName(e.active)}を入れ替えた`,
+  HandAbilityUsed: (e) => `${cardName(e.card)}の特性「${abilityName(e.card.id, e.ability)}」（手札から）`,
   StadiumUsed: (e) => `${PLAYER_NAMES[e.player]}がスタジアムの効果を使った`,
   Retreat: (e) => `${PLAYER_NAMES[e.player]}のバトルポケモンがにげた`,
   AttackUsed: (e) => `${pokemonName(e.pokemon)}のワザ「${attackName(e.of ?? e.pokemon.card.id, e.attack)}」`,

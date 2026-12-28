@@ -96,6 +96,9 @@ pub enum UseCost {
     /// レアコイル、フォレトスex）。効果の相手が効果を受けなくても、このポケモンはきぜつする（同じく
     /// サマヨール「カースドボム」）。きぜつの処理は、特性の効果のあとに行う（同じくレアコイル）。
     KnockOutThis,
+    /// 「使ったなら、このカードをトラッシュする」。手札にあるときに使う特性
+    /// （[`Ability::activated_in_hand`](super::Ability::activated_in_hand)）だけが持つ。効果の前に、手札からトラッシュする。
+    DiscardThis,
 }
 
 impl UseCost {

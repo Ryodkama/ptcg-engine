@@ -138,6 +138,15 @@ pub enum Event {
         /// 特性の並び順。
         ability: AbilityIndex,
     },
+    /// 手札にあるときに使う特性を、手札から使った。
+    HandAbilityUsed {
+        /// 使ったプレイヤー。
+        player: PlayerId,
+        /// 特性を持つカード。使ったので、両者に見える。
+        card: CardView,
+        /// 特性の並び順。
+        ability: AbilityIndex,
+    },
     /// 特性をなくす特性どうしで、互いの特性をなくしあうようになった。ガイドに規定が無く、両方とも
     /// なくなるとした扱い（docs/design-effects.md 8.3）が働いたことを示す。きぜつの確認のたびに
     /// 盤面を見て、前に見たときに無かった組だけを出す。
@@ -376,6 +385,7 @@ impl Event {
             | Event::EnergyMoved { .. }
             | Event::ToolAttached { .. }
             | Event::AbilityUsed { .. }
+            | Event::HandAbilityUsed { .. }
             | Event::AbilitiesNegatedEachOther { .. }
             | Event::Evolved { .. }
             | Event::Switched { .. }

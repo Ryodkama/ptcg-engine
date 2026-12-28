@@ -54,6 +54,31 @@ pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Deriv
     choices
 }
 
+/// 手番のプレイヤーが、手札の `card`（ID は `id`）で使える特性。
+pub(crate) fn hand_ability_choices(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    id: CardId,
+) -> Vec<Choice> {
+    let user = User {
+        player,
+        pokemon: None,
+        playing: Some(card),
+    };
+    let abilities = (0..).zip(state.catalog().abilities(id));
+    abilities
+        .filter(|(_, ability)| {
+            let usage = ability.activated_in_hand.as_ref();
+            usage.is_some_and(|usage| usable(state, usage, user))
+        })
+        .map(|(index, _)| Choice::UseAbility {
+            pokemon: card,
+            ability: AbilityIndex(index),
+        })
+        .collect()
+}
+
 /// 使える回数の制限の内か。
 fn within_limit(
     state: &GameState,
@@ -148,7 +173,7 @@ pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityInd
     })
 }
 
-/// 場のポケモン `pokemon` の `index` 番目の特性を使う。
+/// 場か手札のポケモン `pokemon` の `index` 番目の特性を使う。
 pub(crate) fn use_ability(
     state: &mut GameState,
     player: PlayerId,
@@ -159,6 +184,9 @@ pub(crate) fn use_ability(
         .card(pokemon)
         .ok_or(ZoneError::UnknownCard(pokemon))?
         .id();
+    if state.zones(player).hand().contains(&pokemon) {
+        return use_in_hand(state, player, pokemon, id, index);
+    }
     let usage = state
         .catalog()
         .abilities(id)
@@ -179,6 +207,30 @@ pub(crate) fn use_ability(
         });
     }
     start(state, &usage, Origin::Ability(pokemon), player, [])
+}
+
+/// 手札の `card`（ID は `id`）の `index` 番目の特性を使う。
+fn use_in_hand(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardIdx,
+    id: CardId,
+    index: AbilityIndex,
+) -> Result<(), InternalError> {
+    let usage = state
+        .catalog()
+        .abilities(id)
+        .get(usize::from(index.0))
+        .and_then(|ability| ability.activated_in_hand.clone())
+        .ok_or(InternalError::NoAbility(index))?;
+    if let Some(card) = state.card_view(card) {
+        state.emit(Event::HandAbilityUsed {
+            player,
+            card,
+            ability: index,
+        });
+    }
+    start(state, &usage, Origin::Ability(card), player, [])
 }
 
 /// 手札のポケモン `id` を、`player` が、その特性でベンチに出せるか。空きは見ない。
