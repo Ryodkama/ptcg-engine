@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{Origin, Phase};
 use crate::catalog::{
-    AttachedTo, DeclaredWhen, EnergyType, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, Whose,
+    AttachedTo, DeclaredWhen, EnergyType, Position, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, Whose,
 };
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
@@ -119,8 +120,13 @@ pub(crate) enum TriggerEvent {
     },
     /// `owner` のたねポケモン `pokemon` が、場の外からベンチに出た。
     BasicPutOnBench { pokemon: PokemonId, owner: PlayerId },
-    /// `owner` のバトルポケモン `pokemon` がベンチにもどった。
-    Benched { pokemon: PokemonId, owner: PlayerId },
+    /// `owner` のバトルポケモン `pokemon` がベンチにもどった。`facing` は、そのときの相手のバトルポケモン。
+    Benched {
+        pokemon: PokemonId,
+        owner: PlayerId,
+        #[serde(default)]
+        facing: Option<PokemonId>,
+    },
     /// `owner` の場のポケモン `pokemon` を、手札のカードで進化させた。
     EvolvedFromHand { pokemon: PokemonId, owner: PlayerId },
     /// 場のポケモンにエネルギーを 1 枚つけた。1 枚で複数個ぶんのエネルギーでも 1 つ（p.29、54）。
@@ -665,11 +671,19 @@ impl Listener<'_> {
                     }) if turn.player() != self.user && is_of_type(state, pokemon, wanted)
                 )
             }
-            TriggerWhen::OpponentsActiveBenched => matches!(
-                occasion,
-                Occasion::Event(TriggerEvent::Benched { owner, .. })
-                    if owner != self.user && turn.player() == owner
-            ),
+            TriggerWhen::OpponentsActiveBenched(position) => {
+                let Occasion::Event(TriggerEvent::Benched { owner, facing, .. }) = occasion else {
+                    return false;
+                };
+                let in_active = facing.is_some() && facing == self.holder;
+                owner != self.user
+                    && turn.player() == owner
+                    && match position {
+                        Position::Any => true,
+                        Position::Active => in_active,
+                        Position::Bench => !in_active,
+                    }
+            }
             // スタジアムだけが持つ（[`of_stadium`]）。
             TriggerWhen::BasicPutOnBench { .. } => false,
             TriggerWhen::EnergyAttachedFromHand(to) => matches!(

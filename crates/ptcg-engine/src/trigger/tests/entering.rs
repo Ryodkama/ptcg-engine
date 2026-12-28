@@ -19,6 +19,8 @@ const CALL: CardId = CardId(36);
 const SMALL: CardId = CardId(37);
 /// バトル場にいるかぎり、相手が手札からエネルギーをつけるたび、そのポケモンにダメカンを 1 個のせる。
 const ACTIVE_TOLL: CardId = CardId(38);
+/// バトル場にいるかぎり、[`WHIRL`] と同じ。
+const ACTIVE_WHIRL: CardId = CardId(39);
 
 fn on_event(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -46,7 +48,17 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(STAGE1, basic(100).evolves_from(Stage::Stage1, PLAIN))
         .add_pokemon(
             WHIRL,
-            basic(100).trigger(TriggerWhen::OpponentsActiveBenched, on_event(3)),
+            basic(100).trigger(
+                TriggerWhen::OpponentsActiveBenched(Position::Any),
+                on_event(3),
+            ),
+        )
+        .add_pokemon(
+            ACTIVE_WHIRL,
+            basic(100).trigger(
+                TriggerWhen::OpponentsActiveBenched(Position::Active),
+                on_event(3),
+            ),
         )
         .add_pokemon(TOLL, basic(100).trigger(toll, on_event(1)))
         .add_pokemon(
@@ -149,6 +161,33 @@ fn returning_to_the_bench_can_be_punished() {
     game.decision();
     assert_eq!(bench_counters(&game, OPPONENT), [0]);
     assert_eq!(game.active(YOU).damage_counters().0, 0);
+}
+
+/// 「バトル場にいるかぎり」は、相手のポケモンがベンチにもどったときの場所で決まる（公式 Q&A のムウマージex と、
+/// パルキア「ワームホール」、ロケット団のサカキ、プライムキャッチャー）。
+#[test]
+fn the_active_spot_is_checked_when_the_opponent_returns_to_the_bench() {
+    for (starts_active, order, counters) in [
+        (true, [YOU, OPPONENT], 3),
+        (false, [YOU, OPPONENT], 0),
+        (false, [OPPONENT, YOU], 3),
+        (true, [OPPONENT, YOU], 0),
+    ] {
+        let (active, benched) = if starts_active {
+            (ACTIVE_WHIRL, PLAIN)
+        } else {
+            (PLAIN, ACTIVE_WHIRL)
+        };
+        let you = Side::new().active(PLAIN).bench(DARK);
+        let mut game = game(you, Side::new().active(active).bench(benched));
+        for player in order {
+            let benched = game.bench(player, 0).card();
+            game.state_mut().switch_active(player, benched).unwrap();
+        }
+        game.resolve(Effect::seq([]));
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(bench_counters(&game, YOU), [counters]);
+    }
 }
 
 /// 相手が手札からつけたエネルギーだけに働く。

@@ -1267,7 +1267,7 @@ impl Assembler {
             | TriggerWhen::AttachedFromHand(_)
             | TriggerWhen::DiscardedByHoldersAttack(_)
             | TriggerWhen::EndOfTurn(_)
-            | TriggerWhen::OpponentsActiveBenched
+            | TriggerWhen::OpponentsActiveBenched(_)
             | TriggerWhen::DiscardedFromDeckByOpponent
             | TriggerWhen::BasicPutOnBench { .. }
             | TriggerWhen::EnergyAttachedFromHand(_)

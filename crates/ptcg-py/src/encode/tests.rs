@@ -5,8 +5,8 @@ use ptcg_engine::{
     AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, BaseDamageChange,
     CardId, CardTag, CardTags, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType, GameConfig,
-    KnockOutCondition, NewActiveReason, Picks, PokemonAction, PrizeSource, SpecialCondition, Stage,
-    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource,
+    SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -364,7 +364,7 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::DamagedByOpponent,
             TriggerWhen::OwnDamagedInActiveByOpponent(T::Fire),
             TriggerWhen::BasicPutOnBench { except: None },
-            TriggerWhen::OpponentsActiveBenched,
+            TriggerWhen::OpponentsActiveBenched(Position::Any),
             TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
             TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
             TriggerWhen::DiscardedFromDeckByOpponent,

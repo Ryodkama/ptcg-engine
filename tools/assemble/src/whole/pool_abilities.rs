@@ -565,7 +565,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(passives(vec![this(less)]))
         },
     },
-    // バトルポケモンが場を離れたときは働かない（公式 Q&A のムウマージex）。
+    // バトルポケモンが場を離れたときは働かない（公式 Q&A のムウマージex）。いた場所は、もどったときに見る。
     Whole {
         key: "このポケモンがバトル場にいるかぎり、相手の番に、相手のバトルポケモンがベンチにもどるたび、\
               新しく出てきたポケモンを{condition}にする。",
@@ -573,8 +573,8 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let new = Target::Active(OPPONENT);
             let condition = Effect::apply_condition(new, p.params.condition(0)?);
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
-                effect: Effect::when(Cond::IsActive(Target::This), condition),
+                when: TriggerWhen::OpponentsActiveBenched(Position::Active),
+                effect: condition,
             }))
         },
     },
@@ -583,7 +583,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
               そのポケモンにダメカンを{n}個のせる。",
         build: |p, _| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: place(Target::EventPokemon, Expr::Const(p.n(0)?)),
             }))
         },
@@ -719,7 +719,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |p, _| {
             let new = Target::Active(OPPONENT);
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: Effect::apply_condition(new, p.params.condition(0)?),
             }))
         },

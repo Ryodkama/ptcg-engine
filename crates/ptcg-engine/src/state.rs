@@ -1478,9 +1478,12 @@ impl GameState {
             });
         }
         if let Some(pokemon) = benched.and_then(|card| self.pokemon_id(card)) {
+            let facing = self.zones(player.opponent()).active();
+            let facing = facing.map(FieldPokemon::id);
             self.push_trigger_event(TriggerEvent::Benched {
                 pokemon,
                 owner: player,
+                facing,
             });
         }
         trigger::open_move_opportunities(self, player, bench_card, benched);

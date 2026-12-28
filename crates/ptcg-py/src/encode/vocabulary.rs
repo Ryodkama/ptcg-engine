@@ -498,7 +498,7 @@ names! {
         OwnDamagedInActiveByOpponent "OwnDamagedInActiveByOpponent" =
             TriggerWhen::OwnDamagedInActiveByOpponent(_),
         BasicPutOnBench "BasicPutOnBench" = TriggerWhen::BasicPutOnBench { .. },
-        OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched,
+        OpponentsActiveBenched "OpponentsActiveBenched" = TriggerWhen::OpponentsActiveBenched(_),
         EnergyAttachedFromHand "EnergyAttachedFromHand" = TriggerWhen::EnergyAttachedFromHand(_),
         EvolvedFromHand "EvolvedFromHand" = TriggerWhen::EvolvedFromHand(_),
         DiscardedFromDeckByOpponent "DiscardedFromDeckByOpponent" =

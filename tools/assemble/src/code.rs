@@ -409,12 +409,17 @@ impl<'a> Writer<'a> {
             TriggerWhen::Damaged
             | TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
-            | TriggerWhen::OpponentsActiveBenched
             | TriggerWhen::DiscardedFromDeckByOpponent
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
             }
             TriggerWhen::EndOfTurn(whose) => format!("EndOfTurn({})", self.name("Whose", &whose)),
+            TriggerWhen::OpponentsActiveBenched(position) => {
+                format!(
+                    "OpponentsActiveBenched({})",
+                    self.name("Position", &position)
+                )
+            }
             TriggerWhen::KnockedOut { pokemon, when } => format!(
                 "KnockedOut {{ pokemon: {}, when: {} }}",
                 self.trigger_pokemon(pokemon),

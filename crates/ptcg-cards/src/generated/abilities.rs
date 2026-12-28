@@ -825,7 +825,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               そのポケモンにダメカンを2個のせる。",
         build: |_| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: Effect::PlaceDamageCounters {
                     target: Target::EventPokemon,
                     count: n(2),
@@ -840,7 +840,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               新しく出てきたポケモンをやけどにする。",
         build: |_| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
+                when: TriggerWhen::OpponentsActiveBenched(Position::Any),
                 effect: Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Burned,
@@ -1551,13 +1551,10 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               新しく出てきたポケモンをこんらんにする。",
         build: |_| {
             Ok(triggered(Trigger {
-                when: TriggerWhen::OpponentsActiveBenched,
-                effect: Effect::when(
-                    Cond::IsActive(Target::This),
-                    Effect::apply_condition(
-                        Target::Active(PlayerSpec::Opponent),
-                        SpecialCondition::Confused,
-                    ),
+                when: TriggerWhen::OpponentsActiveBenched(Position::Active),
+                effect: Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Confused,
                 ),
             }))
         },

@@ -353,7 +353,8 @@ fn listener(when: TriggerWhen) -> Detail {
         TriggerWhen::Damaged
         | TriggerWhen::DamagedInActiveByOpponent
         | TriggerWhen::DamagedByOpponent
-        | TriggerWhen::OpponentsActiveBenched
+        // もどったときにいた場所は `signature` で見分ける。
+        | TriggerWhen::OpponentsActiveBenched(_)
         | TriggerWhen::DiscardedFromDeckByOpponent
         | TriggerWhen::Checkup
         | TriggerWhen::BasicPutOnBench { except: None }
