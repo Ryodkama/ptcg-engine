@@ -380,7 +380,9 @@ def expected(cards, observation):
             "hand": hidden("hand"),
             "deck": hidden("deck"),
             "prizes": hidden("prizes"),
-            "stadium": place([view["stadium"]] if view["stadium"] else [], where, "stadium"),
+            "stadium": place(
+                [view[k] for k in ("stadium", "stadium_partner") if view.get(k)], where, "stadium"
+            ),
             "playing": place(view["playing"], where, "playing"),
             "setup": ({None: None, False: "no", True: "yes"}[setup["has_basic"]], setup["mulligans"]),
             "effects": [effect(e) for e in view["effects"]],

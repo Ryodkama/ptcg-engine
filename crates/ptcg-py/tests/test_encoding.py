@@ -166,12 +166,15 @@ def states(seeds, cards=CARDS):
 
 
 def with_trainers():
-    """場に残るトレーナーズ（ID は 301 と 302）を足したカード。"""
+    """場に残るトレーナーズ（ID は 301 と 302）と、組み合わせて出すスタジアム（303 と 304）を足したカード。"""
     data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
     item = next(card for card in data["cards"] if card.get("trainer") == "item")
     for card_id, kind in ((301, "stadium"), (302, "tool")):
         card = {"id": card_id, "name": f"架空の{kind}", "trainer": kind, "text": "架空の効果。"}
         data["cards"].append(item | card)
+    for card_id, partner in ((303, 304), (304, 303)):
+        card = {"id": card_id, "name": "架空の組", "trainer": "stadium", "text": "架空の効果。"}
+        data["cards"].append(item | card | {"stadium_partner": partner})
     return ptcg_py.CardDb.from_json(json.dumps(data))
 
 
@@ -592,6 +595,26 @@ class SameAsTheDictionary(unittest.TestCase):
         active = entities[0]
         self.assertEqual((active["damage"], active["poison_counters"]), (30, 2))
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
+
+    def test_a_paired_stadium_has_two_rows(self):
+        cards = with_trainers()
+        game = self.main_phase(cards)
+        me = game.player
+
+        def change(state):
+            own = state["players"][me]
+            pair = [own["hand"].pop() for _ in range(2)]
+            own["stadium"], own["stadium_partner"] = pair
+            for card, card_id in zip(pair, (303, 304)):
+                state["cards"][card] |= {"id": card_id, "known": [True, True]}
+
+        other = edited(game, change, cards)
+        self.check(other, cards)
+        for player in (0, 1):
+            entities = rows(other.encode(player))["entities"]
+            stadium = [e for e in entities if e["zone"] == "stadium"]
+            self.assertEqual([e["slot"] for e in stadium], [0, 1])
+            self.assertNotEqual(stadium[0]["card"], stadium[1]["card"])
 
 
     def test_known_prizes_do_not_tell_their_order(self):

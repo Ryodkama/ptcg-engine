@@ -5,13 +5,13 @@ use std::sync::Arc;
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, Choice, DecisionKind, EnergyType, SpecialCondition, Stage, TrainerKind,
-    Zone,
+    AbilityIndex, CardId, Choice, CoinFace, DamageMark, DecisionKind, EnergyType, SpecialCondition,
+    Stage, TrainerKind, Zone,
 };
 
 use crate::data::{CardData, Pokemon};
 use crate::db::CardDb;
-use crate::testing::{ability, basic, db, energy, trainer};
+use crate::testing::{ability, attack, basic, db, energy, paired_stadium, trainer};
 
 const TOWER: &str = "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。";
 const MOUNTAIN: &str = "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。";
@@ -337,4 +337,143 @@ fn beach_needs_water_pokemon_in_the_active_spot_and_on_the_bench() {
     assert!(!game.offers(Choice::UseStadium));
     let mut game = beach_game(Side::new().active(WATER).bench(FIRE));
     assert!(!game.offers(Choice::UseStadium));
+}
+
+// --- 2 枚を組み合わせて出すスタジアム ---
+
+const CAVE: &str = "おたがいの場の進化ポケモン全員は、特性がすべてなくなる。";
+/// 相手の番にトレーナーズを使う前のコインを投げさせるワザ。
+const COINS: &str = "次の相手の番、相手は手札からトレーナーズを出して使うたび、使う前にコインを1回投げる。ウラなら、そのカードは使ったことにならず、トラッシュする。";
+const DIVE: &str =
+    "場にスタジアムが出ているなら、140ダメージ追加。その後、そのスタジアムをトラッシュする。";
+const SEARCH: &str =
+    "自分の山札からスタジアムを2枚まで選び、相手に見せて、手札に加える。そして山札を切る。";
+
+const LEFT: CardId = CardId(3);
+const RIGHT: CardId = CardId(4);
+/// [`COINS`]、[`DIVE`]、[`SEARCH`] のワザを順に持つたねポケモン。HP 300。
+const FIGHTER: CardId = CardId(5);
+
+/// 特性 [`LOOK`] を持つ、たねと 1 進化と 2 進化。
+const LOOKERS: [CardId; 3] = [CardId(20), CardId(21), CardId(22)];
+
+fn cave() -> Arc<CardDb> {
+    let mut fighter = basic(FIGHTER.0, "ワザのポケモン", 300);
+    fighter.attacks = vec![
+        attack(None, COINS),
+        attack(Some((140, Some(DamageMark::Plus))), DIVE),
+        attack(None, SEARCH),
+    ];
+    let names = ["たね", "1進化", "2進化"];
+    let stages = [Stage::Basic, Stage::Stage1, Stage::Stage2];
+    let mut cards = vec![energy(FILL.0), CardData::Pokemon(fighter)];
+    cards.extend(paired_stadium([LEFT.0, RIGHT.0], CAVE));
+    for (index, (id, stage)) in LOOKERS.into_iter().zip(stages).enumerate() {
+        let mut looker = basic(id.0, names[index], 150);
+        looker.stage = stage;
+        looker.evolves_from = index.checked_sub(1).map(|from| names[from].to_owned());
+        looker.abilities.push(ability(LOOK));
+        cards.push(CardData::Pokemon(looker));
+    }
+    db(cards)
+}
+
+fn lookers() -> Side {
+    let [basic, stage1, stage2] = LOOKERS;
+    let side = Side::new().active(basic).bench(stage1).bench(stage2);
+    side.deck([FILL; 4]).prizes([FILL; 3])
+}
+
+#[effect_test("おたがいの場の進化ポケモン全員は、特性がすべてなくなる。")]
+fn cave_negates_abilities_of_evolved_pokemon_of_both_players() {
+    let mut game = Scenario::new(cave())
+        .you(lookers().hand([RIGHT, LEFT]))
+        .opponent(lookers())
+        .build();
+    let usable = |game: &mut Game| {
+        let zones = game.state().zones(YOU);
+        let field: Vec<_> = zones.active().into_iter().chain(zones.bench()).collect();
+        let field: Vec<_> = field.into_iter().map(|pokemon| pokemon.card()).collect();
+        let usable = field.into_iter().map(|card| uses_look(game, card));
+        usable.collect::<Vec<_>>()
+    };
+    assert_eq!(usable(&mut game), [true; 3]);
+    game.play(RIGHT);
+    assert_eq!(game.ids(YOU, Zone::Stadium), [LEFT, RIGHT]);
+    assert_eq!(usable(&mut game), [true, false, false]);
+    // 相手のポケモンにもはたらく。
+    let view = game.state().observe(YOU);
+    let theirs = view.player(OPPONENT);
+    let active = theirs.active().into_iter().chain(theirs.bench());
+    let active = active.map(|pokemon| pokemon.stats().unwrap().abilities_active());
+    assert_eq!(active.collect::<Vec<_>>(), [true, false, false]);
+}
+
+/// 公式 Q&A（ガマゲロゲの「ゆさぶるこぶし」）：2 枚を出すときのコインは 1 回だけ投げ、ウラなら 2 枚とも
+/// トラッシュする。
+#[test]
+fn one_coin_decides_both_halves() {
+    for (face, zone) in [
+        (CoinFace::Heads, Zone::Stadium),
+        (CoinFace::Tails, Zone::Discard),
+    ] {
+        let mut game = Scenario::new(cave())
+            .you(Side::new().active(FIGHTER).deck([FILL; 4]).prizes([FILL]))
+            .opponent(lookers().hand([RIGHT, LEFT]))
+            .coins([face])
+            .build();
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let card = game.in_hand(OPPONENT, RIGHT);
+        game.apply(Choice::Play { card });
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.coins_left(), 0);
+        assert_eq!(game.ids(OPPONENT, zone), [LEFT, RIGHT], "{face:?}");
+    }
+}
+
+/// 公式 Q&A（メガルチャブルexの「サマーソルトダイブ」）：場の 2 枚は 1 枚のスタジアムなので、ダメージの追加は
+/// 1 枚ぶんで、2 枚ともトラッシュする。
+#[test]
+fn both_halves_count_as_one_stadium_for_damage() {
+    for owner in [YOU, OPPONENT] {
+        let sides = [YOU, OPPONENT].map(|player| {
+            let side = Side::new().active(FIGHTER).deck([FILL; 4]).prizes([FILL]);
+            if player == owner {
+                side.stadium(LEFT)
+            } else {
+                side
+            }
+        });
+        let [you, opponent] = sides;
+        let scenario = Scenario::new(cave()).you(you).opponent(opponent);
+        let mut game = scenario.build();
+        game.use_attack(1);
+        game.decision();
+        assert_eq!(game.damage_counters(OPPONENT).0, 28);
+        assert!(game.ids(owner, Zone::Stadium).is_empty());
+        assert_eq!(game.ids(owner, Zone::Discard), [LEFT, RIGHT]);
+    }
+}
+
+/// 場の外では 1 枚ずつのカードなので、「2枚まで」で 1 種類ずつ選べる（公式 Q&A のギリー、ルザミーネ）。
+#[test]
+fn halves_are_searched_as_separate_cards() {
+    let you = Side::new().active(FIGHTER).prizes([FILL]);
+    let mut game = Scenario::new(cave())
+        .you(you.deck([LEFT, FILL, LEFT, RIGHT]))
+        .opponent(lookers())
+        .build();
+    game.use_attack(2);
+    for id in [LEFT, RIGHT] {
+        let choices = game.decision().choices().to_vec();
+        let is_wanted =
+            |choice: &Choice| matches!(choice, Choice::Card(card) if game.id_of(*card) == id);
+        let wanted = choices.into_iter().find(is_wanted).unwrap();
+        game.apply(wanted);
+    }
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    let mut hand = game.ids(YOU, Zone::Hand);
+    hand.sort_unstable();
+    assert_eq!(hand, [LEFT, RIGHT]);
 }

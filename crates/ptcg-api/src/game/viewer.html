@@ -227,7 +227,8 @@ function playerNode(frame, player) {
   box.append(node("h2", PLAYER_NAMES[player] + (data.player === player ? "（見ている人）" : "")));
   box.append(zoneNode("バトル場", seen.active ? [pokemonNode(seen.active)] : ["なし"]));
   box.append(zoneNode("ベンチ", seen.bench.length ? seen.bench.map(pokemonNode) : ["なし"]));
-  if (seen.stadium) box.append(zoneNode("スタジアム", [cardNode(seen.stadium)]));
+  const stadium = [seen.stadium, seen.stadium_partner].filter(Boolean);
+  if (stadium.length) box.append(zoneNode("スタジアム", stadium.map(cardNode)));
   if (seen.playing.length) box.append(zoneNode("使用中", seen.playing.map(cardNode)));
   box.append(hiddenNode("手札", seen.hand));
   box.append(hiddenNode("サイド", seen.prizes, hidden.prizes));

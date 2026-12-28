@@ -368,7 +368,12 @@ impl Encoding {
         } else {
             self.add_unordered(db, side.code, Zone::Hand, view.hand());
         }
-        self.add_ordered(db, side.code, Zone::Stadium, view.stadium().as_slice());
+        // 2 枚を組み合わせたスタジアムは 2 行になる。はじめの行が、効果を使うときなどに指す行。
+        let stadium = view.stadium().into_iter().chain(view.stadium_partner());
+        for (slot, card) in (0..).zip(stadium) {
+            let row = plain_row(side.code, Zone::Stadium, Slot::known(slot), NO_ROW);
+            self.add_entity(db, Some(card), row);
+        }
         self.add_ordered(db, side.code, Zone::Playing, view.playing());
         self.add_ordered(db, side.code, Zone::Discard, view.discard());
         self.add_unordered(db, side.code, Zone::Deck, view.deck());
