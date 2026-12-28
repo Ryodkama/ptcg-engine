@@ -117,6 +117,9 @@ pub(crate) enum TriggerEvent {
         /// 受けたダメージぶんのダメカン。残り HP より多いこともある。
         #[serde(default)]
         counters: DamageCounters,
+        /// この効果だけが聞く。無ければ、照合するときに働いている効果のすべてが聞く。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heard_by: Option<Origin>,
     },
     /// `owner` のたねポケモン `pokemon` が、場の外からベンチに出た。
     BasicPutOnBench { pokemon: PokemonId, owner: PlayerId },
@@ -172,6 +175,14 @@ pub(crate) struct EventFacts {
 }
 
 impl TriggerEvent {
+    /// ワザのダメージの出来事なら、`origin` の効果だけが聞くものにする。
+    fn heard_by(mut self, origin: Origin) -> Self {
+        if let TriggerEvent::Damaged { heard_by, .. } = &mut self {
+            *heard_by = Some(origin);
+        }
+        self
+    }
+
     fn facts(self) -> EventFacts {
         let (pokemon, counters) = match self {
             TriggerEvent::DiscardedFromDeck { .. } => return EventFacts::default(),
@@ -241,6 +252,49 @@ impl GameState {
     pub(crate) fn push_trigger_event(&mut self, event: TriggerEvent) {
         self.triggers_mut().events.push(event);
     }
+
+    /// 場のポケモン `pokemon` のいちばん上のカードがはがれたので、それまでに受けたワザのダメージの出来事を捨てる。
+    /// ダメージを受けたのは、退化する前のポケモン（公式 Q&A のディアルガ「ときをけずる」とラッキーエネルギー）。
+    pub(crate) fn forget_damage(&mut self, pokemon: PokemonId) {
+        self.triggers_mut().events.retain(
+            |event| !matches!(event, TriggerEvent::Damaged { pokemon: damaged, .. } if *damaged == pokemon),
+        );
+    }
+}
+
+/// ワザのダメージの出来事 `events` を出す。ダメカンをのせる前に呼ぶ。
+///
+/// 「ダメージを受けたとき」の効果は、ダメージを受ける前に働いていて、照合するときにも働いているものだけが働く
+/// （公式 Q&A のラッキーエネルギー、ヨノワール「ゴーストブリーチ」、ディンルーex「じゅばくのだいち」）。それで、
+/// 今聞いている効果ごとに出来事を分ける。互換モードでは C++ 版に合わせ、照合するときの状態だけで決める。
+pub(crate) fn push_damage(state: &mut GameState, events: Vec<TriggerEvent>) {
+    let heard = match state.config().rules {
+        RuleSet::Official => heard_damage(state, &events),
+        RuleSet::CabtCompatible => events,
+    };
+    state.triggers_mut().events.extend(heard);
+}
+
+fn heard_damage(state: &GameState, events: &[TriggerEvent]) -> Vec<TriggerEvent> {
+    let received =
+        |event: &TriggerEvent| matches!(event, TriggerEvent::Damaged { received: true, .. });
+    let Some(turn) = state.turn().filter(|_| events.iter().any(received)) else {
+        return Vec::new();
+    };
+    let listeners = listeners(state, turn);
+    let mut heard = Vec::new();
+    for &event in events {
+        let mut origins: Vec<Origin> = Vec::new();
+        for listener in &listeners {
+            if !origins.contains(&listener.origin)
+                && listener.hears(state, Occasion::Event(event), turn)
+            {
+                origins.push(listener.origin);
+            }
+        }
+        heard.extend(origins.into_iter().map(|origin| event.heard_by(origin)));
+    }
+    heard
 }
 
 /// 照合して働くことになった効果 1 つ。
@@ -682,6 +736,14 @@ impl Listener<'_> {
     }
 
     fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
+        if let Occasion::Event(TriggerEvent::Damaged {
+            heard_by: Some(origin),
+            ..
+        }) = occasion
+            && origin != self.origin
+        {
+            return false;
+        }
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
                 occasion,
