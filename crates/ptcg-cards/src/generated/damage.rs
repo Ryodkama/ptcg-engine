@@ -8798,6 +8798,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 自分のポケモン全員についている基本エネルギーのタイプの数×{n}ダメージ。（値 50）
+    Entry {
+        key: "自分のポケモン全員についている基本エネルギーのタイプの数×50ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::CollectCards {
+                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                filter: CardFilter::BasicEnergy,
+                store: Var(0),
+            })
+            .and(times_damage(Expr::TypesOf(Var(0)), 50)))
+        },
+    },
     // 全体 自分のポケモン全員についている{type}と{type}エネルギーの数×{n}ダメージ。（値 炎、雷、50）
     Entry {
         key: "自分のポケモン全員についている炎と雷エネルギーの数×50ダメージ。",

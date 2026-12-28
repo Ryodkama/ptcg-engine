@@ -1,6 +1,8 @@
 //! スタンダードの M6a とプロモのカードの、効果文の全体の型（[`super`]）。
 
-use ptcg_cards::parts::{AttackText, TrainerText, effects, passives, times_damage, triggered};
+use ptcg_cards::parts::{
+    AttackText, TrainerText, before_damage, effects, passives, times_damage, triggered,
+};
 use ptcg_engine::{
     Ability, CardFilter, CardSource, Cmp, Cond, ContinuousEffect, Destination, Effect, EnergyType,
     Expr, FieldFilter, Flips, Hp, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
@@ -93,6 +95,19 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             ]);
             let once = Flips::Times(Expr::Const(1));
             Ok(effects(when_heads(once, coin, replace)))
+        },
+    },
+    // 特殊エネルギーは、どのタイプとして働いていても数えない。
+    Whole {
+        key: "自分のポケモン全員についている基本エネルギーのタイプの数×{n}ダメージ。",
+        build: |p, v| {
+            let attached = v.fresh()?;
+            let collect = Effect::CollectCards {
+                from: CardSource::Attached(Target::Field(YOU)),
+                filter: CardFilter::BasicEnergy,
+                store: attached,
+            };
+            Ok(before_damage(collect).and(times_damage(Expr::TypesOf(attached), p.n(0)?)))
         },
     },
     Whole {

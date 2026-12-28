@@ -196,6 +196,21 @@ fn the_user_is_replaced_by_a_pokemon_in_the_deck() {
     assert_eq!(tails.id_of(tails.active(YOU).card()), HOLDER);
 }
 
+#[effect_test("自分のポケモン全員についている基本エネルギーのタイプの数×50ダメージ。")]
+fn types_of_basic_energies_in_play_are_counted() {
+    const TEXT: &str = "自分のポケモン全員についている基本エネルギーのタイプの数×50ダメージ。";
+    let you = Side::new()
+        .active(pokemon(HOLDER).energies([FIRE, FIRE, SPECIAL]))
+        .bench(pokemon(LEAF).energies([WATER, FIRE]))
+        .bench(pokemon(PLAIN).energies([GRASS]));
+    // 相手のポケモンについているエネルギーは数えない。
+    let opponent = Side::new().active(pokemon(PLAIN).energies([DARK]));
+    let holder = with_text(Some((50, TIMES)), TEXT);
+    let mut game = fight(Vec::new(), holder, &[], you, opponent);
+    hit(&mut game);
+    assert_eq!(counters(&game, OPPONENT), 15);
+}
+
 #[effect_test("最大HPが「30」の自分のベンチポケモンの数×30ダメージ。")]
 fn benched_pokemon_with_this_maximum_hp_are_counted() {
     const TEXT: &str = "最大HPが「30」の自分のベンチポケモンの数×30ダメージ。";
