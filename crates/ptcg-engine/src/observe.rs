@@ -4,6 +4,7 @@
 //! 見えない領域は、枚数と、そのプレイヤーが知っているカードだけで表す
 //! （docs/design-decisions.md 7.2）。探索用の状態は、観測ではなく状態から作り直す（`determinize`）。
 
+mod limits;
 mod now;
 
 use std::num::NonZeroU8;
@@ -15,6 +16,7 @@ use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
+use crate::derived::{HandLimit, LimitReceiver};
 use crate::effect::{ChoicePurpose, field_pokemon};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::setup::SetupReport;
@@ -22,6 +24,7 @@ use crate::state::GameState;
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
+pub use limits::HandLimitView;
 pub use now::{
     LastAttackView, PickedView, PokemonStatsView, ResolvingView, ThisTurnView, UsedAbilityView,
 };
@@ -127,6 +130,8 @@ pub struct PlayerView {
     once_per_game: Vec<CardId>,
     last_attack: Option<LastAttackView>,
     used_abilities: Vec<UsedAbilityView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hand_limits: Vec<HandLimitView>,
 }
 
 impl PlayerView {
@@ -243,6 +248,13 @@ impl PlayerView {
     pub fn used_abilities(&self) -> &[UsedAbilityView] {
         &self.used_abilities
     }
+
+    /// 場のカードの特性、スタジアム、どうぐなどのために、今このプレイヤーが手札から出せないもの。ワザなどで受けた
+    /// 効果は [`PlayerView::effects`] にあるので含まない。準備の間は空。公開の情報。
+    #[must_use]
+    pub fn hand_limits(&self) -> &[HandLimitView] {
+        &self.hand_limits
+    }
 }
 
 /// きぜつしたポケモン 1 匹の見え方。
@@ -295,6 +307,8 @@ pub struct PokemonView {
     knocked_out: bool,
     this_turn: ThisTurnView,
     stats: Option<PokemonStatsView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hand_limits: Vec<HandLimitView>,
 }
 
 /// 付いているエネルギー 1 枚が働くタイプと個数。
@@ -394,6 +408,13 @@ impl PokemonView {
     #[must_use]
     pub fn stats(&self) -> Option<&PokemonStatsView> {
         self.stats.as_ref()
+    }
+
+    /// 場のカードの特性、スタジアム、どうぐなどのために、今このポケモンに手札からつけられないもの。ワザなどで
+    /// 受けた効果は [`PokemonView::effects`] にあるので含まない。準備の間は空。両者に公開する。
+    #[must_use]
+    pub fn hand_limits(&self) -> &[HandLimitView] {
+        &self.hand_limits
     }
 }
 
@@ -647,11 +668,12 @@ impl GameState {
             .pending_decision()
             .filter(|decision| decision.player() == me);
         let purpose = decision.as_ref().and_then(|_| self.choice_purpose());
+        let limits = self.hand_limit_sources();
         Observation {
             me,
             turn: self.turn(),
             tiebreaks: self.tiebreaks(),
-            players: PlayerId::ALL.map(|owner| self.player_view(me, owner)),
+            players: PlayerId::ALL.map(|owner| self.player_view(me, owner, &limits)),
             decision,
             purpose,
             resolving: self.resolving_views(me),
@@ -660,7 +682,7 @@ impl GameState {
         }
     }
 
-    fn player_view(&self, me: PlayerId, owner: PlayerId) -> PlayerView {
+    fn player_view(&self, me: PlayerId, owner: PlayerId, limits: &[HandLimit]) -> PlayerView {
         let zones = self.zones(owner);
         // 下に重なるカードと付いているカードは公開だが、見せるのは知っているカードだけにする。
         let known = |cards: &[CardIdx]| {
@@ -686,6 +708,7 @@ impl GameState {
             knocked_out: pokemon.is_knocked_out_by_effect(),
             this_turn: self.this_turn_view(owner, pokemon.id()),
             stats: self.stats_view(pokemon.card()),
+            hand_limits: self.limit_views(limits, LimitReceiver::Pokemon(pokemon.card())),
         };
         let hand = if me == owner {
             // 自分の手札は必ず知っている。
@@ -742,6 +765,7 @@ impl GameState {
             once_per_game: self.history().once_per_game(owner).to_vec(),
             last_attack: self.last_attack_view(owner),
             used_abilities: self.used_ability_views(owner),
+            hand_limits: self.limit_views(limits, LimitReceiver::Player(owner)),
         }
     }
 

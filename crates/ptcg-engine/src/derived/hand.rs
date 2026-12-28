@@ -1,0 +1,232 @@
+//! 手札から出すことを変える効果。
+
+use std::collections::BTreeSet;
+
+use crate::catalog::{CardKind, CardTag, Catalog, ContinuousEffect, TrainerKind};
+use crate::ids::{CardId, CardIdx, PlayerId};
+
+use super::{Entry, Source};
+
+/// 継続効果が、手札から出すことをどう変えるか。効果の種類を足したら、[`HandEffect::of`] で必ず選ぶ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HandEffect {
+    /// この種類のトレーナーズを出せない。
+    Trainers(TrainerKind),
+    /// このタグのカードを出せない。
+    Tagged(CardTag),
+    /// 特殊エネルギーを出せない。
+    SpecialEnergy,
+    /// ポケモンを出して進化させられない。
+    Evolving,
+    /// 特性を持つポケモンを出せない。`except` のタグのポケモンは出せる。
+    PokemonWithAbility { except: Option<CardTag> },
+    /// トレーナーズを使う前にコインを投げる。
+    TrainerCoin,
+    /// 受けるポケモンに、エネルギーをつけられない。
+    EnergyToPokemon,
+    /// 手札から出すことを変えない。
+    Other,
+}
+
+impl HandEffect {
+    pub(super) fn of(effect: ContinuousEffect) -> Self {
+        match effect {
+            ContinuousEffect::CannotPlay(kind) => Self::Trainers(kind),
+            ContinuousEffect::CannotPlayWithTag(tag) => Self::Tagged(tag),
+            ContinuousEffect::CannotAttachSpecialEnergy => Self::SpecialEnergy,
+            ContinuousEffect::CannotEvolveFromHand => Self::Evolving,
+            ContinuousEffect::CannotPlayPokemonWithAbility { except } => {
+                Self::PokemonWithAbility { except }
+            }
+            ContinuousEffect::TrainersNeedHeads => Self::TrainerCoin,
+            ContinuousEffect::NoEnergyFromHand => Self::EnergyToPokemon,
+            ContinuousEffect::NegateAbilities
+            | ContinuousEffect::NegateSelfKnockOutAbilities
+            | ContinuousEffect::NegateTools
+            | ContinuousEffect::NegateSpecialEnergy(..)
+            | ContinuousEffect::AddType(..)
+            | ContinuousEffect::MaxHp(..)
+            | ContinuousEffect::NoWeakness
+            | ContinuousEffect::WeaknessType(..)
+            | ContinuousEffect::WeaknessTimes(..)
+            | ContinuousEffect::NoResistance
+            | ContinuousEffect::AttackCost(..)
+            | ContinuousEffect::AttackCostOf { .. }
+            | ContinuousEffect::AttackCostBecomes { .. }
+            | ContinuousEffect::AttackCostLess(..)
+            | ContinuousEffect::NoAttackCost
+            | ContinuousEffect::NoColorlessAttackCost
+            | ContinuousEffect::RetreatCost(..)
+            | ContinuousEffect::NoRetreatCost
+            | ContinuousEffect::Cannot(..)
+            | ContinuousEffect::Can(..)
+            | ContinuousEffect::EvolveOnEnteredTurn(..)
+            | ContinuousEffect::EvolveAnyTurn
+            | ContinuousEffect::AttackOnFirstTurn
+            | ContinuousEffect::CannotUseAttack(..)
+            | ContinuousEffect::CannotUseAttackOf(..)
+            | ContinuousEffect::UseAttacksOf(..)
+            | ContinuousEffect::AttackTwice { .. }
+            | ContinuousEffect::AttackNeedsHeads
+            | ContinuousEffect::NoAttackDamage(..)
+            | ContinuousEffect::NoAttackDamageFrom(..)
+            | ContinuousEffect::NoAttackDamageFromOpponents(..)
+            | ContinuousEffect::NoAttackDamageOf { .. }
+            | ContinuousEffect::NoAttackEffects(..)
+            | ContinuousEffect::NoAttackEffectsFromOpponents(..)
+            | ContinuousEffect::RetreatNeedsHeads
+            | ContinuousEffect::CannotReturnToHand
+            | ContinuousEffect::KeepsCondition(..)
+            | ContinuousEffect::EvolvesFromHandAs { .. }
+            | ContinuousEffect::NoHeal
+            | ContinuousEffect::NoTrainerEffects(..)
+            | ContinuousEffect::NoCondition(..)
+            | ContinuousEffect::RecoversFrom(..)
+            | ContinuousEffect::DamageDealt { .. }
+            | ContinuousEffect::DamageToOpponentsActive(..)
+            | ContinuousEffect::DamageToOpponentsActiveWithTag { .. }
+            | ContinuousEffect::DamageToOpponentsActiveEvolved(..)
+            | ContinuousEffect::DamageToOpponentsActiveWithAbility(..)
+            | ContinuousEffect::IgnoresOpponentsActiveEffects
+            | ContinuousEffect::DamageTaken { .. }
+            | ContinuousEffect::DamageTakenFromOpponents { .. }
+            | ContinuousEffect::DamageTakenThenDiscard { .. }
+            | ContinuousEffect::AttackDamage { .. }
+            | ContinuousEffect::AttackDamageOf { .. }
+            | ContinuousEffect::NoCountersFromOpponents
+            | ContinuousEffect::NoOpponentsEffects
+            | ContinuousEffect::NoOpponentsAbilityEffects
+            | ContinuousEffect::CountersCannotMove
+            | ContinuousEffect::BasicEnergyUnits { .. }
+            | ContinuousEffect::StaysInDiscard
+            | ContinuousEffect::BenchCapacity(..)
+            | ContinuousEffect::ToolCapacity(..)
+            | ContinuousEffect::ReflipAttackCoins
+            | ContinuousEffect::ConditionCounters { .. }
+            | ContinuousEffect::SurviveAttack { .. }
+            | ContinuousEffect::SurviveAttackThenDiscard
+            | ContinuousEffect::AvoidAttackDamageOnHeads
+            | ContinuousEffect::SurviveAttackOnHeads
+            | ContinuousEffect::KnockedOutToHand(..)
+            | ContinuousEffect::PrizesTaken { .. }
+            | ContinuousEffect::PrizesTakenOncePerGame { .. }
+            | ContinuousEffect::MorePrizes { .. }
+            | ContinuousEffect::NoPrizesTaken(..)
+            | ContinuousEffect::RetreatEnergyToHand => Self::Other,
+        }
+    }
+
+    /// プレイヤーが受けるか。
+    pub(super) fn is_on_player(self) -> bool {
+        match self {
+            Self::Trainers(_)
+            | Self::Tagged(_)
+            | Self::SpecialEnergy
+            | Self::Evolving
+            | Self::PokemonWithAbility { .. }
+            | Self::TrainerCoin => true,
+            Self::EnergyToPokemon | Self::Other => false,
+        }
+    }
+}
+
+/// 手札から出せなくしている効果 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HandLimit {
+    pub(crate) receiver: LimitReceiver,
+    pub(crate) effect: ContinuousEffect,
+    pub(crate) source: Source,
+}
+
+/// 手札から出せなくしている効果を受けるもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LimitReceiver {
+    /// このプレイヤーは、手札から出せない。
+    Player(PlayerId),
+    /// この場のポケモン（いちばん上のカード）には、手札からつけられない。
+    Pokemon(CardIdx),
+}
+
+impl HandLimit {
+    /// `player` が受ける `entry`。出せなくする効果でなければ `None`。
+    pub(super) fn on_player(player: PlayerId, entry: &Entry) -> Option<Self> {
+        let effect = HandEffect::of(entry.effect);
+        let limits = effect.is_on_player() && effect != HandEffect::TrainerCoin;
+        limits.then(|| Self::new(LimitReceiver::Player(player), entry))
+    }
+
+    /// 場の `pokemon` が受ける `entry`。つけられなくする効果でなければ `None`。
+    pub(super) fn on_pokemon(pokemon: CardIdx, entry: &Entry) -> Option<Self> {
+        let limits = HandEffect::of(entry.effect) == HandEffect::EnergyToPokemon;
+        limits.then(|| Self::new(LimitReceiver::Pokemon(pokemon), entry))
+    }
+
+    fn new(receiver: LimitReceiver, entry: &Entry) -> Self {
+        Self {
+            receiver,
+            effect: entry.effect,
+            source: entry.source,
+        }
+    }
+}
+
+/// プレイヤー 1 人が、手札から出せないもの（層 4）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct HandLimits {
+    pub(super) trainers: BTreeSet<TrainerKind>,
+    pub(super) tags: BTreeSet<CardTag>,
+    pub(super) special_energy: bool,
+    /// ポケモンを出して進化させられないか。
+    pub(super) evolving: bool,
+    /// 特性を持つポケモンを出せない効果ごとの、出せるポケモンのタグ。
+    pub(super) pokemon_with_ability: Vec<Option<CardTag>>,
+    /// トレーナーズを使う前にコインを投げさせる効果の出どころ。
+    pub(super) trainer_coin: Option<Source>,
+}
+
+impl HandLimits {
+    /// `effect` を足す。
+    pub(super) fn add(&mut self, effect: ContinuousEffect, source: Source) {
+        match HandEffect::of(effect) {
+            HandEffect::Trainers(kind) => {
+                self.trainers.insert(kind);
+            }
+            HandEffect::Tagged(tag) => {
+                self.tags.insert(tag);
+            }
+            HandEffect::SpecialEnergy => self.special_energy = true,
+            HandEffect::Evolving => self.evolving = true,
+            HandEffect::PokemonWithAbility { except } => self.pokemon_with_ability.push(except),
+            HandEffect::TrainerCoin => self.trainer_coin = self.trainer_coin.or(Some(source)),
+            HandEffect::EnergyToPokemon | HandEffect::Other => {}
+        }
+    }
+
+    /// 出せないものがあるか。コインを投げれば出せるものは数えない。
+    pub(super) fn forbids_any(&self) -> bool {
+        !self.trainers.is_empty()
+            || !self.tags.is_empty()
+            || self.special_energy
+            || self.evolving
+            || !self.pokemon_with_ability.is_empty()
+    }
+
+    /// カード `id` を、タグ、特殊エネルギー、特性によって出せないか。
+    pub(super) fn forbids(&self, catalog: &Catalog, id: CardId) -> bool {
+        // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。
+        if self.tags.is_empty() && !self.special_energy && self.pokemon_with_ability.is_empty() {
+            return false;
+        }
+        let tags = catalog.tags(id);
+        let (is_special, is_pokemon) = match catalog.kind(id) {
+            Some(CardKind::SpecialEnergy) => (true, false),
+            Some(CardKind::Pokemon { .. }) => (false, true),
+            Some(CardKind::BasicEnergy { .. } | CardKind::Trainer(_)) | None => (false, false),
+        };
+        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty();
+        let mut excepts = self.pokemon_with_ability.iter();
+        self.tags.iter().any(|&tag| tags.contains(tag))
+            || (self.special_energy && is_special)
+            || (excepts.any(|except| except.is_none_or(|tag| !tags.contains(tag))) && has_ability())
+    }
+}
