@@ -76,6 +76,9 @@ pub(crate) fn run(args: &Args) -> Result<bool> {
         cards.retain(|id| args.id.contains(&id.0));
     }
     cards.retain(|&id| !uses_of(&db, id).is_empty());
+    if cards.is_empty() {
+        bail!("動かすカードが 1 枚も無い（使えないか、使うものの無いカードだけ）");
+    }
     let next = AtomicUsize::new(0);
     let worker = || {
         let mut done = Vec::new();
@@ -343,6 +346,24 @@ mod tests {
             assert!(covered.failures.is_empty(), "{:?}", covered.failures);
             assert!(covered.unused.is_empty(), "{:?}", covered.unused);
         }
+    }
+
+    /// 指定した ID が使えないカードだけなら、何も確かめずに成功にしない。
+    #[test]
+    fn covering_no_card_is_an_error() {
+        let cards = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/ptcg-api/examples/json_table/cards.json"
+        ));
+        let id = vec![u32::MAX];
+        assert!(
+            run(&Args {
+                cards,
+                id,
+                ..args()
+            })
+            .is_err()
+        );
     }
 
     /// 使われたら、上限より前に終える。
