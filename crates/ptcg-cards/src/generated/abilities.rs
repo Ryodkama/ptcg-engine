@@ -14,7 +14,8 @@ use ptcg_engine::{
 };
 
 use super::{
-    ability_named, attack_named, continuous, min, mul, n, name_part, optional, owned_by, sub,
+    ability_named, attack_name, attack_named, continuous, min, mul, n, name_part, optional,
+    owned_by, sub,
 };
 use crate::registry::{
     Entry, activated_when, active_in_setup, benched_from_hand, declared, declared_and_triggered,
@@ -1033,6 +1034,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}は、ワザ「{card_name}」を使うためのエネルギーが、無色エネルギー{n}個ぶん少なくなる。（値 1、自分のポケモン）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のポケモンは、\
+              ワザ「{card_name}」を使うためのエネルギーが、\
+              無色エネルギー1個ぶん少なくなる。",
+        build: |p| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::AttackCostNamed {
+                    attack: attack_name(p.card_name(0)?)?,
+                    amount: -1,
+                },
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 10、自分のポケモン全員）
     Entry {
         key: "このポケモンがいるかぎり、自分のポケモン全員が、\
@@ -1135,6 +1151,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         amount: -1,
                         when: KnockOutCondition::AttackDamageFromOpponentsWithTag(CardTag::Ex),
                     },
+                )
+                .once(),
+            ]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、相手のベンチポケモンへのダメージは「+{n}」される。（値 30、自分の水ポケモン）
+    // 規則 注記 この特性の効果は重ならない。
+    Entry {
+        key: "このポケモンがいるかぎり、自分の水ポケモンが使うワザの、\
+              相手のベンチポケモンへのダメージは「+30」される。\
+              この特性の効果は重ならない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Water),
+                    ),
+                    ContinuousEffect::DamageToOpponentsBench(30),
                 )
                 .once(),
             ]))
@@ -2567,6 +2601,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 句 このポケモンが使うワザのダメージは、抵抗力と、相手のバトルポケモンにかかっている効果を計算しない。
+    Entry {
+        key: "このポケモンが使うワザのダメージは、抵抗力と、\
+              相手のバトルポケモンにかかっている効果を計算しない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::IgnoresResistance),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::IgnoresOpponentsActiveEffects,
+                ),
+            ]))
+        },
+    },
     // 句 このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。
     Entry {
         key: "このポケモンが使うワザのダメージは、\
@@ -3204,6 +3252,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::AttackOnFirstTurn,
+            )]))
+        },
+    },
+    // 句 このポケモンは、場にいるかぎりもとのタイプに加え、自分のベンチポケモン全員と同じタイプも持つ。
+    // 規則 注記 （2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）
+    Entry {
+        key: "このポケモンは、場にいるかぎりもとのタイプに加え、\
+              自分のベンチポケモン全員と同じタイプも持つ。\
+              （2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::AddTypesOfOwnBench,
             )]))
         },
     },
@@ -4368,6 +4429,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     n(1),
                 )))),
             ))
+        },
+    },
+    // 規則 〜なら、：自分の手札が{n}枚（値 5） ＋ 句 このポケモンがきぜつしても、相手はサイドをとれない。
+    Entry {
+        key: "自分の手札が5枚なら、このポケモンがきぜつしても、\
+              相手はサイドをとれない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoPrizesTaken(KnockOutCondition::Any),
+                )
+                .only_while(PassiveCondition::Hand(HandCondition::OwnExactly(5))),
+            ]))
         },
     },
     // 規則 〜なら、：自分の手札と相手の手札が同じ枚数 ＋ 句 このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 80）

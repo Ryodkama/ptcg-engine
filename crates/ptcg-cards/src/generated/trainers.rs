@@ -914,6 +914,17 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 {field}は、HPを回復するとき、回復するHPが2倍になる。（値 おたがいのポケモン全員）
+    Entry {
+        key: "おたがいのポケモン全員は、HPを回復するとき、回復するHPが2倍になる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::HealsDouble,
+            )]
+            .into())
+        },
+    },
     // 全体 おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、相手の「ポケモンex・V」からワザのダメージを受けない。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。
     Entry {
         key: "おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、\
@@ -1084,6 +1095,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ContinuousEffect::NegateAbilities,
                 ),
             ]
+            .into())
+        },
+    },
+    // 句 {field}が、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは{n}枚少なくなる。（値 1、おたがいの無色ポケモン）
+    Entry {
+        key: "おたがいの無色ポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              とられるサイドは1枚少なくなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Colorless),
+                ),
+                ContinuousEffect::PrizesTaken {
+                    amount: -1,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+            )]
             .into())
         },
     },
@@ -2849,6 +2878,32 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         .tagged(TagFilter::With(owned_by("ホップ")?)),
                 )),
             ]
+            .into())
+        },
+    },
+    // 規則 注記 このカードをつけている「メガシンカex」が、相手のポケモンからワザのダメージを受けてきぜつしたとき、
+    // 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "このカードをつけている「メガシンカex」が、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              自分の山札から好きなカードを1枚選び、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+                effect: Effect::when(
+                    Cond::Matches(Target::This, PokemonFilter::WithTag(CardTag::MegaEx)),
+                    Effect::search_deck(
+                        CardFilter::Any,
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                    ),
+                ),
+            }
             .into())
         },
     },
