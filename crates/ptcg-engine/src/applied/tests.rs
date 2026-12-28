@@ -427,7 +427,7 @@ fn effects_saved_without_a_user_belong_to_the_card_owner() {
         when: TriggerWhen::Damaged,
         effect: Effect::seq([]),
     };
-    let listener = AppliedKind::Listener(trigger);
+    let listener = AppliedKind::Listener(Box::new(trigger));
     let origin = Origin::Ability(active);
     state
         .apply_owners_effect(active, listener, Duration::ThisTurn, origin)

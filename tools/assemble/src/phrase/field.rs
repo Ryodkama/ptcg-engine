@@ -51,6 +51,8 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
+        | PokemonFilter::MaxHpIs(_)
+        | PokemonFilter::DamagedOrInCondition
         | PokemonFilter::LeastRemainingHpExceptThis
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)

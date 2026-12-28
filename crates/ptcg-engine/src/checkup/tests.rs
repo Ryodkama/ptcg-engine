@@ -32,6 +32,8 @@ const FRAIL: CardId = CardId(5);
 const FILL: CardId = CardId(6);
 /// HP 200 のたねポケモン。
 const STURDY: CardId = CardId(7);
+/// ポケモンチェックでねむりから回復しなかったとき、このポケモンの HP を 30 回復する特性を持つ。
+const SLEEPER: CardId = CardId(8);
 
 fn basic(hp: u16) -> TestPokemon {
     TestPokemon::basic(EnergyType::Colorless, hp)
@@ -60,6 +62,16 @@ fn cards() -> Arc<dyn CardCatalog> {
                 Effect::PlaceDamageCounters {
                     target: Target::Active(PlayerSpec::Opponent),
                     count: Expr::Const(5),
+                },
+            ),
+        )
+        .add_pokemon(
+            SLEEPER,
+            basic(100).trigger(
+                TriggerWhen::StayedAsleep,
+                Effect::Heal {
+                    target: Target::This,
+                    amount: Expr::Const(30),
                 },
             ),
         )
@@ -216,6 +228,33 @@ fn checkup_effects_left_for_later_come_after_the_conditions() {
     game.done();
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(checkup_log(&mut game), ["YOU +1", "YOU -1"]);
+}
+
+/// ねむりから回復しなかったときの効果は、あとに回した効果と合わせて、次の番のプレイヤーが順番を選ぶ。
+#[test]
+fn staying_asleep_joins_the_effects_left_for_later() {
+    for (coin, orders) in [(Tails, true), (Heads, false)] {
+        let mut game = scenario(
+            Side::new().active(pokemon(SLEEPER).counters(5).condition(Asleep)),
+            Side::new().active(pokemon(CHECKUP_HEAL).counters(2)),
+        )
+        .coins([coin])
+        .build();
+        let sleeper = game.active(YOU).card();
+        game.end_turn();
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::CheckupBefore));
+        game.done();
+        if orders {
+            let decision = game.decision();
+            assert_eq!(decision.player(), OPPONENT);
+            assert_eq!(decision.choices().len(), 2);
+            game.choose(sleeper);
+        }
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let left = if orders { 2 } else { 5 };
+        assert_eq!(game.damage_counters(YOU), DamageCounters(left));
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+    }
 }
 
 /// 上級ガイド p.12：ポケモンチェックでのきぜつは、ポケモンチェックの最後に確かめる。

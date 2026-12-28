@@ -9,6 +9,7 @@ pub(crate) mod decks;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;
+pub(crate) mod promo;
 pub(crate) mod shown;
 pub(crate) mod sv;
 

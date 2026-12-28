@@ -702,6 +702,12 @@ pub enum PokemonFilter {
     EvolvedOfType(EnergyType),
     /// 残り HP がこの値以下のポケモン（「残りHPが「50」以下の相手のポケモン」）。
     RemainingHpAtMost(Hp),
+    /// 最大 HP がちょうどこの値のポケモン（「最大HPが「30」の自分のベンチポケモン」）。増減する効果を反映し、のっている
+    /// ダメカンは見ない（公式 Q&A のププリン「ぷにぷにサークル」とエキサイトスタジアム）。
+    MaxHpIs(Hp),
+    /// ダメカンがのっているか、特殊状態のポケモン（「HPを「60」回復し、特殊状態もすべて回復する」）。HP がまんたんでも、
+    /// 特殊状態なら選べる（公式 Q&A のポケモンセンターのお姉さん）。
+    DamagedOrInCondition,
     /// 選ぶ元から「このポケモン」を除いた中で、残り HP が一番少ないポケモン。同じ値なら、どれも選べる
     /// （公式 Q&A のインテレオン「しとめる」）。
     LeastRemainingHpExceptThis,
@@ -911,6 +917,10 @@ pub enum Selection {
     /// ついているエネルギーを、合わせてこの個数まで（「エネルギーを2個まで選び」）。数え方は
     /// [`Selection::Units`] と同じで、途中でやめてよい。
     UpToUnits(Expr),
+    /// ついているエネルギーを、これらのタイプについて 1 個ずつ（「炎水雷エネルギーを1個ずつ選び」）。複数のタイプとして
+    /// 働くエネルギーは、どれか 1 つのぶんとして選ぶ。できるだけ多くのタイプのぶんを選ぶ（公式 Q&A の
+    /// ルギア「エレメンタルブラスト」とプリズムエネルギー）。[`CardSource::Attached`] から選ぶときに使う。
+    OneOfEach(Vec<EnergyType>),
 }
 
 /// 動かす先。どのカードも、そのカードの持ち主の領域へ動く。
@@ -1126,6 +1136,9 @@ pub enum Cond {
     IsActive(Target),
     /// 対象のどれかの抵抗力が、このタイプ。抵抗力をなくす効果を反映する（公式 Q&A のガントル「うちおとす」）。
     Resists(Target, EnergyType),
+    /// 1 つ目の対象のどれかの弱点が、2 つ目の対象のどれかのタイプ（「弱点のタイプと、相手のバトルポケモンのタイプが
+    /// 同じなら」）。弱点をなくす効果や、タイプを足す効果を反映する。
+    WeakToTypeOf(Target, Target),
     /// 対象のどれかが、この条件を満たす。
     Matches(Target, PokemonFilter),
     /// この番に、`player` が名前にこの文字列を含む特性を使っていた（「この番、名前に『おくのて』と
@@ -1849,6 +1862,8 @@ impl Selection {
             Selection::UpToUnits(count) => Selection::UpToUnits(min(count)),
             Selection::Between(low, high) => Selection::Between(min(low), min(high)),
             Selection::Repeated(count) => Selection::Repeated(min(count)),
+            // 数はタイプで決まる。
+            Selection::OneOfEach(types) => Selection::OneOfEach(types),
         }
     }
 }

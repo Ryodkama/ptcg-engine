@@ -3,7 +3,8 @@
 use super::*;
 use crate::attack::AttackDef;
 use crate::catalog::{
-    CardTag, ContinuousEffect, FirstTurn, Passive, Recipients, TrainerKind, UseEffect,
+    CardTag, ContinuousEffect, FieldFilter, FirstTurn, Passive, Position, Recipients, TrainerKind,
+    UseEffect, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
@@ -297,10 +298,41 @@ fn pokemon_can_be_chosen_by_their_remaining_hp() {
         (PokemonFilter::RemainingHpAtMost(crate::Hp(169)), 1),
         (PokemonFilter::RemainingHpAtMost(crate::Hp(170)), 2),
         (PokemonFilter::WithDamageCounters(3), 1),
+        // 最大 HP は、ダメカンで変わらない。
+        (PokemonFilter::MaxHpIs(crate::Hp(200)), 3),
     ] {
         assert_eq!(offered(choose(own, filter)).len(), count, "{filter:?}");
     }
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3));
+}
+
+/// 弱点をなくす効果を反映する（公式 Q&A のじゃくてんほけん）。
+#[test]
+fn a_weakness_is_compared_with_the_types_of_other_pokemon() {
+    const WEAK: CardId = CardId(1);
+    const FIRE: CardId = CardId(2);
+    const NO_WEAKNESS: CardId = CardId(3);
+    let own = Recipients::Field(FieldFilter::new(Whose::Own, Position::Any));
+    let basic = |energy_type| TestPokemon::basic(energy_type, 100);
+    let removes = Passive::new(own, ContinuousEffect::NoWeakness);
+    let cards = TestCatalog::new()
+        .add_pokemon(WEAK, basic(EnergyType::Grass).weak_to(EnergyType::Fire, 2))
+        .add_pokemon(FIRE, basic(EnergyType::Fire))
+        .add_pokemon(NO_WEAKNESS, basic(EnergyType::Colorless).ability([removes]))
+        .build();
+    let cond = || Cond::WeakToTypeOf(Target::This, Target::Active(PlayerSpec::Opponent));
+    let mine = || Side::new().active(WEAK);
+    for (you, opponent, expected) in [
+        (mine(), FIRE, true),
+        (mine(), WEAK, false),
+        (mine().bench(NO_WEAKNESS), FIRE, false),
+        (Side::new().active(FIRE), FIRE, false),
+    ] {
+        let opponent = Side::new().active(opponent);
+        let scenario = Scenario::new(cards.clone()).turn(3);
+        let game = scenario.you(you).opponent(opponent).build();
+        assert_eq!(holds(&game, cond()), expected);
+    }
 }
 
 /// 互換モードの近似。C++ 版は、失敗するワザ（カミツオロチ「オロチブレス」）と、コインの結果のどれかで

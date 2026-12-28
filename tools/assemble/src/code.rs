@@ -424,6 +424,7 @@ impl<'a> Writer<'a> {
             | TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::DiscardedFromDeckByOpponent
+            | TriggerWhen::StayedAsleep
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
             }
@@ -449,6 +450,11 @@ impl<'a> Writer<'a> {
             TriggerWhen::OwnDamagedInActiveByOpponent(energy) => format!(
                 "OwnDamagedInActiveByOpponent({})",
                 self.name("EnergyType", &energy)
+            ),
+            TriggerWhen::OwnNamedDamagedInActiveByOpponent([name, or_name]) => format!(
+                "OwnNamedDamagedInActiveByOpponent([{}, {}])",
+                self.card(name)?,
+                self.card(or_name)?
             ),
             TriggerWhen::EnergyAttachedFromHand(pokemon) => {
                 format!("EnergyAttachedFromHand({})", self.trigger_pokemon(pokemon))
@@ -1426,6 +1432,11 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.name("EnergyType", energy)
             ),
+            Cond::WeakToTypeOf(weak, of) => format!(
+                "Cond::WeakToTypeOf({}, {})",
+                self.target(*weak),
+                self.target(*of)
+            ),
             Cond::Matches(target, filter) => format!(
                 "Cond::Matches({}, {})",
                 self.target(*target),
@@ -2085,6 +2096,12 @@ impl<'a> Writer<'a> {
             Selection::Repeated(count) => format!("Selection::Repeated({})", self.expr(count)?),
             Selection::Units(count) => format!("Selection::Units({})", self.expr(count)?),
             Selection::UpToUnits(count) => format!("Selection::UpToUnits({})", self.expr(count)?),
+            Selection::OneOfEach(types) => {
+                let types: Vec<String> = (types.iter())
+                    .map(|energy| self.name("EnergyType", energy))
+                    .collect();
+                format!("Selection::OneOfEach(vec![{}])", types.join(", "))
+            }
         })
     }
 
@@ -2183,6 +2200,7 @@ impl<'a> Writer<'a> {
         match filter {
             PokemonFilter::Any
             | PokemonFilter::Damaged
+            | PokemonFilter::DamagedOrInCondition
             | PokemonFilter::Evolved
             | PokemonFilter::LeastRemainingHpExceptThis => Ok(format!("PokemonFilter::{filter:?}")),
             PokemonFilter::EvolvesInto(card, timing) => Ok(format!(
@@ -2209,6 +2227,11 @@ impl<'a> Writer<'a> {
             }
             PokemonFilter::RemainingHpAtMost(hp) => Ok(format!(
                 "PokemonFilter::RemainingHpAtMost({}({}))",
+                self.engine("Hp"),
+                hp.0
+            )),
+            PokemonFilter::MaxHpIs(hp) => Ok(format!(
+                "PokemonFilter::MaxHpIs({}({}))",
                 self.engine("Hp"),
                 hp.0
             )),
@@ -2764,7 +2787,8 @@ fn without_bench_room(selection: &Selection) -> Selection {
         | Selection::Repeated(_)
         | Selection::All
         | Selection::Units(_)
-        | Selection::UpToUnits(_) => None,
+        | Selection::UpToUnits(_)
+        | Selection::OneOfEach(_) => None,
     };
     bare.unwrap_or_else(|| selection.clone())
 }

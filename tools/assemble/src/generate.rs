@@ -778,22 +778,20 @@ mod tests {
     fn a_name_can_include_its_ex() {
         let text = |name| {
             format!(
-                "このポケモンの残りHPが「30」以下なら、自分の番に1回使える。\
-                 自分の山札から「{name}（『ポケモンex』をふくむ）」を1枚選び、\
-                 この「カラミンゴ」にのせて進化させる。そして山札を切る。"
+                "このポケモンがいるかぎり、自分のバトル場の「{name}（『ポケモンex』をふくむ）」が、\
+                 相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを3個のせる。"
             )
         };
         let generated = generated_abilities(&[("A", &text("ルナトーン"))]);
         let file = &generated.files[&Module::Abilities];
         assert!(
-            file.contains("「{card_name}（『ポケモンex』をふくむ）」を"),
+            file.contains("「{card_name}（『ポケモンex』をふくむ）」が"),
             "{file}"
         );
-        assert!(file.contains("p.card(0)?"), "{file}");
-        assert!(file.contains("p.ex_card(0)?"), "{file}");
+        assert!(file.contains("[p.card(0)?, p.ex_card(0)?]"), "{file}");
         let generated = generated_abilities(&[("A", &text("カラミンゴ"))]);
         let file = &generated.files[&Module::Abilities];
-        assert!(!file.contains("p.ex_card("), "{file}");
+        assert!(file.contains("[p.card(0)?, p.card(0)?]"), "{file}");
     }
 
     /// 型が当てはまる効果文の「」がカードの名前でなければ、登録があると読み込みのエラーになる。

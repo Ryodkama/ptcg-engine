@@ -4,7 +4,7 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    DamageSpec, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr, Flips,
+    DamageSpec, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr, Flips, Hp,
     KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
     PokemonTraits, Selection, SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule,
 };
@@ -4744,6 +4744,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 最大HPが「{n}」の自分のベンチポケモンの数×{n}ダメージ。（値 30、30）
+    Entry {
+        key: "最大HPが「30」の自分のベンチポケモンの数×30ダメージ。",
+        build: |_| {
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::MaxHpIs(Hp(30)),
+                },
+                30,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 40、炎エネルギーがついている自分のベンチポケモンの数）
     Entry {
         key: "炎エネルギーがついている自分のベンチポケモンの数×40ダメージ追加。",
@@ -8865,6 +8878,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 自分のポケモン全員についている基本エネルギーのタイプの数×{n}ダメージ。（値 50）
+    Entry {
+        key: "自分のポケモン全員についている基本エネルギーのタイプの数×50ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::CollectCards {
+                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                filter: CardFilter::BasicEnergy,
+                store: Var(0),
+            })
+            .and(times_damage(Expr::TypesOf(Var(0)), 50)))
+        },
+    },
     // 全体 自分のポケモン全員についている{type}と{type}エネルギーの数×{n}ダメージ。（値 炎、雷、50）
     Entry {
         key: "自分のポケモン全員についている炎と雷エネルギーの数×50ダメージ。",
@@ -9166,6 +9191,42 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の場の「{card_name}（『ポケモンex』をふくむ）」の数×{n}ダメージ。（値 110）
+    Entry {
+        key: "自分の場の「{card_name}（『ポケモンex』をふくむ）」の数×1\
+              10ダメージ。",
+        build: |p| {
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        name: Some(p.card(0)?),
+                        or_name: Some(p.ex_card(0)?),
+                        ..PokemonTraits::default()
+                    }),
+                },
+                110,
+            ))
+        },
+    },
+    // 全体 自分の場の「{card_name}（『ポケモンex』をふくむ）」の数×{n}ダメージ。（値 40）
+    Entry {
+        key: "自分の場の「{card_name}（『ポケモンex』をふくむ）」の数×4\
+              0ダメージ。",
+        build: |p| {
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        name: Some(p.card(0)?),
+                        or_name: Some(p.ex_card(0)?),
+                        ..PokemonTraits::default()
+                    }),
+                },
+                40,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 40、自分の場の「エリカのポケモン」の数）
     Entry {
         key: "自分の場の「エリカのポケモン」の数×40ダメージ。",
@@ -9176,19 +9237,6 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     filter: PokemonFilter::WithTag(owned_by("エリカ")?),
                 },
                 40,
-            ))
-        },
-    },
-    // 全体 自分の場の「スピアー（『ポケモンex』をふくむ）」の数×{n}ダメージ。（値 110）
-    Entry {
-        key: "自分の場の「スピアー（『ポケモンex』をふくむ）」の数×110ダメージ。",
-        build: |_| {
-            Ok(times_damage(
-                Expr::PokemonMatching {
-                    from: PokemonGroup::Field(PlayerSpec::You),
-                    filter: PokemonFilter::NameContains(name_part("スピアー")?),
-                },
-                110,
             ))
         },
     },

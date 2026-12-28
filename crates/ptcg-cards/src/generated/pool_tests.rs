@@ -5,6 +5,7 @@ mod attacks;
 mod continuous;
 mod hand;
 mod last_cards;
+mod promo;
 mod rulings;
 mod scarlet;
 mod trainers;
@@ -19,10 +20,10 @@ use ptcg_engine::{
 };
 
 use super::deck_tests::{
-    BEE, CARD, EX, FIELD, FIRE, GRASS, HIDER, HOLDER, LEAF, PLAIN, PLUS, STAGE1, STAGE2, TERA,
-    TIMES, cards, counters, evolution, hit, holder, main_phase, must_pick, named, named_energy,
-    no_card, offered, on_bench, pick, pick_by, plain, play, scenario_of, sorted, tagged,
-    with_ability, with_text,
+    BEE, BEE_EX, CARD, EX, FIELD, FIRE, GRASS, HIDER, HOLDER, LEAF, PLAIN, PLUS, STAGE1, STAGE2,
+    TERA, TIMES, cards, counters, evolution, hit, holder, main_phase, must_pick, named,
+    named_energy, no_card, offered, on_bench, pick, pick_by, plain, play, scenario_of, sorted,
+    tagged, with_ability, with_text,
 };
 use crate::data::{CardData, Fossil, Pokemon, SpecialEnergy};
 use crate::testing::{NOT_TESTED, ability, attack, trainer};

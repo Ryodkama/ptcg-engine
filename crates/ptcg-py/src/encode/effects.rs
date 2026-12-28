@@ -366,6 +366,9 @@ fn listener(when: TriggerWhen) -> Detail {
         // もどったときにいた場所は `signature` で見分ける。
         | TriggerWhen::OpponentsActiveBenched(_)
         | TriggerWhen::DiscardedFromDeckByOpponent
+        // どの名前かは `signature` で見分ける。
+        | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_)
+        | TriggerWhen::StayedAsleep
         | TriggerWhen::Checkup
         | TriggerWhen::BasicPutOnBench { except: None }
         | TriggerWhen::AttachedFromHand(AttachedTo::Any)

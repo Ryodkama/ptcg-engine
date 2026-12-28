@@ -1331,6 +1331,75 @@ fn effects_choose_energy_in_units() {
     }
 }
 
+/// タイプごとに 1 個ずつ選び、できるだけ多くのタイプのぶんを選ぶ（公式 Q&A のルギア「エレメンタルブラスト」と
+/// プリズムエネルギー、レインボーエネルギー）。
+#[test]
+fn one_energy_is_chosen_for_each_type() {
+    use EnergyType::{Fire, Grass, Lightning, Water};
+    const F: CardId = CardId(101);
+    const W: CardId = CardId(102);
+    const G: CardId = CardId(103);
+    const ANY: CardId = CardId(104);
+    const ANY_TWO: CardId = CardId(105);
+    let cards = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Colorless, 100))
+        .add_energy(F, Fire)
+        .add_energy(W, Water)
+        .add_energy(G, Grass)
+        .add_special_energy(ANY, Provides::AllTypes, 1)
+        .add_special_energy(ANY_TWO, Provides::AllTypes, 2)
+        .build();
+    let effect = || {
+        let each = Selection::OneOfEach(vec![Fire, Water, Lightning]);
+        Effect::discard_energy(Target::This, each, V0)
+    };
+    // 付いているエネルギーと、選ぶ順。
+    let cases: [(&[CardId], &[Pick]); 7] = [
+        // プリズムエネルギーを炎のぶんにして、2 枚で終えることはできない。
+        (
+            &[F, W, ANY, G],
+            &[(Some(2), &[0, 1, 2]), (Some(0), &[0, 1]), (Some(1), &[1])],
+        ),
+        (
+            &[ANY, ANY, ANY],
+            &[(Some(0), &[0, 1, 2]), (Some(1), &[1, 2]), (Some(2), &[2])],
+        ),
+        // 同じタイプは 1 個だけ。
+        (&[F, F, W], &[(Some(1), &[0, 1, 2]), (Some(2), &[2])]),
+        (&[F, F, G], &[(Some(0), &[0, 1])]),
+        // 2 個ぶんの 1 枚は、2 つのタイプのぶんになる。
+        (&[ANY_TWO, F], &[(Some(0), &[0, 1]), (Some(1), &[1])]),
+        (
+            &[ANY_TWO, ANY_TWO, ANY],
+            &[(Some(0), &[0, 1, 2]), (Some(2), &[1, 2])],
+        ),
+        (&[G], &[]),
+    ];
+    for (attached, picks) in cases {
+        let you = Side::new().active(pokemon(MON).energies(attached.iter().copied()));
+        let opponent = Side::new().active(MON);
+        let mut game = Scenario::new(cards.clone())
+            .turn(3)
+            .you(you)
+            .opponent(opponent)
+            .build();
+        let energies = game.active(YOU).energies().to_vec();
+        game.resolve(effect());
+        for &(pick, offered) in picks {
+            let offered: Vec<Choice> = offered.iter().map(|&i| Choice::Card(energies[i])).collect();
+            assert_eq!(game.decision().choices(), offered, "{attached:?}");
+            game.choose(energies[pick.unwrap()]);
+        }
+        assert_eq!(
+            game.waiting(),
+            (YOU, DecisionKind::MainAction),
+            "{attached:?}"
+        );
+        let left = attached.len() - picks.len();
+        assert_eq!(game.active(YOU).energies().len(), left, "{attached:?}");
+    }
+}
+
 #[test]
 fn healing_a_chosen_pokemon_needs_a_damaged_one() {
     // 上級ガイド p.27：選んだポケモンを回復するときも、ダメカンののったポケモンがいなければ使えない。

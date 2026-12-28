@@ -970,6 +970,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 このポケモンがいるかぎり、自分のバトル場の「{card_name}（『ポケモンex』をふくむ）」が、相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 3）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分のバトル場の「{card_name}（『ポケモンex』をふくむ）」が\
+              、相手のポケモンからワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを3個のせる。",
+        build: |p| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::OwnNamedDamagedInActiveByOpponent([p.card(0)?, p.ex_card(0)?]),
+                effect: Effect::PlaceDamageCounters {
+                    target: Target::AttackUser,
+                    count: n(3),
+                },
+            }))
+        },
+    },
     // 全体 このポケモンがいるかぎり、自分のバトル場の{type}ポケモンが、相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 悪、1）
     Entry {
         key: "このポケモンがいるかぎり、自分のバトル場の悪ポケモンが、\
@@ -1321,6 +1337,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             .in_state(FieldState::InCondition(SpecialCondition::Confused)),
                     )),
             ]))
+        },
+    },
+    // 全体 このポケモンがねむりのとき、ポケモンチェックで、このポケモンがねむりから回復しなかったなら、このポケモンのHPを、すべて回復する。
+    Entry {
+        key: "このポケモンがねむりのとき、ポケモンチェックで、\
+              このポケモンがねむりから回復しなかったなら、このポケモンのHPを、\
+              すべて回復する。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::StayedAsleep,
+                effect: Effect::Heal {
+                    target: Target::This,
+                    amount: mul(Expr::DamageCounters(Target::This), n(10)),
+                },
+            }))
         },
     },
     // 規則 このポケモンがバトル場にいて、自分の番に、自分の手札から{cards}を{n}枚トラッシュするなら、1回使える。（値 1、「基本水エネルギー」）
@@ -4321,6 +4352,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(Recipients::This, ContinuousEffect::EvolveAnyTurn).only_while(
                     PassiveCondition::AllInPlay([Some(p.card(0)?), None, None, None]),
                 ),
+            ]))
+        },
+    },
+    // 全体 自分の場に「{card_name}」がいるなら、はたらく。このポケモンがいるかぎり、おたがいのバトルポケモンの弱点は「×{n}」で計算する。（値 3）
+    Entry {
+        key: "自分の場に「{card_name}」がいるなら、はたらく。\
+              このポケモンがいるかぎり、\
+              おたがいのバトルポケモンの弱点は「×3」で計算する。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Both, Position::Active)),
+                    ContinuousEffect::WeaknessTimes(3),
+                )
+                .only_while(PassiveCondition::AllInPlay([
+                    Some(p.card(0)?),
+                    None,
+                    None,
+                    None,
+                ])),
             ]))
         },
     },

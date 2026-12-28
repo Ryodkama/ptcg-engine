@@ -186,7 +186,7 @@ pub(crate) enum AppliedKind {
     /// 期間のあいだ働く継続効果。派生値（`derived`）に反映する。
     Continuous(ContinuousEffect),
     /// 期間のあいだ働くリスナー。「このポケモン」は効果を受けているポケモン（`trigger`）。
-    Listener(Trigger),
+    Listener(Box<Trigger>),
 }
 
 /// 場のポケモン 1 匹が受けている効果 1 つ。
@@ -697,7 +697,7 @@ impl GameState {
             let AppliedKind::Listener(trigger) = &effect.kind else {
                 return None;
             };
-            Some((trigger, effect.origin, self.user_of(effect)?))
+            Some((&**trigger, effect.origin, self.user_of(effect)?))
         })
     }
 
