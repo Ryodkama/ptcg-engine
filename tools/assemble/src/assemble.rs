@@ -1480,7 +1480,7 @@ impl State {
                 if let Some(e) = first {
                     self.parts = std::mem::take(&mut self.parts).and(before_damage(e));
                 }
-                self.parts = std::mem::take(&mut self.parts).and(parts);
+                self.parts = std::mem::take(&mut self.parts).and(*parts);
             }
             Piece::DamageRule(parts) => {
                 if then {

@@ -72,7 +72,7 @@ pub(crate) enum Piece {
         /// 量を決めるために、ダメージの前に行うこと（コインを投げる、カードをトラッシュする）。
         first: Option<Effect>,
         /// 部品。
-        parts: AttackText,
+        parts: Box<AttackText>,
         /// `first` で 1 枚も選ばないことができ、「のぞむなら、」を付けても同じ意味になるか。
         may_choose_none: bool,
     },
@@ -457,7 +457,7 @@ pub(crate) fn effect(e: Effect) -> Result<Piece, BuildError> {
 fn damage(first: Option<Effect>, parts: AttackText) -> Result<Piece, BuildError> {
     Ok(Piece::Damage {
         first,
-        parts,
+        parts: Box::new(parts),
         may_choose_none: false,
     })
 }
@@ -466,7 +466,7 @@ fn damage(first: Option<Effect>, parts: AttackText) -> Result<Piece, BuildError>
 fn times(first: Option<Effect>, count: Expr, unit: u16) -> Result<Piece, BuildError> {
     Ok(Piece::Damage {
         first,
-        parts: times_damage(count, unit),
+        parts: Box::new(times_damage(count, unit)),
         may_choose_none: false,
     })
 }
@@ -935,10 +935,10 @@ impl Discarded {
         let parts = parts(self.count);
         Piece::Damage {
             first: Some(self.first),
-            parts: match self.then {
+            parts: Box::new(match self.then {
                 Some(then) => parts.and(effects(then)),
                 None => parts,
-            },
+            }),
             may_choose_none,
         }
     }

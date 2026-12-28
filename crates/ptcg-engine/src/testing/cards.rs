@@ -731,6 +731,17 @@ impl TestPokemon {
         self
     }
 
+    /// 名前が `name` で、手札にあるときに `usage` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_in_hand(mut self, name: &str, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            activated_in_hand: Some(usage),
+            ..Ability::default()
+        });
+        self
+    }
+
     /// 「〜の効果によってしか場に出せない」特性を、特性の並びの最後に足す。
     #[must_use]
     pub fn enters_only_by_replacing(mut self) -> Self {

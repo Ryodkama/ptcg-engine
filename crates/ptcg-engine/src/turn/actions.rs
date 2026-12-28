@@ -27,7 +27,7 @@ use super::{OncePerTurn, TurnFrame, TurnInfo};
 /// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
 ///
 /// 並びは、直前の行動で使えるようになった宣言して使う特性、手札のカードの行動（手札の順。
-/// たねポケモンを出す、進化させる、エネルギーをつける、トレーナーズを使う）、起動の特性、ワザ、
+/// たねポケモンを出す、進化させる、エネルギーをつける、トレーナーズを使う、手札で使う特性）、起動の特性、ワザ、
 /// にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
 pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
@@ -88,6 +88,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         if let Some(trainer) = kind.trainer() {
             choices.extend(play::hand_choices(state, turn, derived, card, trainer));
         }
+        choices.extend(play::hand_ability_choices(state, player, card, id));
     }
     choices.extend(play::ability_choices(state, turn, derived));
     choices.extend(

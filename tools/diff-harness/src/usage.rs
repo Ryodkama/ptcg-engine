@@ -90,7 +90,8 @@ pub(crate) fn wanted(db: &CardDb, id: CardId) -> Vec<Use> {
         Some(CardData::Pokemon(pokemon)) => {
             let attacks = (0..).take(pokemon.attacks.len()).map(AttackIndex);
             let abilities = db.abilities(id).iter().zip(0..).map(|(ability, index)| {
-                if ability.activated.is_some() || ability.declared.is_some() {
+                let used_in_hand = ability.activated_in_hand.is_some();
+                if used_in_hand || ability.activated.is_some() || ability.declared.is_some() {
                     Use::Ability(id, AbilityIndex(index))
                 } else {
                     Use::InPlay(id)
