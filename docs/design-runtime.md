@@ -250,6 +250,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 14 で、継続効果の語彙 `AddTypesOfOwnBench`、`AttackCostNamed`、`HealsDouble`、`DamageToOpponentsBench`、`IgnoresResistance` を足しました（#260）。
 - 版 15 で、待ち受けの語彙 `OwnNamedDamagedInActiveByOpponent`、`StayedAsleep` を足しました（#264）。
 - 版 16 で、場のポケモンの列 `confusion_counters` と、効果の列 `while_user_active` を足しました（#265）。
+- 版 18 で、タグの語彙に `VOrGx` を足しました（#194）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。
