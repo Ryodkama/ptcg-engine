@@ -515,6 +515,8 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
         .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
@@ -1766,6 +1768,8 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::shown::ATTACKS)
         .chain(whole::sv::ATTACKS)
         .chain(whole::promo::ATTACKS)
+        .chain(whole::obsidian::ATTACKS)
+        .chain(whole::violet::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);

@@ -1823,6 +1823,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンを{condition}にする。（値 ねむり）
+    Entry {
+        key: "相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンをねむりにする。",
+        build: |_| {
+            Ok(effects(Effect::switch_opponent_active(Var(0)).and_then(
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Asleep,
+                ),
+            )))
+        },
+    },
     // 句 自分の{kind}全員のHPを、それぞれ「{n}」回復する。（値 100、たねポケモン）
     Entry {
         key: "自分のたねポケモン全員のHPを、それぞれ「100」回復する。",
@@ -2287,6 +2300,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::Heal {
                 target: Target::Field(PlayerSpec::You),
                 amount: n(50),
+            }))
+        },
+    },
+    // 全体 自分の場の「{card_name}」の数ぶんのダメカンを、相手のポケモン全員に、それぞれのせる。
+    Entry {
+        key: "自分の場の「{card_name}」の数ぶんのダメカンを、\
+              相手のポケモン全員に、それぞれのせる。",
+        build: |p| {
+            Ok(effects(Effect::PlaceDamageCounters {
+                target: Target::Field(PlayerSpec::Opponent),
+                count: Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::SameName(p.card(0)?),
+                },
             }))
         },
     },

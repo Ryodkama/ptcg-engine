@@ -8,7 +8,7 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
-    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect,
+    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use super::CardDbError;
@@ -434,7 +434,14 @@ fn trainer(
                 let mut triggers = triggers.iter();
                 (on_field || t.trainer_kind == TrainerKind::Tool)
                     && triggers.all(|trigger| {
-                        matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. }) == on_field
+                        let from_field = matches!(
+                            trigger.when,
+                            TriggerWhen::BasicPutOnBench { .. }
+                                | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(
+                                    Whose::Both
+                                ))
+                        );
+                        from_field == on_field
                     })
             }
             TrainerText::Machine { .. } => {

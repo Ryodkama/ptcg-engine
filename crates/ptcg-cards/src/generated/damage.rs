@@ -6,7 +6,8 @@ use ptcg_engine::{
     CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
     DamageSpec, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr, Flips, Hp,
     KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    PokemonTraits, Selection, SpecialCondition, Stage, Target, TrainerKind, Var, WeaknessRule,
+    PokemonTraits, RetreatCost, Selection, SpecialCondition, Stage, Target, TrainerKind, Var,
+    WeaknessRule,
 };
 
 use super::{
@@ -291,6 +292,50 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Expr::Holds(Box::new(Cond::InCondition(Target::This, None))),
                 n(160),
             )))
+        },
+    },
+    // 全体 このポケモンと、相手のベンチポケモンを1匹選び、それぞれのポケモンと、ついているすべてのカードを、山札にもどして切る。相手のベンチポケモンがいないなら、このワザは失敗。
+    Entry {
+        key: "このポケモンと、相手のベンチポケモンを1匹選び、それぞれのポケモンと、\
+              ついているすべてのカードを、山札にもどして切る。\
+              相手のベンチポケモンがいないなら、このワザは失敗。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::when(
+                    Cond::Not(Box::new(Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ))),
+                    Effect::FailAttack,
+                ),
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::DeckTop,
+                    }
+                    .and_then(Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    }),
+                ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                }),
+            ])))
         },
     },
     // 全体 このポケモンと相手のバトルポケモンについているエネルギーの数が同じなら、{n}ダメージ追加。（値 100）
@@ -8602,6 +8647,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分のベンチの「{card_name}」を1匹選び、そのポケモンと、ついているすべてのカードを、山札にもどして切る。山札にもどせないなら、このワザは失敗。
+    Entry {
+        key: "自分のベンチの「{card_name}」を1匹選び、そのポケモンと、\
+              ついているすべてのカードを、山札にもどして切る。\
+              山札にもどせないなら、このワザは失敗。",
+        build: |p| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Not(Box::new(Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::SameName(p.card(0)?),
+                    ))),
+                    Effect::FailAttack,
+                ),
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::SameName(p.card(0)?),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                }),
+            ])))
+        },
+    },
     // 全体 自分のベンチの「{card_name}」全員にのっているダメカンの数×{n}ダメージ。（値 40）
     Entry {
         key: "自分のベンチの「{card_name}」全員にのっているダメカンの数×4\
@@ -9700,6 +9776,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))))
         },
     },
+    // 全体 自分の山札を上から{n}枚トラッシュし、その中にあるにげるためのエネルギーが{n}個のポケモンの枚数×{n}ダメージ。（値 5、4、80）
+    Entry {
+        key: "自分の山札を上から5枚トラッシュし、\
+              その中にあるにげるためのエネルギーが4個のポケモンの枚数×80ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::DiscardDeckTop {
+                player: PlayerSpec::You,
+                count: n(5),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::CountOf(Var(0), CardFilter::RetreatCostIs(RetreatCost(4))),
+                80,
+            )))
+        },
+    },
     // 全体 自分の山札を上から{n}枚オモテにして、その中にあるエネルギーの枚数×{n}ダメージを、相手のポケモン1匹に与える。オモテにしたエネルギーはトラッシュし、残りのカードは山札にもどして切る。［ベンチは弱点・抵抗力を計算しない。］（値 6、60）
     Entry {
         key: "自分の山札を上から6枚オモテにして、\
@@ -10224,6 +10316,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(times_damage(Expr::Count(Var(0)), 50)))
         },
     },
+    // 全体 自分の手札から基本エネルギーを好きなだけトラッシュし、トラッシュした基本エネルギーのタイプの数×{n}ダメージ。（値 40）
+    Entry {
+        key: "自分の手札から基本エネルギーを好きなだけトラッシュし、\
+              トラッシュした基本エネルギーのタイプの数×40ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::take_cards(
+                CardZone::Hand,
+                CardFilter::BasicEnergy,
+                Selection::AnyNumber,
+                Destination::Discard,
+                Var(0),
+            ))
+            .and(times_damage(Expr::TypesOf(Var(0)), 40)))
+        },
+    },
     // 規則 〜なら、：自分の手札が1枚もない ＋ 規則 {n}ダメージ追加し、（値 120） ＋ 句 相手のバトルポケモンを{condition}と{condition}にする。（値 どく、マヒ）
     Entry {
         key: "自分の手札が1枚もないなら、120ダメージ追加し、\
@@ -10472,6 +10579,113 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 30,
             ))
+        },
+    },
+    // 全体 自分の手札の枚数が、相手の手札の枚数より多いなら、{n}ダメージ追加。（値 80）
+    Entry {
+        key: "自分の手札の枚数が、相手の手札の枚数より多いなら、80ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        Expr::CardsIn {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        Expr::CardsIn {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                    ),
+                    n(1),
+                ),
+                n(80),
+            )))
+        },
+    },
+    // 全体 自分の手札を{n}枚トラッシュする。トラッシュできないなら、このワザは失敗。（値 1）
+    Entry {
+        key: "自分の手札を1枚トラッシュする。トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Compare(
+                        Expr::CardsIn {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        Cmp::Lt,
+                        n(1),
+                    ),
+                    Effect::FailAttack,
+                ),
+                Effect::take_cards(
+                    CardZone::Hand,
+                    CardFilter::Any,
+                    Selection::Exactly(n(1)),
+                    Destination::Discard,
+                    Var(0),
+                ),
+            ])))
+        },
+    },
+    // 全体 草炎水雷超闘悪鋼ドラゴンの中からタイプを1つ選ぶ。このワザを受けたポケモンの弱点は、選んだタイプになる。この効果は、このワザを受けたポケモンがバトル場をはなれるまで続く。［弱点は「×2」でダメージ計算をする。］
+    Entry {
+        key: "草炎水雷超闘悪鋼ドラゴンの中からタイプを1つ選ぶ。\
+              このワザを受けたポケモンの弱点は、選んだタイプになる。\
+              この効果は、このワザを受けたポケモンがバトル場をはなれるまで続く。\
+              ［弱点は「×2」でダメージ計算をする。］",
+        build: |_| {
+            Ok(effects(Effect::ChooseOne {
+                chooser: PlayerSpec::You,
+                options: vec![
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Grass),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Fire),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Water),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Lightning),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Psychic),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Fighting),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Darkness),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Metal),
+                        Duration::WhileInPlay,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::WeaknessType(EnergyType::Dragon),
+                        Duration::WhileInPlay,
+                    ),
+                ],
+            }))
         },
     },
 ];
