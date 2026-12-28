@@ -787,6 +787,7 @@ impl<'a> Walker<'a> {
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_)
             | CardSource::Chosen(_) => false,
@@ -829,6 +830,7 @@ impl<'a> Walker<'a> {
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_)
             | CardSource::Chosen(_) => self.available(from, filter),
@@ -864,6 +866,7 @@ impl<'a> Walker<'a> {
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => Some(self.scope.source_cards(from, filter).len()),
         }
@@ -1001,6 +1004,7 @@ impl<'a> Walker<'a> {
             | Expr::Tails(_)
             | Expr::Count(_)
             | Expr::CountOf(..)
+            | Expr::TypesOf(_)
             | Expr::PokemonCount(_)
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
@@ -1087,6 +1091,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
+        | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::WithTag(_)
@@ -1141,7 +1146,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
 fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) => true,
-        Expr::Count(var) | Expr::CountOf(var, _) => !emptied.contains(*var),
+        Expr::Count(var) | Expr::CountOf(var, _) | Expr::TypesOf(var) => !emptied.contains(*var),
         Expr::TimesPicked { .. } => true,
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)
@@ -1158,6 +1163,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
             }
             CardSource::Zone { .. }
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => false,
         },

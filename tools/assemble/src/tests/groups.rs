@@ -8,7 +8,7 @@ use ptcg_engine::{
     Position, TagFilter,
 };
 
-use super::phrases::{cards, up_to, zone};
+use super::phrases::{cards, move_to, up_to, zone};
 use super::usage::{ability, trainer, try_ability};
 use super::*;
 
@@ -495,4 +495,30 @@ fn energy_is_attached_to_a_group() {
         ),
         only_effects(Effect::seq([attach, Effect::ShuffleDeck { player: YOU }]))
     );
+}
+
+/// 見せた枚数を数え、ダメージのあとに山札にもどす。見せるカードともどすカードの名前が違えば読まない。
+#[test]
+fn shown_cards_are_counted_and_returned() {
+    let text = |returned: &str| {
+        format!(
+            "自分の手札から「ルナトーン」を好きなだけ相手に見せて、その枚数×100ダメージ追加。\
+             その後、見せた「{returned}」を山札にもどして切る。"
+        )
+    };
+    let hand = zone(YOU, CardZone::Hand);
+    let named = CardFilter::SameName(LUNATONE);
+    let made = def(&text("ルナトーン"), PLUS);
+    assert_eq!(
+        made.before_damage,
+        Some(Effect::seq([
+            cards(hand, named, Selection::AnyNumber, 0),
+            Effect::Reveal { cards: Var(0) },
+        ]))
+    );
+    let bonus = Expr::Mul(b(Expr::Count(Var(0))), b(c(100)));
+    assert_eq!(made.damage, [opp_active(Expr::Add(b(c(30)), b(bonus)))]);
+    let put_back = move_to(0, Destination::DeckTop).and_then(Effect::ShuffleDeck { player: YOU });
+    assert_eq!(made.effects, Some(put_back));
+    assert!(try_def(&text("ソルロック"), PLUS).is_err());
 }

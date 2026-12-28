@@ -2,13 +2,13 @@
 
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, DeckEnd, Destination, Effect, Expr, Flips, Hp, PlayerSpec,
-    PokemonGroup, Selection, Var,
+    PokemonGroup, RetreatCost, Selection, Var,
 };
 
 use super::usage::{draw, kinds, look};
 use super::{
     Bound, BuildError, Follow, Phrase, Piece, Vars, discard_all, effect, exactly, flip, hand,
-    hand_of, move_chosen, mul, own_deck, up_to,
+    hand_of, move_chosen, mul, only_one, own_deck, up_to,
 };
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -281,6 +281,20 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Shuffle,
     },
     Phrase {
+        key: "自分の山札から、にげるためのエネルギーが{n}個のポケモンを{n}枚まで選び、相手に見せて、手札に加える。",
+        build: |p, v| {
+            let retreat = u8::try_from(p.n(0)?)
+                .map_err(|_| BuildError::Unsupported("エネルギーの個数が多すぎる"))?;
+            effect(Effect::search_deck_revealed(
+                CardFilter::RetreatCostIs(RetreatCost(retreat)),
+                up_to(p.n(1)?),
+                Destination::Hand,
+                v.fresh()?,
+            ))
+        },
+        follow: Follow::Shuffle,
+    },
+    Phrase {
         key: "自分の手札をすべてトラッシュし、自分の山札から{each}を1枚ずつ選び、相手に見せて、手札に加える。",
         build: |p, v| {
             let discard = discard_all(hand_of(YOU), CardFilter::Any, v.fresh()?);
@@ -458,6 +472,17 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     // --- 手札 ---
+    // もどすカードは相手に見せない。
+    Phrase {
+        key: "自分の手札を{n}枚選び、山札の下にもどす。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let hand = hand_of(YOU);
+            let bottom = Destination::DeckBottom;
+            effect(move_chosen(hand, CardFilter::Any, exactly(1), bottom, v)?)
+        },
+        follow: Follow::Nothing,
+    },
     // 見つかれば 1 枚以上を選ぶ（公式 Q&A のビワ）。
     Phrase {
         key: "相手の手札を見て、その中から{cards}を{n}枚まで選び、トラッシュする。",
@@ -517,6 +542,25 @@ fn attach_basics(
 
 /// 「」の名前のカードを指す句の型。
 pub(crate) const NAMED: &[Phrase] = &[
+    // 使っているカードは、使い終わるまでトラッシュに無い（公式 Q&A のダークトリニティ）。
+    Phrase {
+        key: "この「{card_name}」はトラッシュせず、手札にもどす。",
+        build: |_, v| {
+            let used = v.fresh()?;
+            effect(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Playing,
+                    filter: CardFilter::Any,
+                    store: used,
+                },
+                Effect::MoveCards {
+                    cards: used,
+                    to: Destination::Hand,
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分のトラッシュから「{card_name}」を{n}枚まで選び、ベンチに出す。",
         build: |p, v| revive(named(p, 1)?, up_to(p.n(0)?), v),

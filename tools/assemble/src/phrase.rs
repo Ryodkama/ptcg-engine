@@ -615,6 +615,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
+        | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::PokemonWithAbility
@@ -675,6 +676,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
+        | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::PokemonWithAbility
@@ -831,6 +833,7 @@ pub(crate) fn attach_chosen_among(
         | CardSource::Looked(_)
         | CardSource::Chosen(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_) => filter,
     };
@@ -1049,6 +1052,15 @@ pub(crate) fn shuffle_if_any(player: PlayerSpec, returned: Var) -> Effect {
         at_least_one(Expr::Count(returned)),
         Effect::ShuffleDeck { player },
     )
+}
+
+/// `cards` を `player` の山札にもどして切る。1 枚ももどせなければ切らない（上級ガイド p.61、71）。
+pub(crate) fn return_and_shuffle(player: PlayerSpec, cards: Var) -> Effect {
+    Effect::MoveCards {
+        cards,
+        to: Destination::DeckTop,
+    }
+    .and_then(Effect::ShuffleDeck { player })
 }
 
 /// 山札を見てから選ぶ句の部品。山札から選ぶので、そのあとに山札を切る。
@@ -1290,6 +1302,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
+        | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::PokemonWithAbility
@@ -2996,6 +3009,24 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     to: Destination::DeckTop,
                 },
                 shuffle_if_any(YOU, store),
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    // 2 個ついていれば、1 個だけを選ぶことはできない（公式 Q&A のフライゴン「デザートウインド」）。
+    Phrase {
+        key: "相手のバトルポケモンについているエネルギーを{n}個選び、相手の山札にもどして切る。",
+        build: |p, v| {
+            let store = v.fresh()?;
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Attached(Target::Active(OPPONENT)),
+                    filter: CardFilter::Any,
+                    selection: units(p.n(0)?),
+                    store,
+                },
+                return_and_shuffle(OPPONENT, store),
             ]))
         },
         follow: Follow::Nothing,

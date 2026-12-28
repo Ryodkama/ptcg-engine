@@ -5796,6 +5796,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 句 自分の山札を{n}枚引く。（値 1）
+    // 規則 その後、 ＋ 規則 のぞむなら、 ＋ 句 自分の手札を{n}枚選び、山札の下にもどす。（値 1）
+    Entry {
+        key: "自分の番に1回使える。自分の山札を1枚引く。\
+              その後、のぞむなら、自分の手札を1枚選び、山札の下にもどす。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                    }
+                    .and_then(optional(Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::Any,
+                        Selection::Exactly(n(1)),
+                        Destination::DeckBottom,
+                        Var(0),
+                    ))),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 句 自分の山札を{n}枚引く。（値 3）
     // 規則 その後、 ＋ 句 このポケモンと、ついているすべてのカードを、山札にもどして切る。
     Entry {
