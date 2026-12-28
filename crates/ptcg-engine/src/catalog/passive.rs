@@ -9,7 +9,7 @@ use super::trigger::{Declared, Trigger};
 use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind};
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::effect::Cond;
-use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill};
+use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill, SkillNameId};
 use crate::knockout::AttackKnockOut;
 
 /// ポケモンの特性 1 つ。
@@ -213,6 +213,8 @@ pub enum PassiveCondition {
 pub enum HandCondition {
     /// 自分の手札が、この枚数より少ない（「自分の手札が10枚以上のときにしか、〜使えない」）。
     OwnFewerThan(u8),
+    /// 自分の手札が、ちょうどこの枚数。
+    OwnExactly(u8),
     /// 相手の手札が、ちょうどこの枚数。
     OpponentsExactly(u8),
     /// 自分の手札と相手の手札が同じ枚数。
@@ -524,6 +526,10 @@ pub enum ContinuousEffect {
     NegateSpecialEnergy(u8),
     /// 層 2：タイプに `EnergyType` を足す。
     AddType(EnergyType),
+    /// 層 2：もとのタイプに加え、持ち主のベンチポケモン全員のタイプを持つ。ベンチポケモンのタイプは
+    /// [`ContinuousEffect::AddType`] を反映したもので、この効果どうしは参照しない（ベンチ全員ぶんを足すので、
+    /// 参照しても増えない）。
+    AddTypesOfOwnBench,
     /// 層 2：最大 HP を増減する。
     MaxHp(i16),
     /// 層 2：弱点がなくなる。
@@ -543,6 +549,14 @@ pub enum ContinuousEffect {
     AttackCostOf {
         /// ワザの並び順。
         attack: AttackIndex,
+        /// 増減する個数。
+        amount: i8,
+    },
+    /// 層 3：この名前のワザに必要な【無】エネルギーを増減する。効果で使えるほかのカードのワザにも働く（公式 Q&A の
+    /// ルチャブル「みなぎるおうえん」とミュウex「きおくのらせん」）。
+    AttackCostNamed {
+        /// ワザの名前。
+        attack: SkillNameId,
         /// 増減する個数。
         amount: i8,
     },
@@ -642,6 +656,9 @@ pub enum ContinuousEffect {
     },
     /// 層 4：HP が回復しない。
     NoHeal,
+    /// 層 4：回復する HP が 2 倍になる。ダメカンをのせ替えることは回復ではないので、変わらない（公式 Q&A の
+    /// 伝説の海溝とマシマシラ「アドレナブレイン」）。
+    HealsDouble,
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
     /// ほかのポケモンやプレイヤーへの部分は行う（上級ガイド p.65〜66）。
     NoTrainerEffects(TrainerKind),
@@ -674,6 +691,10 @@ pub enum ContinuousEffect {
     /// 層 5：[`ContinuousEffect::DamageToOpponentsActive`] のうち、受けるポケモンが特性を持つときだけのもの
     /// （「相手のバトル場の特性を持つポケモンへのダメージは「+50」される」）。
     DamageToOpponentsActiveWithAbility(i16),
+    /// 層 5：与えるワザのダメージのうち、相手のベンチポケモンへのものを増減する（ダメージ計算の手順 2）。
+    DamageToOpponentsBench(i16),
+    /// 層 5：使うワザのダメージで、抵抗力を計算しない（ダメージ計算の手順 4）。
+    IgnoresResistance,
     /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
     /// 手順 5 と 6、上級ガイド p.20〜21）。ベンチへのダメージには働かない。
     IgnoresOpponentsActiveEffects,

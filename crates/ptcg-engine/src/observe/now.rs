@@ -430,7 +430,14 @@ impl GameState {
             attack_costs: (0..=u8::MAX)
                 .map(AttackIndex)
                 .zip(attacks)
-                .map(|(index, attack)| derived.attack_cost_count(index, &attack.cost))
+                .map(|(index, attack)| {
+                    let printed = AttackRef {
+                        card: id,
+                        attack: index,
+                    };
+                    let named = derived.named_cost_change(self.catalog(), printed);
+                    derived.attack_cost_count(index, named, &attack.cost)
+                })
                 .collect(),
             abilities_active: derived.abilities_active(),
             tools_active: !derived.tools_negated(),

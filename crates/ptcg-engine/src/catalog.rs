@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
 use crate::effect::{CustomFn, CustomId};
-use crate::ids::{AttackIndex, CardId, DefId, NameId, NamePartId, Skill};
+use crate::ids::{AttackIndex, AttackRef, CardId, DefId, NameId, NamePartId, Skill, SkillNameId};
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
@@ -71,6 +71,12 @@ pub trait CardCatalog: Send + Sync {
     /// `false`。既定では、どのカードも持たない。
     fn has_skill(&self, _id: CardId, _skill: Skill) -> bool {
         false
+    }
+
+    /// ワザ `attack` の名前の ID。効果文が名前で指さないワザか、知らないワザなら `None`。既定では、どのワザにも
+    /// 無い。
+    fn attack_name(&self, _attack: AttackRef) -> Option<SkillNameId> {
+        None
     }
 
     /// 手札の `evolution` を、場の `base` に重ねて進化できるか。進化元は [`NameId`] で照合する。
@@ -451,6 +457,11 @@ impl Catalog {
     /// `id` のポケモンのカードに、`skill` が書かれているか。
     pub(crate) fn has_skill(&self, id: CardId, skill: Skill) -> bool {
         self.0.has_skill(id, skill)
+    }
+
+    /// ワザ `attack` の名前の ID。効果文が名前で指さないワザなら `None`。
+    pub(crate) fn attack_name(&self, attack: AttackRef) -> Option<SkillNameId> {
+        self.0.attack_name(attack)
     }
 
     /// `id` の特殊エネルギーの定義。

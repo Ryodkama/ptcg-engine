@@ -1653,6 +1653,11 @@ impl EffectFrame {
                     if blocked || shielded.contains(&card) {
                         continue;
                     }
+                    let doubled = derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::heals_double);
+                    let times = if doubled { 2 } else { 1 };
+                    let counters = DamageCounters(counters.0.saturating_mul(times));
                     if state.heal(card, counters)? != DamageCounters::default() {
                         self.mark_performed();
                     }

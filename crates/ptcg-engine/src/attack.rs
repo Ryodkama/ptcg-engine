@@ -156,7 +156,8 @@ pub(crate) fn energies_needed(
     let printed = printed_attack(state, attack)?;
     let own = own_attack(state, own, attack);
     let derived = state.derived().pokemon(card)?;
-    let cost = derived.attack_cost(own, &printed.cost, CostBasis::Printed);
+    let named = derived.named_cost_change(state.catalog(), attack);
+    let cost = derived.attack_cost(own, named, &printed.cost, CostBasis::Printed);
     Some(cost.total())
 }
 
@@ -250,7 +251,8 @@ impl Declaring<'_> {
         // 「このポケモンが「●●」を使うための」効果は、同じ名前のワザに働く。
         let own = self.state.card(self.active.card()).map(CardInstance::id);
         let own = own.and_then(|own| own_attack(self.state, own, attack));
-        let cost = (self.derived).attack_cost(own, &printed.cost, CostBasis::Printed);
+        let named = (self.derived).named_cost_change(self.state.catalog(), attack);
+        let cost = (self.derived).attack_cost(own, named, &printed.cost, CostBasis::Printed);
         let pays = |cost: &Cost| self.derived.energy().pays(cost);
         if !pays(&cost) && !self.alternate_cost(attack).is_some_and(|cost| pays(&cost)) {
             return false;
@@ -284,8 +286,10 @@ impl Declaring<'_> {
         let def = attack_def(self.state, attack)?;
         let (cond, cost) = def.alternate_cost.as_ref()?;
         let (player, pokemon) = (self.turn.player(), Some(self.active.id()));
-        holds_now(self.state, cond, player, pokemon)
-            .then(|| self.derived.attack_cost(None, cost, CostBasis::Conditional))
+        holds_now(self.state, cond, player, pokemon).then(|| {
+            self.derived
+                .attack_cost(None, 0, cost, CostBasis::Conditional)
+        })
     }
 }
 

@@ -16,8 +16,8 @@ use ptcg_engine::{
     FieldState, FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId,
     Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
     PokemonTraits, PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill,
-    SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, WeaknessRule,
+    SkillNameId, SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -1558,7 +1558,16 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::CannotEvolveFromHand
             | ContinuousEffect::TrainersNeedHeads
             | ContinuousEffect::DamageToOpponentsActiveWithAbility(_)
+            | ContinuousEffect::DamageToOpponentsBench(_)
+            | ContinuousEffect::IgnoresResistance
+            | ContinuousEffect::HealsDouble
+            | ContinuousEffect::AddTypesOfOwnBench
             | ContinuousEffect::AttackCostLess(_) => self.name("ContinuousEffect", &effect),
+            ContinuousEffect::AttackCostNamed { attack, amount } => format!(
+                "ContinuousEffect::AttackCostNamed {{ attack: {}({})?, amount: {amount} }}",
+                self.helper("attack_name"),
+                self.skill_name(attack)?
+            ),
             ContinuousEffect::AttackCostBecomes {
                 attack,
                 energy_type,
@@ -1925,15 +1934,20 @@ impl<'a> Writer<'a> {
             Skill::Attack(id) => ("attack_named", id),
             Skill::Ability(id) => ("ability_named", id),
         };
+        let name = self.skill_name(id)?;
+        Ok(format!("{}({name})?", self.helper(helper)))
+    }
+
+    /// 名前で指すワザか特性の名前。
+    fn skill_name(&self, id: SkillNameId) -> Code {
         let name = SKILL_NAMES.get(usize::from(id.0));
-        let name = name.ok_or_else(|| unsupported(&skill))?;
+        let name = name.ok_or_else(|| unsupported(&id))?;
         // 鍵の `{card_name}` なら、効果文の名前から引く
         let written = self.names.iter().position(|n| n == name);
-        let name = written.map_or_else(
+        Ok(written.map_or_else(
             || format!("{name:?}"),
             |index| format!("p.card_name({index})?"),
-        );
-        Ok(format!("{}({name})?", self.helper(helper)))
+        ))
     }
 
     fn pokemon_traits(&mut self, traits: PokemonTraits) -> Code {
