@@ -625,6 +625,29 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             )))
         },
     },
+    // 規則 おたがいのプレイヤーは、自分の番ごとに1回、
+    // 規則 〜してよい。 ＋ 句 自分の{kind}全員のHPを、それぞれ「{n}」回復する。（値 20、ポケモン（「ルールを持つポケモン」をのぞく））
+    Entry {
+        key: "おたがいのプレイヤーは、自分の番ごとに1回、\
+              自分のポケモン（「ルールを持つポケモン」をのぞく）全員のHPを、\
+              それぞれ「20」回復してよい。",
+        build: |_| {
+            Ok(stadium_use(UseEffect::new(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        except_tag: Some(CardTag::RuleBox),
+                        ..PokemonTraits::default()
+                    }),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Chosen(Var(0)),
+                    amount: n(20),
+                },
+            ]))))
+        },
+    },
     // 全体 おたがいのプレイヤーは、自分の番ごとに1回、自分の場のたねポケモン1匹から進化する1進化ポケモンを、自分の山札から1枚選び、そのポケモンにのせて進化させてよい。進化したなら、続けて2進化ポケモンを1枚選び、進化させてよい。そして山札を切る。（最初の自分の番や、出したばかりのたねポケモンは進化させられない。）
     Entry {
         key: "おたがいのプレイヤーは、自分の番ごとに1回、\
@@ -7192,7 +7215,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 全体 自分の山札を{n}枚引く。場に自分のスタジアムが出ているなら、さらに{n}枚引く。（値 2、2）
+    // 句 自分の山札を{n}枚引く。（値 2）
+    // 規則 〜なら、：場に自分のスタジアムが出ている ＋ 句 さらに{n}枚引く。（値 2）
     Entry {
         key: "自分の山札を2枚引く。\
               場に自分のスタジアムが出ているなら、さらに2枚引く。",
@@ -7263,6 +7287,38 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         count: n(2),
                     },
                 ),
+            ]))
+            .into())
+        },
+    },
+    // 句 自分の山札を{n}枚引く。（値 2）
+    // 句 相手の手札を見る。
+    // 句 相手の山札を上から{n}枚見て、もとにもどす。（値 1）
+    Entry {
+        key: "自分の山札を2枚引く。相手の手札を見る。\
+              相手の山札を上から1枚見て、もとにもどす。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                },
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::Reveal { cards: Var(0) },
+                ]),
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::Opponent,
+                    count: n(1),
+                    store: Var(1),
+                },
             ]))
             .into())
         },

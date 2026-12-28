@@ -163,7 +163,9 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Evolve { card, .. }
         | Choice::Attach { energy: card, .. }
         | Choice::Play { card }
-        | Choice::AttachTool { tool: card, .. } => Some(card),
+        | Choice::AttachTool { tool: card, .. }
+        // 場のポケモンは手札に無いので、まとめる対象にならない。
+        | Choice::UseAbility { pokemon: card, .. } => Some(card),
         Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
@@ -171,7 +173,6 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Retreat
         | Choice::Attack { .. }
         | Choice::AttackOf { .. }
-        | Choice::UseAbility { .. }
         | Choice::UseStadium
         | Choice::DiscardFossil { .. }
         | Choice::EndTurn
@@ -191,6 +192,10 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         Choice::Attach { to, .. } => Choice::Attach { energy: card, to },
         Choice::Play { .. } => Choice::Play { card },
         Choice::AttachTool { to, .. } => Choice::AttachTool { tool: card, to },
+        Choice::UseAbility { ability, .. } => Choice::UseAbility {
+            pokemon: card,
+            ability,
+        },
         Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
@@ -198,7 +203,6 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         | Choice::Retreat
         | Choice::Attack { .. }
         | Choice::AttackOf { .. }
-        | Choice::UseAbility { .. }
         | Choice::UseStadium
         | Choice::DiscardFossil { .. }
         | Choice::EndTurn

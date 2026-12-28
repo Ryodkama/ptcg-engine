@@ -1,14 +1,14 @@
 //! 山札、手札、トラッシュのカードを動かす句の型のうち、#218 で足したもの。
 
 use ptcg_engine::{
-    CardFilter, CardSource, CardZone, DeckEnd, Destination, Effect, Expr, Flips, Hp, PlayerSpec,
-    PokemonGroup, RetreatCost, Selection, Var,
+    CardFilter, CardSource, CardZone, Cond, DeckEnd, Destination, Effect, Expr, Flips, Hp,
+    PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, RetreatCost, Selection, Target, Var,
 };
 
 use super::usage::{draw, kinds, look};
 use super::{
-    Bound, BuildError, Follow, Phrase, Piece, Vars, discard_all, effect, exactly, flip, hand,
-    hand_of, move_chosen, mul, only_one, own_deck, up_to,
+    Bound, BuildError, Follow, Phrase, Piece, Vars, at_least_one, attachable, discard_all, effect,
+    energy_filter, exactly, flip, hand, hand_of, move_chosen, mul, only_one, own_deck, up_to,
 };
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -175,11 +175,12 @@ pub(crate) fn draw_by_coin(
     ]))
 }
 
-/// 2 つの種類のカードを、それぞれ `count` 枚まで選び、自分のポケモンに好きなようにつける。
+/// 2 つの種類のカードを、それぞれ `count` 枚まで選び、自分の `among` のポケモンに好きなようにつける。
 fn attach_two_kinds(
     from: CardSource,
     filters: &[CardFilter],
     count: u16,
+    among: PokemonFilter,
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
     let mut chosen = Vec::new();
@@ -194,9 +195,10 @@ fn attach_two_kinds(
         selection: up_to(count),
         store: *store,
     });
+    let own = PokemonGroup::Field(YOU);
     let attach = chosen
         .iter()
-        .map(|&(_, store)| Effect::attach_freely(store, PokemonGroup::Field(YOU), one, pokemon));
+        .map(|&(_, store)| Effect::attach_freely_among(store, own, among, one, pokemon));
     Ok(Effect::seq(choose.chain(attach)))
 }
 
@@ -353,14 +355,55 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "自分の山札から{each}をそれぞれ{n}枚まで選び、自分のポケモンに好きなようにつける。",
         build: |p, v| {
-            let attach = attach_two_kinds(own_deck(), energies(p)?, p.n(0)?, v)?;
+            let any = PokemonFilter::Any;
+            let attach = attach_two_kinds(own_deck(), energies(p)?, p.n(0)?, any, v)?;
             effect(super::shuffled(attach))
         },
         follow: Follow::Shuffle,
     },
     Phrase {
         key: "自分の手札から{each}をそれぞれ{n}枚まで選び、自分のポケモンに好きなようにつける。",
-        build: |p, v| effect(attach_two_kinds(hand_of(YOU), energies(p)?, p.n(0)?, v)?),
+        build: |p, v| {
+            let any = PokemonFilter::Any;
+            effect(attach_two_kinds(
+                hand_of(YOU),
+                energies(p)?,
+                p.n(0)?,
+                any,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
+    // 手札にエネルギーがあれば、必ず選ぶ（公式 Q&A のネイティオ「エナジーリープ」）。
+    Phrase {
+        key: "相手の手札を見て、その中から{cards}を{n}枚選び、相手のポケモンにつける。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let (chosen, pokemon) = (v.fresh()?, v.fresh()?);
+            let attach = Effect::seq([
+                Effect::ChooseReceiver {
+                    energy: chosen,
+                    from: PokemonGroup::Field(OPPONENT),
+                    filter: PokemonFilter::Any,
+                    store: pokemon,
+                },
+                Effect::AttachEnergy {
+                    cards: chosen,
+                    to: Target::Chosen(pokemon),
+                },
+            ]);
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: hand_of(OPPONENT),
+                    filter: attachable(CardZone::Hand, energy_filter(p, 0)?),
+                    selection: exactly(1),
+                    store: chosen,
+                },
+                Effect::when(at_least_one(Expr::Count(chosen)), attach),
+            ]))
+        },
         follow: Follow::Nothing,
     },
     // --- 山札の上 ---
@@ -403,6 +446,17 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 player: YOU,
                 count: Expr::Const(p.n(0)?),
                 store: looked,
+            })
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の山札を上から{n}枚見て、もとにもどす。",
+        build: |p, v| {
+            effect(Effect::LookAtDeckTop {
+                player: OPPONENT,
+                count: Expr::Const(p.n(0)?),
+                store: v.fresh()?,
             })
         },
         follow: Follow::Nothing,
@@ -575,6 +629,20 @@ pub(crate) const NAMED: &[Phrase] = &[
         key: "自分の山札から「{card_name}」または「{card_name}」を{n}枚選び、ベンチに出す。",
         build: |p, v| call(named(p, 2)?, exactly(p.n(0)?), v),
         follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の手札から{each}をそれぞれ{n}枚まで選び、自分の「{card_name}」または「{card_name}」に好きなようにつける。",
+        build: |p, v| {
+            let either = PokemonFilter::AllOf(PokemonTraits {
+                name: Some(p.params.card(0)?),
+                or_name: Some(p.params.card(1)?),
+                ..PokemonTraits::default()
+            });
+            let attach = attach_two_kinds(hand_of(YOU), energies(p)?, p.n(0)?, either, v)?;
+            let receivers = Cond::has_pokemon(PokemonGroup::Field(YOU), either);
+            effect(Effect::when(receivers, attach))
+        },
+        follow: Follow::Nothing,
     },
     Phrase {
         key: "自分の山札から「{card_name}」を好きなだけ選び、相手に見せて、手札に加える。",

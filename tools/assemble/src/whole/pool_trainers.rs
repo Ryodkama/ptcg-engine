@@ -15,8 +15,7 @@ use crate::phrase::cards::put_on_top;
 use crate::phrase::field::{own_discard, strip};
 use crate::phrase::usage::hide_rest;
 use crate::phrase::{
-    BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand, hand_of,
-    up_to,
+    BuildError, Vars, at_least_one, choose_pokemon, discard_all, exactly, hand, hand_of, up_to,
 };
 use crate::slot::{name_part, special_energy, traits};
 
@@ -621,14 +620,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
     // --- 上の型と同じしくみで書ける、一覧の外のカード ---
-    Whole {
-        key: "自分の山札を{n}枚引く。場に自分のスタジアムが出ているなら、さらに{n}枚引く。",
-        build: |p, _| {
-            let own = at_least_one(all_cards(CardSource::StadiumOf(YOU)));
-            let more = Effect::when(own, draw(p.n(1)?));
-            Ok(UseEffect::new(Effect::seq([draw(p.n(0)?), more])).into())
-        },
-    },
     Whole {
         key: "自分の場のポケモンを1匹選び、手札にもどす。\
               （ポケモン以外のカードは、すべてトラッシュする。）",

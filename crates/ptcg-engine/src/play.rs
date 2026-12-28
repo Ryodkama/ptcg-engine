@@ -22,7 +22,9 @@ use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::zones::{Location, Zone};
 
-pub(crate) use ability::{ability_choices, benched_from_hand, is_declared, use_ability};
+pub(crate) use ability::{
+    ability_choices, benched_from_hand, hand_ability_choices, is_declared, use_ability,
+};
 pub(crate) use trainer::{
     attach_tool, can_attach, hand_choices, has_room_for_tool, play, played_together,
     stadium_choice, trainer_effect_usable, use_stadium,
@@ -210,7 +212,7 @@ struct User {
     player: PlayerId,
     /// 特性を持つポケモン。トレーナーズなら `None`。
     pokemon: Option<PokemonId>,
-    /// 使っているトレーナーズ。使うときには手札を離れている。特性なら `None`。
+    /// 使っているトレーナーズか、手札にあるときに使う特性のカード。使うときには手札を離れている。場の特性なら `None`。
     playing: Option<CardIdx>,
 }
 
@@ -253,6 +255,7 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
             cost_cards(state, user.player, filter, user.playing).len() >= usize::from(*count)
         }
         UseCost::KnockOutThis => user.pokemon.is_some(),
+        UseCost::DiscardThis => user.playing.is_some(),
     }
 }
 
@@ -294,6 +297,11 @@ fn start(
         // きぜつの処理は、効果のあとに積む確認で行う。
         Some(UseCost::KnockOutThis) => {
             state.knock_out(origin.card())?;
+            None
+        }
+        Some(UseCost::DiscardThis) => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(origin.card(), hand, Location::new(player, Zone::Discard))?;
             None
         }
         None => None,

@@ -119,7 +119,12 @@ impl<'a> Writer<'a> {
             triggers_once,
             active_in_setup,
             benched_from_hand,
+            activated_in_hand,
         } = ability;
+        if let Some(usage) = activated_in_hand {
+            let usage = self.usage(usage)?;
+            return Ok(format!("{}({usage})", self.registry("activated_in_hand")));
+        }
         if let Some(condition) = benched_from_hand {
             let condition = self.cond(condition)?;
             return Ok(format!(
@@ -268,8 +273,8 @@ impl<'a> Writer<'a> {
                     ".cost({cost}::DiscardFromHand {{ filter: {filter}, count: {count} }})"
                 );
             }
-            Some(UseCost::KnockOutThis) => {
-                let _ = write!(code, ".cost({}::KnockOutThis)", self.engine("UseCost"));
+            Some(cost @ (UseCost::KnockOutThis | UseCost::DiscardThis)) => {
+                let _ = write!(code, ".cost({}::{cost:?})", self.engine("UseCost"));
             }
         }
         match first_turn {
@@ -1031,7 +1036,19 @@ impl<'a> Writer<'a> {
                 "Effect::TakePrizes {{ player: {}, count: {count} }}",
                 self.name("PlayerSpec", player)
             ),
-            Effect::Clear(_) | Effect::ChooseReceiver { .. } | Effect::Damage(_) => {
+            Effect::ChooseReceiver {
+                energy,
+                from,
+                filter,
+                store,
+            } => format!(
+                "Effect::ChooseReceiver {{ energy: {}, from: {}, filter: {}, store: {} }}",
+                self.var(*energy),
+                self.group(*from),
+                self.pokemon_filter(*filter)?,
+                self.var(*store)
+            ),
+            Effect::Clear(_) | Effect::Damage(_) => {
                 return Err(unsupported(effect));
             }
         })
@@ -1955,7 +1972,9 @@ impl<'a> Writer<'a> {
             stage,
             evolved,
             tag,
+            except_tag,
             name,
+            or_name,
             except_name,
             except_this,
             with_ability,
@@ -1984,8 +2003,14 @@ impl<'a> Writer<'a> {
         if let Some(tag) = tag {
             fields.push(format!("tag: Some({})", self.tag(tag)?));
         }
+        if let Some(tag) = except_tag {
+            fields.push(format!("except_tag: Some({})", self.tag(tag)?));
+        }
         if let Some(card) = name {
             fields.push(format!("name: Some({})", self.card(card)?));
+        }
+        if let Some(card) = or_name {
+            fields.push(format!("or_name: Some({})", self.card(card)?));
         }
         if let Some(card) = except_name {
             fields.push(format!("except_name: Some({})", self.card(card)?));

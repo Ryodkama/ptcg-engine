@@ -607,7 +607,14 @@ impl<'a> Scope<'a> {
             .is_none_or(|stage| self.matches(card, &CardFilter::PokemonOfStage(stage), &[]))
             && !(traits.evolved && self.matches(card, &CardFilter::BasicPokemon, &[]))
             && traits.tag.is_none_or(|tag| has_tag(state, card, tag))
-            && traits.name.is_none_or(|name| same_name(state, card, name))
+            && !traits
+                .except_tag
+                .is_some_and(|tag| has_tag(state, card, tag))
+            && traits.name.is_none_or(|name| {
+                let other = traits.or_name;
+                same_name(state, card, name)
+                    || other.is_some_and(|other| same_name(state, card, other))
+            })
             && traits
                 .name_part
                 .is_none_or(|part| self.matches(card, &CardFilter::NameContains(part), &[]))
@@ -660,7 +667,9 @@ impl<'a> Scope<'a> {
                     stage: traits.stage,
                     evolved: traits.evolved,
                     tag: traits.tag,
+                    except_tag: traits.except_tag,
                     name: traits.name,
+                    or_name: traits.or_name,
                     except_name: traits.except_name,
                     ..PokemonTraits::default()
                 };

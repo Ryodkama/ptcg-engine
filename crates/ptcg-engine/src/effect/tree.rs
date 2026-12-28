@@ -724,8 +724,14 @@ pub struct PokemonTraits {
     pub evolved: bool,
     /// このタグ。いちばん上のカードで判定する。
     pub tag: Option<CardTag>,
+    /// 「（「ルールを持つポケモン」をのぞく）」。このタグのポケモンを除く。いちばん上のカードで判定する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub except_tag: Option<CardTag>,
     /// このカードと同じ名前。
     pub name: Option<CardId>,
+    /// [`PokemonTraits::name`] の代わりに、このカードと同じ名前でもよい（「「●●」または「▲▲」」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_name: Option<CardId>,
     /// 「（「●●」をのぞく）」。このカードと同じ名前のポケモンを除く。
     pub except_name: Option<CardId>,
     /// 「別のポケモン」。このポケモンを除く。

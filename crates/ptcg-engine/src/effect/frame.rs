@@ -3065,7 +3065,7 @@ fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<E
             ])
         }
         // トレーナーズには「このポケモン」が無い。
-        Some(UseCost::KnockOutThis) => return None,
+        Some(UseCost::KnockOutThis | UseCost::DiscardThis) => return None,
         None => return Some(usage.effect.clone()),
     };
     Some(Effect::seq([cost, usage.effect.clone()]))

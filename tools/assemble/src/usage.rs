@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use ptcg_cards::TemplateError;
 use ptcg_cards::parts::{
-    TrainerText, activated_when, declared, normalize, passives, stadium_use, triggered,
+    TrainerText, activated_in_hand, activated_when, declared, normalize, passives, stadium_use,
+    triggered,
 };
 use ptcg_engine::{
     Ability, AbilityLimit, AttachedTo, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
@@ -149,6 +150,8 @@ enum Part {
     FirstTurn,
     /// 使ったあと、番が終わる。
     EndsTurn,
+    /// 手札にあるときに使う特性。使ったカードは手札を離れるので、回数は決めない。
+    InHand,
     /// 同じ名前の特性は番に 1 回だけ（上級ガイド p.57〜58）。値は「」の名前で、この特性の名前。
     OncePerTurnByName(String),
 }
@@ -209,6 +212,10 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
                 Part::Cost(UseCost::KnockOutThis),
             ])
         },
+    },
+    Frame {
+        key: "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。",
+        build: |_| Ok(vec![Part::InHand, Part::Cost(UseCost::DiscardThis)]),
     },
     Frame {
         key: "自分の番に1回使えて、使ったなら、番は終わる。",
@@ -517,6 +524,7 @@ struct Usage {
     cost: Option<UseCost>,
     first_turn: bool,
     ends_turn: bool,
+    in_hand: bool,
     /// 終わりの文の「」に書かれた、この特性の名前。
     named: Option<String>,
 }
@@ -535,6 +543,7 @@ impl Usage {
                 }
                 Part::FirstTurn => self.first_turn = true,
                 Part::EndsTurn => self.ends_turn = true,
+                Part::InHand => self.in_hand = true,
                 Part::OncePerTurnByName(name) => self.named = Some(name),
             }
         }
@@ -1067,16 +1076,20 @@ impl Assembler {
         let (mut steps, effect) = self.effect(body, &[], card)?;
         steps.insert(0, frame.clone());
         steps.extend(last);
-        let definition = match (usage.limit, usage.declared) {
-            (Some(limit), None) => activated_when(limit, usage.into_use(effect)),
-            (None, Some(when)) => {
+        let definition = match (usage.limit, usage.declared, usage.in_hand) {
+            (None, None, true) => activated_in_hand(usage.into_use(effect)),
+            (Some(limit), None, false) => activated_when(limit, usage.into_use(effect)),
+            (None, Some(when), false) => {
                 let made = Declared::new(when, effect);
                 declared(match usage.condition() {
                     Some(cond) => made.when(cond),
                     None => made,
                 })
             }
-            (None, None) | (Some(_), Some(_)) => {
+            (None, None, false)
+            | (Some(_), Some(_), _)
+            | (Some(_), _, true)
+            | (_, Some(_), true) => {
                 return Err(rule("", "特性の使い方が決まらない"));
             }
         };

@@ -92,7 +92,7 @@ pub(crate) fn cabt_attack_may_change(
 pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
     let limited = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, .. }) => *filter != CardFilter::Any,
-        Some(UseCost::KnockOutThis) | None => false,
+        Some(UseCost::KnockOutThis | UseCost::DiscardThis) | None => false,
     };
     limited
         && matches!(
@@ -953,6 +953,12 @@ impl<'a> Walker<'a> {
         };
         let len = |cards: usize| u32::try_from(cards).unwrap_or(u32::MAX);
         let now = len(cards_in(zone, filter).len());
+        // 使うカード自身がトラッシュに増える。
+        if self.cost == Some(&UseCost::DiscardThis)
+            && (player, zone) == (PlayerSpec::You, CardZone::Discard)
+        {
+            return None;
+        }
         let Some(UseCost::DiscardFromHand {
             filter: payable,
             count,
