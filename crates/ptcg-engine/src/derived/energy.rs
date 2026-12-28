@@ -44,6 +44,15 @@ impl EnergyUnits {
             .sum()
     }
 
+    /// `first` か `second` として働くエネルギーの個数。両方として働くものは 1 度だけ数える。
+    pub(crate) fn count_of_either(&self, first: EnergyType, second: EnergyType) -> u32 {
+        self.0
+            .iter()
+            .filter(|unit| unit.provides.includes(first) || unit.provides.includes(second))
+            .map(|unit| u32::from(unit.count))
+            .sum()
+    }
+
     /// `energy_type` として働くエネルギーのカード。「●●エネルギーをすべてトラッシュする」では、
     /// すべてのタイプとして働くものも一緒にトラッシュする（p.43）。
     #[cfg_attr(

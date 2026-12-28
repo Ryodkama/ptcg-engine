@@ -6,6 +6,9 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod decks;
+pub(crate) mod pool_abilities;
+pub(crate) mod pool_attacks;
+pub(crate) mod pool_trainers;
 
 use std::fmt;
 
@@ -753,6 +756,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                     tag: CardTag::ExOrV,
                 },
                 duration: Duration::ThisTurn,
+                per: None,
             };
             let benched = Expr::PokemonCount(Target::Bench(PlayerSpec::You));
             Ok(either(at_least_one(benched), switch, more).into())

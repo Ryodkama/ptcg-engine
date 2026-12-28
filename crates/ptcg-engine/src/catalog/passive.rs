@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::trigger::{Declared, Trigger};
 use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind};
 use crate::condition::{SpecialCondition, SpecialConditions};
+use crate::effect::Cond;
 use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill};
 use crate::knockout::AttackKnockOut;
 
@@ -32,6 +33,11 @@ pub struct Ability {
     /// たねポケモンでなくてもよいが、「手札にたねポケモンがある」ことにはならない。
     #[serde(default)]
     pub active_in_setup: bool,
+    /// 「自分の番に、このカードが手札にあり、〜なら、1回使える。このカードをベンチに出す」の、使える条件。
+    /// 進化ポケモンでも、そのままベンチに出す。手札にあるので、場の特性をなくす効果ではなくならない
+    /// （公式 Q&A のファイアローex「エキサイトダイブ」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benched_from_hand: Option<Cond>,
     /// 「この効果は、この特性を持つポケモンが何匹いても、重ならない」。同じ出来事に合わせて働く
     /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
     #[serde(default)]
@@ -242,6 +248,13 @@ pub struct FieldFilter {
     /// 「闘ポケモン」のように、このタイプのポケモンに限るか。タイプは、タイプを足す効果を
     /// 反映したもの（層 2）で比べる。特性をなくす効果（層 1）では、カードのタイプで比べる。
     pub pokemon_type: Option<EnergyType>,
+    /// 「草または炎ポケモン」のように、[`FieldFilter::pokemon_type`] の代わりにこのタイプでもよいか。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_type: Option<EnergyType>,
+    /// 「（悪ポケモンをのぞく）」のように、このタイプのポケモンを除くか。比べ方は
+    /// [`FieldFilter::pokemon_type`] と同じ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub except_type: Option<EnergyType>,
     /// 「2進化ポケモン」のように、この進化段階のポケモンに限るか。いちばん上のカードで比べる。
     pub stage: Option<Stage>,
     /// 「「ルールを持つポケモン」をのぞく」のように、タグで限るか。いちばん上のカードで比べる。
@@ -263,6 +276,10 @@ pub struct FieldFilter {
     /// 「ダメカンがのっている」「どくの」のように、ポケモンの状態で限るか。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<FieldState>,
+    /// 「「ポケモンのどうぐ」がついている」ポケモンに限るか。どうぐの効果がなくなっていても、ついていれば
+    /// 満たす。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_tool: bool,
 }
 
 /// [`FieldFilter::state`] の、ポケモンの状態の条件。
@@ -311,6 +328,8 @@ pub enum EnergyFilter {
         /// 個数。
         count: u8,
     },
+    /// ついているエネルギーが、この個数以下。1 枚で複数個ぶんのエネルギーは個数で数える。
+    AtMost(u8),
 }
 
 impl FieldFilter {
@@ -323,6 +342,8 @@ impl FieldFilter {
             with_ability: false,
             exclude_this: false,
             pokemon_type: None,
+            or_type: None,
+            except_type: None,
             stage: None,
             tag: None,
             energy: None,
@@ -330,6 +351,7 @@ impl FieldFilter {
             name: None,
             except_skill: None,
             state: None,
+            with_tool: false,
         }
     }
 
@@ -401,6 +423,34 @@ impl FieldFilter {
     pub fn of_type(self, pokemon_type: EnergyType) -> Self {
         Self {
             pokemon_type: Some(pokemon_type),
+            ..self
+        }
+    }
+
+    /// `first` か `second` のポケモンに限る。
+    #[must_use]
+    pub fn of_either_type(self, first: EnergyType, second: EnergyType) -> Self {
+        Self {
+            pokemon_type: Some(first),
+            or_type: Some(second),
+            ..self
+        }
+    }
+
+    /// `except` のポケモンを除く。
+    #[must_use]
+    pub fn except_type(self, except: EnergyType) -> Self {
+        Self {
+            except_type: Some(except),
+            ..self
+        }
+    }
+
+    /// 「ポケモンのどうぐ」がついているポケモンに限る。
+    #[must_use]
+    pub fn with_tool(self) -> Self {
+        Self {
+            with_tool: true,
             ..self
         }
     }
@@ -483,13 +533,15 @@ pub enum ContinuousEffect {
         /// 増減する個数。
         amount: i8,
     },
-    /// 層 3：この並び順のワザに必要なエネルギーが、【無】エネルギーこの個数になる。条件で必要なエネルギーが
+    /// 層 3：この並び順のワザに必要なエネルギーが、このタイプのエネルギーこの個数になる。条件で必要なエネルギーが
     /// 決まるワザ（上級ガイド p.68）と同じく、増減する効果は受けない（ガイドに記述なし）。
     AttackCostBecomes {
         /// ワザの並び順。
         attack: AttackIndex,
-        /// 必要な【無】エネルギーの個数。
-        colorless: u8,
+        /// 必要なエネルギーのタイプ。
+        energy_type: EnergyType,
+        /// 必要な個数。
+        count: u8,
     },
     /// 層 3：ワザに必要なエネルギーが、この個数ぶん少なくなる。どのタイプのエネルギーを減らしてもよい。
     AttackCostLess(u8),
@@ -538,6 +590,14 @@ pub enum ContinuousEffect {
     /// 層 4：相手のこの種類のポケモンからワザのダメージを受けない（「相手の「ポケモンex」からワザの
     /// ダメージを受けない」）。自分のワザのダメージは受ける。
     NoAttackDamageFromOpponents(AttackerKind),
+    /// 層 4：この大きさのワザのダメージを受けない（「「200」以上のワザのダメージを受けない」）。弱点・抵抗力と、
+    /// 受けている効果を計算したあとのダメージで比べる（公式 Q&A のカジリガメ「てっぺきシェル」）。
+    NoAttackDamageOf {
+        /// 受けないダメージの大きさ。
+        size: DamageSize,
+        /// 働く条件。
+        when: DamageCondition,
+    },
     /// 層 4：ワザの効果を受けない（ワザの手順の段階 3 と 5 の命令ごと、上級ガイド p.34〜35）。
     NoAttackEffects(DamageCondition),
     /// 層 4：相手のこの種類のポケモンが使うワザの効果を受けない（「相手の「ポケモンex」からワザのダメージや
@@ -546,6 +606,27 @@ pub enum ContinuousEffect {
     /// 層 4：にげるとき、コインを 1 回投げ、ウラなら、エネルギーをトラッシュせず、入れ替えもしない。
     /// にげる権利は使う（公式 Q&A のヌメルゴン「ぬめぬめスリップ」）。
     RetreatNeedsHeads,
+    /// 層 4：プレイヤーが、手札からトレーナーズを出して使うたび、使う前にコインを 1 回投げ、ウラなら、使ったことに
+    /// ならず、トラッシュする。コストは、オモテが出てから払う（公式 Q&A のガマゲロゲ「ゆさぶるこぶし」）。
+    /// [`Recipients::Players`] と組み合わせる。
+    TrainersNeedHeads,
+    /// 層 4：手札から出すエネルギーをつけられない。効果でつけようとした手札のエネルギーは、トラッシュする
+    /// （公式 Q&A のオーロット「のろいのねっこ」とサクラビス「クレシェンドウェーブ」）。
+    NoEnergyFromHand,
+    /// 層 4：このポケモンと、ついているカードを、手札にもどせない。はがしたカードを手札にもどす退化もしない
+    /// （公式 Q&A のミロカロス「なぎのきょうち」とクエスパトラ「ミスティックアイ」）。
+    CannotReturnToHand,
+    /// 層 4：進化・退化しても、この特殊状態から回復しない。
+    KeepsCondition(SpecialCondition),
+    /// 層 4：`name` のポケモンとしても、手札の `into` のポケモンに進化できる（「「イーブイ」から進化する
+    /// 「ポケモンex」を手札から出して、このポケモンにのせて進化できる」）。進化の時期の制限は同じ。効果での
+    /// 進化には働かない（公式 Q&A のイーブイex「にじいろDNA」と、偉大な大樹、エヴォリューション）。
+    EvolvesFromHandAs {
+        /// 進化するときの名前。
+        name: CardId,
+        /// 進化先のタグ。
+        into: CardTag,
+    },
     /// 層 4：HP が回復しない。
     NoHeal,
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
@@ -577,6 +658,9 @@ pub enum ContinuousEffect {
     /// 層 5：[`ContinuousEffect::DamageToOpponentsActive`] のうち、受けるポケモンが進化ポケモンの
     /// ときだけのもの（「相手のバトル場の進化ポケモンへのダメージは「+30」される」）。
     DamageToOpponentsActiveEvolved(i16),
+    /// 層 5：[`ContinuousEffect::DamageToOpponentsActive`] のうち、受けるポケモンが特性を持つときだけのもの
+    /// （「相手のバトル場の特性を持つポケモンへのダメージは「+50」される」）。
+    DamageToOpponentsActiveWithAbility(i16),
     /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
     /// 手順 5 と 6、上級ガイド p.20〜21）。ベンチへのダメージには働かない。
     IgnoresOpponentsActiveEffects,
@@ -589,6 +673,15 @@ pub enum ContinuousEffect {
     },
     /// 層 5：[`ContinuousEffect::DamageTaken`] のうち、相手のこの種類のポケモンから受けるときだけのもの。
     DamageTakenFromOpponents {
+        /// 増減する量。
+        amount: i16,
+        /// ワザを使うポケモン。
+        from: AttackerKind,
+    },
+    /// 層 5：[`ContinuousEffect::DamageTakenFromOpponents`] と同じだが、働いたなら、このカードをトラッシュする
+    /// （「そのダメージは「-60」され、このカードをトラッシュする」）。どうぐだけが持つ。増減する前のダメージが
+    /// 0 なら働かない。かかっている効果を計算しないワザなら、減らないがトラッシュする（公式 Q&A のウタンのみ）。
+    DamageTakenThenDiscard {
         /// 増減する量。
         amount: i16,
         /// ワザを使うポケモン。
@@ -620,6 +713,16 @@ pub enum ContinuousEffect {
     /// （公式 Q&A のルリリ「ぴょんぴょんチャージ」とメガアブソルZex「ブラッディフィアー」は、山札からなら
     /// つけられるとする）。[`Recipients::Players`] と組み合わせる。
     CannotAttachSpecialEnergy,
+    /// 層 4：プレイヤーが、手札からポケモンを出して進化させられない。効果での進化も同じ（公式 Q&A のジュペッタ
+    /// 「しんかジャマー」とふしぎなアメ）。[`Recipients::Players`] と組み合わせる。
+    CannotEvolveFromHand,
+    /// 層 4：プレイヤーが、手札から特性を持つポケモンを場に出せない。値があれば、このタグのポケモンは出せる。
+    /// 化石は、手札ではポケモンではないので出せる（公式 Q&A のロケット団のアーボック「にらみをきかす」）。
+    /// [`Recipients::Players`] と組み合わせる。
+    CannotPlayPokemonWithAbility {
+        /// 出せるポケモンのタグ。
+        except: Option<CardTag>,
+    },
     /// 層 4：相手のワザと特性の効果で、ダメカンがのらない。ワザのダメージは受け、特殊状態、トレーナーズ、自分の
     /// 効果のダメカンはのる。のせ替えるダメカンは、取り除いたままなくなる。
     NoCountersFromOpponents,
@@ -700,6 +803,25 @@ pub enum ContinuousEffect {
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+}
+
+/// [`ContinuousEffect::NoAttackDamageOf`] の、ダメージの大きさ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DamageSize {
+    /// この値以上。
+    AtLeast(u16),
+    /// この値以下。
+    AtMost(u16),
+}
+
+impl DamageSize {
+    /// `damage` のダメージが当てはまるか。
+    pub(crate) fn covers(self, damage: u32) -> bool {
+        match self {
+            DamageSize::AtLeast(least) => damage >= u32::from(least),
+            DamageSize::AtMost(most) => damage <= u32::from(most),
+        }
+    }
 }
 
 /// [`ContinuousEffect::AttackDamage`] の変え方。
@@ -839,6 +961,8 @@ pub enum AttackerKind {
     Evolved,
     /// このタイプのポケモン。タイプを足す効果を反映したタイプで比べる。
     OfType(EnergyType),
+    /// これらのどれかのタイプのポケモン（「草炎水雷ポケモン」）。2 つに当てはまっても、1 回だけ働く。
+    OfAnyType([Option<EnergyType>; 4]),
     /// このタグを持つポケモン（「ポケモンex」）。
     WithTag(CardTag),
     /// たねポケモンの、このタグを持つポケモン（「たねポケモンの「ポケモンex」」）。
@@ -876,6 +1000,10 @@ impl AttackerKind {
             }
             AttackerKind::Evolved => attacker.stage.is_some() && !basic,
             AttackerKind::OfType(wanted) => attacker.types.contains(&wanted),
+            AttackerKind::OfAnyType(wanted) => {
+                let mut wanted = wanted.iter().flatten();
+                wanted.any(|wanted| attacker.types.contains(wanted))
+            }
             AttackerKind::WithTag(tag) => attacker.tags.contains(tag),
             AttackerKind::BasicWithTag(tag) => basic && attacker.tags.contains(tag),
             AttackerKind::InCondition(condition) => attacker.conditions.has(condition),

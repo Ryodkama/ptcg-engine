@@ -96,7 +96,7 @@ fn rearrange(player: PlayerSpec, count: u16, vars: &mut Vars) -> Result<Effect, 
 }
 
 /// `cards` のカードを、自分が決めた順に山札の上に置く。
-fn put_on_top(cards: Var, ordered: Var) -> Effect {
+pub(crate) fn put_on_top(cards: Var, ordered: Var) -> Effect {
     Effect::seq([
         Effect::ChooseCards {
             chooser: YOU,

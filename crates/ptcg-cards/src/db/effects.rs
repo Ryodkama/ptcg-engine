@@ -54,7 +54,9 @@ impl CardEffects {
 
     pub(crate) fn trainer_effect(&self) -> Option<&UseEffect> {
         match self.trainer.as_ref()? {
-            TrainerText::Use(usage) | TrainerText::StadiumUse(usage) => Some(usage),
+            TrainerText::Use(usage)
+            | TrainerText::StadiumUse(usage)
+            | TrainerText::UseWithPassives(usage, _) => Some(usage),
             TrainerText::Passives(_)
             | TrainerText::Triggers(_)
             | TrainerText::Fossil(_)
@@ -66,6 +68,7 @@ impl CardEffects {
         match &self.trainer {
             Some(
                 TrainerText::Passives(passives)
+                | TrainerText::UseWithPassives(_, passives)
                 | TrainerText::Fossil(passives)
                 | TrainerText::Machine { passives, .. },
             ) => passives,
@@ -79,6 +82,7 @@ impl CardEffects {
             Some(TrainerText::Triggers(triggers)) => triggers,
             Some(
                 TrainerText::Use(_)
+                | TrainerText::UseWithPassives(..)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
                 | TrainerText::Fossil(_)
@@ -390,7 +394,7 @@ fn trainer(
     let fits = matches!(built, TrainerText::Fossil(_)) == t.fossil.is_some()
         && match &built {
             TrainerText::Fossil(_) => t.trainer_kind == TrainerKind::Item,
-            TrainerText::Use(_) => {
+            TrainerText::Use(_) | TrainerText::UseWithPassives(..) => {
                 matches!(t.trainer_kind, TrainerKind::Item | TrainerKind::Supporter)
             }
             TrainerText::StadiumUse(_) => t.trainer_kind == TrainerKind::Stadium,

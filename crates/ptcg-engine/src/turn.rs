@@ -245,6 +245,12 @@ pub(crate) enum TurnFrame {
         /// にげるためのエネルギーの数。
         cost: u8,
     },
+    /// 手番のプレイヤーが手札のトレーナーズを使う前に、コインを投げる。オモテなら使い、ウラならトラッシュする。
+    /// カードは手札にあるまま、相手に見せてある。
+    TrainerCoin {
+        /// トレーナーズを使う行動。
+        choice: Choice,
+    },
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
     /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
@@ -269,6 +275,9 @@ pub(crate) enum TurnFrame {
     },
     /// 番の中の行動のほかで得た機会の、宣言して使う特性を使う。
     DeclaredAbilities,
+    /// 手札から進化させたときに働くトリガーの前に、宣言して使う特性を使うかを選ぶ。順番は、進化させた
+    /// プレイヤーが決める（公式 Q&A のロケット団のデンリュウ「ダークインパルス」とヨルノズク「ほうせきさがし」）。
+    DeclaredBeforeTriggers,
     /// 1 回目のワザのあと、ワザを 2 回連続で使えるポケモンが 2 回目を使うかを選ぶ。使えなければ何もしない。
     SecondAttack {
         /// 1 回目のワザを使ったポケモン。
@@ -315,7 +324,7 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 new_active(state, player, NewActiveReason::KnockedOut)
             }
-            TurnFrame::DeclaredAbilities => {
+            TurnFrame::DeclaredAbilities | TurnFrame::DeclaredBeforeTriggers => {
                 let player = state.turn()?.player();
                 let choices = trigger::declared_choices(state, player, state.derived());
                 or_done(player, DecisionKind::DeclaredAbility, choices)
@@ -325,9 +334,11 @@ impl TurnFrame {
                 let choices = attack::second_attack_choices(state, turn, attacker, own);
                 or_done(turn.player(), DecisionKind::SecondAttack, choices)
             }
-            TurnFrame::Draw | TurnFrame::RetreatCoin { .. } | TurnFrame::End | TurnFrame::Ended => {
-                None
-            }
+            TurnFrame::Draw
+            | TurnFrame::RetreatCoin { .. }
+            | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::End
+            | TurnFrame::Ended => None,
         }
     }
 
@@ -354,6 +365,7 @@ impl TurnFrame {
                 state.push_frame(Frame::Turn(TurnFrame::Main));
             }
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
+            TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
             TurnFrame::RetreatEnergy {
@@ -371,7 +383,7 @@ impl TurnFrame {
             }
             // 使えるものが無い。
             TurnFrame::DeclaredAbilities => trigger::clear_opportunities(state),
-            TurnFrame::SecondAttack { .. } => {}
+            TurnFrame::DeclaredBeforeTriggers | TurnFrame::SecondAttack { .. } => {}
             // 番を終える行動でも、ワザのあとでも、ここを 1 度だけ通る。番の終わりの効果と
             // ポケモンチェックを行ってから、次の番へ進む（上級ガイド p.14、62）。
             TurnFrame::End => {
@@ -406,11 +418,15 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 actions::answer_new_active(state, player, NewActiveReason::KnockedOut, choice)
             }
-            TurnFrame::DeclaredAbilities => actions::answer_declared(state, choice),
-            TurnFrame::SecondAttack { .. } => actions::answer_second_attack(state, choice),
-            TurnFrame::Draw | TurnFrame::RetreatCoin { .. } | TurnFrame::End | TurnFrame::Ended => {
-                Err(InternalError::UnexpectedChoice(choice))
+            frame @ (TurnFrame::DeclaredAbilities | TurnFrame::DeclaredBeforeTriggers) => {
+                actions::answer_declared(state, frame, choice)
             }
+            TurnFrame::SecondAttack { .. } => actions::answer_second_attack(state, choice),
+            TurnFrame::Draw
+            | TurnFrame::RetreatCoin { .. }
+            | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::End
+            | TurnFrame::Ended => Err(InternalError::UnexpectedChoice(choice)),
         }
     }
 }
@@ -459,11 +475,17 @@ impl TurnFrame {
                 let turn = state.turn();
                 turn.is_some_and(|turn| actions::retreat_cost(state, turn.player()) == Some(cost))
             }
+            // 手札にあるトレーナーズを使う行動だけを持つ。
+            TurnFrame::TrainerCoin { choice } => state.turn().is_some_and(|turn| {
+                actions::trainer_to_play(state, choice)
+                    .is_some_and(|card| state.zones(turn.player()).hand().contains(&card))
+            }),
             TurnFrame::Draw
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
             | TurnFrame::DeclaredAbilities
+            | TurnFrame::DeclaredBeforeTriggers
             | TurnFrame::SecondAttack { .. }
             | TurnFrame::End
             | TurnFrame::Ended => true,

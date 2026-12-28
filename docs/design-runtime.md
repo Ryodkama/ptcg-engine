@@ -246,6 +246,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 9 で、`globals` に `decision_purpose`（選んだものの使いみち）、`decision_purpose_amount`、`decision_purpose_second`、`decision_purpose_third`、`decision_remaining` を足しました（#232）。`action_keys` にも使いみちを入れます。
 - 版 10 で、行動に `DiscardFossil`、効果の種類に `WeaknessTimes`、`RetreatNeedsHeads`、`DamageToOpponentsActiveEvolved`、効果の引数に `this_tool`、`with_special_energy`、`energies_at_most` を足しました（#227）。化石とワザの書かれたどうぐは、性質の表に HP、タイプ、特性、ワザを入れます。
 - 版 11 で、最後の相手の番に受けたワザのダメージ `attack_damage_taken` と、判断 `TrimBench`、`Mulligan`、時期 `OnBenched`、使いみち `ToActive`、`Devolve`、`ForbidAttack`、#226 と #227 の継続効果と待ち受けの語彙を足しました。`attack0_cost` などは、増減したあとのエネルギーの数です。
+- 版 12 で、#226 で足した継続効果、待ち受け、効果の引数の語彙を足しました。受けたときに防いだポケモン（観測の `except`）は、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。
 - 観測と判断だけから作ります。`CardIdx` は意味の無い番号なので出さず、同じ観測の中の行で指します。

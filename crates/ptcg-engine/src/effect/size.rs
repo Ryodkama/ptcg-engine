@@ -83,6 +83,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::PlaceDamageCounters { count, .. }
         | Effect::RemoveDamageCounters { count, .. }
         | Effect::Heal { amount: count, .. } => total([expr(count)]),
+        Effect::SetNumber { value, .. } => total([expr(value)]),
         Effect::TakePrizes { count, .. } => total([Some(u64::from(*count))]),
         Effect::Damage(spec) => total([expr(&spec.base)]),
         Effect::Listen { trigger, .. } => total([sub(&trigger.effect)]),
@@ -106,9 +107,11 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::FailAttack
         | Effect::AttachEnergy { .. }
         | Effect::AttachEnergyToEach { .. }
+        | Effect::AttachTool { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
+        | Effect::RecoverCondition { .. }
         | Effect::RecoverConditions { .. }
         | Effect::Evolve { .. }
         | Effect::Devolve { .. }
@@ -118,6 +121,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ReplacePrizes { .. }
         | Effect::ForbidAttack { .. }
         | Effect::EndTurn
+        | Effect::WinGame { .. }
         | Effect::Custom(_) => Some(1),
     }
 }
@@ -153,9 +157,11 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)
         | Expr::EnergiesOf(..)
+        | Expr::EnergiesOfEither(..)
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
@@ -188,6 +194,8 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::IsActive(_)
+        | Cond::Matches(..)
+        | Cond::Resists(..)
         | Cond::UsedAbilityNamed(..) => Some(1),
     }
 }
@@ -205,6 +213,7 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
         | CardFilter::PokemonOfType(_)
+        | CardFilter::ResistsType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::WithTag(_)
         | CardFilter::NameContains(_)
@@ -245,9 +254,11 @@ fn most(expr: &Expr) -> u64 {
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageCounters(_)
         | Expr::Energies(_)
         | Expr::EnergiesOf(..)
+        | Expr::EnergiesOfEither(..)
         | Expr::RetreatCost(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt

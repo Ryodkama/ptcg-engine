@@ -178,6 +178,8 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             Use::reading(in_target(spec.target, var) || in_expr(&spec.base, var))
         }
         Effect::AttachEnergy { cards, to } => Use::reading(*cards == var || in_target(*to, var)),
+        Effect::AttachTool { cards, to } => Use::reading(*cards == var || in_target(*to, var)),
+        Effect::SetNumber { value, store } => Use::storing(in_expr(value, var), *store, var),
         Effect::AttachEnergyToEach { cards, to } => Use::reading(*cards == var || *to == var),
         // リスナーの効果は、自分の変数で行う。
         Effect::Listen { target, .. }
@@ -187,6 +189,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ChangePrizes { target, .. }
         | Effect::Devolve { target, .. }
         | Effect::ReturnToHand { target }
+        | Effect::RecoverCondition { target, .. }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {
             let reads = match from {
@@ -206,6 +209,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::EndTurn
         | Effect::TakePrizes { .. }
         | Effect::ReplacePrizes { .. }
+        | Effect::WinGame { .. }
         | Effect::FailAttack => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
         Effect::Custom(_) => Use::Reads,
@@ -251,7 +255,10 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
     match from {
         CardSource::Looked(cards) | CardSource::Chosen(cards) => cards == var,
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
-        CardSource::Zone { .. } | CardSource::ThisCard | CardSource::Stadium => false,
+        CardSource::Zone { .. }
+        | CardSource::ThisCard
+        | CardSource::Stadium
+        | CardSource::StadiumOf(_) => false,
     }
 }
 
@@ -276,6 +283,8 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::LeastRemainingHpExceptThis
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
+        | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::NameContains(_) => false,
     }
 }
@@ -309,6 +318,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -337,6 +347,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::AttackDamageTaken(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _)
+        | Expr::EnergiesOfEither(target, ..)
         | Expr::RetreatCost(target)
         | Expr::RemainingCounters(target) => in_target(*target, var),
         Expr::TimesPicked { picked, pokemon } => *picked == var || *pokemon == var,
@@ -350,6 +361,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::PrizesTakenLastTurn(_)
         | Expr::CountersReceived
         | Expr::DamageDealt => false,
     }
@@ -369,7 +381,9 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::MovedFromBench(target)
         | Cond::Healed(target)
         | Cond::InCondition(target, _)
+        | Cond::Resists(target, _)
         | Cond::IsActive(target) => in_target(*target, var),
+        Cond::Matches(target, filter) => in_target(*target, var) || in_pokemon_filter(*filter, var),
         // 解決しているワザのきぜつは、変数とは別に持つ。
         Cond::KnockedOutByThisAttack(_)
         | Cond::KnockedOutLastTurn(_)

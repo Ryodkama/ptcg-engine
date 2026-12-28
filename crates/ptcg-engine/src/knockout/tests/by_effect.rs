@@ -93,6 +93,7 @@ fn one_more_prize() -> Effect {
                 when: BY_DAMAGE,
             },
             duration: Duration::ThisTurn,
+            per: None,
         },
     )
 }
@@ -327,6 +328,7 @@ fn cards() -> Arc<dyn CardCatalog> {
                     from: PrizeSource::Active,
                 },
                 duration: Duration::ThisTurn,
+                per: None,
             }),
         )
         .add_energy(ENERGY, EnergyType::Fire)

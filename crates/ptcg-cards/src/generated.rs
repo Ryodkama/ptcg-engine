@@ -30,6 +30,8 @@ mod more_tests;
 mod next_turn;
 #[cfg(test)]
 mod phrase_tests;
+#[cfg(test)]
+mod pool_tests;
 mod special_energy;
 #[cfg(test)]
 mod special_energy_tests;

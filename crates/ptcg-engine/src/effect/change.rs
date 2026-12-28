@@ -198,6 +198,35 @@ impl<'a> Walker<'a> {
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
     }
 
+    /// 最初にカードを選ぶ効果で、選ぶ元に選べるカードが無いか。山札と手札は、空かどうかだけで決める。
+    fn lacks_source(&self, effect: &Effect) -> bool {
+        let effects = in_order(effect);
+        if let Some(Effect::If {
+            cond,
+            then,
+            otherwise: None,
+        }) = effects.first()
+        {
+            return self.holds(cond) == Some(false) || self.lacks_source(then);
+        }
+        let Some(Effect::ChooseCards {
+            from: from @ CardSource::Zone { player, zone },
+            filter,
+            ..
+        }) = effects.first()
+        else {
+            return false;
+        };
+        let zones = self.scope.state.zones(self.scope.player(*player));
+        match zone {
+            CardZone::Deck => zones.deck().is_empty(),
+            CardZone::Hand => zones.hand().is_empty(),
+            CardZone::Discard => {
+                !depends_on_chosen(filter) && self.available(*from, filter) == Some(0)
+            }
+        }
+    }
+
     /// 行うまで、条件を満たすか分からない [`Effect::If`] か。
     fn is_undecided(&self, effect: &Effect) -> bool {
         matches!(effect, Effect::If { cond, .. } if self.holds(cond).is_none())
@@ -216,7 +245,7 @@ impl<'a> Walker<'a> {
                 Some(false) => otherwise.as_ref().is_some_and(|effect| self.walk(effect)),
                 None => match self.reading {
                     Reading::Guide => self.branches(&[Some(then), otherwise.as_deref()]),
-                    Reading::CabtAttack => true,
+                    Reading::CabtAttack => otherwise.is_some() || !self.lacks_source(then),
                 },
             },
             Effect::ChooseOne { options, .. } => {
@@ -490,6 +519,7 @@ impl<'a> Walker<'a> {
                 let zones = self.scope.state.zones(self.scope.player(*player));
                 *count > 0 && !zones.prizes().is_empty()
             }
+            // はがしたカードを手札にもどせないときも、`ReturnToHand` と同じ考えで使えるとする。
             Effect::Devolve { target, .. } => {
                 self.any_target(*target, |pokemon| !pokemon.evolved_from().is_empty())
             }
@@ -500,6 +530,8 @@ impl<'a> Walker<'a> {
             Effect::ForbidAttack { target, attack, .. } => {
                 self.known.filled.contains(*attack) && self.any_target(*target, |_| true)
             }
+            // 手札にもどせないポケモンにも使え、何も起きない（公式 Q&A のミロカロスとフトゥー博士のシナリオ、
+            // サカキのカリスマ）。
             Effect::ReturnToHand { target } => self.any_target(*target, |_| true),
             Effect::PutInActive { card } => self.known.filled.contains(*card),
             Effect::RemoveDamageCounters {
@@ -570,6 +602,24 @@ impl<'a> Walker<'a> {
             Effect::RecoverConditions { target } => {
                 self.any_target(*target, |pokemon| !pokemon.conditions().is_empty())
             }
+            Effect::RecoverCondition { target, condition } => {
+                self.any_target(*target, |pokemon| match condition {
+                    Some(condition) => pokemon.conditions().has(*condition),
+                    None => !pokemon.conditions().is_empty(),
+                })
+            }
+            Effect::AttachTool { cards, to } => {
+                self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
+            }
+            // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
+            Effect::SetNumber { store, .. } => {
+                self.known.chosen.remove(*store);
+                self.known.owners.remove(*store);
+                self.known.emptied.remove(*store);
+                self.known.filled.insert(*store);
+                false
+            }
+            Effect::WinGame { .. } => true,
             Effect::ReplaceCard { card, pokemon } => {
                 self.known.filled.contains(*card) && self.any_target(*pokemon, |_| true)
             }
@@ -652,6 +702,7 @@ impl<'a> Walker<'a> {
             | CardSource::Tools(_)
             | CardSource::ThisCard
             | CardSource::Stadium
+            | CardSource::StadiumOf(_)
             | CardSource::Chosen(_) => false,
         };
         // 見えないカードから選ぶなら、選ぶ前に見るので知識が変わる。
@@ -693,6 +744,7 @@ impl<'a> Walker<'a> {
             | CardSource::Tools(_)
             | CardSource::ThisCard
             | CardSource::Stadium
+            | CardSource::StadiumOf(_)
             | CardSource::Chosen(_) => self.available(from, filter),
         };
         self.fill(store, available, &Selection::AnyNumber);
@@ -726,7 +778,8 @@ impl<'a> Walker<'a> {
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
-            | CardSource::Stadium => Some(self.scope.source_cards(from, filter).len()),
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_) => Some(self.scope.source_cards(from, filter).len()),
         }
     }
 
@@ -866,9 +919,11 @@ impl<'a> Walker<'a> {
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
             | Expr::PrizesRemaining(_)
+            | Expr::PrizesTakenLastTurn(_)
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
+            | Expr::EnergiesOfEither(..)
             | Expr::RetreatCost(_)
             | Expr::RemainingCounters(_) => {
                 (!uses_vars(expr, self.known.emptied)).then(|| self.scope.eval(expr))
@@ -894,6 +949,10 @@ impl<'a> Walker<'a> {
             | Cond::UsedAbilityNamed(..) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
+            Cond::Matches(target, filter) => {
+                let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
+                (!of_chosen).then(|| self.scope.holds(cond))
+            }
             Cond::Evolved(target)
             | Cond::EvolvedFrom(target, _)
             | Cond::HasPreEvolution(target)
@@ -901,6 +960,7 @@ impl<'a> Walker<'a> {
             | Cond::MovedFromBench(target)
             | Cond::Healed(target)
             | Cond::InCondition(target, _)
+            | Cond::Resists(target, _)
             | Cond::IsActive(target) => {
                 (!matches!(target, Target::Chosen(_))).then(|| self.scope.holds(cond))
             }
@@ -956,7 +1016,36 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => false,
+    }
+}
+
+/// `filter` が、変数で決まるか。
+fn filter_uses_vars(filter: PokemonFilter) -> bool {
+    match filter {
+        PokemonFilter::Other(_)
+        | PokemonFilter::OtherWithTag(..)
+        | PokemonFilter::SkipsStage1Into(_)
+        | PokemonFilter::EvolvesInto(..) => true,
+        PokemonFilter::Any
+        | PokemonFilter::EvolvableOfStage(_)
+        | PokemonFilter::Evolved
+        | PokemonFilter::EvolvedOfType(_)
+        | PokemonFilter::WithDamageCounters(_)
+        | PokemonFilter::RemainingHpAtMost(_)
+        | PokemonFilter::LeastRemainingHpExceptThis
+        | PokemonFilter::AllOf(_)
+        | PokemonFilter::WithSkill(_)
+        | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::WithToolOrSpecialEnergy
+        | PokemonFilter::NameContains(_)
+        | PokemonFilter::Damaged
+        | PokemonFilter::SameName(_)
+        | PokemonFilter::DamagedWithTag(_)
+        | PokemonFilter::WithTag(_)
+        | PokemonFilter::OfStage(_)
+        | PokemonFilter::OfType(_) => false,
     }
 }
 
@@ -972,6 +1061,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::AttackDamageTaken(target)
         | Expr::Energies(target)
         | Expr::EnergiesOf(target, _)
+        | Expr::EnergiesOfEither(target, ..)
         | Expr::RetreatCost(target)
         | Expr::RemainingCounters(target) => matches!(target, Target::Chosen(_)),
         Expr::CardsMatching { from, .. } => match from {
@@ -979,35 +1069,18 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
             CardSource::Attached(target) | CardSource::Tools(target) => {
                 matches!(target, Target::Chosen(_))
             }
-            CardSource::Zone { .. } | CardSource::ThisCard | CardSource::Stadium => false,
+            CardSource::Zone { .. }
+            | CardSource::ThisCard
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_) => false,
         },
-        Expr::PokemonMatching { filter, .. } => match filter {
-            PokemonFilter::Other(_)
-            | PokemonFilter::OtherWithTag(..)
-            | PokemonFilter::SkipsStage1Into(_)
-            | PokemonFilter::EvolvesInto(..) => true,
-            PokemonFilter::Any
-            | PokemonFilter::EvolvableOfStage(_)
-            | PokemonFilter::Evolved
-            | PokemonFilter::EvolvedOfType(_)
-            | PokemonFilter::WithDamageCounters(_)
-            | PokemonFilter::RemainingHpAtMost(_)
-            | PokemonFilter::LeastRemainingHpExceptThis
-            | PokemonFilter::AllOf(_)
-            | PokemonFilter::WithSkill(_)
-            | PokemonFilter::NameContains(_)
-            | PokemonFilter::Damaged
-            | PokemonFilter::SameName(_)
-            | PokemonFilter::DamagedWithTag(_)
-            | PokemonFilter::WithTag(_)
-            | PokemonFilter::OfStage(_)
-            | PokemonFilter::OfType(_) => false,
-        },
+        Expr::PokemonMatching { filter, .. } => filter_uses_vars(*filter),
         // 組み合わせる式は、[`Walker::count`] が分けて求める。
         Expr::Const(_)
         | Expr::CardsIn { .. }
         | Expr::BenchRoom(_)
         | Expr::PrizesRemaining(_)
+        | Expr::PrizesTakenLastTurn(_)
         | Expr::DamageDealt
         | Expr::CountersReceived
         | Expr::Holds(_)

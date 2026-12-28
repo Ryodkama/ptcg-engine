@@ -5,8 +5,8 @@ use super::{
     DeckCard, DeckCardGroup, DeckPlace, DeckSituation, DeclarableAbility, HandCard, HandSituation,
     KnockOutAttack, KnockOutSituation, LastAttackSituation, OpponentKnowledge, OpponentSide,
     OwnSide, PlayerEffectSituation, PokemonEffectSituation, PokemonSituation, PrizeSituation,
-    PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard, TurnSituation,
-    UsedAbilitySituation,
+    PrizesTakenSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
+    TurnSituation, UsedAbilitySituation,
 };
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
@@ -227,11 +227,15 @@ impl InformationSet {
         let field = |pokemon| self.pokemon_situation(player, pokemon);
         let history = base.history();
         let effects = base.recorded_player_effects(player);
-        let effects = effects.filter_map(|(effect, period, origin)| {
+        let effects = effects.filter_map(|(effect, period, origin, except)| {
             Some(PlayerEffectSituation {
                 effect: effect.clone(),
                 period,
                 source: self.source_card(origin)?,
+                except: except
+                    .iter()
+                    .filter_map(|&id| self.field_number(player, id))
+                    .collect(),
             })
         });
         let knock_outs = history.recent_knock_outs(base.turn(), player);
@@ -265,6 +269,13 @@ impl InformationSet {
             stadium: zones.stadium().and_then(id),
             effects: effects.collect(),
             knock_outs: knock_outs.collect(),
+            prizes_taken: history
+                .recent_prizes_taken(base.turn(), player)
+                .map(|(turn, count)| PrizesTakenSituation {
+                    turn: turn.get(),
+                    count,
+                })
+                .collect(),
             played: history
                 .played_this_turn(base.turn(), player)
                 .filter_map(id)

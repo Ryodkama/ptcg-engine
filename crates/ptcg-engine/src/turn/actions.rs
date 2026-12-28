@@ -51,7 +51,12 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 && catalog.is_fossil(id)
                 && derived.may_play_card(state, player, card)
         };
-        if can_play_basic && (catalog.is_basic_pokemon(id) || is_fossil()) {
+        let is_basic =
+            || catalog.is_basic_pokemon(id) && derived.may_play_card(state, player, card);
+        let by_ability = || {
+            play::benched_from_hand(state, player, id) && derived.may_play_card(state, player, card)
+        };
+        if can_play_basic && (is_basic() || is_fossil() || by_ability()) {
             choices.push(Choice::PlayBasic { card });
         }
         // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。
@@ -70,6 +75,10 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 zones
                     .field()
                     .filter(|pokemon| play::can_attach(state, card, pokemon))
+                    .filter(|pokemon| {
+                        let values = derived.pokemon(pokemon.card());
+                        !values.is_some_and(PokemonDerived::no_energy_from_hand)
+                    })
                     .map(|pokemon| Choice::Attach {
                         energy: card,
                         to: pokemon.card(),
@@ -117,17 +126,33 @@ fn can_evolve(
     let (Some(evolution), Some(base)) = (id(card), id(pokemon.card())) else {
         return false;
     };
-    let timing = evolution_timing_allows(turn, pokemon)
+    let catalog = state.catalog();
+    let as_other = || {
+        let values = derived.pokemon(pokemon.card());
+        let mut names = values
+            .map_or(&[][..], PokemonDerived::evolves_from_hand_as)
+            .iter();
+        names.any(|&(name, into)| {
+            catalog.tags(evolution).contains(into) && catalog.can_evolve_from(evolution, name)
+        })
+    };
+    let player = turn.player();
+    if !(catalog.can_evolve_from(evolution, base) || as_other())
+        || !derived.may_evolve_from_hand(player)
+        || !derived.may_play_card(state, player, card)
+    {
+        return false;
+    }
+    evolution_timing_allows(turn, pokemon)
         || derived
             .pokemon(pokemon.card())
             .is_some_and(PokemonDerived::may_evolve_any_turn)
         || (is_past_first_turns(turn)
-            && state.catalog().pokemon(evolution).is_some_and(|stats| {
+            && catalog.pokemon(evolution).is_some_and(|stats| {
                 derived
                     .pokemon(pokemon.card())
                     .is_some_and(|d| d.may_evolve_on_entered_turn(stats.pokemon_type))
-            }));
-    timing && state.catalog().can_evolve_from(evolution, base)
+            }))
 }
 
 /// おたがいの最初の番を過ぎたか。番の数が 1 と 2 は、先攻と後攻の最初の番。
@@ -178,9 +203,7 @@ pub(super) fn retreat_cost(state: &GameState, player: PlayerId) -> Option<u8> {
 
 /// 番の中の行動を選んだあとの処理。
 pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
-    let unexpected = InternalError::UnexpectedChoice(choice);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-    let hand = Location::new(player, Zone::Hand);
     // 宣言して使う特性は、ほかの行動を選んだら使えなくなる（上級ガイド p.53〜54）。同じ行動で使えるように
     // なったほかの特性は、続けて使える（公式 Q&A のラティオス「ラスターアシスト」）。
     if !matches!(choice, Choice::UseAbility { pokemon, ability }
@@ -188,6 +211,20 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     {
         trigger::clear_opportunities(state);
     }
+    if let Some(card) = trainer_to_play(state, choice)
+        && state.derived().trainer_coin(player).is_some()
+    {
+        state.reveal(card, player.opponent())?;
+        state.push_frame(Frame::Turn(TurnFrame::TrainerCoin { choice }));
+        return Ok(());
+    }
+    perform(state, player, choice)
+}
+
+/// 選んだ行動をする。トレーナーズを使うときのコインは、もう投げてある。
+fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<(), InternalError> {
+    let unexpected = InternalError::UnexpectedChoice(choice);
+    let hand = Location::new(player, Zone::Hand);
     match choice {
         Choice::PlayBasic { card } => {
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
@@ -197,7 +234,7 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
         Choice::Evolve { card, target } => {
             state.evolve(card, hand, target)?;
-            trigger::open_opportunities(state, card, DeclaredWhen::Evolved);
+            trigger::evolved_from_hand(state, card, player);
         }
         Choice::Attach { energy, to } => {
             state.attach_energy(energy, hand, to)?;
@@ -274,15 +311,23 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
 }
 
 /// 番の中の行動のほかで得た機会の、宣言して使う特性を使うかを選んだあとの処理。残りの機会を続けて選ぶ。
-pub(super) fn answer_declared(state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+/// `frame` は、答えた判断のフレーム。
+pub(super) fn answer_declared(
+    state: &mut GameState,
+    frame: TurnFrame,
+    choice: Choice,
+) -> Result<(), InternalError> {
     if choice == Choice::Done {
-        trigger::clear_opportunities(state);
+        // トリガーの前に使わなかった特性は、トリガーのあとに使える。
+        if frame != TurnFrame::DeclaredBeforeTriggers {
+            trigger::clear_opportunities(state);
+        }
         return Ok(());
     }
     let Choice::UseAbility { pokemon, ability } = choice else {
         return Err(InternalError::UnexpectedChoice(choice));
     };
-    state.push_frame(Frame::Turn(TurnFrame::DeclaredAbilities));
+    state.push_frame(Frame::Turn(frame));
     // ワザの手順の途中なら、きぜつはワザの最後の確認に任せる。
     if !state.has_frame(|frame| matches!(frame, Frame::Attack(_))) {
         state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
@@ -379,6 +424,46 @@ fn push_retreat(state: &mut GameState, cost: u8) {
         TurnFrame::RetreatSwitch,
     ];
     state.push_frames(frames.into_iter().map(Frame::Turn));
+}
+
+/// `choice` が、手札のトレーナーズ（化石も）を使う行動なら、そのカード。
+pub(super) fn trainer_to_play(state: &GameState, choice: Choice) -> Option<CardIdx> {
+    let (Choice::Play { card }
+    | Choice::PlayBasic { card }
+    | Choice::AttachTool { tool: card, .. }) = choice
+    else {
+        return None;
+    };
+    let id = state.card(card)?.id();
+    state.catalog().kind(id)?.trainer().map(|_| card)
+}
+
+/// トレーナーズを使う前のコインを投げる。ウラなら、使ったことにならず、トラッシュする。
+pub(super) fn flip_to_play(
+    state: &mut GameState,
+    choice: Choice,
+) -> Result<Progress, InternalError> {
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    let card = trainer_to_play(state, choice).ok_or(InternalError::UnexpectedChoice(choice))?;
+    let source = state.derived().trainer_coin(player);
+    let Some(face) = state.flip_coin() else {
+        state.push_frame(Frame::Turn(TurnFrame::TrainerCoin { choice }));
+        return Ok(Progress::Flipping);
+    };
+    if let Some(source) = source.and_then(|source| state.card_view(source.card())) {
+        state.emit(Event::EffectCoinFlipped { source, face });
+    }
+    match face {
+        CoinFace::Heads => perform(state, player, choice)?,
+        CoinFace::Tails => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(card, hand, Location::new(player, Zone::Discard))?;
+            // トラッシュの枚数で変わる継続効果で、残り HP がなくなることがある。
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+        }
+    }
+    Ok(Progress::Running)
 }
 
 /// `player` のバトルポケモンがにげるときに、コインを投げさせる効果の出どころ。

@@ -5,7 +5,11 @@ use rand_chacha::rand_core::SeedableRng;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::catalog::{CardCatalog, Trigger, TriggerWhen};
+use crate::applied::EffectPeriod;
+use crate::catalog::{
+    CardCatalog, ContinuousEffect, FieldFilter, Passive, PokemonAction, Position, Recipients,
+    Trigger, TriggerWhen, Whose,
+};
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, Outcome, StepResult};
 use crate::determinize::saved::tests::{advance, below, deck_of, random_scenes};
@@ -129,11 +133,12 @@ fn main_scenes(
 #[test]
 fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
     let mut compared = 0;
-    let mut seen = [false; 4];
+    let mut seen = [false; 5];
     main_scenes(0..24, 3, |state, info, _| {
         let situation = info.situation().unwrap();
         for side in [&situation.own.public, &situation.opponent.public] {
             seen[0] |= side.trims_first == Some(true);
+            seen[4] |= !side.prizes_taken.is_empty();
             for pokemon in side.field() {
                 seen[1] |= pokemon.devolved;
                 seen[2] |= pokemon.attack_damage_taken.0 > 0;
@@ -157,7 +162,7 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
         compared += 1;
     });
     assert!(compared > 100, "{compared}");
-    assert_eq!(seen, [true; 4]);
+    assert_eq!(seen, [true; 5]);
 }
 
 /// 受けたワザのダメージは、自分の番なら前の番、相手の番なら今の番のものとして組み立てる。
@@ -184,6 +189,80 @@ fn attack_damage_belongs_to_the_last_opponents_turn() {
         };
         assert_eq!(kept, expected);
     }
+}
+
+/// とったサイドは、とった番のものとして組み立てる。今の番より後の番は断る。
+#[test]
+fn prizes_belong_to_the_turn_they_were_taken_in() {
+    let mut situation = small_situation();
+    let taken = |turn, count| PrizesTakenSituation { turn, count };
+    situation.opponent.public.prizes_taken = vec![taken(2, 2)];
+    situation.own.public.prizes_taken = vec![taken(3, 1)];
+    let info = situation.information_set(catalog()).unwrap();
+    let history = info.base.history();
+    let turn = info.base.turn();
+    assert_eq!(history.prizes_taken_last_turn(turn, THEM), 2);
+    assert_eq!(history.prizes_taken_last_turn(turn, ME), 0);
+    let next = TurnInfo::in_progress(NonZeroU32::new(4).unwrap(), ME, &[], None);
+    assert_eq!(history.prizes_taken_last_turn(Some(next), ME), 1);
+    let written = info.situation().unwrap();
+    assert_eq!(written.own.public.prizes_taken, [taken(3, 1)]);
+    assert_eq!(written.opponent.public.prizes_taken, [taken(2, 2)]);
+    situation.own.public.prizes_taken = vec![taken(4, 1)];
+    assert_eq!(
+        situation.information_set(catalog()).unwrap_err(),
+        SituationError::Turn(4)
+    );
+}
+
+/// プレイヤーが受けている効果を受けないポケモンを、番号で組み立てる。
+#[test]
+fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
+    let field = FieldFilter::new(Whose::Own, Position::Any);
+    let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
+    let effect = |except| PlayerEffectSituation {
+        effect: Passive::new(Recipients::Field(field), cannot),
+        period: EffectPeriod::DuringTurn(3),
+        source: SourceCard::Attack(SeenCard {
+            owner: THEM,
+            id: BASIC,
+            pokemon: Some(0),
+        }),
+        except,
+    };
+    let mut situation = small_situation();
+    let public = &mut situation.own.public;
+    public.bench = vec![PokemonSituation::new(BASIC)];
+    situation.own.deck.count = 49;
+    for (except, may) in [(vec![1], [false, true]), (vec![], [false; 2])] {
+        situation.own.public.effects = vec![effect(except.clone())];
+        let info = situation.information_set(catalog()).unwrap();
+        let derived = info.base.derived();
+        let field = info.base.zones(ME).field();
+        let attacks = field.map(|pokemon| {
+            let values = derived.pokemon(pokemon.card()).unwrap();
+            values.may(PokemonAction::Attack, true)
+        });
+        assert_eq!(attacks.collect::<Vec<_>>(), may);
+        let written = info.situation().unwrap();
+        assert_eq!(written.own.public.effects, [effect(except)]);
+        let seen = info.observe();
+        let seen = seen.player(ME).effects()[0].except().len();
+        assert_eq!(seen, usize::from(may[1]));
+    }
+    // 同じポケモンを何度書いても、1 匹として扱う。
+    situation.own.public.effects = vec![effect(vec![1, 0, 1, 1])];
+    let info = situation.information_set(catalog()).unwrap();
+    let written = info.situation().unwrap();
+    assert_eq!(written.own.public.effects, [effect(vec![1, 0])]);
+    situation.own.public.effects = vec![effect(vec![2])];
+    assert_eq!(
+        situation.information_set(catalog()).unwrap_err(),
+        SituationError::NoSuchPokemon {
+            player: ME,
+            pokemon: 2
+        }
+    );
 }
 
 /// おたがいのベンチが 6 匹で、`WIDE` を相手が出している。自分の手札に、別のスタジアムがある。
@@ -741,7 +820,7 @@ fn contradictions_are_told_apart() {
 fn contradictory_input_does_not_panic() {
     let catalog: std::sync::Arc<dyn CardCatalog> = catalog();
     let (mut built, mut refused, mut played) = (0, 0, 0);
-    main_scenes(400..408, 20, |state, info, rng| {
+    main_scenes(400..409, 20, |state, info, rng| {
         let written = serde_json::to_value(info.situation().unwrap()).unwrap();
         let theirs = deck_of(state, info.me.opponent());
         for _ in 0..30 {

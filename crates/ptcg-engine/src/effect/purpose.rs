@@ -220,9 +220,11 @@ impl<'a> Tracer<'a> {
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
             | Expr::PrizesRemaining(_)
+            | Expr::PrizesTakenLastTurn(_)
             | Expr::DamageCounters(_)
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
+            | Expr::EnergiesOfEither(..)
             | Expr::RetreatCost(_)
             | Expr::RemainingCounters(_)
             | Expr::DamageDealt
@@ -254,7 +256,10 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.aims_at(target), Purpose::UseAttached);
                 false
             }
-            CardSource::Zone { .. } | CardSource::ThisCard | CardSource::Stadium => false,
+            CardSource::Zone { .. }
+            | CardSource::ThisCard
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_) => false,
         }
     }
 
@@ -396,6 +401,14 @@ impl<'a> Tracer<'a> {
                 self.attach(*cards);
                 self.add_if(self.aims_at(*to), Purpose::ReceiveEnergy);
             }
+            Effect::AttachTool { cards, to } => {
+                self.add_if(self.holds(*cards), Purpose::Attach);
+                self.add_if(self.aims_at(*to), Purpose::ReceiveEffect);
+            }
+            Effect::SetNumber { value, store } => {
+                self.measure(value);
+                self.store(*store, false);
+            }
             Effect::AttachEnergyToEach { cards, to } => {
                 self.attach(*cards);
                 self.add_if(self.holds(*to), Purpose::ReceiveEnergy);
@@ -406,7 +419,7 @@ impl<'a> Tracer<'a> {
             Effect::ApplyCondition { target, .. } => {
                 self.add_if(self.aims_at(*target), Purpose::ApplyCondition);
             }
-            Effect::RecoverConditions { target } => {
+            Effect::RecoverConditions { target } | Effect::RecoverCondition { target, .. } => {
                 self.add_if(self.aims_at(*target), Purpose::RecoverConditions);
             }
             Effect::ChooseAttack { from, store, .. } => {
@@ -451,6 +464,7 @@ impl<'a> Tracer<'a> {
             }
             Effect::ApplyContinuousToPlayer { .. }
             | Effect::EndTurn
+            | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }
             | Effect::ReplacePrizes { .. } => {}

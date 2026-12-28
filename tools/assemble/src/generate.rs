@@ -764,7 +764,7 @@ mod tests {
     /// 型が当てはまる効果文の「」がカードの名前でなければ、登録があると読み込みのエラーになる。
     #[test]
     fn a_named_key_is_skipped_when_it_covers_a_group_of_cards() {
-        let group = TAKE.replace("カラミンゴ", "ギンガ団のポケモン");
+        let group = TAKE.replace("カラミンゴ", "ウルトラビースト");
         let generated = generated_abilities(&[("A", TAKE), ("B", &group)]);
         assert_eq!(generated.entries, 0);
         assert!(generated.skipped[0].0.contains("{card_name}"));
@@ -773,12 +773,12 @@ mod tests {
     /// 種類の言葉の効果文を別の登録にするので、名前の型と両方が当てはまると、読み込みのエラーになる。
     #[test]
     fn a_named_key_is_skipped_when_it_covers_another_registration() {
-        let group = TAKE.replace("カラミンゴ", "シロナのポケモン");
+        let group = TAKE.replace("カラミンゴ", "ポケモンex");
         let generated = generated_abilities(&[("A", TAKE), ("B", &group)]);
         assert_eq!(generated.entries, 1);
         let file = &generated.files[&Module::Abilities];
         assert!(
-            file.contains("シロナのポケモン") && !file.contains("{card_name}"),
+            file.contains("「ポケモンex」") && !file.contains("{card_name}"),
             "{file}"
         );
         assert!(generated.skipped[0].0.contains("{card_name}"));

@@ -622,6 +622,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
         | CardFilter::CanBeBenched
+        | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
@@ -692,6 +693,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::AllOf(_)
         | CardFilter::AnyOf(_)
         | CardFilter::Not(_)
+        | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => Err(BuildError::Unsupported("つけられるのはエネルギーだけ")),
     }
 }
@@ -829,7 +831,8 @@ pub(crate) fn attach_chosen_among(
         | CardSource::Looked(_)
         | CardSource::Chosen(_)
         | CardSource::ThisCard
-        | CardSource::Stadium => filter,
+        | CardSource::Stadium
+        | CardSource::StadiumOf(_) => filter,
     };
     let choose = Effect::ChooseCards {
         chooser: YOU,
@@ -1304,6 +1307,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::SameNameAsField(_)
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
+        | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => false,
     }
 }
@@ -1952,6 +1956,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     when,
                 },
                 duration: Duration::ThisTurn,
+                per: None,
             })
         },
         follow: Follow::Nothing,
@@ -2391,6 +2396,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 recipients: Recipients::Players(Whose::Own),
                 effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             })
         },
         follow: Follow::Nothing,
@@ -2404,6 +2410,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 recipients: Recipients::Players(Whose::Own),
                 effect,
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             };
             effect(Effect::seq([
                 forbid(ContinuousEffect::CannotAttachSpecialEnergy),
@@ -2420,6 +2427,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 recipients: Recipients::Players(Whose::Own),
                 effect: ContinuousEffect::CannotPlay(TrainerKind::Supporter),
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             })
         },
         follow: Follow::Nothing,
@@ -3493,6 +3501,8 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
         | Cond::IsActive(_)
+        | Cond::Resists(..)
+        | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..) => Expr::Holds(Box::new(cond.clone())),
     }
 }

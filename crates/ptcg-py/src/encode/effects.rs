@@ -5,9 +5,9 @@
 use ptcg_cards::CardDb;
 use ptcg_engine::{
     AttachedTo, AttackerKind, BaseDamageChange, CardId, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, EffectPeriod, EffectSource,
-    KnockOutCondition, PassiveCondition, PlayerEffectView, PokemonEffect, PokemonEffectView,
-    PrizeSource, Recipients, SpecialCondition, TriggerPokemon, TriggerWhen,
+    CounterChange, CounterCondition, DamageCondition, DamageSize, EffectPeriod, EffectSource,
+    EnergyType, KnockOutCondition, PassiveCondition, PlayerEffectView, PokemonEffect,
+    PokemonEffectView, PrizeSource, Recipients, SpecialCondition, TriggerPokemon, TriggerWhen,
 };
 use serde::Serialize;
 
@@ -157,6 +157,11 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoOpponentsAbilityEffects
         | E::CountersCannotMove
         | E::StaysInDiscard
+        | E::NoEnergyFromHand
+        | E::CannotReturnToHand
+        | E::CannotEvolveFromHand
+        | E::TrainersNeedHeads
+        | E::CannotPlayPokemonWithAbility { except: None }
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
@@ -168,8 +173,17 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,
-            colorless: count,
+            energy_type: EnergyType::Colorless,
+            count,
         } => amount(count),
+        E::AttackCostBecomes {
+            attack: _,
+            energy_type,
+            count,
+        } => Detail {
+            argument: Argument::Type(energy_type),
+            ..amount(count)
+        },
         E::BasicEnergyUnits { energy_type, units } => Detail {
             argument: Argument::Type(energy_type),
             ..amount(units)
@@ -194,6 +208,10 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoAttackDamageFromOpponents(attacker)
         | E::NoAttackEffectsFromOpponents(attacker) => argument(attacker_kind(attacker)),
         E::DamageTakenFromOpponents {
+            amount: change,
+            from,
+        }
+        | E::DamageTakenThenDiscard {
             amount: change,
             from,
         } => Detail {
@@ -233,6 +251,22 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             tag,
         } => Detail {
             argument: Argument::Tag(tag),
+            ..amount(change)
+        },
+        // 防ぐのが以上か以下かは `signature` で見分ける。
+        E::NoAttackDamageOf {
+            size: DamageSize::AtLeast(damage) | DamageSize::AtMost(damage),
+            when: condition,
+        } => Detail {
+            when: damage_condition(condition),
+            ..amount(damage)
+        },
+        E::KeepsCondition(condition) => argument(Argument::Condition(condition)),
+        // どの名前かは `signature` で見分ける。
+        E::EvolvesFromHandAs { name: _, into } => argument(Argument::Tag(into)),
+        E::CannotPlayPokemonWithAbility { except: Some(tag) } => argument(Argument::Tag(tag)),
+        E::DamageToOpponentsActiveWithAbility(change) => Detail {
+            argument: Argument::WithAbility,
             ..amount(change)
         },
         E::DamageToOpponentsActiveEvolved(change) => Detail {
@@ -320,10 +354,10 @@ fn listener(when: TriggerWhen) -> Detail {
         } => {
             argument(Argument::Type(energy_type))
         }
-        TriggerWhen::EnergyAttached(to) => argument(pokemon(to)),
-        TriggerWhen::EndOfTurn(whose) | TriggerWhen::EnergyAttachedFromHand(whose) => {
-            argument(Argument::PokemonOf(whose))
-        }
+        TriggerWhen::EnergyAttached(to)
+        | TriggerWhen::EnergyAttachedFromHand(to)
+        | TriggerWhen::EvolvedFromHand(to) => argument(pokemon(to)),
+        TriggerWhen::EndOfTurn(whose) => argument(Argument::PokemonOf(whose)),
         TriggerWhen::KnockedOut { pokemon: of, when } => Detail {
             when: knock_out_condition(when),
             ..argument(pokemon(of))
@@ -336,7 +370,11 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         AttackerKind::Basic => Argument::Basic,
         AttackerKind::BasicExceptColorless => Argument::BasicExceptColorless,
         AttackerKind::Evolved => Argument::Evolved,
-        AttackerKind::OfType(energy_type) => Argument::Type(energy_type),
+        // ほかのタイプは `signature` で見分ける。
+        AttackerKind::OfType(energy_type) | AttackerKind::OfAnyType([Some(energy_type), ..]) => {
+            Argument::Type(energy_type)
+        }
+        AttackerKind::OfAnyType([None, ..]) => Argument::None,
         // たねポケモンに限るかは `signature` で見分ける。
         AttackerKind::WithTag(tag) | AttackerKind::BasicWithTag(tag) => Argument::Tag(tag),
         AttackerKind::InCondition(condition) => Argument::Condition(condition),

@@ -15,16 +15,18 @@ mod frame;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{Origin, Phase};
-use crate::catalog::{AttachedTo, EnergyType, Trigger, TriggerPokemon, TriggerWhen, Whose};
+use crate::catalog::{
+    AttachedTo, DeclaredWhen, EnergyType, Trigger, TriggerPokemon, TriggerWhen, Whose,
+};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
-use crate::effect::{Effect, field_pokemon};
+use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
 use crate::state::GameState;
-use crate::turn::TurnInfo;
+use crate::turn::{TurnFrame, TurnInfo};
 
 pub(crate) use declared::{
     Opportunity, clear_opportunities, declared_choices, open_move_opportunities,
@@ -43,7 +45,7 @@ pub enum TriggerTiming {
     OnKnockOut,
     /// エネルギーをつけたあと。番の中の行動のあとか、効果を解決し終えたあと。
     OnAttachEnergy,
-    /// たねポケモンがベンチに出たか、バトルポケモンがベンチにもどったあと。時期は [`TriggerTiming::OnAttachEnergy`] と同じで、その前に行う
+    /// たねポケモンがベンチに出たか、バトルポケモンがベンチにもどったか、手札から進化させたあと。時期は [`TriggerTiming::OnAttachEnergy`] と同じで、その前に行う
     /// （同時のときの順はガイドに記述なし）。
     OnBenched,
     /// 番の終わり。
@@ -115,6 +117,8 @@ pub(crate) enum TriggerEvent {
     BasicPutOnBench { pokemon: PokemonId, owner: PlayerId },
     /// `owner` のバトルポケモン `pokemon` がベンチにもどった。
     Benched { pokemon: PokemonId, owner: PlayerId },
+    /// `owner` の場のポケモン `pokemon` を、手札のカードで進化させた。
+    EvolvedFromHand { pokemon: PokemonId, owner: PlayerId },
     /// 場のポケモンにエネルギーを 1 枚つけた。1 枚で複数個ぶんのエネルギーでも 1 つ（p.29、54）。
     EnergyAttached {
         pokemon: PokemonId,
@@ -161,6 +165,7 @@ impl TriggerEvent {
             } => (pokemon, counters),
             TriggerEvent::Benched { pokemon, .. }
             | TriggerEvent::BasicPutOnBench { pokemon, .. }
+            | TriggerEvent::EvolvedFromHand { pokemon, .. }
             | TriggerEvent::EnergyAttached { pokemon, .. }
             | TriggerEvent::EnergyDiscardedByAttack { pokemon, .. }
             | TriggerEvent::KnockedOut { pokemon, .. } => (pokemon, DamageCounters::default()),
@@ -175,9 +180,9 @@ impl TriggerEvent {
         match self {
             TriggerEvent::Damaged { .. } => TriggerTiming::OnDamaged,
             TriggerEvent::EnergyAttached { .. } => TriggerTiming::OnAttachEnergy,
-            TriggerEvent::Benched { .. } | TriggerEvent::BasicPutOnBench { .. } => {
-                TriggerTiming::OnBenched
-            }
+            TriggerEvent::Benched { .. }
+            | TriggerEvent::BasicPutOnBench { .. }
+            | TriggerEvent::EvolvedFromHand { .. } => TriggerTiming::OnBenched,
             TriggerEvent::EnergyDiscardedByAttack { .. } => TriggerTiming::AfterAttack,
             TriggerEvent::KnockedOut { .. } => TriggerTiming::OnKnockOut,
         }
@@ -267,7 +272,24 @@ pub(crate) fn queue(state: &mut GameState, timing: TriggerTiming) {
 pub(crate) fn queue_moves(state: &mut GameState) {
     // あとに積むものを先に行う。
     queue(state, TriggerTiming::OnAttachEnergy);
-    queue(state, TriggerTiming::OnBenched);
+    let mut events = state.triggers().events.iter();
+    let evolved = events.any(|event| matches!(event, TriggerEvent::EvolvedFromHand { .. }));
+    if let Some(frame) = take_matches(state, TriggerTiming::OnBenched) {
+        state.push_frame(Frame::Trigger(frame));
+        // 選べる特性が無ければ、判断を出さずに進む。
+        if evolved {
+            state.push_frame(Frame::Turn(TurnFrame::DeclaredBeforeTriggers));
+        }
+    }
+}
+
+/// `player` が、手札の `card` で場のポケモンを進化させたあとに呼ぶ。
+pub(crate) fn evolved_from_hand(state: &mut GameState, card: CardIdx, player: PlayerId) {
+    open_opportunities(state, card, DeclaredWhen::Evolved);
+    if let Some(pokemon) = state.pokemon_id(card) {
+        let owner = player;
+        state.push_trigger_event(TriggerEvent::EvolvedFromHand { pokemon, owner });
+    }
 }
 
 /// `timing` の出来事を照合し、働く効果があれば、それを順に行うフレームを返す。積むのは呼ぶ側。
@@ -308,6 +330,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
             let heard: Vec<Pending> = listeners
                 .iter()
                 .filter(|listener| listener.hears(state, occasion, turn))
+                .filter(|listener| listener.holder_qualifies(state))
                 .filter(|listener| {
                     let Some(name) = listener.once else {
                         return true;
@@ -497,6 +520,33 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
 }
 
 impl Listener<'_> {
+    /// 効果の全体にかかる条件のうち、「このポケモン」だけで決まるもの（「このポケモンがバトル場にいるかぎり」など）を
+    /// 満たすか。満たさなければ働かないので、順番を選ぶものにも数えない。
+    fn holder_qualifies(&self, state: &GameState) -> bool {
+        let Effect::If {
+            cond,
+            otherwise: None,
+            ..
+        } = &self.trigger.effect
+        else {
+            return true;
+        };
+        let conds = if let Cond::And(conds) = cond {
+            conds.as_slice()
+        } else {
+            std::slice::from_ref(cond)
+        };
+        conds
+            .iter()
+            .filter(|cond| {
+                matches!(
+                    cond,
+                    Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
+                )
+            })
+            .all(|cond| holds_now(state, cond, self.user, Some(self.holder)))
+    }
+
     fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
@@ -541,13 +591,18 @@ impl Listener<'_> {
             ),
             // スタジアムだけが持つ（[`of_stadium`]）。
             TriggerWhen::BasicPutOnBench { .. } => false,
-            TriggerWhen::EnergyAttachedFromHand(whose) => matches!(
+            TriggerWhen::EnergyAttachedFromHand(to) => matches!(
                 occasion,
                 Occasion::Event(TriggerEvent::EnergyAttached {
+                    pokemon,
                     owner,
                     from_hand: Some(_),
-                    ..
-                }) if is_whose(whose, self.user, owner)
+                }) if self.is_about(state, to, pokemon, owner)
+            ),
+            TriggerWhen::EvolvedFromHand(of) => matches!(
+                occasion,
+                Occasion::Event(TriggerEvent::EvolvedFromHand { pokemon, owner })
+                    if self.is_about(state, of, pokemon, owner)
             ),
             TriggerWhen::EnergyAttached(to) => {
                 let Occasion::Event(TriggerEvent::EnergyAttached { pokemon, owner, .. }) = occasion

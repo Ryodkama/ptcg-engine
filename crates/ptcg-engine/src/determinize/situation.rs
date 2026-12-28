@@ -271,6 +271,9 @@ pub struct PublicSide {
     /// 前の番と今の番の中できぜつした、このプレイヤーのポケモン。きぜつした順。
     #[serde(default)]
     pub knock_outs: Vec<KnockOutSituation>,
+    /// 前の番と今の番の中で、このプレイヤーがとったサイド。
+    #[serde(default)]
+    pub prizes_taken: Vec<PrizesTakenSituation>,
     /// 今の番に、このプレイヤーが手札から出して使ったトレーナーズ。使った順。
     #[serde(default)]
     pub played: Vec<CardId>,
@@ -301,6 +304,7 @@ impl PublicSide {
             stadium: None,
             effects: Vec::new(),
             knock_outs: Vec::new(),
+            prizes_taken: Vec::new(),
             played: Vec::new(),
             once_per_game: Vec::new(),
             last_attack: None,
@@ -421,6 +425,9 @@ pub struct PlayerEffectSituation {
     pub period: EffectPeriod,
     /// 効果を出したカード。
     pub source: SourceCard,
+    /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
+    #[serde(default)]
+    pub except: Vec<u8>,
 }
 
 /// 番の中できぜつしたポケモン 1 匹。番の後のポケモンチェックでのきぜつは含まない。
@@ -452,6 +459,16 @@ pub struct KnockOutAttack {
     /// ワザを使ったポケモンの、いちばん上のカード。
     #[serde(default)]
     pub user_card: Option<CardId>,
+}
+
+/// ある番の中でとったサイド。番の後のポケモンチェックでとったものは含まない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrizesTakenSituation {
+    /// とった番の数。
+    pub turn: u32,
+    /// とった枚数。
+    pub count: u8,
 }
 
 /// 最後に使ったワザ。

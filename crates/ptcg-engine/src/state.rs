@@ -24,6 +24,7 @@ use crate::applied::{AppliedEffects, Origin, PlayerEffects};
 use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
+use crate::condition::SpecialCondition;
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
@@ -611,9 +612,9 @@ impl GameState {
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカードが `card`）が受けていた効果をすべて解除する
-    /// （docs/design-effects.md 9.3）。特殊状態も回復する（あそびかた「特殊状態」）。
-    fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
-        self.clear_conditions(pokemon, card);
+    /// （docs/design-effects.md 9.3）。特殊状態も、`kept` のほかは回復する（あそびかた「特殊状態」）。
+    fn clear_effects(&mut self, pokemon: PokemonId, card: CardIdx, kept: &[SpecialCondition]) {
+        self.clear_conditions(pokemon, card, kept);
         let cleared = self.core.board.effects.remove_pokemon(pokemon);
         self.report_cleared(cleared, pokemon, card);
     }
@@ -622,9 +623,15 @@ impl GameState {
     /// 解除する。トレーナーズや特性の効果は、ベンチにもどっても残る（公式 Q&A のアセロラのいたずら、クエスパトラ
     /// 「みきわめ」）。
     fn clear_attack_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
-        self.clear_conditions(pokemon, card);
+        self.clear_conditions(pokemon, card, &[]);
         let cleared = self.core.board.effects.remove_attack_effects(pokemon);
         self.report_cleared(cleared, pokemon, card);
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード）の、進化・退化しても回復しない特殊状態。
+    fn kept_conditions(&self, pokemon: CardIdx) -> Vec<SpecialCondition> {
+        let values = self.derived().pokemon(pokemon);
+        values.map_or(Vec::new(), |values| values.kept_conditions().to_vec())
     }
 
     fn report_cleared(&mut self, cleared: bool, pokemon: PokemonId, card: CardIdx) {
@@ -885,7 +892,7 @@ impl GameState {
                 if returns_to_bench {
                     self.clear_attack_effects(pokemon.id(), pokemon.card());
                 } else if !is_field(to.zone) {
-                    self.clear_effects(pokemon.id(), pokemon.card());
+                    self.clear_effects(pokemon.id(), pokemon.card(), &[]);
                 }
                 if from.zone == Zone::Bench && to.zone == Zone::Active {
                     let turn = self.core.board.turn;
@@ -1359,6 +1366,7 @@ impl GameState {
         };
         let id = evolving.id();
         let turn = self.turn_number().ok_or(ZoneError::NoTurn)?;
+        let kept = self.kept_conditions(pokemon);
         let to = Location::new(from.player, zone);
         let blind = self.blind_viewers(card, from, to, Facing::Up, Sight::default());
         if from.zone == Zone::Deck {
@@ -1370,7 +1378,7 @@ impl GameState {
             target.evolve(card, turn);
         }
         // 進化しても同じポケモンだが、受けていた効果は解除する（上級ガイド p.9、33）。
-        self.clear_effects(id, pokemon);
+        self.clear_effects(id, pokemon, &kept);
         self.core.board.history.forget(id);
         self.update_knowledge(card, from, to, Facing::Up, Watchers::NOBODY, &blind);
         if let (Some(card), Some(base)) = (self.card_view(card), self.card_view(pokemon)) {
@@ -1517,6 +1525,7 @@ impl GameState {
         let id = self
             .pokemon_id(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let kept = self.kept_conditions(pokemon);
         let zones = self.zones_mut(at.player);
         let removed = zones.pokemon_mut(pokemon).and_then(|p| p.devolve(turn));
         let Some(removed) = removed else {
@@ -1528,7 +1537,7 @@ impl GameState {
         self.update_knowledge(removed, at, to, Facing::Up, Watchers::EVERYONE, &[]);
         let base = self.zones(at.player).field().find(|p| p.id() == id);
         if let Some(base) = base.map(FieldPokemon::card) {
-            self.clear_effects(id, base);
+            self.clear_effects(id, base, &kept);
             self.core.board.history.forget(id);
             if let (Some(card), Some(pokemon)) = (self.card_view(removed), self.pokemon_ref(base)) {
                 self.emit(Event::Devolved { card, to, pokemon });
@@ -2535,7 +2544,9 @@ impl GameState {
             .into_iter()
             .flat_map(|player| self.zones(player).field().map(FieldPokemon::id))
             .collect();
-        for &id in &ids {
+        // 効果を受けなかったポケモンは、場を離れても番号が残る。
+        let excepted = self.core.board.player_effects.excepted();
+        for id in ids.iter().copied().chain(excepted) {
             if id >= self.core.next_pokemon_id {
                 violations.push(InvariantViolation::UnissuedPokemonId(id));
             }

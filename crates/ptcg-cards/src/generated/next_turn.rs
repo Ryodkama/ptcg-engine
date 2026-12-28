@@ -4,9 +4,10 @@
 
 use ptcg_engine::{
     AttackerKind, BaseDamageChange, CardTag, Cmp, Cond, ContinuousEffect, DamageCondition,
-    Duration, Effect, EnergyType, Expr, Flips, KnockOutCondition, LastAttacker, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, Recipients, SpecialCondition, Stage, Target,
-    TrainerKind, Trigger, TriggerWhen, Var, Whose,
+    DamageSize, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr, FieldFilter, Flips,
+    KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    Position, Recipients, SpecialCondition, Stage, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, Var, Whose,
 };
 
 use super::{continuous, n};
@@ -163,9 +164,114 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         recipients: Recipients::Players(Whose::Own),
                         effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
                         duration: Duration::OpponentsNextTurn,
+                        per: None,
                     },
                 ),
             ])))
+        },
+    },
+    // 全体 次の相手の番、このポケモンがワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 10）
+    Entry {
+        key: "次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを10個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: n(10),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番、このポケモンがワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 12）
+    Entry {
+        key: "次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを12個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: n(12),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番、このポケモンがワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 6）
+    Entry {
+        key: "次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを6個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: n(6),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番、このポケモンがワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 8）
+    Entry {
+        key: "次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを8個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: n(8),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番、このポケモンがワザのダメージを受けたとき、受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。
+    Entry {
+        key: "次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: Expr::CountersReceived,
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番、このポケモンが受けるワザのダメージは「+{n}」される。（値 100）
+    Entry {
+        key: "次の相手の番、このポケモンが受けるワザのダメージは「+100」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::DamageTaken {
+                    amount: 100,
+                    when: DamageCondition::Always,
+                },
+                Duration::OpponentsNextTurn,
+            )))
         },
     },
     // 句 次の相手の番、このポケモンが受けるワザのダメージは「-{n}」される。（値 10）
@@ -288,6 +394,34 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(continuous(
                 Target::This,
                 ContinuousEffect::NoWeakness,
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 全体 次の相手の番、このポケモンは「{n}」以下のワザのダメージを受けない。（値 40）
+    Entry {
+        key: "次の相手の番、このポケモンは「40」以下のワザのダメージを受けない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageOf {
+                    size: DamageSize::AtMost(40),
+                    when: DamageCondition::Always,
+                },
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
+    // 全体 次の相手の番、このポケモンは「{n}」以下のワザのダメージを受けない。（値 60）
+    Entry {
+        key: "次の相手の番、このポケモンは「60」以下のワザのダメージを受けない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageOf {
+                    size: DamageSize::AtMost(60),
+                    when: DamageCondition::Always,
+                },
                 Duration::OpponentsNextTurn,
             )))
         },
@@ -521,6 +655,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このワザを受けたポケモンに、相手が手札からエネルギーをつけるたび、そのポケモンにダメカンを{n}個のせる。（値 8）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンに、\
+              相手が手札からエネルギーをつけるたび、\
+              そのポケモンにダメカンを8個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::This,
+                        count: n(8),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
     // 句 次の相手の番、このワザを受けたポケモンは、にげられない。
     Entry {
         key: "次の相手の番、このワザを受けたポケモンは、にげられない。",
@@ -599,6 +752,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 次の相手の番、このワザを受けたポケモンは、手札から出すエネルギーをつけられない。
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、\
+              手札から出すエネルギーをつけられない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::NoEnergyFromHand,
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けた{kind}は、ワザが使えない。（値 進化ポケモン）
     Entry {
         key: "次の相手の番、このワザを受けた進化ポケモンは、ワザが使えない。",
@@ -622,6 +787,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、ついているエネルギーが{n}個以下のポケモン全員は、ワザが使えない。（新しく場に出したポケモンもふくむ。）（値 2）
+    Entry {
+        key: "次の相手の番、ついているエネルギーが2個以下のポケモン全員は、\
+              ワザが使えない。（新しく場に出したポケモンもふくむ。）",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .with_energy(EnergyFilter::AtMost(2)),
+                ),
+                effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OpponentsNextTurn,
+                per: None,
+            }))
+        },
+    },
     // 句 次の相手の番、相手は手札からグッズを出して使えない。
     Entry {
         key: "次の相手の番、相手は手札からグッズを出して使えない。",
@@ -631,6 +813,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 recipients: Recipients::Players(Whose::Own),
                 effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
                 duration: Duration::OpponentsNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の相手の番、相手は手札からトレーナーズを出して使うたび、使う前にコインを1回投げる。ウラなら、そのカードは使ったことにならず、トラッシュする。
+    Entry {
+        key: "次の相手の番、相手は手札からトレーナーズを出して使うたび、\
+              使う前にコインを1回投げる。\
+              ウラなら、そのカードは使ったことにならず、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::TrainersNeedHeads,
+                duration: Duration::OpponentsNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の相手の番、相手は手札からポケモンを出して進化させられない。
+    Entry {
+        key: "次の相手の番、相手は手札からポケモンを出して進化させられない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::CannotEvolveFromHand,
+                duration: Duration::OpponentsNextTurn,
+                per: None,
             }))
         },
     },
@@ -645,14 +856,75 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     recipients: Recipients::Players(Whose::Own),
                     effect: ContinuousEffect::CannotAttachSpecialEnergy,
                     duration: Duration::OpponentsNextTurn,
+                    per: None,
                 },
                 Effect::ApplyContinuousToPlayer {
                     player: PlayerSpec::Opponent,
                     recipients: Recipients::Players(Whose::Own),
                     effect: ContinuousEffect::CannotPlay(TrainerKind::Stadium),
                     duration: Duration::OpponentsNextTurn,
+                    per: None,
                 },
             ])))
+        },
+    },
+    // 全体 次の相手の番の終わりに、このワザを受けたポケモンと、ついているすべてのカードを、トラッシュする。
+    Entry {
+        key: "次の相手の番の終わりに、このワザを受けたポケモンと、\
+              ついているすべてのカードを、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::seq([
+                        Effect::CollectPokemon {
+                            target: Target::This,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ]),
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番の終わりに、このワザを受けたポケモンにダメカンを{n}個のせる。（値 12）
+    Entry {
+        key: "次の相手の番の終わりに、\
+              このワザを受けたポケモンにダメカンを12個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::This,
+                        count: n(12),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番の終わりに、このワザを受けたポケモンにダメカンを{n}個のせる。（値 9）
+    Entry {
+        key: "次の相手の番の終わりに、このワザを受けたポケモンにダメカンを9個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::This,
+                        count: n(9),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
         },
     },
     // 句 次の相手の番の終わりに、このワザを受けたポケモンはきぜつする。

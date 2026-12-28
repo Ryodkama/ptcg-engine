@@ -73,6 +73,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 おたがいのベンチポケモン全員にも、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 10）
+    Entry {
+        key: "おたがいのベンチポケモン全員にも、それぞれ10ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(also_damage(Target::Bench(PlayerSpec::Opponent), 10)
+                .and(also_damage(Target::Bench(PlayerSpec::You), 10)))
+        },
+    },
+    // 全体 おたがいのベンチポケモン全員にも、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 20）
+    Entry {
+        key: "おたがいのベンチポケモン全員にも、それぞれ20ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(also_damage(Target::Bench(PlayerSpec::Opponent), 20)
+                .and(also_damage(Target::Bench(PlayerSpec::You), 20)))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 40、おたがいのポケモン全員についている「ポケモンのどうぐ」の数）
     Entry {
         key: "おたがいのポケモン全員についている「ポケモンのどうぐ」の数×40ダメージ\
@@ -252,6 +270,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンが{condition}または{condition}なら、{n}ダメージ追加。（値 どく、やけど、100）
+    Entry {
+        key: "このポケモンがどくまたはやけどなら、100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::Or(vec![
+                    Cond::InCondition(Target::This, Some(SpecialCondition::Poisoned)),
+                    Cond::InCondition(Target::This, Some(SpecialCondition::Burned)),
+                ]))),
+                n(100),
+            )))
+        },
+    },
     // 規則 〜なら、：{who}が特殊状態（値 このポケモン） ＋ 句 {n}ダメージ追加。（値 160）
     Entry {
         key: "このポケモンが特殊状態なら、160ダメージ追加。",
@@ -259,6 +290,70 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(bonus_damage(mul(
                 Expr::Holds(Box::new(Cond::InCondition(Target::This, None))),
                 n(160),
+            )))
+        },
+    },
+    // 全体 このポケモンと相手のバトルポケモンについているエネルギーの数が同じなら、{n}ダメージ追加。（値 100）
+    Entry {
+        key: "このポケモンと相手のバトルポケモンについているエネルギーの数が同じなら、\
+              100ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                sub(
+                    n(1),
+                    min(
+                        add(
+                            min(
+                                sub(
+                                    Expr::Energies(Target::This),
+                                    Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                                ),
+                                n(1),
+                            ),
+                            min(
+                                sub(
+                                    Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                                    Expr::Energies(Target::This),
+                                ),
+                                n(1),
+                            ),
+                        ),
+                        n(1),
+                    ),
+                ),
+                n(100),
+            )))
+        },
+    },
+    // 全体 このポケモンと相手のバトルポケモンについているエネルギーの数が同じなら、{n}ダメージ追加。（値 120）
+    Entry {
+        key: "このポケモンと相手のバトルポケモンについているエネルギーの数が同じなら、\
+              120ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                sub(
+                    n(1),
+                    min(
+                        add(
+                            min(
+                                sub(
+                                    Expr::Energies(Target::This),
+                                    Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                                ),
+                                n(1),
+                            ),
+                            min(
+                                sub(
+                                    Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                                    Expr::Energies(Target::This),
+                                ),
+                                n(1),
+                            ),
+                        ),
+                        n(1),
+                    ),
+                ),
+                n(120),
             )))
         },
     },
@@ -280,6 +375,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                 ),
             ]))))
+        },
+    },
+    // 全体 このポケモンに「{card_name}」がついていないなら、このワザは失敗。
+    Entry {
+        key: "このポケモンに「{card_name}」がついていないなら、\
+              このワザは失敗。",
+        build: |p| {
+            Ok(before_damage(Effect::when(
+                Cond::Not(Box::new(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::SameName(p.card(0)?),
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ))),
+                Effect::FailAttack,
+            )))
         },
     },
     // 規則 〜なら、：{who}に「ポケモンのどうぐ」がついている（値 このポケモン） ＋ 句 {n}ダメージ追加。（値 140）
@@ -434,6 +547,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "このポケモンについているエネルギーの数×50ダメージ追加。",
         build: |_| Ok(bonus_damage(mul(Expr::Energies(Target::This), n(50)))),
+    },
+    // 全体 このポケモンについているエネルギーの数が、相手のバトルポケモンについているエネルギーの数より多いなら、{n}ダメージ追加。（値 160）
+    Entry {
+        key: "このポケモンについているエネルギーの数が、\
+              相手のバトルポケモンについているエネルギーの数より多いなら、\
+              160ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        Expr::Energies(Target::This),
+                        Expr::Energies(Target::Active(PlayerSpec::Opponent)),
+                    ),
+                    n(1),
+                ),
+                n(160),
+            )))
+        },
     },
     // 句 {count}ぶんコインを投げ、オモテの数×{n}ダメージ。（値 70、このポケモンについているエネルギーの数）
     Entry {
@@ -994,6 +1125,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )
         },
     },
+    // 全体 このポケモンについている{type}エネルギーの数×{n}ダメージ。のぞむなら、ダメージを与える前に、自分の手札から「基本{type}エネルギー」を好きなだけ選び、このポケモンにつける。（値 水、30、水）
+    Entry {
+        key: "このポケモンについている水エネルギーの数×30ダメージ。\
+              のぞむなら、ダメージを与える前に、\
+              自分の手札から「基本水エネルギー」を好きなだけ選び、\
+              このポケモンにつける。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::AttachEnergy {
+                    cards: Var(0),
+                    to: Target::This,
+                },
+            ]))
+            .and(times_damage(
+                Expr::EnergiesOf(Target::This, EnergyType::Water),
+                30,
+            )))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 水、30、このポケモンについている{type}エネルギーの数）
     Entry {
         key: "このポケモンについている水エネルギーの数×30ダメージ追加。",
@@ -1497,6 +1657,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )
         },
     },
+    // 全体 このポケモンにも、このポケモンにのっているダメカンの数×{n}ダメージ。（値 10）
+    Entry {
+        key: "このポケモンにも、このポケモンにのっているダメカンの数×10ダメージ。",
+        build: |_| {
+            Ok(also_damage_by(
+                Target::This,
+                mul(Expr::DamageCounters(Target::This), n(10)),
+            ))
+        },
+    },
     // 規則 〜なら、：{who}にダメカンが{n}個以上のっている（値 2、このポケモン） ＋ 句 {n}ダメージ追加。（値 90）
     // 句 このワザのダメージは弱点を計算しない。
     Entry {
@@ -1620,6 +1790,140 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     n(1),
                 ),
                 n(90),
+            )))
+        },
+    },
+    // 全体 このポケモンにダメカンを{n}個までのせ、のせた数×{n}ダメージ。（値 12、20）
+    Entry {
+        key: "このポケモンにダメカンを12個までのせ、のせた数×20ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::SetNumber {
+                    value: Expr::DamageCounters(Target::This),
+                    store: Var(0),
+                },
+                Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: vec![
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(0),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(1),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(2),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(3),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(4),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(5),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(6),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(7),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(8),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(9),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(10),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(11),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(12),
+                        },
+                    ],
+                },
+            ]))
+            .and(times_damage(
+                sub(Expr::DamageCounters(Target::This), Expr::Count(Var(0))),
+                20,
+            )))
+        },
+    },
+    // 全体 このポケモンにダメカンを{n}個までのせ、のせた数×{n}ダメージ。（値 9、20）
+    Entry {
+        key: "このポケモンにダメカンを9個までのせ、のせた数×20ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::SetNumber {
+                    value: Expr::DamageCounters(Target::This),
+                    store: Var(0),
+                },
+                Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: vec![
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(0),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(1),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(2),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(3),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(4),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(5),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(6),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(7),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(8),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::This,
+                            count: n(9),
+                        },
+                    ],
+                },
+            ]))
+            .and(times_damage(
+                sub(Expr::DamageCounters(Target::This), Expr::Count(Var(0))),
+                20,
             )))
         },
     },
@@ -1783,6 +2087,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンに{type}エネルギーが{n}個以上ついているなら、{n}ダメージ追加。（値 草、2、120）
+    Entry {
+        key: "このポケモンに草エネルギーが2個以上ついているなら、120ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(Expr::EnergiesOf(Target::This, EnergyType::Grass), n(1)),
+                        n(2),
+                    ),
+                    n(1),
+                ),
+                n(120),
+            )))
+        },
+    },
     // 規則 〜なら、：このポケモンに{type}エネルギーがついている（値 鋼） ＋ 句 {n}ダメージ追加。（値 120）
     Entry {
         key: "このポケモンに鋼エネルギーがついているなら、120ダメージ追加。",
@@ -1844,6 +2164,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     n(1),
                 ),
                 n(80),
+            )))
+        },
+    },
+    // 全体 このポケモンの残りHPが「{n}」以下なら、{n}ダメージ追加。（値 50、170）
+    Entry {
+        key: "このポケモンの残りHPが「50」以下なら、170ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(add(n(5), n(1)), Expr::RemainingCounters(Target::This)),
+                    n(1),
+                ),
+                n(170),
             )))
         },
     },
@@ -1911,6 +2244,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Expr::Holds(Box::new(Cond::EnergiesOverCost(2))),
                 n(80),
             )))
+        },
+    },
+    // 全体 このワザを使うためのエネルギーより、{n}個多くエネルギーがついているなら、相手のベンチポケモン{n}匹にも、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 2、1、120）
+    Entry {
+        key: "このワザを使うためのエネルギーより、2個多くエネルギーがついているなら、\
+              相手のベンチポケモン1匹にも、120ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::EnergiesOverCost(2),
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+            ))
+            .and(also_damage(Target::Chosen(Var(0)), 120)))
         },
     },
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 100）
@@ -2433,6 +2785,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 cards: Var(0),
                 to: Destination::Discard,
             })))
+        },
+    },
+    // 全体 のぞむなら、このポケモンにも{n}ダメージを与え、相手のバトルポケモンを{condition}にする。（値 60、マヒ）
+    Entry {
+        key: "のぞむなら、このポケモンにも60ダメージを与え、\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(before_damage(optional(Effect::CollectPokemon {
+                target: Target::This,
+                store: Var(0),
+            }))
+            .and(also_damage(Target::Chosen(Var(0)), 60))
+            .and(effects(Effect::when(
+                Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            ))))
         },
     },
     // 規則 のぞむなら、 ＋ 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ追加。（値 2、60、自分のベンチポケモンについているエネルギー）
@@ -3580,6 +3951,101 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 ダメージを与える前に、このポケモンについている「ポケモンのどうぐ」をトラッシュする。トラッシュできないなら、このワザは失敗。
+    Entry {
+        key: "ダメージを与える前に、\
+              このポケモンについている「ポケモンのどうぐ」をトラッシュする。\
+              トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Not(Box::new(Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Tools(Target::This),
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ))),
+                    Effect::FailAttack,
+                ),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Tools(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ])))
+        },
+    },
+    // 全体 ダメージを与える前に、相手のバトルポケモンについている「ポケモンのどうぐ」と「特殊エネルギー」を、すべてトラッシュする。
+    Entry {
+        key: "ダメージを与える前に、\
+              相手のバトルポケモンについている「ポケモンのどうぐ」と「特殊エネルギー」\
+              を、すべてトラッシュする。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Tools(Target::Active(PlayerSpec::Opponent)),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                        ]),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ])))
+        },
+    },
+    // 全体 ダメージを与える前に、相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。トラッシュした場合、相手のバトルポケモンを{condition}にする。（値 マヒ）
+    Entry {
+        key: "ダメージを与える前に、\
+              相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。\
+              トラッシュした場合、相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(before_damage(
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Tools(Target::Active(PlayerSpec::Opponent)),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ])
+                .and_then(Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                )),
+            ))
+        },
+    },
     // 規則 ダメージを与える前に、 ＋ 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ追加。（値 40、自分の場のポケモンについている「ポケモンのどうぐ」）
     Entry {
         key: "ダメージを与える前に、\
@@ -3773,6 +4239,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 前の相手の番に、相手がとったサイドの枚数×{n}ダメージ追加。（値 60）
+    Entry {
+        key: "前の相手の番に、相手がとったサイドの枚数×60ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::PrizesTakenLastTurn(PlayerSpec::Opponent),
+                n(60),
+            )))
+        },
+    },
     // 規則 〜なら、：前の自分の番、このポケモンが「{card_name}」を使っていた ＋ 句 {n}ダメージ追加。（値 90）
     Entry {
         key: "前の自分の番、このポケモンが「{card_name}」を使っていたなら、\
@@ -3884,6 +4360,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     n(50),
                 ),
             ))
+        },
+    },
+    // 全体 名前に「古びた」とつく自分のベンチポケモンの数×{n}ダメージ追加。（値 30）
+    Entry {
+        key: "名前に「古びた」とつく自分のベンチポケモンの数×30ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::NameContains(name_part("古びた")?),
+                },
+                n(30),
+            )))
         },
     },
     // 規則 〜なら、：場にスタジアムが出ていない ＋ 句 このワザは失敗。
@@ -4049,6 +4538,115 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 場にスタジアムが出ているなら、相手のベンチポケモン全員にも、それぞれ{n}ダメージを与え、そのスタジアムをトラッシュする。［ベンチは弱点・抵抗力を計算しない。］（値 30）
+    Entry {
+        key: "場にスタジアムが出ているなら、相手のベンチポケモン全員にも、\
+              それぞれ30ダメージを与え、そのスタジアムをトラッシュする。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                Effect::CollectPokemon {
+                    target: Target::Bench(PlayerSpec::Opponent),
+                    store: Var(0),
+                },
+            ))
+            .and(also_damage(Target::Chosen(Var(0)), 30))
+            .and(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Stadium,
+                    filter: CardFilter::Any,
+                    store: Var(1),
+                },
+                Effect::MoveCards {
+                    cards: Var(1),
+                    to: Destination::Discard,
+                },
+            ]))))
+        },
+    },
+    // 全体 場に出ているスタジアムをトラッシュする。トラッシュできないなら、このワザは失敗。
+    Entry {
+        key: "場に出ているスタジアムをトラッシュする。\
+              トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Not(Box::new(Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ))),
+                    Effect::FailAttack,
+                ),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ])))
+        },
+    },
+    // 全体 場に自分のスタジアムが出ているなら、{n}ダメージ追加。（値 50）
+    Entry {
+        key: "場に自分のスタジアムが出ているなら、50ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::CardsMatching {
+                                from: CardSource::StadiumOf(PlayerSpec::You),
+                                filter: CardFilter::Any,
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(50),
+            )))
+        },
+    },
+    // 全体 場に自分のスタジアムが出ているなら、{n}ダメージ追加。（値 80）
+    Entry {
+        key: "場に自分のスタジアムが出ているなら、80ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::CardsMatching {
+                                from: CardSource::StadiumOf(PlayerSpec::You),
+                                filter: CardFilter::Any,
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(80),
+            )))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 40、炎エネルギーがついている自分のベンチポケモンの数）
     Entry {
         key: "炎エネルギーがついている自分のベンチポケモンの数×40ダメージ追加。",
@@ -4066,6 +4664,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 n(40),
             )))
+        },
+    },
+    // 全体 特殊エネルギーがついている相手のポケモン1匹に、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 70）
+    Entry {
+        key: "特殊エネルギーがついている相手のポケモン1匹に、70ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::AllOf(PokemonTraits {
+                    energy: Some(EnergyFilter::Special),
+                    ..PokemonTraits::default()
+                }),
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 70))
+            .and(unprinted()))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 30、相手がすでにとったサイドの枚数）
@@ -5557,6 +6174,43 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 相手のバトルポケモンのにげるためのエネルギーが{n}個以上なら、{n}ダメージ追加。（値 2、110）
+    Entry {
+        key: "相手のバトルポケモンのにげるためのエネルギーが2個以上なら、\
+              110ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
+                            n(1),
+                        ),
+                        n(2),
+                    ),
+                    n(1),
+                ),
+                n(110),
+            )))
+        },
+    },
+    // 全体 相手のバトルポケモンのにげるためのエネルギーがないなら、{n}ダメージ追加。（値 80）
+    Entry {
+        key: "相手のバトルポケモンのにげるためのエネルギーがないなら、\
+              80ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(n(0), n(1)),
+                        Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
+                    ),
+                    n(1),
+                ),
+                n(80),
+            )))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 20、相手のバトルポケモンのにげるためのエネルギーの数）
     Entry {
         key: "相手のバトルポケモンのにげるためのエネルギーの数×20ダメージ。",
@@ -5625,6 +6279,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(bonus_damage(mul(
                 Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
+                n(50),
+            )))
+        },
+    },
+    // 全体 相手のバトルポケモンの抵抗力が{type}タイプなら、{n}ダメージ追加。（値 闘、50）
+    Entry {
+        key: "相手のバトルポケモンの抵抗力が闘タイプなら、50ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::Resists(
+                    Target::Active(PlayerSpec::Opponent),
+                    EnergyType::Fighting,
+                ))),
                 n(50),
             )))
         },
@@ -6942,6 +7609,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 相手は相手自身のベンチポケモンの数ぶんコインを投げる。相手のバトルポケモンに、ウラの数×{n}ダメージ。このワザのダメージは弱点・抵抗力を計算しない。（値 80）
+    Entry {
+        key: "相手は相手自身のベンチポケモンの数ぶんコインを投げる。\
+              相手のバトルポケモンに、ウラの数×80ダメージ。\
+              このワザのダメージは弱点・抵抗力を計算しない。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                flips: Flips::Times(Expr::PokemonCount(Target::Bench(PlayerSpec::Opponent))),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Tails(Var(0)), 80))
+            .and(without_weakness()))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 70、自分がすでにとったサイドの枚数）
     Entry {
         key: "自分がすでにとったサイドの枚数×70ダメージ。",
@@ -7353,6 +8034,46 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分のベンチに「{card_name}」「{card_name}」がいないなら、このワザは失敗。
+    Entry {
+        key: "自分のベンチに「{card_name}」「{card_name}」がいな\
+              いなら、このワザは失敗。",
+        build: |p| {
+            Ok(before_damage(Effect::when(
+                Cond::Not(Box::new(Cond::And(vec![
+                    Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::SameName(p.card(0)?),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::SameName(p.card(1)?),
+                    ),
+                ]))),
+                Effect::FailAttack,
+            )))
+        },
+    },
+    // 全体 自分のベンチに「{card_name}」「{card_name}」がいるなら、{n}ダメージ追加。（値 150）
+    Entry {
+        key: "自分のベンチに「{card_name}」「{card_name}」がいる\
+              なら、150ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::And(vec![
+                    Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::SameName(p.card(0)?),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::You),
+                        PokemonFilter::SameName(p.card(1)?),
+                    ),
+                ]))),
+                n(150),
+            )))
+        },
+    },
     // 規則 〜なら、：自分のベンチに「{card_name}」がいない ＋ 句 このワザは失敗。
     // 句 このワザのダメージは弱点・抵抗力を計算しない。
     Entry {
@@ -7612,6 +8333,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分のベンチの「{card_name}」の数×{n}ダメージ追加。（値 80）
+    Entry {
+        key: "自分のベンチの「{card_name}」の数×80ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::SameName(p.card(0)?),
+                },
+                n(80),
+            )))
+        },
+    },
+    // 全体 自分のベンチの「{card_name}」全員にのっているダメカンの数×{n}ダメージ。（値 40）
+    Entry {
+        key: "自分のベンチの「{card_name}」全員にのっているダメカンの数×4\
+              0ダメージ。",
+        build: |p| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(PlayerSpec::You),
+                filter: PokemonFilter::SameName(p.card(0)?),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::DamageCounters(Target::Chosen(Var(0))),
+                40,
+            )))
+        },
+    },
     // 句 自分のベンチの{kind}全員にのっているダメカンの数×{n}ダメージ。（値 10、「シロナのポケモン」）
     // 句 このワザのダメージは弱点を計算しない。
     Entry {
@@ -7768,6 +8518,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     n(4),
                 ),
                 Effect::FailAttack,
+            )))
+        },
+    },
+    // 全体 自分のベンチポケモンに「{card_name}」がついているなら、{n}ダメージ追加。（値 70）
+    Entry {
+        key: "自分のベンチポケモンに「{card_name}」がついているなら、\
+              70ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                                filter: CardFilter::SameName(p.card(0)?),
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(70),
             )))
         },
     },
@@ -7955,6 +8728,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 自分のポケモン全員についている{type}と{type}エネルギーの数×{n}ダメージ。（値 炎、雷、50）
+    Entry {
+        key: "自分のポケモン全員についている炎と雷エネルギーの数×50ダメージ。",
+        build: |_| {
+            Ok(times_damage(
+                Expr::EnergiesOfEither(
+                    Target::Field(PlayerSpec::You),
+                    EnergyType::Fire,
+                    EnergyType::Lightning,
+                ),
+                50,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 草、30、自分のポケモン全員についている{type}エネルギーの数）
     Entry {
         key: "自分のポケモン全員についている草エネルギーの数×30ダメージ追加。",
@@ -7993,6 +8780,47 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Expr::EnergiesOf(Target::Field(PlayerSpec::You), EnergyType::Psychic),
                 50,
             ))
+        },
+    },
+    // 全体 自分の場に、相手の場のポケモンと同じタイプのポケモンがいるなら、{n}ダメージ追加。（値 120）
+    Entry {
+        key: "自分の場に、相手の場のポケモンと同じタイプのポケモンがいるなら、\
+              120ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::PokemonMatching {
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::SharesTypeWithField(PlayerSpec::Opponent),
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(120),
+            )))
+        },
+    },
+    // 全体 自分の場にエネルギーが{n}個以上あるなら、{n}ダメージ追加。このワザのダメージは弱点を計算しない。（値 3、70）
+    Entry {
+        key: "自分の場にエネルギーが3個以上あるなら、70ダメージ追加。\
+              このワザのダメージは弱点を計算しない。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(Expr::Energies(Target::Field(PlayerSpec::You)), n(1)),
+                        n(3),
+                    ),
+                    n(1),
+                ),
+                n(70),
+            ))
+            .and(damage_weakness(WeaknessRule::NoWeakness)))
         },
     },
     // 規則 〜なら、：自分の場に{type}エネルギーが{n}個以上ある（値 悪、3） ＋ 句 {n}ダメージ追加。（値 50）
@@ -8084,6 +8912,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 自分の場の、ダメカンがのっている名前に「ケンタロス」とつくポケモンの数×{n}ダメージ。（値 40）
+    Entry {
+        key: "自分の場の、\
+              ダメカンがのっている名前に「ケンタロス」とつくポケモンの数×40ダメージ\
+              。",
+        build: |_| {
+            Ok(times_damage(
+                Expr::PokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        name_part: Some(name_part("ケンタロス")?),
+                        damaged: true,
+                        ..PokemonTraits::default()
+                    }),
+                },
+                40,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 20、自分の場の、ワザ「りんしょう」を持つポケモンの数）
     Entry {
         key: "自分の場の、ワザ「りんしょう」を持つポケモンの数×20ダメージ。",
@@ -8134,6 +8981,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 70,
             ))
+        },
+    },
+    // 全体 自分の場の「{card_name}」全員にのっているダメカンの数×{n}ダメージ。（値 20）
+    Entry {
+        key: "自分の場の「{card_name}」全員にのっているダメカンの数×20ダ\
+              メージ。",
+        build: |p| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Field(PlayerSpec::You),
+                filter: PokemonFilter::SameName(p.card(0)?),
+                store: Var(0),
+            })
+            .and(times_damage(
+                Expr::DamageCounters(Target::Chosen(Var(0))),
+                20,
+            )))
         },
     },
     // 句 {count}×{n}ダメージ。（値 40、自分の場の「エリカのポケモン」の数）
@@ -8375,6 +9238,50 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の山札の残り枚数が{n}枚以下なら、{n}ダメージ追加。（値 3、150）
+    Entry {
+        key: "自分の山札の残り枚数が3枚以下なら、150ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(n(3), n(1)),
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::Any,
+                        },
+                    ),
+                    n(1),
+                ),
+                n(150),
+            )))
+        },
+    },
+    // 全体 自分の山札の残り枚数が{n}枚以下なら、{n}ダメージ追加。（値 3、200）
+    Entry {
+        key: "自分の山札の残り枚数が3枚以下なら、200ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(n(3), n(1)),
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::Any,
+                        },
+                    ),
+                    n(1),
+                ),
+                n(200),
+            )))
+        },
+    },
     // 全体 自分の山札の残り枚数が{n}枚以下なら、相手のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 3、2、120）
     Entry {
         key: "自分の山札の残り枚数が3枚以下なら、相手のベンチポケモン2匹にも、\
@@ -8488,6 +9395,42 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の山札を下から{n}枚オモテにして、その中にある、ワザ「バグパニック」を持つポケモンの枚数×{n}ダメージ。オモテにしたポケモンは山札にもどして切る。残りのカードはトラッシュする。（値 7、50）
+    Entry {
+        key: "自分の山札を下から7枚オモテにして、その中にある、\
+              ワザ「バグパニック」を持つポケモンの枚数×50ダメージ。\
+              オモテにしたポケモンは山札にもどして切る。残りのカードはトラッシュする。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::LookAtDeckBottom {
+                    player: PlayerSpec::You,
+                    count: n(7),
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
+            .and(times_damage(
+                Expr::CountOf(Var(0), CardFilter::WithSkill(attack_named("バグパニック")?)),
+                50,
+            ))
+            .and(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::Not(Box::new(CardFilter::Pokemon)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]))))
+        },
+    },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 60、自分の手札から、名前に「ロケット団」とつくサポート）
     Entry {
         key: "自分の手札から、\
@@ -8504,6 +9447,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Discard,
                 Var(0),
             ))
+            .and(times_damage(Expr::Count(Var(0)), 60)))
+        },
+    },
+    // 全体 自分の手札から「{card_name}」「{card_name}」「{card_name}」を好きなだけ相手に見せて、その枚数×{n}ダメージ。（値 60）
+    Entry {
+        key: "自分の手札から「{card_name}」「{card_name}」「{c\
+              ard_name}」を好きなだけ相手に見せて、その枚数×60ダメージ。",
+        build: |p| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::AnyOf(vec![
+                        CardFilter::SameName(p.card(0)?),
+                        CardFilter::SameName(p.card(1)?),
+                        CardFilter::SameName(p.card(2)?),
+                    ]),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 60)))
         },
     },
@@ -8535,6 +9503,129 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Var(0),
             ))
             .and(times_damage(Expr::Count(Var(0)), 140)))
+        },
+    },
+    // 全体 自分の手札から「基本{type}エネルギー」を{n}枚選び、トラッシュする。{n}枚トラッシュできないなら、このワザは失敗。（値 炎、4、4）
+    Entry {
+        key: "自分の手札から「基本炎エネルギー」を4枚選び、トラッシュする。\
+              4枚トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::BasicEnergyOf(EnergyType::Fire),
+                        },
+                        Cmp::Lt,
+                        n(4),
+                    ),
+                    Effect::FailAttack,
+                ),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergyOf(EnergyType::Fire),
+                    selection: Selection::Exactly(n(4)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Lt, n(4)),
+                    Effect::FailAttack,
+                ),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
+    // 全体 自分の手札から「基本{type}エネルギー」を{n}枚トラッシュする。トラッシュできないなら、このワザは失敗。（値 草、1）
+    Entry {
+        key: "自分の手札から「基本草エネルギー」を1枚トラッシュする。\
+              トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                        },
+                        Cmp::Lt,
+                        n(1),
+                    ),
+                    Effect::FailAttack,
+                ),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Lt, n(1)),
+                    Effect::FailAttack,
+                ),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
+    // 全体 自分の手札から「基本{type}エネルギー」を{n}枚トラッシュする。{n}枚トラッシュできないなら、このワザは失敗。（値 草、2、2）
+    Entry {
+        key: "自分の手札から「基本草エネルギー」を2枚トラッシュする。\
+              2枚トラッシュできないなら、このワザは失敗。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                        },
+                        Cmp::Lt,
+                        n(2),
+                    ),
+                    Effect::FailAttack,
+                ),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                    selection: Selection::Exactly(n(2)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Lt, n(2)),
+                    Effect::FailAttack,
+                ),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
         },
     },
     // 全体 自分の手札から「基本{type}エネルギー」を{n}枚トラッシュし、相手のバトルポケモンをきぜつさせる。{n}枚トラッシュできないなら、このワザは失敗。（値 草、6、6）

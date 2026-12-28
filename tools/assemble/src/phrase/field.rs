@@ -54,6 +54,8 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::LeastRemainingHpExceptThis
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)
+        | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::WithSkill(_) => {
             return Err(BuildError::Unsupported("ダメカンの条件を足せない種類"));
         }
@@ -106,7 +108,7 @@ fn place(target: Target, count: Expr) -> Effect {
 }
 
 /// 残り HP が `hp` になるようにダメカンをのせる。もう `hp` 以下なら、のせない。
-fn place_until(target: Target, hp: u16) -> Result<Effect, BuildError> {
+pub(crate) fn place_until(target: Target, hp: u16) -> Result<Effect, BuildError> {
     if !hp.is_multiple_of(10) {
         return Err(BuildError::Unsupported("残りHPが 10 の倍数でない"));
     }
@@ -184,7 +186,7 @@ fn shuffled_if_attached(attach: Effect) -> Effect {
     }
 }
 
-fn own_discard() -> CardSource {
+pub(crate) fn own_discard() -> CardSource {
     CardSource::Zone {
         player: YOU,
         zone: CardZone::Discard,
@@ -192,7 +194,7 @@ fn own_discard() -> CardSource {
 }
 
 /// 相手のポケモンについている `from` のカードのうち `filter` のものを、すべてトラッシュする。
-fn strip(target: Target, vars: &mut Vars) -> Result<Effect, BuildError> {
+pub(crate) fn strip(target: Target, vars: &mut Vars) -> Result<Effect, BuildError> {
     let (tools, energies) = (vars.fresh()?, vars.fresh()?);
     Ok(Effect::seq([
         discard_all(CardSource::Tools(target), CardFilter::Any, tools),
@@ -243,6 +245,7 @@ pub(super) fn no_attacks(duration: Duration) -> Result<Piece, BuildError> {
         recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
         effect: ContinuousEffect::Cannot(PokemonAction::Attack),
         duration,
+        per: None,
     })
 }
 
@@ -315,6 +318,19 @@ fn heal_kinds(
 
 /// 句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
+    // 受けた効果なので、ベンチにもどるか進化すれば消える（公式 Q&A のオーロット「のろいのねっこ」）。
+    Phrase {
+        key: "次の相手の番、このワザを受けたポケモンは、手札から出すエネルギーをつけられない。",
+        build: |_, _| {
+            let forbid = ContinuousEffect::NoEnergyFromHand;
+            lasting(
+                Target::Active(OPPONENT),
+                forbid,
+                Duration::OpponentsNextTurn,
+            )
+        },
+        follow: Follow::Nothing,
+    },
     // --- ダメージ ---
     Phrase {
         key: "{held}を好きなだけトラッシュし、その枚数×{n}ダメージ追加。",
@@ -901,6 +917,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 recipients: Recipients::Field(own),
                 effect: ContinuousEffect::Cannot(PokemonAction::Retreat),
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             })
         },
         follow: Follow::RequiredNote("（新しくどくにしたポケモンもふくむ。）"),

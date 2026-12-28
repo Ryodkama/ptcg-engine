@@ -4,10 +4,11 @@
 use super::*;
 use crate::catalog::testing::{BASIC, sample};
 use crate::catalog::{
-    ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Recipients, Whose,
+    ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Recipients, UseEffect, Whose,
 };
 use crate::config::{ChanceMode, GameConfig};
 use crate::decision::{ChanceOutcome, ChoiceError, StepResult};
+use crate::effect::{Effect, Expr, PlayerSpec};
 use crate::ids::CardId;
 use crate::testing::{Scenario, Side, TestCatalog, TestPokemon, pokemon};
 
@@ -308,6 +309,61 @@ fn turn_number_overflow_aborts_instead_of_repeating_the_turn() {
             InternalError::TurnOverflow
         )))
     );
+}
+
+/// 手札のトレーナーズを使う前のコインを外から与えるときも、その所で止まり、保存して続けられる。待っている間、
+/// 使おうとしたカードは、まだ手札にあり、相手にも見えている。
+#[test]
+fn playing_a_trainer_waits_for_its_coin() {
+    const SHAKER: CardId = CardId(901);
+    const RUNNER: CardId = CardId(902);
+    const FIRE: CardId = CardId(903);
+    const ITEM: CardId = CardId(904);
+    let coin = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::TrainersNeedHeads,
+    );
+    let basic = || TestPokemon::basic(EnergyType::Fire, 100);
+    let draw = Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+    };
+    let cards = TestCatalog::new()
+        .add_pokemon(SHAKER, basic().ability([coin]))
+        .add_pokemon(RUNNER, basic())
+        .add_energy(FIRE, EnergyType::Fire)
+        .add_item(ITEM, UseEffect::new(draw))
+        .build();
+    let you = Side::new().active(RUNNER).hand([ITEM, FIRE]);
+    let mut game = Scenario::new(cards)
+        .you(you.deck([FIRE; 3]).prizes([FIRE]))
+        .opponent(Side::new().active(SHAKER).prizes([FIRE]))
+        .config(GameConfig {
+            chance: ChanceMode::External,
+            ..GameConfig::default()
+        })
+        .build();
+    let (card, other) = (game.in_hand(P0, ITEM), game.in_hand(P0, FIRE));
+    game.apply(Choice::Play { card });
+    assert!(matches!(game.step(), StepResult::Chance(_)));
+    let state = game.state();
+    assert_eq!(state.check_invariants(), Ok(()));
+    assert_eq!(game.ids(P0, Zone::Hand).len(), 2);
+    assert!(state.is_known(card, P1));
+    assert!(!state.is_known(other, P1));
+    let saved = serde_json::to_value(state).unwrap();
+    let mut heads = GameState::restore(saved, game.catalog()).unwrap();
+    assert_eq!(&heads, state);
+
+    game.state_mut().apply_chance(ChanceOutcome::Tails).unwrap();
+    assert_eq!(game.waiting(), (P0, DecisionKind::MainAction));
+    assert_eq!(game.ids(P0, Zone::Discard), [ITEM]);
+    assert_eq!(game.ids(P0, Zone::Hand), [FIRE]);
+
+    heads.apply_chance(ChanceOutcome::Heads).unwrap();
+    assert!(matches!(heads.step(), StepResult::Decision(_)));
+    assert_eq!(heads.zones(P0).discard(), [card]);
+    assert_eq!(heads.zones(P0).hand().len(), 2);
 }
 
 /// にげるときのコインを外から与えるときも、その所で止まり、保存して続けられる。ウラなら何も起きず、この番は

@@ -10,7 +10,7 @@ use ptcg_engine::{
 };
 
 use super::{ability_named, continuous, mul, n, optional, owned_by, sub};
-use crate::registry::{AttackText, Entry, effects};
+use crate::registry::{AttackText, Entry, alternate_cost, effects};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 おたがいのバトルポケモンを、それぞれ{condition}にする。（値 どく）
@@ -93,6 +93,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::KnockOut {
                     target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
+    // 全体 おたがいの特性を持つポケモン全員に、それぞれダメカンを{n}個のせる。（値 6）
+    Entry {
+        key: "おたがいの特性を持つポケモン全員に、それぞれダメカンを6個のせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::BothFields,
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        with_ability: true,
+                        ..PokemonTraits::default()
+                    }),
+                    store: Var(0),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: n(6),
                 },
             ])))
         },
@@ -403,6 +423,34 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このワザは、このポケモンが特殊状態なら、このワザを使うためのエネルギーがこのポケモンについていなくても、使える。
+    Entry {
+        key: "このワザは、このポケモンが特殊状態なら、\
+              このワザを使うためのエネルギーがこのポケモンについていなくても、使える。",
+        build: |_| Ok(alternate_cost(Cond::InCondition(Target::This, None), [])),
+    },
+    // 全体 このワザは、このポケモンにダメカンがのっているなら、{type}エネルギー{n}個で使える。（値 悪、1）
+    Entry {
+        key: "このワザは、このポケモンにダメカンがのっているなら、\
+              悪エネルギー1個で使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::Compare(Expr::DamageCounters(Target::This), Cmp::Ge, n(1)),
+                [EnergyType::Darkness],
+            ))
+        },
+    },
+    // 全体 このワザは、このポケモンにダメカンがのっているなら、{type}エネルギー{n}個で使える。（値 闘、1）
+    Entry {
+        key: "このワザは、このポケモンにダメカンがのっているなら、\
+              闘エネルギー1個で使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::Compare(Expr::DamageCounters(Target::This), Cmp::Ge, n(1)),
+                [EnergyType::Fighting],
+            ))
+        },
+    },
     // 規則 のぞむなら、 ＋ 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、雷エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "のぞむなら、このポケモンについている雷エネルギーを2個トラッシュし、\
@@ -443,6 +491,47 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Effect::Heal {
                         target: Target::This,
                         amount: n(30),
+                    },
+                ),
+            ])))
+        },
+    },
+    // 全体 コインを1回投げオモテなら、特殊状態の中から1つ選び、相手のバトルポケモンをその状態にする。
+    Entry {
+        key: "コインを1回投げオモテなら、特殊状態の中から1つ選び、\
+              相手のバトルポケモンをその状態にする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Poisoned,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Burned,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Asleep,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Paralyzed,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Confused,
+                            ),
+                        ],
                     },
                 ),
             ])))
@@ -934,6 +1023,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     recipients: Recipients::Players(Whose::Own),
                     effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
                     duration: Duration::OpponentsNextTurn,
+                    per: None,
                 },
             ])))
         },
@@ -1204,6 +1294,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 次の相手の番、このワザを受けたポケモンは、手札から出すエネルギーをつけられない。
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              次の相手の番、このワザを受けたポケモンは、\
+              手札から出すエネルギーをつけられない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::NoEnergyFromHand,
+                    Duration::OpponentsNextTurn,
+                ),
+            ])))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
     // 句 次の自分の番、このポケモンは「{card_name}」が使えない。
     Entry {
         key: "相手のバトルポケモンをどくにする。\
@@ -1338,6 +1448,51 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::PlaceDamageCounters {
                     target: Target::Chosen(Var(0)),
                     count: n(5),
+                },
+            ])))
+        },
+    },
+    // 全体 相手のベンチポケモン全員に、それぞれ残りHPが「{n}」になるように、ダメカンをのせる。（値 100）
+    Entry {
+        key: "相手のベンチポケモン全員に、それぞれ残りHPが「100」になるように、\
+              ダメカンをのせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::Bench(PlayerSpec::Opponent),
+                    store: Var(0),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(1)),
+                        count: sub(Expr::RemainingCounters(Target::Chosen(Var(1))), n(10)),
+                    }),
+                },
+            ])))
+        },
+    },
+    // 全体 相手のポケモン1匹に、そのポケモンの残りHPが「{n}」になるように、ダメカンをのせる。（値 30）
+    Entry {
+        key: "相手のポケモン1匹に、そのポケモンの残りHPが「30」になるように、\
+              ダメカンをのせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(1)),
+                        count: sub(Expr::RemainingCounters(Target::Chosen(Var(1))), n(3)),
+                    }),
                 },
             ])))
         },
@@ -1480,6 +1635,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::PlaceDamageCounters {
                     target: Target::Chosen(Var(0)),
                     count: n(3),
+                },
+            ])))
+        },
+    },
+    // 全体 相手のポケモン{n}匹に、それぞれ残りHPが「{n}」になるように、ダメカンをのせる。（値 2、60）
+    Entry {
+        key: "相手のポケモン2匹に、それぞれ残りHPが「60」になるように、\
+              ダメカンをのせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(2)),
+                    store: Var(0),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(1)),
+                        count: sub(Expr::RemainingCounters(Target::Chosen(Var(1))), n(6)),
+                    }),
                 },
             ])))
         },

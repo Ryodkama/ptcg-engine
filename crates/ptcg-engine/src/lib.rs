@@ -40,12 +40,12 @@ pub use catalog::{
     Ability, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender, AttackerKind,
     BaseDamageChange, CardCatalog, CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition, DamageMark,
-    Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FieldState, FirstTurn,
-    HandCondition, Hp, KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PassiveCount,
-    PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource, Provides, ProvidesWhen,
-    Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter,
-    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness,
-    WeaknessModifier, Whose,
+    DamageSize, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FieldState,
+    FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon, Passive, PassiveCondition,
+    PassiveCount, PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource, Provides,
+    ProvidesWhen, Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stacking,
+    Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};
@@ -60,8 +60,8 @@ pub use determinize::{
     DeclarableAbility, DeterminizeError, Excess, HandCard, HandSituation, InformationSet,
     KnockOutAttack, KnockOutSituation, LastAttackSituation, NotRebuilt, OpponentKnowledge,
     OpponentSide, OwnSide, PlayerEffectSituation, PokemonEffectSituation, PokemonSituation,
-    PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
-    TurnSituation, UsedAbilitySituation, ZoneProblem,
+    PrizeSituation, PrizesTakenSituation, PublicSide, Scene, SeenCard, Situation, SituationError,
+    SourceCard, TurnSituation, UsedAbilitySituation, ZoneProblem,
 };
 pub use effect::{
     AttackSource, CardFilter, CardSource, CardZone, ChoicePurpose, ChosenUse, Cmp, Cond, CustomCtx,

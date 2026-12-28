@@ -356,7 +356,7 @@ fn every_input_change_is_noticed() {
             let origin = Origin::Attack(active);
             let weaker = Passive::new(own(Position::Any), ContinuousEffect::MaxHp(-10));
             state
-                .apply_player_effect(YOU, weaker, Duration::ThisTurn, origin, YOU)
+                .apply_player_effect(YOU, weaker, Duration::ThisTurn, origin, YOU, Vec::new())
                 .unwrap();
         },
     ];
@@ -378,8 +378,14 @@ fn derived_values_follow_effects_on_a_player() {
     let printed = max_hp(&state);
 
     let effect = Passive::new(own(Position::Any), ContinuousEffect::MaxHp(20));
-    let applied =
-        state.apply_player_effect(YOU, effect, Duration::ThisTurn, Origin::Attack(active), YOU);
+    let applied = state.apply_player_effect(
+        YOU,
+        effect,
+        Duration::ThisTurn,
+        Origin::Attack(active),
+        YOU,
+        Vec::new(),
+    );
     assert_eq!(applied, Ok(true));
     assert_eq!(max_hp(&state), Hp(printed.0 + 20));
 
@@ -809,6 +815,8 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 active_only: false,
                 receiver_tag: None,
                 receiver_evolved: false,
+                receiver_with_ability: false,
+                used_up: None,
                 from: None,
                 source,
             },
@@ -820,6 +828,8 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 active_only: false,
                 receiver_tag: None,
                 receiver_evolved: false,
+                receiver_with_ability: false,
+                used_up: None,
                 from: None,
                 source,
             },

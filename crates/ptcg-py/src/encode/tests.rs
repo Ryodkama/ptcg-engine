@@ -4,9 +4,9 @@ use std::fmt::Debug;
 use ptcg_engine::{
     AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, BaseDamageChange,
     CardId, CardTag, CardTags, ConditionImmunity, ContinuousEffect, CounterChange,
-    CounterCondition, DamageCondition, DamageMark, EnergyType, GameConfig, KnockOutCondition,
-    NewActiveReason, Picks, PokemonAction, PrizeSource, Stage, TrainerKind, TriggerPokemon,
-    TriggerTiming, TriggerWhen, Whose,
+    CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType, GameConfig,
+    KnockOutCondition, NewActiveReason, Picks, PokemonAction, PrizeSource, SpecialCondition, Stage,
+    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -300,7 +300,8 @@ fn vocabulary_names_match_the_dictionary() {
             E::SurviveAttackOnHeads,
             E::AttackCostBecomes {
                 attack: AttackIndex(0),
-                colorless: 1,
+                energy_type: T::Colorless,
+                count: 1,
             },
             E::AttackCostLess(1),
             E::SurviveAttackThenDiscard,
@@ -316,6 +317,25 @@ fn vocabulary_names_match_the_dictionary() {
             E::WeaknessTimes(4),
             E::RetreatNeedsHeads,
             E::DamageToOpponentsActiveEvolved(30),
+            E::NoAttackDamageOf {
+                size: DamageSize::AtLeast(100),
+                when: DamageCondition::Always,
+            },
+            E::NoEnergyFromHand,
+            E::CannotReturnToHand,
+            E::KeepsCondition(SpecialCondition::Confused),
+            E::EvolvesFromHandAs {
+                name: CardId(1),
+                into: CardTag::Ex,
+            },
+            E::DamageToOpponentsActiveWithAbility(30),
+            E::DamageTakenThenDiscard {
+                amount: -60,
+                from: AttackerKind::OfType(T::Fire),
+            },
+            E::CannotEvolveFromHand,
+            E::TrainersNeedHeads,
+            E::CannotPlayPokemonWithAbility { except: None },
         ],
     );
     check_names(
@@ -337,7 +357,8 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::OwnDamagedInActiveByOpponent(T::Fire),
             TriggerWhen::BasicPutOnBench { except: None },
             TriggerWhen::OpponentsActiveBenched,
-            TriggerWhen::EnergyAttachedFromHand(Whose::Opponent),
+            TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+            TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
         ],
     );
 }

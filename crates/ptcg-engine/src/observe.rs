@@ -15,7 +15,7 @@ use crate::catalog::{ContinuousEffect, EnergyType, Passive, Provides, Trigger};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::decision::PendingDecision;
-use crate::effect::ChoicePurpose;
+use crate::effect::{ChoicePurpose, field_pokemon};
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::setup::SetupReport;
 use crate::state::GameState;
@@ -447,9 +447,17 @@ pub struct PlayerEffectView {
     effect: Passive,
     period: EffectPeriod,
     source: Option<EffectSource>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    except: Vec<CardIdx>,
 }
 
 impl PlayerEffectView {
+    /// 受けたときに場にいて、効果を受けなかったポケモンの、いちばん上のカード。もう場にいないものは出さない。
+    #[must_use]
+    pub fn except(&self) -> &[CardIdx] {
+        &self.except
+    }
+
     /// 受けるものと効果。「自分」は、効果を受けているプレイヤー。
     #[must_use]
     pub fn effect(&self) -> &Passive {
@@ -649,10 +657,14 @@ impl GameState {
             setup: self.setup_report(owner),
             effects: self
                 .recorded_player_effects(owner)
-                .map(|(effect, period, source)| PlayerEffectView {
+                .map(|(effect, period, source, except)| PlayerEffectView {
                     effect: effect.clone(),
                     period,
                     source: self.effect_source(source),
+                    except: except
+                        .iter()
+                        .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
+                        .collect(),
                 })
                 .collect(),
             knock_outs: self.knock_out_views(owner),
@@ -1450,6 +1462,7 @@ mod tests {
                 recipients: Recipients::Players(Whose::Own),
                 effect: cannot_play,
                 duration: Duration::OpponentsNextTurn,
+                per: None,
             },
         ]));
         let cards = TestCatalog::new()
@@ -1505,6 +1518,7 @@ mod tests {
             effect: Passive::new(Recipients::Players(Whose::Own), cannot_play),
             period: EffectPeriod::DuringTurn(turn + 1),
             source: Some(EffectSource::Trainer(ITEM)),
+            except: Vec::new(),
         };
         let all = (vec![retreat, listener.clone()], vec![on_player]);
         assert_eq!(seen(&mut game), all);

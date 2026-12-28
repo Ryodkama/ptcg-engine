@@ -343,9 +343,15 @@ impl<'a> Scope<'a> {
                     !chosen.iter().take(at).any(|before| before == id)
                 };
                 let chosen = chosen.iter().enumerate().filter(first);
-                chosen
-                    .filter_map(|(_, &id)| field_pokemon(state, id))
-                    .collect()
+                let chosen = chosen.filter_map(|(_, &id)| field_pokemon(state, id));
+                let put_in_play = self.vars.cards(var).iter().filter_map(|&card| {
+                    let zones = PlayerId::ALL.into_iter().map(|player| state.zones(player));
+                    zones
+                        .filter_map(|zones| zones.find_pokemon(card))
+                        .map(|(_, pokemon)| pokemon)
+                        .next()
+                });
+                chosen.chain(put_in_play).collect()
             }
             Target::EventPokemon => {
                 let pokemon = self.event.pokemon;
@@ -452,6 +458,26 @@ impl<'a> Scope<'a> {
                 }
                 PokemonFilter::AllOf(traits) => self.has_traits(pokemon, traits),
                 PokemonFilter::WithSkill(skill) => self.has_skill(pokemon, skill),
+                PokemonFilter::WithToolOrSpecialEnergy => {
+                    let special = |&card: &CardIdx| {
+                        let kind = self.state.card(card);
+                        let kind = kind.and_then(|card| self.state.catalog().kind(card.id()));
+                        matches!(kind, Some(CardKind::SpecialEnergy))
+                    };
+                    !pokemon.tools().is_empty() || pokemon.energies().iter().any(special)
+                }
+                PokemonFilter::SharesTypeWithField(player) => {
+                    let field = self.state.zones(self.player(player)).field();
+                    let derived = self.state.derived();
+                    let types = |pokemon: &FieldPokemon| {
+                        derived
+                            .pokemon(pokemon.card())
+                            .map_or(&[][..], PokemonDerived::types)
+                    };
+                    let own = types(pokemon);
+                    let mut others = field.flat_map(types);
+                    others.any(|other| own.contains(other))
+                }
             })
             .collect()
     }
@@ -488,9 +514,9 @@ impl<'a> Scope<'a> {
         self.card_has_traits(card, traits)
             && !(traits.except_this && Some(pokemon.id()) == self.pokemon)
             && (!traits.damaged || pokemon.damage_counters().0 > 0)
-            && traits
-                .energy_type
-                .is_none_or(|wanted| values(&|values| values.types().contains(&wanted)))
+            && has_types(traits, &|wanted| {
+                values(&|values| values.types().contains(&wanted))
+            })
             && (!traits.with_ability || values(&PokemonDerived::abilities_active))
             && traits.energy.is_none_or(|energy| match energy {
                 EnergyFilter::Attached => !pokemon.energies().is_empty(),
@@ -501,6 +527,9 @@ impl<'a> Scope<'a> {
                     .any(|&energy| !self.matches(energy, &CardFilter::BasicEnergy, &[])),
                 EnergyFilter::AtLeast { energy_type, count } => {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
+                }
+                EnergyFilter::AtMost(count) => {
+                    values(&|values| values.energy().total() <= u32::from(count))
                 }
             })
             && traits.tool.is_none_or(|tool| {
@@ -522,6 +551,9 @@ impl<'a> Scope<'a> {
             && !(traits.evolved && self.matches(card, &CardFilter::BasicPokemon, &[]))
             && traits.tag.is_none_or(|tag| has_tag(state, card, tag))
             && traits.name.is_none_or(|name| same_name(state, card, name))
+            && traits
+                .name_part
+                .is_none_or(|part| self.matches(card, &CardFilter::NameContains(part), &[]))
             && traits
                 .except_name
                 .is_none_or(|name| !same_name(state, card, name))
@@ -565,6 +597,9 @@ impl<'a> Scope<'a> {
             PokemonFilter::AllOf(traits) => {
                 let recorded = PokemonTraits {
                     energy_type: traits.energy_type,
+                    or_type: traits.or_type,
+                    except_type: traits.except_type,
+                    name_part: traits.name_part,
                     stage: traits.stage,
                     evolved: traits.evolved,
                     tag: traits.tag,
@@ -574,14 +609,14 @@ impl<'a> Scope<'a> {
                 };
                 traits == recorded
                     && self.card_has_traits(record.card, traits)
-                    && traits
-                        .energy_type
-                        .is_none_or(|wanted| record.types.contains(&wanted))
+                    && has_types(traits, &|wanted| record.types.contains(&wanted))
             }
             PokemonFilter::WithSkill(skill @ Skill::Attack(_)) => {
                 self.matches(record.card, &CardFilter::WithSkill(skill), &[])
             }
-            PokemonFilter::WithSkill(Skill::Ability(_))
+            PokemonFilter::SharesTypeWithField(_)
+            | PokemonFilter::WithToolOrSpecialEnergy
+            | PokemonFilter::WithSkill(Skill::Ability(_))
             | PokemonFilter::Damaged
             | PokemonFilter::Other(_)
             | PokemonFilter::OtherWithTag(..)
@@ -660,13 +695,12 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .filter_map(|player| state.zones(player).stadium())
                 .collect(),
-            CardSource::Chosen(var) => self
-                .vars
-                .cards(var)
-                .iter()
-                .copied()
-                .filter(|&card| !on_field(state, card))
+            CardSource::StadiumOf(player) => state
+                .zones(self.player(player))
+                .stadium()
+                .into_iter()
                 .collect(),
+            CardSource::Chosen(var) => self.vars.cards(var).to_vec(),
         };
         cards.into_iter().filter(keep).collect()
     }
@@ -714,6 +748,13 @@ impl<'a> Scope<'a> {
             &Expr::PrizesRemaining(player) => {
                 len(self.state.zones(self.player(player)).prizes().len())
             }
+            &Expr::PrizesTakenLastTurn(player) => {
+                let (turn, player) = (self.state.turn(), self.player(player));
+                self.state
+                    .history()
+                    .prizes_taken_last_turn(turn, player)
+                    .into()
+            }
             &Expr::DamageCounters(target) => total(
                 self.targets(target)
                     .iter()
@@ -741,6 +782,9 @@ impl<'a> Scope<'a> {
             &Expr::EnergiesOf(target, energy_type) => {
                 self.energies(target, |values| values.energy().count_of(energy_type))
             }
+            &Expr::EnergiesOfEither(target, first, second) => self.energies(target, |values| {
+                values.energy().count_of_either(first, second)
+            }),
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
                 total(
@@ -871,6 +915,20 @@ impl<'a> Scope<'a> {
                     .find_pokemon(pokemon.card())
                     .is_some_and(|at| at.zone == Zone::Active)
             }),
+            &Cond::Resists(target, wanted) => {
+                let derived = self.state.derived();
+                self.targets(target).iter().any(|pokemon| {
+                    let values = derived.pokemon(pokemon.card());
+                    let resistance = values.and_then(PokemonDerived::resistance);
+                    resistance.is_some_and(|resistance| resistance.energy_type == wanted)
+                })
+            }
+            &Cond::Matches(target, filter) => {
+                let matching = self.pokemon_group(PokemonGroup::BothFields, filter);
+                self.targets(target)
+                    .iter()
+                    .any(|pokemon| matching.iter().any(|found| found.id() == pokemon.id()))
+            }
             &Cond::EnergiesOverCost(more) => {
                 let declared = self.attacks.used.first();
                 let cost = declared.and_then(|&attack| {
@@ -936,6 +994,14 @@ impl Scope<'_> {
     }
 }
 
+/// `traits` のタイプの条件を満たすか。`is` は、このタイプか。
+fn has_types(traits: PokemonTraits, is: &dyn Fn(EnergyType) -> bool) -> bool {
+    traits
+        .energy_type
+        .is_none_or(|wanted| is(wanted) || traits.or_type.is_some_and(is))
+        && !traits.except_type.is_some_and(is)
+}
+
 /// 番号が `id` の場のポケモン。
 pub(crate) fn field_pokemon(state: &GameState, id: PokemonId) -> Option<&FieldPokemon> {
     PlayerId::ALL.into_iter().find_map(|player| {
@@ -999,7 +1065,20 @@ fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
 /// 2 進化 `card` を、場のたねポケモン `pokemon` へ、今 1 進化をとばして進化させてよいか。
 /// 進化の時期の制限（上級ガイド p.8）を守る。
 pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
-    timing_allows(state, pokemon) && can_skip_stage1(state, card, pokemon.card())
+    timing_allows(state, pokemon)
+        && can_skip_stage1(state, card, pokemon.card())
+        && may_leave_hand_to_evolve(state, card)
+}
+
+/// `card` が手札にあるなら、出して進化させられるか。手札のほかからなら、いつでも進化できる。
+pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool {
+    let Some(owner) = state.card(card).map(CardInstance::owner) else {
+        return false;
+    };
+    let in_hand = state.zones(owner).hand().contains(&card);
+    let derived = || state.derived();
+    !in_hand
+        || (derived().may_evolve_from_hand(owner) && derived().may_play_card(state, owner, card))
 }
 
 /// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
@@ -1047,16 +1126,7 @@ fn evolves_into(
         && id(card)
             .zip(id(pokemon.card()))
             .is_some_and(|(evolution, base)| state.catalog().can_evolve_from(evolution, base))
-}
-
-/// `card` が場のポケモンか、それに付いているか重なっているカードか。
-fn on_field(state: &GameState, card: CardIdx) -> bool {
-    PlayerId::ALL.into_iter().any(|player| {
-        state
-            .zones(player)
-            .field()
-            .any(|pokemon| pokemon.cards().any(|held| held == card))
-    })
+        && may_leave_hand_to_evolve(state, card)
 }
 
 /// `card` が持ち主の山札にあるか。
@@ -1138,7 +1208,19 @@ impl Scope<'_> {
                 let derived = state.derived();
                 derived.may_play_card(state, instance.owner(), card)
             }),
-            CardFilter::CanBeBenched => catalog.can_be_benched(id),
+            CardFilter::CanBeBenched => {
+                catalog.can_be_benched(id)
+                    && state.card(card).is_some_and(|instance| {
+                        let owner = instance.owner();
+                        !state.zones(owner).hand().contains(&card)
+                            || state.derived().may_play_card(state, owner, card)
+                    })
+            }
+            CardFilter::ResistsType(wanted) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                let resistance = stats.and_then(|stats| stats.resistance);
+                resistance.is_some_and(|resistance| resistance.energy_type == *wanted)
+            }
             CardFilter::PokemonOfStage(wanted) => {
                 matches!(kind, CardKind::Pokemon { stage, .. } if stage == *wanted)
             }

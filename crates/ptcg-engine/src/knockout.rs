@@ -415,14 +415,21 @@ fn change_once(
     prizes
 }
 
-/// `player` が、自分のサイドを `count` 枚とる段を積む。とったあとで勝敗を判定する。`count` は、残りの枚数以下。
-pub(crate) fn take_prizes(state: &mut GameState, player: PlayerId, count: u8) {
+/// `first` の、続けて `then` のプレイヤーが、自分のサイドをその枚数とる段を積む。どちらもとったあとで勝敗を
+/// 判定する。枚数は、残りの枚数以下。
+pub(crate) fn take_prizes(
+    state: &mut GameState,
+    first: (PlayerId, u8),
+    then: Option<(PlayerId, u8)>,
+) {
     state.push_frame(Frame::KnockOut(KnockOutFrame::Judge));
-    state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
-        player,
-        count,
-        taken: 0,
-    }));
+    for (player, count) in then.into_iter().chain([first]) {
+        state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
+            player,
+            count,
+            taken: 0,
+        }));
+    }
 }
 
 /// 残り HP のある場のポケモン `target` が、ダメカンを `counters` 個のせるときぜつするか。
@@ -735,6 +742,10 @@ impl KnockOutFrame {
             Location::new(player, Zone::Prizes),
             Location::new(player, Zone::Hand),
         )?;
+        // ポケモンチェックは、どちらの番にも含まない。
+        if let Some(turn) = state.turn().filter(|turn| turn.phase() == Phase::Turn) {
+            state.history_mut().record_prize(turn, player);
+        }
         // 判断はとった枚数が count に届く前にだけ出すので、あふれない。
         state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
             player,

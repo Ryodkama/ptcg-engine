@@ -430,7 +430,10 @@ fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
                     .is_some_and(|name| !name.contains(['「', '」', '『']))
             })
             .filter(|&end| end > 0)
-            .filter_map(|end| Some((Value::CardName(text.get(..end)?.to_owned()), end)))
+            .filter_map(|end| Some((text.get(..end)?, end)))
+            // 「エリカのポケモン」は、カードの名前ではなく、名前のまとまりを指す。
+            .filter(|(name, _)| !name.ends_with("のポケモン"))
+            .map(|(name, end)| (Value::CardName(name.to_owned()), end))
             .collect(),
     }
 }
@@ -515,6 +518,14 @@ mod tests {
             t.matches("自分の山札から「A」と「B」を1枚選び、手札に加える。")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_group_of_owned_pokemon_is_not_a_card_name() {
+        let t = template("自分の山札から「{card_name}」を1枚選び、手札に加える。");
+        let text = |name: &str| format!("自分の山札から「{name}」を1枚選び、手札に加える。");
+        assert!(t.matches(&text("エリカのポケモン")).is_none());
+        assert!(t.matches(&text("エリカのモンジャラ")).is_some());
     }
 
     #[test]

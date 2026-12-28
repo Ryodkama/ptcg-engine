@@ -18,8 +18,8 @@ pub use situation::{
     DeckCard, DeckCardGroup, DeckPlace, DeckSituation, DeclarableAbility, HandCard, HandSituation,
     KnockOutAttack, KnockOutSituation, LastAttackSituation, OpponentKnowledge, OpponentSide,
     OwnSide, PlayerEffectSituation, PokemonEffectSituation, PokemonSituation, PrizeSituation,
-    PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard, TurnSituation,
-    UsedAbilitySituation,
+    PrizesTakenSituation, PublicSide, Scene, SeenCard, Situation, SituationError, SourceCard,
+    TurnSituation, UsedAbilitySituation,
 };
 
 use crate::card::CardInstance;

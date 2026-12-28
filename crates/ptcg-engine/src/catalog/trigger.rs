@@ -35,9 +35,10 @@ pub enum TriggerWhen {
     /// 相手の番に、相手のバトルポケモンがベンチにもどるたび。入れ替えでも、にげるでも働き、場を離れたときは
     /// 働かない（公式 Q&A のムウマージex「うずまくことだま」とフトゥー博士のシナリオ）。
     OpponentsActiveBenched,
-    /// 手札からエネルギーをポケモンにつけるたび。つけたのが `Whose` のプレイヤーのとき。効果で手札から
-    /// つけたときも働く。
-    EnergyAttachedFromHand(Whose),
+    /// 手札からエネルギーをポケモンにつけるたび。効果で手札からつけたときも働く。
+    EnergyAttachedFromHand(TriggerPokemon),
+    /// 手札からポケモンを出して進化させるたび。効果で手札から進化させたときも働く。進化したあとの場で照合する。
+    EvolvedFromHand(TriggerPokemon),
     /// 番のプレイヤーが、たねポケモン（このタイプをのぞく）をベンチに出すたび。手札からでも、効果でほかの
     /// 領域からでも働く。スタジアムだけが持つ。
     BasicPutOnBench {
