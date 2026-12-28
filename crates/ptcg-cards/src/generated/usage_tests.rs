@@ -4,12 +4,12 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AbilityIndex, CardId, Choice, DamageCounters, DecisionKind, EnergyType, Event, PlayerId,
-    SpecialCondition, Stage, TrainerKind, Zone,
+    AbilityIndex, CardId, Choice, DamageCounters, DamageMark, DecisionKind, EnergyType, Event,
+    PlayerId, SpecialCondition, Stage, TrainerKind, Zone,
 };
 
 use crate::data::{CardData, Pokemon};
-use crate::testing::{ability, attack, basic, db, energy, trainer};
+use crate::testing::{NOT_TESTED, ability, attack, basic, db, energy, trainer};
 
 /// 50 ダメージのワザを持つ、HP 100 のポケモン。
 const PLAIN: CardId = CardId(1);
@@ -498,6 +498,115 @@ fn the_deck_is_not_shuffled_without_an_energy_to_return() {
             game.apply(first);
         }
         assert_eq!(shuffles(&mut game), shuffled);
+    }
+}
+
+const CALAMITY: &str =
+    "のぞむなら、場に出ているスタジアムをトラッシュする。その場合、120ダメージ追加。";
+const STURDY: &str = "このポケモンのHPがまんたんの状態で、このポケモンがワザのダメージを受けてきぜつするとき、きぜつせず、残りHPが「10」の状態で場に残る。";
+
+/// `base` ダメージ＋の [`CALAMITY`] を、スタジアム `stadium` の出ている場で `defender` に使ったあと。`discard`
+/// なら、スタジアムをトラッシュして 120 ダメージを足す。
+fn after_calamity(
+    base: u16,
+    discard: bool,
+    stadium: &str,
+    tool: &str,
+    defender: Pokemon,
+    counters: u16,
+) -> Game {
+    const FIELD: CardId = CardId(7);
+    let mut user = fighter(HOLDER, "ワザのポケモン");
+    user.attacks = vec![attack(Some((base, Some(DamageMark::Plus))), CALAMITY)];
+    let defending = pokemon(defender.id).counters(counters);
+    let cards = db(vec![
+        CardData::Pokemon(user),
+        CardData::Pokemon(fighter(PLAIN, "ふつうのポケモン")),
+        CardData::Pokemon(defender),
+        energy(FIRE.0),
+        trainer(CARD.0, TrainerKind::Tool, tool),
+        trainer(FIELD.0, TrainerKind::Stadium, stadium),
+    ]);
+    let you = Side::new().active(HOLDER).stadium(FIELD);
+    let opponent = Side::new().active(defending.tools([CARD])).bench(PLAIN);
+    let mut game = Scenario::new(cards)
+        .you(you.prizes([FIRE; 3]).deck([FIRE; 5]))
+        .opponent(opponent.prizes([FIRE; 3]).deck([FIRE; 5]))
+        .build();
+    game.use_attack(0);
+    if discard {
+        game.yes();
+    } else {
+        game.no();
+    }
+    let _ = game.waiting();
+    game
+}
+
+fn defender(hp: u16, stage: Stage) -> Pokemon {
+    let mut defender = basic(NAMED.0, "うけるポケモン", hp);
+    defender.stage = stage;
+    if stage != Stage::Basic {
+        defender.evolves_from = Some("ふつうのポケモン".to_owned());
+    }
+    defender
+}
+
+/// 「きぜつせず、残りHPが「10」の状態で場に残る」が働いたら、同じワザでスタジアムがなくなって最大 HP が
+/// 下がっても残る。働かなかったら、最大 HP が下がったときにきぜつする（公式 Q&A のトドロクツキex
+/// 「カラミティストーム」と、げんきのハチマキ、エキサイトスタジアム、ピカチュウex「がんばりハート」）。
+#[test]
+fn a_survivor_stays_when_the_attack_lowers_its_max_hp() {
+    let stadium = "おたがいの場のたねポケモン全員の最大HPは、それぞれ「＋30」される。";
+    let mut sturdy = defender(200, Stage::Basic);
+    sturdy.abilities.push(ability(STURDY));
+
+    let game = after_calamity(110, true, stadium, NOT_TESTED, sturdy.clone(), 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(19));
+    assert_eq!(count(&game, OPPONENT, Zone::Discard), 0);
+
+    // 230 に届かない 220 ダメージ。
+    let game = after_calamity(100, true, stadium, NOT_TESTED, sturdy.clone(), 0);
+    assert!(game.ids(OPPONENT, Zone::Discard).contains(&NAMED));
+
+    // スタジアムが残れば、ダメカンは 22 個（公式 Q&A のケッキングex）。
+    let game = after_calamity(230, false, stadium, NOT_TESTED, sturdy, 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(22));
+
+    // どうぐの効果で残ったときも同じ。
+    let tool = "このカードをつけているポケモンのHPがまんたんの状態で、相手のポケモンからワザのダメージを受けてきぜつするとき、そのポケモンはきぜつせず、残りHPが「10」の状態で場に残る。その後、このカードをトラッシュする。";
+    let plain = defender(200, Stage::Basic);
+    let game = after_calamity(110, true, stadium, tool, plain, 0);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(19));
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [CARD]);
+}
+
+/// 残り HP 以上のダメージを与えても、同じワザで、最大 HP を下げていたスタジアムがなくなって残り HP ができたら、
+/// きぜつしない（公式 Q&A のトドロクツキex「カラミティストーム」とグラビティーマウンテン）。
+#[test]
+fn a_pokemon_is_not_knocked_out_when_the_attack_restores_its_max_hp() {
+    let stadium = "おたがいの場の2進化ポケモン全員の最大HPは、それぞれ「-30」される。";
+    let stage2 = || defender(330, Stage::Stage2);
+    let game = after_calamity(100, true, stadium, NOT_TESTED, stage2(), 10);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(32));
+    assert_eq!(count(&game, OPPONENT, Zone::Discard), 0);
+    // トラッシュしなければ、残り HP がなくなる。
+    let game = after_calamity(220, false, stadium, NOT_TESTED, stage2(), 10);
+    assert!(game.ids(OPPONENT, Zone::Discard).contains(&NAMED));
+}
+
+/// どうぐの効果をなくすスタジアムがワザの効果でなくなれば、「ワザのダメージを受けたとき」のどうぐが働く。
+/// 受けたときの効果は、ワザの効果のあとに行う（上級ガイド p.5、62）。
+#[test]
+fn a_tool_works_after_the_attack_discards_the_stadium_negating_it() {
+    let stadium =
+        "おたがいのポケモン全員についている「ポケモンのどうぐ」の効果は、すべてなくなる。";
+    let tool = "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、自分の山札を2枚引く。";
+    for (discard, drawn) in [(true, 2), (false, 0)] {
+        let target = defender(330, Stage::Basic);
+        let game = after_calamity(100, discard, stadium, tool, target, 0);
+        // 次の番の始めに 1 枚引く。
+        assert_eq!(count(&game, OPPONENT, Zone::Hand), drawn + 1);
     }
 }
 

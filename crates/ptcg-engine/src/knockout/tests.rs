@@ -587,3 +587,22 @@ fn a_tiebreak_survives_save_and_restore() {
 mod bench;
 mod by_effect;
 mod effects;
+
+/// 残り HP 10 で残ったポケモンは、同じワザの間に最大 HP が下がっても残る（公式 Q&A のトドロクツキex
+/// 「カラミティストーム」）。残ったあとにダメカンが増えていれば、きぜつする（公式の記述なし）。
+#[test]
+fn a_survivor_keeps_ten_hp_unless_more_counters_were_placed() {
+    for (after, left) in [(0, 5), (1, 7)] {
+        let mut game = Scenario::new(cards())
+            .you(side(ATTACKER, 3))
+            .opponent(side(PLAIN, 3))
+            .build();
+        let pokemon = game.active(OPPONENT).card();
+        // 最大 HP が下がったあとの場面なので、HP 60 に 6 個のっている。
+        game.place_damage_counters(pokemon, 6);
+        let survivor = Survivor::new(game.state(), pokemon).unwrap();
+        game.place_damage_counters(pokemon, after);
+        keep_survivors(game.state_mut(), &[survivor]).unwrap();
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(left));
+    }
+}

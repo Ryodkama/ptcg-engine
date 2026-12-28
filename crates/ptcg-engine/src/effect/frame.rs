@@ -25,7 +25,7 @@ use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
-use crate::knockout::{self, AttackKnockOut};
+use crate::knockout::{self, AttackKnockOut, Survivor};
 use crate::play::{has_room_for_tool, trainer_effect_usable};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
@@ -113,6 +113,9 @@ struct AttackChain {
     /// ダメージを計算するときの、ワザを使うポケモンのエネルギー。前の版の保存データには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     energy: Option<AttackerEnergy>,
+    /// ワザのダメージできぜつせず、残り HP が 10 で残ったポケモン。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    survivors: Vec<Survivor>,
 }
 
 /// 効果を進めた結果。
@@ -701,6 +704,11 @@ impl EffectFrame {
     /// ワザのダメージをのせて残り HP がなくなったポケモン。
     pub(crate) fn knocked_out_by_damage(&self) -> &[(PokemonId, AttackKnockOut)] {
         &self.knocked_out_by_damage
+    }
+
+    /// ワザのダメージできぜつせず、残り HP が 10 で残ったポケモン。
+    pub(crate) fn survivors(&self) -> &[Survivor] {
+        self.using.as_ref().map_or(&[], |using| &using.survivors)
     }
 
     /// 出来事に合わせて働く効果として、「このポケモン」を `pokemon` にする。期限付きのリスナーでは、
@@ -2205,6 +2213,7 @@ impl EffectFrame {
             // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
             let mut amount =
                 knockout::attack_damage_counters(state, &derived, target, result.amount)?;
+            let would_be_lethal = knockout::is_lethal(state, &derived, target, result.amount);
             if knockout::is_lethal(state, &derived, target, amount) {
                 let sources = derived.pokemon(target).map(PokemonDerived::survive_coins);
                 match self.flip_for_damage(state, target, true, sources, &mut coins) {
@@ -2228,10 +2237,12 @@ impl EffectFrame {
                 }
                 tools.extend(survival.map(|tool| (target, tool)));
             }
-            amounts.push(amount);
+            let survived = would_be_lethal && !knockout::is_lethal(state, &derived, target, amount);
+            amounts.push((amount, survived));
         }
         // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
-        for ((target, result), amount) in targets.into_iter().zip(results).zip(amounts) {
+        for ((target, result), (amount, survived)) in targets.into_iter().zip(results).zip(amounts)
+        {
             let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
             let knocked_out = |state: &GameState| {
                 state.pokemon_id(target).is_some_and(|id| {
@@ -2242,6 +2253,10 @@ impl EffectFrame {
             };
             let alive_before = !knocked_out(state);
             state.place_damage_counters(target, amount, Some(attacker))?;
+            if survived {
+                let using = self.using.get_or_insert_default();
+                using.survivors.extend(Survivor::new(state, target));
+            }
             // 残り HP より多くても、計算したダメージの全部を与えたとする。
             let to_opponents_active = state
                 .find_pokemon(target)
