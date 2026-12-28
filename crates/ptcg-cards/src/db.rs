@@ -12,9 +12,9 @@ use std::fmt;
 use std::io;
 
 use ptcg_engine::{
-    Ability, Attack, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags,
-    DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
-    SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
+    Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardTag,
+    CardTags, DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
+    SkillNameId, SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -24,7 +24,7 @@ use crate::data::{
 use crate::name_part::NameParts;
 use crate::owner::owner_of;
 use crate::registry::{Registry, RegistryError};
-use crate::skill_name::Skills;
+use crate::skill_name::{Skills, skill_name_id};
 use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
@@ -407,6 +407,11 @@ impl CardCatalog for CardDb {
     fn has_skill(&self, id: CardId, skill: Skill) -> bool {
         self.groups(id)
             .is_some_and(|groups| groups.skills.contains(skill))
+    }
+
+    fn attack_name(&self, attack: AttackRef) -> Option<SkillNameId> {
+        let attacks = &self.pokemon(attack.card)?.attacks;
+        skill_name_id(&attacks.get(usize::from(attack.attack.0))?.name)
     }
 
     fn tags(&self, id: CardId) -> CardTags {

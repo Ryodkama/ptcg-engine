@@ -3,11 +3,12 @@
 use std::sync::LazyLock;
 
 use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
+use ptcg_cards::skill_name_id;
 use ptcg_engine::{
     Ability, AbilityLimit, Activated, AttackerKind, CardTag, ConditionImmunity, CounterChange,
-    CounterCondition, Declared, DeclaredWhen, EnergyFilter, FieldFilter, Hp, KnockOutCondition,
-    Passive, PassiveCondition, Position, SwitchReceiver, TagFilter, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect,
+    CounterCondition, Declared, DeclaredWhen, EnergyFilter, FieldFilter, HandCondition, Hp,
+    KnockOutCondition, Passive, PassiveCondition, Position, SwitchReceiver, TagFilter, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect,
 };
 
 use super::phrases::{
@@ -1730,6 +1731,11 @@ fn text_of(key: &str) -> String {
         .replace("別の「{card_name}」を使", &format!("別の「{NAME}」を使"))
         // 特性の名前
         .replace("特性（「{card_name}」", "特性（「いたずらロック」")
+        // ワザの名前
+        .replace(
+            "ワザ「{card_name}」を使うための",
+            "ワザ「ガッツファイト」を使うための",
+        )
         // 1 つ目と同じ名前
         .replace(
             "「{card_name}」を出した番でも",
@@ -1959,4 +1965,118 @@ fn switching_pokemon_of_a_type_needs_one_in_the_active_spot() {
             },
         ])
     );
+}
+
+// --- 継続効果とサイド（#260） ---
+
+const BY_ATTACK_DAMAGE: KnockOutCondition = KnockOutCondition::AttackDamage(FROM_OPPONENT);
+
+#[test]
+fn passives_about_healing_types_and_bench_damage() {
+    let water = own().of_type(EnergyType::Water);
+    for (text, expected) in [
+        (
+            "このポケモンがいるかぎり、自分の水ポケモンが使うワザの、相手のベンチポケモンへのダメージは「+30」される。この特性の効果は重ならない。",
+            vec![on_field(water, ContinuousEffect::DamageToOpponentsBench(30)).once()],
+        ),
+        (
+            "このポケモンが使うワザのダメージは、抵抗力と、相手のバトルポケモンにかかっている効果を計算しない。",
+            vec![
+                on_this(ContinuousEffect::IgnoresResistance),
+                on_this(ContinuousEffect::IgnoresOpponentsActiveEffects),
+            ],
+        ),
+        (
+            "このポケモンは、場にいるかぎりもとのタイプに加え、自分のベンチポケモン全員と同じタイプも持つ。（2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）",
+            vec![on_this(ContinuousEffect::AddTypesOfOwnBench)],
+        ),
+        (
+            "自分の手札が5枚なら、このポケモンがきぜつしても、相手はサイドをとれない。",
+            vec![
+                on_this(ContinuousEffect::NoPrizesTaken(KnockOutCondition::Any))
+                    .only_while(PassiveCondition::Hand(HandCondition::OwnExactly(5))),
+            ],
+        ),
+    ] {
+        assert_passives(text, expected);
+    }
+    assert_trainer_passives(
+        TrainerKind::Stadium,
+        "おたがいのポケモン全員は、HPを回復するとき、回復するHPが2倍になる。",
+        vec![on_field(
+            field(Whose::Both, Position::Any),
+            ContinuousEffect::HealsDouble,
+        )],
+    );
+}
+
+/// タイプの注記は、ベンチポケモンのタイプを足す効果にだけ付く。
+#[test]
+fn the_note_about_types_needs_the_effect() {
+    assert!(is_no_phrase(try_ability(
+        "このポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。（2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）"
+    )));
+}
+
+#[test]
+fn an_attack_with_a_name_in_the_list_can_cost_less() {
+    let text = |name: &str| {
+        format!(
+            "このポケモンがいるかぎり、自分のポケモンは、ワザ「{name}」を使うためのエネルギーが、無色エネルギー1個ぶん少なくなる。"
+        )
+    };
+    let attack = skill_name_id("ガッツファイト").unwrap();
+    let cheaper = ContinuousEffect::AttackCostNamed { attack, amount: -1 };
+    assert_passives(&text("ガッツファイト"), vec![on_field(own(), cheaper)]);
+    assert!(try_ability(&text("一覧に無いワザ")).is_err());
+}
+
+#[test]
+fn a_stadium_lowers_the_prizes_of_a_kind_of_pokemon() {
+    let text = |whose| {
+        format!(
+            "{whose}の無色ポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは1枚少なくなる。"
+        )
+    };
+    assert_trainer_passives(
+        TrainerKind::Stadium,
+        &text("おたがい"),
+        vec![on_field(
+            field(Whose::Both, Position::Any).of_type(EnergyType::Colorless),
+            ContinuousEffect::PrizesTaken {
+                amount: -1,
+                when: BY_ATTACK_DAMAGE,
+            },
+        )],
+    );
+    // 相手のポケモンでは、「相手のポケモンから」がどちらを指すか決まらない。
+    assert!(try_trainer(TrainerKind::Stadium, &text("相手")).is_err());
+}
+
+#[test]
+fn a_tool_works_only_for_the_kind_of_its_holder() {
+    let text = |holder| {
+        format!(
+            "このカードをつけている{holder}が、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の山札から好きなカードを1枚選び、手札に加える。そして山札を切る。"
+        )
+    };
+    let search = Effect::search_deck(
+        CardFilter::Any,
+        Selection::Exactly(c(1)),
+        Destination::Hand,
+        Var(0),
+    );
+    let mega = Cond::Matches(Target::This, PokemonFilter::WithTag(CardTag::MegaEx));
+    let expected = Trigger {
+        when: TriggerWhen::KnockedOut {
+            pokemon: TriggerPokemon::This,
+            when: BY_ATTACK_DAMAGE,
+        },
+        effect: Effect::when(mega, search),
+    };
+    assert_eq!(
+        trainer(TrainerKind::Tool, &text("「メガシンカex」")),
+        TrainerText::Triggers(vec![expected])
+    );
+    assert!(try_trainer(TrainerKind::Tool, &text("知らないもの")).is_err());
 }

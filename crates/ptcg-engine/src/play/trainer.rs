@@ -1,6 +1,7 @@
 //! 手札のトレーナーズを使う：グッズ、サポート、スタジアム、ポケモンのどうぐ（上級ガイド p.10〜11）。
 
 use crate::applied::Origin;
+use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
@@ -178,16 +179,8 @@ fn same_name(state: &GameState, a: CardIdx, b: CardIdx) -> bool {
     }
 }
 
-/// どうぐかエネルギー `card` を、カードの定義の上で `pokemon` につけられるか。
-pub(crate) fn can_attach(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
-    match (state.card(card), state.card(pokemon.card())) {
-        (Some(card), Some(target)) => state.catalog().can_attach(card.id(), target.id()),
-        (None, _) | (_, None) => false,
-    }
-}
-
 fn can_attach_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
-    has_room_for_tool(state, pokemon) && can_attach(state, tool, pokemon)
+    has_room_for_tool(state, pokemon) && can_attach(state, tool, pokemon.card())
 }
 
 /// 場の `pokemon` に、「ポケモンのどうぐ」をもう 1 枚つけられるか。

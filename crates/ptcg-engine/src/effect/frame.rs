@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
+use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
     CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
@@ -1655,6 +1656,11 @@ impl EffectFrame {
                     if blocked || shielded.contains(&card) {
                         continue;
                     }
+                    let doubled = derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::heals_double);
+                    let times = if doubled { 2 } else { 1 };
+                    let counters = DamageCounters(counters.0.saturating_mul(times));
                     if state.heal(card, counters)? != DamageCounters::default() {
                         self.mark_performed();
                     }
@@ -3360,13 +3366,13 @@ fn attach_energy(
     let (Some(energy), Some(holder)) = (state.card(card), state.card(pokemon)) else {
         return Ok(false);
     };
-    let (id, target) = (energy.id(), holder.id());
+    let id = energy.id();
     // 相手のポケモンには、自分のカードをつけない。
     if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
         return Ok(false);
     }
     let owner = energy.owner();
-    let allowed = catalog.can_attach(id, target);
+    let allowed = can_attach(state, card, pokemon);
     match locate(state, card) {
         Some(Place::Pile(from)) => {
             // 選んだあとで、手札から出せなくなっていることもある。

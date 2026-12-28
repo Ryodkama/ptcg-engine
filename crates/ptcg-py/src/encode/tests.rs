@@ -5,7 +5,7 @@ use ptcg_engine::{
     AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, BaseDamageChange,
     CardId, CardTag, CardTags, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType, GameConfig,
-    KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource,
+    KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource, SkillNameId,
     SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
@@ -344,6 +344,14 @@ fn vocabulary_names_match_the_dictionary() {
             E::CannotEvolveFromHand,
             E::TrainersNeedHeads,
             E::CannotPlayPokemonWithAbility { except: None },
+            E::AddTypesOfOwnBench,
+            E::AttackCostNamed {
+                attack: SkillNameId(0),
+                amount: -1,
+            },
+            E::HealsDouble,
+            E::DamageToOpponentsBench(30),
+            E::IgnoresResistance,
         ],
     );
     check_names(

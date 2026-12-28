@@ -26,8 +26,8 @@ pub(crate) use ability::{
     ability_choices, benched_from_hand, hand_ability_choices, is_declared, use_ability,
 };
 pub(crate) use trainer::{
-    attach_tool, can_attach, hand_choices, has_room_for_tool, play, played_together,
-    stadium_choice, trainer_effect_usable, use_stadium,
+    attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
+    trainer_effect_usable, use_stadium,
 };
 
 /// 使うときの処理の 1 段。

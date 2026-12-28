@@ -81,6 +81,10 @@ fn evolve_any_turn(position: Option<Position>) -> Vec<Passive> {
 /// 弱点の計算のしかたの注記。タイプだけを変え、計算のしかたはカードのままなので、部品は変わらない。
 pub(crate) const WEAKNESS_NOTE: &str = "弱点は「×2」で計算する。";
 
+/// ベンチポケモンのタイプを足す効果の注記。どのポケモンのタイプもすべて足すので、部品は変わらない。
+pub(crate) const BENCH_TYPES_NOTE: &str =
+    "（2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）";
+
 /// 「〜なら、」の「〜」。
 pub(crate) const WHILES: &[While] = &[
     While {
@@ -133,6 +137,13 @@ pub(crate) const WHILES: &[While] = &[
             Ok(PassiveCondition::Hand(HandCondition::OpponentsExactly(
                 count,
             )))
+        },
+    },
+    While {
+        key: "自分の手札が{n}枚",
+        build: |p| {
+            let count = small(p.n(0)?)?;
+            Ok(PassiveCondition::Hand(HandCondition::OwnExactly(count)))
         },
     },
     While {
@@ -342,5 +353,72 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             };
             Ok(vec![this(prizes).only_while(all_in_play(p, 1)?)])
         },
+    },
+    // --- #260 で足したもの ---
+    // ワザのダメージのほか、特性の効果やポケモンチェックできぜつしても働く（公式 Q&A のキュウコン「まやかし」）。
+    PassivePhrase {
+        key: "このポケモンがきぜつしても、相手はサイドをとれない。",
+        build: |_| {
+            Ok(vec![this(ContinuousEffect::NoPrizesTaken(
+                KnockOutCondition::Any,
+            ))])
+        },
+    },
+    // 「相手」は、きぜつしたポケモンの持ち主の相手。
+    PassivePhrase {
+        key: "{field}が、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは{n}枚少なくなる。",
+        build: |p| {
+            let recipients = field_of(p)?;
+            if recipients.whose == OPPONENT {
+                return Err(BuildError::Unsupported(
+                    "「相手」がどちらを指すか決まらない",
+                ));
+            }
+            let less = i8::try_from(p.n(0)?)
+                .map_err(|_| BuildError::Unsupported("サイドの枚数が多すぎる"))?;
+            let prizes = ContinuousEffect::PrizesTaken {
+                amount: -less,
+                when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+            };
+            Ok(vec![field(recipients, prizes)])
+        },
+    },
+    PassivePhrase {
+        key: "{field}は、HPを回復するとき、回復するHPが2倍になる。",
+        build: |p| Ok(vec![field(field_of(p)?, ContinuousEffect::HealsDouble)]),
+    },
+    PassivePhrase {
+        key: "{field}が使うワザの、相手のベンチポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let more = ContinuousEffect::DamageToOpponentsBench(p.params.signed(0)?);
+            Ok(vec![field(field_of(p)?, more)])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンが使うワザのダメージは、抵抗力と、相手のバトルポケモンにかかっている効果を計算しない。",
+        build: |_| {
+            Ok(vec![
+                this(ContinuousEffect::IgnoresResistance),
+                this(ContinuousEffect::IgnoresOpponentsActiveEffects),
+            ])
+        },
+    },
+    // 効果で使えるほかのカードのワザにも働く（公式 Q&A のルチャブル「みなぎるおうえん」）。
+    PassivePhrase {
+        key: "{field}は、ワザ「{card_name}」を使うためのエネルギーが、無色エネルギー{n}個ぶん少なくなる。",
+        build: |p| {
+            let attack = skill_name_id(p.params.card_name(0)?);
+            let less = i8::try_from(p.n(0)?)
+                .map_err(|_| BuildError::Unsupported("エネルギーの数が多すぎる"))?;
+            let cheaper = ContinuousEffect::AttackCostNamed {
+                attack: attack.ok_or(BuildError::Unsupported("一覧に無いワザ"))?,
+                amount: -less,
+            };
+            Ok(vec![field(field_of(p)?, cheaper)])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、場にいるかぎりもとのタイプに加え、自分のベンチポケモン全員と同じタイプも持つ。",
+        build: |_| Ok(vec![this(ContinuousEffect::AddTypesOfOwnBench)]),
     },
 ];
