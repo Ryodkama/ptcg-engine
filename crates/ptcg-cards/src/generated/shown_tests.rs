@@ -331,7 +331,7 @@ fn a_card_goes_to_the_bottom_after_drawing() {
         let positions = mine.player(YOU).deck().positions().len();
         assert_eq!(positions, usize::from(returns));
     }
-    // 引けなければ使えない（公式の記述なし）。
+    // 引けなければ使えない（公式 Q&A のブルンゲル「しんかいドロー」）。
     assert!(usable(&mut start(&[])).is_none());
 }
 
