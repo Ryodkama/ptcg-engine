@@ -1130,3 +1130,52 @@ fn evolving_into_vmax_heals() {
     game.decision();
     assert_eq!(evolve(&mut game, OPPONENT, SECOND), 2);
 }
+
+// --- ワザの効果で持つ特性（#286） ---
+
+const CIPHER: &str = "このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて超タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］［対戦中、自分はVSTARパワーを1回しか使えない。］";
+const FUSION_ENERGY: &str = "このカードは「フュージョン」のポケモンにしかつけられず、「フュージョン」のポケモン以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー1個ぶんとしてはたらき、このカードをつけているポケモンは、相手のポケモンから特性の効果を受けない。";
+
+/// 0 番が `text`、1 番が 30 ダメージのワザの、超タイプの VSTAR。
+fn granting(text: &str) -> CardData {
+    let mut user = vstar(THIRD);
+    user.attacks = vec![attack(None, text), attack(Some((30, None)), "")];
+    CardData::Pokemon(user)
+}
+
+/// 自分の番に 0 番のワザを使い、次の自分の番まで進める。
+fn grant(game: &mut Game) {
+    hit(game);
+    game.end_turn();
+    main_phase(game);
+}
+
+/// 弱点が超タイプになり、「×2」で計算する。特性の効果なので、「フュージョンエネルギー」のついたポケモンには
+/// 届かない（公式 Q&A のアンノーンVSTAR）。
+#[effect_test(
+    "このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて超タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］［対戦中、自分はVSTARパワーを1回しか使えない。］"
+)]
+fn an_attack_gives_an_ability_that_changes_weaknesses() {
+    for (energy, damage) in [(None, 6), (Some(FOURTH), 3)] {
+        let mut target = named(SECOND, "ねらわれるポケモン", 300);
+        target.weakness = Some(Weakness {
+            energy_type: EnergyType::Fire,
+            modifier: WeaknessModifier::Times(2),
+        });
+        let target = tagged(target, [CardTag::FusionStrike]);
+        let cards = vec![
+            CardData::Pokemon(v(FIRST)),
+            granting(CIPHER),
+            CardData::Pokemon(target),
+            super::attaching::special(FOURTH, "フュージョンエネルギー", FUSION_ENERGY),
+        ];
+        let opponent = Side::new().active(pokemon(SECOND).energies(energy));
+        let you = Side::new().active(THIRD).deck([FIRE; 6]);
+        let mut game = place(cards, holder(), no_card(), you, opponent).build();
+        grant(&mut game);
+        assert_eq!(game.offered_attacks(), [1]);
+        game.use_attack(1);
+        game.decision();
+        assert_eq!(counters(&game, OPPONENT), damage);
+    }
+}

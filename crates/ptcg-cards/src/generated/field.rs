@@ -5,7 +5,7 @@
 use ptcg_engine::{
     AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr,
-    FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec, PokemonFilter,
+    FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, Passive, PlayerSpec, PokemonFilter,
     PokemonGroup, Position, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver, Target,
     TrainerKind, Var, Whose,
 };
@@ -167,6 +167,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ]),
                 Var(0),
             )))
+        },
+    },
+    // 全体 このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて{type}タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］（値 超）
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、\
+              すべて超タイプになる。」という効果の特性を持つ。\
+              ［弱点は「×2」で計算する。\
+              ］［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::GrantAbility {
+                target: Target::This,
+                ability: Box::new(Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::WeaknessType(EnergyType::Psychic),
+                )),
+            })
+            .and(vstar_power()))
         },
     },
     // 句 このポケモンをベンチの{kind}と入れ替える。（値 悪ポケモン）
