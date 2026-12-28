@@ -1372,7 +1372,7 @@ fn a_player_effect_can_end_when_its_user_leaves_the_active_spot() {
     };
     let side = || {
         let side = Side::new().active(MON).bench(OTHER).deck([FILLER; 3]);
-        side.hand([EVOLVED]).prizes([OTHER])
+        side.hand([EVOLVED]).discard([OTHER]).prizes([OTHER; 2])
     };
     let started = || {
         let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
@@ -1417,4 +1417,38 @@ fn a_player_effect_can_end_when_its_user_leaves_the_active_spot() {
     let hand = Location::new(YOU, Zone::Hand);
     game.state_mut().evolve(evolution, hand, base).unwrap();
     assert_eq!(on_opponent(&game), 1);
+
+    // いちばん上のカードが替わっても、同じポケモンのまま。
+    let own_active = Target::Active(PlayerSpec::You);
+    game.resolve(Effect::Devolve {
+        target: own_active,
+        to: Destination::Hand,
+    });
+    assert_resolved(&mut game);
+    assert_eq!(game.id_of(game.active(YOU).card()), MON);
+    assert_eq!(on_opponent(&game), 1);
+    game.resolve(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::BasicPokemon,
+            store: V0,
+        },
+        Effect::ReplaceCard {
+            card: V0,
+            pokemon: own_active,
+        },
+    ]));
+    assert_resolved(&mut game);
+    assert_eq!(game.id_of(game.active(YOU).card()), OTHER);
+    assert_eq!(on_opponent(&game), 1);
+
+    game.resolve(Effect::KnockOut { target: own_active });
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::TakePrize { count: 1 })
+    );
+    assert_eq!(on_opponent(&game), 0);
 }
