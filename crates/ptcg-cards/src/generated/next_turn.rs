@@ -508,6 +508,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このポケモンは特性を持つポケモン（「{card_name}」をのぞく）からワザのダメージを受けない。
+    Entry {
+        key: "次の相手の番、\
+              このポケモンは特性を持つポケモン（「{card_name}」をのぞく）か\
+              らワザのダメージを受けない。",
+        build: |p| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageFrom(AttackerKind::WithAbilityExcept(p.card(0)?)),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。
     Entry {
         key: "次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。",
