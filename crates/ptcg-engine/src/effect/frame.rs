@@ -3340,7 +3340,8 @@ fn holder(state: &GameState, card: CardIdx) -> Option<CardIdx> {
 }
 
 /// エネルギー `card` を場のポケモン `pokemon` につけるか、つけ替える。何もしなければ `false`。
-/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。
+/// つけ替える先につけられない特殊エネルギーは、トラッシュする（上級ガイド p.30）。場の外からつけるときは、
+/// いったんつける（[`Effect::AttachEnergy`]）。
 fn attach_energy(
     state: &mut GameState,
     card: CardIdx,
@@ -3363,7 +3364,11 @@ fn attach_energy(
             // 選んだあとで、手札から出せなくなっていることもある。
             let blocked =
                 from.zone == Zone::Hand && !state.derived().may_play_card(state, owner, card);
-            if !allowed || blocked {
+            let skipped = match state.config().rules {
+                RuleSet::Official => false,
+                RuleSet::CabtCompatible => !allowed,
+            };
+            if skipped || blocked {
                 return Ok(false);
             }
             let refuses =

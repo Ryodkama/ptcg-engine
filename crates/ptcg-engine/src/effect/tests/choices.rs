@@ -3,6 +3,7 @@
 use super::*;
 use crate::decision::Picks;
 use crate::testing::OPPONENT;
+use crate::{GameConfig, RuleSet};
 
 /// 自分のトラッシュから `selection` の数だけ選んで手札に加える。
 fn recover(filter: CardFilter, selection: Selection) -> Effect {
@@ -602,7 +603,7 @@ fn chosen_energy_is_attached_one_by_one_as_chosen() {
 }
 
 /// `LIMITED` と炎エネルギーを選んでつける場面。`LIMITED` は、`OTHER` にしかつけられない。
-fn attaching_limited(bench: Option<CardId>) -> (Game, CardIdx, CardIdx) {
+fn attaching_limited(rules: RuleSet, bench: Option<CardId>) -> (Game, CardIdx, CardIdx) {
     let cards = catalog()
         .add_special_energy(LIMITED, crate::Provides::AllTypes, 1)
         .attach_only_to(LIMITED, [OTHER]);
@@ -613,6 +614,10 @@ fn attaching_limited(bench: Option<CardId>) -> (Game, CardIdx, CardIdx) {
     let mut game = Scenario::new(cards.build())
         .you(you)
         .opponent(Side::new().active(MON))
+        .config(GameConfig {
+            rules,
+            ..GameConfig::default()
+        })
         .build();
     game.resolve(Effect::seq([
         Effect::ChooseCards {
@@ -636,10 +641,31 @@ fn attaching_limited(bench: Option<CardId>) -> (Game, CardIdx, CardIdx) {
 
 const LIMITED: CardId = CardId(91);
 
-/// つける先には、選んだエネルギーをつけられるポケモンだけを選べる（#234）。
+/// つけられないポケモンも選べて、つけたあとにトラッシュする（公式 Q&A のブルンゲル「おせっかい」とストロング
+/// エネルギー）。
+#[test]
+fn energy_attached_where_it_cannot_stay_is_discarded() {
+    let (mut game, limited, fire) = attaching_limited(RuleSet::Official, Some(OTHER));
+    let (active, benched) = (game.active(YOU).card(), game.bench(YOU, 0).card());
+    game.choose(limited);
+    assert!(game.offers(Choice::Card(benched)));
+    game.state_mut().take_events();
+    game.choose(active);
+    game.choose(fire);
+    game.choose(active);
+    assert_resolved(&mut game);
+    let events = game.state_mut().take_events();
+    let events = events.view(YOU);
+    let attached = |event: &&Event| matches!(event, Event::EnergyAttached { .. });
+    assert_eq!(events.iter().filter(attached).count(), 2);
+    assert_eq!(game.active(YOU).energies(), [fire]);
+    assert_eq!(game.ids(YOU, Zone::Discard), [LIMITED]);
+}
+
+/// 互換モードでは、つける先に、選んだエネルギーをつけられるポケモンだけを選べる（#234）。
 #[test]
 fn only_pokemon_that_can_hold_the_energy_are_offered() {
-    let (mut game, limited, fire) = attaching_limited(Some(OTHER));
+    let (mut game, limited, fire) = attaching_limited(RuleSet::CabtCompatible, Some(OTHER));
     let (active, benched) = (game.active(YOU).card(), game.bench(YOU, 0).card());
     game.choose(limited);
     assert_eq!(prompt(&mut game), EffectPrompt::Pokemon);
@@ -653,10 +679,10 @@ fn only_pokemon_that_can_hold_the_energy_are_offered() {
     assert_eq!(game.bench(YOU, 0).energies(), [limited]);
 }
 
-/// どのポケモンにもつけられないエネルギーは、もう一度選べず、ほかのエネルギーをつけ残さない（#234）。
+/// 互換モードでは、どのポケモンにもつけられないエネルギーは、もう一度選べず、ほかのエネルギーをつけ残さない（#234）。
 #[test]
 fn an_energy_that_cannot_be_attached_is_not_offered_again() {
-    let (mut game, limited, fire) = attaching_limited(None);
+    let (mut game, limited, fire) = attaching_limited(RuleSet::CabtCompatible, None);
     let active = game.active(YOU).card();
     game.choose(limited);
     assert_eq!(prompt(&mut game), EffectPrompt::Cards);
