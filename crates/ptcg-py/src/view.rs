@@ -167,6 +167,7 @@ impl<'a> Visible<'a> {
             add(view.discard());
             add(view.playing());
             add(view.stadium().as_slice());
+            add(view.stadium_partner().as_slice());
         }
         let active = observation
             .player(observation.me())

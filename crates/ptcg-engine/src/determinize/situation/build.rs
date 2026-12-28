@@ -17,7 +17,7 @@ use crate::applied::{
     AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
 };
 use crate::card::CardInstance;
-use crate::catalog::CardCatalog;
+use crate::catalog::{CardCatalog, stadium_cards};
 use crate::damage::DamageCounters;
 use crate::effect::work;
 use crate::history::{Happening, History, KnockOutRecord, UsedAttack};
@@ -435,7 +435,8 @@ impl<'a> Table<'a> {
         for idx in self.open_cards(player, &side.discard)? {
             of_mut(&mut self.zones, player).insert(Zone::Discard, idx);
         }
-        for idx in self.open_cards(player, side.stadium.as_slice())? {
+        let stadium = side.stadium.map(|id| stadium_cards(self.catalog, id));
+        for idx in self.open_cards(player, &stadium.unwrap_or_default())? {
             of_mut(&mut self.zones, player).insert(Zone::Stadium, idx);
         }
         Ok(())

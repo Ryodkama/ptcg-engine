@@ -14,7 +14,7 @@ use std::io;
 use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, CardCatalog, CardId, CardKind, CardTag, CardTags,
     DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
-    SpecialEnergyDef, Stage, Trigger, UseEffect,
+    SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
@@ -144,6 +144,7 @@ impl CardDb {
         }
         check_tags(&cards)?;
         check_pokemon(&cards)?;
+        check_stadium_partners(&cards)?;
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
@@ -202,6 +203,17 @@ impl CardDb {
     #[must_use]
     pub fn evolves_from(&self, id: CardId) -> Option<NameId> {
         self.groups(id)?.evolves_from
+    }
+
+    /// `id` のスタジアムと組み合わせて、1 枚のスタジアムとして場に出すカード。1 枚で出せるか、無ければ `None`。
+    ///
+    /// 2 枚のうち、ID の小さい方が公式のカード ID。
+    #[must_use]
+    pub fn stadium_partner(&self, id: CardId) -> Option<CardId> {
+        match self.get(id)? {
+            CardData::Trainer(t) => t.stadium_partner,
+            CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
+        }
     }
 
     /// すべてのカード。ID の昇順。
@@ -383,6 +395,10 @@ impl CardCatalog for CardDb {
         self.card_effects(id)?.stadium_replaces()
     }
 
+    fn stadium_partner(&self, id: CardId) -> Option<CardId> {
+        CardDb::stadium_partner(self, id)
+    }
+
     fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
         self.groups(id)
             .is_some_and(|groups| groups.name_parts.contains(part))
@@ -533,6 +549,37 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
     Ok(())
 }
 
+/// 組み合わせて出すスタジアムが、たがいに指し合い、名前と効果文が同じことを確かめる。`cards` は ID の昇順。
+fn check_stadium_partners(cards: &[CardData]) -> Result<(), CardDbError> {
+    let find = |id: CardId| {
+        let index = cards.binary_search_by_key(&id, CardData::id).ok()?;
+        match cards.get(index)? {
+            CardData::Trainer(t) if t.trainer_kind == TrainerKind::Stadium => Some(t),
+            CardData::Trainer(_)
+            | CardData::Pokemon(_)
+            | CardData::BasicEnergy(_)
+            | CardData::SpecialEnergy(_) => None,
+        }
+    };
+    for card in cards {
+        let CardData::Trainer(t) = card else {
+            continue;
+        };
+        let Some(partner) = t.stadium_partner else {
+            continue;
+        };
+        let fits = find(t.id).zip(find(partner)).is_some_and(|(a, b)| {
+            a.id != b.id
+                && b.stadium_partner == Some(a.id)
+                && (&a.name, &a.text) == (&b.name, &b.text)
+        });
+        if !fits {
+            return Err(CardDbError::WrongStadiumPartner(t.id));
+        }
+    }
+    Ok(())
+}
+
 /// 名前の ID、名前と効果が同じカードの ID、進化元の名前の ID を振る。`cards` は ID の昇順で、
 /// どの ID も、その値を持つ最初のカードが現れた順に 0 から振る。
 fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
@@ -656,8 +703,12 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 text,
                 fossil,
                 attacks,
+                stadium_partner,
             } = a;
-            *trainer_kind == b.trainer_kind
+            // 組み合わせる 2 種類は、効果が同じでも、たがいの代わりにならない
+            let half = |id: CardId, partner: Option<CardId>| partner.map(|partner| id < partner);
+            half(a.id, *stadium_partner) == half(b.id, b.stadium_partner)
+                && *trainer_kind == b.trainer_kind
                 && ace_spec(*tags) == ace_spec(b.tags)
                 && *text == b.text
                 && *fossil == b.fossil
@@ -715,6 +766,8 @@ pub enum CardDbError {
         /// 付かないタグ
         tag: CardTag,
     },
+    /// 組み合わせて出すスタジアムの相手が、たがいに組み合わせる、同じ名前と効果文のスタジアムでない
+    WrongStadiumPartner(CardId),
     /// 名前か定義の種類が多すぎて ID を振れない
     TooManyCards,
     /// 効果の登録の一覧が誤っている
@@ -756,6 +809,13 @@ impl fmt::Display for CardDbError {
             CardDbError::MisplacedTag { id, tag } => {
                 write!(f, "カード ID {} の種類に、タグ {tag:?} は付かない", id.0)
             }
+            CardDbError::WrongStadiumPartner(id) => {
+                write!(
+                    f,
+                    "カード ID {} と組み合わせて出すスタジアムが正しくない",
+                    id.0
+                )
+            }
             CardDbError::TooManyCards => f.write_str("カードの名前か定義の種類が多すぎる"),
             CardDbError::Registry(e) => write!(f, "効果の登録: {e}"),
             CardDbError::Effect { id, slot, error } => {
@@ -781,6 +841,7 @@ impl std::error::Error for CardDbError {
             | CardDbError::MissingEvolvesFrom(_)
             | CardDbError::UnresolvedEvolvesFrom { .. }
             | CardDbError::MisplacedTag { .. }
+            | CardDbError::WrongStadiumPartner(_)
             | CardDbError::TooManyCards
             | CardDbError::Effect { .. }
             | CardDbError::TooManyEffects(_) => None,
@@ -803,7 +864,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 10, "cards": [
+        json!({"v": 11, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -1219,6 +1280,50 @@ mod tests {
         let db = load(&f).unwrap();
         assert_eq!(db.name_id(CardId(30)), db.name_id(CardId(31)));
         assert_eq!(db.def_id(CardId(30)), db.def_id(CardId(31)));
+    }
+
+    /// 組み合わせて出すスタジアムの 2 種類は、名前は同じだが、たがいの代わりにならないので定義を分ける。
+    /// 同じ種類の再録は、定義も同じ。
+    #[test]
+    fn halves_of_a_stadium_share_the_name_but_not_the_definition() {
+        let half = |id: u32, partner: u32| {
+            json!({"kind": "trainer", "id": id, "name": "伝説", "expansion": "M6", "regulations": [],
+                   "trainer": "stadium", "text": "効果文。", "stadium_partner": partner})
+        };
+        let with = |cards: Vec<Value>| {
+            let mut f = file();
+            f["cards"].as_array_mut().unwrap().extend(cards);
+            load(&f)
+        };
+        let db = with(vec![half(40, 60), half(60, 40), half(41, 61), half(61, 41)]).unwrap();
+        let (name, def) = (
+            |id| db.name_id(CardId(id)).unwrap(),
+            |id| db.def_id(CardId(id)).unwrap(),
+        );
+        assert_eq!(name(40), name(60));
+        assert_ne!(def(40), def(60));
+        assert_eq!((def(40), def(60)), (def(41), def(61)));
+        assert_eq!(db.stadium_partner(CardId(60)), Some(CardId(40)));
+        assert_eq!(db.stadium_partner(CardId(10)), None);
+
+        let mut renamed = half(60, 40);
+        renamed["name"] = json!("別の伝説");
+        let mut item = half(60, 40);
+        item["trainer"] = json!("item");
+        for (broken, reason) in [
+            (vec![half(40, 60)], "相手が無い"),
+            (vec![half(40, 40)], "自分を指す"),
+            (
+                vec![half(40, 60), half(60, 61), half(61, 60)],
+                "指し返さない",
+            ),
+            (vec![half(40, 60), renamed], "名前が違う"),
+            (vec![half(40, 60), item], "スタジアムでない"),
+        ] {
+            let error = with(broken).unwrap_err();
+            let expected = matches!(error, CardDbError::WrongStadiumPartner(CardId(40)));
+            assert!(expected, "{reason}: {error}");
+        }
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub enum Zone {
     Active,
     /// ベンチ。
     Bench,
-    /// スタジアム。場に 1 枚だけで、出したプレイヤーの領域に置く。
+    /// スタジアム。場に 1 枚だけで、出したプレイヤーの領域に置く。2 枚を組み合わせたスタジアムも 1 枚と数える。
     Stadium,
     /// 使っている途中のグッズとサポート。効果を解決し終えたらトラッシュする。
     Playing,
@@ -384,6 +384,9 @@ pub struct PlayerZones {
     trims_first: bool,
     /// このプレイヤーが出したスタジアム。場のスタジアムは両者を合わせて 1 枚まで。
     stadium: Option<CardIdx>,
+    /// `stadium` と組み合わせて 1 枚のスタジアムになっているカード。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stadium_partner: Option<CardIdx>,
     /// 使っている途中のグッズとサポート。
     playing: PlayingCards,
 }
@@ -424,6 +427,8 @@ pub(crate) struct UncheckedPlayerZones {
     #[serde(default)]
     stadium: Option<CardIdx>,
     #[serde(default)]
+    stadium_partner: Option<CardIdx>,
+    #[serde(default)]
     playing: PlayingCards,
 }
 
@@ -440,6 +445,7 @@ impl UncheckedPlayerZones {
             bench_capacity,
             trims_first,
             stadium,
+            stadium_partner,
             playing,
         } = self;
         PlayerZones {
@@ -452,6 +458,7 @@ impl UncheckedPlayerZones {
             bench_capacity,
             trims_first,
             stadium,
+            stadium_partner,
             playing,
         }
     }
@@ -511,6 +518,7 @@ impl Default for PlayerZones {
             bench_capacity: DEFAULT_BENCH_CAPACITY,
             trims_first: false,
             stadium: None,
+            stadium_partner: None,
             playing: SmallVec::new(),
         }
     }
@@ -553,10 +561,16 @@ impl PlayerZones {
         &self.bench
     }
 
-    /// このプレイヤーが出した、場のスタジアム。
+    /// このプレイヤーが出した、場のスタジアム。2 枚を組み合わせたスタジアムも、このカードで指す。
     #[must_use]
     pub fn stadium(&self) -> Option<CardIdx> {
         self.stadium
+    }
+
+    /// 場のスタジアムと組み合わせているカード。1 枚のスタジアムなら `None`。
+    #[must_use]
+    pub fn stadium_partner(&self) -> Option<CardIdx> {
+        self.stadium_partner
     }
 
     /// 使っている途中のグッズとサポート。
@@ -596,12 +610,15 @@ impl PlayerZones {
             Zone::Stadium => (self.stadium.as_slice(), &[]),
             Zone::Playing => (&self.playing, &[]),
         };
+        let partner = self.stadium_partner.filter(|_| zone == Zone::Stadium);
         pile.iter()
             .copied()
+            .chain(partner)
             .chain(field.iter().flat_map(FieldPokemon::cards))
     }
 
-    /// `card` を `zone` から取り出せるか。場では、ポケモンのいちばん上のカードだけを取り出せる。
+    /// `card` を `zone` から取り出せるか。場では、ポケモンのいちばん上のカードだけを取り出せる。組み合わせた
+    /// スタジアムも、[`PlayerZones::stadium`] で 2 枚とも取り出す。
     pub(crate) fn contains(&self, zone: Zone, card: CardIdx) -> bool {
         match zone {
             Zone::Deck => self.deck.contains(&card),
@@ -697,6 +714,7 @@ impl PlayerZones {
                     return None;
                 }
                 self.stadium = None;
+                self.stadium_partner = None;
             }
             Zone::Playing => {
                 let position = index_of(&self.playing, card)?;
@@ -716,7 +734,8 @@ impl PlayerZones {
         Some(Removed::Card(card))
     }
 
-    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。場には番号が要るので
+    /// `zone` に `card` を置く。山札なら上に、ほかは末尾に置く。スタジアムがあれば、それと組み合わせるカードとして
+    /// 置く。場には番号が要るので
     /// [`PlayerZones::insert_pokemon`] で置き、ここでは `false` を返して何も変えない。
     pub(crate) fn insert(&mut self, zone: Zone, card: CardIdx) -> bool {
         match zone {
@@ -726,10 +745,15 @@ impl PlayerZones {
             Zone::Prizes => self.prizes.push(card),
             Zone::Playing => self.playing.push(card),
             Zone::Stadium => {
-                if self.stadium.is_some() {
+                let place = if self.stadium.is_none() {
+                    &mut self.stadium
+                } else {
+                    &mut self.stadium_partner
+                };
+                if place.is_some() {
                     return false;
                 }
-                self.stadium = Some(card);
+                *place = Some(card);
             }
             Zone::Active | Zone::Bench => return false,
         }

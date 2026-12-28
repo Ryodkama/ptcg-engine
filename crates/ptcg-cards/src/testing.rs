@@ -158,6 +158,20 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
         text: text.to_owned(),
         fossil: None,
         attacks: Vec::new(),
+        stadium_partner: None,
+    })
+}
+
+/// 2 枚を組み合わせて出すスタジアムの、`ids` の 2 枚。
+pub(crate) fn paired_stadium(ids: [u32; 2], text: &str) -> [CardData; 2] {
+    let [left, right] = ids;
+    [(left, right), (right, left)].map(|(id, partner)| {
+        let mut half = trainer(id, TrainerKind::Stadium, text);
+        if let CardData::Trainer(t) = &mut half {
+            t.name = format!("トレーナーズ{left}");
+            t.stadium_partner = Some(CardId(partner));
+        }
+        half
     })
 }
 

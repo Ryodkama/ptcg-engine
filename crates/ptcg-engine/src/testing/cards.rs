@@ -27,6 +27,8 @@ pub struct TestCatalog {
     tags: BTreeMap<CardId, CardTags>,
     /// 名前につく言葉。
     name_parts: Vec<(CardId, NamePartId)>,
+    /// 2 枚を組み合わせて出すスタジアムの、組み合わせるカード。
+    stadium_partners: BTreeMap<CardId, CardId>,
 }
 
 #[derive(Debug)]
@@ -188,6 +190,25 @@ impl TestCatalog {
         self.add_lasting(id, TrainerKind::Stadium, passives)
     }
 
+    /// `cards` に、2 枚を組み合わせて 1 枚として場に出し、場にあるかぎり `passives` が働くスタジアムを登録する。
+    /// 名前は 2 枚とも同じ。
+    ///
+    /// # Panics
+    ///
+    /// `cards` のどちらかをもう登録しているとき。
+    #[must_use]
+    pub fn add_paired_stadium(
+        mut self,
+        cards: [CardId; 2],
+        passives: impl IntoIterator<Item = Passive>,
+    ) -> Self {
+        let [a, b] = cards;
+        let passives: Vec<Passive> = passives.into_iter().collect();
+        self.stadium_partners.extend([(a, b), (b, a)]);
+        self.add_stadium(a, passives.clone())
+            .add_stadium(b, passives)
+    }
+
     /// `card` の名前に、言葉 `part` がつくようにする。
     #[must_use]
     pub fn name_part(mut self, card: CardId, part: NamePartId) -> Self {
@@ -279,7 +300,9 @@ impl CardCatalog for TestCatalog {
     }
 
     fn name_id(&self, id: CardId) -> Option<NameId> {
-        let named_as = self.pokemon_def(id).and_then(|pokemon| pokemon.named_as);
+        let pokemon = self.pokemon_def(id).and_then(|pokemon| pokemon.named_as);
+        let stadium = self.stadium_partners.get(&id).map(|&other| other.min(id));
+        let named_as = pokemon.or(stadium);
         self.cards
             .contains_key(&id)
             .then(|| NameId(named_as.unwrap_or(id).0))
@@ -324,6 +347,10 @@ impl CardCatalog for TestCatalog {
             Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_))
             | None => &[],
         }
+    }
+
+    fn stadium_partner(&self, id: CardId) -> Option<CardId> {
+        self.stadium_partners.get(&id).copied()
     }
 
     fn trainer_triggers(&self, id: CardId) -> &[Trigger] {

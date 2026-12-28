@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +259,13 @@ pub struct Trainer {
     /// 「このカードに書かれているワザ」。無ければ空。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attacks: Vec<PokemonAttack>,
+    /// 「2種類を組み合わせて、1枚のスタジアムとして場に出す」スタジアムの、組み合わせるもう 1 種類のカード。
+    /// 1 枚で出せるなら `None`。
+    ///
+    /// 公式のデータでは 2 種類が 1 つの ID なので、ID の小さい方が公式のカード ID、大きい方が、公式に無い ID に
+    /// なる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium_partner: Option<CardId>,
 }
 
 /// たねポケモンとして場に出せるトレーナーズ（「古びたねっこの化石」など）の、場に出ているときの値。弱点、

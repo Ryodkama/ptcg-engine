@@ -1066,6 +1066,27 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 おたがいの場の進化ポケモン全員は、特性がすべてなくなる。
+    Entry {
+        key: "おたがいの場の進化ポケモン全員は、特性がすべてなくなる。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Stage1),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Stage2),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+            ]
+            .into())
+        },
+    },
     // 句 {field}は、出したばかりの番（最初の自分の番をのぞく）でも{type}ポケモンに進化できる。（値 草、おたがいの草ポケモン全員）
     Entry {
         key: "おたがいの草ポケモン全員は、\

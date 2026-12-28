@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::applied::Origin;
-use crate::catalog::CardCatalog;
+use crate::catalog::{CardCatalog, stadium_cards};
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
 use crate::damage::DamageCounters;
@@ -113,7 +113,13 @@ impl Scenario {
     ///
     /// 盤面が置けない（ベンチが多すぎる、カードが多すぎる）か、不変条件を満たさないとき。
     #[must_use]
-    pub fn build(self) -> Game {
+    pub fn build(mut self) -> Game {
+        for side in &mut self.sides {
+            let stadium = side.stadium.first();
+            if let Some(cards) = stadium.map(|&id| stadium_cards(self.catalog.as_ref(), id)) {
+                side.stadium = cards.to_vec();
+            }
+        }
         let decks = self.sides.each_ref().map(Side::deck_list);
         let mut state = GameState::with_decks(Arc::clone(&self.catalog), decks, self.seed)
             .expect("カードが多すぎる")
@@ -166,7 +172,7 @@ pub struct Side {
     deck: Vec<CardId>,
     prizes: Vec<CardId>,
     discard: Vec<CardId>,
-    stadium: Option<CardId>,
+    stadium: Vec<CardId>,
 }
 
 impl Side {
@@ -214,10 +220,10 @@ impl Side {
         self
     }
 
-    /// 場に出ているスタジアム。
+    /// 場に出ているスタジアム。2 枚を組み合わせるスタジアムは、どちらか 1 枚を渡せば、もう 1 枚も置く。
     pub fn stadium(self, card: CardId) -> Self {
         Self {
-            stadium: Some(card),
+            stadium: vec![card],
             ..self
         }
     }
@@ -230,7 +236,7 @@ impl Side {
             .chain(self.hand.iter().copied())
             .chain(self.prizes.iter().copied())
             .chain(self.discard.iter().copied())
-            .chain(self.stadium)
+            .chain(self.stadium.iter().copied())
     }
 
     /// 状態を作るときの山札。置くカードを下に、山札のカードを上にする。
@@ -283,7 +289,7 @@ impl Side {
             (Zone::Hand, self.hand.len()),
             (Zone::Prizes, self.prizes.len()),
             (Zone::Discard, self.discard.len()),
-            (Zone::Stadium, usize::from(self.stadium.is_some())),
+            (Zone::Stadium, self.stadium.len()),
         ] {
             for _ in 0..count {
                 let card = next();
@@ -559,7 +565,7 @@ impl Game {
             Zone::Discard => zones.discard().to_vec(),
             Zone::Prizes => zones.prizes().to_vec(),
             Zone::Playing => zones.playing().to_vec(),
-            Zone::Stadium => zones.stadium().into_iter().collect(),
+            Zone::Stadium => zones.cards(Zone::Stadium).collect(),
             Zone::Active | Zone::Bench => panic!("場のポケモンは active と bench で見る"),
         };
         cards.into_iter().map(|card| self.id_of(card)).collect()

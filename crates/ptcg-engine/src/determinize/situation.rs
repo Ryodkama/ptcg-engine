@@ -290,7 +290,8 @@ pub struct PublicSide {
     /// トラッシュ。トラッシュした順。
     #[serde(default)]
     pub discard: Vec<CardId>,
-    /// このプレイヤーが出した、場のスタジアム。
+    /// このプレイヤーが出した、場のスタジアム。2 枚を組み合わせたスタジアムは、どちらか 1 枚を書く。もう 1 枚も、
+    /// 場にあるものとして数える。
     #[serde(default)]
     pub stadium: Option<CardId>,
     /// このプレイヤーが受けている、期間つきの効果。受けた順。

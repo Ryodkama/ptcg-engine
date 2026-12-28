@@ -522,6 +522,19 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         key: "{field}の特性は、すべてなくなる。",
         build: |p| field(p, ContinuousEffect::NegateAbilities),
     },
+    // 進化ポケモンは、1 進化と 2 進化のポケモン。
+    PassivePhrase {
+        key: "おたがいの場の進化ポケモン全員は、特性がすべてなくなる。",
+        build: |_| {
+            let every = FieldFilter::new(Whose::Both, Position::Any);
+            let evolved = [Stage::Stage1, Stage::Stage2].map(|stage| every.of_stage(stage));
+            Ok(evolved
+                .map(|filter| {
+                    Passive::new(Recipients::Field(filter), ContinuousEffect::NegateAbilities)
+                })
+                .to_vec())
+        },
+    },
     // 最初の自分の番に進化できない決まりは、エンジンの進化の時期の制限のまま残る。
     PassivePhrase {
         key: "{field}は、出したばかりの番（最初の自分の番をのぞく）でも{type}ポケモンに進化できる。",
