@@ -2100,6 +2100,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Listen { .. }
         | Effect::ListenForYou { .. }
         | Effect::ApplyContinuous { .. }
+        | Effect::GrantAbility { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }

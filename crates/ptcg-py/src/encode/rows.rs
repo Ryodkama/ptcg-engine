@@ -165,6 +165,7 @@ row! {
         when: Category(v::WHEN), "働く条件。0 はいつも";
         recipients: Category(v::RECIPIENTS), "効果を受けるもの";
         conditional: Flag, "場の様子による条件があるか";
+        is_ability: Flag, "ポケモンが、場をはなれるまで特性として持つ効果か";
         period: Category(v::PERIOD), "働く期間の種類";
         while_user_active: Flag, "プレイヤーが受けている効果で、効果を使ったポケモンがバトル場をはなれたら消えるか";
         turns_left: Number, "最後に働く番まで、あと何番か。場にいるかぎりなら 0";

@@ -23,17 +23,28 @@ pub(super) fn on_pokemon(db: &CardDb, turn: i32, view: &PokemonEffectView) -> Ef
     let (effect, detail) = match view.effect() {
         &PokemonEffect::Continuous(effect) => (v::continuous(effect), continuous(effect)),
         PokemonEffect::Listener(trigger) => (v::trigger(trigger.when), listener(trigger.when)),
+        PokemonEffect::Ability(passive) => {
+            (v::continuous(passive.effect), continuous(passive.effect))
+        }
+    };
+    let (recipients, condition, is_ability) = match view.effect() {
+        PokemonEffect::Continuous(_) | PokemonEffect::Listener(_) => {
+            (Recipients::This, PassiveCondition::Always, false)
+        }
+        PokemonEffect::Ability(passive) => (passive.recipients, passive.condition, true),
     };
     let attack_card = match view.effect() {
         PokemonEffect::Continuous(
             ContinuousEffect::CannotUseAttackOf(attack)
             | ContinuousEffect::AttackDamageOf { attack, change: _ },
         ) => card_number(db, attack.card),
-        PokemonEffect::Continuous(_) | PokemonEffect::Listener(_) => 0,
+        PokemonEffect::Continuous(_) | PokemonEffect::Listener(_) | PokemonEffect::Ability(_) => 0,
     };
     EffectRow {
         attack_card,
-        recipients: v::recipients_code(Recipients::This),
+        recipients: v::recipients_code(recipients),
+        conditional: i32::from(condition != PassiveCondition::Always),
+        is_ability: i32::from(is_ability),
         signature: signature(view.effect()),
         ..common(db, turn, view.period(), view.source())
     }

@@ -419,7 +419,9 @@ impl<'a> Tracer<'a> {
                 self.attach(*cards);
                 self.add_if(self.holds(*to), Purpose::ReceiveEnergy);
             }
-            Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
+            Effect::Listen { target, .. }
+            | Effect::ApplyContinuous { target, .. }
+            | Effect::GrantAbility { target, .. } => {
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
             Effect::ApplyCondition { target, .. } => {

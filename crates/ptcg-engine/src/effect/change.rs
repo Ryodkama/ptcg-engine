@@ -661,9 +661,9 @@ impl<'a> Walker<'a> {
                 self.known.filled.contains(*cards) && self.any_target(Target::Chosen(*to), |_| true)
             }
             // 効果をかけるので、かける先がいれば変わる。
-            Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
-                self.any_target(*target, |_| true)
-            }
+            Effect::Listen { target, .. }
+            | Effect::ApplyContinuous { target, .. }
+            | Effect::GrantAbility { target, .. } => self.any_target(*target, |_| true),
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. }
             | Effect::ListenForYou { duration, .. } => *duration != Duration::WhileInPlay,

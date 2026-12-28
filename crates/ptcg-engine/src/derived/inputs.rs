@@ -106,6 +106,8 @@ pub(crate) struct Inputs {
     pub(super) stadiums: SmallVec<[(PlayerId, Placed); 1]>,
     /// ポケモンが受けて働いている継続効果。`field` の順に、受けた順。
     pub(super) on_pokemon: Vec<(CardIdx, ContinuousEffect, Origin)>,
+    /// 効果でポケモンが持つようになった特性。`field` の順に、持った順。
+    pub(super) granted: Vec<(CardIdx, Passive)>,
     /// プレイヤーが受けて働いている継続効果。プレイヤー 0、1 の順に、受けた順。
     pub(super) on_players: Vec<OnPlayer>,
     /// サイドの残り枚数が、相手より多いプレイヤー。
@@ -160,6 +162,10 @@ impl Inputs {
                                 AppliedKind::Continuous(effect) => {
                                     Some((top.card, *effect, origin))
                                 }
+                                AppliedKind::Ability(ability) => {
+                                    inputs.granted.push((top.card, ability.as_ref().clone()));
+                                    None
+                                }
                                 // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
                                 AppliedKind::Listener(_) => None,
                                 #[cfg(test)]
@@ -201,7 +207,11 @@ impl Inputs {
         });
         let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
         let on_player = |on_player: &OnPlayer| on_player.passive.reads_counts();
-        if !on_field && !self.stadiums.iter().any(stadium) && !self.on_players.iter().any(on_player)
+        let granted = |(_, passive): &(_, Passive)| passive.reads_counts();
+        if !on_field
+            && !self.stadiums.iter().any(stadium)
+            && !self.on_players.iter().any(on_player)
+            && !self.granted.iter().any(granted)
         {
             return;
         }
@@ -238,6 +248,10 @@ impl Inputs {
                 let def = catalog.special_energy(energy.id);
                 let passives = def.into_iter().flat_map(|def| &def.passives);
                 passives.for_each(|passive| add(player, passive));
+            }
+            let granted = self.granted.iter();
+            for (_, passive) in granted.filter(|(card, _)| *card == pokemon.top.card) {
+                add(player, passive);
             }
         }
         for &(player, stadium) in &self.stadiums {

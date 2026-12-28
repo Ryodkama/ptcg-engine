@@ -346,6 +346,7 @@ impl InformationSet {
                 effect: match recorded.kind {
                     AppliedKind::Continuous(effect) => PokemonEffect::Continuous(*effect),
                     AppliedKind::Listener(trigger) => PokemonEffect::Listener(trigger.clone()),
+                    AppliedKind::Ability(ability) => PokemonEffect::Ability(ability.clone()),
                     #[cfg(test)]
                     AppliedKind::Test(_) => return None,
                 },

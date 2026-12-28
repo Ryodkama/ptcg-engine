@@ -203,6 +203,8 @@ pub(crate) enum AppliedKind {
     Continuous(ContinuousEffect),
     /// 期間のあいだ働くリスナー。「このポケモン」は効果を受けているポケモン（`trigger`）。
     Listener(Box<Trigger>),
+    /// ポケモンが持つようになった特性。「このポケモン」は効果を受けたポケモンで、持ったあとは特性として働く。
+    Ability(Box<Passive>),
 }
 
 /// 場のポケモン 1 匹が受けている効果 1 つ。
@@ -246,7 +248,7 @@ impl AppliedEffects {
     pub(crate) fn listeners(&self) -> impl Iterator<Item = &Effect> {
         self.0.iter().filter_map(|effect| match &effect.kind {
             AppliedKind::Listener(trigger) => Some(&trigger.effect),
-            AppliedKind::Continuous(_) => None,
+            AppliedKind::Continuous(_) | AppliedKind::Ability(_) => None,
             #[cfg(test)]
             AppliedKind::Test(_) => None,
         })
@@ -271,11 +273,14 @@ impl AppliedEffects {
         self.0.len() != before
     }
 
-    /// `pokemon` が受けている効果のうち、ワザによるものを消す。1 つでも消したら `true`。
+    /// `pokemon` が受けている効果のうち、ワザによるものを消す。1 つでも消したら `true`。ワザの効果で持った特性は、
+    /// 場をはなれるまで残る（公式 Q&A のアンノーンVSTAR「スターサイファー」）。
     pub(crate) fn remove_attack_effects(&mut self, pokemon: PokemonId) -> bool {
         let before = self.0.len();
         self.0.retain(|effect| {
-            effect.pokemon != pokemon || !matches!(effect.origin, Origin::Attack(_))
+            effect.pokemon != pokemon
+                || !matches!(effect.origin, Origin::Attack(_))
+                || matches!(effect.kind, AppliedKind::Ability(_))
         });
         self.0.len() != before
     }
