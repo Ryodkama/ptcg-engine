@@ -65,6 +65,10 @@ const ACE_SPEC_CODE: &str = "ace";
 const SPECIAL_ENERGY_CODE: &str = "esp";
 const ACE_SPEC_ENERGY_CODE: &str = "eace";
 
+/// 2 種類を組み合わせて出すスタジアムで、もう 1 種類の ID を作るために公式のカード ID に足す値。公式のカード ID は
+/// これより小さい。
+const SECOND_HALF_ID_OFFSET: u32 = 1 << 16;
+
 /// 種類ごとのルールの文が始まる言葉。効果文がこれで始まることは無い。
 const KIND_RULE_PREFIXES: [&str; 4] = [
     "グッズは、",
@@ -421,9 +425,27 @@ pub(crate) fn generate(
     check_names(&mut report);
     drop_unresolved_evolutions(&mut report);
     report.inherited_regulations = inherit_regulations(&mut report.cards);
+    add_second_halves(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
+}
+
+/// 2 種類を組み合わせて出すスタジアムの、もう 1 種類を足す。公式のデータでは 2 種類が 1 つの ID で、名前、効果文、
+/// レギュレーションも同じ。
+fn add_second_halves(cards: &mut Vec<CardData>) {
+    let second = |card: &CardData| match card {
+        CardData::Trainer(t) => t.stadium_partner.map(|partner| {
+            CardData::Trainer(Trainer {
+                id: partner,
+                stadium_partner: Some(t.id),
+                ..t.clone()
+            })
+        }),
+        CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
+    };
+    let added: Vec<CardData> = cards.iter().filter_map(second).collect();
+    cards.extend(added);
 }
 
 /// カード検索だけで分かる区分、カードの ID、刷りごとの項目とその区分を除いたデータ。
@@ -605,7 +627,10 @@ fn without_printing_fields(card: &CardData) -> CardData {
         CardData::Pokemon(p) => p.id = CardId(0),
         CardData::BasicEnergy(e) => e.id = CardId(0),
         CardData::SpecialEnergy(e) => e.id = CardId(0),
-        CardData::Trainer(t) => t.id = CardId(0),
+        CardData::Trainer(t) => {
+            t.id = CardId(0);
+            t.stadium_partner = t.stadium_partner.map(|_| CardId(0));
+        }
     }
     card
 }
@@ -788,7 +813,15 @@ impl Sources<'_> {
             [kind] => *kind,
             kinds => return Err(CardErrorKind::ConflictingTrainerKinds(kinds.to_vec())),
         };
-        let (text, printed) = effect_text(kind_rules(trainer_kind), &text)?;
+        let name = clean_name(raw_name)?;
+        let paired_rule = paired_rule(&name);
+        let is_paired = trainer_kind == TrainerKind::Stadium
+            && text.rules.iter().any(|rule| rule.trim() == paired_rule);
+        let mut own_rules: Vec<&str> = kind_rules(trainer_kind).to_vec();
+        if is_paired {
+            own_rules.push(&paired_rule);
+        }
+        let (text, printed) = effect_text(&own_rules, &text)?;
         check_owners(
             std::iter::once(&text)
                 .chain(attacks.iter().map(|a| &a.text))
@@ -804,7 +837,7 @@ impl Sources<'_> {
         }
         Ok(Outcome::Card(CardData::Trainer(Trainer {
             id,
-            name: clean_name(raw_name)?,
+            name,
             expansion: printing.expansion,
             regulations: printing.regulations,
             trainer_kind,
@@ -812,6 +845,8 @@ impl Sources<'_> {
             text,
             fossil,
             attacks,
+            stadium_partner: is_paired
+                .then_some(CardId(id.0.saturating_add(SECOND_HALF_ID_OFFSET))),
         })))
     }
 
@@ -945,6 +980,13 @@ fn kind_rules(kind: TrainerKind) -> &'static [&'static str] {
             "ポケモンのどうぐは、自分の番に何枚でも、自分のポケモンにつけられる。ポケモン1匹につき1枚だけつけられ、つけたままにする。",
         ],
     }
+}
+
+/// 2 種類を組み合わせて 1 枚として出すスタジアム `name` の、特別なルールの文。
+fn paired_rule(name: &str) -> String {
+    format!(
+        "このカードは1枚だけでは出せず、自分の手札から2種類の「{name}」を組み合わせて、1枚のスタジアムとして場に出す。"
+    )
 }
 
 /// トレーナーズか特殊エネルギーの効果文と、特別なルールの文が表す区分。`own_rules` は、その種類のルールの文。
@@ -1509,7 +1551,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 10, "cards": [
+            json!({"v": 11, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -2499,6 +2541,7 @@ mod tests {
                 text: "山札を引く。".to_owned(),
                 fossil: None,
                 attacks: Vec::new(),
+                stadium_partner: None,
             }
         );
         let kinds: Vec<_> = [41, 42, 43]
@@ -2691,6 +2734,36 @@ mod tests {
             only_error(&f, 40),
             CardErrorKind::UnknownTrainerRule(combine.to_owned())
         );
+    }
+
+    #[test]
+    fn a_stadium_of_two_kinds_becomes_two_cards() {
+        let rule = "このカードは1枚だけでは出せず、自分の手札から2種類の「伝説」を組み合わせて、1枚のスタジアムとして場に出す。";
+        let mut f = Fixture::new();
+        let text = json!({"rules": [rule, STADIUM_RULE], "texts": ["効果文。"]});
+        f.add_trainer(40, "伝説", &["st"], text.clone());
+        f.regulations["standard"] = json!([2, 40]);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let first = trainer(&report, 40);
+        let second = trainer(&report, 65_576);
+        assert_eq!(first.stadium_partner, Some(second.id));
+        assert_eq!(first.text, "効果文。");
+        let expected = Trainer {
+            id: second.id,
+            stadium_partner: Some(first.id),
+            ..first.clone()
+        };
+        assert_eq!(*second, expected);
+        assert!(report.cards.is_sorted_by_key(CardData::id));
+
+        // 別の名前の文か、スタジアムでないカードの文なら、分からないのでエラーにする
+        for (name, kind) in [("別の伝説", "st"), ("伝説", "tr")] {
+            let mut f = Fixture::new();
+            f.add_trainer(40, name, &[kind], text.clone());
+            let error = only_error(&f, 40);
+            assert_eq!(error, CardErrorKind::UnknownTrainerRule(rule.to_owned()));
+        }
     }
 
     #[test]
