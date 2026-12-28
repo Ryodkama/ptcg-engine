@@ -41,7 +41,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: None,
+        source: playing,
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
@@ -605,6 +605,19 @@ impl<'a> Walker<'a> {
                 self.fill(*store, usize::try_from(count).ok(), &one);
                 false
             }
+            // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
+            Effect::LookAtPrizes { player, store } => {
+                let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
+                self.known.chosen.remove(*store);
+                if any {
+                    self.known.filled.insert(*store);
+                } else {
+                    self.known.filled.remove(*store);
+                }
+                any
+            }
+            // 切るだけでは、変えたことにならない。
+            Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
             Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
             Effect::SwapPrize { prize, card } => {

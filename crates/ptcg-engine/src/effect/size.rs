@@ -125,6 +125,8 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::LookAtPrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }

@@ -464,9 +464,12 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
-            Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
-            // どちらも、カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. } | Effect::SwapPrize { .. } => {}
+            Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+                self.store(*store, false);
+            }
+            // カードを選ぶ判断では選ばない。
+            Effect::ShowPrize { .. } => {}
+            Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
@@ -484,6 +487,7 @@ impl<'a> Tracer<'a> {
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }
+            | Effect::ShufflePrizes { .. }
             | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }

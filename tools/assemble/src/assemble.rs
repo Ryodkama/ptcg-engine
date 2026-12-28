@@ -2056,6 +2056,8 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::LookAtPrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }

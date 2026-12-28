@@ -1932,6 +1932,18 @@ impl EffectFrame {
                 let player = self.player(player);
                 self.ask(PlayerSpec::You, AskKind::Prize { player, store });
             }
+            Effect::LookAtPrizes { player, store } => {
+                let mut prizes = state.zones(self.player(player)).prizes().to_vec();
+                prizes.retain(|&card| !state.is_face_up_prize(card));
+                for &card in &prizes {
+                    state.reveal_in_place(card, self.owner)?;
+                }
+                if !prizes.is_empty() {
+                    self.mark_performed();
+                }
+                self.set_cards(store, prizes, Watchers::only(self.owner));
+            }
+            Effect::ShufflePrizes { player } => state.shuffle_prizes(self.player(player)),
             Effect::ShowPrize { prize, face_up } => {
                 let cards = self.vars.cards(prize).to_vec();
                 for &card in &cards {

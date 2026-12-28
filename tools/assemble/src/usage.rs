@@ -1648,6 +1648,8 @@ impl Choices {
             | Effect::ChangePrizes { .. }
             | Effect::ReplacePrizes { .. }
             | Effect::ChooseFaceDownPrize { .. }
+            | Effect::LookAtPrizes { .. }
+            | Effect::ShufflePrizes { .. }
             | Effect::ShowPrize { .. }
             | Effect::SwapPrize { .. }
             | Effect::ForbidAttack { .. }

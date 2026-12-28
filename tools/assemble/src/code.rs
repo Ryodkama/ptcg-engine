@@ -129,7 +129,12 @@ impl<'a> Writer<'a> {
             active_in_setup,
             benched_from_hand,
             activated_in_hand,
+            activated_as_prize,
         } = ability;
+        if let Some(usage) = activated_as_prize {
+            let usage = self.usage(usage)?;
+            return Ok(format!("{}({usage})", self.registry("activated_as_prize")));
+        }
         if let Some(usage) = activated_in_hand {
             let usage = self.usage(usage)?;
             return Ok(format!("{}({usage})", self.registry("activated_in_hand")));
@@ -1043,6 +1048,15 @@ impl<'a> Writer<'a> {
                 "Effect::ChooseFaceDownPrize {{ player: {}, store: {} }}",
                 self.name("PlayerSpec", player),
                 self.var(*store)
+            ),
+            Effect::LookAtPrizes { player, store } => format!(
+                "Effect::LookAtPrizes {{ player: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
+            Effect::ShufflePrizes { player } => format!(
+                "Effect::ShufflePrizes {{ player: {} }}",
+                self.name("PlayerSpec", player)
             ),
             Effect::ShowPrize { prize, face_up } => format!(
                 "Effect::ShowPrize {{ prize: {}, face_up: {face_up} }}",

@@ -777,6 +777,7 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::BasicPokemonAnnounced { .. }
         | EngineEvent::Mulligan { .. }
         | EngineEvent::DeckShuffled { .. }
+        | EngineEvent::PrizesShuffled { .. }
         | EngineEvent::CardRevealed { .. }
         | EngineEvent::HiddenCardRevealed { .. }
         | EngineEvent::TurnedFaceUp { .. }

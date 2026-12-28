@@ -766,6 +766,17 @@ impl TestPokemon {
         self
     }
 
+    /// 名前が `name` で、サイドをとったときに、手札に加える前に `usage` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_as_prize(mut self, name: &str, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            activated_as_prize: Some(usage),
+            ..Ability::default()
+        });
+        self
+    }
+
     /// 「〜の効果によってしか場に出せない」特性を、特性の並びの最後に足す。
     #[must_use]
     pub fn enters_only_by_replacing(mut self) -> Self {

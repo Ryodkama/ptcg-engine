@@ -44,6 +44,11 @@ pub struct Ability {
     /// 「ふるえるはね」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_in_hand: Option<UseEffect>,
+    /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」の効果。サイドに
+    /// あるので、場の特性をなくす効果ではなくならない（公式 Q&A のラッキー「ラッキーボーナス」とサイレントラボ）。
+    /// 使わなければ手札に加える。使ったあともサイドに残っていれば、手札に加える。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activated_as_prize: Option<UseEffect>,
     /// 「この効果は、この特性を持つポケモンが何匹いても、重ならない」。同じ出来事に合わせて働く
     /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
     #[serde(default)]

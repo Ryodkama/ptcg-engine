@@ -340,11 +340,10 @@ impl GameState {
                 Frame::Effect(effect) => (Some(effect), false),
                 Frame::Attack(attack) => (Some(attack.resolver()), false),
                 Frame::Play(play) => (None, play.hides_choice_from(self, me)),
-                Frame::Setup(_)
-                | Frame::Turn(_)
-                | Frame::KnockOut(_)
-                | Frame::Trigger(_)
-                | Frame::Checkup(_) => (None, false),
+                Frame::KnockOut(knock_out) => (None, knock_out.hides_choice_from(me)),
+                Frame::Setup(_) | Frame::Turn(_) | Frame::Trigger(_) | Frame::Checkup(_) => {
+                    (None, false)
+                }
                 #[cfg(test)]
                 Frame::Test(_) => (None, false),
             };
