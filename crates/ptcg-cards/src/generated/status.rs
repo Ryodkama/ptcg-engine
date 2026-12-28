@@ -351,6 +351,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンを{condition}にする。この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。（値 ねむり、ねむり）
+    Entry {
+        key: "このポケモンをねむりにする。\
+              このねむりで投げるコインは2回になり、すべてオモテが出ないと回復しない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::This,
+                condition: SpecialCondition::Asleep,
+                counters: Some(2),
+            }))
+        },
+    },
     // 句 {who}を{condition}にする。（値 ねむり、このポケモン）
     // 句 {who}のHPを「{n}」回復する。（値 30、このポケモン）
     Entry {
@@ -822,6 +834,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Effect::KnockOut {
                     target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
+    // 全体 ダメカンがのっている相手のベンチポケモン全員に、それぞれダメカンを{n}個のせる。（値 3）
+    Entry {
+        key: "ダメカンがのっている相手のベンチポケモン全員に、\
+              それぞれダメカンを3個のせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Damaged,
+                    store: Var(0),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: n(3),
                 },
             ])))
         },
@@ -1383,6 +1413,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::Active(PlayerSpec::Opponent),
                 SpecialCondition::Asleep,
             )))
+        },
+    },
+    // 全体 相手のバトルポケモンを{condition}にする。この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。（値 ねむり、ねむり）
+    Entry {
+        key: "相手のバトルポケモンをねむりにする。\
+              このねむりで投げるコインは2回になり、すべてオモテが出ないと回復しない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Asleep,
+                counters: Some(2),
+            }))
         },
     },
     // 句 相手のバトルポケモンを{condition}と{condition}にする。（値 やけど、こんらん）

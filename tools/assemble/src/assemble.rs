@@ -345,6 +345,7 @@ impl Assembler {
             whole_attacks: Matcher::of_tables(&[
                 whole::ATTACKS,
                 whole::decks::ATTACKS,
+                whole::obsidian::ATTACKS,
                 whole::pool_attacks::ATTACKS,
                 whole::promo::ATTACKS,
                 whole::shown::ATTACKS,
@@ -354,6 +355,7 @@ impl Assembler {
             whole_abilities: Matcher::of_tables(&[
                 whole::ABILITIES,
                 whole::decks::ABILITIES,
+                whole::obsidian::ABILITIES,
                 whole::pool_abilities::ABILITIES,
                 whole::promo::ABILITIES,
                 whole::sv::ABILITIES,
@@ -362,6 +364,7 @@ impl Assembler {
             whole_trainers: Matcher::of_tables(&[
                 whole::TRAINERS,
                 whole::decks::TRAINERS,
+                whole::obsidian::TRAINERS,
                 whole::pool_trainers::TRAINERS,
                 whole::promo::TRAINERS,
                 whole::shown::TRAINERS,
@@ -2049,6 +2052,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
         | Effect::PutInActive { .. }
+        | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }

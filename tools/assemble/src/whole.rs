@@ -6,6 +6,7 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod decks;
+pub(crate) mod obsidian;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;

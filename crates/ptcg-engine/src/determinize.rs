@@ -499,14 +499,17 @@ impl InformationSet {
         order: &mut [CardIdx],
         face_down: [usize; 2],
         hand: Option<usize>,
-        is_basic: &impl Fn(CardIdx) -> bool,
-        is_starter: &impl Fn(CardIdx) -> bool,
+        id_of: &impl Fn(CardIdx) -> Option<CardId>,
         rng: &mut GameRng,
     ) -> Result<(), DeterminizeError> {
-        let may_start = |card| is_basic(card) || is_starter(card);
+        let catalog = self.base.catalog();
+        let is_basic = |card| id_of(card).is_some_and(|id| catalog.is_basic_pokemon(id));
+        let may_bench = |card| id_of(card).is_some_and(|id| catalog.may_start_on_bench(id));
+        let may_start =
+            |card| is_basic(card) || id_of(card).is_some_and(|id| catalog.may_start_in_active(id));
         let [active, bench] = face_down;
-        // ベンチにはたねポケモンだけがいるので、先に取っておく。
-        bring_forward(order, bench, is_basic, rng)?;
+        // ベンチに出せるカードは、どれもバトル場に出せるので、先に取っておく。
+        bring_forward(order, bench, &may_bench, rng)?;
         if let Some(rest) = order.get_mut(bench..) {
             bring_forward(rest, active, &may_start, rng)?;
         }

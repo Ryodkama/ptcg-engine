@@ -228,6 +228,7 @@ impl<'a> Tracer<'a> {
             | Expr::EnergiesOf(..)
             | Expr::EnergiesOfEither(..)
             | Expr::RetreatCost(_)
+            | Expr::TypesOn(_)
             | Expr::RemainingCounters(_)
             | Expr::DamageDealt
             | Expr::Holds(_)
@@ -454,6 +455,9 @@ impl<'a> Tracer<'a> {
             }
             Effect::ReturnToHand { target } => {
                 self.add_if(self.aims_at(*target), Purpose::ToHand);
+            }
+            Effect::DiscardPokemon { pokemon, .. } => {
+                self.add_if(self.holds(*pokemon), Purpose::Discard);
             }
             Effect::PutInActive { card } => self.add_if(self.holds(*card), Purpose::ToActive),
             Effect::ForbidAttack { target, attack, .. } => {

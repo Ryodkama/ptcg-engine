@@ -273,7 +273,7 @@ impl InformationSet {
             let catalog = self.base.catalog();
             let starts = zone == AssumedZone::OpponentActive;
             let may_place =
-                |&id| catalog.is_basic_pokemon(id) || starts && catalog.may_start_in_active(id);
+                |&id| catalog.may_start_on_bench(id) || starts && catalog.may_start_in_active(id);
             if !given.iter().all(may_place) {
                 return Err(zone.error(ZoneProblem::BasicPokemon));
             }
@@ -285,7 +285,7 @@ impl InformationSet {
     fn check_hand(&self, hand: &[CardId]) -> Result<(), DeterminizeError> {
         let catalog = self.base.catalog();
         let has_basic = hand.iter().any(|&id| catalog.is_basic_pokemon(id));
-        // 引き直すと決めたときの手札には、バトル場にだけ出せるカードがあってもよい。
+        // 引き直すと決めたときの手札には、たねポケモンでなくてもバトル場に出せるカードがあってもよい。
         let has_basic = has_basic
             || self.hand_rule == HandRule::HasBasic
                 && hand.iter().any(|&id| catalog.may_start_in_active(id));
@@ -473,11 +473,6 @@ impl InformationSet {
             }
         }
         if owner != self.me {
-            let catalog = self.base.catalog();
-            let is_basic =
-                |card: CardIdx| id_of(card).is_some_and(|card| catalog.is_basic_pokemon(card));
-            let is_starter =
-                |card: CardIdx| id_of(card).is_some_and(|card| catalog.may_start_in_active(card));
             let given = needs.face_down.iter().flatten().count();
             let face_down = hidden.face_down.len().saturating_sub(given);
             // 位置は、バトル場、ベンチの順に数えている。
@@ -486,7 +481,7 @@ impl InformationSet {
             let active = usize::from(active_is_hidden && !active_is_given);
             let face_down = [active, face_down.saturating_sub(active)];
             let hand = needs.hand.is_none().then_some(hand);
-            self.follow_setup(&mut order, face_down, hand, &is_basic, &is_starter, rng)?;
+            self.follow_setup(&mut order, face_down, hand, &id_of, rng)?;
         }
         if needs.is_empty() {
             return Ok(order);
