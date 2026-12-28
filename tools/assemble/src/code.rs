@@ -66,6 +66,8 @@ pub(crate) struct Writer<'a> {
     names: &'a [String],
     /// `names` のそれぞれの名前を持つカード。
     cards: &'a [Option<CardId>],
+    /// `names` のそれぞれの名前に「ex」をつけた名前のカード。
+    ex_cards: &'a [Option<CardId>],
     /// 効果文を持つポケモンのワザの名前。並び順どおり。
     attacks: &'a [String],
     uses: Uses,
@@ -80,9 +82,16 @@ impl<'a> Writer<'a> {
         Self {
             names,
             cards,
+            ex_cards: &[],
             attacks,
             uses: Uses::default(),
         }
+    }
+
+    /// 「（『ポケモンex』をふくむ）」で指すカードも書けるようにする。
+    pub(crate) fn with_ex_cards(mut self, ex_cards: &'a [Option<CardId>]) -> Self {
+        self.ex_cards = ex_cards;
+        self
     }
 
     /// 書いたコードが使う名前。
@@ -415,6 +424,7 @@ impl<'a> Writer<'a> {
             | TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::DiscardedFromDeckByOpponent
+            | TriggerWhen::StayedAsleep
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
             }
@@ -440,6 +450,11 @@ impl<'a> Writer<'a> {
             TriggerWhen::OwnDamagedInActiveByOpponent(energy) => format!(
                 "OwnDamagedInActiveByOpponent({})",
                 self.name("EnergyType", &energy)
+            ),
+            TriggerWhen::OwnNamedDamagedInActiveByOpponent([name, or_name]) => format!(
+                "OwnNamedDamagedInActiveByOpponent([{}, {}])",
+                self.card(name)?,
+                self.card(or_name)?
             ),
             TriggerWhen::EnergyAttachedFromHand(pokemon) => {
                 format!("EnergyAttachedFromHand({})", self.trigger_pokemon(pokemon))
@@ -491,9 +506,12 @@ impl<'a> Writer<'a> {
 
     /// カード `card` を、登録の鍵の `{card_name}` から引く式。ID はデータごとに決まるので書かない。
     fn card(&mut self, card: CardId) -> Code {
-        let position = self.cards.iter().position(|named| *named == Some(card));
-        let position = position.ok_or(CodeError::UnnamedCard)?;
-        Ok(format!("p.card({position})?"))
+        let position = |cards: &[Option<CardId>]| cards.iter().position(|c| *c == Some(card));
+        if let Some(position) = position(self.cards) {
+            return Ok(format!("p.card({position})?"));
+        }
+        let position = position(self.ex_cards).ok_or(CodeError::UnnamedCard)?;
+        Ok(format!("p.ex_card({position})?"))
     }
 
     fn part(&mut self, part: TextPart<'_>) -> Code {
@@ -1409,6 +1427,11 @@ impl<'a> Writer<'a> {
                 self.target(*target),
                 self.name("EnergyType", energy)
             ),
+            Cond::WeakToTypeOf(weak, of) => format!(
+                "Cond::WeakToTypeOf({}, {})",
+                self.target(*weak),
+                self.target(*of)
+            ),
             Cond::Matches(target, filter) => format!(
                 "Cond::Matches({}, {})",
                 self.target(*target),
@@ -2068,6 +2091,12 @@ impl<'a> Writer<'a> {
             Selection::Repeated(count) => format!("Selection::Repeated({})", self.expr(count)?),
             Selection::Units(count) => format!("Selection::Units({})", self.expr(count)?),
             Selection::UpToUnits(count) => format!("Selection::UpToUnits({})", self.expr(count)?),
+            Selection::OneOfEach(types) => {
+                let types: Vec<String> = (types.iter())
+                    .map(|energy| self.name("EnergyType", energy))
+                    .collect();
+                format!("Selection::OneOfEach(vec![{}])", types.join(", "))
+            }
         })
     }
 
@@ -2160,6 +2189,7 @@ impl<'a> Writer<'a> {
         match filter {
             PokemonFilter::Any
             | PokemonFilter::Damaged
+            | PokemonFilter::DamagedOrInCondition
             | PokemonFilter::Evolved
             | PokemonFilter::LeastRemainingHpExceptThis => Ok(format!("PokemonFilter::{filter:?}")),
             PokemonFilter::EvolvesInto(card, timing) => Ok(format!(
@@ -2186,6 +2216,11 @@ impl<'a> Writer<'a> {
             }
             PokemonFilter::RemainingHpAtMost(hp) => Ok(format!(
                 "PokemonFilter::RemainingHpAtMost({}({}))",
+                self.engine("Hp"),
+                hp.0
+            )),
+            PokemonFilter::MaxHpIs(hp) => Ok(format!(
+                "PokemonFilter::MaxHpIs({}({}))",
                 self.engine("Hp"),
                 hp.0
             )),
@@ -2741,7 +2776,8 @@ fn without_bench_room(selection: &Selection) -> Selection {
         | Selection::Repeated(_)
         | Selection::All
         | Selection::Units(_)
-        | Selection::UpToUnits(_) => None,
+        | Selection::UpToUnits(_)
+        | Selection::OneOfEach(_) => None,
     };
     bare.unwrap_or_else(|| selection.clone())
 }

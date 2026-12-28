@@ -8,6 +8,7 @@
 //! 効果を適用する順番を決める必要がない（8.2）。
 
 mod energy;
+mod hand;
 mod inputs;
 
 use std::collections::BTreeSet;
@@ -33,9 +34,11 @@ use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
 
+use hand::{HandEffect, HandLimits};
 use inputs::{FieldInput, Inputs, Placed};
 
-pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits};
+pub(crate) use energy::{Cost, EnergyUnit, EnergyUnits, most_more_cards};
+pub(crate) use hand::{HandLimit, LimitReceiver};
 
 /// 継続効果の出どころ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +71,7 @@ impl Source {
     }
 
     /// 効果が書かれているカード。同じポケモンに付いているカードも見分ける。
-    fn printed_on(self) -> CardIdx {
+    pub(crate) fn printed_on(self) -> CardIdx {
         match self {
             Source::Tool { tool, .. } => tool,
             Source::Energy { card, .. } => card,
@@ -700,61 +703,6 @@ impl PokemonDerived {
     }
 }
 
-/// プレイヤー 1 人が、手札から出せないもの（層 4）。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct HandLimits {
-    trainers: BTreeSet<TrainerKind>,
-    tags: BTreeSet<CardTag>,
-    special_energy: bool,
-    /// ポケモンを出して進化させられないか。
-    evolving: bool,
-    /// 特性を持つポケモンを出せない効果ごとの、出せるポケモンのタグ。
-    pokemon_with_ability: Vec<Option<CardTag>>,
-    /// トレーナーズを使う前にコインを投げさせる効果の出どころ。
-    trainer_coin: Option<Source>,
-}
-
-impl HandLimits {
-    /// `effect` を足す。プレイヤーが手札から出せなくなる効果でなければ `false`。
-    fn add(&mut self, effect: ContinuousEffect, source: Source) -> bool {
-        if let ContinuousEffect::CannotPlay(kind) = effect {
-            self.trainers.insert(kind);
-        } else if let ContinuousEffect::CannotPlayWithTag(tag) = effect {
-            self.tags.insert(tag);
-        } else if let ContinuousEffect::CannotPlayPokemonWithAbility { except } = effect {
-            self.pokemon_with_ability.push(except);
-        } else if effect == ContinuousEffect::CannotAttachSpecialEnergy {
-            self.special_energy = true;
-        } else if effect == ContinuousEffect::CannotEvolveFromHand {
-            self.evolving = true;
-        } else if effect == ContinuousEffect::TrainersNeedHeads {
-            self.trainer_coin = self.trainer_coin.or(Some(source));
-        } else {
-            return false;
-        }
-        true
-    }
-
-    /// カード `id` を、タグ、特殊エネルギー、特性によって出せないか。
-    fn forbids(&self, catalog: &Catalog, id: CardId) -> bool {
-        // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。
-        if self.tags.is_empty() && !self.special_energy && self.pokemon_with_ability.is_empty() {
-            return false;
-        }
-        let tags = catalog.tags(id);
-        let (is_special, is_pokemon) = match catalog.kind(id) {
-            Some(CardKind::SpecialEnergy) => (true, false),
-            Some(CardKind::Pokemon { .. }) => (false, true),
-            Some(CardKind::BasicEnergy { .. } | CardKind::Trainer(_)) | None => (false, false),
-        };
-        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty();
-        let mut excepts = self.pokemon_with_ability.iter();
-        self.tags.iter().any(|&tag| tags.contains(tag))
-            || (self.special_energy && is_special)
-            || (excepts.any(|except| except.is_none_or(|tag| !tags.contains(tag))) && has_ability())
-    }
-}
-
 /// 効果が無いとき、場のポケモン 1 匹につけられる「ポケモンのどうぐ」の枚数。
 const DEFAULT_TOOL_CAPACITY: u8 = 1;
 
@@ -823,6 +771,17 @@ impl Derived {
         let limits = self.hand_limits(player);
         let id = state.card(card).map(CardInstance::id);
         !id.is_some_and(|id| limits.forbids(state.catalog(), id))
+    }
+
+    /// 手札から出せなくしている効果と、その出どころ。派生値は出どころを覚えないので、あるときだけ求め直す。
+    pub(crate) fn hand_limit_sources(&self, catalog: &Catalog) -> Vec<HandLimit> {
+        let mut limits = Vec::new();
+        let on_player = self.hand_limits.iter().any(HandLimits::forbids_any);
+        if on_player || (self.pokemon.iter()).any(|(_, pokemon)| pokemon.no_energy_from_hand()) {
+            let inputs = &self.inputs;
+            derive(Board { catalog, inputs }, Some(&mut limits));
+        }
+        limits
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）の派生値。場にいなければ `None`。
@@ -898,10 +857,11 @@ pub(crate) fn compute_derived(state: &GameState, phase: Phase) -> Derived {
 
 impl Derived {
     fn new(catalog: &Catalog, inputs: Inputs) -> Self {
-        let derived = derive(Board {
+        let board = Board {
             catalog,
             inputs: &inputs,
-        });
+        };
+        let derived = derive(board, None);
         Self { inputs, ..derived }
     }
 }
@@ -944,7 +904,8 @@ impl BenchCapacities {
     }
 }
 
-fn derive(board: Board<'_>) -> Derived {
+/// `sources` があれば、手札から出せなくしている効果を入れる。
+fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived {
     let mut field = field_pokemon(board);
     let (mut entries, special_energy_in_play) = entries(board, &field);
     // なくす効果はスタジアムだけが持つ。
@@ -974,12 +935,15 @@ fn derive(board: Board<'_>) -> Derived {
             continue;
         }
         if let Recipients::Players(whose) = entry.recipients
-            && HandLimits::default().add(entry.effect, entry.source)
+            && HandEffect::of(entry.effect).is_on_player()
         {
             if holds(board, entry, &field, &ability_active, Some(known)) {
                 for (player, limits) in PlayerId::ALL.into_iter().zip(&mut hand_limits) {
                     if whose_matches(whose, entry.owner, player) {
                         limits.add(entry.effect, entry.source);
+                        if let Some(sources) = &mut sources {
+                            sources.extend(HandLimit::on_player(player, entry));
+                        }
                     }
                 }
             }
@@ -992,6 +956,9 @@ fn derive(board: Board<'_>) -> Derived {
                 && !applied_once.insert((key, recipient))
             {
                 continue;
+            }
+            if let Some(sources) = &mut sources {
+                sources.extend(HandLimit::on_pokemon(recipient, entry));
             }
             // 場にいないカードは受けない。
             if let Some((_, received)) = field

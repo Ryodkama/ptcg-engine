@@ -1,5 +1,6 @@
 //! トリガーと順番を決める人のテスト。カードは架空のもの。
 
+mod attaching;
 mod entering;
 mod moves;
 

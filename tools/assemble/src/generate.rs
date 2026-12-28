@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use ptcg_cards::parts::Template;
+use ptcg_cards::parts::{Template, WITH_EX};
 use ptcg_engine::CardId;
 
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
@@ -357,12 +357,19 @@ fn key(steps: &[Step]) -> Result<(String, Vec<String>), String> {
     for step in steps {
         let mut text = step.text.clone();
         for name in step.card_names() {
-            let quoted = format!("「{name}」");
+            let places = |ending: &str| step.text.matches(&format!("「{name}{ending}")).count();
             let named = step.card_names().filter(|other| *other == name).count();
-            if step.text.matches(&quoted).count() != named {
-                return Err(format!("{quoted} の位置が決まらない"));
+            if places("」") + places(WITH_EX) != named {
+                return Err(format!("「{name}」の位置が決まらない"));
             }
-            text = text.replacen(&quoted, "「{card_name}」", 1);
+            for ending in ["」", WITH_EX] {
+                let quoted = format!("「{name}{ending}");
+                if let Some(at) = text.find(&quoted) {
+                    let key = format!("「{{card_name}}{ending}");
+                    text.replace_range(at..at + quoted.len(), &key);
+                    break;
+                }
+            }
             names.push(name.to_owned());
         }
         key.push_str(&text);
@@ -396,7 +403,10 @@ fn read(
         }
     };
     let cards: Vec<_> = names.iter().map(|name| card_of(name)).collect();
-    let mut writer = Writer::new(&names, &cards, attacks);
+    let ex_cards: Vec<_> = (names.iter())
+        .map(|name| card_of(&format!("{name}ex")))
+        .collect();
+    let mut writer = Writer::new(&names, &cards, attacks).with_ex_cards(&ex_cards);
     let entry = write(&mut writer)
         .map_err(|error| error.to_string())
         .map(|code| Entry {
@@ -492,7 +502,7 @@ fn file(module: Module, entries: &[(String, Entry)]) -> String {
         for comment in &entry.comments {
             let _ = writeln!(out, "// {comment}");
         }
-        let params = if ["p.attack(", "p.card(", "p.card_name("]
+        let params = if ["p.attack(", "p.card(", "p.ex_card(", "p.card_name("]
             .iter()
             .any(|p| entry.code.contains(p))
         {
@@ -716,7 +726,7 @@ mod tests {
         assert_eq!(result.skipped[0].0, text);
     }
 
-    /// 特性の名前と効果文から生成する。「カラミンゴ」と「ルナトーン」のカードがある。
+    /// 特性の名前と効果文から生成する。「カラミンゴ」「ルナトーン」「ルナトーンex」のカードがある。
     fn generated_abilities(abilities: &[(&str, &str)]) -> Generated {
         let cases = (1..)
             .map(CardId)
@@ -731,7 +741,7 @@ mod tests {
                 },
             })
             .collect();
-        let names = [("カラミンゴ", 70), ("ルナトーン", 71)];
+        let names = [("カラミンゴ", 70), ("ルナトーン", 71), ("ルナトーンex", 72)];
         let usages = UsageCases {
             cases,
             names: names
@@ -761,6 +771,27 @@ mod tests {
             !file.contains("カラミンゴ") && !file.contains("ルナトーン"),
             "{file}"
         );
+    }
+
+    /// 「（『ポケモンex』をふくむ）」の 2 つの名前も、読み込みのときに引く。「ポケモンex」が無ければ、同じカードを並べる。
+    #[test]
+    fn a_name_can_include_its_ex() {
+        let text = |name| {
+            format!(
+                "このポケモンがいるかぎり、自分のバトル場の「{name}（『ポケモンex』をふくむ）」が、\
+                 相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを3個のせる。"
+            )
+        };
+        let generated = generated_abilities(&[("A", &text("ルナトーン"))]);
+        let file = &generated.files[&Module::Abilities];
+        assert!(
+            file.contains("「{card_name}（『ポケモンex』をふくむ）」が"),
+            "{file}"
+        );
+        assert!(file.contains("[p.card(0)?, p.ex_card(0)?]"), "{file}");
+        let generated = generated_abilities(&[("A", &text("カラミンゴ"))]);
+        let file = &generated.files[&Module::Abilities];
+        assert!(file.contains("[p.card(0)?, p.card(0)?]"), "{file}");
     }
 
     /// 型が当てはまる効果文の「」がカードの名前でなければ、登録があると読み込みのエラーになる。

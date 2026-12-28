@@ -509,6 +509,9 @@ names! {
         EvolvedFromHand "EvolvedFromHand" = TriggerWhen::EvolvedFromHand(_),
         DiscardedFromDeckByOpponent "DiscardedFromDeckByOpponent" =
             TriggerWhen::DiscardedFromDeckByOpponent,
+        OwnNamedDamagedInActiveByOpponent "OwnNamedDamagedInActiveByOpponent" =
+            TriggerWhen::OwnNamedDamagedInActiveByOpponent(_),
+        StayedAsleep "StayedAsleep" = TriggerWhen::StayedAsleep,
     }
 }
 

@@ -130,6 +130,8 @@ LISTENERS = [
     {"OpponentsActiveBenched": "Any"},
     {"OpponentsActiveBenched": "Active"},
     "DiscardedFromDeckByOpponent",
+    {"OwnNamedDamagedInActiveByOpponent": [1, 1]},
+    "StayedAsleep",
     {"EnergyAttachedFromHand": {"Field": "Opponent"}},
     {"EvolvedFromHand": {"Field": "Opponent"}},
 ]
@@ -622,6 +624,32 @@ class SameAsTheDictionary(unittest.TestCase):
             stadium = [e for e in entities if e["zone"] == "stadium"]
             self.assertEqual([e["slot"] for e in stadium], [0, 1])
             self.assertNotEqual(stadium[0]["card"], stadium[1]["card"])
+
+    def test_hand_limits_are_only_in_the_dictionary(self):
+        """場のカードのために手札から出せないものは、辞書の観測にだけ出る。"""
+        data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+        ability = {
+            "name": "架空の特性",
+            "text": "このポケモンがバトル場にいるかぎり、相手は手札からグッズを出して使えない。",
+        }
+        for card in data["cards"]:
+            if card["kind"] == "pokemon":
+                card["abilities"] = [ability]
+        cards = ptcg_py.CardDb.from_json(json.dumps(data))
+        game = self.main_phase(cards)
+        for player in (0, 1):
+            seen = game.observe(player)
+            for owner in (0, 1):
+                active = seen["players"][1 - owner]["active"]["card"]
+                expected = {
+                    "effect": passive({"CannotPlay": "item"}, {"Players": "Own"}),
+                    "period": "WhileInPlay",
+                    "source": {"Ability": active["id"]},
+                    "card": active,
+                }
+                self.assertEqual(seen["players"][owner]["hand_limits"], [expected])
+                self.assertEqual(seen["players"][owner]["effects"], [])
+        self.check(game, cards)
 
 
     def test_known_prizes_do_not_tell_their_order(self):

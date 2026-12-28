@@ -11,8 +11,8 @@ use ptcg_engine::{
     Ability, AttackSource, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
     ContinuousEffect, DamageCondition, DamageSpec, Destination, Duration, Effect, Expr,
     FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
-    PokemonGroup, Position, PrizeChange, Recipients, Selection, Skill, TagFilter, Target,
-    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, WeaknessRule, Whose,
+    PokemonGroup, PokemonTraits, Position, PrizeChange, Recipients, Selection, Skill, TagFilter,
+    Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, WeaknessRule, Whose,
 };
 
 use super::{Whole, draw_up_to};
@@ -364,13 +364,17 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(become_damage(hurt, p.n(0)?))
         },
     },
-    // 今のカードでは、名前に「スピアー」とつくポケモンは、「スピアー」と「スピアーex」だけ。
+    // ほかの言葉のつく名前は数えない（公式 Q&A のピカチュウ「ピカれんさ」とトウホクのピカチュウ）。
     Whole {
-        key: "自分の場の「スピアー（『ポケモンex』をふくむ）」の数×{n}ダメージ。",
+        key: "自分の場の「{card_name}（『ポケモンex』をふくむ）」の数×{n}ダメージ。",
         build: |p, _| {
             let count = Expr::PokemonMatching {
                 from: PokemonGroup::Field(YOU),
-                filter: PokemonFilter::NameContains(name_part("スピアー")?),
+                filter: PokemonFilter::AllOf(PokemonTraits {
+                    name: Some(p.params.card(0)?),
+                    or_name: Some(p.params.ex_card(0)?),
+                    ..PokemonTraits::default()
+                }),
             };
             Ok(times_damage(count, p.n(0)?))
         },

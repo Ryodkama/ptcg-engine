@@ -937,10 +937,10 @@ fn contradictory_input_does_not_panic() {
 fn listener(effect: Effect, depth: usize) -> PokemonEffectSituation {
     let nested = (0..depth).fold(effect, |inner, _| Effect::Seq(vec![inner]));
     PokemonEffectSituation {
-        effect: PokemonEffect::Listener(Trigger {
+        effect: PokemonEffect::Listener(Box::new(Trigger {
             when: TriggerWhen::Damaged,
             effect: nested,
-        }),
+        })),
         period: EffectPeriod::DuringTurn(4),
         source: SourceCard::Attack(SeenCard {
             owner: ME,

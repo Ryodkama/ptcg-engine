@@ -1243,81 +1243,171 @@ fn special_energy_cannot_be_attached_from_hand_where_it_is_not_allowed() {
     assert!(!game.offers(Choice::Attach { energy, to: other }));
 }
 
+/// にげるために選ぶエネルギー。2 個ぶんの 1 枚は、2 個ぶんとしても、1 個ぶんとしても選べる（上級ガイド p.24、30、
+/// 公式 Q&A のダッシュポーチとダブル無色エネルギー）。互換モードでは、必要な個数に届いたところで終える。
 #[test]
 fn retreat_counts_energy_in_units() {
-    // 上級ガイド p.24、30：2 個ぶんのエネルギー 1 枚で、にげるためのエネルギー 2 個を払える。
-    // 1 枚を除いても足りる選び方はしない。
-    let mut game = game(
-        Side::new()
-            .active(pokemon(MON).energies([ENERGY, DOUBLE]))
-            .bench(OTHER),
-    );
-    let [energy, double] = [0, 1].map(|i| game.active(YOU).energies()[i]);
-    game.apply(Choice::Retreat);
-    let decision = game.decision();
-    assert_eq!(decision.kind(), DecisionKind::RetreatEnergy { cost: 2 });
-    assert_eq!(decision.choices(), [Choice::Card(double)]);
-    game.choose(double);
-    let bench = game.bench(YOU, 0).card();
-    game.choose(bench);
-    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
-    assert_eq!(game.bench(YOU, 0).energies(), [energy]);
-    assert_eq!(game.ids(YOU, Zone::Discard), [DOUBLE]);
+    // 同じカードはまとめる。
+    let all: &[usize] = &[0, 1];
+    // 互換モードか、選ぶ順と選べる位置。`None` は、選び終える。
+    let cases: [(bool, &[Pick]); 5] = [
+        (false, &[(Some(1), all), (None, &[0, 2])]),
+        (false, &[(Some(1), all), (Some(2), &[0, 2])]),
+        (false, &[(Some(0), all), (Some(1), &[1])]),
+        (true, &[(Some(1), all)]),
+        (true, &[(Some(0), all), (Some(1), &[1])]),
+    ];
+    for (compatible, picks) in cases {
+        let active = pokemon(MON).energies([ENERGY, DOUBLE, DOUBLE]);
+        let mut scenario = scenario(Side::new().active(active).bench(OTHER));
+        if compatible {
+            scenario = scenario.cabt_compatible();
+        }
+        let mut game = scenario.build();
+        let energies = game.active(YOU).energies().to_vec();
+        game.apply(Choice::Retreat);
+        for &(pick, offered) in picks {
+            let decision = game.decision();
+            assert_eq!(decision.kind(), DecisionKind::RetreatEnergy { cost: 2 });
+            let mut expected: Vec<Choice> =
+                offered.iter().map(|&i| Choice::Card(energies[i])).collect();
+            if pick.is_none() || pick == Some(2) {
+                expected.push(Choice::Done);
+            }
+            assert_eq!(decision.choices(), expected, "{picks:?}");
+            match pick {
+                Some(i) => game.choose(energies[i]),
+                None => game.done(),
+            }
+        }
+        let bench = game.bench(YOU, 0).card();
+        game.choose(bench);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        let chosen = picks.iter().filter(|(pick, _)| pick.is_some()).count();
+        assert_eq!(game.ids(YOU, Zone::Discard).len(), chosen);
+    }
 }
 
 /// 選ぶエネルギー（付いている並びの位置。`None` なら「やめる」）と、そのとき選べる位置。
 type Pick = (Option<usize>, &'static [usize]);
 
-/// 効果で「エネルギーを{n}個選び」も、にげるときと同じ数え方（上級ガイド p.24、30、G75）。
+/// 効果で「エネルギーを{n}個選び」も、にげるときと同じ数え方。2 個のとき、2 個ぶんの 1 枚だけでも、2 個ぶんと
+/// ほかの 1 枚でも選べる（公式 Q&A のフライゴン「デザートウインド」とメガニウム、シザリガー「ダブルニッパー」、
+/// パルデアケンタロス「かちあげホーン」とネオアッパーエネルギー）。
 #[test]
 fn effects_choose_energy_in_units() {
-    let discard = |selection| Effect::discard_energy(Target::This, selection, V0);
-    let exactly = |n| discard(Selection::Units(Expr::Const(n)));
-    let up_to = |n| discard(Selection::UpToUnits(Expr::Const(n)));
     let (one, two) = ([ENERGY, ENERGY], [ENERGY, DOUBLE, ENERGY]);
-    // 付いているエネルギー、効果、選ぶ順。
-    let cases: [(&[CardId], Effect, &[Pick]); 9] = [
+    let doubles = [DOUBLE, DOUBLE];
+    let (exactly, up_to) = (Selection::Units, Selection::UpToUnits);
+    let kind = |selection: fn(Expr) -> Selection, n| selection(Expr::Const(n));
+    // 互換モードか、付いているエネルギー、選ぶ個数、選ぶ順。
+    let cases: [(bool, &[CardId], Selection, &[Pick]); 15] = [
         // 2 個ぶんの 1 枚だけで済む。
-        (&two, exactly(2), &[(Some(1), &[0, 1, 2])]),
-        // 1 個のあとは、もう 1 個だけ。2 個ぶんを選ぶと、先の 1 枚が余る。
-        (&two, exactly(2), &[(Some(0), &[0, 1, 2]), (Some(2), &[2])]),
-        // 1 個のときに、2 個ぶんの 1 枚を選べる。
-        (&two, exactly(1), &[(Some(1), &[0, 1, 2])]),
-        // 3 個には、2 個ぶんと 1 個。
-        (&two, exactly(3), &[(Some(0), &[0, 1, 2]), (Some(1), &[1])]),
+        (
+            false,
+            &two,
+            kind(exactly, 2),
+            &[(Some(1), &[0, 1, 2]), (None, &[0, 2])],
+        ),
+        (
+            false,
+            &two,
+            kind(exactly, 2),
+            &[(Some(1), &[0, 1, 2]), (Some(0), &[0, 2])],
+        ),
+        (
+            false,
+            &two,
+            kind(exactly, 2),
+            &[(Some(0), &[0, 1, 2]), (Some(1), &[1, 2])],
+        ),
+        (
+            false,
+            &doubles,
+            kind(exactly, 2),
+            &[(Some(0), &[0, 1]), (Some(1), &[1])],
+        ),
+        // 1 個なら、2 個ぶんの 1 枚を選んでも、もう 1 枚は選べない。
+        (false, &two, kind(exactly, 1), &[(Some(1), &[0, 1, 2])]),
+        // 3 個なら、1 個ぶんとして 3 枚まで。
+        (
+            false,
+            &two,
+            kind(exactly, 3),
+            &[(Some(0), &[0, 1, 2]), (Some(1), &[1, 2]), (None, &[2])],
+        ),
+        (
+            false,
+            &two,
+            kind(exactly, 3),
+            &[(Some(0), &[0, 1, 2]), (Some(2), &[1, 2]), (Some(1), &[1])],
+        ),
         // 足りなければ、すべてを選ぶ。
-        (&one, exactly(3), &[(Some(1), &[0, 1]), (Some(0), &[0])]),
+        (
+            false,
+            &one,
+            kind(exactly, 3),
+            &[(Some(1), &[0, 1]), (Some(0), &[0])],
+        ),
         // 「まで」は途中でやめてよい。
-        (&two, up_to(2), &[(None, &[0, 1, 2])]),
-        (&two, up_to(2), &[(Some(0), &[0, 1, 2]), (None, &[2])]),
-        (&two, up_to(2), &[(Some(1), &[0, 1, 2])]),
-        (&two, up_to(3), &[(Some(1), &[0, 1, 2]), (None, &[0, 2])]),
+        (false, &two, kind(up_to, 2), &[(None, &[0, 1, 2])]),
+        (
+            false,
+            &two,
+            kind(up_to, 2),
+            &[(Some(0), &[0, 1, 2]), (None, &[1, 2])],
+        ),
+        (
+            false,
+            &two,
+            kind(up_to, 2),
+            &[(Some(1), &[0, 1, 2]), (Some(0), &[0, 2])],
+        ),
+        // 互換モードでは、必要な個数に届いたところで終える。
+        (true, &two, kind(exactly, 2), &[(Some(1), &[0, 1, 2])]),
+        (
+            true,
+            &two,
+            kind(exactly, 2),
+            &[(Some(0), &[0, 1, 2]), (Some(1), &[1, 2])],
+        ),
+        (true, &two, kind(up_to, 2), &[(Some(1), &[0, 1, 2])]),
+        (
+            true,
+            &two,
+            kind(up_to, 3),
+            &[(Some(1), &[0, 1, 2]), (None, &[0, 2])],
+        ),
     ];
-    for (attached, effect, picks) in cases {
+    for (compatible, attached, selection, picks) in cases {
         let you = Side::new().active(pokemon(MON).energies(attached.iter().copied()));
-        let mut game = game(you);
+        let mut scenario = scenario(you);
+        if compatible {
+            scenario = scenario.cabt_compatible();
+        }
+        let mut game = scenario.build();
         let energies = game.active(YOU).energies().to_vec();
-        game.resolve(Effect::seq([effect.clone(), draw(0)]));
+        let (Selection::Units(Expr::Const(count)) | Selection::UpToUnits(Expr::Const(count))) =
+            selection
+        else {
+            panic!("{selection:?}");
+        };
+        let any_time = matches!(selection, Selection::UpToUnits(_));
+        let discard = Effect::discard_energy(Target::This, selection, V0);
+        game.resolve(Effect::seq([discard, draw(0)]));
+        let mut units = 0;
         for &(pick, offered) in picks {
-            let decision = game.decision();
-            let choices: Vec<Choice> = decision.choices().to_vec();
-            let expected: Vec<Choice> =
+            let mut expected: Vec<Choice> =
                 offered.iter().map(|&i| Choice::Card(energies[i])).collect();
-            let cards = |choice: &&Choice| **choice != Choice::Done;
-            assert_eq!(
-                choices.iter().filter(cards).copied().collect::<Vec<_>>(),
-                expected,
-                "{effect:?} {picks:?}"
-            );
-            let can_stop =
-                matches!(effect, Effect::Seq(ref e) if format!("{e:?}").contains("UpToUnits"));
-            assert_eq!(
-                choices.contains(&Choice::Done),
-                can_stop,
-                "{effect:?} {picks:?}"
-            );
+            if any_time || units >= count {
+                expected.push(Choice::Done);
+            }
+            assert_eq!(game.decision().choices(), expected, "{count} {picks:?}");
             match pick {
-                Some(i) => game.choose(energies[i]),
+                Some(i) => {
+                    units += if attached[i] == DOUBLE { 2 } else { 1 };
+                    game.choose(energies[i]);
+                }
                 None => game.done(),
             }
         }
@@ -1328,6 +1418,87 @@ fn effects_choose_energy_in_units() {
             .map(|i| energies[i])
             .collect();
         assert_eq!(game.active(YOU).energies(), left, "{picks:?}");
+    }
+}
+
+/// タイプごとに 1 個ずつ選び、できるだけ多くのタイプのぶんを選ぶ（公式 Q&A のルギア「エレメンタルブラスト」と
+/// プリズムエネルギー、レインボーエネルギー）。
+#[test]
+fn one_energy_is_chosen_for_each_type() {
+    use EnergyType::{Fire, Grass, Lightning, Water};
+    const F: CardId = CardId(101);
+    const W: CardId = CardId(102);
+    const G: CardId = CardId(103);
+    const ANY: CardId = CardId(104);
+    const ANY_TWO: CardId = CardId(105);
+    let cards = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Colorless, 100))
+        .add_energy(F, Fire)
+        .add_energy(W, Water)
+        .add_energy(G, Grass)
+        .add_special_energy(ANY, Provides::AllTypes, 1)
+        .add_special_energy(ANY_TWO, Provides::AllTypes, 2)
+        .build();
+    let effect = || {
+        let each = Selection::OneOfEach(vec![Fire, Water, Lightning]);
+        Effect::discard_energy(Target::This, each, V0)
+    };
+    // 付いているエネルギーと、選ぶ順。
+    let cases: [(&[CardId], &[Pick]); 8] = [
+        // プリズムエネルギーを炎のぶんにして、2 枚で終えることはできない。
+        (
+            &[F, W, ANY, G],
+            &[(Some(2), &[0, 1, 2]), (Some(0), &[0, 1]), (Some(1), &[1])],
+        ),
+        (
+            &[ANY, ANY, ANY],
+            &[(Some(0), &[0, 1, 2]), (Some(1), &[1, 2]), (Some(2), &[2])],
+        ),
+        // 同じタイプは 1 個だけ。
+        (&[F, F, W], &[(Some(1), &[0, 1, 2]), (Some(2), &[2])]),
+        (&[F, F, G], &[(Some(0), &[0, 1])]),
+        // 2 個ぶんの 1 枚は、2 つのタイプのぶんとしても、1 つのぶんとしても選べる。
+        (&[ANY_TWO, F], &[(Some(0), &[0, 1]), (Some(1), &[1])]),
+        (
+            &[ANY_TWO, ANY_TWO, ANY],
+            &[(Some(0), &[0, 1, 2]), (Some(2), &[1, 2]), (None, &[1])],
+        ),
+        (
+            &[ANY_TWO, ANY_TWO, ANY],
+            &[(Some(0), &[0, 1, 2]), (Some(2), &[1, 2]), (Some(1), &[1])],
+        ),
+        (&[G], &[]),
+    ];
+    for (attached, picks) in cases {
+        let you = Side::new().active(pokemon(MON).energies(attached.iter().copied()));
+        let opponent = Side::new().active(MON);
+        let mut game = Scenario::new(cards.clone())
+            .turn(3)
+            .you(you)
+            .opponent(opponent)
+            .build();
+        let energies = game.active(YOU).energies().to_vec();
+        game.resolve(effect());
+        for (at, &(pick, offered)) in picks.iter().enumerate() {
+            let mut offered: Vec<Choice> =
+                offered.iter().map(|&i| Choice::Card(energies[i])).collect();
+            if at == 2 && attached == [ANY_TWO, ANY_TWO, ANY] {
+                offered.push(Choice::Done);
+            }
+            assert_eq!(game.decision().choices(), offered, "{attached:?}");
+            match pick {
+                Some(i) => game.choose(energies[i]),
+                None => game.done(),
+            }
+        }
+        assert_eq!(
+            game.waiting(),
+            (YOU, DecisionKind::MainAction),
+            "{attached:?}"
+        );
+        let chosen = picks.iter().filter(|(pick, _)| pick.is_some()).count();
+        let left = attached.len() - chosen;
+        assert_eq!(game.active(YOU).energies().len(), left, "{attached:?}");
     }
 }
 

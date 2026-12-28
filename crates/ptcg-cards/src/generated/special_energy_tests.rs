@@ -987,8 +987,8 @@ fn effects_can_look_for_special_energies() {
 
 const PLAIN_TEXT: &str = AWAKE;
 
-/// 1 枚で 2 個ぶんのエネルギーは、個数で選ぶ効果では 2 個と数える。1 枚で足りるなら 1 枚だけを選び、余る
-/// 選び方はできない（上級ガイド p.24、30）。
+/// 1 枚で 2 個ぶんのエネルギーは、個数で選ぶ効果では、2 個ぶんとしても 1 個ぶんとしても選べる（公式 Q&A の
+/// デンリュウex「ライトニングテール」とダブルターボエネルギー）。
 #[effect_test("このポケモンについているエネルギーを2個選び、トラッシュする。")]
 fn effects_count_energies_in_units() {
     let discard = "このポケモンについているエネルギーを2個選び、トラッシュする。";
@@ -1000,19 +1000,27 @@ fn effects_count_energies_in_units() {
         game.use_attack(0);
         game
     };
-    // 2 個ぶんの 1 枚か、1 個ぶんの 2 枚。
+    // 2 個ぶんの 1 枚だけか、どれか 2 枚。
     let mut double = game(vec![OTHER, FIRE, SPECIAL]);
     choose(&mut double, OTHER);
+    double.done();
     double.decision();
     assert_eq!(energies(&double, YOU), [FIRE, SPECIAL]);
     let mut single = game(vec![OTHER, FIRE, SPECIAL]);
     choose(&mut single, FIRE);
-    assert_eq!(offered(&mut single), [SPECIAL]);
+    assert_eq!(offered(&mut single), [SPECIAL, OTHER]);
     choose(&mut single, SPECIAL);
     single.decision();
     assert_eq!(energies(&single, YOU), [OTHER]);
-    // 1 個ぶんの 1 枚では足りないので、2 個ぶんだけを選べる。
-    assert_eq!(offered(&mut game(vec![OTHER, FIRE])), [OTHER]);
+    let mut both = game(vec![OTHER, FIRE]);
+    choose(&mut both, OTHER);
+    choose(&mut both, FIRE);
+    both.decision();
+    assert!(energies(&both, YOU).is_empty());
+    // 1 個ぶんの 1 枚だけでは終えられない。
+    let mut short = game(vec![OTHER, FIRE]);
+    choose(&mut short, FIRE);
+    assert_eq!(short.decision().choices().len(), 1);
 }
 
 /// つけ替えるエネルギーも個数で数える。
@@ -1025,6 +1033,7 @@ fn moving_energies_counts_units() {
         .attached([SPECIAL, FIRE, FIRE, FIRE]);
     game.use_attack(0);
     choose(&mut game, SPECIAL);
+    game.done();
     while game.waiting().0 == YOU {
         let first = *game.decision().choices().first().unwrap();
         game.apply(first);

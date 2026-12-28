@@ -3552,6 +3552,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::EnergiesOverCost(_)
         | Cond::IsActive(_)
         | Cond::Resists(..)
+        | Cond::WeakToTypeOf(..)
         | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..) => Expr::Holds(Box::new(cond.clone())),
     }

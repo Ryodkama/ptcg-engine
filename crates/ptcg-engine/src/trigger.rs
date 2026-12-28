@@ -22,7 +22,7 @@ use crate::catalog::{
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
-use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now};
+use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now, same_name};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::stack::Frame;
@@ -142,6 +142,8 @@ pub(crate) enum TriggerEvent {
     EnergyDiscardedByAttack { energy: CardIdx, pokemon: PokemonId },
     /// `card` が、[`TriggerWhen::DiscardedFromDeckByOpponent`] の条件を満たして山札からトラッシュされた。
     DiscardedFromDeck { card: CardIdx },
+    /// ポケモンチェックのコインがウラで、`pokemon` がねむりから回復しなかった。
+    StayedAsleep { pokemon: PokemonId },
     /// 場のポケモンがきぜつした。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
     KnockedOut {
         pokemon: PokemonId,
@@ -181,6 +183,7 @@ impl TriggerEvent {
             | TriggerEvent::EvolvedFromHand { pokemon, .. }
             | TriggerEvent::EnergyAttached { pokemon, .. }
             | TriggerEvent::EnergyDiscardedByAttack { pokemon, .. }
+            | TriggerEvent::StayedAsleep { pokemon }
             | TriggerEvent::KnockedOut { pokemon, .. } => (pokemon, DamageCounters::default()),
         };
         EventFacts {
@@ -199,6 +202,7 @@ impl TriggerEvent {
             TriggerEvent::EnergyDiscardedByAttack { .. } => TriggerTiming::AfterAttack,
             TriggerEvent::DiscardedFromDeck { .. } => TriggerTiming::OnDiscardedFromDeck,
             TriggerEvent::KnockedOut { .. } => TriggerTiming::OnKnockOut,
+            TriggerEvent::StayedAsleep { .. } => TriggerTiming::Checkup,
         }
     }
 }
@@ -252,6 +256,11 @@ struct Pending {
     /// 働いた出来事。
     #[serde(default)]
     event: EventFacts,
+    /// エネルギーをつけたポケモンの、つけたときのいちばん上のカード。順番を待つ間に進化すると、そのポケモンは
+    /// 場からいなくなり、そのポケモンへの効果は何もしない（公式 Q&A のポポッコ「ソーラーしんか」と
+    /// メディカルエネルギー）。
+    #[serde(default)]
+    attached_to: Option<CardIdx>,
 }
 
 /// 効果が働く機会。照合のキューの出来事か、時期そのもの。
@@ -268,6 +277,14 @@ impl Occasion {
             Occasion::Event(event) => event.facts(),
             Occasion::EndOfTurn | Occasion::Checkup => EventFacts::default(),
         }
+    }
+
+    /// エネルギーをつけた出来事なら、つけたポケモンのいちばん上のカード。
+    fn attached_to(self, state: &GameState) -> Option<CardIdx> {
+        let Occasion::Event(TriggerEvent::EnergyAttached { pokemon, .. }) = self else {
+            return None;
+        };
+        field_pokemon(state, pokemon).map(|pokemon| pokemon.card())
     }
 }
 
@@ -368,6 +385,24 @@ pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Opti
     (!pending.is_empty()).then(|| TriggerFrame::new(timing, pending))
 }
 
+/// ポケモンチェックで特殊状態を確かめたことで働く効果を、まだ行っていない `remaining` に足す。
+pub(crate) fn add_checkup_events(
+    state: &mut GameState,
+    remaining: Option<TriggerFrame>,
+) -> Option<TriggerFrame> {
+    let events = state.triggers_mut().take(TriggerTiming::Checkup);
+    if events.is_empty() {
+        return remaining;
+    }
+    let occasions: Vec<Occasion> = events.into_iter().map(Occasion::Event).collect();
+    let pending = collect(state, &occasions);
+    match remaining {
+        Some(remaining) => Some(remaining.with_more(pending)),
+        None if pending.is_empty() => None,
+        None => Some(TriggerFrame::new(TriggerTiming::Checkup, pending)),
+    }
+}
+
 /// `occasions` のそれぞれに働く効果を、機会の順、聞いているものの順に並べる。
 /// 受けている効果は、番の中かポケモンチェックの中かで働くものを選ぶ。
 fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
@@ -398,6 +433,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
                     effect: listener.trigger.effect.clone(),
                     user: Some(listener.user),
                     event: occasion.facts(),
+                    attached_to: occasion.attached_to(state),
                 })
                 .collect();
             heard
@@ -432,6 +468,7 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
             effect: trigger.effect.clone(),
             user: Some(card.owner()),
             event: occasion.facts(),
+            attached_to: None,
         })
         .collect()
 }
@@ -455,6 +492,7 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
             effect: trigger.effect.clone(),
             user: Some(instance.owner()),
             event: occasion.facts(),
+            attached_to: None,
         })
         .collect()
 }
@@ -484,6 +522,7 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 effect: trigger.effect.clone(),
                 user: Some(user),
                 event: occasion.facts(),
+                attached_to: None,
             })
         })
         .collect()
@@ -671,6 +710,22 @@ impl Listener<'_> {
                     }) if turn.player() != self.user && is_of_type(state, pokemon, wanted)
                 )
             }
+            TriggerWhen::OwnNamedDamagedInActiveByOpponent(names) => {
+                let Occasion::Event(TriggerEvent::Damaged {
+                    pokemon,
+                    received: true,
+                    in_active_by_opponent: true,
+                    ..
+                }) = occasion
+                else {
+                    return false;
+                };
+                let named = |name| {
+                    field_pokemon(state, pokemon)
+                        .is_some_and(|pokemon| same_name(state, pokemon.card(), name))
+                };
+                turn.player() != self.user && names.into_iter().any(named)
+            }
             TriggerWhen::OpponentsActiveBenched(position) => {
                 let Occasion::Event(TriggerEvent::Benched { owner, facing, .. }) = occasion else {
                     return false;
@@ -731,6 +786,11 @@ impl Listener<'_> {
                 matches!(occasion, Occasion::EndOfTurn) && is_whose(whose, self.user, turn.player())
             }
             TriggerWhen::Checkup => matches!(occasion, Occasion::Checkup),
+            TriggerWhen::StayedAsleep => matches!(
+                occasion,
+                Occasion::Event(TriggerEvent::StayedAsleep { pokemon })
+                    if Some(pokemon) == self.holder
+            ),
             TriggerWhen::KnockedOut { pokemon: of, when } => {
                 let Occasion::Event(TriggerEvent::KnockedOut {
                     pokemon,

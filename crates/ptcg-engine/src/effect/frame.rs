@@ -13,7 +13,7 @@ use crate::applied::{AppliedKind, Origin};
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
-    CardKind, ContinuousEffect, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
+    CardKind, ContinuousEffect, EnergyType, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -21,7 +21,7 @@ use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSp
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source};
+use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source, most_more_cards};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
@@ -245,6 +245,9 @@ enum AskKind {
         /// 枚数ではなく個数で選ぶなら、その個数。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         units: Option<Units>,
+        /// タイプごとに 1 個ずつ選ぶなら、そのタイプ。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        one_of_each: Vec<EnergyType>,
     },
     /// 場のポケモンを 1 匹ずつ選ぶ。
     Pokemon {
@@ -292,15 +295,12 @@ struct Units {
 }
 
 impl Units {
-    fn counts(state: &GameState, picked: &[CardIdx]) -> impl Iterator<Item = u32> {
+    /// もう選んだ個数。
+    fn paid(state: &GameState, picked: &[CardIdx]) -> u32 {
         picked
             .iter()
             .map(|&card| attached_unit(state, card).map_or(1, |unit| u32::from(unit.count)))
-    }
-
-    /// もう選んだ個数。
-    fn paid(state: &GameState, picked: &[CardIdx]) -> u32 {
-        Self::counts(state, picked).fold(0, u32::saturating_add)
+            .fold(0, u32::saturating_add)
     }
 
     /// `picked` を選んだあとに続けて選べる `remaining` の中のカードと、進み具合。`picks` は、枚数で
@@ -313,25 +313,25 @@ impl Units {
         remaining: &[CardIdx],
     ) -> (Vec<CardIdx>, Picks) {
         let paid = Self::paid(state, picked);
-        let smallest = Self::counts(state, picked).min();
         let rest: EnergyUnits = remaining
             .iter()
             .filter_map(|&card| attached_unit(state, card))
             .collect();
-        let need = self.count.saturating_sub(paid);
-        let candidates = if self.up_to {
-            rest.up_to_candidates(paid, smallest, self.count)
-        } else {
-            rest.cover_candidates(paid, smallest, self.count)
-        };
-        // 1 枚は 1 個ぶん以上なので、残りの個数より多くは選ばない。
-        let most = usize::try_from(need)
+        let cards = u32::from(picks.picked());
+        let most = most_more_cards(state.config().rules, self.count, cards, paid);
+        let most = usize::try_from(most)
             .unwrap_or(usize::MAX)
             .min(remaining.len());
+        let candidates = if most == 0 {
+            Vec::new()
+        } else {
+            remaining.to_vec()
+        };
         let max = picks.picked().saturating_add(len_u8(most));
         let min = if self.up_to {
             picks.min().min(max)
         } else {
+            let need = self.count.saturating_sub(paid);
             picks
                 .picked()
                 .saturating_add(len_u8(rest.fewest_cards(need)))
@@ -1092,6 +1092,7 @@ impl EffectFrame {
                     picks,
                     picked,
                     units,
+                    one_of_each,
                     ..
                 },
             ..
@@ -1102,7 +1103,8 @@ impl EffectFrame {
         if !merges_copies(*from) {
             return Vec::new();
         }
-        remaining_cards(&self.scope(state), *from, filter, *picks, picked, *units).0
+        let scope = self.scope(state);
+        remaining_cards(&scope, *from, filter, *picks, picked, *units, one_of_each).0
     }
 
     /// 待っている選択の判断。
@@ -1117,10 +1119,11 @@ impl EffectFrame {
                 picked,
                 order,
                 units,
+                one_of_each,
                 ..
             } => {
                 let (remaining, picks) =
-                    remaining_cards(&scope, *from, filter, *picks, picked, *units);
+                    remaining_cards(&scope, *from, filter, *picks, picked, *units, one_of_each);
                 let distinct = distinct(state, *from, &remaining);
                 let choices = picks.choices(distinct.into_iter().map(Choice::Card).collect())?;
                 let prompt = if *order {
@@ -1724,7 +1727,7 @@ impl EffectFrame {
                     if shielded.contains(&card) {
                         continue;
                     }
-                    let kind = AppliedKind::Listener((*trigger).clone());
+                    let kind = AppliedKind::Listener(trigger.clone());
                     state.apply_effect(card, kind, duration, self.origin, self.owner)?;
                     self.mark_performed();
                 }
@@ -2787,9 +2790,21 @@ impl EffectFrame {
             | Selection::AnyNumber
             | Selection::Between(..)
             | Selection::Repeated(_)
+            | Selection::OneOfEach(_)
             | Selection::All => None,
         };
         let needs_one = self.up_to_needs_one(state, chooser, from, selection, store);
+        let one_of_each = match selection {
+            Selection::OneOfEach(types) => types.clone(),
+            Selection::Exactly(_)
+            | Selection::UpTo(_)
+            | Selection::AnyNumber
+            | Selection::Between(..)
+            | Selection::Repeated(_)
+            | Selection::All
+            | Selection::Units(_)
+            | Selection::UpToUnits(_) => Vec::new(),
+        };
         let picks = if picks.min() == 0
             && (needs_one
                 || (must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
@@ -2810,6 +2825,7 @@ impl EffectFrame {
                 store,
                 order: matches!(selection, Selection::All),
                 units,
+                one_of_each,
             },
         );
         Ok(())
@@ -3056,6 +3072,11 @@ impl EffectFrame {
                 (count, count)
             }
             Selection::All => (available, available),
+            // 選べるカードは、選ぶたびにタイプから決める。
+            Selection::OneOfEach(types) => {
+                let max = len_u8(types.len()).min(available);
+                (max, max)
+            }
         };
         // min は max 以下に決めている。
         Picks::new(min, max).unwrap_or(Picks::up_to(max))
@@ -3192,6 +3213,7 @@ fn is_up_to(selection: &Selection) -> bool {
         | Selection::Between(..)
         | Selection::Repeated(_)
         | Selection::Units(_)
+        | Selection::OneOfEach(_)
         | Selection::All => false,
     }
 }
@@ -3241,14 +3263,46 @@ fn remaining_cards(
     picks: Picks,
     picked: &[CardIdx],
     units: Option<Units>,
+    one_of_each: &[EnergyType],
 ) -> (Vec<CardIdx>, Picks) {
     let mut remaining = scope.source_cards_after(from, filter, picked);
     remaining.retain(|card| !picked.contains(card));
     if let Some(units) = units {
         return units.narrow(scope.state, picks, picked, &remaining);
     }
+    if !one_of_each.is_empty() {
+        return one_of_each_left(scope.state, one_of_each, picks, picked, &remaining);
+    }
     let picks = picks.capped(len_u8(remaining.len()));
     (remaining, picks)
+}
+
+/// ついているエネルギーを `types` について 1 個ずつ選ぶとき、`picked` のあとに続けて選べる `remaining` の中の
+/// カードと、進み具合。どの 1 枚も、ほかのカードとは別のタイプのぶんとして選ぶ。複数個ぶんの 1 枚を 2 つ以上の
+/// タイプのぶんとして選んでもよいが、できるだけ多くのタイプを満たすまでは終えられない。
+fn one_of_each_left(
+    state: &GameState,
+    types: &[EnergyType],
+    picks: Picks,
+    picked: &[CardIdx],
+    remaining: &[CardIdx],
+) -> (Vec<CardIdx>, Picks) {
+    let attached: EnergyUnits = (picked.iter().chain(remaining))
+        .filter_map(|&card| attached_unit(state, card))
+        .collect();
+    let own_types = |cards: &[CardIdx]| attached.types_covered_by_one_each(cards, types);
+    let already = own_types(picked);
+    let candidates: Vec<CardIdx> = (remaining.iter().copied())
+        .filter(|&card| own_types(&[picked, &[card]].concat()) > already)
+        .collect();
+    let all = [picked, remaining].concat();
+    let left = own_types(&all).saturating_sub(already);
+    let max = (picks.picked()).saturating_add(len_u8(left));
+    // 1 枚で 2 つのタイプを満たすこともあるので、残りの枚数は選びながら決める。
+    let short = attached.types_covered(picked, types) < attached.types_covered(&all, types);
+    let min = (picks.picked()).saturating_add(u8::from(short));
+    let narrowed = Picks::new(min, max).and_then(|new| new.with_picked(picks.picked()));
+    (candidates, narrowed.unwrap_or(picks))
 }
 
 /// `player` が、サイドを `count` 枚とるときの、とる枚数。残っていなければ `None`。

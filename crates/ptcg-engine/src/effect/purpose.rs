@@ -508,7 +508,7 @@ impl<'a> Tracer<'a> {
                 self.measure(min);
                 self.measure(max);
             }
-            Selection::AnyNumber | Selection::All => {}
+            Selection::AnyNumber | Selection::All | Selection::OneOfEach(_) => {}
         }
     }
 }

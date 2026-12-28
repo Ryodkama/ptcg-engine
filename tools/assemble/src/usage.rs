@@ -300,6 +300,16 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
         },
     },
     Frame {
+        key: "自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。",
+        build: |_| {
+            let benched = Cond::Not(Box::new(Cond::IsActive(Target::This)));
+            Ok(vec![
+                Part::Declared(DeclaredWhen::EnergyAttached),
+                Part::When(benched),
+            ])
+        },
+    },
+    Frame {
         key: "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。",
         build: |_| Ok(vec![Part::Declared(DeclaredWhen::MovedToBench)]),
     },
@@ -1280,6 +1290,7 @@ impl Assembler {
             TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::OwnDamagedInActiveByOpponent(_)
+            | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_)
             | TriggerWhen::KnockedOut { .. } => {
                 tables.push(&self.usage.against_attacker);
             }
@@ -1293,6 +1304,7 @@ impl Assembler {
             | TriggerWhen::BasicPutOnBench { .. }
             | TriggerWhen::EnergyAttachedFromHand(_)
             | TriggerWhen::EvolvedFromHand(_)
+            | TriggerWhen::StayedAsleep
             | TriggerWhen::Checkup => {}
         }
         let (steps, effect) = self.effect(&body, &tables, card)?;
