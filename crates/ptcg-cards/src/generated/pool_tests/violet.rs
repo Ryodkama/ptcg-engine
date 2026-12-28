@@ -499,8 +499,9 @@ fn the_coins_of_the_checkup_are_not_tails() {
     const TEXT: &str = "次の相手の番、相手が投げるコインは、すべてウラとしてあつかう。";
     let opponent = pokemon(HOLDER).condition(SpecialCondition::Asleep);
     let opponent = Side::new().active(opponent).deck([FIRE; 3]);
+    let you = Side::new().active(HOLDER).deck([FIRE; 3]);
     let coins = [Tails, Heads];
-    let mut game = fight(with_text(None, TEXT), &coins, Side::new(), opponent);
+    let mut game = fight(with_text(None, TEXT), &coins, you, opponent);
     hit(&mut game);
     assert!(has(&game, OPPONENT, SpecialCondition::Asleep));
     game.end_turn();

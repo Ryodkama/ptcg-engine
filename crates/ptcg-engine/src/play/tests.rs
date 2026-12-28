@@ -1828,6 +1828,40 @@ fn a_stadium_effect_counts_turns_from_its_user() {
     assert!(!game.offers(Choice::Retreat));
 }
 
+/// 山札をトラッシュされない効果は、相手が使ったスタジアムの効果は防がない。
+#[test]
+fn a_kept_deck_is_still_discarded_by_a_stadium() {
+    const STADIUM: CardId = CardId(90);
+    const MILL_ITEM: CardId = CardId(91);
+    const KEEPER: CardId = CardId(92);
+    let mill = || {
+        UseEffect::new(Effect::DiscardDeckTop {
+            player: PlayerSpec::Opponent,
+            count: Expr::Const(1),
+            store: Var(0),
+        })
+    };
+    let keeps = Passive::new(Recipients::Players(Whose::Own), ContinuousEffect::KeepsDeck);
+    let keeper = TestPokemon::basic(EnergyType::Fire, 100).ability([keeps]);
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_pokemon(KEEPER, keeper)
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_item(MILL_ITEM, mill())
+        .add_stadium_effect(STADIUM, mill())
+        .build();
+    let you = Side::new().active(MON).hand([MILL_ITEM]).stadium(STADIUM);
+    let opponent = Side::new().active(KEEPER).deck([ENERGY; 3]);
+    let mut game = Scenario::new(catalog).you(you).opponent(opponent).build();
+    let discarded = |game: &Game| game.ids(OPPONENT, Zone::Discard).len();
+    game.play(MILL_ITEM);
+    game.decision();
+    assert_eq!(discarded(&game), 0);
+    game.apply(Choice::UseStadium);
+    game.decision();
+    assert_eq!(discarded(&game), 1);
+}
+
 /// スタジアムの効果がかけたリスナーは、スタジアムが替わったあとや、相手の番に働いても、使った人が選ぶ。
 #[test]
 fn a_listener_from_a_stadium_asks_its_user() {
@@ -1954,6 +1988,107 @@ fn choosing_none_is_offered_when_something_else_changes() {
         assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
         assert_eq!(game.ids(YOU, Zone::Hand), [ENERGY, OTHER], "{item:?}");
     }
+}
+
+/// [`DRAW_ITEM`] が、山札を 1 枚引いたあとに `then` を行うグッズなら、続く選択を待つ場面。
+fn after_drawing(then: Effect, you: Side) -> Game {
+    let usage = UseEffect::new(Effect::seq([draw(1), then]));
+    let you = you.hand([DRAW_ITEM]).bench(OTHER);
+    let mut game = game_with(usage, you, Side::new().active(MON));
+    game.play(DRAW_ITEM);
+    game
+}
+
+fn may_choose_none(game: &mut Game) -> bool {
+    game.offers(Choice::Done)
+}
+
+/// 上級ガイド p.41：トレーナーズと特性の「●●まで」は、1 から ●● までの数。先に何かを行っていても同じ。
+#[test]
+fn up_to_from_a_visible_place_is_at_least_one_after_other_effects() {
+    let discard = || Side::new().discard([ENERGY; 3]);
+    let mut game = after_drawing(up_to_two(CardZone::Discard), discard());
+    let picks = game.decision().picks();
+    assert_eq!((picks.min(), picks.max()), (1, 2));
+
+    let pokemon = Effect::ChoosePokemon {
+        chooser: PlayerSpec::You,
+        from: PokemonGroup::Field(PlayerSpec::You),
+        filter: PokemonFilter::Any,
+        selection: Selection::UpTo(Expr::Const(2)),
+        store: V0,
+    };
+    let mut game = after_drawing(pokemon, Side::new());
+    let picks = game.decision().picks();
+    assert_eq!((picks.min(), picks.max()), (1, 2));
+
+    // 見えない領域から種類を決めて選ぶときは、0 枚でもよい（p.16、68）。
+    for zone in [CardZone::Deck, CardZone::Hand] {
+        let mut game = after_drawing(up_to_two(zone), Side::new());
+        assert!(may_choose_none(&mut game), "{zone:?}");
+    }
+    // 「好きなだけ」も 0 枚でよい。
+    let any_number = Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from: own(CardZone::Discard),
+        filter: CardFilter::BasicEnergy,
+        selection: Selection::AnyNumber,
+        store: V0,
+    };
+    assert!(may_choose_none(&mut after_drawing(any_number, discard())));
+}
+
+/// どうぐの効果の「●●まで」も、1 から ●● までの数（上級ガイド p.41）。
+#[test]
+fn up_to_in_a_tool_effect_is_at_least_one() {
+    let recover = Effect::seq([up_to_two(CardZone::Discard), move_to(Destination::Hand)]);
+    let cards = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_tool_trigger(DRAW_ITEM, TriggerWhen::EndOfTurn(Whose::Own), recover)
+        .build();
+    let side = || Side::new().deck([ENERGY; 5]).prizes([ENERGY]);
+    let holder = pokemon(MON).tools([DRAW_ITEM]);
+    let mut game = Scenario::new(cards)
+        .you(side().active(holder).discard([ENERGY]))
+        .opponent(side().active(MON))
+        .build();
+    game.end_turn();
+    let picks = game.decision().picks();
+    assert_eq!((picks.min(), picks.max()), (1, 1));
+}
+
+/// 「それぞれ●枚まで」は、合わせて 1 枚以上（公式 Q&A のゴウカザル「かえんぶとう」）。
+#[test]
+fn up_to_some_of_each_is_at_least_one_in_all() {
+    let choose = |filter, store| Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from: own(CardZone::Discard),
+        filter,
+        selection: Selection::UpTo(Expr::Const(1)),
+        store,
+    };
+    let each = || {
+        Effect::seq([
+            choose(CardFilter::BasicEnergy, V0),
+            choose(CardFilter::Pokemon, Var(1)),
+        ])
+    };
+    let both = || Side::new().discard([ENERGY, OTHER]);
+
+    let mut game = after_drawing(each(), both());
+    assert!(may_choose_none(&mut game));
+    game.done();
+    assert!(!may_choose_none(&mut game));
+
+    let mut game = after_drawing(each(), both());
+    let first = game.decision().choices()[0];
+    game.apply(first);
+    assert!(may_choose_none(&mut game));
+
+    // 後の種類が無ければ、前の種類から選ぶ。
+    let mut game = after_drawing(each(), Side::new().discard([ENERGY]));
+    assert!(!may_choose_none(&mut game));
 }
 
 /// 何も変わらない使い方ができないのは、使う人の制限（上級ガイド p.40〜41）。相手が自分の手札から選ぶ

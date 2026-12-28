@@ -1071,6 +1071,21 @@ pub(crate) fn shuffled(e: Effect) -> Effect {
     Effect::seq([e, Effect::ShuffleDeck { player: YOU }])
 }
 
+/// 山札からつける `attach` のあとに山札を切る。つける先がいなければ、山札を見ずに終わるので、切りもしない
+/// （公式 Q&A のパチリス「すりすりはつでん」とミュウ）。
+pub(crate) fn shuffled_if_attached(attach: Effect) -> Effect {
+    if let Effect::If {
+        cond,
+        then,
+        otherwise: None,
+    } = attach
+    {
+        Effect::when(cond, shuffled(*then))
+    } else {
+        shuffled(attach)
+    }
+}
+
 /// `{pile}` から選んだエネルギーを、`{mine}` の 1 匹につける。
 fn attach_from_pile(
     p: &Bound,
@@ -2626,7 +2641,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             };
             let selection = up_to(p.n(0)?);
             let attach = attach_freely_among(CardZone::Deck, p, selection, to, among, v)?;
-            effect(shuffled(attach))
+            effect(shuffled_if_attached(attach))
         },
         follow: Follow::Shuffle,
     },
@@ -2651,7 +2666,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             let to = PokemonGroup::Field(YOU);
             let attach = attach_freely_from(CardZone::Deck, p, up_to(p.n(0)?), to, v)?;
-            effect(shuffled(attach))
+            effect(shuffled_if_attached(attach))
         },
         follow: Follow::Shuffle,
     },
@@ -2660,7 +2675,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             let to = PokemonGroup::Bench(YOU);
             let attach = attach_freely_from(CardZone::Deck, p, up_to(p.n(0)?), to, v)?;
-            effect(shuffled(attach))
+            effect(shuffled_if_attached(attach))
         },
         follow: Follow::Shuffle,
     },
@@ -2669,7 +2684,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             only_one(p.n(0)?)?;
             let (filter, to) = (energy_filter(p, 0)?, p.mine(1)?);
-            effect(shuffled(attach_chosen(
+            effect(shuffled_if_attached(attach_chosen(
                 own_deck(),
                 filter,
                 exactly(1),
@@ -2685,7 +2700,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             only_one(p.n(1)?)?;
             let (filter, to) = (energy_filter(p, 0)?, p.mine(1)?);
             let attach = attach_chosen(own_deck(), filter, up_to(p.n(0)?), to, v)?;
-            effect(shuffled(attach))
+            effect(shuffled_if_attached(attach))
         },
         follow: Follow::Shuffle,
     },

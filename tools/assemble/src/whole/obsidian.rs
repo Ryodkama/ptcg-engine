@@ -1,16 +1,16 @@
 //! SV3 から SV4 のカードの、効果文の全体の型（[`super`]）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_when, also_damage_by, alternate_cost, before_damage,
-    bonus_damage, declared, effects, passives, triggered, unprinted,
+    AttackText, TrainerText, also_damage_by, alternate_cost, before_damage, bonus_damage, declared,
+    effects, passives, triggered, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond,
-    ConditionImmunity, ContinuousEffect, DamageCondition, DamageSpec, Declared, DeclaredWhen,
-    Destination, Duration, Effect, EnergyFilter, Expr, FieldFilter, FieldState, Flips, Hp,
-    KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonAction, PokemonFilter,
-    PokemonGroup, PokemonTraits, Position, PrizeChange, Recipients, Selection, SpecialCondition,
-    Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, Var, Whose,
+    Ability, AttackerKind, CardFilter, CardSource, CardZone, Cmp, Cond, ConditionImmunity,
+    ContinuousEffect, DamageCondition, DamageSpec, Declared, DeclaredWhen, Destination, Duration,
+    Effect, EnergyFilter, Expr, FieldFilter, FieldState, Flips, Hp, KnockOutCondition, Passive,
+    PassiveCondition, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits,
+    Position, PrizeChange, Recipients, Selection, SpecialCondition, Target, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseEffect, Var, Whose,
 };
 
 use super::decks::{discard_from_hand, draw, place, small};
@@ -406,7 +406,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             }))
         },
     },
-    // ベンチに出せる数を変える効果も受けない（公式 Q&A のルナトーン）。
+    // ベンチに出せる数を変える効果は、プレイヤーが受けるので防がない（公式 Q&A のルナトーン）。
     Whole {
         key: "自分の場に「{card_name}」がいるなら、はたらく。\
               このポケモンがいるかぎり、自分のポケモン全員は、スタジアムの効果を受けない。",
@@ -524,43 +524,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
                 guard(ContinuousEffect::NoAttackEffects(theirs)),
             ]);
             Ok(declared(Declared::new(DeclaredWhen::Evolved, both)))
-        },
-    },
-    // トラッシュに基本エネルギーがあるか、このポケモンにエネルギーがついていれば使える（公式 Q&A のポリゴンZ）。
-    Whole {
-        key: "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを{n}枚まで選び、\
-              このポケモンにつける。ウラなら、このポケモンについているエネルギーを{n}個選び、トラッシュする。",
-        build: |p, v| {
-            let (coin, charged, lost) = (v.fresh()?, v.fresh()?, v.fresh()?);
-            let basics = CardFilter::BasicEnergy;
-            let most = Selection::Between(Expr::Const(1), Expr::Const(p.n(0)?));
-            let attached = CardSource::Attached(Target::This);
-            let charge = Effect::seq([
-                choose(own_discard(), basics.clone(), most, charged),
-                attach(charged, Target::This),
-            ]);
-            let lose = Effect::seq([
-                choose(attached, CardFilter::Any, units(p.n(1)?), lost),
-                move_to(lost, Destination::Discard),
-            ]);
-            let by_coin = Effect::If {
-                cond: Cond::heads(coin),
-                then: Box::new(charge),
-                otherwise: Some(Box::new(lose)),
-            };
-            let in_discard = Expr::CardsMatching {
-                from: own_discard(),
-                filter: basics,
-            };
-            let possible = Cond::Or(vec![
-                at_least_one(in_discard),
-                at_least_one(all_cards(attached)),
-            ]);
-            let usage = UseEffect::new(Effect::seq([flip_once(coin), by_coin]));
-            Ok(activated_when(
-                AbilityLimit::OncePerTurn,
-                usage.when(possible),
-            ))
         },
     },
     Whole {

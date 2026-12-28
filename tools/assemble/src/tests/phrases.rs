@@ -527,6 +527,17 @@ pub(super) fn attach_chosen(
     )
 }
 
+/// 「〜につける。そして山札を切る。」：つける先がいるときだけ行う `attach` の中で、山札も切る。
+pub(super) fn attach_then_shuffle(attach: Effect) -> Effect {
+    let Effect::If { cond, then, .. } = attach else {
+        panic!("つける先の条件が無い：{attach:?}");
+    };
+    Effect::when(
+        cond,
+        Effect::seq([*then, Effect::ShuffleDeck { player: YOU }]),
+    )
+}
+
 /// 効果だけの句の部品を確かめる。
 fn assert_effects(cases: impl IntoIterator<Item = (&'static str, Effect)>) {
     for (text, expected) in cases {
@@ -1069,7 +1080,6 @@ fn energy_can_be_attached_to_one_pokemon() {
     let [deck, hand, discard] =
         [CardZone::Deck, CardZone::Hand, CardZone::Discard].map(|z| zone(YOU, z));
     let basic = CardFilter::BasicEnergy;
-    let shuffle = Effect::ShuffleDeck { player: YOU };
     let to_this = |from, filter, selection| {
         Effect::seq([
             cards(from, filter, selection, 0),
@@ -1092,18 +1102,15 @@ fn energy_can_be_attached_to_one_pokemon() {
     assert_effects([
         (
             "自分の山札から基本エネルギーを2枚まで選び、ベンチポケモンに好きなようにつける。そして山札を切る。",
-            Effect::seq([freely(deck, up_to(2), bench), shuffle.clone()]),
+            attach_then_shuffle(freely(deck, up_to(2), bench)),
         ),
         (
             "自分の山札から「基本水エネルギー」を1枚選び、自分のポケモンにつける。そして山札を切る。",
-            Effect::seq([
-                attach_chosen(deck, water, exactly(1), field),
-                shuffle.clone(),
-            ]),
+            attach_then_shuffle(attach_chosen(deck, water, exactly(1), field)),
         ),
         (
             "自分の山札から基本エネルギーを2枚まで選び、自分のポケモン1匹につける。そして山札を切る。",
-            Effect::seq([attach_chosen(deck, basic.clone(), up_to(2), field), shuffle]),
+            attach_then_shuffle(attach_chosen(deck, basic.clone(), up_to(2), field)),
         ),
         (
             "自分の手札から基本エネルギーを1枚選び、ベンチポケモンにつける。",

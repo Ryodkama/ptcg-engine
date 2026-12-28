@@ -687,6 +687,7 @@ impl AttackFrame {
                     return Ok(Progress::Running);
                 }
                 AttackStage::KnockOut => {
+                    knockout::keep_survivors(state, self.ctx.resolver.survivors())?;
                     knockout::check_after_attack(state, self.ctx.resolver.knocked_out_by_damage())?;
                     return Ok(Progress::Running);
                 }

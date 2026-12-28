@@ -21,7 +21,7 @@ use crate::phrase::{
     MORE_PRIZES, NEEDS_CONDITION, Phrase, Piece, Vars, at_least_one, indicator, not,
 };
 use crate::sentence::{Unit, split};
-use crate::usage::{Named, UsageTables, may_wrongly_choose_none};
+use crate::usage::{Named, UsageTables};
 use crate::whole::{self, Whole};
 
 /// 「そして山札を切る。」
@@ -1861,9 +1861,6 @@ impl State {
 
     /// 続く文が足りているかを確かめ、文ごとの読み方と、特性やトレーナーズの効果を返す。
     pub(crate) fn finish_usage(self) -> Result<(Vec<Step>, Effect), Rejection> {
-        if may_wrongly_choose_none(&self.effects) {
-            return Err(rule("", "「●●まで」で 1 つ以上を選ばせられない（#164）"));
-        }
         let assembly = self.finish()?;
         match assembly.parts.parts().as_slice() {
             [TextPart::Effects(effect)] => Ok((assembly.steps.clone(), (*effect).clone())),

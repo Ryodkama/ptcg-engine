@@ -447,6 +447,7 @@ impl InformationSet {
         let mut state = self.base.clone();
         *state.rng_mut() = rng.fork();
         state.stack_mut().set_rebuilt(true);
+        state.expect_cards(&assumed);
         let (cards, zones) = state.cards_and_zones_mut();
         for (&card, id) in of(&self.hidden, opponent).unidentified.iter().zip(assumed) {
             if let Some(card) = cards.get_mut(card.as_usize()) {

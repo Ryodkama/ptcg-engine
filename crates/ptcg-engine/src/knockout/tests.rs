@@ -588,3 +588,40 @@ mod as_prize;
 mod bench;
 mod by_effect;
 mod effects;
+
+/// 残り HP 10 で残ったポケモンは、同じワザの間に最大 HP が下がっても残る（公式 Q&A のトドロクツキex
+/// 「カラミティストーム」）。残ったあとにダメカンが増えていれば、きぜつする（公式の記述なし）。
+#[test]
+fn a_survivor_keeps_ten_hp_unless_more_counters_were_placed() {
+    for (after, left) in [(0, 5), (1, 7)] {
+        let mut game = Scenario::new(cards())
+            .you(side(ATTACKER, 3))
+            .opponent(side(PLAIN, 3))
+            .build();
+        let pokemon = game.active(OPPONENT).card();
+        // 最大 HP が下がったあとの場面なので、HP 60 に 6 個のっている。
+        game.place_damage_counters(pokemon, 6);
+        let survivor = Survivor::new(game.state(), pokemon).unwrap();
+        game.place_damage_counters(pokemon, after);
+        keep_survivors(game.state_mut(), &[survivor]).unwrap();
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(left));
+    }
+}
+
+/// 残ったあとに進化したポケモンは、最大 HP が下がって残り HP がなくなれば、きぜつする（公式の記述なし）。
+#[test]
+fn a_survivor_that_evolved_is_not_kept() {
+    let mut game = Scenario::new(cards())
+        .you(side(ATTACKER, 3))
+        .opponent(side(PLAIN, 3).hand([EVOLVED]))
+        .build();
+    let pokemon = game.active(OPPONENT).card();
+    game.place_damage_counters(pokemon, 5);
+    let survivor = Survivor::new(game.state(), pokemon).unwrap();
+    let evolved = game.in_hand(OPPONENT, EVOLVED);
+    let hand = Location::new(OPPONENT, Zone::Hand);
+    game.state_mut().evolve(evolved, hand, pokemon).unwrap();
+    keep_survivors(game.state_mut(), &[survivor]).unwrap();
+    // HP 40 に 5 個のまま。
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+}

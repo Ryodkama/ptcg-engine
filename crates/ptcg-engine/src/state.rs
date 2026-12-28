@@ -733,6 +733,13 @@ impl GameState {
         Ok(())
     }
 
+    /// これから対戦のカードを `ids` にすることを、カードの定義に伝える。
+    pub(crate) fn expect_cards(&mut self, ids: &[CardId]) {
+        for &id in ids {
+            self.catalog.add_card(id);
+        }
+    }
+
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
         let idx =
             u16::try_from(self.core.board.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
