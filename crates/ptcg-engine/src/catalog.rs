@@ -126,14 +126,18 @@ pub trait CardCatalog: Send + Sync {
     }
 
     /// どうぐか特殊エネルギー `card` を、ポケモン `pokemon`（いちばん上のカード）につけられるか。
+    /// `has_type` は、そのポケモンが今持つタイプか（足されたタイプも含む）を答える。
     /// 既定では、特殊エネルギーの定義がつけられるポケモンを限っていなければ、どのポケモンにもつけられる。
-    fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+    fn can_attach(
+        &self,
+        card: CardId,
+        pokemon: CardId,
+        has_type: &dyn Fn(EnergyType) -> bool,
+    ) -> bool {
         match self.special_energy(card).and_then(|def| def.attach_to) {
             None => true,
             Some(AttachTo::Tagged(tag)) => self.tags(pokemon).contains(tag),
-            Some(AttachTo::OfType(wanted)) => self
-                .pokemon(pokemon)
-                .is_some_and(|stats| stats.pokemon_type == wanted),
+            Some(AttachTo::OfType(wanted)) => has_type(wanted),
         }
     }
 
@@ -505,8 +509,13 @@ impl Catalog {
     }
 
     /// `card` を `pokemon` につけられるか。
-    pub(crate) fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
-        self.0.can_attach(card, pokemon)
+    pub(crate) fn can_attach(
+        &self,
+        card: CardId,
+        pokemon: CardId,
+        has_type: &dyn Fn(EnergyType) -> bool,
+    ) -> bool {
+        self.0.can_attach(card, pokemon, has_type)
     }
 
     /// `evolution` を `base` に重ねて進化できるか。

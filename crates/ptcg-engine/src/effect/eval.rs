@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
@@ -13,7 +14,6 @@ use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
-use crate::play;
 use crate::state::GameState;
 use crate::trigger::EventFacts;
 use crate::turn::{TurnInfo, evolution_timing_allows};
@@ -554,7 +554,7 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .any(|player| state.zones(player).holder_of_energy(card).is_some());
             if !attached {
-                pokemon.retain(|pokemon| play::can_attach(state, card, pokemon));
+                pokemon.retain(|pokemon| can_attach(state, card, pokemon.card()));
             }
         }
         pokemon

@@ -402,8 +402,7 @@ fn the_types_of_the_bench_are_added() {
 /// （Q&A）。
 #[test]
 fn the_added_type_lasts_until_the_ability_user_is_discarded() {
-    let discharge = "自分の番に1回使えて、使ったなら、このポケモンをきぜつさせる。自分のトラッシュから基本エネルギーを3枚まで選び、自分の雷ポケモンに好きなようにつける。";
-    let mut magneton = basic_with(FIRST, discharge);
+    let mut magneton = basic_with(FIRST, DISCHARGE);
     magneton.pokemon_type = EnergyType::Lightning;
     let you = Side::new()
         .active(HOLDER)
@@ -430,5 +429,115 @@ fn the_types_count_when_the_pokemon_is_benched() {
         game.apply(Choice::PlayBasic { card });
         main_phase(&mut game);
         assert_eq!(on_bench(&game, YOU), [0, damage]);
+    }
+}
+
+const DRAGON_ENERGY: &str = "このカードはドラゴンポケモンにしかつけられず、ついているかぎりすべてのタイプのエネルギー2個ぶんとしてはたらく。（このカードがドラゴンポケモン以外についているなら、トラッシュする。）";
+const DISCHARGE: &str = "自分の番に1回使えて、使ったなら、このポケモンをきぜつさせる。自分のトラッシュから基本エネルギーを3枚まで選び、自分の雷ポケモンに好きなようにつける。";
+
+/// [`HOLDER`] が `text` の特性を持つ無色ポケモン、[`FIRST`] が `mate` タイプで [`DISCHARGE`] を持つポケモン、
+/// [`SECOND`] がドラゴンポケモンにしかつけられないエネルギーの場面。
+fn dragon_energy(text: &str, mate: EnergyType, card: CardData, you: Side) -> Game {
+    let mut user = synchro();
+    text.clone_into(&mut user.abilities[0].text);
+    let mut first = basic_with(FIRST, DISCHARGE);
+    first.pokemon_type = mate;
+    let energy = CardData::SpecialEnergy(SpecialEnergy {
+        id: SECOND,
+        name: "りゅうのエネルギー".to_owned(),
+        expansion: "SV1S".to_owned(),
+        regulations: Vec::new(),
+        tags: CardTags::default(),
+        text: DRAGON_ENERGY.to_owned(),
+    });
+    place(
+        vec![CardData::Pokemon(first), energy],
+        user,
+        card,
+        you,
+        plain(),
+    )
+    .build()
+}
+
+/// 足されたタイプも、エネルギーをつけられるかの条件に数える（公式 Q&A に直接の回答は無い）。
+#[test]
+fn an_added_type_allows_an_energy_limited_to_that_type() {
+    for (mate, usable) in [(EnergyType::Dragon, true), (EnergyType::Fire, false)] {
+        let you = Side::new().active(HOLDER).bench(FIRST).hand([SECOND]);
+        let mut game = dragon_energy(SYNCHRO, mate, no_card(), you);
+        let energy = game.in_hand(YOU, SECOND);
+        let to = game.active(YOU).card();
+        assert_eq!(game.offers(Choice::Attach { energy, to }), usable);
+        if usable {
+            attach(&mut game, YOU, SECOND, to);
+            main_phase(&mut game);
+            assert_eq!(game.active(YOU).energies(), [energy]);
+        }
+    }
+}
+
+#[test]
+fn an_energy_moved_to_an_added_type_stays() {
+    const MOVE: &str =
+        "自分のベンチポケモンについているエネルギーを2個まで選び、バトルポケモンにつけ替える。";
+    for (text, stays) in [(SYNCHRO, true), (NOT_TESTED, false)] {
+        let card = trainer(CARD.0, TrainerKind::Supporter, MOVE);
+        let you = Side::new()
+            .active(HOLDER)
+            .bench(pokemon(FIRST).energies([SECOND]))
+            .hand([CARD]);
+        let mut game = dragon_energy(text, EnergyType::Dragon, card, you);
+        play(&mut game);
+        pick(&mut game, SECOND);
+        main_phase(&mut game);
+        assert_eq!(game.active(YOU).energies().len(), usize::from(stays));
+        assert_eq!(game.ids(YOU, Zone::Discard).contains(&SECOND), !stays);
+    }
+}
+
+/// 特性がなくなるか、そのタイプのポケモンがベンチからいなくなれば、ついているエネルギーをトラッシュする。
+#[test]
+fn an_energy_is_discarded_when_the_added_type_is_lost() {
+    let tower = trainer(
+        CARD.0,
+        TrainerKind::Stadium,
+        "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。",
+    );
+    let switch = trainer(
+        CARD.0,
+        TrainerKind::Item,
+        "自分のバトルポケモンをベンチポケモンと入れ替える。",
+    );
+    let knocked_out = no_card();
+    for (way, card) in [tower, switch, knocked_out].into_iter().enumerate() {
+        let you = Side::new()
+            .active(pokemon(HOLDER).energies([SECOND, FIRE]))
+            .bench(FIRST)
+            .bench(SPARK)
+            .discard([GRASS])
+            .hand([CARD]);
+        let mut game = dragon_energy(SYNCHRO, EnergyType::Dragon, card, you);
+        main_phase(&mut game);
+        let holder = game.active(YOU).card();
+        assert_eq!(game.active(YOU).energies().len(), 2);
+        if way == 2 {
+            let ability = ability_offered(&mut game).unwrap();
+            game.apply(ability);
+            attach_everything(&mut game, YOU, SPARK);
+            finish_knock_outs(&mut game);
+        } else {
+            play(&mut game);
+            if let (YOU, DecisionKind::EffectChoice { .. }) = game.waiting() {
+                pick(&mut game, FIRST);
+            }
+        }
+        main_phase(&mut game);
+        let zones = game.state().zones(YOU);
+        let mut field = zones.active().into_iter().chain(zones.bench());
+        let pokemon = field.find(|pokemon| pokemon.card() == holder).unwrap();
+        let left: Vec<CardId> = pokemon.energies().iter().map(|&e| game.id_of(e)).collect();
+        assert_eq!(left, [FIRE], "{way}");
+        assert!(game.ids(YOU, Zone::Discard).contains(&SECOND), "{way}");
     }
 }

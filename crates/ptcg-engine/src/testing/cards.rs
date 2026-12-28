@@ -375,7 +375,12 @@ impl CardCatalog for TestCatalog {
         }
     }
 
-    fn can_attach(&self, card: CardId, pokemon: CardId) -> bool {
+    fn can_attach(
+        &self,
+        card: CardId,
+        pokemon: CardId,
+        _has_type: &dyn Fn(EnergyType) -> bool,
+    ) -> bool {
         self.attachable
             .get(&card)
             .is_none_or(|allowed| allowed.contains(&pokemon))
