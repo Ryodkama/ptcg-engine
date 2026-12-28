@@ -406,7 +406,8 @@ pub(crate) fn any_knocked_out(state: &GameState) -> Result<bool, InternalError> 
 
 /// 3. きぜつしたポケモンを同時にトラッシュし、相手がとるサイドの枚数を `owed` に足す。
 ///
-/// とられる枚数と置き換える効果は、きぜつしたときに決めてある。2. の効果で場を離れたポケモンは、
+/// とられる枚数と置き換える効果は、きぜつしたときに決めてある。サイドをとれなくする効果だけは、2. のあとに
+/// 働き始めても数える。2. の効果で場を離れたポケモンは、
 /// トラッシュせず、サイドもとられない（ガイドに記述なし）。
 fn trash(
     state: &mut GameState,
@@ -423,7 +424,13 @@ fn trash(
             .card(card)
             .ok_or(ZoneError::UnknownCard(card))?
             .owner();
-        owed.add(owner.opponent(), ko.prizes);
+        // 2. の効果で手札が 5 枚になっても、サイドをとれない（公式 Q&A の「まやかし」と希望のアミュレット）。
+        // ワザの記録はもう無いので、どんなきぜつにも働く効果だけを見直す。
+        let values = state.derived().pokemon(card);
+        let no_prizes = values.is_some_and(|p| p.takes_no_prizes(state.catalog(), None, owner));
+        if !no_prizes {
+            owed.add(owner.opponent(), ko.prizes);
+        }
         moves.push((owner, card, ko.to_hand));
     }
     for (owner, card, to_hand) in moves {

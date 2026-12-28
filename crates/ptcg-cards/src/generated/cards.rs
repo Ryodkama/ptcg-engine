@@ -5,8 +5,8 @@
 use ptcg_engine::{
     AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DeckEnd,
     Destination, Duration, Effect, EnergyType, EvolveTiming, Expr, Flips, LastAttacker, PlayerSpec,
-    PokemonFilter, PokemonGroup, PokemonTraits, Recipients, Selection, SpecialCondition, Stage,
-    Target, TrainerKind, Var, Whose,
+    PokemonFilter, PokemonGroup, PokemonTraits, Recipients, RetreatCost, Selection,
+    SpecialCondition, Stage, Target, TrainerKind, Var, Whose,
 };
 
 use super::{add, min, mul, n, name_part, optional, owned_by, sub};
@@ -3324,6 +3324,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     player: PlayerSpec::You,
                 },
             ])))
+        },
+    },
+    // 句 自分の山札から、にげるためのエネルギーが{n}個のポケモンを{n}枚まで選び、相手に見せて、手札に加える。（値 4、3）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から、にげるためのエネルギーが4個のポケモンを3枚まで選び、\
+              相手に見せて、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::RetreatCostIs(RetreatCost(4)),
+                Selection::UpTo(n(3)),
+                Destination::Hand,
+                Var(0),
+            )))
         },
     },
     // 句 自分の山札から{cards}を好きなだけ選び、ベンチに出す。（値 、名前に「ロトム」とつくポケモン）

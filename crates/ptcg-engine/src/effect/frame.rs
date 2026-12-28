@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Origin};
+use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
     CardKind, ContinuousEffect, EnergyType, Passive, Recipients, TrainerKind, TriggerWhen, UseCost,
@@ -605,6 +606,7 @@ impl EffectFrame {
                     CardSource::Zone { .. }
                     | CardSource::Tools(_)
                     | CardSource::ThisCard
+                    | CardSource::Playing
                     | CardSource::Stadium
                     | CardSource::StadiumOf(_) => false,
                 };
@@ -1266,6 +1268,7 @@ impl EffectFrame {
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => Watchers::EVERYONE,
         }
@@ -1659,6 +1662,11 @@ impl EffectFrame {
                     if blocked || shielded.contains(&card) {
                         continue;
                     }
+                    let doubled = derived
+                        .pokemon(card)
+                        .is_some_and(PokemonDerived::heals_double);
+                    let times = if doubled { 2 } else { 1 };
+                    let counters = DamageCounters(counters.0.saturating_mul(times));
                     if state.heal(card, counters)? != DamageCounters::default() {
                         self.mark_performed();
                     }
@@ -2910,6 +2918,7 @@ impl EffectFrame {
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => Vec::new(),
         };
@@ -2941,6 +2950,7 @@ impl EffectFrame {
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => false,
             // 選んだカードのどれかが山札か選ぶ側の手札にあれば、ほかのプレイヤーには見えない。
@@ -3111,6 +3121,7 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_)
         | CardSource::Chosen(_) => false,
@@ -3149,6 +3160,7 @@ fn merges_copies(from: CardSource) -> bool {
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_) => false,
     }
@@ -3413,13 +3425,13 @@ fn attach_energy(
     let (Some(energy), Some(holder)) = (state.card(card), state.card(pokemon)) else {
         return Ok(false);
     };
-    let (id, target) = (energy.id(), holder.id());
+    let id = energy.id();
     // 相手のポケモンには、自分のカードをつけない。
     if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
         return Ok(false);
     }
     let owner = energy.owner();
-    let allowed = catalog.can_attach(id, target);
+    let allowed = can_attach(state, card, pokemon);
     match locate(state, card) {
         Some(Place::Pile(from)) => {
             // 選んだあとで、手札から出せなくなっていることもある。
@@ -3461,7 +3473,7 @@ fn attach_energy(
 
 /// カードのある場所。
 enum Place {
-    /// 山札、手札、トラッシュ、サイド、場のスタジアム。
+    /// 山札、手札、トラッシュ、サイド、場のスタジアム、使っているトレーナーズ。
     Pile(Location),
     /// 場のポケモンのいちばん上のカード。
     Pokemon(Location),
@@ -3481,6 +3493,7 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
             Zone::Discard,
             Zone::Prizes,
             Zone::Stadium,
+            Zone::Playing,
         ] {
             if zones.contains(zone, card) {
                 return Some(Place::Pile(Location::new(player, zone)));

@@ -158,6 +158,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoRetreatCost
         | E::AttackNeedsHeads
         | E::IgnoresOpponentsActiveEffects
+        | E::IgnoresResistance
+        | E::AddTypesOfOwnBench
+        | E::HealsDouble
         | E::NoColorlessAttackCost
         | E::NoHeal
         | E::RetreatEnergyToHand
@@ -179,7 +182,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::AddType(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
         | E::WeaknessType(energy_type) => argument(Argument::Type(energy_type)),
-        E::MaxHp(change) | E::DamageToOpponentsActive(change) => amount(change),
+        E::MaxHp(change)
+        | E::DamageToOpponentsActive(change)
+        | E::DamageToOpponentsBench(change) => amount(change),
         E::NegateSpecialEnergy(units) => amount(units),
         // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
         E::BenchCapacity(count)
@@ -202,10 +207,14 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             argument: Argument::Type(energy_type),
             ..amount(units)
         },
-        // `AttackCostOf` がどのワザかは `signature` で見分ける。
+        // `AttackCostOf` と `AttackCostNamed` がどのワザかは `signature` で見分ける。
         E::AttackCost(change)
         | E::RetreatCost(change)
         | E::AttackCostOf {
+            attack: _,
+            amount: change,
+        }
+        | E::AttackCostNamed {
             attack: _,
             amount: change,
         } => amount(change),

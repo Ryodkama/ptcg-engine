@@ -32,6 +32,8 @@ mod next_turn;
 mod phrase_tests;
 #[cfg(test)]
 mod pool_tests;
+#[cfg(test)]
+mod shown_tests;
 mod special_energy;
 #[cfg(test)]
 mod special_energy_tests;
@@ -45,7 +47,7 @@ mod wholes;
 
 use ptcg_engine::{
     Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, Skill,
-    SpecialEnergyDef, Target,
+    SkillNameId, SpecialEnergyDef, Target,
 };
 
 use crate::name_part::name_part_id;
@@ -177,9 +179,12 @@ fn name_part(part: &'static str) -> Result<NamePartId, ParamError> {
 
 /// 名前で指すワザ。
 fn attack_named(name: &str) -> Result<Skill, ParamError> {
-    skill_name_id(name)
-        .map(Skill::Attack)
-        .ok_or_else(|| ParamError::UnknownName(name.to_owned()))
+    attack_name(name).map(Skill::Attack)
+}
+
+/// ワザの名前。
+fn attack_name(name: &str) -> Result<SkillNameId, ParamError> {
+    skill_name_id(name).ok_or_else(|| ParamError::UnknownName(name.to_owned()))
 }
 
 /// 名前で指す特性。

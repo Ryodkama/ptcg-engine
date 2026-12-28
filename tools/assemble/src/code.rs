@@ -16,8 +16,8 @@ use ptcg_engine::{
     FieldState, FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId,
     Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
     PokemonTraits, PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill,
-    SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, WeaknessRule,
+    SkillNameId, SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -1184,6 +1184,15 @@ impl<'a> Writer<'a> {
                 self.group(*to),
                 vars.map(|var| self.var(var)).join(", ")
             ),
+            Call::DiscardDeckTopUpTo {
+                player,
+                up_to,
+                store,
+            } => format!(
+                "Effect::discard_deck_top_up_to({}, {up_to}, {})",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
             Call::LookAndTake {
                 end,
                 count,
@@ -1245,6 +1254,7 @@ impl<'a> Writer<'a> {
                 self.name("EnergyType", second)
             ),
             Expr::Count(var) => format!("Expr::Count({})", self.var(*var)),
+            Expr::TypesOf(var) => format!("Expr::TypesOf({})", self.var(*var)),
             Expr::CountOf(var, filter) => format!(
                 "Expr::CountOf({}, {})",
                 self.var(*var),
@@ -1598,7 +1608,16 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::CannotEvolveFromHand
             | ContinuousEffect::TrainersNeedHeads
             | ContinuousEffect::DamageToOpponentsActiveWithAbility(_)
+            | ContinuousEffect::DamageToOpponentsBench(_)
+            | ContinuousEffect::IgnoresResistance
+            | ContinuousEffect::HealsDouble
+            | ContinuousEffect::AddTypesOfOwnBench
             | ContinuousEffect::AttackCostLess(_) => self.name("ContinuousEffect", &effect),
+            ContinuousEffect::AttackCostNamed { attack, amount } => format!(
+                "ContinuousEffect::AttackCostNamed {{ attack: {}({})?, amount: {amount} }}",
+                self.helper("attack_name"),
+                self.skill_name(attack)?
+            ),
             ContinuousEffect::AttackCostBecomes {
                 attack,
                 energy_type,
@@ -1965,15 +1984,20 @@ impl<'a> Writer<'a> {
             Skill::Attack(id) => ("attack_named", id),
             Skill::Ability(id) => ("ability_named", id),
         };
+        let name = self.skill_name(id)?;
+        Ok(format!("{}({name})?", self.helper(helper)))
+    }
+
+    /// 名前で指すワザか特性の名前。
+    fn skill_name(&self, id: SkillNameId) -> Code {
         let name = SKILL_NAMES.get(usize::from(id.0));
-        let name = name.ok_or_else(|| unsupported(&skill))?;
+        let name = name.ok_or_else(|| unsupported(&id))?;
         // 鍵の `{card_name}` なら、効果文の名前から引く
         let written = self.names.iter().position(|n| n == name);
-        let name = written.map_or_else(
+        Ok(written.map_or_else(
             || format!("{name:?}"),
             |index| format!("p.card_name({index})?"),
-        );
-        Ok(format!("{}({name})?", self.helper(helper)))
+        ))
     }
 
     fn pokemon_traits(&mut self, traits: PokemonTraits) -> Code {
@@ -2124,6 +2148,10 @@ impl<'a> Writer<'a> {
             CardFilter::Trainer(kind) => {
                 format!("CardFilter::Trainer({})", self.name("TrainerKind", kind))
             }
+            CardFilter::RetreatCostIs(cost) => {
+                let retreat = self.engine("RetreatCost");
+                format!("CardFilter::RetreatCostIs({retreat}({}))", cost.0)
+            }
             CardFilter::HpAtMost(hp) => {
                 format!("CardFilter::HpAtMost({}({}))", self.engine("Hp"), hp.0)
             }
@@ -2259,6 +2287,7 @@ impl<'a> Writer<'a> {
                 )
             }
             CardSource::ThisCard => "CardSource::ThisCard".to_owned(),
+            CardSource::Playing => "CardSource::Playing".to_owned(),
             CardSource::Chosen(var) => format!("CardSource::Chosen({})", self.var(var)),
         }
     }
@@ -2405,6 +2434,11 @@ enum Call {
         /// 取り除くポケモン、取り除いた数、のせるポケモン。
         vars: [Var; 3],
     },
+    DiscardDeckTopUpTo {
+        player: PlayerSpec,
+        up_to: u8,
+        store: Var,
+    },
     /// 山札の `end` から見て選び、相手に見せて、手札に加える。
     LookAndTake {
         end: DeckEnd,
@@ -2425,6 +2459,21 @@ impl Call {
     }
 
     fn candidates(effect: &Effect) -> Vec<Self> {
+        if let Effect::If {
+            then,
+            otherwise: Some(_),
+            ..
+        } = effect
+            && let Effect::ChooseOne { options, .. } = then.as_ref()
+            && let Some(Effect::DiscardDeckTop { player, store, .. }) = options.first()
+            && let Ok(up_to) = u8::try_from(options.len().saturating_sub(1))
+        {
+            return vec![Call::DiscardDeckTopUpTo {
+                player: *player,
+                up_to,
+                store: *store,
+            }];
+        }
         // ベンチに出す効果は、ベンチの空きがあるときだけ行う形に包まれている。
         let steps = if let Effect::If { then, .. } = effect {
             then
@@ -2564,6 +2613,7 @@ impl Call {
                     CardSource::Looked(_)
                     | CardSource::Tools(_)
                     | CardSource::ThisCard
+                    | CardSource::Playing
                     | CardSource::Stadium
                     | CardSource::StadiumOf(_)
                     | CardSource::Chosen(_) => Vec::new(),
@@ -2663,6 +2713,11 @@ impl Call {
                 up_to,
                 vars,
             } => Effect::move_damage_counters(from, to, up_to, vars),
+            Call::DiscardDeckTopUpTo {
+                player,
+                up_to,
+                store,
+            } => Effect::discard_deck_top_up_to(player, up_to, store),
             Call::LookAndTake {
                 end,
                 count,

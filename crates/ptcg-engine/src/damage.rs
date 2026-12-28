@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{
-    AttackerTraits, CardKind, CardTags, EnergyType, Hp, Resistance, Stage, Weakness,
+    AttackerTraits, CardKind, CardTags, EnergyType, Hp, Position, Resistance, Stage, Weakness,
     WeaknessModifier,
 };
 use crate::config::RuleSet;
@@ -253,7 +253,10 @@ pub(crate) fn attack_damage(
                 .filter(|_| spec.weakness != WeaknessRule::NoWeakness),
             resistance: defender_values
                 .resistance()
-                .filter(|_| spec.weakness != WeaknessRule::NoResistance)
+                .filter(|_| {
+                    spec.weakness != WeaknessRule::NoResistance
+                        && !attacker_values.ignores_resistance()
+                })
                 .map(|r| resistance_for(state, r)),
         };
         (attacker_values.types(), defender)
@@ -276,7 +279,11 @@ pub(crate) fn attack_damage(
                 m.holder == holder
                     && m.step == step
                     && m.when.holds(user, at.player)
-                    && (active || !m.active_only)
+                    && match m.to {
+                        Position::Any => true,
+                        Position::Active => active,
+                        Position::Bench => at.zone == Zone::Bench,
+                    }
                     && (receiver_evolved || !m.receiver_evolved)
                     && (!m.receiver_with_ability || defender_values.abilities_active())
                     && m.receiver_tag.is_none_or(|tag| receiver_tags.contains(tag))

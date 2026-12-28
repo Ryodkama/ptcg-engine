@@ -10,6 +10,7 @@ pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;
 pub(crate) mod promo;
+pub(crate) mod shown;
 
 use std::fmt;
 
@@ -32,7 +33,8 @@ use crate::matcher::Matcher;
 use crate::phrase::cards::{draw_by_coin, invite};
 use crate::phrase::{
     Bound, BuildError, Keyed, Vars, at_least_one, attach_chosen_among, choose_pokemon, discard_all,
-    exactly, hand, hand_of, indicator, move_chosen, mul, own_deck, units, up_to,
+    exactly, hand, hand_of, indicator, move_chosen, mul, own_deck, return_and_shuffle, units,
+    up_to,
 };
 use crate::slot::{evolved, name_part};
 use crate::{CardContext, PhraseUse, Rejection, Scope, Step};
@@ -56,6 +58,25 @@ impl<T> Keyed for Whole<T> {
     fn key(&self) -> &'static str {
         self.key
     }
+}
+
+/// トラッシュの基本エネルギーをすべて見せ、枚数でダメージを決め、山札にもどす。「見せたエネルギー」は、ダメージを
+/// 決めるために見せたカードを指す。トラッシュは誰にも見えるので、「見せ」る命令は要らない。もどすエネルギーが
+/// 無ければ、山札も切らない（上級ガイド p.61）。
+fn show_discarded_energies(p: &Bound, v: &mut Vars) -> Result<AttackText, BuildError> {
+    let shown = v.fresh()?;
+    let collect = Effect::CollectCards {
+        from: CardSource::Zone {
+            player: PlayerSpec::You,
+            zone: CardZone::Discard,
+        },
+        filter: CardFilter::BasicEnergyOf(p.params.energy_type(0)?),
+        store: shown,
+    };
+    let put_back = return_and_shuffle(PlayerSpec::You, shown);
+    Ok(before_damage(collect)
+        .and(times_damage(Expr::Count(shown), p.n(0)?))
+        .and(effects(put_back)))
 }
 
 /// ワザの効果文の全体の型。型ごとに、`ptcg-cards` に `#[effect_test]` のテストが要る。
@@ -128,32 +149,15 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             ])))
         },
     },
-    // 「見せたエネルギー」は、ダメージを決めるために見せたカードを指す。トラッシュは誰にも見えるので、
-    // 「見せ」る命令は要らない。もどすエネルギーが無ければ、山札も切らない（上級ガイド p.61）。
     Whole {
         key: "自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せ、その枚数×{n}ダメージ。\
               その後、見せたエネルギーを山札にもどして切る。",
-        build: |p, v| {
-            let shown = v.fresh()?;
-            let collect = Effect::CollectCards {
-                from: CardSource::Zone {
-                    player: PlayerSpec::You,
-                    zone: CardZone::Discard,
-                },
-                filter: CardFilter::BasicEnergyOf(p.params.energy_type(0)?),
-                store: shown,
-            };
-            let put_back = Effect::MoveCards {
-                cards: shown,
-                to: Destination::DeckTop,
-            }
-            .and_then(Effect::ShuffleDeck {
-                player: PlayerSpec::You,
-            });
-            Ok(before_damage(collect)
-                .and(times_damage(Expr::Count(shown), p.n(0)?))
-                .and(effects(put_back)))
-        },
+        build: show_discarded_energies,
+    },
+    Whole {
+        key: "自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せて、その枚数×{n}ダメージ。\
+              その後、見せたエネルギーを山札にもどして切る。",
+        build: show_discarded_energies,
     },
     // オモテにしたカードは、ダメージを決めたあとにトラッシュする。残りが無くても切る（公式 Q&A の
     // マサキの転送）。

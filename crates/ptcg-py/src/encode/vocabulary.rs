@@ -479,6 +479,12 @@ names! {
         TrainersNeedHeads "TrainersNeedHeads" = ContinuousEffect::TrainersNeedHeads,
         ToolCapacity "ToolCapacity" = ContinuousEffect::ToolCapacity(_),
         ReflipAttackCoins "ReflipAttackCoins" = ContinuousEffect::ReflipAttackCoins,
+        AddTypesOfOwnBench "AddTypesOfOwnBench" = ContinuousEffect::AddTypesOfOwnBench,
+        AttackCostNamed "AttackCostNamed" = ContinuousEffect::AttackCostNamed { .. },
+        HealsDouble "HealsDouble" = ContinuousEffect::HealsDouble,
+        DamageToOpponentsBench "DamageToOpponentsBench" =
+            ContinuousEffect::DamageToOpponentsBench(_),
+        IgnoresResistance "IgnoresResistance" = ContinuousEffect::IgnoresResistance,
     }
 }
 

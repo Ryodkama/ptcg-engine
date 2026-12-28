@@ -214,6 +214,7 @@ impl<'a> Tracer<'a> {
             }
             Expr::Count(_)
             | Expr::CountOf(..)
+            | Expr::TypesOf(_)
             | Expr::CardsIn { .. }
             | Expr::CardsMatching { .. }
             | Expr::PokemonCount(_)
@@ -259,6 +260,7 @@ impl<'a> Tracer<'a> {
             }
             CardSource::Zone { .. }
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => false,
         }

@@ -5,6 +5,7 @@
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
+use crate::attachment;
 use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
@@ -74,7 +75,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             choices.extend(
                 zones
                     .field()
-                    .filter(|pokemon| play::can_attach(state, card, pokemon))
+                    .filter(|pokemon| attachment::can_attach(state, card, pokemon.card()))
                     .filter(|pokemon| {
                         let values = derived.pokemon(pokemon.card());
                         !values.is_some_and(PokemonDerived::no_energy_from_hand)

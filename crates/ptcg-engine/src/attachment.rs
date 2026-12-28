@@ -9,6 +9,19 @@ use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
 use crate::zones::Pile;
 
+/// どうぐかエネルギー `card` を、カードの定義の上で、場のポケモン `pokemon` につけられるか。
+pub(crate) fn can_attach(state: &GameState, card: CardIdx, pokemon: CardIdx) -> bool {
+    let (Some(card), Some(target)) = (state.card(card), state.card(pokemon)) else {
+        return false;
+    };
+    // 派生値は重いので、タイプで限るカードのときだけ求める。
+    let has_type = |wanted| {
+        let values = state.derived().pokemon(pokemon);
+        values.is_some_and(|values| values.types().contains(&wanted))
+    };
+    (state.catalog()).can_attach(card.id(), target.id(), &has_type)
+}
+
 /// 場のポケモンに付いているエネルギーのうち、そのポケモンにつけられないものを、エネルギーの持ち主の
 /// トラッシュへ移す。番のプレイヤーかどうかに関わらず、カードの参照で指す（docs/design.md 7 章）。
 pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), ZoneError> {
@@ -16,18 +29,11 @@ pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), Z
     if !state.derived().special_energy_in_play() {
         return Ok(());
     }
-    let catalog = state.catalog();
     let mut discard: Vec<CardIdx> = Vec::new();
     for player in PlayerId::ALL {
         for pokemon in state.zones(player).field() {
-            let Some(holder) = state.card(pokemon.card()) else {
-                continue;
-            };
-            discard.extend(pokemon.energies().iter().copied().filter(|&energy| {
-                state
-                    .card(energy)
-                    .is_some_and(|card| !catalog.can_attach(card.id(), holder.id()))
-            }));
+            let energies = pokemon.energies().iter().copied();
+            discard.extend(energies.filter(|&energy| !can_attach(state, energy, pokemon.card())));
         }
     }
     for energy in discard {

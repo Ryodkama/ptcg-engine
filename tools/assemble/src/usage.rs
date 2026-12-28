@@ -13,8 +13,9 @@ use ptcg_cards::parts::{
 use ptcg_engine::{
     Ability, AbilityLimit, AttachedTo, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition,
-    MovedPokemon, Passive, PassiveCondition, PlayerSpec, Recipients, Selection, SpecialEnergyDef,
-    Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    MovedPokemon, Passive, PassiveCondition, PlayerSpec, PokemonFilter, Recipients, Selection,
+    SpecialEnergyDef, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
+    UseEffect, Whose,
 };
 
 use crate::assemble::{State, Words, find, rule, unsupported, use_of};
@@ -468,6 +469,12 @@ const ABILITY_OCCASIONS: [Occasion; 5] = [
     },
 ];
 
+/// [`KNOCKED_OUT`] のうち、どうぐをつけているポケモンの種類を限ったもの。間は種類。
+const KNOCKED_OUT_HOLDER: (&str, &str) = (
+    "このカードをつけている",
+    "が、相手のポケモンからワザのダメージを受けてきぜつしたとき、",
+);
+
 const TOOL_OCCASIONS: [Occasion; 3] = [
     Occasion {
         text: "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、",
@@ -789,6 +796,30 @@ impl Assembler {
                                 "「●●まで」で 1 つ以上を選ばせられない（#164）",
                             ));
                         }
+                        Ok(UsageAssembly {
+                            steps,
+                            definition: TrainerText::Triggers(vec![trigger]),
+                        })
+                    }));
+                }
+                if let Some((holder, head, tail)) = knocked_out_holder(first) {
+                    let occasion = Occasion {
+                        text: "",
+                        when: KNOCKED_OUT,
+                        in_active: false,
+                    };
+                    let on_holder = [&self.usage.on_holder];
+                    let read = self.trigger_on(&occasion, tail, rest, &on_holder, card);
+                    readings.push(read.and_then(|(mut steps, mut trigger)| {
+                        if !visible_choices(std::slice::from_ref(&trigger.effect)).is_empty() {
+                            return Err(rule(
+                                first,
+                                "「●●まで」で 1 つ以上を選ばせられない（#164）",
+                            ));
+                        }
+                        trigger.effect =
+                            Effect::when(Cond::Matches(Target::This, holder), trigger.effect);
+                        steps.insert(0, framed(head, vec![Rule::Note(head.to_owned())]));
                         Ok(UsageAssembly {
                             steps,
                             definition: TrainerText::Triggers(vec![trigger]),
@@ -1385,10 +1416,12 @@ impl Assembler {
             let blocks_effects = passives
                 .iter()
                 .any(|p| matches!(p.effect, ContinuousEffect::NoAttackEffects(_)));
+            let adds_types = |p: &Passive| p.effect == ContinuousEffect::AddTypesOfOwnBench;
             if ONCE_NOTES.contains(note) {
                 passives = passives.into_iter().map(Passive::once).collect();
             } else if !(*note == KEPT_NOTE && blocks_effects
-                || *note == TWICE_NOTE && passives.iter().any(attacks_twice))
+                || *note == TWICE_NOTE && passives.iter().any(attacks_twice)
+                || *note == ability::BENCH_TYPES_NOTE && passives.iter().any(adds_types))
             {
                 return Err(Rejection::NoPhrase((*note).to_owned()));
             }
@@ -1437,6 +1470,22 @@ impl Assembler {
 
 fn attacks_twice(passive: &Passive) -> bool {
     matches!(passive.effect, ContinuousEffect::AttackTwice { .. })
+}
+
+/// 「このカードをつけている{kind}が、〜きぜつしたとき、」の、種類で限ったポケモンと、文の始めと残り。種類の
+/// 条件は 1 つに限る。
+fn knocked_out_holder(sentence: &str) -> Option<(PokemonFilter, &str, &str)> {
+    let (before, after) = KNOCKED_OUT_HOLDER;
+    let (holder, tail) = sentence.strip_prefix(before)?.split_once(after)?;
+    let head = sentence.strip_suffix(tail)?;
+    let (_, filters) = slot::kinds()
+        .into_iter()
+        .find(|(label, _)| label == holder)?;
+    if let [filter] = filters[..] {
+        Some((filter, head, tail))
+    } else {
+        None
+    }
 }
 
 /// `sentence` の始めの出来事と、残り。
@@ -1609,6 +1658,7 @@ fn is_visible(from: CardSource) -> bool {
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_) => true,
     }

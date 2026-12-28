@@ -2846,6 +2846,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
+    // 全体 のぞむなら、自分の山札を上から{n}枚までトラッシュし、その枚数×{n}ダメージ追加。（値 10、10）
+    Entry {
+        key: "のぞむなら、自分の山札を上から10枚までトラッシュし、\
+              その枚数×10ダメージ追加。",
+        build: |_| {
+            Ok(
+                before_damage(Effect::discard_deck_top_up_to(PlayerSpec::You, 10, Var(0)))
+                    .and(bonus_damage(mul(Expr::Count(Var(0)), n(10)))),
+            )
+        },
+    },
+    // 全体 のぞむなら、自分の手札から「{card_name}」を1枚選び、相手に見せる。その場合、{n}ダメージ追加。（値 120）
+    Entry {
+        key: "のぞむなら、自分の手札から「{card_name}」を1枚選び、\
+              相手に見せる。その場合、120ダメージ追加。",
+        build: |p| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::SameName(p.card(0)?),
+                    selection: Selection::UpTo(n(1)),
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
+            .and(bonus_damage(mul(Expr::Count(Var(0)), n(120)))))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 {held}を{n}枚までトラッシュし、その枚数×{n}ダメージ追加。（値 4、40、自分の手札からエネルギー）
     Entry {
         key: "のぞむなら、自分の手札からエネルギーを4枚までトラッシュし、\
@@ -7957,6 +7989,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分のトラッシュにある「基本{type}エネルギー」をすべて相手に見せて、その枚数×{n}ダメージ。その後、見せたエネルギーを山札にもどして切る。（値 炎、30）
+    Entry {
+        key: "自分のトラッシュにある「基本炎エネルギー」をすべて相手に見せて、\
+              その枚数×30ダメージ。その後、見せたエネルギーを山札にもどして切る。",
+        build: |_| {
+            Ok(before_damage(Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::BasicEnergyOf(EnergyType::Fire),
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Count(Var(0)), 30))
+            .and(effects(
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                }),
+            )))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 20、自分のトラッシュにあるエネルギーの枚数）
     Entry {
         key: "自分のトラッシュにあるエネルギーの枚数×20ダメージ追加。",
@@ -9511,6 +9568,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(times_damage(Expr::Count(Var(0)), 60)))
         },
     },
+    // 全体 自分の手札から「{card_name}」を好きなだけ相手に見せて、その枚数×{n}ダメージ追加。その後、見せた「{card_name}」を山札にもどして切る。（値 100）
+    Entry {
+        key: "自分の手札から「{card_name}」を好きなだけ相手に見せて、\
+              その枚数×100ダメージ追加。\
+              その後、見せた「{card_name}」を山札にもどして切る。",
+        build: |p| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::SameName(p.card(0)?),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
+            .and(bonus_damage(mul(Expr::Count(Var(0)), n(100))))
+            .and(effects(
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                }),
+            )))
+        },
+    },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 50、自分の手札から「ポケモンのどうぐ」）
     Entry {
         key: "自分の手札から「ポケモンのどうぐ」を好きなだけトラッシュし、\
@@ -9780,6 +9868,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 mul(Expr::Count(Var(0)), n(60)),
             ))
             .and(unprinted()))
+        },
+    },
+    // 全体 自分の手札からポケモンを好きなだけ相手に見せて、見せたポケモンのタイプの数×{n}ダメージ。（値 30）
+    Entry {
+        key: "自分の手札からポケモンを好きなだけ相手に見せて、\
+              見せたポケモンのタイプの数×30ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
+            .and(times_damage(Expr::TypesOf(Var(0)), 30)))
         },
     },
     // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 50、自分の手札から基本エネルギー）

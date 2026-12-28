@@ -937,6 +937,17 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 {field}は、HPを回復するとき、回復するHPが2倍になる。（値 おたがいのポケモン全員）
+    Entry {
+        key: "おたがいのポケモン全員は、HPを回復するとき、回復するHPが2倍になる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::HealsDouble,
+            )]
+            .into())
+        },
+    },
     // 全体 おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、相手の「ポケモンex・V」からワザのダメージを受けない。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。
     Entry {
         key: "おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、\
@@ -1107,6 +1118,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ContinuousEffect::NegateAbilities,
                 ),
             ]
+            .into())
+        },
+    },
+    // 句 {field}が、相手のポケモンからワザのダメージを受けてきぜつしたとき、とられるサイドは{n}枚少なくなる。（値 1、おたがいの無色ポケモン）
+    Entry {
+        key: "おたがいの無色ポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              とられるサイドは1枚少なくなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Colorless),
+                ),
+                ContinuousEffect::PrizesTaken {
+                    amount: -1,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+            )]
             .into())
         },
     },
@@ -2872,6 +2901,32 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         .tagged(TagFilter::With(owned_by("ホップ")?)),
                 )),
             ]
+            .into())
+        },
+    },
+    // 規則 注記 このカードをつけている「メガシンカex」が、相手のポケモンからワザのダメージを受けてきぜつしたとき、
+    // 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "このカードをつけている「メガシンカex」が、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              自分の山札から好きなカードを1枚選び、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+                effect: Effect::when(
+                    Cond::Matches(Target::This, PokemonFilter::WithTag(CardTag::MegaEx)),
+                    Effect::search_deck(
+                        CardFilter::Any,
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                    ),
+                ),
+            }
             .into())
         },
     },
@@ -5913,6 +5968,31 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分のバトルポケモンのHPを「{n}」回復する。自分のトラッシュにある「{card_name}」（このカードをのぞく）1枚につき、回復するHPは「{n}」多くなる。（値 30、30）
+    Entry {
+        key: "自分のバトルポケモンのHPを「30」回復する。\
+              自分のトラッシュにある「{card_name}」（このカードをのぞく）1\
+              枚につき、回復するHPは「30」多くなる。",
+        build: |p| {
+            Ok(UseEffect::new(Effect::Heal {
+                target: Target::Active(PlayerSpec::You),
+                amount: add(
+                    n(30),
+                    mul(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::SameName(p.card(0)?),
+                        },
+                        n(30),
+                    ),
+                ),
+            })
+            .into())
+        },
+    },
     // 句 {who}のHPを「{n}」回復する。（値 70、自分のバトルポケモン）
     Entry {
         key: "自分のバトルポケモンのHPを「70」回復する。",
@@ -7171,6 +7251,43 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Destination::Hand,
                 Var(0),
             ))
+            .into())
+        },
+    },
+    // 句 自分の山札を{n}枚引く。（値 2）
+    // 規則 その後、 ＋ 規則 〜なら、：名前に「伝説」とつくスタジアムが場に出ている ＋ 句 この「{card_name}」はトラッシュせず、手札にもどす。
+    Entry {
+        key: "自分の山札を2枚引く。\
+              その後、名前に「伝説」とつくスタジアムが場に出ているなら、\
+              この「{card_name}」はトラッシュせず、手札にもどす。",
+        build: |_| {
+            Ok(UseEffect::new(
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                }
+                .and_then(Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::NameContains(name_part("伝説")?),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Playing,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Hand,
+                        },
+                    ]),
+                )),
+            )
             .into())
         },
     },

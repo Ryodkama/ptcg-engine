@@ -2,6 +2,7 @@
 
 mod abilities;
 mod attacks;
+mod continuous;
 mod hand;
 mod last_cards;
 mod promo;

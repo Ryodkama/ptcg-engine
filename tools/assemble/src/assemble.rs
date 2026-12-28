@@ -347,6 +347,7 @@ impl Assembler {
                 whole::decks::ATTACKS,
                 whole::pool_attacks::ATTACKS,
                 whole::promo::ATTACKS,
+                whole::shown::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -361,6 +362,7 @@ impl Assembler {
                 whole::decks::TRAINERS,
                 whole::pool_trainers::TRAINERS,
                 whole::promo::TRAINERS,
+                whole::shown::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,

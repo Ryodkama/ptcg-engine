@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Duration;
 use crate::catalog::{
     CardTag, ContinuousEffect, EnergyFilter, EnergyType, Hp, KnockOutCondition, PassiveCount,
-    Recipients, Stage, TrainerKind, Trigger,
+    Recipients, RetreatCost, Stage, TrainerKind, Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
@@ -781,6 +781,9 @@ pub enum CardSource {
     /// この効果を持つ、付いているか、トラッシュにあるカード（特殊エネルギーとどうぐの「このカード」）。
     #[serde(alias = "ThisEnergy")]
     ThisCard,
+    /// 手札から使っている途中の、この効果を持つトレーナーズ（「この「●●」はトラッシュせず、」）。使い終わるまで
+    /// トラッシュに無い（公式 Q&A のダークトリニティ）。ワザの効果として使ったときは、手札から使っていないので空。
+    Playing,
     /// 場に出ているスタジアム。どちらのプレイヤーが出したものでもよい。
     Stadium,
     /// `PlayerSpec` が出した、場のスタジアム。
@@ -817,6 +820,8 @@ pub enum CardFilter {
     PokemonOfStage(Stage),
     /// 最大 HP がこの値以下のポケモン（「HPが「70」以下のたねポケモン」）。カードに書かれた HP で比べる。
     HpAtMost(Hp),
+    /// にげるためのエネルギーがこの個数のポケモン。カードに書かれた個数で比べる。
+    RetreatCostIs(RetreatCost),
     /// このタイプのポケモン（「草ポケモン」「闘タイプのたねポケモン」のタイプ）。
     PokemonOfType(EnergyType),
     /// このタグを持つポケモン（「メガシンカex」「ルールを持つポケモン」）。
@@ -956,6 +961,8 @@ pub enum Expr {
     Count(Var),
     /// 変数に入れたカードのうち、`filter` のカードの枚数（「その中にある基本水エネルギーの枚数」）。
     CountOf(Var, CardFilter),
+    /// 変数に入れたポケモンと基本エネルギーのタイプの数（「見せたポケモンのタイプの数」）。同じタイプは 1 つと数える。
+    TypesOf(Var),
     /// `player` の領域のカードの枚数。
     CardsIn {
         /// 領域の持ち主。
@@ -1513,6 +1520,34 @@ impl Effect {
         }
     }
 
+    /// `player` の山札を上から、`up_to` 枚と山札の枚数の小さいほうまでの好きな枚数トラッシュし、`store` に入れる。
+    /// 0 枚も選べ、[`Choice::Option`](crate::Choice::Option) の番号が枚数になる。
+    #[must_use]
+    pub fn discard_deck_top_up_to(player: PlayerSpec, up_to: u8, store: Var) -> Effect {
+        let discard = |count: u8| Effect::DiscardDeckTop {
+            player,
+            count: Expr::Const(count.into()),
+            store,
+        };
+        // 山札より多い数は選ばせない。山札が多いほうから順に確かめる。
+        let deck = Expr::CardsIn {
+            player,
+            zone: CardZone::Deck,
+        };
+        let mut amounts = discard(0);
+        for most in 1..=up_to {
+            amounts = Effect::If {
+                cond: Cond::Compare(deck.clone(), Cmp::Ge, Expr::Const(most.into())),
+                then: Box::new(Effect::ChooseOne {
+                    chooser: PlayerSpec::You,
+                    options: (0..=most).map(discard).collect(),
+                }),
+                otherwise: Some(Box::new(amounts)),
+            };
+        }
+        amounts
+    }
+
     /// `from` のポケモン 1 匹にのっているダメカンを `up_to` 個まで選び、`to` のポケモン 1 匹に
     /// のせ替える。数は 1 から、`up_to` とのっている数の小さいほうまでを自分が選ぶ。`vars` は、取り除くポケモン、取り除いた数、
     /// のせるポケモンを入れる変数。取り除けたぶんだけのせる（上級ガイド p.28）。
@@ -1830,6 +1865,7 @@ impl CardSource {
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => true,
             CardSource::Looked(_) | CardSource::Chosen(_) => false,
@@ -1863,6 +1899,7 @@ impl CardFilter {
             | CardFilter::BasicPokemon
             | CardFilter::PokemonOfStage(_)
             | CardFilter::HpAtMost(_)
+            | CardFilter::RetreatCostIs(_)
             | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
@@ -1897,6 +1934,7 @@ impl CardFilter {
             | CardFilter::BasicPokemon
             | CardFilter::PokemonOfStage(_)
             | CardFilter::HpAtMost(_)
+            | CardFilter::RetreatCostIs(_)
             | CardFilter::SameName(_)
             | CardFilter::PokemonOfType(_)
             | CardFilter::PokemonWithTag(_)
