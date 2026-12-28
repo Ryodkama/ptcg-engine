@@ -42,6 +42,11 @@ impl Cards {
         card.map(|card| to_python(py, card)).transpose()
     }
 
+    /// すべてのカードの、`card` と同じ基本データ。ID の昇順。
+    fn cards<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_python(py, &self.0.db().cards())
+    }
+
     /// カードの番号ごとの、公式のカード ID。`int64[カードの数 + 1]`。0 番は「無し」で 0。
     fn card_ids(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let cards = self.0.db().cards().iter();

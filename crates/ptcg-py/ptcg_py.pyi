@@ -222,6 +222,13 @@ class CardDb:
     def card(self, card_id: int) -> dict[str, Any] | None:
         """カードの基本データ。"""
 
+    def cards(self) -> list[dict[str, Any]]:
+        """すべてのカードの、`card` と同じ基本データ。ID の昇順。
+
+        名前、数値、ワザと特性の名前と効果文が入る。`i` 番目は、カードの番号 `i + 1`。変わらないので、1 回だけ
+        読んで取っておく。
+        """
+
     def card_number(self, card_id: int) -> int | None:
         """配列に出るカードの番号。
 

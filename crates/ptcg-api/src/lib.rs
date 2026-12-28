@@ -17,8 +17,9 @@ pub use game::{
 pub use ptcg_engine::{
     AbilityIndex, AbortReason, AttackIndex, AttackRef, CardCatalog, CardId, CardIdx, CardView,
     ChanceKind, ChanceMode, ChanceNode, ChanceOutcome, Choice, ChoiceCopies, ChoiceError,
-    ChoicePurpose, DecisionKind, DeckGroup, DeckPosition, EffectPrompt, EffectSource, Event,
-    GameConfig, HiddenZone, InternalError, Location, NewActiveReason, NewGameError, Observation,
-    OncePerTurn, Outcome, PendingDecision, Picks, PlayerId, PlayerView, PokemonRef, PokemonView,
-    RuleSet, SetupReport, StepResult, TurnInfo, Zone, ZoneError,
+    ChoicePurpose, DecisionKind, DeckGroup, DeckPosition, DeterminizeError, EffectPrompt,
+    EffectSource, Event, GameConfig, HiddenZone, InformationSet, InternalError, Location,
+    NewActiveReason, NewGameError, Observation, OncePerTurn, Outcome, PendingDecision, Picks,
+    PlayerId, PlayerView, PokemonRef, PokemonView, RuleSet, SetupReport, StepResult, TurnInfo,
+    Zone, ZoneError,
 };

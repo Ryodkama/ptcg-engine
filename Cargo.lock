@@ -227,6 +227,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ptcg-ffi"
+version = "0.1.0"
+dependencies = [
+ "ptcg-api",
+ "ptcg-cards",
+ "ptcg-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ptcg-py"
 version = "0.1.0"
 dependencies = [
