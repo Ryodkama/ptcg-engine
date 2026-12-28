@@ -325,7 +325,8 @@ pub enum Effect {
     },
     /// `target` のポケモンそれぞれから、ダメカンを `count` 個まで取り除き、取り除いた数の合計を
     /// `store` に入れる（[`Expr::Count`] で読む）。ダメカンをのせ替える効果の前半で、後半は
-    /// [`Effect::PlaceDamageCounters`]。効果を受けないポケモンからは取り除かない（公式 Q&A のソーナンスV
+    /// [`Effect::PlaceDamageCounters`]（`count` を [`Expr::Count`] だけにすると、
+    /// [`Event::DamageCountersMoved`](crate::event::Event::DamageCountersMoved) が出る）。効果を受けないポケモンからは取り除かない（公式 Q&A のソーナンスV
     /// 「ふんばりがえし」）。のせる先が受けなければ、取り除いたダメカンはなくなる（上級ガイド p.28）。
     /// 回復ではない。
     RemoveDamageCounters {

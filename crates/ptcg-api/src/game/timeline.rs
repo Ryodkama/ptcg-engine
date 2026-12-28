@@ -17,7 +17,8 @@ use serde_json::Value;
 use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 
 /// [`FullTimeline`] と [`PlayerTimeline`] の JSON の形の版。形を変えたら上げる。
-pub const TIMELINE_FORMAT: u32 = 1;
+/// 2 で [`Event::DamageCountersMoved`](ptcg_engine::event::Event::DamageCountersMoved) を足した。
+pub const TIMELINE_FORMAT: u32 = 2;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

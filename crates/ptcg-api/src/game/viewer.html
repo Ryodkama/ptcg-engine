@@ -120,6 +120,7 @@ const EVENTS = {
   DamageCountersPlaced: (e) => `${pokemonName(e.pokemon)}にダメカンを ${e.counters} 個のせた`,
   Healed: (e) => `${pokemonName(e.pokemon)}の HP を ${e.counters * 10} 回復した`,
   DamageCountersRemoved: (e) => `${pokemonName(e.pokemon)}からダメカンを ${e.counters} 個取り除いた`,
+  DamageCountersMoved: (e) => `${pokemonName(e.from)}のダメカン ${e.counters} 個を${pokemonName(e.to)}にのせ替えた${e.placed < e.counters ? `（のったのは ${e.placed} 個）` : ""}`,
   EffectsCleared: (e) => `${pokemonName(e.pokemon)}が受けていた効果がなくなった`,
   EffectCoinFlipped: (e) => `${cardName(e.source)}のコイン：${face(e.face)}`,
   ConditionApplied: (e) => `${pokemonName(e.pokemon)}が${CONDITIONS[e.condition]}になった`,

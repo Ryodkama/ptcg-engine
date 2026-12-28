@@ -8,6 +8,7 @@ use crate::attack::{AttackDef, attack_def, cabt_allows};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
 use crate::config::RuleSet;
+use crate::damage::DamageCounters;
 use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
@@ -30,7 +31,7 @@ pub(crate) enum Value {
     Cards(Vec<CardIdx>),
     /// 場のポケモン。並びは選んだ順。
     Pokemon(Vec<PokemonId>),
-    /// 取り除いたダメカンの数。
+    /// 数。
     Counters(u32),
     /// コインの結果。
     Coins {
@@ -41,6 +42,8 @@ pub(crate) enum Value {
     },
     /// 選んだワザ。
     Attack(AttackRef),
+    /// ダメカンを取り除いたポケモンと、取り除いた数。1 個も取り除けなかったポケモンは入れない。
+    Removed(Vec<(PokemonId, DamageCounters)>),
 }
 
 impl Cmp {
@@ -76,7 +79,11 @@ impl Vars {
         match self.0.get(&var) {
             Some(Value::Cards(cards)) => cards,
             Some(
-                Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_),
+                Value::Pokemon(_)
+                | Value::Counters(_)
+                | Value::Coins { .. }
+                | Value::Attack(_)
+                | Value::Removed(_),
             )
             | None => &[],
         }
@@ -87,7 +94,9 @@ impl Vars {
         self.0.values().all(|value| match value {
             Value::Cards(cards) => cards.is_empty(),
             Value::Pokemon(pokemon) => pokemon.is_empty(),
-            Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => false,
+            Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) | Value::Removed(_) => {
+                false
+            }
         })
     }
 
@@ -97,9 +106,11 @@ impl Vars {
             .values()
             .flat_map(|value| match value {
                 Value::Pokemon(pokemon) => pokemon.as_slice(),
-                Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => {
-                    &[]
-                }
+                Value::Cards(_)
+                | Value::Counters(_)
+                | Value::Coins { .. }
+                | Value::Attack(_)
+                | Value::Removed(_) => &[],
             })
             .copied()
     }
@@ -108,9 +119,11 @@ impl Vars {
     pub(crate) fn card_vars(&self) -> Vec<Var> {
         let is_cards = |value: &Value| match value {
             Value::Cards(_) => true,
-            Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_) => {
-                false
-            }
+            Value::Pokemon(_)
+            | Value::Counters(_)
+            | Value::Coins { .. }
+            | Value::Attack(_)
+            | Value::Removed(_) => false,
         };
         self.0
             .iter()
@@ -123,7 +136,13 @@ impl Vars {
     pub(crate) fn pokemon(&self, var: Var) -> &[PokemonId] {
         match self.0.get(&var) {
             Some(Value::Pokemon(pokemon)) => pokemon,
-            Some(Value::Cards(_) | Value::Counters(_) | Value::Coins { .. } | Value::Attack(_))
+            Some(
+                Value::Cards(_)
+                | Value::Counters(_)
+                | Value::Coins { .. }
+                | Value::Attack(_)
+                | Value::Removed(_),
+            )
             | None => &[],
         }
     }
@@ -132,7 +151,13 @@ impl Vars {
     pub(crate) fn coins(&self, var: Var) -> (u32, u32) {
         match self.0.get(&var) {
             Some(&Value::Coins { heads, tails }) => (heads, tails),
-            Some(Value::Cards(_) | Value::Pokemon(_) | Value::Counters(_) | Value::Attack(_))
+            Some(
+                Value::Cards(_)
+                | Value::Pokemon(_)
+                | Value::Counters(_)
+                | Value::Attack(_)
+                | Value::Removed(_),
+            )
             | None => (0, 0),
         }
     }
@@ -142,9 +167,28 @@ impl Vars {
         match self.0.get(&var) {
             Some(&Value::Attack(attack)) => Some(attack),
             Some(
-                Value::Cards(_) | Value::Pokemon(_) | Value::Counters(_) | Value::Coins { .. },
+                Value::Cards(_)
+                | Value::Pokemon(_)
+                | Value::Counters(_)
+                | Value::Coins { .. }
+                | Value::Removed(_),
             )
             | None => None,
+        }
+    }
+
+    /// 変数に入れた、ダメカンを取り除いたポケモンと数。取り除いた数でないか、入れていなければ空。
+    pub(crate) fn removed(&self, var: Var) -> &[(PokemonId, DamageCounters)] {
+        match self.0.get(&var) {
+            Some(Value::Removed(removed)) => removed,
+            Some(
+                Value::Cards(_)
+                | Value::Pokemon(_)
+                | Value::Counters(_)
+                | Value::Coins { .. }
+                | Value::Attack(_),
+            )
+            | None => &[],
         }
     }
 
@@ -154,6 +198,7 @@ impl Vars {
         self.0.values().all(|value| match value {
             &Value::Counters(count) => count <= MOST,
             &Value::Coins { heads, tails } => heads <= MOST && tails <= MOST,
+            Value::Removed(removed) => total(removed) <= MOST,
             Value::Cards(_) | Value::Pokemon(_) | Value::Attack(_) => true,
         })
     }
@@ -166,10 +211,18 @@ impl Vars {
             Some(Value::Pokemon(pokemon)) => len(pokemon.len()),
             Some(&Value::Coins { heads, tails }) => heads.saturating_add(tails),
             Some(&Value::Counters(counters)) => counters,
+            Some(Value::Removed(removed)) => total(removed),
             Some(Value::Attack(_)) => 1,
             None => 0,
         }
     }
+}
+
+/// 取り除いたダメカンの合計。
+fn total(removed: &[(PokemonId, DamageCounters)]) -> u32 {
+    removed.iter().fold(0, |sum, &(_, counters)| {
+        sum.saturating_add(counters.0.into())
+    })
 }
 
 /// 式と条件を求めるときの文脈。効果を使ったプレイヤーと出どころのポケモン、変数。

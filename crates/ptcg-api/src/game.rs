@@ -37,12 +37,14 @@ pub use timeline::{
 };
 
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
-pub const VIEW_FORMAT: u32 = 1;
+/// 2 で [`Event::DamageCountersMoved`] を足した。
+pub const VIEW_FORMAT: u32 = 2;
 
-/// 保存の形の版。形を変えたら上げる。2 で一人回しを足した。
-const SAVE_FORMAT: u32 = 2;
+/// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
+/// [`Event::DamageCountersMoved`] を足した。
+const SAVE_FORMAT: u32 = 3;
 
-/// 読める最も古い形の版。1 は一人回しが無いだけで、ほかは 2 と同じ。
+/// 読める最も古い形の版。足したものが無いだけで、ほかは今と同じ。
 const OLDEST_SAVE_FORMAT: u32 = 1;
 
 /// 対戦の始め方。項目を足しても使う側が変わらないように、[`GameSetup::new`] から作る。

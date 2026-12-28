@@ -784,6 +784,7 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::DamageCountersPlaced { .. }
         | EngineEvent::Healed { .. }
         | EngineEvent::DamageCountersRemoved { .. }
+        | EngineEvent::DamageCountersMoved { .. }
         | EngineEvent::EffectsCleared { .. }
         | EngineEvent::EffectCoinFlipped { .. }
         | EngineEvent::ConditionApplied { .. }
