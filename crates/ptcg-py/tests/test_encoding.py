@@ -633,7 +633,7 @@ class SameAsTheDictionary(unittest.TestCase):
             for owner in (0, 1):
                 active = seen["players"][1 - owner]["active"]["card"]
                 expected = {
-                    "effect": passive({"CannotPlay": "Item"}, {"Players": "Own"}),
+                    "effect": passive({"CannotPlay": "item"}, {"Players": "Own"}),
                     "period": "WhileInPlay",
                     "source": {"Ability": active["id"]},
                     "card": active,
