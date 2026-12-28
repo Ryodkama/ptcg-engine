@@ -199,6 +199,28 @@ pub(crate) fn declared_choices(
         .collect()
 }
 
+/// [`declared_choices`] のうち、手札からエネルギーをつけたので使えるもの。
+pub(super) fn attached_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
+    if state.triggers().opportunities.is_empty() {
+        return Vec::new();
+    }
+    let by_energy = |choice: &Choice| {
+        let Choice::UseAbility { pokemon, ability } = *choice else {
+            return false;
+        };
+        let abilities = state
+            .card(pokemon)
+            .map(|card| state.catalog().abilities(card.id()));
+        abilities
+            .and_then(|abilities| abilities.get(usize::from(ability.0)))
+            .and_then(declared_when)
+            == Some(DeclaredWhen::EnergyAttached)
+    };
+    let mut choices = declared_choices(state, player, state.derived());
+    choices.retain(by_energy);
+    choices
+}
+
 /// 場のポケモン `pokemon` の `ability` 番目の、宣言して使う特性の効果を始める。
 ///
 /// # Errors

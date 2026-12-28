@@ -540,7 +540,7 @@ fn retreat_aborts_instead_of_panicking_when_energy_runs_out() {
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
         cost: 2,
         discarded: 0,
-        smallest: 0,
+        cards: 0,
     }));
     // 番を終える処理より先に、積んだフレームを処理する。
     assert_eq!(
@@ -575,13 +575,14 @@ fn a_saved_retreat_must_match_its_cost() {
         .unwrap();
     assert_eq!(
         frames[retreat]["Turn"]["RetreatEnergy"],
-        serde_json::json!({ "cost": 2, "discarded": 0, "smallest": 0 })
+        serde_json::json!({ "cost": 2, "discarded": 0, "cards": 0 })
     );
     assert!(frames.iter().any(|frame| frame["Turn"] == "RetreatSwitch"));
     assert!(restore(value.clone()).is_ok());
-    // トラッシュした数がコスト（2）を超える。
+    // トラッシュした枚数がコスト（2）を超える。
     let mut broken = value;
-    broken["stack"]["frames"][retreat]["Turn"]["RetreatEnergy"]["discarded"] = serde_json::json!(3);
+    broken["stack"]["frames"][retreat]["Turn"]["RetreatEnergy"] =
+        serde_json::json!({ "cost": 2, "discarded": 3, "cards": 3 });
     let error = restore(broken).unwrap_err();
     assert!(error.to_string().contains("InconsistentFrame"), "{error}");
 
@@ -595,20 +596,25 @@ fn a_saved_retreat_must_match_its_cost() {
     let pending = decision(&mut state);
     assert_eq!(pending.kind(), DecisionKind::RetreatEnergy { cost: 2 });
     let value = serde_json::to_value(&state).unwrap();
-    let set = |value: &serde_json::Value, discarded: u8, smallest: u8| {
+    let set = |value: &serde_json::Value, discarded: u8, cards: u8| {
         let mut value = value.clone();
         value["stack"]["progress"]["Waiting"]["Turn"]["RetreatEnergy"] =
-            serde_json::json!({ "cost": 2, "discarded": discarded, "smallest": smallest });
+            serde_json::json!({ "cost": 2, "discarded": discarded, "cards": cards });
         value
     };
     assert_eq!(restore(set(&value, 0, 0)).unwrap(), state);
-    // コストに届いているのに選ばせる（選び終えたはずの）判断は、選択肢を作れない。
-    let error = restore(set(&value, 2, 1)).unwrap_err();
+    // 前の版の保存データは、枚数の代わりに `smallest` を持つ。
+    let mut old = value.clone();
+    old["stack"]["progress"]["Waiting"]["Turn"]["RetreatEnergy"] =
+        serde_json::json!({ "cost": 2, "discarded": 1, "smallest": 1 });
+    assert!(restore(old).is_ok());
+    // 選び終えたはずの判断は、選択肢を作れない。
+    let error = restore(set(&value, 2, 2)).unwrap_err();
     assert!(error.to_string().contains("NoDecision"), "{error}");
-    // 最も少ない 1 枚を除いてもコストに届くのは、払いすぎ。
-    let error = restore(set(&value, 2, 0)).unwrap_err();
+    // 個数より多くの枚数はトラッシュできない。
+    let error = restore(set(&value, 1, 2)).unwrap_err();
     assert!(error.to_string().contains("InconsistentFrame"), "{error}");
-    let error = restore(set(&value, 5, 1)).unwrap_err();
+    let error = restore(set(&value, 5, 3)).unwrap_err();
     assert!(error.to_string().contains("InconsistentFrame"), "{error}");
 }
 

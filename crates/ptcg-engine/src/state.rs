@@ -23,7 +23,7 @@ use std::sync::Arc;
 use crate::applied::{AppliedEffects, Origin, PlayerEffects, PlayerListeners};
 use crate::cached::Cached;
 use crate::card::CardInstance;
-use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
+use crate::catalog::{CardCatalog, CardKind, Catalog, DeclaredWhen, Hp, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
@@ -1176,6 +1176,10 @@ impl GameState {
             target.attach_energy(energy);
         }
         self.update_knowledge(energy, from, to, Facing::Up, Watchers::NOBODY, &blind);
+        // 行動でつけても、効果でつけてもよい（公式 Q&A のイーブイ「おうえん」とメテノ）。
+        if from.zone == Zone::Hand && from.player == to.player {
+            trigger::open_opportunities(self, pokemon, DeclaredWhen::EnergyAttached);
+        }
         if let Some(id) = self.pokemon_id(pokemon) {
             self.push_trigger_event(TriggerEvent::EnergyAttached {
                 pokemon: id,

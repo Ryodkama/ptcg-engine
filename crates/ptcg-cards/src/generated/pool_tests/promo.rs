@@ -1,5 +1,7 @@
 //! M6a とプロモのカード（#264）。
 
+use ptcg_engine::{ChanceMode, ChanceOutcome, GameConfig, GameState, StepResult};
+
 use super::*;
 
 /// 「ピカチュウ」と「ピカチュウex」と、名前に「ピカチュウ」を含む別のポケモン。
@@ -196,6 +198,41 @@ fn the_user_is_replaced_by_a_pokemon_in_the_deck() {
     assert_eq!(tails.id_of(tails.active(YOU).card()), HOLDER);
 }
 
+/// ワザを使ったのは変身する前のポケモンなので、「古代」のポケモンに変身しても数えない（公式 Q&A のコライドン
+/// 「はじょうもうこう」とメタモン）。
+#[test]
+fn an_attack_used_before_transforming_is_not_of_the_new_pokemon() {
+    const SURGE: &str = "前の自分の番、このポケモン以外の「古代」のポケモンがワザを使っていたなら、150ダメージ追加。";
+    let ancient = |mut pokemon: Pokemon| {
+        pokemon.retreat = RetreatCost(0);
+        CardData::Pokemon(tagged(pokemon, [CardTag::Ancient]))
+    };
+    let mut surge = with_text(Some((10, PLUS)), SURGE);
+    surge.id = SECOND;
+    surge.name = "ためすコライドン".to_owned();
+    for (user, damage) in [(HOLDER, 1), (FIRST, 16)] {
+        let cards = vec![
+            ancient(named(FIRST, "むかしのポケモン", 300)),
+            ancient(surge.clone()),
+        ];
+        let you = Side::new().active(user).bench(SECOND).deck([FIRST; 4]);
+        let holder = with_text(None, TRANSFORM);
+        let mut game = fight(cards, holder, &[Heads], you, plain());
+        game.use_attack(0);
+        if user == HOLDER {
+            pick(&mut game, FIRST);
+        }
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        game.end_turn();
+        let before = counters(&game, OPPONENT);
+        let bench = game.bench(YOU, 0).card();
+        game.apply(Choice::Retreat);
+        game.choose(bench);
+        hit(&mut game);
+        assert_eq!(counters(&game, OPPONENT) - before, damage);
+    }
+}
+
 #[effect_test("自分のポケモン全員についている基本エネルギーのタイプの数×50ダメージ。")]
 fn types_of_basic_energies_in_play_are_counted() {
     const TEXT: &str = "自分のポケモン全員についている基本エネルギーのタイプの数×50ダメージ。";
@@ -378,6 +415,38 @@ fn staying_asleep_heals_before_knock_outs() {
             assert_eq!(counters(&game, YOU), 0);
         }
     }
+}
+
+/// 相手のねむりのコインを待つ間に保存しても、先に決まった自分のぶんの回復は残る。
+#[test]
+fn the_heal_is_kept_while_waiting_for_the_other_coin() {
+    let asleep = || {
+        pokemon(HOLDER)
+            .counters(5)
+            .condition(SpecialCondition::Asleep)
+    };
+    let you = Side::new().active(asleep());
+    let opponent = Side::new().active(asleep());
+    let holder = with_ability(GOOD_SLEEP);
+    let mut game = place(Vec::new(), holder, no_card(), you, opponent)
+        .config(GameConfig {
+            chance: ChanceMode::External,
+            ..GameConfig::default()
+        })
+        .build();
+    game.end_turn();
+    assert!(matches!(game.step(), StepResult::Chance(_)));
+    game.state_mut().apply_chance(ChanceOutcome::Tails).unwrap();
+    assert!(matches!(game.step(), StepResult::Chance(_)));
+    let saved = serde_json::to_value(game.state()).unwrap();
+    let restored = GameState::restore(saved, game.catalog()).unwrap();
+    assert_eq!(&restored, game.state());
+    *game.state_mut() = restored;
+    game.state_mut().apply_chance(ChanceOutcome::Heads).unwrap();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!((counters(&game, YOU), counters(&game, OPPONENT)), (0, 5));
+    assert!(has(&game, YOU, SpecialCondition::Asleep));
+    assert!(!has(&game, OPPONENT, SpecialCondition::Asleep));
 }
 
 // --- トレーナーズ ---

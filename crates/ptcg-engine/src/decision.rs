@@ -300,7 +300,7 @@ pub enum DecisionKind {
         count: u8,
     },
     /// 同じ時期に働く効果の残りから、次に行うものを出どころのカードの [`Choice::Card`] で選ぶ
-    /// （docs/design-effects.md 6.1）。
+    /// （docs/design-effects.md 6.1）。エネルギーをつけたあとは、それで使える特性の [`Choice::UseAbility`] も並ぶ。
     TriggerOrder {
         /// 効果が働く時期。
         timing: TriggerTiming,

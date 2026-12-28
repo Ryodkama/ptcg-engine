@@ -8274,6 +8274,32 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )))
         },
     },
+    // 規則 自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。
+    // 句 このポケモンをバトルポケモンと入れ替える。
+    Entry {
+        key: "自分の番に、このポケモンがベンチにいるなら、\
+              自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。\
+              このポケモンをバトルポケモンと入れ替える。",
+        build: |_| {
+            Ok(declared(
+                Declared::new(
+                    DeclaredWhen::EnergyAttached,
+                    Effect::seq([
+                        Effect::CollectPokemon {
+                            target: Target::This,
+                            store: Var(0),
+                        },
+                        Effect::Switch {
+                            player: PlayerSpec::You,
+                            with: Var(0),
+                            receiver: SwitchReceiver::Benched,
+                        },
+                    ]),
+                )
+                .when(Cond::Not(Box::new(Cond::IsActive(Target::This)))),
+            ))
+        },
+    },
     // 全体 自分の番に、このポケモンについている「基本{type}エネルギー」を{n}個トラッシュするなら、1回使える。自分の手札が{n}枚になるように、山札を引く。（値 雷、1、6）
     Entry {
         key: "自分の番に、\
