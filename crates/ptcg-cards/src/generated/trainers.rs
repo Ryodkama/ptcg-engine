@@ -5858,6 +5858,31 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分のバトルポケモンのHPを「{n}」回復する。自分のトラッシュにある「{card_name}」（このカードをのぞく）1枚につき、回復するHPは「{n}」多くなる。（値 30、30）
+    Entry {
+        key: "自分のバトルポケモンのHPを「30」回復する。\
+              自分のトラッシュにある「{card_name}」（このカードをのぞく）1\
+              枚につき、回復するHPは「30」多くなる。",
+        build: |p| {
+            Ok(UseEffect::new(Effect::Heal {
+                target: Target::Active(PlayerSpec::You),
+                amount: add(
+                    n(30),
+                    mul(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::SameName(p.card(0)?),
+                        },
+                        n(30),
+                    ),
+                ),
+            })
+            .into())
+        },
+    },
     // 句 {who}のHPを「{n}」回復する。（値 70、自分のバトルポケモン）
     Entry {
         key: "自分のバトルポケモンのHPを「70」回復する。",
@@ -7075,6 +7100,43 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Destination::Hand,
                 Var(0),
             ))
+            .into())
+        },
+    },
+    // 句 自分の山札を{n}枚引く。（値 2）
+    // 規則 その後、 ＋ 規則 〜なら、：名前に「伝説」とつくスタジアムが場に出ている ＋ 句 この「{card_name}」はトラッシュせず、手札にもどす。
+    Entry {
+        key: "自分の山札を2枚引く。\
+              その後、名前に「伝説」とつくスタジアムが場に出ているなら、\
+              この「{card_name}」はトラッシュせず、手札にもどす。",
+        build: |_| {
+            Ok(UseEffect::new(
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                }
+                .and_then(Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::NameContains(name_part("伝説")?),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Playing,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Hand,
+                        },
+                    ]),
+                )),
+            )
             .into())
         },
     },

@@ -857,6 +857,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))))
         },
     },
+    // 規則 のぞむなら、 ＋ 句 相手のバトルポケモンについているエネルギーを{n}個選び、相手の山札にもどして切る。（値 2）
+    Entry {
+        key: "のぞむなら、相手のバトルポケモンについているエネルギーを2個選び、\
+              相手の山札にもどして切る。",
+        build: |_| {
+            Ok(effects(optional(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                }),
+            ]))))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。（値 2）
     Entry {
         key: "のぞむなら、相手のバトルポケモンについているエネルギーを2個選び、\

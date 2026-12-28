@@ -1607,6 +1607,7 @@ fn is_visible(from: CardSource) -> bool {
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_) => true,
     }

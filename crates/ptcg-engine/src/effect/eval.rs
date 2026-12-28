@@ -761,6 +761,13 @@ impl<'a> Scope<'a> {
                 .flat_map(|pokemon| pokemon.tools().iter().copied())
                 .collect(),
             CardSource::ThisCard => self.source.into_iter().collect(),
+            CardSource::Playing => {
+                let used = |card: &CardIdx| {
+                    (PlayerId::ALL.into_iter())
+                        .any(|player| state.zones(player).contains(Zone::Playing, *card))
+                };
+                self.source.into_iter().filter(used).collect()
+            }
             CardSource::Stadium => PlayerId::ALL
                 .into_iter()
                 .filter_map(|player| state.zones(player).stadium())
@@ -801,6 +808,18 @@ impl<'a> Scope<'a> {
                 .iter()
                 .filter(|&&card| self.matches(card, filter, &[]))
                 .count()),
+            &Expr::TypesOf(var) => {
+                let mut types = Vec::new();
+                for &card in self.vars.cards(var) {
+                    let id = self.state.card(card).map(CardInstance::id);
+                    if let Some(found) = id.and_then(|id| card_type(self.state, id))
+                        && !types.contains(&found)
+                    {
+                        types.push(found);
+                    }
+                }
+                len(types.len())
+            }
             &Expr::CardsIn { player, zone } => {
                 let zones = self.state.zones(self.player(player));
                 len(match zone {
@@ -1303,6 +1322,9 @@ impl Scope<'_> {
             CardFilter::HpAtMost(most) => {
                 let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
                 stats.is_some_and(|stats| stats.hp.0 <= most.0)
+            }
+            CardFilter::RetreatCostIs(wanted) => {
+                matches!(kind, CardKind::Pokemon { retreat, .. } if retreat == *wanted)
             }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),

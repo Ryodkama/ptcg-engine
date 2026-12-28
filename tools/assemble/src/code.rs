@@ -1166,6 +1166,15 @@ impl<'a> Writer<'a> {
                 self.group(*to),
                 vars.map(|var| self.var(var)).join(", ")
             ),
+            Call::DiscardDeckTopUpTo {
+                player,
+                up_to,
+                store,
+            } => format!(
+                "Effect::discard_deck_top_up_to({}, {up_to}, {})",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
             Call::LookAndTake {
                 end,
                 count,
@@ -1227,6 +1236,7 @@ impl<'a> Writer<'a> {
                 self.name("EnergyType", second)
             ),
             Expr::Count(var) => format!("Expr::Count({})", self.var(*var)),
+            Expr::TypesOf(var) => format!("Expr::TypesOf({})", self.var(*var)),
             Expr::CountOf(var, filter) => format!(
                 "Expr::CountOf({}, {})",
                 self.var(*var),
@@ -2095,6 +2105,10 @@ impl<'a> Writer<'a> {
             CardFilter::Trainer(kind) => {
                 format!("CardFilter::Trainer({})", self.name("TrainerKind", kind))
             }
+            CardFilter::RetreatCostIs(cost) => {
+                let retreat = self.engine("RetreatCost");
+                format!("CardFilter::RetreatCostIs({retreat}({}))", cost.0)
+            }
             CardFilter::HpAtMost(hp) => {
                 format!("CardFilter::HpAtMost({}({}))", self.engine("Hp"), hp.0)
             }
@@ -2224,6 +2238,7 @@ impl<'a> Writer<'a> {
                 )
             }
             CardSource::ThisCard => "CardSource::ThisCard".to_owned(),
+            CardSource::Playing => "CardSource::Playing".to_owned(),
             CardSource::Chosen(var) => format!("CardSource::Chosen({})", self.var(var)),
         }
     }
@@ -2370,6 +2385,11 @@ enum Call {
         /// 取り除くポケモン、取り除いた数、のせるポケモン。
         vars: [Var; 3],
     },
+    DiscardDeckTopUpTo {
+        player: PlayerSpec,
+        up_to: u8,
+        store: Var,
+    },
     /// 山札の `end` から見て選び、相手に見せて、手札に加える。
     LookAndTake {
         end: DeckEnd,
@@ -2390,6 +2410,21 @@ impl Call {
     }
 
     fn candidates(effect: &Effect) -> Vec<Self> {
+        if let Effect::If {
+            then,
+            otherwise: Some(_),
+            ..
+        } = effect
+            && let Effect::ChooseOne { options, .. } = then.as_ref()
+            && let Some(Effect::DiscardDeckTop { player, store, .. }) = options.first()
+            && let Ok(up_to) = u8::try_from(options.len().saturating_sub(1))
+        {
+            return vec![Call::DiscardDeckTopUpTo {
+                player: *player,
+                up_to,
+                store: *store,
+            }];
+        }
         // ベンチに出す効果は、ベンチの空きがあるときだけ行う形に包まれている。
         let steps = if let Effect::If { then, .. } = effect {
             then
@@ -2529,6 +2564,7 @@ impl Call {
                     CardSource::Looked(_)
                     | CardSource::Tools(_)
                     | CardSource::ThisCard
+                    | CardSource::Playing
                     | CardSource::Stadium
                     | CardSource::StadiumOf(_)
                     | CardSource::Chosen(_) => Vec::new(),
@@ -2628,6 +2664,11 @@ impl Call {
                 up_to,
                 vars,
             } => Effect::move_damage_counters(from, to, up_to, vars),
+            Call::DiscardDeckTopUpTo {
+                player,
+                up_to,
+                store,
+            } => Effect::discard_deck_top_up_to(player, up_to, store),
             Call::LookAndTake {
                 end,
                 count,

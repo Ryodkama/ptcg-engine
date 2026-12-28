@@ -19,6 +19,8 @@ const SILENCER: CardId = CardId(3);
 const LONELY: CardId = CardId(4);
 /// タグ「ルールを持つポケモン」を持つ。
 const RULED: CardId = CardId(5);
+/// 手札にあるなら、自身をトラッシュして山札を 1 枚引き、使っている途中のトレーナーズを手札にもどす。
+const RETURNER: CardId = CardId(6);
 const FIRE: CardId = CardId(11);
 const WATER: CardId = CardId(12);
 /// [`PLAIN`] にだけつけられる特殊エネルギー。
@@ -31,6 +33,8 @@ const LEAP: CardId = CardId(22);
 const HEAL_PLAIN: CardId = CardId(23);
 /// [`PLAIN`] か [`LONELY`] と同じ名前のポケモンを 1 匹選び、手札にもどすグッズ。
 const BOUNCE_NAMED: CardId = CardId(24);
+/// [`RETURNER`] と同じ効果のグッズ。
+const RETURNING_ITEM: CardId = CardId(25);
 
 fn look(player: PlayerSpec, store: Var) -> Effect {
     Effect::LookAtDeckTop {
@@ -67,6 +71,21 @@ fn leap() -> Effect {
         choose(opponents_hand(), energy),
         Effect::when(found, attach),
     ])
+}
+
+/// 山札を 1 枚引く。その後、使っている途中のトレーナーズを手札にもどす。
+fn draw_and_return() -> Effect {
+    draw(1).and_then(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Playing,
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ]))
 }
 
 fn cards() -> Arc<dyn CardCatalog> {
@@ -126,6 +145,11 @@ fn cards() -> Arc<dyn CardCatalog> {
     TestCatalog::new()
         .add_pokemon(PEEPER, basic().activated_in_hand("のぞき見", peek))
         .add_pokemon(PLAIN, basic())
+        .add_pokemon(
+            RETURNER,
+            basic().activated_in_hand("もどる", UseEffect::new(draw_and_return())),
+        )
+        .add_item(RETURNING_ITEM, UseEffect::new(draw_and_return()))
         .add_pokemon(SILENCER, basic().ability([negate]))
         .add_pokemon(
             LONELY,
@@ -408,4 +432,29 @@ fn pokemon_of_either_name_can_be_chosen() {
     game.play(BOUNCE_NAMED);
     let named = [0, 1].map(|index| Choice::Card(game.bench(YOU, index).card()));
     assert_eq!(game.decision().choices(), named);
+}
+
+/// 使ったトレーナーズは手札にもどせるが、手札で使った特性のカードはもうトラッシュにあるので、もどらない。
+#[test]
+fn only_a_trainer_in_use_counts_as_the_card_in_use() {
+    let start = |id| {
+        let you = Side::new().active(PLAIN).hand([id]).deck([WATER]);
+        table(you, Side::new().active(PLAIN).deck([FIRE]))
+    };
+    let mut ability = start(RETURNER);
+    let choice = from_hand(&ability, RETURNER);
+    ability.apply(choice);
+    ability.decision();
+    assert_eq!(ability.ids(YOU, Zone::Hand), [WATER]);
+    assert_eq!(ability.ids(YOU, Zone::Discard), [RETURNER]);
+
+    let mut item = start(RETURNING_ITEM);
+    item.play(RETURNING_ITEM);
+    item.decision();
+    assert_eq!(item.ids(YOU, Zone::Hand), [WATER, RETURNING_ITEM]);
+    assert_eq!(item.ids(YOU, Zone::Discard), []);
+    for game in [&ability, &item] {
+        assert_eq!(game.ids(YOU, Zone::Playing), []);
+        assert_eq!(game.state().check_invariants(), Ok(()));
+    }
 }

@@ -174,6 +174,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::DamageDealt
         | Expr::CountersReceived
         | Expr::AttackDamageTaken(_)
+        | Expr::TypesOf(_)
         | Expr::TimesPicked { .. } => Some(1),
     }
 }
@@ -219,6 +220,7 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
+        | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::ResistsType(_)
         | CardFilter::PokemonWithTag(_)
@@ -255,6 +257,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::Tails(_)
         | Expr::Count(_)
         | Expr::CountOf(..)
+        | Expr::TypesOf(_)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::PokemonCount(_)

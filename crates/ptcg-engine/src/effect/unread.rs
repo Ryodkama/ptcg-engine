@@ -264,6 +264,7 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
         CardSource::Zone { .. }
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_) => false,
     }
@@ -309,6 +310,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::BasicPokemon
         | CardFilter::PokemonOfStage(_)
         | CardFilter::HpAtMost(_)
+        | CardFilter::RetreatCostIs(_)
         | CardFilter::PokemonOfType(_)
         | CardFilter::PokemonWithTag(_)
         | CardFilter::WithTag(_)
@@ -344,7 +346,9 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
 
 pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
     match expr {
-        Expr::Heads(read) | Expr::Tails(read) | Expr::Count(read) => *read == var,
+        Expr::Heads(read) | Expr::Tails(read) | Expr::Count(read) | Expr::TypesOf(read) => {
+            *read == var
+        }
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
         Expr::CardsMatching { from, filter } => {
             in_source(*from, var) || in_card_filter(filter, var)
