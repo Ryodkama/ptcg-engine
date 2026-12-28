@@ -784,6 +784,19 @@ impl<'a> Writer<'a> {
             Effect::Reveal { cards } => {
                 format!("Effect::Reveal {{ cards: {} }}", self.var(*cards))
             }
+            Effect::TellName { card } => {
+                format!("Effect::TellName {{ card: {} }}", self.var(*card))
+            }
+            Effect::AnswerHp {
+                chooser,
+                card,
+                store,
+            } => format!(
+                "Effect::AnswerHp {{ chooser: {}, card: {}, store: {} }}",
+                self.name("PlayerSpec", chooser),
+                self.var(*card),
+                self.var(*store)
+            ),
             Effect::ChooseAttack {
                 chooser,
                 from,

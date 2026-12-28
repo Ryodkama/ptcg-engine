@@ -507,6 +507,8 @@ fn shape(event: Event) -> String {
         | Event::Mulligan { .. }
         | Event::DeckShuffled { .. }
         | Event::HiddenCardRevealed { .. }
+        | Event::NameTold { .. }
+        | Event::HpAnswered { .. }
         | Event::TurnStarted { .. }
         | Event::EnergyAttached { .. }
         | Event::EnergyMoved { .. }

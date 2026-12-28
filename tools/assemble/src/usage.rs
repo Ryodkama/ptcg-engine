@@ -1605,6 +1605,8 @@ impl Choices {
             | Effect::MoveCards { .. }
             | Effect::MoveCardsRevealed { .. }
             | Effect::Reveal { .. }
+            | Effect::TellName { .. }
+            | Effect::AnswerHp { .. }
             | Effect::Draw { .. }
             | Effect::DrawFromBottom { .. }
             | Effect::DiscardDeckTop { .. }

@@ -95,6 +95,8 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::MoveCards { .. }
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
+        | Effect::TellName { .. }
+        | Effect::AnswerHp { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }

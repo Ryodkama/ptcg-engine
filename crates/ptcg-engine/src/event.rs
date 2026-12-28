@@ -12,11 +12,14 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::Hp;
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
 use crate::effect::field_pokemon;
-use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{
+    AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
+};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
 use crate::state::GameState;
@@ -91,6 +94,20 @@ pub enum Event {
         owner: PlayerId,
         /// 見たプレイヤー。
         to: PlayerId,
+    },
+    /// 選んだカードの名前だけを、相手に伝えた。どのカードかは伝えていない。
+    NameTold {
+        /// 伝えたプレイヤー。
+        player: PlayerId,
+        /// 伝えた名前。
+        name: CardName,
+    },
+    /// 名前を伝えられたポケモンの HP を答えた。
+    HpAnswered {
+        /// 答えたプレイヤー。
+        player: PlayerId,
+        /// 答えた HP。その名前のどのカードの HP でもない数なら `None`。
+        hp: Option<Hp>,
     },
     /// 裏向きの場のポケモンを表にした（準備で、サイドを置いたあと）。
     TurnedFaceUp {
@@ -378,6 +395,8 @@ impl Event {
             | Event::BasicPokemonAnnounced { .. }
             | Event::Mulligan { .. }
             | Event::DeckShuffled { .. }
+            | Event::NameTold { .. }
+            | Event::HpAnswered { .. }
             | Event::TurnedFaceUp { .. }
             | Event::TurnStarted { .. }
             | Event::EnergyAttached { .. }

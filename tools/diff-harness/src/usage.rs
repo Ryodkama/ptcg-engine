@@ -79,7 +79,9 @@ pub(crate) fn collect(
         | Choice::Done
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => None,
+        | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber => None,
     };
     uses.extend(used);
 }

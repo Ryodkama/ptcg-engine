@@ -445,4 +445,45 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             Ok(UseEffect::new(draw(p.n(0)?).and_then(then)).into())
         },
     },
+    // ウラにして置く間も、手札にあるままにする。伝えた名前のほかは、相手に分からない。
+    Whole {
+        key: "自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、ウラにして置く。\
+              相手はそのポケモンのHPを答える。ウラにしたポケモンをオモテにして、正解なら、相手は山札を{n}枚引く。\
+              不正解なら、自分は山札を{n}枚引く。その後、置いたカードを自分の手札にもどす。",
+        build: |p, v| {
+            let (card, right) = (v.fresh()?, v.fresh()?);
+            let draw = |player, count| Effect::Draw {
+                player,
+                count: Expr::Const(count),
+            };
+            let quiz = Effect::seq([
+                Effect::TellName { card },
+                Effect::AnswerHp {
+                    chooser: OPPONENT,
+                    card,
+                    store: right,
+                },
+                Effect::Reveal { cards: card },
+                Effect::If {
+                    cond: at_least_one(Expr::Count(right)),
+                    then: Box::new(draw(OPPONENT, p.n(0)?)),
+                    otherwise: Some(Box::new(draw(YOU, p.n(1)?))),
+                },
+            ]);
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Zone {
+                        player: YOU,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: exactly(1),
+                    store: card,
+                },
+                Effect::when(at_least_one(Expr::Count(card)), quiz),
+            ]))
+            .into())
+        },
+    },
 ];

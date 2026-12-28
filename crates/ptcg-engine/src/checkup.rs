@@ -211,7 +211,9 @@ impl CheckupFrame {
             | Choice::EndTurn
             | Choice::Yes
             | Choice::No
-            | Choice::Option(_) => return Err(unexpected),
+            | Choice::Option(_)
+            | Choice::Number(_)
+            | Choice::OtherNumber => return Err(unexpected),
         }
         Ok(())
     }

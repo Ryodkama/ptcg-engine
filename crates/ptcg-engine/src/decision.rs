@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::effect::CustomId;
-use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
+use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, CardName, PlayerId};
 use crate::state::ZoneError;
 use crate::trigger::TriggerTiming;
 
@@ -357,6 +357,13 @@ pub enum EffectPrompt {
         /// 選べる効果の数。
         count: u8,
     },
+    /// 名前を伝えられたポケモンの HP を答える。[`Choice::Number`] か [`Choice::OtherNumber`] で答える。
+    ///
+    /// 選択肢の数は、`name` の名前のカードにある HP で、名前だけから決まる。
+    Hp {
+        /// 伝えられた名前。
+        name: CardName,
+    },
 }
 
 /// 新しいバトルポケモンを出す理由。
@@ -454,6 +461,10 @@ pub enum Choice {
     No,
     /// 効果の中から選ぶ 1 つ。並び順（0 から）。
     Option(u8),
+    /// 数を答える。
+    Number(u16),
+    /// 選択肢の [`Choice::Number`] のどれでもない数を答える。必ず不正解になる。
+    OtherNumber,
 }
 
 /// 不正な選択。どちらのときも、状態は変わらない。
