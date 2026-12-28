@@ -6,6 +6,7 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod decks;
+pub(crate) mod older;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;
@@ -32,6 +33,7 @@ use ptcg_engine::{
 use crate::assemble::{find, unsupported, use_of};
 use crate::matcher::Matcher;
 use crate::phrase::cards::{draw_by_coin, invite};
+use crate::phrase::shuffled_if_attached;
 use crate::phrase::{
     Bound, BuildError, Keyed, Vars, at_least_one, attach_chosen_among, choose_pokemon, discard_all,
     exactly, hand, hand_of, indicator, move_chosen, mul, own_deck, return_and_shuffle, units,
@@ -78,6 +80,17 @@ fn show_discarded_energies(p: &Bound, v: &mut Vars) -> Result<AttackText, BuildE
     Ok(before_damage(collect)
         .and(times_damage(Expr::Count(shown), p.n(0)?))
         .and(effects(put_back)))
+}
+
+/// 自分の山札からエネルギーを選び、自分のポケモン 1 匹につけて、山札を切る。
+fn attached_to_one(
+    energy: CardFilter,
+    selection: Selection,
+    v: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let (own, any) = (PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any);
+    let attach = attach_chosen_among(own_deck(), energy, selection, own, any, v)?;
+    Ok(shuffled_if_attached(attach))
 }
 
 /// ワザの効果文の全体の型。型ごとに、`ptcg-cards` に `#[effect_test]` のテストが要る。
@@ -392,28 +405,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(effect),
-            ))
-        },
-    },
-    // 「」は「ポケモンのどうぐ」のような種類の言葉のこともあるので、条件の句の型にはしない。
-    Whole {
-        key: "このポケモンに「{card_name}」がついているなら、自分の番に1回使える。\
-              おたがいのバトルポケモンを、それぞれ{condition}にする。",
-        build: |p, _| {
-            let attached = Cond::Compare(
-                Expr::CardsMatching {
-                    from: CardSource::Tools(Target::This),
-                    filter: CardFilter::SameName(p.params.card(0)?),
-                },
-                Cmp::Ge,
-                Expr::Const(1),
-            );
-            let condition = p.params.condition(0)?;
-            let both = [PlayerSpec::You, PlayerSpec::Opponent]
-                .map(|player| Effect::apply_condition(Target::Active(player), condition));
-            Ok(activated_when(
-                AbilityLimit::OncePerTurn,
-                UseEffect::new(Effect::seq(both)).when(attached),
             ))
         },
     },

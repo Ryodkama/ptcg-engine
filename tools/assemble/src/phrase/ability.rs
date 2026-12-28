@@ -60,7 +60,7 @@ fn cheaper(count: PassiveCount) -> Vec<Passive> {
 }
 
 /// `filter` のポケモンのうち、「」の特性を持つもの以外の特性をなくす。
-fn negate(p: &Bound, filter: FieldFilter) -> Result<Vec<Passive>, BuildError> {
+pub(super) fn negate(p: &Bound, filter: FieldFilter) -> Result<Vec<Passive>, BuildError> {
     let name = skill_name_id(p.params.card_name(0)?);
     let skill = name.ok_or(BuildError::Unsupported("一覧に無い特性"))?;
     let others = filter.except_skill(Skill::Ability(skill));

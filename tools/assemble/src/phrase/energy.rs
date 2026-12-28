@@ -3,8 +3,8 @@
 use ptcg_engine::{
     AttachTo, CardFilter, CardSource, ConditionImmunity, ContinuousEffect, DamageCondition,
     Destination, Effect, EnergyType, FieldFilter, Passive, PassiveCondition, PlayerSpec, Position,
-    Provides, ProvidesWhen, Provision, Recipients, SpecialCondition, Stage, SwitchReceiver, Target,
-    Whose,
+    Provides, ProvidesWhen, Provision, Recipients, SpecialCondition, Stage, SwitchReceiver,
+    TagFilter, Target, Whose,
 };
 
 use super::passive::{PassivePhrase, holder};
@@ -61,7 +61,9 @@ fn every_type(p: &Bound) -> Result<Provision, BuildError> {
 /// `{holder}についているなら`。
 fn on_holder(p: &Bound) -> Result<ProvidesWhen, BuildError> {
     let plain = FieldFilter::new(Whose::Own, Position::Any);
-    let unsupported = Err(BuildError::Unsupported("たねポケモンと2進化ポケモンだけ"));
+    let unsupported = Err(BuildError::Unsupported(
+        "たねポケモン、2進化ポケモン、区分だけ",
+    ));
     let SlotValue::Holder(Some(filter)) = p.slot(0)? else {
         return unsupported;
     };
@@ -69,6 +71,10 @@ fn on_holder(p: &Bound) -> Result<ProvidesWhen, BuildError> {
         Ok(ProvidesWhen::OnBasic)
     } else if *filter == plain.of_stage(Stage::Stage2) {
         Ok(ProvidesWhen::OnStage2)
+    } else if let Some(TagFilter::With(tag)) = filter.tag
+        && *filter == plain.tagged(TagFilter::With(tag))
+    {
+        Ok(ProvidesWhen::OnPokemonWith(tag))
     } else {
         unsupported
     }
@@ -85,6 +91,20 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         build: |p| Ok(every_type(p)?.into()),
     },
     // 続けて並ぶタイプは型の変数にできないので、今ある組だけを書く。
+    EnergyPhrase {
+        key: "このカードは、ポケモンについているかぎり、水闘の2つのタイプのエネルギー{n}個ぶんとしてはたらく。",
+        build: |p| {
+            let provides = Provides::TwoTypes(EnergyType::Water, EnergyType::Fighting);
+            Ok(Provision::new(provides, units(p, 0)?).into())
+        },
+    },
+    EnergyPhrase {
+        key: "このカードは、ポケモンについているかぎり、闘悪の2つのタイプのエネルギー{n}個ぶんとしてはたらく。",
+        build: |p| {
+            let provides = Provides::TwoTypes(EnergyType::Fighting, EnergyType::Darkness);
+            Ok(Provision::new(provides, units(p, 0)?).into())
+        },
+    },
     EnergyPhrase {
         key: "このカードは、ポケモンについているかぎり、超悪の2つのタイプのエネルギー{n}個ぶんとしてはたらく。",
         build: |p| {

@@ -6,6 +6,8 @@ mod attacks;
 mod continuous;
 mod hand;
 mod last_cards;
+mod older;
+mod older_phrases;
 mod promo;
 mod rulings;
 mod scarlet;
@@ -177,4 +179,51 @@ fn retreat(game: &mut Game, to: CardId) {
         let id = if ids.contains(&to) { to } else { ids[0] };
         pick_by(game, player, id);
     }
+}
+
+/// `player` のバトルポケモンが、`condition` か。
+fn is(game: &Game, player: PlayerId, condition: SpecialCondition) -> bool {
+    game.active(player).conditions().has(condition)
+}
+
+/// 自分が特性を使う。
+fn activate(game: &mut Game) {
+    let ability = ability_offered(game).unwrap();
+    game.apply(ability);
+}
+
+/// 効果の選択に、`picks` の順にカードを選んで答える。選ばずに終えられれば終え、終えられなければ初めの選択肢を
+/// 選ぶ。カードを選ばない選択（「のぞむなら」など）で止まる。
+fn answer(game: &mut Game, picks: &[CardId]) {
+    let mut picks = picks.iter().peekable();
+    while let (_, DecisionKind::EffectChoice { .. } | DecisionKind::UseCost { .. }) = game.waiting()
+    {
+        let choices = game.decision().choices().to_vec();
+        let wanted = choices.iter().copied().find(|&choice| {
+            matches!(choice, Choice::Card(card) if picks.peek() == Some(&&game.id_of(card)))
+        });
+        if let Some(choice) = wanted {
+            picks.next();
+            game.apply(choice);
+        } else if choices.contains(&Choice::Done) {
+            game.done();
+        } else if matches!(choices[0], Choice::Card(_)) {
+            game.apply(choices[0]);
+        } else {
+            break;
+        }
+    }
+    assert_eq!(picks.next(), None, "選べなかった");
+}
+
+fn hand(game: &Game, player: PlayerId) -> Vec<CardId> {
+    sorted(game.ids(player, Zone::Hand))
+}
+
+fn discard(game: &Game, player: PlayerId) -> Vec<CardId> {
+    sorted(game.ids(player, Zone::Discard))
+}
+
+fn deck_size(game: &Game, player: PlayerId) -> usize {
+    game.ids(player, Zone::Deck).len()
 }

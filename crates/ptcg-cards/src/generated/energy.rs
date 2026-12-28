@@ -25,6 +25,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
+    // 句 {who}のHPを、すべて回復する。（値 このポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを1個選び、トラッシュする。\
+              このポケモンのHPを、すべて回復する。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(0)),
+                Effect::Heal {
+                    target: Target::This,
+                    amount: mul(Expr::DamageCounters(Target::This), n(10)),
+                },
+            ])))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
     // 規則 その後、 ＋ 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
         key: "このポケモンについているエネルギーを1個選び、トラッシュする。\
@@ -33,6 +48,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(
                 Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(0))
                     .and_then(Effect::switch_own_active(Var(1))),
+            ))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
+    // 規則 その後、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、相手のバトルポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを1個選び、トラッシュする。\
+              その後、相手のバトルポケモンについているエネルギーを1個選び、\
+              トラッシュする。",
+        build: |_| {
+            Ok(effects(
+                Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(0)).and_then(
+                    Effect::discard_energy(
+                        Target::Active(PlayerSpec::Opponent),
+                        Selection::Units(n(1)),
+                        Var(1),
+                    ),
+                ),
             ))
         },
     },
@@ -115,6 +148,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Selection::Units(n(2)),
                 Var(0),
             )))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
+    // 規則 その後、 ＋ 句 相手のバトルポケモンと、ついているすべてのカードを、相手の山札にもどして切る。
+    Entry {
+        key: "このポケモンについているエネルギーを2個選び、トラッシュする。\
+              その後、相手のバトルポケモンと、ついているすべてのカードを、\
+              相手の山札にもどして切る。",
+        build: |_| {
+            Ok(effects(
+                Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)).and_then(
+                    Effect::seq([
+                        Effect::CollectPokemon {
+                            target: Target::Active(PlayerSpec::Opponent),
+                            store: Var(1),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(1),
+                            to: Destination::DeckTop,
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::Opponent,
+                            },
+                        ),
+                    ]),
+                ),
+            ))
         },
     },
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
@@ -337,6 +399,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         amount: mul(Expr::DamageCounters(Target::Chosen(Var(1))), n(10)),
                     },
                 ]),
+            ])))
+        },
+    },
+    // 句 このポケモンについているエネルギーを、すべて手札にもどす。
+    Entry {
+        key: "このポケモンについているエネルギーを、すべて手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Hand,
+                },
             ])))
         },
     },
@@ -573,6 +652,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 {who}についている{energy_kind}を、すべてトラッシュする。（値 このポケモン、炎エネルギー）
+    Entry {
+        key: "このポケモンについている炎エネルギーを、すべてトラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
     // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、このポケモン、草エネルギー）
     Entry {
         key: "このポケモンについている草エネルギーを1個選び、トラッシュする。",
@@ -582,6 +678,44 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: CardSource::Attached(Target::This),
                     filter: CardFilter::EnergyOf(EnergyType::Grass),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
+    // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 2、このポケモン、鋼エネルギー）
+    Entry {
+        key: "このポケモンについている鋼エネルギーを2個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Metal),
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
+    // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、このポケモン、闘エネルギー）
+    Entry {
+        key: "このポケモンについている闘エネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Fighting),
                     selection: Selection::Units(n(1)),
                     store: Var(0),
                 },
@@ -649,6 +783,53 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 のぞむなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
+    // 規則 その場合、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、相手のバトルポケモン）
+    Entry {
+        key: "のぞむなら、このポケモンについているエネルギーを1個選び、\
+              トラッシュする。\
+              その場合、相手のバトルポケモンについているエネルギーを1個選び、\
+              トラッシュする。",
+        build: |_| {
+            Ok(effects(
+                optional(Effect::discard_energy(
+                    Target::This,
+                    Selection::Units(n(1)),
+                    Var(0),
+                ))
+                .and_then(Effect::discard_energy(
+                    Target::Active(PlayerSpec::Opponent),
+                    Selection::Units(n(1)),
+                    Var(1),
+                )),
+            ))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
+    // 規則 その場合、 ＋ 句 次の相手の番、このポケモンが受けるワザのダメージは「-{n}」される。（値 100）
+    Entry {
+        key: "のぞむなら、このポケモンについているエネルギーを2個選び、\
+              トラッシュする。\
+              その場合、次の相手の番、\
+              このポケモンが受けるワザのダメージは「-100」される。",
+        build: |_| {
+            Ok(effects(
+                optional(Effect::discard_energy(
+                    Target::This,
+                    Selection::Units(n(2)),
+                    Var(0),
+                ))
+                .and_then(continuous(
+                    Target::This,
+                    ContinuousEffect::DamageTaken {
+                        amount: -100,
+                        when: DamageCondition::Always,
+                    },
+                    Duration::OpponentsNextTurn,
+                )),
+            ))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 このポケモンについているエネルギーを{n}個選び、山札にもどして切る。（値 3）
     // 規則 その場合、 ＋ 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、120）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
@@ -688,6 +869,98 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Effect::ShuffleDeck {
                         player: PlayerSpec::You,
                     },
+                ),
+            ]))))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 {who}についているエネルギーを、すべてトラッシュする。（値 このポケモン）
+    // 規則 その場合、 ＋ 句 {n}ダメージ追加。（値 80）
+    Entry {
+        key: "のぞむなら、このポケモンについているエネルギーを、すべてトラッシュする。\
+              その場合、80ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                optional(Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(1),
+                }),
+            ))
+            .and(bonus_damage(mul(Expr::Count(Var(1)), n(80))))
+            .and(effects(Effect::when(
+                Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ))))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 {who}についているエネルギーを、すべてトラッシュする。（値 このポケモン）
+    // 規則 その場合、 ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "のぞむなら、このポケモンについているエネルギーを、すべてトラッシュする。\
+              その場合、相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(
+                optional(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]))
+                .and_then(Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                )),
+            ))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 このポケモンについているエネルギーをすべて、ベンチポケモン{n}匹につけ替える。（値 1）
+    Entry {
+        key: "のぞむなら、このポケモンについているエネルギーをすべて、\
+              ベンチポケモン1匹につけ替える。",
+        build: |_| {
+            Ok(effects(optional(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Bench(PlayerSpec::You),
+                            filter: PokemonFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::AttachEnergy {
+                            cards: Var(0),
+                            to: Target::Chosen(Var(1)),
+                        },
+                    ]),
                 ),
             ]))))
         },
@@ -759,6 +1032,43 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))))
         },
     },
+    // 規則 のぞむなら、 ＋ 句 {who}についている{energy_kind}を、すべてトラッシュする。（値 このポケモン、水エネルギー）
+    // 規則 その場合、 ＋ 句 {n}ダメージ追加。（値 60）
+    Entry {
+        key: "のぞむなら、このポケモンについている水エネルギーを、\
+              すべてトラッシュする。その場合、60ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                optional(Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(1),
+                }),
+            ))
+            .and(bonus_damage(mul(Expr::Count(Var(1)), n(60))))
+            .and(effects(Effect::when(
+                Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ))))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、このポケモン、闘エネルギー）
     // 規則 その場合、 ＋ 句 {n}ダメージ追加。（値 120）
     Entry {
@@ -788,6 +1098,82 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         from: CardSource::Attached(Target::This),
                         filter: CardFilter::EnergyOf(EnergyType::Fighting),
                         selection: Selection::Units(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ))))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 3、このポケモン、雷エネルギー）
+    // 規則 その場合、 ＋ 句 {n}ダメージ追加。（値 120）
+    Entry {
+        key: "のぞむなら、このポケモンについている雷エネルギーを3個選び、\
+              トラッシュする。その場合、120ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                optional(Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(1),
+                }),
+            ))
+            .and(bonus_damage(mul(Expr::Count(Var(1)), n(120))))
+            .and(effects(Effect::when(
+                Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                        selection: Selection::Units(n(3)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ))))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 {who}についている{energy_kind}を、すべてトラッシュする。（値 このポケモン、雷エネルギー）
+    // 規則 その場合、 ＋ 句 {n}ダメージ追加。（値 120）
+    Entry {
+        key: "のぞむなら、このポケモンについている雷エネルギーを、\
+              すべてトラッシュする。その場合、120ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                optional(Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(1),
+                }),
+            ))
+            .and(bonus_damage(mul(Expr::Count(Var(1)), n(120))))
+            .and(effects(Effect::when(
+                Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
                         store: Var(0),
                     },
                     Effect::MoveCards {
@@ -955,6 +1341,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 コインを1回投げウラなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、このポケモン）
+    Entry {
+        key: "コインを1回投げウラなら、このポケモンについているエネルギーを2個選び、\
+              トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Tails(Var(1)), Cmp::Ge, n(1)),
+                    Effect::discard_energy(Target::This, Selection::Units(n(2)), Var(0)),
+                ),
+            ])))
+        },
+    },
     // 規則 コインを1回投げウラなら、 ＋ 句 {who}についているエネルギーを、すべてトラッシュする。（値 このポケモン）
     Entry {
         key: "コインを1回投げウラなら、このポケモンについているエネルギーを、\
@@ -1079,6 +1482,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、エネルギー）
+    Entry {
+        key: "コインを1回投げオモテなら、\
+              相手の場のポケモンについているエネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::discard_energy(
+                        Target::Field(PlayerSpec::Opponent),
+                        Selection::Units(n(1)),
+                        Var(0),
+                    ),
+                ),
+            ])))
+        },
+    },
     // 句 {coins}オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。（値 2、コインを{n}回投げ、）
     Entry {
         key: "コインを2回投げ、オモテの数ぶん、\
@@ -1129,6 +1553,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 ダメージを与える前に、 ＋ 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、相手のバトルポケモン、特殊エネルギー）
+    Entry {
+        key: "ダメージを与える前に、\
+              相手のバトルポケモンについている特殊エネルギーを1個選び、\
+              トラッシュする。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::AllOf(vec![
+                        CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::AnyTrainer,
+                        ]))),
+                        CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                    ]),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、相手のバトルポケモン）
     Entry {
         key: "相手のバトルポケモンについているエネルギーを1個選び、トラッシュする。",
@@ -1158,6 +1609,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Hand,
                 },
             ])))
+        },
+    },
+    // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 2、相手のバトルポケモン）
+    Entry {
+        key: "相手のバトルポケモンについているエネルギーを2個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::discard_energy(
+                Target::Active(PlayerSpec::Opponent),
+                Selection::Units(n(2)),
+                Var(0),
+            )))
         },
     },
     // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、相手のバトルポケモン、水エネルギー）
@@ -1224,6 +1686,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、相手のバトルポケモン、草エネルギー）
+    Entry {
+        key: "相手のバトルポケモンについている草エネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::EnergyOf(EnergyType::Grass),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
     // 全体 相手のバトル場の「ポケモンex」についているエネルギーを{n}個選び、トラッシュする。（値 1）
     Entry {
         key: "相手のバトル場の「ポケモンex」についているエネルギーを1個選び、\
@@ -1240,6 +1721,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Var(0),
                 ),
             )))
+        },
+    },
+    // 句 相手のベンチポケモンについているエネルギーを{n}個選び、相手のバトルポケモンにつけ替える。（値 1）
+    Entry {
+        key: "相手のベンチポケモンについているエネルギーを1個選び、\
+              相手のバトルポケモンにつけ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Bench(PlayerSpec::Opponent)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::AttachEnergy {
+                    cards: Var(0),
+                    to: Target::Active(PlayerSpec::Opponent),
+                },
+            ])))
         },
     },
     // 全体 相手のポケモン全員についているエネルギーの数ぶんまで、自分のトラッシュから「基本{type}エネルギー」を選び、自分の{type}ポケモンに好きなようにつける。（値 雷、雷）
@@ -1339,6 +1840,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ]),
             )))
+        },
+    },
+    // 句 自分の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 3、雷エネルギー）
+    Entry {
+        key: "自分の場のポケモンについている雷エネルギーを3個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::Units(n(3)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
         },
     },
     // 全体 自分の山札からたねポケモンを1枚選び、ベンチに出す。そして山札を切る。その後、このポケモンについているエネルギーを{n}個選び、新しく出したポケモンにつけ替える。（値 1）

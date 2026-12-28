@@ -8,8 +8,8 @@ use crate::ids::OwnerId;
 
 /// カードのタグ（docs/design-cards.md 3 章）。区分によって、ポケモンのほかにトレーナーズやエネルギーにも付く。
 ///
-/// カードに印刷された区分のほかに、効果文が 1 つのまとまりとして指す [`CardTag::ExOrV`] と
-/// [`CardTag::OwnedBy`] がある。この 2 つは基本データのファイルには書かない。
+/// カードに印刷された区分のほかに、効果文が 1 つのまとまりとして指す [`CardTag::ExOrV`]、
+/// [`CardTag::VOrGx`]、[`CardTag::OwnedBy`] がある。この 3 つは基本データのファイルには書かない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardTag {
@@ -83,6 +83,8 @@ pub enum CardTag {
     AceSpec,
     /// 「ポケモンex・V」。[`CardTag::Ex`] か [`CardTag::V`] を持つ。
     ExOrV,
+    /// 「ポケモンV・GX」。[`CardTag::V`] か [`CardTag::Gx`] を持つ。
+    VOrGx,
     /// 「ロケット団のポケモン」のような、この持ち主のポケモン。
     OwnedBy(OwnerId),
 }
@@ -190,6 +192,7 @@ impl CardTag {
             Self::Star => Place::Printed(32),
             Self::AceSpec => Place::Printed(33),
             Self::ExOrV => Place::Either(Self::Ex, Self::V),
+            Self::VOrGx => Place::Either(Self::V, Self::Gx),
             Self::OwnedBy(owner) => Place::Owner(owner),
         }
     }
@@ -406,6 +409,16 @@ mod tests {
         assert!(!tags(&[Ex, RuleBox]).contains(V));
     }
 
+    /// 「ポケモンV・GX」も同じ。ポケモンex は含まない。
+    #[test]
+    fn v_or_gx_contains_either() {
+        use CardTag::{Ex, Gx, RuleBox, V, VOrGx};
+        let tags = |tags: &[CardTag]| CardTags::new(tags.iter().copied()).unwrap();
+        assert!(tags(&[V, RuleBox]).contains(VOrGx));
+        assert!(tags(&[Gx, RuleBox]).contains(VOrGx));
+        assert!(!tags(&[Ex, RuleBox]).contains(VOrGx));
+    }
+
     /// 印刷された区分は、それぞれ別のビットで、ファイルを通しても変わらない。
     #[test]
     fn every_printed_tag_is_distinct_and_round_trips() {
@@ -486,7 +499,7 @@ mod tests {
         assert!(!CardTags::default().contains(CardTag::OwnedBy(ROCKET)));
         assert!(!CardTags::default().owned_by(Some(ROCKET)).is_empty());
         assert_eq!(serde_json::to_string(&tags).unwrap(), r#"["ancient"]"#);
-        for tag in [CardTag::ExOrV, CardTag::OwnedBy(ROCKET)] {
+        for tag in [CardTag::ExOrV, CardTag::VOrGx, CardTag::OwnedBy(ROCKET)] {
             assert_eq!(CardTags::new([tag]), Err(CardTagsError::NotPrinted(tag)));
         }
     }

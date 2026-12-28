@@ -2288,6 +2288,7 @@ fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) ->
         ProvidesWhen::OnBasic => stage == Some(Stage::Basic),
         ProvidesWhen::OnEvolved => stage.is_some_and(|stage| stage != Stage::Basic),
         ProvidesWhen::OnStage2 => stage == Some(Stage::Stage2),
+        ProvidesWhen::OnPokemonWith(tag) => pokemon.tags().contains(tag),
         ProvidesWhen::OnPokemonWithout(tag) => !pokemon.tags().contains(tag),
         ProvidesWhen::MorePrizesRemaining => board.inputs.more_prizes == Some(pokemon.player),
         ProvidesWhen::WithOtherSpecialEnergy => special_energies(board, pokemon) > 1,

@@ -514,6 +514,7 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::decks::ATTACKS.iter().map(|w| w.key))
         .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::older::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
@@ -808,9 +809,11 @@ fn healing() {
             amount: c(20)
         })
     );
-    assert!(is_unsupported(&rejected(
-        "自分のポケモン全員のHPを「20」回復する。"
-    )));
+    // 古い言い回し
+    assert_eq!(
+        def("自分のポケモン全員のHPを「20」回復する。", None),
+        def("自分のポケモン全員のHPを、それぞれ「20」回復する。", None)
+    );
     assert!(is_unsupported(&rejected(
         "このポケモンのHPを、それぞれ「20」回復する。"
     )));
@@ -1763,6 +1766,7 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::decks::ATTACKS)
         .chain(whole::shown::ATTACKS)
         .chain(whole::sv::ATTACKS)
+        .chain(whole::older::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);
@@ -1866,4 +1870,25 @@ fn custom_effects_are_written_by_id() {
         "effects(Effect::Custom(CustomId(7)))"
     );
     assert!(writer.into_uses().engine.contains("CustomId"));
+}
+
+/// 古い言い回しの効果文は、今の言い回しの効果文と同じ定義になる。
+#[test]
+fn old_wordings_are_read_as_current_ones() {
+    for (old, current) in [
+        (
+            "自分の山札にある炎ポケモンを2枚まで、相手に見せてから、手札に加える。そして山札を切る。",
+            "自分の山札から炎ポケモンを2枚まで選び、相手に見せて、手札に加える。そして山札を切る。",
+        ),
+        (
+            "自分の山札を上から5枚見る。その中からポケモンを1枚選び、相手に見せてから、手札に加える。残りのカードは山札にもどし、山札を切る。",
+            "自分の山札を上から5枚見て、その中からポケモンを1枚選び、相手に見せて、手札に加える。残りのカードは山札にもどして切る。",
+        ),
+        (
+            "自分の手札を2枚選び、トラッシュする。",
+            "自分の手札を2枚トラッシュする。",
+        ),
+    ] {
+        assert_eq!(def(old, None), def(current, None), "{old}");
+    }
 }

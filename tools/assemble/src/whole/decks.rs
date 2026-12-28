@@ -104,13 +104,6 @@ pub(super) fn forbid_chosen_attack(v: &mut Vars) -> Result<AttackText, BuildErro
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
-        key: "自分の手札の枚数×{n}個ぶんのダメカンを、相手のバトルポケモンにのせる。",
-        build: |p, _| {
-            let count = mul(hand(YOU), p.n(0)?);
-            Ok(effects(place(Target::Active(OPPONENT), count)))
-        },
-    },
-    Whole {
         key: "場にスタジアムが出ているなら、{n}ダメージ追加。その後、そのスタジアムをトラッシュする。",
         build: |p, v| {
             let in_play = at_least_one(all_cards(CardSource::Stadium));
@@ -123,18 +116,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         build: |p, _| {
             let more = Cond::EnergiesOverCost(small(p.n(0)?)?);
             Ok(bonus_damage(mul(indicator(&more), p.n(1)?)))
-        },
-    },
-    // 名前に「ロケット団」とつくエネルギーは、「ロケット団エネルギー」だけ。
-    Whole {
-        key: "このポケモンに「ロケット団エネルギー」がついているなら、{n}ダメージ追加。",
-        build: |p, _| {
-            let attached = Expr::CardsMatching {
-                from: CardSource::Attached(Target::This),
-                filter: CardFilter::NameContains(name_part("ロケット団")?),
-            };
-            let any = indicator(&at_least_one(attached));
-            Ok(bonus_damage(mul(any, p.n(0)?)))
         },
     },
     Whole {

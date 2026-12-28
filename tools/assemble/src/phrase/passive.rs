@@ -3,8 +3,8 @@
 use ptcg_engine::{
     AttackLender, AttackerKind, CardTag, ConditionImmunity, ContinuousEffect, CounterChange,
     CounterCondition, DamageCondition, EnergyFilter, FieldFilter, KnockOutCondition, Passive,
-    PassiveCondition, PokemonAction, Position, PrizeSource, Recipients, Stage, TagFilter,
-    TrainerKind, Whose,
+    PassiveCondition, PokemonAction, PokemonFilter, PokemonTraits, Position, PrizeSource,
+    Recipients, Stage, TagFilter, TrainerKind, Whose,
 };
 
 use super::{Bound, BuildError, Keyed, condition};
@@ -42,7 +42,7 @@ impl Keyed for While {
 
 const FROM_OPPONENT: DamageCondition = DamageCondition::OpponentsPokemon;
 
-fn at(position: Position) -> PassiveCondition {
+pub(crate) fn at(position: Position) -> PassiveCondition {
     PassiveCondition::Holder(FieldFilter::new(Whose::Own, position))
 }
 
@@ -138,7 +138,7 @@ pub(crate) const ONCE_NOTES: [&str; 2] = [
 ];
 
 /// 「特殊状態にならず、受けている特殊状態は、すべて回復する。」
-const NO_CONDITIONS: [ContinuousEffect; 2] = [
+pub(super) const NO_CONDITIONS: [ContinuousEffect; 2] = [
     ContinuousEffect::NoCondition(ConditionImmunity::All),
     ContinuousEffect::RecoversFrom(ConditionImmunity::All),
 ];
@@ -148,7 +148,7 @@ fn small(n: u16) -> Result<u8, BuildError> {
 }
 
 /// エネルギーの増減。
-fn energies(n: u16) -> Result<i8, BuildError> {
+pub(super) fn energies(n: u16) -> Result<i8, BuildError> {
     i8::try_from(n).map_err(|_| BuildError::Unsupported("エネルギーの数が多すぎる"))
 }
 
@@ -170,6 +170,33 @@ fn field(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError
     Ok(vec![Passive::new(Recipients::Field(*filter), effect)])
 }
 
+/// `{kind}` の自分のポケモン。
+fn own_kind(p: &Bound) -> Result<FieldFilter, BuildError> {
+    let own = FieldFilter::new(Whose::Own, Position::Any);
+    match *p.kind(0)? {
+        [PokemonFilter::WithTag(tag)] => Ok(own.tagged(TagFilter::With(tag))),
+        [PokemonFilter::OfType(t)] => Ok(own.of_type(t)),
+        [
+            PokemonFilter::AllOf(
+                traits @ PokemonTraits {
+                    energy_type: Some(t),
+                    stage: Some(stage),
+                    ..
+                },
+            ),
+        ] if traits
+            == PokemonTraits {
+                energy_type: Some(t),
+                stage: Some(stage),
+                ..PokemonTraits::default()
+            } =>
+        {
+            Ok(own.of_type(t).of_stage(stage))
+        }
+        _ => Err(BuildError::Unsupported("継続効果の範囲にできない種類")),
+    }
+}
+
 /// どうぐをつけている `{holder}` が受ける。
 pub(super) fn holder(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
     let SlotValue::Holder(filter) = p.slot(0)? else {
@@ -182,7 +209,11 @@ pub(super) fn holder(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>
 }
 
 fn attacker(p: &Bound) -> Result<AttackerKind, BuildError> {
-    let SlotValue::Attacker(kind) = p.slot(0)? else {
+    attacker_at(p, 0)
+}
+
+pub(super) fn attacker_at(p: &Bound, index: usize) -> Result<AttackerKind, BuildError> {
+    let SlotValue::Attacker(kind) = p.slot(index)? else {
         return Err(BuildError::Unsupported("{attacker} ではない変数を引いた"));
     };
     Ok(*kind)
@@ -439,13 +470,16 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
     PassivePhrase {
         key: "自分の{kind}（「{card_name}」をのぞく）が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
         build: |p| {
-            let others = FieldFilter::new(Whose::Own, Position::Any)
-                .tagged(TagFilter::With(p.tag(0)?))
-                .except_named(p.params.card(0)?);
-            Ok(vec![Passive::new(
-                Recipients::Field(others),
-                more_damage(p)?,
-            )])
+            let others = Recipients::Field(own_kind(p)?.except_named(p.params.card(0)?));
+            Ok(vec![Passive::new(others, more_damage(p)?)])
+        },
+    },
+    PassivePhrase {
+        key: "自分の場の{kind}（「{card_name}」をのぞく）全員の最大HPは、それぞれ「＋{n}」される。",
+        build: |p| {
+            let others = Recipients::Field(own_kind(p)?.except_named(p.params.card(0)?));
+            let more = ContinuousEffect::MaxHp(p.params.signed(0)?);
+            Ok(vec![Passive::new(others, more)])
         },
     },
     PassivePhrase {

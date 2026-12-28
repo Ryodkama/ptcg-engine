@@ -5,12 +5,15 @@
 //! （[`ptcg_cards::parts::Template`]）で読む。ここの変数は、句の型を言い回しごとの型に展開して
 //! から同じ照合にかけるので、表に無い言い回しには当てはまらない。
 
-use ptcg_cards::parts::Params;
+use std::sync::LazyLock;
+
+use ptcg_cards::parts::{Params, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES, name_part_id, owner_id, skill_name_id};
 use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, Effect, EnergyFilter,
     EnergyType, Expr, FieldFilter, Flips, NamePartId, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Selection, Skill, SpecialCondition, Stage, Target, TrainerKind, Var,
+    PokemonTraits, RetreatCost, Selection, Skill, SpecialCondition, Stage, Target, TrainerKind,
+    Var,
 };
 
 use crate::phrase::BuildError;
@@ -167,6 +170,12 @@ pub(crate) fn groups() -> Vec<(String, CardTag)> {
         ("「未来」のポケモン", CardTag::Future),
         ("「ポケモンV」", CardTag::V),
         ("「ポケモンex・V」", CardTag::ExOrV),
+        ("「ポケモンV・GX」", CardTag::VOrGx),
+        ("「ポケモンVMAX」", CardTag::VMax),
+        ("「ポケモンVSTAR」", CardTag::VStar),
+        ("「いちげき」のポケモン", CardTag::SingleStrike),
+        ("「れんげき」のポケモン", CardTag::RapidStrike),
+        ("「フュージョン」のポケモン", CardTag::FusionStrike),
     ];
     owners
         .chain(printed.map(|(label, tag)| (label.to_owned(), tag)))
@@ -187,6 +196,15 @@ pub(crate) fn skills() -> impl Iterator<Item = (String, Skill)> {
         let attack = id.map(|id| (format!("ワザ「{name}」を持つ"), Skill::Attack(id)));
         let ability = id.map(|id| (format!("特性「{name}」を持つ"), Skill::Ability(id)));
         attack.into_iter().chain(ability)
+    })
+}
+
+/// 「たねポケモン（「ポケモンGX」をのぞく）」
+fn basic_except_gx() -> PokemonFilter {
+    traits(PokemonTraits {
+        stage: Some(Stage::Basic),
+        except_tag: Some(CardTag::Gx),
+        ..PokemonTraits::default()
     })
 }
 
@@ -271,6 +289,10 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
         (
             "進化ポケモン",
             vec![stage(Stage::Stage1), stage(Stage::Stage2)],
+        ),
+        (
+            "たねポケモン（「ポケモンGX」をのぞく）",
+            vec![basic_except_gx()],
         ),
     ]
     .into_iter()
@@ -482,6 +504,33 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
         ("「未来」のカード", CardFilter::WithTag(CardTag::Future)),
         ("「古代」のサポート", supporter_of(CardTag::Ancient)),
         ("「未来」のサポート", supporter_of(CardTag::Future)),
+        (
+            "進化ポケモン（「ルールを持つポケモン」をのぞく）",
+            without_rule(evolved()),
+        ),
+        (
+            "にげるためのエネルギーが4個のポケモン",
+            CardFilter::RetreatCostIs(RetreatCost(4)),
+        ),
+        (
+            "、にげるためのエネルギーがないポケモン",
+            CardFilter::RetreatCostIs(RetreatCost(0)),
+        ),
+        (
+            "「ポケモンのどうぐ」「スタジアム」「特殊エネルギー」",
+            CardFilter::AnyOf(vec![
+                CardFilter::Trainer(TrainerKind::Tool),
+                CardFilter::Trainer(TrainerKind::Stadium),
+                special_energy(),
+            ]),
+        ),
+        (
+            "雷またはドラゴンタイプのたねポケモン",
+            CardFilter::BasicPokemon.and(
+                CardFilter::PokemonOfType(EnergyType::Lightning)
+                    .or(CardFilter::PokemonOfType(EnergyType::Dragon)),
+            ),
+        ),
     ]
     .into_iter()
     .map(|(label, filter)| (label.to_owned(), filter))
@@ -499,6 +548,18 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             evolved().and(CardFilter::PokemonOfType(t)),
         ));
     }
+    for (style, tag) in [
+        ("「いちげき」の", CardTag::SingleStrike),
+        ("「れんげき」の", CardTag::RapidStrike),
+        ("「フュージョン」の", CardTag::FusionStrike),
+    ] {
+        let basic = CardFilter::BasicPokemon.and(CardFilter::PokemonWithTag(tag));
+        let trainer = CardFilter::AnyTrainer.and(CardFilter::WithTag(tag));
+        cards.push((format!("{style}カード"), CardFilter::WithTag(tag)));
+        cards.push((format!("{style}サポート"), supporter_of(tag)));
+        cards.push((format!("{style}トレーナーズ"), trainer));
+        cards.push((format!("{style}たねポケモン"), basic));
+    }
     for (label, tag) in groups() {
         let tagged = CardFilter::PokemonWithTag(tag);
         cards.push((
@@ -514,6 +575,10 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             format!("{named}サポート"),
             of(CardFilter::Trainer(TrainerKind::Supporter)),
         ));
+        cards.push((
+            format!("{named}グッズ"),
+            of(CardFilter::Trainer(TrainerKind::Item)),
+        ));
     }
     for (having, skill) in skills() {
         cards.push((format!("、{having}ポケモン"), CardFilter::WithSkill(skill)));
@@ -528,6 +593,13 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
                 format!("「基本{label}エネルギー」"),
                 CardFilter::BasicEnergyOf(t),
             ));
+            let others = BASIC_ENERGY_TYPES.into_iter().filter(|l| *l != label);
+            for (other, o) in others.filter_map(|l| TYPES.into_iter().find(|(t, _)| *t == l)) {
+                cards.push((
+                    format!("{label}または{other}エネルギー"),
+                    CardFilter::EnergyOf(t).or(CardFilter::EnergyOf(o)),
+                ));
+            }
         }
     }
     cards
@@ -572,7 +644,11 @@ pub(crate) enum Count {
 pub(crate) const PRIZES: u16 = 6;
 
 /// `{count}` の、決まった言い回し。
-const COUNTS: [(&str, Count); 27] = [
+const COUNTS: [(&str, Count); 28] = [
+    (
+        "このポケモンが受けている特殊状態の数",
+        Count::Conditions(Target::This),
+    ),
     (
         "相手のポケモン全員についている{type}エネルギーの数",
         Count::EnergiesOfType(Target::Field(OPPONENT)),
@@ -707,6 +783,12 @@ fn counts() -> Vec<(String, Count)> {
     }
     for (place, player) in [("自分の", YOU), ("相手の", OPPONENT)] {
         for (label, filter) in cards() {
+            if matches!(filter, CardFilter::WithSkill(_)) {
+                counts.push((
+                    format!("{place}トラッシュにある{label}の数"),
+                    Count::Discarded(player, filter.clone()),
+                ));
+            }
             counts.push((
                 format!("{place}トラッシュにある{label}の枚数"),
                 Count::Discarded(player, filter),
@@ -899,42 +981,67 @@ pub(crate) struct Expanded {
     pub(crate) labels: Vec<String>,
 }
 
-/// 句の型 `key` の `{who}` などを、表の言い回しのすべての組み合わせに展開する。
-pub(crate) fn expand(key: &str) -> Vec<Expanded> {
-    let first = SlotKind::ALL
-        .iter()
-        .filter_map(|&(name, kind)| Some((key.find(name)?, name, kind)))
-        .min_by_key(|&(at, _, _)| at);
-    let Some((at, name, kind)) = first else {
-        return vec![Expanded {
-            key: key.to_owned(),
+impl Expanded {
+    /// まだ何も置き換えていない、句の型 `key`。
+    pub(crate) fn unexpanded(key: String) -> Self {
+        Self {
+            key,
             slots: Vec::new(),
             labels: Vec::new(),
-        }];
-    };
-    let (head, tail) = key.split_at(at);
-    let tail = tail.get(name.len()..).unwrap_or_default();
-    let rest = expand(tail);
-    let mut out = Vec::new();
-    for (label, value) in kind.vocabulary() {
-        for r in &rest {
-            let mut slots = vec![value.clone()];
-            slots.extend(r.slots.iter().cloned());
-            let mut labels = vec![label.clone()];
-            labels.extend(r.labels.iter().cloned());
-            out.push(Expanded {
-                key: format!("{head}{label}{}", r.key),
-                slots,
-                labels,
-            });
         }
     }
-    out
+
+    /// 最初の変数を、表の言い回しに 1 つずつ置き換えた型。置き換える変数が無ければ `None`。
+    pub(crate) fn step(&self) -> Option<impl Iterator<Item = Expanded>> {
+        let (at, name, vocabulary) = VOCABULARIES
+            .iter()
+            .filter_map(|(name, vocabulary)| Some((self.key.find(name)?, *name, vocabulary)))
+            .min_by_key(|&(at, _, _)| at)?;
+        let (head, tail) = self.key.split_at(at);
+        let tail = tail.get(name.len()..).unwrap_or_default();
+        Some(vocabulary.iter().map(move |(label, value)| {
+            let (mut slots, mut labels) = (self.slots.clone(), self.labels.clone());
+            slots.push(value.clone());
+            labels.push(label.clone());
+            Expanded {
+                key: format!("{head}{label}{tail}"),
+                slots,
+                labels,
+            }
+        }))
+    }
+
+    /// 変数をすべて置き換えた型のうち、途中の型も `fits` に合うもの。
+    pub(crate) fn expand(self, fits: &impl Fn(&str) -> bool) -> Vec<Expanded> {
+        if !fits(&self.key) {
+            return Vec::new();
+        }
+        let next = self
+            .step()
+            .map(|next| next.flat_map(|e| e.expand(fits)).collect());
+        next.unwrap_or_else(|| vec![self])
+    }
 }
+
+/// 変数 1 つの、言い回しと値の表。
+type Vocabulary = Vec<(String, SlotValue)>;
+
+/// 変数ごとの表。言い回しは正規化してある。
+static VOCABULARIES: LazyLock<Vec<(&str, Vocabulary)>> = LazyLock::new(|| {
+    let of = |kind: SlotKind| kind.vocabulary().into_iter();
+    SlotKind::ALL
+        .iter()
+        .map(|&(name, kind)| (name, of(kind).map(|(l, v)| (normalize(&l), v)).collect()))
+        .collect()
+});
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expand(key: &str) -> Vec<Expanded> {
+        Expanded::unexpanded(key.to_owned()).expand(&|_| true)
+    }
 
     #[test]
     fn expansion_replaces_each_slot_with_its_vocabulary() {

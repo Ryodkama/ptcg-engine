@@ -294,11 +294,14 @@ fn a_named_limit_must_name_the_ability_itself() {
         assert_eq!(ability(&text), by_name, "{suffix}");
         let other = text.replace("テスト", "べつのなまえ");
         assert!(is_rule(&try_ability(&other).unwrap_err()), "{suffix}");
+        // 宣言する特性は、番に 1 回だけの代わりに、使ったかを条件で見る
         let declared = text.replace(
             "自分の番に1回使える。",
             "自分の番に、このカードを手札からベンチに出したとき、1回使える。",
         );
-        assert!(is_rule(&try_ability(&declared).unwrap_err()), "{suffix}");
+        let declared = ability(&declared).declared.unwrap();
+        assert_eq!(declared.when, DeclaredWhen::PlayedToBench);
+        assert!(matches!(declared.condition, Cond::Not(_)), "{suffix}");
     }
 }
 
@@ -1850,8 +1853,12 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
             }
         }
     };
-    let names = NAMED_CARDS.map(|(name, _)| name.to_owned());
-    let named = NAMED_CARDS.map(|(_, card)| Some(card));
+    let cards = NAMED_CARDS.map(|(name, card)| (name.to_owned(), Some(card)));
+    // 「テスト」は特性の名前
+    let (names, named): (Vec<_>, Vec<_>) = cards
+        .into_iter()
+        .chain([("テスト".to_owned(), None)])
+        .unzip();
     let abilities = generated_abilities().map(|r| (None, text_of(r.key())));
     let trainers = generated_trainers().map(|r| (Some(TrainerKind::Item), text_of(r.key())));
     let others = NOT_GENERATED.map(|text| (None, text.to_owned()));

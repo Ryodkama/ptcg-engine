@@ -65,7 +65,7 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
 }
 
 /// `group` の `filter` のポケモン全員を集めて、`make` の効果を行う。
-fn on_all(
+pub(super) fn on_all(
     group: PokemonGroup,
     filter: PokemonFilter,
     vars: &mut Vars,
@@ -105,7 +105,7 @@ fn for_each(
     ]))
 }
 
-fn place(target: Target, count: Expr) -> Effect {
+pub(super) fn place(target: Target, count: Expr) -> Effect {
     Effect::PlaceDamageCounters { target, count }
 }
 
@@ -142,7 +142,7 @@ fn move_all_counters(
 
 /// `from` から選んだエネルギーを、`group` の `among` から選んだ `most` 匹までに 1 枚ずつつける。先にポケモンを
 /// 選ぶ（順番は公式の記述に無い）。
-fn attach_one_to_up_to(
+pub(super) fn attach_one_to_up_to(
     from: CardSource,
     energy: CardFilter,
     group: PokemonGroup,
