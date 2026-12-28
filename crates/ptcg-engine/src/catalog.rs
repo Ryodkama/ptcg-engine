@@ -202,6 +202,54 @@ pub trait CardCatalog: Send + Sync {
             .chain(energy.flat_map(|def| &def.passives))
             .any(Passive::reads_counts)
     }
+
+    /// `id` のカードの、対戦に無ければ処理を省ける性質。対戦の状態を作るたびに、カードごとに聞くので、
+    /// データベースは始めに求めておくとよい。
+    fn rare_traits(&self, id: CardId) -> RareTraits {
+        let attacks = self.pokemon(id).map_or(&[][..], |stats| stats.attacks);
+        let attacks = (0..).zip(attacks.iter().chain(self.tool_attacks(id)));
+        let abilities = self.abilities(id).iter();
+        let energy = self.special_energy(id).into_iter();
+        RareTraits::of(
+            attacks.filter_map(|(index, _)| self.attack_def(id, AttackIndex(index))),
+            abilities
+                .flat_map(|ability| &ability.passives)
+                .chain(self.trainer_passives(id))
+                .chain(energy.flat_map(|def| &def.passives)),
+        )
+    }
+}
+
+/// 少ないカードだけが持つ性質。対戦のどのカードも持たなければ、その処理を省く。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RareTraits {
+    /// ベンチからも使えるワザがある（[`AttackDef::usable_from_bench`]）。
+    pub attacks_from_bench: bool,
+    /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
+    pub makes_coins_tails: bool,
+}
+
+impl RareTraits {
+    /// ワザの定義 `attacks` と、場にあるかぎり働く効果 `passives` を持つカードの性質。
+    pub fn of<'a>(
+        attacks: impl IntoIterator<Item = &'a AttackDef>,
+        passives: impl IntoIterator<Item = &'a Passive>,
+    ) -> Self {
+        let mut passives = passives.into_iter();
+        Self {
+            attacks_from_bench: attacks.into_iter().any(|def| def.usable_from_bench),
+            makes_coins_tails: passives.any(|p| p.effect == ContinuousEffect::CoinsAreTails),
+        }
+    }
+
+    /// どちらかが持つ性質。
+    #[must_use]
+    fn or(self, other: Self) -> Self {
+        Self {
+            attacks_from_bench: self.attacks_from_bench || other.attacks_from_bench,
+            makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
+        }
+    }
 }
 
 /// ポケモンの名前と、名前だけから分かること。
@@ -366,11 +414,21 @@ pub(crate) fn stadium_cards(catalog: &dyn CardCatalog, id: CardId) -> ArrayVec<C
 ///
 /// 定義は保存せず、比べもしない。保存と比較の対象は対戦の様子で、定義は復元する側が渡す。
 #[derive(Clone)]
-pub(crate) struct Catalog(Arc<dyn CardCatalog>);
+pub(crate) struct Catalog(Arc<dyn CardCatalog>, RareTraits);
 
 impl Catalog {
     pub(crate) fn new(catalog: Arc<dyn CardCatalog>) -> Self {
-        Self(catalog)
+        Self(catalog, RareTraits::default())
+    }
+
+    /// 対戦にカード `id` があることを伝える。
+    pub(crate) fn add_card(&mut self, id: CardId) {
+        self.1 = self.1.or(self.0.rare_traits(id));
+    }
+
+    /// 対戦のどれかのカードが持つ性質。
+    pub(crate) fn traits_in_game(&self) -> RareTraits {
+        self.1
     }
 
     /// `id` のカードの種類。
@@ -383,10 +441,22 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon) && !self.enters_only_by_replacing(id)
     }
 
-    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるポケモンか。
+    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるカードか。
     pub(crate) fn may_start_in_active(&self, id: CardId) -> bool {
-        self.kind(id).is_some_and(CardKind::is_pokemon)
-            && self.abilities(id).iter().any(|a| a.active_in_setup)
+        let by_ability = self.kind(id).is_some_and(CardKind::is_pokemon)
+            && self.abilities(id).iter().any(|a| a.active_in_setup);
+        by_ability || self.enters_only_in_setup(id)
+    }
+
+    /// `id` が、対戦準備でベンチに出せるカードか。
+    pub(crate) fn may_start_on_bench(&self, id: CardId) -> bool {
+        self.is_basic_pokemon(id) || self.enters_only_in_setup(id)
+    }
+
+    /// `id` が、対戦準備でだけ、たねポケモンとして場に出せるトレーナーズか。
+    pub(crate) fn enters_only_in_setup(&self, id: CardId) -> bool {
+        let only = |passive: &Passive| passive.effect == ContinuousEffect::OnlyInSetup;
+        self.is_fossil(id) && self.trainer_passives(id).iter().any(only)
     }
 
     /// `id` が、トラッシュにあるかぎり、手札に加えられず、山札にもどせないカードか。
@@ -398,7 +468,7 @@ impl Catalog {
     /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
-        pokemon && !self.enters_only_by_replacing(id)
+        pokemon && !self.enters_only_by_replacing(id) && !self.enters_only_in_setup(id)
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして

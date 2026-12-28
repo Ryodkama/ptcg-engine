@@ -647,6 +647,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let tails = mul(Expr::Tails(coin), p.n(1)?);
             effect(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -976,7 +977,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let (group, among) = to(p, 1)?;
             let filter = energy_filter(p, 0)?;
             let attach = attach_chosen_among(own_deck(), filter, up_to(p.n(0)?), group, among, v)?;
-            effect(super::shuffled(attach))
+            effect(super::shuffled_if_attached(attach))
         },
         follow: Follow::Shuffle,
     },

@@ -418,7 +418,10 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
             let heard: Vec<Pending> = listeners
                 .iter()
                 .filter(|listener| listener.hears(state, occasion, turn))
-                .filter(|listener| listener.holder_qualifies(state))
+                .filter(|listener| {
+                    let (user, holder) = (listener.user, listener.holder);
+                    this_qualifies(state, &listener.trigger.effect, user, holder)
+                })
                 .filter(|listener| {
                     let Some(name) = listener.once else {
                         return true;
@@ -497,18 +500,33 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
         .collect()
 }
 
-/// 場のスタジアムの、出来事に合わせて働く効果。効果を使うのは番のプレイヤーで、「このポケモン」は出来事の
-/// ポケモン。
+/// 場のスタジアムの、出来事に合わせて働く効果。効果を使うのは出来事のポケモンの持ち主で、「このポケモン」は
+/// 出来事のポケモン。
 fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pending> {
-    let Occasion::Event(TriggerEvent::BasicPutOnBench { pokemon, owner }) = occasion else {
+    let Occasion::Event(event) = occasion else {
         return Vec::new();
     };
-    let user = turn.player();
+    let benched = matches!(event, TriggerEvent::BasicPutOnBench { .. });
+    let (TriggerEvent::BasicPutOnBench { pokemon, owner }
+    | TriggerEvent::EnergyAttached {
+        pokemon,
+        owner,
+        from_hand: Some(_),
+    }) = event
+    else {
+        return Vec::new();
+    };
     let hears = |trigger: &&Trigger| {
-        let TriggerWhen::BasicPutOnBench { except } = trigger.when else {
-            return false;
-        };
-        owner == user && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        if let TriggerWhen::BasicPutOnBench { except } = trigger.when {
+            benched
+                && owner == turn.player()
+                && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        } else {
+            let both = TriggerPokemon::Field(Whose::Both);
+            !benched
+                && trigger.when == TriggerWhen::EnergyAttachedFromHand(both)
+                && this_qualifies(state, &trigger.effect, owner, Some(pokemon))
+        }
     };
     PlayerId::ALL
         .into_iter()
@@ -520,9 +538,9 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 origin: Origin::Trainer(stadium),
                 holder: Some(pokemon),
                 effect: trigger.effect.clone(),
-                user: Some(user),
+                user: Some(owner),
                 event: occasion.facts(),
-                attached_to: None,
+                attached_to: occasion.attached_to(state),
             })
         })
         .collect()
@@ -645,34 +663,39 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     listeners
 }
 
-impl Listener<'_> {
-    /// 効果の全体にかかる条件のうち、「このポケモン」だけで決まるもの（「このポケモンがバトル場にいるかぎり」など）を
-    /// 満たすか。満たさなければ働かないので、順番を選ぶものにも数えない。
-    fn holder_qualifies(&self, state: &GameState) -> bool {
-        let Effect::If {
-            cond,
-            otherwise: None,
-            ..
-        } = &self.trigger.effect
-        else {
-            return true;
-        };
-        let conds = if let Cond::And(conds) = cond {
-            conds.as_slice()
-        } else {
-            std::slice::from_ref(cond)
-        };
-        conds
-            .iter()
-            .filter(|cond| {
-                matches!(
-                    cond,
-                    Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
-                )
-            })
-            .all(|cond| holds_now(state, cond, self.user, self.holder))
-    }
+/// 効果の全体にかかる条件のうち、「このポケモン」だけで決まるもの（「このポケモンがバトル場にいるかぎり」など）を
+/// 満たすか。満たさなければ働かないので、順番を選ぶものにも数えない。
+fn this_qualifies(
+    state: &GameState,
+    effect: &Effect,
+    user: PlayerId,
+    holder: Option<PokemonId>,
+) -> bool {
+    let Effect::If {
+        cond,
+        otherwise: None,
+        ..
+    } = effect
+    else {
+        return true;
+    };
+    let conds = if let Cond::And(conds) = cond {
+        conds.as_slice()
+    } else {
+        std::slice::from_ref(cond)
+    };
+    conds
+        .iter()
+        .filter(|cond| {
+            matches!(
+                cond,
+                Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
+            )
+        })
+        .all(|cond| holds_now(state, cond, user, holder))
+}
 
+impl Listener<'_> {
     fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(

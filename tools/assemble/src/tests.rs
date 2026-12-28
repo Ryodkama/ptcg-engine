@@ -514,6 +514,9 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::decks::ATTACKS.iter().map(|w| w.key))
         .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
@@ -631,6 +634,7 @@ fn damage_to_each_of_a_group() {
 #[test]
 fn coin_damage() {
     let flip = |flips| Effect::FlipCoins {
+        player: YOU,
         flips,
         store: Var(0),
     };
@@ -1116,7 +1120,7 @@ fn attaching_energy() {
                 CardFilter::BasicEnergy,
                 Selection::UpTo(c(2))
             ),
-            shuffle.clone(),
+            shuffle,
         ]))
     );
     assert_eq!(
@@ -1150,10 +1154,10 @@ fn attaching_energy() {
             "自分の山札から基本エネルギーを2枚まで選び、自分のポケモンに好きなようにつける。そして山札を切る。",
             None
         ),
-        only_effects(Effect::seq([
-            freely(CardZone::Deck, PokemonGroup::Field(YOU)),
-            shuffle
-        ]))
+        only_effects(phrases::attach_then_shuffle(freely(
+            CardZone::Deck,
+            PokemonGroup::Field(YOU)
+        )))
     );
     assert_eq!(
         def(
@@ -1407,6 +1411,7 @@ fn eval(e: &Expr) -> u16 {
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived
@@ -1539,6 +1544,7 @@ fn coin_heads_conditions_an_effect() {
             damage: vec![opp_active(c(20))],
             effects: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1558,6 +1564,7 @@ fn coin_heads_adds_damage_before_damage() {
         def("コインを1回投げオモテなら、20ダメージ追加。", plus(10)),
         AttackDef {
             before_damage: Some(Effect::FlipCoins {
+                player: YOU,
                 flips: Flips::Times(c(1)),
                 store: Var(0)
             }),
@@ -1586,6 +1593,7 @@ fn coin_tails_fails_and_the_same_coin_is_reused() {
         AttackDef {
             before_damage: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1763,6 +1771,9 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::decks::ATTACKS)
         .chain(whole::shown::ATTACKS)
         .chain(whole::sv::ATTACKS)
+        .chain(whole::promo::ATTACKS)
+        .chain(whole::obsidian::ATTACKS)
+        .chain(whole::violet::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);

@@ -438,7 +438,10 @@ fn energies_paid_as_the_cost_stay_in_the_discard() {
     choose(&mut game, FIRE);
     choose(&mut game, FIRE);
     assert_eq!(offered(&mut game), [GRASS, LIGHTNING]);
+    // 「4枚まで」は 1 枚以上（上級ガイド p.41）。
+    assert!(!game.offers(Choice::Done));
     choose(&mut game, GRASS);
+    assert!(game.offers(Choice::Done));
     choose(&mut game, LIGHTNING);
     assert_main(&mut game, YOU);
     assert_eq!(game.ids(YOU, Zone::Hand), [GRASS, LIGHTNING]);
@@ -725,6 +728,8 @@ fn an_ability_ends_the_turn() {
     assert!(!none.offers(active_ability(&none)));
     let mut game = game(CARD);
     game.apply(active_ability(&game));
+    // 番は終わるが、トラッシュから 1 枚以上を選ぶ（上級ガイド p.41）。
+    assert!(!game.offers(Choice::Done));
     choose(&mut game, CARD);
     game.done();
     // つけるエネルギーと、つける先。
@@ -732,6 +737,37 @@ fn an_ability_ends_the_turn() {
     choose(&mut game, USER);
     assert_main(&mut game, OPPONENT);
     assert_eq!(energies(&game, YOU), 1);
+}
+
+/// コインのあとでも、「4枚まで」は 1 枚以上（上級ガイド p.41）。
+#[effect_test(
+    "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを1個選び、トラッシュする。"
+)]
+fn an_ability_attaches_or_discards_after_a_coin() {
+    let text = "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを1個選び、トラッシュする。";
+    let used = |coin| {
+        let mut holder = user();
+        holder.abilities.push(ability(text));
+        let you = side()
+            .active(pokemon(USER).energies([FIRE]))
+            .discard([GRASS, LIGHTNING]);
+        let card = trainer(CARD.0, TrainerKind::Item, NOT_TESTED);
+        let mut game = scenario(holder, card, you, foe()).coins([coin]).build();
+        game.apply(active_ability(&game));
+        game
+    };
+    let mut game = used(Heads);
+    assert!(!game.offers(Choice::Done));
+    choose(&mut game, GRASS);
+    game.done();
+    assert_main(&mut game, YOU);
+    assert_eq!(energies(&game, YOU), 2);
+    assert_eq!(game.ids(YOU, Zone::Discard), [LIGHTNING]);
+
+    let mut game = used(Tails);
+    choose(&mut game, FIRE);
+    assert_main(&mut game, YOU);
+    assert_eq!(energies(&game, YOU), 0);
 }
 
 /// 新しく場に出したポケモンも、ワザを使えない（公式 Q&A のカスミの元気）。
@@ -1119,5 +1155,32 @@ fn one_tails_of_two_fails_the_attack() {
             DamageCounters(counters),
             "{coins:?}"
         );
+    }
+}
+
+/// つける先の「メガシンカex」が場にいなければ、使っても何も変わらないので使えない（上級ガイド p.40〜41）。
+#[effect_test(
+    "このカードは、前の相手の番に、自分の「メガシンカex」がきぜつしていなければ使えない。自分の山札から基本エネルギーを2枚まで選び、自分の「メガシンカex」1匹につける。そして山札を切る。"
+)]
+fn a_supporter_attaching_to_a_mega_needs_one_in_play() {
+    let text = "このカードは、前の相手の番に、自分の「メガシンカex」がきぜつしていなければ使えない。自分の山札から基本エネルギーを2枚まで選び、自分の「メガシンカex」1匹につける。そして山札を切る。";
+    for (benched, usable) in [(MEGA_FIRE, true), (DARK, false)] {
+        let you = side()
+            .active(pokemon(MEGA_DARK).counters(5))
+            .bench(benched)
+            .deck([FIRE; 5])
+            .hand([CARD]);
+        let card = trainer(CARD.0, TrainerKind::Supporter, text);
+        let mut game = scenario(user(), card, you, foe()).build();
+        assert!(!can_play(&mut game));
+        game.end_turn();
+        // 50 ダメージで、メガシンカexをきぜつさせる。
+        game.use_attack(0);
+        while game.waiting() != (YOU, DecisionKind::MainAction) {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert!(game.ids(YOU, Zone::Discard).contains(&MEGA_DARK));
+        assert_eq!(can_play(&mut game), usable);
     }
 }

@@ -43,9 +43,9 @@ pub use catalog::{
     DamageSize, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FieldState,
     FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon, NamedPokemon, Passive,
     PassiveCondition, PassiveCount, PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource,
-    Provides, ProvidesWhen, Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef,
-    Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Weakness, WeaknessModifier, Whose,
+    Provides, ProvidesWhen, Provision, RareTraits, Recipients, Resistance, RetreatCost,
+    SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

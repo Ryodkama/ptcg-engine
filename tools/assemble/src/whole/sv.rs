@@ -237,12 +237,27 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(effects(switch.and_then(Effect::Damage(hit))).and(unprinted()))
         },
     },
+    // のぞむかはダメージの前に決め、ダメージのあとにトラッシュする（公式 Q&A のトドロクツキex、デンリュウex）。
     Whole {
         key: "のぞむなら、自分の手札をすべてトラッシュする。トラッシュした場合、{n}ダメージ追加。",
         build: |p, v| {
-            let discarded = v.fresh()?;
+            // のぞんだことを、このポケモンを変数に入れて残す。
+            let (wished, discarded) = (v.fresh()?, v.fresh()?);
+            let wish = optional(Effect::CollectPokemon {
+                target: Target::This,
+                store: wished,
+            });
+            let hand = Expr::CardsMatching {
+                from: hand_of(YOU),
+                filter: CardFilter::Any,
+            };
             let discard = discard_all(hand_of(YOU), CardFilter::Any, discarded);
-            Ok(before_damage(optional(discard)).and(bonus_if_any(discarded, p.n(0)?)))
+            Ok(before_damage(Effect::when(at_least_one(hand), wish))
+                .and(bonus_if_any(wished, p.n(0)?))
+                .and(effects(Effect::when(
+                    at_least_one(Expr::Count(wished)),
+                    discard,
+                ))))
         },
     },
     Whole {
@@ -283,6 +298,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let active = Target::Active(OPPONENT);
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -387,6 +403,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let bench = PokemonGroup::Bench(OPPONENT);
             let usage = UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

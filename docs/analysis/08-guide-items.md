@@ -175,7 +175,7 @@
 - #129 で M3 の段階の項目を見直しました。M3 の 4 デッキ（#25）には、G20、G43、G51、G66、G76、G77、G86〜G88 にかかわるカードが無かったので、段階を M5 にし、#148 で追います。4 デッキのカードには置き換える効果が無く、G43 の場面も起きません。G76 は、`CardFilter::BasicEnergyOf` がカードの定義の種類で判定して派生値を見ないので仕組みとしては成り立っていますが、エネルギーのタイプを変える効果がまだ無いので、テストはその効果を書くときに足します。
 - G92 は、手札からのせて進化させたときと、時期の制限の書かれていない効果を #129 までに確かめました（下の索引）。山札からのせて進化させたときも、#148 で確かめました。
 - #148 で、M5 の段階の項目にテストを足しました。残るのは次の 2 つです。
-  - G51：「手札に加える前に」の特性を持つカードがまだ使えないので、#271 で追います。
+  - G51：#271 で、「手札に加える前に」の特性を持つラッキーを使えるようにし、テストを足しました。
   - G76 の「エネルギーのタイプを変える効果に左右されない」：その効果を持つカードが、今のカードデータにありません。足すときにテストを書きます。
 
 ## テストの索引
@@ -234,6 +234,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G48 | `trigger/tests.rs` `abilities_negated_before_matching_do_not_trigger` |
 | G49 | `trigger/tests.rs` `attaching_energy_by_an_effect_triggers_once_per_card`、`a_multi_unit_energy_triggers_once` |
 | G50 | `trigger/tests.rs` `declared_ability_can_be_used_right_after_playing_to_bench`、`declared_ability_is_lost_after_another_action` |
+| G51 | `knockout/tests/as_prize.rs` `the_prize_enters_the_bench_and_may_take_another`、`a_declined_prize_goes_to_the_hand`、`the_ability_needs_room_a_face_down_prize_and_the_own_turn` |
 | G52 | `checkup/tests.rs` `end_of_turn_effects_come_before_the_checkup` |
 | G53 | `checkup/tests.rs` `checkup_goes_poison_burn_sleep_for_both_players_turn_player_first`、`the_next_player_may_put_checkup_effects_before_the_conditions` |
 | G54 | `checkup/tests.rs` `the_next_player_may_put_checkup_effects_before_the_conditions`、`checkup_effects_left_for_later_come_after_the_conditions` |

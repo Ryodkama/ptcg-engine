@@ -6,12 +6,14 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod decks;
+pub(crate) mod obsidian;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;
 pub(crate) mod promo;
 pub(crate) mod shown;
 pub(crate) mod sv;
+pub(crate) mod violet;
 
 use std::fmt;
 
@@ -205,6 +207,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                     chosen,
                 ),
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(tauros),
                     store: coins,
                 },
@@ -268,6 +271,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let sum = |a, b| Expr::Add(Box::new(a), Box::new(b));
             let bonus = sum(sum(when(1, 0)?, when(2, 1)?), when(3, 2)?);
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(3)),
                 store: coins,
             })
@@ -378,6 +382,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let options = vec![inflict(0)?, inflict(1)?, inflict(2)?];
             let effect = Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -686,7 +691,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                         zone: CardZone::Discard,
                     },
                     filter: CardFilter::BasicEnergy,
-                    selection: up_to(1),
+                    selection: Selection::Between(Expr::Const(0), Expr::Const(1)),
                     store: energy,
                 },
                 Effect::AttachEnergy {
@@ -852,6 +857,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             Ok(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -864,7 +870,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             .into())
         },
     },
-    // 「4枚まで」は 1 枚以上を選ぶ。コストでトラッシュしたエネルギーは選べない（公式 Q&A のスーパー
+    // コストでトラッシュしたエネルギーは選べない（公式 Q&A のスーパー
     // エネルギー回収：はじめに基本エネルギーが無ければ使えない）。
     Whole {
         key: "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
@@ -875,19 +881,13 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 player: PlayerSpec::You,
                 zone: CardZone::Discard,
             };
-            let more = p.n(0)?.checked_sub(1);
-            let more = more.ok_or(BuildError::Unsupported("選ぶ枚数が 0 枚"))?;
-            let (cost, first, rest) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let (cost, chosen) = (v.fresh()?, v.fresh()?);
             let choose = |from, filter, selection, store| Effect::ChooseCards {
                 chooser: PlayerSpec::You,
                 from,
                 filter,
                 selection,
                 store,
-            };
-            let take = |cards| Effect::MoveCards {
-                cards,
-                to: Destination::Hand,
             };
             let others = CardFilter::BasicEnergy.and(CardFilter::NotChosen(cost));
             let effect = Effect::seq([
@@ -896,10 +896,11 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                     cards: cost,
                     to: Destination::Discard,
                 },
-                choose(discard, others.clone(), exactly(1), first),
-                take(first),
-                choose(discard, others, up_to(more), rest),
-                take(rest),
+                choose(discard, others, up_to(p.n(0)?), chosen),
+                Effect::MoveCards {
+                    cards: chosen,
+                    to: Destination::Hand,
+                },
             ]);
             let in_discard = at_least_one(Expr::CardsMatching {
                 from: discard,
@@ -1030,6 +1031,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             let draws = Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

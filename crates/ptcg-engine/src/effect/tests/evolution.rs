@@ -467,6 +467,7 @@ fn a_loop_can_be_rebuilt_in_the_middle() {
 fn coins_in_a_loop_can_come_from_outside() {
     let coin = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: Var(3),
         },

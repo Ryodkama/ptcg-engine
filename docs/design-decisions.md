@@ -67,7 +67,7 @@ enum NewActiveReason { Retreat, KnockedOut }
 
 M2 以降で、効果の中の選択（`EffectChoice { source, prompt }`）、トリガーの順番（8 章）などを足します。効果の中の選択は #78 で足しました（design-effects.md 2.3）。答えは `Choice::Card`、`Choice::Yes`、`Choice::No`、`Choice::Option(n)` で、カードを選ぶ判断は 3 章の 1 つずつ選ぶ形です。
 
-ほかのカードに書かれているワザは `Choice::AttackOf { card, attack }` で選びます。効果の中で選ぶとき（`EffectPrompt::Attack`）も同じです。ワザの途中や番の終わりに特性を使うか（`DeclaredAbility`）と、2 回目のワザ（`SecondAttack`）は、`Choice::Done` で使わずに進めます（#215）。ワザのコインを投げなおすか（`EffectPrompt::Reflip`）は、オモテとウラの数を見て `Choice::Yes` か `Choice::No` で、効果で見るウラのサイド（`EffectPrompt::Prize`）は `Choice::PrizeSlot` で答えます（#226）。
+ほかのカードに書かれているワザは `Choice::AttackOf { card, attack }` で選びます。効果の中で選ぶとき（`EffectPrompt::Attack`）も同じです。ワザの途中や番の終わりに特性を使うか（`DeclaredAbility`）と、2 回目のワザ（`SecondAttack`）は、`Choice::Done` で使わずに進めます（#215）。ベンチから使うワザは `Choice::BenchAttack` で選びます。とったサイドの特性を使うかも `DeclaredAbility` で聞きます（#271）。ワザのコインを投げなおすか（`EffectPrompt::Reflip`）は、オモテとウラの数を見て `Choice::Yes` か `Choice::No` で、効果で見るウラのサイド（`EffectPrompt::Prize`）は `Choice::PrizeSlot` で答えます（#226）。
 
 ### 2.2 選択肢
 

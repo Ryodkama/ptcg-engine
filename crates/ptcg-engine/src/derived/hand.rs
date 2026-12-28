@@ -24,6 +24,8 @@ pub(super) enum HandEffect {
     TrainerCoin,
     /// 受けるポケモンに、エネルギーをつけられない。
     EnergyToPokemon,
+    /// 受けるポケモンを、出したポケモンに進化させられない。
+    EvolvingPokemon,
     /// 手札から出すことを変えない。
     Other,
 }
@@ -40,6 +42,7 @@ impl HandEffect {
             }
             ContinuousEffect::TrainersNeedHeads => Self::TrainerCoin,
             ContinuousEffect::NoEnergyFromHand => Self::EnergyToPokemon,
+            ContinuousEffect::CannotEvolveByHand => Self::EvolvingPokemon,
             ContinuousEffect::NegateAbilities
             | ContinuousEffect::NegateSelfKnockOutAbilities
             | ContinuousEffect::NegateTools
@@ -96,6 +99,14 @@ impl HandEffect {
             | ContinuousEffect::NoCountersFromOpponents
             | ContinuousEffect::NoOpponentsEffects
             | ContinuousEffect::NoOpponentsAbilityEffects
+            | ContinuousEffect::NoStadiumEffects
+            | ContinuousEffect::NoCountersFromOpponentsAttacks(..)
+            | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::CoinsAreTails
+            | ContinuousEffect::SleepCoins(..)
+            | ContinuousEffect::OnlyInSetup
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::BasicEnergyUnits { .. }
             | ContinuousEffect::StaysInDiscard
@@ -130,7 +141,7 @@ impl HandEffect {
             | Self::Evolving
             | Self::PokemonWithAbility { .. }
             | Self::TrainerCoin => true,
-            Self::EnergyToPokemon | Self::Other => false,
+            Self::EnergyToPokemon | Self::EvolvingPokemon | Self::Other => false,
         }
     }
 }
@@ -148,7 +159,7 @@ pub(crate) struct HandLimit {
 pub(crate) enum LimitReceiver {
     /// このプレイヤーは、手札から出せない。
     Player(PlayerId),
-    /// この場のポケモン（いちばん上のカード）には、手札からつけられない。
+    /// この場のポケモン（いちばん上のカード）には、手札からつけられないか、手札から出して進化させられない。
     Pokemon(CardIdx),
 }
 
@@ -160,9 +171,12 @@ impl HandLimit {
         limits.then(|| Self::new(LimitReceiver::Player(player), entry))
     }
 
-    /// 場の `pokemon` が受ける `entry`。つけられなくする効果でなければ `None`。
+    /// 場の `pokemon` が受ける `entry`。つけることも進化もさまたげなければ `None`。
     pub(super) fn on_pokemon(pokemon: CardIdx, entry: &Entry) -> Option<Self> {
-        let limits = HandEffect::of(entry.effect) == HandEffect::EnergyToPokemon;
+        let limits = matches!(
+            HandEffect::of(entry.effect),
+            HandEffect::EnergyToPokemon | HandEffect::EvolvingPokemon
+        );
         limits.then(|| Self::new(LimitReceiver::Pokemon(pokemon), entry))
     }
 
@@ -203,7 +217,7 @@ impl HandLimits {
             HandEffect::Evolving => self.evolving = true,
             HandEffect::PokemonWithAbility { except } => self.pokemon_with_ability.push(except),
             HandEffect::TrainerCoin => self.trainer_coin = self.trainer_coin.or(Some(source)),
-            HandEffect::EnergyToPokemon | HandEffect::Other => {}
+            HandEffect::EnergyToPokemon | HandEffect::EvolvingPokemon | HandEffect::Other => {}
         }
     }
 

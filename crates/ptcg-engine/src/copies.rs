@@ -173,6 +173,7 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Retreat
         | Choice::Attack { .. }
         | Choice::AttackOf { .. }
+        | Choice::BenchAttack { .. }
         | Choice::UseStadium
         | Choice::DiscardFossil { .. }
         | Choice::EndTurn
@@ -205,6 +206,7 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         | Choice::Retreat
         | Choice::Attack { .. }
         | Choice::AttackOf { .. }
+        | Choice::BenchAttack { .. }
         | Choice::UseStadium
         | Choice::DiscardFossil { .. }
         | Choice::EndTurn

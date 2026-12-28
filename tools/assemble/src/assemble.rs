@@ -21,7 +21,7 @@ use crate::phrase::{
     MORE_PRIZES, NEEDS_CONDITION, Phrase, Piece, Vars, at_least_one, indicator, not,
 };
 use crate::sentence::{Unit, split};
-use crate::usage::{Named, UsageTables, may_wrongly_choose_none};
+use crate::usage::{Named, UsageTables};
 use crate::whole::{self, Whole};
 
 /// 「そして山札を切る。」
@@ -345,27 +345,33 @@ impl Assembler {
             whole_attacks: Matcher::of_tables(&[
                 whole::ATTACKS,
                 whole::decks::ATTACKS,
+                whole::obsidian::ATTACKS,
                 whole::pool_attacks::ATTACKS,
                 whole::promo::ATTACKS,
                 whole::shown::ATTACKS,
                 whole::sv::ATTACKS,
+                whole::violet::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
                 whole::ABILITIES,
                 whole::decks::ABILITIES,
+                whole::obsidian::ABILITIES,
                 whole::pool_abilities::ABILITIES,
                 whole::promo::ABILITIES,
                 whole::sv::ABILITIES,
+                whole::violet::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
                 whole::TRAINERS,
                 whole::decks::TRAINERS,
+                whole::obsidian::TRAINERS,
                 whole::pool_trainers::TRAINERS,
                 whole::promo::TRAINERS,
                 whole::shown::TRAINERS,
                 whole::sv::TRAINERS,
+                whole::violet::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
@@ -1511,6 +1517,7 @@ impl State {
                     .fresh()
                     .map_err(|error| unsupported(text, &error))?;
                 self.effects.push(Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: var,
                 });
@@ -1577,6 +1584,7 @@ impl State {
                 .fresh()
                 .map_err(|error| unsupported(text, &error))?;
             let flip = Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(1)),
                 store: var,
             };
@@ -1730,6 +1738,7 @@ impl State {
         let amount = indicator(&cond);
         let placed = self.conditioned(text, cond, amount, piece)?;
         Ok(placed.after(Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(count)),
             store: var,
         }))
@@ -1852,9 +1861,6 @@ impl State {
 
     /// 続く文が足りているかを確かめ、文ごとの読み方と、特性やトレーナーズの効果を返す。
     pub(crate) fn finish_usage(self) -> Result<(Vec<Step>, Effect), Rejection> {
-        if may_wrongly_choose_none(&self.effects) {
-            return Err(rule("", "「●●まで」で 1 つ以上を選ばせられない（#164）"));
-        }
         let assembly = self.finish()?;
         match assembly.parts.parts().as_slice() {
             [TextPart::Effects(effect)] => Ok((assembly.steps.clone(), (*effect).clone())),
@@ -2051,9 +2057,12 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
         | Effect::PutInActive { .. }
+        | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::LookAtPrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
@@ -2277,6 +2286,7 @@ mod tests {
     #[test]
     fn an_attack_flips_coins_by_one_instruction() {
         let flip = |store| Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: Var(store),
         };

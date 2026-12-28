@@ -134,6 +134,11 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         Choice::Yes,
         Choice::No,
         Choice::Option(1),
+        Choice::BenchAttack {
+            pokemon: target,
+            of: Some(card),
+            attack: AttackIndex(1),
+        },
         Choice::Number(120),
         Choice::OtherNumber,
     ]
@@ -358,6 +363,15 @@ fn vocabulary_names_match_the_dictionary() {
             E::HealsDouble,
             E::DamageToOpponentsBench(30),
             E::IgnoresResistance,
+            E::NoStadiumEffects,
+            E::NoCountersFromOpponentsAttacks(AttackerKind::Basic),
+            E::KeepsDeck,
+            E::CannotTakeFromDiscard,
+            E::OnlyInSetup,
+            E::CannotEvolveByHand,
+            E::CoinsAreTails,
+            E::KeepsTrainersInDiscard,
+            E::SleepCoins(2),
         ],
     );
     check_names(
@@ -521,6 +535,7 @@ fn every_decision_and_action_is_encoded() {
             Choice::Retreat | Choice::DiscardFossil { .. } => [0, NO_ROW, active_card, 0, -1],
             Choice::Attack { .. } => [0, NO_ROW, active_card, 0, 1],
             Choice::AttackOf { .. } => [hand_row, NO_ROW, hand_card, 0, 1],
+            Choice::BenchAttack { .. } => [0, hand_row, active_card, hand_card, 1],
             Choice::UseAbility { .. } => [0, NO_ROW, active_card, 0, 0],
             Choice::Count(n) | Choice::PrizeSlot(n) | Choice::Option(n) => {
                 [NO_ROW, NO_ROW, 0, 0, i32::from(n)]

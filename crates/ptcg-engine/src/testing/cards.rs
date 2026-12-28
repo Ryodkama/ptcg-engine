@@ -687,6 +687,17 @@ impl TestPokemon {
         self
     }
 
+    /// 最後に足したワザを、ベンチにいても使えるようにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn usable_from_bench(mut self) -> Self {
+        self.last_def().usable_from_bench = true;
+        self
+    }
+
     /// 最後に足したワザの定義。表記だけで決まらないワザ（「×」）は、何もしない定義から始める。
     fn last_def(&mut self) -> &mut AttackDef {
         self.defs
@@ -777,6 +788,17 @@ impl TestPokemon {
         self.abilities.push(Ability {
             name: name.to_owned(),
             activated_in_hand: Some(usage.cost(UseCost::DiscardThis)),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// 名前が `name` で、サイドをとったときに、手札に加える前に `usage` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_as_prize(mut self, name: &str, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            activated_as_prize: Some(usage),
             ..Ability::default()
         });
         self

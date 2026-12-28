@@ -506,6 +506,7 @@ fn shape(event: Event) -> String {
         | Event::BasicPokemonAnnounced { .. }
         | Event::Mulligan { .. }
         | Event::DeckShuffled { .. }
+        | Event::PrizesShuffled { .. }
         | Event::HiddenCardRevealed { .. }
         | Event::NameTold { .. }
         | Event::HpAnswered { .. }

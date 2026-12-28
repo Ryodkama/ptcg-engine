@@ -557,6 +557,21 @@ fn only_a_colorless_pokemon_flips_again() {
     assert_eq!(counters(&game, OPPONENT), 1);
 }
 
+/// 投げなおせるのは自分が投げたコインだけで、相手が投げたコインは投げなおせない（効果文）。
+#[test]
+fn coins_of_the_opponent_are_not_flipped_again() {
+    const TEXT: &str = "相手は相手自身のベンチポケモンの数ぶんコインを投げる。相手のバトルポケモンに、ウラの数×80ダメージ。このワザのダメージは弱点・抵抗力を計算しない。";
+    let mut user = with_text(Some((80, Some(DamageMark::Times))), TEXT);
+    user.pokemon_type = EnergyType::Colorless;
+    let you = Side::new().active(pokemon(HOLDER).tools([CARD]));
+    let card = trainer(CARD.0, TrainerKind::Tool, RETRY);
+    let scene = place(Vec::new(), user, card, you, plain().bench(LEAF));
+    let mut game = scene.coins([Tails]).build();
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(counters(&game, OPPONENT), 8);
+}
+
 /// こんらんのコインは、ワザで投げるコインではない（公式 Q&A）。
 #[test]
 fn the_coin_of_confusion_is_not_flipped_again() {

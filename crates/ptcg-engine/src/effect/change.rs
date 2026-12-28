@@ -8,7 +8,7 @@
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
 use crate::applied::Duration;
-use crate::catalog::{UseCost, UseEffect};
+use crate::catalog::{ContinuousEffect, UseCost, UseEffect};
 use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -41,7 +41,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: None,
+        source: playing,
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
@@ -356,7 +356,7 @@ impl<'a> Walker<'a> {
                 self.known.emptied = VarSet::default();
                 changes
             }
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 // コインを投げるだけでは何も変わらない。
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
@@ -607,6 +607,19 @@ impl<'a> Walker<'a> {
                 self.fill(*store, usize::try_from(count).ok(), &one);
                 false
             }
+            // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
+            Effect::LookAtPrizes { player, store } => {
+                let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
+                self.known.chosen.remove(*store);
+                if any {
+                    self.known.filled.insert(*store);
+                } else {
+                    self.known.filled.remove(*store);
+                }
+                any
+            }
+            // 切るだけでは、変えたことにならない。
+            Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
             Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
             Effect::SwapPrize { prize, card } => {
@@ -618,7 +631,9 @@ impl<'a> Walker<'a> {
             // 手札にもどせないポケモンにも使え、何も起きない（公式 Q&A のミロカロスとフトゥー博士のシナリオ、
             // サカキのカリスマ）。
             Effect::ReturnToHand { target } => self.any_target(*target, |_| true),
-            Effect::PutInActive { card } => self.known.filled.contains(*card),
+            Effect::PutInActive { card: cards } | Effect::DiscardPokemon { pokemon: cards, .. } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::RemoveDamageCounters {
                 target,
                 count,
@@ -665,6 +680,17 @@ impl<'a> Walker<'a> {
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. } | Effect::ApplyContinuous { target, .. } => {
                 self.any_target(*target, |_| true)
+            }
+            // 特性をなくす効果は重ねても変わらない（公式 Q&A のキャンセルコロン：同じ番に 2 枚は使えない）。
+            Effect::ApplyContinuousToPlayer {
+                player,
+                recipients,
+                effect: ContinuousEffect::NegateAbilities,
+                duration: Duration::ThisTurn,
+                per: None,
+            } => {
+                let player = self.scope.player(*player);
+                !(self.scope.state).negates_abilities_this_turn(player, recipients)
             }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. }
@@ -1024,6 +1050,7 @@ impl<'a> Walker<'a> {
             | Expr::EnergiesOf(..)
             | Expr::EnergiesOfEither(..)
             | Expr::RetreatCost(_)
+            | Expr::TypesOn(_)
             | Expr::RemainingCounters(_) => {
                 (!uses_vars(expr, self.known.emptied)).then(|| self.scope.eval(expr))
             }
@@ -1171,6 +1198,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::EnergiesOf(target, _)
         | Expr::EnergiesOfEither(target, ..)
         | Expr::RetreatCost(target)
+        | Expr::TypesOn(target)
         | Expr::RemainingCounters(target) => matches!(target, Target::Chosen(_)),
         Expr::CardsMatching { from, .. } => match from {
             CardSource::Looked(_) | CardSource::Chosen(_) => true,

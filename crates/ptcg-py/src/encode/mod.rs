@@ -336,6 +336,7 @@ impl Encoding {
             poison_counters: counters(CounterCondition::Poisoned),
             burn_counters: counters(CounterCondition::Burned),
             confusion_counters: conditions.confusion_counters().map_or(-1, i32::from),
+            sleep_coins: conditions.sleep_coins().map_or(-1, i32::from),
             paralyzed_turn: conditions.paralyzed_since().map_or(0, |t| number(t.get())),
             ..EntityRow::default()
         };
@@ -719,6 +720,14 @@ impl Encoding {
                 Choice::Attack { attack } => (active, NOWHERE, Some(attack.0.into())),
                 Choice::AttackOf { card, attack } => {
                     (self.place(card), NOWHERE, Some(attack.0.into()))
+                }
+                Choice::BenchAttack {
+                    pokemon,
+                    of,
+                    attack,
+                } => {
+                    let of = of.map_or(NOWHERE, |of| self.place(of));
+                    (self.place(pokemon), of, Some(attack.0.into()))
                 }
                 Choice::UseAbility { pokemon, ability } => {
                     (self.place(pokemon), NOWHERE, Some(ability.0.into()))

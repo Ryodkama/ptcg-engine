@@ -1,5 +1,7 @@
 //! スカーレット＆バイオレット（SV5〜SV9）の残りのカード（#265）。
 
+use ptcg_engine::Event;
+
 use super::*;
 
 const GUST: &str = "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。";
@@ -139,7 +141,7 @@ fn the_new_active_chosen_by_the_opponent_takes_damage() {
     }
 }
 
-/// 手札が無ければトラッシュできず、追加しない。
+/// トラッシュはダメージのあと（公式 Q&A のトドロクツキex、デンリュウex）。手札が無ければ追加しない。
 #[effect_test(
     "のぞむなら、自分の手札をすべてトラッシュする。トラッシュした場合、120ダメージ追加。"
 )]
@@ -153,10 +155,16 @@ fn discarding_the_hand_adds_damage() {
         game
     };
     let mut yes = game(vec![FIRE, GRASS]);
+    yes.state_mut().take_events();
     yes.yes();
     yes.decision();
     assert_eq!(counters(&yes, OPPONENT), 24);
     assert_eq!(sorted(yes.ids(YOU, Zone::Discard)), [FIRE, GRASS]);
+    let log = yes.state_mut().take_events();
+    let place = |found: fn(Event) -> bool| log.events().position(found).unwrap();
+    let hit = place(|event| matches!(event, Event::Damaged { .. }));
+    let discard = place(|event| matches!(event, Event::CardMoved { .. }));
+    assert!(hit < discard);
     let mut no = game(vec![FIRE, GRASS]);
     no.no();
     no.decision();

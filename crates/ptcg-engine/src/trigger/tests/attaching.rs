@@ -12,6 +12,8 @@ const HEALING: CardId = CardId(72);
 const TOLL: CardId = CardId(73);
 /// 自分の手札からエネルギーをつけるたび、そのポケモンにダメカンを 2 個のせる。
 const OWN_TOLL: CardId = CardId(74);
+/// おたがいのプレイヤーが手札からエネルギーをつけるたび、そのポケモンにダメカンを 1 個のせるスタジアム。
+const TOLL_FIELD: CardId = CardId(76);
 /// 手札のエネルギーを、自分のベンチポケモンにつけるワザを持つ。
 const CHEER: CardId = CardId(75);
 
@@ -96,6 +98,7 @@ fn game(you: Side, opponent: Side) -> Game {
         .add_pokemon(CHEER, basic().attack(&[], 0).effect(cheer))
         .add_energy(ENERGY, EnergyType::Fire)
         .add_special_energy_def(HEALING, healing)
+        .add_stadium_trigger(TOLL_FIELD, toll(Whose::Both), on_event(1))
         .build();
     let fill = |side: Side| side.prizes([PLAIN; 3]).deck([PLAIN, GROWN, PLAIN]);
     let scenario = Scenario::new(cards).turn(3).you(fill(you));
@@ -220,4 +223,34 @@ fn an_attack_that_attaches_from_the_hand_lets_the_ability_be_used() {
     game.apply(grown);
     game.decision();
     assert_eq!(game.id_of(game.bench(YOU, 0).card()), GROWN);
+}
+
+/// スタジアムの「手札からエネルギーをつけるたび」は、どちらのプレイヤーがつけても、効果でつけても、1 枚ごとに
+/// 働く。
+#[test]
+fn a_stadium_reacts_to_energy_from_either_hand() {
+    let you = Side::new().active(PLAIN).hand([ENERGY]).stadium(TOLL_FIELD);
+    let mut manual = game(you, Side::new().active(PLAIN).hand([ENERGY]));
+    attach_to_active(&mut manual, ENERGY);
+    manual.decision();
+    assert_eq!(manual.damage_counters(YOU).0, 1);
+    manual.end_turn();
+    let to = manual.active(OPPONENT).card();
+    manual.decision();
+    let energy = manual.in_hand(OPPONENT, ENERGY);
+    manual.apply(Choice::Attach { energy, to });
+    manual.decision();
+    assert_eq!(manual.damage_counters(OPPONENT).0, 1);
+    assert_eq!(manual.damage_counters(YOU).0, 1);
+
+    let you = Side::new().active(CHEER).bench(PLAIN).hand([ENERGY]);
+    let you = you.stadium(TOLL_FIELD);
+    let mut by_effect = game(you, Side::new().active(PLAIN));
+    let energy = by_effect.in_hand(YOU, ENERGY);
+    let benched = by_effect.bench(YOU, 0).card();
+    by_effect.use_attack(0);
+    by_effect.choose(energy);
+    by_effect.choose(benched);
+    by_effect.decision();
+    assert_eq!(by_effect.bench(YOU, 0).damage_counters().0, 1);
 }
