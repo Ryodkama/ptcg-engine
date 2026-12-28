@@ -171,14 +171,16 @@
 - M2 の段階の項目は、受け持つ Issue が作る仕組みと、試験用のカード（#77）で確かめます。
 - M3 の段階の項目は、効果の種類が特定の実在のカード（写したワザを使う、退化させる、勝ちになる、など）にしか無いものです。受け持つ Issue は、そのテストが使う仕組み（ワザの段階、効果の解除、トリガーなど）を作り、テストは M3 でカードを書くときに足します。
 - 「M1 済み」の項目には M1 のテストがあります（`setup`、`turn`、`attack`、`knockout` のテスト）。#91 で、一覧の各項目にテストがあるかを確かめました（下の「テストの索引」）。
-- G43 は #91 で M3 に回しました。置き換える効果は 4 つの差し込み口で扱い（design-effects.md 5 章）、同じ差し込み口に 2 つ働いても結果が同じか（`SurviveAttack`）、別の差し込み口なので、順番を決める場面が今の仕組みでは起きません。起きる組み合わせのカードを書くときに、順番を決める判断とテストを足します。
+- G43 は #91 で M3 に回しました。置き換える効果は 4 つの差し込み口で扱い（design-effects.md 5 章）、当時は、同じ差し込み口に 2 つ働いても結果が同じか、別の差し込み口で、順番を決める場面がありませんでした。そのあと #226 で、コインを投げて残る特性と、残ったあとトラッシュするどうぐが重なるようになりました。持ち主には選ばせず、コインを先に投げます。オモテならどうぐが残り、ウラでもどうぐが働くので、持ち主が損をしない順です。
 - #129 で M3 の段階の項目を見直しました。M3 の 4 デッキ（#25）には、G20、G43、G51、G66、G76、G77、G86〜G88 にかかわるカードが無かったので、段階を M5 にし、#148 で追います。4 デッキのカードには置き換える効果が無く、G43 の場面も起きません。G76 は、`CardFilter::BasicEnergyOf` がカードの定義の種類で判定して派生値を見ないので仕組みとしては成り立っていますが、エネルギーのタイプを変える効果がまだ無いので、テストはその効果を書くときに足します。
 - G92 は、手札からのせて進化させたときと、時期の制限の書かれていない効果を #129 までに確かめました（下の索引）。山札からのせて進化させたときも、#148 で確かめました。
-- #148 で、M5 の段階の項目にテストを足しました。残るのは G51 で、「手札に加える前に」の特性を持つカードがまだ使えないので、#271 で追います。
+- #148 で、M5 の段階の項目にテストを足しました。残るのは次の 2 つです。
+  - G51：「手札に加える前に」の特性を持つカードがまだ使えないので、#271 で追います。
+  - G76 の「エネルギーのタイプを変える効果に左右されない」：その効果を持つカードが、今のカードデータにありません。足すときにテストを書きます。
 
 ## テストの索引
 
-M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の段階の項目は #129 で足しました。テストは `crates/ptcg-engine/src/` からのファイルと関数の名前で書きます。
+M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の段階の項目は #129、M5 の段階の項目は #148 で足しました。テストは `crates/ptcg-engine/src/` からのファイルと関数の名前で書きます。
 
 | 番号 | テスト |
 | --- | --- |
@@ -246,7 +248,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G63 | `victory.rs` `simultaneous_conditions_follow_the_table`、`every_combination_compares_the_number_of_conditions`、`knockout/tests.rs` `simultaneous_knock_outs_of_the_last_pokemon_are_judged_by_the_table`、`turn/tests.rs` `deck_out_together_with_the_opponents_empty_field_is_a_draw` |
 | G64 | `knockout/tests.rs` `knocking_out_the_last_pokemon_wins_after_taking_prizes`、`turn/tests.rs` `player_who_cannot_draw_at_turn_start_loses`、`empty_deck_loses_only_when_its_owner_must_draw` |
 | G65 | `knockout/tests.rs` `a_draw_ends_the_game_unless_tiebreak_is_enabled`、`in_a_tiebreak_taking_more_prizes_wins_at_once`、`a_draw_in_a_tiebreak_starts_another_tiebreak`、`victory.rs` `in_a_tiebreak_fewer_prizes_left_than_the_opponent_wins` |
-| G66 | `ptcg-cards` の `generated/pool_tests/attacks.rs` `the_attack_wins_with_one_prize_left` |
+| G66 | `ptcg-cards` の `generated/pool_tests/attacks.rs` `the_attack_wins_with_one_prize_left`（プレイヤーを守る効果とは組み合わせていない） |
 | G67 | `derived/tests.rs` `cannot_wins_over_no_retreat_cost`、`can_works_only_where_the_rule_forbids_and_loses_to_cannot` |
 | G68 | `derived/tests.rs` `increases_and_decreases_add_up`、`removal_wins_over_increases` |
 | G69 | `derived/tests.rs` `conditional_cost_ignores_increases_and_decreases` |
@@ -256,7 +258,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G73 | `derived/tests.rs` `abilities_negating_each_other_both_disappear`、`ability_negation_is_simultaneous_not_chained` |
 | G74 | `derived/tests.rs` `all_types_energy_counts_as_every_type` |
 | G75 | `derived/tests.rs` `multi_count_energy_counts_by_units`、`one_unit_may_be_paid_with_a_two_unit_card`、`play/tests.rs` `retreat_counts_energy_in_units` |
-| G76 | `effect/tests/sources.rs` `typed_energy_includes_all_type_energies` |
+| G76 | `effect/tests/sources.rs` `typed_energy_includes_all_type_energies`（特殊エネルギーを数えないことだけ。タイプを変える効果はまだ無い） |
 | G77 | `attack/tests/borrowed.rs` `borrowed_attacks_are_not_the_pokemons_own`、`ptcg-cards` の `generated/fossil_tests.rs` `a_lent_attack_is_not_an_attack_the_pokemon_has` |
 | G78 | `applied/tests.rs` `this_turn_ends_with_the_turn_before_the_checkup`、`opponents_next_turn_works_only_in_that_turn`、`own_next_turn_works_only_in_that_turn`、`until_end_of_opponents_next_turn_includes_the_checkup_before_it`、`until_end_of_own_next_turn_includes_the_checkups_before_it`、`checkup/tests.rs` `effects_resolved_in_the_checkup_see_the_checkup_phase` |
 | G79 | `applied/tests.rs` `retreating_clears_the_effects_of_the_pokemon_going_to_the_bench`、`switching_clears_the_effects_of_the_pokemon_going_to_the_bench`、`evolving_keeps_the_pokemon_but_clears_its_effects`、`condition/tests.rs` `retreating_recovers_from_all_conditions`、`evolving_recovers_from_all_conditions` |

@@ -405,7 +405,7 @@ $ ptcg-cli cards coverage --deck deck.txt
 - 置き換えの形の文（design-effects.md 5 章）は、登録の有無にかかわらず、「かわりに」「きぜつせず」「トラッシュせず」を含む文を数えて並べます。
 - `--limit`（既定は 30、0 ならすべて）で、未対応の効果文を表示する件数を決めます。
 - 句の型が無い句は、`cargo run --release -p assemble -- coverage --kind ability`（`attack`、`trainer`）で種類ごとに見ます。
-- 登録の雛形を出力する機能（`ptcg-cli cards new`）は作りません。ほとんどのカードは文から自動で組み立て、足りないときも、カードごとの登録ではなく `tools/assemble` に句の型を足すので、手で書く登録がほとんど増えないためです（#175）。
+- 登録の雛形を出力する機能（`ptcg-cli cards new`）は作りません。ほとんどのカードは文から自動で組み立て、足りないときも、カードごとの登録ではなく `tools/assemble` に句の型か全体の型を足すので、手で書く登録がほとんど増えないためです（#175）。
 
 ### 7.2 `ptcg-cli cards explain`
 

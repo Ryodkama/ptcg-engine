@@ -129,15 +129,19 @@ fn devolving_clears_the_effects_on_the_pokemon() {
     };
     game.resolve(Effect::seq([costly(YOURS), costly(THEIRS)]));
     game.decision();
-    let holders = |game: &Game| game.state().effects().holders().count();
-    assert_eq!(holders(&game), 2);
+    let holders = |game: &Game| -> Vec<_> {
+        let held = game.state().effects().holders();
+        held.map(|(pokemon, _)| pokemon).collect()
+    };
+    let yours = game.active(YOU).id();
+    assert_eq!(holders(&game).len(), 2);
     game.resolve(Effect::Devolve {
         target: Target::Active(THEIRS),
         to: Destination::Hand,
     });
     check_saved(&mut game);
     assert_eq!(game.id_of(game.active(OPPONENT).card()), MON);
-    assert_eq!(holders(&game), 1);
+    assert_eq!(holders(&game), [yours]);
 }
 
 /// 退化した番には進化できず、進化したことにもならない。
