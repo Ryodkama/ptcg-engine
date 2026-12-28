@@ -48,7 +48,7 @@ fn holder(holder: FieldFilter, effect: ContinuousEffect) -> TrainerText {
 
 /// つけているポケモンが `holder` に合い、バトル場で相手のポケモンからワザのダメージを受けたとき、`effect` を
 /// 行う。
-fn when_damaged(holder: Cond, effect: Effect) -> TrainerText {
+pub(super) fn when_damaged(holder: Cond, effect: Effect) -> TrainerText {
     TrainerText::from(Trigger {
         when: TriggerWhen::DamagedInActiveByOpponent,
         effect: Effect::when(holder, effect),

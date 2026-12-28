@@ -346,6 +346,7 @@ impl Assembler {
                 whole::ATTACKS,
                 whole::decks::ATTACKS,
                 whole::pool_attacks::ATTACKS,
+                whole::promo::ATTACKS,
                 whole::shown::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -353,12 +354,14 @@ impl Assembler {
                 whole::ABILITIES,
                 whole::decks::ABILITIES,
                 whole::pool_abilities::ABILITIES,
+                whole::promo::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
                 whole::TRAINERS,
                 whole::decks::TRAINERS,
                 whole::pool_trainers::TRAINERS,
+                whole::promo::TRAINERS,
                 whole::shown::TRAINERS,
             ])
             .map_err(table_error)?,
@@ -1916,6 +1919,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
         | Cond::Resists(..)
+        | Cond::WeakToTypeOf(..)
         | Cond::Matches(..)
         | Cond::IsActive(_) => false,
     }

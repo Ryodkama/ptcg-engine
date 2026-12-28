@@ -376,6 +376,8 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
             TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
             TriggerWhen::DiscardedFromDeckByOpponent,
+            TriggerWhen::OwnNamedDamagedInActiveByOpponent([CardId(1); 2]),
+            TriggerWhen::StayedAsleep,
         ],
     );
 }

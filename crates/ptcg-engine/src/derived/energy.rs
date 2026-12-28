@@ -144,6 +144,17 @@ impl EnergyUnits {
         self.0.iter().filter(fits).map(|unit| unit.card).collect()
     }
 
+    /// `types` のうち、カード `cards` のエネルギーで 1 個ずつ満たせるタイプの数の最大。1 枚で複数個ぶんのエネルギーは、
+    /// その個数のタイプまで満たせる。
+    pub(crate) fn types_covered(&self, cards: &[CardIdx], types: &[EnergyType]) -> usize {
+        let slots: Vec<Provides> = (self.0.iter())
+            .filter(|unit| cards.contains(&unit.card))
+            .flat_map(|unit| std::iter::repeat_n(unit.provides, usize::from(unit.count)))
+            .take(MOST_SLOTS)
+            .collect();
+        cover_types(types, &slots, 0)
+    }
+
     /// 合わせて `need` 個以上になる、最も少ない枚数。足りなければ、すべての枚数。
     pub(crate) fn fewest_cards(&self, need: u32) -> usize {
         let mut counts: Vec<u32> = self.0.iter().map(|unit| u32::from(unit.count)).collect();
@@ -220,6 +231,29 @@ impl Cost {
             less: 0,
         }
     }
+}
+
+/// [`cover_types`] で使ったエネルギーを 1 ビットずつ持つ数。これより多くはつかない。
+const MOST_SLOTS: usize = 128;
+
+/// まだ使っていない `slots` で、`types` を先頭から順に 1 個ずつ満たすときの、満たせる数の最大。`used` は使った
+/// ものの印。
+fn cover_types(types: &[EnergyType], slots: &[Provides], used: u128) -> usize {
+    let Some((&first, rest)) = types.split_first() else {
+        return 0;
+    };
+    let skipped = cover_types(rest, slots, used);
+    let mut tried: Vec<Provides> = Vec::new();
+    let taken = (0_u32..).zip(slots).filter_map(|(at, &provides)| {
+        let bit = 1_u128 << at;
+        // 同じ働きのエネルギーは、どれを使っても同じ。
+        if used & bit != 0 || !provides.includes(first) || tried.contains(&provides) {
+            return None;
+        }
+        tried.push(provides);
+        Some(1 + cover_types(rest, slots, used | bit))
+    });
+    taken.max().unwrap_or(0).max(skipped)
 }
 
 fn distinct(types: &[EnergyType]) -> impl Iterator<Item = EnergyType> + '_ {

@@ -448,7 +448,7 @@ pub enum PokemonEffect {
     /// 期間のあいだ働く継続効果（「にげられない」「ワザのダメージは「-20」される」）。
     Continuous(ContinuousEffect),
     /// 期間のあいだに出来事が起きると働く効果。
-    Listener(Trigger),
+    Listener(Box<Trigger>),
 }
 
 impl PokemonEffectView {
@@ -1626,7 +1626,7 @@ mod tests {
             EffectPeriod::DuringTurn(turn + 1),
         );
         let listener = on_pokemon(
-            PokemonEffect::Listener(trigger),
+            PokemonEffect::Listener(Box::new(trigger)),
             EffectPeriod::ThroughTurn(turn + 2),
         );
         let on_player = PlayerEffectView {

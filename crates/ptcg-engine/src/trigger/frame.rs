@@ -28,6 +28,12 @@ impl TriggerFrame {
         Self { timing, pending }
     }
 
+    /// `more` を、残りの最後に足す。
+    pub(super) fn with_more(mut self, more: Vec<Pending>) -> Self {
+        self.pending.extend(more);
+        self
+    }
+
     /// 残りから次に行うものを選ぶ判断。出どころのカードで選び、同じカードからの効果は
     /// 1 つの選択肢にまとめて定義の順に行う（ガイドに記述なし）。選べるものが 1 つなら `None`。
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {

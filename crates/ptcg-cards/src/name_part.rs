@@ -6,7 +6,7 @@
 use ptcg_engine::NamePartId;
 
 /// 効果文が指す言葉。並び順が [`NamePartId`] で、保存した対戦にも残るので、足すときは最後に足す。
-pub const NAME_PARTS: [&str; 12] = [
+pub const NAME_PARTS: [&str; 13] = [
     "ロケット団",
     "ロトム",
     "ケンタロス",
@@ -19,6 +19,7 @@ pub const NAME_PARTS: [&str; 12] = [
     "スピアー",
     "古びた",
     "オーガポン",
+    "ワザマシン",
 ];
 
 /// 言葉 `part` の ID。[`NAME_PARTS`] に無ければ `None`。
@@ -62,7 +63,7 @@ mod tests {
         // 公式 Q&A：「ロケット団参上！」も、名前に「ロケット団」とつくサポート
         assert!(has("ロケット団参上！", "ロケット団"));
         assert!(!has("ロケット団のマタドガス", "ドガース"));
-        for unknown in [12, 63, 64, u16::MAX] {
+        for unknown in [13, 63, 64, u16::MAX] {
             assert!(!NameParts::of("ロトム").contains(NamePartId(unknown)));
         }
         assert_eq!(name_part_id("ピカチュウ"), None);
@@ -84,6 +85,7 @@ mod tests {
             "スピアー",
             "古びた",
             "オーガポン",
+            "ワザマシン",
         ];
         assert_eq!(NAME_PARTS[..known.len()], known);
     }
