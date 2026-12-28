@@ -500,3 +500,28 @@ fn the_deck_is_not_shuffled_without_an_energy_to_return() {
         assert_eq!(shuffles(&mut game), shuffled);
     }
 }
+
+/// 山札からつける先のポケモンがいなければ、山札を見ずに終え、切らない（公式 Q&A のパチリス「すりすりはつでん」と
+/// ミュウ）。
+#[test]
+fn the_deck_is_not_searched_without_a_pokemon_to_attach_to() {
+    for text in [
+        "自分の山札から基本エネルギーを2枚まで選び、ベンチポケモンに好きなようにつける。そして山札を切る。",
+        "自分の山札からエネルギーを1枚選び、ベンチポケモンにつける。そして山札を切る。",
+    ] {
+        for (benched, shuffled) in [(true, 1), (false, 0)] {
+            let mut you = plain().active(HOLDER);
+            if benched {
+                you = you.bench(PLAIN);
+            }
+            let mut game = with_attack(text, you, plain()).build();
+            game.use_attack(0);
+            assert_eq!(game.waiting().0 == YOU, benched, "{text}");
+            while game.waiting().0 == YOU {
+                let first = game.decision().choices()[0];
+                game.apply(first);
+            }
+            assert_eq!(shuffles(&mut game), shuffled, "{text}");
+        }
+    }
+}

@@ -4638,9 +4638,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
-                UseEffect::new(Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -4659,11 +4659,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Var(2),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]))
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ))
                 .cost(UseCost::KnockOutThis),
             ))
         },
@@ -7654,12 +7654,12 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(declared(Declared::new(
                 DeclaredWhen::Evolved,
-                Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(
-                            PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::WithTag(owned_by("マリィ")?),
-                        ),
+                Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Field(PlayerSpec::You),
+                        PokemonFilter::WithTag(owned_by("マリィ")?),
+                    ),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -7679,11 +7679,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Var(2),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ),
             )))
         },
     },
@@ -7697,9 +7697,9 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(declared(Declared::new(
                 DeclaredWhen::Evolved,
-                Effect::seq([
-                    Effect::when(
-                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
                         Effect::seq([
                             Effect::ChooseCards {
                                 chooser: PlayerSpec::You,
@@ -7718,11 +7718,11 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Var(2),
                             ),
                         ]),
-                    ),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ]),
+                ),
             )))
         },
     },

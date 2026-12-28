@@ -1115,7 +1115,7 @@ fn attaching_energy() {
                 CardFilter::BasicEnergy,
                 Selection::UpTo(c(2))
             ),
-            shuffle.clone(),
+            shuffle,
         ]))
     );
     assert_eq!(
@@ -1149,10 +1149,10 @@ fn attaching_energy() {
             "自分の山札から基本エネルギーを2枚まで選び、自分のポケモンに好きなようにつける。そして山札を切る。",
             None
         ),
-        only_effects(Effect::seq([
-            freely(CardZone::Deck, PokemonGroup::Field(YOU)),
-            shuffle
-        ]))
+        only_effects(phrases::attach_then_shuffle(freely(
+            CardZone::Deck,
+            PokemonGroup::Field(YOU)
+        )))
     );
     assert_eq!(
         def(

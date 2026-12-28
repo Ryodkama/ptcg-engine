@@ -12,8 +12,8 @@ use super::usage::{attach_one_to_each, heal_all, in_play, single_kind, to};
 use super::{
     BENCH_NOTE, Bound, BuildError, Condition, Follow, Hit, Phrase, Piece, Vars, at_least_one,
     attach_chosen_among, choose_pokemon, condition, continuous, discard_all, discard_held, effect,
-    energy_filter, exactly, lasting, move_chosen, mul, not, only_one, own_deck, shuffled, times,
-    units, up_to,
+    energy_filter, exactly, lasting, move_chosen, mul, not, only_one, own_deck, shuffled,
+    shuffled_if_attached, times, units, up_to,
 };
 use crate::slot::{Who, count_kind, has_kind, special_energy, traits};
 
@@ -169,21 +169,6 @@ fn attach_one_to_up_to(
             Effect::AttachEnergyToEach { cards, to: pokemon },
         ]),
     ))
-}
-
-/// 山札からつける `attach` のあとに山札を切る。つける先がいなければ、切りもしない（公式の記述に無いので、
-/// C++ 版に合わせる）。
-fn shuffled_if_attached(attach: Effect) -> Effect {
-    if let Effect::If {
-        cond,
-        then,
-        otherwise: None,
-    } = attach
-    {
-        Effect::when(cond, shuffled(*then))
-    } else {
-        shuffled(attach)
-    }
 }
 
 pub(crate) fn own_discard() -> CardSource {
