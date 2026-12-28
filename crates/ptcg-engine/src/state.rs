@@ -2215,6 +2215,21 @@ impl GameState {
         Ok(())
     }
 
+    /// `card` を全員に見せる。持ち主の相手には、前から知っているカードでも、見せたことを出来事で伝える。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::reveal`] と同じ。
+    pub(crate) fn show(&mut self, card: CardIdx) -> Result<(), ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        for viewer in PlayerId::ALL {
+            if viewer != owner || !self.is_known(card, viewer) {
+                self.reveal(card, viewer)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 山札かサイドの決まった位置の `card` を `viewer` に見せる。位置も知る。
     ///
     /// # Errors

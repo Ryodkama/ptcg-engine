@@ -1,6 +1,8 @@
 //! 手札をオモテを見ずに選ぶ、どうぐとスタジアムをトラッシュする、特殊状態を回復する命令と、場のカードを
 //! 数える式のテスト。
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::catalog::{CardTag, ContinuousEffect, Provides, RetreatCost, UseEffect};
 use crate::condition::SpecialCondition;
@@ -105,6 +107,55 @@ fn unseen_cards_are_picked_at_random_without_a_choice() {
     picked.sort_unstable();
     picked.dedup();
     assert!(picked.len() > 1, "いつも同じカードを選んでいる");
+}
+
+/// 効果文「相手の手札からオモテを見ないで1枚選び、オモテを見る。」。前から知っている手札が選ばれても、
+/// どれが選ばれたかが分かる。
+#[test]
+fn a_known_card_is_announced_when_shown_again() {
+    let hand = [MON, OTHER, EVOLVED];
+    let pick_and_show = Effect::seq([
+        Effect::PickUnseen {
+            player: OPP,
+            count: Expr::Const(1),
+            store: V0,
+        },
+        Effect::Reveal { cards: V0 },
+    ]);
+    // 相手の手札を、すべて知っているか、1 枚も知らない。
+    for known in [hand.len(), 0] {
+        let mut chosen = BTreeSet::new();
+        for seed in 0..16 {
+            let mut game = Scenario::new(cards())
+                .you(Side::new().active(MON).prizes([OTHER]))
+                .opponent(Side::new().active(MON).hand(hand).prizes([OTHER]))
+                .seed([seed; 32])
+                .build();
+            let cards = game.state().zones(OPPONENT).hand().to_vec();
+            for &card in cards.iter().take(known) {
+                game.state_mut().reveal(card, YOU).unwrap();
+            }
+            game.state_mut().take_events();
+            game.resolve(pick_and_show.clone());
+            assert_resolved(&mut game);
+            let log = game.state_mut().take_events();
+            // 持ち主には、見せた相手が分かるだけで、自分に見せたことにはならない。
+            for viewer in [YOU, OPPONENT] {
+                let events = log.view(viewer);
+                let [Event::CardRevealed { card, owner, to }] = events[..] else {
+                    panic!("見せたカードは 1 枚：{events:?}");
+                };
+                assert_eq!((owner, to), (OPPONENT, YOU));
+                chosen.insert(card.idx());
+            }
+            // 見せていない手札は、知らないまま。
+            let seen = cards
+                .iter()
+                .filter(|&&card| game.state().is_known(card, YOU));
+            assert_eq!(seen.count(), known.max(1));
+        }
+        assert!(chosen.len() > 1, "いつも同じカードを選んでいる");
+    }
 }
 
 /// 上級ガイド p.17：手札が足りなければ、あるだけ選ぶ。1 枚も無ければ「その後」を行わない（p.61）。

@@ -1473,14 +1473,7 @@ impl EffectFrame {
             // 見せるだけなので、行えた命令には数えない。
             Effect::Reveal { cards } => {
                 for card in self.vars.cards(cards).to_vec() {
-                    for viewer in PlayerId::ALL {
-                        if state
-                            .card(card)
-                            .is_some_and(|instance| !instance.is_known_by(viewer))
-                        {
-                            state.reveal(card, viewer)?;
-                        }
-                    }
+                    state.show(card)?;
                 }
                 self.watchers.insert(cards, Watchers::EVERYONE);
             }
@@ -3369,11 +3362,7 @@ fn move_pile(
     }
     // 山札の中で置き直すときは、見せてから置き直す。
     if reveal && from == to {
-        for viewer in PlayerId::ALL {
-            if !state.is_known(card, viewer) {
-                state.reveal(card, viewer)?;
-            }
-        }
+        state.show(card)?;
     }
     state.move_to_deck(card, from, end, sight)
 }
