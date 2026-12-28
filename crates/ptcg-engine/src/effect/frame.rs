@@ -3376,7 +3376,9 @@ fn attach_energy(
             let refuses =
                 (state.derived().pokemon(pokemon)).is_some_and(PokemonDerived::no_energy_from_hand);
             if refused || (from.zone == Zone::Hand && refuses) {
-                return move_card(state, card, Destination::Discard, false, sight);
+                // トラッシュから選んで動かなくても、行えたことにする。
+                move_card(state, card, Destination::Discard, false, sight)?;
+                return Ok(true);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;
         }

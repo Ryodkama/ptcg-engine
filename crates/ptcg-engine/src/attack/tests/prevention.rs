@@ -271,7 +271,7 @@ fn protection_gained_later_keeps_effects_already_received() {
 
 /// 効果を受けないポケモンにつけようとした、手札（公式 Q&A のシンボラーとテラキオンEX「パンプスマッシュ」）、
 /// 山札（同じくビクティニEX「エナジーターボ」）、トラッシュ（スイクンとメガライボルトEX「ターボボルト」）の
-/// エネルギーは、トラッシュする。互換モードでは動かさない。
+/// エネルギーは、トラッシュする。どこから選んでも「その後」を行う（類推）。互換モードでは動かさず、行わない。
 #[test]
 fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
     let always = ContinuousEffect::NoAttackEffects(DamageCondition::Always);
@@ -294,7 +294,11 @@ fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
             Effect::AttachEnergy {
                 cards: V0,
                 to: Target::Bench(PlayerSpec::You),
-            },
+            }
+            .and_then(Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(1),
+            }),
         ]);
         let game = |rules| {
             let guard = Passive::new(Recipients::This, always);
@@ -306,9 +310,9 @@ fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
                 .build();
             let you = Side::new().active(USER).bench(GUARDED).prizes([FILL]);
             let you = match zone {
-                CardZone::Hand => you.hand([ENERGY]),
-                CardZone::Deck => you.deck([ENERGY, FILL]),
-                CardZone::Discard => you.discard([ENERGY]),
+                CardZone::Hand => you.hand([ENERGY]).deck([FILL; 2]),
+                CardZone::Deck => you.deck([ENERGY, FILL, FILL]),
+                CardZone::Discard => you.discard([ENERGY]).deck([FILL; 2]),
             };
             let mut game = Scenario::new(cards)
                 .you(you)
@@ -330,8 +334,11 @@ fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
         };
         let official = game(RuleSet::Official);
         assert_eq!(official.ids(YOU, Zone::Discard), [ENERGY], "{zone:?}");
+        assert_eq!(official.ids(YOU, Zone::Hand), [FILL], "{zone:?}");
         let compatible = game(RuleSet::CabtCompatible);
         assert!(compatible.ids(YOU, place).contains(&ENERGY), "{zone:?}");
+        let drawn = compatible.ids(YOU, Zone::Hand).contains(&FILL);
+        assert!(!drawn, "{zone:?}");
     }
 }
 
