@@ -300,6 +300,7 @@ impl TriggerTiming {
 - `OpponentsActiveBenched` の値は、相手のポケモンがベンチにもどったときに、この特性を持つポケモンがいた場所です。そのあとに入れ替わっても変わりません（公式 Q&A のムウマージex。#226）。
 - `OnDiscardedFromDeck` は、カードが山札からトラッシュされたあとの時期です。`OnAttachEnergy` の次に行います（ガイドに記述なし。#226）。
 - `Effect::ListenForYou` は、使ったプレイヤーが持つ期限付きのリスナーです。どのポケモンも受けないので、ポケモンが入れ替わったり場を離れたりしても消えません（ネリネ。#226）。
+- `OwnNamedDamagedInActiveByOpponent([CardId; 2])` は、`OwnDamagedInActiveByOpponent` のタイプの代わりに、どちらかのカードと同じ名前のポケモンを見ます。名前が 1 つなら、同じカードを 2 つ並べます。同じ特性を持つポケモンが何匹いても、それぞれ働きます（公式 Q&A のヨワシ。#264）。
 
 ## 7. ポケモンチェックときぜつ
 
@@ -341,6 +342,7 @@ enum ConditionStep { Poison, Burn, Sleep, Paralysis }
 - マヒは、受けた番の数を持ちます。ポケモンチェックの直前の番が持ち主の番で、受けた番より後なら回復します。
 - 番を終えると、`TurnFrame::End` がポケモンチェックのフレーム（`CheckupFrame`）を積みます。段階は `EndOfTurnEffects`、`Start`、`EffectsBefore`、`Conditions(ConditionStep)`、`EffectsAfter`、`KnockOut` です。`Start` は番の終わりの効果を行ったあとの段階で、期限が「この番」までの効果を消し（9.2）、ポケモンチェックで働く効果（`TriggerWhen::Checkup`）を照合します。番の終わりの効果できぜつしたら、ポケモンチェックの前にきぜつの処理をします。ポケモンチェックの中で残り HP がなくなっても、きぜつの確認は `KnockOut` の段階で 1 回だけです（p.12）。
 - ポケモンチェックで働く効果があれば、次の番を行うプレイヤーが `DecisionKind::CheckupBefore` で、特殊状態の確認の前に行うものを出どころのカードで 1 つずつ選びます。`Choice::Done` で確認に進み、残りは確認のあとに `DecisionKind::TriggerOrder` で順番を選んで行います。
+- ねむりのコインがウラなら `TriggerEvent::StayedAsleep` を記録し、`TriggerWhen::StayedAsleep` の効果を、確認のあとに回した効果に足します。順番は次の番を行うプレイヤーが `TriggerOrder` で選び、きぜつの確認より前に行います（公式 Q&A に答えなし。#264）。
 - 特殊状態でのせるダメカンの数を変える効果は、継続効果 `ContinuousEffect::ConditionCounters { condition, change }`（層 5）です。特殊状態にした効果が決めた数も「個になる」の 1 つとして、最も大きい数を使います。
 - 「特殊状態にならない」「マヒにならない」は、継続効果 `ContinuousEffect::NoCondition(ConditionImmunity)`（層 4）です（#91）。`ApplyCondition` が特殊状態にする瞬間に判定します。すでになっている特殊状態は回復しません。ガイドに記述が無く、防ぐ効果を後から得たときの扱い（p.36）と、C++ 版（特殊状態にする処理の先頭で判定する）に合わせました。
 - 今の番の情報（`TurnInfo`）は、`Start` の段階から次の番を始めるまで、ポケモンチェックの中であることを持ちます（#91）。ポケモンチェックの中で解決する効果、トリガーの照合、きぜつの確認は、この時期（`Phase::Checkup`）で受けている効果を選びます。チェックの中でかけた「この番」の効果は、同じチェックの中では働きません。
