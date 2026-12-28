@@ -218,6 +218,8 @@ C++ 版の挙動と公式ルールが違う点を、次のとおり公式ルー�
 | --- | --- | --- |
 | 先攻・後攻 | `setup/tests.rs` の `coin_decides_who_chooses_the_turn_order` | `setup/tests.rs` の `player_zero_chooses_the_turn_order_in_compat_mode` |
 | 効果を最後まで解決できないワザ | `attack/tests/procedure.rs` の `an_attack_whose_effect_cannot_resolve_can_still_be_used`、`attacks_that_bench_to_a_full_bench_or_draw_from_an_empty_deck_can_be_used` | `attack/tests/procedure.rs` の `attacks_whose_effect_cannot_resolve_are_not_offered_in_compat_mode`、`damage_attacks_are_offered_even_if_the_effect_cannot_resolve_in_compat_mode` |
+| 自分のトラッシュから選んでベンチに出すワザ | 上の行と同じ | `ptcg-cards` の `phrase_tests.rs` の `pokemon_from_the_discard_need_no_target_to_declare` |
+| 何も変わらないと分かっている特性とトレーナーズ | `play/tests.rs` の `compat_mode_allows_a_draw_from_an_empty_deck_after_a_limited_cost` | 同じテスト |
 | メガジガルデex「ムニキスゼロ」 | `attack/tests/procedure.rs` の `the_attacker_chooses_the_order_of_coins_for_each_pokemon`。効果の木の命令 `Effect::flip_coin_for_each` で、順番を選ぶ判断（`EffectPrompt::Order`）を出してから 1 匹ずつコインを投げる | `attack/tests/procedure.rs` の `coins_for_each_pokemon_go_from_left_to_right_in_compat_mode` |
 | 同時のきぜつのサイド | `knockout/tests.rs` の `simultaneous_knock_outs_follow_the_next_turn_player_first` | `knockout/tests.rs` の `simultaneous_knock_outs_let_the_second_player_take_prizes_first_in_compat_mode` |
 | 同時に起きたトリガーの順番を決める人 | `trigger/tests.rs` の `the_orderer_is_fixed_for_each_timing` | `trigger/tests.rs` の `the_orderer_during_checkup_is_the_next_player_in_compat_mode` |

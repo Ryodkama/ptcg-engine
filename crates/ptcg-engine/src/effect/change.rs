@@ -17,7 +17,7 @@ use crate::zones::{FieldPokemon, Zone};
 
 use super::eval::{Scope, UsedAttacks, Vars, matches_filter};
 use super::tree::{
-    AttackSource, CardFilter, CardSource, CardZone, Cond, Destination, Effect, Expr, Flips,
+    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, Flips,
     PlayerSpec, PokemonFilter, Selection, Target, Var,
 };
 use super::var_table::{VarMap, VarSet};
@@ -108,7 +108,12 @@ pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
 /// 選べるカードもベンチの空きも確かめない（むかえにいく）。
 fn benches_from_discard(effect: &Effect) -> bool {
     // ベンチの空きがあるときだけ行う形（`Effect::take_cards`）。
-    if let Effect::If { then, .. } = effect {
+    if let Effect::If {
+        cond: Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Gt, Expr::Const(0)),
+        then,
+        ..
+    } = effect
+    {
         return benches_from_discard(then);
     }
     let effects = in_order(effect);
