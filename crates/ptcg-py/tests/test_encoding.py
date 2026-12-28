@@ -115,6 +115,10 @@ EFFECTS = [
     "KeepsDeck",
     "CannotTakeFromDiscard",
     "OnlyInSetup",
+    "CannotEvolveByHand",
+    "CoinsAreTails",
+    "KeepsTrainersInDiscard",
+    {"SleepCoins": 2},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 

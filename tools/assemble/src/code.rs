@@ -355,6 +355,13 @@ impl<'a> Writer<'a> {
                 let condition = self.engine("PassiveCondition");
                 let _ = write!(code, ".only_while({condition}::AnyToolAttached)");
             }
+            PassiveCondition::EnergiesMatchOpponentsActive => {
+                let condition = self.engine("PassiveCondition");
+                let _ = write!(
+                    code,
+                    ".only_while({condition}::EnergiesMatchOpponentsActive)"
+                );
+            }
             PassiveCondition::AtLeast { filter, count } => {
                 let condition = self.engine("PassiveCondition");
                 let filter = self.field_filter(filter)?;
@@ -1617,6 +1624,10 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoStadiumEffects
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::CoinsAreTails
+            | ContinuousEffect::CannotEvolveByHand
+            | ContinuousEffect::SleepCoins(_)
             | ContinuousEffect::OnlyInSetup
             | ContinuousEffect::NoOpponentsEffects
             | ContinuousEffect::NoOpponentsAbilityEffects

@@ -357,6 +357,10 @@ fn vocabulary_names_match_the_dictionary() {
             E::KeepsDeck,
             E::CannotTakeFromDiscard,
             E::OnlyInSetup,
+            E::CannotEvolveByHand,
+            E::CoinsAreTails,
+            E::KeepsTrainersInDiscard,
+            E::SleepCoins(2),
         ],
     );
     check_names(

@@ -14,6 +14,7 @@ use crate::ids::OwnerId;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::{Location, Zone};
 
+mod hindrances;
 mod more_effects;
 
 const FIRE: EnergyType = EnergyType::Fire;

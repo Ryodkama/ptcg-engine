@@ -107,6 +107,7 @@ impl Passive {
             | PassiveCondition::ToolAttached(_)
             | PassiveCondition::SecondPlayersFirstTurn
             | PassiveCondition::AnyToolAttached
+            | PassiveCondition::EnergiesMatchOpponentsActive
             | PassiveCondition::AllInPlay(_) => {}
         }
         match self.per {
@@ -212,6 +213,9 @@ pub enum PassiveCondition {
     /// トラッシュに、名前にこの言葉がつくカードがあるあいだ（「相手のトラッシュに、名前に「●●」とつく
     /// カードがあるなら」）。
     Discarded(Whose, NamePartId),
+    /// 特性を持つポケモンと、相手のバトルポケモンについているエネルギーの個数が同じあいだ。どちらもついていないときも
+    /// 満たす（公式 Q&A のバリヤード「ものまねバリア」）。
+    EnergiesMatchOpponentsActive,
 }
 
 /// [`PassiveCondition::Hand`] の、手札の枚数の条件。枚数は両者に見える。
@@ -757,6 +761,11 @@ pub enum ContinuousEffect {
     /// 層 4：プレイヤーが、手札からポケモンを出して進化させられない。効果での進化も同じ（公式 Q&A のジュペッタ
     /// 「しんかジャマー」とふしぎなアメ）。[`Recipients::Players`] と組み合わせる。
     CannotEvolveFromHand,
+    /// 層 4：このポケモンは、手札から出すポケモンに進化できない。効果での進化も同じで、山札から出すポケモンには
+    /// 進化できる（公式 Q&A のアマージョ「じょおうのかかと」）。
+    CannotEvolveByHand,
+    /// 層 4：プレイヤーが投げるコインを、すべてウラとしてあつかう。[`Recipients::Players`] と組み合わせる。
+    CoinsAreTails,
     /// 層 4：プレイヤーが、手札から特性を持つポケモンを場に出せない。値があれば、このタグのポケモンは出せる。
     /// 化石は、手札ではポケモンではないので出せる（公式 Q&A のロケット団のアーボック「にらみをきかす」）。
     /// [`Recipients::Players`] と組み合わせる。
@@ -785,6 +794,10 @@ pub enum ContinuousEffect {
     /// 使え、ほかの部分は行う（公式 Q&A のリククラゲ「ねんきんコロニー」とスーパーエネルギー回収）。
     /// [`Recipients::Players`] と組み合わせる。
     CannotTakeFromDiscard,
+    /// 層 4：プレイヤーのトラッシュにあるトレーナーズが、そのプレイヤーのグッズとサポートの効果で山札にもどせない。
+    /// 効果は使え、ほかの部分は行う（公式 Q&A のサンド「すなでかくす」とシマボシ）。
+    /// [`Recipients::Players`] と組み合わせる。
+    KeepsTrainersInDiscard,
     /// 層 4：のっているダメカンを、別のポケモンにのせ替えられない。
     CountersCannotMove,
     /// 層 1：付いているこのタイプの基本エネルギーが、1 枚でこの個数ぶんとして働く。2 つ以上受けても、いちばん
@@ -818,6 +831,9 @@ pub enum ContinuousEffect {
         /// 変え方。
         change: CounterChange,
     },
+    /// 層 5：ポケモンチェックで、ねむりの回復を確かめるコインの数が、この数になる。すべてオモテなら回復する。
+    /// ねむりにした効果が決めた数より優先する（ガイドに記述なし）。
+    SleepCoins(u8),
     /// 置き換え：ワザのダメージを受けてきぜつするとき、きぜつせず、残り HP が 10 で残る
     /// （docs/design-effects.md 5 章）。ダメカンをのせるときに判定する。
     SurviveAttack {

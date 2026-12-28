@@ -2175,6 +2175,21 @@ impl EffectFrame {
         covered && player == self.owner && state.derived().cannot_take_from_discard(player)
     }
 
+    /// この効果で、使ったプレイヤーが、`player` のトラッシュの `card` を山札にもどせないか。
+    fn keeps_trainer(&self, state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+        let Origin::Trainer(used) = self.origin else {
+            return false;
+        };
+        let covered = matches!(
+            trainer_kind(state, used),
+            Some(TrainerKind::Item | TrainerKind::Supporter)
+        );
+        covered
+            && player == self.owner
+            && trainer_kind(state, card).is_some()
+            && state.derived().keeps_trainers_in_discard(player)
+    }
+
     /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
     /// 進化させたら `true`。手札からなら、「進化させたとき」の特性を使える（上級ガイド p.53）。
     fn evolve(
@@ -2198,7 +2213,7 @@ impl EffectFrame {
             }
             (None, _) | (_, None) => false,
         };
-        let allowed = may_leave_hand_to_evolve(state, card);
+        let allowed = may_leave_hand_to_evolve(state, card, target);
         let Some(from) = from.filter(|_| own && evolves && allowed) else {
             return Ok(false);
         };
@@ -2366,7 +2381,7 @@ impl EffectFrame {
             return Some(true);
         }
         for source in sources.iter().skip(flipped.len()) {
-            let face = state.flip_coin()?;
+            let face = state.flip_coin_of(target)?;
             self.mark_change();
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
@@ -2435,7 +2450,7 @@ impl EffectFrame {
 
     /// 効果のコインを 1 回投げ、結果を出来事に出す。結果を待つなら `None`。
     fn flip_coin(&mut self, state: &mut GameState) -> Option<CoinFace> {
-        let face = state.flip_coin()?;
+        let face = state.flip_coin_by(self.owner)?;
         self.mark_change();
         if let Some(source) = state.card_view(self.origin.card()) {
             state.emit(Event::EffectCoinFlipped { source, face });
@@ -2652,9 +2667,14 @@ impl EffectFrame {
                 to == Destination::Discard && pile.is_some_and(|from| from.zone == Zone::Deck);
             let kept = pile.is_some_and(|from| {
                 from_deck && self.keeps_deck(state, from.player)
-                    || to == Destination::Hand
-                        && from.zone == Zone::Discard
-                        && self.keeps_discard(state, from.player)
+                    || from.zone == Zone::Discard
+                        && match to {
+                            Destination::Hand => self.keeps_discard(state, from.player),
+                            Destination::DeckTop | Destination::DeckBottom => {
+                                self.keeps_trainer(state, from.player, card)
+                            }
+                            Destination::Discard | Destination::Bench => false,
+                        }
             });
             let moved = !blocked && !kept && move_card(state, card, to, reveal, sight)?;
             if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {

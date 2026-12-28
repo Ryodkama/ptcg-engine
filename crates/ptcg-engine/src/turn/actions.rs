@@ -143,6 +143,9 @@ fn can_evolve(
     if !(catalog.can_evolve_from(evolution, base) || as_other())
         || !derived.may_evolve_from_hand(player)
         || !derived.may_play_card(state, player, card)
+        || derived
+            .pokemon(pokemon.card())
+            .is_some_and(PokemonDerived::cannot_evolve_by_hand)
     {
         return false;
     }
@@ -452,7 +455,7 @@ pub(super) fn flip_to_play(
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let card = trainer_to_play(state, choice).ok_or(InternalError::UnexpectedChoice(choice))?;
     let source = state.derived().trainer_coin(player);
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = state.flip_coin_by(player) else {
         state.push_frame(Frame::Turn(TurnFrame::TrainerCoin { choice }));
         return Ok(Progress::Flipping);
     };
@@ -485,7 +488,7 @@ fn retreat_coin(state: &GameState, player: PlayerId) -> Option<Source> {
 pub(super) fn flip_to_retreat(state: &mut GameState, cost: u8) -> Result<Progress, InternalError> {
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let source = retreat_coin(state, player);
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = state.flip_coin_by(player) else {
         state.push_frame(Frame::Turn(TurnFrame::RetreatCoin { cost }));
         return Ok(Progress::Flipping);
     };

@@ -674,7 +674,7 @@ impl AttackFrame {
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();
         for source in sources.into_iter().skip(self.ctx.fail_coins.into()) {
-            let face = state.flip_coin()?;
+            let face = state.flip_coin_of(card)?;
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
             }
@@ -698,7 +698,7 @@ impl AttackFrame {
         let card = pokemon.card();
         let counters = pokemon.conditions().confusion_counters();
         let counters = DamageCounters(counters.unwrap_or(CONFUSION_COUNTERS).into());
-        let Some(face) = state.flip_coin() else {
+        let Some(face) = state.flip_coin_of(card) else {
             return Ok(None);
         };
         if let Some(pokemon) = state.pokemon_ref(card) {
