@@ -110,6 +110,11 @@ EFFECTS = [
     "HealsDouble",
     {"DamageToOpponentsBench": 30},
     "IgnoresResistance",
+    "NoStadiumEffects",
+    {"NoCountersFromOpponentsAttacks": "Basic"},
+    "KeepsDeck",
+    "CannotTakeFromDiscard",
+    "OnlyInSetup",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
