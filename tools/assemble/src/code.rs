@@ -66,6 +66,8 @@ pub(crate) struct Writer<'a> {
     names: &'a [String],
     /// `names` のそれぞれの名前を持つカード。
     cards: &'a [Option<CardId>],
+    /// `names` のそれぞれの名前に「ex」をつけた名前のカード。
+    ex_cards: &'a [Option<CardId>],
     /// 効果文を持つポケモンのワザの名前。並び順どおり。
     attacks: &'a [String],
     uses: Uses,
@@ -80,9 +82,16 @@ impl<'a> Writer<'a> {
         Self {
             names,
             cards,
+            ex_cards: &[],
             attacks,
             uses: Uses::default(),
         }
+    }
+
+    /// 「（『ポケモンex』をふくむ）」で指すカードも書けるようにする。
+    pub(crate) fn with_ex_cards(mut self, ex_cards: &'a [Option<CardId>]) -> Self {
+        self.ex_cards = ex_cards;
+        self
     }
 
     /// 書いたコードが使う名前。
@@ -491,9 +500,12 @@ impl<'a> Writer<'a> {
 
     /// カード `card` を、登録の鍵の `{card_name}` から引く式。ID はデータごとに決まるので書かない。
     fn card(&mut self, card: CardId) -> Code {
-        let position = self.cards.iter().position(|named| *named == Some(card));
-        let position = position.ok_or(CodeError::UnnamedCard)?;
-        Ok(format!("p.card({position})?"))
+        let position = |cards: &[Option<CardId>]| cards.iter().position(|c| *c == Some(card));
+        if let Some(position) = position(self.cards) {
+            return Ok(format!("p.card({position})?"));
+        }
+        let position = position(self.ex_cards).ok_or(CodeError::UnnamedCard)?;
+        Ok(format!("p.ex_card({position})?"))
     }
 
     fn part(&mut self, part: TextPart<'_>) -> Code {
