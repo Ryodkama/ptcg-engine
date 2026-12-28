@@ -631,7 +631,7 @@ class SameAsTheDictionary(unittest.TestCase):
             "text": "このポケモンがバトル場にいるかぎり、相手は手札からグッズを出して使えない。",
         }
         for card in data["cards"]:
-            if card["kind"] == "pokemon" and card["stage"] == "basic":
+            if card["kind"] == "pokemon":
                 card["abilities"] = [ability]
         cards = ptcg_py.CardDb.from_json(json.dumps(data))
         game = self.main_phase(cards)
