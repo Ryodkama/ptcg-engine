@@ -31,6 +31,9 @@ const HAND_SIZE: usize = 7;
 /// 準備で置くサイドの枚数。タイブレークでも同じ（上級ガイド p.13）。
 const PRIZE_COUNT: usize = 6;
 
+/// 指定した手札の残りを、たねポケモンが入るまで切り直す回数の上限。
+const MAX_REDEALS: u32 = 1_000;
+
 /// 準備を最後まで進めるのに要る山札の枚数。手札とサイドを、追加で引く前に置ける数。
 const MIN_DECK_SIZE: usize = HAND_SIZE + PRIZE_COUNT;
 
@@ -93,6 +96,11 @@ impl SetupReport {
 /// 準備の処理の 1 段。並びは、準備で起きる順。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum SetupFrame {
+    /// 最初の手札に入れるカード。次の [`SetupFrame::Deal`] が、配るときに取り出して使う。
+    OpeningHands {
+        /// プレイヤー 0 と 1 の分。空なら指定しない。
+        hands: [Vec<CardId>; 2],
+    },
     /// コインを投げ、先攻・後攻を選ぶプレイヤーを決める。互換モードでは投げず、プレイヤー 0 が選ぶ。
     Start,
     /// `chooser` が先攻か後攻かを選ぶ。
@@ -223,7 +231,8 @@ impl SetupFrame {
                     Picks::ONE,
                 )
             }
-            SetupFrame::Start
+            SetupFrame::OpeningHands { .. }
+            | SetupFrame::Start
             | SetupFrame::Deal { .. }
             | SetupFrame::CheckBasics { .. }
             | SetupFrame::Announce { .. }
@@ -254,8 +263,16 @@ impl SetupFrame {
                 state.push_frame(Frame::Setup(SetupFrame::ChooseTurnOrder { chooser }));
             }
             SetupFrame::Deal { first } => {
+                let [hand0, hand1] = take_opening_hands(state);
                 for player in turn_order(first) {
                     state.shuffle_deck(player);
+                    let named = match player {
+                        PlayerId::P0 => &hand0,
+                        PlayerId::P1 => &hand1,
+                    };
+                    if !named.is_empty() {
+                        stack_opening_hand(state, player, named);
+                    }
                     draw(state, player, HAND_SIZE)?;
                 }
                 state.push_frame(Frame::Setup(SetupFrame::CheckBasics { first }));
@@ -303,6 +320,8 @@ impl SetupFrame {
                 }
                 state.start_first_turn(first);
             }
+            // 配るときに取り出すので、ここには来ない。
+            SetupFrame::OpeningHands { .. } => {}
             // 判断が自動で終わった。
             SetupFrame::Bench { .. } => {}
             // 必ず判断を出すフレームが出せなかった。ルールの処理の不具合。
@@ -377,7 +396,8 @@ impl SetupFrame {
                     state.push_frame(Frame::Setup(bench_setup(state, player)));
                 }
             }
-            SetupFrame::Start
+            SetupFrame::OpeningHands { .. }
+            | SetupFrame::Start
             | SetupFrame::Deal { .. }
             | SetupFrame::CheckBasics { .. }
             | SetupFrame::Announced { .. }
@@ -640,6 +660,56 @@ fn draw(state: &mut GameState, player: PlayerId, count: usize) -> Result<(), Zon
     Ok(())
 }
 
+/// すぐ下に積んである [`SetupFrame::OpeningHands`] を取り出す。
+fn take_opening_hands(state: &mut GameState) -> [Vec<CardId>; 2] {
+    let taken =
+        state.pop_frame_if(|frame| matches!(frame, Frame::Setup(SetupFrame::OpeningHands { .. })));
+    if let Some(Frame::Setup(SetupFrame::OpeningHands { hands })) = taken {
+        hands
+    } else {
+        Default::default()
+    }
+}
+
+/// 切った山札の上に、最初の手札にする 7 枚を置く。`named` のほかは無作為に決める。
+///
+/// 指定した手札を引き直しで失わないように、バトル場に出せるポケモンが無ければ、`named` のほかを
+/// 切り直す。
+fn stack_opening_hand(state: &mut GameState, player: PlayerId, named: &[CardId]) {
+    let mut rest = state.zones(player).deck().to_vec();
+    let mut hand = Vec::with_capacity(HAND_SIZE);
+    for &id in named {
+        let same = rest.iter().copied().enumerate();
+        let same = same.filter(|&(_, card)| state.card(card).is_some_and(|c| c.id() == id));
+        // 山札の並びで選ぶと、残りの並びが偏るので、番号で選ぶ。
+        if let Some((position, card)) = same.min_by_key(|&(_, card)| card) {
+            rest.remove(position);
+            hand.push(card);
+        }
+    }
+    let may_start = |state: &GameState, card| is_basic(state, card) || is_starter(state, card);
+    let random = HAND_SIZE.saturating_sub(hand.len());
+    if random > 0 && !hand.iter().any(|&card| may_start(state, card)) {
+        for _ in 0..MAX_REDEALS {
+            let mut drawn = rest.iter().rev().take(random);
+            if drawn.any(|&card| may_start(state, card)) {
+                break;
+            }
+            state.rng_mut().shuffle(&mut rest);
+        }
+        // たねポケモンがごく少ない大きなデッキでも、必ず 1 枚は入れる。
+        let mut drawn = rest.iter().rev().take(random);
+        if !drawn.any(|&card| may_start(state, card))
+            && let Some(basic) = rest.iter().position(|&card| is_basic(state, card))
+        {
+            let top = rest.len().saturating_sub(1);
+            rest.swap(basic, top);
+        }
+    }
+    rest.append(&mut hand);
+    state.zones_mut(player).deck_mut().copy_from_slice(&rest);
+}
+
 /// 手札を相手に見せてから、山札にもどす。切るのは呼ぶ側。
 fn return_hand_revealed(state: &mut GameState, player: PlayerId) -> Result<(), ZoneError> {
     let hand: Vec<CardIdx> = state.zones(player).hand().to_vec();
@@ -708,6 +778,48 @@ impl GameState {
         state.push_frame(Frame::Setup(SetupFrame::Start));
         Ok(state)
     }
+
+    /// [`GameState::new`] と同じく対戦を始めるが、プレイヤー 0 と 1 の最初の手札に、`hands` のカードを
+    /// 入れる。残りは無作為に決める。空なら、ふつうに配る。1 人で動きを確かめるときに使う。
+    ///
+    /// カードを指定したプレイヤーの手札には、バトル場に出せるポケモンが必ず入る。指定したカードに無ければ、
+    /// 残りの中に入れるので、自分で引き直しを選ばないかぎり、指定した手札を失うことは無い。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::new`] の誤りのほかに、次のもの。
+    ///
+    /// - 7 枚より多く指定した：[`NewGameError::OpeningHandTooLarge`]
+    /// - 指定したカードが、デッキに足りない：[`NewGameError::OpeningHandNotInDeck`]
+    /// - 7 枚すべてを指定して、バトル場に出せるポケモンが無い：[`NewGameError::OpeningHandWithoutBasic`]
+    pub fn with_opening_hands(
+        catalog: Arc<dyn CardCatalog>,
+        decks: [Vec<CardId>; 2],
+        seed: [u8; 32],
+        hands: [Vec<CardId>; 2],
+    ) -> Result<Self, NewGameError> {
+        let mut state = Self::new(catalog, decks.clone(), seed)?;
+        for ((player, hand), deck) in PlayerId::ALL.into_iter().zip(&hands).zip(&decks) {
+            let len = hand.len();
+            if len > HAND_SIZE {
+                return Err(NewGameError::OpeningHandTooLarge { player, len });
+            }
+            let count = |cards: &[CardId], id| cards.iter().filter(|&&card| card == id).count();
+            if let Some(&id) = hand.iter().find(|&&id| count(hand, id) > count(deck, id)) {
+                return Err(NewGameError::OpeningHandNotInDeck { player, id });
+            }
+            let catalog = state.catalog();
+            let may_start =
+                |&id: &CardId| catalog.is_basic_pokemon(id) || catalog.may_start_in_active(id);
+            if len == HAND_SIZE && !hand.iter().any(may_start) {
+                return Err(NewGameError::OpeningHandWithoutBasic(player));
+            }
+        }
+        state.stack_mut().clear_frames();
+        let frames = [SetupFrame::Start, SetupFrame::OpeningHands { hands }];
+        state.push_frames(frames.into_iter().map(Frame::Setup));
+        Ok(state)
+    }
 }
 
 /// 対戦を始められない理由。
@@ -731,6 +843,22 @@ pub enum NewGameError {
     NoBasicPokemon(PlayerId),
     /// 両者のカードが合わせて、状態に置ける数（65536 枚）を超える。
     TooManyCards,
+    /// 最初の手札に指定したカードが 7 枚より多い。
+    OpeningHandTooLarge {
+        /// 手札の持ち主。
+        player: PlayerId,
+        /// 指定した枚数。
+        len: usize,
+    },
+    /// 最初の手札に指定したカードが、デッキに無いか、足りない。
+    OpeningHandNotInDeck {
+        /// 手札の持ち主。
+        player: PlayerId,
+        /// 足りないカード。
+        id: CardId,
+    },
+    /// 最初の手札の 7 枚すべてを指定したが、バトル場に出せるポケモンが無い。
+    OpeningHandWithoutBasic(PlayerId),
 }
 
 impl fmt::Display for NewGameError {
@@ -749,6 +877,19 @@ impl fmt::Display for NewGameError {
                 write!(f, "{player:?} のデッキにたねポケモンが無い")
             }
             NewGameError::TooManyCards => write!(f, "両者のカードの数が多すぎる"),
+            NewGameError::OpeningHandTooLarge { player, len } => write!(
+                f,
+                "{player:?} の最初の手札に {len} 枚を指定した（{HAND_SIZE} 枚まで）"
+            ),
+            NewGameError::OpeningHandNotInDeck { player, id } => write!(
+                f,
+                "{player:?} の最初の手札に指定したカード ID {} が、デッキに足りない",
+                id.0
+            ),
+            NewGameError::OpeningHandWithoutBasic(player) => write!(
+                f,
+                "{player:?} の最初の手札に指定した {HAND_SIZE} 枚に、バトル場に出せるポケモンが無い"
+            ),
         }
     }
 }

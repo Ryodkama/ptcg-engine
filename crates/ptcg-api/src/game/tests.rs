@@ -7,11 +7,11 @@ use serde_json::Value;
 use super::*;
 use crate::{CardIdx, ChanceMode, DecisionKind, Zone};
 
-const BASIC: CardId = CardId(1);
-const FIRE: CardId = CardId(101);
+pub(super) const BASIC: CardId = CardId(1);
+pub(super) const FIRE: CardId = CardId(101);
 const WATER: CardId = CardId(102);
-const CALL: CardId = CardId(201);
-const DRAW: CardId = CardId(202);
+pub(super) const CALL: CardId = CardId(201);
+pub(super) const DRAW: CardId = CardId(202);
 const BALL: CardId = CardId(203);
 
 pub(super) fn catalog() -> Arc<dyn CardCatalog> {
@@ -19,7 +19,7 @@ pub(super) fn catalog() -> Arc<dyn CardCatalog> {
     Arc::new(CardDb::from_json(json).unwrap())
 }
 
-fn deck(cards: &[(usize, CardId)]) -> Vec<CardId> {
+pub(super) fn deck(cards: &[(usize, CardId)]) -> Vec<CardId> {
     let copies = |&(count, id): &(usize, CardId)| std::iter::repeat_n(id, count);
     cards.iter().flat_map(copies).collect()
 }
@@ -32,11 +32,11 @@ pub(super) fn new_game(seed: u8, config: GameConfig) -> Game {
 }
 
 /// 今の判断への答え。
-fn answer(game: &Game, me: PlayerId, choices: &[Choice]) -> Answer {
+pub(super) fn answer(game: &Game, me: PlayerId, choices: &[Choice]) -> Answer {
     Answer::new(game.revision(me), choices.to_vec())
 }
 
-fn apply(game: &mut Game, me: PlayerId, choices: &[Choice]) -> Result<(), ApplyError> {
+pub(super) fn apply(game: &mut Game, me: PlayerId, choices: &[Choice]) -> Result<(), ApplyError> {
     game.apply(me, &answer(game, me, choices))
 }
 
@@ -56,7 +56,7 @@ fn not_offered(choice: Choice) -> Refusal {
 pub(super) struct Player(pub(super) usize);
 
 impl Player {
-    fn pick(&mut self, game: &Game, me: PlayerId) -> Choice {
+    pub(super) fn pick(&mut self, game: &Game, me: PlayerId) -> Choice {
         let all = listed(&game.view(me, usize::MAX).choices);
         self.0 = self.0.wrapping_mul(6_364_136_223).wrapping_add(1_013_904);
         all[(self.0 >> 16) % all.len()]
@@ -97,7 +97,7 @@ fn playable(game: &Game, id: CardId) -> Option<Choice> {
 }
 
 /// プレイヤー 0 の手札にある `id` のカード。
-fn hand(game: &Game, id: CardId) -> Vec<CardIdx> {
+pub(super) fn hand(game: &Game, id: CardId) -> Vec<CardIdx> {
     let seen = game.observe(PlayerId::P0);
     let known = seen.player(PlayerId::P0).hand().known().iter();
     let same = known.filter(|card| card.id() == id);
@@ -492,6 +492,17 @@ fn a_restored_game_continues_the_same_way() {
     }
 }
 
+/// 一人回しを足す前の形で保存した対戦も読める。
+#[test]
+fn a_save_in_the_first_format_can_be_read() {
+    let mut game = new_game(9, GameConfig::default());
+    Player(9).play(&mut game, 10);
+    let saved = String::from_utf8(game.save().unwrap()).unwrap();
+    assert!(saved.starts_with(r#"{"format":2"#) && !saved.contains("solo"));
+    let old = saved.replacen(r#""format":2"#, r#""format":1"#, 1);
+    assert_eq!(Game::restore(catalog(), old.as_bytes()).unwrap(), game);
+}
+
 #[test]
 fn a_save_that_does_not_fit_is_an_error() {
     let saved = new_game(1, GameConfig::default()).save().unwrap();
@@ -499,7 +510,8 @@ fn a_save_that_does_not_fit_is_an_error() {
     let version = format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"));
     for (from, to) in [
         (version.as_str(), r#""version":"0.0.0""#),
-        (r#""format":1"#, r#""format":0"#),
+        (r#""format":2"#, r#""format":0"#),
+        (r#""format":2"#, r#""format":3"#),
     ] {
         assert!(text.contains(from));
         let error = Game::restore(catalog(), text.replacen(from, to, 1).as_bytes()).unwrap_err();

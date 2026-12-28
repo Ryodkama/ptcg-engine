@@ -587,6 +587,11 @@ impl GameState {
         self.stack_mut().frames.push(frame);
     }
 
+    /// スタックのいちばん上のフレームが `wanted` を満たせば、取り出す。
+    pub(crate) fn pop_frame_if(&mut self, wanted: impl Fn(&Frame) -> bool) -> Option<Frame> {
+        self.stack_mut().frames.pop_if(|frame| wanted(frame))
+    }
+
     /// `frames` を、先頭のものから順に処理されるように積む。
     pub(crate) fn push_frames(&mut self, frames: impl DoubleEndedIterator<Item = Frame>) {
         for frame in frames.rev() {
