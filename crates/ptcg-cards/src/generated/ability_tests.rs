@@ -138,12 +138,12 @@ fn draws_after_discarding_energy_once_per_turn_by_name() {
             energy_type: EnergyType::Fighting,
         }),
     ]);
-    let build = |you: Side| {
+    let scenario = |you: Side| {
         Scenario::new(cards.clone())
-            .you(you.deck([FILL; 8]).prizes([FILL; 2]))
+            .you(you.prizes([FILL; 2]))
             .opponent(Side::new().active(USER).deck([FILL; 3]).prizes([FILL; 2]))
-            .build()
     };
+    let build = |you: Side| scenario(you.deck([FILL; 8])).build();
     let use_ability = |pokemon| Choice::UseAbility {
         pokemon,
         ability: AbilityIndex(0),
@@ -176,6 +176,21 @@ fn draws_after_discarding_energy_once_per_turn_by_name() {
     // 基本闘エネルギーが手札に無ければ使えない。
     let mut game = build(Side::new().active(LUNATONE).bench(SOLROCK).hand([FILL]));
     let active = game.active(YOU).card();
+    assert!(!game.offers(use_ability(active)));
+
+    // 山札が無ければ使えない（公式 Q&A のかがやくゲッコウガ「かくしふだ」）。互換モードでは使え、
+    // コストだけを払う（docs/design.md 7 章）。
+    let empty = || scenario(Side::new().active(LUNATONE).bench(SOLROCK).hand([FIGHTING]));
+    let mut game = empty().build();
+    let active = game.active(YOU).card();
+    assert!(!game.offers(use_ability(active)));
+    let mut game = empty().cabt_compatible().build();
+    let active = game.active(YOU).card();
+    game.apply(use_ability(active));
+    let fighting = game.in_hand(YOU, FIGHTING);
+    game.choose(fighting);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.ids(YOU, Zone::Discard), [FIGHTING]);
     assert!(!game.offers(use_ability(active)));
 }
 

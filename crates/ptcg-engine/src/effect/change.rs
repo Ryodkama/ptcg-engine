@@ -8,7 +8,7 @@
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
 use crate::applied::Duration;
-use crate::catalog::UseCost;
+use crate::catalog::{UseCost, UseEffect};
 use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
@@ -76,9 +76,62 @@ pub(crate) fn cabt_attack_may_change(
         },
         event: EventFacts::default(),
     };
+    if parts.first().is_some_and(benches_from_discard) {
+        return true;
+    }
     let mut walker = Walker::new(scope, None, Reading::CabtAttack);
     !parts.iter().any(|part| walker.lacks_pokemon(part))
         && parts.iter().any(|part| walker.walk(part))
+}
+
+/// C++ 版が、何も変わらないかを確かめずに使わせるトレーナーズか特性か。
+///
+/// C++ 版が使う前に確かめるのは、最初の効果より前に書いた条件だけ。トラッシュするカードを決めたコストは
+/// 効果として書かれ、決まった枚数を引く効果の「山札がある」はそのあとに来るので、確かめない（ルナサイクル）。
+/// カードを決めないコストでは、先に確かめる（とりひき）。
+pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
+    let limited = match &usage.cost {
+        Some(UseCost::DiscardFromHand { filter, .. }) => *filter != CardFilter::Any,
+        Some(UseCost::KnockOutThis) | None => false,
+    };
+    limited
+        && matches!(
+            in_order(&usage.effect).first(),
+            Some(Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(_),
+            })
+        )
+}
+
+/// 最初に、自分のトラッシュから選んでベンチに出す効果か。C++ 版は、このワザに条件を書いていないので、
+/// 選べるカードもベンチの空きも確かめない（むかえにいく）。
+fn benches_from_discard(effect: &Effect) -> bool {
+    // ベンチの空きがあるときだけ行う形（`Effect::take_cards`）。
+    if let Effect::If { then, .. } = effect {
+        return benches_from_discard(then);
+    }
+    let effects = in_order(effect);
+    let [
+        Effect::ChooseCards {
+            from:
+                CardSource::Zone {
+                    player: PlayerSpec::You,
+                    zone: CardZone::Discard,
+                },
+            store,
+            ..
+        },
+        Effect::MoveCards {
+            cards,
+            to: Destination::Bench,
+        },
+        ..,
+    ] = effects.as_slice()
+    else {
+        return false;
+    };
+    store == cards
 }
 
 /// 条件 `cond` を今の盤面で判定する。変数は空とする。`owner` の知らないカードで決まるなら、満たすとする。
