@@ -28,6 +28,7 @@ pub(crate) mod cards;
 pub(crate) mod energy;
 pub(crate) mod field;
 pub(crate) mod fossils;
+pub(crate) mod lost_zone;
 pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod usage;
@@ -39,6 +40,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     cards::PHRASES,
     field::PHRASES,
     fossils::PHRASES,
+    lost_zone::PHRASES,
     older::PHRASES,
 ];
 
@@ -47,6 +49,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     CONDITIONS,
     usage::CONDITIONS,
     field::CONDITIONS,
+    lost_zone::CONDITIONS,
     older::CONDITIONS,
 ];
 
@@ -1414,6 +1417,10 @@ pub(crate) const LEADS: &[Lead] = &[
             let store = v.fresh()?;
             Ok(Effect::seq(collect_energies(store, Destination::Hand)))
         },
+    },
+    Lead {
+        key: "このポケモンについているエネルギーを{n}個、ロストゾーンに置き、",
+        build: lost_zone::lose_own_energy,
     },
     // もどすエネルギーが無ければ切らない（上級ガイド p.71）。
     Lead {

@@ -18,7 +18,7 @@ use super::phrases::{
 use super::*;
 use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
 use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
-use crate::phrase::{ability, fossils};
+use crate::phrase::{ability, fossils, lost_zone};
 use crate::usage::{ABILITY_FRAMES, ENDINGS, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
 
 /// 組み立てる特性の名前。
@@ -1117,7 +1117,7 @@ fn looking_at_the_deck() {
         ]),
     )]);
     // 残りの扱いが無いか、読めなければ組み立てない
-    for rest in ["", "残りのカードはロストゾーンに置く。"] {
+    for rest in ["", "残りのカードはサイドに置く。"] {
         let text =
             format!("自分の山札を上から5枚見て、その中からカードを3枚選び、手札に加える。{rest}");
         assert!(is_rule(&try_trainer(TrainerKind::Item, &text).unwrap_err()));
@@ -1886,6 +1886,7 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         TOOL_PASSIVES,
         ability::PASSIVES,
         fossils::PASSIVES,
+        lost_zone::PASSIVES,
     ];
     let frames = [ABILITY_FRAMES, TRAINER_FRAMES, STADIUM_COSTS];
     let unused: Vec<&str> = phrases

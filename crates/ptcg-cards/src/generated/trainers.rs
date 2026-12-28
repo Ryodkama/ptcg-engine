@@ -1336,6 +1336,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 おたがいのポケモンがきぜつするたび、そのポケモンはトラッシュせずに、ロストゾーンに置く。（ポケモン以外のカードは、すべてトラッシュする。）
+    Entry {
+        key: "おたがいのポケモンがきぜつするたび、そのポケモンはトラッシュせずに、\
+              ロストゾーンに置く。（ポケモン以外のカードは、すべてトラッシュする。）",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::KnockedOutToLostZone,
+            )]
+            .into())
+        },
+    },
     // 句 {field}についている「ポケモンのどうぐ」の効果は、すべてなくなる。（値 おたがいのポケモン全員）
     Entry {
         key: "おたがいのポケモン全員についている「ポケモンのどうぐ」の効果は、\
@@ -2609,6 +2621,86 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 規則 〜なら、：自分のロストゾーンにカードが{n}枚以上ある（値 10）
+    // 句 次の相手の番、{field}が、相手の{kind}から受けるワザのダメージは「-{n}」される。（値 120、自分のポケモン全員、「ポケモンV」）
+    // 規則 注記 （新しく場に出したポケモンもふくむ。）
+    Entry {
+        key: "このカードは、\
+              自分のロストゾーンにカードが10枚以上あるときにしか使えない。\
+              次の相手の番、自分のポケモン全員が、\
+              相手の「ポケモンV」から受けるワザのダメージは「-120」される。\
+              （新しく場に出したポケモンもふくむ。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::DamageTakenFromOpponents {
+                    amount: -120,
+                    from: AttackerKind::WithTag(CardTag::V),
+                },
+                duration: Duration::OpponentsNextTurn,
+                per: None,
+            })
+            .when(Cond::Compare(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::LostZone,
+                },
+                Cmp::Ge,
+                n(10),
+            ))
+            .into())
+        },
+    },
+    // 規則 〜なら、：自分のロストゾーンにカードが{n}枚以上ある（値 7）
+    // 句 自分の山札から{cards}を{n}枚まで選び、自分のポケモンに好きなようにつける。（値 2、、それぞれちがうタイプの基本エネルギー）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "このカードは、\
+              自分のロストゾーンにカードが7枚以上あるときにしか使えない。\
+              自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、\
+              自分のポケモンに好きなようにつける。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::BasicEnergy,
+                                CardFilter::DifferentTypeFromPicked,
+                            ]),
+                            selection: Selection::UpTo(n(2)),
+                            store: Var(0),
+                        },
+                        Effect::attach_freely(
+                            Var(0),
+                            PokemonGroup::Field(PlayerSpec::You),
+                            Var(1),
+                            Var(2),
+                        ),
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            ))
+            .when(Cond::Compare(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::LostZone,
+                },
+                Cmp::Ge,
+                n(7),
+            ))
+            .into())
+        },
+    },
     // 規則 このカードは、自分の場に「{card_name}」「{card_name}」「{card_name}」「{card_name}」「{card_name}」「{card_name}」がいなければ使えない。
     // 句 この番、{field}が使うワザのダメージで、相手のバトルポケモンがきぜつしたなら、サイドを{n}枚多くとる。（値 3、自分の「Nのポケモン」）
     Entry {
@@ -3321,6 +3413,125 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Cmp::Lt,
                 n(5),
             ))
+            .into())
+        },
+    },
+    // 全体 このカードは、自分の手札を{n}枚、ロストゾーンに置かなければ使えない。おたがいの場のポケモンについている「ポケモンのどうぐ」と場に出ている「スタジアム」の中から1枚選び、ロストゾーンに置く。（値 1）
+    Entry {
+        key: "このカードは、自分の手札を1枚、ロストゾーンに置かなければ使えない。\
+              おたがいの場のポケモンについている「ポケモンのどうぐ」と場に出ている「ス\
+              タジアム」の中から1枚選び、ロストゾーンに置く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::If {
+                cond: Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Tools(Target::BothFields),
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                then: Box::new(Effect::If {
+                    cond: Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    then: Box::new(Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Tools(Target::BothFields),
+                                    filter: CardFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(0),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(0),
+                                    to: Destination::LostZone,
+                                },
+                            ]),
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Stadium,
+                                    filter: CardFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(1),
+                                    to: Destination::LostZone,
+                                },
+                            ]),
+                        ],
+                    }),
+                    otherwise: Some(Box::new(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Tools(Target::BothFields),
+                            filter: CardFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::LostZone,
+                        },
+                    ]))),
+                }),
+                otherwise: Some(Box::new(Effect::If {
+                    cond: Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    then: Box::new(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Stadium,
+                            filter: CardFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(1),
+                            to: Destination::LostZone,
+                        },
+                    ])),
+                    otherwise: Some(Box::new(Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![],
+                    })),
+                })),
+            })
+            .when(Cond::Or(vec![
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Tools(Target::BothFields),
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+            ]))
+            .cost(UseCost::LoseFromHand { count: 1 })
             .into())
         },
     },
@@ -11629,6 +11840,42 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     },
                 ]),
             ))
+            .into())
+        },
+    },
+    // 句 自分の山札を上から{n}枚見て、その中からカードを{n}枚選び、手札に加える。（値 5、3）
+    // 規則 注記 残りのカードはロストゾーンに置く。
+    Entry {
+        key: "自分の山札を上から5枚見て、その中からカードを3枚選び、手札に加える。\
+              残りのカードはロストゾーンに置く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(5),
+                    store: Var(0),
+                },
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Looked(Var(0)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(n(3)),
+                    store: Var(1),
+                },
+                Effect::MoveCards {
+                    cards: Var(1),
+                    to: Destination::Hand,
+                },
+                Effect::CollectCards {
+                    from: CardSource::Looked(Var(0)),
+                    filter: CardFilter::Any,
+                    store: Var(2),
+                },
+                Effect::MoveCards {
+                    cards: Var(2),
+                    to: Destination::LostZone,
+                },
+            ]))
             .into())
         },
     },

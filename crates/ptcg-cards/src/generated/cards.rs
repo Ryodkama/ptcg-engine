@@ -1866,6 +1866,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 相手の山札を上から{n}枚、ロストゾーンに置く。（値 1）
+    Entry {
+        key: "相手の山札を上から1枚、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::LoseDeckTop {
+                player: PlayerSpec::Opponent,
+                count: n(1),
+                store: Var(0),
+            }))
+        },
+    },
     // 句 相手の山札を上から{n}枚トラッシュする。（値 1）
     Entry {
         key: "相手の山札を上から1枚トラッシュする。",
@@ -2148,6 +2159,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     player: PlayerSpec::Opponent,
                     count: n(1),
                     store: Var(1),
+                },
+            ])))
+        },
+    },
+    // 句 相手の手札からオモテを見ないで{n}枚選び、ロストゾーンに置く。（値 1）
+    Entry {
+        key: "相手の手札からオモテを見ないで1枚選び、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::PickUnseen {
+                    player: PlayerSpec::Opponent,
+                    count: n(1),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
                 },
             ])))
         },
@@ -8465,6 +8493,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 句 自分の山札を上から{n}枚、ロストゾーンに置く。（値 3）
+    Entry {
+        key: "自分の山札を上から3枚、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::LoseDeckTop {
+                player: PlayerSpec::You,
+                count: n(3),
+                store: Var(0),
+            }))
+        },
+    },
     // 全体 自分の山札を上から{n}枚トラッシュし、その中からカードを1枚選び、相手に見せて、手札に加える。（値 3）
     Entry {
         key: "自分の山札を上から3枚トラッシュし、その中からカードを1枚選び、\
@@ -8640,6 +8679,41 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 count: n(4),
                 store: Var(0),
             }))
+        },
+    },
+    // 句 自分の山札を上から{n}枚見て、その中からカードを{n}枚選び、手札に加える。（値 4、2）
+    // 規則 注記 残りのカードはロストゾーンに置く。
+    Entry {
+        key: "自分の山札を上から4枚見て、その中からカードを2枚選び、手札に加える。\
+              残りのカードはロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(4),
+                    store: Var(0),
+                },
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Looked(Var(0)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(n(2)),
+                    store: Var(1),
+                },
+                Effect::MoveCards {
+                    cards: Var(1),
+                    to: Destination::Hand,
+                },
+                Effect::CollectCards {
+                    from: CardSource::Looked(Var(0)),
+                    filter: CardFilter::Any,
+                    store: Var(2),
+                },
+                Effect::MoveCards {
+                    cards: Var(2),
+                    to: Destination::LostZone,
+                },
+            ])))
         },
     },
     // 句 自分の山札を上から{n}枚見て、好きな順番に入れ替えて、山札の上にもどす。（値 4）

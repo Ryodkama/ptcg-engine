@@ -847,6 +847,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 句 このポケモンがいるかぎり、相手がとるサイドは、手札には加えず、ロストゾーンに置く。
+    Entry {
+        key: "このポケモンがいるかぎり、相手がとるサイドは、手札には加えず、\
+              ロストゾーンに置く。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                ContinuousEffect::PrizesToLostZone,
+            )]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、相手が手札からポケモンを出して進化させるたび、そのポケモンにダメカンを{n}個のせる。この効果は、この特性を持つポケモンが何匹いても、重ならない。（値 4）
     Entry {
         key: "このポケモンがいるかぎり、相手が手札からポケモンを出して進化させるたび、\
@@ -3257,6 +3268,47 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     player: PlayerSpec::You,
                     count: n(2),
                 })
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 句 自分の山札を上から{n}枚見て、どちらか{n}枚を選び、手札に加える。（値 2、1）
+    // 規則 注記 残りのカードはロストゾーンに置く。
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              自分の山札を上から2枚見て、どちらか1枚を選び、手札に加える。\
+              残りのカードはロストゾーンに置く。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(2),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Hand,
+                    },
+                    Effect::CollectCards {
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::Any,
+                        store: Var(2),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(2),
+                        to: Destination::LostZone,
+                    },
+                ]))
                 .when(Cond::IsActive(Target::This)),
             ))
         },
@@ -5894,6 +5946,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 規則 〜なら、：自分のロストゾーンにカードが{n}枚以上ある（値 4） ＋ 句 このポケモンがワザを使うためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "自分のロストゾーンにカードが4枚以上あるなら、\
+              このポケモンがワザを使うためのエネルギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoAttackCost)
+                    .only_while(PassiveCondition::OwnLostZoneAtLeast(4)),
+            ]))
+        },
+    },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：自分の場に{kind}が{n}匹以上いる（値 2、、ワザ「ネコにこばん」を持つポケモン）
     // 句 自分の山札を{n}枚引く。（値 2）
     Entry {
@@ -7830,6 +7893,33 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         ),
                     ]),
                 )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、サポート）
+    // 規則 その後、 ＋ 句 このポケモンをロストゾーンに置く。
+    // 規則 注記 （ポケモン以外のカードは、すべてトラッシュする。）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュからサポートを1枚選び、相手に見せて、手札に加える。\
+              その後、このポケモンをロストゾーンに置く。\
+              （ポケモン以外のカードは、すべてトラッシュする。）",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Discard,
+                        CardFilter::Trainer(TrainerKind::Supporter),
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                    )
+                    .and_then(Effect::LosePokemon {
+                        target: Target::This,
+                    }),
+                ),
             ))
         },
     },

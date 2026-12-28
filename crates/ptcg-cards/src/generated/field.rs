@@ -47,6 +47,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 このポケモンと、ついているすべてのカードを、ロストゾーンに置く。
+    Entry {
+        key: "このポケモンと、ついているすべてのカードを、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ])))
+        },
+    },
     // 句 このポケモンと、ついているすべてのカードを、手札にもどす。
     Entry {
         key: "このポケモンと、ついているすべてのカードを、手札にもどす。",
@@ -699,6 +715,51 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 このワザは、自分のロストゾーンにカードが{n}枚以上あるときにしか使えない。（値 10）
+    // 句 ダメカン{n}個を、相手のポケモンに好きなようにのせる。（値 12）
+    Entry {
+        key: "このワザは、\
+              自分のロストゾーンにカードが10枚以上あるときにしか使えない。\
+              ダメカン12個を、相手のポケモンに好きなようにのせる。",
+        build: |_| {
+            Ok(usable_when(Cond::Compare(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::LostZone,
+                },
+                Cmp::Ge,
+                n(10),
+            ))
+            .and(effects(Effect::distribute_damage_counters(
+                PokemonGroup::Field(PlayerSpec::Opponent),
+                n(12),
+                Var(0),
+            ))))
+        },
+    },
+    // 句 このワザは、自分のロストゾーンにカードが{n}枚以上あるときにしか使えない。（値 10）
+    // 句 相手のバトルポケモンをきぜつさせる。
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "このワザは、\
+              自分のロストゾーンにカードが10枚以上あるときにしか使えない。\
+              相手のバトルポケモンをきぜつさせる。\
+              ［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |_| {
+            Ok(usable_when(Cond::Compare(
+                Expr::CardsIn {
+                    player: PlayerSpec::You,
+                    zone: CardZone::LostZone,
+                },
+                Cmp::Ge,
+                n(10),
+            ))
+            .and(effects(Effect::KnockOut {
+                target: Target::Active(PlayerSpec::Opponent),
+            }))
+            .and(vstar_power()))
+        },
+    },
     // 全体 このワザを使ったとき、自分のサイドの残り枚数が{n}枚なら、この対戦は自分の勝ちになる。（値 1）
     Entry {
         key: "このワザを使ったとき、自分のサイドの残り枚数が1枚なら、\
@@ -1198,6 +1259,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::Discard,
+                },
+            ])))
+        },
+    },
+    // 句 相手のトラッシュにある好きなカードを{n}枚、ロストゾーンに置く。（値 2）
+    Entry {
+        key: "相手のトラッシュにある好きなカードを2枚、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(n(2)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
                 },
             ])))
         },
