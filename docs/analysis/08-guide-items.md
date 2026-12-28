@@ -171,13 +171,16 @@
 - M2 の段階の項目は、受け持つ Issue が作る仕組みと、試験用のカード（#77）で確かめます。
 - M3 の段階の項目は、効果の種類が特定の実在のカード（写したワザを使う、退化させる、勝ちになる、など）にしか無いものです。受け持つ Issue は、そのテストが使う仕組み（ワザの段階、効果の解除、トリガーなど）を作り、テストは M3 でカードを書くときに足します。
 - 「M1 済み」の項目には M1 のテストがあります（`setup`、`turn`、`attack`、`knockout` のテスト）。#91 で、一覧の各項目にテストがあるかを確かめました（下の「テストの索引」）。
-- G43 は #91 で M3 に回しました。置き換える効果は 4 つの差し込み口で扱い（design-effects.md 5 章）、同じ差し込み口に 2 つ働いても結果が同じか（`SurviveAttack`）、別の差し込み口なので、順番を決める場面が今の仕組みでは起きません。起きる組み合わせのカードを書くときに、順番を決める判断とテストを足します。
+- G43 は #91 で M3 に回しました。置き換える効果は 4 つの差し込み口で扱い（design-effects.md 5 章）、当時は、同じ差し込み口に 2 つ働いても結果が同じか、別の差し込み口で、順番を決める場面がありませんでした。そのあと #226 で、コインを投げて残る特性と、残ったあとトラッシュするどうぐが重なるようになりました。持ち主には選ばせず、コインを先に投げます。オモテならどうぐが残り、ウラでもどうぐが働くので、持ち主が損をしない順です。
 - #129 で M3 の段階の項目を見直しました。M3 の 4 デッキ（#25）には、G20、G43、G51、G66、G76、G77、G86〜G88 にかかわるカードが無かったので、段階を M5 にし、#148 で追います。4 デッキのカードには置き換える効果が無く、G43 の場面も起きません。G76 は、`CardFilter::BasicEnergyOf` がカードの定義の種類で判定して派生値を見ないので仕組みとしては成り立っていますが、エネルギーのタイプを変える効果がまだ無いので、テストはその効果を書くときに足します。
-- G92 は、手札からのせて進化させたときと、時期の制限の書かれていない効果を #129 までに確かめました（下の索引）。山札からのせて進化させる効果はまだ無いので、その部分は #148 で追います。
+- G92 は、手札からのせて進化させたときと、時期の制限の書かれていない効果を #129 までに確かめました（下の索引）。山札からのせて進化させたときも、#148 で確かめました。
+- #148 で、M5 の段階の項目にテストを足しました。残るのは次の 2 つです。
+  - G51：「手札に加える前に」の特性を持つカードがまだ使えないので、#271 で追います。
+  - G76 の「エネルギーのタイプを変える効果に左右されない」：その効果を持つカードが、今のカードデータにありません。足すときにテストを書きます。
 
 ## テストの索引
 
-M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の段階の項目は #129 で足しました。テストは `crates/ptcg-engine/src/` からのファイルと関数の名前で書きます。
+M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の段階の項目は #129、M5 の段階の項目は #148 で足しました。テストは `crates/ptcg-engine/src/` からのファイルと関数の名前で書きます。
 
 | 番号 | テスト |
 | --- | --- |
@@ -200,6 +203,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G17 | `effect/tests/choices.rs` `searching_the_deck_for_a_kind_may_find_nothing_but_any_card_must_be_taken` |
 | G18 | `effect/tests/choices.rs` `searching_shuffles_even_when_nothing_is_taken`、`looking_at_the_top_shuffles_even_when_no_card_goes_back` |
 | G19 | `effect/tests/choices.rs` `benching_from_the_deck_with_a_full_bench_does_not_look`、`looking_to_bench_with_a_full_bench_does_not_look`、`play/tests.rs` `a_full_bench_blocks_trainers_that_only_bench_pokemon` |
+| G20 | `attack/tests/borrowed.rs` `a_copied_attack_is_used_by_the_copier`、`a_borrowed_attack_counts_as_the_last_attack_by_its_name` |
 | G21 | `damage.rs` `the_six_steps_run_in_the_guide_order` |
 | G22 | `damage.rs` `zero_base_ends_before_the_attackers_bonus`、`attack/tests/procedure.rs` `zero_times_damage_ends_before_the_attackers_bonus` |
 | G23 | `damage.rs` `attacker_and_defender_effects_down_to_zero_end_the_calculation`、`resistance_down_to_zero_or_below_ends_the_calculation`、`weakness_to_zero_is_not_cut_off` |
@@ -222,6 +226,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G40 | `attack/tests/prevention.rs` `protection_gained_later_keeps_effects_already_received` |
 | G41 | `play/tests.rs` `a_pokemon_guarded_from_trainers_does_not_stop_the_card` |
 | G42 | `knockout/tests/effects.rs` `survive_attack_leaves_ten_hp_only_from_full_hp`、`survive_attack_works_through_the_attack_procedure` |
+| G43 | `attack/tests/incoming.rs` `a_survival_tool_is_discarded_after_saving_its_holder`。結果の違う 2 つは、コインを投げる特性を先に行う順に決めている（design-effects.md 5 章。#226） |
 | G44 | `knockout/tests/effects.rs` `prize_count_effects_change_the_prizes_taken`、`a_tool_changes_the_prizes_taken` |
 | G45 | `trigger/tests.rs` `the_orderer_is_fixed_for_each_timing`、`the_turn_player_orders_attach_triggers_one_at_a_time`、`the_damaged_side_orders_on_damaged_triggers`、`knockout/tests/effects.rs` `simultaneous_on_knock_out_effects_are_ordered_by_the_turn_player_before_trashing`、`checkup/tests.rs` `the_next_player_may_put_checkup_effects_before_the_conditions` |
 | G46 | `trigger/tests.rs` `the_orderer_is_fixed_for_each_timing`。今の時期は、どれもガイドに順番を決める人の記述がある。記述の無い時期を足すときに、`TriggerTiming::orderer` とテストを足す |
@@ -243,6 +248,7 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G63 | `victory.rs` `simultaneous_conditions_follow_the_table`、`every_combination_compares_the_number_of_conditions`、`knockout/tests.rs` `simultaneous_knock_outs_of_the_last_pokemon_are_judged_by_the_table`、`turn/tests.rs` `deck_out_together_with_the_opponents_empty_field_is_a_draw` |
 | G64 | `knockout/tests.rs` `knocking_out_the_last_pokemon_wins_after_taking_prizes`、`turn/tests.rs` `player_who_cannot_draw_at_turn_start_loses`、`empty_deck_loses_only_when_its_owner_must_draw` |
 | G65 | `knockout/tests.rs` `a_draw_ends_the_game_unless_tiebreak_is_enabled`、`in_a_tiebreak_taking_more_prizes_wins_at_once`、`a_draw_in_a_tiebreak_starts_another_tiebreak`、`victory.rs` `in_a_tiebreak_fewer_prizes_left_than_the_opponent_wins` |
+| G66 | `ptcg-cards` の `generated/pool_tests/attacks.rs` `the_attack_wins_with_one_prize_left`（プレイヤーを守る効果とは組み合わせていない） |
 | G67 | `derived/tests.rs` `cannot_wins_over_no_retreat_cost`、`can_works_only_where_the_rule_forbids_and_loses_to_cannot` |
 | G68 | `derived/tests.rs` `increases_and_decreases_add_up`、`removal_wins_over_increases` |
 | G69 | `derived/tests.rs` `conditional_cost_ignores_increases_and_decreases` |
@@ -252,6 +258,8 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G73 | `derived/tests.rs` `abilities_negating_each_other_both_disappear`、`ability_negation_is_simultaneous_not_chained` |
 | G74 | `derived/tests.rs` `all_types_energy_counts_as_every_type` |
 | G75 | `derived/tests.rs` `multi_count_energy_counts_by_units`、`one_unit_may_be_paid_with_a_two_unit_card`、`play/tests.rs` `retreat_counts_energy_in_units` |
+| G76 | `effect/tests/sources.rs` `typed_energy_includes_all_type_energies`（特殊エネルギーを数えないことだけ。タイプを変える効果はまだ無い） |
+| G77 | `attack/tests/borrowed.rs` `borrowed_attacks_are_not_the_pokemons_own`、`ptcg-cards` の `generated/fossil_tests.rs` `a_lent_attack_is_not_an_attack_the_pokemon_has` |
 | G78 | `applied/tests.rs` `this_turn_ends_with_the_turn_before_the_checkup`、`opponents_next_turn_works_only_in_that_turn`、`own_next_turn_works_only_in_that_turn`、`until_end_of_opponents_next_turn_includes_the_checkup_before_it`、`until_end_of_own_next_turn_includes_the_checkups_before_it`、`checkup/tests.rs` `effects_resolved_in_the_checkup_see_the_checkup_phase` |
 | G79 | `applied/tests.rs` `retreating_clears_the_effects_of_the_pokemon_going_to_the_bench`、`switching_clears_the_effects_of_the_pokemon_going_to_the_bench`、`evolving_keeps_the_pokemon_but_clears_its_effects`、`condition/tests.rs` `retreating_recovers_from_all_conditions`、`evolving_recovers_from_all_conditions` |
 | G80 | `applied/tests.rs` の G79 の 3 つ。かける効果の出どころをトレーナーズにしている |
@@ -260,10 +268,13 @@ M1・M2 の段階の項目と、それを確かめるテスト（#91）。M3 の
 | G83 | `play/tests.rs` `an_ability_is_once_per_turn_for_each_pokemon`、`a_pokemon_that_returns_to_play_can_use_its_ability_again` |
 | G84 | `play/tests.rs` `same_name_abilities_are_once_per_turn_even_after_leaving_play` |
 | G85 | `effect/tests/conditions.rs` `healed_this_turn_survives_returning_to_the_bench`、`healing_nothing_is_not_healing`、`healing_twice_meets_the_condition_once`、`moved_from_bench_and_evolved_this_turn`、`knocked_out_during_the_last_turn` |
+| G86 | `effect/tests/field.rs` `devolving_returns_the_top_card_and_keeps_the_rest`、`devolving_clears_the_effects_on_the_pokemon`、`a_pokemon_devolved_this_turn_cannot_evolve`、`knockout/tests/bench.rs` `devolving_the_tagged_pokemon_trims_before_the_knock_out` |
+| G87 | `effect/tests/field.rs` `devolving_returns_the_top_card_and_keeps_the_rest`、`ptcg-cards` の `generated/deck_tests.rs` `a_pokemon_can_be_devolved_once_or_twice` |
+| G88 | `ptcg-cards` の `generated/pool_tests/last_cards.rs` `the_used_ability_is_inherited` |
 | G89 | `turn/actions/tests.rs` `retreat_discards_the_energy_and_switches_with_a_bench_pokemon`、`retreat_is_not_offered_without_enough_energy_or_a_bench_pokemon`、`retreat_works_with_a_full_bench`、`condition/tests.rs` `asleep_or_paralyzed_pokemon_cannot_attack_or_retreat`、`derived/tests.rs` `cannot_wins_over_no_retreat_cost` |
 | G90 | `effect/tests/instructions.rs` `switching_needs_no_retreat_cost_and_clears_effects_of_the_benched` |
 | G91 | `turn/actions/tests/evolve.rs` `evolution_is_not_offered_on_either_players_first_turn`、`pokemon_put_into_play_this_turn_cannot_evolve`、`pokemon_evolved_this_turn_cannot_evolve_again` |
-| G92 | `trigger/tests.rs` `declared_ability_is_offered_after_evolving_by_effect_from_hand`、`evolving_by_an_effect_without_a_restriction_works_on_new_pokemon`。山札からのせたときは #148 |
+| G92 | `trigger/tests.rs` `declared_ability_is_offered_after_evolving_by_effect_from_hand`、`evolving_by_an_effect_without_a_restriction_works_on_new_pokemon`。`effect/tests/evolution.rs` `only_evolving_from_the_hand_lets_the_ability_be_used` |
 | G93 | `play/tests.rs` `supporters_are_once_per_turn`、`stadiums_are_once_per_turn_and_not_with_the_same_name` |
 | G94 | `play/tests.rs` `attaching_by_an_effect_is_counted_apart_from_the_hand_attach` |
 | G95 | `play/tests.rs` `trainers_that_would_change_nothing_cannot_be_played`、`healing_a_chosen_pokemon_needs_a_damaged_one`、`healing_the_pokemon_that_get_heads_needs_a_damaged_one` |
