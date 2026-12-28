@@ -11,8 +11,8 @@ use std::sync::Arc;
 use ptcg_cards::CardDb;
 use ptcg_engine::{
     CardId, CardIdx, Choice, DecisionKind, EffectPrompt, Event as EngineEvent, EventLog,
-    GameConfig, GameState, Location, NewActiveReason, Outcome, PendingDecision, PlayerId, RuleSet,
-    StepResult, Zone,
+    GameConfig, GameState, Location, NewActiveReason, Outcome, PendingDecision, PlayerId,
+    ResolvingView, RuleSet, StepResult, Zone,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
@@ -271,10 +271,7 @@ impl Recorder {
             *deck = after.to_vec();
         }
         for player in PlayerId::ALL {
-            let mut left = left_hand(player, &events);
-            if left.is_empty() {
-                left = shown_from_hand(player, state.zones(player).hand(), &events);
-            }
+            let left = left_hand(player, &events);
             if !left.is_empty() {
                 self.hints.push(Event::LeftHand(player, ids(state, &left)));
             }
@@ -466,6 +463,12 @@ impl Recorder {
                 prompt: EffectPrompt::YesNo | EffectPrompt::Reflip { .. },
                 ..
             } => {
+                // オモテを見ないで選んで見たカードを、C++ 版でも同じにする。
+                let seen = held_in_opponents_hand(state, player);
+                if !seen.is_empty() {
+                    self.events
+                        .push(Event::LeftHand(player.opponent(), ids(state, &seen)));
+                }
                 self.observe(format!("yesno {}", p(player)), None);
                 let yes = if choice == Choice::Yes {
                     true
@@ -694,27 +697,17 @@ fn left_hand(player: PlayerId, events: &[EngineEvent]) -> Vec<CardIdx> {
         .collect()
 }
 
-/// `player` の手札に残っていて、相手だけに見せたカード。オモテを見ないで選んで見るカードを、C++ 版でも
-/// 同じにするのに使う。`hand` は今の手札。
-fn shown_from_hand(player: PlayerId, hand: &[CardIdx], events: &[EngineEvent]) -> Vec<CardIdx> {
-    let arrived: Vec<CardIdx> = events
+/// `player` が使っている効果が見ている、相手の手札のカード。
+fn held_in_opponents_hand(state: &GameState, player: PlayerId) -> Vec<CardIdx> {
+    let hand = state.zones(player.opponent()).hand();
+    state
+        .observe(player)
+        .resolving()
         .iter()
-        .flat_map(deck_moves)
-        .map(|(card, _, _)| card)
-        .collect();
-    let mut shown = Vec::new();
-    for event in events {
-        if let EngineEvent::CardRevealed { card, owner, to } = event
-            && *owner == player
-            && *to != player
-            && hand.contains(&card.idx())
-            && !arrived.contains(&card.idx())
-            && !shown.contains(&card.idx())
-        {
-            shown.push(card.idx());
-        }
-    }
-    shown
+        .flat_map(ResolvingView::held)
+        .map(|card| card.idx())
+        .filter(|card| hand.contains(card))
+        .collect()
 }
 
 /// 山札にもどしたあと切らなかったときの、最後にもどした直後の並び（下から上）。もどしていないか、
