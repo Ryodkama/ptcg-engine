@@ -438,7 +438,10 @@ fn energies_paid_as_the_cost_stay_in_the_discard() {
     choose(&mut game, FIRE);
     choose(&mut game, FIRE);
     assert_eq!(offered(&mut game), [GRASS, LIGHTNING]);
+    // 「4枚まで」は 1 枚以上（上級ガイド p.41）。
+    assert!(!game.offers(Choice::Done));
     choose(&mut game, GRASS);
+    assert!(game.offers(Choice::Done));
     choose(&mut game, LIGHTNING);
     assert_main(&mut game, YOU);
     assert_eq!(game.ids(YOU, Zone::Hand), [GRASS, LIGHTNING]);
@@ -725,6 +728,8 @@ fn an_ability_ends_the_turn() {
     assert!(!none.offers(active_ability(&none)));
     let mut game = game(CARD);
     game.apply(active_ability(&game));
+    // 番は終わるが、トラッシュから 1 枚以上を選ぶ（上級ガイド p.41）。
+    assert!(!game.offers(Choice::Done));
     choose(&mut game, CARD);
     game.done();
     // つけるエネルギーと、つける先。
@@ -732,6 +737,37 @@ fn an_ability_ends_the_turn() {
     choose(&mut game, USER);
     assert_main(&mut game, OPPONENT);
     assert_eq!(energies(&game, YOU), 1);
+}
+
+/// コインのあとでも、「4枚まで」は 1 枚以上（上級ガイド p.41）。
+#[effect_test(
+    "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを1個選び、トラッシュする。"
+)]
+fn an_ability_attaches_or_discards_after_a_coin() {
+    let text = "自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。ウラなら、このポケモンについているエネルギーを1個選び、トラッシュする。";
+    let used = |coin| {
+        let mut holder = user();
+        holder.abilities.push(ability(text));
+        let you = side()
+            .active(pokemon(USER).energies([FIRE]))
+            .discard([GRASS, LIGHTNING]);
+        let card = trainer(CARD.0, TrainerKind::Item, NOT_TESTED);
+        let mut game = scenario(holder, card, you, foe()).coins([coin]).build();
+        game.apply(active_ability(&game));
+        game
+    };
+    let mut game = used(Heads);
+    assert!(!game.offers(Choice::Done));
+    choose(&mut game, GRASS);
+    game.done();
+    assert_main(&mut game, YOU);
+    assert_eq!(energies(&game, YOU), 2);
+    assert_eq!(game.ids(YOU, Zone::Discard), [LIGHTNING]);
+
+    let mut game = used(Tails);
+    choose(&mut game, FIRE);
+    assert_main(&mut game, YOU);
+    assert_eq!(energies(&game, YOU), 0);
 }
 
 /// 新しく場に出したポケモンも、ワザを使えない（公式 Q&A のカスミの元気）。

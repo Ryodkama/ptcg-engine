@@ -1701,25 +1701,20 @@ fn effects_on_your_field_for_a_while() {
     ));
 }
 
-/// 今のエンジンでは 1 つ以上を選ばせられない「●●まで」は、組み立てない（#164）。
+/// 見える領域から「●●まで」選ぶ効果は、ほかの効果のあとやどうぐの効果でも組み立てる。1 枚以上を選ばせるのは
+/// エンジン。
 #[test]
-fn choosing_up_to_from_visible_zones_must_come_first() {
+fn choosing_up_to_from_visible_zones_may_come_later() {
     for text in [
         "自分の山札を2枚引く。自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。",
         "自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。自分の山札を2枚引く。",
         "コインを1回投げオモテなら、自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。",
     ] {
-        assert!(
-            is_rule(&try_trainer(TrainerKind::Item, text).unwrap_err()),
-            "{text}"
-        );
+        let read = try_trainer(TrainerKind::Item, text);
+        assert!(read.is_ok(), "{text}: {read:?}");
     }
-    // どうぐの効果では、最初の選択でも 0 を選べてしまう
     let tool = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分のトラッシュから基本エネルギーを2枚まで選び、相手に見せて、手札に加える。";
-    assert!(is_rule(&try_trainer(TrainerKind::Tool, tool).unwrap_err()));
-    // 「その後、」の文は、前の文で 1 枚も動かさなければ行わないので、組み立てられる
-    let then = "自分のトラッシュからポケモンを5枚まで選び、相手に見せて、山札にもどして切る。その後、山札を3枚引く。";
-    assert!(try_trainer(TrainerKind::Supporter, then).is_ok());
+    assert!(try_trainer(TrainerKind::Tool, tool).is_ok());
 }
 
 // --- 生成した登録 ---

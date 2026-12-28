@@ -71,6 +71,9 @@ pub(crate) struct EffectFrame {
     /// 選ぶ前に、まだ知らないカードを見たか。見ただけでも状況は変わる。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     saw_unseen: bool,
+    /// 「それぞれ●枚まで」のように続けて選ぶ、次の選択と合わせて 1 枚以上にする選択の変数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chosen_together: Option<Var>,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
     /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
@@ -468,6 +471,7 @@ impl EffectFrame {
             listened: false,
             vars: Vars::default(),
             saw_unseen: false,
+            chosen_together: None,
             watchers: BTreeMap::new(),
             looked: None,
             performed: 0,
@@ -1411,10 +1415,10 @@ impl EffectFrame {
             } => {
                 let available = self.scope(state).pokemon_group(from, filter).len();
                 let picks = self.picks(state, &selection, available, Strictness::Exact);
-                // 「●●匹まで」は、トレーナーズと特性の始めの選択なら 1 匹以上（上級ガイド p.41）。ワザは 0 匹でもよい。
                 let picks = if picks.min() == 0
                     && matches!(selection, Selection::UpTo(_))
-                    && self.is_first_choice_of_user(chooser)
+                    && self.is_not_attack()
+                    && !self.adds_to_chosen(filter)
                 {
                     Picks::new(1, picks.max()).unwrap_or(picks)
                 } else {
@@ -2770,8 +2774,10 @@ impl EffectFrame {
             | Selection::Repeated(_)
             | Selection::All => None,
         };
+        let needs_one = self.up_to_needs_one(state, chooser, from, selection, store);
         let picks = if picks.min() == 0
-            && ((must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
+            && (needs_one
+                || (must_take_any(from, &filter, selection) && self.any_card_rule_applies(state))
                 || self.choosing_none_is_futile(state, chooser, from, selection, store))
         {
             Picks::new(1, picks.max()).unwrap_or(picks)
@@ -2806,6 +2812,62 @@ impl EffectFrame {
                 }
             },
         }
+    }
+
+    /// ワザのほかの効果か。「●●まで」は 1 から ●● までの数で、0 を選べるのはワザと、見えない領域から選ぶ
+    /// ときだけ（上級ガイド p.41）。
+    fn is_not_attack(&self) -> bool {
+        match self.origin {
+            Origin::Attack(_) => false,
+            Origin::Trainer(_) | Origin::Ability(_) | Origin::Tool(_) | Origin::Energy(_) => true,
+        }
+    }
+
+    /// 「●●匹まで」の 1 匹目をもう選んでいて、2 匹目からを選ぶ条件か。
+    fn adds_to_chosen(&self, filter: PokemonFilter) -> bool {
+        matches!(filter, PokemonFilter::OtherWithTag(first, _) if !self.vars.pokemon(first).is_empty())
+    }
+
+    /// 見える領域から「●●まで」選ぶので、1 枚以上を選ばせるか（上級ガイド p.41）。「それぞれ●枚まで」の
+    /// ように続けて選ぶときは、合わせて 1 枚以上にする。
+    fn up_to_needs_one(
+        &mut self,
+        state: &GameState,
+        chooser: PlayerSpec,
+        from: CardSource,
+        selection: &Selection,
+        store: Var,
+    ) -> bool {
+        let before = self.chosen_together.take();
+        if !self.is_not_attack()
+            || !is_up_to(selection)
+            || self.hidden_from_others(state, from, self.player(chooser))
+        {
+            return false;
+        }
+        let before = before.filter(|&var| !self.vars.cards(var).is_empty());
+        let mut next = self.tasks.iter().rev().map_while(|task| {
+            let Task::Run(Effect::ChooseCards {
+                chooser: by,
+                from: of,
+                filter,
+                selection,
+                ..
+            }) = task
+            else {
+                return None;
+            };
+            (*by == chooser && *of == from && is_up_to(selection)).then_some(filter)
+        });
+        let Some(second) = next.next() else {
+            return before.is_none();
+        };
+        let scope = self.scope(state);
+        let mut later = std::iter::once(second).chain(next);
+        let later = later.any(|filter| !scope.source_cards(from, filter).is_empty());
+        // 前の選択で選んでいれば、その変数のまま次へ渡す。
+        self.chosen_together = Some(before.unwrap_or(store));
+        before.is_none() && !later
     }
 
     /// トレーナーズか特性を使ったプレイヤーの、最初の選択か。
@@ -3103,6 +3165,20 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         | CardSource::Chosen(_) => false,
     };
     from_deck && filter.is_any() && matches!(selection, Selection::UpTo(_))
+}
+
+/// 「●●まで」か。ベンチの空きまでは「好きなだけ」なので含めない。
+fn is_up_to(selection: &Selection) -> bool {
+    match selection {
+        Selection::UpTo(count) => !matches!(count, Expr::BenchRoom(_)),
+        Selection::UpToUnits(_) => true,
+        Selection::Exactly(_)
+        | Selection::AnyNumber
+        | Selection::Between(..)
+        | Selection::Repeated(_)
+        | Selection::Units(_)
+        | Selection::All => false,
+    }
 }
 
 /// 手札、山札、トラッシュから選ぶときは、同じカードを 1 つの選択肢にまとめる

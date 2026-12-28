@@ -3,17 +3,16 @@
 
 use ptcg_cards::parts::{
     AttackText, TrainerText, active_in_setup, also_damage, also_damage_by, become_damage,
-    before_damage, bonus_damage, declared, effects, passives, stadium_use, times_damage,
-    triggered_once, unprinted,
+    before_damage, bonus_damage, effects, passives, stadium_use, times_damage, triggered_once,
+    unprinted,
 };
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
     Ability, AttackSource, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
-    ContinuousEffect, DamageCondition, DamageSpec, Declared, DeclaredWhen, Destination, Duration,
-    Effect, Expr, FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
-    PokemonFilter, PokemonGroup, Position, PrizeChange, Recipients, Selection, Skill,
-    SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    UseEffect, WeaknessRule, Whose,
+    ContinuousEffect, DamageCondition, DamageSpec, Destination, Duration, Effect, Expr,
+    FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
+    PokemonGroup, Position, PrizeChange, Recipients, Selection, Skill, TagFilter, Target,
+    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, WeaknessRule, Whose,
 };
 
 use super::{Whole, draw_up_to};
@@ -467,40 +466,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |_, _| {
             let stay = ContinuousEffect::CountersCannotMove;
             Ok(passives(vec![both_fields(all(Position::Any), stay)]))
-        },
-    },
-    Whole {
-        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
-              このポケモンをバトルポケモンと入れ替える。\
-              入れ替えた場合、自分の場のポケモンについているエネルギーを好きなだけ選び、このポケモンにつけ替える。",
-        build: |_, v| {
-            let (this, energies) = (v.fresh()?, v.fresh()?);
-            let switch = Effect::seq([
-                Effect::CollectPokemon {
-                    target: Target::This,
-                    store: this,
-                },
-                Effect::Switch {
-                    player: YOU,
-                    with: this,
-                    receiver: SwitchReceiver::Benched,
-                },
-            ]);
-            let gather = Effect::seq([
-                Effect::ChooseCards {
-                    chooser: YOU,
-                    from: CardSource::Attached(Target::FieldExceptThis(YOU)),
-                    filter: CardFilter::Any,
-                    selection: Selection::AnyNumber,
-                    store: energies,
-                },
-                Effect::AttachEnergy {
-                    cards: energies,
-                    to: Target::This,
-                },
-            ]);
-            let when = DeclaredWhen::PlayedToBench;
-            Ok(declared(Declared::new(when, switch.and_then(gather))))
         },
     },
     Whole {

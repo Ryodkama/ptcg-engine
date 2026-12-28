@@ -2678,28 +2678,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::BasicEnergy,
                         CardFilter::NotChosen(Var(0)),
                     ]),
-                    selection: Selection::Exactly(n(1)),
+                    selection: Selection::UpTo(n(4)),
                     store: Var(1),
                 },
                 Effect::MoveCards {
                     cards: Var(1),
-                    to: Destination::Hand,
-                },
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Discard,
-                    },
-                    filter: CardFilter::AllOf(vec![
-                        CardFilter::BasicEnergy,
-                        CardFilter::NotChosen(Var(0)),
-                    ]),
-                    selection: Selection::UpTo(n(3)),
-                    store: Var(2),
-                },
-                Effect::MoveCards {
-                    cards: Var(2),
                     to: Destination::Hand,
                 },
             ]))
@@ -8480,7 +8463,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 zone: CardZone::Discard,
                             },
                             filter: CardFilter::BasicEnergy,
-                            selection: Selection::UpTo(n(1)),
+                            selection: Selection::Between(n(0), n(1)),
                             store: Var(0),
                         },
                         Effect::AttachEnergy {
