@@ -9,6 +9,7 @@ use crate::ids::PokemonId;
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::state::GameState;
 use crate::testing::{OPPONENT, pokemon};
+use crate::zones::Location;
 
 /// 上級ガイド p.17：効果の一部に従えなくても、従える部分だけを行う。山札が 1 枚なら 1 枚だけ引き、
 /// 効果で引けなくても負けない。
@@ -1287,4 +1288,65 @@ fn hiding_no_cards_does_not_count_for_and_then() {
         assert_eq!(game.ids(YOU, Zone::Hand).len(), drawn);
         assert_eq!(game.ids(OPPONENT, Zone::Deck).len(), opponent_hand);
     }
+}
+
+/// 「このポケモンがバトル場をはなれたら、この効果はなくなる」。もどっても、なくなったまま。
+#[test]
+fn a_player_effect_can_end_when_its_user_leaves_the_active_spot() {
+    use crate::catalog::{ContinuousEffect, TrainerKind};
+
+    let effect = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        recipients: Recipients::Players(Whose::Own),
+        effect: ContinuousEffect::CannotPlay(TrainerKind::Item),
+        duration: Duration::OpponentsNextTurnWhileUserActive,
+        per: None,
+    };
+    let side = || {
+        let side = Side::new().active(MON).bench(OTHER).deck([FILLER; 3]);
+        side.hand([EVOLVED]).prizes([OTHER])
+    };
+    let started = || {
+        let mut game = Scenario::new(cards()).you(side()).opponent(side()).build();
+        game.resolve(effect.clone());
+        assert_resolved(&mut game);
+        game
+    };
+    let on_opponent = |game: &Game| game.state().player_effects().holders().count();
+
+    let mut game = started();
+    let json = serde_json::to_value(game.state()).unwrap();
+    let restored = GameState::restore(json, cards()).unwrap();
+    assert_eq!(&restored, game.state());
+    let seen = game.state().observe(OPPONENT);
+    assert!(seen.player(OPPONENT).effects()[0].while_user_active());
+    // 相手のポケモンが入れ替わっても残る。
+    let theirs = game.bench(OPPONENT, 0).card();
+    game.state_mut().switch_active(OPPONENT, theirs).unwrap();
+    assert_eq!(on_opponent(&game), 1);
+    game.end_turn();
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    let may_play = |game: &Game| {
+        let derived = game.state().derived();
+        derived.may_play(OPPONENT, TrainerKind::Item)
+    };
+    assert!(!may_play(&game));
+    let user = game.active(YOU).card();
+    let benched = game.bench(YOU, 0).card();
+    game.state_mut().switch_active(YOU, benched).unwrap();
+    game.state_mut().switch_active(YOU, user).unwrap();
+    assert_eq!(on_opponent(&game), 0);
+    assert!(may_play(&game));
+
+    let mut game = started();
+    let user = game.active(YOU).card();
+    game.state_mut().return_pokemon_to_hand(user).unwrap();
+    assert_eq!(on_opponent(&game), 0);
+
+    // 進化しても、バトル場をはなれない。
+    let mut game = started();
+    let (evolution, base) = (game.in_hand(YOU, EVOLVED), game.active(YOU).card());
+    let hand = Location::new(YOU, Zone::Hand);
+    game.state_mut().evolve(evolution, hand, base).unwrap();
+    assert_eq!(on_opponent(&game), 1);
 }

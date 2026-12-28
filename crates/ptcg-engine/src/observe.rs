@@ -465,9 +465,17 @@ pub struct PlayerEffectView {
     source: Option<EffectSource>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     except: Vec<CardIdx>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    while_user_active: bool,
 }
 
 impl PlayerEffectView {
+    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。
+    #[must_use]
+    pub fn while_user_active(&self) -> bool {
+        self.while_user_active
+    }
+
     /// 受けたときに場にいて、効果を受けなかったポケモンの、いちばん上のカード。もう場にいないものは出さない。
     #[must_use]
     pub fn except(&self) -> &[CardIdx] {
@@ -715,11 +723,13 @@ impl GameState {
             setup: self.setup_report(owner),
             effects: self
                 .recorded_player_effects(owner)
-                .map(|(effect, period, source, except)| PlayerEffectView {
-                    effect: effect.clone(),
-                    period,
-                    source: self.effect_source(source),
-                    except: except
+                .map(|recorded| PlayerEffectView {
+                    effect: recorded.effect.clone(),
+                    period: recorded.period,
+                    source: self.effect_source(recorded.origin),
+                    while_user_active: recorded.while_user_active,
+                    except: recorded
+                        .except
                         .iter()
                         .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
                         .collect(),
@@ -1610,6 +1620,7 @@ mod tests {
             period: EffectPeriod::DuringTurn(turn + 1),
             source: Some(EffectSource::Trainer(ITEM)),
             except: Vec::new(),
+            while_user_active: false,
         };
         let all = (vec![retreat, listener.clone()], vec![on_player]);
         assert_eq!(seen(&mut game), all);
