@@ -2,7 +2,7 @@
 //! 数える式のテスト。
 
 use super::*;
-use crate::catalog::{CardTag, ContinuousEffect, Provides};
+use crate::catalog::{CardTag, ContinuousEffect, Provides, RetreatCost, UseEffect};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::ids::{NamePartId, OwnerId};
@@ -730,4 +730,119 @@ fn new_instructions_change_nothing_without_a_target() {
     let asleep = Side::new().active(pokemon(MON).condition(SpecialCondition::Asleep));
     assert!(changes(asleep, mon(), &recover));
     assert!(!changes(mon(), mon(), &recover));
+}
+
+/// 使っているトレーナーズを、手札にもどす命令。
+fn return_the_used_card() -> Effect {
+    Effect::seq([
+        collect(CardSource::Playing),
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+    ])
+}
+
+/// 使っている途中のカードは、手札にもどせばトラッシュされない。
+#[test]
+fn a_trainer_in_use_can_return_to_the_hand() {
+    const CARD: CardId = CardId(31);
+    let draw = Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(1),
+    };
+    let cards = catalog()
+        .add_item(CARD, UseEffect::new(draw.and_then(return_the_used_card())))
+        .build();
+    let you = Side::new().active(MON).hand([CARD]).deck([OTHER]);
+    let mut game = Scenario::new(cards)
+        .you(you.prizes([OTHER]))
+        .opponent(Side::new().active(MON).prizes([OTHER]))
+        .build();
+    game.play(CARD);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER, CARD]);
+    assert_eq!(game.ids(YOU, Zone::Discard), []);
+    assert_eq!(game.ids(YOU, Zone::Playing), []);
+}
+
+/// 手札から使ったトレーナーズの効果でなければ、もどすカードは無い。
+#[test]
+fn nothing_returns_unless_a_trainer_is_in_use() {
+    let attacker = TestPokemon::basic(EnergyType::Fire, 100)
+        .attack(&[], 10)
+        .effect(return_the_used_card());
+    let cards = catalog().add_pokemon(EX, attacker).build();
+    let you = Side::new().active(EX).hand([OTHER]);
+    let mut game = Scenario::new(cards)
+        .you(you.prizes([OTHER]))
+        .opponent(Side::new().active(MON).deck([MON]).prizes([OTHER]))
+        .build();
+    game.use_attack(0);
+    game.decision();
+    assert_eq!(game.ids(YOU, Zone::Hand), [OTHER]);
+    assert_eq!(game.ids(YOU, Zone::Discard), []);
+}
+
+/// 同じタイプは 1 つと数える。基本エネルギーも、そのタイプで数える。
+#[test]
+fn types_are_counted_once_each() {
+    let count = |hand: &[CardId]| {
+        let effect = Effect::seq([
+            collect(CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            }),
+            Effect::PlaceDamageCounters {
+                target: Target::Active(OPP),
+                count: Expr::TypesOf(V0),
+            },
+        ]);
+        let you = Side::new().active(MON).hand(hand.to_vec());
+        let mut game = resolving_against(you, Side::new().active(MON), effect);
+        assert_resolved(&mut game);
+        game.damage_counters(OPPONENT).0
+    };
+    assert_eq!(count(&[]), 0);
+    assert_eq!(count(&[MON, EVOLVED]), 1);
+    assert_eq!(count(&[MON, OTHER, FILLER, EX]), 3);
+    assert_eq!(count(&[MON, FIRE_ENERGY]), 1);
+    assert_eq!(count(&[MON, WATER_ENERGY]), 2);
+}
+
+#[test]
+fn cards_are_filtered_by_the_printed_retreat_cost() {
+    let count = |retreat| {
+        let from = CardSource::Zone {
+            player: PlayerSpec::You,
+            zone: CardZone::Hand,
+        };
+        let filter = CardFilter::RetreatCostIs(RetreatCost(retreat));
+        let you = Side::new().active(MON).hand([MON, MON, FIRE_ENERGY, OTHER]);
+        let expr = Expr::CardsMatching { from, filter };
+        counted(you, Side::new().active(MON), expr)
+    };
+    assert_eq!(count(3), 2);
+    assert_eq!(count(2), 0);
+}
+
+/// 選択肢の番号が枚数になり、山札の枚数より多くは選べない。
+#[test]
+fn up_to_some_cards_are_discarded_from_the_deck() {
+    for (deck, most) in [(5, 3), (3, 3), (2, 2)] {
+        for count in 0..=most {
+            let effect = Effect::discard_deck_top_up_to(PlayerSpec::You, 3, V0);
+            let you = Side::new().active(MON).deck(vec![OTHER; deck]);
+            let mut game = resolving_against(you, Side::new().active(MON), effect);
+            let options: Vec<Choice> = (0..=most).map(Choice::Option).collect();
+            assert_eq!(game.decision().choices(), options);
+            game.choose_option(count);
+            assert_resolved(&mut game);
+            assert_eq!(game.ids(YOU, Zone::Discard).len(), usize::from(count));
+        }
+    }
+    let effect = Effect::discard_deck_top_up_to(PlayerSpec::You, 3, V0);
+    let you = Side::new().active(MON);
+    let mut empty = resolving_against(you, Side::new().active(MON), effect);
+    assert_resolved(&mut empty);
 }

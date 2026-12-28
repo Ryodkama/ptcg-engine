@@ -603,6 +603,7 @@ impl EffectFrame {
                     CardSource::Zone { .. }
                     | CardSource::Tools(_)
                     | CardSource::ThisCard
+                    | CardSource::Playing
                     | CardSource::Stadium
                     | CardSource::StadiumOf(_) => false,
                 };
@@ -1261,6 +1262,7 @@ impl EffectFrame {
             | CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => Watchers::EVERYONE,
         }
@@ -2897,6 +2899,7 @@ impl EffectFrame {
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => Vec::new(),
         };
@@ -2928,6 +2931,7 @@ impl EffectFrame {
             CardSource::Attached(_)
             | CardSource::Tools(_)
             | CardSource::ThisCard
+            | CardSource::Playing
             | CardSource::Stadium
             | CardSource::StadiumOf(_) => false,
             // 選んだカードのどれかが山札か選ぶ側の手札にあれば、ほかのプレイヤーには見えない。
@@ -3093,6 +3097,7 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_)
         | CardSource::Chosen(_) => false,
@@ -3131,6 +3136,7 @@ fn merges_copies(from: CardSource) -> bool {
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
+        | CardSource::Playing
         | CardSource::Stadium
         | CardSource::StadiumOf(_) => false,
     }
@@ -3408,7 +3414,7 @@ fn attach_energy(
 
 /// カードのある場所。
 enum Place {
-    /// 山札、手札、トラッシュ、サイド、場のスタジアム。
+    /// 山札、手札、トラッシュ、サイド、場のスタジアム、使っているトレーナーズ。
     Pile(Location),
     /// 場のポケモンのいちばん上のカード。
     Pokemon(Location),
@@ -3428,6 +3434,7 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
             Zone::Discard,
             Zone::Prizes,
             Zone::Stadium,
+            Zone::Playing,
         ] {
             if zones.contains(zone, card) {
                 return Some(Place::Pile(Location::new(player, zone)));

@@ -512,6 +512,7 @@ fn every_phrase_type_has_an_example() {
         .chain(LEADS.iter().map(|l| l.key))
         .chain(whole::ATTACKS.iter().map(|w| w.key))
         .chain(whole::decks::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
@@ -1401,6 +1402,7 @@ fn eval(e: &Expr) -> u16 {
         | Expr::Tails(_)
         | Expr::Count(_)
         | Expr::CountOf(..)
+        | Expr::TypesOf(_)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::RetreatCost(_)
@@ -1758,6 +1760,7 @@ fn committed_registrations_match_the_phrases() {
     let types = whole::ATTACKS
         .iter()
         .chain(whole::decks::ATTACKS)
+        .chain(whole::shown::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);
