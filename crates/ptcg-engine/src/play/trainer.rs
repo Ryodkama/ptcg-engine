@@ -97,10 +97,11 @@ pub(crate) fn played_together(
     (cards.len() == copies).then_some(cards)
 }
 
-/// `player` の手札にある、最初の `id` のカード。
+/// `player` の手札にある `id` のカードのうち、選択肢にするのと同じ 1 枚（[`GameState::copy_rank`]）。
 fn in_hand(state: &GameState, player: PlayerId, id: CardId) -> Option<CardIdx> {
-    let mut hand = state.zones(player).hand().iter().copied();
-    hand.find(|&card| state.card(card).is_some_and(|card| card.id() == id))
+    let hand = state.zones(player).hand().iter().copied();
+    hand.filter(|&card| state.card(card).is_some_and(|card| card.id() == id))
+        .min_by_key(|&card| state.copy_rank(card))
 }
 
 /// グッズかサポート `card` の効果を、`player` が今使えるか。手札から使うなら、`playing` はそのカード。
@@ -221,7 +222,10 @@ pub(crate) fn play(
             }
             state.mark_used(OncePerTurn::PlayStadium)?;
             let turn = state.turn();
-            state.history_mut().record_played(turn, player, card);
+            // どちらを選んでも、両者に見える記録が同じになるように、場のスタジアムを指すカードで残す。
+            if let Some(&stadium) = cards.first() {
+                state.history_mut().record_played(turn, player, stadium);
+            }
             // 出どころが変わって、残り HP がなくなることがある。きぜつを確かめてから次の行動を選ぶ。
             state.push_frame(Frame::Turn(TurnFrame::Main));
             state.push_frame(Frame::KnockOut(KnockOutFrame::Check));

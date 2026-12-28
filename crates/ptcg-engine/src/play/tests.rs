@@ -15,7 +15,7 @@ use crate::effect::{
     CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, Flips, PlayerSpec,
     PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
-use crate::ids::{AbilityIndex, CardId};
+use crate::ids::{AbilityIndex, CardId, CardIdx};
 use crate::state::{GameState, InvariantViolation, ZoneError};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::{Location, Zone};
@@ -742,6 +742,39 @@ fn a_paired_stadium_enters_as_one_stadium_from_either_half() {
         game.ids(YOU, Zone::Stadium)
     });
     assert_eq!(boards[0], boards[1]);
+}
+
+/// 自分の手札にある `id` のカードのうち、`nth` 番目を相手に見せたことにし、そのカードを返す。
+fn shown(game: &mut Game, id: CardId, nth: usize) -> CardIdx {
+    let hand = game.state().zones(YOU).hand().to_vec();
+    let mut same = hand.into_iter().filter(|&card| game.id_of(card) == id);
+    let card = same.nth(nth).unwrap();
+    let (cards, _) = game.state_mut().cards_and_zones_mut();
+    cards[card.as_usize()].set_known(OPPONENT, true);
+    card
+}
+
+#[test]
+fn either_half_moves_the_cards_the_opponent_knows() {
+    // docs/design-decisions.md 5 章：同じカードは、相手が知っている 1 枚から使う。知らない方が動くと、見せた 1 枚が
+    // まだ手札にあると伝わる。
+    let hand = [RIGHT, RIGHT, LEFT, LEFT];
+    let [left, right] = [LEFT, RIGHT].map(|half| {
+        let mut game = game(Side::new().active(MON).hand(hand));
+        let known = [LEFT, RIGHT].map(|id| shown(&mut game, id, 1));
+        let card = known[usize::from(half == RIGHT)];
+        assert!(game.offers(Choice::Play { card }));
+        game.apply(Choice::Play { card });
+        game.decision();
+        let zones = game.state().zones(YOU);
+        let moved = [zones.stadium(), zones.stadium_partner()];
+        assert_eq!(moved, known.map(Some), "{half:?}");
+        game
+    });
+    for viewer in [YOU, OPPONENT] {
+        let seen = left.state().observe(viewer);
+        assert_eq!(seen, right.state().observe(viewer), "{viewer:?}");
+    }
 }
 
 #[test]

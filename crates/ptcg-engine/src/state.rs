@@ -1797,25 +1797,27 @@ impl GameState {
         })
     }
 
+    /// 同じカードのうち、どの 1 枚を使うかの順。小さいものから使う（docs/design-decisions.md 5 章）。
+    ///
+    /// 知っているプレイヤーの多いもの、その中で `CardIdx` の小さいものが先。相手が知っている 1 枚を先に動かせば、
+    /// 手札に残るカードについて何も伝わらない（7.1）。
+    pub(crate) fn copy_rank(&self, card: CardIdx) -> impl Ord + use<> {
+        let knowers = self.card(card).map_or(0, |instance| {
+            let players = PlayerId::ALL.into_iter();
+            players.filter(|&p| instance.is_known_by(p)).count()
+        });
+        (Reverse(knowers), card)
+    }
+
     /// `cards` のうち `keep` を満たすカードを、同じカード ID ごとに 1 枚にまとめる。並びは `cards` の順
     /// （docs/design-decisions.md 5 章）。
     ///
-    /// 残すのは、知っているプレイヤーの最も多い 1 枚で、その中で `CardIdx` の最も小さいもの。
-    /// 相手が知っている 1 枚を先に動かせば、どれを選んでも相手の観測が同じになる（7.1）。
+    /// 残すのは、[`GameState::copy_rank`] の最も小さい 1 枚。
     pub(crate) fn distinct_cards(
         &self,
         cards: &[CardIdx],
         keep: impl Fn(CardKind) -> bool,
     ) -> Vec<CardIdx> {
-        let rank = |card: CardIdx| {
-            let knowers = self.card(card).map_or(0, |instance| {
-                PlayerId::ALL
-                    .into_iter()
-                    .filter(|&player| instance.is_known_by(player))
-                    .count()
-            });
-            (Reverse(knowers), card)
-        };
         // 種類は少ないので、並びのまま探す。`usize` は、残す 1 枚の `cards` での位置。
         let mut kept: SmallVec<[(CardId, CardIdx, usize); 16]> = SmallVec::new();
         for (i, &card) in cards.iter().enumerate() {
@@ -1823,7 +1825,7 @@ impl GameState {
                 continue;
             };
             if let Some((_, best, position)) = kept.iter_mut().find(|(kept, ..)| *kept == id) {
-                if rank(card) < rank(*best) {
+                if self.copy_rank(card) < self.copy_rank(*best) {
                     (*best, *position) = (card, i);
                 }
             } else if self.catalog.kind(id).is_some_and(&keep) {
