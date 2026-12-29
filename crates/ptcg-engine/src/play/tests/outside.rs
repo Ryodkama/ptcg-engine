@@ -2,6 +2,7 @@
 //! ザクロ、タマタマ「ぞうしょく」、エンペルト「きんきゅうふじょう」、ハスブレロ「トップエントリー」、きんのたま。
 
 use super::*;
+use crate::StepResult;
 use crate::catalog::UseFrom;
 use crate::determinize::DeterminizeError;
 use crate::event::Event;
@@ -393,6 +394,28 @@ fn the_opponent_cannot_tell_that_a_usable_card_was_drawn() {
     asked.decision();
     assert_eq!(seen(&mut asked), expected);
     assert_eq!(events(&mut asked), []);
+}
+
+/// 判断の途中で保存して読み込んでも、使うときも使わないときも、続きは同じになる。
+#[test]
+fn a_game_saved_while_asking_about_the_drawn_card_goes_on() {
+    for top in [RISER, HERALD, BALL] {
+        let mut game = drawing(top).build();
+        drawn(&mut game);
+        let saved = serde_json::to_value(game.state()).unwrap();
+        for choice in game.decision().choices() {
+            let mut restored = GameState::restore(saved.clone(), cards()).unwrap();
+            assert_eq!(&restored, game.state());
+            assert_eq!(restored.step(), StepResult::Decision(game.decision()));
+            let mut kept = game.state().clone();
+            for state in [&mut kept, &mut restored] {
+                state.apply(*choice).unwrap();
+                state.step();
+                assert_eq!(state.check_invariants(), Ok(()));
+            }
+            assert_eq!(kept, restored);
+        }
+    }
 }
 
 /// 特性を使っても場に出ないポケモンは、効果のあとで手札に加える。公式 Q&A に答えはない。

@@ -1,5 +1,6 @@
 //! ジャンケンをする命令のテスト（#294）。根拠は公式 Q&A のバリヤード「トリックビンタ」とダンペイ。
 
+use crate::{GameState, StepResult};
 use std::collections::BTreeSet;
 
 use super::*;
@@ -137,5 +138,26 @@ fn rebuilt_states_draw_the_first_sign_again() {
             }
         }
         assert_eq!(found.len(), expected, "{viewer:?}");
+    }
+}
+
+/// 後のプレイヤーが選ぶ所で保存して読み込んでも、先に選んだ手で勝ち負けが決まる。
+#[test]
+fn a_game_saved_between_the_two_signs_goes_on() {
+    for (sign, expected) in [(Rock, [1, 0]), (Scissors, [0, 1])] {
+        let mut game = game();
+        throw(&mut game, YOU, 1, sign);
+        let decision = game.decision();
+        let saved = serde_json::to_value(game.state()).unwrap();
+        let mut restored = GameState::restore(saved, catalog().build()).unwrap();
+        assert_eq!(&restored, game.state());
+        assert_eq!(restored.step(), StepResult::Decision(decision));
+        restored.apply(Choice::HandSign(Paper)).unwrap();
+        restored.step();
+        let counters = [YOU, OPPONENT].map(|player| {
+            let active = restored.zones(player).active().unwrap();
+            active.damage_counters().0
+        });
+        assert_eq!(counters, expected);
     }
 }
