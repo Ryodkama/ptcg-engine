@@ -1317,9 +1317,12 @@ impl EffectFrame {
                 self.tasks.extend(branch.map(Task::Run));
             }
             Effect::ChooseOne { chooser, options } => {
+                let mut options = self.without_same_condition(state, options);
                 // 選べる効果が無ければ、何もしない。
-                if !options.is_empty() {
+                if options.len() > 1 {
                     self.ask(chooser, AskKind::Option { options });
+                } else {
+                    self.tasks.extend(options.pop().map(Task::Run));
                 }
             }
             Effect::Optional { chooser, effect } => {
@@ -2057,6 +2060,36 @@ impl EffectFrame {
             }),
         }
         Ok(())
+    }
+
+    /// 特殊状態の中から 1 つを選ぶ `options` から、対象がもう受けていて、選んでも何も変わらないものを除く
+    /// （公式 Q&A のモルフォン「ミラクルパウダー」）。C++ 版は除かないので、互換モードではそのまま。
+    fn without_same_condition(&self, state: &GameState, mut options: Vec<Effect>) -> Vec<Effect> {
+        match state.config().rules {
+            RuleSet::Official => {}
+            RuleSet::CabtCompatible => return options,
+        }
+        let only_conditions = options
+            .iter()
+            .all(|option| matches!(option, Effect::ApplyCondition { .. }));
+        if only_conditions {
+            options.retain(|option| {
+                let &Effect::ApplyCondition {
+                    target,
+                    condition,
+                    counters,
+                } = option
+                else {
+                    return true;
+                };
+                let targets = self.scope(state).targets(target);
+                let same = |pokemon: &&FieldPokemon| {
+                    pokemon.conditions().is_inflicted(condition, counters)
+                };
+                targets.is_empty() || !targets.iter().all(same)
+            });
+        }
+        options
     }
 
     /// `card` のポケモンにかける形の `effect`。「【ワザ名】が使えない」などの並び順は、ワザが書かれているカードの
