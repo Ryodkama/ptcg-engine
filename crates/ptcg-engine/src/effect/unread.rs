@@ -366,7 +366,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
             *read == var
         }
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
-        Expr::CardsMatching { from, filter } => {
+        Expr::CardsMatching { from, filter } | Expr::SelectableCards { from, filter } => {
             in_source(*from, var) || in_card_filter(filter, var)
         }
         Expr::PokemonCount(target)

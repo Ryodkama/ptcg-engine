@@ -49,7 +49,7 @@ fn choose_kinds(
         let left = kinds
             .iter()
             .skip(index + 1)
-            .map(|(filter, _)| Expr::CardsMatching {
+            .map(|(filter, _)| Expr::SelectableCards {
                 from,
                 filter: filter.clone(),
             });

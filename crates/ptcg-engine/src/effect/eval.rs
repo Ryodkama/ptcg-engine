@@ -849,6 +849,7 @@ impl<'a> Scope<'a> {
             Expr::CardsMatching { from, filter } => {
                 len(self.source_cards(from.counted(), filter).len())
             }
+            Expr::SelectableCards { from, filter } => len(self.source_cards(*from, filter).len()),
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {

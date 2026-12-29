@@ -219,6 +219,7 @@ impl<'a> Tracer<'a> {
             | Expr::TypesOf(_)
             | Expr::CardsIn { .. }
             | Expr::CardsMatching { .. }
+            | Expr::SelectableCards { .. }
             | Expr::PokemonCount(_)
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)

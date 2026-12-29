@@ -1057,6 +1057,14 @@ pub enum Expr {
         /// 数えるカード。
         filter: CardFilter,
     },
+    /// 選ぶ元のカードのうち、`filter` のカードを、あと何枚選べるか。[`Expr::CardsMatching`] と違い、トラッシュから
+    /// 動かせないカードは数えない。
+    SelectableCards {
+        /// 選ぶ元。
+        from: CardSource,
+        /// 選ぶカード。
+        filter: CardFilter,
+    },
     /// 対象のポケモンの数。
     PokemonCount(Target),
     /// 選ぶ元の場のポケモンのうち、`filter` を満たすものの数。

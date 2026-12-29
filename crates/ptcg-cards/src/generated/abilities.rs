@@ -8404,7 +8404,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         selection: Selection::Between(
                             Expr::Holds(Box::new(Cond::And(vec![Cond::Not(Box::new(
                                 Cond::Compare(
-                                    Expr::CardsMatching {
+                                    Expr::SelectableCards {
                                         from: CardSource::Zone {
                                             player: PlayerSpec::You,
                                             zone: CardZone::Discard,
@@ -11060,7 +11060,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         selection: Selection::Between(
                             Expr::Holds(Box::new(Cond::And(vec![Cond::Not(Box::new(
                                 Cond::Compare(
-                                    Expr::CardsMatching {
+                                    Expr::SelectableCards {
                                         from: CardSource::Zone {
                                             player: PlayerSpec::You,
                                             zone: CardZone::Discard,

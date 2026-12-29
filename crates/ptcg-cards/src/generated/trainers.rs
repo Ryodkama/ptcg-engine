@@ -3766,24 +3766,66 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 規則 このカードは、自分の手札を{n}枚トラッシュしなければ使えない。（値 2）
-    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、トレーナーズ）
+    // 全体 このカードは、自分の手札を2枚トラッシュしなければ使えない。自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、手札に加える。
     Entry {
         key: "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
               自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、\
               手札に加える。",
         build: |_| {
-            Ok(UseEffect::new(Effect::take_cards(
-                CardZone::Discard,
-                CardFilter::AnyTrainer,
-                Selection::Exactly(n(1)),
-                Destination::Hand,
-                Var(0),
-            ))
-            .cost(UseCost::DiscardFromHand {
-                filter: CardFilter::Any,
-                count: 2,
-            })
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(n(2)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::AllOf(vec![
+                        CardFilter::AnyTrainer,
+                        CardFilter::NotChosen(Var(0)),
+                    ]),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(1),
+                },
+                Effect::MoveCards {
+                    cards: Var(1),
+                    to: Destination::Hand,
+                },
+            ]))
+            .when(Cond::And(vec![
+                Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Ge,
+                    n(2),
+                ),
+                Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::AnyTrainer,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+            ]))
             .into())
         },
     },
@@ -7907,7 +7949,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     selection: Selection::Between(
                         Expr::Holds(Box::new(Cond::And(vec![
                             Cond::Not(Box::new(Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,
@@ -7918,7 +7960,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 n(1),
                             ))),
                             Cond::Not(Box::new(Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,
@@ -7929,7 +7971,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 n(1),
                             ))),
                             Cond::Not(Box::new(Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,
@@ -7958,7 +8000,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         Expr::Holds(Box::new(Cond::And(vec![
                             Cond::Not(Box::new(Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)))),
                             Cond::Not(Box::new(Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,
@@ -7969,7 +8011,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 n(1),
                             ))),
                             Cond::Not(Box::new(Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,
@@ -7999,7 +8041,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             Cond::Not(Box::new(Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)))),
                             Cond::Not(Box::new(Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)))),
                             Cond::Not(Box::new(Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,
@@ -8366,7 +8408,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     selection: Selection::Between(
                         Expr::Holds(Box::new(Cond::And(vec![Cond::Not(Box::new(
                             Cond::Compare(
-                                Expr::CardsMatching {
+                                Expr::SelectableCards {
                                     from: CardSource::Zone {
                                         player: PlayerSpec::You,
                                         zone: CardZone::Discard,

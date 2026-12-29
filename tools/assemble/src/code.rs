@@ -1344,6 +1344,11 @@ impl<'a> Writer<'a> {
                 self.source(*from),
                 self.card_filter(filter)?
             ),
+            Expr::SelectableCards { from, filter } => format!(
+                "Expr::SelectableCards {{ from: {}, filter: {} }}",
+                self.source(*from),
+                self.card_filter(filter)?
+            ),
             Expr::PokemonMatching { from, filter } => format!(
                 "Expr::PokemonMatching {{ from: {}, filter: {} }}",
                 self.group(*from),

@@ -982,7 +982,8 @@ impl<'a> Walker<'a> {
     /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
     /// トラッシュかロストゾーンへ移る。どのカードで払うかで枚数が変わるときと、使うプレイヤーの知らないカードが
     /// `filter` を満たすかもしれないときは `None`。知らないカードの中身で、使えるかを変えない。
-    /// トラッシュから動かせないカードしか無くても、使える（公式 Q&A のダークライVSTAR「スターアビス」）。
+    /// トラッシュから動かせないカードしか無くても、使える（公式 Q&A のダークライVSTAR「スターアビス」、
+    /// サンドとともだちてちょう）。
     fn zone_count(&self, player: PlayerSpec, zone: CardZone, filter: &CardFilter) -> Option<u32> {
         if *filter != CardFilter::Any && self.has_unknown_cards(player, zone) {
             return None;
@@ -1043,6 +1044,7 @@ impl<'a> Walker<'a> {
             // 与えるダメージは、使う前には求めない。
             Expr::DamageDealt => None,
             Expr::CardsMatching { .. }
+            | Expr::SelectableCards { .. }
             | Expr::Const(_)
             | Expr::CountersReceived
             | Expr::AttackDamageTaken(_)
@@ -1216,7 +1218,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::RetreatCost(target)
         | Expr::TypesOn(target)
         | Expr::RemainingCounters(target) => matches!(target, Target::Chosen(_)),
-        Expr::CardsMatching { from, .. } => match from {
+        Expr::CardsMatching { from, .. } | Expr::SelectableCards { from, .. } => match from {
             CardSource::Looked(_) | CardSource::Chosen(_) => true,
             CardSource::Attached(target) | CardSource::Tools(target) => {
                 matches!(target, Target::Chosen(_))

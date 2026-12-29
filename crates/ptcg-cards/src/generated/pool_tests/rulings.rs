@@ -49,6 +49,46 @@ fn an_ability_can_be_used_with_only_cards_that_stay_in_the_discard() {
     }
 }
 
+/// あとの種類が、動かせないカードしか無ければ、先の種類から 1 枚は選ぶ。
+#[test]
+fn kinds_that_only_stay_in_the_discard_are_not_left_to_choose() {
+    const TEXT: &str = "自分のトラッシュから「ポケモン」と「ポケモンのどうぐ」と「スタジアム」と「エネルギー」を、それぞれ1枚まで選び、相手に見せて、山札にもどして切る。";
+    const NEUTRAL: &str = "おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、相手の「ポケモンex・V」からワザのダメージを受けない。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。";
+    let stadium = trainer(FOURTH.0, TrainerKind::Stadium, NEUTRAL);
+    let card = trainer(CARD.0, TrainerKind::Supporter, TEXT);
+    let you = plain().hand([CARD]).discard([FOURTH, LEAF]);
+    let mut game = place(vec![stadium], holder(), card, you, plain()).build();
+    game.play(CARD);
+    must_pick(&mut game, LEAF);
+    main_phase(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Deck), [LEAF]);
+}
+
+/// コストでトラッシュしたカードと、使ったカードは選べない（公式 Q&A のダウジングマシン）。
+#[effect_test(
+    "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、手札に加える。"
+)]
+fn trainers_paid_as_the_cost_stay_in_the_discard() {
+    const TEXT: &str = "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、手札に加える。";
+    let game = |discard: &[CardId]| {
+        let card = trainer(CARD.0, TrainerKind::Item, TEXT);
+        let you = plain().hand([CARD, ITEM, SUPPORTER]);
+        let you = you.discard(discard.iter().copied());
+        place(Vec::new(), holder(), card, you, plain()).build()
+    };
+    let mut without = game(&[FIRE]);
+    let card = without.in_hand(YOU, CARD);
+    assert!(!without.offers(Choice::Play { card }));
+    let mut game = game(&[TOOL, FIRE]);
+    game.play(CARD);
+    must_pick(&mut game, ITEM);
+    must_pick(&mut game, SUPPORTER);
+    assert_eq!(offered(&mut game), [TOOL]);
+    must_pick(&mut game, TOOL);
+    main_phase(&mut game);
+    assert_eq!(hand(&game, YOU), [TOOL]);
+}
+
 /// `damage` のワザを、`text` のどうぐをつけた `defender` に使ったあとの、のったダメカンの数とトラッシュした
 /// 枚数。
 fn against_a_berry(damage: u16, defender: Pokemon, coins: &[CoinFace]) -> (u16, usize) {
