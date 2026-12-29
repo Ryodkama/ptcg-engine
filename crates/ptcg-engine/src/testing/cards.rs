@@ -263,6 +263,13 @@ impl TestCatalog {
             .used_from(id, UseFrom::Drawn, usage)
     }
 
+    /// サイドからとったときに、手札に加える前にだけ使えるグッズを足す。
+    #[must_use]
+    pub fn add_prize_item(self, id: CardId, usage: UseEffect) -> Self {
+        self.add_lasting(id, TrainerKind::Item, [])
+            .used_from(id, UseFrom::Prize, usage)
+    }
+
     fn add_usable(self, id: CardId, kind: TrainerKind, usage: UseEffect) -> Self {
         let card = TestCard::Trainer {
             kind,
@@ -838,17 +845,6 @@ impl TestPokemon {
         self
     }
 
-    /// 名前が `name` で、サイドをとったときに、手札に加える前に `usage` を使える特性を、特性の並びの最後に足す。
-    #[must_use]
-    pub fn activated_as_prize(mut self, name: &str, usage: UseEffect) -> Self {
-        self.abilities.push(Ability {
-            name: name.to_owned(),
-            activated_as_prize: Some(usage),
-            ..Ability::default()
-        });
-        self
-    }
-
     /// 名前が `name` で、場にも手札にも無いときに `from` から `usage` を使える特性を、特性の並びの最後に足す。
     #[must_use]
     pub fn activated_from(mut self, name: &str, from: UseFrom, usage: UseEffect) -> Self {
@@ -859,6 +855,10 @@ impl TestPokemon {
             },
             UseFrom::Drawn => Ability {
                 activated_when_drawn: Some(usage),
+                ..Ability::default()
+            },
+            UseFrom::Prize => Ability {
+                activated_as_prize: Some(usage),
                 ..Ability::default()
             },
         };

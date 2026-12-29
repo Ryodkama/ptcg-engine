@@ -60,6 +60,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::Mulligan,
         DecisionKind::TrimTools { count: 1 },
         DecisionKind::DrawnCard { card: CARD },
+        DecisionKind::TakenPrizes,
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));

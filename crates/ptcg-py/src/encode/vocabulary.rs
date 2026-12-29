@@ -296,6 +296,7 @@ names! {
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
         TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
         DrawnCard "DrawnCard" = DecisionKind::DrawnCard { .. },
+        TakenPrizes "TakenPrizes" = DecisionKind::TakenPrizes,
     }
 }
 

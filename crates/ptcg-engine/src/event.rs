@@ -181,7 +181,8 @@ pub enum Event {
         /// 特性の並び順。
         ability: AbilityIndex,
     },
-    /// 場にも手札にも無いカードの、特性かトレーナーズの効果を使った。
+    /// 場にも手札にも無いカードの、特性かトレーナーズの効果を使った。エネルギーをつけたなら
+    /// [`Event::EnergyAttached`]。
     UsedOutsidePlay {
         /// 使ったプレイヤー。
         player: PlayerId,

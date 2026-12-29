@@ -1,16 +1,18 @@
-//! とったサイドの、手札に加える前に使える特性のテスト（上級ガイド G51、公式 Q&A のラッキー「ラッキーボーナス」）。
+//! とったサイドを、手札に加える前に使うテスト（上級ガイド G51、公式 Q&A のラッキー「ラッキーボーナス」、ドリーム
+//! ボール、トレジャーエネルギー）。
 
 use std::sync::Arc;
 
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Recipients,
-    UseEffect, Whose,
+    CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Provides,
+    Recipients, SpecialEnergyDef, UseEffect, UseFrom, Whose,
 };
 use crate::decision::{Choice, DecisionKind, Outcome};
-use crate::determinize::DeterminizeError;
 use crate::effect::{
-    CardFilter, CardSource, Cmp, Cond, Destination, Effect, Expr, Flips, PlayerSpec, Target, Var,
+    CardFilter, CardSource, Cmp, Cond, Destination, Effect, Expr, Flips, PlayerSpec, Selection,
+    Target, Var,
 };
+use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId};
 use crate::rng::CoinFace::{self, Heads, Tails};
 use crate::rng::GameRng;
@@ -34,6 +36,12 @@ const SILENCER: CardId = CardId(5);
 const BLOCKER: CardId = CardId(7);
 /// サイドを 1 枚とるグッズ。
 const TAKE_ITEM: CardId = CardId(6);
+/// サイドをとったとき、山札のポケモンを 1 枚ベンチに出すグッズ。
+const BALL: CardId = CardId(8);
+/// サイドをとったとき、自分のポケモンにつけられるエネルギー。
+const TREASURE: CardId = CardId(9);
+/// 相手の場のポケモンに、手札からエネルギーをつけられなくする。
+const SEAL: CardId = CardId(10);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -79,6 +87,16 @@ fn cards() -> Arc<dyn CardCatalog> {
         Recipients::Players(Whose::Opponent),
         ContinuousEffect::PrizesToLostZone,
     );
+    let seal = Passive::new(
+        Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+        ContinuousEffect::NoEnergyFromHand,
+    );
+    let one = Selection::Exactly(Expr::Const(1));
+    let find = Effect::search_deck(CardFilter::Pokemon, one, Destination::Bench, V0);
+    let treasure = SpecialEnergyDef {
+        attachable_as_prize: true,
+        ..SpecialEnergyDef::new(Provides::Type(EnergyType::Colorless), 1)
+    };
     let faint = Effect::KnockOut {
         target: Target::This,
     };
@@ -88,10 +106,13 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(EX, basic(100).prizes(2))
         .add_pokemon(
             LUCKY,
-            basic(60).activated_as_prize("ラッキー", lucky_bonus()),
+            basic(60).activated_from("ラッキー", UseFrom::Prize, lucky_bonus()),
         )
         .add_pokemon(SILENCER, basic(100).ability([silence]))
         .add_pokemon(BLOCKER, basic(100).ability([block]))
+        .add_pokemon(SEAL, basic(100).ability([seal]))
+        .add_prize_item(BALL, UseEffect::new(find))
+        .add_special_energy_def(TREASURE, treasure)
         .add_item(TAKE_ITEM, UseEffect::new(take_one()))
         .build()
 }
@@ -126,6 +147,23 @@ fn next(game: &mut Game) -> (PlayerId, DecisionKind) {
     waiting
 }
 
+/// [`EX`] をきぜつさせ、サイド `taken` を 2 枚とって、使うかを聞かれている場面。
+fn after_two(taken: [CardId; 2], opponent: CardId) -> Game {
+    let you = Side::new().active(ATTACKER).prizes(taken).prizes([PLAIN]);
+    let opponent = Side::new().active(EX).bench(opponent);
+    let mut game = game(you, opponent, &[Tails]);
+    game.use_attack(0);
+    assert_eq!(next(&mut game), taking(2));
+    game.take_prize(0);
+    assert_eq!(next(&mut game), taking(2));
+    game.take_prize(0);
+    game
+}
+
+fn in_hand(game: &Game, id: CardId) -> CardIdx {
+    game.in_hand(YOU, id)
+}
+
 fn lucky_prize(game: &Game) -> CardIdx {
     game.state().zones(YOU).prizes()[0]
 }
@@ -141,27 +179,29 @@ fn taking(count: u8) -> (PlayerId, DecisionKind) {
     (YOU, DecisionKind::TakePrize { count })
 }
 
-const DECLARED: (PlayerId, DecisionKind) = (YOU, DecisionKind::DeclaredAbility);
+const ASKED: (PlayerId, DecisionKind) = (YOU, DecisionKind::TakenPrizes);
 
 fn bench(game: &Game) -> Vec<CardId> {
     let bench = game.state().zones(YOU).bench().iter();
     bench.map(|pokemon| game.id_of(pokemon.card())).collect()
 }
 
-/// ベンチに出し、オモテなら、さらに 1 枚とる。2 枚のうちの 1 枚目なら、残りの 1 枚と合わせて 2 枚とる。
+/// ベンチに出し、オモテなら、さらに 1 枚とる。2 枚とるときは、2 枚ともとってから使う。
 #[test]
 fn the_prize_enters_the_bench_and_may_take_another() {
-    for (knocked_out, coin, more) in [
-        (PLAIN, Heads, 1),
-        (PLAIN, Tails, 0),
-        (EX, Heads, 2),
-        (EX, Tails, 1),
+    for (knocked_out, coin, prizes, more) in [
+        (PLAIN, Heads, 1, 1),
+        (PLAIN, Tails, 1, 0),
+        (EX, Heads, 2, 1),
+        (EX, Tails, 2, 0),
     ] {
         let mut game = after_knock_out(knocked_out, &[coin]);
         let card = lucky_prize(&game);
         game.decision();
-        game.take_prize(0);
-        assert_eq!(next(&mut game), DECLARED);
+        for _ in 0..prizes {
+            game.take_prize(0);
+        }
+        assert_eq!(next(&mut game), ASKED);
         assert!(game.offers(bonus(card)));
         game.apply(bonus(card));
         for left in 0..more {
@@ -172,26 +212,24 @@ fn the_prize_enters_the_bench_and_may_take_another() {
         }
         assert_eq!(next(&mut game).0, OPPONENT);
         assert_eq!(bench(&game), [LUCKY]);
-        assert_eq!(game.ids(YOU, Zone::Prizes).len(), 3 - more);
-        assert_eq!(game.ids(YOU, Zone::Hand).len(), more);
+        assert_eq!(game.ids(YOU, Zone::Prizes).len(), 4 - prizes - more);
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), prizes + more - 1);
     }
 }
 
-/// 使わなければ、手札に加えて、残りのサイドをとる。
+/// 使わなければ、手札に加える。
 #[test]
 fn a_declined_prize_goes_to_the_hand() {
     let mut game = after_knock_out(EX, &[]);
     assert_eq!(next(&mut game), taking(2));
     game.take_prize(0);
-    assert_eq!(next(&mut game), DECLARED);
-    game.done();
-    let (player, kind) = next(&mut game);
-    assert_eq!(player, YOU);
-    assert!(matches!(kind, DecisionKind::TakePrize { .. }));
-    assert_eq!(game.ids(YOU, Zone::Hand), [LUCKY]);
+    assert_eq!(next(&mut game), taking(2));
     game.take_prize(0);
+    assert_eq!(next(&mut game), ASKED);
+    game.done();
     assert_eq!(next(&mut game).0, OPPONENT);
     assert!(bench(&game).is_empty());
+    assert_eq!(game.ids(YOU, Zone::Hand), [LUCKY, PLAIN]);
     assert_eq!(game.ids(YOU, Zone::Prizes).len(), 2);
 }
 
@@ -210,35 +248,224 @@ fn a_prize_sent_to_the_lost_zone_cannot_be_used() {
     assert!(game.ids(YOU, Zone::Hand).is_empty());
 }
 
-/// 相手には、使うまで、どのカードをとったかが見えない。
+/// 使えるカードをとったことも、使わなかったことも、相手には分からない。相手の観測と出来事は、使えないカードを
+/// とったときと同じで、探索用の状態は、そのまま先へ進む。
 #[test]
-fn the_opponent_does_not_see_the_prize_being_decided() {
-    let mut game = after_knock_out(PLAIN, &[Tails]);
-    let card = lucky_prize(&game);
-    game.decision();
-    game.take_prize(0);
-    game.decision();
-    let known = |viewer| {
-        let seen = game.state().observe(viewer);
-        let prizes = seen.player(YOU).prizes().known().iter();
-        prizes.map(|card| card.id()).collect::<Vec<_>>()
+fn the_opponent_cannot_tell_that_a_usable_prize_was_taken() {
+    let taken = |prize| {
+        let you = Side::new().active(ATTACKER).prizes([prize, PLAIN]);
+        let opponent = Side::new().active(PLAIN).bench(PLAIN);
+        let mut game = game(you, opponent, &[]);
+        game.state_mut()
+            .set_event_recording(crate::EventRecording::On);
+        game.use_attack(0);
+        game.decision();
+        game.take_prize(0);
+        let waiting = game.waiting();
+        (game, waiting)
     };
-    assert_eq!(known(YOU), [LUCKY]);
-    assert!(known(OPPONENT).is_empty());
-    let deck = |viewer: PlayerId| {
-        let cards = game.state().cards().iter();
-        let theirs = cards.filter(|card| card.owner() != viewer);
-        theirs.map(|card| card.id()).collect::<Vec<_>>()
-    };
-    let mut rng = GameRng::from_seed([5; 32]);
-    let checked = check_information_set(game.state(), YOU, &deck(YOU), &mut rng);
-    assert_eq!(checked, Checked::Ok);
-    let checked = check_information_set(game.state(), OPPONENT, &deck(OPPONENT), &mut rng);
-    let hidden = Checked::Unsupported(DeterminizeError::HiddenChoice);
-    assert_eq!(checked, hidden);
-    game.apply(bonus(card));
+    let (mut usual, waiting) = taken(PLAIN);
+    assert_eq!(waiting.0, OPPONENT);
+    let usual_events = usual.state_mut().take_events().view(OPPONENT);
+    for prize in [LUCKY, BALL, TREASURE] {
+        let (mut game, waiting) = taken(prize);
+        assert_eq!(waiting, ASKED);
+        assert_eq!(game.state().observe(OPPONENT).decision(), None);
+        let hand = game.state().observe(OPPONENT);
+        assert!(hand.player(YOU).hand().known().is_empty());
+
+        let deck = |viewer: PlayerId| {
+            let cards = game.state().cards().iter();
+            let theirs = cards.filter(|card| card.owner() != viewer);
+            theirs.map(|card| card.id()).collect::<Vec<_>>()
+        };
+        let mut rng = GameRng::from_seed([5; 32]);
+        for viewer in PlayerId::ALL {
+            let checked = check_information_set(game.state(), viewer, &deck(viewer), &mut rng);
+            assert_eq!(checked, Checked::Ok);
+        }
+        let info = game.state().information_set(OPPONENT).unwrap();
+        let mut world = info.determinize(&deck(OPPONENT), &mut rng).unwrap();
+        let crate::StepResult::Decision(decision) = world.step() else {
+            panic!("判断を待っている");
+        };
+        assert_eq!(decision.player(), OPPONENT);
+
+        game.done();
+        game.decision();
+        let events = game.state_mut().take_events().view(OPPONENT);
+        assert_eq!(events, usual_events);
+        assert_eq!(
+            game.state().observe(OPPONENT),
+            usual.state().observe(OPPONENT)
+        );
+    }
+}
+
+/// 使ったカードは、両者に見える。
+#[test]
+fn a_used_prize_is_seen_by_both() {
+    let mut game = after_two([BALL, PLAIN], PLAIN);
+    let card = in_hand(&game, BALL);
+    game.state_mut()
+        .set_event_recording(crate::EventRecording::On);
+    game.apply(Choice::Play { card });
     game.decision();
-    assert_eq!(bench(&game), [LUCKY]);
+    let events = game.state_mut().take_events();
+    for viewer in PlayerId::ALL {
+        let used = |event: &Event| {
+            matches!(event, Event::UsedOutsidePlay { from: UseFrom::Prize, card, .. }
+                if card.id() == BALL)
+        };
+        assert!(events.view(viewer).iter().any(used));
+    }
+}
+
+/// 2 枚とも使えるなら、使う順を選び、1 枚目の効果を終えてから、2 枚目を使うかを選ぶ（公式 Q&A のドリームボールと
+/// ラッキー）。
+#[test]
+fn two_usable_prizes_are_used_one_after_the_other() {
+    for ball_first in [true, false] {
+        let mut game = after_two([LUCKY, BALL], PLAIN);
+        assert_eq!(next(&mut game), ASKED);
+        let play = Choice::Play {
+            card: in_hand(&game, BALL),
+        };
+        let bonus = bonus(in_hand(&game, LUCKY));
+        assert!(game.offers(play) && game.offers(bonus));
+        let find = |game: &mut Game| {
+            game.apply(play);
+            assert!(matches!(next(game).1, DecisionKind::EffectChoice { .. }));
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+        };
+        if ball_first {
+            find(&mut game);
+            assert_eq!(next(&mut game), ASKED);
+            assert!(!game.offers(play));
+            game.apply(bonus);
+            assert_eq!(next(&mut game).0, OPPONENT);
+            assert_eq!(bench(&game), [PLAIN, LUCKY]);
+        } else {
+            game.apply(bonus);
+            assert_eq!(next(&mut game), ASKED);
+            assert!(!game.offers(bonus));
+            find(&mut game);
+            assert_eq!(next(&mut game).0, OPPONENT);
+            assert_eq!(bench(&game), [LUCKY, PLAIN]);
+        }
+        assert_eq!(game.ids(YOU, Zone::Discard), [BALL]);
+        assert!(game.ids(YOU, Zone::Hand).is_empty());
+    }
+}
+
+/// ドリームボール 2 枚は、2 枚とも使える。1 枚目でベンチが埋まれば、2 枚目は使えない（公式 Q&A）。
+#[test]
+fn two_copies_can_both_be_used_while_the_bench_has_room() {
+    for benched in [3, 4] {
+        let you = Side::new().active(ATTACKER).prizes([BALL, BALL, PLAIN]);
+        let you = (0..benched).fold(you, |side, _| side.bench(PLAIN));
+        let mut game = game(you, Side::new().active(EX).bench(PLAIN), &[]);
+        game.use_attack(0);
+        game.decision();
+        game.take_prize(0);
+        game.decision();
+        game.take_prize(0);
+        let mut used = 0;
+        while next(&mut game) == ASKED {
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+            used += 1;
+        }
+        assert_eq!(used, 5 - benched);
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), 2 - used);
+        assert_eq!(bench(&game).len(), 5);
+    }
+}
+
+/// エネルギーは、バトルポケモンにもベンチポケモンにもつけられる。手札からつけるのではないので、手札からつけられなく
+/// する効果では止まらない（公式 Q&A のパッチルドン「かじかむうず」）。
+#[test]
+fn an_energy_taken_as_a_prize_can_be_attached() {
+    for to_bench in [false, true] {
+        let you = Side::new().active(ATTACKER).bench(PLAIN);
+        let you = you.prizes([TREASURE, PLAIN]);
+        let mut game = game(you, Side::new().active(PLAIN).bench(SEAL), &[]);
+        game.use_attack(0);
+        game.decision();
+        game.take_prize(0);
+        assert_eq!(next(&mut game), ASKED);
+        let energy = in_hand(&game, TREASURE);
+        let pokemon = |game: &Game| {
+            if to_bench {
+                game.bench(YOU, 0).clone()
+            } else {
+                game.active(YOU).clone()
+            }
+        };
+        let to = pokemon(&game).card();
+        game.apply(Choice::Attach { energy, to });
+        assert_eq!(next(&mut game).0, OPPONENT);
+        assert_eq!(pokemon(&game).energies(), [energy]);
+        assert!(game.ids(YOU, Zone::Hand).is_empty());
+    }
+}
+
+/// サイドをとるときのほかは、手札のドリームボールは使えない。
+#[test]
+fn the_item_cannot_be_played_from_the_hand() {
+    let you = Side::new().active(ATTACKER).hand([BALL]).prizes([PLAIN]);
+    let mut game = game(you, Side::new().active(PLAIN), &[]);
+    let card = in_hand(&game, BALL);
+    assert!(!game.offers(Choice::Play { card }));
+}
+
+/// 聞かれている途中で保存して読み込んでも、続きは同じになる。
+#[test]
+fn a_game_saved_while_asking_about_the_prizes_goes_on() {
+    let mut game = after_two([BALL, TREASURE], PLAIN);
+    let decision = game.decision();
+    let saved = serde_json::to_value(game.state()).unwrap();
+    for choice in decision.choices() {
+        let mut kept = game.state().clone();
+        let mut restored = GameState::restore(saved.clone(), game.catalog()).unwrap();
+        for state in [&mut kept, &mut restored] {
+            state.step();
+            state.apply(*choice).unwrap();
+            state.step();
+            assert_eq!(state.check_invariants(), Ok(()));
+        }
+        let [kept, restored] = [kept, restored].map(|s| serde_json::to_value(s).unwrap());
+        assert_eq!(kept, restored);
+    }
+}
+
+/// 前の版で、サイドに置いたまま使うかを聞かれていた保存データも、続けられる。
+#[test]
+fn a_game_saved_by_an_older_version_goes_on() {
+    use crate::knockout::KnockOutFrame;
+    use crate::stack::Frame;
+    for used in [true, false] {
+        let you = Side::new().active(ATTACKER).prizes([LUCKY, PLAIN]);
+        let mut game = game(you, Side::new().active(PLAIN), &[Tails]);
+        game.decision();
+        let card = lucky_prize(&game);
+        let state = game.state_mut();
+        let asking = Frame::KnockOut(KnockOutFrame::PrizeAbility {
+            player: YOU,
+            card,
+            used: false,
+        });
+        state.interrupt_with(std::iter::once(asking));
+        assert_eq!(next(&mut game), ASKED);
+        game.apply(if used { bonus(card) } else { Choice::Done });
+        game.decision();
+        assert_eq!(bench(&game).len(), usize::from(used));
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), usize::from(!used));
+        assert_eq!(game.ids(YOU, Zone::Prizes), [PLAIN]);
+    }
 }
 
 /// ベンチに空きが無いとき、オモテのサイドをとるとき、相手の番には使えない。
@@ -260,7 +487,7 @@ fn the_ability_needs_room_a_face_down_prize_and_the_own_turn() {
     for mut game in [full, face_up, theirs] {
         assert_eq!(next(&mut game), taking(1));
         game.take_prize(0);
-        assert_ne!(next(&mut game), DECLARED);
+        assert_ne!(next(&mut game), ASKED);
         assert!(game.ids(YOU, Zone::Hand).contains(&LUCKY));
         assert!(!bench(&game).contains(&LUCKY));
     }
@@ -276,7 +503,7 @@ fn a_prize_taken_by_an_effect_can_be_used() {
     game.play(TAKE_ITEM);
     game.decision();
     game.take_prize(0);
-    assert_eq!(next(&mut game), DECLARED);
+    assert_eq!(next(&mut game), ASKED);
     game.apply(bonus(card));
     // とる枚数は、もうとった 1 枚もふくむ。
     assert_eq!(next(&mut game), taking(2));
@@ -297,7 +524,7 @@ fn the_last_prize_still_wins() {
         game.use_attack(0);
         game.decision();
         game.take_prize(0);
-        assert_eq!(next(&mut game), DECLARED);
+        assert_eq!(next(&mut game), ASKED);
         game.apply(if used { bonus(card) } else { Choice::Done });
         assert_eq!(game.outcome(), Outcome::Win(YOU));
     }

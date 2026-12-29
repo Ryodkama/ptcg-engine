@@ -820,7 +820,7 @@ fn prize_pokemon() -> [(CardId, TestPokemon); 2] {
             TestPokemon::basic(Colorless, 110)
                 .retreat(1)
                 .ability([keeps])
-                .activated_as_prize("ボーナス", bonus)
+                .activated_from("ボーナス", UseFrom::Prize, bonus)
                 .attack(&[Colorless], 20)
                 .effect(tails),
         ),

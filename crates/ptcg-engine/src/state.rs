@@ -2340,15 +2340,6 @@ impl GameState {
         Ok(())
     }
 
-    /// 決まった位置の `card` を、出来事を出さずに `viewer` だけに見せる。相手に、見たことを伝えないときに使う。
-    pub(crate) fn peek_in_place(&mut self, card: CardIdx, viewer: PlayerId) {
-        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
-            instance.set_known(viewer, true);
-            instance.set_placed(viewer, true);
-        }
-        self.deduce_prizes(viewer);
-    }
-
     /// `player` のサイドのうち、`card` がオモテになっているか。
     pub(crate) fn is_face_up_prize(&self, card: CardIdx) -> bool {
         self.card(card).is_some_and(CardInstance::is_face_up)

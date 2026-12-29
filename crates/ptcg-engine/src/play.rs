@@ -27,10 +27,12 @@ use crate::state::GameState;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{
-    ability_choices, benched_from_hand, hand_ability_choices, is_declared, prize_ability_choices,
-    use_ability, use_prize_ability,
+    ability_choices, benched_from_hand, hand_ability_choices, is_declared, use_ability,
 };
-pub(crate) use outside::{discard_choices, drawn_choices, use_drawn, use_in_discard};
+pub(crate) use outside::{
+    discard_choices, drawn_choices, has_use_as_prize, prize_choices, use_drawn, use_in_discard,
+    use_prize,
+};
 pub(crate) use trainer::{
     attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
     trainer_effect_usable, trainer_usage, use_stadium,
@@ -60,7 +62,7 @@ pub(crate) enum PlayFrame {
         /// 使ったカード。
         card: CardIdx,
     },
-    /// 番のはじめに引いて特性を使ったポケモンが、場に出るなどして動いていなければ、手札に加える。
+    /// 番のはじめに引いたかサイドからとって、特性を使ったポケモンが、場に出るなどして動いていなければ、手札に加える。
     AddToHand {
         /// 特性を使ったカード。
         card: CardIdx,

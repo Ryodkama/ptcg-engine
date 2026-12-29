@@ -542,6 +542,9 @@ impl Recorder {
             } => {
                 return Err(Skip::Unmapped("ジャンケン".to_owned()));
             }
+            DecisionKind::TakenPrizes => {
+                return Err(Skip::Unmapped("とったサイドを使う判断".to_owned()));
+            }
             DecisionKind::DrawnCard { .. } => {
                 return Err(Skip::Unmapped("引いたときに使うカード".to_owned()));
             }

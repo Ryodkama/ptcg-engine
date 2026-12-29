@@ -71,6 +71,7 @@ impl CardEffects {
             | TrainerText::UseAndFromDiscard { played: usage, .. } => Some(usage),
             TrainerText::Passives(_)
             | TrainerText::WhenDrawn(_)
+            | TrainerText::WhenTakenAsPrize(_)
             | TrainerText::ReplacingStadium { .. }
             | TrainerText::Triggers(_)
             | TrainerText::Fossil(_)
@@ -78,25 +79,27 @@ impl CardEffects {
         }
     }
 
-    /// トラッシュにあるか、番のはじめに引いたときに使う定義。
+    /// トラッシュにあるか、番のはじめに引いたか、サイドからとったときに使う定義。
     pub(crate) fn trainer_effect_from(&self, from: UseFrom) -> Option<&UseEffect> {
         match (self.trainer.as_ref()?, from) {
             (TrainerText::UseAndFromDiscard { in_discard, .. }, UseFrom::Discard) => {
                 Some(in_discard)
             }
-            (TrainerText::WhenDrawn(usage), UseFrom::Drawn) => Some(usage),
+            (TrainerText::WhenDrawn(usage), UseFrom::Drawn)
+            | (TrainerText::WhenTakenAsPrize(usage), UseFrom::Prize) => Some(usage),
             (
                 TrainerText::Use(_)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::UseWithPassives(..)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
+                | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
                 | TrainerText::Triggers(_)
                 | TrainerText::Fossil(_)
                 | TrainerText::Machine { .. },
-                UseFrom::Discard | UseFrom::Drawn,
+                UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize,
             ) => None,
         }
     }
@@ -115,6 +118,7 @@ impl CardEffects {
                 | TrainerText::StadiumUse(_)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
+                | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::Triggers(_),
             )
             | None => &[],
@@ -129,6 +133,7 @@ impl CardEffects {
                 | TrainerText::UseWithPassives(..)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
+                | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
@@ -438,9 +443,9 @@ fn trainer(
     // 化石の文は、場に出たときの値を持つカードだけに当てる。
     let fits = matches!(built, TrainerText::Fossil(_)) == t.fossil.is_some()
         && match &built {
-            TrainerText::Fossil(_) | TrainerText::WhenDrawn(_) => {
-                t.trainer_kind == TrainerKind::Item
-            }
+            TrainerText::Fossil(_)
+            | TrainerText::WhenDrawn(_)
+            | TrainerText::WhenTakenAsPrize(_) => t.trainer_kind == TrainerKind::Item,
             TrainerText::Use(_)
             | TrainerText::UseWithPassives(..)
             | TrainerText::UseAndFromDiscard { .. } => {

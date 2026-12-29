@@ -646,6 +646,7 @@ impl Encoding {
             | DecisionKind::MainAction
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility
+            | DecisionKind::TakenPrizes
             | DecisionKind::SecondAttack => return,
             DecisionKind::MulliganExtraDraw { max: count }
             | DecisionKind::RetreatEnergy { cost: count }

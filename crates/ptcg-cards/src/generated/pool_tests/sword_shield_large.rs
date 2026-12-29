@@ -436,7 +436,7 @@ fn abilities_that_bench_the_card_need_a_card_that_can_enter_play() {
         let mut game = place(vec![dark_only()], holder, no_card(), you, opponent).build();
         game.use_attack(0);
         game.take_prize(0);
-        let asked = matches!(game.decision().kind(), DecisionKind::DeclaredAbility);
+        let asked = matches!(game.decision().kind(), DecisionKind::TakenPrizes);
         assert_eq!(asked, usable);
     }
 }
