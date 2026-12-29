@@ -49,6 +49,8 @@ pub(crate) enum Action {
     Attack(AttackIndex),
     /// ほかのカードの何番目のワザを使う。
     AttackOf(CardId, AttackIndex),
+    /// ベンチのポケモンが、このカードの何番目のワザを使う。
+    BenchAttack(Pos, CardId, AttackIndex),
     /// にげる。
     Retreat,
     /// 番を終える。
@@ -67,6 +69,9 @@ impl fmt::Display for Action {
             Action::Stadium => write!(f, "stadium"),
             Action::Attack(index) => write!(f, "attack:{}", index.0),
             Action::AttackOf(id, index) => write!(f, "attackof:{}:{}", id.0, index.0),
+            Action::BenchAttack(pos, id, index) => {
+                write!(f, "benchattack:{pos}:{}:{}", id.0, index.0)
+            }
             Action::Retreat => write!(f, "retreat"),
             Action::End => write!(f, "end"),
         }

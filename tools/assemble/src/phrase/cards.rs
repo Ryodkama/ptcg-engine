@@ -168,6 +168,7 @@ pub(crate) fn draw_by_coin(
     );
     Ok(Effect::seq([
         Effect::FlipCoins {
+            player,
             flips: Flips::Times(Expr::Const(1)),
             store: coin,
         },

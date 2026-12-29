@@ -237,12 +237,27 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(effects(switch.and_then(Effect::Damage(hit))).and(unprinted()))
         },
     },
+    // のぞむかはダメージの前に決め、ダメージのあとにトラッシュする（公式 Q&A のトドロクツキex、デンリュウex）。
     Whole {
         key: "のぞむなら、自分の手札をすべてトラッシュする。トラッシュした場合、{n}ダメージ追加。",
         build: |p, v| {
-            let discarded = v.fresh()?;
+            // のぞんだことを、このポケモンを変数に入れて残す。
+            let (wished, discarded) = (v.fresh()?, v.fresh()?);
+            let wish = optional(Effect::CollectPokemon {
+                target: Target::This,
+                store: wished,
+            });
+            let hand = Expr::CardsMatching {
+                from: hand_of(YOU),
+                filter: CardFilter::Any,
+            };
             let discard = discard_all(hand_of(YOU), CardFilter::Any, discarded);
-            Ok(before_damage(optional(discard)).and(bonus_if_any(discarded, p.n(0)?)))
+            Ok(before_damage(Effect::when(at_least_one(hand), wish))
+                .and(bonus_if_any(wished, p.n(0)?))
+                .and(effects(Effect::when(
+                    at_least_one(Expr::Count(wished)),
+                    discard,
+                ))))
         },
     },
     Whole {
@@ -283,6 +298,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let active = Target::Active(OPPONENT);
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -387,6 +403,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let bench = PokemonGroup::Bench(OPPONENT);
             let usage = UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -443,6 +460,47 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             ]);
             let then = Effect::when(at_least_one(stadium), put_back);
             Ok(UseEffect::new(draw(p.n(0)?).and_then(then)).into())
+        },
+    },
+    // ウラにして置く間も、手札にあるままにする。伝えた名前のほかは、相手に分からない。
+    Whole {
+        key: "自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、ウラにして置く。\
+              相手はそのポケモンのHPを答える。ウラにしたポケモンをオモテにして、正解なら、相手は山札を{n}枚引く。\
+              不正解なら、自分は山札を{n}枚引く。その後、置いたカードを自分の手札にもどす。",
+        build: |p, v| {
+            let (card, right) = (v.fresh()?, v.fresh()?);
+            let draw = |player, count| Effect::Draw {
+                player,
+                count: Expr::Const(count),
+            };
+            let quiz = Effect::seq([
+                Effect::TellName { card },
+                Effect::AnswerHp {
+                    chooser: OPPONENT,
+                    card,
+                    store: right,
+                },
+                Effect::Reveal { cards: card },
+                Effect::If {
+                    cond: at_least_one(Expr::Count(right)),
+                    then: Box::new(draw(OPPONENT, p.n(0)?)),
+                    otherwise: Some(Box::new(draw(YOU, p.n(1)?))),
+                },
+            ]);
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Zone {
+                        player: YOU,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: exactly(1),
+                    store: card,
+                },
+                Effect::when(at_least_one(Expr::Count(card)), quiz),
+            ]))
+            .into())
         },
     },
 ];

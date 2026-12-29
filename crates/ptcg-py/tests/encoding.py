@@ -135,7 +135,12 @@ def decode(cards, encoded, index=0):
             "entered": (e["entered_turn"], e["entered_this_turn"]),
             "poisoned": (e["poisoned"], e["poison_counters"]),
             "burned": (e["burned"], e["burn_counters"]),
-            "exclusive": (*exclusive, e["paralyzed_turn"], e["confusion_counters"]),
+            "exclusive": (
+                *exclusive,
+                e["paralyzed_turn"],
+                e["confusion_counters"],
+                e["sleep_coins"],
+            ),
             "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
@@ -155,10 +160,13 @@ def decode(cards, encoded, index=0):
         assert top[f"{side}_bench"] == len(field["bench"])
         discard = inside(side, "discard")
         assert top[f"{side}_discard"] == len(discard)
+        lost_zone = inside(side, "lost_zone")
+        assert top[f"{side}_lost_zone"] == len(lost_zone)
         return {
             **field,
             "bench_capacity": top[f"{side}_bench_capacity"],
             "discard": discard,
+            "lost_zone": lost_zone,
             **{zone: (top[f"{side}_{zone}"], hidden(side, zone)) for zone in ("hand", "deck", "prizes")},
             "stadium": inside(side, "stadium"),
             "playing": inside(side, "playing"),
@@ -348,6 +356,7 @@ def expected(cards, observation):
                 *([exclusive.removesuffix("With").lower()] if exclusive else []),
                 detail.get("since", 0),
                 detail.get("counters", -1),
+                detail.get("coins", -1),
             ),
             "knocked_out": view["knocked_out"],
             "energy_counts": counts,
@@ -389,6 +398,7 @@ def expected(cards, observation):
             "bench": [pokemon(p, where, "bench", i) for i, p in enumerate(view["bench"])],
             "bench_capacity": view["bench_capacity"],
             "discard": place(view["discard"], where, "discard"),
+            "lost_zone": place(view["lost_zone"], where, "lost_zone"),
             "hand": hidden("hand"),
             "deck": hidden("deck"),
             "prizes": hidden("prizes"),
@@ -515,8 +525,8 @@ def decision(view, paths, active, stadium):
 
     def action(choice):
         name, fields = split(choice)
-        order = ("card", "energy", "tool", "pokemon", "target", "to")
-        cards = [paths[fields[key]] for key in order if key in fields]
+        order = ("card", "energy", "tool", "pokemon", "of", "target", "to")
+        cards = [paths[fields[key]] for key in order if fields.get(key) is not None]
         value = next((fields[key] for key in ("attack", "ability", "value") if key in fields), -1)
         if name == "Card":
             cards, value = [paths[value]], -1

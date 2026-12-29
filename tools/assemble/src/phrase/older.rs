@@ -1,6 +1,6 @@
 //! 剣盾期のカードで足した句の型（#194）。部品は、ほかの句の型と同じものを使う。
 
-use ptcg_cards::parts::{bonus_damage, times_damage};
+use ptcg_cards::parts::bonus_damage;
 use ptcg_engine::{
     AttackLender, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DeckEnd, Destination,
@@ -22,7 +22,7 @@ use super::{
     move_chosen, mul, not, only_one, own_deck, shuffle_if_any, shuffled, shuffled_if_attached,
     times, units, up_to, without_printed,
 };
-use crate::slot::{Held, SlotValue, TYPES, any_energy, name_part, special_energy, traits};
+use crate::slot::{SlotValue, any_energy, name_part, special_energy, traits};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -49,7 +49,7 @@ fn choose_kinds(
         let left = kinds
             .iter()
             .skip(index + 1)
-            .map(|(filter, _)| Expr::CardsMatching {
+            .map(|(filter, _)| Expr::SelectableCards {
                 from,
                 filter: filter.clone(),
             });
@@ -289,24 +289,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Rest,
     },
     Phrase {
-        key: "自分の山札を上から{n}枚見て、その中からカードを好きなだけ選び、トラッシュする。",
-        build: |p, v| {
-            let looked = look(
-                DeckEnd::Top,
-                p.n(0)?,
-                CardFilter::Any,
-                Selection::AnyNumber,
-                v,
-            )?;
-            let cards = looked.chosen();
-            looked.then(Effect::MoveCards {
-                cards,
-                to: Destination::Discard,
-            })
-        },
-        follow: Follow::Rest,
-    },
-    Phrase {
         key: "自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、このポケモンにつける。",
         build: |p, v| {
             let filter = energy_filter(p, 0)?;
@@ -417,29 +399,10 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "{count}ぶん、相手の山札を上からトラッシュする。",
-        build: |p, v| {
-            effect(Effect::DiscardDeckTop {
-                player: OPPONENT,
-                count: p.count(0)?.expr(&p.params)?,
-                store: v.fresh()?,
-            })
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
         key: "{coins}オモテの数ぶんまで、自分の山札から{cards}を選び、手札に加える。",
         build: |p, v| {
             let filter = p.cards(1)?;
             search_by_heads(p, filter, Destination::Hand, v)
-        },
-        follow: Follow::Shuffle,
-    },
-    Phrase {
-        key: "{coins}オモテの数ぶんまで、自分の山札から{cards}を選び、ベンチに出す。",
-        build: |p, v| {
-            let filter = p.cards(1)?;
-            search_by_heads(p, filter, Destination::Bench, v)
         },
         follow: Follow::Shuffle,
     },
@@ -539,28 +502,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "相手の手札を見て、その中から{cards}を{n}枚選び、相手の山札にもどして切る。",
-        build: |p, v| {
-            let (hand, store) = (v.fresh()?, v.fresh()?);
-            effect(Effect::seq([
-                look_at_hand(hand),
-                Effect::ChooseCards {
-                    chooser: YOU,
-                    from: hand_of(OPPONENT),
-                    filter: p.cards(0)?,
-                    selection: exactly(p.n(0)?),
-                    store,
-                },
-                Effect::MoveCards {
-                    cards: store,
-                    to: Destination::DeckTop,
-                },
-                shuffle_if_any(OPPONENT, store),
-            ]))
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
         key: "相手は相手自身のサイドの残り枚数ぶん、山札を引く。",
         build: |_, _| effect(draw(OPPONENT, Expr::PrizesRemaining(OPPONENT))),
         follow: Follow::Nothing,
@@ -573,20 +514,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
             effect(draw(YOU, short))
         },
         follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "自分の手札が、相手の手札と同じ枚数になるように、山札を引く。",
-        build: |_, _| {
-            let short = Expr::Sub(Box::new(hand(OPPONENT)), Box::new(hand(YOU)));
-            effect(draw(YOU, short))
-        },
-        follow: Follow::Nothing,
-    },
-    // --- トラッシュ ---
-    Phrase {
-        key: "自分のトラッシュから{cards}を{n}枚までと、{cards}を{n}枚まで選び、相手に見せて、手札に加える。",
-        build: |p, v| take_kinds(two_kinds(p)?, v),
-        follow: Follow::RequiredNote("（ポケモンまたは基本エネルギーのどちらかだけでもよい。）"),
     },
     Phrase {
         key: "自分のトラッシュから{cards}を{n}枚までと、{cards}を{n}枚まで選び、相手に見せて、山札にもどして切る。",
@@ -636,15 +563,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 at_least_one(room),
                 move_chosen(from, basics, most, Destination::Bench, v)?,
             ))
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "相手のトラッシュから{cards}を{n}枚選び、相手の手札にもどす。",
-        build: |p, v| {
-            let from = zone(OPPONENT, CardZone::Discard);
-            let hand = Destination::Hand;
-            effect(move_chosen(from, p.cards(0)?, exactly(p.n(0)?), hand, v)?)
         },
         follow: Follow::Nothing,
     },
@@ -810,15 +728,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "自分の場のポケモンについている{energy}を{n}個選び、トラッシュする。",
-        build: |p, v| {
-            let field = CardSource::Attached(Target::Field(YOU));
-            let discard = Destination::Discard;
-            effect(move_chosen(field, p.cards(0)?, units(p.n(0)?), discard, v)?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
         key: "相手の場のポケモンについている特殊エネルギーを{n}枚まで選び、トラッシュする。",
         build: |p, v| {
             let field = CardSource::Attached(Target::Field(OPPONENT));
@@ -889,54 +798,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let zone = CardZone::Hand;
             let own = PokemonGroup::Field(YOU);
             effect(super::attach_freely_from(zone, p, up_to(p.n(0)?), own, v)?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "自分のベンチポケモンを{n}匹まで選び、トラッシュから{cards}を1枚ずつつける。",
-        build: |p, v| {
-            let (bench, any) = (PokemonGroup::Bench(YOU), PokemonFilter::Any);
-            let energy = energy_filter(p, 0)?;
-            effect(attach_one_to_up_to(
-                own_discard(),
-                energy,
-                bench,
-                any,
-                p.n(0)?,
-                v,
-            )?)
-        },
-        follow: Follow::Nothing,
-    },
-    // つけ替えるエネルギーがついていて、別のポケモンがいるときだけ行える。
-    Phrase {
-        key: "自分の場のポケモン1匹についているエネルギーを{n}個まで選び、自分の別のポケモン1匹につけ替える。",
-        build: |p, v| {
-            let (from, energy) = (v.fresh()?, v.fresh()?);
-            let field = PokemonGroup::Field(YOU);
-            let attached = traits(PokemonTraits {
-                energy: Some(ptcg_engine::EnergyFilter::Attached),
-                ..PokemonTraits::default()
-            });
-            let another = Cond::Compare(
-                Expr::PokemonCount(Target::Field(YOU)),
-                Cmp::Ge,
-                Expr::Const(2),
-            );
-            effect(Effect::when(
-                another,
-                Effect::seq([
-                    choose_pokemon(field, attached, 1, from),
-                    Effect::ChooseCards {
-                        chooser: YOU,
-                        from: CardSource::Attached(Target::Chosen(from)),
-                        filter: CardFilter::Any,
-                        selection: Selection::Between(Expr::Const(1), Expr::Const(p.n(0)?)),
-                        store: energy,
-                    },
-                    attach_to_one_of(energy, field, PokemonFilter::Other(from), v)?,
-                ]),
-            ))
         },
         follow: Follow::Nothing,
     },
@@ -1051,20 +912,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "ダメカンがのっている相手のベンチポケモン全員に、それぞれダメカンを{n}個のせる。",
-        build: |p, v| {
-            let count = p.n(0)?;
-            super::field::on_all(
-                PokemonGroup::Bench(OPPONENT),
-                PokemonFilter::Damaged,
-                v,
-                |all| place(all, Expr::Const(count)),
-            )
-            .and_then(effect)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
         key: "自分のバトルポケモンにのっているダメカンを{n}個まで選び、相手のバトルポケモンにのせ替える。",
         build: |p, v| {
             let most = u8::try_from(p.n(0)?)
@@ -1111,39 +958,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
                 conditions.map(|condition| Effect::apply_condition(active, condition)),
             ))
         },
-        follow: Follow::Nothing,
-    },
-    // --- 入れ替え、手札や山札にもどす ---
-    Phrase {
-        key: "おたがいのプレイヤーは、それぞれ、自分のバトルポケモンをベンチポケモンと入れ替える。",
-        build: |_, v| {
-            let choices = [(OPPONENT, v.fresh()?), (YOU, v.fresh()?)];
-            effect(Effect::seq(choices.into_iter().flat_map(
-                |(player, with)| {
-                    [
-                        Effect::ChoosePokemon {
-                            chooser: player,
-                            from: PokemonGroup::Bench(player),
-                            filter: PokemonFilter::Any,
-                            selection: exactly(1),
-                            store: with,
-                        },
-                        Effect::Switch {
-                            player,
-                            with,
-                            receiver: SwitchReceiver::Active,
-                        },
-                    ]
-                },
-            )))
-        },
-        follow: Follow::RequiredNote(
-            "（入れ替えは相手から行う。ベンチがいないプレイヤーは入れ替えをしない。）",
-        ),
-    },
-    Phrase {
-        key: "相手のバトルポケモンと、ついているすべてのカードを、相手の手札にもどす。",
-        build: |_, v| return_active(Destination::Hand, v),
         follow: Follow::Nothing,
     },
     Phrase {
@@ -1202,28 +1016,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::RequiredNote("（ポケモン以外のカードは、すべてトラッシュする。）"),
     },
-    Phrase {
-        key: "相手は相手自身のベンチポケモンが{n}匹になるまで、ポケモンをトラッシュする。",
-        build: |p, v| {
-            let store = v.fresh()?;
-            let bench = Expr::PokemonCount(Target::Bench(OPPONENT));
-            let over = Expr::Sub(Box::new(bench), Box::new(Expr::Const(p.n(0)?)));
-            effect(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: OPPONENT,
-                    from: PokemonGroup::Bench(OPPONENT),
-                    filter: PokemonFilter::Any,
-                    selection: Selection::Exactly(over),
-                    store,
-                },
-                Effect::MoveCards {
-                    cards: store,
-                    to: Destination::Discard,
-                },
-            ]))
-        },
-        follow: Follow::Nothing,
-    },
     // --- ダメージ ---
     Phrase {
         key: "相手の{kind}{n}匹に、{n}ダメージ。",
@@ -1256,24 +1048,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
             without_printed(hit_all(both, single_kind(p, 0)?, p.n(0)?, v))
         },
         follow: Follow::Note(BENCH_NOTE),
-    },
-    Phrase {
-        key: "{held}を好きなだけトラッシュし、トラッシュした基本エネルギーのタイプの数×{n}ダメージ。",
-        build: |p, v| {
-            let unit = p.n(0)?;
-            let Held { from, filter } = p.held(0)?;
-            let store = v.fresh()?;
-            let choose = Effect::ChooseCards {
-                chooser: YOU,
-                from,
-                filter,
-                selection: Selection::AnyNumber,
-                store,
-            };
-            let discarded = super::Discarded::new(from, choose, store);
-            Ok(discarded.piece(|_| times_damage(Expr::TypesOf(store), unit), false))
-        },
-        follow: Follow::Nothing,
     },
     Phrase {
         key: "このポケモンについている{energy}をすべてトラッシュし、その枚数×{n}ダメージ追加。",
@@ -1340,24 +1114,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "自分のベンチポケモンのタイプの数×{n}ダメージ追加。",
-        build: |p, _| {
-            // そのタイプのポケモンがいるタイプの数。2 つのタイプを持つポケモンは、どちらにも数える
-            let is_there = |(_, of_type)| {
-                let filter = PokemonFilter::OfType(of_type);
-                Expr::Holds(Box::new(Cond::has_pokemon(
-                    PokemonGroup::Bench(YOU),
-                    filter,
-                )))
-            };
-            let types = TYPES.map(is_there).into_iter();
-            let types = types.reduce(|a, b| Expr::Add(Box::new(a), Box::new(b)));
-            let types = types.unwrap_or(Expr::Const(0));
-            damage(None, bonus_damage(mul(types, p.n(0)?)))
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
         key: "自分の山札を上から{n}枚トラッシュし、そのカードが{cards}なら、{n}ダメージ追加。",
         build: |p, v| {
             only_one(p.n(0)?)?;
@@ -1372,34 +1128,11 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
-    // --- つぎの番まで、この番のあいだの効果 ---
-    Phrase {
-        key: "次の相手の番、このワザを受けたポケモンは、にげるためのエネルギーが、{n}個ぶん多くなる。",
-        build: |p, _| {
-            let more = ContinuousEffect::RetreatCost(energies(p.n(0)?)?);
-            lasting(Target::Active(OPPONENT), more, Duration::OpponentsNextTurn)
-        },
-        follow: Follow::Nothing,
-    },
     Phrase {
         key: "次の相手の番の終わりまで、このポケモンは、相手のポケモンからワザのダメージを受けない。",
         build: |_, _| {
             let none = ContinuousEffect::NoAttackDamage(FROM_OPPONENT);
             lasting(Target::This, none, Duration::UntilEndOfOpponentsNextTurn)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "次の相手の番の終わりまで、このポケモンは、相手のポケモンからワザのダメージや効果を受けない。",
-        build: |_, _| {
-            let until = Duration::UntilEndOfOpponentsNextTurn;
-            let none = [
-                ContinuousEffect::NoAttackDamage(FROM_OPPONENT),
-                ContinuousEffect::NoAttackEffects(FROM_OPPONENT),
-            ];
-            effect(Effect::seq(
-                none.map(|none| super::continuous(Target::This, none, until)),
-            ))
         },
         follow: Follow::Nothing,
     },
@@ -1428,20 +1161,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
             })
         },
         follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "この番の終わりまで、相手のバトルポケモンの特性は、すべてなくなる。",
-        build: |_, _| {
-            let active = FieldFilter::new(Whose::Opponent, Position::Active);
-            effect(Effect::ApplyContinuousToPlayer {
-                player: YOU,
-                recipients: Recipients::Field(active),
-                effect: ContinuousEffect::NegateAbilities,
-                duration: Duration::ThisTurn,
-                per: None,
-            })
-        },
-        follow: Follow::RequiredNote("（新しくバトル場に出したポケモンもふくむ。）"),
     },
 ];
 
@@ -1486,17 +1205,6 @@ pub(crate) const NAMED: &[Phrase] = &[
                 Effect::Reveal { cards: shown },
             ]);
             times(Some(show), Expr::Count(shown), p.n(0)?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "自分の場の「{card_name}」の数ぶんのダメカンを、相手のポケモン全員に、それぞれのせる。",
-        build: |p, _| {
-            let count = Expr::PokemonMatching {
-                from: PokemonGroup::Field(YOU),
-                filter: named_target(p, 0)?,
-            };
-            effect(place(Target::Field(OPPONENT), count))
         },
         follow: Follow::Nothing,
     },
@@ -1596,21 +1304,6 @@ pub(crate) const NAMED: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "自分の手札から「{card_name}」を{n}枚選び、自分のポケモンにつける。",
-        build: |p, v| {
-            only_one(p.n(0)?)?;
-            effect(attach_chosen_among(
-                hand_of(YOU),
-                CardFilter::SameName(p.params.card(0)?).and(CardFilter::AttachableFromHand),
-                exactly(1),
-                PokemonGroup::Field(YOU),
-                PokemonFilter::Any,
-                v,
-            )?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
         key: "自分のベンチの「{card_name}」全員に、山札から{cards}を1枚ずつつける。",
         build: |p, v| {
             let (bench, named) = (PokemonGroup::Bench(YOU), named_target(p, 0)?);
@@ -1699,10 +1392,6 @@ pub(crate) const CONDITIONS: &[Condition] = &[
         build: |p| Ok(prizes_are_any(YOU, &[p.n(0)?, p.n(1)?, p.n(2)?])),
     },
     Condition {
-        key: "相手のサイドの残り枚数が{n}枚・{n}枚",
-        build: |p| Ok(prizes_are_any(OPPONENT, &[p.n(0)?, p.n(1)?])),
-    },
-    Condition {
         key: "自分のバトルポケモンが名前に「ヒスイ」とつくポケモン",
         build: |_| {
             let hisui = PokemonFilter::NameContains(name_part("ヒスイ")?);
@@ -1722,10 +1411,6 @@ pub(crate) const CONDITIONS: &[Condition] = &[
                 Expr::Const(p.n(0)?),
             ))
         },
-    },
-    Condition {
-        key: "自分の手札の枚数が、相手の手札の枚数より多い",
-        build: |_| Ok(Cond::Compare(hand(YOU), Cmp::Gt, hand(OPPONENT))),
     },
     Condition {
         key: "自分のトラッシュに{cards}が1枚もない",

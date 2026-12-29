@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::applied::Duration;
-use crate::catalog::{ContinuousEffect, Passive, Recipients};
+use crate::catalog::{ContinuousEffect, Passive, Recipients, Whose};
 use crate::damage::DamageSpec;
 use crate::state::GameState;
 use crate::testing::{OPPONENT, pokemon};
@@ -12,9 +12,23 @@ const TOOL: CardId = CardId(20);
 const STAGE2: CardId = CardId(21);
 /// トラッシュから動かせないスタジアム。
 const STUCK: CardId = CardId(22);
+/// 水のたねポケモンと、[`MON`] から進化する水のポケモン。
+const WET: CardId = CardId(23);
+const WET_STAGE1: CardId = CardId(24);
+/// おたがいに、水のほかのポケモンか、炎のほかのポケモンを場に出せないスタジアム。
+const WET_ONLY: CardId = CardId(25);
+const FIRE_ONLY: CardId = CardId(26);
 
 const YOURS: PlayerSpec = PlayerSpec::You;
 const THEIRS: PlayerSpec = PlayerSpec::Opponent;
+
+fn only(energy_type: EnergyType) -> [Passive; 1] {
+    let both = Recipients::Players(Whose::Both);
+    [Passive::new(
+        both,
+        ContinuousEffect::OnlyTypeInPlay(energy_type),
+    )]
+}
 
 fn game(you: Side, opponent: Side) -> Game {
     let catalog = catalog()
@@ -29,7 +43,14 @@ fn game(you: Side, opponent: Side) -> Game {
                 Recipients::This,
                 ContinuousEffect::StaysInDiscard,
             )],
-        );
+        )
+        .add_pokemon(WET, TestPokemon::basic(EnergyType::Water, 100))
+        .add_pokemon(
+            WET_STAGE1,
+            TestPokemon::basic(EnergyType::Water, 100).evolves_from(Stage::Stage1, MON),
+        )
+        .add_stadium(WET_ONLY, only(EnergyType::Water))
+        .add_stadium(FIRE_ONLY, only(EnergyType::Fire));
     Scenario::new(catalog.build())
         .turn(3)
         .you(you.prizes([OTHER, MON]))
@@ -232,6 +253,118 @@ fn a_pokemon_can_be_put_in_the_empty_active_spot() {
         let active = if leaves { other } else { before };
         assert_eq!(game.active(YOU).card(), active);
     }
+}
+
+/// 「別のタイプは場に出せない」は、進化、カードの入れ替え、バトル場に直接出すときも働く。
+#[test]
+fn another_type_cannot_enter_play_in_any_way() {
+    let first = |zone| Effect::CollectCards {
+        from: CardSource::Zone {
+            player: YOURS,
+            zone,
+        },
+        filter: CardFilter::Pokemon,
+        store: V0,
+    };
+    for (stadium, enters) in [(WET_ONLY, true), (FIRE_ONLY, false)] {
+        let scene = |side: Side| {
+            let you = side.active(MON).bench(MON).stadium(stadium);
+            game(you, Side::new().active(MON))
+        };
+        let mut evolving = scene(Side::new().hand([WET_STAGE1]));
+        let (card, target) = (
+            evolving.in_hand(YOU, WET_STAGE1),
+            evolving.active(YOU).card(),
+        );
+        assert_eq!(evolving.offers(Choice::Evolve { card, target }), enters);
+
+        // 山札から、効果で進化させる。
+        let mut chosen = scene(Side::new().deck([WET_STAGE1]));
+        chosen.resolve(Effect::seq([
+            Effect::ChooseCards {
+                chooser: YOURS,
+                from: CardSource::Zone {
+                    player: YOURS,
+                    zone: CardZone::Deck,
+                },
+                filter: CardFilter::EvolvesFrom(Target::This, EvolveTiming::AnyTime),
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V0,
+            },
+            Effect::MoveCards {
+                cards: V0,
+                to: Destination::Discard,
+            },
+        ]));
+        let choices = chosen.decision().choices().to_vec();
+        let offered = choices
+            .iter()
+            .any(|choice| matches!(choice, Choice::Card(_)));
+        assert_eq!(offered, enters);
+
+        let mut replacing = scene(Side::new().discard([WET]));
+        replacing.resolve(Effect::seq([
+            first(CardZone::Discard),
+            Effect::ReplaceCard {
+                card: V0,
+                pokemon: Target::This,
+            },
+        ]));
+        assert_resolved(&mut replacing);
+        let id = replacing.id_of(replacing.active(YOU).card());
+        assert_eq!(id == WET, enters);
+
+        let mut putting = scene(Side::new().deck([WET]));
+        putting.resolve(Effect::seq([
+            first(CardZone::Deck),
+            Effect::CollectPokemon {
+                target: Target::This,
+                store: V1,
+            },
+            Effect::MoveCards {
+                cards: V1,
+                to: Destination::Discard,
+            },
+            Effect::PutInActive { card: V0 },
+        ]));
+        let waits = matches!(putting.waiting().1, DecisionKind::NewActive { .. });
+        assert_eq!(waits, !enters);
+        assert_eq!(putting.ids(YOU, Zone::Deck).is_empty(), enters);
+    }
+}
+
+/// ベンチポケモンも、空いたバトル場に出せる。ダメカンとエネルギーはそのまま。
+#[test]
+fn a_benched_pokemon_can_fill_the_empty_active_spot() {
+    let benched = pokemon(OTHER).counters(2).energies([FIRE_ENERGY]);
+    let you = Side::new().active(MON).bench(benched).bench(MON);
+    let mut game = game(you, Side::new().active(MON));
+    let card = game.bench(YOU, 0).card();
+    game.resolve(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V1,
+        },
+        Effect::MoveCards {
+            cards: V1,
+            to: Destination::Discard,
+        },
+        Effect::ChoosePokemon {
+            chooser: YOURS,
+            from: PokemonGroup::Bench(YOURS),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::PutInActive { card: V0 },
+    ]));
+    game.choose(card);
+    assert_resolved(&mut game);
+    check_saved(&mut game);
+    let active = game.active(YOU);
+    assert_eq!((active.card(), active.energies().len()), (card, 1));
+    assert_eq!(active.damage_counters().0, 2);
+    assert_eq!(game.state().zones(YOU).bench().len(), 1);
 }
 
 /// トラッシュのポケモンと入れ替えると、もとのカードはトラッシュに置かれる。

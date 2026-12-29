@@ -18,7 +18,7 @@ use super::phrases::{
 use super::*;
 use crate::phrase::passive::{PASSIVES, TOOL_PASSIVES, WHILES};
 use crate::phrase::usage::{self, AGAINST_ATTACKER, NAMED, ON_HOLDER};
-use crate::phrase::{ability, fossils};
+use crate::phrase::{ability, fossils, lost_zone};
 use crate::usage::{ABILITY_FRAMES, ENDINGS, STADIUM_COSTS, TRAINER_FRAMES, UsageAssembly};
 
 /// 組み立てる特性の名前。
@@ -1117,7 +1117,7 @@ fn looking_at_the_deck() {
         ]),
     )]);
     // 残りの扱いが無いか、読めなければ組み立てない
-    for rest in ["", "残りのカードはロストゾーンに置く。"] {
+    for rest in ["", "残りのカードはサイドに置く。"] {
         let text =
             format!("自分の山札を上から5枚見て、その中からカードを3枚選び、手札に加える。{rest}");
         assert!(is_rule(&try_trainer(TrainerKind::Item, &text).unwrap_err()));
@@ -1810,7 +1810,10 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::pool_abilities::ABILITIES)
         .chain(whole::sv::ABILITIES)
         .chain(whole::older::ABILITIES)
-        .chain(whole::vstar::ABILITIES);
+        .chain(whole::vstar::ABILITIES)
+        .chain(whole::promo::ABILITIES)
+        .chain(whole::obsidian::ABILITIES)
+        .chain(whole::violet::ABILITIES);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
 
@@ -1830,6 +1833,9 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::sv::TRAINERS)
         .chain(whole::older::TRAINERS)
         .chain(whole::vstar::TRAINERS)
+        .chain(whole::promo::TRAINERS)
+        .chain(whole::obsidian::TRAINERS)
+        .chain(whole::violet::TRAINERS)
         .chain(whole::pool_trainers::TRAINERS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
@@ -1886,6 +1892,7 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         TOOL_PASSIVES,
         ability::PASSIVES,
         fossils::PASSIVES,
+        lost_zone::PASSIVES,
     ];
     let frames = [ABILITY_FRAMES, TRAINER_FRAMES, STADIUM_COSTS];
     let unused: Vec<&str> = phrases
@@ -1906,12 +1913,18 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(whole::sv::ABILITIES.iter().map(|w| w.key))
         .chain(whole::older::ABILITIES.iter().map(|w| w.key))
         .chain(whole::vstar::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::promo::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::obsidian::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::violet::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))
         .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
         .chain(whole::shown::TRAINERS.iter().map(|w| w.key))
         .chain(whole::sv::TRAINERS.iter().map(|w| w.key))
         .chain(whole::older::TRAINERS.iter().map(|w| w.key))
         .chain(whole::vstar::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::promo::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::obsidian::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::violet::TRAINERS.iter().map(|w| w.key))
         .chain(whole::pool_trainers::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();

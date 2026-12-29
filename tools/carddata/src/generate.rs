@@ -1366,18 +1366,30 @@ fn unlisted_abilities(abilities: &[TextAbility]) -> Result<Vec<PokemonAbility>, 
         .collect()
 }
 
-/// 化石の文の、タイプのあと。剣盾期までと、その後の言い回し。
-const FOSSIL_TEXTS: [&str; 2] = [
-    "タイプのたねポケモンとして、場に出せる。",
-    "タイプのたねポケモンとして、場に出すことができる。",
+/// たねポケモンとして場に出せるトレーナーズの、HP とタイプの前後の文。化石は、いつでも場に出せる（剣盾期までと、
+/// その後の言い回し）。最後の 1 つは、対戦準備でだけ出せる。
+const FOSSIL_TEXTS: [(&str, &str); 3] = [
+    (
+        "このカードは、HP",
+        "タイプのたねポケモンとして、場に出せる。",
+    ),
+    (
+        "このカードは、HP",
+        "タイプのたねポケモンとして、場に出すことができる。",
+    ),
+    (
+        "対戦準備でポケモンを場に出すとき、このカードが手札にあるなら、このカードをHP",
+        "タイプのたねポケモンとして、ウラにして場に出してよい。",
+    ),
 ];
 
 /// 「このカードは、HP60の無色タイプのたねポケモンとして、場に出せる。」の化石。ほかのトレーナーズは `None`。
 fn fossil(text: &str, abilities: Vec<PokemonAbility>) -> Result<Option<Fossil>, CardErrorKind> {
-    let Some((value, _)) = text
-        .strip_prefix("このカードは、HP")
-        .and_then(|rest| FOSSIL_TEXTS.iter().find_map(|form| rest.split_once(form)))
-    else {
+    let value = FOSSIL_TEXTS.iter().find_map(|(before, after)| {
+        let (value, _) = text.strip_prefix(before)?.split_once(after)?;
+        Some(value)
+    });
+    let Some(value) = value else {
         return if abilities.is_empty() {
             Ok(None)
         } else {
@@ -3148,6 +3160,16 @@ mod tests {
             pokemon(&report, 2).evolves_from.as_deref(),
             Some("ふるい化石")
         );
+    }
+
+    /// 対戦準備でだけ場に出せるトレーナーズも、HP とタイプを持つ。
+    #[test]
+    fn a_card_that_enters_only_in_setup_keeps_its_hp() {
+        let text = "対戦準備でポケモンを場に出すとき、このカードが手札にあるなら、このカードをHP120の無色タイプのたねポケモンとして、ウラにして場に出してよい。（このカードは、対戦準備以外では場に出せない。）";
+        let fossil = fossil(text, Vec::new()).unwrap().unwrap();
+        assert_eq!(fossil.hp, Hp(120));
+        assert_eq!(fossil.pokemon_type, EnergyType::Colorless);
+        assert!(fossil.abilities.is_empty());
     }
 
     #[test]

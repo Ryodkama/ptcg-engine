@@ -557,6 +557,21 @@ fn only_a_colorless_pokemon_flips_again() {
     assert_eq!(counters(&game, OPPONENT), 1);
 }
 
+/// 投げなおせるのは自分が投げたコインだけで、相手が投げたコインは投げなおせない（効果文）。
+#[test]
+fn coins_of_the_opponent_are_not_flipped_again() {
+    const TEXT: &str = "相手は相手自身のベンチポケモンの数ぶんコインを投げる。相手のバトルポケモンに、ウラの数×80ダメージ。このワザのダメージは弱点・抵抗力を計算しない。";
+    let mut user = with_text(Some((80, Some(DamageMark::Times))), TEXT);
+    user.pokemon_type = EnergyType::Colorless;
+    let you = Side::new().active(pokemon(HOLDER).tools([CARD]));
+    let card = trainer(CARD.0, TrainerKind::Tool, RETRY);
+    let scene = place(Vec::new(), user, card, you, plain().bench(LEAF));
+    let mut game = scene.coins([Tails]).build();
+    hit(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(counters(&game, OPPONENT), 8);
+}
+
 /// こんらんのコインは、ワザで投げるコインではない（公式 Q&A）。
 #[test]
 fn the_coin_of_confusion_is_not_flipped_again() {
@@ -718,4 +733,70 @@ fn what_is_missing_is_skipped() {
         assert_eq!(game.ids(OPPONENT, Zone::Prizes), [FIRE; 6]);
         assert_eq!(game.ids(OPPONENT, Zone::Hand), hand);
     }
+}
+
+// --- 名前だけを伝える効果 ---
+
+const TIME: &str = "自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、ウラにして置く。相手はそのポケモンのHPを答える。ウラにしたポケモンをオモテにして、正解なら、相手は山札を4枚引く。不正解なら、自分は山札を4枚引く。その後、置いたカードを自分の手札にもどす。";
+
+/// `hand` と [`TIME`] のサポートを持つ場面。[`FIRST`] と [`SECOND`] は、名前が同じで HP が違う。
+fn quiz_game(hand: &[CardId], deck: usize) -> Game {
+    let cards = [(FIRST, 60), (SECOND, 90)];
+    let cards = cards.map(|(id, hp)| CardData::Pokemon(named(id, "ふたご", hp)));
+    let card = trainer(CARD.0, TrainerKind::Supporter, TIME);
+    let you = plain().hand([CARD]).hand(hand.to_vec());
+    let you = you.deck(vec![GRASS; deck]);
+    game_with(cards.into(), card, you, plain().deck(vec![FIRE; deck]))
+}
+
+#[effect_test(
+    "自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、ウラにして置く。相手はそのポケモンのHPを答える。ウラにしたポケモンをオモテにして、正解なら、相手は山札を4枚引く。不正解なら、自分は山札を4枚引く。その後、置いたカードを自分の手札にもどす。"
+)]
+fn the_opponent_guesses_the_hp_of_a_named_pokemon() {
+    for (answer, right) in [
+        (Choice::Number(90), true),
+        (Choice::Number(60), false),
+        (Choice::OtherNumber, false),
+    ] {
+        let mut game = quiz_game(&[FIRST, SECOND, GRASS], 5);
+        play(&mut game);
+        // ポケモンだけを選べる。
+        assert_eq!(sorted(offered(&mut game)), [FIRST, SECOND]);
+        pick(&mut game, SECOND);
+        let decision = game.decision();
+        assert_eq!(decision.player(), OPPONENT);
+        let choices = [Choice::Number(60), Choice::Number(90), Choice::OtherNumber];
+        assert_eq!(decision.choices(), choices);
+        game.apply(answer);
+        main_phase(&mut game);
+        let hands = [YOU, OPPONENT].map(|player| game.ids(player, Zone::Hand).len());
+        assert_eq!(hands, if right { [3, 4] } else { [7, 0] });
+        let known = game.state().observe(OPPONENT);
+        let known = known.player(YOU).hand().known().iter();
+        assert_eq!(known.map(|card| card.id()).collect::<Vec<_>>(), [SECOND]);
+    }
+}
+
+/// 上級ガイド p.7：選べるポケモンが手札に無ければ、何も起きないので使えない。
+#[test]
+fn a_quiz_needs_a_pokemon_in_the_hand() {
+    for (hand, usable) in [(GRASS, false), (FIRST, true)] {
+        let mut game = quiz_game(&[hand], 5);
+        let card = game.in_hand(YOU, CARD);
+        assert_eq!(game.offers(Choice::Play { card }), usable);
+    }
+}
+
+/// 上級ガイド p.17：山札が足りなければ、あるだけ引く。
+#[test]
+fn a_quiz_draws_as_many_as_there_are() {
+    let mut game = quiz_game(&[FIRST], 2);
+    play(&mut game);
+    pick(&mut game, FIRST);
+    game.apply(Choice::OtherNumber);
+    main_phase(&mut game);
+    assert_eq!(
+        sorted(game.ids(YOU, Zone::Hand)),
+        sorted(vec![FIRST, GRASS, GRASS])
+    );
 }

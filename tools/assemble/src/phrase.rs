@@ -28,6 +28,7 @@ pub(crate) mod cards;
 pub(crate) mod energy;
 pub(crate) mod field;
 pub(crate) mod fossils;
+pub(crate) mod lost_zone;
 pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod usage;
@@ -39,6 +40,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     cards::PHRASES,
     field::PHRASES,
     fossils::PHRASES,
+    lost_zone::PHRASES,
     older::PHRASES,
 ];
 
@@ -47,6 +49,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     CONDITIONS,
     usage::CONDITIONS,
     field::CONDITIONS,
+    lost_zone::CONDITIONS,
     older::CONDITIONS,
 ];
 
@@ -589,6 +592,7 @@ fn flip(count: Flips, vars: &mut Vars) -> Result<(Effect, Var), BuildError> {
     vars.coins = Some(store);
     Ok((
         Effect::FlipCoins {
+            player: YOU,
             flips: count,
             store,
         },
@@ -848,6 +852,7 @@ pub(crate) fn attach_chosen_among(
     let store = vars.fresh()?;
     let filter = match from {
         CardSource::Zone { zone, .. } => attachable(zone, filter),
+        CardSource::WholeDiscard(_) => attachable(CardZone::Discard, filter),
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::Looked(_)
@@ -1414,6 +1419,10 @@ pub(crate) const LEADS: &[Lead] = &[
             let store = v.fresh()?;
             Ok(Effect::seq(collect_energies(store, Destination::Hand)))
         },
+    },
+    Lead {
+        key: "このポケモンについているエネルギーを{n}個、ロストゾーンに置き、",
+        build: lost_zone::lose_own_energy,
     },
     // もどすエネルギーが無ければ切らない（上級ガイド p.71）。
     Lead {
@@ -2564,7 +2573,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             match v.discarded_from {
                 Some(CardZone::Deck) => effect(mill_opponent(Expr::Const(n), v)?),
                 Some(CardZone::Hand) => effect(opponent_discards(n, v)?),
-                Some(CardZone::Discard) | None => {
+                Some(CardZone::Discard | CardZone::LostZone) | None => {
                     Err(BuildError::Unsupported("前の文でトラッシュしていない"))
                 }
             }

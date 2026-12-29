@@ -290,6 +290,9 @@ pub struct PublicSide {
     /// トラッシュ。トラッシュした順。
     #[serde(default)]
     pub discard: Vec<CardId>,
+    /// ロストゾーン。置いた順。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_zone: Vec<CardId>,
     /// このプレイヤーが出した、場のスタジアム。2 枚を組み合わせたスタジアムは、どちらか 1 枚を書く。もう 1 枚も、
     /// 場にあるものとして数える。
     #[serde(default)]
@@ -336,6 +339,7 @@ impl PublicSide {
             bench_capacity: None,
             trims_first: None,
             discard: Vec::new(),
+            lost_zone: Vec::new(),
             stadium: None,
             effects: Vec::new(),
             listeners: Vec::new(),
@@ -465,7 +469,8 @@ pub struct PlayerEffectSituation {
     /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
     #[serde(default)]
     pub except: Vec<u8>,
-    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。`source` は、今のバトルポケモンのワザか特性。
+    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。使ったポケモンは、`source` の持ち主の今の
+    /// バトルポケモン。退化などで、`source` のカードがそのポケモンに重なっていないこともある。
     #[serde(default)]
     pub while_user_active: bool,
 }

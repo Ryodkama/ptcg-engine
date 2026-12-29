@@ -354,7 +354,8 @@ fn damage_taken_in_the_opponents_last_turn_is_remembered() {
             | Zone::Discard
             | Zone::Prizes
             | Zone::Stadium
-            | Zone::Playing => side.active().unwrap(),
+            | Zone::Playing
+            | Zone::LostZone => side.active().unwrap(),
         };
         pokemon.this_turn().attack_damage_taken().0
     };

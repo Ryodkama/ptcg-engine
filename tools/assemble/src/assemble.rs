@@ -28,7 +28,12 @@ use crate::whole::{self, Whole};
 /// 「そして山札を切る。」
 const SHUFFLE: &str = "そして山札を切る。";
 /// 「〜し、」の句の終わり。
-const LEAD_ENDS: [&str; 3] = ["トラッシュし、", "手札にもどし、", "もどして切り、"];
+const LEAD_ENDS: [&str; 4] = [
+    "トラッシュし、",
+    "手札にもどし、",
+    "もどして切り、",
+    "ロストゾーンに置き、",
+];
 /// 「{n}ダメージ追加し、」の、数のあと。
 const ALSO_BONUS: &str = "ダメージ追加し、";
 /// 「ウラが出るまで」投げたコインの面を条件にする言葉。
@@ -382,32 +387,38 @@ impl Assembler {
             whole_attacks: Matcher::of_tables(&[
                 whole::ATTACKS,
                 whole::decks::ATTACKS,
+                whole::obsidian::ATTACKS,
                 whole::pool_attacks::ATTACKS,
                 whole::promo::ATTACKS,
                 whole::shown::ATTACKS,
                 whole::sv::ATTACKS,
                 whole::older::ATTACKS,
+                whole::violet::ATTACKS,
                 whole::vstar::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
                 whole::ABILITIES,
                 whole::decks::ABILITIES,
+                whole::obsidian::ABILITIES,
                 whole::pool_abilities::ABILITIES,
                 whole::promo::ABILITIES,
                 whole::sv::ABILITIES,
                 whole::older::ABILITIES,
+                whole::violet::ABILITIES,
                 whole::vstar::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
                 whole::TRAINERS,
                 whole::decks::TRAINERS,
+                whole::obsidian::TRAINERS,
                 whole::pool_trainers::TRAINERS,
                 whole::promo::TRAINERS,
                 whole::shown::TRAINERS,
                 whole::sv::TRAINERS,
                 whole::older::TRAINERS,
+                whole::violet::TRAINERS,
                 whole::vstar::TRAINERS,
             ])
             .map_err(table_error)?,
@@ -1574,6 +1585,7 @@ impl State {
                     .fresh()
                     .map_err(|error| unsupported(text, &error))?;
                 self.effects.push(Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: var,
                 });
@@ -1640,6 +1652,7 @@ impl State {
                 .fresh()
                 .map_err(|error| unsupported(text, &error))?;
             let flip = Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(1)),
                 store: var,
             };
@@ -1793,6 +1806,7 @@ impl State {
         let amount = indicator(&cond);
         let placed = self.conditioned(text, cond, amount, piece)?;
         Ok(placed.after(Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(count)),
             store: var,
         }))
@@ -2078,9 +2092,12 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::MoveCards { .. }
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
+        | Effect::TellName { .. }
+        | Effect::AnswerHp { .. }
         | Effect::Draw { .. }
         | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }
+        | Effect::LoseDeckTop { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
@@ -2110,10 +2127,14 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Evolve { .. }
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
+        | Effect::LosePokemon { .. }
         | Effect::PutInActive { .. }
+        | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::LookAtPrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
@@ -2338,6 +2359,7 @@ mod tests {
     #[test]
     fn an_attack_flips_coins_by_one_instruction() {
         let flip = |store| Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: Var(store),
         };

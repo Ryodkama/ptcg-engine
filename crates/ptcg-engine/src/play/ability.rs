@@ -1,12 +1,13 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
-use crate::applied::Origin;
-use crate::catalog::{AbilityLimit, Activated};
+use crate::applied::{Origin, Phase};
+use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
-use crate::effect::holds_now;
+use crate::effect::{EffectFrame, holds_now};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
+use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
@@ -45,6 +46,7 @@ pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Deriv
                             player,
                             pokemon: Some(pokemon.id()),
                             playing: None,
+                            text: (id, EffectSlot::Ability(index)),
                         },
                     )
                 {
@@ -66,22 +68,81 @@ pub(crate) fn hand_ability_choices(
     card: CardIdx,
     id: CardId,
 ) -> Vec<Choice> {
-    let user = User {
-        player,
-        pokemon: None,
-        playing: Some(card),
-    };
-    let abilities = (0..).zip(state.catalog().abilities(id));
+    usable_outside_play(state, player, card, id, |ability| {
+        ability.activated_in_hand.as_ref()
+    })
+}
+
+/// 場に無い `card` の特性のうち、`usage` の使い方で今使えるもの。
+fn usable_outside_play(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    id: CardId,
+    usage: impl Fn(&Ability) -> Option<&UseEffect>,
+) -> Vec<Choice> {
+    let abilities = (0..).map(AbilityIndex).zip(state.catalog().abilities(id));
     abilities
-        .filter(|(_, ability)| {
-            let usage = ability.activated_in_hand.as_ref();
-            usage.is_some_and(|usage| usable(state, usage, user))
+        .filter(|&(index, ability)| {
+            let user = User {
+                player,
+                pokemon: None,
+                playing: Some(card),
+                text: (id, EffectSlot::Ability(index)),
+            };
+            usage(ability).is_some_and(|usage| usable(state, usage, user))
         })
-        .map(|(index, _)| Choice::UseAbility {
+        .map(|(ability, _)| Choice::UseAbility {
             pokemon: card,
-            ability: AbilityIndex(index),
+            ability,
         })
         .collect()
+}
+
+/// `player` が、とろうとしているサイド `card` で、手札に加える前に使える特性。自分の番に、ウラのサイドをとるとき
+/// だけ使える（公式 Q&A のラッキー「ラッキーボーナス」）。ロストゾーンに置くなら使えない（公式 Q&A のガメノデス
+/// 「ロストブロック」とトレジャーエネルギー）。
+pub(crate) fn prize_ability_choices(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+) -> Vec<Choice> {
+    let own_turn =
+        (state.turn()).is_some_and(|turn| turn.player() == player && turn.phase() == Phase::Turn);
+    let Some(id) = state.card(card).map(|card| card.id()) else {
+        return Vec::new();
+    };
+    if !own_turn || state.is_face_up_prize(card) || state.derived().loses_prizes(player) {
+        return Vec::new();
+    }
+    usable_outside_play(state, player, card, id, |ability| {
+        ability.activated_as_prize.as_ref()
+    })
+}
+
+/// `player` が、とろうとしているサイド `card` の `index` 番目の特性を使う。残りのサイドをとる途中なので、きぜつの
+/// 確認は、とり終えたあとの手順に任せる。
+pub(crate) fn use_prize_ability(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardIdx,
+    index: AbilityIndex,
+) -> Result<(), InternalError> {
+    let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
+    let usage = (state.catalog().abilities(id))
+        .get(usize::from(index.0))
+        .and_then(|ability| ability.activated_as_prize.clone())
+        .ok_or(InternalError::NoAbility(index))?;
+    if let Some(card) = state.card_view(card) {
+        state.emit(Event::HandAbilityUsed {
+            player,
+            card,
+            ability: index,
+        });
+    }
+    let effect = EffectFrame::new(state, usage.effect, Origin::Ability(card))?.used_by(player);
+    state.push_frame(Frame::Effect(effect));
+    Ok(())
 }
 
 /// 使える回数の制限の内か。

@@ -254,6 +254,7 @@ names! {
         Discard "discard" = Zone::Discard,
         Deck "deck" = Zone::Deck,
         Prizes "prizes" = Zone::Prizes,
+        Lost "lost_zone" = Zone::Lost,
     }
 }
 
@@ -271,6 +272,7 @@ pub(super) enum Zone {
     Discard,
     Deck,
     Prizes,
+    Lost,
 }
 
 names! {
@@ -305,6 +307,7 @@ names! {
         Option "Option" = EffectPrompt::Option { .. },
         Reflip "Reflip" = EffectPrompt::Reflip { .. },
         Prize "Prize" = EffectPrompt::Prize { .. },
+        Hp "Hp" = EffectPrompt::Hp { .. },
     }
 }
 
@@ -342,6 +345,7 @@ names! {
         ForbidAttack "ForbidAttack" = Purpose::ForbidAttack,
         FlipCoin "FlipCoin" = Purpose::FlipCoin,
         Amount "Amount" = Purpose::Amount,
+        ToLostZone "ToLostZone" = Purpose::ToLostZone,
     }
 }
 
@@ -388,6 +392,9 @@ names! {
         Yes "Yes" = Choice::Yes,
         No "No" = Choice::No,
         Option "Option" = Choice::Option(_),
+        BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
+        Number "Number" = Choice::Number(_),
+        OtherNumber "OtherNumber" = Choice::OtherNumber,
     }
 }
 
@@ -497,6 +504,19 @@ names! {
         DamageToOpponentsBench "DamageToOpponentsBench" =
             ContinuousEffect::DamageToOpponentsBench(_),
         IgnoresResistance "IgnoresResistance" = ContinuousEffect::IgnoresResistance,
+        NoStadiumEffects "NoStadiumEffects" = ContinuousEffect::NoStadiumEffects,
+        NoCountersFromOpponentsAttacks "NoCountersFromOpponentsAttacks" =
+            ContinuousEffect::NoCountersFromOpponentsAttacks(_),
+        KeepsDeck "KeepsDeck" = ContinuousEffect::KeepsDeck,
+        CannotTakeFromDiscard "CannotTakeFromDiscard" = ContinuousEffect::CannotTakeFromDiscard,
+        OnlyInSetup "OnlyInSetup" = ContinuousEffect::OnlyInSetup,
+        CannotEvolveByHand "CannotEvolveByHand" = ContinuousEffect::CannotEvolveByHand,
+        CoinsAreTails "CoinsAreTails" = ContinuousEffect::CoinsAreTails,
+        KeepsTrainersInDiscard "KeepsTrainersInDiscard" =
+            ContinuousEffect::KeepsTrainersInDiscard,
+        SleepCoins "SleepCoins" = ContinuousEffect::SleepCoins(_),
+        KnockedOutToLostZone "KnockedOutToLostZone" = ContinuousEffect::KnockedOutToLostZone,
+        PrizesToLostZone "PrizesToLostZone" = ContinuousEffect::PrizesToLostZone,
     }
 }
 

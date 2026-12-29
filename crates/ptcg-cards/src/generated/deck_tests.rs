@@ -1081,23 +1081,26 @@ fn a_pokemon_the_opponent_has_in_play_is_searched() {
     assert_eq!(game.ids(YOU, Zone::Hand), [EX]);
 }
 
-/// デッキに入れられる枚数が、すべて自分の場とトラッシュにあれば使えない（公式 Q&A）。
+/// デッキに入れられる枚数が、すべて自分の場とトラッシュとロストゾーンにあれば使えない（公式 Q&A）。
 #[test]
 fn a_pokemon_that_cannot_be_in_the_deck_is_not_searched() {
     const TEXT: &str = "自分の山札から、相手の場のポケモンと同じ名前のポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
-    let usable = |bench: usize, discard: usize, other: bool| {
+    let usable = |bench: usize, discard: usize, lost: usize, other: bool| {
         let you = (0..bench).fold(plain(), |side, _| side.bench(LEAF));
         let you = you.discard(vec![LEAF; discard]).deck([FIRE; 3]);
+        let you = you.lost_zone(vec![LEAF; lost]);
         let opponent = Side::new().active(LEAF);
         let opponent = if other { opponent.bench(EX) } else { opponent };
         let mut game = card_game(TrainerKind::Item, TEXT, you, opponent);
         let card = game.in_hand(YOU, CARD);
         game.offers(Choice::Play { card })
     };
-    assert!(usable(3, 0, false));
-    assert!(!usable(4, 0, false));
-    assert!(!usable(2, 2, false));
-    assert!(usable(4, 0, true));
+    assert!(usable(3, 0, 0, false));
+    assert!(!usable(4, 0, 0, false));
+    assert!(!usable(2, 2, 0, false));
+    assert!(!usable(1, 1, 2, false));
+    assert!(usable(1, 1, 1, false));
+    assert!(usable(4, 0, 0, true));
 }
 
 /// かがやくポケモンは、名前が違っても合わせて 1 枚なので、場に 1 匹いれば残っていない（公式 Q&A）。

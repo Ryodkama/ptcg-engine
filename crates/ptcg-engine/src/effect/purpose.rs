@@ -24,6 +24,8 @@ pub enum Purpose {
     ToDeckBottom,
     /// トラッシュする。
     Discard,
+    /// ロストゾーンに置く。
+    ToLostZone,
     /// ベンチに出す。
     ToBench,
     /// バトル場に出す。
@@ -217,6 +219,7 @@ impl<'a> Tracer<'a> {
             | Expr::TypesOf(_)
             | Expr::CardsIn { .. }
             | Expr::CardsMatching { .. }
+            | Expr::SelectableCards { .. }
             | Expr::PokemonCount(_)
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
@@ -229,6 +232,7 @@ impl<'a> Tracer<'a> {
             | Expr::EnergiesOfEither(..)
             | Expr::EnergiesOverCostOf(_)
             | Expr::RetreatCost(_)
+            | Expr::TypesOn(_)
             | Expr::RemainingCounters(_)
             | Expr::DamageDealt
             | Expr::Holds(_)
@@ -260,6 +264,7 @@ impl<'a> Tracer<'a> {
                 false
             }
             CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -332,7 +337,7 @@ impl<'a> Tracer<'a> {
                 each,
                 body,
             } => self.each(self.holds(*pokemon), *each, body),
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 if let Flips::Times(times) = flips {
                     self.measure(times);
                 }
@@ -346,6 +351,7 @@ impl<'a> Tracer<'a> {
             Effect::LookAtDeckTop { count, store, .. }
             | Effect::LookAtDeckBottom { count, store, .. }
             | Effect::DiscardDeckTop { count, store, .. }
+            | Effect::LoseDeckTop { count, store, .. }
             | Effect::PickUnseen { count, store, .. } => {
                 self.measure(count);
                 self.store(*store, false);
@@ -382,6 +388,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*cards), moved_to(*to));
             }
             Effect::Reveal { cards } => self.add_if(self.holds(*cards), Purpose::Reveal),
+            // 使いみちは、続けて行う命令が決める。
+            Effect::TellName { .. } => {}
+            Effect::AnswerHp { store, .. } => self.store(*store, false),
             Effect::ShuffleToDeckBottom { cards } => {
                 self.add_if(self.holds(*cards), Purpose::ToDeckBottom);
             }
@@ -456,14 +465,23 @@ impl<'a> Tracer<'a> {
             Effect::ReturnToHand { target } => {
                 self.add_if(self.aims_at(*target), Purpose::ToHand);
             }
+            Effect::LosePokemon { target } => {
+                self.add_if(self.aims_at(*target), Purpose::ToLostZone);
+            }
+            Effect::DiscardPokemon { pokemon, .. } => {
+                self.add_if(self.holds(*pokemon), Purpose::Discard);
+            }
             Effect::PutInActive { card } => self.add_if(self.holds(*card), Purpose::ToActive),
             Effect::ForbidAttack { target, attack, .. } => {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
-            Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
-            // どちらも、カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. } | Effect::SwapPrize { .. } => {}
+            Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+                self.store(*store, false);
+            }
+            // カードを選ぶ判断では選ばない。
+            Effect::ShowPrize { .. } => {}
+            Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
@@ -482,6 +500,7 @@ impl<'a> Tracer<'a> {
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }
+            | Effect::ShufflePrizes { .. }
             | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }
@@ -521,6 +540,7 @@ fn moved_to(to: Destination) -> Purpose {
     match to {
         Destination::Hand => Purpose::ToHand,
         Destination::Discard => Purpose::Discard,
+        Destination::LostZone => Purpose::ToLostZone,
         Destination::DeckTop => Purpose::ToDeckTop,
         Destination::DeckBottom => Purpose::ToDeckBottom,
         Destination::Bench => Purpose::ToBench,
@@ -714,6 +734,7 @@ mod tests {
         assert_eq!(uses(counters(V0, doubled.clone())), placed(Some(6)));
         // まだ投げていないコイン、盤面を数える式、2 通りの量。
         let flip = Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V1,
         };

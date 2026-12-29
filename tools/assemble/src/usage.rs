@@ -31,7 +31,7 @@ use crate::phrase::passive::{
 };
 use crate::phrase::{
     self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind,
-    fossils, not, older, usage,
+    fossils, lost_zone, not, older, usage,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -83,6 +83,7 @@ impl UsageTables {
                 PASSIVES,
                 ability::PASSIVES,
                 fossils::PASSIVES,
+                lost_zone::PASSIVES,
                 older::PASSIVES,
             ])?,
             tool_passives: Matcher::of_tables(&[TOOL_PASSIVES, older::TOOL_PASSIVES])?,
