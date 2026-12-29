@@ -3,9 +3,11 @@
 use super::*;
 use crate::catalog::{
     ContinuousEffect, FieldFilter, KnockOutCondition, Passive, PassiveCondition, Position,
-    Provides, Recipients, SpecialEnergyDef, Trigger, TriggerWhen, UseCost, UseEffect, Whose,
+    Provides, Recipients, SpecialEnergyDef, Trigger, TriggerPokemon, TriggerWhen, UseCost,
+    UseEffect, Whose,
 };
 use crate::damage::DamageCounters;
+use crate::decision::NewActiveReason;
 use crate::ids::AttackIndex;
 use crate::testing::{OPPONENT, pokemon};
 use crate::trigger::TriggerTiming;
@@ -20,6 +22,8 @@ const RETURNER: CardId = CardId(103);
 const BLOCKER: CardId = CardId(104);
 /// 自分のロストゾーンに 4 枚以上あれば、ワザのエネルギーがいらない。
 const FREE: CardId = CardId(105);
+/// きぜつしたら手札にもどすが、その前に自分で場を離れる。
+const LEAVER: CardId = CardId(106);
 const TOOL: CardId = CardId(110);
 /// このカードをつけているポケモンのワザでトラッシュされたら、つけなおす。
 const BOOMERANG: CardId = CardId(111);
@@ -60,6 +64,22 @@ fn lost_cards() -> Arc<dyn CardCatalog> {
             basic(10).ability([this(ContinuousEffect::KnockedOutToHand(
                 KnockOutCondition::Any,
             ))]),
+        )
+        .add_pokemon(
+            LEAVER,
+            basic(10)
+                .ability([this(ContinuousEffect::KnockedOutToHand(
+                    KnockOutCondition::Any,
+                ))])
+                .trigger(
+                    TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::Any,
+                    },
+                    Effect::LosePokemon {
+                        target: Target::This,
+                    },
+                ),
         )
         .add_pokemon(
             BLOCKER,
@@ -346,6 +366,23 @@ fn the_owner_chooses_between_the_hand_and_the_lost_zone() {
         assert_eq!(game.ids(OPPONENT, Zone::Hand), back);
         assert_eq!(game.ids(OPPONENT, Zone::Discard), [FIRE_ENERGY]);
     }
+}
+
+/// きぜつしたときの効果で先に場を離れていれば、どちらを先に行うかは選ばない（公式の記述なし）。
+#[test]
+fn a_pokemon_that_already_left_asks_no_order() {
+    let mut game = game(
+        Side::new().active(MON).stadium(CITY),
+        Side::new().active(LEAVER).bench(MON),
+    );
+    knock_out_opponent(&mut game);
+    let reason = NewActiveReason::KnockedOut;
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::NewActive { reason })
+    );
+    assert_eq!(game.ids(OPPONENT, Zone::LostZone), [LEAVER]);
+    assert!(game.ids(OPPONENT, Zone::Hand).is_empty());
 }
 
 /// 相手がとるサイドを、オモテにしてロストゾーンに置く。持ち主がきぜつしていれば働かない（公式 Q&A の

@@ -3890,6 +3890,23 @@ mod tests {
             ])
         );
 
+        // ロストゾーンのカードは、両者が知っている。
+        let mut state = played_state();
+        let lost = loc(p1, Zone::LostZone);
+        state
+            .move_card(discard, loc(p1, Zone::Discard), lost)
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.core.board.cards[discard.as_usize()].set_known(p0, false);
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::NotKnown {
+                card: discard,
+                player: p0,
+                location: lost,
+            }])
+        );
+
         // 保存データで手札のカードを持ち主が知らないことにすると、復元できない。
         let state = played_state();
         let mut value = serde_json::to_value(&state).unwrap();
