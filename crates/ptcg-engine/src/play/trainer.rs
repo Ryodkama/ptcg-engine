@@ -36,7 +36,7 @@ pub(crate) fn hand_choices(
         // （上級ガイド p.10）。
         TrainerKind::Supporter => {
             (!turn.is_first_players_first_turn() || allowed_on_first_turn(state, card))
-                && !turn.has_used(OncePerTurn::PlaySupporter)
+                && supporters_left(state, turn, player)
                 && usable_from_hand(state, player, card)
         }
         TrainerKind::Stadium => {
@@ -277,6 +277,24 @@ pub(crate) fn play(
             Err(InternalError::UnexpectedChoice(Choice::Play { card }))
         }
     }
+}
+
+/// `player` が、この番にサポートをまだ使えるか。
+fn supporters_left(state: &GameState, turn: TurnInfo, player: PlayerId) -> bool {
+    if !turn.has_used(OncePerTurn::PlaySupporter) {
+        return true;
+    }
+    let most = usize::from(state.derived().supporters_a_turn(player));
+    if most <= 1 {
+        return false;
+    }
+    let is_supporter = |card: &CardIdx| {
+        let kind = state.card(*card).map(CardInstance::id);
+        let kind = kind.and_then(|id| state.catalog().kind(id));
+        kind.and_then(CardKind::trainer) == Some(TrainerKind::Supporter)
+    };
+    let played = state.history().played_this_turn(state.turn(), player);
+    played.filter(is_supporter).count() < most
 }
 
 /// 場のスタジアムと、その「自分の番ごとに1回」使える効果。スタジアムが無いか、効果が無ければ `None`。

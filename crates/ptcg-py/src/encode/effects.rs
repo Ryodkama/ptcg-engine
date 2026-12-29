@@ -5,10 +5,10 @@
 use ptcg_cards::CardDb;
 use ptcg_engine::{
     AttachedTo, AttackerKind, BaseDamageChange, CardId, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, DamageSize, EffectPeriod, EffectSource,
-    EnergyType, KnockOutCondition, PassiveCondition, PlayerEffectView, PlayerListenerView,
-    PokemonEffect, PokemonEffectView, PrizeSource, Recipients, SpecialCondition, TriggerPokemon,
-    TriggerWhen, Whose,
+    CounterChange, CounterCondition, DamageCondition, DamageReceiver, DamageSize, EffectPeriod,
+    EffectSource, EnergyType, KnockOutCondition, PassiveCondition, PlayerEffectView,
+    PlayerListenerView, PokemonEffect, PokemonEffectView, PrizeSource, Recipients,
+    SpecialCondition, TriggerPokemon, TriggerWhen, Whose,
 };
 use serde::Serialize;
 
@@ -176,6 +176,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoColorlessAttackCost
         | E::NoHeal
         | E::RetreatEnergyToHand
+        | E::BasicRetreatEnergyToHand
         | E::ReflipAttackCoins
         | E::AvoidAttackDamageOnHeads
         | E::SurviveAttackOnHeads
@@ -191,6 +192,12 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::CannotReturnToHand
         | E::CannotEvolveFromHand
         | E::TrainersNeedHeads
+        | E::TypesOfOwnBasicEnergy
+        | E::AttackAsleepOrParalyzed
+        | E::EnergyFromHandNeedsHeads
+        // どのカードかは `signature` で見分ける。
+        | E::NegateToolsExcept(_)
+        | E::TurnContinuesAfter(_)
         | E::CannotPlayPokemonWithAbility { except: None }
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
@@ -204,6 +211,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
         E::BenchCapacity(count)
         | E::ToolCapacity(count)
+        | E::SupporterLimit(count)
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,
@@ -291,6 +299,19 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             argument: Argument::Tag(tag),
             ..amount(change)
         },
+        // 受けるポケモンの場所は `signature` で見分ける。
+        E::DamageToOpponents {
+            amount: change,
+            to: _,
+            receiver,
+        } => Detail {
+            argument: match receiver {
+                DamageReceiver::WithTag(tag) => Argument::Tag(tag),
+                DamageReceiver::OfType(energy_type) => Argument::Type(energy_type),
+                DamageReceiver::OfAttackersWeakness => Argument::OfAttackersWeakness,
+            },
+            ..amount(change)
+        },
         // 防ぐのが以上か以下かは `signature` で見分ける。
         E::NoAttackDamageOf {
             size: DamageSize::AtLeast(damage) | DamageSize::AtMost(damage),
@@ -299,7 +320,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             when: damage_condition(condition),
             ..amount(damage)
         },
-        E::KeepsCondition(condition) => argument(Argument::Condition(condition)),
+        E::KeepsCondition(condition) | E::KeepsConditionOnHeads(condition) => argument(Argument::Condition(condition)),
         // どの名前かは `signature` で見分ける。
         E::EvolvesFromHandAs { name: _, into } => argument(Argument::Tag(into)),
         E::CannotPlayPokemonWithAbility { except: Some(tag) } => argument(Argument::Tag(tag)),
@@ -429,6 +450,7 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         AttackerKind::WithSpecialEnergy => Argument::WithSpecialEnergy,
         // 個数は `signature` で見分ける。
         AttackerKind::EnergiesAtMost(_) => Argument::EnergiesAtMost,
+        AttackerKind::RemainingHpAtMost(_) => Argument::RemainingHpAtMost,
     }
 }
 

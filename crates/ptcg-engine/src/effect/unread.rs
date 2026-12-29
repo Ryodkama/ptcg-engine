@@ -199,12 +199,15 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::ChooseAttack { from, store, .. } => {
             let reads = match from {
                 AttackSource::Pokemon(_, filter) => in_pokemon_filter(*filter, var),
+                AttackSource::EvolvedFrom(target) => in_target(*target, var),
                 AttackSource::Cards(cards, filter) => *cards == var || in_card_filter(filter, var),
             };
             Use::storing(reads, *store, var)
         }
         Effect::ChooseFaceDownPrize { store, .. } => Use::storing(false, *store, var),
-        Effect::ShowPrize { prize, .. } => Use::reading(*prize == var),
+        Effect::ShowPrize { prize, .. } | Effect::SwapPrizeWithDeckTop { prize } => {
+            Use::reading(*prize == var)
+        }
         Effect::SwapPrize { prize, card } => Use::reading(*prize == var || *card == var),
         Effect::UseAttack(attack) => Use::reading(*attack == var),
         Effect::ReplaceCard { card, pokemon } => {
@@ -280,6 +283,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
     match filter {
         PokemonFilter::Other(read)
         | PokemonFilter::OtherWithTag(read, _)
+        | PokemonFilter::OtherOfType(read, _)
         | PokemonFilter::EvolvesInto(read, _)
         | PokemonFilter::SkipsStage1Into(read) => read == var,
         PokemonFilter::Any
@@ -337,6 +341,10 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => false,
     }
@@ -417,6 +425,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::AttackedLastTurn { .. }
         | Cond::EnergiesOverCost(_)
         | Cond::UsedAbilityNamed(..)
+        | Cond::HandsShareName
         | Cond::VstarPowerUsed(_) => false,
     }
 }

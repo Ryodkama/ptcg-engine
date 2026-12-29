@@ -443,7 +443,7 @@ def expected(cards, observation):
             ]
             + [
                 {
-                    "record": "vstar_power_used",
+                    "record": record,
                     "card": 0,
                     "turn": 0,
                     "by_attack_damage": False,

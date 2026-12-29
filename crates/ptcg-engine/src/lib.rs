@@ -40,12 +40,12 @@ pub use catalog::{
     Ability, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender, AttackerKind,
     BaseDamageChange, CardCatalog, CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition, DamageMark,
-    DamageSize, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter, FieldState,
-    FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon, Passive, PassiveCondition,
-    PassiveCount, PokemonAction, PokemonStats, Position, PrizeCount, PrizeSource, Provides,
-    ProvidesWhen, Provision, Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stacking,
-    Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
-    Weakness, WeaknessModifier, Whose,
+    DamageReceiver, DamageSize, Declared, DeclaredWhen, EnergyFilter, EnergyType, FieldFilter,
+    FieldState, FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon, Passive,
+    PassiveCondition, PassiveCount, PokemonAction, PokemonStats, Position, PrizeCondition,
+    PrizeCount, PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Resistance,
+    RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

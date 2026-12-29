@@ -193,6 +193,14 @@ enum Task {
         landed: Vec<PokemonId>,
         store: Var,
     },
+    /// 手札の `waiting` のエネルギーをつける前に、1 枚ずつコインを投げ、ウラならトラッシュする。そのあとで
+    /// `effect` を行い、`failed` のほかをつける。
+    FlipToAttach {
+        /// まだ投げていないエネルギー。末尾から投げる。
+        waiting: Vec<CardIdx>,
+        failed: Vec<CardIdx>,
+        effect: Effect,
+    },
 }
 
 /// 効果でコインを投げる命令。
@@ -345,7 +353,7 @@ impl Task {
     /// これを行うとき、変数 `var` の今の値をどうするか。
     fn usage(&self, var: Var) -> Use {
         match self {
-            Task::Run(effect) => unread::of_effect(effect, var),
+            Task::Run(effect) | Task::FlipToAttach { effect, .. } => unread::of_effect(effect, var),
             Task::Repeat { body, .. } => unread::of_effect(body, var).maybe(),
             Task::ForEach {
                 remaining,
@@ -421,7 +429,9 @@ impl EffectFrame {
         }
         self.tasks.iter().try_fold(0_u64, |sum, task| {
             let added = match task {
-                Task::Run(effect) | Task::AndThen { then: effect, .. } => work(effect)?,
+                Task::Run(effect)
+                | Task::FlipToAttach { effect, .. }
+                | Task::AndThen { then: effect, .. } => work(effect)?,
                 Task::Reflip { flip, .. } => work(&flip.effect())?,
                 Task::Repeat { remaining, body } => repeated(u64::from(*remaining), work(body)?)?,
                 Task::ForEach {
@@ -628,7 +638,7 @@ impl EffectFrame {
         let mut tracer = Tracer::new(store, attached, &eval);
         for task in tasks.iter().rev() {
             match task {
-                Task::Run(effect) => tracer.run(effect),
+                Task::Run(effect) | Task::FlipToAttach { effect, .. } => tracer.run(effect),
                 Task::Repeat { body, .. } => tracer.maybe(body),
                 Task::ForEach {
                     remaining,
@@ -672,6 +682,7 @@ impl EffectFrame {
                     | Task::Custom { .. }
                     | Task::Flip { .. }
                     | Task::FlipForEach { .. }
+                    | Task::FlipToAttach { .. }
                     | Task::Reflip { .. }
                     | Task::Damage { .. }
                     | Task::TakePrizes { .. }
@@ -761,6 +772,7 @@ impl EffectFrame {
             | Task::Win { .. }
             | Task::Flip { .. }
             | Task::FlipForEach { .. }
+            | Task::FlipToAttach { .. }
             | Task::Reflip { .. } => None,
         }
     }
@@ -881,6 +893,15 @@ impl EffectFrame {
                     store,
                 } => {
                     if !self.flip_for_each(state, waiting, landed, store) {
+                        return Ok(Advance::Flipping);
+                    }
+                }
+                Task::FlipToAttach {
+                    waiting,
+                    failed,
+                    effect,
+                } => {
+                    if !self.flip_to_attach(state, waiting, failed, effect)? {
                         return Ok(Advance::Flipping);
                     }
                 }
@@ -1051,6 +1072,7 @@ impl EffectFrame {
                 | Task::Win { .. }
                 | Task::Flip { .. }
                 | Task::FlipForEach { .. }
+                | Task::FlipToAttach { .. }
                 | Task::Reflip { .. } => false,
             })
     }
@@ -1720,30 +1742,16 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
-            Effect::AttachEnergy { cards, to } => {
-                let Some(&pokemon) = self.target_cards(state, to).first() else {
-                    return Ok(());
-                };
-                let mut attached_all = true;
-                for card in self.vars.cards(cards).to_vec() {
-                    if self.attach_energy(state, card, pokemon, &shielded)? {
-                        self.mark_performed();
-                    } else {
-                        attached_all = false;
-                    }
-                }
-                // 場につけたカードは、選んだことも両者に分かる。
-                if attached_all {
-                    self.watchers.insert(cards, Watchers::EVERYONE);
-                }
-            }
-            Effect::AttachEnergyToEach { cards, to } => {
-                let pokemon = self.target_cards(state, Target::Chosen(to));
-                let cards = self.vars.cards(cards).to_vec();
-                for (card, pokemon) in cards.into_iter().zip(pokemon) {
-                    if self.attach_energy(state, card, pokemon, &shielded)? {
-                        self.mark_performed();
-                    }
+            effect @ (Effect::AttachEnergy { .. } | Effect::AttachEnergyToEach { .. }) => {
+                let waiting = self.needing_coins(state, &effect);
+                if waiting.is_empty() {
+                    self.attach_energies(state, &effect, &shielded, &[])?;
+                } else {
+                    self.tasks.push(Task::FlipToAttach {
+                        waiting,
+                        failed: Vec::new(),
+                        effect,
+                    });
                 }
             }
             Effect::Listen {
@@ -1988,6 +1996,12 @@ impl EffectFrame {
                 };
                 self.watchers.insert(prize, watchers);
             }
+            Effect::SwapPrizeWithDeckTop { prize } => {
+                let prize = self.vars.cards(prize).first().copied();
+                if prize.is_some_and(|prize| state.swap_prize_with_deck_top(prize)) {
+                    self.mark_performed();
+                }
+            }
             Effect::SwapPrize { prize, card } => {
                 let watchers = self.watchers_of(card);
                 let first = |var| self.vars.cards(var).first().copied();
@@ -2042,7 +2056,11 @@ impl EffectFrame {
                 }
             }
             Effect::PutInActive { card } => {
-                if let Some(&card) = self.vars.cards(card).first()
+                let benched = self.vars.pokemon(card).first();
+                let benched = benched.and_then(|&pokemon| field_pokemon(state, pokemon));
+                let benched = benched.map(FieldPokemon::card);
+                let card = self.vars.cards(card).first().copied().or(benched);
+                if let Some(card) = card
                     && put_in_active(state, card)?
                 {
                     self.mark_performed();
@@ -2055,6 +2073,7 @@ impl EffectFrame {
             // ワザのあとは、どのみち番が終わる。ワザでかけたリスナーは、相手の番に働くこともある。
             Effect::EndTurn => match self.origin {
                 Origin::Attack(_) if !self.listened => {}
+                Origin::Trainer(card) if self.turn_continues_after(state, card) => {}
                 Origin::Attack(_)
                 | Origin::Ability(_)
                 | Origin::Trainer(_)
@@ -2068,6 +2087,17 @@ impl EffectFrame {
             }),
         }
         Ok(())
+    }
+
+    /// 使ったトレーナーズ `card` の「自分の番は終わる」を、自分のカードなら行わない効果があるか。
+    fn turn_continues_after(&self, state: &GameState, card: CardIdx) -> bool {
+        state
+            .card(card)
+            .filter(|instance| instance.owner() == self.owner)
+            .is_some_and(|instance| {
+                let (catalog, derived) = (state.catalog(), state.derived());
+                derived.turn_continues_after(catalog, self.owner, instance.id())
+            })
     }
 
     /// `card` のポケモンにかける形の `effect`。「【ワザ名】が使えない」などの並び順は、ワザが書かれているカードの
@@ -2610,6 +2640,92 @@ impl EffectFrame {
         }
     }
 
+    /// エネルギーをつける `effect` のカードとつける先の組。つける先がなければ、その組は無い。
+    fn attachments(&self, state: &GameState, effect: &Effect) -> Vec<(CardIdx, CardIdx)> {
+        if let &Effect::AttachEnergy { cards, to } = effect {
+            let to = self.target_cards(state, to).first().copied();
+            let cards = self.vars.cards(cards).iter();
+            to.map_or_else(Vec::new, |to| cards.map(|&card| (card, to)).collect())
+        } else if let &Effect::AttachEnergyToEach { cards, to } = effect {
+            let pokemon = self.target_cards(state, Target::Chosen(to));
+            let cards = self.vars.cards(cards).iter().copied();
+            cards.zip(pokemon).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// `effect` で手札からつけるエネルギーのうち、つける前にコインを投げるもの。投げる順の逆に並ぶ。
+    fn needing_coins(&self, state: &GameState, effect: &Effect) -> Vec<CardIdx> {
+        if state.derived().energy_coin(self.owner).is_none() {
+            return Vec::new();
+        }
+        let hand = state.zones(self.owner).hand();
+        let attachments = self.attachments(state, effect).into_iter().rev();
+        let cards = attachments.map(|(card, _)| card);
+        cards.filter(|card| hand.contains(card)).collect()
+    }
+
+    /// [`Task::FlipToAttach`] を行う。結果を待つなら、続きを積んで `false` を返す。
+    fn flip_to_attach(
+        &mut self,
+        state: &mut GameState,
+        mut waiting: Vec<CardIdx>,
+        mut failed: Vec<CardIdx>,
+        effect: Effect,
+    ) -> Result<bool, InternalError> {
+        let source = state.derived().energy_coin(self.owner);
+        while let Some(card) = waiting.pop() {
+            let Some(face) = state.flip_coin() else {
+                waiting.push(card);
+                self.tasks.push(Task::FlipToAttach {
+                    waiting,
+                    failed,
+                    effect,
+                });
+                return Ok(false);
+            };
+            self.mark_change();
+            if let Some(source) = source.and_then(|source| state.card_view(source.card())) {
+                state.emit(Event::EffectCoinFlipped { source, face });
+            }
+            if face == CoinFace::Tails {
+                let hand = Location::new(self.owner, Zone::Hand);
+                state.move_card(card, hand, Location::new(self.owner, Zone::Discard))?;
+                failed.push(card);
+            }
+        }
+        let shielded = self.shielded(state, &effect);
+        self.attach_energies(state, &effect, &shielded, &failed)?;
+        Ok(true)
+    }
+
+    /// エネルギーをつける `effect` で、`failed` のほかをつける。
+    fn attach_energies(
+        &mut self,
+        state: &mut GameState,
+        effect: &Effect,
+        shielded: &[CardIdx],
+        failed: &[CardIdx],
+    ) -> Result<(), InternalError> {
+        let attachments = self.attachments(state, effect);
+        let mut attached_all = !attachments.is_empty();
+        for (card, pokemon) in attachments {
+            if !failed.contains(&card) && self.attach_energy(state, card, pokemon, shielded)? {
+                self.mark_performed();
+            } else {
+                attached_all = false;
+            }
+        }
+        // 場につけたカードは、選んだことも両者に分かる。
+        if let Effect::AttachEnergy { cards, .. } = *effect
+            && attached_all
+        {
+            self.watchers.insert(cards, Watchers::EVERYONE);
+        }
+        Ok(())
+    }
+
     /// 選んだエネルギー `card` を、`pokemon` につける。つけたら `true`。
     fn attach_energy(
         &mut self,
@@ -3018,6 +3134,7 @@ impl EffectFrame {
                 | Task::Win { .. }
                 | Task::Flip { .. }
                 | Task::FlipForEach { .. }
+                | Task::FlipToAttach { .. }
                 | Task::Reflip { .. } => return false,
             }
         }
@@ -3211,7 +3328,7 @@ fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<E
         }
         Some(UseCost::LoseFromHand { count }) => (CardFilter::Any, *count, Destination::LostZone),
         // トレーナーズには「このポケモン」が無い。
-        Some(UseCost::KnockOutThis | UseCost::DiscardThis) => return None,
+        Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) => return None,
         None => return Some(usage.effect.clone()),
     };
     let paid = Var(0);
@@ -3481,12 +3598,18 @@ fn devolve(state: &mut GameState, pokemon: CardIdx, to: Destination) -> Result<b
     }
 }
 
-/// 山札の `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
+/// 山札かベンチの `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
 fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError> {
     let Some(instance) = state.card(card) else {
         return Err(ZoneError::UnknownCard(card));
     };
     let owner = instance.owner();
+    let zones = state.zones(owner);
+    if zones.active().is_none() && zones.contains(Zone::Bench, card) {
+        let from = Location::new(owner, Zone::Bench);
+        state.move_card(card, from, Location::new(owner, Zone::Active))?;
+        return Ok(true);
+    }
     let (catalog, id) = (state.catalog(), instance.id());
     let enters = catalog.can_be_benched(id) && state.derived().may_put_in_play(catalog, owner, id);
     let zones = state.zones(owner);

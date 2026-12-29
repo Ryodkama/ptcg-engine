@@ -330,7 +330,11 @@ fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondi
     }
     match face {
         CoinFace::Heads => {
-            state.recover_condition(card, condition);
+            let keeps = (state.derived().pokemon(card))
+                .is_some_and(|values| values.keeps_condition_on_heads(condition));
+            if !keeps {
+                state.recover_condition(card, condition);
+            }
         }
         CoinFace::Tails => {
             if condition == SpecialCondition::Asleep

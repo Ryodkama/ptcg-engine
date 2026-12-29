@@ -10,6 +10,7 @@ mod trainer;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
+use crate::card::CardInstance;
 use crate::catalog::{UseCost, UseEffect};
 use crate::config::RuleSet;
 use crate::decision::{
@@ -240,7 +241,8 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
         .cost
         .as_ref()
         .is_none_or(|cost| can_pay(state, cost, user))
-        && (rule_skips_check(state, usage)
+        && (usage.cost == Some(UseCost::BenchThis)
+            || rule_skips_check(state, usage)
             || may_change(
                 state,
                 &usage.effect,
@@ -271,6 +273,13 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
         }
         UseCost::KnockOutThis => user.pokemon.is_some(),
         UseCost::DiscardThis => user.playing.is_some(),
+        UseCost::BenchThis => user.playing.is_some_and(|card| {
+            let id = state.card(card).map(CardInstance::id);
+            let derived = state.derived();
+            state.zones(user.player).bench_room() > 0
+                && id.is_some_and(|id| derived.may_put_in_play(state.catalog(), user.player, id))
+                && derived.may_play_card(state, user.player, card)
+        }),
     }
 }
 
@@ -326,6 +335,11 @@ fn start(
         Some(UseCost::DiscardThis) => {
             let hand = Location::new(player, Zone::Hand);
             state.move_card(origin.card(), hand, Location::new(player, Zone::Discard))?;
+            None
+        }
+        Some(UseCost::BenchThis) => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(origin.card(), hand, Location::new(player, Zone::Bench))?;
             None
         }
         None => None,

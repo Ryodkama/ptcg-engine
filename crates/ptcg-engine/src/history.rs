@@ -70,7 +70,7 @@ pub(crate) struct History {
     vstar_power: [bool; 2],
 }
 
-/// VSTAR パワーを使ったプレイヤーがいないか。前の版と同じ保存データにするため。
+/// 使ったプレイヤーがいないか。前の版と同じ保存データにするため。
 fn used_by_nobody(used: &[bool; 2]) -> bool {
     *used == [false; 2]
 }

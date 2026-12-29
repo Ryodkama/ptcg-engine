@@ -169,6 +169,10 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "energies_at_most",
     "vmax",
     "vstar",
+    "own_discarded_basics",
+    "own_basics",
+    "remaining_hp_at_most",
+    "of_attackers_weakness",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -184,6 +188,8 @@ pub(super) enum Argument {
     WithAbility,
     WithSpecialEnergy,
     EnergiesAtMost,
+    RemainingHpAtMost,
+    OfAttackersWeakness,
     Active,
     Stage(Stage),
     Benched,
@@ -226,6 +232,10 @@ impl Argument {
             Argument::EnergiesAtMost => 18,
             Argument::Stage(Stage::VMax) => 19,
             Argument::Stage(Stage::VStar) => 20,
+            Argument::AttacksOf(AttackLender::OwnDiscardedBasics) => 21,
+            Argument::AttacksOf(AttackLender::OwnBasics) => 22,
+            Argument::RemainingHpAtMost => 23,
+            Argument::OfAttackersWeakness => 24,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -502,6 +512,18 @@ names! {
         IgnoresResistance "IgnoresResistance" = ContinuousEffect::IgnoresResistance,
         KnockedOutToLostZone "KnockedOutToLostZone" = ContinuousEffect::KnockedOutToLostZone,
         PrizesToLostZone "PrizesToLostZone" = ContinuousEffect::PrizesToLostZone,
+        NegateToolsExcept "NegateToolsExcept" = ContinuousEffect::NegateToolsExcept(_),
+        TypesOfOwnBasicEnergy "TypesOfOwnBasicEnergy" = ContinuousEffect::TypesOfOwnBasicEnergy,
+        AttackAsleepOrParalyzed "AttackAsleepOrParalyzed" =
+            ContinuousEffect::AttackAsleepOrParalyzed,
+        EnergyFromHandNeedsHeads "EnergyFromHandNeedsHeads" =
+            ContinuousEffect::EnergyFromHandNeedsHeads,
+        TurnContinuesAfter "TurnContinuesAfter" = ContinuousEffect::TurnContinuesAfter(_),
+        KeepsConditionOnHeads "KeepsConditionOnHeads" = ContinuousEffect::KeepsConditionOnHeads(_),
+        DamageToOpponents "DamageToOpponents" = ContinuousEffect::DamageToOpponents { .. },
+        BasicRetreatEnergyToHand "BasicRetreatEnergyToHand" =
+            ContinuousEffect::BasicRetreatEnergyToHand,
+        SupporterLimit "SupporterLimit" = ContinuousEffect::SupporterLimit(_),
     }
 }
 

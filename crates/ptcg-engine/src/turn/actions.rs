@@ -220,6 +220,13 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         state.push_frame(Frame::Turn(TurnFrame::TrainerCoin { choice }));
         return Ok(());
     }
+    if let Choice::Attach { energy, to } = choice
+        && state.derived().energy_coin(player).is_some()
+    {
+        state.reveal(energy, player.opponent())?;
+        state.push_frame(Frame::Turn(TurnFrame::AttachCoin { energy, to }));
+        return Ok(());
+    }
     perform(state, player, choice)
 }
 
@@ -408,12 +415,17 @@ pub(super) fn retreat_energy_choices(
 }
 
 /// にげるためのエネルギーを置く領域。置き換える効果を受けていれば手札（docs/design-effects.md 5 章）。
-fn retreat_energy_pile(state: &GameState, player: PlayerId) -> Pile {
+fn retreat_energy_pile(state: &GameState, player: PlayerId, energy: CardIdx) -> Pile {
+    let is_basic = || {
+        let id = state.card(energy).map(CardInstance::id);
+        let kind = id.and_then(|id| state.catalog().kind(id));
+        kind.is_some_and(CardKind::is_basic_energy)
+    };
     let to_hand = state.zones(player).active().is_some_and(|active| {
-        state
-            .derived()
-            .pokemon(active.card())
-            .is_some_and(PokemonDerived::retreat_energy_to_hand)
+        let values = state.derived().pokemon(active.card());
+        values.is_some_and(|values| {
+            values.retreat_energy_to_hand() || values.basic_retreat_energy_to_hand() && is_basic()
+        })
     });
     if to_hand { Pile::Hand } else { Pile::Discard }
 }
@@ -474,6 +486,33 @@ pub(super) fn flip_to_play(
     Ok(Progress::Running)
 }
 
+/// 手札の `energy` を `to` につける前のコインを投げる。ウラなら、つけたことにならず、トラッシュする。
+pub(super) fn flip_to_attach(
+    state: &mut GameState,
+    energy: CardIdx,
+    to: CardIdx,
+) -> Result<Progress, InternalError> {
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    let source = state.derived().energy_coin(player);
+    let Some(face) = state.flip_coin() else {
+        state.push_frame(Frame::Turn(TurnFrame::AttachCoin { energy, to }));
+        return Ok(Progress::Flipping);
+    };
+    if let Some(source) = source.and_then(|source| state.card_view(source.card())) {
+        state.emit(Event::EffectCoinFlipped { source, face });
+    }
+    match face {
+        CoinFace::Heads => perform(state, player, Choice::Attach { energy, to })?,
+        CoinFace::Tails => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(energy, hand, Location::new(player, Zone::Discard))?;
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+        }
+    }
+    Ok(Progress::Running)
+}
+
 /// `player` のバトルポケモンがにげるときに、コインを投げさせる効果の出どころ。
 fn retreat_coin(state: &GameState, player: PlayerId) -> Option<Source> {
     let active = state.zones(player).active()?;
@@ -515,7 +554,7 @@ pub(super) fn answer_retreat_energy(
     // 外すと働く個数が分からなくなるので、先に数える。
     let units = attached_unit(state, energy).map_or(1, |unit| unit.count);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-    state.detach_energy(energy, retreat_energy_pile(state, player))?;
+    state.detach_energy(energy, retreat_energy_pile(state, player, energy))?;
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
         cost,
         discarded: discarded.saturating_add(units),

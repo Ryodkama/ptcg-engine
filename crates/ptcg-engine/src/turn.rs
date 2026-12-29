@@ -264,6 +264,9 @@ pub(crate) enum TurnFrame {
         /// トレーナーズを使う行動。
         choice: Choice,
     },
+    /// 手番のプレイヤーが手札の `energy` を `to` につける前に、コインを投げる。オモテならつけ、ウラなら
+    /// トラッシュする。
+    AttachCoin { energy: CardIdx, to: CardIdx },
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
     /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
@@ -348,6 +351,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::End
             | TurnFrame::Ended => None,
         }
@@ -377,6 +381,9 @@ impl TurnFrame {
             }
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
+            TurnFrame::AttachCoin { energy, to } => {
+                return actions::flip_to_attach(state, energy, to);
+            }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
             TurnFrame::RetreatEnergy {
@@ -439,6 +446,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::End
             | TurnFrame::Ended => Err(InternalError::UnexpectedChoice(choice)),
         }
@@ -492,6 +500,10 @@ impl TurnFrame {
             TurnFrame::TrainerCoin { choice } => state.turn().is_some_and(|turn| {
                 actions::trainer_to_play(state, choice)
                     .is_some_and(|card| state.zones(turn.player()).hand().contains(&card))
+            }),
+            TurnFrame::AttachCoin { energy, to } => state.turn().is_some_and(|turn| {
+                let zones = state.zones(turn.player());
+                zones.hand().contains(&energy) && zones.find_pokemon(to).is_some()
             }),
             TurnFrame::Draw
             | TurnFrame::Main

@@ -304,6 +304,11 @@ impl<'a> Scope<'a> {
                 let pokemon = self.pokemon_group(group, filter).into_iter();
                 pokemon.map(FieldPokemon::card).collect()
             }
+            &AttackSource::EvolvedFrom(target) => {
+                let pokemon = self.targets(target).into_iter();
+                let cards = pokemon.flat_map(|pokemon| pokemon.evolved_from());
+                cards.copied().collect()
+            }
             AttackSource::Cards(var, filter) => {
                 let cards = self.vars.cards(*var).iter().copied();
                 cards
@@ -322,7 +327,9 @@ impl<'a> Scope<'a> {
                 let mut used = self.attacks.repeating().iter();
                 used.any(|&used| attack_def(state, used) == def)
             }
-            AttackSource::Pokemon(..) | AttackSource::Cards(..) => false,
+            AttackSource::Pokemon(..) | AttackSource::Cards(..) | AttackSource::EvolvedFrom(_) => {
+                false
+            }
         };
         // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
         let spent = |attack: AttackRef| {
@@ -461,7 +468,9 @@ impl<'a> Scope<'a> {
         // 派生値は重いので、タイプで絞るときだけ求める。
         let reads_type = matches!(
             filter,
-            PokemonFilter::OfType(_) | PokemonFilter::EvolvedOfType(_)
+            PokemonFilter::OfType(_)
+                | PokemonFilter::OtherOfType(..)
+                | PokemonFilter::EvolvedOfType(_)
         );
         let derived = reads_type.then(|| self.state.derived());
         let is_of_type = |pokemon: &FieldPokemon, wanted| {
@@ -478,6 +487,9 @@ impl<'a> Scope<'a> {
                 PokemonFilter::Other(var) => self.is_other(var, pokemon),
                 PokemonFilter::OtherWithTag(var, tag) => {
                     self.is_other(var, pokemon) && has_tag(self.state, pokemon.card(), tag)
+                }
+                PokemonFilter::OtherOfType(var, wanted) => {
+                    self.is_other(var, pokemon) && is_of_type(pokemon, wanted)
                 }
                 PokemonFilter::NameContains(part) => self
                     .state
@@ -602,10 +614,23 @@ impl<'a> Scope<'a> {
                 EnergyFilter::AtLeast { energy_type, count } => {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
                 }
+                EnergyFilter::BasicOf(energy_type) => pokemon.energies().iter().any(|&energy| {
+                    let id = state.card(energy).map(CardInstance::id);
+                    id.and_then(|id| state.catalog().kind(id))
+                        == Some(CardKind::BasicEnergy { energy_type })
+                }),
+                EnergyFilter::OfEither(first, second) => values(&|values| {
+                    let energy = values.energy();
+                    energy.count_of(first) > 0 || energy.count_of(second) > 0
+                }),
+                EnergyFilter::TotalAtLeast(count) => {
+                    values(&|values| values.energy().total() >= u32::from(count))
+                }
                 EnergyFilter::AtMost(count) => {
                     values(&|values| values.energy().total() <= u32::from(count))
                 }
             })
+            && (!traits.with_tool || !pokemon.tools().is_empty())
             && traits.tool.is_none_or(|tool| {
                 let mut tools = pokemon.tools().iter();
                 tools.any(|&card| self.matches(card, &CardFilter::SameName(tool), &[]))
@@ -703,6 +728,7 @@ impl<'a> Scope<'a> {
             | PokemonFilter::Damaged
             | PokemonFilter::Other(_)
             | PokemonFilter::OtherWithTag(..)
+            | PokemonFilter::OtherOfType(..)
             | PokemonFilter::DamagedWithTag(_)
             | PokemonFilter::SkipsStage1Into(_)
             | PokemonFilter::EvolvesInto(..)
@@ -1076,6 +1102,17 @@ impl<'a> Scope<'a> {
                         name.contains(part.as_str())
                     })
             }
+            Cond::HandsShareName => {
+                let names = |player| {
+                    let hand = self.hand(player);
+                    hand.filter_map(|card| {
+                        let id = self.state.card(card)?.id();
+                        self.state.catalog().name_id(id)
+                    })
+                };
+                let own: Vec<_> = names(PlayerSpec::You).collect();
+                names(PlayerSpec::Opponent).any(|name| own.contains(&name))
+            }
             &Cond::VstarPowerUsed(player) => {
                 self.state.history().vstar_power_used(self.player(player))
             }
@@ -1118,6 +1155,7 @@ impl Scope<'_> {
                 Some(used.pokemon) != self.pokemon
                     && used.card.is_some_and(|card| has_tag(state, card, tag))
             }
+            LastAttacker::Named(name) => used.card.is_some_and(|card| same_name(state, card, name)),
         };
         by_user
             && attack.is_none_or(|name| {
@@ -1407,6 +1445,25 @@ impl Scope<'_> {
             CardFilter::SameNameAsField(player) => {
                 let mut field = state.zones(self.player(*player)).field();
                 kind.is_pokemon() && field.any(|pokemon| same_name(state, pokemon.card(), id))
+            }
+            CardFilter::EvolvesFromCard(base) => {
+                kind.is_pokemon() && catalog.can_evolve_from(id, *base)
+            }
+            CardFilter::EvolvesFromNameContains(part) => {
+                kind.is_pokemon() && catalog.evolves_from_name_containing(id, *part)
+            }
+            CardFilter::DifferentNameFromPicked => {
+                !picked.iter().any(|&other| same_name(state, other, id))
+            }
+            CardFilter::SameNameAsDiscarded(player) => {
+                let is_pokemon = |card: &CardIdx| {
+                    let id = state.card(*card).map(CardInstance::id);
+                    id.and_then(|id| catalog.kind(id))
+                        .is_some_and(CardKind::is_pokemon)
+                };
+                let mut discarded = state.zones(self.player(*player)).discard().iter();
+                kind.is_pokemon()
+                    && discarded.any(|card| is_pokemon(card) && same_name(state, *card, id))
             }
             CardFilter::NotChosen(var) => !self.vars.cards(*var).contains(&card),
             CardFilter::EvolvesFrom(target, timing) => self

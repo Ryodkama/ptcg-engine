@@ -1992,6 +1992,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::EnergiesOverCost(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
+        | Cond::HandsShareName
         | Cond::Matches(..)
         | Cond::IsActive(_) => false,
     }
@@ -2127,6 +2128,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::ChooseFaceDownPrize { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
+        | Effect::SwapPrizeWithDeckTop { .. }
         | Effect::ForbidAttack { .. }
         | Effect::TakePrizes { .. } => pred(effect),
     }

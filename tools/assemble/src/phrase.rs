@@ -634,6 +634,10 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::EvolvesFrom(..)
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::CanBeBenched
         | CardFilter::ResistsType(_)
         | CardFilter::PokemonOfBasicEnergyOn(_)
@@ -704,6 +708,10 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
         | CardFilter::SameName(_)
@@ -1356,6 +1364,10 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
@@ -3603,6 +3615,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::IsActive(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
+        | Cond::HandsShareName
         | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_) => Expr::Holds(Box::new(cond.clone())),

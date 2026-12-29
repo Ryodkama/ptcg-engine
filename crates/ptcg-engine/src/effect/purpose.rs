@@ -471,7 +471,9 @@ impl<'a> Tracer<'a> {
             }
             Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
             // どちらも、カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. } | Effect::SwapPrize { .. } => {}
+            Effect::ShowPrize { .. }
+            | Effect::SwapPrize { .. }
+            | Effect::SwapPrizeWithDeckTop { .. } => {}
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
