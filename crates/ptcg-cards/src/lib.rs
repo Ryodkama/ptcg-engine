@@ -40,8 +40,8 @@ pub mod parts {
         AttackText, NAME_QUOTES, Params, Template, TextPart, TrainerText, activated_as_prize,
         activated_in_hand, activated_when, active_in_setup, also_damage, also_damage_by,
         alternate_cost, become_damage, before_damage, benched_from_hand, bonus_damage,
-        damage_weakness, declared, declared_and_triggered, effects, ignoring_effects, minus_damage,
-        normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
+        damage_weakness, declared, declared_and_triggered, effects, gx_attack, ignoring_effects,
+        minus_damage, normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
         triggered_once, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
         vstar_power, without_weakness,
     };

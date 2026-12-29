@@ -180,6 +180,11 @@ impl Encoding {
         let (rows, _) = self.actions.as_chunks();
         rows.iter().map(ActionRow::read).map(move |action| {
             let mut hash = Fnv1a::new();
+            let purpose = if action.purpose == 0 {
+                purpose
+            } else {
+                action.purpose
+            };
             for value in [action.action, action.number, purpose] {
                 hash.add(&value.to_le_bytes());
             }
@@ -460,6 +465,16 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
+        if side.view.gx_attack_used() {
+            let row = HistoryRow {
+                record: GX_ATTACK_USED,
+                side: side.code,
+                pokemon: NO_ROW,
+                index: -1,
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
     }
 
     fn add_resolving(&mut self, db: &CardDb, observation: &Observation) {
@@ -701,6 +716,10 @@ impl Encoding {
             let found = placed.find(|place| place.from_top() == u32::from(slot));
             found.map(|place| place.card().idx())
         };
+        let mut purposes = observation
+            .purpose()
+            .map_or(&[][..], ChoicePurpose::by_choice)
+            .iter();
         for &choice in decision.choices() {
             let (source, target, number) = match choice {
                 Choice::GoFirst
@@ -756,6 +775,9 @@ impl Encoding {
                 source_card: source.card,
                 target_card: target.card,
                 number: number.map_or(-1, i32::from),
+                purpose: purposes
+                    .next()
+                    .map_or(0, |&purpose| v::purpose_code(purpose)),
             };
             row.write(&mut self.actions);
         }
@@ -907,6 +929,7 @@ const ABILITY_USED: i32 = 3;
 const ATTACK_USED: i32 = 4;
 const ONCE_PER_GAME: i32 = 5;
 const VSTAR_POWER_USED: i32 = 6;
+const GX_ATTACK_USED: i32 = 7;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

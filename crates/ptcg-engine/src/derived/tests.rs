@@ -8,7 +8,7 @@ use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind, StepResult};
-use crate::effect::{Expr, PlayerSpec, Target};
+use crate::effect::{Expr, PlayerSpec, Purpose, Target};
 use crate::event::Event;
 use crate::ids::OwnerId;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -257,6 +257,11 @@ fn derived_retreat_cost_is_what_the_player_discards() {
         game.waiting(),
         (YOU, DecisionKind::RetreatEnergy { cost: 1 })
     );
+    // にげるためのエネルギーは、ふつうはトラッシュする（上級ガイド p.7〜8）。
+    let seen = game.state().observe(YOU);
+    let uses = seen.purpose().unwrap().uses().iter();
+    let uses: Vec<_> = uses.map(|used| used.purpose()).collect();
+    assert_eq!(uses, [Purpose::Discard]);
 }
 
 #[test]

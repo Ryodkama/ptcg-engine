@@ -9,12 +9,29 @@ use ptcg_engine::{
     TrainerKind, Trigger, TriggerWhen, Var, Whose,
 };
 
-use super::{continuous, mul, n, optional};
+use super::{continuous, mul, n, optional, sub};
 use crate::registry::{
     AttackText, Entry, before_damage, bonus_damage, effects, ignoring_effects, vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 このポケモンについているエネルギーの数ぶんまで、自分の山札から2進化ポケモン（「{card_name}」をのぞく）を選び、ベンチに出す。そして山札を切る。
+    Entry {
+        key: "このポケモンについているエネルギーの数ぶんまで、\
+              自分の山札から2進化ポケモン（「{card_name}」をのぞく）を選び\
+              、ベンチに出す。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck(
+                CardFilter::AllOf(vec![
+                    CardFilter::PokemonOfStage(Stage::Stage2),
+                    CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
+                ]),
+                Selection::UpTo(Expr::Energies(Target::This)),
+                Destination::Bench,
+                Var(0),
+            )))
+        },
+    },
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
     Entry {
         key: "このポケモンについているエネルギーを1個選び、トラッシュする。",
@@ -1792,6 +1809,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 場に出ている相手のスタジアムをトラッシュする。トラッシュした場合、相手のバトルポケモンについているエネルギーを{n}個選び、トラッシュする。（値 2）
+    Entry {
+        key: "場に出ている相手のスタジアムをトラッシュする。\
+              トラッシュした場合、\
+              相手のバトルポケモンについているエネルギーを2個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::StadiumOf(PlayerSpec::Opponent),
+                        filter: CardFilter::Any,
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ])
+                .and_then(Effect::discard_energy(
+                    Target::Active(PlayerSpec::Opponent),
+                    Selection::Units(n(2)),
+                    Var(0),
+                )),
+            ))
+        },
+    },
     // 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、相手のバトルポケモン）
     Entry {
         key: "相手のバトルポケモンについているエネルギーを1個選び、トラッシュする。",
@@ -2073,6 +2116,39 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::LostZone,
                 },
             ])))
+        },
+    },
+    // 全体 自分の場のポケモンについているエネルギーの数が、相手の場のポケモンについているエネルギーの数と同じになるまで、自分のトラッシュから{type}エネルギーを選び、自分のポケモンに好きなようにつける。（値 超）
+    Entry {
+        key: "自分の場のポケモンについているエネルギーの数が、\
+              相手の場のポケモンについているエネルギーの数と同じになるまで、\
+              自分のトラッシュから超エネルギーを選び、\
+              自分のポケモンに好きなようにつける。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::EnergyOf(EnergyType::Psychic),
+                        selection: Selection::Exactly(sub(
+                            Expr::Energies(Target::Field(PlayerSpec::Opponent)),
+                            Expr::Energies(Target::Field(PlayerSpec::You)),
+                        )),
+                        store: Var(0),
+                    },
+                    Effect::attach_freely(
+                        Var(0),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(1),
+                        Var(2),
+                    ),
+                ]),
+            )))
         },
     },
     // 句 自分の場のポケモンについている{energy}を{n}個選び、ロストゾーンに置く。（値 2、エネルギー）

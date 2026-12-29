@@ -15,6 +15,7 @@ pub(crate) mod promo;
 pub(crate) mod reprints;
 pub(crate) mod shown;
 pub(crate) mod sv;
+pub(crate) mod sword_shield;
 pub(crate) mod violet;
 pub(crate) mod vstar;
 

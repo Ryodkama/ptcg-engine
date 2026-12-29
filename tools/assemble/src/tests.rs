@@ -520,6 +520,7 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
         .chain(whole::reprints::ATTACKS.iter().map(|w| w.key))
         .chain(whole::vstar::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::sword_shield::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
         .chain(ATTACK_NAMED.iter().map(|p| p.key))
     {
@@ -1784,6 +1785,7 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::violet::ATTACKS)
         .chain(whole::reprints::ATTACKS)
         .chain(whole::vstar::ATTACKS)
+        .chain(whole::sword_shield::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);
@@ -1937,4 +1939,29 @@ fn wordings_of_reprinted_cards_are_read_as_current_ones() {
     ] {
         assert_eq!(def(old, damage), def(current, damage), "{old}");
     }
+}
+
+/// GX ワザの注記は、本文と分けて読む。VSTAR パワーとは別に数える。
+#[test]
+fn the_gx_note_limits_the_attack_to_once_per_game() {
+    const NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない。］";
+    for (body, current, damage) in [
+        (
+            "自分のベンチポケモン2匹のHPを、すべて回復する。",
+            "自分のベンチポケモンを2匹選び、HPをすべて回復する。",
+            None,
+        ),
+        (
+            "自分のサイドの枚数×40ダメージ。",
+            "自分のサイドの枚数×40ダメージ。",
+            times(40),
+        ),
+    ] {
+        let limited = def(&format!("{body}{NOTE}"), damage);
+        assert!(limited.gx_attack && !limited.vstar_power);
+        let mut expected = def(current, damage);
+        expected.gx_attack = true;
+        assert_eq!(limited, expected, "{body}");
+    }
+    assert!(def(NOTE, plain(150)).gx_attack);
 }

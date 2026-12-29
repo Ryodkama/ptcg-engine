@@ -22,8 +22,8 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 4 で [`Event::NameTold`](ptcg_engine::event::Event::NameTold) と
 /// [`Event::HpAnswered`](ptcg_engine::event::Event::HpAnswered) を、
 /// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を、
-/// 6 でロストゾーンを、7 で効果で持った特性を足した。
-pub const TIMELINE_FORMAT: u32 = 7;
+/// 6 でロストゾーンを、7 で効果で持った特性を、8 で GX ワザを使ったかを、9 で選択肢ごとの行き先を足した。
+pub const TIMELINE_FORMAT: u32 = 9;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

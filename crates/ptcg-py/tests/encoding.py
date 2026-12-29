@@ -203,6 +203,7 @@ def decode(cards, encoded, index=0):
                     "cards": [path(a["source"]), path(a["target"])],
                     "ids": [ids[a["source_card"]], ids[a["target_card"]]],
                     "number": a["number"],
+                    "purpose": a["purpose"],
                 }
                 for a in found["actions"]
             ],
@@ -457,7 +458,18 @@ def expected(cards, observation):
                     "used": (None, -1, 0),
                 }
             ]
-            * view["vstar_power_used"],
+            * view["vstar_power_used"]
+            + [
+                {
+                    "record": "gx_attack_used",
+                    "card": 0,
+                    "turn": 0,
+                    "by_attack_damage": False,
+                    "types": set(),
+                    "used": (None, -1, 0),
+                }
+            ]
+            * view["gx_attack_used"],
         }
 
     first, second = observation["players"]
@@ -506,7 +518,12 @@ def expected(cards, observation):
         active = next((p for p in paths.values() if p[:2] == ("own", "active")), None)
         stadium = next((p for p in paths.values() if p[1] == "stadium"), None)
         result["decision"] = decision(observation["decision"], paths, active, stadium)
-        result["decision"]["purpose"] = purpose(observation["purpose"])
+        view = observation["purpose"]
+        result["decision"]["purpose"] = purpose(view)
+        actions = result["decision"]["actions"]
+        each = (view and view["by_choice"]) or [None] * len(actions)
+        for one, use in zip(actions, each, strict=True):
+            one["purpose"] = use
     return result
 
 

@@ -55,10 +55,6 @@ pub(super) fn when_damaged(holder: Cond, effect: Effect) -> TrainerText {
     })
 }
 
-fn is_tagged(tag: CardTag) -> Cond {
-    Cond::Matches(Target::This, PokemonFilter::WithTag(tag))
-}
-
 /// このカードをつけているポケモンが、相手の `from` のポケモンからワザのダメージを受けるとき、そのダメージを減らし、
 /// このカードをトラッシュする。
 fn berry(from: AttackerKind, amount: i16) -> TrainerText {
@@ -522,8 +518,11 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         key: "このカードをつけている{kind}が、バトル場で相手のポケモンからワザのダメージを受けたとき、\
               ワザを使ったポケモンを{condition}にする。",
         build: |p, _| {
+            let [holder] = *p.kind(0)? else {
+                return Err(BuildError::Unsupported("種類は 1 つだけ"));
+            };
             let condition = Effect::apply_condition(Target::AttackUser, p.params.condition(0)?);
-            Ok(when_damaged(is_tagged(p.tag(0)?), condition))
+            Ok(when_damaged(Cond::Matches(Target::This, holder), condition))
         },
     },
     Whole {
