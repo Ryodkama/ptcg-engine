@@ -66,6 +66,9 @@ pub(crate) struct EffectFrame {
     /// 山札の上か下から見て、まだ動かしていないカード。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     looked: Option<LookedCards>,
+    /// 山札を守る効果に防がれ、見なかった山札。続く「山札を切る」も行わない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept_deck: Option<KeptDeck>,
     /// これまでに行えた命令の数。「その後」の判定に使う（上級ガイド p.61）。カードやダメカンを
     /// 動かした、入れ替えた、リスナーをかけた命令だけを数え、コイン、見る、選ぶ、山札を切るは数えない。
     performed: u32,
@@ -103,6 +106,14 @@ struct LookedCards {
     /// 見たプレイヤー。
     by: PlayerId,
     cards: Vec<CardIdx>,
+}
+
+/// 山札を守る効果に防がれて、見なかった山札。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct KeptDeck {
+    player: PlayerId,
+    /// 防がれたときの枚数。増えていれば、ほかの部分でもどしたカードがあるので切る。
+    cards: u16,
 }
 
 /// 宣言したワザと、その効果で使ったワザ（「このワザとして使う」）。
@@ -198,6 +209,34 @@ enum Task {
         landed: Vec<PokemonId>,
         store: Var,
     },
+}
+
+/// これから行う `tasks` をたどり、選んだものの使いみちを `tracer` に集める。
+fn trace_tasks(tracer: &mut Tracer<'_>, tasks: &[Task]) {
+    for task in tasks.iter().rev() {
+        match task {
+            Task::Run(effect) => tracer.run(effect),
+            Task::Repeat { body, .. } => tracer.maybe(body),
+            Task::ForEach {
+                remaining,
+                each,
+                body,
+            } => {
+                if !remaining.is_empty() {
+                    tracer.each(false, *each, body);
+                }
+            }
+            Task::AndThen { then, .. } => tracer.maybe(then),
+            Task::Reflip { flip, .. } => tracer.maybe(&flip.effect()),
+            Task::Custom { .. } => tracer.unknown(),
+            Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
+                tracer.store(*store, false);
+            }
+            // 選択を待つのは、いつも末尾の 1 つだけ。
+            // 与えるダメージととるサイドは、もう決まっている。
+            Task::Ask(_) | Task::Damage { .. } | Task::TakePrizes { .. } | Task::Win { .. } => {}
+        }
+    }
 }
 
 /// 効果でコインを投げる命令。
@@ -496,6 +535,7 @@ impl EffectFrame {
             opponents_option: None,
             watchers: BTreeMap::new(),
             looked: None,
+            kept_deck: None,
             performed: 0,
             attack_failed: false,
             knocked_out_by_damage: Vec::new(),
@@ -531,6 +571,7 @@ impl EffectFrame {
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
+        self.kept_deck = None;
     }
 
     /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
@@ -648,31 +689,7 @@ impl EffectFrame {
         let scope = self.scope(state);
         let eval = |expr: &Expr| scope.eval(expr);
         let mut tracer = Tracer::new(store, attached, &eval);
-        for task in tasks.iter().rev() {
-            match task {
-                Task::Run(effect) => tracer.run(effect),
-                Task::Repeat { body, .. } => tracer.maybe(body),
-                Task::ForEach {
-                    remaining,
-                    each,
-                    body,
-                } => {
-                    if !remaining.is_empty() {
-                        tracer.each(false, *each, body);
-                    }
-                }
-                Task::AndThen { then, .. } => tracer.maybe(then),
-                Task::Reflip { flip, .. } => tracer.maybe(&flip.effect()),
-                Task::Custom { .. } => tracer.unknown(),
-                Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
-                    tracer.store(*store, false);
-                }
-                // 選択を待つのは、いつも末尾の 1 つだけ。
-                // 与えるダメージととるサイドは、もう決まっている。
-                Task::Ask(_) | Task::Damage { .. } | Task::TakePrizes { .. } | Task::Win { .. } => {
-                }
-            }
-        }
+        trace_tasks(&mut tracer, tasks);
         tracer.run_all(later);
         let uses = tracer.finish();
         let counters = uses.first().and_then(|first| {
@@ -1707,9 +1724,15 @@ impl EffectFrame {
             }
             Effect::ShuffleDeck { player } => {
                 let player = self.player(player);
-                self.looked = None;
-                self.mark_change();
-                state.shuffle_deck(player);
+                let kept = self.kept_deck.is_some_and(|kept| {
+                    kept.player == player
+                        && state.zones(player).deck().len() <= usize::from(kept.cards)
+                });
+                if !kept {
+                    self.looked = None;
+                    self.mark_change();
+                    state.shuffle_deck(player);
+                }
             }
             Effect::ShuffleHandIntoDeck { player } => {
                 let player = self.player(player);
@@ -2065,6 +2088,7 @@ impl EffectFrame {
                 self.vars = Vars::default();
                 self.watchers.clear();
                 self.looked = None;
+                self.kept_deck = None;
                 let effect = card.and_then(|card| usable_effect(state, self.owner, card));
                 self.tasks.extend(effect.map(Task::Run));
             }
@@ -2410,6 +2434,26 @@ impl EffectFrame {
             && player != self.owner
             && self.opponents_option.is_none()
             && state.derived().keeps_deck(player)
+    }
+
+    /// `store` に入れる `player` の山札のカードを、続けてトラッシュする効果で、それが防がれるか。防がれるなら、
+    /// 山札を見ることも切ることもしない（公式 Q&A のビーダルと、ミルホッグ「しなさだめ」、野盗三姉妹、
+    /// アローラ ベトベトン）。
+    fn keeps_deck_unseen(&mut self, state: &GameState, player: PlayerId, store: Var) -> bool {
+        if !self.keeps_deck(state, player) {
+            return false;
+        }
+        let scope = self.scope(state);
+        let eval = |expr: &Expr| scope.eval(expr);
+        let mut tracer = Tracer::new(store, false, &eval);
+        trace_tasks(&mut tracer, &self.tasks);
+        let uses = tracer.finish();
+        let discards = uses.iter().any(|used| used.purpose() == Purpose::Discard);
+        if discards {
+            let cards = u16::try_from(state.zones(player).deck().len()).unwrap_or(u16::MAX);
+            self.kept_deck = Some(KeptDeck { player, cards });
+        }
+        discards
     }
 
     /// この効果で、使ったプレイヤーが、`player` のトラッシュのカードを手札に加えられないか。
@@ -3077,6 +3121,10 @@ impl EffectFrame {
         let scope = self.scope(state);
         let player = scope.player(player);
         let count = usize::try_from(scope.eval(count)).unwrap_or(usize::MAX);
+        if self.keeps_deck_unseen(state, player, store) {
+            self.set_cards(store, Vec::new(), Watchers::EVERYONE);
+            return Ok(());
+        }
         let deck = state.zones(player).deck();
         // 山札の並びは、最後がいちばん上。
         let looked: Vec<CardIdx> = match end {
@@ -3104,13 +3152,15 @@ impl EffectFrame {
         store: Var,
     ) -> Result<(), InternalError> {
         let chooser_id = self.player(chooser);
-        if matches!(
-            from,
-            CardSource::Zone {
-                zone: CardZone::Deck,
-                ..
+        if let CardSource::Zone {
+            player,
+            zone: CardZone::Deck,
+        } = from
+        {
+            if self.keeps_deck_unseen(state, self.player(player), store) {
+                self.set_cards(store, Vec::new(), Watchers::EVERYONE);
+                return Ok(());
             }
-        ) {
             // 山札のどこからでも選べるので、前に見た範囲の中から動くとは限らない。
             self.looked = None;
         }
