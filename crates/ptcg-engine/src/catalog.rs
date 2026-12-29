@@ -261,9 +261,9 @@ pub trait CardCatalog: Send + Sync {
         let energy = self.special_energy(id).into_iter();
         RareTraits::of(
             attacks.filter_map(|(index, _)| self.attack_def(id, AttackIndex(index))),
-            abilities
-                .flat_map(|ability| &ability.passives)
-                .chain(self.trainer_passives(id))
+            abilities.flat_map(|ability| &ability.passives),
+            self.trainer_passives(id)
+                .iter()
                 .chain(energy.flat_map(|def| &def.passives)),
         )
         .with_uses(self.abilities(id), |from| {
@@ -279,6 +279,9 @@ pub struct RareTraits {
     pub attacks_from_bench: bool,
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
+    /// 特性をなくす特性か、スタジアムの効果を受けなくする特性がある。働き始めた順で、どれが残るかが変わりうる。
+    /// 効果で持つ特性（`Effect::GrantAbility`）は数えない。
+    pub ability_order_matters: bool,
     /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
     pub changes_supporters: bool,
     /// トラッシュから使える（[`UseFrom::Discard`]）。
@@ -288,20 +291,31 @@ pub struct RareTraits {
 }
 
 impl RareTraits {
-    /// ワザの定義 `attacks` と、場にあるかぎり働く効果 `passives` を持つカードの性質。
+    /// ワザの定義 `attacks` と、場にあるかぎり働く効果のうち特性の `abilities`、ほかの `others` を持つカードの性質。
     pub fn of<'a>(
         attacks: impl IntoIterator<Item = &'a AttackDef>,
-        passives: impl IntoIterator<Item = &'a Passive>,
+        abilities: impl IntoIterator<Item = &'a Passive>,
+        others: impl IntoIterator<Item = &'a Passive>,
     ) -> Self {
         let mut traits = Self {
             attacks_from_bench: attacks.into_iter().any(|def| def.usable_from_bench),
             ..Self::default()
         };
-        for Passive { effect, .. } in passives {
-            traits.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
-            traits.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
+        for passive in abilities {
+            traits.add(passive);
+            traits.ability_order_matters |= passive.effect.negates_abilities()
+                || passive.effect == ContinuousEffect::NoStadiumEffects;
+        }
+        for passive in others {
+            traits.add(passive);
         }
         traits
+    }
+
+    /// 出どころの種類によらない性質を足す。
+    fn add(&mut self, Passive { effect, .. }: &Passive) {
+        self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
+        self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
     }
 
     /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
@@ -322,6 +336,7 @@ impl RareTraits {
         Self {
             attacks_from_bench: self.attacks_from_bench || other.attacks_from_bench,
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
+            ability_order_matters: self.ability_order_matters || other.ability_order_matters,
             changes_supporters: self.changes_supporters || other.changes_supporters,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,

@@ -88,6 +88,9 @@ impl Situation {
             table.record(player, side, turn, &mut log)?;
         }
         let triggers = table.opportunities(turn.player(), &self.turn.declarable_abilities)?;
+        let ability_order = self.ability_order.iter();
+        let ability_order = ability_order.map(|&seen| table.find_source(seen));
+        let ability_order = ability_order.collect::<Result<_, _>>()?;
         let gone = table.next_pokemon_id;
         let parts = MainActionParts {
             cards: table.finish(),
@@ -98,6 +101,7 @@ impl Situation {
             player_listeners: log.player_listeners,
             history: log.history,
             used_abilities: log.used_abilities,
+            ability_order,
             setup_reports: PlayerId::ALL.map(|player| {
                 if player == self.me {
                     self.own.public.setup
@@ -174,6 +178,7 @@ impl Situation {
     fn check_size(&self) -> Result<(), SituationError> {
         let sides = [&self.own.public, &self.opponent.public];
         let (mut records, mut effects) = (self.turn.declarable_abilities.len(), 0_usize);
+        records = records.saturating_add(self.ability_order.len());
         for side in sides {
             let knocked_out = side.knock_outs.iter().map(|record| record.types.len());
             records = [
@@ -586,6 +591,17 @@ impl<'a> Table<'a> {
     /// 前に見えたことのあるカード。相手のカードがどこにも見えなければ、見えない領域のどこかにあるとする。
     fn find(&mut self, seen: SeenCard) -> Result<CardIdx, SituationError> {
         self.find_except(seen, &[])
+    }
+
+    /// 場で働いている効果の出どころ。
+    fn find_source(&mut self, seen: SeenCard) -> Result<CardIdx, SituationError> {
+        if seen.pokemon.is_some() {
+            return self.find(seen);
+        }
+        let SeenCard { owner, id, .. } = seen;
+        let stadium = of(&self.zones, owner).stadium();
+        let found = stadium.filter(|&card| self.find_in(&[card], id).is_some());
+        found.ok_or(SituationError::MissingCard { owner, id })
     }
 
     /// [`Self::find`] と同じ。`taken` のカードは、ほかに無いときだけ選ぶ。

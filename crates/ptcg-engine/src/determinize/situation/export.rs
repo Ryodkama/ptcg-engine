@@ -89,6 +89,11 @@ impl InformationSet {
                 unlocated: self.ids_of(&self.unlocated()),
                 public: public(them)?,
             },
+            ability_order: base
+                .ability_order()
+                .iter()
+                .filter_map(|&card| self.seen_card(card))
+                .collect(),
             tiebreaks: base.stack().tiebreaks(),
             config: base.config(),
         })
