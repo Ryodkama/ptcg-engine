@@ -927,7 +927,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 12, "cards": [
+        json!({"v": 13, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -985,6 +985,7 @@ mod tests {
             [PokemonAttack {
                 name: "なきごえ".to_owned(),
                 cost: Vec::new(),
+                extra_cost: false,
                 damage: None,
                 text: String::new(),
             }]

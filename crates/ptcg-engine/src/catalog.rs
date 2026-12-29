@@ -279,7 +279,8 @@ pub struct RareTraits {
     pub attacks_from_bench: bool,
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
-    /// 特性をなくす特性か、スタジアムの効果を受けなくする特性がある。働き始めた順で、どれが残るかが変わりうる。
+    /// 特性をなくす特性、スタジアムの効果を受けなくする特性、もとのタイプでなくなる特性のどれかがある。働き始めた順で、
+    /// どれが残るかが変わりうる。
     /// 効果で持つ特性（`Effect::GrantAbility`）は数えない。
     pub ability_order_matters: bool,
     /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
@@ -307,7 +308,10 @@ impl RareTraits {
         for passive in abilities {
             traits.add(passive);
             traits.ability_order_matters |= passive.effect.negates_abilities()
-                || passive.effect == ContinuousEffect::NoStadiumEffects;
+                || matches!(
+                    passive.effect,
+                    ContinuousEffect::NoStadiumEffects | ContinuousEffect::TypesOfOwnBasicEnergy
+                );
         }
         for passive in others {
             traits.add(passive);
