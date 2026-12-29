@@ -2496,3 +2496,20 @@ fn a_benched_pokemon_is_hit_as_well() {
     assert_eq!(counters(&game, OPPONENT), 5);
     assert_eq!(on_bench(&game, OPPONENT), [0, 2]);
 }
+
+/// 公式 Q&A のバルジーナ「ほねふうじ」：ベンチにもどれば、進化できる。
+#[effect_test("次の相手の番、このワザを受けたポケモンは、手札からポケモンを出して進化できない。")]
+fn a_sealed_pokemon_evolves_after_going_back_to_the_bench() {
+    const TEXT: &str =
+        "次の相手の番、このワザを受けたポケモンは、手札からポケモンを出して進化できない。";
+    let sealed = pokemon(PLAIN).energies([FIRE]);
+    let opponent = Side::new().active(sealed).bench(LEAF).hand([STAGE1]);
+    let opponent = opponent.deck([FIRE; 3]);
+    let mut game = with([]).attack(Some((20, None)), TEXT, me(), opponent, &[]);
+    game.decision();
+    let card = game.in_hand(OPPONENT, STAGE1);
+    let target = game.active(OPPONENT).card();
+    assert!(!game.offers(Choice::Evolve { card, target }));
+    retreat(&mut game, LEAF);
+    assert!(game.offers(Choice::Evolve { card, target }));
+}
