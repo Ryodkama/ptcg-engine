@@ -75,6 +75,9 @@ pub(crate) struct EffectFrame {
     /// 「それぞれ●枚まで」のように続けて選ぶ、次の選択と合わせて 1 枚以上にする選択の変数。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chosen_together: Option<Var>,
+    /// 相手が選んだ選択肢を行っているなら、それを始める前に残っていた `tasks` の数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opponents_option: Option<u16>,
     /// 「このワザは失敗」を行ったか。
     attack_failed: bool,
     /// ワザのダメージをのせて残り HP がなくなったポケモン。きぜつの確認で、ワザのダメージによる
@@ -490,6 +493,7 @@ impl EffectFrame {
             vars: Vars::default(),
             saw_unseen: false,
             chosen_together: None,
+            opponents_option: None,
             watchers: BTreeMap::new(),
             looked: None,
             performed: 0,
@@ -813,6 +817,12 @@ impl EffectFrame {
             self.finish(ask);
         }
         while let Some(task) = self.tasks.pop() {
+            if self
+                .opponents_option
+                .is_some_and(|rest| self.tasks.len() < usize::from(rest))
+            {
+                self.opponents_option = None;
+            }
             match task {
                 Task::Ask(_) => {
                     self.tasks.push(task);
@@ -983,7 +993,7 @@ impl EffectFrame {
                     .get(usize::from(index))
                     .cloned()
                     .ok_or(InternalError::UnexpectedChoice(choice))?;
-                self.tasks.push(Task::Run(effect));
+                self.run_option(ask.chooser, effect);
             }
             (&mut AskKind::Hp { card, store, .. }, Choice::Number(hp)) => {
                 self.answer_hp(state, ask.chooser, card, Some(Hp(hp)), store);
@@ -1421,8 +1431,8 @@ impl EffectFrame {
                 // 選べる効果が無ければ、何もしない。
                 if options.len() > 1 {
                     self.ask(chooser, AskKind::Option { options });
-                } else {
-                    self.tasks.extend(options.pop().map(Task::Run));
+                } else if let Some(option) = options.pop() {
+                    self.run_option(self.player(chooser), option);
                 }
             }
             Effect::Optional { chooser, effect } => {
@@ -2370,14 +2380,18 @@ impl EffectFrame {
         damage::attacker_traits(state, derived, pokemon.card(), energy)
     }
 
-    /// 相手のこの効果で、`player` の山札がトラッシュされないか。
+    /// 相手のこの効果で、`player` の山札がトラッシュされないか。`player` が自分で選んだときは
+    /// トラッシュする（公式 Q&A のベロベルト「ベロリンチョイス」）。
     fn keeps_deck(&self, state: &GameState, player: PlayerId) -> bool {
         let covered = match self.origin {
             Origin::Attack(_) | Origin::Ability(_) | Origin::Tool(_) => true,
             Origin::Trainer(card) => trainer_kind(state, card) != Some(TrainerKind::Stadium),
             Origin::Energy(_) => false,
         };
-        covered && player != self.owner && state.derived().keeps_deck(player)
+        covered
+            && player != self.owner
+            && self.opponents_option.is_none()
+            && state.derived().keeps_deck(player)
     }
 
     /// この効果で、使ったプレイヤーが、`player` のトラッシュのカードを手札に加えられないか。
@@ -2658,6 +2672,14 @@ impl EffectFrame {
     }
 
     /// 選択を待つ。
+    /// `chooser` が選んだ `option` を行う。
+    fn run_option(&mut self, chooser: PlayerId, option: Effect) {
+        if chooser != self.owner && self.opponents_option.is_none() {
+            self.opponents_option = u16::try_from(self.tasks.len()).ok();
+        }
+        self.tasks.push(Task::Run(option));
+    }
+
     fn ask(&mut self, chooser: PlayerSpec, kind: AskKind) {
         let chooser = self.player(chooser);
         self.tasks.push(Task::Ask(Ask { chooser, kind }));

@@ -435,6 +435,38 @@ fn the_opponent_chooses_what_to_discard() {
     assert_eq!(discard(&game, OPPONENT), [FIRE; 3]);
 }
 
+/// 公式 Q&A のビーダル「あんしんダム」と、ベロベルトの「ベロリンチョイス」「ベロベロらんぶ」。
+#[effect_test(
+    "このポケモンがベンチにいるかぎり、自分の山札は、相手のワザ・特性・グッズ・サポートによる、山札をトラッシュするカードの効果を受けない。"
+)]
+fn a_kept_deck_is_discarded_only_by_its_owners_choice() {
+    const TEXT: &str = "このポケモンがベンチにいるかぎり、自分の山札は、相手のワザ・特性・グッズ・サポートによる、山札をトラッシュするカードの効果を受けない。";
+    const MILL: &str = "相手の山札を上から3枚トラッシュする。";
+    const CHOICE: &str = "相手は、相手自身の山札を上から3枚トラッシュする。または、相手は相手自身の手札を3枚選び、トラッシュする。";
+    let game = |attack: &str, active: CardId, bench: CardId, hand: &[CardId]| {
+        let mut user = with_text(NONE, attack);
+        user.abilities = with_ability(TEXT).abilities;
+        let opponent = Side::new().active(active).bench(bench);
+        let opponent = opponent.hand(hand.iter().copied());
+        let mut game = with([]).game(user, no_card(), me(), opponent);
+        game.use_attack(0);
+        game
+    };
+    let mut kept = game(MILL, PLAIN, HOLDER, &[]);
+    kept.decision();
+    assert_eq!(discard(&kept, OPPONENT), []);
+    let mut active = game(MILL, HOLDER, PLAIN, &[]);
+    active.decision();
+    assert_eq!(discard(&active, OPPONENT), [FIRE; 3]);
+    let mut chosen = game(CHOICE, PLAIN, HOLDER, &[GRASS]);
+    chosen.choose_option(0);
+    chosen.decision();
+    assert_eq!(discard(&chosen, OPPONENT), [FIRE; 3]);
+    let mut forced = game(CHOICE, PLAIN, HOLDER, &[]);
+    forced.decision();
+    assert_eq!(discard(&forced, OPPONENT), [FIRE; 3]);
+}
+
 #[effect_test(
     "のぞむなら、自分の手札から基本エネルギーを2枚まで選び、ベンチポケモンに好きなようにつける。その後、つけたポケモンのHPをすべて回復する。"
 )]
