@@ -336,7 +336,8 @@ pub struct FieldFilter {
     /// 出どころのポケモン自身を除くか。
     pub exclude_this: bool,
     /// 「闘ポケモン」のように、このタイプのポケモンに限るか。タイプは、タイプを足す効果を
-    /// 反映したもの（層 2）で比べる。特性をなくす効果（層 1）では、カードのタイプで比べる。
+    /// 反映したもの（層 2）で比べる。特性をなくす効果（層 1）では、特性がなくなる前のタイプで比べ、先に働き始めて
+    /// いれば、カードのタイプでも比べる。
     pub pokemon_type: Option<EnergyType>,
     /// 「草または炎ポケモン」のように、[`FieldFilter::pokemon_type`] の代わりにこのタイプでもよいか。
     #[serde(default, skip_serializing_if = "Option::is_none")]
