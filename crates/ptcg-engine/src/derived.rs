@@ -2284,7 +2284,10 @@ impl Received {
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
             ContinuousEffect::WeaknessType(energy_type) => self.weakness_type = Some(energy_type),
-            ContinuousEffect::WeaknessTimes(times) => self.weakness_times = Some(times),
+            // 大きいほうで計算する（公式 Q&A のユクシー「ひみつのテリトリー」とばつぐんグラス）。
+            ContinuousEffect::WeaknessTimes(times) => {
+                self.weakness_times = self.weakness_times.max(Some(times));
+            }
             ContinuousEffect::NoResistance => self.no_resistance = true,
             ContinuousEffect::AttackCost(n) => {
                 self.attack_cost = self.attack_cost.saturating_add(i32::from(n));

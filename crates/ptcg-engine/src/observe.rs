@@ -132,6 +132,7 @@ pub struct PlayerView {
     played: Vec<CardId>,
     once_per_game: Vec<CardId>,
     vstar_power_used: bool,
+    gx_attack_used: bool,
     last_attack: Option<LastAttackView>,
     used_abilities: Vec<UsedAbilityView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -252,6 +253,12 @@ impl PlayerView {
     #[must_use]
     pub fn vstar_power_used(&self) -> bool {
         self.vstar_power_used
+    }
+
+    /// この対戦で GX ワザを使ったか。対戦中に 1 回だけ使える。VSTAR パワーとは別に数える。
+    #[must_use]
+    pub fn gx_attack_used(&self) -> bool {
+        self.gx_attack_used
     }
 
     /// 最後に使ったワザ。前の番のものも含む。公開の情報。
@@ -794,6 +801,7 @@ impl GameState {
                 .collect(),
             once_per_game: self.history().once_per_game(owner).to_vec(),
             vstar_power_used: self.history().vstar_power_used(owner),
+            gx_attack_used: self.history().gx_attack_used(owner),
             last_attack: self.last_attack_view(owner),
             used_abilities: self.used_ability_views(owner),
             hand_limits: self.limit_views(limits, LimitReceiver::Player(owner)),
