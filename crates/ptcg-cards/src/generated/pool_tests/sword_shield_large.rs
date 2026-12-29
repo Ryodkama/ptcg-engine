@@ -359,6 +359,17 @@ fn pokemon_in_the_discard_without_their_abilities_are_not_counted() {
 }
 
 const RISE_WHEN_DRAWN: &str = "自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。その後、自分の山札を3枚引く。";
+const TAKEN_AS_PRIZE: &str = "自分の番に、ウラになっている自分のサイドからこのカードをとったとき、自分のベンチに空きがあるなら、手札に加える前に使える。このポケモンを自分のベンチに出す。その後、コインを1回投げオモテなら、さらにサイドを1枚とる。";
+/// ムゲンダイナVMAX の、悪タイプしか場に出せなくする特性。
+const DARK_ONLY: &str = "自分の場のポケモン全員が悪タイプならはたらく。自分のベンチに出せる悪ポケモンの数は8匹になり、別のタイプは場に出せない。（この特性がはたらかなくなったとき、ベンチが5匹になるまでトラッシュする。）";
+
+/// [`DARK_ONLY`] を持つ [`FIRST`]。
+fn dark_only() -> CardData {
+    let mut dark = named(FIRST, "むげんのポケモン", 300);
+    dark.pokemon_type = EnergyType::Darkness;
+    dark.abilities.push(ability(DARK_ONLY));
+    CardData::Pokemon(dark)
+}
 
 /// 手札に加える前に出すので、手札から場に出せなくする特性では止まらない（公式 Q&A のクワガノンVと、同じ「手札に
 /// 加える前に」のきんのたま）。
@@ -385,4 +396,43 @@ fn a_drawn_pokemon_enters_the_bench_though_it_cannot_be_played_from_the_hand() {
     main_phase(&mut game);
     assert_eq!(game.id_of(game.bench(YOU, 0).card()), HOLDER);
     assert_eq!(hand(&game, YOU).len(), 3);
+}
+
+/// 場に出せないタイプなら、ベンチに出す特性は使えず、後半の効果だけを得ることもできない。
+#[test]
+fn abilities_that_bench_the_card_need_a_card_that_can_enter_play() {
+    const IN_DISCARD: [&str; 3] = [
+        "自分の番に、このカードがトラッシュにあり、自分の手札が1枚もないなら、1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。",
+        "このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、このポケモンにダメカンを3個のせる。",
+        "このカードがトラッシュにあるなら、自分の番に1回使えて、使ったなら、自分の番は終わる。このカードをベンチに出す。その後、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。",
+    ];
+    for energy_type in [EnergyType::Water, EnergyType::Darkness] {
+        let usable = energy_type == EnergyType::Darkness;
+        let build = |text: &str, you: Side| {
+            let mut holder = with_ability(text);
+            holder.pokemon_type = energy_type;
+            let you = you.active(FIRST);
+            place(vec![dark_only()], holder, no_card(), you, plain())
+        };
+        for text in IN_DISCARD {
+            let you = Side::new().discard([HOLDER]).deck([FIRE; 5]);
+            let mut game = build(text, you).build();
+            let ability = in_discard(&game);
+            assert_eq!(game.offers(ability), usable, "{text}");
+        }
+        let you = Side::new().deck([HOLDER, FIRE, GRASS, LEAF, WATER]);
+        let mut game = build(RISE_WHEN_DRAWN, you).from_turn_start().build();
+        let asked = matches!(game.decision().kind(), DecisionKind::DrawnCard { .. });
+        assert_eq!(asked, usable);
+
+        let mut holder = with_ability(TAKEN_AS_PRIZE);
+        holder.pokemon_type = energy_type;
+        let you = Side::new().active(FIRST).prizes([HOLDER, FIRE]);
+        let opponent = Side::new().active(LEAF).bench(PLAIN);
+        let mut game = place(vec![dark_only()], holder, no_card(), you, opponent).build();
+        game.use_attack(0);
+        game.take_prize(0);
+        let asked = matches!(game.decision().kind(), DecisionKind::DeclaredAbility);
+        assert_eq!(asked, usable);
+    }
 }

@@ -12,7 +12,7 @@ use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
-use super::outside::use_from;
+use super::outside::{can_bench_itself, use_from};
 use super::{UsedAbilities, User, start, usable};
 
 /// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。どうぐの特性は、
@@ -95,7 +95,9 @@ fn usable_outside_play(
                 playing: Some(card),
                 text: (id, EffectSlot::Ability(index)),
             };
-            usage(ability).is_some_and(|usage| usable(state, usage, user))
+            usage(ability).is_some_and(|usage| {
+                usable(state, usage, user) && can_bench_itself(state, card, &usage.effect)
+            })
         })
         .map(|(ability, _)| Choice::UseAbility {
             pokemon: card,

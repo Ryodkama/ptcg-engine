@@ -37,8 +37,8 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
-    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, enters_only_by_replacing,
-    field_pokemon, may_leave_hand_to_evolve,
+    Scope, UsedAttacks, Value, Vars, attached_unit, can_enter_bench, can_skip_stage1,
+    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -3899,11 +3899,7 @@ fn move_card(
                 move_pile(state, card, from, target, DeckEnd::Top, reveal, sight)?;
             }
             Destination::Bench => {
-                let benchable = state.card(card).is_some_and(|instance| {
-                    let (catalog, id) = (state.catalog(), instance.id());
-                    catalog.can_be_benched(id)
-                        && state.derived().may_put_in_play(catalog, owner, id)
-                }) && !enters_only_by_replacing(state, card)
+                let benchable = can_enter_bench(state, card)
                     && (from.zone != Zone::Hand
                         || state.derived().may_play_card(state, owner, card));
                 if !benchable || !state.zones(owner).has_room(Zone::Bench) {
