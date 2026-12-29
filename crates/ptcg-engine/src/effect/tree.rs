@@ -1297,6 +1297,8 @@ pub enum Cond {
     UsedAbilityNamed(PlayerSpec, String),
     /// この対戦で、`player` が VSTAR パワーを使っていた（「自分がすでにVSTARパワーを使っていたなら」）。
     VstarPowerUsed(PlayerSpec),
+    /// この対戦で、`player` が GX ワザを使っていた（「自分がすでにGXワザを使っていたなら」）。
+    GxAttackUsed(PlayerSpec),
     /// `player` の場のポケモンのどれかと同じ名前のポケモンが、効果を使うプレイヤーの山札に残っているかも
     /// しれない。デッキに入れられる枚数が、すべて自分の場とトラッシュに見えている名前は、残っていない
     /// （公式 Q&A のラブラブボール）。

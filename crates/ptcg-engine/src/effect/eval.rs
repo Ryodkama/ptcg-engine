@@ -1200,6 +1200,7 @@ impl<'a> Scope<'a> {
             &Cond::VstarPowerUsed(player) => {
                 self.state.history().vstar_power_used(self.player(player))
             }
+            &Cond::GxAttackUsed(player) => self.state.history().gx_attack_used(self.player(player)),
         }
     }
 }

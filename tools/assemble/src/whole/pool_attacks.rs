@@ -300,19 +300,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "このポケモンについているエネルギーをすべてトラッシュし、自分のサイドを{n}枚とる。",
-        build: |p, v| {
-            let attached = CardSource::Attached(Target::This);
-            Ok(effects(Effect::seq([
-                discard_all(attached, CardFilter::Any, v.fresh()?),
-                Effect::TakePrizes {
-                    player: YOU,
-                    count: small(p.n(0)?)?,
-                },
-            ])))
-        },
-    },
-    Whole {
         key: "自分の山札から「基本{type}エネルギー」を{n}枚まで選び、このポケモンにつける。\
               そして山札を切る。つけた場合、このポケモンを{condition}にする。",
         build: |p, v| {
@@ -564,19 +551,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "次の相手の番、このポケモンが受けるワザのダメージは「+{n}」される。",
-        build: |p, _| {
-            Ok(effects(Effect::ApplyContinuous {
-                target: Target::This,
-                effect: ContinuousEffect::DamageTaken {
-                    amount: p.params.signed(0)?,
-                    when: DamageCondition::Always,
-                },
-                duration: Duration::OpponentsNextTurn,
-            }))
-        },
-    },
-    Whole {
         key: "このポケモンにも、このポケモンにのっているダメカンの数×{n}ダメージ。",
         build: |p, _| {
             let amount = mul(Expr::DamageCounters(Target::This), p.n(0)?);
@@ -666,17 +640,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let energy = p.params.energy_type(0)?;
             let cost = std::iter::repeat_n(energy, p.n(0)?.into());
             Ok(alternate_cost(hurt, cost))
-        },
-    },
-    Whole {
-        key: "自分のベンチポケモンの数ぶんまで、自分の山札から好きなカードを選び、手札に加える。\
-              そして山札を切る。",
-        build: |_, v| {
-            let bench = Expr::PokemonCount(Target::Bench(YOU));
-            let most = Selection::UpTo(bench.clone());
-            let to = Destination::Hand;
-            let search = Effect::search_deck(CardFilter::Any, most, to, v.fresh()?);
-            Ok(effects(Effect::when(at_least_one(bench), search)))
         },
     },
     Whole {

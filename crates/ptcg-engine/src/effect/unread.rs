@@ -440,7 +440,8 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::EnergiesOverCostOfEach(_)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
-        | Cond::VstarPowerUsed(_) => false,
+        | Cond::VstarPowerUsed(_)
+        | Cond::GxAttackUsed(_) => false,
     }
 }
 

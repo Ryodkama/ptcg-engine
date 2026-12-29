@@ -31,7 +31,7 @@ use crate::phrase::passive::{
 };
 use crate::phrase::{
     self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind,
-    fossils, lost_zone, not, older, usage,
+    fossils, lost_zone, not, older, sun_moon_passive, usage,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -104,8 +104,13 @@ impl UsageTables {
                 fossils::PASSIVES,
                 lost_zone::PASSIVES,
                 older::PASSIVES,
+                sun_moon_passive::PASSIVES,
             ])?,
-            tool_passives: Matcher::of_tables(&[TOOL_PASSIVES, older::TOOL_PASSIVES])?,
+            tool_passives: Matcher::of_tables(&[
+                TOOL_PASSIVES,
+                older::TOOL_PASSIVES,
+                sun_moon_passive::TOOL_PASSIVES,
+            ])?,
             energies: Matcher::new(ENERGIES)?,
             energy_passives: Matcher::of_tables(&[
                 TOOL_PASSIVES,
@@ -113,7 +118,12 @@ impl UsageTables {
                 ENERGY_PASSIVES,
             ])?,
             energy_phrases: Matcher::new(ENERGY_PHRASES)?,
-            whiles: Matcher::of_tables(&[WHILES, ability::WHILES, older::WHILES])?,
+            whiles: Matcher::of_tables(&[
+                WHILES,
+                ability::WHILES,
+                older::WHILES,
+                sun_moon_passive::WHILES,
+            ])?,
         })
     }
 }
@@ -272,6 +282,15 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
             Ok(vec![
                 Part::Limit(AbilityLimit::OncePerTurn),
                 Part::When(Cond::FirstTurnOf(YOU)),
+            ])
+        },
+    },
+    Frame {
+        key: "後攻プレイヤーの最初の自分の番にだけ1回使える。",
+        build: |_| {
+            Ok(vec![
+                Part::Limit(AbilityLimit::OncePerTurn),
+                Part::When(Cond::SecondPlayersFirstTurn),
             ])
         },
     },

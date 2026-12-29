@@ -31,6 +31,8 @@ pub(crate) mod fossils;
 pub(crate) mod lost_zone;
 pub(crate) mod older;
 pub(crate) mod passive;
+pub(crate) mod sun_moon;
+pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
 
 /// 句の型の表。ワザ、特性、トレーナーズのどれでも使う。
@@ -42,6 +44,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     fossils::PHRASES,
     lost_zone::PHRASES,
     older::PHRASES,
+    sun_moon::PHRASES,
 ];
 
 /// 条件の句の型の表。
@@ -51,6 +54,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     field::CONDITIONS,
     lost_zone::CONDITIONS,
     older::CONDITIONS,
+    sun_moon::CONDITIONS,
 ];
 
 /// 「」の名前のカードを指す条件の句の型の表。
@@ -65,6 +69,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     field::NAMED,
     fossils::NAMED,
     older::NAMED,
+    sun_moon::NAMED,
 ];
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -3624,6 +3629,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::HandsShareName
         | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..)
-        | Cond::VstarPowerUsed(_) => Expr::Holds(Box::new(cond.clone())),
+        | Cond::VstarPowerUsed(_)
+        | Cond::GxAttackUsed(_) => Expr::Holds(Box::new(cond.clone())),
     }
 }

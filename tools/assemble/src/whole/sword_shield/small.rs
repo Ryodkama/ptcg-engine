@@ -291,29 +291,12 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         },
     },
     Whole {
-        key: "場にスタジアムが出ているなら、このポケモンのにげるためのエネルギーは、すべてなくなる。",
-        build: |_, _| {
-            let stadium = PassiveCondition::AnyStadiumInPlay(Whose::Both);
-            Ok(passives(vec![
-                this(ContinuousEffect::NoRetreatCost).only_while(stadium),
-            ]))
-        },
-    },
-    Whole {
         key: "場に自分のスタジアムが出ているなら、このポケモンのにげるためのエネルギーは、すべてなくなる。",
         build: |_, _| {
             let stadium = PassiveCondition::AnyStadiumInPlay(Whose::Own);
             Ok(passives(vec![
                 this(ContinuousEffect::NoRetreatCost).only_while(stadium),
             ]))
-        },
-    },
-    Whole {
-        key: "場にスタジアムが出ているなら、このポケモンはワザが使えない。",
-        build: |_, _| {
-            let stadium = PassiveCondition::AnyStadiumInPlay(Whose::Both);
-            let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
-            Ok(passives(vec![this(cannot).only_while(stadium)]))
         },
     },
     Whole {

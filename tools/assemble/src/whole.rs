@@ -14,6 +14,7 @@ pub(crate) mod pool_trainers;
 pub(crate) mod promo;
 pub(crate) mod reprints;
 pub(crate) mod shown;
+pub(crate) mod sun_moon;
 pub(crate) mod sv;
 pub(crate) mod sword_shield;
 pub(crate) mod sword_shield_large;

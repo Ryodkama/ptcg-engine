@@ -401,6 +401,7 @@ impl Assembler {
                 whole::shown::ATTACKS,
                 whole::sv::ATTACKS,
                 whole::older::ATTACKS,
+                whole::sun_moon::ATTACKS,
                 whole::violet::ATTACKS,
                 whole::reprints::ATTACKS,
                 whole::vstar::ATTACKS,
@@ -418,6 +419,7 @@ impl Assembler {
                 whole::promo::ABILITIES,
                 whole::sv::ABILITIES,
                 whole::older::ABILITIES,
+                whole::sun_moon::ABILITIES,
                 whole::violet::ABILITIES,
                 whole::reprints::ABILITIES,
                 whole::vstar::ABILITIES,
@@ -436,6 +438,7 @@ impl Assembler {
                 whole::shown::TRAINERS,
                 whole::sv::TRAINERS,
                 whole::older::TRAINERS,
+                whole::sun_moon::TRAINERS,
                 whole::violet::TRAINERS,
                 whole::reprints::TRAINERS,
                 whole::vstar::TRAINERS,
@@ -1407,7 +1410,16 @@ impl State {
                     {
                         return Err(rule(text, "ダメカンの条件をいつ判定するかが決まらない"));
                     }
-                    settled = matches!(p, Piece::Unusable)
+                    // 「追加で●エネルギーが●個ついているなら」は、ワザの効果を行う前の数で決める。
+                    // 効果でエネルギーが動くので、前に効果があれば、始めに数えておく。
+                    let extra = phrase.key.starts_with(EXTRA);
+                    let cond = &if extra && !self.effects.is_empty() {
+                        self.counted_first(text, cond)?
+                    } else {
+                        cond.clone()
+                    };
+                    settled = extra
+                        || matches!(p, Piece::Unusable)
                         || (matches!(p, Piece::Fail) && settled_before_attack(cond));
                     let amount = indicator(cond);
                     if matches!(p, Piece::Bonus(_))
@@ -1955,6 +1967,20 @@ impl State {
         Ok(())
     }
 
+    /// ワザの効果を行う前に `cond` を確かめて覚え、あとの文で読む条件にする。
+    fn counted_first(&mut self, text: &str, cond: &Cond) -> Result<Cond, Rejection> {
+        let store = self
+            .vars
+            .fresh()
+            .map_err(|error| unsupported(text, &error))?;
+        let count = Effect::SetNumber {
+            value: Expr::Holds(Box::new(cond.clone())),
+            store,
+        };
+        self.parts = std::mem::take(&mut self.parts).and(before_damage(count));
+        Ok(at_least_one(Expr::Count(store)))
+    }
+
     /// 続く文が足りているかを確かめ、文ごとの読み方と、特性やトレーナーズの効果を返す。
     pub(crate) fn finish_usage(self) -> Result<(Vec<Step>, Effect), Rejection> {
         let assembly = self.finish()?;
@@ -1997,6 +2023,9 @@ impl State {
     }
 }
 
+/// GX ワザの「＋」の条件の始まり。「追加でエネルギーが{n}個ついているなら、」など。
+const EXTRA: &str = "追加で";
+
 /// ワザの途中では変わらず、使う前に決まっている条件か。
 fn settled_before_attack(cond: &Cond) -> bool {
     match cond {
@@ -2010,6 +2039,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::AttackedLastTurn { .. }
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_)
+        | Cond::GxAttackUsed(_)
         | Cond::Evolved(Target::This)
         | Cond::EvolvedFrom(Target::This, _)
         | Cond::ToolAttachedFromHand(Target::This) => true,

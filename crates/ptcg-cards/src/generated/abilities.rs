@@ -96,6 +96,83 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、相手のベンチポケモン{n}匹に、それぞれダメカンを{n}個のせる。（値 2、1）
+    Entry {
+        key: "このカードがトラッシュにあるなら、自分の番に1回使える。\
+              このカードをベンチに出す。\
+              その後、相手のベンチポケモン2匹に、それぞれダメカンを1個のせる。",
+        build: |_| {
+            Ok(activated_in_discard(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(1),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(1)),
+                        count: n(1),
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
+    // 全体 このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、自分のトラッシュから{type}エネルギーを{n}枚選び、このカードにつける。（値 悪、1）
+    Entry {
+        key: "このカードがトラッシュにあるなら、自分の番に1回使える。\
+              このカードをベンチに出す。\
+              その後、自分のトラッシュにある悪エネルギーを1枚、このカードにつける。",
+        build: |_| {
+            Ok(activated_in_discard(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::EnergyOf(EnergyType::Darkness),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::Chosen(Var(0)),
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
     // 規則 このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。
     // 句 自分の山札を上から{n}枚見て、もとにもどす。（値 1）
     Entry {
@@ -182,7 +259,28 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
-    // 全体 このポケモンが、バトル場で相手の「ポケモンVMAX」からワザのダメージを受けたとき、受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。
+    // 全体 このポケモンが、バトル場で相手の{kind}からワザのダメージを受けたとき、受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。（値 「ポケモンGX・EX」）
+    Entry {
+        key: "このポケモンが、\
+              バトル場で相手の「ポケモンGX・EX」からワザのダメージを受けたとき、\
+              受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::DamagedInActiveByOpponent,
+                effect: Effect::when(
+                    Cond::Matches(
+                        Target::AttackUser,
+                        PokemonFilter::WithTag(CardTag::GxOrOldEx),
+                    ),
+                    Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: Expr::CountersReceived,
+                    },
+                ),
+            }))
+        },
+    },
+    // 全体 このポケモンが、バトル場で相手の{kind}からワザのダメージを受けたとき、受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。（値 「ポケモンVMAX」）
     Entry {
         key: "このポケモンが、\
               バトル場で相手の「ポケモンVMAX」からワザのダメージを受けたとき、\
@@ -631,6 +729,36 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、
+    // 句 {who}に、ダメカンを{n}個のせる。（値 3、相手のポケモン1匹）
+    Entry {
+        key: "このポケモンが、\
+              バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              相手のポケモン1匹に、ダメカン3個をのせる。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::AttackDamageInActive(
+                        DamageCondition::OpponentsPokemon,
+                    ),
+                },
+                effect: Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(0)),
+                        count: n(3),
+                    },
+                ]),
+            }))
+        },
+    },
+    // 規則 このポケモンが、バトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、
     // 句 自分の山札から{cards}を{n}枚まで選び、手札に加える。（値 3、好きなカード）
     // 規則 そして山札を切る。
     Entry {
@@ -801,6 +929,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 規則 このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、
+    // 句 相手の手札からオモテを見ないで{n}枚選び、トラッシュする。（値 2）
+    Entry {
+        key: "このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              相手の手札からオモテを見ないで、2枚トラッシュする。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+                effect: Effect::seq([
+                    Effect::PickUnseen {
+                        player: PlayerSpec::Opponent,
+                        count: n(2),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            }))
+        },
+    },
     // 句 このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、自分の場に「{card_name}」がいるなら、とられるサイドは{n}枚少なくなる。（値 1）
     Entry {
         key: "このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、\
@@ -894,6 +1047,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ),
                 ]),
             }))
+        },
+    },
+    // 句 このポケモンが、相手の{type}または{type}ポケモンから受けるワザのダメージは、「-{n}」される。（値 炎、水、30）
+    Entry {
+        key: "このポケモンが、相手の炎または水ポケモンから受けるワザのダメージは、\
+              「-30」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::DamageTakenFromOpponents {
+                    amount: -30,
+                    from: AttackerKind::OfAnyType([
+                        Some(EnergyType::Fire),
+                        Some(EnergyType::Water),
+                        None,
+                        None,
+                    ]),
+                },
+            )]))
         },
     },
     // 全体 このポケモンが、相手の{type}または{type}ポケモンから受けるワザのダメージは「-{n}」される。（値 炎、水、30）
@@ -990,6 +1162,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     FieldFilter::new(Whose::Both, Position::Any)
                         .of_stage(Stage::Basic)
                         .tagged(TagFilter::With(CardTag::V)),
+                ),
+                ContinuousEffect::NegateAbilities,
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 おたがいの場のダメカンがのっている「ポケモンGX」の特性は、すべてなくなる。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              おたがいの場のダメカンがのっている「ポケモンGX」の特性は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Both, Position::Any)
+                        .tagged(TagFilter::With(CardTag::Gx))
+                        .in_state(FieldState::CountersAtLeast(1)),
                 ),
                 ContinuousEffect::NegateAbilities,
             )]))
@@ -1114,6 +1302,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンがいるかぎり、ポケモンチェックのたび、相手のこんらんのポケモンにダメカンを{n}個のせる。（値 2）
+    Entry {
+        key: "このポケモンがいるかぎり、ポケモンチェックのたび、\
+              相手のこんらんのポケモンにダメカンを2個のせる。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::Checkup,
+                effect: Effect::when(
+                    Cond::InCondition(
+                        Target::Active(PlayerSpec::Opponent),
+                        Some(SpecialCondition::Confused),
+                    ),
+                    Effect::PlaceDamageCounters {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        count: n(2),
+                    },
+                ),
+            }))
+        },
+    },
     // 規則 このポケモンがいるかぎり、ポケモンチェックのたび、
     // 句 {who}のHPを、それぞれ「{n}」回復する。（値 20、自分のポケモン全員）
     Entry {
@@ -1207,6 +1415,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::Players(Whose::Opponent),
                 ContinuousEffect::PrizesToLostZone,
+            )]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、相手がベンチに出せるポケモンの数は、{n}匹になる。相手のベンチに{n}匹以上いる場合は、相手はベンチが{n}匹になるまでポケモンをトラッシュする。［ベンチの数を変更する効果は、少ない数が優先される。］（値 4、5、4）
+    Entry {
+        key: "このポケモンがいるかぎり、相手がベンチに出せるポケモンの数は、\
+              4匹になる。\
+              相手のベンチに5匹以上いる場合は、\
+              相手はベンチが4匹になるまでポケモンをトラッシュする。\
+              ［ベンチの数を変更する効果は、少ない数が優先される。］",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Players(Whose::Opponent),
+                ContinuousEffect::BenchCapacity(4),
             )]))
         },
     },
@@ -1476,6 +1698,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 相手のバトル場のたねポケモンのにげるためのエネルギーは、{n}個ぶん多くなる。（値 1）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              相手のバトル場のたねポケモンのにげるためのエネルギーは、\
+              1個ぶん多くなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Opponent, Position::Active).of_stage(Stage::Basic),
+                ),
+                ContinuousEffect::RetreatCost(1),
+            )]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、相手のバトル場の進化ポケモンのにげるためのエネルギーは、{n}個ぶん多くなる。（値 1）
     Entry {
         key: "このポケモンがいるかぎり、\
@@ -1520,6 +1756,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 相手の場にある「ポケモンのどうぐ」の効果は、すべてなくなる。
+    Entry {
+        key: "このポケモンがいるかぎり、相手の場にある「ポケモンのどうぐ」の効果は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                ContinuousEffect::NegateTools,
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}の特性は、すべてなくなる。（値 相手の場の「れんげき」のポケモン）
     Entry {
         key: "このポケモンがいるかぎり、相手の場の「れんげき」のポケモンの特性は、\
@@ -1557,6 +1804,49 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
                 ContinuousEffect::CannotReturnToHand,
             )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 相手の特殊状態のポケモンは、にげられない。
+    Entry {
+        key: "このポケモンがいるかぎり、相手の特殊状態のポケモンは、にげられない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .in_state(FieldState::InCondition(SpecialCondition::Poisoned)),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .in_state(FieldState::InCondition(SpecialCondition::Burned)),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .in_state(FieldState::InCondition(SpecialCondition::Asleep)),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .in_state(FieldState::InCondition(SpecialCondition::Paralyzed)),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .in_state(FieldState::InCondition(SpecialCondition::Confused)),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+            ]))
         },
     },
     // 全体 このポケモンがいるかぎり、相手の番に、相手のバトルポケモンがベンチにもどるたび、そのポケモンにダメカンを{n}個のせる。（値 2）
@@ -1602,6 +1892,68 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     count: n(2),
                 },
             }))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 20、自分のTAGTEAMのポケモン全員）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のTAGTEAMのポケモン全員が、\
+              相手のポケモンから受けるワザのダメージは「-20」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::TagTeam)),
+                ),
+                ContinuousEffect::DamageTaken {
+                    amount: -20,
+                    when: DamageCondition::OpponentsPokemon,
+                },
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 10）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の「{card_name}」が使うワザの、\
+              相手のバトルポケモンへのダメージは「+10」される。",
+        build: |p| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?)),
+                ContinuousEffect::DamageToOpponentsActive(10),
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の「{card_name}」全員のにげるためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の「{card_name}」全員のにげるためのエネルギーは、\
+              すべてなくなる。",
+        build: |p| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?)),
+                ContinuousEffect::NoRetreatCost,
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の「{card_name}」全員は、最大HPが「{n}」大きくなり、使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、20）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の「{card_name}」全員は、\
+              最大HPが「20」大きくなり、使うワザの、\
+              相手のバトルポケモンへのダメージは「+20」される。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                    ContinuousEffect::MaxHp(20),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                    ContinuousEffect::DamageToOpponentsActive(20),
+                ),
+            ]))
         },
     },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、自分の「いちげき」のポケモン）
@@ -1653,6 +2005,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 )
                 .once(),
             ]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 10、自分の「ウルトラビースト」全員）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の「ウルトラビースト」全員が、\
+              相手のポケモンから受けるワザのダメージは「-10」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::UltraBeast)),
+                ),
+                ContinuousEffect::DamageTaken {
+                    amount: -10,
+                    when: DamageCondition::OpponentsPokemon,
+                },
+            )]))
         },
     },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、自分の「シロナのポケモン」）
@@ -1915,6 +2284,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}は、相手のワザのダメージを受けず、相手のワザや特性の効果によるダメカンものらない。（値 自分のベンチポケモン全員）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のベンチポケモン全員は、\
+              相手のワザのダメージを受けず、\
+              相手のワザや特性の効果によるダメカンものらない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Bench)),
+                    ContinuousEffect::NoAttackDamage(DamageCondition::OpponentsPokemon),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Bench)),
+                    ContinuousEffect::NoCountersFromOpponents,
+                ),
+            ]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}は、相手のワザのダメージを受けない。（値 自分のベンチポケモン全員）
     Entry {
         key: "このポケモンがいるかぎり、自分のベンチポケモン全員は、\
@@ -2159,6 +2546,36 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}のにげるためのエネルギーは、すべてなくなる。（値 自分のポケモン（「ポケモンGX・EX」をのぞく）全員）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分のポケモン全員（「ポケモンGX・EX」をのぞく）のにげるためのエネル\
+              ギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::Without(CardTag::GxOrOldEx)),
+                ),
+                ContinuousEffect::NoRetreatCost,
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の場にいるワザ「{card_name}」を持つポケモンがワザを使うためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の場にいるワザ「{card_name}」を持つポケモンが使うワザに必\
+              要なエネルギーは、すべてなくなる。",
+        build: |p| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .with_skill(attack_named(p.card_name(0)?)?),
+                ),
+                ContinuousEffect::NoAttackCost,
+            )]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、自分の場にいるワザ「みんなでころがる」を持つポケモン全員は、相手の「ポケモンVMAX」からワザのダメージを受けない。
     Entry {
         key: "このポケモンがいるかぎり、\
@@ -2251,6 +2668,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 ),
                 ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon),
             )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の場のポケモンについているすべての基本{type}エネルギーは、それぞれ{type}エネルギー{n}個ぶんとしてはたらく。（値 草、草、2）
+    // 規則 注記 この効果は、この特性を持つポケモンが何匹いても、重ならない。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の場のポケモンについているすべての基本草エネルギーは、\
+              それぞれ草エネルギー2個ぶんとしてはたらく。\
+              この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::BasicEnergyUnits {
+                        energy_type: EnergyType::Grass,
+                        units: 2,
+                    },
+                )
+                .once(),
+            ]))
         },
     },
     // 全体 このポケモンがいるかぎり、自分の場のポケモンについている基本{type}エネルギーは、それぞれ{type}エネルギー{n}個ぶんとしてはたらく。この効果は、この特性を持つポケモンが何匹いても、重ならない。（値 炎、炎、2）
@@ -2361,6 +2798,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ContinuousEffect::DamageToOpponentsBench(30),
                 )
                 .once(),
+            ]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}は、{condition}にならず、受けている{condition}は、すべて回復する。（値 こんらん、こんらん、自分の水ポケモン全員）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の水ポケモン全員はこんらんにならず、\
+              受けているこんらんは、すべて回復する。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Water),
+                    ),
+                    ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                        SpecialCondition::Confused,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Water),
+                    ),
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                        SpecialCondition::Confused,
+                    )),
+                ),
             ]))
         },
     },
@@ -2524,6 +2986,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}は、特殊エネルギーがついている相手のポケモンから、ワザのダメージを受けない。（値 自分の鋼ポケモン全員）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の鋼ポケモン全員は、\
+              特殊エネルギーがついている相手のポケモンから、ワザのダメージを受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                ),
+                ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithSpecialEnergy),
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、自分の闘ポケモン）
     Entry {
         key: "このポケモンがいるかぎり、自分の闘ポケモンが使うワザの、\
@@ -2646,6 +3121,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ContinuousEffect::RecoversFrom(ConditionImmunity::All),
                 ),
             ]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}は、相手の{attacker}からワザのダメージを受けない。（値 草エネルギーがついている自分のポケモン全員、「ウルトラビースト」）
+    Entry {
+        key: "このポケモンがいるかぎり、草エネルギーがついている自分のポケモン全員は、\
+              相手の「ウルトラビースト」からワザのダメージを受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any).with_energy(
+                    EnergyFilter::AtLeast {
+                        energy_type: EnergyType::Grass,
+                        count: 1,
+                    },
+                )),
+                ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                    CardTag::UltraBeast,
+                )),
+            )]))
         },
     },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}のにげるためのエネルギーは、すべてなくなる。（値 超エネルギーがついている自分のポケモン全員）
@@ -2781,6 +3274,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 )),
                 ContinuousEffect::NoRetreatCost,
             )]))
+        },
+    },
+    // 全体 このポケモンがきぜつしたとき、自分の山札にある「{card_name}」を{n}枚まで、ベンチに出す。そして山札を切る。（値 2）
+    Entry {
+        key: "このポケモンがきぜつしたとき、\
+              自分の山札にある「{card_name}」を2枚まで、ベンチに出す。\
+              そして山札を切る。",
+        build: |p| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::Any,
+                },
+                effect: Effect::search_deck(
+                    CardFilter::SameName(p.card(0)?),
+                    Selection::UpTo(n(2)),
+                    Destination::Bench,
+                    Var(0),
+                ),
+            }))
         },
     },
     // 全体 このポケモンがきぜつしたとき、自分はコインを1回投げる。オモテなら、相手はサイドをとれない。
@@ -2966,6 +3479,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 このポケモンのにげるためのエネルギーは、自分のベンチの「{card_name}」の数ぶん少なくなる。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              このポケモンのにげるためのエネルギーは、\
+              自分のベンチの「{card_name}」の数ぶん少なくなる。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::RetreatCost(-1))
+                    .only_while(PassiveCondition::Holder(FieldFilter::new(
+                        Whose::Own,
+                        Position::Active,
+                    )))
+                    .per(PassiveCount::Pokemon(
+                        FieldFilter::new(Whose::Own, Position::Bench).named(p.card(0)?),
+                    )),
+            ]))
+        },
+    },
     // 全体 このポケモンがバトル場にいるかぎり、ポケモンチェックのたび、相手のたねポケモン全員に、それぞれダメカンを{n}個のせる。（値 1）
     Entry {
         key: "このポケモンがバトル場にいるかぎり、ポケモンチェックのたび、\
@@ -3032,6 +3563,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンがバトル場にいるかぎり、手札からこのポケモンにエネルギーをつけるたび、このポケモンをねむりにする。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              手札からこのポケモンにエネルギーをつけるたび、\
+              このポケモンをねむりにする。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                effect: Effect::when(
+                    Cond::IsActive(Target::This),
+                    Effect::apply_condition(Target::This, SpecialCondition::Asleep),
+                ),
+            }))
+        },
+    },
+    // 全体 このポケモンがバトル場にいるかぎり、手札から自分のポケモンにエネルギーをつけるたび、そのポケモンのHPを「{n}」回復する。（値 90）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              手札から自分のポケモンにエネルギーをつけるたび、\
+              そのポケモンのHPを「90」回復する。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(Whose::Own)),
+                effect: Effect::when(
+                    Cond::IsActive(Target::This),
+                    Effect::Heal {
+                        target: Target::EventPokemon,
+                        amount: n(90),
+                    },
+                ),
+            }))
+        },
+    },
     // 全体 このポケモンがバトル場にいるかぎり、相手がベンチに出せるポケモンの数は{n}匹になる。相手のベンチに{n}匹以上いるなら、相手はベンチが{n}匹になるまでポケモンをトラッシュする。［ベンチの数を変更する効果は、少ない数が優先される。］（値 3、4、3）
     Entry {
         key: "このポケモンがバトル場にいるかぎり、\
@@ -3052,6 +3616,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 {field}がワザを使うためのエネルギーは、無色エネルギー{n}個ぶん多くなる。（値 1、相手のたねポケモン）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              相手のたねポケモンが使うワザに必要なエネルギーは、\
+              無色エネルギー1個ぶん多くなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any).of_stage(Stage::Basic),
+                    ),
+                    ContinuousEffect::AttackCost(1),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
     // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 {field}は、ワザを使うためのエネルギーが、無色エネルギー{n}個ぶん多くなる。（値 1、相手のたねポケモン）
     Entry {
         key: "このポケモンがバトル場にいるかぎり、相手のたねポケモンは、\
@@ -3063,6 +3647,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         FieldFilter::new(Whose::Opponent, Position::Any).of_stage(Stage::Basic),
                     ),
                     ContinuousEffect::AttackCost(1),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 {field}はワザが使えない。（値 相手のたねポケモン）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、相手のたねポケモンはワザが使えない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any).of_stage(Stage::Basic),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
                 )
                 .only_while(PassiveCondition::Holder(FieldFilter::new(
                     Whose::Own,
@@ -3243,6 +3845,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 {field}がワザを使うためのエネルギーは、無色エネルギー{n}個ぶん多くなる。（値 1、相手のポケモン）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              相手のポケモンが使うワザに必要なエネルギーは、\
+              無色エネルギー1個ぶん多くなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::AttackCost(1),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
     // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 {field}の特性は、すべてなくなる。（値 相手の場のたねポケモン（「ルールを持つポケモン」をのぞく））
     Entry {
         key: "このポケモンがバトル場にいるかぎり、\
@@ -3338,6 +3958,40 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     SpecialCondition::Confused,
                 ),
             }))
+        },
+    },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 相手は手札から、「ポケモンのどうぐ」「特殊エネルギー」を出してつけられず「スタジアム」も出せない。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、相手は手札から、\
+              「ポケモンのどうぐ」「特殊エネルギー」を出してつけられず「スタジアム」も\
+              出せない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CannotPlay(TrainerKind::Tool),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CannotAttachSpecialEnergy,
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CannotPlay(TrainerKind::Stadium),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
         },
     },
     // 全体 このポケモンがバトル場にいるかぎり、相手は手札から「グッズ」を出して使えず、「ポケモンのどうぐ」も出してつけられない。
@@ -3455,6 +4109,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 相手は手札からサポートを出して使えない。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              相手は手札からサポートを出して使えない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CannotPlay(TrainerKind::Supporter),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
     // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 相手は手札からスタジアムを出せない。
     Entry {
         key: "このポケモンがバトル場にいるかぎり、相手は手札からスタジアムを出せない。",
@@ -3534,6 +4205,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(
                     Recipients::Field(
                         FieldFilter::new(Whose::Own, Position::Bench).of_stage(Stage::Basic),
+                    ),
+                    ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
+    // 規則 このポケモンがバトル場にいるかぎり、 ＋ 句 自分のベンチの{type}ポケモン全員は、相手が手札からサポートを出して使ったとき、その効果を受けない。（値 水）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、自分のベンチの水ポケモン全員は、\
+              相手が手札からサポートを出して使ったとき、その効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Bench).of_type(EnergyType::Water),
                     ),
                     ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
                 )
@@ -3736,6 +4426,54 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 句 おたがいの場のポケモンにのっているダメカンを{n}個、おたがいの場の別のポケモンにのせ替える。（値 1）
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              おたがいの場のポケモンにのっているダメカンを1個、\
+              おたがいの場の別のポケモンにのせ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Compare(
+                        Expr::PokemonMatching {
+                            from: PokemonGroup::BothFields,
+                            filter: PokemonFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::BothFields,
+                            filter: PokemonFilter::Damaged,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::RemoveDamageCounters {
+                            target: Target::Chosen(Var(0)),
+                            count: n(1),
+                            store: Var(1),
+                        },
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::BothFields,
+                            filter: PokemonFilter::Other(Var(0)),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(2),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::Chosen(Var(2)),
+                            count: Expr::Count(Var(1)),
+                        },
+                    ]),
+                ))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
     // 句 このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。
     Entry {
         key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
@@ -3772,6 +4510,35 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     target: Target::This,
                     amount: n(50),
                 })
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 句 エネルギーがついている自分のポケモン1匹のHPを「{n}」回復する。（値 50）
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              エネルギーがついている自分のポケモン1匹のHPを「50」回復する。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::AllOf(PokemonTraits {
+                            damaged: true,
+                            energy: Some(EnergyFilter::Attached),
+                            ..PokemonTraits::default()
+                        }),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::Heal {
+                        target: Target::Chosen(Var(0)),
+                        amount: n(50),
+                    },
+                ]))
                 .when(Cond::IsActive(Target::This)),
             ))
         },
@@ -3973,6 +4740,35 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 規則 〜なら、：相手のロストゾーンにある{cards}の枚数が{n}枚以上（値 12、サポート） ＋ 句 この対戦は自分の勝ちになる。
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              相手のロストゾーンにあるサポートの枚数が12枚以上なら、\
+              この対戦は自分の勝ちになる。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::LostZone,
+                            },
+                            filter: CardFilter::Trainer(TrainerKind::Supporter),
+                        },
+                        Cmp::Ge,
+                        n(12),
+                    ),
+                    Effect::WinGame {
+                        player: PlayerSpec::You,
+                    },
+                ))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
     // 句 相手の手札を見る。
     Entry {
         key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
@@ -4118,6 +4914,29 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 規則 〜なら、：自分のベンチポケモン全員にのっているダメカンの数が{n}個以上（値 66） ＋ 句 この対戦は自分の勝ちになる。
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              自分のベンチポケモン全員にのっているダメカンの数が66個以上なら、\
+              この対戦は自分の勝ちになる。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Compare(
+                        Expr::DamageCounters(Target::Bench(PlayerSpec::You)),
+                        Cmp::Ge,
+                        n(66),
+                    ),
+                    Effect::WinGame {
+                        player: PlayerSpec::You,
+                    },
+                ))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
     // 句 {who}のHPを「{n}」回復する。（値 60、自分のポケモン1匹）
     Entry {
         key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
@@ -4251,6 +5070,30 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 このポケモンがバトル場にいるなら、自分の番に1回使える。自分の山札を1枚引く。相手は、のぞむなら、山札を1枚引く。
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              自分の山札を1枚引く。相手は、のぞむなら、山札を1枚引く。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                    },
+                    Effect::Optional {
+                        chooser: PlayerSpec::Opponent,
+                        effect: Box::new(Effect::Draw {
+                            player: PlayerSpec::Opponent,
+                            count: n(1),
+                        }),
+                    },
+                ]))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
     // 句 自分の山札を{n}枚引く。（値 2）
     // 規則 この特性は別の「{card_name}」を使った番は使えない。
@@ -4336,6 +5179,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         to: Destination::LostZone,
                     },
                 ]))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 句 自分の山札を上から{n}枚見て、その中から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 5、1、トレーナーズ）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    // 規則 その後、 ＋ 句 {who}を{condition}にする。（値 ねむり、このポケモン）
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              自分の山札を上から5枚見る。\
+              その中にあるトレーナーズを1枚、相手に見せてから、手札に加える。\
+              残りのカードは山札にもどして切る。その後、このポケモンをねむりにする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::look_and_take_revealed(
+                        DeckEnd::Top,
+                        n(5),
+                        CardFilter::AnyTrainer,
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                        Var(1),
+                    )
+                    .and_then(Effect::apply_condition(
+                        Target::This,
+                        SpecialCondition::Asleep,
+                    )),
+                )
                 .when(Cond::IsActive(Target::This)),
             ))
         },
@@ -4503,6 +5377,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがバトル場にいる
+    // 規則 〜なら、：自分の手札の枚数が{n}枚以上（値 35） ＋ 句 この対戦は自分の勝ちになる。
+    Entry {
+        key: "このポケモンがバトル場にいるなら、自分の番に1回使える。\
+              自分の手札の枚数が35枚以上なら、この対戦は自分の勝ちになる。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Compare(
+                        Expr::CardsIn {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        Cmp::Ge,
+                        n(35),
+                    ),
+                    Effect::WinGame {
+                        player: PlayerSpec::You,
+                    },
+                ))
+                .when(Cond::IsActive(Target::This)),
+            ))
+        },
+    },
     // 全体 このポケモンがベンチにいて、自分の場に「メガシンカex」がいるなら、自分の番に1回使える。このポケモンをバトルポケモンと入れ替える。
     Entry {
         key: "このポケモンがベンチにいて、自分の場に「メガシンカex」がいるなら、\
@@ -4550,7 +5449,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
-    // 全体 このポケモンがベンチにいるかぎり、自分の「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30）
+    // 規則 このポケモンがベンチにいるかぎり、 ＋ 句 自分の「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30）
     Entry {
         key: "このポケモンがベンチにいるかぎり、\
               自分の「{card_name}」が使うワザの、\
@@ -4562,6 +5461,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
                     ),
                     ContinuousEffect::DamageToOpponentsActive(30),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Bench,
+                ))),
+            ]))
+        },
+    },
+    // 規則 このポケモンがベンチにいるかぎり、 ＋ 句 自分の「{card_name}」が使うワザの、相手のバトル場の進化ポケモンへのダメージは「+{n}」される。（値 30）
+    Entry {
+        key: "このポケモンがベンチにいるかぎり、\
+              自分の「{card_name}」が使うワザの、\
+              相手のバトル場の進化ポケモンへのダメージは「+30」される。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                    ContinuousEffect::DamageToOpponentsActiveEvolved(30),
                 )
                 .only_while(PassiveCondition::Holder(FieldFilter::new(
                     Whose::Own,
@@ -4884,6 +5803,55 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 このポケモンがベンチにいるなら、自分の番に1回使える。自分のバトルポケモンについているエネルギーをすべて、このポケモンにつけ替える。つけ替えた場合、このポケモンをバトルポケモンと入れ替える。
+    Entry {
+        key: "このポケモンがベンチにいるなら、自分の番に1回使える。\
+              自分のバトルポケモンについているエネルギーをすべて、\
+              このポケモンにつけ替える。\
+              つけ替えた場合、このポケモンをバトルポケモンと入れ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                        filter: CardFilter::Any,
+                        selection: Selection::All,
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::AttachEnergy {
+                                cards: Var(0),
+                                to: Target::This,
+                            },
+                            Effect::seq([
+                                Effect::CollectPokemon {
+                                    target: Target::This,
+                                    store: Var(1),
+                                },
+                                Effect::Switch {
+                                    player: PlayerSpec::You,
+                                    with: Var(1),
+                                    receiver: SwitchReceiver::Benched,
+                                },
+                            ]),
+                        ]),
+                    ),
+                ]))
+                .when(Cond::And(vec![
+                    Cond::Not(Box::new(Cond::IsActive(Target::This))),
+                    Cond::Compare(
+                        Expr::Energies(Target::Active(PlayerSpec::You)),
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                ])),
+            ))
+        },
+    },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：このポケモンがベンチにいる
     // 句 自分の山札から{cards}を{n}枚まで選び、このポケモンにつける。（値 2、「基本鋼エネルギー」）
     // 規則 そして山札を切る。
@@ -5102,6 +6070,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ContinuousEffect::DamageToOpponentsActive(30),
                 )
                 .per(PassiveCount::PrizesTaken(Whose::Opponent)),
+            ]))
+        },
+    },
+    // 句 このポケモンが使うワザの、相手のバトルポケモンへのダメージは、相手の場の{kind}1匹につき「+{n}」される。（値 30、「ポケモンGX・EX」）
+    Entry {
+        key: "このポケモンが使うワザの、相手のバトルポケモンへのダメージは、\
+              相手の場の「ポケモンGX・EX」1匹につき「+30」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActive(30),
+                )
+                .per(PassiveCount::Pokemon(
+                    FieldFilter::new(Whose::Opponent, Position::Any)
+                        .tagged(TagFilter::With(CardTag::GxOrOldEx)),
+                )),
+            ]))
+        },
+    },
+    // 句 このポケモンが使うワザの、相手のバトルポケモンへのダメージは、自分がすでにとったサイド1枚につき「+{n}」される。（値 20）
+    Entry {
+        key: "このポケモンが使うワザの、相手のバトルポケモンへのダメージは、\
+              自分がすでにとったサイド1枚につき「+20」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActive(20),
+                )
+                .per(PassiveCount::PrizesTaken(Whose::Own)),
             ]))
         },
     },
@@ -5453,6 +6452,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：このポケモンについているエネルギーが{n}個以下（値 2） ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "このポケモンについているエネルギーが2個以下なら、\
+              このポケモンのにげるためのエネルギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .with_energy(EnergyFilter::AtMost(2)),
+                    ),
+                ),
+            ]))
+        },
+    },
     // 句 このポケモンについている{type}エネルギー1個につき、このポケモンの最大HPは「＋{n}」される。（値 闘、40）
     Entry {
         key: "このポケモンについている闘エネルギー1個につき、\
@@ -5584,6 +6598,44 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ),
                 ),
             ]))
+        },
+    },
+    // 全体 このポケモンにダメカンがのっているなら、相手の番の終わりに、コインを1回投げる。ウラなら、このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。
+    Entry {
+        key: "このポケモンにダメカンがのっているなら、相手の番の終わりに、\
+              コインを1回投げる。\
+              ウラなら、このポケモンと、ついているすべてのカードを、\
+              自分の山札にもどして切る。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                effect: Effect::when(
+                    Cond::Compare(Expr::DamageCounters(Target::This), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::FlipCoins {
+                            player: PlayerSpec::You,
+                            flips: Flips::Times(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Not(Box::new(Cond::heads(Var(0)))),
+                            Effect::seq([
+                                Effect::CollectPokemon {
+                                    target: Target::This,
+                                    store: Var(1),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(1),
+                                    to: Destination::DeckTop,
+                                }
+                                .and_then(Effect::ShuffleDeck {
+                                    player: PlayerSpec::You,
+                                }),
+                            ]),
+                        ),
+                    ]),
+                ),
+            }))
         },
     },
     // 全体 このポケモンに{type}エネルギーがついているなら、このポケモンがワザのダメージを受けるとき、自分はコインを1回投げる。オモテなら、このポケモンはそのダメージを受けない。（値 悪）
@@ -5905,6 +6957,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：このポケモンに{type}エネルギーがついている（値 鋼） ＋ 句 このポケモンの弱点は、すべてなくなる。
+    Entry {
+        key: "このポケモンに鋼エネルギーがついているなら、\
+              このポケモンの弱点はなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoWeakness).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).with_energy(
+                            EnergyFilter::AtLeast {
+                                energy_type: EnergyType::Metal,
+                                count: 1,
+                            },
+                        ),
+                    ),
+                ),
+            ]))
+        },
+    },
     // 規則 〜なら、：このポケモンに{type}エネルギーがついている（値 闘） ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
     Entry {
         key: "このポケモンに闘エネルギーがついているなら、\
@@ -6059,6 +7130,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：このポケモンの残りHPが「{n}」以下（値 100） ＋ 句 このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 80）
+    Entry {
+        key: "このポケモンの残りHPが「100」以下なら、このポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+80」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActive(80),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .in_state(FieldState::RemainingHpAtMost(Hp(100))),
+                )),
+            ]))
+        },
+    },
     // 全体 このポケモンの残りHPが「{n}」以下なら、自分の番に1回使える。自分の山札から「{card_name}（『ポケモンex』をふくむ）」を1枚選び、この「{card_name}」にのせて進化させる。そして山札を切る。（値 30）
     Entry {
         key: "このポケモンの残りHPが「30」以下なら、自分の番に1回使える。\
@@ -6151,6 +7239,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::TypesOfOwnBasicEnergy,
+            )]))
+        },
+    },
+    // 句 このポケモンは、ついているエネルギーが{n}個以下の相手のポケモンから、ワザのダメージを受けない。（値 2）
+    Entry {
+        key: "このポケモンは、ついているエネルギーが2個以下の相手のポケモンから、\
+              ワザのダメージを受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::EnergiesAtMost(2)),
             )]))
         },
     },
@@ -6455,6 +7554,48 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 句 このポケモンは、相手の「TAGTEAM」「ウルトラビースト」と、特殊エネルギーがついている相手のポケモンから、ワザのダメージや効果を受けない。
+    Entry {
+        key: "このポケモンは、相手の「TAGTEAM」「ウルトラビースト」と、\
+              特殊エネルギーがついている相手のポケモンから、\
+              ワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                        CardTag::TagTeam,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                        CardTag::UltraBeast,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithSpecialEnergy),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::WithTag(
+                        CardTag::TagTeam,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::WithTag(
+                        CardTag::UltraBeast,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::WithSpecialEnergy),
+                ),
+            ]))
+        },
+    },
     // 句 このポケモンは、相手の{attacker}からワザのダメージや効果を受けない。（値 「テラスタル」のポケモン）
     Entry {
         key: "このポケモンは、\
@@ -6471,6 +7612,27 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Recipients::This,
                     ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::WithTag(
                         CardTag::Terastal,
+                    )),
+                ),
+            ]))
+        },
+    },
+    // 句 このポケモンは、相手の{attacker}からワザのダメージや効果を受けない。（値 「ポケモンGX・EX」）
+    Entry {
+        key: "このポケモンは、\
+              相手の「ポケモンGX・EX」からワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                        CardTag::GxOrOldEx,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::WithTag(
+                        CardTag::GxOrOldEx,
                     )),
                 ),
             ]))
@@ -6734,6 +7896,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 句 このポケモンは{type}ポケモンから、ワザのダメージを受けない。（値 無色）
+    Entry {
+        key: "このポケモンは無色ポケモンから、ワザのダメージを受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoAttackDamageFrom(AttackerKind::OfType(EnergyType::Colorless)),
+            )]))
+        },
+    },
     // 句 このポケモンは特殊状態にならない。
     Entry {
         key: "このポケモンは特殊状態にならない。",
@@ -6879,6 +8051,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 ポケモンチェックのたび、このポケモンのHPを「{n}」回復する。（値 10）
+    Entry {
+        key: "ポケモンチェックのたび、このポケモンのHPを「10」回復する。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::Checkup,
+                effect: Effect::Heal {
+                    target: Target::This,
+                    amount: n(10),
+                },
+            }))
+        },
+    },
     // 全体 ポケモンチェックのとき、このポケモンのねむりで投げるコインは{n}回になり、すべてオモテが出ないと回復しない。（値 2）
     Entry {
         key: "ポケモンチェックのとき、このポケモンのねむりで投げるコインは2回になり、\
@@ -6888,6 +8073,33 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Recipients::This,
                 ContinuousEffect::SleepCoins(2),
             )]))
+        },
+    },
+    // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：前の相手の番に、自分の{kind}がきぜつしていた（値 「ポケモンGX・EX」）
+    // 句 自分の山札から{cards}を{n}枚まで選び、手札に加える。（値 2、好きなカード）
+    // 規則 そして山札を切る。
+    // 規則 この番、すでに別の「{card_name}」を使っていたなら、この特性は使えない。
+    Entry {
+        key: "前の相手の番に、自分の「ポケモンGX・EX」がきぜつしていたなら、\
+              自分の番に1回使える。\
+              自分の山札にある好きなカードを2枚まで、手札に加える。そして山札を切る。\
+              この番、すでに別の「{card_name}」を使っていたなら、\
+              この特性は使えない。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurnByName,
+                UseEffect::new(Effect::search_deck(
+                    CardFilter::Any,
+                    Selection::UpTo(n(2)),
+                    Destination::Hand,
+                    Var(0),
+                ))
+                .when(Cond::KnockedOutLastTurnWhere {
+                    player: PlayerSpec::You,
+                    pokemon: PokemonFilter::WithTag(CardTag::GxOrOldEx),
+                    when: KnockOutCondition::Any,
+                }),
+            ))
         },
     },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：前の相手の番に、自分のポケモンがきぜつしていた
@@ -6926,7 +8138,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
-    // 全体 場にスタジアムが出ているなら、このポケモンのにげるためのエネルギーは、すべてなくなる。
+    // 規則 〜なら、：場にスタジアムが出ている ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
     Entry {
         key: "場にスタジアムが出ているなら、このポケモンのにげるためのエネルギーは、\
               すべてなくなる。",
@@ -6937,7 +8149,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
-    // 全体 場にスタジアムが出ているなら、このポケモンはワザが使えない。
+    // 規則 〜なら、：場にスタジアムが出ている ＋ 句 このポケモンの弱点は、すべてなくなる。
+    Entry {
+        key: "場にスタジアムが出ているなら、このポケモンの弱点は、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoWeakness)
+                    .only_while(PassiveCondition::AnyStadiumInPlay(Whose::Both)),
+            ]))
+        },
+    },
+    // 規則 〜なら、：場にスタジアムが出ている ＋ 句 このポケモンはワザが使えない。
     Entry {
         key: "場にスタジアムが出ているなら、このポケモンはワザが使えない。",
         build: |_| {
@@ -7041,6 +8263,49 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         key: "対戦準備でポケモンをバトル場に出すとき、このカードが手札にあるなら、\
               ウラにしてバトル場に出してよい。",
         build: |_| Ok(active_in_setup()),
+    },
+    // 規則 後攻プレイヤーの最初の自分の番にだけ1回使える。
+    // 句 {who}を{condition}にする。（値 こんらん、相手のバトルポケモン）
+    Entry {
+        key: "後攻プレイヤーの最初の自分の番にだけ1回使える。\
+              相手のバトルポケモンをこんらんにする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Confused,
+                ))
+                .when(Cond::SecondPlayersFirstTurn),
+            ))
+        },
+    },
+    // 全体 手札からこのポケモンにエネルギーをつけるたび、このポケモンの特殊状態を、すべて回復する。
+    Entry {
+        key: "手札からこのポケモンにエネルギーをつけるたび、\
+              このポケモンの特殊状態をすべて回復する。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                effect: Effect::RecoverConditions {
+                    target: Target::This,
+                },
+            }))
+        },
+    },
+    // 全体 手札からこのポケモンに{type}エネルギーをつけるたび、このポケモンのHPを「{n}」回復する。（値 水、20）
+    Entry {
+        key: "手札からこのポケモンに水エネルギーをつけるたび、\
+              このポケモンのHPを「20」回復する。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EnergyOfAttachedFromHand(EnergyType::Water),
+                effect: Effect::Heal {
+                    target: Target::This,
+                    amount: n(20),
+                },
+            }))
+        },
     },
     // 規則 最初の自分の番にだけ1回使える。
     // 句 自分の山札から、HPが「{n}」以下の{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 100、3、無色ポケモン）
@@ -7282,6 +8547,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![
                 Passive::new(Recipients::This, ContinuousEffect::AttackCost(-1)).per(
                     PassiveCount::Pokemon(FieldFilter::new(Whose::Opponent, Position::Bench)),
+                ),
+            ]))
+        },
+    },
+    // 規則 〜なら、：相手の場に{kind}がいる（値 「ポケモンGX・EX」） ＋ 句 このポケモンがワザを使うためのエネルギーは、無色エネルギー{n}個ぶん少なくなる。（値 3）
+    Entry {
+        key: "相手の場に「ポケモンGX・EX」がいるなら、\
+              このポケモンが使うワザに必要なエネルギーは、\
+              無色エネルギー3個ぶん少なくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::AttackCost(-3)).only_while(
+                    PassiveCondition::AtLeast {
+                        filter: FieldFilter::new(Whose::Opponent, Position::Any)
+                            .tagged(TagFilter::With(CardTag::GxOrOldEx)),
+                        count: 1,
+                    },
+                ),
+            ]))
+        },
+    },
+    // 規則 〜なら、：相手の場に{kind}がいる（値 「ポケモンGX・EX」） ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "相手の場に「ポケモンGX・EX」がいるなら、\
+              このポケモンのにげるためのエネルギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost).only_while(
+                    PassiveCondition::AtLeast {
+                        filter: FieldFilter::new(Whose::Opponent, Position::Any)
+                            .tagged(TagFilter::With(CardTag::GxOrOldEx)),
+                        count: 1,
+                    },
                 ),
             ]))
         },
@@ -7535,6 +8833,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：自分のサイドの残り枚数が、相手のサイドの残り枚数より多い ＋ 句 このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 80）
+    Entry {
+        key: "自分のサイドの残り枚数が、相手より多いなら、このポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+80」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActive(80),
+                )
+                .only_while(PassiveCondition::MorePrizesRemaining),
+            ]))
+        },
+    },
     // 全体 自分のトラッシュに「スタジアム」が{n}枚以上あるなら、このポケモンがワザを使うためのエネルギーは、すべてなくなる。（値 8）
     Entry {
         key: "自分のトラッシュに「スタジアム」が8枚以上あるなら、\
@@ -7544,6 +8856,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(Recipients::This, ContinuousEffect::NoAttackCost).only_while(
                     PassiveCondition::OwnDiscardedAtLeast(TrainerKind::Stadium, 8),
                 ),
+            ]))
+        },
+    },
+    // 規則 〜なら、：自分のトラッシュに「ポケモンのどうぐ」が{n}枚以上ある（値 9） ＋ 句 このポケモンがワザを使うためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "自分のトラッシュに「ポケモンのどうぐ」が9枚以上あるなら、\
+              このポケモンが使うワザに必要なエネルギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoAttackCost)
+                    .only_while(PassiveCondition::OwnDiscardedAtLeast(TrainerKind::Tool, 9)),
             ]))
         },
     },
@@ -7847,7 +9170,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
-    // 全体 自分の場に「{card_name}」「{card_name}」がいるなら、自分のポケモン全員の弱点は、すべてなくなる。
+    // 規則 〜なら、：自分の場に「{card_name}」「{card_name}」がいる ＋ 句 {field}の弱点は、すべてなくなる。（値 自分のポケモン全員）
     Entry {
         key: "自分の場に「{card_name}」「{card_name}」がいるなら\
               、自分のポケモン全員の弱点は、すべてなくなる。",
@@ -8025,6 +9348,30 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：自分の場に「{card_name}」がいる ＋ 句 おたがいの場の{type}ポケモン（「ポケモンGX・EX」をのぞく）の特性は、すべてなくなる。（値 炎）
+    Entry {
+        key: "自分の場に「{card_name}」がいるなら、\
+              おたがいの場の炎ポケモン（「ポケモンGX・EX」をのぞく）の特性は、\
+              すべてなくなる。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .of_type(EnergyType::Fire)
+                            .tagged(TagFilter::Without(CardTag::GxOrOldEx)),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::AllInPlay([
+                    Some(p.card(0)?),
+                    None,
+                    None,
+                    None,
+                ])),
+            ]))
+        },
+    },
     // 規則 〜なら、：自分の場に「{card_name}」がいる ＋ 句 このポケモンがワザを使うためのエネルギーは、すべてなくなる。
     Entry {
         key: "自分の場に「{card_name}」がいるなら、\
@@ -8131,6 +9478,50 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：自分の場に「{card_name}」がいる ＋ 句 自分の場の「{card_name}」と「{card_name}」が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 50）
+    // 規則 注記 この効果は、この特性を持つポケモンが何匹いても、重ならない。
+    Entry {
+        key: "自分の場に「{card_name}」がいるなら、\
+              自分の場の「{card_name}」と「{card_name}」が、\
+              相手のポケモンから受けるワザのダメージは「-50」される。\
+              この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(1)?),
+                    ),
+                    ContinuousEffect::DamageTaken {
+                        amount: -50,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                )
+                .only_while(PassiveCondition::AllInPlay([
+                    Some(p.card(0)?),
+                    None,
+                    None,
+                    None,
+                ]))
+                .once(),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                    ContinuousEffect::DamageTaken {
+                        amount: -50,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                )
+                .only_while(PassiveCondition::AllInPlay([
+                    Some(p.card(0)?),
+                    None,
+                    None,
+                    None,
+                ]))
+                .once(),
+            ]))
+        },
+    },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：自分の場に「{card_name}」がいる
     // 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
     // 規則 そして山札を切る。
@@ -8173,6 +9564,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         .tagged(TagFilter::With(CardTag::Terastal)),
                     count: 1,
                 }),
+            ]))
+        },
+    },
+    // 規則 〜なら、：自分の場に{type}ポケモンがいる（値 フェアリー） ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "自分の場にフェアリーポケモンがいるなら、\
+              このポケモンのにげるためのエネルギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost).only_while(
+                    PassiveCondition::AtLeast {
+                        filter: FieldFilter::new(Whose::Own, Position::Any)
+                            .of_type(EnergyType::Fairy),
+                        count: 1,
+                    },
+                ),
             ]))
         },
     },
@@ -8297,6 +9704,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     filter: FieldFilter::new(Whose::Own, Position::Any)
                         .tagged(TagFilter::With(owned_by("ロケット団")?)),
                     count: 4,
+                }),
+            ]))
+        },
+    },
+    // 規則 〜なら、：自分の場のポケモンの数が{n}匹以下（値 4） ＋ 句 このポケモンはワザが使えない。
+    Entry {
+        key: "自分の場のポケモンの数が4匹以下なら、このポケモンはワザが使えない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                )
+                .only_while(PassiveCondition::FewerThan {
+                    filter: FieldFilter::new(Whose::Own, Position::Any),
+                    count: 5,
                 }),
             ]))
         },
@@ -8590,6 +10013,53 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使えて、使ったなら、このポケモンをきぜつさせる。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、{to}に好きなようにつける。（値 5、エネルギー、自分のポケモン（「ポケモンGX・EX」をのぞく））
+    Entry {
+        key: "自分の番に1回使えて、使ったなら、このポケモンをきぜつさせる。\
+              自分のトラッシュにあるエネルギーを5枚、\
+              自分のポケモン（「ポケモンGX・EX」をのぞく）に好きなようにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Field(PlayerSpec::You),
+                        PokemonFilter::AllOf(PokemonTraits {
+                            except_tag: Some(CardTag::GxOrOldEx),
+                            ..PokemonTraits::default()
+                        }),
+                    ),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            selection: Selection::Exactly(n(5)),
+                            store: Var(0),
+                        },
+                        Effect::attach_freely_among(
+                            Var(0),
+                            PokemonGroup::Field(PlayerSpec::You),
+                            PokemonFilter::AllOf(PokemonTraits {
+                                except_tag: Some(CardTag::GxOrOldEx),
+                                ..PokemonTraits::default()
+                            }),
+                            Var(1),
+                            Var(2),
+                        ),
+                    ]),
+                ))
+                .cost(UseCost::KnockOutThis),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使えて、使ったなら、このポケモンをきぜつさせる。
     // 句 自分の山札から{cards}を{n}枚まで選び、自分のポケモンに好きなようにつける。（値 5、「基本草エネルギー」）
     // 規則 そして山札を切る。
     Entry {
@@ -8828,6 +10298,97 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使えて、使ったなら、番は終わる。
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、バトルポケモンにつける。（値 1、基本エネルギー）
+    Entry {
+        key: "自分の番に1回使えて、使ったなら、自分の番は終わる。\
+              コインを1回投げオモテなら、自分のトラッシュにある基本エネルギーを1枚、\
+              バトルポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::seq([
+                        Effect::FlipCoins {
+                            player: PlayerSpec::You,
+                            flips: Flips::Times(n(1)),
+                            store: Var(2),
+                        },
+                        Effect::when(
+                            Cond::heads(Var(2)),
+                            Effect::when(
+                                Cond::has_pokemon(
+                                    PokemonGroup::Active(PlayerSpec::You),
+                                    PokemonFilter::Any,
+                                ),
+                                Effect::seq([
+                                    Effect::ChooseCards {
+                                        chooser: PlayerSpec::You,
+                                        from: CardSource::Zone {
+                                            player: PlayerSpec::You,
+                                            zone: CardZone::Discard,
+                                        },
+                                        filter: CardFilter::BasicEnergy,
+                                        selection: Selection::Exactly(n(1)),
+                                        store: Var(0),
+                                    },
+                                    Effect::when(
+                                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                                        Effect::seq([
+                                            Effect::ChoosePokemon {
+                                                chooser: PlayerSpec::You,
+                                                from: PokemonGroup::Active(PlayerSpec::You),
+                                                filter: PokemonFilter::Any,
+                                                selection: Selection::Exactly(n(1)),
+                                                store: Var(1),
+                                            },
+                                            Effect::AttachEnergy {
+                                                cards: Var(0),
+                                                to: Target::Chosen(Var(1)),
+                                            },
+                                        ]),
+                                    ),
+                                ]),
+                            ),
+                        ),
+                    ]),
+                    Effect::EndTurn,
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使えて、使ったなら、番は終わる。
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、山札の上にもどす。（値 1、好きなカード）
+    Entry {
+        key: "自分の番に1回使えて、使ったなら、自分の番は終わる。\
+              コインを1回投げオモテなら、自分のトラッシュにある好きなカードを1枚、\
+              相手に見せてから、山札の上にもどす。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::seq([
+                        Effect::FlipCoins {
+                            player: PlayerSpec::You,
+                            flips: Flips::Times(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::when(
+                            Cond::heads(Var(1)),
+                            Effect::take_cards(
+                                CardZone::Discard,
+                                CardFilter::Any,
+                                Selection::Exactly(n(1)),
+                                Destination::DeckTop,
+                                Var(0),
+                            ),
+                        ),
+                    ]),
+                    Effect::EndTurn,
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使えて、使ったなら、番は終わる。
     // 規則 コインを1回投げオモテなら、 ＋ 句 {who}のHPを「{n}」回復する。（値 60、自分のポケモン1匹）
     Entry {
         key: "自分の番に1回使えて、使ったなら、自分の番は終わる。\
@@ -8855,6 +10416,51 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Effect::Heal {
                                     target: Target::Chosen(Var(0)),
                                     amount: n(60),
+                                },
+                            ]),
+                        ),
+                    ]),
+                    Effect::EndTurn,
+                ])),
+            ))
+        },
+    },
+    // 全体 自分の番に1回使えて、使ったなら、自分の番は終わる。コインを1回投げオモテなら、自分の手札をすべて山札にもどして切る。その後、山札を{n}枚引く。（値 6）
+    Entry {
+        key: "自分の番に1回使えて、使ったなら、自分の番は終わる。\
+              コインを1回投げオモテなら、自分の手札をすべて山札にもどして切る。\
+              その後、山札を6枚引く。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::seq([
+                        Effect::FlipCoins {
+                            player: PlayerSpec::You,
+                            flips: Flips::Times(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::when(
+                            Cond::heads(Var(1)),
+                            Effect::seq([
+                                Effect::CollectCards {
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Hand,
+                                    },
+                                    filter: CardFilter::Any,
+                                    store: Var(0),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(0),
+                                    to: Destination::DeckTop,
+                                }
+                                .and_then(Effect::ShuffleDeck {
+                                    player: PlayerSpec::You,
+                                }),
+                                Effect::Draw {
+                                    player: PlayerSpec::You,
+                                    count: n(6),
                                 },
                             ]),
                         ),
@@ -9194,6 +10800,53 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 句 おたがいの場のポケモンにのっているダメカンを{n}個、おたがいの場の別のポケモンにのせ替える。（値 1）
+    Entry {
+        key: "自分の番に1回使える。\
+              おたがいの場のポケモンにのっているダメカンを1個、\
+              おたがいの場の別のポケモンにのせ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Compare(
+                        Expr::PokemonMatching {
+                            from: PokemonGroup::BothFields,
+                            filter: PokemonFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::BothFields,
+                            filter: PokemonFilter::Damaged,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::RemoveDamageCounters {
+                            target: Target::Chosen(Var(0)),
+                            count: n(1),
+                            store: Var(1),
+                        },
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::BothFields,
+                            filter: PokemonFilter::Other(Var(0)),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(2),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::Chosen(Var(2)),
+                            count: Expr::Count(Var(1)),
+                        },
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 句 このポケモンから進化するカードを、自分の手札から{n}枚選び、このポケモンにのせて進化させる。（値 1）
     // 規則 その後、 ＋ 句 進化させたポケモンに、ダメカンを{n}個のせる。（値 2）
     // 規則 （最初の自分の番には使えない。）
@@ -9257,6 +10910,44 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         player: PlayerSpec::You,
                     },
                 ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、このポケモン、特殊エネルギー）
+    // 規則 その後、 ＋ 句 {who}のHPを「{n}」回復する。（値 80、このポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              このポケモンについている特殊エネルギーを、1個トラッシュする。\
+              その後、このポケモンのHPを「80」回復する。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Attached(Target::This),
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                    CardFilter::Pokemon,
+                                    CardFilter::AnyTrainer,
+                                ]))),
+                                CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                            ]),
+                            selection: Selection::Units(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ])
+                    .and_then(Effect::Heal {
+                        target: Target::This,
+                        amount: n(80),
+                    }),
+                ),
             ))
         },
     },
@@ -9564,6 +11255,50 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 規則 コインを1回投げオモテなら、 ＋ 句 どく・やけど・ねむり・こんらんの中から{n}つを選び、相手のバトルポケモンをその特殊状態にする。（値 1）
+    Entry {
+        key: "自分の番に1回使える。\
+              コインを1回投げオモテなら、\
+              どく・やけど・ねむり・こんらんの中から1つを選び、\
+              相手のバトルポケモンをその特殊状態にする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::ChooseOne {
+                            chooser: PlayerSpec::You,
+                            options: vec![
+                                Effect::apply_condition(
+                                    Target::Active(PlayerSpec::Opponent),
+                                    SpecialCondition::Poisoned,
+                                ),
+                                Effect::apply_condition(
+                                    Target::Active(PlayerSpec::Opponent),
+                                    SpecialCondition::Burned,
+                                ),
+                                Effect::apply_condition(
+                                    Target::Active(PlayerSpec::Opponent),
+                                    SpecialCondition::Asleep,
+                                ),
+                                Effect::apply_condition(
+                                    Target::Active(PlayerSpec::Opponent),
+                                    SpecialCondition::Confused,
+                                ),
+                            ],
+                        },
+                    ),
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 規則 コインを1回投げオモテなら、 ＋ 句 相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。（値 1）
     Entry {
         key: "自分の番に1回使える。\
@@ -9755,6 +11490,53 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手の手札を見て、その中から{cards}を{n}枚選び、相手のベンチに出す。（値 1、たねポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              コインを1回投げオモテなら、相手の手札を見て、\
+              その中にあるたねポケモンを1枚、相手のベンチに出す。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(1)),
+                        Effect::when(
+                            Cond::Compare(Expr::BenchRoom(PlayerSpec::Opponent), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::Opponent,
+                                        zone: CardZone::Hand,
+                                    },
+                                    filter: CardFilter::AllOf(vec![
+                                        CardFilter::BasicPokemon,
+                                        CardFilter::CanBeBenched,
+                                    ]),
+                                    selection: Selection::Exactly(min(
+                                        n(1),
+                                        Expr::BenchRoom(PlayerSpec::Opponent),
+                                    )),
+                                    store: Var(0),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(0),
+                                    to: Destination::Bench,
+                                },
+                            ]),
+                        ),
+                    ),
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。（値 4、基本エネルギー）
     // 規則 （同じコインの）ウラなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
     Entry {
@@ -9795,6 +11577,35 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::when(
                         Cond::Compare(Expr::Tails(Var(1)), Cmp::Ge, n(1)),
                         Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(2)),
+                    ),
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、山札の上にもどす。（値 1、グッズ）
+    Entry {
+        key: "自分の番に1回使える。\
+              コインを1回投げオモテなら、自分のトラッシュにあるグッズを1枚、\
+              相手に見せてから、山札の上にもどす。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(1)),
+                        Effect::take_cards(
+                            CardZone::Discard,
+                            CardFilter::Trainer(TrainerKind::Item),
+                            Selection::Exactly(n(1)),
+                            Destination::DeckTop,
+                            Var(0),
+                        ),
                     ),
                 ])),
             ))
@@ -9901,6 +11712,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         },
                     ])),
                 ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 {type}エネルギーがついている自分のポケモン1匹のHPを「{n}」回復する。（値 水、20）
+    Entry {
+        key: "自分の番に1回使える。\
+              水エネルギーがついている自分のポケモン1匹のHPを「20」回復する。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::AllOf(PokemonTraits {
+                            damaged: true,
+                            energy: Some(EnergyFilter::AtLeast {
+                                energy_type: EnergyType::Water,
+                                count: 1,
+                            }),
+                            ..PokemonTraits::default()
+                        }),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::Heal {
+                        target: Target::Chosen(Var(0)),
+                        amount: n(20),
+                    },
+                ])),
             ))
         },
     },
@@ -10838,6 +12680,224 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 句 自分のトラッシュから「{card_name}」を{n}枚選び、相手に見せて、手札に加える。（値 1）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュにある「{card_name}」を1枚、\
+              相手に見せてから、手札に加える。",
+        build: |p| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::take_cards(
+                    CardZone::Discard,
+                    CardFilter::SameName(p.card(0)?),
+                    Selection::Exactly(n(1)),
+                    Destination::Hand,
+                    Var(0),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、このポケモンにつける。（値 1、基本エネルギー）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュにある基本エネルギーを1枚、このポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分のトラッシュ、炎エネルギー、ベンチポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュにある炎エネルギーを1枚、ベンチポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Fire),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Bench(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、バトルポケモンにつける。（値 1、草エネルギー）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュにある草エネルギーを1枚、バトルポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Active(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Grass),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Active(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、バトルポケモンにつける。（値 1、超または鋼エネルギー）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュにある超または鋼エネルギーを1枚、\
+              バトルポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Active(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::AnyOf(vec![
+                                CardFilter::EnergyOf(EnergyType::Psychic),
+                                CardFilter::EnergyOf(EnergyType::Metal),
+                            ]),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Active(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分のトラッシュ、超エネルギー、ベンチポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュにある超エネルギーを1枚、ベンチポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Psychic),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Bench(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 句 {who}のHPを「{n}」回復する。（値 20、自分のバトルポケモン）
     Entry {
         key: "自分の番に1回使える。自分のバトルポケモンのHPを「20」回復する。",
@@ -10847,6 +12907,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 UseEffect::new(Effect::Heal {
                     target: Target::Active(PlayerSpec::You),
                     amount: n(20),
+                }),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分のバトルポケモンの特殊状態を{n}つ回復する。（値 1）
+    Entry {
+        key: "自分の番に1回使える。自分のバトルポケモンの特殊状態を1つ回復する。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::RecoverCondition {
+                    target: Target::Active(PlayerSpec::You),
+                    condition: None,
                 }),
             ))
         },
@@ -10888,6 +12962,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::switch_own_active(Var(0))
                         .and_then(Effect::switch_opponent_active(Var(1))),
                 ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分のバトル場の{kind}をベンチポケモンと入れ替える。（値 TAGTEAMのポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のバトル場のTAGTEAMのポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Matches(
+                        Target::Active(PlayerSpec::You),
+                        PokemonFilter::WithTag(CardTag::TagTeam),
+                    ),
+                    Effect::switch_own_active(Var(0)),
+                )),
             ))
         },
     },
@@ -11053,6 +13145,43 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 自分の番に1回使える。自分のベンチポケモンを{n}匹選ぶ。その後、選んでいない自分のベンチポケモン全員と、ついているすべてのカードを、トラッシュする。（値 3）
+    Entry {
+        key: "自分の番に1回使える。自分のベンチポケモンを3匹選ぶ。\
+              その後、選んでいない自分のベンチポケモン全員と、\
+              ついているすべてのカードを、トラッシュする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(3)),
+                        store: Var(0),
+                    },
+                    Effect::CollectPokemon {
+                        target: Target::Bench(PlayerSpec::You),
+                        store: Var(1),
+                    },
+                    Effect::Exclude {
+                        cards: Var(0),
+                        from: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::PokemonCount(Target::Bench(PlayerSpec::You)),
+                    Cmp::Gt,
+                    n(3),
+                )),
+            ))
+        },
+    },
     // 規則 自分の番に1回使える。
     // 句 {who}のHPを「{n}」回復する。（値 20、自分のポケモン1匹）
     Entry {
@@ -11166,6 +13295,30 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 句 自分の場のポケモンについている「ポケモンのどうぐ」を{n}枚、手札にもどす。（値 1）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の場のポケモンについている「ポケモンのどうぐ」を1枚、手札にもどす。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Tools(Target::Field(PlayerSpec::You)),
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 句 自分の場のポケモンについている{cards}を{n}個選び、自分の別のポケモンにつけ替える。（値 1、基本エネルギー）
     Entry {
         key: "自分の番に1回使える。\
@@ -11175,6 +13328,78 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
                 UseEffect::new(Effect::move_energy(CardFilter::BasicEnergy, Var(0), Var(1))),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の場のポケモンについている{energy}を{n}個選び、このポケモンにつけ替える。（値 1、草エネルギー）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の場のポケモンについている草エネルギーを1個、\
+              このポケモンにつけ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::FieldExceptThis(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Grass),
+                        selection: Selection::Units(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の場のポケモンにのっているダメカンを{n}個選び、自分の別のポケモンにのせ替える。（値 1）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の場のポケモンにのっているダメカンを1個、\
+              自分の別のポケモンにのせ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::Compare(
+                        Expr::PokemonMatching {
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::Damaged,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::RemoveDamageCounters {
+                            target: Target::Chosen(Var(0)),
+                            count: n(1),
+                            store: Var(1),
+                        },
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::Other(Var(0)),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(2),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::Chosen(Var(2)),
+                            count: Expr::Count(Var(1)),
+                        },
+                    ]),
+                )),
             ))
         },
     },
@@ -11964,6 +14189,28 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に1回使える。
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、ポケモン（「ポケモンGX・EX」をのぞく））
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の山札にあるポケモン（「ポケモンGX・EX」をのぞく）を1枚、\
+              相手に見せてから、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::search_deck_revealed(
+                    CardFilter::AllOf(vec![
+                        CardFilter::Pokemon,
+                        CardFilter::Not(Box::new(CardFilter::PokemonWithTag(CardTag::GxOrOldEx))),
+                    ]),
+                    Selection::Exactly(n(1)),
+                    Destination::Hand,
+                    Var(0),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 2、基本エネルギー）
     // 規則 そして山札を切る。
     Entry {
@@ -11979,6 +14226,72 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Destination::Hand,
                     Var(0),
                 )),
+            ))
+        },
+    },
+    // 全体 自分の番に1回使える。自分の山札にある{type}エネルギーと{type}エネルギーを1枚ずつ、自分のポケモンに好きなようにつける。そして山札を切る。（値 草、雷）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の山札にある草エネルギーと雷エネルギーを1枚ずつ、\
+              自分のポケモンに好きなようにつける。そして山札を切る。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::seq([
+                        Effect::when(
+                            Cond::has_pokemon(
+                                PokemonGroup::Field(PlayerSpec::You),
+                                PokemonFilter::Any,
+                            ),
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Deck,
+                                    },
+                                    filter: CardFilter::EnergyOf(EnergyType::Grass),
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(0),
+                                },
+                                Effect::attach_freely(
+                                    Var(0),
+                                    PokemonGroup::Field(PlayerSpec::You),
+                                    Var(1),
+                                    Var(2),
+                                ),
+                            ]),
+                        ),
+                        Effect::when(
+                            Cond::has_pokemon(
+                                PokemonGroup::Field(PlayerSpec::You),
+                                PokemonFilter::Any,
+                            ),
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Deck,
+                                    },
+                                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(3),
+                                },
+                                Effect::attach_freely(
+                                    Var(3),
+                                    PokemonGroup::Field(PlayerSpec::You),
+                                    Var(4),
+                                    Var(5),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ])),
             ))
         },
     },
@@ -12093,6 +14406,59 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         },
                     ])),
                 ),
+            ))
+        },
+    },
+    // 全体 自分の番に1回使える。自分の山札を上から1枚トラッシュし、そのカードが基本エネルギーなら、自分のポケモンにつける。
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の山札を上から1枚トラッシュし、そのカードが基本エネルギーなら、\
+              自分のポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::DiscardDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                        store: Var(0),
+                    },
+                    Effect::CollectCards {
+                        from: CardSource::Chosen(Var(0)),
+                        filter: CardFilter::BasicEnergy,
+                        store: Var(1),
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(2),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(1),
+                                    to: Target::Chosen(Var(2)),
+                                },
+                            ]),
+                        ),
+                    ),
+                ]))
+                .when(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                )),
             ))
         },
     },
@@ -12513,6 +14879,42 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Looked(Var(0)),
                         filter: CardFilter::EnergyOf(EnergyType::Metal),
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
+                    ),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、自分のポケモンに好きなようにつける。（値 6、水エネルギー）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の山札を上から6枚見て、その中にある水エネルギーを好きなだけ、\
+              自分のポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(6),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
                         selection: Selection::AnyNumber,
                         store: Var(1),
                     },
@@ -13043,6 +15445,85 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 自分の番に1回使える。自分の手札から{type}エネルギーと{type}エネルギーをそれぞれ1枚まで選び、自分のポケモンに好きなようにつける。（値 水、雷）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札から水エネルギーと雷エネルギーをそれぞれ1枚まで選び、\
+              自分のポケモンに好きなようにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::when(
+                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                        Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Hand,
+                                },
+                                filter: CardFilter::EnergyOf(EnergyType::Water),
+                                selection: Selection::UpTo(n(1)),
+                                store: Var(0),
+                            },
+                            Effect::attach_freely(
+                                Var(0),
+                                PokemonGroup::Field(PlayerSpec::You),
+                                Var(1),
+                                Var(2),
+                            ),
+                        ]),
+                    ),
+                    Effect::when(
+                        Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                        Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Hand,
+                                },
+                                filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                                selection: Selection::UpTo(n(1)),
+                                store: Var(3),
+                            },
+                            Effect::attach_freely(
+                                Var(3),
+                                PokemonGroup::Field(PlayerSpec::You),
+                                Var(4),
+                                Var(5),
+                            ),
+                        ]),
+                    ),
+                ]))
+                .when(Cond::Or(vec![
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Water),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                ])),
+            ))
+        },
+    },
     // 規則 自分の番に1回使える。
     // 句 {pile}から{cards}を{n}枚選び、自分の「{card_name}」につける。（値 1、自分の手札、超エネルギー）
     Entry {
@@ -13237,6 +15718,336 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         },
                     ),
                 }),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から「{card_name}」を{n}枚トラッシュする。（値 1）
+    // 規則 その後、 ＋ 句 このポケモンから進化するカードを、自分の山札から{n}枚選び、このポケモンにのせて進化させる。（値 1）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある「{card_name}」を、1枚トラッシュする。\
+              その後、このポケモンから進化するカードを、自分の山札から1枚選び、\
+              このポケモンにのせて進化させる。そして山札を切る。",
+        build: |p| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::SameName(p.card(0)?),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::seq([
+                        Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Deck,
+                                },
+                                filter: CardFilter::EvolvesFrom(
+                                    Target::This,
+                                    EvolveTiming::AnyTime,
+                                ),
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(1),
+                            },
+                            Effect::CollectPokemon {
+                                target: Target::This,
+                                store: Var(2),
+                            },
+                            Effect::Evolve {
+                                card: Var(1),
+                                pokemon: Var(2),
+                            },
+                        ]),
+                        Effect::ShuffleDeck {
+                            player: PlayerSpec::You,
+                        },
+                    ])),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から「{card_name}」を{n}枚トラッシュする。（値 1）
+    // 規則 その後、 ＋ 句 山札を{n}枚引く。（値 2）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある「{card_name}」を、1枚トラッシュする。\
+              その後、山札を2枚引く。",
+        build: |p| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::SameName(p.card(0)?),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(2),
+                    }),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、「ウルトラビースト」）
+    // 規則 その後、 ＋ 句 山札を{n}枚引く。（値 3）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある「ウルトラビースト」を1枚トラッシュする。\
+              その後、山札を3枚引く。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::PokemonWithTag(CardTag::UltraBeast),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    }),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分の手札、フェアリーエネルギー、自分のポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にあるフェアリーエネルギーを1枚、自分のポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Fairy),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、ポケモン）
+    // 規則 その後、 ＋ 句 {who}のHPを「{n}」回復する。（値 60、このポケモン）
+    Entry {
+        key: "自分の番に1回使える。自分の手札にあるポケモンを1枚トラッシュする。\
+              その後、このポケモンのHPを「60」回復する。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::Pokemon,
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::Heal {
+                        target: Target::This,
+                        amount: n(60),
+                    }),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、水エネルギー）
+    // 規則 その後、 ＋ 句 相手のバトルポケモンをベンチポケモンと入れ替える。
+    // 規則 注記 バトル場に出すポケモンは相手が選ぶ。
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある水エネルギーを、1枚トラッシュする。\
+              その後、相手のバトルポケモンをベンチポケモンと入れ替える。\
+              ［バトル場に出すポケモンは相手が選ぶ。］",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::EnergyOf(EnergyType::Water),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::switch_opponent_active(Var(1))),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、炎エネルギー）
+    // 規則 その後、 ＋ 句 山札を{n}枚引く。（値 3）
+    Entry {
+        key: "自分の番に1回使える。自分の手札にある炎エネルギーを1枚トラッシュする。\
+              その後、山札を3枚引く。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::EnergyOf(EnergyType::Fire),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    }),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、炎エネルギー）
+    // 規則 その後、 ＋ 句 {who}に、ダメカンを{n}個のせる。（値 2、相手のポケモン1匹）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある炎エネルギーを、1枚トラッシュする。\
+              その後、相手のポケモン1匹に、ダメカンを2個のせる。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::EnergyOf(EnergyType::Fire),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Field(PlayerSpec::Opponent),
+                            filter: PokemonFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::PlaceDamageCounters {
+                            target: Target::Chosen(Var(1)),
+                            count: n(2),
+                        },
+                    ])),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 2、炎エネルギー）
+    // 規則 その後、 ＋ 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある炎エネルギーを、2枚トラッシュする。\
+              その後、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::EnergyOf(EnergyType::Fire),
+                        Selection::Exactly(n(2)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::gust_opponent(Var(1))),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、鋼ポケモン）
+    // 規則 その後、 ＋ 句 {who}のHPを「{n}」回復する。（値 100、このポケモン）
+    Entry {
+        key: "自分の番に1回使える。自分の手札にある鋼ポケモンを1枚トラッシュする。\
+              その後、このポケモンのHPを「100」回復する。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::PokemonOfType(EnergyType::Metal),
+                        Selection::Exactly(n(1)),
+                        Destination::Discard,
+                        Var(0),
+                    )
+                    .and_then(Effect::Heal {
+                        target: Target::This,
+                        amount: n(100),
+                    }),
+                ),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の手札から{cards}を{n}枚選び、ロストゾーンに置く。（値 2、雷エネルギー）
+    // 規則 その後、 ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "自分の番に1回使える。\
+              自分の手札にある雷エネルギーを2枚、ロストゾーンに置く。\
+              その後、相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::EnergyOf(EnergyType::Lightning),
+                        Selection::Exactly(n(2)),
+                        Destination::LostZone,
+                        Var(0),
+                    )
+                    .and_then(Effect::apply_condition(
+                        Target::Active(PlayerSpec::Opponent),
+                        SpecialCondition::Paralyzed,
+                    )),
+                ),
             ))
         },
     },
@@ -13923,6 +16734,44 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 このポケモンをバトルポケモンと入れ替える。
+    // 規則 入れ替えた場合、 ＋ 句 自分の場のポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替える。（値 水エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              このポケモンをバトルポケモンと入れ替える。\
+              入れ替えた場合、自分の場のポケモンについている水エネルギーを好きなだけ、\
+              このポケモンにつけ替える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(0),
+                    },
+                    Effect::Switch {
+                        player: PlayerSpec::You,
+                        with: Var(0),
+                        receiver: SwitchReceiver::Benched,
+                    },
+                ])
+                .and_then(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::FieldExceptThis(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::This,
+                    },
+                ])),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
     // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、サポート）
     Entry {
         key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
@@ -14022,6 +16871,36 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 {who}についている{energy_kind}を{n}個選び、トラッシュする。（値 1、相手のバトルポケモン、特殊エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              相手のバトルポケモンについている特殊エネルギーを、1個トラッシュする。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                        ]),
+                        selection: Selection::Units(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
     // 句 相手のバトルポケモンをベンチポケモンと入れ替える。
     // 規則 注記 バトル場に出すポケモンは相手が選ぶ。
     Entry {
@@ -14084,6 +16963,36 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、特殊エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              相手の場のポケモンについている特殊エネルギーを、1個トラッシュする。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                        ]),
+                        selection: Selection::Units(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
     // 句 相手の山札を上から{n}枚トラッシュする。（値 1）
     Entry {
         key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
@@ -14096,6 +17005,40 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     count: n(1),
                     store: Var(0),
                 },
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 相手の手札を見て、その中から{cards}を好きなだけ選び、相手のベンチに出す。（値 たねポケモン）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              相手の手札を見て、その中にあるたねポケモンを、\
+              好きなだけ相手のベンチに出す。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::when(
+                    Cond::Compare(Expr::BenchRoom(PlayerSpec::Opponent), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::BasicPokemon,
+                                CardFilter::CanBeBenched,
+                            ]),
+                            selection: Selection::UpTo(Expr::BenchRoom(PlayerSpec::Opponent)),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Bench,
+                        },
+                    ]),
+                ),
             )))
         },
     },
@@ -14180,6 +17123,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、山札の上にもどす。（値 1、サポート）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              自分のトラッシュにあるサポートを1枚、相手に見せてから、\
+              山札の上にもどす。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::take_cards(
+                    CardZone::Discard,
+                    CardFilter::Trainer(TrainerKind::Supporter),
+                    Selection::Exactly(n(1)),
+                    Destination::DeckTop,
+                    Var(0),
+                ),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
     // 句 {who}のHPを「{n}」回復する。（値 10、自分のバトルポケモン）
     Entry {
         key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
@@ -14210,6 +17172,47 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         target: Target::Active(PlayerSpec::You),
                         condition: None,
                     },
+                ]),
+            )))
+        },
+    },
+    // 全体 自分の番に、このカードを手札からベンチに出したとき、1回使える。自分の場のポケモンについている{type}エネルギーを好きなだけ、このポケモンにつけ替える。つけ替えた場合、このポケモンをバトルポケモンと入れ替える。（値 雷）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              自分の場のポケモンについている雷エネルギーを好きなだけ、\
+              このポケモンにつけ替える。\
+              つけ替えた場合、このポケモンをバトルポケモンと入れ替える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::FieldExceptThis(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::AttachEnergy {
+                                cards: Var(0),
+                                to: Target::This,
+                            },
+                            Effect::seq([
+                                Effect::CollectPokemon {
+                                    target: Target::This,
+                                    store: Var(1),
+                                },
+                                Effect::Switch {
+                                    player: PlayerSpec::You,
+                                    with: Var(1),
+                                    receiver: SwitchReceiver::Benched,
+                                },
+                            ]),
+                        ]),
+                    ),
                 ]),
             )))
         },
@@ -14409,6 +17412,40 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 自分の山札を上から{n}枚トラッシュする。（値 3）
+    // 規則 その後、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、このポケモンにつける。（値 1、基本エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              自分の山札を上から3枚トラッシュする。\
+              その後、トラッシュにある基本エネルギーを1枚、このポケモンにつける。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::DiscardDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(3),
+                    store: Var(0),
+                }
+                .and_then(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::This,
+                    },
+                ])),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
     // 句 自分の山札を上から{n}枚見て、その中から{cards}を{n}枚選び、このポケモンにつける。（値 4、1、基本エネルギー）
     // 規則 注記 残りのカードはウラにして切り、山札の下にもどす。
     Entry {
@@ -14581,6 +17618,60 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     p.card_name(0)?.to_owned(),
                 )))),
             ))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 自分の手札から{cards}を{n}枚選び、このポケモンにつける。（値 2、悪エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              自分の手札にある悪エネルギーを2枚、このポケモンにつける。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::EnergyOf(EnergyType::Darkness),
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
+    // 句 自分の手札から{cards}を{n}枚選び、このポケモンにつける。（値 2、超エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札からベンチに出したとき、1回使える。\
+              自分の手札にある超エネルギーを2枚、このポケモンにつける。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::EnergyOf(EnergyType::Psychic),
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                ]),
+            )))
         },
     },
     // 規則 自分の番に、このカードを手札からベンチに出したとき、1回使える。
@@ -14888,6 +17979,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )))
         },
     },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 ダメカン{n}個を、相手の「ポケモンGX・EX」に好きなようにのせる。（値 6）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              ダメカン6個を、相手の「ポケモンGX・EX」に好きなようにのせる。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Field(PlayerSpec::Opponent),
+                        PokemonFilter::WithTag(CardTag::GxOrOldEx),
+                    ),
+                    Effect::Repeat {
+                        times: n(6),
+                        body: Box::new(Effect::seq([
+                            Effect::ChoosePokemon {
+                                chooser: PlayerSpec::You,
+                                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                filter: PokemonFilter::WithTag(CardTag::GxOrOldEx),
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(0),
+                            },
+                            Effect::PlaceDamageCounters {
+                                target: Target::Chosen(Var(0)),
+                                count: n(1),
+                            },
+                        ])),
+                    },
+                ),
+            )))
+        },
+    },
     // 全体 自分の番に、このカードを手札から出して進化させたとき、1回使える。次の相手の番の終わりまで、このポケモンは、相手のポケモンからワザのダメージや効果を受けない。
     Entry {
         key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
@@ -14989,6 +18113,42 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         to: Destination::Hand,
                     },
                 ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 相手のトラッシュからたねポケモンを{n}枚選び、相手のベンチに出す。（値 1）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              相手のトラッシュにあるたねポケモンを1枚、相手のベンチに出す。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::when(
+                    Cond::Compare(Expr::BenchRoom(PlayerSpec::Opponent), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::BasicPokemon,
+                                CardFilter::CanBeBenched,
+                            ]),
+                            selection: Selection::Exactly(min(
+                                n(1),
+                                Expr::BenchRoom(PlayerSpec::Opponent),
+                            )),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Bench,
+                        },
+                    ]),
+                ),
             )))
         },
     },
@@ -15322,6 +18482,38 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )))
         },
     },
+    // 全体 自分の番に、このカードを手札から出して進化させたとき、1回使える。相手の山札を上から{n}枚見て、その中にあるグッズを、好きなだけトラッシュする。残りのカードは山札にもどして切る。（値 6）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              相手の山札を上から6枚見て、その中にあるグッズを、\
+              好きなだけトラッシュする。残りのカードは山札にもどして切る。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::Opponent,
+                        count: n(6),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::Trainer(TrainerKind::Item),
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::Opponent,
+                    },
+                ]),
+            )))
+        },
+    },
     // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
     // 句 相手の手札からオモテを見ないで{n}枚選び、そのカードのオモテを見て、相手の山札にもどして切る。（値 1）
     Entry {
@@ -15505,6 +18697,33 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )))
         },
     },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 相手の手札を見て、その中からカードを{n}枚選び、トラッシュする。（値 1）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              相手の手札を見て、その中にあるカードを、1枚トラッシュする。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            )))
+        },
+    },
     // 全体 自分の番に、このカードを手札から出して進化させたとき、1回使える。相手の進化しているベンチポケモンを1匹選び、「進化カード」を1枚はがして退化させる。はがしたカードは、相手の手札にもどす。
     Entry {
         key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
@@ -15520,6 +18739,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         from: PokemonGroup::Bench(PlayerSpec::Opponent),
                         filter: PokemonFilter::Evolved,
                         selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::Devolve {
+                        target: Target::Chosen(Var(0)),
+                        to: Destination::Hand,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 相手の進化しているポケモン全員の上から、それぞれ「進化カード」を{n}枚ずつはがして退化させる。（値 1）
+    // 規則 注記 はがしたカードは、相手の手札にもどす。
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              相手の進化しているポケモン全員の上から、\
+              それぞれ「進化カード」を1枚はがして退化させる。\
+              はがしたカードは、相手の手札にもどす。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Evolved,
                         store: Var(0),
                     },
                     Effect::Devolve {
@@ -15650,6 +18894,156 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 zone: CardZone::Discard,
                             },
                             filter: CardFilter::EnergyOf(EnergyType::Water),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                ),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分のトラッシュから「{card_name}」を{n}枚選び、ベンチに出す。（値 1）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分のトラッシュにある「{card_name}」を1枚、ベンチに出す。",
+        build: |p| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::SameName(p.card(0)?),
+                            CardFilter::CanBeBenched,
+                        ]),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、グッズ）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分のトラッシュにあるグッズを1枚、相手に見せてから、手札に加える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::take_cards(
+                    CardZone::Discard,
+                    CardFilter::Trainer(TrainerKind::Item),
+                    Selection::Exactly(n(1)),
+                    Destination::Hand,
+                    Var(0),
+                ),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 2、サポート）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分のトラッシュにあるサポートを2枚、相手に見せてから、手札に加える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::take_cards(
+                    CardZone::Discard,
+                    CardFilter::Trainer(TrainerKind::Supporter),
+                    Selection::Exactly(n(2)),
+                    Destination::Hand,
+                    Var(0),
+                ),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分のトラッシュ、水エネルギー、自分のポケモン）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分のトラッシュにある水エネルギーを1枚、自分のポケモンにつける。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Water),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                ),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分のトラッシュ、草エネルギー、自分のポケモン）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分のトラッシュにある草エネルギーを1枚、自分のポケモンにつける。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Grass),
                             selection: Selection::Exactly(n(1)),
                             store: Var(0),
                         },
@@ -16285,11 +19679,111 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分の山札を上から{n}枚トラッシュし、その中にある{energy_kind}をすべて、このポケモンにつける。（値 5、炎エネルギー）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分の山札を上から5枚トラッシュし、その中にある炎エネルギーをすべて、\
+              このポケモンにつける。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::seq([
+                        Effect::DiscardDeckTop {
+                            player: PlayerSpec::You,
+                            count: n(5),
+                            store: Var(0),
+                        },
+                        Effect::CollectCards {
+                            from: CardSource::Chosen(Var(0)),
+                            filter: CardFilter::EnergyOf(EnergyType::Fire),
+                            store: Var(1),
+                        },
+                    ]),
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::This,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、このポケモンにつける。（値 6、悪エネルギー）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分の山札を上から6枚見て、その中にある悪エネルギーを好きなだけ、\
+              このポケモンにつける。残りのカードは山札にもどして切る。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(6),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::EnergyOf(EnergyType::Darkness),
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::This,
+                    },
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
     // 句 自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、自分のポケモンに好きなようにつける。（値 8、基本エネルギー）
     // 規則 注記 残りのカードは山札にもどして切る。
     Entry {
         key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
               自分の山札を上から8枚見て、その中から基本エネルギーを好きなだけ選び、\
+              自分のポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(8),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
+                    ),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、自分のポケモンに好きなようにつける。（値 8、基本エネルギー）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
+              自分の山札を上から8枚見て、その中にある基本エネルギーを好きなだけ、\
               自分のポケモンに好きなようにつける。残りのカードは山札にもどして切る。",
         build: |_| {
             Ok(declared(Declared::new(
@@ -16439,6 +19933,38 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     PokemonGroup::Field(PlayerSpec::You),
                     PokemonFilter::WithTag(CardTag::Terastal),
                 )),
+            ))
+        },
+    },
+    // 全体 自分の番に、このカードを手札から出して進化させたときと、このポケモンがバトル場で相手のポケモンからワザのダメージを受けてきぜつしたとき、それぞれ1回使える。相手のバトルポケモンについているエネルギーを{n}個選び、トラッシュする。（値 1）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたときと、\
+              このポケモンがバトル場で相手のワザのダメージを受けてきぜつしたとき、\
+              それぞれ1回使える。\
+              相手のバトルポケモンについているエネルギーを、1個トラッシュする。",
+        build: |_| {
+            Ok(declared_and_triggered(
+                Declared::new(
+                    DeclaredWhen::Evolved,
+                    Effect::discard_energy(
+                        Target::Active(PlayerSpec::Opponent),
+                        Selection::Units(n(1)),
+                        Var(0),
+                    ),
+                ),
+                Trigger {
+                    when: TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::AttackDamageInActive(
+                            DamageCondition::OpponentsPokemon,
+                        ),
+                    },
+                    effect: optional(Effect::discard_energy(
+                        Target::Active(PlayerSpec::Opponent),
+                        Selection::Units(n(1)),
+                        Var(1),
+                    )),
+                },
             ))
         },
     },
@@ -16656,6 +20182,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
     // 句 自分の場のポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替える。（値 エネルギー）
     Entry {
         key: "自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。\
+              自分の場のポケモンについているエネルギーを好きなだけ、\
+              このポケモンにつけ替える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::MovedToActive(MovedPokemon::This),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::FieldExceptThis(PlayerSpec::You)),
+                        filter: CardFilter::Any,
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。
+    // 句 自分の場のポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替える。（値 エネルギー）
+    Entry {
+        key: "自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。\
               自分の場のポケモンについているエネルギーを好きなだけ選び、\
               このポケモンにつけ替える。",
         build: |_| {
@@ -16666,6 +20217,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         chooser: PlayerSpec::You,
                         from: CardSource::Attached(Target::FieldExceptThis(PlayerSpec::You)),
                         filter: CardFilter::Any,
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::This,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 規則 自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。
+    // 句 自分の場のポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替える。（値 炎エネルギー）
+    Entry {
+        key: "自分の番に、このポケモンがベンチからバトル場に出たとき、1回使える。\
+              自分の場のポケモンについている炎エネルギーを好きなだけ、\
+              このポケモンにつけ替える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::MovedToActive(MovedPokemon::This),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::FieldExceptThis(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Fire),
                         selection: Selection::AnyNumber,
                         store: Var(0),
                     },
@@ -16871,6 +20447,46 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         n(1),
                     ),
                 ])),
+            ))
+        },
+    },
+    // 全体 自分の番に、ウラになっている自分のサイドからこのカードをとったとき、自分のベンチに空きがあるなら、手札に加える前に使える。このポケモンを自分のベンチに出し、さらにサイドを1枚とる。
+    Entry {
+        key: "自分の番に、ウラになっている自分のサイドからこのカードをとったとき、\
+              自分のベンチに空きがあるなら、手札に加える前に使える。\
+              このポケモンを自分のベンチに出し、さらにサイドを1枚とる。",
+        build: |_| {
+            Ok(activated_as_prize(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::seq([
+                        Effect::FlipCoins {
+                            player: PlayerSpec::You,
+                            flips: Flips::Times(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::when(
+                            Cond::heads(Var(1)),
+                            Effect::TakePrizes {
+                                player: PlayerSpec::You,
+                                count: 1,
+                            },
+                        ),
+                    ]),
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
             ))
         },
     },
@@ -17585,6 +21201,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
     // 句 自分のベンチポケモンについている{energy}を{n}個選び、バトルポケモンにつけ替える。（値 1、水エネルギー）
     Entry {
         key: "自分の番に何回でも使える。\
+              自分のベンチポケモンについている水エネルギーを1個、\
+              バトルポケモンにつけ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
+                        selection: Selection::Units(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(0),
+                        to: Target::Active(PlayerSpec::You),
+                    },
+                ])),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
+    // 句 自分のベンチポケモンについている{energy}を{n}個選び、バトルポケモンにつけ替える。（値 1、水エネルギー）
+    Entry {
+        key: "自分の番に何回でも使える。\
               自分のベンチポケモンについている水エネルギーを1個選び、\
               バトルポケモンにつけ替える。",
         build: |_| {
@@ -17808,6 +21449,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         },
     },
     // 規則 自分の番に何回でも使える。
+    // 句 自分の場のポケモンについている{cards}を{n}個選び、自分の別のポケモンにつけ替える。（値 1、「基本悪エネルギー」）
+    Entry {
+        key: "自分の番に何回でも使える。\
+              自分の場のポケモンについている基本悪エネルギーを1個、\
+              自分の別のポケモンにつけ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::move_energy(
+                    CardFilter::BasicEnergyOf(EnergyType::Darkness),
+                    Var(0),
+                    Var(1),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
     // 句 自分の場のポケモンについている{cards}を{n}個選び、自分の別のポケモンにつけ替える。（値 1、特殊エネルギー）
     Entry {
         key: "自分の番に何回でも使える。\
@@ -17824,6 +21482,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         ]))),
                         CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
                     ]),
+                    Var(0),
+                    Var(1),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
+    // 句 自分の場のポケモンについている{cards}を{n}個選び、自分の別のポケモンにつけ替える。（値 1、超エネルギー）
+    Entry {
+        key: "自分の番に何回でも使える。\
+              自分の場のポケモンについている超エネルギーを1個、\
+              自分の別のポケモンにつけ替える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::move_energy(
+                    CardFilter::EnergyOf(EnergyType::Psychic),
                     Var(0),
                     Var(1),
                 )),
@@ -18259,6 +21934,159 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                         except_tag: Some(CardTag::RuleBox),
                                         ..PokemonTraits::default()
                                     }),
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、水エネルギー）
+    Entry {
+        key: "自分の番に何回でも使える。\
+              自分の手札にある水エネルギーを、1枚トラッシュする。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::take_cards(
+                    CardZone::Hand,
+                    CardFilter::EnergyOf(EnergyType::Water),
+                    Selection::Exactly(n(1)),
+                    Destination::Discard,
+                    Var(0),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分の手札、特殊エネルギー、自分のポケモン）
+    Entry {
+        key: "自分の番に何回でも使える。\
+              自分の手札にある特殊エネルギーを1枚、自分のポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::AllOf(vec![
+                                    CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                        CardFilter::Pokemon,
+                                        CardFilter::AnyTrainer,
+                                    ]))),
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                                ]),
+                                CardFilter::AttachableFromHand,
+                            ]),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分の手札、鋼エネルギー、自分のポケモン）
+    Entry {
+        key: "自分の番に何回でも使える。\
+              自分の手札にある鋼エネルギーを1枚、自分のポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Metal),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                )),
+            ))
+        },
+    },
+    // 規則 自分の番に何回でも使える。
+    // 句 {pile}から{cards}を{n}枚選び、{mine}につける。（値 1、自分の手札、雷エネルギー、自分のポケモン）
+    Entry {
+        key: "自分の番に何回でも使える。\
+              自分の手札にある雷エネルギーを1枚、自分のポケモンにつける。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::Any,
                                     selection: Selection::Exactly(n(1)),
                                     store: Var(1),
                                 },

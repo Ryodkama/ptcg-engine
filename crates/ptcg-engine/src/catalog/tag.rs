@@ -9,7 +9,7 @@ use crate::ids::OwnerId;
 /// カードのタグ（docs/design-cards.md 3 章）。区分によって、ポケモンのほかにトレーナーズやエネルギーにも付く。
 ///
 /// カードに印刷された区分のほかに、効果文が 1 つのまとまりとして指す [`CardTag::ExOrV`]、
-/// [`CardTag::VOrGx`]、[`CardTag::OwnedBy`] がある。この 3 つは基本データのファイルには書かない。
+/// [`CardTag::VOrGx`]、[`CardTag::GxOrOldEx`]、[`CardTag::OwnedBy`] がある。この 4 つは基本データのファイルには書かない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardTag {
@@ -85,6 +85,8 @@ pub enum CardTag {
     ExOrV,
     /// 「ポケモンV・GX」。[`CardTag::V`] か [`CardTag::Gx`] を持つ。
     VOrGx,
+    /// 「ポケモンGX・EX」。[`CardTag::Gx`] か [`CardTag::OldEx`] を持つ。
+    GxOrOldEx,
     /// 「ロケット団のポケモン」のような、この持ち主のポケモン。
     OwnedBy(OwnerId),
 }
@@ -193,6 +195,7 @@ impl CardTag {
             Self::AceSpec => Place::Printed(33),
             Self::ExOrV => Place::Either(Self::Ex, Self::V),
             Self::VOrGx => Place::Either(Self::V, Self::Gx),
+            Self::GxOrOldEx => Place::Either(Self::Gx, Self::OldEx),
             Self::OwnedBy(owner) => Place::Owner(owner),
         }
     }
@@ -419,6 +422,17 @@ mod tests {
         assert!(!tags(&[Ex, RuleBox]).contains(VOrGx));
     }
 
+    /// 「ポケモンGX・EX」も同じ。EX は、BW と XY の「ポケモンEX」で、今の「ポケモンex」は含まない。
+    #[test]
+    fn gx_or_old_ex_contains_either() {
+        use CardTag::{Ex, Gx, GxOrOldEx, OldEx, RuleBox, V};
+        let tags = |tags: &[CardTag]| CardTags::new(tags.iter().copied()).unwrap();
+        assert!(tags(&[Gx, RuleBox]).contains(GxOrOldEx));
+        assert!(tags(&[OldEx, RuleBox]).contains(GxOrOldEx));
+        assert!(!tags(&[Ex, RuleBox]).contains(GxOrOldEx));
+        assert!(!tags(&[V, RuleBox]).contains(GxOrOldEx));
+    }
+
     /// 印刷された区分は、それぞれ別のビットで、ファイルを通しても変わらない。
     #[test]
     fn every_printed_tag_is_distinct_and_round_trips() {
@@ -499,7 +513,12 @@ mod tests {
         assert!(!CardTags::default().contains(CardTag::OwnedBy(ROCKET)));
         assert!(!CardTags::default().owned_by(Some(ROCKET)).is_empty());
         assert_eq!(serde_json::to_string(&tags).unwrap(), r#"["ancient"]"#);
-        for tag in [CardTag::ExOrV, CardTag::VOrGx, CardTag::OwnedBy(ROCKET)] {
+        for tag in [
+            CardTag::ExOrV,
+            CardTag::VOrGx,
+            CardTag::GxOrOldEx,
+            CardTag::OwnedBy(ROCKET),
+        ] {
             assert_eq!(CardTags::new([tag]), Err(CardTagsError::NotPrinted(tag)));
         }
     }

@@ -1205,7 +1205,8 @@ impl<'a> Walker<'a> {
             | Cond::EnergiesOverCost(_)
             | Cond::EnergiesOverCostOfEach(_)
             | Cond::UsedAbilityNamed(..)
-            | Cond::VstarPowerUsed(_) => Some(self.scope.holds(cond)),
+            | Cond::VstarPowerUsed(_)
+            | Cond::GxAttackUsed(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
             // 相手の手札は見えない。

@@ -37,7 +37,7 @@ const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 /// このポケモンについているエネルギー。
 const THIS_ENERGIES: CardSource = CardSource::Attached(Target::This);
 /// 相手のポケモンからのワザのダメージできぜつした。
-const BY_OPPONENTS_ATTACK: KnockOutCondition =
+pub(super) const BY_OPPONENTS_ATTACK: KnockOutCondition =
     KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon);
 
 /// すべてのタイプ。
@@ -63,14 +63,14 @@ fn this(effect: ContinuousEffect) -> Passive {
     Passive::new(Recipients::This, effect)
 }
 
-fn optional(chooser: PlayerSpec, effect: Effect) -> Effect {
+pub(super) fn optional(chooser: PlayerSpec, effect: Effect) -> Effect {
     Effect::Optional {
         chooser,
         effect: Box::new(effect),
     }
 }
 
-fn if_else(cond: Cond, then: Effect, otherwise: Effect) -> Effect {
+pub(super) fn if_else(cond: Cond, then: Effect, otherwise: Effect) -> Effect {
     Effect::If {
         cond,
         then: Box::new(then),
@@ -78,15 +78,15 @@ fn if_else(cond: Cond, then: Effect, otherwise: Effect) -> Effect {
     }
 }
 
-fn move_to(cards: Var, to: Destination) -> Effect {
+pub(super) fn move_to(cards: Var, to: Destination) -> Effect {
     Effect::MoveCards { cards, to }
 }
 
-fn reveal_to(cards: Var, to: Destination) -> Effect {
+pub(super) fn reveal_to(cards: Var, to: Destination) -> Effect {
     Effect::MoveCardsRevealed { cards, to }
 }
 
-fn collect(target: Target, store: Var) -> Effect {
+pub(super) fn collect(target: Target, store: Var) -> Effect {
     Effect::CollectPokemon { target, store }
 }
 
@@ -98,11 +98,11 @@ fn flip(flips: Flips, store: Var) -> Effect {
     }
 }
 
-fn times(n: u16) -> Flips {
+pub(super) fn times(n: u16) -> Flips {
     Flips::Times(Expr::Const(n))
 }
 
-fn matching(from: CardSource, filter: CardFilter) -> Expr {
+pub(super) fn matching(from: CardSource, filter: CardFilter) -> Expr {
     Expr::CardsMatching { from, filter }
 }
 
@@ -111,11 +111,11 @@ fn selectable(from: CardSource, filter: CardFilter) -> Expr {
     Expr::SelectableCards { from, filter }
 }
 
-fn sub(a: Expr, b: Expr) -> Expr {
+pub(super) fn sub(a: Expr, b: Expr) -> Expr {
     Expr::Sub(Box::new(a), Box::new(b))
 }
 
-fn compare(count: Expr, cmp: Cmp, n: u16) -> Cond {
+pub(super) fn compare(count: Expr, cmp: Cmp, n: u16) -> Cond {
     Cond::Compare(count, cmp, Expr::Const(n))
 }
 
@@ -126,7 +126,12 @@ fn heal(target: Target, amount: u16) -> Effect {
     }
 }
 
-fn pick(from: PokemonGroup, filter: PokemonFilter, selection: Selection, store: Var) -> Effect {
+pub(super) fn pick(
+    from: PokemonGroup,
+    filter: PokemonFilter,
+    selection: Selection,
+    store: Var,
+) -> Effect {
     Effect::ChoosePokemon {
         chooser: YOU,
         from,
@@ -136,7 +141,7 @@ fn pick(from: PokemonGroup, filter: PokemonFilter, selection: Selection, store: 
     }
 }
 
-fn look_top(player: PlayerSpec, count: u16, store: Var) -> Effect {
+pub(super) fn look_top(player: PlayerSpec, count: u16, store: Var) -> Effect {
     Effect::LookAtDeckTop {
         player,
         count: Expr::Const(count),
@@ -152,7 +157,7 @@ fn show_top(player: PlayerSpec, count: u16, store: Var) -> Effect {
     ])
 }
 
-fn mill(player: PlayerSpec, count: Expr, store: Var) -> Effect {
+pub(super) fn mill(player: PlayerSpec, count: Expr, store: Var) -> Effect {
     Effect::DiscardDeckTop {
         player,
         count,
@@ -206,7 +211,7 @@ fn snipe(amount: Expr, v: &mut Vars) -> Result<AttackText, BuildError> {
         .and(unprinted()))
 }
 
-fn named(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
+pub(super) fn named(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
     Ok(CardFilter::SameName(p.params.card(index)?))
 }
 
@@ -229,7 +234,7 @@ fn bonus_when(cond: &Cond, amount: u16) -> AttackText {
 }
 
 /// `chosen` のエネルギーを、`to` の `among` に好きなようにつける。
-fn attach_freely(
+pub(super) fn attach_freely(
     choose: Effect,
     chosen: Var,
     (to, among): (PokemonGroup, PokemonFilter),
@@ -246,7 +251,7 @@ fn attach_freely(
 }
 
 /// 「追加で、〜トラッシュしてよい」。手札を `count` 枚選んでトラッシュする。選ばなければ `store` は空。
-fn extra_cost(count: u16, possible: Cond, store: Var) -> Effect {
+pub(super) fn extra_cost(count: u16, possible: Cond, store: Var) -> Effect {
     let enough = compare(hand(YOU), Cmp::Ge, count);
     let possible = Cond::And(vec![enough, possible]);
     Effect::when(possible, optional(YOU, pay_from_hand(count, store)))
@@ -260,7 +265,7 @@ fn pay_from_hand(count: u16, store: Var) -> Effect {
     ])
 }
 
-fn paid(store: Var) -> Cond {
+pub(super) fn paid(store: Var) -> Cond {
     at_least_one(Expr::Count(store))
 }
 
@@ -282,7 +287,7 @@ fn basic_v() -> CardFilter {
 }
 
 /// 自分のトラッシュから `card` を選び、`target` と入れ替える。
-fn replace_from_discard(filter: CardFilter, card: Var, target: Target) -> Effect {
+pub(super) fn replace_from_discard(filter: CardFilter, card: Var, target: Target) -> Effect {
     Effect::seq([
         choose(own_discard(), filter, exactly(1), card),
         Effect::ReplaceCard {
@@ -337,7 +342,7 @@ fn at_end_of_turn(needed: Cond, effect: Effect, v: &mut Vars) -> Result<TrainerT
     }]))
 }
 
-fn once_a_turn(usage: UseEffect) -> Ability {
+pub(super) fn once_a_turn(usage: UseEffect) -> Ability {
     activated_when(AbilityLimit::OncePerTurn, usage)
 }
 
@@ -423,7 +428,7 @@ fn discard_of(player: PlayerSpec) -> CardSource {
 }
 
 /// `options` の特殊状態から 1 つを選び、相手のバトルポケモンをその状態にする。
-fn one_condition(options: &[SpecialCondition]) -> Effect {
+pub(crate) fn one_condition(options: &[SpecialCondition]) -> Effect {
     let apply = |&condition| Effect::apply_condition(Target::Active(OPPONENT), condition);
     Effect::ChooseOne {
         chooser: YOU,
@@ -432,7 +437,7 @@ fn one_condition(options: &[SpecialCondition]) -> Effect {
 }
 
 /// 行える（条件を満たす）ほうを行う。両方行えるなら、自分が選ぶ。
-fn either((first, one): (Cond, Effect), (second, other): (Cond, Effect)) -> Effect {
+pub(super) fn either((first, one): (Cond, Effect), (second, other): (Cond, Effect)) -> Effect {
     let choice = Effect::ChooseOne {
         chooser: YOU,
         options: vec![one.clone(), other.clone()],
@@ -450,7 +455,23 @@ fn attached_on_field(p: &Bound) -> Result<Expr, BuildError> {
     Ok(matching(from, named(p, 0)?))
 }
 
-fn discard_stadium(v: &mut Vars) -> Result<Effect, BuildError> {
+/// おたがいのバトルポケモンにのっているダメカンを、すべてのせ替える。
+pub(super) fn swap_counters(v: &mut Vars) -> Result<Effect, BuildError> {
+    let (ours, theirs) = (v.fresh()?, v.fresh()?);
+    let take = |player, store| Effect::RemoveDamageCounters {
+        target: Target::Active(player),
+        count: Expr::DamageCounters(Target::Active(player)),
+        store,
+    };
+    Ok(Effect::seq([
+        take(YOU, ours),
+        take(OPPONENT, theirs),
+        place(Target::Active(OPPONENT), Expr::Count(ours)),
+        place(Target::Active(YOU), Expr::Count(theirs)),
+    ]))
+}
+
+pub(super) fn discard_stadium(v: &mut Vars) -> Result<Effect, BuildError> {
     let from = CardSource::StadiumOf(OPPONENT);
     Ok(discard_all(from, CardFilter::Any, v.fresh()?))
 }
@@ -994,14 +1015,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "コインを1回投げオモテなら、次の相手の番、このポケモンがきぜつしても、相手はサイドをとれない。",
-        build: |_, v| {
-            let none = ContinuousEffect::NoPrizesTaken(KnockOutCondition::Any);
-            let none = lasting(Target::This, none, Duration::OpponentsNextTurn);
-            Ok(effects(when_heads(times(1), v.fresh()?, none)))
-        },
-    },
-    Whole {
         key: "コインを1回投げオモテなら、特殊状態の中から1つを選び、相手のバトルポケモンをその状態にする。",
         build: |_, v| {
             let all = [
@@ -1156,20 +1169,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     // 「ふんばりがえし」）。
     Whole {
         key: "おたがいのバトルポケモンにのっているダメカンを、すべてのせ替える。",
-        build: |_, v| {
-            let (ours, theirs) = (v.fresh()?, v.fresh()?);
-            let take = |player, store| Effect::RemoveDamageCounters {
-                target: Target::Active(player),
-                count: Expr::DamageCounters(Target::Active(player)),
-                store,
-            };
-            Ok(effects(Effect::seq([
-                take(YOU, ours),
-                take(OPPONENT, theirs),
-                place(Target::Active(OPPONENT), Expr::Count(ours)),
-                place(Target::Active(YOU), Expr::Count(theirs)),
-            ])))
-        },
+        build: |_, v| Ok(effects(swap_counters(v)?)),
     },
     // のせられなくても、取り除いたダメカンはもどらない（公式 Q&A のクレセリア「ムーンライトリバース」）。
     Whole {
@@ -1296,27 +1296,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 Effect::when(by_rapid, knock_out),
                 Duration::OwnNextTurn,
             ))
-        },
-    },
-    Whole {
-        key: "次の相手の番、このポケモンのHPがまんたんの状態で、\
-              このポケモンがワザのダメージを受けてきぜつするとき、\
-              このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。",
-        build: |_, _| {
-            let duration = Duration::OpponentsNextTurn;
-            Ok(effects(lasting(Target::This, survive_full_hp(), duration)))
-        },
-    },
-    // --- ダメージ ---
-    Whole {
-        key: "このワザは、相手のサイドの残り枚数が{n}枚のときにしか使えない。自分のサイドを{n}枚とる。",
-        build: |p, _| {
-            let left = compare(Expr::PrizesRemaining(OPPONENT), Cmp::Eq, p.n(0)?);
-            let take = Effect::TakePrizes {
-                player: YOU,
-                count: small(p.n(1)?)?,
-            };
-            Ok(usable_when(left).and(effects(take)))
         },
     },
     Whole {
@@ -1706,17 +1685,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |_, _| {
             let twice = ContinuousEffect::AttackTwice { own_only: false };
             Ok(passives(vec![this(twice)]))
-        },
-    },
-    Whole {
-        key: "自分の場に「{card_name}」「{card_name}」がいるなら、\
-              自分のポケモン全員の弱点は、すべてなくなる。",
-        build: |p, _| {
-            let names = [Some(p.params.card(0)?), Some(p.params.card(1)?), None, None];
-            let none = Passive::new(Recipients::Field(own()), ContinuousEffect::NoWeakness);
-            Ok(passives(vec![
-                none.only_while(PassiveCondition::AllInPlay(names)),
-            ]))
         },
     },
     Whole {
