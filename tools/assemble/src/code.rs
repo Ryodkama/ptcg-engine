@@ -130,7 +130,18 @@ impl<'a> Writer<'a> {
             benched_from_hand,
             activated_in_hand,
             activated_as_prize,
+            activated_in_discard,
+            activated_when_drawn,
         } = ability;
+        for (part, usage) in [
+            ("activated_in_discard", activated_in_discard),
+            ("activated_when_drawn", activated_when_drawn),
+        ] {
+            if let Some(usage) = usage {
+                let usage = self.usage(usage)?;
+                return Ok(format!("{}({usage})", self.registry(part)));
+            }
+        }
         if let Some(usage) = activated_as_prize {
             let usage = self.usage(usage)?;
             return Ok(format!("{}({usage})", self.registry("activated_as_prize")));
@@ -240,6 +251,17 @@ impl<'a> Writer<'a> {
                 self.registry("TrainerText"),
                 self.usage(usage)?,
                 self.passives(passives)?
+            ),
+            TrainerText::UseAndFromDiscard { played, in_discard } => format!(
+                "{}::UseAndFromDiscard {{ played: Box::new({}), in_discard: Box::new({}) }}",
+                self.registry("TrainerText"),
+                self.usage(played)?,
+                self.usage(in_discard)?
+            ),
+            TrainerText::WhenDrawn(usage) => format!(
+                "{}::WhenDrawn(Box::new({}))",
+                self.registry("TrainerText"),
+                self.usage(usage)?
             ),
             TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
             TrainerText::ReplacingStadium { replaces, passives } => format!(
@@ -834,6 +856,10 @@ impl<'a> Writer<'a> {
             Effect::TellName { card } => {
                 format!("Effect::TellName {{ card: {} }}", self.var(*card))
             }
+            Effect::PlayRockPaperScissors { store } => format!(
+                "Effect::PlayRockPaperScissors {{ store: {} }}",
+                self.var(*store)
+            ),
             Effect::AnswerHp {
                 chooser,
                 card,
@@ -1733,6 +1759,8 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::KeepsEnergies { .. }
+            | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::CannotEvolveByHand
             | ContinuousEffect::SleepCoins(_)

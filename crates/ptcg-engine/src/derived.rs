@@ -440,6 +440,12 @@ impl PokemonDerived {
         })
     }
 
+    /// 付いているエネルギーが、相手のグッズとサポートの効果でトラッシュされないか。`returning` なら、手札と山札に
+    /// もどされないか。
+    pub(crate) fn keeps_energy(&self, is_basic: bool, returning: bool) -> bool {
+        self.receives(|received| received.kept_energies.keeps(is_basic, returning))
+    }
+
     /// 手札から出すエネルギーをつけられないか。
     pub(crate) fn no_energy_from_hand(&self) -> bool {
         self.receives(|received| received.no_energy_from_hand)
@@ -798,6 +804,11 @@ impl Derived {
         self.rules(player).keeps_trainers_in_discard
     }
 
+    /// `player` の手札にあるサポートの効果が「自分の山札を●枚引く。」になっているなら、その枚数。
+    pub(crate) fn supporters_only_draw(&self, player: PlayerId) -> Option<u8> {
+        self.rules(player).supporters_only_draw
+    }
+
     /// `player` が投げるコインが、すべてウラになるか。
     pub(crate) fn coins_are_tails(&self, player: PlayerId) -> bool {
         self.rules(player).coins_are_tails
@@ -1024,6 +1035,7 @@ struct PlayerRules {
     keeps_deck: bool,
     cannot_take_from_discard: bool,
     keeps_trainers_in_discard: bool,
+    supporters_only_draw: Option<u8>,
     coins_are_tails: bool,
     loses_prizes: bool,
 }
@@ -1037,6 +1049,8 @@ impl PlayerRules {
             self.cannot_take_from_discard = true;
         } else if effect == ContinuousEffect::KeepsTrainersInDiscard {
             self.keeps_trainers_in_discard = true;
+        } else if let ContinuousEffect::SupportersOnlyDraw(count) = effect {
+            self.supporters_only_draw = self.supporters_only_draw.max(Some(count));
         } else if effect == ContinuousEffect::CoinsAreTails {
             self.coins_are_tails = true;
         } else if effect == ContinuousEffect::PrizesToLostZone {
@@ -2419,9 +2433,32 @@ struct Received {
     cannot_evolve_by_hand: bool,
     sleep_coins: Option<u8>,
     cannot_return_to_hand: bool,
+    /// 相手のグッズとサポートから守られているエネルギー。
+    kept_energies: KeptEnergies,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
     replacements: Replacements,
+}
+
+/// 受けている [`ContinuousEffect::KeepsEnergies`] の種類の組。1 つの種類を 1 ビットで表す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct KeptEnergies(u8);
+
+impl KeptEnergies {
+    /// 基本エネルギーだけを守る種類のビット。
+    const BASIC_ONLY: u8 = 0b1010;
+    /// もどす効果も防ぐ種類のビット。
+    const RETURNING: u8 = 0b1100;
+
+    fn insert(&mut self, basic_only: bool, returning: bool) {
+        self.0 |= 1 << (u8::from(basic_only) | (u8::from(returning) << 1));
+    }
+
+    fn keeps(self, is_basic: bool, returning: bool) -> bool {
+        let skipped = if is_basic { 0 } else { Self::BASIC_ONLY };
+        let wanted = if returning { Self::RETURNING } else { u8::MAX };
+        self.0 & wanted & !skipped != 0
+    }
 }
 
 impl Received {
@@ -2527,6 +2564,10 @@ impl Received {
             ContinuousEffect::SleepCoins(count) => {
                 self.sleep_coins = self.sleep_coins.max(Some(count));
             }
+            ContinuousEffect::KeepsEnergies {
+                basic_only,
+                returning,
+            } => self.kept_energies.insert(basic_only, returning),
             ContinuousEffect::CannotReturnToHand => self.cannot_return_to_hand = true,
             ContinuousEffect::KeepsCondition(condition) => self.keeps_conditions.push(condition),
             ContinuousEffect::EvolvesFromHandAs { name, into } => {
@@ -2690,6 +2731,7 @@ impl Received {
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}

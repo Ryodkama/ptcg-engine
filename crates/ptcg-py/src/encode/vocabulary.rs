@@ -295,6 +295,7 @@ names! {
         Mulligan "Mulligan" = DecisionKind::Mulligan,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
         TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
+        DrawnCard "DrawnCard" = DecisionKind::DrawnCard { .. },
     }
 }
 
@@ -309,6 +310,7 @@ names! {
         Reflip "Reflip" = EffectPrompt::Reflip { .. },
         Prize "Prize" = EffectPrompt::Prize { .. },
         Hp "Hp" = EffectPrompt::Hp { .. },
+        RockPaperScissors "RockPaperScissors" = EffectPrompt::RockPaperScissors { .. },
     }
 }
 
@@ -396,6 +398,8 @@ names! {
         BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
         Number "Number" = Choice::Number(_),
         OtherNumber "OtherNumber" = Choice::OtherNumber,
+        UseInDiscard "UseInDiscard" = Choice::UseInDiscard { .. },
+        HandSign "HandSign" = Choice::HandSign(_),
     }
 }
 
@@ -520,6 +524,8 @@ names! {
         PrizesToLostZone "PrizesToLostZone" = ContinuousEffect::PrizesToLostZone,
         NegateAbilitiesOutOfPlay "NegateAbilitiesOutOfPlay" =
             ContinuousEffect::NegateAbilitiesOutOfPlay(_),
+        KeepsEnergies "KeepsEnergies" = ContinuousEffect::KeepsEnergies { .. },
+        SupportersOnlyDraw "SupportersOnlyDraw" = ContinuousEffect::SupportersOnlyDraw(_),
     }
 }
 

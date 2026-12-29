@@ -124,6 +124,8 @@ EFFECTS = [
     {"SleepCoins": 2},
     {"NegateAbilitiesOutOfPlay": {"OfStage": "basic"}},
     {"NegateAbilitiesOutOfPlay": {"ExceptType": "psychic"}},
+    {"KeepsEnergies": {"basic_only": True, "returning": False}},
+    {"SupportersOnlyDraw": 3},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 

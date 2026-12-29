@@ -15,7 +15,7 @@ use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardName,
     CardTag, CardTags, Cond, DefId, Hp, NameId, NamePartId, NamedPokemon, OwnerId, Passive,
     PokemonStats, PrizeCount, RareTraits, Skill, SkillNameId, SpecialEnergyDef, Stage, TrainerKind,
-    Trigger, UseEffect,
+    Trigger, UseEffect, UseFrom,
 };
 use serde::Deserialize;
 
@@ -492,6 +492,10 @@ impl CardCatalog for CardDb {
 
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         self.card_effects(id)?.trainer_effect()
+    }
+
+    fn trainer_effect_from(&self, id: CardId, from: UseFrom) -> Option<&UseEffect> {
+        self.card_effects(id)?.trainer_effect_from(from)
     }
 }
 

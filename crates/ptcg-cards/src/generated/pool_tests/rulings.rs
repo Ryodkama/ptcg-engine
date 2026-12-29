@@ -545,6 +545,59 @@ fn the_first_players_ability_starts_first() {
     }
 }
 
+/// トラッシュの特性もなくす「がまんのかべ」は、順番で負けて特性がなくなると、トラッシュの特性もなくさない。
+#[test]
+fn an_ability_that_started_later_does_not_reach_the_discard() {
+    const SPROUT: &str = "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。このカードを、自分の手札にもどす。";
+    for (turn, usable) in [(3, true), (2, false)] {
+        let mut wall = named(FIRST, "ソーナンス", 300);
+        wall.pokemon_type = EnergyType::Psychic;
+        wall.abilities.push(ability(WALL));
+        let mut sprout = named(SECOND, "タマタマ", 60);
+        sprout.abilities.push(ability(SPROUT));
+        let cards = vec![CardData::Pokemon(wall), CardData::Pokemon(sprout)];
+        let you = Side::new().active(HOLDER).deck([FIRE; 3]).discard([SECOND]);
+        let opponent = Side::new().active(FIRST);
+        let game = place(cards, with_ability(EMPEROR), no_card(), you, opponent);
+        let mut game = game.turn(turn).from_turn_start().build();
+        main_phase(&mut game);
+        let pokemon = game.state().zones(YOU).discard()[0];
+        let ability = ptcg_engine::AbilityIndex(0);
+        assert_eq!(
+            game.offers(Choice::UseAbility { pokemon, ability }),
+            usable,
+            "{turn}"
+        );
+    }
+}
+
+/// トラッシュからベンチに出た特性は、先攻と後攻に関係なく、前から働いていた特性より後になる。
+#[test]
+fn an_ability_benched_from_the_discard_starts_later() {
+    const RISE: &str = "このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、このポケモンにダメカンを3個のせる。";
+    const RAPID: &str =
+        "このポケモンがいるかぎり、相手の場の「れんげき」のポケモンの特性は、すべてなくなる。";
+    for turn in [3, 2] {
+        let mut riser = named(FIRST, "ゲンガー", 300);
+        riser.abilities = vec![ability(RISE), ability(RAPID)];
+        let mut rival = named(SECOND, "サクラビス", 300);
+        rival.abilities.push(ability(RAPID));
+        let cards = [riser, rival].map(|p| CardData::Pokemon(tagged(p, [CardTag::RapidStrike])));
+        let you = plain().discard([FIRST]);
+        let opponent = Side::new().active(SECOND);
+        let game = place(cards.to_vec(), holder(), no_card(), you, opponent);
+        let mut game = game.turn(turn).build();
+        let pokemon = game.state().zones(YOU).discard()[0];
+        let ability = ptcg_engine::AbilityIndex(0);
+        game.apply(Choice::UseAbility { pokemon, ability });
+        main_phase(&mut game);
+        let bench = game.state().zones(YOU).bench();
+        let at = bench.iter().position(|p| p.card() == pokemon).unwrap();
+        assert!(!works(&game, YOU, at + 1), "{turn}");
+        assert!(works(&game, OPPONENT, 0), "{turn}");
+    }
+}
+
 /// 公式 Q&A のグズマ、ソーナンス、ケッキング：1 つの効果でおたがいのバトルポケモンが入れ替わるときは、先攻と後攻に
 /// 関係なく、先にバトル場に出たほうの特性が残る。
 #[test]

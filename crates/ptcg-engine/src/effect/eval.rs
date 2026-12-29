@@ -1370,13 +1370,9 @@ impl Scope<'_> {
                 derived.may_play_card(state, instance.owner(), card)
             }),
             CardFilter::CanBeBenched => {
-                catalog.can_be_benched(id)
-                    && !enters_only_by_replacing(state, card)
+                can_enter_bench(state, card)
                     && state.card(card).is_some_and(|instance| {
                         let owner = instance.owner();
-                        if !state.derived().may_put_in_play(catalog, owner, id) {
-                            return false;
-                        }
                         !state.zones(owner).hand().contains(&card)
                             || state.derived().may_play_card(state, owner, card)
                     })
@@ -1464,6 +1460,15 @@ fn ability_negated_out_of_play(state: &GameState, card: CardIdx) -> bool {
         derived.negates_out_of_play(state.catalog(), owner, instance.id())
             && (zones.hand().contains(&card) || zones.discard().contains(&card))
     })
+}
+
+/// `card` を、効果でベンチに出せるか。ベンチの空きと、手札から出せなくする効果は見ない。
+pub(crate) fn can_enter_bench(state: &GameState, card: CardIdx) -> bool {
+    state.card(card).is_some_and(|instance| {
+        let (catalog, id) = (state.catalog(), instance.id());
+        catalog.can_be_benched(id)
+            && (state.derived()).may_put_in_play(catalog, instance.owner(), id)
+    }) && !enters_only_by_replacing(state, card)
 }
 
 /// `card` を、入れ替える効果でしか場に出せないか。その特性がなくなっていれば、ふつうに出せる（公式 Q&A の

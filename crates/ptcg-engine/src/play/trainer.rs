@@ -1,11 +1,14 @@
 //! 手札のトレーナーズを使う：グッズ、サポート、スタジアム、ポケモンのどうぐ（上級ガイド p.10〜11）。
 
+use std::ops::Deref;
+
 use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, ContinuousEffect, EffectSlot, FirstTurn, TrainerKind};
+use crate::catalog::{CardKind, ContinuousEffect, EffectSlot, FirstTurn, TrainerKind, UseEffect};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
+use crate::effect::{Effect, Expr, PlayerSpec};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId};
@@ -90,7 +93,7 @@ pub(crate) fn played_together(
             })
             .collect();
     }
-    let usage = state.catalog().trainer_effect(id);
+    let usage = trainer_usage(state, card);
     let copies = usage.map_or(1, |usage| usize::from(usage.copies));
     if copies == 1 {
         return Some(vec![card]);
@@ -120,7 +123,7 @@ pub(crate) fn trainer_effect_usable(
     let Some(id) = state.card(card).map(|instance| instance.id()) else {
         return false;
     };
-    let Some(usage) = state.catalog().trainer_effect(id) else {
+    let Some(usage) = trainer_usage(state, card) else {
         return false;
     };
     let user = User {
@@ -129,7 +132,52 @@ pub(crate) fn trainer_effect_usable(
         playing,
         text: (id, EffectSlot::Trainer),
     };
-    usable(state, usage, user)
+    usable(state, &usage, user)
+}
+
+/// トレーナーズを使うときの定義。
+///
+/// 選択肢を作るたびに作るので、変わった定義は `Box` に入れて小さくする。`Cow` では、変えない対戦が 1% 遅くなる。
+pub(crate) enum TrainerUsage<'a> {
+    /// カードに書かれているとおり。
+    Printed(&'a UseEffect),
+    /// ほかのカードの効果で変わっている。
+    Changed(Box<UseEffect>),
+}
+
+impl Deref for TrainerUsage<'_> {
+    type Target = UseEffect;
+
+    fn deref(&self) -> &UseEffect {
+        match self {
+            TrainerUsage::Printed(usage) => usage,
+            TrainerUsage::Changed(usage) => usage,
+        }
+    }
+}
+
+/// グッズかサポートかスタジアム `card` を使うときの定義。手札のサポートは、効果が変わっていることがある。
+pub(crate) fn trainer_usage(state: &GameState, card: CardIdx) -> Option<TrainerUsage<'_>> {
+    let instance = state.card(card)?;
+    let (id, owner) = (instance.id(), instance.owner());
+    let usage = state.catalog().trainer_effect(id)?;
+    if state.catalog().traits_in_game().changes_supporters
+        && let Some(count) = state.derived().supporters_only_draw(owner)
+        && state.catalog().kind(id) == Some(CardKind::Trainer(TrainerKind::Supporter))
+        && state.zones(owner).hand().contains(&card)
+    {
+        return Some(TrainerUsage::Changed(draw_only(count)));
+    }
+    Some(TrainerUsage::Printed(usage))
+}
+
+/// 「自分の山札を `count` 枚引く。」だけの効果。
+#[cold]
+fn draw_only(count: u8) -> Box<UseEffect> {
+    Box::new(UseEffect::new(Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(count.into()),
+    }))
 }
 
 /// `card` に「先攻プレイヤーの最初の番でも使える」と書かれているか。
@@ -256,10 +304,8 @@ pub(crate) fn play(
             Ok(())
         }
         Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => {
-            let usage = state
-                .catalog()
-                .trainer_effect(id)
-                .cloned()
+            let usage = trainer_usage(state, card)
+                .map(|usage| (*usage).clone())
                 .ok_or(InternalError::NoTrainerEffect(id))?;
             let cards = played_together(state, player, card)
                 .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;

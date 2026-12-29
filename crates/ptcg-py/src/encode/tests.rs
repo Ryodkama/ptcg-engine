@@ -5,9 +5,9 @@ use ptcg_engine::{
     AbilityHolder, AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind,
     BaseDamageChange, CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageSize,
-    EnergyType, GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position,
-    PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage, TrainerKind, TriggerPokemon,
-    TriggerTiming, TriggerWhen, Whose,
+    EnergyType, GameConfig, HandSign, KnockOutCondition, NewActiveReason, Picks, PokemonAction,
+    Position, PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage, TrainerKind,
+    TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -59,6 +59,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::TrimBench { count: 2 },
         DecisionKind::Mulligan,
         DecisionKind::TrimTools { count: 1 },
+        DecisionKind::DrawnCard { card: CARD },
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -70,7 +71,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 9] = [
+const PROMPTS: [EffectPrompt; 10] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
@@ -84,6 +85,7 @@ const PROMPTS: [EffectPrompt; 9] = [
     EffectPrompt::Hp {
         name: CardName(CardId(1)),
     },
+    EffectPrompt::RockPaperScissors { round: 2 },
 ];
 
 const TIMINGS: [TriggerTiming; 8] = [
@@ -141,6 +143,8 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         },
         Choice::Number(120),
         Choice::OtherNumber,
+        Choice::UseInDiscard { card },
+        Choice::HandSign(HandSign::Paper),
     ]
 }
 
@@ -382,6 +386,11 @@ fn vocabulary_names_match_the_dictionary() {
             E::KnockedOutToLostZone,
             E::PrizesToLostZone,
             E::NegateAbilitiesOutOfPlay(AbilityHolder::OfStage(Stage::Basic)),
+            E::KeepsEnergies {
+                basic_only: true,
+                returning: false,
+            },
+            E::SupportersOnlyDraw(3),
         ],
     );
     check_names(
@@ -538,9 +547,10 @@ fn every_decision_and_action_is_encoded() {
         .zip(rows.chunks_exact(Table::Actions.width()))
     {
         let expected = match choice {
-            Choice::Card(_) | Choice::PlayBasic { .. } | Choice::Play { .. } => {
-                [hand_row, NO_ROW, hand_card, 0, -1]
-            }
+            Choice::Card(_)
+            | Choice::PlayBasic { .. }
+            | Choice::Play { .. }
+            | Choice::UseInDiscard { .. } => [hand_row, NO_ROW, hand_card, 0, -1],
             Choice::Evolve { .. } | Choice::Attach { .. } | Choice::AttachTool { .. } => {
                 [hand_row, 0, hand_card, active_card, -1]
             }
@@ -552,6 +562,7 @@ fn every_decision_and_action_is_encoded() {
             Choice::Count(n) | Choice::PrizeSlot(n) | Choice::Option(n) => {
                 [NO_ROW, NO_ROW, 0, 0, i32::from(n)]
             }
+            Choice::HandSign(_) => [NO_ROW, NO_ROW, 0, 0, 2],
             Choice::Number(n) => [NO_ROW, NO_ROW, 0, 0, i32::from(n)],
             // スタジアムは場に無い。
             Choice::GoFirst
