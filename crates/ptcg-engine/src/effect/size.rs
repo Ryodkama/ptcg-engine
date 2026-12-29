@@ -114,6 +114,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::AttachEnergyToEach { .. }
         | Effect::AttachTool { .. }
         | Effect::ApplyContinuous { .. }
+        | Effect::GrantAbility { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverCondition { .. }

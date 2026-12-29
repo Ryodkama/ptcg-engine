@@ -199,7 +199,7 @@ impl Situation {
             .flat_map(PublicSide::field)
             .flat_map(|pokemon| &pokemon.effects);
         let fits = applied.all(|applied| match &applied.effect {
-            PokemonEffect::Continuous(_) => true,
+            PokemonEffect::Continuous(_) | PokemonEffect::Ability(_) => true,
             PokemonEffect::Listener(trigger) => work(&trigger.effect).is_some(),
         });
         let mut listeners = sides.into_iter().flat_map(|side| &side.listeners);
@@ -842,6 +842,7 @@ impl<'a> Table<'a> {
             let kind = match &effect.effect {
                 PokemonEffect::Continuous(effect) => AppliedKind::Continuous(*effect),
                 PokemonEffect::Listener(trigger) => AppliedKind::Listener(trigger.clone()),
+                PokemonEffect::Ability(ability) => AppliedKind::Ability(ability.clone()),
             };
             let recorded = Recorded {
                 kind: &kind,

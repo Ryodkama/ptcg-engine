@@ -85,7 +85,7 @@ fn working(state: &GameState, pokemon: CardIdx, phase: Phase) -> Vec<u8> {
         .flat_map(|pokemon| state.effects_on(pokemon, phase))
         .filter_map(|(kind, _)| match kind {
             AppliedKind::Test(n) => Some(*n),
-            AppliedKind::Continuous(_) | AppliedKind::Listener(_) => None,
+            AppliedKind::Continuous(_) | AppliedKind::Listener(_) | AppliedKind::Ability(_) => None,
         })
         .collect()
 }

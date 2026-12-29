@@ -49,6 +49,14 @@ fn vstar_power(usage: UseEffect) -> Ability {
     activated_when(AbilityLimit::VstarPower, usage)
 }
 
+/// このポケモンが、`filter` のポケモンに `effect` が働く特性を持つ。
+fn grant_ability(filter: FieldFilter, effect: ContinuousEffect) -> AttackText {
+    effects(Effect::GrantAbility {
+        target: Target::This,
+        ability: Box::new(Passive::new(Recipients::Field(filter), effect)),
+    })
+}
+
 /// 自分の場のポケモン全員が `other` でない。
 fn none_of(other: FieldFilter) -> PassiveCondition {
     PassiveCondition::FewerThan {
@@ -193,6 +201,14 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let add = attach_from_discard(energy, up_to(p.n(1)?), Target::This, v)?;
             Ok(bonus_damage(mul(count, p.n(0)?))
                 .and(effects(Effect::when(at_least_one(Expr::DamageDealt), add))))
+        },
+    },
+    Whole {
+        key: "このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて{type}タイプになる。」\
+              という効果の特性を持つ。［弱点は「×2」で計算する。］",
+        build: |p, _| {
+            let weakness = ContinuousEffect::WeaknessType(p.params.energy_type(0)?);
+            Ok(grant_ability(theirs(), weakness))
         },
     },
     Whole {

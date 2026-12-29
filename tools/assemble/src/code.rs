@@ -965,6 +965,11 @@ impl<'a> Writer<'a> {
                 self.continuous(*effect)?,
                 self.name("Duration", duration)
             ),
+            Effect::GrantAbility { target, ability } => format!(
+                "Effect::GrantAbility {{ target: {}, ability: Box::new({}) }}",
+                self.target(*target),
+                self.passive(ability)?
+            ),
             Effect::ApplyContinuousToPlayer {
                 player,
                 recipients,

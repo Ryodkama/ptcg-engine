@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{AppliedKind, Origin};
+use crate::applied::{AppliedKind, Duration, Origin};
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
@@ -1775,6 +1775,17 @@ impl EffectFrame {
                         continue;
                     }
                     let kind = AppliedKind::Continuous(self.for_receiver(state, effect, card));
+                    state.apply_effect(card, kind, duration, self.origin, self.owner)?;
+                    self.mark_performed();
+                }
+            }
+            Effect::GrantAbility { target, ability } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let kind = AppliedKind::Ability(ability.clone());
+                    let duration = Duration::WhileInPlay;
                     state.apply_effect(card, kind, duration, self.origin, self.owner)?;
                     self.mark_performed();
                 }

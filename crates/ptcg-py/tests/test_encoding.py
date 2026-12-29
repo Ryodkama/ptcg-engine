@@ -289,6 +289,8 @@ class SameAsTheDictionary(unittest.TestCase):
         kinds += [
             {"Listener": {"when": when, "effect": effect}} for when in LISTENERS for effect in draw
         ]
+        weaken = {"WeaknessType": "psychic"}
+        kinds.append({"Ability": passive(weaken, {"Field": FIELD | {"whose": "Opponent"}})})
         players = [
             passive({"CannotPlay": "item"}, {"Players": "Own"}),
             passive({"CannotPlayWithTag": "ace_spec"}, {"Players": "Own"}),
@@ -331,13 +333,15 @@ class SameAsTheDictionary(unittest.TestCase):
         found = rows(other.encode())["effects"]
         self.assertEqual(len(found), len(kinds) + len(players))
         self.assertEqual(sum(e["while_user_active"] for e in found), 1)
+        granted = [e for e in found if e["is_ability"]]
+        self.assertEqual([(e["effect"], e["argument"]) for e in granted], [("WeaknessType", "type:psychic")])
         self.assertEqual({e["effect"] for e in found} - {None}, set(SCHEMA["vocabularies"]["effect"][1:]))
         signatures = {e["signature"] for e in found}
         self.assertEqual(len(signatures), len(found), "中身の違う効果が見分けられない")
 
         by_name = {}
         for e in found:
-            if e["pokemon"] >= 0:
+            if e["pokemon"] >= 0 and not e["is_ability"]:
                 by_name.setdefault(e["effect"], []).append(e)
         columns = ("amount", "sets_amount", "argument", "when")
         for name, values in {

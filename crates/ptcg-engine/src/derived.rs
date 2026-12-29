@@ -1405,6 +1405,8 @@ struct OnField<'a> {
     /// 化石か。
     is_fossil: bool,
     abilities: &'a [Ability],
+    /// 効果で場のポケモンが持つようになった特性。ほかのポケモンのものも含む。
+    all_granted: &'a [(CardIdx, Passive)],
     energies: &'a [Placed],
     tools: &'a [Placed],
     /// ダメカンと特殊状態。読む効果があるときだけ持つ。
@@ -1416,6 +1418,12 @@ struct OnField<'a> {
 }
 
 impl OnField<'_> {
+    /// 効果で持つようになった特性。
+    fn granted(&self) -> impl Iterator<Item = &Passive> {
+        let granted = self.all_granted.iter();
+        granted.filter_map(|(holder, passive)| (*holder == self.card).then_some(passive))
+    }
+
     /// カードのタイプ。
     fn pokemon_type(&self) -> Option<EnergyType> {
         self.stats.map(|stats| stats.pokemon_type)
@@ -1464,6 +1472,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             },
             is_fossil,
             abilities: catalog.abilities(id),
+            all_granted: board.inputs.granted(),
             energies,
             tools,
             condition: condition.as_ref(),
@@ -1532,6 +1541,10 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
                 i,
                 &ability.passives,
             );
+        }
+        for (i, passive) in (pokemon.abilities.len()..).zip(pokemon.granted()) {
+            let passive = std::slice::from_ref(passive);
+            push_passives(source, pokemon.player, anchor, pokemon.id, i, passive);
         }
     }
     // 化石の「特殊状態にならず、にげられない」。特性ではないので、なくならない。
@@ -1738,7 +1751,8 @@ fn blocks_entry(
             ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
         )
     };
-    let mut passives = pokemon.abilities.iter().flat_map(|a| &a.passives);
+    let printed = pokemon.abilities.iter().flat_map(|a| &a.passives);
+    let mut passives = printed.chain(pokemon.granted());
     let by_energy = |energy: &Placed| {
         let def = board.catalog.special_energy(energy.id);
         def.is_some_and(|def| def.passives.iter().any(blocks))
@@ -1867,7 +1881,7 @@ impl Negation {
     fn resolve(board: Board<'_>, field: &[OnField<'_>], entries: &[Entry]) -> Self {
         let has_ability: Vec<CardIdx> = field
             .iter()
-            .filter(|pokemon| !pokemon.abilities.is_empty())
+            .filter(|pokemon| !pokemon.abilities.is_empty() || pokemon.granted().next().is_some())
             .map(|pokemon| pokemon.card)
             .collect();
         // ほとんどの盤面には、なくす効果が無い。

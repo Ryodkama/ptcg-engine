@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    CardTag, ContinuousEffect, EnergyFilter, EnergyType, Hp, KnockOutCondition, PassiveCount,
-    Recipients, RetreatCost, Stage, TrainerKind, Trigger,
+    CardTag, ContinuousEffect, EnergyFilter, EnergyType, Hp, KnockOutCondition, Passive,
+    PassiveCount, Recipients, RetreatCost, Stage, TrainerKind, Trigger,
 };
 use crate::condition::SpecialCondition;
 use crate::damage::DamageSpec;
@@ -469,6 +469,15 @@ pub enum Effect {
         effect: ContinuousEffect,
         /// 働く期間。
         duration: Duration,
+    },
+    /// `target` のポケモンそれぞれに、場をはなれるまで、特性 `ability` を持たせる（「このポケモンは、場をはなれるまで
+    /// 「〜」という効果の特性を持つ」）。ベンチにもどっても残り、進化か退化をすると消える
+    /// （docs/design-effects.md 9.3）。
+    GrantAbility {
+        /// 特性を持つポケモン。
+        target: Target,
+        /// 特性の効果。「自分」は、特性を持つポケモンの持ち主。
+        ability: Box<Passive>,
     },
     /// `player` に、`duration` の間働く継続効果 `effect` をかける（「次の相手の番、相手は手札から
     /// グッズを出して使えない」「この番、自分の闘ポケモンが使うワザの〜」）。ポケモンではなく
@@ -1265,6 +1274,7 @@ impl Effect {
             | Effect::AttachEnergy { to: target, .. }
             | Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
+            | Effect::GrantAbility { target, .. }
             | Effect::ForbidAttack { target, .. }
             | Effect::RecoverConditions { target }
             | Effect::RecoverCondition { target, .. }

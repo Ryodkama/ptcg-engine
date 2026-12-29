@@ -253,6 +253,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 18 で、タグの語彙に `VOrGx` を足しました（#194）。
 - 版 21 で、進化段階の語彙 `vmax`、`vstar`、`history` の記録 `vstar_power_used`、カードの列 `vstar_power`、`globals` の `extra_turn`、継続効果 `OnlyTypeInPlay` などの語彙を足しました（#282）。
 - 版 22 で、領域 `lost_zone`、両者のロストゾーンの枚数、選ぶ目的 `ToLostZone`、継続効果 `KnockedOutToLostZone`、`PrizesToLostZone` を足しました（#283）。
+- 版 23 で、効果の表に、効果で持った特性かを表す列 `is_ability` を足しました（#286）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

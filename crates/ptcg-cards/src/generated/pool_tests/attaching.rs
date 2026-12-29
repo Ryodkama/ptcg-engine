@@ -16,7 +16,7 @@ const ORDER: DecisionKind = DecisionKind::TriggerOrder {
     timing: TriggerTiming::OnAttachEnergy,
 };
 
-fn special(id: CardId, name: &str, text: &str) -> CardData {
+pub(super) fn special(id: CardId, name: &str, text: &str) -> CardData {
     CardData::SpecialEnergy(SpecialEnergy {
         id,
         name: name.to_owned(),
