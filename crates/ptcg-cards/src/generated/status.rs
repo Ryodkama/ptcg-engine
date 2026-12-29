@@ -13,6 +13,32 @@ use super::{ability_named, continuous, mul, n, optional, owned_by, sub};
 use crate::registry::{AttackText, Entry, alternate_cost, effects, usable_when, vstar_power};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 おたがいのバトルポケモンにのっているダメカンを、すべてのせ替える。
+    Entry {
+        key: "おたがいのバトルポケモンにのっているダメカンを、すべてのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::RemoveDamageCounters {
+                    target: Target::Active(PlayerSpec::You),
+                    count: Expr::DamageCounters(Target::Active(PlayerSpec::You)),
+                    store: Var(0),
+                },
+                Effect::RemoveDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::DamageCounters(Target::Active(PlayerSpec::Opponent)),
+                    store: Var(1),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::Count(Var(0)),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::You),
+                    count: Expr::Count(Var(1)),
+                },
+            ])))
+        },
+    },
     // 句 おたがいのバトルポケモンを、それぞれ{condition}にする。（値 どく）
     Entry {
         key: "おたがいのバトルポケモンを、それぞれどくにする。",
@@ -631,6 +657,47 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 コインを1回投げオモテなら、特殊状態の中から1つを選び、相手のバトルポケモンをその状態にする。
+    Entry {
+        key: "コインを1回投げオモテなら、特殊状態の中から1つを選び、\
+              相手のバトルポケモンをその状態にする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Asleep,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Paralyzed,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Confused,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Poisoned,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Burned,
+                            ),
+                        ],
+                    },
+                ),
+            ])))
+        },
+    },
     // 全体 コインを1回投げオモテなら、特殊状態の中から1つ選び、相手のバトルポケモンをその状態にする。
     Entry {
         key: "コインを1回投げオモテなら、特殊状態の中から1つ選び、\
@@ -1049,6 +1116,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     target: Target::Chosen(Var(0)),
                 },
             ])))
+        },
+    },
+    // 全体 ダメカンがのっている相手のバトルポケモンと、ついているすべてのカードを、相手の手札にもどす。
+    Entry {
+        key: "ダメカンがのっている相手のバトルポケモンと、ついているすべてのカードを、\
+              相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Matches(Target::Active(PlayerSpec::Opponent), PokemonFilter::Damaged),
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ]),
+            )))
         },
     },
     // 句 ダメカンがのっている相手のベンチポケモン全員に、それぞれダメカンを{n}個のせる。（値 3）
@@ -1603,6 +1690,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手のバトルポケモンをどくとこんらんにする。このどくでのせるダメカンの数は{n}個になる。（値 8）
+    Entry {
+        key: "相手のバトルポケモンをどくとこんらんにする。\
+              このどくでのせるダメカンの数は8個になる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyCondition {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    condition: SpecialCondition::Poisoned,
+                    counters: Some(8),
+                },
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Confused,
+                ),
+            ])))
+        },
+    },
     // 句 相手のバトルポケモンを{condition}と{condition}にする。（値 どく、こんらん）
     // 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
@@ -1823,6 +1928,52 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     SpecialCondition::Poisoned,
                 ),
                 Effect::switch_own_active(Var(0)),
+            ])))
+        },
+    },
+    // 全体 相手のバトルポケモンをどくにする。この番、このポケモンが「{card_name}」から進化していたなら、このどくでのせるダメカンの数は{n}個になる。（値 8）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              この番、このポケモンが「{card_name}」から進化していたなら、\
+              このどくでのせるダメカンの数は8個になる。",
+        build: |p| {
+            Ok(effects(Effect::If {
+                cond: Cond::EvolvedFrom(Target::This, p.card(0)?),
+                then: Box::new(Effect::ApplyCondition {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    condition: SpecialCondition::Poisoned,
+                    counters: Some(8),
+                }),
+                otherwise: Some(Box::new(Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ))),
+            }))
+        },
+    },
+    // 全体 相手のバトルポケモンをどくにする。コインを1回投げオモテなら、さらに{condition}にする。（値 マヒ）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              コインを1回投げオモテなら、さらにマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+                Effect::seq([
+                    Effect::FlipCoins {
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::apply_condition(
+                            Target::Active(PlayerSpec::Opponent),
+                            SpecialCondition::Paralyzed,
+                        ),
+                    ),
+                ]),
             ])))
         },
     },
@@ -2820,6 +2971,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 自分のベンチポケモンを1匹選び、選んだポケモンにのっているダメカンと同じ数のダメカンを、相手のバトルポケモンにのせる。
+    Entry {
+        key: "自分のベンチポケモンを1匹選び、\
+              選んだポケモンにのっているダメカンと同じ数のダメカンを、\
+              相手のバトルポケモンにのせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    count: Expr::DamageCounters(Target::Chosen(Var(0))),
+                },
+            ])))
+        },
+    },
     // 句 自分のベンチポケモンを{n}匹選び、選んだポケモンにのっているダメカンをすべて、相手のバトルポケモンにのせ替える。（値 1）
     Entry {
         key: "自分のベンチポケモンを1匹選び、\
@@ -3047,6 +3219,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::Heal {
                     target: Target::Chosen(Var(0)),
                     amount: n(30),
+                },
+            ])))
+        },
+    },
+    // 全体 自分のポケモン全員にのっているダメカンをそれぞれ{n}個ずつ選び、相手のポケモン1匹にのせ替える。（値 2）
+    Entry {
+        key: "自分のポケモン全員にのっているダメカンをそれぞれ2個ずつ選び、\
+              相手のポケモン1匹にのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::RemoveDamageCounters {
+                    target: Target::Field(PlayerSpec::You),
+                    count: n(2),
+                    store: Var(1),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: Expr::Count(Var(1)),
                 },
             ])))
         },

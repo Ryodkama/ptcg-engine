@@ -715,6 +715,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このワザは、相手のサイドの残り枚数が{n}枚のときにしか使えない。自分のサイドを{n}枚とる。（値 1、2）
+    Entry {
+        key: "このワザは、相手のサイドの残り枚数が1枚のときにしか使えない。\
+              自分のサイドを2枚とる。",
+        build: |_| {
+            Ok(usable_when(Cond::Compare(
+                Expr::PrizesRemaining(PlayerSpec::Opponent),
+                Cmp::Eq,
+                n(1),
+            ))
+            .and(effects(Effect::TakePrizes {
+                player: PlayerSpec::You,
+                count: 2,
+            })))
+        },
+    },
     // 句 このワザは、自分のロストゾーンにカードが{n}枚以上あるときにしか使えない。（値 10）
     // 句 ダメカン{n}個を、相手のポケモンに好きなようにのせる。（値 12）
     Entry {
@@ -969,6 +985,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     store: Var(1),
                 },
                 Effect::when(Cond::heads(Var(1)), Effect::switch_own_active(Var(0))),
+            ])))
+        },
+    },
+    // 全体 コインを1回投げオモテなら、次の相手の番、このポケモンがきぜつしても、相手はサイドをとれない。
+    Entry {
+        key: "コインを1回投げオモテなら、次の相手の番、このポケモンがきぜつしても、\
+              相手はサイドをとれない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::NoPrizesTaken(KnockOutCondition::Any),
+                        Duration::OpponentsNextTurn,
+                    ),
+                ),
             ])))
         },
     },
@@ -1260,6 +1297,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     cards: Var(0),
                     to: Destination::Discard,
                 },
+            ])))
+        },
+    },
+    // 全体 相手のトラッシュにあるサポートを1枚選び、その効果を、このワザの効果として使う。
+    Entry {
+        key: "相手のトラッシュにあるサポートを1枚選び、その効果を、\
+              このワザの効果として使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::Trainer(TrainerKind::Supporter),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::UseTrainerEffect(Var(0)),
             ])))
         },
     },
@@ -1825,6 +1882,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手の場の「かがやくポケモン」を1匹選び、きぜつさせる。
+    Entry {
+        key: "相手の場の「かがやくポケモン」を1匹選び、きぜつさせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::WithTag(CardTag::Radiant),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
     // 全体 相手の場のポケモンについている「ポケモンのどうぐ」を{n}枚まで選び、トラッシュする。（値 2）
     Entry {
         key: "相手の場のポケモンについている「ポケモンのどうぐ」を2枚まで選び、\
@@ -2137,6 +2212,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Effect::UseAttack(Var(0)),
                 ]),
             )))
+        },
+    },
+    // 全体 ［相手］についている「エネルギー」の数ぶんコインを投げる。1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、相手をその状態にする。
+    Entry {
+        key: "［相手］についている「エネルギー」の数ぶんコインを投げる。\
+              1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、\
+              相手をその状態にする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    flips: Flips::Times(Expr::Energies(Target::Active(PlayerSpec::Opponent))),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Poisoned,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Asleep,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Confused,
+                            ),
+                        ],
+                    },
+                ),
+            ])))
         },
     },
 ];

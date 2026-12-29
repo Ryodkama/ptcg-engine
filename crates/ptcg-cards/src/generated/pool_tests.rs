@@ -12,6 +12,7 @@ mod older_phrases;
 mod promo;
 mod rulings;
 mod scarlet;
+mod sword_shield;
 mod trainers;
 mod using;
 mod vstar;
