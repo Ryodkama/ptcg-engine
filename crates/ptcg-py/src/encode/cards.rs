@@ -6,7 +6,10 @@
 use std::fmt;
 
 use ptcg_cards::{CardData, CardDb, OWNERS, Pokemon, PokemonAttack, Trainer};
-use ptcg_engine::{CardCatalog, CardId, CardTag, CardTags, OwnerId, Stage, WeaknessModifier};
+use ptcg_engine::{
+    AbilityLimit, AttackIndex, CardCatalog, CardId, CardTag, CardTags, OwnerId, Stage,
+    WeaknessModifier,
+};
 
 use super::number;
 use super::schema::{Column, Meaning};
@@ -84,6 +87,18 @@ fn describe(
         || pokemon.is_some_and(|p| {
             !p.abilities.is_empty() || p.attacks.iter().any(|attack| !attack.text.is_empty())
         });
+    let vstar_power = card.is_some_and(|(db, data)| {
+        let id = data.id();
+        let mut attacks = (0..).zip(data.attacks());
+        let mut abilities = db.abilities(id).iter();
+        attacks.any(|(i, _)| {
+            let def = db.attack_def(id, AttackIndex(i));
+            def.is_some_and(|def| def.vstar_power)
+        }) || abilities.any(|ability| {
+            let limit = ability.activated.as_ref().map(|activated| activated.limit);
+            limit == Some(AbilityLimit::VstarPower)
+        })
+    });
     let supported = card.is_some_and(|(db, data)| db.is_supported(data.id()));
 
     macro_rules! put {
@@ -132,6 +147,7 @@ fn describe(
             "名前と効果の番号。再録は同じ";
         "has_text", Flag, i32::from(has_text), "効果文か特性があるか";
         "supported", Flag, i32::from(supported), "効果がすべて書いてあり、デッキに入れられるか";
+        "vstar_power", Flag, i32::from(vstar_power), "VSTAR パワーのワザか特性があるか";
         "ability_count", Number, data.map_or(0, |data| number(data.abilities().len())), "特性の数";
         "attack_count", Number, data.map_or(0, |data| number(data.attacks().len())), "ワザの数";
     }

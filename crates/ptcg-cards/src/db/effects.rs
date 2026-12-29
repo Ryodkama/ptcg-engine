@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, RareTraits,
+    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, EffectSlot, Passive, RareTraits,
     SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
@@ -119,30 +119,6 @@ impl CardEffects {
                 ..
             })
         )
-    }
-}
-
-/// カードの中の効果の位置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EffectSlot {
-    /// この並び順のワザ。
-    Attack(AttackIndex),
-    /// この並び順の特性。
-    Ability(AbilityIndex),
-    /// トレーナーズの効果。
-    Trainer,
-    /// 特殊エネルギーの効果。
-    SpecialEnergy,
-}
-
-impl fmt::Display for EffectSlot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EffectSlot::Attack(i) => write!(f, "{} 番目のワザ", i.0),
-            EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
-            EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
-            EffectSlot::SpecialEnergy => f.write_str("特殊エネルギーの効果"),
-        }
     }
 }
 
@@ -441,18 +417,17 @@ fn trainer(
                 let mut triggers = triggers.iter();
                 (on_field || t.trainer_kind == TrainerKind::Tool)
                     && triggers.all(|trigger| {
-                        let from_field = matches!(
-                            trigger.when,
-                            TriggerWhen::BasicPutOnBench { .. }
-                                | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(
-                                    Whose::Both
-                                ))
-                        );
+                        let both = TriggerPokemon::Field(Whose::Both);
+                        let from_field =
+                            matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. })
+                                || trigger.when == TriggerWhen::EvolvedFromHand(both)
+                                || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
                         from_field == on_field
                     })
             }
             TrainerText::Machine { .. } => {
-                t.trainer_kind == TrainerKind::Tool && !t.attacks.is_empty()
+                t.trainer_kind == TrainerKind::Tool
+                    && !(t.attacks.is_empty() && t.abilities.is_empty())
             }
         };
     if !fits {

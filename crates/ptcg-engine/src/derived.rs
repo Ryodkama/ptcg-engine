@@ -348,10 +348,10 @@ impl PokemonDerived {
         self.receives(|received| received.attack_lenders.contains(&lender))
     }
 
-    /// 付いているどうぐのうち、書かれているワザをこのポケモンが使えるもの。
-    pub(crate) fn tools_lending_attacks(&self) -> &[CardIdx] {
+    /// 付いているどうぐのうち、書かれているワザと特性をこのポケモンが使えるもの。
+    pub(crate) fn usable_tools(&self) -> &[CardIdx] {
         let received = self.received.as_deref();
-        received.map_or(&[], |received| &received.tools_lending_attacks)
+        received.map_or(&[], |received| &received.usable_tools)
     }
 
     /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
@@ -712,13 +712,16 @@ impl PokemonDerived {
     }
 
     /// このポケモンのワザのダメージで、`stage` の相手のポケモンがきぜつしたとき、多くとるサイドの枚数。
-    /// `in_active` は、そのポケモンがバトル場でダメージを受けたか。
-    pub(crate) fn more_prizes(&self, stage: Option<Stage>, in_active: bool) -> u8 {
+    /// `in_active` は、バトル場でダメージを受けたなら、そのポケモンのタグ。
+    pub(crate) fn more_prizes(&self, stage: Option<Stage>, in_active: Option<CardTags>) -> u8 {
         let received = self.received.as_deref();
         let more = received.map_or(&[][..], |received| &received.more_prizes);
         more.iter()
             .filter(|(_, from)| match from {
-                PrizeSource::Active => in_active,
+                PrizeSource::Active => in_active.is_some(),
+                PrizeSource::ActiveWithEitherTag(first, second) => {
+                    in_active.is_some_and(|tags| tags.contains(*first) || tags.contains(*second))
+                }
                 PrizeSource::OfStage(wanted) => stage == Some(*wanted),
             })
             .fold(0, |sum: u8, &(count, _)| sum.saturating_add(count))
@@ -858,6 +861,49 @@ impl Derived {
             }
             AbilityHolder::ExceptSkill(skill) => !catalog.has_skill(id, skill),
         })
+    }
+
+    /// `player` が、カード `id` のポケモンを場に出せるか。どこから出すときも同じ。
+    pub(crate) fn may_put_in_play(&self, catalog: &Catalog, player: PlayerId, id: CardId) -> bool {
+        !self.hand_limits(player).bars_type_of(catalog, id)
+    }
+
+    /// 場の `pokemon` の、付いている `tool` の最大 HP を変える効果がなくなっていないとしたときの最大 HP。
+    /// 効果の条件は見る。
+    pub(crate) fn max_hp_as_if_active(
+        &self,
+        catalog: &Catalog,
+        pokemon: CardIdx,
+        tool: CardIdx,
+    ) -> Option<Hp> {
+        let now = self.pokemon(pokemon)?.max_hp()?;
+        let board = Board {
+            catalog,
+            inputs: &self.inputs,
+        };
+        let mut field = field_pokemon(board);
+        let (mut entries, _) = entries(board, &field);
+        let negation = negate_first(board, &mut field, &mut entries);
+        let types = layer_two_types(board, &field, &entries, &negation);
+        let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
+        let known = LayerTwo {
+            types: &types,
+            max_hp: &max_hp,
+        };
+        let ability_active = |card| negation.ability_active(card);
+        let mut change = 0_i32;
+        for entry in &entries {
+            if entry.source != (Source::Tool { pokemon, tool }) || negation.is_active(entry) {
+                continue;
+            }
+            let entry = scaled(board, entry, &field, &ability_active, known);
+            if let ContinuousEffect::MaxHp(n) = entry.effect
+                && recipients(board, &entry, &field, ability_active, Some(known)).contains(&pokemon)
+            {
+                change = change.saturating_add(i32::from(n));
+            }
+        }
+        Some(change_max_hp(now, change))
     }
 
     /// 手札から出せなくしている効果と、その出どころ。派生値は出どころを覚えないので、あるときだけ求め直す。
@@ -1022,9 +1068,6 @@ impl BenchCapacities {
 fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived {
     let mut field = field_pokemon(board);
     let (mut entries, special_energy_in_play) = entries(board, &field);
-    if !board.inputs.stadiums.is_empty() {
-        mark_stadium_free(board, &mut field, &entries);
-    }
     let mut negation = negate_first(board, &mut field, &mut entries);
     multiply_basic_energy(board, &mut field, &entries, &negation);
     let types = layer_two_types(board, &field, &entries, &negation);
@@ -1162,12 +1205,16 @@ fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Ent
 
 /// 層 1：特性、どうぐ、特殊エネルギーの効果をなくす（docs/design-effects.md 8.3）。
 ///
-/// 特殊エネルギーの効果は、まずスタジアム、次に有効な特性がなくす。特性の効果を受けなくする特殊エネルギーが
+/// スタジアムの効果を受けないポケモンに印を付けてから、特殊エネルギーの効果を、まずスタジアム、次に有効な特性が
+/// なくす。特性の効果を受けなくする特殊エネルギーが
 /// なくなると、その持ち主に届く無効化が増えるので、有効な特性を求め直す。
 ///
 /// ガイドに記述なし：求め直して、特殊エネルギーの効果をなくした特性がなくなっても、特殊エネルギーの効果は
 /// なくなったまま。
 fn negate_first(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<Entry>) -> Negation {
+    if !board.inputs.stadiums.is_empty() {
+        mark_stadium_free(board, field, entries);
+    }
     let mut by_stadium = false;
     let mut by_ability = false;
     for entry in &*entries {
@@ -1914,6 +1961,9 @@ fn matches(
         && filter
             .except_skill
             .is_none_or(|skill| !board.catalog.has_skill(pokemon.id, skill))
+        && filter
+            .skill
+            .is_none_or(|skill| board.catalog.has_skill(pokemon.id, skill))
         && filter.state.is_none_or(|wanted| {
             pokemon
                 .condition
@@ -2114,7 +2164,7 @@ struct Received {
     forbidden_attacks: BTreeSet<AttackIndex>,
     forbidden_borrowed_attacks: BTreeSet<AttackRef>,
     attack_lenders: BTreeSet<AttackLender>,
-    tools_lending_attacks: Vec<CardIdx>,
+    usable_tools: Vec<CardIdx>,
     attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
@@ -2283,7 +2333,7 @@ impl Received {
                 self.attack_lenders.insert(lender);
                 if let (AttackLender::ThisTool, Source::Tool { tool, .. }) = (lender, entry.source)
                 {
-                    self.tools_lending_attacks.push(tool);
+                    self.usable_tools.push(tool);
                 }
             }
             ContinuousEffect::AttackTwice { own_only } => {
@@ -2392,6 +2442,7 @@ impl Received {
             | ContinuousEffect::CannotAttachSpecialEnergy
             | ContinuousEffect::CannotEvolveFromHand
             | ContinuousEffect::TrainersNeedHeads
+            | ContinuousEffect::OnlyTypeInPlay(_)
             | ContinuousEffect::CannotPlayPokemonWithAbility { .. } => {}
             ContinuousEffect::ConditionCounters { condition, change } => match condition {
                 CounterCondition::Poisoned => self.poison_counters.add(change),

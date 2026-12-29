@@ -22,7 +22,7 @@ const EVOLUTION_COPIES: usize = 3;
 /// トレーナーズを、1 種類につき入れる枚数。
 const TRAINER_COPIES: usize = 3;
 /// 効果文の「」の中のまとまりと、そのタグ。[`CardPool::build_for`] が、まとまりのポケモンを入れるのに使う。
-const GROUPS: [(&str, CardTag); 9] = [
+const GROUPS: [(&str, CardTag); 13] = [
     ("「いちげき」", CardTag::SingleStrike),
     ("「れんげき」", CardTag::RapidStrike),
     ("「フュージョン」", CardTag::FusionStrike),
@@ -30,6 +30,10 @@ const GROUPS: [(&str, CardTag); 9] = [
     ("「古代」", CardTag::Ancient),
     ("「未来」", CardTag::Future),
     ("「ポケモンV」", CardTag::V),
+    ("「ポケモンVMAX」", CardTag::VMax),
+    ("「ポケモンVSTAR」", CardTag::VStar),
+    ("「ポケモンVSTAR・VMAX」", CardTag::VMax),
+    ("「ポケモンVSTAR・VMAX」", CardTag::VStar),
     ("「ポケモンex」", CardTag::Ex),
     ("「メガシンカex」", CardTag::MegaEx),
 ];
@@ -94,7 +98,7 @@ impl<'a> CardPool<'a> {
         let mut by_name: BTreeMap<NameId, Vec<&Pokemon>> = BTreeMap::new();
         let mut without_line = Vec::new();
         // 進化前が先に決まるように、進化段階の順に見る。
-        for stage in [Stage::Basic, Stage::Stage1, Stage::Stage2] {
+        for stage in std::iter::once(Stage::Basic).chain(Stage::EVOLVED) {
             for &pokemon in candidates.iter().filter(|p| p.stage == stage) {
                 let has_line = match db.evolves_from(pokemon.id) {
                     None => stage == Stage::Basic,

@@ -191,7 +191,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
-        | E::WeaknessType(energy_type) => argument(Argument::Type(energy_type)),
+        | E::WeaknessType(energy_type)
+        | E::OnlyTypeInPlay(energy_type) => argument(Argument::Type(energy_type)),
         E::MaxHp(change)
         | E::DamageToOpponentsActive(change)
         | E::DamageToOpponentsBench(change) => amount(change),
@@ -344,6 +345,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::MorePrizes { count, from } => Detail {
             argument: match from {
                 PrizeSource::Active => Argument::Active,
+                // もう 1 つのタグは `signature` で見分ける。
+                PrizeSource::ActiveWithEitherTag(tag, _) => Argument::Tag(tag),
                 PrizeSource::OfStage(stage) => Argument::Stage(stage),
             },
             ..amount(count)
@@ -415,8 +418,10 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
             Argument::Type(energy_type)
         }
         AttackerKind::OfAnyType([None, ..]) => Argument::None,
-        // たねポケモンに限るかは `signature` で見分ける。
-        AttackerKind::WithTag(tag) | AttackerKind::BasicWithTag(tag) => Argument::Tag(tag),
+        // たねポケモンに限るか、どの名前を除くかは `signature` で見分ける。
+        AttackerKind::WithTag(tag)
+        | AttackerKind::BasicWithTag(tag)
+        | AttackerKind::WithTagExcept(tag, _) => Argument::Tag(tag),
         AttackerKind::InCondition(condition) => Argument::Condition(condition),
         // 除く名前は `signature` で見分ける。
         AttackerKind::WithAbility | AttackerKind::WithAbilityExcept(_) => Argument::WithAbility,

@@ -300,6 +300,9 @@ pub struct FieldFilter {
     /// 「名前に「●●」とつく」ポケモンに限るか。いちばん上のカードで比べる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_contains: Option<NamePartId>,
+    /// 「ワザ「●●」を持つ」ポケモンに限るか。いちばん上のカードで比べる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<Skill>,
 }
 
 /// [`FieldFilter::state`] の、ポケモンの状態の条件。
@@ -373,6 +376,16 @@ impl FieldFilter {
             state: None,
             with_tool: false,
             name_contains: None,
+            skill: None,
+        }
+    }
+
+    /// `skill` が書かれたポケモンに限る。
+    #[must_use]
+    pub fn with_skill(self, skill: Skill) -> Self {
+        Self {
+            skill: Some(skill),
+            ..self
         }
     }
 
@@ -782,6 +795,10 @@ pub enum ContinuousEffect {
         /// 出せるポケモンのタグ。
         except: Option<CardTag>,
     },
+    /// 層 4：プレイヤーが、このタイプのほかのポケモンを場に出せない（「別のタイプは場に出せない」）。進化、山札や
+    /// トラッシュから出す効果、相手の効果でも同じ。退化ではほかのタイプになれる（公式 Q&A のムゲンダイナVMAX）。
+    /// [`Recipients::Players`] と組み合わせる。
+    OnlyTypeInPlay(EnergyType),
     /// 層 4：相手のワザと特性の効果で、ダメカンがのらない。ワザのダメージは受け、特殊状態、トレーナーズ、自分の
     /// 効果のダメカンはのる。のせ替えるダメカンは、取り除いたままなくなる。
     NoCountersFromOpponents,
@@ -953,6 +970,8 @@ pub enum BaseDamageChange {
 pub enum PrizeSource {
     /// バトルポケモン。ダメージを受けたときの場所で決める。
     Active,
+    /// バトルポケモンで、どちらかのタグを持つもの（「相手のバトル場の「ポケモンVSTAR・VMAX」」）。
+    ActiveWithEitherTag(CardTag, CardTag),
     /// この進化段階のポケモン（「相手のたねポケモン」）。
     OfStage(Stage),
 }
@@ -964,7 +983,8 @@ pub enum AttackLender {
     EvolvedFrom,
     /// 自分のベンチポケモン。
     OwnBench,
-    /// この効果を持つどうぐ（「このカードに書かれているワザを使える」）。
+    /// この効果を持つどうぐ（「このカードに書かれているワザを使える」「このVSTARパワーを使える」）。どうぐの
+    /// 特性も使える。
     ThisTool,
 }
 
@@ -1080,6 +1100,8 @@ pub enum AttackerKind {
     OfAnyType([Option<EnergyType>; 4]),
     /// このタグを持つポケモン（「ポケモンex」）。
     WithTag(CardTag),
+    /// このタグを持つポケモンで、このカードと同じ名前のものを除く（「「ポケモンVMAX」（「●●」をのぞく）」）。
+    WithTagExcept(CardTag, CardId),
     /// たねポケモンの、このタグを持つポケモン（「たねポケモンの「ポケモンex」」）。
     BasicWithTag(CardTag),
     /// この特殊状態のポケモン（「やけどのポケモン」）。
@@ -1100,7 +1122,7 @@ pub enum AttackerKind {
 pub(crate) struct AttackerTraits<'a> {
     pub(crate) catalog: &'a Catalog,
     /// いちばん上のカード。
-    pub(crate) card: Option<CardId>,
+    pub(crate) card: CardId,
     pub(crate) stage: Option<Stage>,
     pub(crate) types: &'a [EnergyType],
     pub(crate) tags: CardTags,
@@ -1126,12 +1148,16 @@ impl AttackerKind {
                 wanted.any(|wanted| attacker.types.contains(wanted))
             }
             AttackerKind::WithTag(tag) => attacker.tags.contains(tag),
+            AttackerKind::WithTagExcept(tag, except) => {
+                let name = |id| attacker.catalog.name_id(id);
+                attacker.tags.contains(tag) && name(attacker.card) != name(except)
+            }
             AttackerKind::BasicWithTag(tag) => basic && attacker.tags.contains(tag),
             AttackerKind::InCondition(condition) => attacker.conditions.has(condition),
             AttackerKind::WithAbility => attacker.has_ability,
             AttackerKind::WithAbilityExcept(named) => {
                 let name = |id| attacker.catalog.name_id(id);
-                attacker.has_ability && attacker.card.and_then(name) != name(named)
+                attacker.has_ability && name(attacker.card) != name(named)
             }
             AttackerKind::WithSpecialEnergy => attacker.has_special_energy,
             AttackerKind::EnergiesAtMost(most) => attacker.energies <= u32::from(most),

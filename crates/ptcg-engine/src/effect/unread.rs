@@ -218,6 +218,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ListenForYou { .. }
         | Effect::EndTurn
+        | Effect::ExtraTurn
         | Effect::TakePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ShufflePrizes { .. }
@@ -374,6 +375,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::RetreatCost(target)
         | Expr::TypesOn(target)
         | Expr::RemainingCounters(target) => in_target(*target, var),
+        Expr::EnergiesOverCostOf(_) => false,
         Expr::TimesPicked { picked, pokemon } => *picked == var || *pokemon == var,
         Expr::PokemonMatching { filter, .. } => in_pokemon_filter(*filter, var),
         Expr::Holds(cond) => in_cond(cond, var),
@@ -418,7 +420,8 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::SecondPlayersFirstTurn
         | Cond::AttackedLastTurn { .. }
         | Cond::EnergiesOverCost(_)
-        | Cond::UsedAbilityNamed(..) => false,
+        | Cond::UsedAbilityNamed(..)
+        | Cond::VstarPowerUsed(_) => false,
     }
 }
 

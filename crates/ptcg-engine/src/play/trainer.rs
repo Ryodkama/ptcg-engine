@@ -3,7 +3,7 @@
 use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, FirstTurn, TrainerKind};
+use crate::catalog::{CardKind, ContinuousEffect, EffectSlot, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::event::Event;
@@ -117,16 +117,17 @@ pub(crate) fn trainer_effect_usable(
     card: CardIdx,
     playing: Option<CardIdx>,
 ) -> bool {
-    let Some(usage) = state
-        .card(card)
-        .and_then(|instance| state.catalog().trainer_effect(instance.id()))
-    else {
+    let Some(id) = state.card(card).map(|instance| instance.id()) else {
+        return false;
+    };
+    let Some(usage) = state.catalog().trainer_effect(id) else {
         return false;
     };
     let user = User {
         player,
         pokemon: None,
         playing,
+        text: (id, EffectSlot::Trainer),
     };
     usable(state, usage, user)
 }
@@ -180,7 +181,32 @@ fn same_name(state: &GameState, a: CardIdx, b: CardIdx) -> bool {
 }
 
 fn can_attach_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
-    has_room_for_tool(state, pokemon) && can_attach(state, tool, pokemon.card())
+    has_room_for_tool(state, pokemon)
+        && can_attach(state, tool, pokemon.card())
+        && !knocked_out_by_attaching(state, tool, pokemon)
+}
+
+/// 手札の `tool` をつけると、最大 HP が小さくなって `pokemon` がきぜつするか。きぜつするなら手札からは
+/// つけられない（公式 Q&A の英雄のメダル）。どうぐの効果がなくなっていても同じ（公式 Q&A のジャミングタワーと
+/// フラダリラボ）。
+fn knocked_out_by_attaching(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
+    let Some(card) = state.card(tool) else {
+        return false;
+    };
+    let passives = state.catalog().trainer_passives(card.id()).iter();
+    let mut effects = passives.map(|passive| passive.effect);
+    if !effects.any(|effect| matches!(effect, ContinuousEffect::MaxHp(amount) if amount < 0)) {
+        return false;
+    }
+    let from = Location::new(card.owner(), Zone::Hand);
+    let mut after = state.clone();
+    if after.attach_tool(tool, from, pokemon.card()).is_err() {
+        return false;
+    }
+    let hp = after
+        .derived()
+        .max_hp_as_if_active(after.catalog(), pokemon.card(), tool);
+    hp.is_some_and(|hp| pokemon.damage_counters().knocks_out(hp))
 }
 
 /// 場の `pokemon` に、「ポケモンのどうぐ」をもう 1 枚つけられるか。
@@ -278,6 +304,7 @@ pub(crate) fn stadium_choice(state: &GameState, turn: TurnInfo) -> Option<Choice
         player: turn.player(),
         pokemon: None,
         playing: None,
+        text: (state.card(card)?.id(), EffectSlot::Trainer),
     };
     usable(state, usage, user).then_some(Choice::UseStadium)
 }

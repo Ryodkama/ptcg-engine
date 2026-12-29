@@ -1,7 +1,7 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
 use crate::applied::{Origin, Phase};
-use crate::catalog::{AbilityLimit, Activated};
+use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::effect::{EffectFrame, holds_now};
@@ -14,41 +14,47 @@ use crate::zones::FieldPokemon;
 
 use super::{UsedAbilities, User, start, usable};
 
-/// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。
+/// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。どうぐの特性は、
+/// 付いているポケモンの特性のあとに並べる。
 pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Derived) -> Vec<Choice> {
     let player = turn.player();
     let mut choices = Vec::new();
     for pokemon in state.zones(player).field() {
-        // 特性がなくなっているポケモンは使えない（上級ガイド p.46〜47）。
-        if !derived
-            .pokemon(pokemon.card())
-            .is_some_and(|derived| derived.abilities_active())
-        {
-            continue;
-        }
-        let Some(id) = state.card(pokemon.card()).map(|instance| instance.id()) else {
+        let Some(derived) = derived.pokemon(pokemon.card()) else {
             continue;
         };
-        for (i, ability) in state.catalog().abilities(id).iter().enumerate() {
-            let (Some(activated), Ok(index)) = (&ability.activated, u8::try_from(i)) else {
+        // 特性がなくなっているポケモンは使えない（上級ガイド p.46〜47）。どうぐの特性は使える（公式 Q&A の
+        // 森の封印石と頂への雪道）。
+        let own = derived.abilities_active().then(|| pokemon.card());
+        for card in own
+            .into_iter()
+            .chain(derived.usable_tools().iter().copied())
+        {
+            let Some(id) = state.card(card).map(|instance| instance.id()) else {
                 continue;
             };
-            let index = AbilityIndex(index);
-            if within_limit(state, player, pokemon, index, activated, &ability.name)
-                && usable(
-                    state,
-                    &activated.usage,
-                    User {
-                        player,
-                        pokemon: Some(pokemon.id()),
-                        playing: None,
-                    },
-                )
-            {
-                choices.push(Choice::UseAbility {
-                    pokemon: pokemon.card(),
-                    ability: index,
-                });
+            for (i, ability) in state.catalog().abilities(id).iter().enumerate() {
+                let (Some(activated), Ok(index)) = (&ability.activated, u8::try_from(i)) else {
+                    continue;
+                };
+                let index = AbilityIndex(index);
+                if within_limit(state, player, pokemon, index, activated, &ability.name)
+                    && usable(
+                        state,
+                        &activated.usage,
+                        User {
+                            player,
+                            pokemon: Some(pokemon.id()),
+                            playing: None,
+                            text: (id, EffectSlot::Ability(index)),
+                        },
+                    )
+                {
+                    choices.push(Choice::UseAbility {
+                        pokemon: card,
+                        ability: index,
+                    });
+                }
             }
         }
     }
@@ -62,24 +68,37 @@ pub(crate) fn hand_ability_choices(
     card: CardIdx,
     id: CardId,
 ) -> Vec<Choice> {
-    let user = User {
-        player,
-        pokemon: None,
-        playing: Some(card),
-    };
     let negated = || {
         let derived = state.derived();
         derived.negates_out_of_play(state.catalog(), player, id)
     };
-    let abilities = (0..).zip(state.catalog().abilities(id));
+    usable_outside_play(state, player, card, id, |ability| {
+        ability.activated_in_hand.as_ref().filter(|_| !negated())
+    })
+}
+
+/// 場に無い `card` の特性のうち、`usage` の使い方で今使えるもの。
+fn usable_outside_play(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    id: CardId,
+    usage: impl Fn(&Ability) -> Option<&UseEffect>,
+) -> Vec<Choice> {
+    let abilities = (0..).map(AbilityIndex).zip(state.catalog().abilities(id));
     abilities
-        .filter(|(_, ability)| {
-            let usage = ability.activated_in_hand.as_ref();
-            usage.is_some_and(|usage| !negated() && usable(state, usage, user))
+        .filter(|&(index, ability)| {
+            let user = User {
+                player,
+                pokemon: None,
+                playing: Some(card),
+                text: (id, EffectSlot::Ability(index)),
+            };
+            usage(ability).is_some_and(|usage| usable(state, usage, user))
         })
-        .map(|(index, _)| Choice::UseAbility {
+        .map(|(ability, _)| Choice::UseAbility {
             pokemon: card,
-            ability: AbilityIndex(index),
+            ability,
         })
         .collect()
 }
@@ -99,22 +118,9 @@ pub(crate) fn prize_ability_choices(
     if !own_turn || state.is_face_up_prize(card) {
         return Vec::new();
     }
-    let user = User {
-        player,
-        pokemon: None,
-        playing: Some(card),
-    };
-    let abilities = (0..).zip(state.catalog().abilities(id));
-    abilities
-        .filter(|(_, ability)| {
-            let usage = ability.activated_as_prize.as_ref();
-            usage.is_some_and(|usage| usable(state, usage, user))
-        })
-        .map(|(index, _)| Choice::UseAbility {
-            pokemon: card,
-            ability: AbilityIndex(index),
-        })
-        .collect()
+    usable_outside_play(state, player, card, id, |ability| {
+        ability.activated_as_prize.as_ref()
+    })
 }
 
 /// `player` が、とろうとしているサイド `card` の `index` 番目の特性を使う。残りのサイドをとる途中なので、きぜつの
@@ -158,6 +164,7 @@ fn within_limit(
         AbilityLimit::OncePerTurn => !used.used(pokemon.id(), pokemon.card(), index),
         // 同じ名前の特性は、どのポケモンのものでも番に 1 回（p.57〜58）。
         AbilityLimit::OncePerTurnByName => !used.used_name(state, player, |used| used == name),
+        AbilityLimit::VstarPower => !state.history().vstar_power_used(player),
     }
 }
 
@@ -236,40 +243,49 @@ pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityInd
     })
 }
 
-/// 場か手札のポケモン `pokemon` の `index` 番目の特性を使う。
+/// 場か手札のポケモンか、場のポケモンに付いているどうぐ `card` の、`index` 番目の特性を使う。
 pub(crate) fn use_ability(
     state: &mut GameState,
     player: PlayerId,
-    pokemon: CardIdx,
+    card: CardIdx,
     index: AbilityIndex,
 ) -> Result<(), InternalError> {
-    let id = state
-        .card(pokemon)
-        .ok_or(ZoneError::UnknownCard(pokemon))?
-        .id();
-    if state.zones(player).hand().contains(&pokemon) {
-        return use_in_hand(state, player, pokemon, id, index);
+    let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
+    if state.zones(player).hand().contains(&card) {
+        return use_in_hand(state, player, card, id, index);
     }
-    let usage = state
+    let activated = state
         .catalog()
         .abilities(id)
         .get(usize::from(index.0))
-        .and_then(|ability| ability.activated.as_ref())
-        .map(|activated| activated.usage.clone())
+        .and_then(|ability| ability.activated.clone())
         .ok_or(InternalError::NoAbility(index))?;
-    let pokemon_id = state
-        .pokemon_id(pokemon)
-        .ok_or(ZoneError::NotInPlay(pokemon))?;
-    state
-        .used_abilities_mut()
-        .record(player, pokemon_id, pokemon, index);
-    if let Some(pokemon) = state.pokemon_ref(pokemon) {
+    let has_card =
+        |pokemon: &&FieldPokemon| pokemon.card() == card || pokemon.tools().contains(&card);
+    let (user_id, user) = state
+        .zones(player)
+        .field()
+        .find(has_card)
+        .map(|user| (user.id(), user.card()))
+        .ok_or(ZoneError::NotInPlay(card))?;
+    let is_own = user == card;
+    if activated.limit == AbilityLimit::VstarPower {
+        state.history_mut().record_vstar_power(player);
+    }
+    // どうぐの特性は、ポケモンの特性ではない（公式 Q&A の森の封印石とデンチュラ）。
+    if is_own {
+        state
+            .used_abilities_mut()
+            .record(player, user_id, card, index);
+    }
+    if let Some(pokemon) = state.pokemon_ref(user) {
         state.emit(Event::AbilityUsed {
             pokemon,
             ability: index,
+            of: (!is_own).then_some(id),
         });
     }
-    start(state, &usage, Origin::Ability(pokemon), player, [])
+    start(state, &activated.usage, Origin::Ability(user), player, [])
 }
 
 /// 手札の `card`（ID は `id`）の `index` 番目の特性を使う。

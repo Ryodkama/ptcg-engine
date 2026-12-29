@@ -18,9 +18,10 @@ use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
-use crate::effect::{CustomFn, CustomId};
+use crate::effect::{Cond, CustomFn, CustomId};
 use crate::ids::{
-    AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, Skill, SkillNameId,
+    AbilityIndex, AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, Skill,
+    SkillNameId,
 };
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
@@ -39,6 +40,30 @@ pub use trigger::{
     AttachedTo, Declared, DeclaredWhen, MovedPokemon, Trigger, TriggerPokemon, TriggerWhen,
 };
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
+
+/// カードの中の効果の位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EffectSlot {
+    /// この並び順のワザ。
+    Attack(AttackIndex),
+    /// この並び順の特性。
+    Ability(AbilityIndex),
+    /// トレーナーズの効果。
+    Trainer,
+    /// 特殊エネルギーの効果。
+    SpecialEnergy,
+}
+
+impl fmt::Display for EffectSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EffectSlot::Attack(i) => write!(f, "{} 番目のワザ", i.0),
+            EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
+            EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
+            EffectSlot::SpecialEnergy => f.write_str("特殊エネルギーの効果"),
+        }
+    }
+}
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
 ///
@@ -105,13 +130,21 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
+    /// 互換モードで、`id` のカードの `slot` の効果（ワザ、特性、グッズ、サポート）を使える条件。あれば、カードに
+    /// 書かれた使える条件と、何も変わらないかの判定の代わりに、これだけを確かめる（docs/design.md 7 章「C++ 版との
+    /// 互換モード」）。既定では、どの効果にも無い。
+    fn cabt_condition(&self, _id: CardId, _slot: EffectSlot) -> Option<&Cond> {
+        None
+    }
+
     /// 効果の木の [`Effect::Custom`] が指す、カード固有の処理。知らない ID なら `None`。
     /// 既定では、カード固有の処理を持たない。
     fn custom_effect(&self, _id: CustomId) -> Option<CustomFn> {
         None
     }
 
-    /// `id` のポケモンの特性。並びはカードの表記どおり。特性が無いか、知らない ID なら空。
+    /// `id` のポケモンか、どうぐの特性。並びはカードの表記どおり。特性が無いか、知らない ID なら空。
+    /// どうぐの特性は、[`AttackLender::ThisTool`] を受けているポケモンが使う。
     fn abilities(&self, _id: CardId) -> &[Ability] {
         &[]
     }
@@ -355,6 +388,18 @@ pub enum Stage {
     Stage1,
     /// 2 進化
     Stage2,
+    /// ポケモン VMAX の V 進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のハイパーアロマ、
+    /// しんかのおこう）。
+    #[serde(rename = "vmax")]
+    VMax,
+    /// ポケモン VSTAR の V 進化。進化ポケモンとしての扱いは VMAX と同じ。
+    #[serde(rename = "vstar")]
+    VStar,
+}
+
+impl Stage {
+    /// 進化ポケモンの進化段階。
+    pub const EVOLVED: [Stage; 4] = [Stage::Stage1, Stage::Stage2, Stage::VMax, Stage::VStar];
 }
 
 /// ポケモンとエネルギーのタイプ。
@@ -434,6 +479,11 @@ impl Catalog {
     /// `id` のカードの種類。
     pub(crate) fn kind(&self, id: CardId) -> Option<CardKind> {
         self.0.kind(id)
+    }
+
+    /// 互換モードで、`id` のカードの `slot` の効果を使える条件。
+    pub(crate) fn cabt_condition(&self, id: CardId, slot: EffectSlot) -> Option<&Cond> {
+        self.0.cabt_condition(id, slot)
     }
 
     /// `id` が、場に出せるたねポケモンか。知らない ID は、たねポケモンとして扱わない。
@@ -571,7 +621,7 @@ impl Catalog {
         self.0.def_id(id)
     }
 
-    /// `id` のポケモンの特性。
+    /// `id` のポケモンか、どうぐの特性。
     pub(crate) fn abilities(&self, id: CardId) -> &[Ability] {
         self.0.abilities(id)
     }

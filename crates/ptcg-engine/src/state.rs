@@ -601,6 +601,18 @@ impl GameState {
         self.core.board.player_listeners.end_turn(turn);
     }
 
+    /// 番 `turn` の次に、同じプレイヤーがもう 1 回番を行う前に呼ぶ。その番の数は 2 つ進むので、とばした番に働く
+    /// はずだった効果を次の相手の番に、前の相手の番の記録をとばした番に移す（公式 Q&A のチャーレムVと、
+    /// ミミッキュ「まねっこ」、オカルトマニア）。
+    pub(crate) fn skip_turn_after(&mut self, turn: TurnInfo) {
+        if let Some(skipped) = turn.number_nonzero().checked_add(1) {
+            self.core.board.effects.postpone(skipped);
+            self.core.board.player_effects.postpone(skipped);
+            self.core.board.player_listeners.postpone(skipped);
+            self.core.board.history.move_to_skipped(skipped);
+        }
+    }
+
     pub(crate) fn history(&self) -> &History {
         &self.core.board.history
     }

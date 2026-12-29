@@ -6,7 +6,7 @@ use std::fmt;
 
 use ptcg_cards::parts::{
     AttackText, TextPart, TrainerText, also_damage_by, before_damage, bonus_damage, effects,
-    normalize, unprinted, usable_when,
+    normalize, unprinted, usable_when, vstar_power,
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
@@ -334,6 +334,24 @@ impl fmt::Display for TableError {
 
 impl std::error::Error for TableError {}
 
+/// VSTAR パワーのワザか特性の、終わりの注記。
+const VSTAR_NOTE: &str = "［対戦中、自分はVSTARパワーを1回しか使えない。］";
+
+/// 正規化した効果文 `text` の終わりの [`VSTAR_NOTE`] を分ける。無ければ `None`。
+pub(crate) fn split_vstar_note(text: &str) -> (&str, Option<Step>) {
+    match text.strip_suffix(VSTAR_NOTE) {
+        None => (text, None),
+        Some(body) => {
+            let note = Step {
+                text: VSTAR_NOTE.to_owned(),
+                rules: vec![Rule::Note(VSTAR_NOTE.to_owned())],
+                phrase: None,
+            };
+            (body, Some(note))
+        }
+    }
+}
+
 /// 正規化した効果文 `text` を `read` で読み、読めなければ、言い回しを読み替えて読む。`this` は [`Reworded::of`] と同じ。
 pub(crate) fn or_reworded<T>(
     text: &str,
@@ -372,6 +390,7 @@ impl Assembler {
                 whole::older::ATTACKS,
                 whole::violet::ATTACKS,
                 whole::reprints::ATTACKS,
+                whole::vstar::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -384,6 +403,7 @@ impl Assembler {
                 whole::older::ABILITIES,
                 whole::violet::ABILITIES,
                 whole::reprints::ABILITIES,
+                whole::vstar::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -397,6 +417,7 @@ impl Assembler {
                 whole::older::TRAINERS,
                 whole::violet::TRAINERS,
                 whole::reprints::TRAINERS,
+                whole::vstar::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
@@ -419,16 +440,30 @@ impl Assembler {
             steps: vec![step],
             parts,
         };
-        or_reworded(
-            &normalize(text),
-            true,
-            |text| {
-                whole::read(&self.whole_attacks, text, card, make, || {
-                    self.attack_by_sentence(text, card)
-                })
-            },
-            |assembly| &mut assembly.steps,
-        )
+        let text = normalize(text);
+        let (body, note) = split_vstar_note(&text);
+        let mut assembly = if body.is_empty() && note.is_some() {
+            Assembly {
+                steps: Vec::new(),
+                parts: AttackText::default(),
+            }
+        } else {
+            or_reworded(
+                body,
+                true,
+                |text| {
+                    whole::read(&self.whole_attacks, text, card, make, || {
+                        self.attack_by_sentence(text, card)
+                    })
+                },
+                |assembly| &mut assembly.steps,
+            )?
+        };
+        if let Some(note) = note {
+            assembly.steps.push(note);
+            assembly.parts = assembly.parts.and(vstar_power());
+        }
+        Ok(assembly)
     }
 
     /// ワザの効果文を、文に分けて組み立てる。
@@ -1944,6 +1979,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::PlayedThisTurn(..)
         | Cond::AttackedLastTurn { .. }
         | Cond::UsedAbilityNamed(..)
+        | Cond::VstarPowerUsed(_)
         | Cond::Evolved(Target::This)
         | Cond::EvolvedFrom(Target::This, _)
         | Cond::ToolAttachedFromHand(Target::This) => true,
@@ -2072,6 +2108,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Damage(_)
         | Effect::FailAttack
         | Effect::EndTurn
+        | Effect::ExtraTurn
         | Effect::AttachEnergy { .. }
         | Effect::AttachEnergyToEach { .. }
         | Effect::Listen { .. }

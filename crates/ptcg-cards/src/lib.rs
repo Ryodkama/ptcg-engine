@@ -1,5 +1,6 @@
 //! カードの定義。基本データと効果、カード固有の処理を置く。
 
+mod cabt;
 mod data;
 mod db;
 mod generated;
@@ -42,7 +43,7 @@ pub mod parts {
         damage_weakness, declared, declared_and_triggered, effects, ignoring_effects, minus_damage,
         normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
         triggered_once, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
-        without_weakness,
+        vstar_power, without_weakness,
     };
 }
 

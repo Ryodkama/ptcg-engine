@@ -5,12 +5,12 @@
 use ptcg_engine::{
     CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
     DamageSpec, Destination, Duration, Effect, EnergyType, Expr, Flips, Hp, KnockOutCondition,
-    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Recipients, Selection,
-    SpecialCondition, Stage, Target, TrainerKind, Var, Whose,
+    LastAttacker, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits,
+    Recipients, Selection, SpecialCondition, Stage, Target, TrainerKind, Var, Whose,
 };
 
 use super::{ability_named, continuous, mul, n, optional, owned_by, sub};
-use crate::registry::{AttackText, Entry, alternate_cost, effects};
+use crate::registry::{AttackText, Entry, alternate_cost, effects, usable_when, vstar_power};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 句 おたがいのバトルポケモンを、それぞれ{condition}にする。（値 どく）
@@ -1198,6 +1198,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 相手の「ポケモンV」全員に、それぞれ残りHPが「{n}」になるように、ダメカンをのせる。（値 100）
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "相手の「ポケモンV」全員に、それぞれ残りHPが「100」になるように、\
+              ダメカンをのせる。［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::WithTag(CardTag::V),
+                    store: Var(0),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(1)),
+                        count: sub(Expr::RemainingCounters(Target::Chosen(Var(1))), n(10)),
+                    }),
+                },
+            ]))
+            .and(vstar_power()))
+        },
+    },
     // 句 {count}ぶんのダメカンを、相手のポケモンに好きなようにのせる。（値 相手のトラッシュにあるポケモンの枚数）
     // 規則 その後、 ＋ 句 相手のトラッシュにある{cards}をすべて、相手の山札にもどして切る。（値 ポケモン）
     Entry {
@@ -1721,6 +1745,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このどくでのせるダメカンの数は{n}個になる。（値 12）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このどくでのせるダメカンの数は12個になる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Poisoned,
+                counters: Some(12),
+            }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
     // 句 このどくでのせるダメカンの数は{n}個になる。（値 16）
     Entry {
         key: "相手のバトルポケモンをどくにする。\
@@ -1809,6 +1846,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 condition: SpecialCondition::Poisoned,
                 counters: Some(8),
             }))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 句 このポケモンをベンチポケモンと入れ替える。
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              このポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+                Effect::switch_own_active(Var(0)),
+            ])))
         },
     },
     // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
@@ -1932,6 +1984,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Target::Active(PlayerSpec::Opponent),
                     ContinuousEffect::Cannot(PokemonAction::Retreat),
                     Duration::OpponentsNextTurn,
+                ),
+            ])))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 やけど、相手のバトルポケモン）
+    // 句 次の自分の番、このポケモンはワザが使えない。
+    Entry {
+        key: "相手のバトルポケモンをやけどにする。\
+              次の自分の番、このポケモンはワザが使えない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Burned,
+                ),
+                continuous(
+                    Target::This,
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                    Duration::OwnNextTurn,
                 ),
             ])))
         },
@@ -2203,6 +2274,46 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手のポケモン1匹に、ダメカンを{n}個のせる。このワザで相手のポケモンがきぜつしたなら、この番が終わったら、もう{n}回自分の番を始める。前の自分の番に、自分のポケモンが「{card_name}」を使っていたなら、このワザは使えない。（値 2、1）
+    Entry {
+        key: "相手のポケモン1匹に、ダメカンを2個のせる。\
+              このワザで相手のポケモンがきぜつしたなら、この番が終わったら、\
+              もう1回自分の番を始める。\
+              前の自分の番に、\
+              自分のポケモンが「{card_name}」を使っていたなら、\
+              このワザは使えない。",
+        build: |p| {
+            Ok(usable_when(Cond::Not(Box::new(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Any,
+                attack: Some(p.card_name(0)?.to_owned()),
+            })))
+            .and(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::PlaceDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: n(2),
+                },
+                Effect::when(
+                    Cond::And(vec![
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Cond::Compare(
+                            Expr::RemainingCounters(Target::Chosen(Var(0))),
+                            Cmp::Eq,
+                            n(0),
+                        ),
+                    ]),
+                    Effect::ExtraTurn,
+                ),
+            ]))))
+        },
+    },
     // 句 {who}に、ダメカンを{n}個のせる。（値 3、相手のポケモン1匹）
     Entry {
         key: "相手のポケモン1匹に、ダメカンを3個のせる。",
@@ -2382,6 +2493,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 相手の場の残りHPが「{n}」以下のポケモンを1匹選び、きぜつさせる。（値 60）
+    Entry {
+        key: "相手の場の残りHPが「60」以下のポケモンを1匹選び、きぜつさせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::RemainingHpAtMost(Hp(60)),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
     // 全体 相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンを{condition}にする。（値 ねむり）
     Entry {
         key: "相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
@@ -2418,6 +2547,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::when(
                 Cond::Compare(Expr::PrizesRemaining(PlayerSpec::You), Cmp::Eq, n(1)),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            )))
+        },
+    },
+    // 規則 〜なら、：自分のサイドの残り枚数が、相手のサイドの残り枚数より多い ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら、\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Compare(
+                    Expr::PrizesRemaining(PlayerSpec::You),
+                    Cmp::Gt,
+                    Expr::PrizesRemaining(PlayerSpec::Opponent),
+                ),
                 Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Paralyzed,

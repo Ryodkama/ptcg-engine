@@ -669,10 +669,11 @@ fn counts_read_cards_pokemon_and_prizes() {
         ),
         (
             "自分の場の進化ポケモンの数",
-            Expr::Add(
-                b(kind(PokemonGroup::Field(YOU), stage(Stage::Stage1))),
-                b(kind(PokemonGroup::Field(YOU), stage(Stage::Stage2))),
-            ),
+            Stage::EVOLVED
+                .map(|evolved| kind(PokemonGroup::Field(YOU), stage(evolved)))
+                .into_iter()
+                .reduce(|sum, more| Expr::Add(b(sum), b(more)))
+                .unwrap(),
         ),
         (
             "自分のトラッシュにある超ポケモンの枚数",
@@ -1059,7 +1060,7 @@ fn more_next_turn_effects() {
         (
             "次の相手の番、このワザを受けた進化ポケモンは、ワザが使えない。",
             Effect::when(
-                Cond::Or(vec![evolved(Stage::Stage1), evolved(Stage::Stage2)]),
+                Cond::Or(Stage::EVOLVED.map(evolved).to_vec()),
                 continuous(hit, cannot_attack, theirs),
             ),
         ),
@@ -1435,7 +1436,7 @@ fn more_conditions() {
         ("相手のバトルポケモンが2進化ポケモン", stage(Stage::Stage2)),
         (
             "相手のバトルポケモンが進化ポケモン",
-            Cond::Or(vec![stage(Stage::Stage1), stage(Stage::Stage2)]),
+            Cond::Or(Stage::EVOLVED.map(stage).to_vec()),
         ),
         (
             "相手のバトルポケモンがドラゴンポケモン",

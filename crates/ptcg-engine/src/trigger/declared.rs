@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
 use crate::card::CardInstance;
-use crate::catalog::{Ability, DeclaredWhen, MovedPokemon};
+use crate::catalog::{Ability, DeclaredWhen, EffectSlot, MovedPokemon};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::{EffectFrame, holds_now, may_change, same_name};
+use crate::effect::{EffectFrame, cabt_condition_holds, holds_now, may_change, same_name};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -206,8 +206,20 @@ pub(crate) fn declared_choices(
                         }
                         let pokemon = Some(opportunity.pokemon);
                         // 起動の特性と同じく、何も変わらないと分かっているなら使えない。
-                        holds_now(state, &declared.condition, player, pokemon)
-                            && may_change(state, &declared.effect, player, pokemon, None, None)
+                        let text = (card.id(), EffectSlot::Ability(opportunity.ability));
+                        cabt_condition_holds(state, text, player, pokemon, None).unwrap_or_else(
+                            || {
+                                holds_now(state, &declared.condition, player, pokemon)
+                                    && may_change(
+                                        state,
+                                        &declared.effect,
+                                        player,
+                                        pokemon,
+                                        None,
+                                        None,
+                                    )
+                            },
+                        )
                     })
             });
             (declared
@@ -286,7 +298,11 @@ pub(crate) fn use_declared(
         .record(player, id, pokemon, ability);
     // 宣言して使うので、起動の特性と同じく使ったことを両者に知らせる。
     if let Some(pokemon) = state.pokemon_ref(pokemon) {
-        state.emit(Event::AbilityUsed { pokemon, ability });
+        state.emit(Event::AbilityUsed {
+            pokemon,
+            ability,
+            of: None,
+        });
     }
     state.push_frame(Frame::Effect(frame));
     Ok(())

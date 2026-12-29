@@ -511,8 +511,8 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
     let Occasion::Event(event) = occasion else {
         return Vec::new();
     };
-    let benched = matches!(event, TriggerEvent::BasicPutOnBench { .. });
     let (TriggerEvent::BasicPutOnBench { pokemon, owner }
+    | TriggerEvent::EvolvedFromHand { pokemon, owner }
     | TriggerEvent::EnergyAttached {
         pokemon,
         owner,
@@ -521,15 +521,18 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
     else {
         return Vec::new();
     };
+    let benched = matches!(event, TriggerEvent::BasicPutOnBench { .. });
+    let evolved = matches!(event, TriggerEvent::EvolvedFromHand { .. });
+    let own_turn = owner == turn.player();
+    let any = TriggerPokemon::Field(Whose::Both);
     let hears = |trigger: &&Trigger| {
         if let TriggerWhen::BasicPutOnBench { except } = trigger.when {
-            benched
-                && owner == turn.player()
-                && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+            benched && own_turn && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        } else if evolved {
+            own_turn && trigger.when == TriggerWhen::EvolvedFromHand(any)
         } else {
-            let both = TriggerPokemon::Field(Whose::Both);
             !benched
-                && trigger.when == TriggerWhen::EnergyAttachedFromHand(both)
+                && trigger.when == TriggerWhen::EnergyAttachedFromHand(any)
                 && this_qualifies(state, &trigger.effect, owner, Some(pokemon))
         }
     };

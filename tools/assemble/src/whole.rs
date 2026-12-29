@@ -16,6 +16,7 @@ pub(crate) mod reprints;
 pub(crate) mod shown;
 pub(crate) mod sv;
 pub(crate) mod violet;
+pub(crate) mod vstar;
 
 use std::fmt;
 

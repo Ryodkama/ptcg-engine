@@ -20,8 +20,9 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 2 で [`Event::DamageCountersMoved`](ptcg_engine::event::Event::DamageCountersMoved) を、
 /// 3 で [`Event::HandAbilityUsed`](ptcg_engine::event::Event::HandAbilityUsed) を、
 /// 4 で [`Event::NameTold`](ptcg_engine::event::Event::NameTold) と
-/// [`Event::HpAnswered`](ptcg_engine::event::Event::HpAnswered) を足した。
-pub const TIMELINE_FORMAT: u32 = 4;
+/// [`Event::HpAnswered`](ptcg_engine::event::Event::HpAnswered) を、
+/// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を足した。
+pub const TIMELINE_FORMAT: u32 = 5;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
