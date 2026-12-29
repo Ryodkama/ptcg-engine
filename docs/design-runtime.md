@@ -259,6 +259,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 23 で、効果の表に、効果で持った特性かを表す列 `is_ability` を足しました（#286）。
 - 版 24 で、継続効果の語彙に `NegateAbilitiesOutOfPlay` を足しました（#273）。
 - 版 25 で、`history` の記録 `gx_attack_used` と、カードの列 `gx_attack` を足しました（#299）。
+- 版 26 で、選べる行動の列 `purpose`（行動ごとに使いみちが違う判断での、その行動の使いみち）を足し、`decision_purpose` を `UseCost`、`RetreatEnergy`、`TakePrize` と、きぜつしたポケモンの行き先を選ぶ `TriggerOrder` でも出すようにしました（#298）。`action_keys` には、行動ごとの使いみちがあればそれを入れます。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

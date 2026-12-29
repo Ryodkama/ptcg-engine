@@ -358,17 +358,15 @@ impl GameState {
         })
     }
 
-    /// 待っている効果の中の選択の、選んだものの使いみち。選ぶプレイヤーだけに見せる。
+    /// 待っている選択の、選んだものの使いみち。選ぶプレイヤーだけに見せる。
     pub(super) fn choice_purpose(&self) -> Option<ChoicePurpose> {
         match self.frames_inside_out().next()? {
             Frame::Effect(effect) => effect.choice_purpose(self, &[]),
             Frame::Attack(attack) => attack.choice_purpose(self),
-            Frame::Setup(_)
-            | Frame::Turn(_)
-            | Frame::KnockOut(_)
-            | Frame::Play(_)
-            | Frame::Trigger(_)
-            | Frame::Checkup(_) => None,
+            Frame::Turn(turn) => turn.choice_purpose(self),
+            Frame::KnockOut(knock_out) => knock_out.choice_purpose(self),
+            Frame::Play(play) => play.choice_purpose(),
+            Frame::Setup(_) | Frame::Trigger(_) | Frame::Checkup(_) => None,
             #[cfg(test)]
             Frame::Test(_) => None,
         }

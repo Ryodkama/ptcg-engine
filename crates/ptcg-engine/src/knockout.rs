@@ -21,7 +21,7 @@ use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::PrizeChange;
+use crate::effect::{ChoicePurpose, PrizeChange, Purpose};
 use crate::event::Event;
 use crate::history::KnockOutRecord;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
@@ -865,6 +865,31 @@ impl KnockOutFrame {
                 PendingDecision::new(owner, kind, choices, Picks::ONE)
             }
             KnockOutFrame::Trash { .. }
+            | KnockOutFrame::Resume { .. }
+            | KnockOutFrame::Judge
+            | KnockOutFrame::Check => None,
+        }
+    }
+
+    /// 選んだサイドか、きぜつしたポケモンの行き先。
+    pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
+        match *self {
+            KnockOutFrame::TakePrizes { player, .. } => Some(ChoicePurpose::only(
+                if state.derived().loses_prizes(player) {
+                    Purpose::ToLostZone
+                } else {
+                    Purpose::ToHand
+                },
+            )),
+            // `decision` の選択肢と同じ並び。
+            KnockOutFrame::HandOrLostZone { .. } => Some(ChoicePurpose::by_choice_of(vec![
+                Purpose::ToHand,
+                Purpose::ToLostZone,
+            ])),
+            KnockOutFrame::Trash { .. }
+            | KnockOutFrame::PrizeAbility { .. }
+            | KnockOutFrame::TrimBench { .. }
+            | KnockOutFrame::TrimTools { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
             | KnockOutFrame::Check => None,

@@ -39,8 +39,8 @@ pub use timeline::{
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
 /// 2 で [`Event::DamageCountersMoved`] を、3 で [`Event::HandAbilityUsed`] を足した。4 で
 /// [`Event::AbilityUsed`] にどうぐ（`of`）を、対戦の状況に VSTAR パワーを使ったかを足した。5 で
-/// ロストゾーンを、6 で効果で持った特性を、7 で GX ワザを使ったかを足した。
-pub const VIEW_FORMAT: u32 = 7;
+/// ロストゾーンを、6 で効果で持った特性を、7 で GX ワザを使ったかを、8 で選択肢ごとの行き先（`by_choice`）を足した。
+pub const VIEW_FORMAT: u32 = 8;
 
 /// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
 /// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を、5 で VSTAR パワーと、続けて行う番を、
