@@ -1,4 +1,5 @@
 use std::num::{NonZeroU8, NonZeroU32};
+use std::sync::Arc;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
@@ -7,8 +8,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::applied::EffectPeriod;
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, FieldFilter, Passive, PokemonAction, Position, Recipients,
-    Trigger, TriggerWhen, Whose,
+    CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, PassiveCondition,
+    PokemonAction, Position, Recipients, Trigger, TriggerWhen, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, Outcome, StepResult};
@@ -21,6 +22,7 @@ use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
 use crate::testing::random_battle::{HALVES, STADIUM, WIDE, catalog};
+use crate::testing::{OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::turn::TurnInfo;
 
 /// JSON の値のどこか 1 か所を、無作為に書き換える。
@@ -631,6 +633,7 @@ fn small_situation() -> Situation {
             },
             public: own,
         },
+        ability_order: Vec::new(),
         opponent: OpponentSide {
             hand: HandSituation {
                 count: 5,
@@ -1276,5 +1279,75 @@ fn what_the_opponent_knows_of_my_deck_is_kept() {
             assert!(!seen.contains(&info));
             seen.push(info);
         }
+    }
+}
+
+/// 特性をなくす効果が働き始めた順は、保存、割り当て、外からの組み立てで残る。
+#[test]
+fn the_order_in_which_abilities_started_is_kept() {
+    let active = Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Active));
+    let in_front = FieldFilter::new(Whose::Own, Position::Active);
+    let negates = Passive::new(active, ContinuousEffect::NegateAbilities)
+        .only_while(PassiveCondition::Holder(in_front));
+    let catalog = TestCatalog::new()
+        .add_pokemon(BASIC, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_pokemon(
+            SCOUT,
+            TestPokemon::basic(EnergyType::Fire, 100).ability([negates]),
+        )
+        .add_energy(ENERGY, EnergyType::Fire)
+        .build();
+    let side = |active: CardId| {
+        let side = Side::new().active(pokemon(active).energies([ENERGY]));
+        side.deck([ENERGY; 6]).prizes([ENERGY; 6])
+    };
+    let mut game = Scenario::new(Arc::clone(&catalog))
+        .turn(3)
+        .you(side(BASIC).bench(SCOUT).hand([BASIC]))
+        .opponent(side(SCOUT))
+        .build();
+    let card = game.in_hand(YOU, BASIC);
+    game.apply(Choice::PlayBasic { card });
+    game.decision();
+    game.apply(Choice::Retreat);
+    while !game.state().stack().is_waiting_for_main_action() {
+        let scout = game.bench(YOU, 0).card();
+        let choices = game.decision().choices().to_vec();
+        let scout = choices
+            .iter()
+            .find(|choice| **choice == Choice::Card(scout));
+        game.apply(*scout.unwrap_or(&choices[0]));
+        game.waiting();
+    }
+    let working = |state: &GameState| {
+        [YOU, OPPONENT].map(|player| {
+            let active = state.zones(player).active().unwrap().card();
+            assert_eq!(state.card(active).unwrap().id(), SCOUT);
+            state.derived().pokemon(active).unwrap().abilities_active()
+        })
+    };
+    // 先攻の特性のほうが、あとから出た。
+    assert_eq!(working(game.state()), [false, true]);
+    let json = serde_json::to_string(game.state()).unwrap();
+    let mut json = serde_json::Deserializer::from_str(&json);
+    let restored = GameState::restore(&mut json, Arc::clone(&catalog)).unwrap();
+    assert_eq!(&restored, game.state());
+    assert_eq!(working(&restored), [false, true]);
+    for me in [YOU, OPPONENT] {
+        let info = game.state().information_set(me).unwrap();
+        let situation = info.situation().unwrap();
+        assert_eq!(situation.ability_order.len(), 1);
+        let built = situation.information_set(Arc::clone(&catalog)).unwrap();
+        assert_eq!(built.situation().unwrap(), situation);
+        let of_opponent = deck_of(game.state(), me.opponent());
+        for info in [info, built] {
+            let mut rng = GameRng::from_seed([1; 32]);
+            let sampled = info.determinize(&of_opponent, &mut rng).unwrap();
+            assert_eq!(working(&sampled), [false, true]);
+        }
+        let mut without = situation;
+        without.ability_order.clear();
+        let without = without.information_set(Arc::clone(&catalog)).unwrap();
+        assert_eq!(working(&without.base), [true, false]);
     }
 }

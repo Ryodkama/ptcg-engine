@@ -18,9 +18,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use ptcg_engine::{
-    AbortReason, CardCatalog, CardId, CardIdx, ChanceNode, ChanceOutcome, Choice, ChoiceCopies,
-    ChoiceError, DeterminizeError, Event, EventLog, EventRecording, GameConfig, GameState,
-    InformationSet, NewGameError, Observation, Outcome, PlayerId, StepResult,
+    AbortReason, CardCatalog, CardId, ChanceNode, ChanceOutcome, Choice, ChoiceCopies, ChoiceError,
+    DeterminizeError, Event, EventLog, EventRecording, GameConfig, GameState, InformationSet,
+    NewGameError, Observation, Outcome, PlayerId, StepResult,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
@@ -44,9 +44,9 @@ pub const VIEW_FORMAT: u32 = 8;
 
 /// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
 /// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を、5 で VSTAR パワーと、続けて行う番を、
-/// 6 でロストゾーンを、7 で受けたワザのダメージに、それを聞く効果を、8 で効果で持った特性を、9 で GX ワザを使ったかを
-/// 足した。
-const SAVE_FORMAT: u32 = 9;
+/// 6 でロストゾーンを、7 で受けたワザのダメージに、それを聞く効果を、8 で効果で持った特性を、9 で GX ワザを使ったかを、
+/// 10 で特性をなくす効果などが働き始めた順を足した。
+const SAVE_FORMAT: u32 = 10;
 
 /// 読める最も古い形の版。足したものが無いだけで、ほかは今と同じ。
 const OLDEST_SAVE_FORMAT: u32 = 1;
@@ -309,8 +309,6 @@ struct Session {
     forfeit: Option<(PlayerId, ForfeitReason)>,
     /// [`Game::replay`] のもと。一人回しと、持たない版で保存した対戦では `None`。
     replay: Option<ReplayLog>,
-    /// [`GameState::reported_negations`]。保存するときだけ入れる。
-    reported_negations: Vec<(CardIdx, CardIdx)>,
     /// 一人回しのときだけ持つ。
     #[serde(skip_serializing_if = "Option::is_none")]
     solo: Option<Solo>,
@@ -640,11 +638,7 @@ impl Game {
             cards: self.cards,
         })?;
         bytes.push(b'\n');
-        let session = Session {
-            reported_negations: self.state.reported_negations().to_vec(),
-            ..self.session.clone()
-        };
-        serde_json::to_writer(&mut bytes, &session)?;
+        serde_json::to_writer(&mut bytes, &self.session)?;
         bytes.push(b'\n');
         serde_json::to_writer(&mut bytes, &self.state)?;
         Ok(bytes)
@@ -672,14 +666,13 @@ impl Game {
         let (Some(session), Some(state)) = (lines.next(), lines.next()) else {
             return Err(SaveError::NotASave);
         };
-        let mut session: Session = serde_json::from_slice(session)?;
+        let session: Session = serde_json::from_slice(session)?;
         let mut json = serde_json::Deserializer::from_slice(state);
         let mut state = GameState::restore(&mut json, Arc::clone(&catalog))?;
         json.end()?;
         let start = session.solo.as_ref().map(|solo| solo.start(catalog));
         let start = start.transpose().map_err(serde_json::Error::custom)?;
         state.set_event_recording(EventRecording::On);
-        state.set_reported_negations(std::mem::take(&mut session.reported_negations));
         // 待っている所まで進めてから保存しているので、ここでは進まない。
         let result = state.step();
         Ok(Self {

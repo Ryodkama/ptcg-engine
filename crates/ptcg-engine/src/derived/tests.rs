@@ -7,9 +7,8 @@ use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::{DamageCounters, DamageSpec};
-use crate::decision::{Choice, DecisionKind, StepResult};
-use crate::effect::{Expr, PlayerSpec, Purpose, Target};
-use crate::event::Event;
+use crate::decision::{Choice, DecisionKind};
+use crate::effect::{Effect, Expr, PlayerSpec, Purpose, Target, Var};
 use crate::ids::OwnerId;
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::zones::{Location, Zone};
@@ -544,116 +543,69 @@ fn negator() -> TestPokemon {
     ])
 }
 
+/// [`YOU`]、[`OPPONENT`] の順に、バトルポケモンの特性が働くか。
+fn both_active(game: &Game) -> [bool; 2] {
+    let d = derived(game);
+    [YOU, OPPONENT].map(|player| of(&d, game.active(player).card()).abilities_active())
+}
+
+/// 同時に働き始めたら、先攻プレイヤーの特性が残る（公式 Q&A のエンペルトV とクレッフィ）。
 #[test]
-fn abilities_negating_each_other_both_disappear() {
-    // ガイドに記述なし（docs/design-effects.md 8.3）：特性をなくす特性どうしは同時に適用し、
-    // 互いになくしあうなら両方なくなる。
+fn the_first_players_ability_stays_when_both_start_together() {
     let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
-    let game = Scenario::new(catalog)
-        .you(Side::new().active(ABILITY_A))
+    // 番の数が奇数なら、`YOU` が先攻。
+    for (turn, expected) in [(3, [true, false]), (2, [false, true])] {
+        let side = || {
+            Side::new()
+                .active(ABILITY_A)
+                .deck([PLAIN; 3])
+                .prizes([PLAIN; 6])
+        };
+        let game = Scenario::new(Arc::clone(&catalog)).turn(turn);
+        let mut game = game.you(side()).opponent(side()).from_turn_start().build();
+        game.waiting();
+        assert_eq!(both_active(&game), expected);
+        let working = game.active(if expected[0] { YOU } else { OPPONENT }).card();
+        assert_eq!(game.state().ability_order(), [working]);
+    }
+}
+
+/// 先に働いていた特性が残る。効果の途中で、まだ順の決まっていない特性は、決まっているものより後とする
+/// （決めたこと。docs/design-effects.md 8.3）。
+#[test]
+fn an_ability_that_already_works_stays_even_in_the_middle_of_an_effect() {
+    let in_front = FieldFilter::new(Whose::Own, Position::Active);
+    let negates = Passive::new(
+        opponents(Position::Active),
+        ContinuousEffect::NegateAbilities,
+    );
+    let negates = negates.only_while(PassiveCondition::Holder(in_front));
+    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, with_ability([negates])));
+    let you = Side::new().active(PLAIN).bench(ABILITY_A).bench(PLAIN);
+    let you = you.hand([PLAIN]);
+    let mut game = Scenario::new(catalog)
+        .turn(3)
+        .you(you)
         .opponent(Side::new().active(ABILITY_A))
         .build();
-    let d = derived(&game);
-    for player in [YOU, OPPONENT] {
-        let pokemon = of(&d, game.active(player).card());
-        assert!(!pokemon.abilities_active());
-        assert_eq!(pokemon.max_hp(), Some(Hp(60)));
-    }
-    let (mine, theirs) = (game.active(YOU).card(), game.active(OPPONENT).card());
-    assert_eq!(d.mutual_negation(), [(mine.min(theirs), mine.max(theirs))]);
-}
-
-#[test]
-fn mutual_negation_is_reported_once() {
-    // docs/design-effects.md 8.3：互いになくしあう扱いは規定に基づかないので、起きたら出来事に残す。
-    // 組ができたあとのきぜつの確認で 1 度だけ出し、続いている間は出さない。
-    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
-    let mut game = Scenario::new(catalog)
-        .you(Side::new().active(ABILITY_A).hand([PLAIN, PLAIN]))
-        .opponent(Side::new().active(ABILITY_A).deck([PLAIN]))
-        .build();
-    let mut pair = [game.active(YOU).card(), game.active(OPPONENT).card()];
-    pair.sort();
     let card = game.in_hand(YOU, PLAIN);
     game.apply(Choice::PlayBasic { card });
     game.waiting();
-    assert_eq!(negated(&mut game), [pair]);
-    // `apply_many` は複製の上で進めるが、同じ組を出し直さない。
-    let card = game.in_hand(YOU, PLAIN);
-    game.state_mut()
-        .apply_many(&[Choice::PlayBasic { card }])
-        .expect("選べる");
+    let theirs = game.active(OPPONENT).card();
+    assert_eq!(game.state().ability_order(), [theirs]);
+    let switch = |var| Effect::switch_own_active(Var(var));
+    game.resolve(Effect::seq([switch(0), switch(1)]));
+    let mine = game.bench(YOU, 0).card();
+    game.choose(mine);
+    // 2 回目の入れ替えを選ぶ所で、きぜつの確認はまだ行っていない。
     game.waiting();
-    assert!(negated(&mut game).is_empty());
+    assert_eq!(game.active(YOU).card(), mine);
+    assert_eq!(both_active(&game), [false, true]);
 }
 
+/// A が B の特性をなくせば、B がなくしていた C の特性は働く（公式 Q&A のアローラベトベトンとソーナンス）。
 #[test]
-fn mutual_negation_from_setup_is_reported_at_the_first_turn() {
-    // 準備で表にしたポケモンどうしの組は、きぜつの確認を待たず、最初の番の始めに出す。
-    let catalog = catalog_with(|c| c.add_pokemon(ABILITY_A, negator()));
-    let deck = vec![ABILITY_A; 20];
-    let mut state = GameState::new(catalog, [deck.clone(), deck], [3; 32]).unwrap();
-    loop {
-        let StepResult::Decision(pending) = state.step() else {
-            panic!("判断待ちではない");
-        };
-        let choice = if pending.kind() == DecisionKind::MainAction {
-            break;
-        } else if pending.kind() == DecisionKind::SetupBench {
-            Choice::Done
-        } else {
-            pending.choices()[0]
-        };
-        state.apply(choice).unwrap();
-    }
-    let events: Vec<Event> = state.take_events().events().collect();
-    let negated = events
-        .iter()
-        .filter(|event| matches!(event, Event::AbilitiesNegatedEachOther { .. }))
-        .count();
-    assert_eq!(negated, 1);
-}
-
-/// 取り出した出来事のうち、特性どうしが互いをなくしあった組。
-fn negated(game: &mut Game) -> Vec<[CardIdx; 2]> {
-    let events = game.state_mut().take_events();
-    events
-        .events()
-        .filter_map(|event| {
-            if let Event::AbilitiesNegatedEachOther { pokemon } = event {
-                Some(pokemon.map(|p| p.card().idx()))
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-#[test]
-fn one_sided_negation_is_not_reported() {
-    let catalog = catalog_with(|c| {
-        c.add_pokemon(ABILITY_A, negator())
-            .add_pokemon(ABILITY_B, with_ability([this(ContinuousEffect::MaxHp(10))]))
-    });
-    let mut game = Scenario::new(catalog)
-        .you(Side::new().active(ABILITY_A).hand([PLAIN]))
-        .opponent(Side::new().active(ABILITY_B))
-        .build();
-    assert!(derived(&game).mutual_negation().is_empty());
-    let card = game.in_hand(YOU, PLAIN);
-    game.apply(Choice::PlayBasic { card });
-    let events = game.state_mut().take_events();
-    assert!(
-        !events
-            .events()
-            .any(|event| matches!(event, Event::AbilitiesNegatedEachOther { .. }))
-    );
-}
-
-#[test]
-fn ability_negation_is_simultaneous_not_chained() {
-    // ガイドに記述なし（8.3）：A が B の特性をなくし、B が C の特性をなくすとき、同時に適用するので
-    // B による無効化も働き、B と C の特性がなくなる。適用し直して C を戻すことはしない。
+fn abilities_negated_by_a_negated_ability_work_again() {
     let own_bench_but_this = Recipients::Field(FieldFilter {
         exclude_this: true,
         ..FieldFilter::new(Whose::Own, Position::Bench)
@@ -683,8 +635,8 @@ fn ability_negation_is_simultaneous_not_chained() {
     assert!(of(&d, game.active(YOU).card()).abilities_active());
     assert!(!of(&d, game.active(OPPONENT).card()).abilities_active());
     let c = of(&d, game.bench(OPPONENT, 0).card());
-    assert!(!c.abilities_active());
-    assert_eq!(c.max_hp(), Some(Hp(60)));
+    assert!(c.abilities_active());
+    assert_eq!(c.max_hp(), Some(Hp(70)));
 }
 
 #[test]

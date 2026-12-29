@@ -245,9 +245,9 @@ pub trait CardCatalog: Send + Sync {
         let energy = self.special_energy(id).into_iter();
         RareTraits::of(
             attacks.filter_map(|(index, _)| self.attack_def(id, AttackIndex(index))),
-            abilities
-                .flat_map(|ability| &ability.passives)
-                .chain(self.trainer_passives(id))
+            abilities.flat_map(|ability| &ability.passives),
+            self.trainer_passives(id)
+                .iter()
                 .chain(energy.flat_map(|def| &def.passives)),
         )
     }
@@ -260,19 +260,30 @@ pub struct RareTraits {
     pub attacks_from_bench: bool,
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
+    /// 特性をなくす特性か、スタジアムの効果を受けなくする特性がある。働き始めた順で、どれが残るかが変わりうる。
+    pub ability_order_matters: bool,
 }
 
 impl RareTraits {
-    /// ワザの定義 `attacks` と、場にあるかぎり働く効果 `passives` を持つカードの性質。
+    /// ワザの定義 `attacks` と、場にあるかぎり働く効果のうち特性の `abilities`、ほかの `others` を持つカードの性質。
     pub fn of<'a>(
         attacks: impl IntoIterator<Item = &'a AttackDef>,
-        passives: impl IntoIterator<Item = &'a Passive>,
+        abilities: impl IntoIterator<Item = &'a Passive>,
+        others: impl IntoIterator<Item = &'a Passive>,
     ) -> Self {
-        let mut passives = passives.into_iter();
-        Self {
+        let mut traits = Self {
             attacks_from_bench: attacks.into_iter().any(|def| def.usable_from_bench),
-            makes_coins_tails: passives.any(|p| p.effect == ContinuousEffect::CoinsAreTails),
+            ..Self::default()
+        };
+        let makes_coins_tails =
+            |passive: &Passive| passive.effect == ContinuousEffect::CoinsAreTails;
+        for passive in abilities {
+            traits.makes_coins_tails |= makes_coins_tails(passive);
+            traits.ability_order_matters |= passive.effect.negates_abilities()
+                || passive.effect == ContinuousEffect::NoStadiumEffects;
         }
+        traits.makes_coins_tails |= others.into_iter().any(makes_coins_tails);
+        traits
     }
 
     /// どちらかが持つ性質。
@@ -281,6 +292,7 @@ impl RareTraits {
         Self {
             attacks_from_bench: self.attacks_from_bench || other.attacks_from_bench,
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
+            ability_order_matters: self.ability_order_matters || other.ability_order_matters,
         }
     }
 }

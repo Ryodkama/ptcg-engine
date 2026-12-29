@@ -43,15 +43,17 @@ pub(crate) struct CardEffects {
 impl CardEffects {
     /// 対戦の中で繰り返し聞かれる性質を求めておく。
     fn with_traits(self) -> Self {
-        let passives = || {
+        let abilities = || {
             let abilities = self.abilities.iter();
-            abilities
-                .flat_map(|ability| &ability.passives)
-                .chain(self.trainer_passives())
-                .chain(self.energy.iter().flat_map(|def| &def.passives))
+            abilities.flat_map(|ability| &ability.passives)
         };
-        let reads_counts = passives().any(Passive::reads_counts);
-        let rare_traits = RareTraits::of(self.attack_defs.iter().flatten(), passives());
+        let others = || {
+            let energy = self.energy.iter().flat_map(|def| &def.passives);
+            self.trainer_passives().iter().chain(energy)
+        };
+        let reads_counts = abilities().chain(others()).any(Passive::reads_counts);
+        let attacks = self.attack_defs.iter().flatten();
+        let rare_traits = RareTraits::of(attacks, abilities(), others());
         Self {
             reads_counts,
             rare_traits,

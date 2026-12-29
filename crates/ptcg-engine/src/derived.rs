@@ -762,8 +762,8 @@ pub(crate) struct Derived {
     negated_out_of_play: [Vec<AbilityHolder>; 2],
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
     special_energy_in_play: bool,
-    /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
-    mutual_negation: Vec<(CardIdx, CardIdx)>,
+    /// [`Derived::ability_order`]。
+    ability_order: Vec<CardIdx>,
 }
 
 impl Derived {
@@ -939,9 +939,9 @@ impl Derived {
         &self.damage_modifiers
     }
 
-    /// 特性どうしで互いの特性をなくしあう 2 匹（いちばん上のカード）。組の中は小さい順、組も小さい順。
-    pub(crate) fn mutual_negation(&self) -> &[(CardIdx, CardIdx)] {
-        &self.mutual_negation
+    /// 働いている、特性をなくす効果などの出どころ。働き始めた順。順番で結果が変わるカードが無い対戦では空。
+    pub(crate) fn ability_order(&self) -> &[CardIdx] {
+        &self.ability_order
     }
 }
 
@@ -1083,7 +1083,7 @@ impl BenchCapacities {
 fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived {
     let mut field = field_pokemon(board);
     let (mut entries, special_energy_in_play) = entries(board, &field);
-    let mut negation = negate_first(board, &mut field, &mut entries);
+    let negation = negate_first(board, &mut field, &mut entries);
     multiply_basic_energy(board, &mut field, &entries, &negation);
     let types = layer_two_types(board, &field, &entries, &negation);
     let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
@@ -1168,6 +1168,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
             }
         }
     }
+    let ability_order = ability_order(board, &field, &entries, &negation, known);
     let pokemon = field
         .iter()
         .zip(received)
@@ -1186,19 +1187,33 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
         rules,
         negated_out_of_play,
         special_energy_in_play,
-        mutual_negation: std::mem::take(&mut negation.mutual),
+        ability_order,
     }
 }
 
-/// スタジアムの効果を受けないポケモンに印を付ける。その効果を持つ特性が、スタジアムのほかの効果でなくなって
-/// いなければ、スタジアムでもなくならない。公式 Q&A（ルナトーンとサイレントラボ）では、先に働いていたほうが残り、
-/// 先にサイレントラボが出ていれば、ルナトーンの特性は働かない。派生値は順番を持たないので、いつも特性を残す。
+/// スタジアムの効果を受けないポケモンに印を付ける。守る特性と、それをなくすスタジアムは、先に働き始めたほうが
+/// 残る（公式 Q&A のルナトーンとサイレントラボ）。
 fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Entry]) {
     let protects = |entry: &&Entry| entry.effect == ContinuousEffect::NoStadiumEffects;
     if !entries.iter().any(|entry| protects(&entry)) {
         return;
     }
-    // 1 回目は、どの特性も働くとして印を付け、2 回目は、それでもなくなる特性を除いて付け直す。
+    // 先に出ていたスタジアムでなくなる特性は、守る側に数えない。
+    let is_late = |entry: &Entry, field: &[OnField<'_>]| {
+        let holder = entry.source.card();
+        entries.iter().any(|stadium| {
+            matches!(stadium.source, Source::Stadium { .. })
+                && negates_abilities(stadium)
+                && started(board, field, stadium.source.card()) < started(board, field, holder)
+                && recipients(board, stadium, field, |_| true, None).contains(&holder)
+        })
+    };
+    let late: Vec<CardIdx> = entries
+        .iter()
+        .filter(|entry| protects(entry) && is_late(entry, field))
+        .map(|entry| entry.source.card())
+        .collect();
+    // 1 回目は、ほかのどの特性も働くとして印を付け、2 回目は、それでもなくなる特性を除いて付け直す。
     let mut negation: Option<Negation> = None;
     for _ in 0..2 {
         let mut free = BTreeSet::new();
@@ -1207,7 +1222,11 @@ fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Ent
                 Some(negation) => negation.ability_active(card),
                 None => true,
             };
-            if negation.as_ref().is_none_or(|found| found.is_active(entry)) {
+            let works = match &negation {
+                Some(negation) => negation.is_active(entry),
+                None => !late.contains(&entry.source.card()),
+            };
+            if works {
                 free.extend(recipients(board, entry, field, active, None));
             }
         }
@@ -2084,10 +2103,118 @@ fn matches(
 
 /// 特性をなくす効果か。
 fn negates_abilities(entry: &Entry) -> bool {
-    matches!(
-        entry.effect,
-        ContinuousEffect::NegateAbilities | ContinuousEffect::NegateSelfKnockOutAbilities
+    entry.effect.negates_abilities()
+}
+
+/// 働き始めた順に小さい値。まだ順の決まっていないものは、決まっているものより後で、その中では先攻プレイヤーの
+/// ポケモンを先とする（公式 Q&A のエンペルトV とクレッフィ）。
+fn started(board: Board<'_>, field: &[OnField<'_>], source: CardIdx) -> (usize, bool, bool, usize) {
+    let order = board.inputs.order();
+    let known = order.and_then(|order| order.started.iter().position(|&card| card == source));
+    let first_player = order.and_then(|order| order.first_player);
+    let mut on_field = field.iter().enumerate();
+    let found = on_field.find(|(_, pokemon)| pokemon.card == source);
+    (
+        known.unwrap_or(usize::MAX),
+        found.is_none(),
+        found.is_some_and(|(_, pokemon)| Some(pokemon.player) != first_player),
+        found.map_or(usize::MAX, |(at, _)| at),
     )
+}
+
+/// 特性をなくす特性 `negates`（なくす側となくされる側の組）で、特性がなくなるポケモン。
+///
+/// なくす特性がなくなれば、それがなくしていた特性は働く（公式 Q&A のアローラベトベトンとソーナンス）。互いになくしあう
+/// なら、先に働き始めたほうが残る。自身をなくすことはない（公式 Q&A のサンダース「じんらいのめざめ」）。
+fn negated_in_order(
+    board: Board<'_>,
+    field: &[OnField<'_>],
+    negates: &[(CardIdx, CardIdx)],
+) -> BTreeSet<CardIdx> {
+    let mut waiting: Vec<CardIdx> = negates.iter().map(|&(from, _)| from).collect();
+    waiting.sort_unstable();
+    waiting.dedup();
+    if waiting.len() > 1 {
+        waiting.sort_by_cached_key(|&source| started(board, field, source));
+    }
+    let mut negated = BTreeSet::new();
+    while !waiting.is_empty() {
+        let is_free = |&source: &CardIdx| {
+            let by_waiting = |&(from, to): &(CardIdx, CardIdx)| {
+                to == source && from != to && waiting.contains(&from)
+            };
+            !negates.iter().any(by_waiting)
+        };
+        let next = waiting.iter().position(is_free).unwrap_or(0);
+        let source = waiting.remove(next);
+        let targets = negates
+            .iter()
+            .filter(|(from, to)| *from == source && to != from);
+        negated.extend(targets.map(|&(_, to)| to));
+        waiting.retain(|other| !negated.contains(other));
+    }
+    negated
+}
+
+/// `target` が、`entry` より先に働き始めた自身の特性でタイプを足していて、`entry` の「●ポケモンはのぞく」に当たるか
+/// （公式 Q&A のソーナンス「がまんのかべ」とフーパV「ダブルフェイス」）。
+fn escapes_by_type(
+    board: Board<'_>,
+    field: &[OnField<'_>],
+    entries: &[Entry],
+    entry: &Entry,
+    target: CardIdx,
+) -> bool {
+    let Recipients::Field(filter) = entry.recipients else {
+        return false;
+    };
+    let Some(except) = filter.except_type else {
+        return false;
+    };
+    started(board, field, target) < started(board, field, entry.source.card())
+        && entries.iter().any(|added| {
+            added.effect == ContinuousEffect::AddType(except)
+                && added.source == Source::Ability { pokemon: target }
+                && recipients(board, added, field, |_| true, None).contains(&target)
+        })
+}
+
+/// 順番で結果が変わる効果の出どころのうち、働いているもの。働き始めた順。
+fn ability_order(
+    board: Board<'_>,
+    field: &[OnField<'_>],
+    entries: &[Entry],
+    negation: &Negation,
+    known: LayerTwo<'_>,
+) -> Vec<CardIdx> {
+    if board.inputs.order().is_none() {
+        return Vec::new();
+    }
+    let matters = |entry: &&Entry| match entry.source {
+        Source::Ability { .. } => {
+            negates_abilities(entry)
+                || matches!(
+                    entry.effect,
+                    ContinuousEffect::NoStadiumEffects | ContinuousEffect::AddType(_)
+                )
+        }
+        Source::Stadium { .. } => negates_abilities(entry),
+        Source::Fossil { .. }
+        | Source::Tool { .. }
+        | Source::Energy { .. }
+        | Source::Applied(_) => false,
+    };
+    let active = |card| negation.ability_active(card);
+    let mut order: Vec<CardIdx> = entries
+        .iter()
+        .filter(matters)
+        .filter(|entry| negation.is_active(entry))
+        .filter(|entry| holds(board, entry, field, &active, Some(known)))
+        .map(|entry| entry.source.card())
+        .collect();
+    order.sort_by_cached_key(|&source| started(board, field, source));
+    order.dedup();
+    order
 }
 
 /// 層 1：有効な特性とどうぐ（docs/design-effects.md 8.3）。
@@ -2099,16 +2226,14 @@ struct Negation {
     tools: BTreeSet<CardIdx>,
     /// 特性を持つポケモン。
     has_ability: Vec<CardIdx>,
-    /// 3. で互いの特性をなくしあう 2 匹。
-    mutual: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Negation {
-    /// 次の順に決める。どの段も、その段の効果を同時に適用する。
+    /// 次の順に決める。3 のほかは、その段の効果を同時に適用する。
     ///
     /// 1. スタジアムと受けている効果による、どうぐの無効化。
     /// 2. スタジアム、受けている効果、1 で残ったどうぐによる、特性の無効化。
-    /// 3. 2 で残った特性による、特性の無効化。互いになくしあう特性は、両方ともなくなる。
+    /// 3. 2 で残った特性による、特性の無効化。互いになくしあう特性は、先に働き始めたほうが残る。
     /// 4. 3 で残った特性と、1 で残ったどうぐによる、どうぐの無効化。
     ///
     /// ガイドに記述なし：4 でなくなったどうぐが 2 でなくした特性は、なくなったまま。
@@ -2170,8 +2295,8 @@ impl Negation {
             | Source::Stadium { .. }
             | Source::Applied(_) => false,
         };
-        // 3. の無効化を、なくす側となくされる側の組で持ち、互いになくしあう組を見つける。
-        let negates: BTreeSet<(CardIdx, CardIdx)> = entries
+        // 3. の無効化を、なくす側となくされる側の組で持つ。
+        let negates: Vec<(CardIdx, CardIdx)> = entries
             .iter()
             .filter(|entry| negates_abilities(entry) && by_ability(entry))
             .flat_map(|entry| {
@@ -2179,16 +2304,12 @@ impl Negation {
                 recipients(board, entry, field, survived, None)
                     .into_iter()
                     .filter(|&to| loses(entry, to))
+                    .filter(|&to| !escapes_by_type(board, field, entries, entry, to))
                     .map(move |to| (from, to))
                     .collect::<Vec<_>>()
             })
             .collect();
-        let second: BTreeSet<CardIdx> = negates.iter().map(|&(_, to)| to).collect();
-        let mutual = negates
-            .iter()
-            .filter(|&&(from, to)| from < to && negates.contains(&(to, from)))
-            .copied()
-            .collect();
+        let second = negated_in_order(board, field, &negates);
         let abilities: BTreeSet<CardIdx> = first.union(&second).copied().collect();
         // 4.
         let active = |card: CardIdx| printed(card) && !abilities.contains(&card);
@@ -2206,7 +2327,6 @@ impl Negation {
             abilities,
             tools,
             has_ability,
-            mutual,
         }
     }
 

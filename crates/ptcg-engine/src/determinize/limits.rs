@@ -54,7 +54,11 @@ pub(super) fn check_counts(records: usize, effects: usize) -> Result<(), Excess>
 /// `state` にある効果と記録が、どれも上限に収まるか。
 pub(super) fn check(state: &GameState) -> Result<(), Excess> {
     let history = state.history().len();
-    let records = [state.used_abilities().len(), state.triggers().len()];
+    let records = [
+        state.used_abilities().len(),
+        state.triggers().len(),
+        state.ability_order().len(),
+    ];
     let records = records.into_iter().fold(history, usize::saturating_add);
     let effects = state.effects();
     let on_players = [state.player_effects().len(), state.player_listeners().len()];

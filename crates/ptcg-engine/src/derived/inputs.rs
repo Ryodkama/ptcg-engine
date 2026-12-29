@@ -103,6 +103,15 @@ pub(super) struct OnPlayer {
     pub(super) except: Vec<CardIdx>,
 }
 
+/// 特性をなくす効果などの順を決めるもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Order {
+    /// [`GameState::ability_order`]。
+    pub(super) started: Box<[CardIdx]>,
+    /// 先攻のプレイヤー。同時に働き始めた効果の順に使う。
+    pub(super) first_player: Option<PlayerId>,
+}
+
 #[cold]
 fn granted(state: &GameState, phase: Phase) -> Box<[(CardIdx, Passive)]> {
     let field = PlayerId::ALL
@@ -140,6 +149,8 @@ pub(crate) struct Inputs {
     pub(super) more_prizes: Option<PlayerId>,
     /// 後攻プレイヤーの最初の番か。
     pub(super) second_players_first_turn: bool,
+    /// 特性をなくす効果などの順。順番で結果が変わるカードが対戦にあるときだけ写し、無ければ場所を取らない形で持つ。
+    order: Option<Box<Order>>,
     pub(super) counts: Counts,
 }
 
@@ -219,8 +230,19 @@ impl Inputs {
         if state.effects().has_abilities() {
             inputs.granted = Some(granted(state, phase));
         }
+        if state.catalog().traits_in_game().ability_order_matters {
+            inputs.order = Some(Box::new(Order {
+                started: state.ability_order().into(),
+                first_player: state.turn().map(TurnInfo::first_player),
+            }));
+        }
         inputs.read_more(state);
         inputs
+    }
+
+    /// 特性をなくす効果などの順。順番で結果が変わるカードが対戦に無ければ `None`。
+    pub(super) fn order(&self) -> Option<&Order> {
+        self.order.as_deref()
     }
 
     /// 効果でポケモンが持つようになった特性。

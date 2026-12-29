@@ -438,6 +438,8 @@ fn a_pokemon_is_not_protected_by_its_ability_for_others() {
 
 const LESS: &str = "このポケモンが受けるワザのダメージは「-20」される。";
 
+const EMPEROR: &str = "このポケモンがバトル場にいるかぎり、相手の場のたねポケモン（「ルールを持つポケモン」をのぞく）の特性は、すべてなくなる。";
+const LOCK: &str = "このポケモンがバトル場にいるかぎり、おたがいの場のたねポケモンの特性（「いたずらロック」をのぞく）は、すべてなくなる。";
 /// ラブトロスV。
 fn guardian() -> CardData {
     let mut guardian = named(THIRD, "ラブトロスV", 300);
@@ -451,9 +453,7 @@ fn guardian() -> CardData {
 fn an_ally_guards_abilities_from_being_negated() {
     const RAPID: &str =
         "このポケモンがいるかぎり、相手の場の「れんげき」のポケモンの特性は、すべてなくなる。";
-    const EMPEROR: &str = "このポケモンがバトル場にいるかぎり、相手の場のたねポケモン（「ルールを持つポケモン」をのぞく）の特性は、すべてなくなる。";
     const GAS: &str = "このポケモンがバトル場にいるかぎり、相手の場のポケモンの特性（「かがくへんかガス」をのぞく）は、すべてなくなる。";
-    const LOCK: &str = "このポケモンがバトル場にいるかぎり、おたがいの場のたねポケモンの特性（「いたずらロック」をのぞく）は、すべてなくなる。";
     for (negates, ally, energy, damage) in [
         (RAPID, THIRD, PSYCHIC, 8),
         (RAPID, PLAIN, PSYCHIC, 10),
@@ -497,4 +497,129 @@ fn an_ally_guards_special_energies() {
         let attacks = |choice: &Choice| matches!(choice, Choice::Attack { .. });
         assert_eq!(choices.iter().any(attacks), works, "{ally:?}");
     }
+}
+
+/// `player` の `place` 番目（0 はバトル場、1 からはベンチ）のポケモンの、特性が働くかとタイプ。両者に同じに見える。
+fn ability_and_types(game: &Game, player: PlayerId, place: usize) -> (bool, Vec<EnergyType>) {
+    let [mine, theirs] = [YOU, OPPONENT].map(|me| {
+        let view = game.state().observe(me);
+        let side = view.player(player);
+        let pokemon = side.active().into_iter().chain(side.bench()).nth(place);
+        let stats = pokemon.unwrap().stats().unwrap();
+        (stats.abilities_active(), stats.types().to_vec())
+    });
+    assert_eq!(mine, theirs);
+    mine
+}
+
+fn works(game: &Game, player: PlayerId, place: usize) -> bool {
+    ability_and_types(game, player, place).0
+}
+
+fn bench_from_hand(game: &mut Game, id: CardId) {
+    let card = game.in_hand(YOU, id);
+    game.apply(Choice::PlayBasic { card });
+    main_phase(game);
+}
+
+const WALL: &str = "このポケモンがバトル場にいるかぎり、おたがいの場・手札・トラッシュにあるポケモン（超ポケモンはのぞく）の特性は、すべてなくなる。";
+
+/// 公式 Q&A のエンペルトV とクレッフィ、エンペルトV とソーナンス：対戦準備では、先攻プレイヤーの特性が先に働く。
+#[test]
+fn the_first_players_ability_starts_first() {
+    for rival in [LOCK, WALL] {
+        for (turn, expected) in [(3, [true, false]), (2, [false, true])] {
+            let mut rival_pokemon = named(FIRST, "あいてのポケモン", 300);
+            rival_pokemon.abilities.push(ability(rival));
+            // ソーナンスは超ポケモン。エンペルトV は、そうでない。
+            rival_pokemon.pokemon_type = EnergyType::Psychic;
+            let cards = vec![CardData::Pokemon(rival_pokemon)];
+            let you = Side::new().active(HOLDER).deck([FIRE; 3]);
+            let opponent = Side::new().active(FIRST);
+            let game = place(cards, with_ability(EMPEROR), no_card(), you, opponent);
+            let mut game = game.turn(turn).from_turn_start().build();
+            main_phase(&mut game);
+            let found = [YOU, OPPONENT].map(|player| works(&game, player, 0));
+            assert_eq!(found, expected, "{rival} {turn}");
+        }
+    }
+}
+
+/// 公式 Q&A のルナトーンとサイレントラボ：先に働いていたほうが残る。「ソルロック」があとから出て働き始めるときも、
+/// 同じとする（公式 Q&A に直接の答えなし）。
+#[test]
+fn a_guard_against_stadiums_and_a_stadium_keep_the_one_that_started_first() {
+    const MOON: &str = "自分の場に「ソルロック」がいるなら、はたらく。このポケモンがいるかぎり、自分のポケモン全員は、スタジアムの効果を受けない。";
+    const LAB: &str = "おたがいの場・手札・トラッシュにあるたねポケモンの特性は、すべてなくなる。";
+    for (benched, order, expected) in [
+        (vec![FIRST, SECOND], vec![CARD], true),
+        (vec![SECOND], vec![CARD, FIRST], false),
+        (vec![SECOND], vec![FIRST, CARD], true),
+        (vec![FIRST], vec![CARD, SECOND], false),
+        (vec![FIRST], vec![SECOND, CARD], true),
+    ] {
+        let mut moon = named(FIRST, "ルナトーン", 100);
+        moon.abilities.push(ability(MOON));
+        let cards = vec![CardData::Pokemon(moon), named_card(SECOND, "ソルロック")];
+        let you = plain().hand(order.clone());
+        let you = benched.iter().fold(you, |side, &id| side.bench(id));
+        let lab = trainer(CARD.0, TrainerKind::Stadium, LAB);
+        let mut game = place(cards, holder(), lab, you, plain()).build();
+        for &id in &order {
+            if id == CARD {
+                game.play(CARD);
+                main_phase(&mut game);
+            } else {
+                bench_from_hand(&mut game, id);
+            }
+        }
+        let bench = game.state().zones(YOU).bench().iter();
+        let at = bench
+            .map(|pokemon| game.id_of(pokemon.card()))
+            .position(|id| id == FIRST);
+        assert_eq!(
+            works(&game, YOU, at.unwrap() + 1),
+            expected,
+            "{benched:?} {order:?}"
+        );
+    }
+}
+
+/// 公式 Q&A のソーナンスとフーパV：先に場にいたフーパV は超と悪のままで、あとから出したフーパV は悪だけになる。
+#[test]
+fn a_type_added_first_escapes_a_later_negation() {
+    const TWO_FACES: &str = "このポケモンは、場にいるかぎり超と悪の2つのタイプになる。";
+    let mut hoopa = named(FIRST, "フーパV", 200);
+    hoopa.pokemon_type = EnergyType::Darkness;
+    hoopa.abilities.push(ability(TWO_FACES));
+    let mut wall = with_ability(WALL);
+    wall.pokemon_type = EnergyType::Psychic;
+    let you = Side::new().active(pokemon(PLAIN).energies([FIRE]));
+    let you = you.bench(HOLDER).hand([FIRST; 2]);
+    let cards = vec![CardData::Pokemon(hoopa)];
+    let mut game = place(cards, wall, no_card(), you, plain()).build();
+    bench_from_hand(&mut game, FIRST);
+    game.apply(Choice::Retreat);
+    while game.waiting().1 != DecisionKind::MainAction {
+        let choices = offered(&mut game);
+        let id = if choices.contains(&HOLDER) {
+            HOLDER
+        } else {
+            choices[0]
+        };
+        pick(&mut game, id);
+    }
+    assert!(works(&game, YOU, 0));
+    bench_from_hand(&mut game, FIRST);
+    let bench = game.state().zones(YOU).bench().iter();
+    let ids: Vec<CardId> = bench.map(|pokemon| game.id_of(pokemon.card())).collect();
+    let hoopas: Vec<_> = (1..)
+        .zip(ids)
+        .filter(|&(_, id)| id == FIRST)
+        .map(|(place, _)| {
+            let (works, types) = ability_and_types(&game, YOU, place);
+            (works, types.len())
+        })
+        .collect();
+    assert_eq!(hoopas, [(true, 2), (false, 1)]);
 }
