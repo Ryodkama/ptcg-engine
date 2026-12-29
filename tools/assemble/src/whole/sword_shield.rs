@@ -1,9 +1,9 @@
 //! ソード＆シールド期の残りのカードの、効果文の全体の型（[`super`]、#289）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_when, also_damage, also_damage_by, before_damage,
-    bonus_damage, damage_weakness, declared, declared_and_triggered, effects, ignoring_effects,
-    passives, stadium_use, times_damage, triggered, unprinted, usable_when,
+    AttackText, TrainerText, activated_when, also_damage, also_damage_by, alternate_cost,
+    before_damage, bonus_damage, damage_weakness, declared, declared_and_triggered, effects,
+    ignoring_effects, passives, stadium_use, times_damage, triggered, unprinted, usable_when,
 };
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
@@ -1464,6 +1464,16 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 choose_pokemon(field, PokemonFilter::Evolved, 1, chosen),
                 devolve().and_then(Effect::seq([more, shuffle])),
             ])))
+        },
+    },
+    // ベンチから出たあとに進化したポケモンと、前の相手の番に出たポケモンは、数えない（公式 Q&A のアギルダー）。
+    Whole {
+        key: "この番、このポケモンがベンチからバトル場に出ていたなら、\
+              このワザは{type}エネルギー{n}個で使える。",
+        build: |p, _| {
+            let energy = p.params.energy_type(0)?;
+            let cost = std::iter::repeat_n(energy, p.n(0)?.into());
+            Ok(alternate_cost(Cond::MovedFromBench(Target::This), cost))
         },
     },
 ];

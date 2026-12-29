@@ -2513,3 +2513,52 @@ fn a_sealed_pokemon_evolves_after_going_back_to_the_bench() {
     retreat(&mut game, LEAF);
     assert!(game.offers(Choice::Evolve { card, target }));
 }
+
+/// 公式 Q&A のアギルダー「ニンジャトルネード」：バトル場に出てから進化したときと、前の相手の番に出たときは、
+/// 使えない。
+#[effect_test(
+    "この番、このポケモンがベンチからバトル場に出ていたなら、このワザは草エネルギー1個で使える。"
+)]
+fn a_pokemon_from_the_bench_attacks_for_less() {
+    const TEXT: &str = "この番、このポケモンがベンチからバトル場に出ていたなら、このワザは草エネルギー1個で使える。";
+    let user = || {
+        let mut user = with_text(Some((120, None)), TEXT);
+        user.attacks[0].cost = [
+            EnergyType::Grass,
+            EnergyType::Colorless,
+            EnergyType::Colorless,
+        ]
+        .to_vec();
+        user
+    };
+    for (energy, usable) in [(GRASS, 1), (FIRE, 0)] {
+        let you = Side::new().active(pokemon(LEAF).energies([FIRE]));
+        let you = you.bench(pokemon(HOLDER).energies([energy]));
+        let mut game = with([]).game(user(), no_card(), you, plain());
+        retreat(&mut game, HOLDER);
+        assert_eq!(game.offered_attacks().len(), usable);
+    }
+
+    let mut evolution = user();
+    evolution.stage = Stage::Stage1;
+    evolution.evolves_from = Some("ふつうのポケモン".to_owned());
+    let you = Side::new().active(pokemon(LEAF).energies([FIRE]));
+    let you = you.bench(pokemon(PLAIN).energies([GRASS])).hand([HOLDER]);
+    let mut game = with([]).game(evolution, no_card(), you, plain());
+    retreat(&mut game, PLAIN);
+    evolve(&mut game, HOLDER);
+    assert_eq!(game.id_of(game.active(YOU).card()), HOLDER);
+    assert!(game.offered_attacks().is_empty());
+
+    let mut strong = named(FIRST, "つよいポケモン", 300);
+    strong.attacks[0] = attack(Some((300, None)), "");
+    let opponent = plain().bench(pokemon(HOLDER).energies([GRASS]));
+    let more = with([CardData::Pokemon(strong)]);
+    let you = Side::new().active(FIRST);
+    let mut game = more.game(user(), no_card(), you, opponent.deck([FIRE; 3]));
+    hit(&mut game);
+    finish_knock_outs(&mut game);
+    assert_eq!(game.decision().player(), OPPONENT);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), HOLDER);
+    assert!(game.offered_attacks().is_empty());
+}

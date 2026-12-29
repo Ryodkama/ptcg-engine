@@ -924,6 +924,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 この番、このポケモンがベンチからバトル場に出ていたなら、このワザは{type}エネルギー{n}個で使える。（値 草、1）
+    Entry {
+        key: "この番、このポケモンがベンチからバトル場に出ていたなら、\
+              このワザは草エネルギー1個で使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::MovedFromBench(Target::This),
+                [EnergyType::Grass],
+            ))
+        },
+    },
     // 全体 この番が終わったら、もう{n}回自分の番を始める。（値 1）
     // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
     Entry {
