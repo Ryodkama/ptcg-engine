@@ -207,6 +207,7 @@ impl UncheckedGameState {
             used_abilities,
             triggers,
         } = self;
+        let catalog = catalog_of(catalog, &cards);
         let board = Board {
             cards: Shared::new(cards),
             players: [p0, p1].map(|zones| Shared::new(zones.into_zones_unchecked())),
@@ -226,11 +227,20 @@ impl UncheckedGameState {
             triggers,
         };
         GameState {
-            catalog: Catalog::new(catalog),
+            catalog,
             core: Cached::new(core),
             events: EventQueue::default(),
         }
     }
+}
+
+/// `cards` で対戦する状態が持つ、カードの定義。
+fn catalog_of(catalog: Arc<dyn CardCatalog>, cards: &[CardInstance]) -> Catalog {
+    let mut catalog = Catalog::new(catalog);
+    for card in cards {
+        catalog.add_card(card.id());
+    }
+    catalog
 }
 
 /// 番の中の行動を待っている状態の材料。
@@ -253,6 +263,7 @@ pub(crate) struct MainActionParts {
 impl MainActionParts {
     /// 条件を確かめずに状態にする。呼ぶ側が、そのあとで条件を確かめる。
     pub(crate) fn into_state_unchecked(self, catalog: Arc<dyn CardCatalog>) -> GameState {
+        let catalog = catalog_of(catalog, &self.cards);
         let board = Board {
             cards: Shared::new(self.cards),
             players: self.players.map(Shared::new),
@@ -272,7 +283,7 @@ impl MainActionParts {
             triggers: self.triggers,
         };
         GameState {
-            catalog: Catalog::new(catalog),
+            catalog,
             core: Cached::new(core),
             events: EventQueue::default(),
         }
@@ -502,13 +513,6 @@ impl GameState {
     #[must_use]
     pub fn max_hp(&self, card: CardIdx) -> Option<Hp> {
         self.derived().pokemon(card)?.max_hp()
-    }
-
-    /// 場のポケモン `card` の残り HP がなくなっているか。
-    pub(crate) fn is_knocked_out(&self, card: CardIdx) -> bool {
-        let pokemon = self.find_pokemon(card);
-        let pokemon = pokemon.and_then(|at| self.zones(at.player).find_pokemon(card));
-        pokemon.is_some_and(|(_, pokemon)| is_knocked_out(self.derived(), pokemon))
     }
 
     /// 今の派生値。盤面が変わるまで、求めたものを使い直す。
@@ -741,9 +745,17 @@ impl GameState {
         Ok(())
     }
 
+    /// これから対戦のカードを `ids` にすることを、カードの定義に伝える。
+    pub(crate) fn expect_cards(&mut self, ids: &[CardId]) {
+        for &id in ids {
+            self.catalog.add_card(id);
+        }
+    }
+
     fn push_card(&mut self, card: CardInstance) -> Result<CardIdx, ZoneError> {
         let idx =
             u16::try_from(self.core.board.cards.len()).map_err(|_| ZoneError::TooManyCards)?;
+        self.catalog.add_card(card.id());
         self.core.board.cards.push(card);
         Ok(CardIdx(idx))
     }
@@ -864,7 +876,8 @@ impl GameState {
             | Zone::Discard
             | Zone::Prizes
             | Zone::Stadium
-            | Zone::Playing => Err(ZoneError::FaceDownOutsideField(to)),
+            | Zone::Playing
+            | Zone::LostZone => Err(ZoneError::FaceDownOutsideField(to)),
         }
     }
 
@@ -904,7 +917,12 @@ impl GameState {
                 Some((_, pokemon)) => pokemon.cards().map(with_viewers).collect(),
                 None => smallvec![with_viewers(card)],
             },
-            Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Playing => {
+            Zone::Deck
+            | Zone::Hand
+            | Zone::Discard
+            | Zone::Prizes
+            | Zone::Playing
+            | Zone::LostZone => {
                 smallvec![with_viewers(card)]
             }
             // 組み合わせたスタジアムは、2 枚とも動く。
@@ -1350,7 +1368,9 @@ impl GameState {
                     self.emit(Event::EnergyDiscarded { energy, pokemon });
                 }
             }
-            Pile::Hand | Pile::Deck(_) => self.emit_move(energy, from, to, blind),
+            Pile::Hand | Pile::LostZone | Pile::Deck(_) => {
+                self.emit_move(energy, from, to, blind);
+            }
         }
         Ok(())
     }
@@ -1634,6 +1654,20 @@ impl GameState {
     ///
     /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
     pub(crate) fn return_pokemon_to_hand(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        self.move_only_pokemon(pokemon, Zone::Hand)
+    }
+
+    /// [`GameState::return_pokemon_to_hand`] と同じだが、手札にもどさず、ロストゾーンに置く。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn lose_pokemon(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        self.move_only_pokemon(pokemon, Zone::LostZone)
+    }
+
+    /// 場のポケモン `pokemon` のポケモンのカードだけを持ち主の `to` に動かし、ほかのカードをトラッシュする。
+    fn move_only_pokemon(&mut self, pokemon: CardIdx, to: Zone) -> Result<(), ZoneError> {
         let from = self
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
@@ -1648,7 +1682,7 @@ impl GameState {
         for tool in tools {
             self.discard_tool(pokemon, tool)?;
         }
-        self.move_card(pokemon, from, Location::new(from.player, Zone::Hand))
+        self.move_card(pokemon, from, Location::new(from.player, to))
     }
 
     /// `player` のサイドをすべて、切って山札の下にもどし、同じ枚数を山札の上から、裏のままサイドに置く。サイドが
@@ -1665,6 +1699,31 @@ impl GameState {
             self.move_deck_top(player, Location::new(player, Zone::Prizes))?;
         }
         Ok(!prizes.is_empty())
+    }
+
+    /// `player` の、ウラになっているサイドを、状態の乱数で切り、空いた所に置き直す。どのカードがあるかの知識は
+    /// 残り、位置の知識は消える。
+    pub(crate) fn shuffle_prizes(&mut self, player: PlayerId) {
+        let prizes = self.zones(player).prizes().to_vec();
+        let (slots, mut cards): (Vec<usize>, Vec<CardIdx>) = (prizes.into_iter().enumerate())
+            .filter(|&(_, card)| !self.is_face_up_prize(card))
+            .unzip();
+        self.rng_mut().shuffle(&mut cards);
+        let zones = self.zones_mut(player);
+        for &card in &cards {
+            zones.remove(Zone::Prizes, card);
+        }
+        for (slot, &card) in slots.into_iter().zip(&cards) {
+            zones.insert_prize(slot, card);
+        }
+        for card in cards {
+            if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+                for viewer in PlayerId::ALL {
+                    instance.forget_position(viewer);
+                }
+            }
+        }
+        self.emit(Event::PrizesShuffled { player });
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）に、`attacker` のワザのダメージでダメカンを
@@ -1946,10 +2005,14 @@ impl GameState {
             .filter(|&viewer| {
                 let sees_source = match from.zone {
                     Zone::Hand => from.player == viewer,
-                    Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing => {
-                        self.card(card)
-                            .is_some_and(|instance| instance.is_known_by(viewer))
-                    }
+                    Zone::Active
+                    | Zone::Bench
+                    | Zone::Discard
+                    | Zone::Stadium
+                    | Zone::Playing
+                    | Zone::LostZone => self
+                        .card(card)
+                        .is_some_and(|instance| instance.is_known_by(viewer)),
                     Zone::Deck => sight.is_only(card) && self.has_pinned(card, from.player, viewer),
                     // 何枚目のサイドが動くかは、両者に見える。
                     Zone::Prizes => self
@@ -2135,7 +2198,12 @@ impl GameState {
             Zone::Deck => zones.deck(),
             Zone::Prizes => zones.prizes(),
             // 公開の領域は並びが見えるので、ほかのカードと取り違えない。
-            Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing => &[],
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Stadium
+            | Zone::Playing
+            | Zone::LostZone => &[],
         };
         // 残ったカードのうち、動いたカードと取り違えうるもの。
         let confusable = |instance: &CardInstance, viewer: PlayerId| {
@@ -2234,6 +2302,27 @@ impl GameState {
         Ok(())
     }
 
+    /// `card` を全員に見せる。持ち主の相手には、前から知っているカードでも、見せたことを出来事で伝える。
+    /// 同じ効果で見たばかりのプレイヤー `just_seen` には、重ねて伝えない。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::reveal`] と同じ。
+    pub(crate) fn show(
+        &mut self,
+        card: CardIdx,
+        just_seen: Option<PlayerId>,
+    ) -> Result<(), ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        for viewer in PlayerId::ALL {
+            let again = viewer != owner && just_seen != Some(viewer);
+            if again || !self.is_known(card, viewer) {
+                self.reveal(card, viewer)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 山札かサイドの決まった位置の `card` を `viewer` に見せる。位置も知る。
     ///
     /// # Errors
@@ -2249,6 +2338,15 @@ impl GameState {
             instance.set_placed(viewer, true);
         }
         Ok(())
+    }
+
+    /// 決まった位置の `card` を、出来事を出さずに `viewer` だけに見せる。相手に、見たことを伝えないときに使う。
+    pub(crate) fn peek_in_place(&mut self, card: CardIdx, viewer: PlayerId) {
+        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
+            instance.set_known(viewer, true);
+            instance.set_placed(viewer, true);
+        }
+        self.deduce_prizes(viewer);
     }
 
     /// `player` のサイドのうち、`card` がオモテになっているか。
@@ -2274,7 +2372,7 @@ impl GameState {
         }
     }
 
-    /// サイドの `prize` を持ち主の手札に加え、手札の `card` を同じ位置に置く。オモテだったサイドは、入れ替えても
+    /// サイドの `prize` を持ち主の手札に加え、手札か使用中の `card` を同じ位置に置く。オモテだったサイドは、入れ替えても
     /// オモテのまま。`watchers` は、手札のどのカードが動くかを知っている。どちらかがもう無ければ、何もせず
     /// `false`。
     pub(crate) fn swap_prize(&mut self, prize: CardIdx, card: CardIdx, watchers: Watchers) -> bool {
@@ -2287,7 +2385,9 @@ impl GameState {
         );
         let zones = self.zones(owner);
         let slot = zones.prizes().iter().position(|&other| other == prize);
-        let Some(slot) = slot.filter(|_| zones.contains(Zone::Hand, card)) else {
+        let held = [Zone::Hand, Zone::Playing];
+        let held = held.into_iter().find(|&zone| zones.contains(zone, card));
+        let Some((slot, held)) = slot.zip(held.map(|zone| Location::new(owner, zone))) else {
             return false;
         };
         let face_up = self.is_face_up_prize(prize);
@@ -2297,16 +2397,16 @@ impl GameState {
         zones.insert(Zone::Hand, prize);
         self.update_knowledge(prize, prizes, hand, Facing::Up, Watchers::NOBODY, &blind);
         self.emit_move(prize, prizes, hand, blind);
-        let blind = self.blind_viewers(card, hand, prizes, Facing::Up, watchers.into());
+        let blind = self.blind_viewers(card, held, prizes, Facing::Up, watchers.into());
         let zones = self.zones_mut(owner);
-        zones.remove(Zone::Hand, card);
+        zones.remove(held.zone, card);
         zones.insert_prize(slot, card);
-        self.update_knowledge(card, hand, prizes, Facing::Up, watchers, &blind);
+        self.update_knowledge(card, held, prizes, Facing::Up, watchers, &blind);
         if face_up {
             self.set_prize_face_up(card);
         }
         let blind = if face_up { ArrayVec::new() } else { blind };
-        self.emit_move(card, hand, prizes, blind);
+        self.emit_move(card, held, prizes, blind);
         true
     }
 
@@ -2411,7 +2511,9 @@ impl GameState {
                     | Frame::Turn(TurnFrame::RetreatEnergy { .. } | TurnFrame::RetreatSwitch)
                     // ベンチを減らしてから、きぜつの処理をする（公式 Q&A のゼロの大空洞）。
                     | Frame::KnockOut(
-                        KnockOutFrame::TrimBench { .. } | KnockOutFrame::TrimTools { .. }
+                        KnockOutFrame::TrimBench { .. }
+                            | KnockOutFrame::TrimTools { .. }
+                            | KnockOutFrame::HandOrLostZone { .. }
                     )
             )
         });
@@ -2780,7 +2882,7 @@ fn is_knocked_out(derived: &Derived, pokemon: &FieldPokemon) -> bool {
 /// `location` にあるカードを、必ず知っているプレイヤー（docs/design-decisions.md 7.1）。
 fn must_know(location: Location) -> &'static [PlayerId] {
     match location.zone {
-        Zone::Discard | Zone::Stadium | Zone::Playing => &PlayerId::ALL,
+        Zone::Discard | Zone::Stadium | Zone::Playing | Zone::LostZone => &PlayerId::ALL,
         Zone::Hand | Zone::Active | Zone::Bench => match location.player {
             PlayerId::P0 => &[PlayerId::P0],
             PlayerId::P1 => &[PlayerId::P1],
@@ -2793,9 +2895,13 @@ fn must_know(location: Location) -> &'static [PlayerId] {
 fn is_field(zone: Zone) -> bool {
     match zone {
         Zone::Active | Zone::Bench => true,
-        Zone::Deck | Zone::Hand | Zone::Discard | Zone::Prizes | Zone::Stadium | Zone::Playing => {
-            false
-        }
+        Zone::Deck
+        | Zone::Hand
+        | Zone::Discard
+        | Zone::Prizes
+        | Zone::Stadium
+        | Zone::Playing
+        | Zone::LostZone => false,
     }
 }
 
@@ -2803,11 +2909,22 @@ fn is_field(zone: Zone) -> bool {
 fn sees_destination(to: Location, facing: Facing, viewer: PlayerId) -> bool {
     match (to.zone, facing) {
         (
-            Zone::Active | Zone::Bench | Zone::Discard | Zone::Stadium | Zone::Playing,
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Stadium
+            | Zone::Playing
+            | Zone::LostZone,
             Facing::Up,
         ) => true,
         (
-            Zone::Active | Zone::Bench | Zone::Discard | Zone::Hand | Zone::Stadium | Zone::Playing,
+            Zone::Active
+            | Zone::Bench
+            | Zone::Discard
+            | Zone::Hand
+            | Zone::Stadium
+            | Zone::Playing
+            | Zone::LostZone,
             Facing::Down,
         )
         | (Zone::Hand, Facing::Up) => to.player == viewer,
@@ -3847,6 +3964,23 @@ mod tests {
                     location: loc(p1, Zone::Discard),
                 },
             ])
+        );
+
+        // ロストゾーンのカードは、両者が知っている。
+        let mut state = played_state();
+        let lost = loc(p1, Zone::LostZone);
+        state
+            .move_card(discard, loc(p1, Zone::Discard), lost)
+            .unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.core.board.cards[discard.as_usize()].set_known(p0, false);
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::NotKnown {
+                card: discard,
+                player: p0,
+                location: lost,
+            }])
         );
 
         // 保存データで手札のカードを持ち主が知らないことにすると、復元できない。

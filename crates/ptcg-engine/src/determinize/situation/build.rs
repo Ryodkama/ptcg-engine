@@ -435,6 +435,9 @@ impl<'a> Table<'a> {
         for idx in self.open_cards(player, &side.discard)? {
             of_mut(&mut self.zones, player).insert(Zone::Discard, idx);
         }
+        for idx in self.open_cards(player, &side.lost_zone)? {
+            of_mut(&mut self.zones, player).insert(Zone::LostZone, idx);
+        }
         let stadium = side.stadium.map(|id| stadium_cards(self.catalog, id));
         for idx in self.open_cards(player, &stadium.unwrap_or_default())? {
             of_mut(&mut self.zones, player).insert(Zone::Stadium, idx);
@@ -653,22 +656,21 @@ impl<'a> Table<'a> {
         })
     }
 
-    /// ワザか特性の効果 `source` を使ったバトルポケモン。
+    /// ワザか特性の効果 `source` を使ったポケモン。バトル場をはなれたら消える効果なので、出どころのカードの持ち主の
+    /// バトルポケモン。退化などでカードだけが動いていることもあるので、`source` の番号は見ない。
     fn active_user(&self, source: SourceCard) -> Result<PokemonId, SituationError> {
-        let (SourceCard::Attack(card)
-        | SourceCard::Ability(card)
-        | SourceCard::Trainer(card)
-        | SourceCard::Tool(card)
-        | SourceCard::Energy(card)) = source;
-        let of_pokemon = matches!(source, SourceCard::Attack(_) | SourceCard::Ability(_));
-        if !of_pokemon || card.pokemon != Some(0) {
-            return Err(SituationError::NoSuchPokemon {
-                player: card.owner,
-                pokemon: card.pokemon.unwrap_or(0),
-            });
+        match source {
+            SourceCard::Attack(card) | SourceCard::Ability(card) => {
+                let (id, _) = self.user(card.owner, 0)?;
+                Ok(*id)
+            }
+            SourceCard::Trainer(card) | SourceCard::Tool(card) | SourceCard::Energy(card) => {
+                Err(SituationError::NoSuchPokemon {
+                    player: card.owner,
+                    pokemon: card.pokemon.unwrap_or(0),
+                })
+            }
         }
-        let (id, _) = self.user(card.owner, 0)?;
-        Ok(*id)
     }
 
     /// `player` の場の `pokemon` 番のポケモンと、そのときいちばん上にあったカード `id`。`pokemon` が無ければ、

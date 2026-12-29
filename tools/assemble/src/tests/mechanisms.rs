@@ -635,6 +635,7 @@ fn a_knocked_out_pokemon_flips_a_coin() {
             },
             effect: Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0),
                 },

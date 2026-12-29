@@ -71,8 +71,10 @@ pub enum Effect {
         /// 1 匹ごとに行う効果。
         body: Box<Effect>,
     },
-    /// コインを投げ、結果を `store` に入れる。
+    /// `player` がコインを投げ、結果を `store` に入れる。
     FlipCoins {
+        /// 投げるプレイヤー。
+        player: PlayerSpec,
         /// 投げ方。
         flips: Flips,
         /// 結果を入れる変数。
@@ -179,6 +181,21 @@ pub enum Effect {
         /// 見せるカード。
         cards: Var,
     },
+    /// 変数のポケモンの名前だけを相手に伝える（「そのポケモンの名前を相手に伝えて」）。どのカードかは伝えない。
+    TellName {
+        /// 名前を伝えるカード。1 枚だけを入れておく。
+        card: Var,
+    },
+    /// [`Effect::TellName`] で名前を伝えたポケモンの HP を、`chooser` が答える（「相手はそのポケモンのHPを
+    /// 答える」）。カードに書かれている HP なら `store` を 1 に、違えば 0 にする。カードは見せない。
+    AnswerHp {
+        /// 答えるプレイヤー。
+        chooser: PlayerSpec,
+        /// 名前を伝えたカード。
+        card: Var,
+        /// 正解かを入れる変数。
+        store: Var,
+    },
     /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
     Draw {
         /// 引くプレイヤー。
@@ -201,6 +218,16 @@ pub enum Effect {
         /// トラッシュする枚数。
         count: Expr,
         /// トラッシュしたカードを入れる変数。
+        store: Var,
+    },
+    /// `player` の山札を上から `count` 枚、オモテにしてロストゾーンに置き、`store` に入れる（公式 Q&A の
+    /// イシヘンジン「ロストシュート」）。足りなければ、あるだけ置く。
+    LoseDeckTop {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+        /// 枚数。
+        count: Expr,
+        /// 結果を入れる変数。
         store: Var,
     },
     /// `player` の山札を切る。
@@ -266,11 +293,27 @@ pub enum Effect {
         /// もどすポケモン。
         target: Target,
     },
-    /// バトル場が空いていれば、`card` の山札のポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
+    /// `target` のポケモンそれぞれを、進化前のカードもふくめてロストゾーンに置き、ほかのカードはすべて
+    /// トラッシュする（公式 Q&A のジュペッタ「にんぎょうくよう」）。ついているカードもロストゾーンに置くなら、
+    /// [`Effect::MoveCards`] を使う。
+    LosePokemon {
+        /// 置くポケモン。
+        target: Target,
+    },
+    /// バトル場が空いていれば、`card` の山札かベンチのポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
     /// いた場所に、選んだポケモンを出す」）。
     PutInActive {
         /// 出すカード。
         card: Var,
+    },
+    /// `player` の場の `pokemon` のポケモンを、ついているカードごとトラッシュする（「相手は相手自身のベンチ
+    /// ポケモンが3匹になるまで、ポケモンをトラッシュする」）。[`Effect::MoveCards`] と違い、`player` が受ける効果
+    /// なので、ポケモンを守る効果では防げない（上級ガイド p.37）。
+    DiscardPokemon {
+        /// 場の持ち主。
+        player: PlayerSpec,
+        /// トラッシュするポケモン。
+        pokemon: Var,
     },
     /// 変数を空にする。前の結果が残らないようにする。
     Clear(Var),
@@ -490,7 +533,8 @@ pub enum Effect {
         /// なる特殊状態。
         condition: SpecialCondition,
         /// どく・やけど・こんらんでのせるダメカンの数を効果文が決めるとき（「このワザのどくでは、ダメカンを
-        /// 8 個のせる」）の数。`None` なら通常の数。ほかの特殊状態では使わない。
+        /// 8 個のせる」）の数。ねむりなら、回復を確かめるコインの数（「このねむりで投げるコインは2回になり、
+        /// すべてオモテが出ないと回復しない」）。`None` なら通常の数。ほかの特殊状態では使わない。
         counters: Option<u8>,
     },
     /// `target` のポケモンそれぞれの特殊状態を、すべて回復する。
@@ -556,6 +600,19 @@ pub enum Effect {
         /// 入れる変数。
         store: Var,
     },
+    /// `player` の、ウラになっているサイドのオモテを、効果を使ったプレイヤーがすべて見る。見たカードを、並びの順に
+    /// `store` に入れる。サイドの並びは変えない。
+    LookAtPrizes {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+        /// 見たカードを入れる変数。
+        store: Var,
+    },
+    /// `player` の、ウラになっているサイドを、ウラのまま切って置き直す。オモテのサイドは動かさない。
+    ShufflePrizes {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+    },
     /// 変数に入れたサイドのオモテを、効果を使ったプレイヤーが見る。`face_up` なら、対戦が終わるまでオモテにする。
     ShowPrize {
         /// 見るサイド。
@@ -563,12 +620,12 @@ pub enum Effect {
         /// 両者に見えるように、オモテのままにするか。
         face_up: bool,
     },
-    /// 変数に入れたサイドを持ち主の手札に加え、変数に入れた手札のカードを、代わりにサイドに置く。オモテになって
-    /// いたサイドは、オモテのまま。
+    /// 変数に入れたサイドを持ち主の手札に加え、変数に入れた手札か使用中のカードを、代わりにサイドに置く。オモテに
+    /// なっていたサイドは、オモテのまま。
     SwapPrize {
         /// サイド。
         prize: Var,
-        /// 同じ持ち主の手札のカード。
+        /// 同じ持ち主の、手札か使用中のカード。
         card: Var,
     },
     /// `target` のポケモンそれぞれが、`duration` の間、変数に入れたワザを使えないようにする（「選ばれたワザが
@@ -790,6 +847,9 @@ pub enum CardSource {
         /// 領域。
         zone: CardZone,
     },
+    /// `PlayerSpec` のトラッシュ。手札にも山札にももどせないカード
+    /// （[`ContinuousEffect::StaysInDiscard`](crate::ContinuousEffect::StaysInDiscard)）も入る。
+    WholeDiscard(PlayerSpec),
     /// [`Effect::LookAtDeckTop`] か [`Effect::LookAtDeckBottom`] で見たカードのうち、まだ山札にあるもの。
     Looked(Var),
     /// `target` のポケモンに付いているエネルギー。
@@ -820,6 +880,8 @@ pub enum CardZone {
     Hand,
     /// トラッシュ。
     Discard,
+    /// ロストゾーン。枚数を数えるために使う。
+    LostZone,
 }
 
 /// 選べるカード。
@@ -941,6 +1003,8 @@ pub enum Destination {
     Hand,
     /// トラッシュ。
     Discard,
+    /// ロストゾーン。トラッシュしたことにはならない（公式 Q&A のブーメランエネルギー）。
+    LostZone,
     /// 山札の上。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん上になる。
     DeckTop,
     /// 山札の下。複数のカードは 1 枚ずつ置くので、最後のカードがいちばん下になる。
@@ -984,6 +1048,9 @@ pub enum Expr {
     CountOf(Var, CardFilter),
     /// 変数に入れたポケモンと基本エネルギーのタイプの数（「見せたポケモンのタイプの数」）。同じタイプは 1 つと数える。
     TypesOf(Var),
+    /// 対象のポケモンのタイプの数（「自分のベンチポケモンのタイプの数」）。タイプを足す効果を反映し、2 つのタイプを
+    /// 持つポケモンは両方を数える。同じタイプは 1 つと数える。
+    TypesOn(Target),
     /// `player` の領域のカードの枚数。
     CardsIn {
         /// 領域の持ち主。
@@ -997,6 +1064,14 @@ pub enum Expr {
         /// 数える元。
         from: CardSource,
         /// 数えるカード。
+        filter: CardFilter,
+    },
+    /// 選ぶ元のカードのうち、`filter` のカードを、あと何枚選べるか。[`Expr::CardsMatching`] と違い、トラッシュから
+    /// 動かせないカードは数えない。
+    SelectableCards {
+        /// 選ぶ元。
+        from: CardSource,
+        /// 選ぶカード。
         filter: CardFilter,
     },
     /// 対象のポケモンの数。
@@ -1219,6 +1294,8 @@ impl Effect {
             | Effect::ChooseCards { .. }
             | Effect::CollectCards { .. }
             | Effect::Reveal { .. }
+            | Effect::TellName { .. }
+            | Effect::AnswerHp { .. }
             | Effect::ChoosePokemon { .. }
             | Effect::ChooseReceiver { .. }
             | Effect::OrderForCoins { .. }
@@ -1227,6 +1304,7 @@ impl Effect {
             | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
             | Effect::ChooseFaceDownPrize { .. }
+            | Effect::LookAtPrizes { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
@@ -1239,9 +1317,12 @@ impl Effect {
             | Effect::DrawFromBottom { player, .. }
             | Effect::TakePrizes { player, .. }
             | Effect::DiscardDeckTop { player, .. }
+            | Effect::LoseDeckTop { player, .. }
+            | Effect::DiscardPokemon { player, .. }
             | Effect::ShuffleDeck { player }
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ReplacePrizes { player }
+            | Effect::ShufflePrizes { player }
             | Effect::WinGame { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::ListenForYou { .. } => Recipient::Player(PlayerSpec::You),
@@ -1262,6 +1343,7 @@ impl Effect {
             }
             | Effect::Devolve { target, .. }
             | Effect::ReturnToHand { target }
+            | Effect::LosePokemon { target }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
                 Recipient::Pokemon(Target::Chosen(*pokemon))
@@ -1832,6 +1914,7 @@ fn only_benchable(filter: CardFilter, to: Destination) -> CardFilter {
         Destination::Bench => filter.and(CardFilter::CanBeBenched),
         Destination::Hand
         | Destination::Discard
+        | Destination::LostZone
         | Destination::DeckTop
         | Destination::DeckBottom => filter,
     }
@@ -1843,6 +1926,7 @@ fn limit_to_bench_room(selection: Selection, to: Destination) -> Selection {
         Destination::Bench => selection.at_most(Expr::BenchRoom(PlayerSpec::You)),
         Destination::Hand
         | Destination::Discard
+        | Destination::LostZone
         | Destination::DeckTop
         | Destination::DeckBottom => selection,
     }
@@ -1860,6 +1944,7 @@ fn only_with_bench_room(effect: Effect, to: Destination, results: &[Var]) -> Eff
         },
         Destination::Hand
         | Destination::Discard
+        | Destination::LostZone
         | Destination::DeckTop
         | Destination::DeckBottom => effect,
     }
@@ -1887,12 +1972,52 @@ impl Selection {
 }
 
 impl CardSource {
+    /// 1 つの領域なら、その持ち主と領域。
+    pub(crate) fn zone(self) -> Option<(PlayerSpec, CardZone)> {
+        match self {
+            CardSource::Zone { player, zone } => Some((player, zone)),
+            CardSource::WholeDiscard(player) => Some((player, CardZone::Discard)),
+            CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisCard
+            | CardSource::Playing
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_)
+            | CardSource::Chosen(_) => None,
+        }
+    }
+
+    /// カードを数えるときの、数える元。トラッシュから動かせないカードも、トラッシュにあるので数える。
+    pub(crate) fn counted(self) -> Self {
+        match self {
+            CardSource::Zone {
+                player,
+                zone: CardZone::Discard,
+            } => CardSource::WholeDiscard(player),
+            CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
+            | CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisCard
+            | CardSource::Playing
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_)
+            | CardSource::Chosen(_) => self,
+        }
+    }
+
     /// どのカードがあるかも、どれを選んだかも、両者に見えるか。
     pub(crate) fn is_public(self) -> bool {
         match self {
-            CardSource::Zone { zone, .. } => zone == CardZone::Discard,
+            CardSource::Zone { zone, .. } => match zone {
+                CardZone::Discard | CardZone::LostZone => true,
+                CardZone::Deck | CardZone::Hand => false,
+            },
             CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium

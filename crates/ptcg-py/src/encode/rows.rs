@@ -25,6 +25,7 @@ row! {
         own_deck: Number, "自分の山札の枚数";
         own_prizes: Number, "自分のサイドの枚数";
         own_discard: Number, "自分のトラッシュの枚数";
+        own_lost_zone: Number, "自分のロストゾーンの枚数";
         own_bench: Number, "自分のベンチのポケモンの数";
         own_bench_capacity: Number, "自分のベンチの枠の数";
         own_has_basic: Category(v::ANSWER), "準備で、自分がたねポケモンがあると伝えたか";
@@ -33,6 +34,7 @@ row! {
         opponent_deck: Number, "相手の山札の枚数";
         opponent_prizes: Number, "相手のサイドの枚数";
         opponent_discard: Number, "相手のトラッシュの枚数";
+        opponent_lost_zone: Number, "相手のロストゾーンの枚数";
         opponent_bench: Number, "相手のベンチのポケモンの数";
         opponent_bench_capacity: Number, "相手のベンチの枠の数";
         opponent_has_basic: Category(v::ANSWER), "準備で、相手がたねポケモンがあると伝えたか";
@@ -50,6 +52,7 @@ row! {
         decision_coins: Number, "ワザのコインを投げなおすかの判断で、投げた数。ほかでは 0";
         decision_source: Entity, "UseCost と EffectChoice で、効果の出どころ";
         decision_source_card: Card, "decision_source のカード";
+        decision_name: Card, "Hp で、伝えられた名前。その名前のポケモンのうち、ID がいちばん小さいカードで表し、どのカードかは分からない。ほかでは 0";
         picked: Number, "1 つずつ選ぶ判断で、もう選んだ数";
         min_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最小";
         max_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最大";
@@ -81,6 +84,7 @@ row! {
         poison_counters: Number, "どくにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         burn_counters: Number, "やけどにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         confusion_counters: Number, "こんらんにした効果が決めた、コインがウラのときにのせるダメカンの数。決めていなければ -1";
+        sleep_coins: Number, "ねむりにした効果が決めた、回復を確かめるコインの数。決めていなければ -1";
         knocked_out: Flag, "効果できぜつさせられ、その効果の解決を待っているか";
         paralyzed_turn: Number, "マヒを受けた番。マヒでなければ 0";
         energy_grass: Number, "付いている草エネルギーの数";
@@ -205,11 +209,11 @@ row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
-        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
-        target: Entity, "つける先か、進化させるポケモン";
+        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、BenchAttack はワザを使うベンチポケモン、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
+        target: Entity, "つける先か、進化させるポケモン。BenchAttack は、ほかのカードに書かれているワザなら、そのカード";
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
-        number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果）。無ければ -1";
+        number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果、答える HP）。無ければ -1";
     }
 }
 

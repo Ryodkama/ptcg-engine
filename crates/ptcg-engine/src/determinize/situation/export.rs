@@ -303,6 +303,7 @@ impl InformationSet {
             bench_capacity: Some(zones.bench_capacity()),
             trims_first: Some(zones.trims_first()),
             discard: self.ids_of(zones.discard()),
+            lost_zone: self.ids_of(zones.lost_zone()),
             stadium: zones.stadium().and_then(id),
             effects: effects.collect(),
             listeners: listeners.collect(),

@@ -4,9 +4,9 @@
 
 use std::fmt;
 
-use super::{DeterminizeError, HandRule, Hidden, InformationSet, of};
+use super::{DeterminizeError, HandRule, Hidden, InformationSet, of, redeal};
 use crate::card::CardInstance;
-use crate::ids::{CardId, CardIdx, PlayerId};
+use crate::ids::{CardId, CardIdx, CardName, PlayerId};
 use crate::rng::GameRng;
 use crate::zones::PlayerZones;
 
@@ -107,6 +107,8 @@ pub enum ZoneProblem {
     Position(usize),
     /// 準備で相手が伝えたことと、たねポケモンの有無が合わない。裏向きのポケモンは、たねポケモンにする。
     BasicPokemon,
+    /// 相手が効果で名前を伝えたポケモンが無い。
+    NamedCard(CardName),
     /// 指定していないので、相手のデッキのカードが決まらない。
     DeckListNeeded,
 }
@@ -130,6 +132,11 @@ impl fmt::Display for ZoneProblem {
             ZoneProblem::BasicPokemon => {
                 f.write_str("たねポケモンの有無が、準備で分かったことと合わない")
             }
+            ZoneProblem::NamedCard(CardName(id)) => write!(
+                f,
+                "相手が伝えた、カード ID {} と同じ名前のカードが無い",
+                id.0
+            ),
             ZoneProblem::DeckListNeeded => {
                 f.write_str("指定しないなら、相手のデッキのカードを渡す")
             }
@@ -273,7 +280,7 @@ impl InformationSet {
             let catalog = self.base.catalog();
             let starts = zone == AssumedZone::OpponentActive;
             let may_place =
-                |&id| catalog.is_basic_pokemon(id) || starts && catalog.may_start_in_active(id);
+                |&id| catalog.may_start_on_bench(id) || starts && catalog.may_start_in_active(id);
             if !given.iter().all(may_place) {
                 return Err(zone.error(ZoneProblem::BasicPokemon));
             }
@@ -284,8 +291,13 @@ impl InformationSet {
 
     fn check_hand(&self, hand: &[CardId]) -> Result<(), DeterminizeError> {
         let catalog = self.base.catalog();
+        if let HandRule::Named(name) = self.hand_rule {
+            let named = hand.iter().any(|&id| catalog.is_named(id, name));
+            let error = AssumedZone::OpponentHand.error(ZoneProblem::NamedCard(name));
+            return if named { Ok(()) } else { Err(error) };
+        }
         let has_basic = hand.iter().any(|&id| catalog.is_basic_pokemon(id));
-        // 引き直すと決めたときの手札には、バトル場にだけ出せるカードがあってもよい。
+        // 引き直すと決めたときの手札には、たねポケモンでなくてもバトル場に出せるカードがあってもよい。
         let has_basic = has_basic
             || self.hand_rule == HandRule::HasBasic
                 && hand.iter().any(|&id| catalog.may_start_in_active(id));
@@ -293,7 +305,9 @@ impl InformationSet {
             (HandRule::HasBasic, false) | (HandRule::NoBasic, true) => {
                 Err(AssumedZone::OpponentHand.error(ZoneProblem::BasicPokemon))
             }
-            (HandRule::Any, _) | (HandRule::HasBasic, true) | (HandRule::NoBasic, false) => Ok(()),
+            (HandRule::Any | HandRule::Named(_), _)
+            | (HandRule::HasBasic, true)
+            | (HandRule::NoBasic, false) => Ok(()),
         }
     }
 
@@ -473,11 +487,6 @@ impl InformationSet {
             }
         }
         if owner != self.me {
-            let catalog = self.base.catalog();
-            let is_basic =
-                |card: CardIdx| id_of(card).is_some_and(|card| catalog.is_basic_pokemon(card));
-            let is_starter =
-                |card: CardIdx| id_of(card).is_some_and(|card| catalog.may_start_in_active(card));
             let given = needs.face_down.iter().flatten().count();
             let face_down = hidden.face_down.len().saturating_sub(given);
             // 位置は、バトル場、ベンチの順に数えている。
@@ -486,7 +495,15 @@ impl InformationSet {
             let active = usize::from(active_is_hidden && !active_is_given);
             let face_down = [active, face_down.saturating_sub(active)];
             let hand = needs.hand.is_none().then_some(hand);
-            self.follow_setup(&mut order, face_down, hand, &is_basic, &is_starter, rng)?;
+            self.follow_setup(&mut order, face_down, hand, &id_of, rng)?;
+            // 名前を伝えられるのは番の中なので、裏向きのポケモンはいない。
+            if let (HandRule::Named(name), Some(hand)) = (self.hand_rule, hand) {
+                let catalog = self.base.catalog();
+                let is_named =
+                    |card: CardIdx| id_of(card).is_some_and(|card| catalog.is_named(card, name));
+                redeal(&mut order, hand, &is_named, rng)
+                    .map_err(|_| DeterminizeError::NamedCard(name))?;
+            }
         }
         if needs.is_empty() {
             return Ok(order);

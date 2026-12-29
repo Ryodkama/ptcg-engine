@@ -94,16 +94,24 @@ fn discard_one(
     filter: CardFilter,
     v: &mut Vars,
 ) -> Result<(Cond, Effect), BuildError> {
+    move_one(from, filter, Destination::Discard, v)
+}
+
+/// `from` から 1 枚選んで `to` へ動かす。それができる条件も返す。
+fn move_one(
+    from: CardSource,
+    filter: CardFilter,
+    to: Destination,
+    v: &mut Vars,
+) -> Result<(Cond, Effect), BuildError> {
     let store = v.fresh()?;
     let any = at_least_one(Expr::CardsMatching {
         from,
         filter: filter.clone(),
     });
-    let discard = Effect::seq([
-        choose(from, filter, exactly(1), store),
-        move_to(store, Destination::Discard),
-    ]);
-    Ok((any, discard))
+    let choose_and_move =
+        Effect::seq([choose(from, filter, exactly(1), store), move_to(store, to)]);
+    Ok((any, choose_and_move))
 }
 
 /// 相手の山札を上から `count` 枚オモテにし、その中のたねポケモンを好きなだけ相手のベンチに出して、山札を切る。
@@ -545,6 +553,42 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             let usage = UseEffect::new(one_of(&options, &[]));
             Ok(usage.when(possible).cost(cost).into())
+        },
+    },
+    // 手札がこのカードだけなら使えない（公式 Q&A のロストスイーパー）。
+    Whole {
+        key: "このカードは、自分の手札を{n}枚、ロストゾーンに置かなければ使えない。\
+              おたがいの場のポケモンについている「ポケモンのどうぐ」と場に出ている「スタジアム」の中から1枚選び、\
+              ロストゾーンに置く。",
+        build: |p, v| {
+            let lost = Destination::LostZone;
+            let options = [
+                move_one(
+                    CardSource::Tools(Target::BothFields),
+                    CardFilter::Any,
+                    lost,
+                    v,
+                )?,
+                move_one(CardSource::Stadium, CardFilter::Any, lost, v)?,
+            ];
+            let possible = Cond::Or(options.iter().map(|(cond, _)| cond.clone()).collect());
+            let cost = UseCost::LoseFromHand {
+                count: small(p.n(0)?)?,
+            };
+            let usage = UseEffect::new(one_of(&options, &[]));
+            Ok(usage.when(possible).cost(cost).into())
+        },
+    },
+    // 進化前のカードもロストゾーンに置き、手札にもどる効果とは持ち主が選ぶ（公式 Q&A のロストシティ）。
+    Whole {
+        key: "おたがいのポケモンがきぜつするたび、そのポケモンはトラッシュせずに、ロストゾーンに置く。\
+              （ポケモン以外のカードは、すべてトラッシュする。）",
+        build: |_, _| {
+            let lost = ContinuousEffect::KnockedOutToLostZone;
+            Ok(TrainerText::Passives(vec![both_fields(
+                both(Position::Any),
+                lost,
+            )]))
         },
     },
     // 進化ポケモンも出せる（公式 Q&A）。

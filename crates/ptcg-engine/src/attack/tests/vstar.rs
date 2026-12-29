@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
-use crate::catalog::{AbilityLimit, ContinuousEffect, PokemonAction, UseEffect};
+use crate::catalog::{
+    AbilityLimit, ContinuousEffect, FieldFilter, PokemonAction, Position, Recipients, Trigger,
+    TriggerWhen, UseEffect, Whose,
+};
 use crate::condition::SpecialCondition;
 use crate::effect::{
     AttackSource, Cond, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Target, Var,
@@ -20,6 +23,8 @@ const COPIER: CardId = CardId(2);
 const ASKER: CardId = CardId(3);
 const BENCH: CardId = CardId(4);
 /// 0：10 ダメージ。このあと、もう 1 回番を行う。1：相手の前の番のワザのダメージぶんのダメカンを、相手にのせる。
+/// 2：0 と同じで、自分にもダメカンを 1 個のせる。3：前の相手の番に自分のポケモンがきぜつしていたなら、相手にダメカンを
+/// 1 個のせる。4：10 ダメージ。自分にもダメカンを 1 個のせる。
 const LOOPER: CardId = CardId(5);
 
 const V0: Var = Var(0);
@@ -75,7 +80,16 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .effect(Effect::PlaceDamageCounters {
                     target: Target::Active(PlayerSpec::Opponent),
                     count: Expr::AttackDamageTaken(Target::This),
-                }),
+                })
+                .attack(&[], 10)
+                .effect(Effect::seq([counter(Target::This), Effect::ExtraTurn]))
+                .attack_without_damage(&[])
+                .effect(Effect::when(
+                    Cond::KnockedOutLastTurn(PlayerSpec::You),
+                    counter(Target::Active(PlayerSpec::Opponent)),
+                ))
+                .attack(&[], 10)
+                .effect(counter(Target::This)),
         )
         .build()
 }
@@ -319,4 +333,150 @@ fn the_opponents_last_turn_is_the_one_really_played() {
     game.use_attack(1);
     game.decision();
     assert_eq!(game.damage_counters(YOU), DamageCounters(2));
+}
+
+/// 公式 Q&A のディアルガGX「タイムレスGX」とアローラ サンドパン：もう 1 回番を行うプレイヤーから、サイドをとり、
+/// 新しいバトルポケモンを出す。
+#[test]
+fn the_player_of_the_extra_turn_goes_first_after_both_are_knocked_out() {
+    let side = || Side::new().bench(BENCH).prizes([BENCH; 3]).deck([BENCH; 6]);
+    for (attack, first) in [(2, YOU), (4, OPPONENT)] {
+        let mut game = Scenario::new(cards())
+            .turn(3)
+            .you(side().active(pokemon(LOOPER).counters(29)))
+            .opponent(side().active(pokemon(VSTAR).counters(29)))
+            .build();
+        game.state_mut().take_events();
+        game.use_attack(attack);
+        let take = DecisionKind::TakePrize { count: 1 };
+        for player in [first, first.opponent()] {
+            assert_eq!(game.waiting(), (player, take));
+            game.take_prize(0);
+        }
+        for player in [first, first.opponent()] {
+            let (waiting, kind) = game.waiting();
+            assert_eq!(waiting, player);
+            assert!(matches!(kind, DecisionKind::NewActive { .. }));
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+        }
+        assert_eq!(game.waiting(), (first, DecisionKind::MainAction));
+        let events = game.state_mut().take_events();
+        let mut owners = Vec::new();
+        for event in events.events() {
+            if let Event::KnockedOut { location, .. } = event {
+                owners.push(location.player);
+            }
+        }
+        assert_eq!(owners, [first, first.opponent()]);
+    }
+}
+
+/// おたがいのポケモンの特性を、次の相手の番の終わりまでなくす（オカルトマニア）。
+fn negate_abilities() -> Effect {
+    Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::You,
+        recipients: Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+        effect: ContinuousEffect::NegateAbilities,
+        duration: Duration::UntilEndOfOpponentsNextTurn,
+        per: None,
+    }
+}
+
+fn side_with_an_ability(active: CardId) -> Side {
+    let side = Side::new().active(active).bench(VSTAR);
+    side.prizes([BENCH; 3]).deck([BENCH; 6])
+}
+
+/// 公式 Q&A のオカルトマニアとチャーレムV：もう 1 回の番も、そのあとの相手の番も働く。
+#[test]
+fn an_effect_until_the_opponents_next_turn_lasts_through_the_extra_turn() {
+    let mut game = Scenario::new(cards())
+        .turn(3)
+        .you(side_with_an_ability(LOOPER))
+        .opponent(side_with_an_ability(VSTAR))
+        .build();
+    game.resolve(negate_abilities());
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(ability(&mut game), None);
+    pass(&mut game);
+    assert_eq!(ability(&mut game), None);
+    pass(&mut game);
+    assert!(ability(&mut game).is_some());
+}
+
+/// 公式 Q&A のオカルトマニアとチャーレムV：相手が前の番に使っていたなら、もう 1 回の番では働かない。
+#[test]
+fn an_effect_of_the_opponent_ends_before_the_extra_turn() {
+    let mut game = Scenario::new(cards())
+        .turn(3)
+        .you(side_with_an_ability(VSTAR))
+        .opponent(side_with_an_ability(LOOPER))
+        .build();
+    game.resolve(negate_abilities());
+    pass(&mut game);
+    assert_eq!(ability(&mut game), None);
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert!(ability(&mut game).is_some());
+}
+
+/// プレイヤーが待つ「次の相手の番の終わり」も、もう 1 回の番のあとの、相手の番になる。
+#[test]
+fn a_listener_waits_for_the_turn_after_the_extra_one() {
+    let mut game = scenario(LOOPER, VSTAR).build();
+    game.resolve(Effect::ListenForYou {
+        trigger: Box::new(Trigger {
+            when: TriggerWhen::EndOfTurn(Whose::Opponent),
+            effect: Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::Const(5),
+            },
+        }),
+        duration: Duration::UntilEndOfOpponentsNextTurn,
+    });
+    game.use_attack(0);
+    pass(&mut game);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(1));
+    pass(&mut game);
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(6));
+}
+
+/// もう 1 回の番でも、前の相手の番のきぜつととられたサイドが分かる。そのあとの相手の番には残らない。
+#[test]
+fn the_knock_outs_of_the_opponents_last_turn_are_kept_for_the_extra_turn() {
+    let mut game = Scenario::new(cards())
+        .turn(3)
+        .you(side_with_an_ability(VSTAR))
+        .opponent(
+            Side::new()
+                .active(pokemon(BENCH).counters(5))
+                .bench(LOOPER)
+                .prizes([BENCH; 3])
+                .deck([BENCH; 6]),
+        )
+        .build();
+    let last_turn = |game: &Game| {
+        let (history, turn) = (game.state().history(), game.state().turn());
+        (
+            history.knocked_out_last_turn(turn, OPPONENT),
+            history.knock_outs_last_turn(turn, OPPONENT).count(),
+            history.prizes_taken_last_turn(turn, YOU),
+        )
+    };
+    game.use_attack(PLAIN_ATTACK);
+    game.take_prize(0);
+    let promote = game.decision().choices()[0];
+    game.apply(promote);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(last_turn(&game), (true, 1, 1));
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(last_turn(&game), (true, 1, 1));
+    game.use_attack(3);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(game.damage_counters(YOU), DamageCounters(2));
+    assert_eq!(last_turn(&game), (false, 0, 0));
 }

@@ -86,6 +86,7 @@ fn numbers(info: &InformationSet) -> Vec<CardIdx> {
             numbers.extend(pokemon.tools());
         }
         numbers.extend(zones.discard());
+        numbers.extend(zones.lost_zone());
         numbers.extend(zones.cards(Zone::Stadium));
         if player == info.me {
             numbers.extend(zones.hand());
@@ -295,7 +296,23 @@ fn an_effect_on_the_player_can_depend_on_the_active_user() {
     let user = info.base.zones(THEM).active().unwrap().id();
     info.base.player_effects_mut().left_active(user);
     assert!(info.observe().player(ME).effects().is_empty());
+    // 退化して出どころのカードが場をはなれても、使ったポケモンはバトル場にいる。
     situation.own.public.effects = vec![effect(None)];
+    let mut info = situation.information_set(catalog()).unwrap();
+    let written = info.situation().unwrap();
+    let written = &written.own.public.effects[0];
+    assert!(written.while_user_active);
+    let user = info.base.zones(THEM).active().unwrap().id();
+    info.base.player_effects_mut().left_active(user);
+    assert!(info.observe().player(ME).effects().is_empty());
+    // トレーナーズの効果に、使ったポケモンはいない。
+    let mut by_trainer = effect(None);
+    by_trainer.source = SourceCard::Trainer(SeenCard {
+        owner: THEM,
+        id: ITEM,
+        pokemon: None,
+    });
+    situation.own.public.effects = vec![by_trainer];
     let error = situation.information_set(catalog()).unwrap_err();
     assert!(matches!(error, SituationError::NoSuchPokemon { .. }));
 }
@@ -583,7 +600,8 @@ fn small_situation() -> Situation {
     let mut deck_list = vec![BASIC; 4];
     deck_list.extend([ENERGY; 56]);
     let mut own = PublicSide::new(PokemonSituation::new(BASIC));
-    own.discard = vec![ENERGY; 2];
+    own.discard = vec![ENERGY];
+    own.lost_zone = vec![ENERGY];
     Situation {
         me: ME,
         scene: Scene::MainAction,
@@ -1006,6 +1024,7 @@ fn oversized_input_is_refused() {
     let most = || Expr::Const(u16::MAX);
     let product = Expr::Mul(Box::new(most()), Box::new(most()));
     let coins = Effect::FlipCoins {
+        player: PlayerSpec::You,
         flips: Flips::Times(product.clone()),
         store: Var(0),
     };

@@ -6,7 +6,7 @@ use ptcg_cards::parts::{generated_abilities, generated_trainers};
 
 use super::usage::{ability_steps, trainer_steps};
 use super::*;
-use crate::phrase::{cards, field, fossils};
+use crate::phrase::{cards, field, fossils, lost_zone};
 
 /// 登録の鍵を、ワザの効果文にする。
 fn attack_text(key: &str) -> String {
@@ -61,8 +61,13 @@ fn every_new_phrase_is_used() {
         field::NAMED,
         fossils::PHRASES,
         fossils::NAMED,
+        lost_zone::PHRASES,
     ];
-    let conditions = [field::CONDITIONS, field::NAMED_CONDITIONS];
+    let conditions = [
+        field::CONDITIONS,
+        field::NAMED_CONDITIONS,
+        lost_zone::CONDITIONS,
+    ];
     let unused: Vec<&str> = phrases
         .iter()
         .flat_map(|table| table.iter().map(|phrase| phrase.key))

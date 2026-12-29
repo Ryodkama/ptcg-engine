@@ -18,8 +18,12 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 
 /// [`FullTimeline`] と [`PlayerTimeline`] の JSON の形の版。形を変えたら上げる。
 /// 2 で [`Event::DamageCountersMoved`](ptcg_engine::event::Event::DamageCountersMoved) を、
-/// 3 で [`Event::HandAbilityUsed`](ptcg_engine::event::Event::HandAbilityUsed) を足した。
-pub const TIMELINE_FORMAT: u32 = 3;
+/// 3 で [`Event::HandAbilityUsed`](ptcg_engine::event::Event::HandAbilityUsed) を、
+/// 4 で [`Event::NameTold`](ptcg_engine::event::Event::NameTold) と
+/// [`Event::HpAnswered`](ptcg_engine::event::Event::HpAnswered) を、
+/// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を、
+/// 6 でロストゾーンを、7 で効果で持った特性を足した。
+pub const TIMELINE_FORMAT: u32 = 7;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -257,7 +261,7 @@ fn labels(
     Ok(labels)
 }
 
-/// `value` の中の [`CardView`] の名前を足す。
+/// `value` の中の [`CardView`] と、伝えた名前を足す。
 fn add_labels(
     value: &Value,
     label: &impl Fn(CardId) -> Option<CardLabel>,
@@ -266,7 +270,8 @@ fn add_labels(
     match value {
         Value::Object(fields) => {
             let id = fields.get("idx").and(fields.get("id"));
-            let id = id.and_then(Value::as_u64);
+            // 名前だけを伝える出来事の `name` は、その名前のカードの ID。
+            let id = id.or(fields.get("name")).and_then(Value::as_u64);
             if let Some(id) = id.and_then(|id| u32::try_from(id).ok()).map(CardId)
                 && !labels.contains_key(&id)
                 && let Some(label) = label(id)

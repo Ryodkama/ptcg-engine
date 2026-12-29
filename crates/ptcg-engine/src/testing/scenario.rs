@@ -173,6 +173,7 @@ pub struct Side {
     prizes: Vec<CardId>,
     discard: Vec<CardId>,
     stadium: Vec<CardId>,
+    lost_zone: Vec<CardId>,
 }
 
 impl Side {
@@ -220,6 +221,12 @@ impl Side {
         self
     }
 
+    /// ロストゾーン。並びは置いた順。
+    pub fn lost_zone(mut self, cards: impl IntoIterator<Item = CardId>) -> Self {
+        self.lost_zone.extend(cards);
+        self
+    }
+
     /// 場に出ているスタジアム。2 枚を組み合わせるスタジアムは、どちらか 1 枚を渡せば、もう 1 枚も置く。
     pub fn stadium(self, card: CardId) -> Self {
         Self {
@@ -237,6 +244,7 @@ impl Side {
             .chain(self.prizes.iter().copied())
             .chain(self.discard.iter().copied())
             .chain(self.stadium.iter().copied())
+            .chain(self.lost_zone.iter().copied())
     }
 
     /// 状態を作るときの山札。置くカードを下に、山札のカードを上にする。
@@ -290,6 +298,7 @@ impl Side {
             (Zone::Prizes, self.prizes.len()),
             (Zone::Discard, self.discard.len()),
             (Zone::Stadium, self.stadium.len()),
+            (Zone::LostZone, self.lost_zone.len()),
         ] {
             for _ in 0..count {
                 let card = next();
@@ -550,8 +559,7 @@ impl Game {
         self.active(player).damage_counters()
     }
 
-    /// `player` の `zone`（山札、手札、トラッシュ、サイド、スタジアム、使用中）のカード ID。山札は上から、
-    /// ほかは領域の並びのとおり。場のポケモンは [`Game::active`] と [`Game::bench`] で見る。
+    /// `player` の `zone`（場のほか）のカード ID。山札は上から、ほかは領域の並びのとおり。場のポケモンは [`Game::active`] と [`Game::bench`] で見る。
     ///
     /// # Panics
     ///
@@ -565,6 +573,7 @@ impl Game {
             Zone::Discard => zones.discard().to_vec(),
             Zone::Prizes => zones.prizes().to_vec(),
             Zone::Playing => zones.playing().to_vec(),
+            Zone::LostZone => zones.lost_zone().to_vec(),
             Zone::Stadium => zones.cards(Zone::Stadium).collect(),
             Zone::Active | Zone::Bench => panic!("場のポケモンは active と bench で見る"),
         };

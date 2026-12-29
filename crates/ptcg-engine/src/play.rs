@@ -10,20 +10,23 @@ mod trainer;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
-use crate::catalog::{UseCost, UseEffect};
+use crate::catalog::{EffectSlot, UseCost, UseEffect};
 use crate::config::RuleSet;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::effect::{CardFilter, EffectFrame, cabt_skips_check, holds_when_playing, may_change};
-use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
+use crate::effect::{
+    CardFilter, EffectFrame, cabt_condition_holds, cabt_skips_check, holds_when_playing, may_change,
+};
+use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{
-    ability_choices, benched_from_hand, hand_ability_choices, is_declared, use_ability,
+    ability_choices, benched_from_hand, hand_ability_choices, is_declared, prize_ability_choices,
+    use_ability, use_prize_ability,
 };
 pub(crate) use trainer::{
     attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
@@ -33,7 +36,7 @@ pub(crate) use trainer::{
 /// 使うときの処理の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum PlayFrame {
-    /// コストとして、`player` の手札から `filter` のカードを 1 枚ずつ選んでトラッシュする。
+    /// コストとして、`player` の手札から `filter` のカードを 1 枚ずつ選んで、トラッシュするかロストゾーンに置く。
     PayCost {
         /// 使うトレーナーズか、特性を持つポケモンのカード。
         source: CardIdx,
@@ -45,6 +48,9 @@ pub(crate) enum PlayFrame {
         count: u8,
         /// これまでにトラッシュした枚数。
         paid: u8,
+        /// トラッシュせず、ロストゾーンに置くか。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lose: bool,
     },
     /// 効果を解決し終えたグッズかサポート `card` を、持ち主のトラッシュへ移す。
     Discard {
@@ -81,6 +87,7 @@ impl PlayFrame {
                 ref filter,
                 count,
                 paid,
+                ..
             } => {
                 let picks = Picks::exactly(count).with_picked(paid)?;
                 let cards = cost_cards(state, player, filter, None);
@@ -132,6 +139,7 @@ impl PlayFrame {
             filter,
             count,
             paid,
+            lose,
         } = self
         else {
             return Err(InternalError::UnexpectedChoice(choice));
@@ -139,10 +147,11 @@ impl PlayFrame {
         let Choice::Card(card) = choice else {
             return Err(InternalError::UnexpectedChoice(choice));
         };
+        let to = if lose { Zone::LostZone } else { Zone::Discard };
         state.move_card(
             card,
             Location::new(player, Zone::Hand),
-            Location::new(player, Zone::Discard),
+            Location::new(player, to),
         )?;
         // 判断は払い終える前にだけ出すので、あふれない。
         state.push_frame(Frame::Play(PlayFrame::PayCost {
@@ -151,6 +160,7 @@ impl PlayFrame {
             filter,
             count,
             paid: paid.saturating_add(1),
+            lose,
         }));
         Ok(())
     }
@@ -164,13 +174,17 @@ impl PlayFrame {
                 ref filter,
                 count,
                 paid,
+                lose,
             } => {
+                let cost = if lose {
+                    UseCost::LoseFromHand { count }
+                } else {
+                    let filter = filter.clone();
+                    UseCost::DiscardFromHand { filter, count }
+                };
                 paid <= count
                     && state.turn().is_some_and(|turn| turn.player() == player)
-                    && source_costs(state, player, source).contains(&UseCost::DiscardFromHand {
-                        filter: filter.clone(),
-                        count,
-                    })
+                    && source_costs(state, player, source).contains(&cost)
             }
             PlayFrame::Discard { card } => state.card(card).is_some(),
         }
@@ -214,30 +228,31 @@ struct User {
     pokemon: Option<PokemonId>,
     /// 使っているトレーナーズか、手札にあるときに使う特性のカード。使うときには手札を離れている。場の特性なら `None`。
     playing: Option<CardIdx>,
+    /// 効果の書かれたカードと、その中の位置。
+    text: (CardId, EffectSlot),
 }
 
 /// `usage` を今使えるか。使える条件を満たし、コストを払え、使っても何も変わらないと
-/// 分かってはいない（上級ガイド p.7、9〜11）。
+/// 分かってはいない（上級ガイド p.7、9〜11）。互換モードでは、C++ 版の条件があれば、コストのほかはそれだけを確かめる。
 fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
-    holds_when_playing(
-        state,
-        &usage.condition,
-        user.player,
-        user.pokemon,
-        user.playing,
-    ) && usage
-        .cost
-        .as_ref()
-        .is_none_or(|cost| can_pay(state, cost, user))
+    let User {
+        player,
+        pokemon,
+        playing,
+        text,
+    } = user;
+    let payable = || {
+        let cost = usage.cost.as_ref();
+        cost.is_none_or(|cost| can_pay(state, cost, user))
+    };
+    if let Some(holds) = cabt_condition_holds(state, text, player, pokemon, playing) {
+        return holds && payable();
+    }
+    let cost = usage.cost.as_ref();
+    holds_when_playing(state, &usage.condition, player, pokemon, playing)
+        && payable()
         && (rule_skips_check(state, usage)
-            || may_change(
-                state,
-                &usage.effect,
-                user.player,
-                user.pokemon,
-                user.playing,
-                usage.cost.as_ref(),
-            ))
+            || may_change(state, &usage.effect, player, pokemon, playing, cost))
 }
 
 /// 設定のルールで、何も変わらないと分かっていても `usage` を使えるか
@@ -253,6 +268,10 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
     match cost {
         UseCost::DiscardFromHand { filter, count } => {
             cost_cards(state, user.player, filter, user.playing).len() >= usize::from(*count)
+        }
+        UseCost::LoseFromHand { count } => {
+            cost_cards(state, user.player, &CardFilter::Any, user.playing).len()
+                >= usize::from(*count)
         }
         UseCost::KnockOutThis => user.pokemon.is_some(),
         UseCost::DiscardThis => user.playing.is_some(),
@@ -293,6 +312,15 @@ fn start(
             filter,
             count,
             paid: 0,
+            lose: false,
+        }),
+        Some(UseCost::LoseFromHand { count }) => Some(PlayFrame::PayCost {
+            source: origin.card(),
+            player,
+            filter: CardFilter::Any,
+            count,
+            paid: 0,
+            lose: true,
         }),
         // きぜつの処理は、効果のあとに積む確認で行う。
         Some(UseCost::KnockOutThis) => {

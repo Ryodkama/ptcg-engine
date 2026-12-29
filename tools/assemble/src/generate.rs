@@ -619,7 +619,7 @@ mod tests {
                  （値 マヒ、相手のバトルポケモン）\n\
                  Entry { key: \"コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。\", \
                  build: |_| Ok(effects(Effect::seq([\
-                 Effect::FlipCoins { flips: Flips::Times(n(1)), store: Var(0) }, \
+                 Effect::FlipCoins { player: PlayerSpec::You, flips: Flips::Times(n(1)), store: Var(0) }, \
                  Effect::when(Cond::heads(Var(0)), Effect::apply_condition(\
                  Target::Active(PlayerSpec::Opponent), SpecialCondition::Paralyzed))]))) },"
             ),

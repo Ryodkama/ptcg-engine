@@ -48,6 +48,23 @@ pub(crate) const RESTS: &[(&str, Rest)] = &[
         },
     ),
     (
+        "残りのカードはロストゾーンに置く。",
+        |looked, _, vars| {
+            let cards = vars.fresh()?;
+            Ok(vec![
+                Effect::CollectCards {
+                    from: CardSource::Looked(looked),
+                    filter: CardFilter::Any,
+                    store: cards,
+                },
+                Effect::MoveCards {
+                    cards,
+                    to: Destination::LostZone,
+                },
+            ])
+        },
+    ),
+    (
         "残りのカードは、山札の下にもどす。",
         |looked, _, vars| Ok(vec![Effect::put_looked_on_bottom(looked, vars.fresh()?)]),
     ),
@@ -690,6 +707,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let tails = mul(Expr::Tails(coin), p.n(1)?);
             effect(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

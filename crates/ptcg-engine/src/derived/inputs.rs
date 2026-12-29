@@ -45,6 +45,7 @@ pub(super) struct FieldInput {
 pub(super) struct Counts {
     prizes_taken: [usize; 2],
     hands: [usize; 2],
+    lost_zones: [usize; 2],
     /// トラッシュにある、この名前のカードの枚数。
     discarded: Vec<(PlayerId, CardId, usize)>,
     /// トラッシュに、名前にこの言葉がつくカードがあるプレイヤー。
@@ -71,6 +72,11 @@ impl Counts {
     /// `player` の手札の枚数。
     pub(super) fn hand(&self, player: PlayerId) -> usize {
         Self::of(self.hands, player)
+    }
+
+    /// `player` のロストゾーンの枚数。
+    pub(super) fn lost_zone(&self, player: PlayerId) -> usize {
+        Self::of(self.lost_zones, player)
     }
 
     /// `player` のトラッシュにある、`named` と同じ名前のカードの枚数。
@@ -248,6 +254,7 @@ impl Inputs {
             reads.field_state |= more.field_state;
             reads.prizes |= more.prizes;
             reads.hands |= more.hands;
+            reads.lost_zones |= more.lost_zones;
             if let Some(named) = more.discarded
                 && !discarded.contains(&(player, named))
             {
@@ -299,6 +306,10 @@ impl Inputs {
         }
         if reads.hands {
             self.counts.hands = PlayerId::ALL.map(|player| state.zones(player).hand().len());
+        }
+        if reads.lost_zones {
+            self.counts.lost_zones =
+                PlayerId::ALL.map(|player| state.zones(player).lost_zone().len());
         }
         for (player, named) in discarded {
             let name = catalog.name_id(named);
