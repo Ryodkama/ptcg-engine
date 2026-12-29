@@ -485,6 +485,8 @@ impl Recorder {
                 };
                 self.events.push(Event::YesNo(player, yes));
             }
+            // 使える特性が無いのに聞くのは、手札が相手に分からないようにするためで、C++ 版は聞かない。
+            DecisionKind::DeclaredAbility if decision.choices() == [Choice::Done] => {}
             DecisionKind::DeclaredAbility => {
                 self.optional(state, "declare", decision, choice, Event::Declare)?;
             }
