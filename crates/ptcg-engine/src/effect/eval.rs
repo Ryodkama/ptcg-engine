@@ -744,7 +744,7 @@ impl<'a> Scope<'a> {
                     // 山札は上から順にする。
                     CardZone::Deck => zones.deck().iter().rev().copied().filter(keep).collect(),
                     CardZone::Hand => self.hand(player).filter(keep).collect(),
-                    // 動かせないカードは、選べない。
+                    // 手札にも山札にももどせないカードは、選べない。
                     CardZone::Discard => {
                         let id = |card| state.card(card).map(CardInstance::id);
                         let stays = |&card: &CardIdx| {
@@ -753,7 +753,12 @@ impl<'a> Scope<'a> {
                         let cards = zones.discard().iter().copied().filter(keep);
                         cards.filter(|card| !stays(card)).collect()
                     }
+                    CardZone::LostZone => zones.lost_zone().iter().copied().filter(keep).collect(),
                 };
+            }
+            CardSource::WholeDiscard(player) => {
+                let discard = state.zones(self.player(player)).discard();
+                return discard.iter().copied().filter(keep).collect();
             }
             CardSource::Looked(var) => self
                 .vars
@@ -838,9 +843,13 @@ impl<'a> Scope<'a> {
                     CardZone::Deck => zones.deck().len(),
                     CardZone::Hand => self.hand(player).count(),
                     CardZone::Discard => zones.discard().len(),
+                    CardZone::LostZone => zones.lost_zone().len(),
                 })
             }
-            Expr::CardsMatching { from, filter } => len(self.source_cards(*from, filter).len()),
+            Expr::CardsMatching { from, filter } => {
+                len(self.source_cards(from.counted(), filter).len())
+            }
+            Expr::SelectableCards { from, filter } => len(self.source_cards(*from, filter).len()),
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
@@ -1165,7 +1174,7 @@ pub(crate) fn same_name(state: &GameState, pokemon: CardIdx, card: CardId) -> bo
 }
 
 /// ポケモンのカード `pokemon` と同じ名前のカードが、`owner` の見えていない領域に残っているかもしれないか。
-/// 場とトラッシュは、相手にも見えている。
+/// 場、トラッシュ、ロストゾーンは、相手にも見えている。
 fn may_remain(state: &GameState, owner: PlayerId, pokemon: CardIdx) -> bool {
     /// 名前が違っても、合わせて 1 枚しかデッキに入れられない区分。
     const ONE_PER_DECK: [CardTag; 2] = [CardTag::Radiant, CardTag::Star];
@@ -1181,6 +1190,7 @@ fn may_remain(state: &GameState, owner: PlayerId, pokemon: CardIdx) -> bool {
                     .chain([pokemon.card()])
             })
             .chain(zones.discard().iter().copied())
+            .chain(zones.lost_zone().iter().copied())
     };
     let one_per_deck = ONE_PER_DECK
         .into_iter()

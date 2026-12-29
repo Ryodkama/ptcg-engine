@@ -701,10 +701,11 @@ fn shuffled_orders(
     Ok(orders)
 }
 
-/// `player` の手札から山札かトラッシュへ動いたカード。動いた順。
+/// `player` の手札から山札、トラッシュ、ロストゾーンへ動いたカード。動いた順。
 fn left_hand(player: PlayerId, events: &[EngineEvent]) -> Vec<CardIdx> {
     let hand = Location::new(player, Zone::Hand);
-    let away = [Zone::Deck, Zone::Discard].map(|zone| Location::new(player, zone));
+    let away = [Zone::Deck, Zone::Discard, Zone::LostZone];
+    let away = away.map(|zone| Location::new(player, zone));
     events
         .iter()
         .flat_map(deck_moves)
@@ -877,6 +878,7 @@ fn card_token(state: &GameState, chooser: PlayerId, card: CardIdx) -> Option<Str
             ("deck", zones.deck()),
             ("hand", zones.hand()),
             ("discard", zones.discard()),
+            ("lost_zone", zones.lost_zone()),
             ("prize", zones.prizes()),
             ("playing", zones.playing()),
         ];

@@ -521,6 +521,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 このポケモンについているエネルギーをすべて、ロストゾーンに置く。
+    Entry {
+        key: "このポケモンについているエネルギーをすべて、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ])))
+        },
+    },
     // 全体 このポケモンについているエネルギーをすべてトラッシュし、自分のサイドを{n}枚とる。（値 1）
     Entry {
         key: "このポケモンについているエネルギーをすべてトラッシュし、\
@@ -1786,6 +1803,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 相手のバトルポケモンについているエネルギーを{n}個選び、ロストゾーンに置く。（値 1）
+    Entry {
+        key: "相手のバトルポケモンについているエネルギーを1個選び、\
+              ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ])))
+        },
+    },
     // 句 相手のバトルポケモンについているエネルギーを{n}個選び、相手の手札にもどす。（値 1）
     Entry {
         key: "相手のバトルポケモンについているエネルギーを1個選び、\
@@ -2010,6 +2047,51 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ]),
             )))
+        },
+    },
+    // 句 相手の場のポケモンについている{energy}を{n}個選び、ロストゾーンに置く。（値 1、特殊エネルギー）
+    Entry {
+        key: "相手の場のポケモンについている特殊エネルギーを1個選び、\
+              ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
+                    filter: CardFilter::AllOf(vec![
+                        CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::AnyTrainer,
+                        ]))),
+                        CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                    ]),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ])))
+        },
+    },
+    // 句 自分の場のポケモンについている{energy}を{n}個選び、ロストゾーンに置く。（値 2、エネルギー）
+    Entry {
+        key: "自分の場のポケモンについているエネルギーを2個選び、ロストゾーンに置く。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ])))
         },
     },
     // 全体 自分の場のポケモンについているエネルギーを好きなだけ選び、自分のポケモンに好きなようにつけ替える。

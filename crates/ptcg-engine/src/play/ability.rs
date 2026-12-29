@@ -100,7 +100,8 @@ fn usable_outside_play(
 }
 
 /// `player` が、とろうとしているサイド `card` で、手札に加える前に使える特性。自分の番に、ウラのサイドをとるとき
-/// だけ使える（公式 Q&A のラッキー「ラッキーボーナス」）。
+/// だけ使える（公式 Q&A のラッキー「ラッキーボーナス」）。ロストゾーンに置くなら使えない（公式 Q&A のガメノデス
+/// 「ロストブロック」とトレジャーエネルギー）。
 pub(crate) fn prize_ability_choices(
     state: &GameState,
     player: PlayerId,
@@ -111,7 +112,7 @@ pub(crate) fn prize_ability_choices(
     let Some(id) = state.card(card).map(|card| card.id()) else {
         return Vec::new();
     };
-    if !own_turn || state.is_face_up_prize(card) {
+    if !own_turn || state.is_face_up_prize(card) || state.derived().loses_prizes(player) {
         return Vec::new();
     }
     usable_outside_play(state, player, card, id, |ability| {

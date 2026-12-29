@@ -313,6 +313,7 @@ fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
                 CardZone::Hand => you.hand([ENERGY]).deck([FILL; 2]),
                 CardZone::Deck => you.deck([ENERGY, FILL, FILL]),
                 CardZone::Discard => you.discard([ENERGY]).deck([FILL; 2]),
+                CardZone::LostZone => you.lost_zone([ENERGY]).deck([FILL; 2]),
             };
             let mut game = Scenario::new(cards)
                 .you(you)

@@ -25,6 +25,7 @@ row! {
         own_deck: Number, "自分の山札の枚数";
         own_prizes: Number, "自分のサイドの枚数";
         own_discard: Number, "自分のトラッシュの枚数";
+        own_lost_zone: Number, "自分のロストゾーンの枚数";
         own_bench: Number, "自分のベンチのポケモンの数";
         own_bench_capacity: Number, "自分のベンチの枠の数";
         own_has_basic: Category(v::ANSWER), "準備で、自分がたねポケモンがあると伝えたか";
@@ -33,6 +34,7 @@ row! {
         opponent_deck: Number, "相手の山札の枚数";
         opponent_prizes: Number, "相手のサイドの枚数";
         opponent_discard: Number, "相手のトラッシュの枚数";
+        opponent_lost_zone: Number, "相手のロストゾーンの枚数";
         opponent_bench: Number, "相手のベンチのポケモンの数";
         opponent_bench_capacity: Number, "相手のベンチの枠の数";
         opponent_has_basic: Category(v::ANSWER), "準備で、相手がたねポケモンがあると伝えたか";

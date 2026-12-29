@@ -30,6 +30,8 @@ const EX: CardId = CardId(3);
 const LUCKY: CardId = CardId(4);
 /// 場にいるかぎり、おたがいの場の特性をなくす。
 const SILENCER: CardId = CardId(5);
+/// 相手がとるサイドを、ロストゾーンに置かせる。
+const BLOCKER: CardId = CardId(7);
 /// サイドを 1 枚とるグッズ。
 const TAKE_ITEM: CardId = CardId(6);
 
@@ -73,6 +75,10 @@ fn cards() -> Arc<dyn CardCatalog> {
         Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
         ContinuousEffect::NegateAbilities,
     );
+    let block = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::PrizesToLostZone,
+    );
     let faint = Effect::KnockOut {
         target: Target::This,
     };
@@ -85,6 +91,7 @@ fn cards() -> Arc<dyn CardCatalog> {
             basic(60).activated_as_prize("ラッキー", lucky_bonus()),
         )
         .add_pokemon(SILENCER, basic(100).ability([silence]))
+        .add_pokemon(BLOCKER, basic(100).ability([block]))
         .add_item(TAKE_ITEM, UseEffect::new(take_one()))
         .build()
 }
@@ -186,6 +193,21 @@ fn a_declined_prize_goes_to_the_hand() {
     assert_eq!(next(&mut game).0, OPPONENT);
     assert!(bench(&game).is_empty());
     assert_eq!(game.ids(YOU, Zone::Prizes).len(), 2);
+}
+
+/// 相手の効果でロストゾーンに置くサイドでは、使えない（公式 Q&A のガメノデス「ロストブロック」とトレジャー
+/// エネルギー）。
+#[test]
+fn a_prize_sent_to_the_lost_zone_cannot_be_used() {
+    let you = Side::new().active(ATTACKER).prizes([LUCKY, PLAIN]);
+    let mut game = game(you, Side::new().active(PLAIN).bench(BLOCKER), &[]);
+    game.use_attack(0);
+    assert_eq!(next(&mut game), taking(1));
+    game.take_prize(0);
+    assert_eq!(next(&mut game).0, OPPONENT);
+    assert_eq!(game.ids(YOU, Zone::LostZone), [LUCKY]);
+    assert!(bench(&game).is_empty());
+    assert!(game.ids(YOU, Zone::Hand).is_empty());
 }
 
 /// 相手には、使うまで、どのカードをとったかが見えない。

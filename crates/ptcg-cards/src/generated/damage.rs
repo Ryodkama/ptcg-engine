@@ -157,6 +157,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "おたがいのポケモン全員についているエネルギーの数×30ダメージ。",
         build: |_| Ok(times_damage(Expr::Energies(Target::BothFields), 30)),
     },
+    // 句 おたがいのロストゾーンにある「ポケモンのどうぐ」の枚数×{n}ダメージ。（値 20）
+    Entry {
+        key: "おたがいのロストゾーンにある「ポケモンのどうぐ」の枚数×20ダメージ。",
+        build: |_| {
+            Ok(times_damage(
+                add(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::LostZone,
+                        },
+                        filter: CardFilter::Trainer(TrainerKind::Tool),
+                    },
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::LostZone,
+                        },
+                        filter: CardFilter::Trainer(TrainerKind::Tool),
+                    },
+                ),
+                20,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 40、おたがいの場の、名前に「ドガース」または「マタドガス」とつくポケモンの数）
     Entry {
         key: "おたがいの場の、\
@@ -939,6 +964,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(times_damage(Expr::Heads(Var(0)), 90)))
+        },
+    },
+    // 規則 このポケモンについているエネルギーを{n}個、ロストゾーンに置き、（値 2） ＋ 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、120）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "このポケモンについているエネルギーを2個、ロストゾーンに置き、\
+              相手のベンチポケモン1匹にも、120ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(2)),
+                    store: Var(0),
+                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(120))),
+                ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ])))
         },
     },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、120）
@@ -12461,6 +12518,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 n(10),
             )))
+        },
+    },
+    // 句 自分のトラッシュにある「ポケモンのどうぐ」を好きなだけロストゾーンに置き、その枚数×{n}ダメージ追加。（値 40）
+    Entry {
+        key: "自分のトラッシュにある「ポケモンのどうぐ」を好きなだけロストゾーンに置き\
+              、その枚数×40ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::WholeDiscard(PlayerSpec::You),
+                    filter: CardFilter::Trainer(TrainerKind::Tool),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ]))
+            .and(bonus_damage(mul(Expr::Count(Var(0)), n(40)))))
         },
     },
     // 句 {count}×{n}ダメージ追加。（値 10、自分のトラッシュにある「古代」のカードの枚数）

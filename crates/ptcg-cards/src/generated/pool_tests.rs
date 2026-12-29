@@ -6,6 +6,7 @@ mod attacks;
 mod continuous;
 mod hand;
 mod last_cards;
+mod lost_zone;
 mod obsidian;
 mod older;
 mod older_phrases;
