@@ -18,9 +18,10 @@ use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackDef;
-use crate::effect::{CustomFn, CustomId};
+use crate::effect::{Cond, CustomFn, CustomId};
 use crate::ids::{
-    AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, Skill, SkillNameId,
+    AbilityIndex, AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, Skill,
+    SkillNameId,
 };
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
@@ -39,6 +40,30 @@ pub use trigger::{
     AttachedTo, Declared, DeclaredWhen, MovedPokemon, Trigger, TriggerPokemon, TriggerWhen,
 };
 pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
+
+/// カードの中の効果の位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EffectSlot {
+    /// この並び順のワザ。
+    Attack(AttackIndex),
+    /// この並び順の特性。
+    Ability(AbilityIndex),
+    /// トレーナーズの効果。
+    Trainer,
+    /// 特殊エネルギーの効果。
+    SpecialEnergy,
+}
+
+impl fmt::Display for EffectSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EffectSlot::Attack(i) => write!(f, "{} 番目のワザ", i.0),
+            EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
+            EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
+            EffectSlot::SpecialEnergy => f.write_str("特殊エネルギーの効果"),
+        }
+    }
+}
 
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
 ///
@@ -102,6 +127,13 @@ pub trait CardCatalog: Send + Sync {
     /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
     /// ダメージの表記だけで決まる。
     fn attack_def(&self, _id: CardId, _attack: AttackIndex) -> Option<&AttackDef> {
+        None
+    }
+
+    /// 互換モードで、`id` のカードの `slot` の効果（ワザ、特性、グッズ、サポート）を使える条件。あれば、カードに
+    /// 書かれた使える条件と、何も変わらないかの判定の代わりに、これだけを確かめる（docs/design.md 7 章「C++ 版との
+    /// 互換モード」）。既定では、どの効果にも無い。
+    fn cabt_condition(&self, _id: CardId, _slot: EffectSlot) -> Option<&Cond> {
         None
     }
 
@@ -447,6 +479,11 @@ impl Catalog {
     /// `id` のカードの種類。
     pub(crate) fn kind(&self, id: CardId) -> Option<CardKind> {
         self.0.kind(id)
+    }
+
+    /// 互換モードで、`id` のカードの `slot` の効果を使える条件。
+    pub(crate) fn cabt_condition(&self, id: CardId, slot: EffectSlot) -> Option<&Cond> {
+        self.0.cabt_condition(id, slot)
     }
 
     /// `id` が、場に出せるたねポケモンか。知らない ID は、たねポケモンとして扱わない。
