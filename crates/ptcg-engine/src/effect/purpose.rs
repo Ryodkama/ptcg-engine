@@ -440,7 +440,9 @@ impl<'a> Tracer<'a> {
             Effect::Reveal { cards } => self.add_if(self.holds(*cards), Purpose::Reveal),
             // 使いみちは、続けて行う命令が決める。
             Effect::TellName { .. } => {}
-            Effect::AnswerHp { store, .. } => self.store(*store, false),
+            Effect::AnswerHp { store, .. } | Effect::PlayRockPaperScissors { store } => {
+                self.store(*store, false)
+            }
             Effect::ShuffleToDeckBottom { cards } => {
                 self.add_if(self.holds(*cards), Purpose::ToDeckBottom);
             }

@@ -1,7 +1,7 @@
 //! 手札とトラッシュにあるポケモンの特性をなくす継続効果のテスト（#273）。
 
 use super::*;
-use crate::catalog::{AbilityHolder, UseEffect};
+use crate::catalog::{AbilityHolder, UseEffect, UseFrom};
 use crate::effect::{CardFilter, CardSource, CardZone, Cond, Destination, Effect, Selection, Var};
 
 /// 手札にあるなら、自身をトラッシュして山札を 1 枚引く。たねポケモン。
@@ -15,6 +15,9 @@ const HIDDEN_STAGE1: CardId = CardId(33);
 const FETCH: CardId = CardId(34);
 /// 特性を持つポケモンを、手札から出せなくする特性を持つ。
 const GUARD: CardId = CardId(35);
+/// トラッシュにあるなら、山札を 1 枚引く特性と、同じ効果のトレーナーズ。
+const BURIED: CardId = CardId(36);
+const BURIED_ITEM: CardId = CardId(37);
 const V0: Var = Var(0);
 
 fn cards(holder: AbilityHolder) -> Arc<dyn CardCatalog> {
@@ -52,8 +55,14 @@ fn cards(holder: AbilityHolder) -> Arc<dyn CardCatalog> {
             .add_pokemon(GUARD, with_ability([forbid]))
             .add_pokemon(
                 DRAWER,
-                basic().activated_in_hand("ひく", UseEffect::new(draw)),
+                basic().activated_in_hand("ひく", UseEffect::new(draw.clone())),
             )
+            .add_pokemon(
+                BURIED,
+                basic().activated_from("ほる", UseFrom::Discard, UseEffect::new(draw.clone())),
+            )
+            .add_item(BURIED_ITEM, UseEffect::new(draw.clone()))
+            .used_from(BURIED_ITEM, UseFrom::Discard, UseEffect::new(draw))
             .add_pokemon(LEAPER, stage1().benched_from_hand(Cond::And(Vec::new())))
             .add_pokemon(HIDDEN, basic().enters_only_by_replacing())
             .add_pokemon(HIDDEN_STAGE1, stage1().enters_only_by_replacing())
@@ -92,6 +101,25 @@ fn abilities_in_the_hand_disappear() {
         assert_eq!(uses_from_hand(&mut game), draws, "{holder:?}");
         let card = game.in_hand(YOU, LEAPER);
         assert_eq!(game.offers(Choice::PlayBasic { card }), leaps, "{holder:?}");
+    }
+}
+
+/// トラッシュで使う特性が使えない。トラッシュで使うトレーナーズの効果は、特性ではないので使える。
+#[test]
+fn abilities_in_the_discard_disappear() {
+    for negated in [false, true] {
+        let you = Side::new().discard([BURIED, BURIED_ITEM]);
+        let holder = AbilityHolder::OfStage(Stage::Basic);
+        let mut game = game(holder, negated, you, Side::new());
+        let [pokemon, card] = *game.state().zones(YOU).discard() else {
+            panic!("トラッシュは 2 枚");
+        };
+        let ability = crate::ids::AbilityIndex(0);
+        assert_eq!(
+            game.offers(Choice::UseAbility { pokemon, ability }),
+            !negated
+        );
+        assert!(game.offers(Choice::UseInDiscard { card }));
     }
 }
 

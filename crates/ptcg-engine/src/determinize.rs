@@ -23,7 +23,7 @@ pub use situation::{
 };
 
 use crate::card::CardInstance;
-use crate::decision::DecisionKind;
+use crate::decision::{DecisionKind, HandSign};
 use crate::effect::EffectFrame;
 use crate::ids::{CardId, CardIdx, CardName, PlayerId};
 use crate::observe::Observation;
@@ -31,6 +31,7 @@ use crate::rng::GameRng;
 use crate::setup::SetupFrame;
 use crate::stack::Frame;
 use crate::state::GameState;
+use crate::turn::TurnFrame;
 use crate::zones::{FieldPokemon, PlayerZones};
 
 /// 見えない相手のカードに、仮定で埋めるまで入れておくカード ID。
@@ -244,11 +245,17 @@ impl GameState {
         seen.sort_unstable();
         *self.rng_mut() = GameRng::from_seed([0; 32]);
         let hand_rule = self.hand_rule(me);
+        let is_opponents_turn = self.turn().is_some_and(|turn| turn.player() == opponent);
         for frame in self.frames_mut() {
             if let Frame::Setup(SetupFrame::OpeningHands { hands }) = frame {
                 of_mut(hands, opponent).clear();
             }
+            // 相手が引いたカードを使うかを聞かれていることは、見えない。番の中の行動を選んでいるのと同じに見える。
+            if is_opponents_turn && matches!(frame, Frame::Turn(TurnFrame::Drawn { .. })) {
+                *frame = Frame::Turn(TurnFrame::Main);
+            }
         }
+        self.assume_first_sign(me, None);
         let stack = self.stack_mut();
         stack.set_rebuilt(false);
         // 相手が答えた数には、見えないカードがあるときだけ聞かれる判断が含まれる。
@@ -421,6 +428,25 @@ impl GameState {
         }
     }
 
+    /// 相手がジャンケンで先に選んだ手を、`sign` にする。`me` が後に選ぶのを待っていなければ `false`。
+    pub(crate) fn assume_first_sign(&mut self, me: PlayerId, sign: Option<HandSign>) -> bool {
+        match self.innermost_frame_mut() {
+            Some(Frame::Effect(effect)) => effect.assume_first_sign(me, sign),
+            Some(Frame::Attack(attack)) => attack.resolver_mut().assume_first_sign(me, sign),
+            Some(
+                Frame::Setup(_)
+                | Frame::Turn(_)
+                | Frame::KnockOut(_)
+                | Frame::Play(_)
+                | Frame::Trigger(_)
+                | Frame::Checkup(_),
+            )
+            | None => false,
+            #[cfg(test)]
+            Some(Frame::Test(_)) => false,
+        }
+    }
+
     /// 相手が効果で名前だけを伝え、どのカードかを消してあれば、その名前。
     fn unidentified_name(&self) -> Option<CardName> {
         let effect = self.resolving_effect()?;
@@ -551,6 +577,13 @@ impl InformationSet {
             rng.shuffle(&mut named);
             let told = named.first().ok_or(DeterminizeError::NamedCard(name))?;
             state.set_told_card(*told);
+        }
+        // 相手の手の選び方は分からないので、どれも同じ確率にする。手が無いときに乱数を進めないように、待っているかを
+        // 先に見る。
+        if state.assume_first_sign(self.me, None) {
+            let mut signs = HandSign::ALL;
+            rng.shuffle(&mut signs);
+            state.assume_first_sign(self.me, signs.first().copied());
         }
         Ok(state)
     }

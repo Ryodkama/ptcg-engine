@@ -89,6 +89,7 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility
+            | DecisionKind::DrawnCard { .. }
             | DecisionKind::SecondAttack
             | DecisionKind::EffectChoice { .. } => choices[0],
         };

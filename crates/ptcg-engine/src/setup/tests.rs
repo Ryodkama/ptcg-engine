@@ -48,6 +48,7 @@ fn simple(decision: &PendingDecision) -> Choice {
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility
+        | DecisionKind::DrawnCard { .. }
         | DecisionKind::SecondAttack
         | DecisionKind::EffectChoice { .. } => choices[0],
     }

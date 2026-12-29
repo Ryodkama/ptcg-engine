@@ -8,7 +8,8 @@ use std::fmt;
 
 use ptcg_engine::{
     Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, EffectSlot, Passive, RareTraits,
-    SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    UseFrom, Whose,
 };
 
 use super::CardDbError;
@@ -51,7 +52,10 @@ impl CardEffects {
                 .chain(self.energy.iter().flat_map(|def| &def.passives))
         };
         let reads_counts = passives().any(Passive::reads_counts);
-        let rare_traits = RareTraits::of(self.attack_defs.iter().flatten(), passives());
+        let rare_traits = RareTraits::of(self.attack_defs.iter().flatten(), passives())
+            .with_uses(&self.abilities, |from| {
+                self.trainer_effect_from(from).is_some()
+            });
         Self {
             reads_counts,
             rare_traits,
@@ -63,12 +67,37 @@ impl CardEffects {
         match self.trainer.as_ref()? {
             TrainerText::Use(usage)
             | TrainerText::StadiumUse(usage)
-            | TrainerText::UseWithPassives(usage, _) => Some(usage),
+            | TrainerText::UseWithPassives(usage, _)
+            | TrainerText::UseAndFromDiscard { played: usage, .. } => Some(usage),
             TrainerText::Passives(_)
+            | TrainerText::WhenDrawn(_)
             | TrainerText::ReplacingStadium { .. }
             | TrainerText::Triggers(_)
             | TrainerText::Fossil(_)
             | TrainerText::Machine { .. } => None,
+        }
+    }
+
+    /// トラッシュにあるか、番のはじめに引いたときに使う定義。
+    pub(crate) fn trainer_effect_from(&self, from: UseFrom) -> Option<&UseEffect> {
+        match (self.trainer.as_ref()?, from) {
+            (TrainerText::UseAndFromDiscard { in_discard, .. }, UseFrom::Discard) => {
+                Some(in_discard)
+            }
+            (TrainerText::WhenDrawn(usage), UseFrom::Drawn) => Some(usage),
+            (
+                TrainerText::Use(_)
+                | TrainerText::StadiumUse(_)
+                | TrainerText::UseWithPassives(..)
+                | TrainerText::UseAndFromDiscard { .. }
+                | TrainerText::WhenDrawn(_)
+                | TrainerText::Passives(_)
+                | TrainerText::ReplacingStadium { .. }
+                | TrainerText::Triggers(_)
+                | TrainerText::Fossil(_)
+                | TrainerText::Machine { .. },
+                UseFrom::Discard | UseFrom::Drawn,
+            ) => None,
         }
     }
 
@@ -81,7 +110,13 @@ impl CardEffects {
                 | TrainerText::Fossil(passives)
                 | TrainerText::Machine { passives, .. },
             ) => passives,
-            Some(TrainerText::Use(_) | TrainerText::StadiumUse(_) | TrainerText::Triggers(_))
+            Some(
+                TrainerText::Use(_)
+                | TrainerText::StadiumUse(_)
+                | TrainerText::UseAndFromDiscard { .. }
+                | TrainerText::WhenDrawn(_)
+                | TrainerText::Triggers(_),
+            )
             | None => &[],
         }
     }
@@ -92,6 +127,8 @@ impl CardEffects {
             Some(
                 TrainerText::Use(_)
                 | TrainerText::UseWithPassives(..)
+                | TrainerText::UseAndFromDiscard { .. }
+                | TrainerText::WhenDrawn(_)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
@@ -404,8 +441,12 @@ fn trainer(
     // 化石の文は、場に出たときの値を持つカードだけに当てる。
     let fits = matches!(built, TrainerText::Fossil(_)) == t.fossil.is_some()
         && match &built {
-            TrainerText::Fossil(_) => t.trainer_kind == TrainerKind::Item,
-            TrainerText::Use(_) | TrainerText::UseWithPassives(..) => {
+            TrainerText::Fossil(_) | TrainerText::WhenDrawn(_) => {
+                t.trainer_kind == TrainerKind::Item
+            }
+            TrainerText::Use(_)
+            | TrainerText::UseWithPassives(..)
+            | TrainerText::UseAndFromDiscard { .. } => {
                 matches!(t.trainer_kind, TrainerKind::Item | TrainerKind::Supporter)
             }
             TrainerText::StadiumUse(_) | TrainerText::ReplacingStadium { .. } => {

@@ -524,6 +524,7 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             | DecisionKind::TriggerOrder { .. }
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility
+            | DecisionKind::DrawnCard { .. }
             | DecisionKind::SecondAttack
             | DecisionKind::EffectChoice { .. } => pending.choices()[0],
         };

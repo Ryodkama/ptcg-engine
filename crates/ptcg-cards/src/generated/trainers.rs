@@ -4442,6 +4442,19 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             )
         },
     },
+    // 全体 このカードは、自分の番のはじめに、山札からこのカードを引いたとき、手札に加える前に使う。自分の山札を{n}枚引く。（値 3）
+    Entry {
+        key: "このカードは、自分の番のはじめに、山札からこのカードを引いたとき、\
+              手札に加える前に使う。自分の山札を3枚引く。",
+        build: |_| {
+            Ok(TrainerText::WhenDrawn(Box::new(UseEffect::new(
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(3),
+                },
+            ))))
+        },
+    },
     // 句 このカードをつけている{holder}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 30、1進化ポケモン）
     Entry {
         key: "このカードをつけている1進化ポケモンが、\
@@ -6777,6 +6790,46 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 per: None,
             })
             .into())
+        },
+    },
+    // 全体 この番、自分の{type}ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。自分の番に、自分の手札（「{card_name}」をのぞく）を{n}枚トラッシュするなら、この「{card_name}」を自分のトラッシュから、相手に見せて、手札に加える。（この効果は、自分の番に使えるサポートの枚数にふくまない。）（値 闘、30、2）
+    Entry {
+        key: "この番、自分の闘ポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+30」される。\
+              自分の番に、\
+              自分の手札（「{card_name}」をのぞく）を2枚トラッシュするなら\
+              、この「{card_name}」を自分のトラッシュから、相手に見せて、\
+              手札に加える。（この効果は、自分の番に使えるサポートの枚数にふくまない。\
+              ）",
+        build: |p| {
+            Ok(TrainerText::UseAndFromDiscard {
+                played: Box::new(UseEffect::new(Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fighting),
+                    ),
+                    effect: ContinuousEffect::DamageToOpponentsActive(30),
+                    duration: Duration::ThisTurn,
+                    per: None,
+                })),
+                in_discard: Box::new(
+                    UseEffect::new(Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::ThisCard,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCardsRevealed {
+                            cards: Var(0),
+                            to: Destination::Hand,
+                        },
+                    ]))
+                    .cost(UseCost::DiscardFromHand {
+                        filter: CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
+                        count: 2,
+                    }),
+                ),
+            })
         },
     },
     // 句 この番、{field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、自分の雷ポケモン）
@@ -13935,6 +13988,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     count: n(1),
                     store: Var(1),
                 },
+            ]))
+            .into())
+        },
+    },
+    // 全体 自分の山札を{n}枚引く。相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに{n}枚引く。（値 2、2）
+    Entry {
+        key: "自分の山札を2枚引く。\
+              相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに2枚引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                },
+                Effect::seq([
+                    Effect::PlayRockPaperScissors { store: Var(0) },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::Draw {
+                            player: PlayerSpec::You,
+                            count: n(2),
+                        },
+                    ),
+                ]),
             ]))
             .into())
         },

@@ -65,7 +65,8 @@ const DECISIONS = { ChooseTurnOrder: "先攻か後攻か", MulliganExtraDraw: "�
   TrimTools: "トラッシュするポケモンのどうぐ",
   TakePrize: "とるサイド", UseCost: "使うために手放すカード", TriggerOrder: "次に行う効果",
   CheckupBefore: "特殊状態の前に行う効果", DeclaredAbility: "特性を使うか", SecondAttack: "2 回目のワザ",
-  EffectChoice: "効果の中の選択" };
+  DrawnCard: "引いたカードを使うか", EffectChoice: "効果の中の選択" };
+const HAND_SIGNS = { Rock: "グー", Scissors: "チョキ", Paper: "パー" };
 const REASONS = { Conceded: "投了", TimeOut: "時間切れ", Other: "その他" };
 
 // 場面を戻しても名前が分かるように、すべての場面から先に集める。
@@ -103,6 +104,7 @@ const EVENTS = {
   HiddenCardRevealed: (e) => `${PLAYER_NAMES[e.owner]}のカードを${PLAYER_NAMES[e.to]}が見た`,
   NameTold: (e) => `${PLAYER_NAMES[e.player]}が「${idName(e.name)}」の名前を伝えた`,
   HpAnswered: (e) => `${PLAYER_NAMES[e.player]}が HP を${e.hp === null ? "ほかの数" : ` ${e.hp} `}と答えた`,
+  HandSignsShown: (e) => `ジャンケン：${PLAYER_NAMES[e.player]}は${HAND_SIGNS[e.sign]}、相手は${HAND_SIGNS[e.opponents]}`,
   TurnedFaceUp: (e) => `${cardName(e.card)}を表にした`,
   TurnStarted: (e) => `${e.number} 番目の番（${PLAYER_NAMES[e.player]}）が始まった`,
   EnergyAttached: (e) => `${pokemonName(e.pokemon)}に${cardName(e.energy)}をつけた`,
@@ -114,6 +116,7 @@ const EVENTS = {
   Evolved: (e) => `${pokemonName(e.pokemon)}が${cardName(e.card)}に進化した`,
   Switched: (e) => `${pokemonName(e.benched)}と${pokemonName(e.active)}を入れ替えた`,
   HandAbilityUsed: (e) => `${cardName(e.card)}の特性「${abilityName(e.card.id, e.ability)}」（手札から）`,
+  UsedOutsidePlay: (e) => `${e.from === "Discard" ? "トラッシュ" : "引いたとき"}の${cardName(e.card)}${e.ability === null ? "" : `の特性「${abilityName(e.card.id, e.ability)}」`}を使った`,
   StadiumUsed: (e) => `${PLAYER_NAMES[e.player]}がスタジアムの効果を使った`,
   Retreat: (e) => `${PLAYER_NAMES[e.player]}のバトルポケモンがにげた`,
   AttackUsed: (e) => `${pokemonName(e.pokemon)}のワザ「${attackName(e.of ?? e.pokemon.card.id, e.attack)}」`,
@@ -150,6 +153,7 @@ const CHOICES = {
   Evolve: (c) => `${idxName(c.target)}を${idxName(c.card)}に進化させる`,
   Attach: (c) => `${idxName(c.to)}に${idxName(c.energy)}をつける`,
   Play: (c) => `${idxName(c.card)}を使う`,
+  UseInDiscard: (c) => `トラッシュの${idxName(c.card)}を使う`,
   AttachTool: (c) => `${idxName(c.to)}に${idxName(c.tool)}をつける`,
   Retreat: () => "にげる",
   Attack: (c, id) => `ワザ「${attackName(id, c.attack)}」`,
@@ -165,6 +169,7 @@ const CHOICES = {
   Option: (option) => `${option + 1} つ目の効果`,
   Number: (number) => `${number}`,
   OtherNumber: () => "ほかの数",
+  HandSign: (sign) => HAND_SIGNS[sign],
 };
 function choiceText(choice, active) {
   const [kind, fields] = unpack(choice);

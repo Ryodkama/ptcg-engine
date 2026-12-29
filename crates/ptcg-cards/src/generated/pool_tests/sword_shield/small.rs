@@ -821,6 +821,35 @@ fn the_last_card_in_hand_is_benched() {
     assert!(ability_offered(&mut with([]).ability(TEXT, you, plain())).is_none());
 }
 
+/// 場に出せないなら、山札を引くこともできない（公式 Q&A のロケット団のアーボックとムゲンダイナVMAX）。
+#[test]
+fn a_card_kept_out_of_play_does_not_draw() {
+    const TEXT: &str = "自分の番に、自分の手札がこのカード1枚だけなら、1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。";
+    const GLARE: &str = "このポケモンがバトル場にいるかぎり、相手は手札から特性を持つポケモン（「ロケット団のポケモン」をのぞく）を場に出せない。";
+    const DARK_ONLY: &str = "自分の場のポケモン全員が悪タイプならはたらく。自分のベンチに出せる悪ポケモンの数は8匹になり、別のタイプは場に出せない。（この特性がはたらかなくなったとき、ベンチが5匹になるまでトラッシュする。）";
+    let typed = |id, text, energy_type| {
+        let mut pokemon = with_ability(text);
+        pokemon.id = id;
+        pokemon.pokemon_type = energy_type;
+        pokemon
+    };
+    let offered = |own_type, active, opponent: CardId| {
+        let bee = typed(HOLDER, TEXT, own_type);
+        let more = [
+            CardData::Pokemon(typed(FIRST, DARK_ONLY, EnergyType::Darkness)),
+            CardData::Pokemon(typed(SECOND, GLARE, EnergyType::Darkness)),
+        ];
+        let you = Side::new().active(active).hand([HOLDER]).deck([LEAF; 4]);
+        let mut game = with(more).game(bee, no_card(), you, Side::new().active(opponent));
+        ability_offered(&mut game).is_some()
+    };
+    let (grass, dark) = (EnergyType::Grass, EnergyType::Darkness);
+    assert!(offered(grass, PLAIN, PLAIN));
+    assert!(!offered(grass, PLAIN, SECOND));
+    assert!(!offered(grass, FIRST, PLAIN));
+    assert!(offered(dark, FIRST, PLAIN));
+}
+
 // --- スタジアム ---
 
 /// 公式 Q&A の格闘道場。

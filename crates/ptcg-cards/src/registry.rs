@@ -72,6 +72,15 @@ pub enum TrainerText {
     /// グッズとサポート：使うときの定義と、トラッシュにあるかぎり働く効果（「トラッシュにあるかぎり、手札に
     /// 加えられず、山札にもどせない」）。
     UseWithPassives(Box<UseEffect>, Vec<Passive>),
+    /// グッズとサポート：手札から使うときの定義と、トラッシュにあるときに使う定義。
+    UseAndFromDiscard {
+        /// 手札から使うときの定義。
+        played: Box<UseEffect>,
+        /// トラッシュにあるときに使う定義。
+        in_discard: Box<UseEffect>,
+    },
+    /// 番のはじめに引いたときに、手札に加える前にだけ使えるグッズを使うときの定義。
+    WhenDrawn(Box<UseEffect>),
     /// 化石：場に出ているかぎりの決まり（「特殊状態にならず、にげられない」）。自分の番にトラッシュできることは、
     /// どの化石でも同じなので、エンジンが持つ。
     Fossil(Vec<Passive>),
@@ -166,6 +175,24 @@ pub fn activated_in_hand(usage: UseEffect) -> Ability {
 pub fn activated_as_prize(usage: UseEffect) -> Ability {
     Ability {
         activated_as_prize: Some(usage),
+        ..Ability::default()
+    }
+}
+
+/// 「このカードがトラッシュにあるなら、自分の番に1回使えて、〜」特性。
+#[must_use]
+pub fn activated_in_discard(usage: UseEffect) -> Ability {
+    Ability {
+        activated_in_discard: Some(usage),
+        ..Ability::default()
+    }
+}
+
+/// 「自分の番のはじめに、山札からこのカードを引いたとき、手札に加える前に1回使える」特性。
+#[must_use]
+pub fn activated_when_drawn(usage: UseEffect) -> Ability {
+    Ability {
+        activated_when_drawn: Some(usage),
         ..Ability::default()
     }
 }

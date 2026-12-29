@@ -14,7 +14,7 @@ use std::num::NonZeroU8;
 
 use crate::card::CardInstance;
 use crate::config::{ChanceMode, GameConfig};
-use crate::decision::{ChanceOutcome, StepResult};
+use crate::decision::{ChanceOutcome, HandSign, StepResult};
 use crate::determinize::{Assumption, Contents, DeterminizeError, InformationSet};
 use crate::event::{Event, EventRecording};
 use crate::ids::{CardId, CardIdx, PlayerId};
@@ -426,6 +426,11 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
         && rival != Rival::OnlyOrder
     {
         retell(&mut state, viewer, told, &saved, rng);
+    }
+    if state.assume_first_sign(viewer, None) {
+        let mut signs = HandSign::ALL;
+        rng.shuffle(&mut signs);
+        state.assume_first_sign(viewer, Some(signs[0]));
     }
     *state.rng_mut() = rng.fork();
     // 相手が聞かれた回数からも、見えないカードが分かる。

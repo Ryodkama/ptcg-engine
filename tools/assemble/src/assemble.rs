@@ -406,6 +406,7 @@ impl Assembler {
                 whole::vstar::ATTACKS,
                 whole::sword_shield::ATTACKS,
                 whole::sword_shield::small::ATTACKS,
+                whole::sword_shield_large::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -421,6 +422,7 @@ impl Assembler {
                 whole::vstar::ABILITIES,
                 whole::sword_shield::ABILITIES,
                 whole::sword_shield::small::ABILITIES,
+                whole::sword_shield_large::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -437,6 +439,7 @@ impl Assembler {
                 whole::vstar::TRAINERS,
                 whole::sword_shield::TRAINERS,
                 whole::sword_shield::small::TRAINERS,
+                whole::sword_shield_large::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
@@ -2117,6 +2120,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::Reveal { .. }
         | Effect::TellName { .. }
         | Effect::AnswerHp { .. }
+        | Effect::PlayRockPaperScissors { .. }
         | Effect::Draw { .. }
         | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }

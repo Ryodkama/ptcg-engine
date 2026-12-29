@@ -12711,6 +12711,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(without_weakness()))
         },
     },
+    // 全体 相手プレイヤーとジャンケンをし、自分が勝ったなら、次の相手の番、このポケモンはワザのダメージや効果を受けない。
+    Entry {
+        key: "相手プレイヤーとジャンケンをし、自分が勝ったなら、次の相手の番、\
+              このポケモンはワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::PlayRockPaperScissors { store: Var(0) },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        continuous(
+                            Target::This,
+                            ContinuousEffect::NoAttackDamage(DamageCondition::Always),
+                            Duration::OpponentsNextTurn,
+                        ),
+                        continuous(
+                            Target::This,
+                            ContinuousEffect::NoAttackEffects(DamageCondition::Always),
+                            Duration::OpponentsNextTurn,
+                        ),
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 規則 〜なら、：自分がすでにVSTARパワーを使っていた ＋ 句 {n}ダメージ追加。（値 120）
     Entry {
         key: "自分がすでにVSTARパワーを使っていたなら、120ダメージ追加。",

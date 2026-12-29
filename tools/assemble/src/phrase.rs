@@ -519,7 +519,7 @@ pub(crate) fn mul(count: Expr, n: u16) -> Expr {
     Expr::Mul(Box::new(count), Box::new(Expr::Const(n)))
 }
 
-fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> Effect {
+pub(crate) fn continuous(target: Target, effect: ContinuousEffect, duration: Duration) -> Effect {
     Effect::ApplyContinuous {
         target,
         effect,

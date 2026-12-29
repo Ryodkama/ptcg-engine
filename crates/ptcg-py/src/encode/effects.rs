@@ -188,6 +188,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::KeepsDeck
         | E::CannotTakeFromDiscard
         | E::KeepsTrainersInDiscard
+        | E::KeepsEnergies { .. }
         | E::CoinsAreTails
         | E::CannotEvolveByHand
         | E::OnlyInSetup
@@ -222,6 +223,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::ToolCapacity(count)
         | E::SupporterLimit(count)
         | E::SleepCoins(count)
+        | E::SupportersOnlyDraw(count)
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,

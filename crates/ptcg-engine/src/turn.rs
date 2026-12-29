@@ -24,6 +24,7 @@ use crate::effect::{ChoicePurpose, Purpose};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
+use crate::play;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::trigger;
@@ -252,6 +253,13 @@ impl TurnInfo {
 pub(crate) enum TurnFrame {
     /// 番の最初に、山札を 1 枚引く。引けなければ負け。
     Draw,
+    /// 番のはじめに引いた `card` を、手札に加える前に使うかを選ぶ。使えないか、使わなければ、番の中の行動へ進む。
+    ///
+    /// カードは手札に置いてあり、相手からは、引いて手札に加えたあとと見分けられない。
+    Drawn {
+        /// 引いたカード。
+        card: CardIdx,
+    },
     /// 番の中の行動を選ぶ。行動のあとは、番を終えるまでこのフレームをもう一度積む。
     Main,
     /// 手番のプレイヤーがにげるときに、コインを投げる。オモテなら、エネルギーのトラッシュへ進む。
@@ -321,6 +329,11 @@ impl TurnFrame {
                     Picks::ONE,
                 )
             }
+            TurnFrame::Drawn { card } => {
+                let player = state.turn()?.player();
+                let choices = play::drawn_choices(state, player, card);
+                or_done(player, DecisionKind::DrawnCard { card }, choices)
+            }
             TurnFrame::RetreatEnergy {
                 cost,
                 discarded,
@@ -377,9 +390,16 @@ impl TurnFrame {
                 if let Some(progress) = conclude(state, cannot_draw)? {
                     return Ok(progress);
                 }
-                state.move_deck_top(player, Location::new(player, Zone::Hand))?;
-                state.push_frame(Frame::Turn(TurnFrame::Main));
+                let card = state.move_deck_top(player, Location::new(player, Zone::Hand))?;
+                state.push_frame(Frame::Turn(
+                    if state.catalog().traits_in_game().used_when_drawn {
+                        TurnFrame::Drawn { card }
+                    } else {
+                        TurnFrame::Main
+                    },
+                ));
             }
+            TurnFrame::Drawn { .. } => state.push_frame(Frame::Turn(TurnFrame::Main)),
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
             TurnFrame::AttachCoin { energy, to } => {
@@ -443,6 +463,7 @@ impl TurnFrame {
                 Some(ChoicePurpose::by_choice_of(by_choice).unless_the_same())
             }
             TurnFrame::Draw
+            | TurnFrame::Drawn { .. }
             | TurnFrame::Main
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
@@ -460,6 +481,14 @@ impl TurnFrame {
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
         match self {
             TurnFrame::Main => actions::answer_main(state, choice),
+            TurnFrame::Drawn { .. } if choice == Choice::Done => {
+                state.push_frame(Frame::Turn(TurnFrame::Main));
+                Ok(())
+            }
+            TurnFrame::Drawn { .. } => {
+                let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+                play::use_drawn(state, player, choice)
+            }
             TurnFrame::RetreatEnergy {
                 cost,
                 discarded,
@@ -538,6 +567,9 @@ impl TurnFrame {
                 let zones = state.zones(turn.player());
                 zones.hand().contains(&energy) && zones.find_pokemon(to).is_some()
             }),
+            TurnFrame::Drawn { card } => state
+                .turn()
+                .is_some_and(|turn| state.zones(turn.player()).hand().contains(&card)),
             TurnFrame::Draw
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch

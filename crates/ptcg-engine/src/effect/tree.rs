@@ -196,6 +196,11 @@ pub enum Effect {
         /// 正解かを入れる変数。
         store: Var,
     },
+    /// 勝敗が決まるまで、相手プレイヤーとジャンケンをする。自分が勝ったなら `store` を 1 に、負けたなら 0 にする。
+    PlayRockPaperScissors {
+        /// 勝ったかを入れる変数。
+        store: Var,
+    },
     /// `player` が山札を `count` 枚引く。山札が足りなければ、あるだけ引く。山札が無くても負けない。
     Draw {
         /// 引くプレイヤー。
@@ -1321,6 +1326,7 @@ impl Effect {
             | Effect::Reveal { .. }
             | Effect::TellName { .. }
             | Effect::AnswerHp { .. }
+            | Effect::PlayRockPaperScissors { .. }
             | Effect::ChoosePokemon { .. }
             | Effect::ChooseReceiver { .. }
             | Effect::OrderForCoins { .. }

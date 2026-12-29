@@ -1,10 +1,10 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
 use crate::applied::{Origin, Phase};
-use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect};
+use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect, UseFrom};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
-use crate::effect::{EffectFrame, holds_now};
+use crate::effect::{Destination, EffectFrame, holds_now};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -12,6 +12,7 @@ use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
+use super::outside::{can_bench_itself, moves_itself, use_from};
 use super::{UsedAbilities, User, start, usable};
 
 /// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。どうぐの特性は、
@@ -72,8 +73,14 @@ pub(crate) fn hand_ability_choices(
         let derived = state.derived();
         derived.negates_out_of_play(state.catalog(), player, id)
     };
+    // 手札から出せないカードで、ベンチに出したあとの効果だけを使わせない（公式 Q&A のロケット団のアーボック）。
+    let stuck = |usage: &UseEffect| {
+        moves_itself(&usage.effect, Destination::Bench)
+            && !state.derived().may_play_card(state, player, card)
+    };
     usable_outside_play(state, player, card, id, |ability| {
-        ability.activated_in_hand.as_ref().filter(|_| !negated())
+        let usage = ability.activated_in_hand.as_ref()?;
+        (!negated() && !stuck(usage)).then_some(usage)
     })
 }
 
@@ -94,7 +101,9 @@ fn usable_outside_play(
                 playing: Some(card),
                 text: (id, EffectSlot::Ability(index)),
             };
-            usage(ability).is_some_and(|usage| usable(state, usage, user))
+            usage(ability).is_some_and(|usage| {
+                usable(state, usage, user) && can_bench_itself(state, card, &usage.effect)
+            })
         })
         .map(|(ability, _)| Choice::UseAbility {
             pokemon: card,
@@ -244,7 +253,7 @@ pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityInd
     })
 }
 
-/// 場か手札のポケモンか、場のポケモンに付いているどうぐ `card` の、`index` 番目の特性を使う。
+/// 場か手札かトラッシュのポケモンか、場のポケモンに付いているどうぐ `card` の、`index` 番目の特性を使う。
 pub(crate) fn use_ability(
     state: &mut GameState,
     player: PlayerId,
@@ -254,6 +263,9 @@ pub(crate) fn use_ability(
     let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
     if state.zones(player).hand().contains(&card) {
         return use_in_hand(state, player, card, id, index);
+    }
+    if state.zones(player).discard().contains(&card) {
+        return use_from(state, player, card, Some(index), UseFrom::Discard);
     }
     let activated = state
         .catalog()

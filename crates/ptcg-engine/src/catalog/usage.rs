@@ -37,6 +37,15 @@ pub enum FirstTurn {
     Allowed,
 }
 
+/// 場にも手札にも無いカードを使うときの、カードのある所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UseFrom {
+    /// トラッシュにある（「このカードがトラッシュにあるなら、自分の番に使える」）。
+    Discard,
+    /// 自分の番のはじめに山札から引き、まだ手札に加えていない（「手札に加える前に使える」）。
+    Drawn,
+}
+
 impl UseEffect {
     /// 条件もコストも無く、`effect` を行う定義。
     #[must_use]

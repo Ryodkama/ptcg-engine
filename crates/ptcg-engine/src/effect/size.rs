@@ -98,6 +98,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::Reveal { .. }
         | Effect::TellName { .. }
         | Effect::AnswerHp { .. }
+        | Effect::PlayRockPaperScissors { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
