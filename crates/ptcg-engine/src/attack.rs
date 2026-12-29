@@ -912,10 +912,17 @@ impl AttackFrame {
                     AttackPart::BeforeDamage => {}
                     AttackPart::Damage => {
                         self.change_base(state, &mut effect);
-                        self.ctx.resolver.remember_energy(self.energy(state));
+                        // 効果のあとのダメージなら、もう場にいないことがある。
+                        if let Some(energy) = self.energy(state) {
+                            self.ctx.resolver.remember_energy(Some(energy));
+                        }
                     }
                     AttackPart::Effects => {
-                        if def.effect(AttackPart::Damage).is_some() {
+                        let mut passed = def.parts().iter().take(usize::from(self.ctx.next_part));
+                        if state.catalog().traits_in_game().never_discarded
+                            && passed.any(|&part| part == AttackPart::Damage)
+                            && def.effect(AttackPart::Damage).is_some()
+                        {
                             self.ctx.resolver.pass_damage(state);
                         }
                         if !self.ctx.resolver.remembers_energy() {

@@ -113,6 +113,13 @@ fn strict_exclusive<'de, D: Deserializer<'de>>(
 }
 
 impl SpecialConditions {
+    /// どの特殊状態でもない。
+    pub(crate) const NONE: Self = Self {
+        poisoned: None,
+        burned: None,
+        exclusive: None,
+    };
+
     /// `turn` の番に `condition` を受けたあとの特殊状態。`counters` は、どく・やけど・こんらんにした効果が
     /// 決めた、のせるダメカンの数。ねむりなら、回復を確かめるコインの数。ねむり・マヒ・こんらんは、あとから
     /// 受けたものだけが残る。
