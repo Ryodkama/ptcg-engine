@@ -1198,6 +1198,10 @@ fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Ent
     if !entries.iter().any(|entry| protects(&entry)) {
         return;
     }
+    // 守る特性が、味方の特性に守られて残ることがある（ルナトーンとラブトロスV）。
+    if entries.iter().any(guards_field) {
+        mark_guarded(board, field, entries);
+    }
     // 先に出ていたスタジアムでなくなる特性は、守る側に数えない。
     let is_late = |entry: &Entry, field: &[OnField<'_>]| {
         let holder = entry.source.card();
@@ -1244,6 +1248,8 @@ fn guards_field(entry: &Entry) -> bool {
 
 /// 相手の特性の効果を受けないポケモンに印を付ける。守る特性そのものがなくなるなら、守らない（公式 Q&A の
 /// ガラル マタドガスとラブトロスV）。
+///
+/// ルナトーンとラブトロスV のように、守りどうしが支えあう盤面では、守られないとする（公式の記述なし）。
 #[cold]
 fn mark_guarded(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Entry]) {
     for pokemon in &mut *field {

@@ -545,11 +545,57 @@ fn the_first_players_ability_starts_first() {
     }
 }
 
+/// 公式 Q&A のグズマ、ソーナンス、ケッキング：1 つの効果でおたがいのバトルポケモンが入れ替わるときは、先攻と後攻に
+/// 関係なく、先にバトル場に出たほうの特性が残る。
+#[test]
+fn the_pokemon_switched_in_first_keeps_its_ability() {
+    const CATCHER: &str = "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、自分のバトルポケモンをベンチポケモンと入れ替える。";
+    const WAVE: &str = "自分の番に1回使える。自分のバトルポケモンをベンチポケモンと入れ替える。その後、相手は相手自身のバトルポケモンをベンチポケモンと入れ替える。";
+    for turn in [3, 2] {
+        for (theirs_first, expected) in [(true, [false, true]), (false, [true, false])] {
+            let mut wall = named(FIRST, "ソーナンス", 300);
+            wall.pokemon_type = EnergyType::Psychic;
+            wall.abilities.push(ability(WALL));
+            let mut user = named(SECOND, "ブリムオン", 300);
+            user.abilities.push(ability(WAVE));
+            let cards = vec![CardData::Pokemon(wall), CardData::Pokemon(user)];
+            let you = Side::new().active(SECOND).bench(HOLDER).hand([CARD]);
+            let catcher = trainer(CARD.0, TrainerKind::Item, CATCHER);
+            let game = place(
+                cards,
+                with_ability(EMPEROR),
+                catcher,
+                you,
+                plain().bench(FIRST),
+            );
+            let mut game = game.turn(turn).build();
+            if theirs_first {
+                game.play(CARD);
+            } else {
+                let pokemon = game.active(YOU).card();
+                let ability = ptcg_engine::AbilityIndex(0);
+                game.apply(Choice::UseAbility { pokemon, ability });
+            }
+            while game.waiting().1 != DecisionKind::MainAction {
+                // ブリムオンの効果では、相手も選ぶ。
+                let choices = game.decision().choices().to_vec();
+                let target = choices.into_iter().find(|&choice| {
+                    matches!(choice, Choice::Card(card) if [HOLDER, FIRST].contains(&game.id_of(card)))
+                });
+                game.apply(target.unwrap());
+            }
+            let active = [YOU, OPPONENT].map(|player| game.id_of(game.active(player).card()));
+            assert_eq!(active, [HOLDER, FIRST]);
+            let found = [YOU, OPPONENT].map(|player| works(&game, player, 0));
+            assert_eq!(found, expected, "{turn} {theirs_first}");
+        }
+    }
+}
+
 /// 公式 Q&A のルナトーンとサイレントラボ：先に働いていたほうが残る。「ソルロック」があとから出て働き始めるときも、
 /// 同じとする（公式 Q&A に直接の答えなし）。
 #[test]
 fn a_guard_against_stadiums_and_a_stadium_keep_the_one_that_started_first() {
-    const MOON: &str = "自分の場に「ソルロック」がいるなら、はたらく。このポケモンがいるかぎり、自分のポケモン全員は、スタジアムの効果を受けない。";
     const LAB: &str = "おたがいの場・手札・トラッシュにあるたねポケモンの特性は、すべてなくなる。";
     for (benched, order, expected) in [
         (vec![FIRST, SECOND], vec![CARD], true),
@@ -582,6 +628,53 @@ fn a_guard_against_stadiums_and_a_stadium_keep_the_one_that_started_first() {
             expected,
             "{benched:?} {order:?}"
         );
+    }
+}
+
+const MOON: &str = "自分の場に「ソルロック」がいるなら、はたらく。このポケモンがいるかぎり、自分のポケモン全員は、スタジアムの効果を受けない。";
+
+/// 味方の「あいのしゅごしん」に守られて残った「しんげつ」は、ほかの味方をスタジアムから守る。守りどうしが支えあうときは、
+/// どちらも守られないとする（どちらも公式 Q&A に直接の答えなし）。
+#[test]
+fn a_guarded_ability_guards_the_others_from_a_stadium() {
+    const TOWER: &str = "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。";
+    const COLORLESS: EnergyType = EnergyType::Colorless;
+    const GRASS: EnergyType = EnergyType::Grass;
+    // [味方、ルナトーン、ラブトロスV] の特性が働くか。
+    for (rival, energy, guardian_type, expected) in [
+        (PLAIN, PSYCHIC, GRASS, [true, true, true]),
+        (HOLDER, PSYCHIC, GRASS, [true, true, true]),
+        (HOLDER, FIRE, GRASS, [false, false, true]),
+        (PLAIN, PSYCHIC, COLORLESS, [true, true, true]),
+        (HOLDER, PSYCHIC, COLORLESS, [false, false, false]),
+    ] {
+        let mut moon = named(FIRST, "ルナトーン", 100);
+        moon.pokemon_type = EnergyType::Psychic;
+        moon.abilities.push(ability(MOON));
+        let mut ally = named(FOURTH, "みかた", 100);
+        ally.pokemon_type = COLORLESS;
+        ally.abilities.push(ability(LESS));
+        let CardData::Pokemon(mut guardian) = guardian() else {
+            unreachable!()
+        };
+        guardian.pokemon_type = guardian_type;
+        let cards = vec![
+            CardData::Pokemon(moon),
+            // 「エンペラーアイ」の対象にしない。
+            CardData::Pokemon(tagged(ally, [CardTag::RuleBox])),
+            named_card(SECOND, "ソルロック"),
+            CardData::Pokemon(guardian),
+        ];
+        let opponent = Side::new()
+            .active(FOURTH)
+            .bench(pokemon(FIRST).energies([energy]))
+            .bench(THIRD)
+            .bench(SECOND);
+        let you = Side::new().active(rival).stadium(CARD);
+        let tower = trainer(CARD.0, TrainerKind::Stadium, TOWER);
+        let game = place(cards, with_ability(EMPEROR), tower, you, opponent).build();
+        let found = [0, 1, 2].map(|place| works(&game, OPPONENT, place));
+        assert_eq!(found, expected, "{rival:?} {energy:?} {guardian_type:?}");
     }
 }
 

@@ -261,6 +261,7 @@ pub struct RareTraits {
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
     /// 特性をなくす特性か、スタジアムの効果を受けなくする特性がある。働き始めた順で、どれが残るかが変わりうる。
+    /// 効果で持つ特性（`Effect::GrantAbility`）は数えない。
     pub ability_order_matters: bool,
 }
 

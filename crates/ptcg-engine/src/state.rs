@@ -650,12 +650,17 @@ impl GameState {
     }
 
     /// 働き始めた効果と、働かなくなった効果を、[`Self::ability_order`] に反映する。継続効果の出どころが変わりうる
-    /// 区切りごとに呼ぶ。
+    /// 区切りごとと、効果の 1 段ごとに呼ぶ。
+    #[inline]
     pub(crate) fn update_ability_order(&mut self) {
         // 順番で結果が変わるカードが無い対戦では、いつも空。
-        if !self.catalog.traits_in_game().ability_order_matters {
-            return;
+        if self.catalog.traits_in_game().ability_order_matters {
+            self.reorder_abilities();
         }
+    }
+
+    #[cold]
+    fn reorder_abilities(&mut self) {
         let now = self.derived().ability_order();
         if now != self.ability_order() {
             let now = now.to_vec();
