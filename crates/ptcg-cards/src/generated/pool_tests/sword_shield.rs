@@ -729,26 +729,6 @@ fn heads_put_the_active_pokemon_under_the_deck() {
     );
 }
 
-#[effect_test("コインを投げて「うら」なら、自分にも10ダメージ。")]
-fn tails_hurt_the_user() {
-    const TEXT: &str = "コインを投げて「うら」なら、自分にも10ダメージ。";
-    for (coin, taken) in [(Heads, 0), (Tails, 1)] {
-        let game = flips([coin]).attack(Some((30, None)), TEXT, me(), plain(), &[]);
-        assert_eq!(
-            (counters(&game, OPPONENT), counters(&game, YOU)),
-            (3, taken)
-        );
-    }
-}
-
-#[effect_test("自分の場にいるポケモンの数ぶんコインを投げ、「おもて」の数×20のダメージ。")]
-fn a_coin_is_flipped_for_each_pokemon() {
-    const TEXT: &str = "自分の場にいるポケモンの数ぶんコインを投げ、「おもて」の数×20のダメージ。";
-    let you = me().bench(LEAF).bench(PLAIN);
-    let game = flips([Heads, Tails, Heads]).attack(per(20), TEXT, you, plain(), &[]);
-    assert_eq!(counters(&game, OPPONENT), 4);
-}
-
 #[effect_test(
     "［相手］についている「エネルギー」の数ぶんコインを投げる。1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、相手をその状態にする。"
 )]
@@ -951,18 +931,6 @@ fn the_bench_recovers_and_the_pokemon_returns() {
     finish_knock_outs(&mut game);
     assert_eq!((active_id(&game, YOU), counters(&game, YOU)), (PLAIN, 0));
     assert_eq!(sorted(game.ids(YOU, Zone::Deck)), [HOLDER, FIRE]);
-}
-
-#[effect_test(
-    "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、とりのぞく。"
-)]
-fn everyone_recovers_one_counter() {
-    const TEXT: &str =
-        "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、とりのぞく。";
-    let you = Side::new().active(pokemon(HOLDER).counters(3)).bench(PLAIN);
-    let opponent = Side::new().active(pokemon(PLAIN).counters(1));
-    let game = with([]).attack(NONE, TEXT, you, opponent, &[]);
-    assert_eq!((counters(&game, YOU), counters(&game, OPPONENT)), (2, 0));
 }
 
 #[effect_test(
@@ -1963,18 +1931,6 @@ fn a_knock_out_allows_a_search_for_three_kinds() {
 }
 
 #[effect_test(
-    "このカードは、自分の手札を2枚トラッシュしなければ使えない。 相手の場のポケモンについているエネルギーを、1個トラッシュする。"
-)]
-fn two_cards_are_paid_to_discard_an_energy() {
-    const TEXT: &str = "このカードは、自分の手札を2枚トラッシュしなければ使えない。 相手の場のポケモンについているエネルギーを、1個トラッシュする。";
-    let opponent = plain().bench(pokemon(LEAF).energies([FIRE]));
-    let you = plain().hand([GRASS, LEAF]);
-    let game = with([]).played(TEXT, you, opponent, &[GRASS, LEAF, FIRE]);
-    assert_eq!(discard(&game, OPPONENT), [FIRE]);
-    assert_eq!(discard(&game, YOU), [CARD, GRASS, LEAF]);
-}
-
-#[effect_test(
     "このカードを使ったら、自分の番は終わる。 自分の場のポケモン1匹から進化するカードを、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンにも使える。）"
 )]
 fn evolving_ends_the_turn() {
@@ -2027,20 +1983,6 @@ fn singing_draws_three_cards() {
     const TEXT: &str = "好きな歌を歌いながら、自分の山札を3枚引く。相手は、その歌が上手だと思ったら、はくしゅをしてもよい。";
     let game = with([]).played(TEXT, plain().deck([LEAF; 4]), plain(), &[]);
     assert_eq!(hand(&game, YOU), [LEAF; 3]);
-}
-
-#[effect_test(
-    "手札からカードを2枚選んでトラッシュしなければ、このカードは使えない。 「カスミのポケモン」が使うワザが対戦ポケモンにダメージを与える時、この番だけ、そのダメージは「+20」される。（控えポケモンへのダメージは、そのまま）"
-)]
-fn a_trainers_pokemon_deals_more_this_turn() {
-    const TEXT: &str = "手札からカードを2枚選んでトラッシュしなければ、このカードは使えない。 「カスミのポケモン」が使うワザが対戦ポケモンにダメージを与える時、この番だけ、そのダメージは「+20」される。（控えポケモンへのダメージは、そのまま）";
-    for (name, damage) in [("カスミのヒトデマン", 12), ("ヒトデマン", 10)] {
-        let you = Side::new().active(FIRST).hand([FIRE, GRASS]);
-        let more = with([named_card(FIRST, name)]);
-        let mut game = more.played(TEXT, you, plain(), &[FIRE, GRASS]);
-        hit(&mut game);
-        assert_eq!(counters(&game, OPPONENT), damage);
-    }
 }
 
 #[effect_test(

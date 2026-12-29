@@ -5,15 +5,15 @@ use ptcg_cards::parts::{
     bonus_damage, damage_weakness, declared, declared_and_triggered, effects, ignoring_effects,
     passives, stadium_use, times_damage, triggered, unprinted, usable_when,
 };
-use ptcg_cards::{owner_id, skill_name_id};
+use ptcg_cards::skill_name_id;
 use ptcg_engine::{
     Ability, AbilityLimit, CardFilter, CardId, CardSource, CardTag, CardZone, Cmp, Cond,
     ContinuousEffect, DamageCondition, DamageSpec, Declared, DeclaredWhen, Destination, Duration,
     Effect, EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips,
     HandCondition, Hp, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
     PokemonGroup, PokemonTraits, Position, Recipients, Selection, Skill, SpecialCondition, Stage,
-    SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, WeaknessRule, Whose,
+    SwitchReceiver, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, Var,
+    WeaknessRule, Whose,
 };
 
 use super::Whole;
@@ -1041,22 +1041,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(effects(when_heads(times(1), coins, back)))
         },
     },
-    Whole {
-        key: "コインを投げて「うら」なら、自分にも{n}ダメージ。",
-        build: |p, v| {
-            let coins = v.fresh()?;
-            let recoil = mul(Expr::Tails(coins), p.n(0)?);
-            Ok(before_damage(flip(times(1), coins)).and(also_damage_by(Target::This, recoil)))
-        },
-    },
-    Whole {
-        key: "自分の場にいるポケモンの数ぶんコインを投げ、「おもて」の数×{n}のダメージ。",
-        build: |p, v| {
-            let coins = v.fresh()?;
-            let count = Flips::Times(Expr::PokemonCount(Target::Field(YOU)));
-            Ok(before_damage(flip(count, coins)).and(times_damage(Expr::Heads(coins), p.n(0)?)))
-        },
-    },
     // --- ついているカード ---
     Whole {
         key: "このポケモンについている基本エネルギーをすべてトラッシュし、\
@@ -1242,10 +1226,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 heal_all(Target::Bench(YOU)).and_then(shuffled(back)),
             ))
         },
-    },
-    Whole {
-        key: "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、とりのぞく。",
-        build: |_, _| Ok(effects(heal(Target::BothFields, 10))),
     },
     // --- 特殊状態と次の番 ---
     Whole {
@@ -2241,17 +2221,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
     Whole {
-        key: "このカードは、自分の手札を{n}枚トラッシュしなければ使えない。\
-              相手の場のポケモンについているエネルギーを、{n}個トラッシュする。",
-        build: |p, v| {
-            let field = Target::Field(OPPONENT);
-            let discard = Effect::discard_energy(field, units(p.n(1)?), v.fresh()?);
-            let cost = UseCost::discard_from_hand(small(p.n(0)?)?);
-            let any = at_least_one(Expr::Energies(field));
-            Ok(UseEffect::new(discard).cost(cost).when(any).into())
-        },
-    },
-    Whole {
         key: "このカードを使ったら、自分の番は終わる。\
               自分の場のポケモン1匹から進化するカードを、自分の山札から1枚選び、\
               そのポケモンにのせて進化させる。そして山札を切る。\
@@ -2307,24 +2276,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         key: "好きな歌を歌いながら、自分の山札を{n}枚引く。\
               相手は、その歌が上手だと思ったら、はくしゅをしてもよい。",
         build: |p, _| Ok(draw(YOU, Expr::Const(p.n(0)?)).into()),
-    },
-    Whole {
-        key: "手札からカードを{n}枚選んでトラッシュしなければ、このカードは使えない。\
-              「カスミのポケモン」が使うワザが対戦ポケモンにダメージを与える時、この番だけ、\
-              そのダメージは「+{n}」される。（控えポケモンへのダメージは、そのまま）",
-        build: |p, _| {
-            let owner = owner_id("カスミ").ok_or(BuildError::Unsupported("持ち主が無い"))?;
-            let hers = own().tagged(TagFilter::With(CardTag::OwnedBy(owner)));
-            let more = Effect::ApplyContinuousToPlayer {
-                player: YOU,
-                recipients: Recipients::Field(hers),
-                effect: ContinuousEffect::DamageToOpponentsActive(p.params.signed(1)?),
-                duration: Duration::ThisTurn,
-                per: None,
-            };
-            let cost = UseCost::discard_from_hand(small(p.n(0)?)?);
-            Ok(UseEffect::new(more).cost(cost).into())
-        },
     },
     Whole {
         key: "相手の手札を見る。のぞむなら、その中からサポートを1枚選び、\

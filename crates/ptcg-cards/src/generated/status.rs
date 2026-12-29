@@ -143,6 +143,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 {who}のHPを、それぞれ「{n}」回復する。（値 10、おたがいのポケモン全員）
+    Entry {
+        key: "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、\
+              とりのぞく。",
+        build: |_| {
+            Ok(effects(Effect::Heal {
+                target: Target::BothFields,
+                amount: n(10),
+            }))
+        },
+    },
     // 句 {count}×{n}個ぶんのダメカンを、相手のポケモンに好きなようにのせる。（値 2、このポケモンにのっているダメカンの数）
     Entry {
         key: "この「ガラルデスバーン」にのっているダメカンの数×2個ぶんのダメカンを、\

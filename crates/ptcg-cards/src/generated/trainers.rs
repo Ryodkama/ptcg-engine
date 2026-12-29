@@ -4028,7 +4028,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 全体 このカードは、自分の手札を{n}枚トラッシュしなければ使えない。相手の場のポケモンについているエネルギーを、{n}個トラッシュする。（値 2、1）
+    // 規則 このカードは、自分の手札を{n}枚トラッシュしなければ使えない。（値 2）
+    // 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、エネルギー）
     Entry {
         key: "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
               相手の場のポケモンについているエネルギーを、1個トラッシュする。",
@@ -4037,11 +4038,6 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Target::Field(PlayerSpec::Opponent),
                 Selection::Units(n(1)),
                 Var(0),
-            ))
-            .when(Cond::Compare(
-                Expr::Energies(Target::Field(PlayerSpec::Opponent)),
-                Cmp::Ge,
-                n(1),
             ))
             .cost(UseCost::DiscardFromHand {
                 filter: CardFilter::Any,
@@ -7319,7 +7315,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             ]))
         },
     },
-    // 全体 手札からカードを{n}枚選んでトラッシュしなければ、このカードは使えない。「カスミのポケモン」が使うワザが対戦ポケモンにダメージを与える時、この番だけ、そのダメージは「+{n}」される。（控えポケモンへのダメージは、そのまま）（値 2、20）
+    // 規則 このカードは、自分の手札を{n}枚トラッシュしなければ使えない。（値 2）
+    // 句 この番、{field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、自分の「カスミのポケモン」）
     Entry {
         key: "手札からカードを2枚選んでトラッシュしなければ、このカードは使えない。\
               「カスミのポケモン」が使うワザが対戦ポケモンにダメージを与える時、\
